@@ -7,17 +7,17 @@
 //! The modulator (TX) pipeline is:
 //! data bits → NRZI encode → continuous-phase sine synthesis → audio samples.
 
-#[allow(dead_code)]
 mod bandpass;
 mod clock_recovery;
 mod correlator;
-#[allow(dead_code)]
 mod discriminator;
 mod emphasis;
 pub mod tx;
 
+use bandpass::BiquadBandpass;
 use clock_recovery::ClockRecovery;
 use correlator::Correlator;
+use discriminator::Discriminator;
 use emphasis::PreEmphasis;
 
 use crate::nrzi::NrziDecoder;
@@ -37,6 +37,46 @@ pub const DEFAULT_SAMPLE_RATE: f32 = 48000.0;
 /// Default DPLL phase correction factor.
 const DEFAULT_PHASE_CORRECTION: f32 = 0.07;
 
+/// Default Q factor for bandpass filters in envelope mode.
+const DEFAULT_Q: f32 = 6.0;
+
+/// Discriminator implementation choice.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DiscriminatorType {
+    /// Correlation-based (matched filter). Best for most signals.
+    Correlator,
+    /// Bandpass + envelope detection. Different error characteristics;
+    /// useful as a diversity demod alongside Correlator.
+    Envelope,
+}
+
+/// Internal discriminator that dispatches to the selected implementation.
+enum DiscriminatorImpl {
+    Correlator(Correlator),
+    Envelope {
+        mark_filter: BiquadBandpass,
+        space_filter: BiquadBandpass,
+        disc: Discriminator,
+    },
+}
+
+impl DiscriminatorImpl {
+    fn process(&mut self, sample: f32) -> f32 {
+        match self {
+            Self::Correlator(c) => c.process(sample),
+            Self::Envelope {
+                mark_filter,
+                space_filter,
+                disc,
+            } => {
+                let mark = mark_filter.process(sample);
+                let space = space_filter.process(sample);
+                disc.decide(mark, space)
+            }
+        }
+    }
+}
+
 /// Builder for configuring an AFSK 1200 demodulator.
 ///
 /// # Example
@@ -45,7 +85,7 @@ const DEFAULT_PHASE_CORRECTION: f32 = 0.07;
 ///
 /// let demod = Afsk1200DemodBuilder::new(48000.0)
 ///     .pre_emphasis(true)
-///     .phase_correction(0.75)
+///     .phase_correction(0.07)
 ///     .build();
 /// ```
 pub struct Afsk1200DemodBuilder {
@@ -53,6 +93,8 @@ pub struct Afsk1200DemodBuilder {
     pre_emphasis: bool,
     phase_correction: f32,
     window_len: Option<usize>,
+    discriminator_type: DiscriminatorType,
+    q_factor: f32,
 }
 
 impl Afsk1200DemodBuilder {
@@ -63,6 +105,8 @@ impl Afsk1200DemodBuilder {
             pre_emphasis: false,
             phase_correction: DEFAULT_PHASE_CORRECTION,
             window_len: None,
+            discriminator_type: DiscriminatorType::Correlator,
+            q_factor: DEFAULT_Q,
         }
     }
 
@@ -89,17 +133,39 @@ impl Afsk1200DemodBuilder {
     ///
     /// By default this is one symbol period (sample_rate / baud_rate).
     /// Shorter windows respond faster to transitions at the cost of
-    /// reduced noise rejection.
+    /// reduced noise rejection. Only applies to Correlator discriminator.
     pub fn window_len(mut self, len: usize) -> Self {
         self.window_len = Some(len);
         self
     }
 
+    /// Set the discriminator type.
+    pub fn discriminator(mut self, disc_type: DiscriminatorType) -> Self {
+        self.discriminator_type = disc_type;
+        self
+    }
+
+    /// Set the Q factor for bandpass filters (Envelope discriminator only).
+    pub fn q_factor(mut self, q: f32) -> Self {
+        self.q_factor = q;
+        self
+    }
+
     /// Build the configured demodulator.
     pub fn build(self) -> Afsk1200Demod {
-        let correlator = match self.window_len {
-            Some(len) => Correlator::with_window(self.sample_rate, len),
-            None => Correlator::new(self.sample_rate),
+        let disc = match self.discriminator_type {
+            DiscriminatorType::Correlator => {
+                let corr = match self.window_len {
+                    Some(len) => Correlator::with_window(self.sample_rate, len),
+                    None => Correlator::new(self.sample_rate),
+                };
+                DiscriminatorImpl::Correlator(corr)
+            }
+            DiscriminatorType::Envelope => DiscriminatorImpl::Envelope {
+                mark_filter: BiquadBandpass::new(MARK_FREQ, self.q_factor, self.sample_rate),
+                space_filter: BiquadBandpass::new(SPACE_FREQ, self.q_factor, self.sample_rate),
+                disc: Discriminator::new(self.sample_rate),
+            },
         };
         let clock =
             ClockRecovery::with_correction(self.sample_rate, BAUD_RATE, self.phase_correction);
@@ -111,7 +177,7 @@ impl Afsk1200DemodBuilder {
 
         Afsk1200Demod {
             pre_emphasis,
-            correlator,
+            disc,
             clock,
             nrzi: NrziDecoder::new(),
         }
@@ -128,7 +194,7 @@ impl Afsk1200DemodBuilder {
 /// [`Afsk1200Demod::new`] for defaults.
 pub struct Afsk1200Demod {
     pre_emphasis: Option<PreEmphasis>,
-    correlator: Correlator,
+    disc: DiscriminatorImpl,
     clock: ClockRecovery,
     nrzi: NrziDecoder,
 }
@@ -152,9 +218,9 @@ impl Afsk1200Demod {
                 None => sample,
             };
 
-            let disc = self.correlator.process(filtered);
+            let disc_out = self.disc.process(filtered);
 
-            if let Some(symbol) = self.clock.push_sample(disc) {
+            if let Some(symbol) = self.clock.push_sample(disc_out) {
                 let bit = self.nrzi.decode(symbol);
                 bits.push(bit);
             }
