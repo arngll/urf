@@ -8,7 +8,7 @@ use std::path::Path;
 use hound::WavReader;
 use std::collections::HashSet;
 use twl2::hdlc::HdlcDecoder;
-use twmodem::g3ruh::{G3ruh9600Demod, G3ruh9600DemodBuilder};
+use twmodem::g3ruh::{G3ruh9600Demod, G3ruh9600DemodBuilder, TimingRecovery};
 
 const MAX_FRAME: usize = 4096;
 const CHUNK_SIZE: usize = 1024;
@@ -52,6 +52,15 @@ fn configs() -> Vec<DemodConfig> {
         DemodConfig {
             name: "phase-0.75",
             build: |sr| G3ruh9600DemodBuilder::new(sr).start_phase(0.75).build(),
+        },
+        // Mueller & Müller timing recovery.
+        DemodConfig {
+            name: "mm",
+            build: |sr| {
+                G3ruh9600DemodBuilder::new(sr)
+                    .timing(TimingRecovery::MuellerMuller)
+                    .build()
+            },
         },
     ]
 }

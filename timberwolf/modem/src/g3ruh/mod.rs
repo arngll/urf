@@ -14,11 +14,13 @@
 
 pub mod clock_recovery;
 pub mod descrambler;
+mod mueller_muller;
 mod polyphase;
 pub mod rrc_filter;
 pub mod tx;
 
 use descrambler::G3ruhDescrambler;
+use mueller_muller::MuellerMuller;
 use polyphase::PolyphaseInterpolator;
 
 use crate::nrzi::NrziDecoder;
@@ -36,6 +38,29 @@ pub(crate) const BAUD_RATE_9600: f32 = 9600.0;
 /// Default DPLL phase correction factor.
 const DEFAULT_DPLL_CORRECTION: f32 = 0.08;
 
+/// Timing recovery algorithm selection.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TimingRecovery {
+    /// Zero-crossing DPLL with polyphase 3x upsampling (default).
+    ZeroCrossing,
+    /// Mueller & Müller symbol-rate timing recovery.
+    MuellerMuller,
+}
+
+/// Internal timing recovery implementation.
+enum TimingImpl {
+    ZeroCrossing {
+        interp: PolyphaseInterpolator,
+        phase: f32,
+        phase_inc: f32,
+        last_sample: f32,
+        lpf_state: f32,
+        lpf_alpha: f32,
+        dpll_correction: f32,
+    },
+    MuellerMuller(MuellerMuller),
+}
+
 /// Default lowpass filter coefficient (tuned empirically, optimal 0.20-0.26).
 const DEFAULT_LPF_ALPHA: f32 = 0.25;
 
@@ -45,6 +70,7 @@ pub struct G3ruh9600DemodBuilder {
     dpll_correction: f32,
     lpf_alpha: f32,
     start_phase: f32,
+    timing: TimingRecovery,
 }
 
 impl G3ruh9600DemodBuilder {
@@ -55,6 +81,7 @@ impl G3ruh9600DemodBuilder {
             dpll_correction: DEFAULT_DPLL_CORRECTION,
             lpf_alpha: DEFAULT_LPF_ALPHA,
             start_phase: 0.0,
+            timing: TimingRecovery::ZeroCrossing,
         }
     }
 
@@ -76,17 +103,33 @@ impl G3ruh9600DemodBuilder {
         self
     }
 
+    /// Set the timing recovery algorithm.
+    pub fn timing(mut self, timing: TimingRecovery) -> Self {
+        self.timing = timing;
+        self
+    }
+
     /// Build the configured demodulator.
     pub fn build(self) -> G3ruh9600Demod {
-        let upsampled_rate = self.sample_rate * UPSAMPLE as f32;
+        let timing = match self.timing {
+            TimingRecovery::ZeroCrossing => {
+                let upsampled_rate = self.sample_rate * UPSAMPLE as f32;
+                TimingImpl::ZeroCrossing {
+                    interp: PolyphaseInterpolator::new(UPSAMPLE, INTERP_TAPS, self.sample_rate),
+                    phase: self.start_phase,
+                    phase_inc: BAUD_RATE_9600 / upsampled_rate,
+                    last_sample: 0.0,
+                    lpf_state: 0.0,
+                    lpf_alpha: self.lpf_alpha,
+                    dpll_correction: self.dpll_correction,
+                }
+            }
+            TimingRecovery::MuellerMuller => {
+                TimingImpl::MuellerMuller(MuellerMuller::new(self.sample_rate, BAUD_RATE_9600))
+            }
+        };
         G3ruh9600Demod {
-            interp: PolyphaseInterpolator::new(UPSAMPLE, INTERP_TAPS, self.sample_rate),
-            phase: self.start_phase,
-            phase_inc: BAUD_RATE_9600 / upsampled_rate,
-            last_sample: 0.0,
-            lpf_state: 0.0,
-            lpf_alpha: self.lpf_alpha,
-            dpll_correction: self.dpll_correction,
+            timing,
             nrzi: NrziDecoder::new(),
             descrambler: G3ruhDescrambler::new(),
         }
@@ -94,14 +137,7 @@ impl G3ruh9600DemodBuilder {
 }
 
 pub struct G3ruh9600Demod {
-    /// Polyphase interpolator for upsampling.
-    interp: PolyphaseInterpolator,
-    phase: f32,
-    phase_inc: f32,
-    last_sample: f32,
-    lpf_state: f32,
-    lpf_alpha: f32,
-    dpll_correction: f32,
+    timing: TimingImpl,
     nrzi: NrziDecoder,
     descrambler: G3ruhDescrambler,
 }
@@ -130,38 +166,57 @@ impl G3ruh9600Demod {
     /// means higher confidence in the bit decision.
     pub fn process_soft(&mut self, samples: &[f32]) -> Vec<(bool, f32)> {
         let mut bits = Vec::new();
-        let mut interp_out = [0.0f32; UPSAMPLE];
+        let nrzi = &mut self.nrzi;
+        let descrambler = &mut self.descrambler;
+
+        // Helper closure for NRZI + descramble.
+        let mut decode_symbol = |symbol: bool, confidence: f32| {
+            let nrzi_bit = nrzi.decode(symbol);
+            let data_bit = descrambler.descramble_bit(nrzi_bit);
+            bits.push((data_bit, confidence));
+        };
 
         for &sample in samples {
-            // Polyphase interpolation: one input → UPSAMPLE outputs.
-            self.interp.interpolate(sample, &mut interp_out);
+            match &mut self.timing {
+                TimingImpl::ZeroCrossing {
+                    interp,
+                    phase,
+                    phase_inc,
+                    last_sample,
+                    lpf_state,
+                    lpf_alpha,
+                    dpll_correction,
+                } => {
+                    let mut interp_out = [0.0f32; UPSAMPLE];
+                    interp.interpolate(sample, &mut interp_out);
 
-            for &s in &interp_out {
-                // Lowpass filter to reduce noise.
-                self.lpf_state += self.lpf_alpha * (s - self.lpf_state);
-                let filtered = self.lpf_state;
+                    for &s in &interp_out {
+                        *lpf_state += *lpf_alpha * (s - *lpf_state);
+                        let filtered = *lpf_state;
 
-                // Zero-crossing detection for DPLL phase adjustment.
-                let crossed = (self.last_sample >= 0.0) != (filtered >= 0.0);
-                self.last_sample = filtered;
+                        let crossed = (*last_sample >= 0.0) != (filtered >= 0.0);
+                        *last_sample = filtered;
 
-                if crossed {
-                    if self.phase < 0.5 {
-                        self.phase += self.phase * self.dpll_correction;
-                    } else {
-                        self.phase -= (1.0 - self.phase) * self.dpll_correction;
+                        if crossed {
+                            if *phase < 0.5 {
+                                *phase += *phase * *dpll_correction;
+                            } else {
+                                *phase -= (1.0 - *phase) * *dpll_correction;
+                            }
+                        }
+
+                        *phase += *phase_inc;
+
+                        if *phase >= 1.0 {
+                            *phase -= 1.0;
+                            decode_symbol(filtered >= 0.0, filtered.abs());
+                        }
                     }
                 }
-
-                self.phase += self.phase_inc;
-
-                if self.phase >= 1.0 {
-                    self.phase -= 1.0;
-                    let symbol = filtered >= 0.0;
-                    let confidence = filtered.abs();
-                    let nrzi_bit = self.nrzi.decode(symbol);
-                    let data_bit = self.descrambler.descramble_bit(nrzi_bit);
-                    bits.push((data_bit, confidence));
+                TimingImpl::MuellerMuller(mm) => {
+                    if let Some(symbol) = mm.push_sample(sample) {
+                        decode_symbol(symbol, sample.abs());
+                    }
                 }
             }
         }
