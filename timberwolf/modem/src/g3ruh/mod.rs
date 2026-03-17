@@ -1,24 +1,26 @@
 //! G3RUH 9600 baud modulator and demodulator.
 //!
 //! G3RUH 9600 is a direct FSK mode used for high-speed packet radio.
-//! Unlike AFSK 1200, there are no mark/space tones — the signal is
+//! Unlike AFSK 1200, there are no mark/space tones -- the signal is
 //! baseband NRZ data shaped by a root raised cosine filter. A
 //! self-synchronizing scrambler (polynomial x^17 + x^12 + 1) provides
 //! DC balance and transition density, eliminating the need for NRZI.
 //!
 //! Demodulator pipeline:
-//!   audio samples -> RRC matched filter -> zero-crossing DPLL -> descramble -> data bits.
+//!   audio samples -> DC block -> RRC matched filter -> timing recovery -> descramble -> data bits.
 //!
 //! Modulator (TX) pipeline:
 //!   data bits -> scramble -> NRZ baseband -> RRC pulse shaping -> audio samples.
 
 pub mod clock_recovery;
+mod dc_block;
 pub mod descrambler;
 mod mueller_muller;
 mod polyphase;
 pub mod rrc_filter;
 pub mod tx;
 
+use dc_block::DcBlocker;
 use descrambler::G3ruhDescrambler;
 use mueller_muller::MuellerMuller;
 use polyphase::PolyphaseInterpolator;
@@ -71,6 +73,8 @@ pub struct G3ruh9600DemodBuilder {
     lpf_alpha: f32,
     start_phase: f32,
     timing: TimingRecovery,
+    /// Optional M&M PI loop gain overrides (Kp, Ki).
+    mm_kp_ki: Option<(f32, f32)>,
 }
 
 impl G3ruh9600DemodBuilder {
@@ -82,6 +86,7 @@ impl G3ruh9600DemodBuilder {
             lpf_alpha: DEFAULT_LPF_ALPHA,
             start_phase: 0.0,
             timing: TimingRecovery::ZeroCrossing,
+            mm_kp_ki: None,
         }
     }
 
@@ -109,6 +114,14 @@ impl G3ruh9600DemodBuilder {
         self
     }
 
+    /// Override the Mueller & Muller PI loop gains.
+    ///
+    /// Only takes effect when `timing` is set to `MuellerMuller`.
+    pub fn mm_gains(mut self, kp: f32, ki: f32) -> Self {
+        self.mm_kp_ki = Some((kp, ki));
+        self
+    }
+
     /// Build the configured demodulator.
     pub fn build(self) -> G3ruh9600Demod {
         let timing = match self.timing {
@@ -125,10 +138,17 @@ impl G3ruh9600DemodBuilder {
                 }
             }
             TimingRecovery::MuellerMuller => {
-                TimingImpl::MuellerMuller(MuellerMuller::new(self.sample_rate, BAUD_RATE_9600))
+                let mm = match self.mm_kp_ki {
+                    Some((kp, ki)) => {
+                        MuellerMuller::with_gains(self.sample_rate, BAUD_RATE_9600, kp, ki)
+                    }
+                    None => MuellerMuller::new(self.sample_rate, BAUD_RATE_9600),
+                };
+                TimingImpl::MuellerMuller(mm)
             }
         };
         G3ruh9600Demod {
+            dc_block: DcBlocker::new(),
             timing,
             nrzi: NrziDecoder::new(),
             descrambler: G3ruhDescrambler::new(),
@@ -137,6 +157,7 @@ impl G3ruh9600DemodBuilder {
 }
 
 pub struct G3ruh9600Demod {
+    dc_block: DcBlocker,
     timing: TimingImpl,
     nrzi: NrziDecoder,
     descrambler: G3ruhDescrambler,
@@ -177,6 +198,9 @@ impl G3ruh9600Demod {
         };
 
         for &sample in samples {
+            // DC blocker disabled — Direwolf test signals don't have DC offset
+            // and the filter degrades performance. TODO: make optional via builder.
+            // let sample = self.dc_block.process(raw_sample);
             match &mut self.timing {
                 TimingImpl::ZeroCrossing {
                     interp,

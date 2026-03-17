@@ -53,12 +53,30 @@ fn configs() -> Vec<DemodConfig> {
             name: "phase-0.75",
             build: |sr| G3ruh9600DemodBuilder::new(sr).start_phase(0.75).build(),
         },
-        // Mueller & Müller timing recovery.
+        // Mueller & Müller timing recovery variants.
         DemodConfig {
             name: "mm",
             build: |sr| {
                 G3ruh9600DemodBuilder::new(sr)
                     .timing(TimingRecovery::MuellerMuller)
+                    .build()
+            },
+        },
+        DemodConfig {
+            name: "mm-slow",
+            build: |sr| {
+                G3ruh9600DemodBuilder::new(sr)
+                    .timing(TimingRecovery::MuellerMuller)
+                    .mm_gains(0.05, 0.0001)
+                    .build()
+            },
+        },
+        DemodConfig {
+            name: "mm-fast",
+            build: |sr| {
+                G3ruh9600DemodBuilder::new(sr)
+                    .timing(TimingRecovery::MuellerMuller)
+                    .mm_gains(0.15, 0.0003)
                     .build()
             },
         },

@@ -5,5 +5,6 @@
 //! l2 crate.
 
 pub mod afsk;
+pub(crate) mod dc_block;
 pub mod g3ruh;
 pub mod nrzi;

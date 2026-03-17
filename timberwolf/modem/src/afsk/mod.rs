@@ -2,7 +2,7 @@
 //!
 //! The demodulator pipeline is:
 //! audio samples → [optional pre-emphasis] → mark/space correlator
-//! → DPLL clock recovery → NRZI decode → data bits.
+//! → timing recovery (DPLL or Mueller & Müller) → NRZI decode → data bits.
 //!
 //! The modulator (TX) pipeline is:
 //! data bits → NRZI encode → continuous-phase sine synthesis → audio samples.
@@ -12,6 +12,7 @@ mod clock_recovery;
 mod correlator;
 mod discriminator;
 mod emphasis;
+mod mueller_muller;
 pub mod tx;
 
 use bandpass::BiquadBandpass;
@@ -19,6 +20,7 @@ use clock_recovery::ClockRecovery;
 use correlator::Correlator;
 use discriminator::Discriminator;
 use emphasis::PreEmphasis;
+use mueller_muller::AfskMuellerMuller;
 
 use crate::nrzi::NrziDecoder;
 
@@ -48,6 +50,9 @@ pub enum DiscriminatorType {
     /// Bandpass + envelope detection. Different error characteristics;
     /// useful as a diversity demod alongside Correlator.
     Envelope,
+    /// Correlator for frequency discrimination with Mueller & Müller
+    /// timing recovery instead of the DPLL.
+    CorrelatorMM,
 }
 
 /// Internal discriminator that dispatches to the selected implementation.
@@ -58,9 +63,20 @@ enum DiscriminatorImpl {
         space_filter: BiquadBandpass,
         disc: Discriminator,
     },
+    /// Correlator + Mueller & Müller: the correlator provides the
+    /// soft signal and M&M handles timing recovery internally.
+    CorrelatorMM {
+        correlator: Correlator,
+        mm: AfskMuellerMuller,
+    },
 }
 
 impl DiscriminatorImpl {
+    /// Feed one sample through the discriminator. Returns the soft
+    /// discriminator output (positive = mark, negative = space).
+    ///
+    /// For `CorrelatorMM` this returns the raw correlator output on
+    /// every sample; timing recovery is handled separately.
     fn process(&mut self, sample: f32) -> f32 {
         match self {
             Self::Correlator(c) => c.process(sample),
@@ -73,6 +89,7 @@ impl DiscriminatorImpl {
                 let space = space_filter.process(sample);
                 disc.decide(mark, space)
             }
+            Self::CorrelatorMM { correlator, .. } => correlator.process(sample),
         }
     }
 }
@@ -153,6 +170,8 @@ impl Afsk1200DemodBuilder {
 
     /// Build the configured demodulator.
     pub fn build(self) -> Afsk1200Demod {
+        let uses_mm = self.discriminator_type == DiscriminatorType::CorrelatorMM;
+
         let disc = match self.discriminator_type {
             DiscriminatorType::Correlator => {
                 let corr = match self.window_len {
@@ -166,9 +185,28 @@ impl Afsk1200DemodBuilder {
                 space_filter: BiquadBandpass::new(SPACE_FREQ, self.q_factor, self.sample_rate),
                 disc: Discriminator::new(self.sample_rate),
             },
+            DiscriminatorType::CorrelatorMM => {
+                let correlator = match self.window_len {
+                    Some(len) => Correlator::with_window(self.sample_rate, len),
+                    None => Correlator::new(self.sample_rate),
+                };
+                let mm = AfskMuellerMuller::new(self.sample_rate, BAUD_RATE);
+                DiscriminatorImpl::CorrelatorMM { correlator, mm }
+            }
         };
-        let clock =
-            ClockRecovery::with_correction(self.sample_rate, BAUD_RATE, self.phase_correction);
+
+        // DPLL clock is only used by Correlator and Envelope modes.
+        // For CorrelatorMM the M&M handles timing recovery internally.
+        let clock = if uses_mm {
+            None
+        } else {
+            Some(ClockRecovery::with_correction(
+                self.sample_rate,
+                BAUD_RATE,
+                self.phase_correction,
+            ))
+        };
+
         let pre_emphasis = if self.pre_emphasis {
             Some(PreEmphasis::new(self.sample_rate))
         } else {
@@ -195,7 +233,8 @@ impl Afsk1200DemodBuilder {
 pub struct Afsk1200Demod {
     pre_emphasis: Option<PreEmphasis>,
     disc: DiscriminatorImpl,
-    clock: ClockRecovery,
+    /// DPLL clock recovery — `None` when using `CorrelatorMM` (M&M handles timing).
+    clock: Option<ClockRecovery>,
     nrzi: NrziDecoder,
 }
 
@@ -210,6 +249,18 @@ impl Afsk1200Demod {
     /// Samples should be normalized to the range -1.0 to 1.0.
     /// Returns bits after NRZI decoding.
     pub fn process(&mut self, samples: &[f32]) -> Vec<bool> {
+        self.process_soft(samples)
+            .into_iter()
+            .map(|(bit, _)| bit)
+            .collect()
+    }
+
+    /// Process samples and return soft-decision bits.
+    ///
+    /// Each element is `(bit_decision, confidence)` where confidence is the
+    /// absolute value of the correlator output at the decision point. Higher
+    /// values indicate greater certainty in the bit decision.
+    pub fn process_soft(&mut self, samples: &[f32]) -> Vec<(bool, f32)> {
         let mut bits = Vec::new();
 
         for &sample in samples {
@@ -220,9 +271,19 @@ impl Afsk1200Demod {
 
             let disc_out = self.disc.process(filtered);
 
-            if let Some(symbol) = self.clock.push_sample(disc_out) {
-                let bit = self.nrzi.decode(symbol);
-                bits.push(bit);
+            // Recover symbol timing — either via M&M (embedded in the
+            // CorrelatorMM discriminator) or via the external DPLL.
+            let symbol = if let DiscriminatorImpl::CorrelatorMM { mm, .. } = &mut self.disc {
+                mm.push_sample(disc_out)
+            } else if let Some(clock) = &mut self.clock {
+                clock.push_sample(disc_out)
+            } else {
+                unreachable!()
+            };
+
+            if let Some(sym) = symbol {
+                let bit = self.nrzi.decode(sym);
+                bits.push((bit, disc_out.abs()));
             }
         }
 
