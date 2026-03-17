@@ -28,50 +28,82 @@ const UPSAMPLE: usize = 3;
 /// Baud rate for G3RUH 9600.
 pub(crate) const BAUD_RATE_9600: f32 = 9600.0;
 
-/// DPLL phase correction factor for the upsampled signal.
-const DPLL_CORRECTION: f32 = 0.08;
+/// Default DPLL phase correction factor.
+const DEFAULT_DPLL_CORRECTION: f32 = 0.08;
 
-/// G3RUH 9600 baud demodulator.
-///
-/// Recovers data bits from audio samples containing G3RUH 9600 baseband
-/// signal. Upsamples 3x via linear interpolation for DPLL resolution,
-/// then uses zero-crossing DPLL with mid-symbol sampling, NRZI decoding,
-/// and G3RUH descrambling.
-///
-/// Construct with [`G3ruh9600Demod::new`] for defaults.
-/// Single-pole IIR lowpass coefficient (tuned empirically, optimal 0.20-0.26).
-const LPF_ALPHA: f32 = 0.25;
+/// Default lowpass filter coefficient (tuned empirically, optimal 0.20-0.26).
+const DEFAULT_LPF_ALPHA: f32 = 0.25;
 
-pub struct G3ruh9600Demod {
-    /// Phase accumulator (0.0 to 1.0 = one bit period at upsampled rate).
-    phase: f32,
-    /// Phase increment per upsampled sample.
-    phase_inc: f32,
-    /// Previous filtered sample for zero-crossing detection.
-    last_sample: f32,
-    /// Previous input sample for linear interpolation.
-    prev_input: f32,
-    /// Single-pole IIR lowpass state.
-    lpf_state: f32,
-    /// NRZI decoder (G3RUH uses NRZI in addition to scrambling).
-    nrzi: NrziDecoder,
-    /// G3RUH descrambler.
-    descrambler: G3ruhDescrambler,
+/// Builder for configuring a G3RUH 9600 demodulator.
+pub struct G3ruh9600DemodBuilder {
+    sample_rate: f32,
+    dpll_correction: f32,
+    lpf_alpha: f32,
+    start_phase: f32,
 }
 
-impl G3ruh9600Demod {
-    /// Create a new G3RUH 9600 demodulator for the given sample rate.
+impl G3ruh9600DemodBuilder {
+    /// Start building a demodulator for the given sample rate.
     pub fn new(sample_rate: f32) -> Self {
-        let upsampled_rate = sample_rate * UPSAMPLE as f32;
         Self {
-            phase: 0.0,
+            sample_rate,
+            dpll_correction: DEFAULT_DPLL_CORRECTION,
+            lpf_alpha: DEFAULT_LPF_ALPHA,
+            start_phase: 0.0,
+        }
+    }
+
+    /// Set the DPLL phase correction factor.
+    pub fn dpll_correction(mut self, correction: f32) -> Self {
+        self.dpll_correction = correction;
+        self
+    }
+
+    /// Set the lowpass filter coefficient.
+    pub fn lpf_alpha(mut self, alpha: f32) -> Self {
+        self.lpf_alpha = alpha;
+        self
+    }
+
+    /// Set the initial DPLL phase (0.0 to 1.0).
+    pub fn start_phase(mut self, phase: f32) -> Self {
+        self.start_phase = phase;
+        self
+    }
+
+    /// Build the configured demodulator.
+    pub fn build(self) -> G3ruh9600Demod {
+        let upsampled_rate = self.sample_rate * UPSAMPLE as f32;
+        G3ruh9600Demod {
+            phase: self.start_phase,
             phase_inc: BAUD_RATE_9600 / upsampled_rate,
             last_sample: 0.0,
             prev_input: 0.0,
             lpf_state: 0.0,
+            lpf_alpha: self.lpf_alpha,
+            dpll_correction: self.dpll_correction,
             nrzi: NrziDecoder::new(),
             descrambler: G3ruhDescrambler::new(),
         }
+    }
+}
+
+pub struct G3ruh9600Demod {
+    phase: f32,
+    phase_inc: f32,
+    last_sample: f32,
+    prev_input: f32,
+    lpf_state: f32,
+    lpf_alpha: f32,
+    dpll_correction: f32,
+    nrzi: NrziDecoder,
+    descrambler: G3ruhDescrambler,
+}
+
+impl G3ruh9600Demod {
+    /// Create a new G3RUH 9600 demodulator with default settings.
+    pub fn new(sample_rate: f32) -> Self {
+        G3ruh9600DemodBuilder::new(sample_rate).build()
     }
 
     /// Process a buffer of audio samples and return recovered data bits.
@@ -86,8 +118,8 @@ impl G3ruh9600Demod {
                 let t = (u + 1) as f32 / UPSAMPLE as f32;
                 let interp = self.prev_input + (sample - self.prev_input) * t;
 
-                // Lowpass filter to reduce noise above Nyquist/2 = 4800 Hz.
-                self.lpf_state += LPF_ALPHA * (interp - self.lpf_state);
+                // Lowpass filter to reduce noise.
+                self.lpf_state += self.lpf_alpha * (interp - self.lpf_state);
                 let filtered = self.lpf_state;
 
                 // Zero-crossing detection for DPLL phase adjustment.
@@ -97,9 +129,9 @@ impl G3ruh9600Demod {
                 if crossed {
                     // Nudge phase: crossings should be at bit boundaries (phase ≈ 0.0).
                     if self.phase < 0.5 {
-                        self.phase += self.phase * DPLL_CORRECTION;
+                        self.phase += self.phase * self.dpll_correction;
                     } else {
-                        self.phase -= (1.0 - self.phase) * DPLL_CORRECTION;
+                        self.phase -= (1.0 - self.phase) * self.dpll_correction;
                     }
                 }
 

@@ -6,11 +6,72 @@ use std::env;
 use std::path::Path;
 
 use hound::WavReader;
+use std::collections::HashSet;
 use twl2::hdlc::HdlcDecoder;
-use twmodem::g3ruh::G3ruh9600Demod;
+use twmodem::g3ruh::{G3ruh9600Demod, G3ruh9600DemodBuilder};
 
 const MAX_FRAME: usize = 4096;
 const CHUNK_SIZE: usize = 1024;
+
+struct DemodConfig {
+    name: &'static str,
+    build: fn(f32) -> G3ruh9600Demod,
+}
+
+fn configs() -> Vec<DemodConfig> {
+    vec![
+        DemodConfig {
+            name: "default",
+            build: |sr| G3ruh9600DemodBuilder::new(sr).build(),
+        },
+        DemodConfig {
+            name: "slow-dpll",
+            build: |sr| G3ruh9600DemodBuilder::new(sr).dpll_correction(0.03).build(),
+        },
+        DemodConfig {
+            name: "fast-dpll",
+            build: |sr| G3ruh9600DemodBuilder::new(sr).dpll_correction(0.12).build(),
+        },
+        DemodConfig {
+            name: "narrow-lpf",
+            build: |sr| G3ruh9600DemodBuilder::new(sr).lpf_alpha(0.18).build(),
+        },
+        DemodConfig {
+            name: "wide-lpf",
+            build: |sr| G3ruh9600DemodBuilder::new(sr).lpf_alpha(0.35).build(),
+        },
+        // Phase offset diversity.
+        DemodConfig {
+            name: "phase-0.25",
+            build: |sr| G3ruh9600DemodBuilder::new(sr).start_phase(0.25).build(),
+        },
+        DemodConfig {
+            name: "phase-0.50",
+            build: |sr| G3ruh9600DemodBuilder::new(sr).start_phase(0.50).build(),
+        },
+        DemodConfig {
+            name: "phase-0.75",
+            build: |sr| G3ruh9600DemodBuilder::new(sr).start_phase(0.75).build(),
+        },
+    ]
+}
+
+fn decode_frames(demod: &mut G3ruh9600Demod, samples: &[f32]) -> Vec<Vec<u8>> {
+    let mut hdlc = HdlcDecoder::new();
+    let mut buf = [0u8; MAX_FRAME];
+    let mut frames = Vec::new();
+
+    for chunk in samples.chunks(CHUNK_SIZE) {
+        for bit in demod.process(chunk) {
+            match hdlc.push_bit(bit, &mut buf) {
+                Ok(Some(f)) => frames.push(f.to_vec()),
+                Ok(None) => {}
+                Err(_) => hdlc = HdlcDecoder::new(),
+            }
+        }
+    }
+    frames
+}
 
 fn decode_wav(path: &Path) -> Result<serde_json::Value, String> {
     let reader = WavReader::open(path).map_err(|e| format!("{e}"))?;
@@ -30,23 +91,20 @@ fn decode_wav(path: &Path) -> Result<serde_json::Value, String> {
         })
         .collect::<Result<Vec<_>, _>>()?;
 
-    let mut demod = G3ruh9600Demod::new(sample_rate);
-    let mut hdlc = HdlcDecoder::new();
-    let mut buf = [0u8; MAX_FRAME];
-    let mut frames_decoded = 0u32;
-    let mut total_bits = 0u64;
+    let mut all_unique: HashSet<Vec<u8>> = HashSet::new();
+    let mut per_config = Vec::new();
 
-    for chunk in samples.chunks(CHUNK_SIZE) {
-        let bits = demod.process(chunk);
-        total_bits += bits.len() as u64;
+    for cfg in configs() {
+        let mut demod = (cfg.build)(sample_rate);
+        let frames = decode_frames(&mut demod, &samples);
+        let unique: HashSet<Vec<u8>> = frames.iter().cloned().collect();
+        all_unique.extend(unique.clone());
 
-        for bit in bits {
-            match hdlc.push_bit(bit, &mut buf) {
-                Ok(Some(_)) => frames_decoded += 1,
-                Ok(None) => {}
-                Err(_) => hdlc = HdlcDecoder::new(),
-            }
-        }
+        per_config.push(serde_json::json!({
+            "config": cfg.name,
+            "frames": frames.len(),
+            "unique": unique.len(),
+        }));
     }
 
     Ok(serde_json::json!({
@@ -54,8 +112,8 @@ fn decode_wav(path: &Path) -> Result<serde_json::Value, String> {
         "sample_rate": spec.sample_rate,
         "samples": samples.len(),
         "duration_secs": samples.len() as f64 / sample_rate as f64,
-        "total_bits": total_bits,
-        "frames_decoded": frames_decoded,
+        "combined_unique_frames": all_unique.len(),
+        "configs": per_config,
     }))
 }
 
