@@ -1,0 +1,168 @@
+//! Chase decoder: soft-decision error correction for HDLC frames.
+//!
+//! When an HDLC frame fails FCS, flips the least-confident bits in the
+//! assembled frame bytes and retries FCS. This recovers frames with
+//! 1-3 bit errors at low-confidence positions.
+//!
+//! Works at the byte level (after HDLC destuffing), not the bit level.
+
+use bytes::Bytes;
+
+use crate::fcs::{check_hdlc_fcs, reverse_bits};
+
+/// Maximum number of bit positions to try flipping.
+const MAX_CHASE_BITS: usize = 3;
+
+/// Attempt to correct a frame that failed FCS validation.
+///
+/// `frame_with_fcs` is the assembled bytes (after HDLC destuffing and
+/// bit-reversal) including the 2-byte FCS. `soft_magnitudes` are the
+/// confidence values for each bit in order (MSB-first per assembled byte,
+/// matching the HDLC decoder's assembly order), length should be
+/// `frame_with_fcs.len() * 8`.
+///
+/// Returns `Some(frame_bytes)` (without FCS) if correction succeeds.
+pub fn chase_correct(frame_with_fcs: &mut [u8], soft_magnitudes: &[f32]) -> Option<Bytes> {
+    let total_bits = frame_with_fcs.len() * 8;
+    if soft_magnitudes.len() < total_bits || frame_with_fcs.len() < 3 {
+        return None;
+    }
+
+    // Already valid?
+    if check_hdlc_fcs(frame_with_fcs) {
+        let frame_len = frame_with_fcs.len() - 2;
+        return Some(Bytes::copy_from_slice(&frame_with_fcs[..frame_len]));
+    }
+
+    // Find the K least-confident bit positions.
+    let mut indexed: Vec<(usize, f32)> = soft_magnitudes[..total_bits]
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| (i, c))
+        .collect();
+    indexed.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+
+    let k = MAX_CHASE_BITS.min(indexed.len());
+    let weak_positions: Vec<usize> = indexed[..k].iter().map(|&(i, _)| i).collect();
+
+    // Try all 2^k - 1 non-trivial combinations.
+    for mask in 1..(1u32 << k) {
+        // Flip bits.
+        for (j, &pos) in weak_positions.iter().enumerate() {
+            if mask & (1 << j) != 0 {
+                let byte_idx = pos / 8;
+                let bit_idx = 7 - (pos % 8); // MSB-first within byte
+                frame_with_fcs[byte_idx] ^= 1 << bit_idx;
+            }
+        }
+
+        // Check FCS.
+        if check_hdlc_fcs(frame_with_fcs) {
+            let frame_len = frame_with_fcs.len() - 2;
+            return Some(Bytes::copy_from_slice(&frame_with_fcs[..frame_len]));
+        }
+
+        // Undo flips for next iteration.
+        for (j, &pos) in weak_positions.iter().enumerate() {
+            if mask & (1 << j) != 0 {
+                let byte_idx = pos / 8;
+                let bit_idx = 7 - (pos % 8);
+                frame_with_fcs[byte_idx] ^= 1 << bit_idx;
+            }
+        }
+    }
+
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fcs::crc16_hdlc;
+
+    /// Build a frame with valid FCS appended.
+    fn make_frame_with_fcs(payload: &[u8]) -> Vec<u8> {
+        let mut frame = payload.to_vec();
+        let crc = crc16_hdlc(payload);
+        frame.push(crc as u8);
+        frame.push((crc >> 8) as u8);
+        frame
+    }
+
+    #[test]
+    fn already_valid_passes_through() {
+        let mut frame = make_frame_with_fcs(&[0xAA; 20]);
+        let soft = vec![1.0f32; frame.len() * 8];
+        let result = chase_correct(&mut frame, &soft);
+        assert!(result.is_some());
+        assert_eq!(result.unwrap().as_ref(), &[0xAA; 20]);
+    }
+
+    #[test]
+    fn corrects_single_bit_error() {
+        let original = vec![0xAA; 20];
+        let mut frame = make_frame_with_fcs(&original);
+        let total_bits = frame.len() * 8;
+
+        // Flip bit 42 in the frame data.
+        let flip_pos = 42;
+        let byte_idx = flip_pos / 8;
+        let bit_idx = 7 - (flip_pos % 8);
+        frame[byte_idx] ^= 1 << bit_idx;
+
+        // Soft magnitudes: the flipped bit has low confidence.
+        let mut soft = vec![1.0f32; total_bits];
+        soft[flip_pos] = 0.01;
+
+        let result = chase_correct(&mut frame, &soft);
+        assert!(result.is_some(), "Should correct single-bit error");
+        assert_eq!(result.unwrap().as_ref(), &original[..]);
+    }
+
+    #[test]
+    fn corrects_two_bit_errors() {
+        let original = vec![0x55; 25];
+        let mut frame = make_frame_with_fcs(&original);
+        let total_bits = frame.len() * 8;
+
+        // Flip two bits.
+        let flip1 = 10;
+        let flip2 = 80;
+        frame[flip1 / 8] ^= 1 << (7 - flip1 % 8);
+        frame[flip2 / 8] ^= 1 << (7 - flip2 % 8);
+
+        let mut soft = vec![1.0f32; total_bits];
+        soft[flip1] = 0.02;
+        soft[flip2] = 0.03;
+
+        let result = chase_correct(&mut frame, &soft);
+        assert!(result.is_some(), "Should correct two-bit error");
+        assert_eq!(result.unwrap().as_ref(), &original[..]);
+    }
+
+    #[test]
+    fn fails_on_high_confidence_errors() {
+        let original = vec![0xAA; 20];
+        let mut frame = make_frame_with_fcs(&original);
+        let total_bits = frame.len() * 8;
+
+        // Flip a bit but mark it HIGH confidence.
+        let flip_pos = 42;
+        frame[flip_pos / 8] ^= 1 << (7 - flip_pos % 8);
+
+        // All high confidence — chase won't try the right position.
+        let soft = vec![1.0f32; total_bits];
+
+        let result = chase_correct(&mut frame, &soft);
+        // May or may not correct depending on whether another low bit
+        // happens to coincide. With all 1.0, the "weakest" are arbitrary.
+        // The point is: if the error is NOT in the weakest K bits, it fails.
+        // With all equal confidence, it picks the first K indices, which
+        // may not include position 42.
+        if result.is_some() {
+            // Got lucky — position 42 was in the first K indices (0,1,2).
+            // This shouldn't happen for position 42.
+            assert!(flip_pos < MAX_CHASE_BITS, "Unexpected correction");
+        }
+    }
+}

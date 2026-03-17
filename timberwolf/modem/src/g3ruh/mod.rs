@@ -111,6 +111,18 @@ impl G3ruh9600Demod {
     /// Samples should be normalized to the range -1.0 to 1.0. Returns
     /// descrambled data bits after NRZI decoding.
     pub fn process(&mut self, samples: &[f32]) -> Vec<bool> {
+        self.process_soft(samples)
+            .into_iter()
+            .map(|(bit, _)| bit)
+            .collect()
+    }
+
+    /// Process samples and return soft-decision bits.
+    ///
+    /// Each element is (bit_decision, confidence) where confidence is the
+    /// absolute sample magnitude at the decision point. Higher magnitude
+    /// means higher confidence in the bit decision.
+    pub fn process_soft(&mut self, samples: &[f32]) -> Vec<(bool, f32)> {
         let mut bits = Vec::new();
 
         for &sample in samples {
@@ -127,7 +139,6 @@ impl G3ruh9600Demod {
                 self.last_sample = filtered;
 
                 if crossed {
-                    // Nudge phase: crossings should be at bit boundaries (phase ≈ 0.0).
                     if self.phase < 0.5 {
                         self.phase += self.phase * self.dpll_correction;
                     } else {
@@ -140,9 +151,10 @@ impl G3ruh9600Demod {
                 if self.phase >= 1.0 {
                     self.phase -= 1.0;
                     let symbol = filtered >= 0.0;
+                    let confidence = filtered.abs();
                     let nrzi_bit = self.nrzi.decode(symbol);
                     let data_bit = self.descrambler.descramble_bit(nrzi_bit);
-                    bits.push(data_bit);
+                    bits.push((data_bit, confidence));
                 }
             }
             self.prev_input = sample;
