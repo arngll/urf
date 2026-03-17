@@ -59,6 +59,32 @@ impl Afsk1200Tx {
 
         output
     }
+
+    /// Encode pre-NRZI symbols directly into audio samples.
+    ///
+    /// Use this when the input is already NRZI-encoded (e.g., HDLC bit
+    /// stream that should be transmitted as-is). `true` = mark (1200 Hz),
+    /// `false` = space (2200 Hz). Phase continuity is maintained.
+    pub fn encode_symbols(&mut self, symbols: &[bool]) -> Vec<f32> {
+        let total_samples = (symbols.len() as f32 * self.samples_per_bit).ceil() as usize;
+        let mut output = Vec::with_capacity(total_samples);
+
+        for &symbol in symbols {
+            let freq = if symbol { MARK_FREQ } else { SPACE_FREQ };
+            let phase_inc = 2.0 * PI * freq / self.sample_rate;
+
+            let num_samples = self.samples_per_bit.round() as usize;
+            for _ in 0..num_samples {
+                output.push(self.phase.sin());
+                self.phase += phase_inc;
+                if self.phase >= 2.0 * PI {
+                    self.phase -= 2.0 * PI;
+                }
+            }
+        }
+
+        output
+    }
 }
 
 #[cfg(test)]
