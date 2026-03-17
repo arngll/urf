@@ -8,3 +8,4 @@ pub mod afsk;
 pub(crate) mod dc_block;
 pub mod g3ruh;
 pub mod nrzi;
+pub mod pipeline;

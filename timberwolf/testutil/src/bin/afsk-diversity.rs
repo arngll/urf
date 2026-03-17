@@ -80,6 +80,20 @@ fn all_configs() -> Vec<DemodConfig> {
                     .build()
             },
         },
+        DemodConfig {
+            name: "flat-agc",
+            build: |sr| Afsk1200DemodBuilder::new(sr).agc(true).build(),
+        },
+        DemodConfig {
+            name: "flat-wide-agc",
+            build: |sr| {
+                let w = ((sr / 1200.0) * 1.5) as usize;
+                Afsk1200DemodBuilder::new(sr)
+                    .window_len(w)
+                    .agc(true)
+                    .build()
+            },
+        },
     ]
 }
 

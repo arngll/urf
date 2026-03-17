@@ -8,10 +8,10 @@
 //! data bits → NRZI encode → continuous-phase sine synthesis → audio samples.
 
 mod bandpass;
-mod clock_recovery;
-mod correlator;
+pub(crate) mod clock_recovery;
+pub(crate) mod correlator;
 mod discriminator;
-mod emphasis;
+pub(crate) mod emphasis;
 mod mueller_muller;
 pub mod tx;
 
