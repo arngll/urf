@@ -45,20 +45,21 @@ impl RrcFilter {
 
     /// Process one input sample through the filter.
     pub fn process(&mut self, sample: f32) -> f32 {
-        // Write new sample into the delay line.
         self.delay[self.pos] = sample;
+        self.pos = (self.pos + 1) % self.coeffs.len();
 
-        // Convolve: sum of coefficients * delay line samples.
-        let len = self.coeffs.len();
+        // Split delay into contiguous slices for vectorizable dot product.
+        let (tail, head) = self.delay.split_at(self.pos);
+        let head_len = head.len();
+        let coeffs = &self.coeffs;
+
         let mut acc = 0.0_f32;
-        for i in 0..len {
-            // Read from the delay line in reverse order relative to the write
-            // position so that coeffs[0] multiplies the oldest sample.
-            let idx = (self.pos + 1 + i) % len;
-            acc += self.coeffs[i] * self.delay[idx];
+        for k in 0..head_len {
+            acc += coeffs[k] * head[k];
         }
-
-        self.pos = (self.pos + 1) % len;
+        for k in 0..tail.len() {
+            acc += coeffs[head_len + k] * tail[k];
+        }
         acc
     }
 

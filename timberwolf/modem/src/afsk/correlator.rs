@@ -72,22 +72,37 @@ impl Correlator {
         self.buf[self.pos] = sample;
         self.pos = (self.pos + 1) % self.window_len;
 
-        // Correlate against mark and space references.
+        // The circular buffer starting at self.pos wraps around.
+        // Split into two contiguous slices for vectorizable dot products.
+        let (tail, head) = self.buf.split_at(self.pos);
+        // head = buf[pos..window_len], tail = buf[0..pos]
+        // Concatenated: head ++ tail = the window in oldest-first order.
+        let head_len = head.len();
+
         let mut mark_i = 0.0_f32;
         let mut mark_q = 0.0_f32;
         let mut space_i = 0.0_f32;
         let mut space_q = 0.0_f32;
 
-        for k in 0..self.window_len {
-            let idx = (self.pos + k) % self.window_len;
-            let s = self.buf[idx];
+        // First contiguous chunk: buf[pos..window_len] with coeffs[0..head_len].
+        for k in 0..head_len {
+            let s = head[k];
             mark_i += s * self.mark_cos[k];
             mark_q += s * self.mark_sin[k];
             space_i += s * self.space_cos[k];
             space_q += s * self.space_sin[k];
         }
 
-        // Magnitude squared of each correlation.
+        // Second contiguous chunk: buf[0..pos] with coeffs[head_len..].
+        for k in 0..tail.len() {
+            let s = tail[k];
+            let j = head_len + k;
+            mark_i += s * self.mark_cos[j];
+            mark_q += s * self.mark_sin[j];
+            space_i += s * self.space_cos[j];
+            space_q += s * self.space_sin[j];
+        }
+
         let mark_mag = mark_i * mark_i + mark_q * mark_q;
         let space_mag = space_i * space_i + space_q * space_q;
 

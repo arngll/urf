@@ -44,18 +44,16 @@ impl PolyphaseInterpolator {
         let prototype = windowed_sinc_lowpass(num_taps, cutoff_normalized);
 
         // Polyphase decomposition: sub-filter k gets every L-th coefficient
-        // starting at offset k. Normalize each sub-filter for unity DC gain.
+        // starting at offset k. Coefficients are reversed so that a forward
+        // dot product with an oldest-first delay line is correct.
         let mut sub_filters = Vec::with_capacity(factor);
         for phase in 0..factor {
-            let sub: Vec<f32> = (0..sub_len)
+            let mut sub: Vec<f32> = (0..sub_len)
                 .map(|n| prototype[phase + n * factor])
                 .collect();
+            sub.reverse();
             sub_filters.push(sub);
         }
-
-        // Note: sub-filters are NOT individually normalized. Per-sub-filter
-        // normalization destroys the frequency response and degrades demod
-        // performance. The slicer only cares about polarity, not magnitude.
 
         Self {
             factor,
@@ -73,19 +71,32 @@ impl PolyphaseInterpolator {
         // Push sample into delay line.
         self.delay[self.pos] = sample;
 
-        // Compute each polyphase output.
+        // Advance write position (before computing, so pos points past newest).
+        self.pos = (self.pos + 1) % self.sub_len;
+
+        // Split delay into two contiguous slices for vectorizable dot products.
+        // After incrementing pos, delay[pos..] is oldest, delay[..pos] is newest.
+        // Original code paired sub[0] with newest (delay[pos-1]),
+        // sub[sub_len-1] with oldest (delay[pos]).
+        // We read oldest-first: head=delay[pos..], tail=delay[..pos].
+        // So we pair sub in REVERSE with oldest-first data.
+        // delay[pos..] = oldest samples, delay[..pos] = newest.
+        // Sub-filters are pre-reversed: sub[0] pairs with oldest.
+        let (tail, head) = self.delay.split_at(self.pos);
+        let head_len = head.len();
+
         for phase in 0..self.factor {
             let sub = &self.sub_filters[phase];
             let mut acc = 0.0_f32;
-            for tap in 0..self.sub_len {
-                // Read delay line in reverse order from current position.
-                let idx = (self.pos + self.sub_len - tap) % self.sub_len;
-                acc += sub[tap] * self.delay[idx];
+
+            for k in 0..head_len {
+                acc += sub[k] * head[k];
+            }
+            for k in 0..tail.len() {
+                acc += sub[head_len + k] * tail[k];
             }
             output[phase] = acc;
         }
-
-        self.pos = (self.pos + 1) % self.sub_len;
     }
 
     /// Upsampling factor.
