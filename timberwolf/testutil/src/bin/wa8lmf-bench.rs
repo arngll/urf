@@ -96,6 +96,34 @@ fn configs() -> Vec<DemodConfig> {
                     .build()
             },
         },
+        // DC block + AGC variants.
+        DemodConfig {
+            name: "flat-dcblock",
+            build: |sr| Afsk1200DemodBuilder::new(sr).dc_block(true).build(),
+        },
+        DemodConfig {
+            name: "flat-agc",
+            build: |sr| Afsk1200DemodBuilder::new(sr).agc(true).build(),
+        },
+        DemodConfig {
+            name: "flat-dc-agc",
+            build: |sr| {
+                Afsk1200DemodBuilder::new(sr)
+                    .dc_block(true)
+                    .agc(true)
+                    .build()
+            },
+        },
+        DemodConfig {
+            name: "deemph-dc-agc",
+            build: |sr| {
+                Afsk1200DemodBuilder::new(sr)
+                    .pre_emphasis(true)
+                    .dc_block(true)
+                    .agc(true)
+                    .build()
+            },
+        },
         // M&M timing recovery (correlator + M&M instead of DPLL).
         DemodConfig {
             name: "mm-flat",

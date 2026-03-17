@@ -22,6 +22,7 @@ use discriminator::Discriminator;
 use emphasis::PreEmphasis;
 use mueller_muller::AfskMuellerMuller;
 
+use crate::dc_block::{Agc, DcBlocker};
 use crate::nrzi::NrziDecoder;
 
 /// Mark tone frequency (Hz) — binary 1.
@@ -112,6 +113,8 @@ pub struct Afsk1200DemodBuilder {
     window_len: Option<usize>,
     discriminator_type: DiscriminatorType,
     q_factor: f32,
+    dc_block: bool,
+    agc: bool,
 }
 
 impl Afsk1200DemodBuilder {
@@ -124,6 +127,8 @@ impl Afsk1200DemodBuilder {
             window_len: None,
             discriminator_type: DiscriminatorType::Correlator,
             q_factor: DEFAULT_Q,
+            dc_block: false,
+            agc: false,
         }
     }
 
@@ -165,6 +170,18 @@ impl Afsk1200DemodBuilder {
     /// Set the Q factor for bandpass filters (Envelope discriminator only).
     pub fn q_factor(mut self, q: f32) -> Self {
         self.q_factor = q;
+        self
+    }
+
+    /// Enable DC-blocking highpass filter on input audio.
+    pub fn dc_block(mut self, enable: bool) -> Self {
+        self.dc_block = enable;
+        self
+    }
+
+    /// Enable AGC (automatic gain control) on input audio.
+    pub fn agc(mut self, enable: bool) -> Self {
+        self.agc = enable;
         self
     }
 
@@ -213,7 +230,21 @@ impl Afsk1200DemodBuilder {
             None
         };
 
+        let dc_blocker = if self.dc_block {
+            Some(DcBlocker::new(0.998))
+        } else {
+            None
+        };
+        let agc = if self.agc {
+            // Attack=100 samples (~2ms), release=2000 samples (~42ms) at 48kHz.
+            Some(Agc::new(0.5, 100.0, 2000.0))
+        } else {
+            None
+        };
+
         Afsk1200Demod {
+            dc_blocker,
+            agc,
             pre_emphasis,
             disc,
             clock,
@@ -223,17 +254,11 @@ impl Afsk1200DemodBuilder {
 }
 
 /// AFSK 1200 demodulator.
-///
-/// Recovers data bits from audio samples containing AFSK 1200 tones.
-/// Uses a correlation-based discriminator (matched filter) for robust
-/// tone detection on real-world signals.
-///
-/// Construct with [`Afsk1200DemodBuilder`] for full control, or use
-/// [`Afsk1200Demod::new`] for defaults.
 pub struct Afsk1200Demod {
+    dc_blocker: Option<DcBlocker>,
+    agc: Option<Agc>,
     pre_emphasis: Option<PreEmphasis>,
     disc: DiscriminatorImpl,
-    /// DPLL clock recovery — `None` when using `CorrelatorMM` (M&M handles timing).
     clock: Option<ClockRecovery>,
     nrzi: NrziDecoder,
 }
@@ -263,10 +288,19 @@ impl Afsk1200Demod {
     pub fn process_soft(&mut self, samples: &[f32]) -> Vec<(bool, f32)> {
         let mut bits = Vec::new();
 
-        for &sample in samples {
+        for &raw in samples {
+            // Optional input conditioning.
+            let dc_out = match &mut self.dc_blocker {
+                Some(dc) => dc.process(raw),
+                None => raw,
+            };
+            let agc_out = match &mut self.agc {
+                Some(agc) => agc.process(dc_out),
+                None => dc_out,
+            };
             let filtered = match &mut self.pre_emphasis {
-                Some(filter) => filter.process(sample),
-                None => sample,
+                Some(filter) => filter.process(agc_out),
+                None => agc_out,
             };
 
             let disc_out = self.disc.process(filtered);
