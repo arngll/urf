@@ -12,14 +12,14 @@
 //! Modulator (TX) pipeline:
 //!   data bits -> scramble -> NRZ baseband -> RRC pulse shaping -> audio samples.
 
-mod clock_recovery;
-mod descrambler;
-mod rrc_filter;
+pub mod clock_recovery;
+pub mod descrambler;
+pub mod rrc_filter;
 pub mod tx;
 
-use clock_recovery::G3ruhClockRecovery;
 use descrambler::G3ruhDescrambler;
-use rrc_filter::{DEFAULT_ALPHA, DEFAULT_NUM_TAPS, RrcFilter};
+
+use crate::nrzi::NrziDecoder;
 
 /// Baud rate for G3RUH 9600.
 pub(crate) const BAUD_RATE_9600: f32 = 9600.0;
@@ -27,15 +27,17 @@ pub(crate) const BAUD_RATE_9600: f32 = 9600.0;
 /// G3RUH 9600 baud demodulator.
 ///
 /// Recovers data bits from audio samples containing G3RUH 9600 baseband
-/// signal. Uses an RRC matched filter, zero-crossing DPLL, and G3RUH
-/// descrambler.
+/// signal. Uses a fixed-rate slicer for bit recovery, NRZI decoding, and
+/// G3RUH descrambling.
 ///
 /// Construct with [`G3ruh9600Demod::new`] for defaults.
 pub struct G3ruh9600Demod {
-    /// RRC matched filter for pulse shaping.
-    rrc: RrcFilter,
-    /// DPLL clock recovery tuned for 9600 baud.
-    clock: G3ruhClockRecovery,
+    /// Samples per bit period.
+    samples_per_bit: f32,
+    /// Phase accumulator for bit timing.
+    phase: f32,
+    /// NRZI decoder (G3RUH uses NRZI in addition to scrambling).
+    nrzi: NrziDecoder,
     /// G3RUH descrambler.
     descrambler: G3ruhDescrambler,
 }
@@ -44,8 +46,9 @@ impl G3ruh9600Demod {
     /// Create a new G3RUH 9600 demodulator for the given sample rate.
     pub fn new(sample_rate: f32) -> Self {
         Self {
-            rrc: RrcFilter::new(DEFAULT_ALPHA, BAUD_RATE_9600, sample_rate, DEFAULT_NUM_TAPS),
-            clock: G3ruhClockRecovery::new(sample_rate),
+            samples_per_bit: sample_rate / BAUD_RATE_9600,
+            phase: 0.0,
+            nrzi: NrziDecoder::new(),
             descrambler: G3ruhDescrambler::new(),
         }
     }
@@ -53,19 +56,18 @@ impl G3ruh9600Demod {
     /// Process a buffer of audio samples and return recovered data bits.
     ///
     /// Samples should be normalized to the range -1.0 to 1.0. Returns
-    /// descrambled data bits. No NRZI decoding is applied — the G3RUH
-    /// scrambler handles DC balance directly.
+    /// descrambled data bits after NRZI decoding.
     pub fn process(&mut self, samples: &[f32]) -> Vec<bool> {
         let mut bits = Vec::new();
 
         for &sample in samples {
-            // RRC matched filter.
-            let filtered = self.rrc.process(sample);
-
-            // Clock recovery: detect bit boundaries via zero-crossings.
-            if let Some(raw_bit) = self.clock.push_sample(filtered) {
-                // Descramble.
-                let data_bit = self.descrambler.descramble_bit(raw_bit);
+            self.phase += 1.0;
+            if self.phase >= self.samples_per_bit {
+                self.phase -= self.samples_per_bit;
+                // Slice: positive = mark = true.
+                let symbol = sample >= 0.0;
+                let nrzi_bit = self.nrzi.decode(symbol);
+                let data_bit = self.descrambler.descramble_bit(nrzi_bit);
                 bits.push(data_bit);
             }
         }

@@ -1,15 +1,15 @@
 //! G3RUH 9600 TX encoder.
 //!
 //! Converts data bits to baseband audio samples by scrambling with the G3RUH
-//! polynomial and then pulse-shaping with a root raised cosine filter. No
-//! NRZI encoding is used — the scrambler provides DC balance and transition
-//! density.
+//! polynomial, NRZI encoding, and then pulse-shaping with a root raised cosine
+//! filter.
 //!
-//! TX pipeline: data bits -> scramble -> NRZ baseband -> RRC filter -> output.
+//! TX pipeline: data bits -> scramble -> NRZI encode -> NRZ baseband -> RRC filter -> output.
 
 use super::BAUD_RATE_9600;
 use super::descrambler::G3ruhScrambler;
 use super::rrc_filter::{DEFAULT_ALPHA, DEFAULT_NUM_TAPS, RrcFilter};
+use crate::nrzi::NrziEncoder;
 
 /// G3RUH 9600 baud transmit encoder.
 pub struct G3ruh9600Tx {
@@ -17,6 +17,8 @@ pub struct G3ruh9600Tx {
     samples_per_bit: f32,
     /// Scrambler state, maintained across calls.
     scrambler: G3ruhScrambler,
+    /// NRZI encoder (G3RUH uses NRZI in addition to scrambling).
+    nrzi: NrziEncoder,
     /// RRC pulse-shaping filter.
     rrc: RrcFilter,
     /// Fractional sample accumulator for accurate timing.
@@ -29,6 +31,7 @@ impl G3ruh9600Tx {
         Self {
             samples_per_bit: sample_rate / BAUD_RATE_9600,
             scrambler: G3ruhScrambler::new(),
+            nrzi: NrziEncoder::new(),
             rrc: RrcFilter::new(DEFAULT_ALPHA, BAUD_RATE_9600, sample_rate, DEFAULT_NUM_TAPS),
             sample_accumulator: 0.0,
         }
@@ -36,20 +39,18 @@ impl G3ruh9600Tx {
 
     /// Encode data bits into audio samples.
     ///
-    /// Each data bit is scrambled, converted to NRZ baseband (+1.0/-1.0),
-    /// upsampled to the audio sample rate, and shaped by the RRC filter.
-    /// State (scrambler, filter, timing) is maintained across calls.
+    /// Each data bit is scrambled, NRZI-encoded, converted to NRZ baseband
+    /// (+1.0/-1.0), upsampled to the audio sample rate, and shaped by the
+    /// RRC filter. State is maintained across calls.
     pub fn encode_bits(&mut self, bits: &[bool]) -> Vec<f32> {
         let approx_samples = (bits.len() as f32 * self.samples_per_bit).ceil() as usize + 1;
         let mut output = Vec::with_capacity(approx_samples);
 
         for &bit in bits {
             let scrambled = self.scrambler.scramble_bit(bit);
-            // NRZ baseband: true -> +1.0, false -> -1.0.
-            let level = if scrambled { 1.0_f32 } else { -1.0 };
+            let symbol = self.nrzi.encode(scrambled);
+            let level = if symbol { 1.0_f32 } else { -1.0 };
 
-            // Generate the correct number of samples for this bit period.
-            // Use a fractional accumulator for sub-sample accuracy.
             self.sample_accumulator += self.samples_per_bit;
             let num_samples = self.sample_accumulator.floor() as usize;
             self.sample_accumulator -= num_samples as f32;

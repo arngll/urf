@@ -14,7 +14,7 @@ const BAUD_RATE: f32 = 9600.0;
 const DEFAULT_PHASE_CORRECTION: f32 = 0.20;
 
 /// DPLL bit clock recovery for G3RUH 9600 baud.
-pub(crate) struct G3ruhClockRecovery {
+pub struct G3ruhClockRecovery {
     /// Phase accumulator (0.0 to 1.0 represents one bit period).
     phase: f32,
     /// Phase increment per sample (baud_rate / sample_rate).
@@ -69,11 +69,17 @@ impl G3ruhClockRecovery {
             }
         }
 
+        let prev_phase = self.phase;
         self.phase += self.phase_inc;
 
         if self.phase >= 1.0 {
             self.phase -= 1.0;
-            // Sample the data value at the clock edge.
+        }
+
+        // Sample at mid-symbol: fire when phase crosses 0.5.
+        // Transitions occur near phase=0.0 (bit boundary), so the eye
+        // is most open at phase=0.5.
+        if prev_phase < 0.5 && self.phase >= 0.5 {
             Some(sample >= 0.0)
         } else {
             None

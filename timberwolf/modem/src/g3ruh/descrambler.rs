@@ -24,7 +24,7 @@ const TAP_12: u32 = 11;
 /// Self-synchronizing: the received bit (not the descrambled bit) is shifted
 /// into the register, so the descrambler locks after at most 17 bits of
 /// arbitrary input.
-pub(crate) struct G3ruhDescrambler {
+pub struct G3ruhDescrambler {
     /// 17-bit shift register stored in the low 17 bits.
     shift_reg: u32,
 }
@@ -57,7 +57,7 @@ impl G3ruhDescrambler {
 ///
 /// The inverse of the descrambler. The scrambled output bit is fed back
 /// into the shift register, producing a self-synchronizing pair.
-pub(crate) struct G3ruhScrambler {
+pub struct G3ruhScrambler {
     /// 17-bit shift register stored in the low 17 bits.
     shift_reg: u32,
 }

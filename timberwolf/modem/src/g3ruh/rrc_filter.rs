@@ -18,7 +18,7 @@ pub(crate) const DEFAULT_ALPHA: f32 = 0.5;
 pub(crate) const DEFAULT_NUM_TAPS: usize = 63;
 
 /// Root raised cosine FIR filter.
-pub(crate) struct RrcFilter {
+pub struct RrcFilter {
     /// FIR coefficients (length = num_taps).
     coeffs: Vec<f32>,
     /// Delay line (ring buffer of input samples).
