@@ -35,7 +35,7 @@ pub(crate) const BAUD_RATE: f32 = 1200.0;
 pub const DEFAULT_SAMPLE_RATE: f32 = 48000.0;
 
 /// Default DPLL phase correction factor.
-const DEFAULT_PHASE_CORRECTION: f32 = 0.03;
+const DEFAULT_PHASE_CORRECTION: f32 = 0.07;
 
 /// Builder for configuring an AFSK 1200 demodulator.
 ///

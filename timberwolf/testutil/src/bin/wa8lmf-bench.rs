@@ -32,15 +32,47 @@ struct DemodConfig {
 }
 
 /// All demodulator configurations to test.
+///
+/// Multiple parameter variants per audio type. The multi-demod fan-out
+/// will eventually run all of these concurrently and dedup frames.
 fn configs() -> Vec<DemodConfig> {
     vec![
+        // Flat audio configs (discriminator output).
         DemodConfig {
-            name: "flat",
+            name: "flat-default",
             build: |sr| Afsk1200DemodBuilder::new(sr).build(),
         },
         DemodConfig {
+            name: "flat-wide",
+            build: |sr| {
+                let w = ((sr / 1200.0) * 1.5) as usize;
+                Afsk1200DemodBuilder::new(sr).window_len(w).build()
+            },
+        },
+        DemodConfig {
+            name: "flat-long",
+            build: |sr| {
+                let w = ((sr / 1200.0) * 1.25) as usize;
+                Afsk1200DemodBuilder::new(sr)
+                    .window_len(w)
+                    .phase_correction(0.05)
+                    .build()
+            },
+        },
+        // De-emphasized audio configs.
+        DemodConfig {
             name: "deemph",
             build: |sr| Afsk1200DemodBuilder::new(sr).pre_emphasis(true).build(),
+        },
+        DemodConfig {
+            name: "deemph-wide",
+            build: |sr| {
+                let w = ((sr / 1200.0) * 1.25) as usize;
+                Afsk1200DemodBuilder::new(sr)
+                    .pre_emphasis(true)
+                    .window_len(w)
+                    .build()
+            },
         },
     ]
 }
