@@ -14,16 +14,21 @@
 
 pub mod clock_recovery;
 pub mod descrambler;
+mod polyphase;
 pub mod rrc_filter;
 pub mod tx;
 
 use descrambler::G3ruhDescrambler;
+use polyphase::PolyphaseInterpolator;
 
 use crate::nrzi::NrziDecoder;
 
 /// Internal upsampling factor. 48kHz / 9600 = 5 samples/bit.
 /// 3x gives 15 samples/bit for reliable DPLL tracking.
 const UPSAMPLE: usize = 3;
+
+/// Polyphase interpolation filter length (total taps, must be multiple of UPSAMPLE).
+const INTERP_TAPS: usize = 60;
 
 /// Baud rate for G3RUH 9600.
 pub(crate) const BAUD_RATE_9600: f32 = 9600.0;
@@ -75,10 +80,10 @@ impl G3ruh9600DemodBuilder {
     pub fn build(self) -> G3ruh9600Demod {
         let upsampled_rate = self.sample_rate * UPSAMPLE as f32;
         G3ruh9600Demod {
+            interp: PolyphaseInterpolator::new(UPSAMPLE, INTERP_TAPS, self.sample_rate),
             phase: self.start_phase,
             phase_inc: BAUD_RATE_9600 / upsampled_rate,
             last_sample: 0.0,
-            prev_input: 0.0,
             lpf_state: 0.0,
             lpf_alpha: self.lpf_alpha,
             dpll_correction: self.dpll_correction,
@@ -89,10 +94,11 @@ impl G3ruh9600DemodBuilder {
 }
 
 pub struct G3ruh9600Demod {
+    /// Polyphase interpolator for upsampling.
+    interp: PolyphaseInterpolator,
     phase: f32,
     phase_inc: f32,
     last_sample: f32,
-    prev_input: f32,
     lpf_state: f32,
     lpf_alpha: f32,
     dpll_correction: f32,
@@ -124,14 +130,15 @@ impl G3ruh9600Demod {
     /// means higher confidence in the bit decision.
     pub fn process_soft(&mut self, samples: &[f32]) -> Vec<(bool, f32)> {
         let mut bits = Vec::new();
+        let mut interp_out = [0.0f32; UPSAMPLE];
 
         for &sample in samples {
-            for u in 0..UPSAMPLE {
-                let t = (u + 1) as f32 / UPSAMPLE as f32;
-                let interp = self.prev_input + (sample - self.prev_input) * t;
+            // Polyphase interpolation: one input → UPSAMPLE outputs.
+            self.interp.interpolate(sample, &mut interp_out);
 
+            for &s in &interp_out {
                 // Lowpass filter to reduce noise.
-                self.lpf_state += self.lpf_alpha * (interp - self.lpf_state);
+                self.lpf_state += self.lpf_alpha * (s - self.lpf_state);
                 let filtered = self.lpf_state;
 
                 // Zero-crossing detection for DPLL phase adjustment.
@@ -157,7 +164,6 @@ impl G3ruh9600Demod {
                     bits.push((data_bit, confidence));
                 }
             }
-            self.prev_input = sample;
         }
 
         bits
