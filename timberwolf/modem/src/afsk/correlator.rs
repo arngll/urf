@@ -9,7 +9,46 @@
 
 use std::f32::consts::PI;
 
+use pulp::Arch;
+
 use super::{BAUD_RATE, MARK_FREQ, SPACE_FREQ};
+
+/// Compute dot product of two f32 slices using pulp SIMD.
+fn dot_product(a: &[f32], b: &[f32]) -> f32 {
+    let arch = Arch::new();
+    arch.dispatch(DotProduct { a, b })
+}
+
+/// pulp WithSimd implementation for dot product.
+struct DotProduct<'a> {
+    a: &'a [f32],
+    b: &'a [f32],
+}
+
+impl pulp::WithSimd for DotProduct<'_> {
+    type Output = f32;
+
+    fn with_simd<S: pulp::Simd>(self, simd: S) -> f32 {
+        let (a_head, a_tail) = S::as_simd_f32s(self.a);
+        let (b_head, b_tail) = S::as_simd_f32s(self.b);
+
+        // Vectorized accumulation.
+        let mut acc = simd.splat_f32s(0.0);
+        for (&a, &b) in a_head.iter().zip(b_head) {
+            acc = simd.mul_add_f32s(a, b, acc);
+        }
+
+        // Reduce vector to scalar.
+        let mut sum = simd.reduce_sum_f32s(acc);
+
+        // Handle tail elements.
+        for (&a, &b) in a_tail.iter().zip(b_tail) {
+            sum += a * b;
+        }
+
+        sum
+    }
+}
 
 /// Correlation-based mark/space discriminator.
 ///
@@ -72,36 +111,19 @@ impl Correlator {
         self.buf[self.pos] = sample;
         self.pos = (self.pos + 1) % self.window_len;
 
-        // The circular buffer starting at self.pos wraps around.
-        // Split into two contiguous slices for vectorizable dot products.
+        // Split circular buffer into two contiguous slices.
         let (tail, head) = self.buf.split_at(self.pos);
-        // head = buf[pos..window_len], tail = buf[0..pos]
-        // Concatenated: head ++ tail = the window in oldest-first order.
-        let head_len = head.len();
+        let h = head.len();
 
-        let mut mark_i = 0.0_f32;
-        let mut mark_q = 0.0_f32;
-        let mut space_i = 0.0_f32;
-        let mut space_q = 0.0_f32;
-
-        // First contiguous chunk: buf[pos..window_len] with coeffs[0..head_len].
-        for k in 0..head_len {
-            let s = head[k];
-            mark_i += s * self.mark_cos[k];
-            mark_q += s * self.mark_sin[k];
-            space_i += s * self.space_cos[k];
-            space_q += s * self.space_sin[k];
-        }
-
-        // Second contiguous chunk: buf[0..pos] with coeffs[head_len..].
-        for k in 0..tail.len() {
-            let s = tail[k];
-            let j = head_len + k;
-            mark_i += s * self.mark_cos[j];
-            mark_q += s * self.mark_sin[j];
-            space_i += s * self.space_cos[j];
-            space_q += s * self.space_sin[j];
-        }
+        // 4 dot products via pulp SIMD, each split across head + tail.
+        let mark_i =
+            dot_product(head, &self.mark_cos[..h]) + dot_product(tail, &self.mark_cos[h..]);
+        let mark_q =
+            dot_product(head, &self.mark_sin[..h]) + dot_product(tail, &self.mark_sin[h..]);
+        let space_i =
+            dot_product(head, &self.space_cos[..h]) + dot_product(tail, &self.space_cos[h..]);
+        let space_q =
+            dot_product(head, &self.space_sin[..h]) + dot_product(tail, &self.space_sin[h..]);
 
         let mark_mag = mark_i * mark_i + mark_q * mark_q;
         let space_mag = space_i * space_i + space_q * space_q;
