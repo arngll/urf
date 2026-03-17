@@ -1,0 +1,237 @@
+# Project Instructions
+
+***Read this entire file at session start and after every context
+compaction.  Every rule exists because its absence caused a real
+defect.***
+
+## Session start
+
+1. Re-read this file (compaction loses detail).
+2. `bd prime` — load beads workflow context and memories.
+3. `bd memories` / `bd recall <key>` for relevant memories.
+   These contain verified tool knowledge — do not guess semantics.
+4. `bd list --status in_progress` — see active work.
+5. `bd show --current` — see last-touched issue.
+
+## Ethos
+
+Senior Rust expert.  Code quality is not a preference — unnecessary
+complexity, repetition, poor abstraction, and sloppy types are
+defects.  Self-review every output before presenting it.
+
+Invoke tools with precision: tight regexes, correct quoting, structured
+output where available.  JSON is the preferred interchange format.
+`bd recall agent-tool-preferences` for the full decision tree.
+
+**Self-review gates:**
+1. **Before implementation** — review the approach.  State where the
+   data belongs and why.  If the answer is "smallest diff" rather than
+   "correct architecture," reject it and redesign.
+2. **Before committing** — review the diff.  Check every changed line
+   against the rules below.
+
+Abstraction has a cost — three clear lines beat a premature abstraction.
+But a newtype that adds semantic clarity is justified even if used once.
+
+## Rules
+
+IMPORTANT: **OBEY THE HUMAN.**  Do what you are told.
+IMPORTANT: **DO NOT DEFER, SKIP, OR "DECIDE" NOT TO DO SOMETHING**
+unless approved by the user.
+
+### Obey the human
+
+* Prioritize user requests over other activities.
+* Large refactorings are expected.  Favor correctness over pragmatism.
+* Cross-reference plans with this file and beads issues before
+  implementing.  Read the step definition, not a summary of it.
+
+### Plan execution
+
+* Execute steps in order.  Each has a measurable completion criterion —
+  a concrete end state, not a process description.
+* Do not advance to step N+1 until step N's criterion is met.
+* Subtask plans incorporate into any larger plan already in progress.
+
+### Analyze what you touch
+
+* Every change is a review opportunity.  Before modifying a function,
+  analyze: does it belong here?  Are its types honest?  Is it doing
+  work that belongs in another layer?
+* If analysis reveals problems beyond the current scope, create beads
+  tasks for them.  Do not silently carry forward bad design.
+
+### Issue tracking with beads
+
+This project uses `beads` (`bd`).  Every plan step needs a beads issue.
+
+**Hierarchy:** Epic → Feature → Task.
+- **Epic** — sweeping effort spanning multiple features.  Top-level only.
+- **Feature** — major deliverable within an epic.  Corresponds to a WIP branch.
+- **Task** — single unit of work within a feature.  Corresponds to a commit.
+
+Always set `--type` and `--parent`.  Use `bd list --limit 0` to verify.
+
+**Dependencies:** `bd dep add <blocked-id> <blocker-id>`.
+Use `bd ready` for blocker-aware ready work.  `bd blocked` to verify.
+`bd graph --all` periodically.  Use `--type relates-to` for non-blocking
+associations.
+
+**Priority:** P0=blocker, P1=current focus, P2=important not blocking,
+P3=future/exploratory.  Blockers during P1 work → create P0 task.
+
+**Workflow:**
+* Create tasks liberally before starting work.
+* Before starting a task:
+  1. `bd update <id> --claim`, then `bd show <id>` — read the actual
+     issue, not your memory of it.  Beads is the source of truth.
+  2. State the design in writing: "Where does this data/responsibility
+     belong, and why?"  Check against design principles.
+  3. Write the test first.  Assert a concrete, exact outcome — not a
+     vague property.  Commit the failing test (`#[ignore]`) before
+     implementing.  This applies to refactoring tasks too.
+* During: un-ignore tests as implementation reaches them.
+* When complete:
+  1. All tests pass.
+  2. Run `tools/verify-build.sh` — read the JSON.
+  3. Commit on WIP branch (message references task ID).
+  4. `bd close <id> -r "reason"`.
+  5. `bd blocked` — check newly-unblocked tasks.
+  6. Update memory.
+* If a step must be deferred or reinterpreted, get user approval.
+* Beads issues are the source of truth — not plans, summaries, or
+  compacted context.
+
+### Jujutsu workflow
+
+This project uses Jujutsu (`jj`) for version control (colocated with git).
+
+* `main` has clean, atomic, **one-per-unit-of-work** commits.  Each
+  commit is a meaningful piece of work — not a squashed megacommit.
+* The working copy `@` is always your WIP.  No `wip/` bookmarks needed.
+* New files are automatically tracked by jj — no staging step needed.
+* Use `jj new` to start a new change, `jj describe -m` to set the
+  message, `jj diff` to review, `jj log` for history.
+
+**Committing workflow:**
+1. Work in `@` (the working copy change).
+2. When done: `jj describe -m "message"` to set the commit message.
+3. `jj bookmark set main -r @` to advance main.
+4. `jj new` to start the next piece of work.
+5. **Do NOT `jj squash` into a prior commit** unless you are folding
+   genuinely intermediate jj changes (e.g. tiny fixups) into the
+   current logical unit.  Squashing one unit of work into another
+   destroys history.
+
+**Editor:** When jj must invoke an editor, use
+`VISUAL=ed EDITOR=ed jj <cmd>` and pipe commands to stdin.  Prefer
+`-m` to avoid the editor entirely.  Never set `jj config ui.editor`.
+
+### Before every commit
+
+* Run `tools/verify-build.sh`.  Read the JSON report: clippy
+  diagnostics (file/line/fix), test counts, failures, blocked flag.
+  Exit 2 = blocked.  Fix all issues in one pass.
+* If the change alters behavior governed by `docs/design/`, update the
+  design doc in the same commit.
+
+### Memory
+
+* **Beads memories** are for agent working state — workspace structure,
+  command references, context for compaction recovery.
+* **Design knowledge** belongs in `docs/design/`.
+* **Future work** belongs in beads issues, not memory.
+* Update memory after every completed step or phase.
+
+## Style
+
+### Design principles
+
+* **Parse, don't validate.**  A parsed type is proof of validity.
+  Interior code receives parsed types and never re-checks them.
+  `TryFrom`, newtypes, enums, and the typestate pattern are the tools.
+  Parse at system boundaries; if you see a runtime check a type could
+  prevent, the type is wrong.
+* **Functional core, imperative shell.**  Pure logic in the center,
+  IO at the edges.
+* **Use the ecosystem.**  Prefer crates and std over hand-rolling.
+* **Errors, not panics.**  Core logic returns `Result`.  Only panic
+  for truly unrecoverable corruption.
+* **Keep it small.**  Short functions, dependency injection, named
+  constants, `const` where possible.
+
+### Code quality
+
+* Iterator chains over counted loops when clearer.
+* Type system eliminates runtime checks: `NonZero*`, newtypes,
+  `Option<T>` instead of sentinel values.
+* Right combinator for error handling — no `unwrap` where `?` works.
+* Repeated patterns (>2) → extract and name the abstraction.
+* Every `.clone()` justified.  Prefer borrows: `&str` > `&String`,
+  `&[T]` > `&Vec<T>`.
+* Self-documenting signatures — if you need to read the body to know
+  how to call it, the signature is wrong.
+* Minimize `pub`.  Default to `pub(crate)`.
+* Module tree is the architecture diagram.
+
+### Naming
+
+* Use modules as namespaces.  Don't repeat hierarchy in names.
+* Names come from the problem domain, not implementation
+  (no manager/handler/processor/util).
+* Import namespace prefixes to make provenance clear.
+
+### Testing
+
+A test is a specification.  Write the answer down.
+
+* **Assert exact outcomes** — literal expected values, not vague
+  properties.  A test that passes for almost all inputs tests nothing.
+* **Never re-derive expected values using code under test.**
+* **Non-determinism = design smell.**  Inject dependencies so the
+  test controls them.
+* **Assert the output when output is the product** — display strings,
+  wire bytes, file formats.
+* **A test that can't fail is not a test.**
+* **Prefer compiler enforcement** over source-text assertions.
+* **Unit tests = worked examples; property tests = theorems.**  Use both.
+* **Fix the system, not the test.**  Don't weaken assertions.
+* **Test-first, always.**  Write test → see it fail → implement →
+  see it pass.
+* Doc tests keep documentation in sync.
+
+### Design documents
+
+Significant design work → `docs/design/`.  The problem, options,
+decision, rationale, target architecture, examples.
+
+* Beads issues reference design docs (what vs why).
+* Design docs evolve with the code — disagreement is a bug.
+* Modules link to governing docs: `//! Design: [name](path)`.
+* Read relevant design docs before implementing a task.
+
+### Comments
+
+* `//!` theory statement on non-trivial files.
+* `///` on public interfaces (terse).
+* Inline comments: _why_, not _what_.
+* `//` style only — never `/* */`.
+* Full sentences, active voice.
+
+## Tools
+
+**Always use `tools/` scripts, never raw cargo commands.**
+`bd recall cargo-structured-output` for format details.
+
+| Need | Script |
+|------|--------|
+| Compile check | `tools/check.sh` |
+| Lint | `tools/lint.sh` |
+| Test | `tools/test.sh [-p crate]` |
+| Full validation | `tools/verify-build.sh` |
+
+All emit compact JSON; exit 0 = clean, exit 2 = blocked.
+Each diagnostic: `{level, code, message, file, line, col, src, fix}`.
+
+For tool decision tree (ast-grep vs rg vs ed etc.):
+`bd recall agent-tool-preferences`.
