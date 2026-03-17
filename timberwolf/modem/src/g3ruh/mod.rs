@@ -22,14 +22,14 @@ use descrambler::G3ruhDescrambler;
 use crate::nrzi::NrziDecoder;
 
 /// Internal upsampling factor. 48kHz / 9600 = 5 samples/bit.
-/// 3x gives 15 samples/bit — enough for reliable DPLL tracking.
+/// 3x gives 15 samples/bit for reliable DPLL tracking.
 const UPSAMPLE: usize = 3;
 
 /// Baud rate for G3RUH 9600.
 pub(crate) const BAUD_RATE_9600: f32 = 9600.0;
 
 /// DPLL phase correction factor for the upsampled signal.
-const DPLL_CORRECTION: f32 = 0.05;
+const DPLL_CORRECTION: f32 = 0.08;
 
 /// G3RUH 9600 baud demodulator.
 ///
@@ -39,15 +39,20 @@ const DPLL_CORRECTION: f32 = 0.05;
 /// and G3RUH descrambling.
 ///
 /// Construct with [`G3ruh9600Demod::new`] for defaults.
+/// Single-pole IIR lowpass coefficient (tuned empirically, optimal 0.20-0.26).
+const LPF_ALPHA: f32 = 0.25;
+
 pub struct G3ruh9600Demod {
     /// Phase accumulator (0.0 to 1.0 = one bit period at upsampled rate).
     phase: f32,
     /// Phase increment per upsampled sample.
     phase_inc: f32,
-    /// Previous upsampled sample for zero-crossing detection.
+    /// Previous filtered sample for zero-crossing detection.
     last_sample: f32,
     /// Previous input sample for linear interpolation.
     prev_input: f32,
+    /// Single-pole IIR lowpass state.
+    lpf_state: f32,
     /// NRZI decoder (G3RUH uses NRZI in addition to scrambling).
     nrzi: NrziDecoder,
     /// G3RUH descrambler.
@@ -63,6 +68,7 @@ impl G3ruh9600Demod {
             phase_inc: BAUD_RATE_9600 / upsampled_rate,
             last_sample: 0.0,
             prev_input: 0.0,
+            lpf_state: 0.0,
             nrzi: NrziDecoder::new(),
             descrambler: G3ruhDescrambler::new(),
         }
@@ -76,19 +82,20 @@ impl G3ruh9600Demod {
         let mut bits = Vec::new();
 
         for &sample in samples {
-            // Linear interpolation: generate UPSAMPLE points between
-            // prev_input and sample.
             for u in 0..UPSAMPLE {
                 let t = (u + 1) as f32 / UPSAMPLE as f32;
                 let interp = self.prev_input + (sample - self.prev_input) * t;
 
+                // Lowpass filter to reduce noise above Nyquist/2 = 4800 Hz.
+                self.lpf_state += LPF_ALPHA * (interp - self.lpf_state);
+                let filtered = self.lpf_state;
+
                 // Zero-crossing detection for DPLL phase adjustment.
-                let crossed = (self.last_sample >= 0.0) != (interp >= 0.0);
-                self.last_sample = interp;
+                let crossed = (self.last_sample >= 0.0) != (filtered >= 0.0);
+                self.last_sample = filtered;
 
                 if crossed {
-                    // Zero-crossings should occur at bit boundaries (phase ≈ 0.0).
-                    // Nudge phase toward 0.0.
+                    // Nudge phase: crossings should be at bit boundaries (phase ≈ 0.0).
                     if self.phase < 0.5 {
                         self.phase += self.phase * DPLL_CORRECTION;
                     } else {
@@ -100,12 +107,7 @@ impl G3ruh9600Demod {
 
                 if self.phase >= 1.0 {
                     self.phase -= 1.0;
-                    // Sample at the bit boundary (phase just wrapped).
-                    // The mid-symbol is half a bit later, but since we're
-                    // nudging crossings to phase=0.0, the wrapping point
-                    // is actually ~0.5 of a bit after the last crossing,
-                    // which IS mid-symbol.
-                    let symbol = interp >= 0.0;
+                    let symbol = filtered >= 0.0;
                     let nrzi_bit = self.nrzi.decode(symbol);
                     let data_bit = self.descrambler.descramble_bit(nrzi_bit);
                     bits.push(data_bit);
