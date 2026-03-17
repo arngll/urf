@@ -5,4 +5,5 @@
 //! l2 crate.
 
 pub mod afsk;
+pub mod g3ruh;
 pub mod nrzi;

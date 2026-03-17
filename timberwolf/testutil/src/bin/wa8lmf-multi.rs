@@ -12,6 +12,7 @@ use std::path::Path;
 
 use hound::WavReader;
 use twl2::hdlc::HdlcDecoder;
+#[allow(unused_imports)]
 use twmodem::afsk::{Afsk1200Demod, Afsk1200DemodBuilder};
 
 const MAX_FRAME: usize = 4096;
@@ -46,6 +47,16 @@ fn configs() -> Vec<DemodConfig> {
             },
         },
         DemodConfig {
+            name: "flat-fast",
+            build: |sr| {
+                let w = ((sr / 1200.0) * 1.25) as usize;
+                Afsk1200DemodBuilder::new(sr)
+                    .window_len(w)
+                    .phase_correction(0.1)
+                    .build()
+            },
+        },
+        DemodConfig {
             name: "deemph",
             build: |sr| Afsk1200DemodBuilder::new(sr).pre_emphasis(true).build(),
         },
@@ -56,6 +67,17 @@ fn configs() -> Vec<DemodConfig> {
                 Afsk1200DemodBuilder::new(sr)
                     .pre_emphasis(true)
                     .window_len(w)
+                    .build()
+            },
+        },
+        DemodConfig {
+            name: "deemph-fast",
+            build: |sr| {
+                let w = ((sr / 1200.0) * 1.25) as usize;
+                Afsk1200DemodBuilder::new(sr)
+                    .pre_emphasis(true)
+                    .window_len(w)
+                    .phase_correction(0.1)
                     .build()
             },
         },

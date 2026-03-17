@@ -59,6 +59,17 @@ fn configs() -> Vec<DemodConfig> {
                     .build()
             },
         },
+        // Diversity: different correction factors decode different marginal packets.
+        DemodConfig {
+            name: "flat-fast",
+            build: |sr| {
+                let w = ((sr / 1200.0) * 1.25) as usize;
+                Afsk1200DemodBuilder::new(sr)
+                    .window_len(w)
+                    .phase_correction(0.1)
+                    .build()
+            },
+        },
         // De-emphasized audio configs.
         DemodConfig {
             name: "deemph",
@@ -71,6 +82,17 @@ fn configs() -> Vec<DemodConfig> {
                 Afsk1200DemodBuilder::new(sr)
                     .pre_emphasis(true)
                     .window_len(w)
+                    .build()
+            },
+        },
+        DemodConfig {
+            name: "deemph-fast",
+            build: |sr| {
+                let w = ((sr / 1200.0) * 1.25) as usize;
+                Afsk1200DemodBuilder::new(sr)
+                    .pre_emphasis(true)
+                    .window_len(w)
+                    .phase_correction(0.1)
                     .build()
             },
         },
