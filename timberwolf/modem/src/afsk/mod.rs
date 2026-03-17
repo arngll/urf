@@ -1,0 +1,324 @@
+//! AFSK 1200 modulator and demodulator.
+//!
+//! The demodulator pipeline is:
+//! audio samples → [optional pre-emphasis] → mark/space correlator
+//! → DPLL clock recovery → NRZI decode → data bits.
+//!
+//! The modulator (TX) pipeline is:
+//! data bits → NRZI encode → continuous-phase sine synthesis → audio samples.
+
+#[allow(dead_code)]
+mod bandpass;
+mod clock_recovery;
+mod correlator;
+#[allow(dead_code)]
+mod discriminator;
+mod emphasis;
+pub mod tx;
+
+use clock_recovery::ClockRecovery;
+use correlator::Correlator;
+use emphasis::PreEmphasis;
+
+use crate::nrzi::NrziDecoder;
+
+/// Mark tone frequency (Hz) — binary 1.
+pub(crate) const MARK_FREQ: f32 = 1200.0;
+
+/// Space tone frequency (Hz) — binary 0.
+pub(crate) const SPACE_FREQ: f32 = 2200.0;
+
+/// Baud rate (symbols per second).
+pub(crate) const BAUD_RATE: f32 = 1200.0;
+
+/// Default sample rate (Hz).
+pub const DEFAULT_SAMPLE_RATE: f32 = 48000.0;
+
+/// Default DPLL phase correction factor.
+const DEFAULT_PHASE_CORRECTION: f32 = 0.03;
+
+/// Builder for configuring an AFSK 1200 demodulator.
+///
+/// # Example
+/// ```
+/// use twmodem::afsk::Afsk1200DemodBuilder;
+///
+/// let demod = Afsk1200DemodBuilder::new(48000.0)
+///     .pre_emphasis(true)
+///     .phase_correction(0.75)
+///     .build();
+/// ```
+pub struct Afsk1200DemodBuilder {
+    sample_rate: f32,
+    pre_emphasis: bool,
+    phase_correction: f32,
+    window_len: Option<usize>,
+}
+
+impl Afsk1200DemodBuilder {
+    /// Start building a demodulator for the given sample rate.
+    pub fn new(sample_rate: f32) -> Self {
+        Self {
+            sample_rate,
+            pre_emphasis: false,
+            phase_correction: DEFAULT_PHASE_CORRECTION,
+            window_len: None,
+        }
+    }
+
+    /// Enable or disable 6 dB/octave pre-emphasis filter.
+    ///
+    /// Use this when the input audio has been de-emphasized (e.g., from
+    /// a receiver with hardware de-emphasis applied).
+    pub fn pre_emphasis(mut self, enable: bool) -> Self {
+        self.pre_emphasis = enable;
+        self
+    }
+
+    /// Set the DPLL phase correction factor.
+    ///
+    /// Higher values (0.5–1.0) track frequency/phase changes faster
+    /// but may be noisier. Lower values (0.01–0.1) are smoother but
+    /// slower to lock.
+    pub fn phase_correction(mut self, factor: f32) -> Self {
+        self.phase_correction = factor;
+        self
+    }
+
+    /// Set the correlator window length in samples.
+    ///
+    /// By default this is one symbol period (sample_rate / baud_rate).
+    /// Shorter windows respond faster to transitions at the cost of
+    /// reduced noise rejection.
+    pub fn window_len(mut self, len: usize) -> Self {
+        self.window_len = Some(len);
+        self
+    }
+
+    /// Build the configured demodulator.
+    pub fn build(self) -> Afsk1200Demod {
+        let correlator = match self.window_len {
+            Some(len) => Correlator::with_window(self.sample_rate, len),
+            None => Correlator::new(self.sample_rate),
+        };
+        let clock =
+            ClockRecovery::with_correction(self.sample_rate, BAUD_RATE, self.phase_correction);
+        let pre_emphasis = if self.pre_emphasis {
+            Some(PreEmphasis::new(self.sample_rate))
+        } else {
+            None
+        };
+
+        Afsk1200Demod {
+            pre_emphasis,
+            correlator,
+            clock,
+            nrzi: NrziDecoder::new(),
+        }
+    }
+}
+
+/// AFSK 1200 demodulator.
+///
+/// Recovers data bits from audio samples containing AFSK 1200 tones.
+/// Uses a correlation-based discriminator (matched filter) for robust
+/// tone detection on real-world signals.
+///
+/// Construct with [`Afsk1200DemodBuilder`] for full control, or use
+/// [`Afsk1200Demod::new`] for defaults.
+pub struct Afsk1200Demod {
+    pre_emphasis: Option<PreEmphasis>,
+    correlator: Correlator,
+    clock: ClockRecovery,
+    nrzi: NrziDecoder,
+}
+
+impl Afsk1200Demod {
+    /// Create a new AFSK 1200 demodulator with default settings.
+    pub fn new(sample_rate: f32) -> Self {
+        Afsk1200DemodBuilder::new(sample_rate).build()
+    }
+
+    /// Process a buffer of audio samples and return recovered data bits.
+    ///
+    /// Samples should be normalized to the range -1.0 to 1.0.
+    /// Returns bits after NRZI decoding.
+    pub fn process(&mut self, samples: &[f32]) -> Vec<bool> {
+        let mut bits = Vec::new();
+
+        for &sample in samples {
+            let filtered = match &mut self.pre_emphasis {
+                Some(filter) => filter.process(sample),
+                None => sample,
+            };
+
+            let disc = self.correlator.process(filtered);
+
+            if let Some(symbol) = self.clock.push_sample(disc) {
+                let bit = self.nrzi.decode(symbol);
+                bits.push(bit);
+            }
+        }
+
+        bits
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tx::Afsk1200Tx;
+
+    const SAMPLE_RATE: f32 = 48000.0;
+
+    #[test]
+    fn demod_all_marks() {
+        let mut tx = Afsk1200Tx::new(SAMPLE_RATE);
+        let mut demod = Afsk1200Demod::new(SAMPLE_RATE);
+
+        // Preamble to let the demod lock.
+        let preamble: Vec<bool> = (0..60).map(|i| i % 2 == 0).collect();
+        // All marks (1s).
+        let payload = vec![true; 30];
+        // Postamble.
+        let postamble: Vec<bool> = (0..30).map(|i| i % 2 == 0).collect();
+
+        let mut all_bits = preamble;
+        all_bits.extend_from_slice(&payload);
+        all_bits.extend_from_slice(&postamble);
+
+        let samples = tx.encode_bits(&all_bits);
+        let recovered = demod.process(&samples);
+
+        // The payload (30 consecutive 1s) should appear in the recovered stream.
+        let target = vec![true; 20]; // Look for at least 20 consecutive 1s.
+        let found = recovered
+            .windows(target.len())
+            .any(|w| w == target.as_slice());
+
+        assert!(
+            found,
+            "Expected a run of at least 20 consecutive marks in recovered bits.\nRecovered: {recovered:?}"
+        );
+    }
+
+    #[test]
+    fn demod_alternating_bits() {
+        let mut tx = Afsk1200Tx::new(SAMPLE_RATE);
+        let mut demod = Afsk1200Demod::new(SAMPLE_RATE);
+
+        // Alternating pattern: easy for clock recovery.
+        let bits: Vec<bool> = (0..200).map(|i| i % 2 == 0).collect();
+
+        let samples = tx.encode_bits(&bits);
+        let recovered = demod.process(&samples);
+
+        // After lock-in, should see alternating pattern.
+        assert!(
+            recovered.len() >= 100,
+            "Expected at least 100 recovered bits, got {}",
+            recovered.len()
+        );
+
+        // Count alternating transitions in the stable region.
+        let stable = &recovered[20..];
+        let transitions: usize = stable.windows(2).filter(|w| w[0] != w[1]).count();
+        let ratio = transitions as f32 / (stable.len() - 1) as f32;
+
+        assert!(
+            ratio > 0.85,
+            "Expected mostly alternating pattern, got transition ratio {ratio}"
+        );
+    }
+
+    #[test]
+    fn round_trip_at_44100() {
+        let sample_rate = 44100.0;
+        let mut tx = Afsk1200Tx::new(sample_rate);
+        let mut demod = Afsk1200Demod::new(sample_rate);
+
+        let mut bits = Vec::new();
+        // Preamble.
+        for i in 0..60 {
+            bits.push(i % 2 == 0);
+        }
+        // Payload pattern.
+        let payload = [true, true, false, true, false, false, true, true];
+        bits.extend_from_slice(&payload);
+        // Postamble.
+        for i in 0..60 {
+            bits.push(i % 2 == 0);
+        }
+
+        let samples = tx.encode_bits(&bits);
+        let recovered = demod.process(&samples);
+
+        assert!(
+            recovered.len() >= payload.len(),
+            "Recovered too few bits at 44100 Hz: {}",
+            recovered.len()
+        );
+
+        let found = recovered.windows(payload.len()).any(|w| w == payload);
+
+        assert!(
+            found,
+            "Payload not found in recovered bits at 44100 Hz.\nRecovered: {recovered:?}"
+        );
+    }
+
+    #[test]
+    fn builder_with_pre_emphasis() {
+        let mut tx = Afsk1200Tx::new(SAMPLE_RATE);
+        let mut demod = Afsk1200DemodBuilder::new(SAMPLE_RATE)
+            .pre_emphasis(true)
+            .build();
+
+        // Pre-emphasis on clean synthetic signal should still decode.
+        let mut bits = Vec::new();
+        for i in 0..60 {
+            bits.push(i % 2 == 0);
+        }
+        let payload = [true, true, false, true, false, false, true, true];
+        bits.extend_from_slice(&payload);
+        for i in 0..60 {
+            bits.push(i % 2 == 0);
+        }
+
+        let samples = tx.encode_bits(&bits);
+        let recovered = demod.process(&samples);
+
+        let found = recovered.windows(payload.len()).any(|w| w == payload);
+        assert!(
+            found,
+            "Payload not found with pre-emphasis enabled.\nRecovered: {recovered:?}"
+        );
+    }
+
+    #[test]
+    fn builder_custom_correction() {
+        let mut tx = Afsk1200Tx::new(SAMPLE_RATE);
+        let mut demod = Afsk1200DemodBuilder::new(SAMPLE_RATE)
+            .phase_correction(0.5)
+            .build();
+
+        let mut bits = Vec::new();
+        for i in 0..60 {
+            bits.push(i % 2 == 0);
+        }
+        let payload = [true, true, false, true, false, false, true, true];
+        bits.extend_from_slice(&payload);
+        for i in 0..60 {
+            bits.push(i % 2 == 0);
+        }
+
+        let samples = tx.encode_bits(&bits);
+        let recovered = demod.process(&samples);
+
+        let found = recovered.windows(payload.len()).any(|w| w == payload);
+        assert!(
+            found,
+            "Payload not found with custom correction.\nRecovered: {recovered:?}"
+        );
+    }
+}

@@ -1,5 +1,5 @@
 [workspace]
-members = ["testutil"]
+members = ["modem", "l2", "testutil"]
 
 [package]
 name = "timberwolf"

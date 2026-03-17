@@ -1,0 +1,367 @@
+//! HDLC decoder: bit-stream to framed byte sequences.
+//!
+//! Consumes individual bits (MSB-first per byte, matching the over-the-air
+//! encoding used by the JS reference encoder). Detects flag sequences,
+//! removes bit stuffing, validates FCS, and emits complete frames.
+
+use bytes::Bytes;
+
+use crate::fcs::{check_hdlc_fcs, reverse_bits};
+
+/// Minimum valid AX.25 frame length in bytes (addresses + control + FCS).
+const MIN_FRAME_LEN: usize = 15;
+
+/// Errors produced by the HDLC decoder and encoder.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum HdlcError {
+    /// Seven or more consecutive ones detected (abort sequence).
+    #[error("HDLC abort: 7+ consecutive ones")]
+    Abort,
+
+    /// Assembled frame exceeds the caller-provided buffer.
+    #[error("frame exceeds buffer capacity ({capacity} bytes)")]
+    Overflow { capacity: usize },
+
+    /// Encoder output buffer is too small.
+    #[error("encode buffer too small: need {needed}, have {available}")]
+    EncodeBufTooSmall { needed: usize, available: usize },
+}
+
+/// Internal decoder state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    /// Waiting for the opening flag (0x7E).
+    Idle,
+    /// Receiving frame data between flags.
+    Receiving,
+}
+
+/// Bit-level HDLC decoder.
+///
+/// Feed bits one at a time via [`push_bit`](HdlcDecoder::push_bit). When a
+/// complete, FCS-valid frame is assembled, the method returns `Ok(Some(bytes))`.
+///
+/// The decoder expects bits in MSB-first order per byte, matching the JS
+/// reference encoder used to generate the test vectors.
+pub struct HdlcDecoder {
+    /// Eight-bit shift register for flag/abort detection.
+    shift_reg: u8,
+    /// Count of consecutive one-bits (for bit-stuffing and flag detection).
+    ones_count: u8,
+    /// Current decoder state.
+    state: State,
+    /// Write position in the caller's buffer.
+    pos: usize,
+    /// Byte being assembled from incoming bits.
+    current_byte: u8,
+    /// Number of bits collected in `current_byte` (0..8).
+    bit_pos: u8,
+}
+
+impl HdlcDecoder {
+    /// Create a new decoder in the idle state.
+    pub fn new() -> Self {
+        Self {
+            shift_reg: 0,
+            ones_count: 0,
+            state: State::Idle,
+            pos: 0,
+            current_byte: 0,
+            bit_pos: 0,
+        }
+    }
+
+    /// Feed one bit into the decoder.
+    ///
+    /// # Arguments
+    /// * `bit` — the data bit (MSB-first order per byte).
+    /// * `buf` — caller-owned assembly buffer. A complete frame is copied out
+    ///   as `Bytes` before resetting, so the buffer can be reused.
+    ///
+    /// # Returns
+    /// * `Ok(Some(bytes))` — a complete, FCS-valid frame (without FCS bytes).
+    /// * `Ok(None)` — no complete frame yet; keep feeding bits.
+    /// * `Err(HdlcError)` — abort detected or buffer overflow.
+    pub fn push_bit(&mut self, bit: bool, buf: &mut [u8]) -> Result<Option<Bytes>, HdlcError> {
+        let bit_val = u8::from(bit);
+        self.shift_reg = (self.shift_reg << 1) | bit_val;
+
+        match self.state {
+            State::Idle => {
+                if self.shift_reg == 0x7E {
+                    // Opening flag found — begin receiving.
+                    self.begin_receiving();
+                }
+                Ok(None)
+            }
+            State::Receiving => {
+                // Check for flag (six ones bracketed by zeros).
+                if self.shift_reg == 0x7E {
+                    return self.handle_flag(buf);
+                }
+
+                // Count consecutive ones for stuffing / abort detection.
+                if bit {
+                    self.ones_count += 1;
+                    if self.ones_count >= 7 {
+                        self.reset();
+                        return Err(HdlcError::Abort);
+                    }
+                    // Accumulate the data bit.
+                    self.accumulate_bit(1, buf)?;
+                } else if self.ones_count == 5 {
+                    // Stuffed zero after five ones — discard it.
+                    self.ones_count = 0;
+                } else {
+                    self.ones_count = 0;
+                    self.accumulate_bit(0, buf)?;
+                }
+
+                Ok(None)
+            }
+        }
+    }
+
+    // -- internal helpers --
+
+    /// Transition to receiving state with clean counters.
+    fn begin_receiving(&mut self) {
+        self.state = State::Receiving;
+        self.ones_count = 0;
+        self.pos = 0;
+        self.current_byte = 0;
+        self.bit_pos = 0;
+    }
+
+    /// Shift one data bit (MSB-first) into the current byte under assembly.
+    fn accumulate_bit(&mut self, bit_val: u8, buf: &mut [u8]) -> Result<(), HdlcError> {
+        self.current_byte = (self.current_byte << 1) | bit_val;
+        self.bit_pos += 1;
+
+        if self.bit_pos == 8 {
+            if self.pos >= buf.len() {
+                let capacity = buf.len();
+                self.reset();
+                return Err(HdlcError::Overflow { capacity });
+            }
+            buf[self.pos] = self.current_byte;
+            self.pos += 1;
+            self.current_byte = 0;
+            self.bit_pos = 0;
+        }
+
+        Ok(())
+    }
+
+    /// Handle detection of a flag byte (0x7E) while receiving.
+    ///
+    /// If enough data has been assembled and the FCS is valid, return the
+    /// frame. Otherwise silently discard (runt or bad FCS) and prepare for
+    /// the next frame — the flag we just saw could be the opening flag of
+    /// the next frame.
+    fn handle_flag(&mut self, buf: &mut [u8]) -> Result<Option<Bytes>, HdlcError> {
+        let assembled_len = self.pos;
+
+        // Prepare for the next frame (this flag is also a potential opener).
+        self.begin_receiving();
+
+        if assembled_len < MIN_FRAME_LEN {
+            // Runt frame or back-to-back flags — silently discard.
+            return Ok(None);
+        }
+
+        // The assembled bytes are in MSB-first bit order (bit-reversed from
+        // the original AX.25 bytes). Reverse each byte to recover the
+        // original frame + FCS.
+        for byte in &mut buf[..assembled_len] {
+            *byte = reverse_bits(*byte);
+        }
+
+        // Validate FCS (last two bytes are FCS in little-endian order).
+        if !check_hdlc_fcs(&buf[..assembled_len]) {
+            return Ok(None);
+        }
+
+        // Strip the two FCS bytes.
+        let frame_len = assembled_len - 2;
+        let frame = Bytes::copy_from_slice(&buf[..frame_len]);
+        Ok(Some(frame))
+    }
+
+    /// Reset to idle state.
+    fn reset(&mut self) {
+        self.state = State::Idle;
+        self.shift_reg = 0;
+        self.ones_count = 0;
+        self.pos = 0;
+        self.current_byte = 0;
+        self.bit_pos = 0;
+    }
+}
+
+impl Default for HdlcDecoder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Decode an HDLC byte stream by feeding each byte MSB-first.
+    fn decode_hdlc_bytes(hdlc_bytes: &[u8]) -> Result<Option<Bytes>, HdlcError> {
+        let mut decoder = HdlcDecoder::new();
+        let mut buf = [0u8; 4096];
+
+        for &byte in hdlc_bytes {
+            for bit_idx in (0..8).rev() {
+                let bit = (byte >> bit_idx) & 1 != 0;
+                if let Some(frame) = decoder.push_bit(bit, &mut buf)? {
+                    return Ok(Some(frame));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Load test vectors from the JSON file.
+    fn load_test_vectors() -> Vec<serde_json::Value> {
+        let json_str = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../testdata/hdlc-vectors.json"
+        ))
+        .expect("failed to read test vectors");
+        serde_json::from_str(&json_str).expect("failed to parse test vectors")
+    }
+
+    #[test]
+    fn decode_all_test_vectors() {
+        let vectors = load_test_vectors();
+        for (i, v) in vectors.iter().enumerate() {
+            let description = v["description"].as_str().unwrap();
+            let ax25_bytes: Vec<u8> = v["ax25_bytes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_u64().unwrap() as u8)
+                .collect();
+            let hdlc_bytes: Vec<u8> = v["hdlc_bytes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_u64().unwrap() as u8)
+                .collect();
+
+            let result = decode_hdlc_bytes(&hdlc_bytes)
+                .unwrap_or_else(|e| panic!("vector {i} ({description}): decode error: {e}"));
+            let frame =
+                result.unwrap_or_else(|| panic!("vector {i} ({description}): no frame decoded"));
+            assert_eq!(
+                frame.as_ref(),
+                ax25_bytes.as_slice(),
+                "vector {i} ({description}): frame mismatch"
+            );
+        }
+    }
+
+    #[test]
+    fn abort_sequence_returns_error() {
+        let mut decoder = HdlcDecoder::new();
+        let mut buf = [0u8; 256];
+
+        // Feed a flag to start receiving.
+        let flag: u8 = 0x7E;
+        for bit_idx in (0..8).rev() {
+            let bit = (flag >> bit_idx) & 1 != 0;
+            let _ = decoder.push_bit(bit, &mut buf);
+        }
+
+        // Feed some data bits.
+        for _ in 0..8 {
+            let _ = decoder.push_bit(false, &mut buf);
+        }
+
+        // Feed 8 consecutive ones (abort).
+        let mut got_abort = false;
+        for _ in 0..8 {
+            match decoder.push_bit(true, &mut buf) {
+                Err(HdlcError::Abort) => {
+                    got_abort = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert!(got_abort, "expected abort error after 7+ ones");
+    }
+
+    #[test]
+    fn buffer_overflow_returns_error() {
+        // Use a buffer too small for any real frame.
+        let mut decoder = HdlcDecoder::new();
+        let mut buf = [0u8; 2];
+
+        // Feed a flag.
+        let flag: u8 = 0x7E;
+        for bit_idx in (0..8).rev() {
+            let bit = (flag >> bit_idx) & 1 != 0;
+            let _ = decoder.push_bit(bit, &mut buf);
+        }
+
+        // Feed enough data bytes to overflow the 2-byte buffer.
+        let mut got_overflow = false;
+        for _ in 0..24 {
+            // Feed zeros (no bit stuffing).
+            match decoder.push_bit(false, &mut buf) {
+                Err(HdlcError::Overflow { .. }) => {
+                    got_overflow = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert!(got_overflow, "expected overflow error");
+    }
+
+    #[test]
+    fn back_to_back_flags_yield_nothing() {
+        let mut decoder = HdlcDecoder::new();
+        let mut buf = [0u8; 256];
+
+        // Feed several flags in a row.
+        for _ in 0..5 {
+            let flag: u8 = 0x7E;
+            for bit_idx in (0..8).rev() {
+                let bit = (flag >> bit_idx) & 1 != 0;
+                let result = decoder.push_bit(bit, &mut buf).unwrap();
+                assert!(result.is_none(), "unexpected frame from back-to-back flags");
+            }
+        }
+    }
+
+    #[test]
+    fn runt_frame_discarded() {
+        let mut decoder = HdlcDecoder::new();
+        let mut buf = [0u8; 256];
+
+        // Feed opening flag.
+        let flag: u8 = 0x7E;
+        for bit_idx in (0..8).rev() {
+            let bit = (flag >> bit_idx) & 1 != 0;
+            let _ = decoder.push_bit(bit, &mut buf);
+        }
+
+        // Feed a few data bytes (less than MIN_FRAME_LEN).
+        for _ in 0..5 * 8 {
+            let _ = decoder.push_bit(false, &mut buf);
+        }
+
+        // Feed closing flag.
+        for bit_idx in (0..8).rev() {
+            let bit = (flag >> bit_idx) & 1 != 0;
+            let result = decoder.push_bit(bit, &mut buf).unwrap();
+            assert!(result.is_none(), "runt frame should be discarded");
+        }
+    }
+}
