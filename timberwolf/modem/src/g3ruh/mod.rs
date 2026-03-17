@@ -24,8 +24,14 @@ use dc_block::DcBlocker;
 use descrambler::G3ruhDescrambler;
 use mueller_muller::MuellerMuller;
 use polyphase::PolyphaseInterpolator;
+use rrc_filter::RrcFilter;
 
 use crate::nrzi::NrziDecoder;
+
+/// RX-side matched RRC filter taps at native sample rate.
+/// At 48kHz/9600baud = 5 samples/symbol, we need a short filter.
+/// Span of 4 symbols * 5 samples = 20 taps (must be odd).
+const RX_RRC_TAPS: usize = 21;
 
 /// Internal upsampling factor. 48kHz / 9600 = 5 samples/bit.
 /// 3x gives 15 samples/bit for reliable DPLL tracking.
@@ -73,8 +79,8 @@ pub struct G3ruh9600DemodBuilder {
     lpf_alpha: f32,
     start_phase: f32,
     timing: TimingRecovery,
-    /// Optional M&M PI loop gain overrides (Kp, Ki).
     mm_kp_ki: Option<(f32, f32)>,
+    matched_rrc: bool,
 }
 
 impl G3ruh9600DemodBuilder {
@@ -87,7 +93,14 @@ impl G3ruh9600DemodBuilder {
             start_phase: 0.0,
             timing: TimingRecovery::ZeroCrossing,
             mm_kp_ki: None,
+            matched_rrc: false,
         }
+    }
+
+    /// Enable RX-side matched RRC filter before timing recovery.
+    pub fn matched_rrc(mut self, enable: bool) -> Self {
+        self.matched_rrc = enable;
+        self
     }
 
     /// Set the DPLL phase correction factor.
@@ -147,8 +160,20 @@ impl G3ruh9600DemodBuilder {
                 TimingImpl::MuellerMuller(mm)
             }
         };
+        let matched_rrc = if self.matched_rrc {
+            Some(RrcFilter::new(
+                rrc_filter::DEFAULT_ALPHA,
+                BAUD_RATE_9600,
+                self.sample_rate,
+                RX_RRC_TAPS,
+            ))
+        } else {
+            None
+        };
+
         G3ruh9600Demod {
             dc_block: DcBlocker::new(),
+            matched_rrc,
             timing,
             nrzi: NrziDecoder::new(),
             descrambler: G3ruhDescrambler::new(),
@@ -158,6 +183,7 @@ impl G3ruh9600DemodBuilder {
 
 pub struct G3ruh9600Demod {
     dc_block: DcBlocker,
+    matched_rrc: Option<RrcFilter>,
     timing: TimingImpl,
     nrzi: NrziDecoder,
     descrambler: G3ruhDescrambler,
@@ -197,10 +223,12 @@ impl G3ruh9600Demod {
             bits.push((data_bit, confidence));
         };
 
-        for &sample in samples {
-            // DC blocker disabled — Direwolf test signals don't have DC offset
-            // and the filter degrades performance. TODO: make optional via builder.
-            // let sample = self.dc_block.process(raw_sample);
+        for &raw in samples {
+            // Optional matched RRC filter at native sample rate.
+            let sample = match &mut self.matched_rrc {
+                Some(rrc) => rrc.process(raw),
+                None => raw,
+            };
             match &mut self.timing {
                 TimingImpl::ZeroCrossing {
                     interp,

@@ -53,6 +53,20 @@ fn configs() -> Vec<DemodConfig> {
             name: "phase-0.75",
             build: |sr| G3ruh9600DemodBuilder::new(sr).start_phase(0.75).build(),
         },
+        // Matched RRC filter variants.
+        DemodConfig {
+            name: "rrc",
+            build: |sr| G3ruh9600DemodBuilder::new(sr).matched_rrc(true).build(),
+        },
+        DemodConfig {
+            name: "rrc-slow",
+            build: |sr| {
+                G3ruh9600DemodBuilder::new(sr)
+                    .matched_rrc(true)
+                    .dpll_correction(0.03)
+                    .build()
+            },
+        },
         // Mueller & Müller timing recovery variants.
         DemodConfig {
             name: "mm",
