@@ -850,6 +850,7 @@ dependencies = [
  "hound",
  "serde",
  "serde_json",
+ "twgpu",
  "twl2",
  "twmodem",
 ]

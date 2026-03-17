@@ -9,3 +9,4 @@ serde_json = "1"
 hound = "3"
 twmodem = { path = "../modem" }
 twl2 = { path = "../l2" }
+twgpu = { path = "../gpu" }
