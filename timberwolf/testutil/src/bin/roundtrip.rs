@@ -7,12 +7,11 @@ use twl2::hdlc::HdlcDecoder;
 use twl2::hdlc_encode::hdlc_encode;
 use twmodem::afsk::Afsk1200Demod;
 use twmodem::afsk::tx::Afsk1200Tx;
-use twmodem::nrzi::NrziEncoder;
 
 const MAX_FRAME: usize = 4096;
 const SAMPLE_RATE: f32 = 48000.0;
 
-/// Build an AX.25 UI frame (same as testutil's gen-hdlc-vectors).
+/// Build an AX.25 UI frame.
 fn ax25_ui_frame(src: &str, dst: &str, payload: &[u8]) -> Vec<u8> {
     fn pad6(s: &str) -> String {
         let mut out = s.to_string();
@@ -39,11 +38,8 @@ fn ax25_ui_frame(src: &str, dst: &str, payload: &[u8]) -> Vec<u8> {
     frame
 }
 
-/// HDLC encode to bits.
-///
-/// The JS-compatible HDLC encoder packs bits MSB-first into bytes.
-/// We extract them in the same order for transmission.
-fn hdlc_to_bits_msb(frame: &[u8]) -> Vec<bool> {
+/// Extract bits from HDLC-encoded bytes (MSB-first per byte).
+fn hdlc_to_bits(frame: &[u8]) -> Vec<bool> {
     let mut buf = [0u8; MAX_FRAME];
     let len = hdlc_encode(frame, &mut buf).expect("encode");
     let mut bits = Vec::new();
@@ -53,12 +49,6 @@ fn hdlc_to_bits_msb(frame: &[u8]) -> Vec<bool> {
         }
     }
     bits
-}
-
-/// Convert data bits to NRZI symbols for AFSK TX.
-fn data_bits_to_nrzi_symbols(bits: &[bool]) -> Vec<bool> {
-    let mut enc = NrziEncoder::new();
-    bits.iter().map(|&b| enc.encode(b)).collect()
 }
 
 fn main() {
@@ -75,34 +65,30 @@ fn main() {
         let original = ax25_ui_frame(src, dst, payload);
 
         // HDLC encode → bit stream.
-        let hdlc_bits = hdlc_to_bits_msb(&original);
+        let hdlc_bits = hdlc_to_bits(&original);
 
-        // NRZI-encode the HDLC bits into symbols for AFSK TX.
-        let nrzi_symbols = data_bits_to_nrzi_symbols(&hdlc_bits);
-
-        // Build TX stream: preamble (alternating tones for demod lock) +
-        // NRZI symbols + postamble.
-        let mut symbols = Vec::new();
-        // Preamble: alternating mark/space for DPLL lock.
-        // Real AX.25 uses multiple 0x7E flags (~50-100 bytes).
-        for i in 0..300 {
-            symbols.push(i % 2 == 0);
+        // Build TX data: preamble + HDLC bits + postamble.
+        // All are treated as "data bits" — the TX does NRZI encoding
+        // internally, and the demod's NRZI decoder undoes it.
+        // Alternating 0/1 preamble → alternating tones after NRZI → DPLL lock.
+        let mut tx_bits = Vec::new();
+        for i in 0..200 {
+            tx_bits.push(i % 2 == 0);
         }
-        symbols.extend(&nrzi_symbols);
-        // Postamble.
-        for i in 0..32 {
-            symbols.push(i % 2 == 0);
+        tx_bits.extend(&hdlc_bits);
+        for i in 0..100 {
+            tx_bits.push(i % 2 == 0);
         }
 
-        // AFSK TX: symbols → audio samples (no internal NRZI, already done).
+        // AFSK TX: data bits → NRZI → audio.
         let mut tx = Afsk1200Tx::new(SAMPLE_RATE);
-        let samples = tx.encode_symbols(&symbols);
+        let samples = tx.encode_bits(&tx_bits);
 
-        // Demod: audio → recovered bits.
+        // Demod: audio → NRZI decode → recovered data bits.
         let mut demod = Afsk1200Demod::new(SAMPLE_RATE);
         let recovered_bits = demod.process(&samples);
 
-        // HDLC decode: bits → frame.
+        // HDLC decode: data bits → frame.
         let mut hdlc = HdlcDecoder::new();
         let mut buf = [0u8; MAX_FRAME];
         let mut decoded_frame = None;
