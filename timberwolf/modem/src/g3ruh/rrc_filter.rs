@@ -11,6 +11,8 @@
 
 use std::f32::consts::PI;
 
+use crate::simd::dot_product;
+
 /// Default roll-off factor for G3RUH 9600.
 pub(crate) const DEFAULT_ALPHA: f32 = 0.5;
 
@@ -48,19 +50,10 @@ impl RrcFilter {
         self.delay[self.pos] = sample;
         self.pos = (self.pos + 1) % self.coeffs.len();
 
-        // Split delay into contiguous slices for vectorizable dot product.
         let (tail, head) = self.delay.split_at(self.pos);
-        let head_len = head.len();
-        let coeffs = &self.coeffs;
+        let h = head.len();
 
-        let mut acc = 0.0_f32;
-        for k in 0..head_len {
-            acc += coeffs[k] * head[k];
-        }
-        for k in 0..tail.len() {
-            acc += coeffs[head_len + k] * tail[k];
-        }
-        acc
+        dot_product(&self.coeffs[..h], head) + dot_product(&self.coeffs[h..], tail)
     }
 
     /// Return the filter coefficients (for inspection/testing).

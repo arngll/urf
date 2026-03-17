@@ -9,46 +9,9 @@
 
 use std::f32::consts::PI;
 
-use pulp::Arch;
+use crate::simd::dot_product;
 
 use super::{BAUD_RATE, MARK_FREQ, SPACE_FREQ};
-
-/// Compute dot product of two f32 slices using pulp SIMD.
-fn dot_product(a: &[f32], b: &[f32]) -> f32 {
-    let arch = Arch::new();
-    arch.dispatch(DotProduct { a, b })
-}
-
-/// pulp WithSimd implementation for dot product.
-struct DotProduct<'a> {
-    a: &'a [f32],
-    b: &'a [f32],
-}
-
-impl pulp::WithSimd for DotProduct<'_> {
-    type Output = f32;
-
-    fn with_simd<S: pulp::Simd>(self, simd: S) -> f32 {
-        let (a_head, a_tail) = S::as_simd_f32s(self.a);
-        let (b_head, b_tail) = S::as_simd_f32s(self.b);
-
-        // Vectorized accumulation.
-        let mut acc = simd.splat_f32s(0.0);
-        for (&a, &b) in a_head.iter().zip(b_head) {
-            acc = simd.mul_add_f32s(a, b, acc);
-        }
-
-        // Reduce vector to scalar.
-        let mut sum = simd.reduce_sum_f32s(acc);
-
-        // Handle tail elements.
-        for (&a, &b) in a_tail.iter().zip(b_tail) {
-            sum += a * b;
-        }
-
-        sum
-    }
-}
 
 /// Correlation-based mark/space discriminator.
 ///

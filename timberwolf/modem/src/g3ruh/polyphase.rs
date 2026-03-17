@@ -10,6 +10,8 @@
 
 use std::f32::consts::PI;
 
+use crate::simd::dot_product;
+
 /// Polyphase FIR interpolator.
 pub(crate) struct PolyphaseInterpolator {
     /// Number of output samples per input sample (upsampling factor).
@@ -87,14 +89,7 @@ impl PolyphaseInterpolator {
 
         for phase in 0..self.factor {
             let sub = &self.sub_filters[phase];
-            let mut acc = 0.0_f32;
-
-            for k in 0..head_len {
-                acc += sub[k] * head[k];
-            }
-            for k in 0..tail.len() {
-                acc += sub[head_len + k] * tail[k];
-            }
+            let acc = dot_product(&sub[..head_len], head) + dot_product(&sub[head_len..], tail);
             output[phase] = acc;
         }
     }

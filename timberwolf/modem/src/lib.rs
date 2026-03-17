@@ -9,3 +9,4 @@ pub(crate) mod dc_block;
 pub mod g3ruh;
 pub mod nrzi;
 pub mod pipeline;
+pub(crate) mod simd;
