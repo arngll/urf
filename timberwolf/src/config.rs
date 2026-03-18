@@ -13,13 +13,13 @@ use kdl::KdlDocument;
 /// Top-level daemon configuration.
 #[derive(Debug, Clone)]
 pub struct DaemonConfig {
-    pub grpc: GrpcConfig,
+    pub server: ServerConfig,
     pub channels: Vec<ChannelConfig>,
 }
 
-/// gRPC listen configuration.  At least one of `tcp` or `socket` must be set.
+/// Server listen configuration.  At least one of `tcp` or `socket` must be set.
 #[derive(Debug, Clone)]
-pub struct GrpcConfig {
+pub struct ServerConfig {
     /// TCP listen address (e.g. "127.0.0.1:50051").
     pub tcp: Option<String>,
     /// Unix domain socket path.
@@ -62,7 +62,7 @@ impl DaemonConfig {
     pub fn parse(input: &str) -> Result<Self> {
         let doc: KdlDocument = input.parse().context("invalid KDL syntax")?;
 
-        let grpc = parse_grpc(&doc)?;
+        let server = parse_server(&doc)?;
         let channels = parse_channels(&doc)?;
 
         ensure!(
@@ -70,13 +70,13 @@ impl DaemonConfig {
             "at least one channel must be configured"
         );
 
-        Ok(DaemonConfig { grpc, channels })
+        Ok(DaemonConfig { server, channels })
     }
 }
 
-fn parse_grpc(doc: &KdlDocument) -> Result<GrpcConfig> {
-    let node = doc.get("grpc").context("missing 'grpc' node")?;
-    let children = node.children().context("'grpc' node must have a body")?;
+fn parse_server(doc: &KdlDocument) -> Result<ServerConfig> {
+    let node = doc.get("server").context("missing 'server' node")?;
+    let children = node.children().context("'server' node must have a body")?;
 
     let tcp = children
         .get_arg("listen")
@@ -90,10 +90,10 @@ fn parse_grpc(doc: &KdlDocument) -> Result<GrpcConfig> {
 
     ensure!(
         tcp.is_some() || socket.is_some(),
-        "'grpc' must specify at least one of 'listen' (TCP) or 'socket' (UDS)"
+        "'server' must specify at least one of 'listen' (TCP) or 'socket' (UDS)"
     );
 
-    Ok(GrpcConfig { tcp, socket })
+    Ok(ServerConfig { tcp, socket })
 }
 
 fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
@@ -192,7 +192,7 @@ mod tests {
     use super::*;
 
     const MINIMAL: &str = r#"
-grpc {
+server {
     listen "127.0.0.1:50051"
 }
 
@@ -205,7 +205,7 @@ channel "vhf" {
 "#;
 
     const FULL: &str = r#"
-grpc {
+server {
     listen "127.0.0.1:50051"
     socket "/run/timberwolf/modem.sock"
 }
@@ -229,8 +229,8 @@ channel "uhf" {
     fn parse_minimal_config() {
         let cfg = DaemonConfig::parse(MINIMAL).unwrap();
 
-        assert_eq!(cfg.grpc.tcp.as_deref(), Some("127.0.0.1:50051"));
-        assert!(cfg.grpc.socket.is_none());
+        assert_eq!(cfg.server.tcp.as_deref(), Some("127.0.0.1:50051"));
+        assert!(cfg.server.socket.is_none());
 
         assert_eq!(cfg.channels.len(), 1);
         let ch = &cfg.channels[0];
@@ -245,9 +245,9 @@ channel "uhf" {
     fn parse_full_config() {
         let cfg = DaemonConfig::parse(FULL).unwrap();
 
-        assert_eq!(cfg.grpc.tcp.as_deref(), Some("127.0.0.1:50051"));
+        assert_eq!(cfg.server.tcp.as_deref(), Some("127.0.0.1:50051"));
         assert_eq!(
-            cfg.grpc.socket.as_deref(),
+            cfg.server.socket.as_deref(),
             Some(std::path::Path::new("/run/timberwolf/modem.sock"))
         );
 
@@ -274,7 +274,7 @@ channel "uhf" {
     #[test]
     fn uds_only() {
         let input = r#"
-grpc {
+server {
     socket "/tmp/tw.sock"
 }
 channel "test" {
@@ -285,15 +285,15 @@ channel "test" {
 }
 "#;
         let cfg = DaemonConfig::parse(input).unwrap();
-        assert!(cfg.grpc.tcp.is_none());
+        assert!(cfg.server.tcp.is_none());
         assert_eq!(
-            cfg.grpc.socket.as_deref(),
+            cfg.server.socket.as_deref(),
             Some(std::path::Path::new("/tmp/tw.sock"))
         );
     }
 
     #[test]
-    fn rejects_missing_grpc() {
+    fn rejects_missing_server() {
         let input = r#"
 channel "test" {
     device "default"
@@ -303,13 +303,13 @@ channel "test" {
 }
 "#;
         let err = DaemonConfig::parse(input).unwrap_err();
-        assert!(err.to_string().contains("grpc"), "{}", err);
+        assert!(err.to_string().contains("server"), "{}", err);
     }
 
     #[test]
     fn rejects_no_listen_or_socket() {
         let input = r#"
-grpc {
+server {
 }
 channel "test" {
     device "default"
@@ -325,7 +325,7 @@ channel "test" {
     #[test]
     fn rejects_no_channels() {
         let input = r#"
-grpc {
+server {
     listen "127.0.0.1:50051"
 }
 "#;
@@ -336,7 +336,7 @@ grpc {
     #[test]
     fn rejects_unknown_modulation() {
         let input = r#"
-grpc {
+server {
     listen "127.0.0.1:50051"
 }
 channel "test" {
@@ -354,25 +354,25 @@ channel "test" {
     #[test]
     fn rejects_unknown_framing() {
         let input = r#"
-grpc {
+server {
     listen "127.0.0.1:50051"
 }
 channel "test" {
     device "default"
     sample-rate 44100
     modulation "afsk1200"
-    framing "kiss"
+    framing "scramble"
 }
 "#;
         let err = DaemonConfig::parse(input).unwrap_err();
         let msg = format!("{:#}", err);
-        assert!(msg.contains("kiss"), "{}", msg);
+        assert!(msg.contains("scramble"), "{}", msg);
     }
 
     #[test]
     fn rejects_missing_device() {
         let input = r#"
-grpc {
+server {
     listen "127.0.0.1:50051"
 }
 channel "test" {
