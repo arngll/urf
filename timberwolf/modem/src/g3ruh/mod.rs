@@ -185,6 +185,7 @@ impl G3ruh9600DemodBuilder {
 /// Outputs raw symbols.  The caller applies NRZI decoding and
 /// descrambling depending on the L2 protocol in use.
 pub struct G3ruh9600Demod {
+    #[allow(dead_code)]
     dc_block: DcBlocker,
     matched_rrc: Option<RrcFilter>,
     timing: TimingImpl,

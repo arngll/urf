@@ -115,7 +115,7 @@ impl Ieee802154Decoder {
                 }
             }
             State::Length => {
-                if byte < MIN_PHY_LEN || byte > MAX_PHY_LEN {
+                if !(MIN_PHY_LEN..=MAX_PHY_LEN).contains(&byte) {
                     self.reset();
                     return Err(Ieee802154Error::InvalidLength { len: byte });
                 }

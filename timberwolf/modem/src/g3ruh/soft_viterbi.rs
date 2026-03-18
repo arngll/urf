@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Reduced-state soft Viterbi decoder for the G3RUH scrambler.
 //!
 //! Uses the top-K states (by path metric) instead of the full 2^17

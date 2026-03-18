@@ -78,6 +78,7 @@ pub enum BackendError {
 /// No sound card needed. The loopback has a fixed-size ring buffer
 /// between the TX and RX sides. This enables full end-to-end testing
 /// of the audio engine without hardware.
+#[allow(dead_code)]
 pub struct LoopbackBackend {
     buffer_size: usize,
 }

@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Mueller & Muller timing recovery for G3RUH 9600.
 //!
 //! Symbol-rate timing recovery using the M&M timing error detector:

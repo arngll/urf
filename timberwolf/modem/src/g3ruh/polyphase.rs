@@ -1,3 +1,5 @@
+#![allow(clippy::needless_range_loop)]
+#![allow(dead_code)]
 //! Polyphase FIR interpolator.
 //!
 //! Upsamples by factor L using a polyphase decomposition of a prototype
@@ -35,7 +37,7 @@ impl PolyphaseInterpolator {
     /// - `sample_rate`: original (input) sample rate
     pub fn new(factor: usize, num_taps: usize, sample_rate: f32) -> Self {
         // Round up to a multiple of factor.
-        let num_taps = ((num_taps + factor - 1) / factor) * factor;
+        let num_taps = num_taps.div_ceil(factor) * factor;
         let sub_len = num_taps / factor;
 
         // Design the prototype lowpass filter at the upsampled rate.
@@ -119,7 +121,7 @@ fn windowed_sinc_lowpass(num_taps: usize, cutoff_normalized: f32) -> Vec<f32> {
     let center = (num_taps - 1) as f32 / 2.0;
     let omega_c = 2.0 * PI * cutoff_normalized;
 
-    let mut coeffs: Vec<f32> = (0..num_taps)
+    let coeffs: Vec<f32> = (0..num_taps)
         .map(|i| {
             let n = i as f32 - center;
             // Sinc function.

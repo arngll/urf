@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Reed-Solomon GF(2^8) encoder/decoder with configurable fcr.
 //!
 //! Uses `gf256` for Galois field arithmetic. Implements the systematic
@@ -91,7 +92,7 @@ impl RsCodec {
             let feedback = gf256::new(d) + parity[0];
             if feedback != gf256::new(0) {
                 for j in 1..self.nroots {
-                    parity[j] = parity[j] + feedback * self.genpoly[self.nroots - j];
+                    parity[j] += feedback * self.genpoly[self.nroots - j];
                 }
             }
             // Shift left.
@@ -147,7 +148,7 @@ impl RsCodec {
             // Discrepancy.
             let mut delta = syndromes[n];
             for i in 1..=l {
-                delta = delta + sigma[i] * syndromes[n - i];
+                delta += sigma[i] * syndromes[n - i];
             }
 
             // Multiply b by x (shift right).
@@ -161,7 +162,7 @@ impl RsCodec {
                     // Update both sigma and b.
                     let old_sigma = sigma.clone();
                     for j in 0..=nroots {
-                        sigma[j] = sigma[j] + scale * b[j];
+                        sigma[j] += scale * b[j];
                     }
                     // b = old_sigma / delta (will be scaled by next delta)
                     b = old_sigma;
@@ -170,7 +171,7 @@ impl RsCodec {
                 } else {
                     // Only update sigma.
                     for j in 0..=nroots {
-                        sigma[j] = sigma[j] + scale * b[j];
+                        sigma[j] += scale * b[j];
                     }
                 }
             }
@@ -188,8 +189,8 @@ impl RsCodec {
             let mut val = sigma[0];
             let mut x_pow = x;
             for j in 1..=num_errors {
-                val = val + sigma[j] * x_pow;
-                x_pow = x_pow * x;
+                val += sigma[j] * x_pow;
+                x_pow *= x;
             }
             if val == gf256::new(0) {
                 // Map Chien search position to codeword index.
@@ -209,7 +210,7 @@ impl RsCodec {
         for i in 0..nroots {
             omega[i] = syndromes[i];
             for j in 1..=i.min(num_errors) {
-                omega[i] = omega[i] + sigma[j] * syndromes[i - j];
+                omega[i] += sigma[j] * syndromes[i - j];
             }
         }
 
@@ -221,8 +222,8 @@ impl RsCodec {
             let mut num = omega[0];
             let mut xi_pow = xi_inv;
             for k in 1..nroots {
-                num = num + omega[k] * xi_pow;
-                xi_pow = xi_pow * xi_inv;
+                num += omega[k] * xi_pow;
+                xi_pow *= xi_inv;
             }
 
             // Evaluate sigma'(xi_inv) — formal derivative.
@@ -231,8 +232,8 @@ impl RsCodec {
             let mut den = gf256::new(0);
             let mut xi_pow = gf256::new(1);
             for j in (1..=num_errors).step_by(2) {
-                den = den + sigma[j] * xi_pow;
-                xi_pow = xi_pow * xi_inv * xi_inv; // x^(j+2-j) = x^2 each step
+                den += sigma[j] * xi_pow;
+                xi_pow *= xi_inv * xi_inv; // x^(j+2-j) = x^2 each step
             }
 
             if den == gf256::new(0) {
@@ -402,7 +403,7 @@ mod tests {
             let root = gf256::GENERATOR.pow(1 + i as u8); // fcr=1, prim=1
             let mut val = gf256::new(0);
             for (j, &coeff) in rs.genpoly.iter().enumerate() {
-                val = val + coeff * root.pow(j as u8);
+                val += coeff * root.pow(j as u8);
             }
             assert_eq!(
                 val,

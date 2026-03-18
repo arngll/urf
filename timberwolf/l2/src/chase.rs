@@ -8,7 +8,7 @@
 
 use bytes::Bytes;
 
-use crate::fcs::{check_hdlc_fcs, reverse_bits};
+use crate::fcs::check_hdlc_fcs;
 
 /// Maximum number of bit positions to try flipping.
 const MAX_CHASE_BITS: usize = 3;

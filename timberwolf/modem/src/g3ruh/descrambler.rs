@@ -290,3 +290,13 @@ mod tests {
         assert_eq!(data, recovered);
     }
 }
+impl Default for G3ruhDescrambler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl Default for G3ruhScrambler {
+    fn default() -> Self {
+        Self::new()
+    }
+}

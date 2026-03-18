@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! IL2P (Improved Layer 2 Protocol) decoder.
 //!
 //! IL2P wraps AX.25 frames in a scrambled, Reed-Solomon coded envelope:
@@ -8,8 +9,8 @@
 //!
 //! The 24-bit sync word (0xF15E48) triggers reception. The header (13 data
 //! + 2 RS parity bytes) identifies the payload format and byte count. The
-//! payload is segmented into near-equal blocks, each independently scrambled
-//! and RS-protected with 16 parity symbols.
+//!   payload is segmented into near-equal blocks, each independently scrambled
+//!   and RS-protected with 16 parity symbols.
 //!
 //! Detection: a 24-bit shift register watches the bit stream for the sync
 //! word within 1-bit Hamming distance. The header RS code uses fcr=0,
@@ -68,6 +69,7 @@ pub struct Il2pFrame {
 /// Ported from Direwolf's `scramble_bit`. The TX scrambler has a 5-bit
 /// pipeline delay: the first 5 output bits must be discarded, and 5
 /// flush bits are appended after the data.
+#[allow(dead_code)]
 pub(crate) fn scramble_block(input: &[u8], output: &mut [u8]) {
     assert_eq!(input.len(), output.len());
     let mut state: i32 = 0x00F; // INIT_TX_LSFR
@@ -193,6 +195,7 @@ impl BlockLayout {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct HeaderInfo {
     /// Header type: 0 = transparent, 1 = translated AX.25.
+    #[allow(dead_code)]
     pub(crate) hdr_type: u8,
     /// Payload byte count (0-1023).
     pub(crate) payload_byte_count: usize,
