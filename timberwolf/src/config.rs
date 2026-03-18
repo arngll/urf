@@ -31,10 +31,25 @@ pub enum ListenAddr {
     Unix(PathBuf),
 }
 
+/// TLS configuration for TCP listeners.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TlsConfig {
+    /// Path to server certificate (PEM).
+    pub cert: PathBuf,
+    /// Path to server private key (PEM).
+    pub key: PathBuf,
+    /// Path to CA certificate for client authentication (PEM).
+    /// If set, clients must present a certificate signed by this CA (mTLS).
+    pub client_ca: Option<PathBuf>,
+}
+
 /// Server listen configuration.  At least one address must be specified.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
     pub listen: Vec<ListenAddr>,
+    /// TLS configuration.  Applies to TCP listeners only.
+    /// If absent, TCP listeners are plaintext.
+    pub tls: Option<TlsConfig>,
 }
 
 /// A configured receive/transmit channel.
@@ -132,7 +147,38 @@ fn parse_server(doc: &KdlDocument) -> Result<ServerConfig> {
         "'listen' must specify at least one address"
     );
 
-    Ok(ServerConfig { listen })
+    let tls = parse_tls(children)?;
+
+    Ok(ServerConfig { listen, tls })
+}
+
+fn parse_tls(server_children: &KdlDocument) -> Result<Option<TlsConfig>> {
+    let node = match server_children.get("tls") {
+        Some(n) => n,
+        None => return Ok(None),
+    };
+    let children = node.children().context("'tls' must have a body")?;
+
+    let cert = children
+        .get_arg("cert")
+        .and_then(|v| v.as_string())
+        .context("'tls' requires 'cert' (path to server certificate)")?;
+
+    let key = children
+        .get_arg("key")
+        .and_then(|v| v.as_string())
+        .context("'tls' requires 'key' (path to server private key)")?;
+
+    let client_ca = children
+        .get_arg("client-ca")
+        .and_then(|v| v.as_string())
+        .map(PathBuf::from);
+
+    Ok(Some(TlsConfig {
+        cert: PathBuf::from(cert),
+        key: PathBuf::from(key),
+        client_ca,
+    }))
 }
 
 fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
@@ -280,6 +326,8 @@ channel "uhf" {
                 port: Port::Number(50051)
             }
         );
+
+        assert!(cfg.server.tls.is_none());
 
         assert_eq!(cfg.channels.len(), 1);
         let ch = &cfg.channels[0];
@@ -458,6 +506,81 @@ channel "test" {
         let err = DaemonConfig::parse(input).unwrap_err();
         let msg = format!("{:#}", err);
         assert!(msg.contains("scramble"), "{}", msg);
+    }
+
+    #[test]
+    fn tls_server_only() {
+        let input = r#"
+server {
+    listen {
+        tcp "0.0.0.0" 50051
+    }
+    tls {
+        cert "/etc/timberwolf/server.crt"
+        key "/etc/timberwolf/server.key"
+    }
+}
+channel "test" {
+    device "default"
+    sample-rate 44100
+    modulation "afsk1200"
+    framing "hdlc"
+}
+"#;
+        let cfg = DaemonConfig::parse(input).unwrap();
+        let tls = cfg.server.tls.unwrap();
+        assert_eq!(tls.cert, PathBuf::from("/etc/timberwolf/server.crt"));
+        assert_eq!(tls.key, PathBuf::from("/etc/timberwolf/server.key"));
+        assert!(tls.client_ca.is_none());
+    }
+
+    #[test]
+    fn tls_mtls() {
+        let input = r#"
+server {
+    listen {
+        tcp "0.0.0.0" 50051
+    }
+    tls {
+        cert "/etc/timberwolf/server.crt"
+        key "/etc/timberwolf/server.key"
+        client-ca "/etc/timberwolf/ca.crt"
+    }
+}
+channel "test" {
+    device "default"
+    sample-rate 44100
+    modulation "afsk1200"
+    framing "hdlc"
+}
+"#;
+        let cfg = DaemonConfig::parse(input).unwrap();
+        let tls = cfg.server.tls.unwrap();
+        assert_eq!(tls.cert, PathBuf::from("/etc/timberwolf/server.crt"));
+        assert_eq!(tls.key, PathBuf::from("/etc/timberwolf/server.key"));
+        assert_eq!(tls.client_ca, Some(PathBuf::from("/etc/timberwolf/ca.crt")));
+    }
+
+    #[test]
+    fn tls_rejects_missing_key() {
+        let input = r#"
+server {
+    listen {
+        tcp "0.0.0.0" 50051
+    }
+    tls {
+        cert "/etc/timberwolf/server.crt"
+    }
+}
+channel "test" {
+    device "default"
+    sample-rate 44100
+    modulation "afsk1200"
+    framing "hdlc"
+}
+"#;
+        let err = DaemonConfig::parse(input).unwrap_err();
+        assert!(err.to_string().contains("key"), "{}", err);
     }
 
     #[test]
