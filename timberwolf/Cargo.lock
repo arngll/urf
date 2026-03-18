@@ -2414,6 +2414,7 @@ dependencies = [
  "cpal",
  "ringbuf",
  "thiserror 2.0.18",
+ "tracing",
 ]
 
 [[package]]

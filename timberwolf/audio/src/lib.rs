@@ -9,3 +9,4 @@
 //! own modules.
 
 pub mod backend;
+pub mod cpal_backend;
