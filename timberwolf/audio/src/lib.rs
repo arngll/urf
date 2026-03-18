@@ -1,13 +1,11 @@
-//! twaudio — audio I/O and composition layer.
+//! twaudio — audio device I/O.
 //!
-//! Wires together audio hardware, modem demodulators, L2 decoders,
-//! TX encoders, PTT control, and telemetry collection.
+//! Thin hardware abstraction over audio devices. Opens devices,
+//! manages lockfree ring buffers between real-time callbacks and
+//! processing threads, and provides a loopback backend for testing.
 //!
-//! The audio crate does not contain DSP or protocol logic — those
-//! live in `twmodem` and `twl2`. It orchestrates them.
+//! Does NOT contain DSP, protocol logic, pipeline composition,
+//! telemetry, or PTT control. Those belong in the daemon or their
+//! own modules.
 
 pub mod backend;
-pub mod channel;
-pub mod engine;
-pub mod ptt;
-pub mod telemetry;
