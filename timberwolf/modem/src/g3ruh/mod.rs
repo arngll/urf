@@ -18,6 +18,7 @@ pub mod descrambler;
 mod mueller_muller;
 mod polyphase;
 pub mod rrc_filter;
+pub(crate) mod soft_viterbi;
 pub mod tx;
 
 use dc_block::DcBlocker;
