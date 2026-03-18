@@ -17,13 +17,24 @@ pub struct DaemonConfig {
     pub channels: Vec<ChannelConfig>,
 }
 
-/// Server listen configuration.  At least one of `tcp` or `socket` must be set.
+/// A TCP port: either a numeric port or a service name (e.g. from /etc/services).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Port {
+    Number(u16),
+    Service(String),
+}
+
+/// A listen address: either a TCP socket or a Unix domain socket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListenAddr {
+    Tcp { host: String, port: Port },
+    Unix(PathBuf),
+}
+
+/// Server listen configuration.  At least one address must be specified.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
-    /// TCP listen address (e.g. "127.0.0.1:50051").
-    pub tcp: Option<String>,
-    /// Unix domain socket path.
-    pub socket: Option<PathBuf>,
+    pub listen: Vec<ListenAddr>,
 }
 
 /// A configured receive/transmit channel.
@@ -78,22 +89,50 @@ fn parse_server(doc: &KdlDocument) -> Result<ServerConfig> {
     let node = doc.get("server").context("missing 'server' node")?;
     let children = node.children().context("'server' node must have a body")?;
 
-    let tcp = children
-        .get_arg("listen")
-        .and_then(|v| v.as_string())
-        .map(String::from);
+    let listen_node = children
+        .get("listen")
+        .context("'server' must contain a 'listen' block")?;
+    let listen_children = listen_node
+        .children()
+        .context("'listen' must have a body")?;
 
-    let socket = children
-        .get_arg("socket")
-        .and_then(|v| v.as_string())
-        .map(PathBuf::from);
+    let mut listen = Vec::new();
+    for child in listen_children.nodes() {
+        match child.name().value() {
+            "tcp" => {
+                let host = child
+                    .get(0)
+                    .and_then(|v| v.as_string())
+                    .context("'tcp' requires a host argument")?
+                    .to_string();
+                let port_val = child.get(1).context("'tcp' requires a port argument")?;
+                let port = if let Some(n) = port_val.as_integer() {
+                    let n = u16::try_from(n).context("port out of range")?;
+                    Port::Number(n)
+                } else if let Some(s) = port_val.as_string() {
+                    Port::Service(s.to_string())
+                } else {
+                    bail!("'tcp' port must be a number or service name");
+                };
+                listen.push(ListenAddr::Tcp { host, port });
+            }
+            "unix" => {
+                let path = child
+                    .get(0)
+                    .and_then(|v| v.as_string())
+                    .context("'unix' requires a path argument")?;
+                listen.push(ListenAddr::Unix(PathBuf::from(path)));
+            }
+            other => bail!("unknown listen type: '{}'", other),
+        }
+    }
 
     ensure!(
-        tcp.is_some() || socket.is_some(),
-        "'server' must specify at least one of 'listen' (TCP) or 'socket' (UDS)"
+        !listen.is_empty(),
+        "'listen' must specify at least one address"
     );
 
-    Ok(ServerConfig { tcp, socket })
+    Ok(ServerConfig { listen })
 }
 
 fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
@@ -193,7 +232,9 @@ mod tests {
 
     const MINIMAL: &str = r#"
 server {
-    listen "127.0.0.1:50051"
+    listen {
+        tcp "127.0.0.1" 50051
+    }
 }
 
 channel "vhf" {
@@ -206,8 +247,10 @@ channel "vhf" {
 
     const FULL: &str = r#"
 server {
-    listen "127.0.0.1:50051"
-    socket "/run/timberwolf/modem.sock"
+    listen {
+        tcp "127.0.0.1" 50051
+        unix "/run/timberwolf/modem.sock"
+    }
 }
 
 channel "vhf" {
@@ -229,8 +272,14 @@ channel "uhf" {
     fn parse_minimal_config() {
         let cfg = DaemonConfig::parse(MINIMAL).unwrap();
 
-        assert_eq!(cfg.server.tcp.as_deref(), Some("127.0.0.1:50051"));
-        assert!(cfg.server.socket.is_none());
+        assert_eq!(cfg.server.listen.len(), 1);
+        assert_eq!(
+            cfg.server.listen[0],
+            ListenAddr::Tcp {
+                host: "127.0.0.1".into(),
+                port: Port::Number(50051)
+            }
+        );
 
         assert_eq!(cfg.channels.len(), 1);
         let ch = &cfg.channels[0];
@@ -245,10 +294,17 @@ channel "uhf" {
     fn parse_full_config() {
         let cfg = DaemonConfig::parse(FULL).unwrap();
 
-        assert_eq!(cfg.server.tcp.as_deref(), Some("127.0.0.1:50051"));
+        assert_eq!(cfg.server.listen.len(), 2);
         assert_eq!(
-            cfg.server.socket.as_deref(),
-            Some(std::path::Path::new("/run/timberwolf/modem.sock"))
+            cfg.server.listen[0],
+            ListenAddr::Tcp {
+                host: "127.0.0.1".into(),
+                port: Port::Number(50051)
+            }
+        );
+        assert_eq!(
+            cfg.server.listen[1],
+            ListenAddr::Unix(PathBuf::from("/run/timberwolf/modem.sock"))
         );
 
         assert_eq!(cfg.channels.len(), 2);
@@ -275,7 +331,9 @@ channel "uhf" {
     fn uds_only() {
         let input = r#"
 server {
-    socket "/tmp/tw.sock"
+    listen {
+        unix "/tmp/tw.sock"
+    }
 }
 channel "test" {
     device "default"
@@ -285,10 +343,35 @@ channel "test" {
 }
 "#;
         let cfg = DaemonConfig::parse(input).unwrap();
-        assert!(cfg.server.tcp.is_none());
+        assert_eq!(cfg.server.listen.len(), 1);
         assert_eq!(
-            cfg.server.socket.as_deref(),
-            Some(std::path::Path::new("/tmp/tw.sock"))
+            cfg.server.listen[0],
+            ListenAddr::Unix(PathBuf::from("/tmp/tw.sock"))
+        );
+    }
+
+    #[test]
+    fn service_name_port() {
+        let input = r#"
+server {
+    listen {
+        tcp "0.0.0.0" "grpc"
+    }
+}
+channel "test" {
+    device "default"
+    sample-rate 44100
+    modulation "afsk1200"
+    framing "hdlc"
+}
+"#;
+        let cfg = DaemonConfig::parse(input).unwrap();
+        assert_eq!(
+            cfg.server.listen[0],
+            ListenAddr::Tcp {
+                host: "0.0.0.0".into(),
+                port: Port::Service("grpc".into()),
+            }
         );
     }
 
@@ -307,9 +390,11 @@ channel "test" {
     }
 
     #[test]
-    fn rejects_no_listen_or_socket() {
+    fn rejects_empty_listen() {
         let input = r#"
 server {
+    listen {
+    }
 }
 channel "test" {
     device "default"
@@ -326,7 +411,9 @@ channel "test" {
     fn rejects_no_channels() {
         let input = r#"
 server {
-    listen "127.0.0.1:50051"
+    listen {
+        tcp "127.0.0.1" 50051
+    }
 }
 "#;
         let err = DaemonConfig::parse(input).unwrap_err();
@@ -337,7 +424,9 @@ server {
     fn rejects_unknown_modulation() {
         let input = r#"
 server {
-    listen "127.0.0.1:50051"
+    listen {
+        tcp "127.0.0.1" 50051
+    }
 }
 channel "test" {
     device "default"
@@ -355,7 +444,9 @@ channel "test" {
     fn rejects_unknown_framing() {
         let input = r#"
 server {
-    listen "127.0.0.1:50051"
+    listen {
+        tcp "127.0.0.1" 50051
+    }
 }
 channel "test" {
     device "default"
@@ -373,7 +464,9 @@ channel "test" {
     fn rejects_missing_device() {
         let input = r#"
 server {
-    listen "127.0.0.1:50051"
+    listen {
+        tcp "127.0.0.1" 50051
+    }
 }
 channel "test" {
     sample-rate 44100
