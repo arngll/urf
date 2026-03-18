@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 bytes = "1"
+gf256 = "0.3"
 thiserror = "2"
 
 [dev-dependencies]
