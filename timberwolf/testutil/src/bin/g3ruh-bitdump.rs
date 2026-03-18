@@ -8,6 +8,8 @@ use std::path::Path;
 use hound::WavReader;
 use twl2::fcs::check_hdlc_fcs;
 use twmodem::g3ruh::G3ruh9600Demod;
+use twmodem::g3ruh::descrambler::G3ruhDescrambler;
+use twmodem::nrzi::NrziDecoder;
 
 const CHUNK_SIZE: usize = 1024;
 
@@ -33,9 +35,15 @@ fn main() {
         .collect();
 
     let mut demod = G3ruh9600Demod::new(sample_rate);
+    let mut nrzi = NrziDecoder::new();
+    let mut descrambler = G3ruhDescrambler::new();
     let mut all_bits: Vec<bool> = Vec::new();
     for chunk in samples.chunks(CHUNK_SIZE) {
-        all_bits.extend(demod.process(chunk));
+        for sym in demod.process(chunk) {
+            let nrzi_bit = nrzi.decode(sym);
+            let bit = descrambler.descramble_bit(nrzi_bit);
+            all_bits.push(bit);
+        }
     }
 
     // Find flag positions in the bit stream.

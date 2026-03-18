@@ -9,6 +9,7 @@ use std::path::Path;
 
 use hound::WavReader;
 use twmodem::afsk::Afsk1200Demod;
+use twmodem::nrzi::NrziDecoder;
 
 const CHUNK_SIZE: usize = 1024;
 
@@ -31,10 +32,13 @@ fn analyze_wav(path: &Path) -> Result<(), String> {
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut demod = Afsk1200Demod::new(sample_rate);
+    let mut nrzi = NrziDecoder::new();
 
     let mut all_bits: Vec<bool> = Vec::new();
     for chunk in samples.chunks(CHUNK_SIZE) {
-        all_bits.extend(demod.process(chunk));
+        for sym in demod.process(chunk) {
+            all_bits.push(nrzi.decode(sym));
+        }
     }
 
     let total_bits = all_bits.len();

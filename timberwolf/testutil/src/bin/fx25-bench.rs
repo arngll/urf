@@ -6,6 +6,7 @@ use std::path::Path;
 use hound::WavReader;
 use twl2::fx25::Fx25Decoder;
 use twmodem::afsk::Afsk1200Demod;
+use twmodem::nrzi::NrziDecoder;
 
 const CHUNK_SIZE: usize = 1024;
 
@@ -36,6 +37,7 @@ fn main() {
             .collect();
 
         let mut demod = Afsk1200Demod::new(sr);
+        let mut nrzi = NrziDecoder::new();
         let mut fx25 = Fx25Decoder::new();
         let mut frames = 0u32;
         let mut total_bits = 0u64;
@@ -48,10 +50,11 @@ fn main() {
         let mut tag_matches = 0u32;
 
         for chunk in samples.chunks(CHUNK_SIZE) {
-            let bits = demod.process(chunk);
-            total_bits += bits.len() as u64;
+            let symbols = demod.process(chunk);
+            total_bits += symbols.len() as u64;
 
-            for bit in bits {
+            for sym in symbols {
+                let bit = nrzi.decode(sym);
                 sr_msb = (sr_msb << 1) | u64::from(bit);
                 sr_lsb = (sr_lsb >> 1) | (u64::from(bit) << 63);
                 if twl2::fx25::match_tag(sr_msb).is_some() {

@@ -245,6 +245,8 @@ pub struct Il2pDecoder {
     shift_reg: u32,
     /// Current decoder state.
     state: DecoderState,
+    /// True if the sync word was detected with inverted polarity.
+    inverted: bool,
 }
 
 enum DecoderState {
@@ -274,18 +276,34 @@ impl Il2pDecoder {
         Self {
             shift_reg: 0,
             state: DecoderState::Hunting,
+            inverted: false,
         }
     }
 
     /// Feed one bit (MSB first). Returns a decoded frame when a complete
     /// IL2P packet is received and all RS blocks decode successfully.
-    pub fn push_bit(&mut self, bit: bool) -> Result<Option<Il2pFrame>, Il2pError> {
+    pub fn push_bit(&mut self, raw_bit: bool) -> Result<Option<Il2pFrame>, Il2pError> {
+        // Apply polarity inversion after sync word detection.
+        let bit = if self.inverted && !matches!(self.state, DecoderState::Hunting) {
+            !raw_bit
+        } else {
+            raw_bit
+        };
+
         match &mut self.state {
             DecoderState::Hunting => {
                 // Shift left, insert new bit at LSB (MSB-first bit order).
-                self.shift_reg = ((self.shift_reg << 1) | u32::from(bit)) & 0xFF_FFFF;
+                self.shift_reg = ((self.shift_reg << 1) | u32::from(raw_bit)) & 0xFF_FFFF;
 
-                if (self.shift_reg ^ SYNC_WORD).count_ones() <= MAX_SYNC_HAMMING_DISTANCE {
+                // Check both normal and inverted polarity (some FM radios
+                // invert the audio signal).
+                let normal_match =
+                    (self.shift_reg ^ SYNC_WORD).count_ones() <= MAX_SYNC_HAMMING_DISTANCE;
+                let inverted_match = ((!self.shift_reg & 0xFF_FFFF) ^ SYNC_WORD).count_ones()
+                    <= MAX_SYNC_HAMMING_DISTANCE;
+
+                if normal_match || inverted_match {
+                    self.inverted = inverted_match && !normal_match;
                     self.state = DecoderState::CollectHeader {
                         buf: Vec::with_capacity(HEADER_WIRE_BYTES),
                         current_byte: 0,
@@ -372,7 +390,6 @@ impl Il2pDecoder {
         rs.decode(&mut codeword)
             .map_err(|_| Il2pError::HeaderRsFailed)?;
 
-        // Extract corrected header data.
         let mut header_data = [0u8; HEADER_DATA_BYTES];
         header_data.copy_from_slice(&codeword[pad..k]);
 

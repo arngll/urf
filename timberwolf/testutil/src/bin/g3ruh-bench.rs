@@ -8,7 +8,9 @@ use std::path::Path;
 use hound::WavReader;
 use std::collections::HashSet;
 use twl2::hdlc::HdlcDecoder;
+use twmodem::g3ruh::descrambler::G3ruhDescrambler;
 use twmodem::g3ruh::{G3ruh9600Demod, G3ruh9600DemodBuilder, TimingRecovery};
+use twmodem::nrzi::NrziDecoder;
 
 const MAX_FRAME: usize = 4096;
 const CHUNK_SIZE: usize = 1024;
@@ -98,12 +100,16 @@ fn configs() -> Vec<DemodConfig> {
 }
 
 fn decode_frames(demod: &mut G3ruh9600Demod, samples: &[f32]) -> Vec<Vec<u8>> {
+    let mut nrzi = NrziDecoder::new();
+    let mut descrambler = G3ruhDescrambler::new();
     let mut hdlc = HdlcDecoder::new();
     let mut buf = [0u8; MAX_FRAME];
     let mut frames = Vec::new();
 
     for chunk in samples.chunks(CHUNK_SIZE) {
-        for bit in demod.process(chunk) {
+        for sym in demod.process(chunk) {
+            let nrzi_bit = nrzi.decode(sym);
+            let bit = descrambler.descramble_bit(nrzi_bit);
             match hdlc.push_bit(bit, &mut buf) {
                 Ok(Some(f)) => frames.push(f.to_vec()),
                 Ok(None) => {}

@@ -1,8 +1,8 @@
 //! Composable DSP pipeline with shared stages and fan-out.
 //!
 //! Builds a DAG of processing stages where common prefixes are shared.
-//! Each unique path through the DAG produces a bit stream. The caller
-//! handles frame-level dedup.
+//! Each unique path through the DAG produces a raw symbol stream.
+//! NRZI decoding and frame-level dedup are the caller's responsibility.
 
 // Re-exports of internal types used by the pipeline.
 // These modules need to be pub(crate) accessible.
@@ -11,7 +11,6 @@ use crate::afsk::clock_recovery::ClockRecovery;
 use crate::afsk::correlator::Correlator;
 use crate::afsk::emphasis::PreEmphasis;
 use crate::dc_block::{Agc, DcBlocker};
-use crate::nrzi::NrziDecoder;
 
 /// Input conditioning options.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -66,7 +65,6 @@ struct CorrGroup {
 
 struct Leaf {
     clock: ClockRecovery,
-    nrzi: NrziDecoder,
 }
 
 impl Pipeline {
@@ -113,7 +111,6 @@ impl Pipeline {
                                         BAUD_RATE,
                                         ts.phase_correction,
                                     ),
-                                    nrzi: NrziDecoder::new(),
                                 }
                             })
                             .collect();
@@ -147,8 +144,9 @@ impl Pipeline {
         self.num_leaves
     }
 
-    /// Process one chunk of audio. Returns a slice of bit vectors,
-    /// one per path, in spec order.
+    /// Process one chunk of audio. Returns a slice of symbol vectors,
+    /// one per path, in spec order.  Symbols are raw mark/space
+    /// decisions; NRZI decoding is the caller's responsibility.
     pub fn process(&mut self, samples: &[f32]) -> &[Vec<bool>] {
         // Clear accumulators.
         for v in &mut self.bits {
@@ -175,8 +173,7 @@ impl Pipeline {
 
                     for (i, leaf) in cg.leaves.iter_mut().enumerate() {
                         if let Some(symbol) = leaf.clock.push_sample(disc) {
-                            let bit = leaf.nrzi.decode(symbol);
-                            self.bits[cg.leaf_offset + i].push(bit);
+                            self.bits[cg.leaf_offset + i].push(symbol);
                         }
                     }
                 }

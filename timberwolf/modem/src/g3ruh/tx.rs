@@ -68,8 +68,23 @@ impl G3ruh9600Tx {
 mod tests {
     use super::*;
     use crate::g3ruh::G3ruh9600Demod;
+    use crate::g3ruh::descrambler::G3ruhDescrambler;
+    use crate::nrzi::NrziDecoder;
 
     const SAMPLE_RATE: f32 = 48000.0;
+
+    /// Apply NRZI decode + G3RUH descramble to raw symbols from the demod.
+    fn nrzi_descramble(symbols: &[bool]) -> Vec<bool> {
+        let mut nrzi = NrziDecoder::new();
+        let mut descrambler = G3ruhDescrambler::new();
+        symbols
+            .iter()
+            .map(|&s| {
+                let nrzi_bit = nrzi.decode(s);
+                descrambler.descramble_bit(nrzi_bit)
+            })
+            .collect()
+    }
 
     #[test]
     fn output_length_proportional_to_input() {
@@ -156,7 +171,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = demod.process(&samples);
+        let recovered = nrzi_descramble(&demod.process(&samples));
 
         // The payload should appear in the recovered bits.
         assert!(
@@ -196,7 +211,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = demod.process(&samples);
+        let recovered = nrzi_descramble(&demod.process(&samples));
 
         let found = recovered.windows(payload.len()).any(|w| w == payload);
 
@@ -227,7 +242,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = demod.process(&samples);
+        let recovered = nrzi_descramble(&demod.process(&samples));
 
         let found = recovered
             .windows(payload.len())

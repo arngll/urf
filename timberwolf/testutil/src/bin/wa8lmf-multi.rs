@@ -14,6 +14,7 @@ use hound::WavReader;
 use twl2::hdlc::HdlcDecoder;
 #[allow(unused_imports)]
 use twmodem::afsk::{Afsk1200Demod, Afsk1200DemodBuilder};
+use twmodem::nrzi::NrziDecoder;
 
 const MAX_FRAME: usize = 4096;
 const CHUNK_SIZE: usize = 1024;
@@ -103,12 +104,14 @@ fn read_wav_mono(path: &Path) -> (Vec<f32>, f32) {
 }
 
 fn decode_frames(demod: &mut Afsk1200Demod, samples: &[f32]) -> Vec<Vec<u8>> {
+    let mut nrzi = NrziDecoder::new();
     let mut hdlc = HdlcDecoder::new();
     let mut buf = [0u8; MAX_FRAME];
     let mut frames = Vec::new();
 
     for chunk in samples.chunks(CHUNK_SIZE) {
-        for bit in demod.process(chunk) {
+        for sym in demod.process(chunk) {
+            let bit = nrzi.decode(sym);
             match hdlc.push_bit(bit, &mut buf) {
                 Ok(Some(frame)) => frames.push(frame.to_vec()),
                 Ok(None) => {}

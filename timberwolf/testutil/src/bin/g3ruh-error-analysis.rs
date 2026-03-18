@@ -10,7 +10,9 @@ use std::path::Path;
 
 use hound::WavReader;
 use twl2::hdlc::HdlcDecoder;
+use twmodem::g3ruh::descrambler::G3ruhDescrambler;
 use twmodem::g3ruh::{G3ruh9600Demod, G3ruh9600DemodBuilder, TimingRecovery};
+use twmodem::nrzi::NrziDecoder;
 
 const MAX_FRAME: usize = 4096;
 const CHUNK_SIZE: usize = 1024;
@@ -39,6 +41,8 @@ fn decode_with_positions(
     samples: &[f32],
     sr: f32,
 ) -> Vec<(f64, Vec<u8>)> {
+    let mut nrzi = NrziDecoder::new();
+    let mut descrambler = G3ruhDescrambler::new();
     let mut hdlc = HdlcDecoder::new();
     let mut buf = [0u8; MAX_FRAME];
     let mut frames = Vec::new();
@@ -46,8 +50,10 @@ fn decode_with_positions(
     let mut last_frame_pos = 0usize;
 
     for chunk in samples.chunks(CHUNK_SIZE) {
-        let bits = demod.process(chunk);
-        for bit in bits {
+        let symbols = demod.process(chunk);
+        for sym in symbols {
+            let nrzi_bit = nrzi.decode(sym);
+            let bit = descrambler.descramble_bit(nrzi_bit);
             match hdlc.push_bit(bit, &mut buf) {
                 Ok(Some(frame)) => {
                     let time = sample_pos as f64 / sr as f64;

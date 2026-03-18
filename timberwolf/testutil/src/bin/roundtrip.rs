@@ -7,6 +7,7 @@ use twl2::hdlc::HdlcDecoder;
 use twl2::hdlc_encode::hdlc_encode;
 use twmodem::afsk::Afsk1200Demod;
 use twmodem::afsk::tx::Afsk1200Tx;
+use twmodem::nrzi::NrziDecoder;
 
 const MAX_FRAME: usize = 4096;
 const SAMPLE_RATE: f32 = 48000.0;
@@ -84,17 +85,19 @@ fn main() {
         let mut tx = Afsk1200Tx::new(SAMPLE_RATE);
         let samples = tx.encode_bits(&tx_bits);
 
-        // Demod: audio → NRZI decode → recovered data bits.
+        // Demod: audio → raw symbols.
         let mut demod = Afsk1200Demod::new(SAMPLE_RATE);
-        let recovered_bits = demod.process(&samples);
+        let recovered_symbols = demod.process(&samples);
 
-        // HDLC decode: data bits → frame.
+        // NRZI decode + HDLC decode: symbols → data bits → frame.
+        let mut nrzi = NrziDecoder::new();
         let mut hdlc = HdlcDecoder::new();
         let mut buf = [0u8; MAX_FRAME];
         let mut decoded_frame = None;
 
-        for bit in &recovered_bits {
-            match hdlc.push_bit(*bit, &mut buf) {
+        for &sym in &recovered_symbols {
+            let bit = nrzi.decode(sym);
+            match hdlc.push_bit(bit, &mut buf) {
                 Ok(Some(frame)) => {
                     decoded_frame = Some(frame.to_vec());
                     break;
@@ -114,7 +117,7 @@ fn main() {
             "original_len": original.len(),
             "hdlc_bits": hdlc_bits.len(),
             "audio_samples": samples.len(),
-            "recovered_bits": recovered_bits.len(),
+            "recovered_bits": recovered_symbols.len(),
             "decoded": decoded_frame.is_some(),
             "match": success,
         }));

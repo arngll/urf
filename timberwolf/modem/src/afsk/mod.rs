@@ -2,7 +2,11 @@
 //!
 //! The demodulator pipeline is:
 //! audio samples → [optional pre-emphasis] → mark/space correlator
-//! → timing recovery (DPLL or Mueller & Müller) → NRZI decode → data bits.
+//! → timing recovery (DPLL or Mueller & Müller) → raw symbols.
+//!
+//! The demodulator outputs raw mark/space symbols (`true` = mark,
+//! `false` = space).  Protocol-level encoding (NRZI for HDLC/FX.25,
+//! nothing for IL2P) is the caller's responsibility.
 //!
 //! The modulator (TX) pipeline is:
 //! data bits → NRZI encode → continuous-phase sine synthesis → audio samples.
@@ -23,7 +27,6 @@ use emphasis::PreEmphasis;
 use mueller_muller::AfskMuellerMuller;
 
 use crate::dc_block::{Agc, DcBlocker};
-use crate::nrzi::NrziDecoder;
 
 /// Mark tone frequency (Hz) — binary 1.
 pub(crate) const MARK_FREQ: f32 = 1200.0;
@@ -248,19 +251,20 @@ impl Afsk1200DemodBuilder {
             pre_emphasis,
             disc,
             clock,
-            nrzi: NrziDecoder::new(),
         }
     }
 }
 
 /// AFSK 1200 demodulator.
+///
+/// Outputs raw mark/space symbols.  The caller applies NRZI decoding
+/// (or not) depending on the L2 protocol in use.
 pub struct Afsk1200Demod {
     dc_blocker: Option<DcBlocker>,
     agc: Option<Agc>,
     pre_emphasis: Option<PreEmphasis>,
     disc: DiscriminatorImpl,
     clock: Option<ClockRecovery>,
-    nrzi: NrziDecoder,
 }
 
 impl Afsk1200Demod {
@@ -269,24 +273,26 @@ impl Afsk1200Demod {
         Afsk1200DemodBuilder::new(sample_rate).build()
     }
 
-    /// Process a buffer of audio samples and return recovered data bits.
+    /// Process a buffer of audio samples and return raw symbols.
     ///
     /// Samples should be normalized to the range -1.0 to 1.0.
-    /// Returns bits after NRZI decoding.
+    /// Returns raw mark/space symbols (`true` = mark, `false` = space).
+    /// The caller is responsible for NRZI decoding if needed.
     pub fn process(&mut self, samples: &[f32]) -> Vec<bool> {
         self.process_soft(samples)
             .into_iter()
-            .map(|(bit, _)| bit)
+            .map(|(sym, _)| sym)
             .collect()
     }
 
-    /// Process samples and return soft-decision bits.
+    /// Process samples and return soft-decision symbols.
     ///
-    /// Each element is `(bit_decision, confidence)` where confidence is the
+    /// Each element is `(symbol, confidence)` where confidence is the
     /// absolute value of the correlator output at the decision point. Higher
-    /// values indicate greater certainty in the bit decision.
+    /// values indicate greater certainty in the symbol decision.
+    /// `true` = mark, `false` = space.
     pub fn process_soft(&mut self, samples: &[f32]) -> Vec<(bool, f32)> {
-        let mut bits = Vec::new();
+        let mut symbols = Vec::new();
 
         for &raw in samples {
             // Optional input conditioning.
@@ -316,21 +322,27 @@ impl Afsk1200Demod {
             };
 
             if let Some(sym) = symbol {
-                let bit = self.nrzi.decode(sym);
-                bits.push((bit, disc_out.abs()));
+                symbols.push((sym, disc_out.abs()));
             }
         }
 
-        bits
+        symbols
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nrzi::NrziDecoder;
     use tx::Afsk1200Tx;
 
     const SAMPLE_RATE: f32 = 48000.0;
+
+    /// NRZI-decode raw symbols from the demod to recover data bits.
+    fn nrzi_decode(symbols: &[bool]) -> Vec<bool> {
+        let mut nrzi = NrziDecoder::new();
+        symbols.iter().map(|&s| nrzi.decode(s)).collect()
+    }
 
     #[test]
     fn demod_all_marks() {
@@ -349,7 +361,7 @@ mod tests {
         all_bits.extend_from_slice(&postamble);
 
         let samples = tx.encode_bits(&all_bits);
-        let recovered = demod.process(&samples);
+        let recovered = nrzi_decode(&demod.process(&samples));
 
         // The payload (30 consecutive 1s) should appear in the recovered stream.
         let target = vec![true; 20]; // Look for at least 20 consecutive 1s.
@@ -372,7 +384,7 @@ mod tests {
         let bits: Vec<bool> = (0..200).map(|i| i % 2 == 0).collect();
 
         let samples = tx.encode_bits(&bits);
-        let recovered = demod.process(&samples);
+        let recovered = nrzi_decode(&demod.process(&samples));
 
         // After lock-in, should see alternating pattern.
         assert!(
@@ -412,7 +424,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = demod.process(&samples);
+        let recovered = nrzi_decode(&demod.process(&samples));
 
         assert!(
             recovered.len() >= payload.len(),
@@ -447,7 +459,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = demod.process(&samples);
+        let recovered = nrzi_decode(&demod.process(&samples));
 
         let found = recovered.windows(payload.len()).any(|w| w == payload);
         assert!(
@@ -474,7 +486,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = demod.process(&samples);
+        let recovered = nrzi_decode(&demod.process(&samples));
 
         let found = recovered.windows(payload.len()).any(|w| w == payload);
         assert!(

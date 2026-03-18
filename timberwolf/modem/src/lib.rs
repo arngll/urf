@@ -1,8 +1,12 @@
-//! twmodem — pure DSP: audio samples to/from bit stream.
+//! twmodem — pure DSP: audio samples to/from raw symbols.
 //!
-//! This crate handles modulation and demodulation only. It does not
-//! know about framing, protocols, or checksums. Those belong in the
-//! l2 crate.
+//! Demodulators output raw symbols (mark/space decisions).
+//! Protocol-level encoding (NRZI, scrambling) is the caller's
+//! responsibility — different L2 protocols compose different
+//! encoding layers on top of the same modulation.
+//!
+//! This crate does not know about framing, protocols, or checksums.
+//! Those belong in the l2 crate.
 
 pub mod afsk;
 pub(crate) mod dc_block;

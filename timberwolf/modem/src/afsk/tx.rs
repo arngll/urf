@@ -91,8 +91,15 @@ impl Afsk1200Tx {
 mod tests {
     use super::*;
     use crate::afsk::Afsk1200Demod;
+    use crate::nrzi::NrziDecoder;
 
     const SAMPLE_RATE: f32 = 48000.0;
+
+    /// NRZI-decode raw symbols from the demod to recover data bits.
+    fn nrzi_decode(symbols: &[bool]) -> Vec<bool> {
+        let mut nrzi = NrziDecoder::new();
+        symbols.iter().map(|&s| nrzi.decode(s)).collect()
+    }
 
     #[test]
     fn round_trip_encode_decode() {
@@ -122,7 +129,7 @@ mod tests {
         let samples = tx.encode_bits(&bits);
 
         let mut demod = Afsk1200Demod::new(SAMPLE_RATE);
-        let recovered = demod.process(&samples);
+        let recovered = nrzi_decode(&demod.process(&samples));
 
         // The recovered bits should contain the payload somewhere inside.
         // Due to demodulator startup and filter group delay, there may be

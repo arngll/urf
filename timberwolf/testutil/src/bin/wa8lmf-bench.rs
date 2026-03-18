@@ -18,6 +18,7 @@ use std::path::Path;
 use hound::WavReader;
 use twl2::hdlc::HdlcDecoder;
 use twmodem::afsk::{Afsk1200Demod, Afsk1200DemodBuilder, DiscriminatorType};
+use twmodem::nrzi::NrziDecoder;
 
 /// Maximum frame size.
 const MAX_FRAME: usize = 4096;
@@ -173,16 +174,18 @@ fn read_wav_samples(path: &Path) -> Result<(Vec<f32>, hound::WavSpec), String> {
 }
 
 fn decode_with(demod: &mut Afsk1200Demod, samples: &[f32]) -> (u32, u64) {
+    let mut nrzi = NrziDecoder::new();
     let mut hdlc = HdlcDecoder::new();
     let mut frame_buf = [0u8; MAX_FRAME];
     let mut frames_decoded = 0u32;
     let mut total_bits = 0u64;
 
     for chunk in samples.chunks(CHUNK_SIZE) {
-        let bits = demod.process(chunk);
-        total_bits += bits.len() as u64;
+        let symbols = demod.process(chunk);
+        total_bits += symbols.len() as u64;
 
-        for bit in bits {
+        for sym in symbols {
+            let bit = nrzi.decode(sym);
             match hdlc.push_bit(bit, &mut frame_buf) {
                 Ok(Some(_frame)) => {
                     frames_decoded += 1;

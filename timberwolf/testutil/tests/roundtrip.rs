@@ -6,6 +6,7 @@ use twl2::hdlc::HdlcDecoder;
 use twl2::hdlc_encode::hdlc_encode;
 use twmodem::afsk::Afsk1200Demod;
 use twmodem::afsk::tx::Afsk1200Tx;
+use twmodem::nrzi::NrziDecoder;
 
 const MAX_FRAME: usize = 4096;
 const SAMPLE_RATE: f32 = 48000.0;
@@ -60,12 +61,14 @@ fn round_trip(src: &str, dst: &str, payload: &[u8]) -> Option<Vec<u8>> {
     let samples = tx.encode_bits(&tx_bits);
 
     let mut demod = Afsk1200Demod::new(SAMPLE_RATE);
-    let recovered = demod.process(&samples);
+    let symbols = demod.process(&samples);
 
+    let mut nrzi = NrziDecoder::new();
     let mut hdlc = HdlcDecoder::new();
     let mut buf = [0u8; MAX_FRAME];
-    for bit in &recovered {
-        match hdlc.push_bit(*bit, &mut buf) {
+    for &sym in &symbols {
+        let bit = nrzi.decode(sym);
+        match hdlc.push_bit(bit, &mut buf) {
             Ok(Some(frame)) => return Some(frame.to_vec()),
             Ok(None) => {}
             Err(_) => hdlc = HdlcDecoder::new(),
@@ -116,13 +119,15 @@ fn round_trip_at_44100() {
     let samples = tx.encode_bits(&tx_bits);
 
     let mut demod = Afsk1200Demod::new(sample_rate);
-    let recovered = demod.process(&samples);
+    let symbols = demod.process(&samples);
 
+    let mut nrzi = NrziDecoder::new();
     let mut hdlc = HdlcDecoder::new();
     let mut buf = [0u8; MAX_FRAME];
     let mut decoded = None;
-    for bit in &recovered {
-        match hdlc.push_bit(*bit, &mut buf) {
+    for &sym in &symbols {
+        let bit = nrzi.decode(sym);
+        match hdlc.push_bit(bit, &mut buf) {
             Ok(Some(frame)) => {
                 decoded = Some(frame.to_vec());
                 break;

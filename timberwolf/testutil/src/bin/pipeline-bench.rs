@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use hound::WavReader;
 use twl2::hdlc::HdlcDecoder;
+use twmodem::nrzi::NrziDecoder;
 use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, Pipeline, TimingSpec};
 
 const MAX_FRAME: usize = 4096;
@@ -119,17 +120,19 @@ fn main() {
 
     // Process through pipeline.
     let n = pipeline.num_paths();
+    let mut nrzi_decoders: Vec<NrziDecoder> = (0..n).map(|_| NrziDecoder::new()).collect();
     let mut hdlc_decoders: Vec<HdlcDecoder> = (0..n).map(|_| HdlcDecoder::new()).collect();
     let mut bufs: Vec<[u8; MAX_FRAME]> = (0..n).map(|_| [0u8; MAX_FRAME]).collect();
     let mut all_frames: Vec<HashSet<Vec<u8>>> = (0..n).map(|_| HashSet::new()).collect();
     let mut bit_counts: Vec<u64> = vec![0; n];
 
     for chunk in samples.chunks(CHUNK_SIZE) {
-        let path_bits = pipeline.process(chunk);
+        let path_syms = pipeline.process(chunk);
 
-        for (i, bits) in path_bits.iter().enumerate() {
-            bit_counts[i] += bits.len() as u64;
-            for &bit in bits {
+        for (i, syms) in path_syms.iter().enumerate() {
+            bit_counts[i] += syms.len() as u64;
+            for &sym in syms {
+                let bit = nrzi_decoders[i].decode(sym);
                 match hdlc_decoders[i].push_bit(bit, &mut bufs[i]) {
                     Ok(Some(frame)) => {
                         all_frames[i].insert(frame.to_vec());

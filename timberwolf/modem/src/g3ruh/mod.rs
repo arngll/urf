@@ -2,12 +2,15 @@
 //!
 //! G3RUH 9600 is a direct FSK mode used for high-speed packet radio.
 //! Unlike AFSK 1200, there are no mark/space tones -- the signal is
-//! baseband NRZ data shaped by a root raised cosine filter. A
-//! self-synchronizing scrambler (polynomial x^17 + x^12 + 1) provides
-//! DC balance and transition density, eliminating the need for NRZI.
+//! baseband NRZ data shaped by a root raised cosine filter.
+//!
+//! The demodulator outputs raw symbols only.  NRZI decoding and
+//! descrambling are L2 concerns applied by the caller (the G3RUH HDLC
+//! path needs NRZI + descramble, but other protocols on the same
+//! modulation may not).
 //!
 //! Demodulator pipeline:
-//!   audio samples -> DC block -> RRC matched filter -> timing recovery -> descramble -> data bits.
+//!   audio samples -> DC block -> RRC matched filter -> timing recovery -> raw symbols.
 //!
 //! Modulator (TX) pipeline:
 //!   data bits -> scramble -> NRZ baseband -> RRC pulse shaping -> audio samples.
@@ -22,12 +25,9 @@ pub(crate) mod soft_viterbi;
 pub mod tx;
 
 use dc_block::DcBlocker;
-use descrambler::G3ruhDescrambler;
 use mueller_muller::MuellerMuller;
 use polyphase::PolyphaseInterpolator;
 use rrc_filter::RrcFilter;
-
-use crate::nrzi::NrziDecoder;
 
 /// RX-side matched RRC filter taps at native sample rate.
 /// At 48kHz/9600baud = 5 samples/symbol, we need a short filter.
@@ -176,18 +176,18 @@ impl G3ruh9600DemodBuilder {
             dc_block: DcBlocker::new(),
             matched_rrc,
             timing,
-            nrzi: NrziDecoder::new(),
-            descrambler: G3ruhDescrambler::new(),
         }
     }
 }
 
+/// G3RUH 9600 demodulator.
+///
+/// Outputs raw symbols.  The caller applies NRZI decoding and
+/// descrambling depending on the L2 protocol in use.
 pub struct G3ruh9600Demod {
     dc_block: DcBlocker,
     matched_rrc: Option<RrcFilter>,
     timing: TimingImpl,
-    nrzi: NrziDecoder,
-    descrambler: G3ruhDescrambler,
 }
 
 impl G3ruh9600Demod {
@@ -196,33 +196,25 @@ impl G3ruh9600Demod {
         G3ruh9600DemodBuilder::new(sample_rate).build()
     }
 
-    /// Process a buffer of audio samples and return recovered data bits.
+    /// Process a buffer of audio samples and return raw symbols.
     ///
     /// Samples should be normalized to the range -1.0 to 1.0. Returns
-    /// descrambled data bits after NRZI decoding.
+    /// raw slicer decisions (`true` = positive, `false` = negative).
+    /// The caller is responsible for NRZI decoding and descrambling.
     pub fn process(&mut self, samples: &[f32]) -> Vec<bool> {
         self.process_soft(samples)
             .into_iter()
-            .map(|(bit, _)| bit)
+            .map(|(sym, _)| sym)
             .collect()
     }
 
-    /// Process samples and return soft-decision bits.
+    /// Process samples and return soft-decision symbols.
     ///
-    /// Each element is (bit_decision, confidence) where confidence is the
+    /// Each element is (symbol, confidence) where confidence is the
     /// absolute sample magnitude at the decision point. Higher magnitude
-    /// means higher confidence in the bit decision.
+    /// means higher confidence in the symbol decision.
     pub fn process_soft(&mut self, samples: &[f32]) -> Vec<(bool, f32)> {
-        let mut bits = Vec::new();
-        let nrzi = &mut self.nrzi;
-        let descrambler = &mut self.descrambler;
-
-        // Helper closure for NRZI + descramble.
-        let mut decode_symbol = |symbol: bool, confidence: f32| {
-            let nrzi_bit = nrzi.decode(symbol);
-            let data_bit = descrambler.descramble_bit(nrzi_bit);
-            bits.push((data_bit, confidence));
-        };
+        let mut symbols = Vec::new();
 
         for &raw in samples {
             // Optional matched RRC filter at native sample rate.
@@ -262,28 +254,43 @@ impl G3ruh9600Demod {
 
                         if *phase >= 1.0 {
                             *phase -= 1.0;
-                            decode_symbol(filtered >= 0.0, filtered.abs());
+                            symbols.push((filtered >= 0.0, filtered.abs()));
                         }
                     }
                 }
                 TimingImpl::MuellerMuller(mm) => {
                     if let Some(symbol) = mm.push_sample(sample) {
-                        decode_symbol(symbol, sample.abs());
+                        symbols.push((symbol, sample.abs()));
                     }
                 }
             }
         }
 
-        bits
+        symbols
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nrzi::NrziDecoder;
+    use descrambler::G3ruhDescrambler;
     use tx::G3ruh9600Tx;
 
     const SAMPLE_RATE: f32 = 48000.0;
+
+    /// Apply NRZI decode + G3RUH descramble to raw symbols from the demod.
+    fn nrzi_descramble(symbols: &[bool]) -> Vec<bool> {
+        let mut nrzi = NrziDecoder::new();
+        let mut descrambler = G3ruhDescrambler::new();
+        symbols
+            .iter()
+            .map(|&s| {
+                let nrzi_bit = nrzi.decode(s);
+                descrambler.descramble_bit(nrzi_bit)
+            })
+            .collect()
+    }
 
     #[test]
     fn demod_alternating_bits() {
@@ -296,10 +303,10 @@ mod tests {
         let samples = tx.encode_bits(&bits);
         let recovered = demod.process(&samples);
 
-        // Should recover a reasonable number of bits.
+        // Should recover a reasonable number of symbols.
         assert!(
             recovered.len() >= 100,
-            "Expected at least 100 recovered bits, got {}",
+            "Expected at least 100 recovered symbols, got {}",
             recovered.len()
         );
     }
@@ -327,7 +334,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = demod.process(&samples);
+        let recovered = nrzi_descramble(&demod.process(&samples));
 
         let found = recovered.windows(payload.len()).any(|w| w == payload);
 
@@ -358,7 +365,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = demod.process(&samples);
+        let recovered = nrzi_descramble(&demod.process(&samples));
 
         // Look for a run of at least 20 consecutive ones.
         let target = vec![true; 20];
@@ -390,7 +397,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = demod.process(&samples);
+        let recovered = nrzi_descramble(&demod.process(&samples));
 
         // Look for a run of at least 20 consecutive zeros.
         let target = vec![false; 20];
@@ -423,7 +430,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = demod.process(&samples);
+        let recovered = nrzi_descramble(&demod.process(&samples));
 
         let found = recovered.windows(payload.len()).any(|w| w == payload);
 
@@ -452,7 +459,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = demod.process(&samples);
+        let recovered = nrzi_descramble(&demod.process(&samples));
 
         let found = recovered
             .windows(payload.len())
