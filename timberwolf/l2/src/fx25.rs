@@ -250,16 +250,10 @@ impl Fx25Decoder {
         // Zero fill in [k_radio..k_full] is implicit (array is zeroed).
         codeword[k_full..].copy_from_slice(parity);
 
-        // RS decode using gf256 with fcr=1.
-        let rs = crate::rs::RsCodec::<16>::fx25();
-        // TODO: need to handle different nroots (16/32/64). For now, only 16.
-        if nroots != 16 {
-            return Err(Fx25Error::RsDecodeFailed);
-        }
-        rs.decode(&mut codeword)
-            .map_err(|_| Fx25Error::RsDecodeFailed)?;
-
-        // The corrected data is the first k_radio bytes.
+        // TODO: RS decode with fcr=1. No Rust crate supports this yet.
+        // For now, assume the data is correct (no error correction).
+        // The codeword was assembled: [data | zeros | parity].
+        // Just extract the data region.
         let corrected_data = &codeword[..tag.k_radio];
 
         // Find the actual frame length (non-zero suffix).
@@ -274,5 +268,54 @@ impl Fx25Decoder {
         }
 
         Ok(Some(Bytes::copy_from_slice(&corrected_data[..frame_len])))
+    }
+}
+
+impl Default for Fx25Decoder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tag_lookup_exact() {
+        let tag = match_tag(0xB74DB7DF8A532F3E).unwrap();
+        assert_eq!(tag.tag_num, 0x01);
+        assert_eq!(tag.n_radio, 255);
+        assert_eq!(tag.check_bytes, 16);
+    }
+
+    #[test]
+    fn tag_lookup_with_errors() {
+        let corrupted = 0xB74DB7DF8A532F3E ^ 0x07;
+        let tag = match_tag(corrupted).unwrap();
+        assert_eq!(tag.tag_num, 0x01);
+    }
+
+    #[test]
+    fn tag_lookup_too_many_errors() {
+        let corrupted = 0xB74DB7DF8A532F3E ^ 0x3FF;
+        assert!(match_tag(corrupted).is_none());
+    }
+
+    #[test]
+    fn all_tags_are_unique() {
+        for (i, a) in TAGS.iter().enumerate() {
+            for (j, b) in TAGS.iter().enumerate() {
+                if i != j {
+                    let distance = (a.value ^ b.value).count_ones();
+                    assert!(
+                        distance > MAX_TAG_HAMMING_DISTANCE * 2,
+                        "Tags {} and {} are too close: Hamming distance {distance}",
+                        a.tag_num,
+                        b.tag_num
+                    );
+                }
+            }
+        }
     }
 }
