@@ -5,6 +5,7 @@
 
 pub mod chase;
 pub mod fcs;
+pub mod fx25;
 pub mod hdlc;
 pub mod hdlc_encode;
 pub mod ieee802154;
