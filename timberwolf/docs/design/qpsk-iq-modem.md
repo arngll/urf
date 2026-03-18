@@ -1,0 +1,285 @@
+# QPSK / I/Q Modem Design
+
+## Overview
+
+Add a PSK modem to timberwolf that handles QPSK and O-QPSK (and
+potentially higher-order constellations) over a flat baseband channel.
+The modem works natively in complex (I/Q) baseband. The audio crate
+provides two adapter paths: direct I/Q for baseband-connected radios,
+and carrier-modulated real audio for sound card setups.
+
+This also lays the groundwork for 802.15.4 O-QPSK and future
+higher-order modulations (8-PSK, 16-QAM).
+
+## Motivation
+
+- G3RUH 9600 is the fastest standard mode: 9.6 kbps, no FEC.
+- QPSK at 16 kbaud with rate-1/2 FEC gives ~15 kbps net — 50% faster
+  with better error resilience.
+- 802.15.4 uses O-QPSK — we need this demod for 6LoWPAN/ARNGLL.
+- The regulatory constraint on 2m is 19.2 kbaud symbol rate and 20 kHz
+  occupied bandwidth.
+
+## Target configurations
+
+| Config | Symbol rate | Modulation | FEC | Net throughput |
+|--------|-----------|------------|-----|---------------|
+| PSK-16 | 16 kbaud | QPSK | rate-1/2 K=7 | ~15 kbps |
+| PSK-24 | 16 kbaud | QPSK | rate-3/4 | ~24 kbps |
+| PSK-32 | 16 kbaud | QPSK | none | 32 kbps |
+| PSK-48 | 16 kbaud | 8-PSK | rate-1/2 K=7 | ~24 kbps |
+| 802.15.4 | 62.5 kchip | O-QPSK+DSSS | - | 250 kbps |
+
+The 802.15.4 case is different (DSSS spreading at chip rate, not raw
+symbols) but shares the O-QPSK demod core.
+
+## Architecture
+
+### Modem core: complex baseband
+
+The PSK modem works entirely in complex (I/Q) samples. It never sees
+a carrier — that's the audio adapter's job.
+
+```
+RX pipeline:
+  I/Q samples → RRC matched filter (complex)
+              → carrier/phase recovery (Costas loop)
+              → symbol timing recovery
+              → constellation demapper → soft symbols
+                                            │
+                                   ┌────────┴────────┐
+                              Viterbi decode     direct to L2
+                              (if FEC enabled)
+                                   │
+                                L2 framing
+
+TX pipeline:
+  L2 frame → [FEC encode] → constellation mapper
+           → RRC pulse shaping (complex)
+           → I/Q output
+```
+
+### I/Q sample type
+
+```rust
+#[derive(Debug, Clone, Copy)]
+pub struct IqSample {
+    pub i: f32,
+    pub q: f32,
+}
+```
+
+The modem's process method:
+
+```rust
+impl PskDemod {
+    /// Process complex baseband samples. Returns soft symbol decisions.
+    pub fn process(&mut self, samples: &[IqSample]) -> Vec<SoftSymbol>;
+}
+```
+
+### QPSK / O-QPSK unification
+
+O-QPSK is QPSK with a half-symbol offset on the Q channel. The demod
+is parameterized on this offset:
+
+```rust
+pub struct PskDemodBuilder {
+    symbol_rate: f32,
+    sample_rate: f32,
+    q_offset: f32,        // 0.0 = QPSK, 0.5 = O-QPSK
+    constellation: Constellation,  // QPSK, 8PSK, etc.
+    rrc_alpha: f32,       // pulse shaping rolloff
+}
+```
+
+Internally, the only difference is where the Q channel is sampled
+relative to I in the timing recovery. Everything else is identical.
+
+### Constellation demapper
+
+Maps I/Q samples to symbol decisions. For QPSK, this is quadrant
+detection. The demapper outputs soft decisions (distance from decision
+boundary) for Viterbi:
+
+```rust
+pub enum Constellation {
+    Bpsk,
+    Qpsk,
+    Psk8,
+}
+
+pub struct SoftSymbol {
+    /// Hard decision: bit values for this symbol.
+    pub bits: u8,
+    /// Number of valid bits (1 for BPSK, 2 for QPSK, 3 for 8-PSK).
+    pub num_bits: u8,
+    /// Soft reliability per bit (log-likelihood ratio or distance metric).
+    pub confidence: [f32; 3],
+}
+```
+
+### Carrier recovery
+
+PSK requires coherent detection — the receiver must track the carrier
+phase. For audio-passband use, the carrier is at ~1700 Hz. For direct
+baseband, the carrier is nominally at DC but may have residual offset.
+
+**Costas loop** (decision-directed PLL): standard approach for PSK.
+Uses the constellation decisions to estimate phase error, feeds a
+loop filter that tracks the carrier. Works for QPSK and 8-PSK.
+
+For QPSK, the phase error estimator is:
+```
+e = Im(received * conj(decided))
+```
+
+The Costas loop has a 4-fold phase ambiguity for QPSK (any 90° rotation
+of the constellation is valid). This is resolved by a known preamble
+or by differential encoding.
+
+### Symbol timing recovery
+
+Same DPLL structure as AFSK/G3RUH, but operating on the complex
+magnitude envelope. The Gardner TED works well for PSK:
+
+```
+e = Re((y[n] - y[n-1]) * conj(y_mid))
+```
+
+where `y_mid` is the sample at the midpoint between symbols. This is
+the same Gardner detector we attempted for G3RUH, but now operating
+on complex samples.
+
+### Viterbi decoder (optional FEC)
+
+Rate-1/2, constraint length K=7 convolutional code (64-state trellis).
+Same code as Voyager, widely used in amateur satellite work.
+
+- Generator polynomials: G1=0x6d, G2=0x4f (octal 171, 133)
+- 64 states — trivial on CPU, also fits the GPU shader
+- Soft-input Viterbi using the demapper's confidence values
+- Puncturing for rate-3/4: delete every other parity bit
+
+The Viterbi sits between the demapper and L2. If FEC is disabled,
+the demapper's hard decisions go directly to L2.
+
+## Audio crate: two paths
+
+The audio crate adapts between the I/Q modem and the physical audio
+interface.
+
+### Direct baseband path
+
+For radios with direct modulator/discriminator access, or SDR:
+
+```
+RX: audio device → I/Q samples → modem
+TX: modem → I/Q samples → audio device
+```
+
+If the sound card is stereo, I maps to left channel, Q to right.
+If the radio provides a complex baseband interface (SDR), this is
+native.
+
+### Audio passband path
+
+For standard sound cards and radio audio jacks:
+
+```
+RX: real audio → mix down with NCO at carrier freq → complex baseband → modem
+TX: modem → complex baseband → mix up with NCO → real audio
+```
+
+The carrier frequency is configurable (default ~1700 Hz for
+center of voice passband). The NCO (numerically controlled oscillator)
+is a simple sine/cosine pair.
+
+This is the same approach as V.26 QPSK over telephone lines.
+
+### Path selection
+
+The audio crate's channel config specifies which path:
+
+```kdl
+channel "vhf-psk" {
+    audio-in "hw:1,0"
+    audio-out "hw:1,0"
+    sample-rate 48000
+    modulation "qpsk-16k"
+    baseband "direct"     // or "audio-carrier" with carrier-freq 1700
+}
+```
+
+## Occupied bandwidth
+
+With RRC pulse shaping at rolloff alpha:
+
+```
+BW = symbol_rate × (1 + alpha)
+```
+
+At 16 kbaud:
+- alpha=0.25: BW = 20.0 kHz (fills the 20 kHz limit exactly)
+- alpha=0.20: BW = 19.2 kHz (small margin)
+- alpha=0.50: BW = 24.0 kHz (exceeds limit)
+
+The RRC filter is already implemented in the G3RUH modem. The same
+code serves here, operating on complex samples instead of real.
+
+## Implementation plan
+
+1. **IqSample type and complex RRC filter** — extend existing RRC to
+   operate on complex samples (apply independently to I and Q).
+
+2. **QPSK constellation mapper/demapper** — quadrant map, soft output.
+
+3. **Costas loop carrier recovery** — decision-directed PLL for phase
+   tracking.
+
+4. **Symbol timing recovery** — Gardner TED on complex samples.
+
+5. **Viterbi decoder** — K=7 rate-1/2, 64-state trellis, soft input.
+   The existing GPU shader structure applies directly.
+
+6. **Audio carrier mixer** — NCO-based up/down conversion for the
+   audio passband path.
+
+7. **O-QPSK mode** — Q offset parameter in the timing recovery.
+
+8. **802.15.4 variant** — DSSS spreading/despreading on top of O-QPSK.
+
+## Relation to existing code
+
+- **RRC filter**: reuse `modem/src/g3ruh/rrc_filter.rs`, extend for
+  complex samples or run two instances (I and Q independently).
+- **DPLL / Gardner TED**: adapt from G3RUH clock recovery.
+- **Viterbi**: the GPU compute shader (`gpu/src/viterbi_scrambler.wgsl`)
+  is the wrong trellis (scrambler, not convolutional code), but the
+  dispatch structure applies. New shader for the K=7 convolutional code.
+- **Pipeline DAG**: the existing `modem/src/pipeline.rs` handles AFSK
+  fan-out. PSK would be a separate pipeline (different sample type),
+  but the spec-driven architecture applies.
+- **L2 framing**: all existing framers (HDLC, FX.25, IL2P, 802.15.4)
+  work unchanged — they consume bits, not samples.
+
+## Open questions
+
+- **Differential encoding**: QPSK has a 4-fold phase ambiguity. DQPSK
+  (differential QPSK) resolves this by encoding data in phase changes
+  rather than absolute phase. Adds ~2 dB SNR penalty. Alternative:
+  use a known sync word (like IL2P) for initial phase resolution.
+
+- **Preamble design**: the carrier PLL and symbol timing need a known
+  sequence to lock. A standard QPSK preamble is alternating symbols
+  (e.g., +1+j, -1-j, +1+j, ...) which gives both carrier and timing
+  transitions. Length depends on loop bandwidth.
+
+- **Interoperability**: there's no standard amateur QPSK mode at
+  16 kbaud. This would be a timberwolf-specific mode. Interop is only
+  with other timberwolf instances (or anything implementing the same
+  spec). This is fine for a private network.
+
+- **SDR integration**: if the radio is an SDR, the audio crate's
+  carrier mixer is redundant — the SDR provides I/Q natively. Support
+  both paths.
