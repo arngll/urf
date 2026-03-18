@@ -16,59 +16,104 @@ use twl2::fx25::Fx25Decoder;
 use twl2::hdlc::HdlcDecoder;
 use twl2::il2p::Il2pDecoder;
 use twmodem::afsk::Afsk1200Demod;
+use twmodem::g3ruh::G3ruh9600Demod;
+use twmodem::g3ruh::descrambler::G3ruhDescrambler;
 use twmodem::nrzi::NrziDecoder;
 
+use crate::config;
 use crate::proto;
 use crate::telemetry::{ChannelTelemetry, FramingType};
 
 const CHUNK_SIZE: usize = 1024;
 const HDLC_BUF_SIZE: usize = 4096;
 
-/// Configuration for a processing channel.
-#[derive(Debug, Clone)]
-pub struct ChannelConfig {
-    pub id: String,
-    pub sample_rate: u32,
-    pub modulation: Modulation,
-    pub framing: Vec<FramingType>,
+/// Map config modulation to proto modulation.
+fn proto_modulation(m: config::Modulation) -> proto::Modulation {
+    match m {
+        config::Modulation::Afsk1200 => proto::Modulation::Afsk1200,
+        config::Modulation::G3ruh9600 => proto::Modulation::G3ruh9600,
+    }
 }
 
-/// Modulation type.
-#[derive(Debug, Clone, Copy)]
-pub enum Modulation {
-    Afsk1200,
-    G3ruh9600,
+/// Map config framing to telemetry framing type.
+fn telemetry_framing(f: config::Framing) -> FramingType {
+    match f {
+        config::Framing::Hdlc => FramingType::Hdlc,
+        config::Framing::Fx25 => FramingType::Fx25,
+        config::Framing::Il2p => FramingType::Il2p,
+        config::Framing::Ieee802154 => FramingType::Ieee802154,
+    }
 }
 
-/// Run the processing loop for one channel.
+/// Map config framing to proto framing.
+fn proto_framing(f: config::Framing) -> proto::Framing {
+    match f {
+        config::Framing::Hdlc => proto::Framing::Hdlc,
+        config::Framing::Fx25 => proto::Framing::Fx25,
+        config::Framing::Il2p => proto::Framing::Il2p,
+        config::Framing::Ieee802154 => proto::Framing::Ieee802154,
+    }
+}
+
+/// Demodulator abstraction — hides AFSK vs G3RUH behind a common interface.
+enum Demod {
+    Afsk(Afsk1200Demod),
+    G3ruh(G3ruh9600Demod),
+}
+
+impl Demod {
+    fn process(&mut self, samples: &[f32]) -> Vec<bool> {
+        match self {
+            Demod::Afsk(d) => d.process(samples),
+            Demod::G3ruh(d) => d.process(samples),
+        }
+    }
+}
+
+/// Run the processing loop for one channel and one modulation.
 ///
 /// This runs on a dedicated OS thread (not async). It reads audio,
 /// demodulates, decodes, and sends frames to the broadcast channel.
 pub fn run_channel(
-    config: ChannelConfig,
+    channel_id: String,
+    modulation: config::Modulation,
+    framings: Vec<config::Framing>,
+    sample_rate: u32,
     mut audio_in: Box<dyn AudioInput>,
     frame_tx: broadcast::Sender<proto::Frame>,
 ) {
-    let sample_rate = config.sample_rate as f32;
     let start_time = Instant::now();
+    let proto_mod = proto_modulation(modulation);
 
     // Demodulator.
-    let mut demod = Afsk1200Demod::new(sample_rate);
-    // TODO: match on config.modulation for G3RUH etc.
+    let mut demod = match modulation {
+        config::Modulation::Afsk1200 => Demod::Afsk(Afsk1200Demod::new(sample_rate as f32)),
+        config::Modulation::G3ruh9600 => Demod::G3ruh(G3ruh9600Demod::new(sample_rate as f32)),
+    };
+
+    // NRZI decoder (AFSK and G3RUH both use NRZI; IL2P bypasses it).
+    let mut nrzi = NrziDecoder::new();
+
+    // G3RUH descrambler (only for G3RUH modulation).
+    let mut descrambler = match modulation {
+        config::Modulation::G3ruh9600 => Some(G3ruhDescrambler::new()),
+        _ => None,
+    };
 
     // L2 decoders.
-    let mut nrzi = NrziDecoder::new();
-    let mut hdlc = if config.framing.contains(&FramingType::Hdlc) {
+    let has_framing = |f: config::Framing| framings.contains(&f);
+
+    let mut hdlc = if has_framing(config::Framing::Hdlc) {
         Some(HdlcDecoder::new())
     } else {
         None
     };
-    let mut fx25 = if config.framing.contains(&FramingType::Fx25) {
+    let mut fx25 = if has_framing(config::Framing::Fx25) {
         Some(Fx25Decoder::new())
     } else {
         None
     };
-    let mut il2p = if config.framing.contains(&FramingType::Il2p) {
+    let mut il2p = if has_framing(config::Framing::Il2p) {
         Some(Il2pDecoder::new())
     } else {
         None
@@ -76,16 +121,12 @@ pub fn run_channel(
 
     let mut hdlc_buf = [0u8; HDLC_BUF_SIZE];
     let mut telemetry = ChannelTelemetry::new();
-
-    // Recent frame hashes for dedup.
     let mut recent_frames: HashSet<Vec<u8>> = HashSet::new();
-
     let mut audio_buf = [0.0f32; CHUNK_SIZE];
 
     loop {
         let n = audio_in.read(&mut audio_buf);
         if n == 0 {
-            // No audio available — yield briefly.
             std::thread::sleep(std::time::Duration::from_millis(1));
             continue;
         }
@@ -94,7 +135,15 @@ pub fn run_channel(
         let symbols = demod.process(samples);
 
         for sym in symbols {
-            let nrzi_bit = nrzi.decode(sym);
+            // For G3RUH: descramble then NRZI decode.
+            // For AFSK: just NRZI decode.
+            let nrzi_bit = if let Some(ref mut ds) = descrambler {
+                let descrambled = ds.descramble_bit(sym);
+                nrzi.decode(descrambled)
+            } else {
+                nrzi.decode(sym)
+            };
+
             let timestamp_ns = start_time.elapsed().as_nanos() as i64;
 
             // HDLC.
@@ -103,9 +152,9 @@ pub fn run_channel(
                     Ok(Some(frame)) => {
                         telemetry.record_frame(FramingType::Hdlc, 0);
                         emit_frame(
-                            &config.id,
+                            &channel_id,
                             proto::Framing::Hdlc,
-                            proto::Modulation::Afsk1200,
+                            proto_mod,
                             frame,
                             timestamp_ns,
                             &frame_tx,
@@ -126,9 +175,9 @@ pub fn run_channel(
                     Ok(Some(frame)) => {
                         telemetry.record_frame(FramingType::Fx25, 0);
                         emit_frame(
-                            &config.id,
+                            &channel_id,
                             proto::Framing::Fx25,
-                            proto::Modulation::Afsk1200,
+                            proto_mod,
                             frame,
                             timestamp_ns,
                             &frame_tx,
@@ -148,9 +197,9 @@ pub fn run_channel(
                     Ok(Some(frame)) => {
                         telemetry.record_frame(FramingType::Il2p, 0);
                         emit_frame(
-                            &config.id,
+                            &channel_id,
                             proto::Framing::Il2p,
-                            proto::Modulation::Afsk1200,
+                            proto_mod,
                             frame.data,
                             timestamp_ns,
                             &frame_tx,
@@ -177,10 +226,9 @@ fn emit_frame(
     frame_tx: &broadcast::Sender<proto::Frame>,
     recent: &mut HashSet<Vec<u8>>,
 ) {
-    // Simple dedup: skip if we've seen this exact content recently.
     let key = data.to_vec();
     if !recent.insert(key) {
-        return; // already seen
+        return;
     }
 
     // Bound the dedup set size.
