@@ -250,10 +250,11 @@ impl Fx25Decoder {
         // Zero fill in [k_radio..k_full] is implicit (array is zeroed).
         codeword[k_full..].copy_from_slice(parity);
 
-        // TODO: RS decode with fcr=1. No Rust crate supports this yet.
-        // For now, assume the data is correct (no error correction).
-        // The codeword was assembled: [data | zeros | parity].
-        // Just extract the data region.
+        // RS decode with our custom fcr=1 codec.
+        let rs = crate::rs::RsCodec::fx25(nroots);
+        rs.decode(&mut codeword)
+            .map_err(|_| Fx25Error::RsDecodeFailed)?;
+
         let corrected_data = &codeword[..tag.k_radio];
 
         // Find the actual frame length (non-zero suffix).
