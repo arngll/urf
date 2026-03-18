@@ -432,21 +432,20 @@ impl Il2pDecoder {
             let block_wire = &wire[offset..offset + wire_size];
             offset += wire_size;
 
-            // Descramble data bytes only (not parity).
-            let mut descrambled_data = vec![0u8; data_size];
-            descramble_block(&block_wire[..data_size], &mut descrambled_data);
-
-            // Build 255-byte RS codeword: [zero_fill] [data] [parity].
+            // RS decode FIRST (parity was computed over scrambled data).
+            // Build 255-byte codeword: [zero_fill] [scrambled_data] [parity].
             let pad = k_full - data_size;
             let mut codeword = [0u8; 255];
-            codeword[pad..k_full].copy_from_slice(&descrambled_data);
+            codeword[pad..k_full].copy_from_slice(&block_wire[..data_size]);
             codeword[k_full..].copy_from_slice(&block_wire[data_size..]);
 
             rs.decode(&mut codeword)
                 .map_err(|_| Il2pError::PayloadRsFailed { block: block_idx })?;
 
-            // Extract corrected data.
-            payload.extend_from_slice(&codeword[pad..k_full]);
+            // THEN descramble the corrected data.
+            let mut descrambled = vec![0u8; data_size];
+            descramble_block(&codeword[pad..k_full], &mut descrambled);
+            payload.extend_from_slice(&descrambled);
         }
 
         Ok(Some(Il2pFrame {
