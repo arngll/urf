@@ -9,4 +9,5 @@ pub mod fx25;
 pub mod hdlc;
 pub mod hdlc_encode;
 pub mod ieee802154;
+pub mod il2p;
 pub mod rs;
