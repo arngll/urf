@@ -54,8 +54,6 @@ pub enum Il2pError {
     UnsupportedHeaderType { hdr_type: u8 },
     #[error("payload byte count {0} exceeds maximum {MAX_PAYLOAD_BYTES}")]
     PayloadTooLarge(usize),
-    #[error("header type 1 (translated AX.25) not yet implemented")]
-    Type1NotImplemented,
 }
 
 /// A decoded IL2P frame.
@@ -202,37 +200,31 @@ pub(crate) struct HeaderInfo {
 
 /// Decode a 13-byte (descrambled) header into structured info.
 ///
-/// Type 0 (transparent): HDR TYPE bit = 1 in byte 1 bit 6.  Payload byte
-/// count is a 10-bit field: high 2 bits in byte[11] bits 1:0, low 8 bits
-/// in byte[12].
+/// Extract the payload byte count from an IL2P header.
 ///
-/// Type 1 (translated AX.25): HDR TYPE bit = 0.  Not yet implemented.
+/// The 10-bit payload byte count is in bit 7 of bytes 2 through 11,
+/// the same position for both Type 0 (transparent) and Type 1 (translated).
+/// We don't interpret the rest of the header — addressing and control
+/// are the upper layer's concern.
 fn decode_header(header: &[u8; HEADER_DATA_BYTES]) -> Result<HeaderInfo, Il2pError> {
-    // IL2P header bit layout:
-    //   Byte 0, bit 7: RESERVED
-    //   Byte 0, bits 6-0: first callsign char (type 1) or zero (type 0)
-    //   Byte 1, bit 7: second char MSB (type 1) or zero
-    //   Byte 1, bit 6: HDR TYPE (0 = type 1/AX.25, 1 = type 0/transparent)
     let hdr_type_bit = (header[1] >> 6) & 1;
 
-    if hdr_type_bit == 1 {
-        // Type 0 (transparent).  10-bit payload byte count:
-        //   byte[11] bits 1:0 = high 2 bits
-        //   byte[12]          = low 8 bits
-        let count = ((header[11] as usize & 0x03) << 8) | (header[12] as usize);
-
-        if count > MAX_PAYLOAD_BYTES {
-            return Err(Il2pError::PayloadTooLarge(count));
-        }
-
-        Ok(HeaderInfo {
-            hdr_type: 0,
-            payload_byte_count: count,
-        })
-    } else {
-        // Type 1 (translated AX.25): not yet implemented.
-        Err(Il2pError::Type1NotImplemented)
+    // Extract 10-bit payload byte count from bit 7 of bytes 2..11.
+    // Direwolf: get_field(hdr, 7, 11, 10) — bit_num=7, lsb_index=11, width=10.
+    // This reads MSB from byte 2 to LSB at byte 11.
+    let mut count = 0usize;
+    for i in 2..12 {
+        count = (count << 1) | ((header[i] >> 7) as usize & 1);
     }
+
+    if count > MAX_PAYLOAD_BYTES {
+        return Err(Il2pError::PayloadTooLarge(count));
+    }
+
+    Ok(HeaderInfo {
+        hdr_type: hdr_type_bit,
+        payload_byte_count: count,
+    })
 }
 
 /// IL2P decoder state machine.
