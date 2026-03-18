@@ -1,0 +1,13 @@
+[package]
+name = "twaudio"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bytes = "1"
+twmodem = { path = "../modem" }
+twl2 = { path = "../l2" }
+cpal = "0.15"
+ringbuf = "0.4"
+tokio = { version = "1", features = ["sync", "rt"] }
+thiserror = "2"
