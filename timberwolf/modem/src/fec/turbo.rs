@@ -117,8 +117,11 @@ fn bcjr_decode(sys_llr: &[f32], par_llr: &[f32], apriori: &[f32], n: usize) -> V
     let mut beta = vec![vec![f32::NEG_INFINITY; NUM_STATES]; n + 1];
 
     // Initialize.
-    alpha[0][0] = 0.0;
-    beta[n][0] = 0.0; // assume trellis terminates at state 0
+    alpha[0][0] = 0.0; // encoder starts in state 0
+    // Open trellis: all ending states equally likely (no flush/tail bits).
+    for state in 0..NUM_STATES {
+        beta[n][state] = 0.0;
+    }
 
     // Forward pass.
     for t in 0..n {
@@ -297,7 +300,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore] // BCJR decoder needs debugging — branch metric sign convention issue.
     fn encode_decode_clean() {
         let data: Vec<bool> = (0..64).map(|i| (i * 7 + 3) % 5 < 2).collect();
 
@@ -317,7 +319,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore] // Depends on encode_decode_clean.
     fn corrects_errors() {
         let data: Vec<bool> = (0..128).map(|i| (i * 11 + 5) % 7 < 3).collect();
 
