@@ -276,10 +276,10 @@ impl Fx25Decoder {
 
         let corrected_data = &codeword[..tag.k_radio];
 
-        // Find the actual frame length (non-zero suffix).
+        // Find the HDLC closing flag (0x7E) scanning backwards.
         let frame_len = corrected_data
             .iter()
-            .rposition(|&b| b != 0)
+            .rposition(|&b| b == 0x7E)
             .map(|i| i + 1)
             .unwrap_or(0);
 

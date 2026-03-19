@@ -5,8 +5,8 @@
 //! RS encoder and Berlekamp-Massey + Forney decoder with configurable
 //! first consecutive root (fcr) and primitive element step (prim).
 //!
-//! FX.25, CCSDS, and IL2P all use fcr=1, prim=1 over GF(2^8) with
-//! primitive polynomial 0x11d.
+//! FX.25 and CCSDS use fcr=1, prim=1. IL2P uses fcr=0, prim=1.
+//! All over GF(2^8) with primitive polynomial 0x11d.
 
 use gf256::gf::gf256;
 

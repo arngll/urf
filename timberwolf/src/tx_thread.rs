@@ -19,6 +19,26 @@ use crate::processing::l2_encode;
 use crate::ptt::Ptt;
 use crate::tx::{TxRequest, TxResult};
 
+/// RAII guard that unkeys PTT on drop. Ensures the transmitter is never
+/// left keyed regardless of how the scope exits (return, break, panic).
+struct PttGuard<'a> {
+    ptt: &'a mut dyn crate::ptt::Ptt,
+    ptt_active: &'a std::sync::Arc<std::sync::atomic::AtomicBool>,
+    channel_id: &'a str,
+}
+
+impl Drop for PttGuard<'_> {
+    fn drop(&mut self) {
+        if let Err(e) = self.ptt.unkey() {
+            // PTT hardware failed to unkey — flag stays true (PTT IS still active).
+            tracing::error!(channel = %self.channel_id, error = %e, "PTT guard: failed to unkey — radio may be stuck keyed");
+        } else {
+            self.ptt_active
+                .store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
 /// A TX encoder for one modulation type.
 enum TxEncoder {
     Afsk(Afsk1200Tx),
@@ -186,26 +206,28 @@ pub fn run_tx(
             continue;
         }
 
-        // Write audio.
-        let write_start = std::time::Instant::now();
-        let mut offset = 0;
-        while offset < samples.len() {
-            let written = audio_out.write(&samples[offset..]);
-            if written == 0 {
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
-            if write_start.elapsed() > std::time::Duration::from_secs(30) {
-                tracing::error!(channel = %channel_id, "TX audio write timeout, unkeying PTT");
-                break;
-            }
-            offset += written;
-        }
+        {
+            let _guard = PttGuard {
+                ptt: ptt.as_mut(),
+                ptt_active: &ptt_active,
+                channel_id: &channel_id,
+            };
 
-        // Unkey PTT.
-        ptt_active.store(false, Ordering::Relaxed);
-        if let Err(e) = ptt.as_mut().unkey() {
-            tracing::error!(channel = %channel_id, error = %e, "Failed to unkey PTT — radio may be stuck keyed");
-        }
+            // Write audio with 5-second timeout.
+            let write_start = std::time::Instant::now();
+            let mut offset = 0;
+            while offset < samples.len() {
+                if write_start.elapsed() > std::time::Duration::from_secs(5) {
+                    tracing::error!(channel = %channel_id, "TX audio write timeout");
+                    break;
+                }
+                let written = audio_out.write(&samples[offset..]);
+                if written == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                offset += written;
+            }
+        } // _guard drops here, unkeys PTT
 
         let _ = req.reply.send(TxResult::Accepted);
     }

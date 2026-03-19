@@ -162,9 +162,9 @@ struct CpalInput {
     _stream: cpal::Stream,
 }
 
-// Safety: cpal::Stream is Send but not marked as such on all platforms.
-// The stream is only held for its lifetime — we never access it from
-// multiple threads.
+// cpal::Stream has thread affinity on macOS (CoreAudio). On Linux (ALSA/Pulse),
+// the stream is only held for lifetime management and never accessed cross-thread.
+#[cfg(not(target_os = "macos"))]
 unsafe impl Send for CpalInput {}
 
 impl AudioInput for CpalInput {
@@ -179,6 +179,9 @@ struct CpalOutput {
     _stream: cpal::Stream,
 }
 
+// cpal::Stream has thread affinity on macOS (CoreAudio). On Linux (ALSA/Pulse),
+// the stream is only held for lifetime management and never accessed cross-thread.
+#[cfg(not(target_os = "macos"))]
 unsafe impl Send for CpalOutput {}
 
 impl AudioOutput for CpalOutput {

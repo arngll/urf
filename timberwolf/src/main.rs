@@ -405,6 +405,11 @@ async fn main() -> Result<()> {
 
     tracing::info!("timberwolf shutting down");
 
+    // Abort gRPC listener tasks so they release Arc<ChannelMap>.
+    for task in &futures {
+        task.abort();
+    }
+
     // Signal RX processing threads to stop.
     shutdown_flag.store(true, Ordering::Relaxed);
 

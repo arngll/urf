@@ -4,6 +4,7 @@
 //! Rust structs.  Parse-don't-validate: all validation happens at parse
 //! time so downstream code receives only valid configurations.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -342,6 +343,17 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
             framings,
             ptt,
         });
+    }
+
+    // Reject duplicate audio devices.
+    let mut seen_devices: HashSet<&str> = HashSet::new();
+    for ch in &channels {
+        if !seen_devices.insert(&ch.device) {
+            anyhow::bail!(
+                "duplicate audio device '{}' — each channel must use a separate device",
+                ch.device
+            );
+        }
     }
 
     Ok(channels)

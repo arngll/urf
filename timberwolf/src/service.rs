@@ -39,7 +39,10 @@ impl Modem for ModemService {
         let rx = self.frame_tx.subscribe();
         let stream = BroadcastStream::new(rx).filter_map(|result| match result {
             Ok(frame) => Some(Ok(frame)),
-            Err(_) => None, // skip lagged messages
+            Err(e) => {
+                tracing::warn!("gRPC client lagged, frames dropped: {:?}", e);
+                None
+            }
         });
 
         Ok(Response::new(Box::pin(stream)))
