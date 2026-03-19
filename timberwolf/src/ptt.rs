@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Push-to-talk (PTT) control backends.
 //!
 //! PTT keying is how the daemon tells the radio to switch between
@@ -20,6 +19,7 @@ pub trait Ptt: Send + 'static {
     /// Unkey the transmitter (PTT off).
     fn unkey(&mut self) -> Result<()>;
     /// Current state.
+    #[allow(dead_code)] // public API, not yet queried by daemon
     fn is_keyed(&self) -> bool;
 }
 
@@ -33,6 +33,7 @@ impl Ptt for NoOpPtt {
     fn unkey(&mut self) -> Result<()> {
         Ok(())
     }
+    #[allow(dead_code)] // public API, not yet queried by daemon
     fn is_keyed(&self) -> bool {
         false
     }
@@ -65,6 +66,7 @@ impl Ptt for SerialRtsPtt {
         Ok(())
     }
 
+    #[allow(dead_code)] // public API, not yet queried by daemon
     fn is_keyed(&self) -> bool {
         self.keyed
     }
@@ -97,6 +99,7 @@ impl Ptt for SerialDtrPtt {
         Ok(())
     }
 
+    #[allow(dead_code)] // public API, not yet queried by daemon
     fn is_keyed(&self) -> bool {
         self.keyed
     }
@@ -141,6 +144,7 @@ impl Ptt for GpioPtt {
         Ok(())
     }
 
+    #[allow(dead_code)] // public API, not yet queried by daemon
     fn is_keyed(&self) -> bool {
         self.keyed
     }

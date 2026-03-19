@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! TX request types and frame encoding.
 //!
 //! A TX request arrives via gRPC, gets routed to the correct processing
@@ -7,7 +6,7 @@
 
 use bytes::Bytes;
 
-use crate::config::{Framing, Modulation};
+use crate::config::Framing;
 
 /// A transmit request queued for a processing thread.
 #[derive(Debug)]
@@ -16,8 +15,6 @@ pub struct TxRequest {
     pub payload: Bytes,
     /// How to frame the payload.
     pub framing: Framing,
-    /// Requested modulation (must match the processing thread's modulation).
-    pub modulation: Modulation,
     /// Response channel — signals accepted/error back to gRPC.
     pub reply: tokio::sync::oneshot::Sender<TxResult>,
 }

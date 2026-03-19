@@ -69,7 +69,6 @@ pub struct Il2pFrame {
 /// Ported from Direwolf's `scramble_bit`. The TX scrambler has a 5-bit
 /// pipeline delay: the first 5 output bits must be discarded, and 5
 /// flush bits are appended after the data.
-#[allow(dead_code)]
 pub(crate) fn scramble_block(input: &[u8], output: &mut [u8]) {
     assert_eq!(input.len(), output.len());
     let mut state: i32 = 0x00F; // INIT_TX_LSFR
@@ -194,9 +193,6 @@ impl BlockLayout {
 /// Decoded header information.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct HeaderInfo {
-    /// Header type: 0 = transparent, 1 = translated AX.25.
-    #[allow(dead_code)]
-    pub(crate) hdr_type: u8,
     /// Payload byte count (0-1023).
     pub(crate) payload_byte_count: usize,
 }
@@ -210,11 +206,11 @@ pub(crate) struct HeaderInfo {
 /// We don't interpret the rest of the header — addressing and control
 /// are the upper layer's concern.
 fn decode_header(header: &[u8; HEADER_DATA_BYTES]) -> Result<HeaderInfo, Il2pError> {
-    let hdr_type_bit = (header[1] >> 6) & 1;
-
     // Extract 10-bit payload byte count from bit 7 of bytes 2..11.
     // Direwolf: get_field(hdr, 7, 11, 10) — bit_num=7, lsb_index=11, width=10.
     // This reads MSB from byte 2 to LSB at byte 11.
+    // The header type bit (byte 1, bit 6) is ignored — we treat the
+    // payload as opaque regardless of Type 0 or Type 1.
     let mut count = 0usize;
     for i in 2..12 {
         count = (count << 1) | ((header[i] >> 7) as usize & 1);
@@ -225,7 +221,6 @@ fn decode_header(header: &[u8; HEADER_DATA_BYTES]) -> Result<HeaderInfo, Il2pErr
     }
 
     Ok(HeaderInfo {
-        hdr_type: hdr_type_bit,
         payload_byte_count: count,
     })
 }

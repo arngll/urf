@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! First-order DC-blocking highpass filter.
 //!
 //! Removes slow DC offset from the input signal while preserving the

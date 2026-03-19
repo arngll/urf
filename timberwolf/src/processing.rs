@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Per-channel processing thread.
 //!
 //! Each channel runs a dedicated OS thread (not async) that reads
@@ -45,16 +44,6 @@ use crate::tx::{TxRequest, TxResult};
 
 const CHUNK_SIZE: usize = 1024;
 const HDLC_BUF_SIZE: usize = 4096;
-
-/// All the shared resources a processing thread needs.
-pub struct ChannelResources {
-    pub audio_in: Box<dyn AudioInput>,
-    pub audio_out: Option<Box<dyn AudioOutput>>,
-    pub ptt: Box<dyn Ptt>,
-    pub tx_rx: std::sync::mpsc::Receiver<TxRequest>,
-    pub frame_tx: broadcast::Sender<proto::Frame>,
-    pub shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
-}
 
 /// Map config modulation to proto modulation.
 fn proto_modulation(m: config::Modulation) -> proto::Modulation {
@@ -275,6 +264,7 @@ fn run_afsk_pipeline(
     let mut afsk_tx_enc = Afsk1200Tx::new(sr);
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
     let mut recent_frames: HashSet<Vec<u8>> = HashSet::new();
+    let mut last_frame_ns: i64 = 0;
     let mut audio_buf = [0.0f32; CHUNK_SIZE];
 
     loop {
@@ -301,6 +291,10 @@ fn run_afsk_pipeline(
         telemetry.noise_rms = sig.noise_rms;
         telemetry.occupancy = sig.occupancy;
 
+        // OTel gauge metrics (no-op if telemetry disabled).
+        crate::metrics::record_snr(&channel_id, telemetry.snr_db());
+        crate::metrics::record_occupancy(&channel_id, sig.occupancy);
+
         let timestamp_ns = start_time.elapsed().as_nanos() as i64;
 
         for (path_idx, syms) in path_syms.iter().enumerate() {
@@ -326,6 +320,7 @@ fn run_afsk_pipeline(
                                 timestamp_ns,
                                 &frame_tx,
                                 &mut recent_frames,
+                                &mut last_frame_ns,
                             );
                         }
                         Ok(None) => {}
@@ -356,6 +351,7 @@ fn run_afsk_pipeline(
                                 timestamp_ns,
                                 &frame_tx,
                                 &mut recent_frames,
+                                &mut last_frame_ns,
                             );
                         }
                         Ok(None) => {}
@@ -385,6 +381,7 @@ fn run_afsk_pipeline(
                                 timestamp_ns,
                                 &frame_tx,
                                 &mut recent_frames,
+                                &mut last_frame_ns,
                             );
                         }
                         Ok(None) => {}
@@ -424,6 +421,7 @@ fn run_g3ruh(
     let mut pd = PathDecoders::new(&framings);
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
     let mut recent_frames: HashSet<Vec<u8>> = HashSet::new();
+    let mut last_frame_ns: i64 = 0;
     let mut audio_buf = [0.0f32; CHUNK_SIZE];
 
     loop {
@@ -450,6 +448,10 @@ fn run_g3ruh(
         telemetry.noise_rms = sig.noise_rms;
         telemetry.occupancy = sig.occupancy;
 
+        // OTel gauge metrics (no-op if telemetry disabled).
+        crate::metrics::record_snr(&channel_id, telemetry.snr_db());
+        crate::metrics::record_occupancy(&channel_id, sig.occupancy);
+
         let timestamp_ns = start_time.elapsed().as_nanos() as i64;
 
         for sym in symbols {
@@ -469,6 +471,7 @@ fn run_g3ruh(
                             timestamp_ns,
                             &frame_tx,
                             &mut recent_frames,
+                            &mut last_frame_ns,
                         );
                     }
                     Ok(None) => {}
@@ -492,6 +495,7 @@ fn run_g3ruh(
                             timestamp_ns,
                             &frame_tx,
                             &mut recent_frames,
+                            &mut last_frame_ns,
                         );
                     }
                     Ok(None) => {}
@@ -514,6 +518,7 @@ fn run_g3ruh(
                             timestamp_ns,
                             &frame_tx,
                             &mut recent_frames,
+                            &mut last_frame_ns,
                         );
                     }
                     Ok(None) => {}
@@ -692,6 +697,7 @@ fn run_psk(
     let mut pd = PathDecoders::new(&framings);
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
     let mut recent_frames: HashSet<Vec<u8>> = HashSet::new();
+    let mut last_frame_ns: i64 = 0;
 
     // Audio buffer: stereo needs 2x samples for the same number of I/Q samples.
     let audio_chunk = if is_stereo {
@@ -771,6 +777,10 @@ fn run_psk(
         telemetry.noise_rms = sig.noise_rms;
         telemetry.occupancy = sig.occupancy;
 
+        // OTel gauge metrics (no-op if telemetry disabled).
+        crate::metrics::record_snr(&channel_id, telemetry.snr_db());
+        crate::metrics::record_occupancy(&channel_id, sig.occupancy);
+
         let timestamp_ns = start_time.elapsed().as_nanos() as i64;
 
         // Decode soft symbols to bits, optionally through FEC.
@@ -817,6 +827,7 @@ fn run_psk(
                             timestamp_ns,
                             &frame_tx,
                             &mut recent_frames,
+                            &mut last_frame_ns,
                         );
                     }
                     Ok(None) => {}
@@ -840,6 +851,7 @@ fn run_psk(
                             timestamp_ns,
                             &frame_tx,
                             &mut recent_frames,
+                            &mut last_frame_ns,
                         );
                     }
                     Ok(None) => {}
@@ -862,6 +874,7 @@ fn run_psk(
                             timestamp_ns,
                             &frame_tx,
                             &mut recent_frames,
+                            &mut last_frame_ns,
                         );
                     }
                     Ok(None) => {}
@@ -912,6 +925,7 @@ fn run_psk(
                             timestamp_ns,
                             &frame_tx,
                             &mut recent_frames,
+                            &mut last_frame_ns,
                         );
                     }
                     Ok(None) => {}
@@ -986,6 +1000,7 @@ fn handle_psk_tx(
     let _ = req.reply.send(TxResult::Accepted);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_frame(
     channel_id: &str,
     framing: proto::Framing,
@@ -994,6 +1009,7 @@ fn emit_frame(
     timestamp_ns: i64,
     frame_tx: &broadcast::Sender<proto::Frame>,
     recent: &mut HashSet<Vec<u8>>,
+    last_frame_ns: &mut i64,
 ) {
     let key = data.to_vec();
     if !recent.insert(key) {
@@ -1005,19 +1021,25 @@ fn emit_frame(
         recent.clear();
     }
 
+    let framing_str = format!("{:?}", framing);
+    let mod_str = format!("{:?}", modulation);
+
     // OTel metrics (no-op if telemetry disabled).
-    crate::metrics::record_decoded(
-        channel_id,
-        &format!("{:?}", framing),
-        &format!("{:?}", modulation),
-    );
+    crate::metrics::record_decoded(channel_id, &framing_str, &mod_str);
+
+    // Inter-frame timing.
+    if *last_frame_ns > 0 {
+        let delta_ns = timestamp_ns - *last_frame_ns;
+        crate::metrics::record_inter_frame_time(channel_id, delta_ns as f64 / 1e9);
+    }
+    *last_frame_ns = timestamp_ns;
 
     let _ = frame_tx.send(proto::Frame {
         channel: channel_id.into(),
         framing: framing.into(),
         modulation: modulation.into(),
         payload: data.to_vec(),
-        signal: None, // TODO: populate from AGC/noise estimator
+        signal: None,
         timestamp_ns,
     });
 }

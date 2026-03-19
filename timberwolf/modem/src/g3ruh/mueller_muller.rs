@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Mueller & Muller timing recovery for G3RUH 9600.
 //!
 //! Symbol-rate timing recovery using the M&M timing error detector:
@@ -29,6 +28,7 @@ const HISTORY_LEN: usize = 3;
 ///
 /// Given samples (y0, y1, y2, y3) and fractional position `t` in [0, 1]
 /// between y1 and y2, returns the interpolated value.
+#[cfg(test)]
 fn cubic_interpolate(y0: f32, y1: f32, y2: f32, y3: f32, t: f32) -> f32 {
     let a0 = -0.5 * y0 + 1.5 * y1 - 1.5 * y2 + 0.5 * y3;
     let a1 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;

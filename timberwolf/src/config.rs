@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! KDL configuration file parsing.
 //!
 //! Parses the daemon configuration from a KDL document into strongly-typed

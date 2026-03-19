@@ -2648,7 +2648,6 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "prost 0.13.5",
- "serde",
  "tokio",
  "tokio-stream",
  "tonic 0.12.3",

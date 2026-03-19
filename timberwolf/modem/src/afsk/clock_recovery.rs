@@ -4,7 +4,7 @@
 //! tracking zero-crossings and nudging the phase accumulator.
 
 /// Default phase correction factor applied on zero-crossings.
-#[allow(dead_code)]
+#[allow(dead_code)] // used by ClockRecovery::new(), which is test-only
 const DEFAULT_PHASE_CORRECTION: f32 = 0.75;
 
 /// DPLL bit clock recovery.
@@ -22,7 +22,7 @@ pub(crate) struct ClockRecovery {
 
 impl ClockRecovery {
     /// Create a new clock recovery for the given sample and baud rates.
-    #[allow(dead_code)]
+    #[allow(dead_code)] // used in tests
     pub fn new(sample_rate: f32, baud_rate: f32) -> Self {
         Self {
             phase: 0.0,

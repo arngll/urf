@@ -21,7 +21,6 @@ pub mod descrambler;
 mod mueller_muller;
 mod polyphase;
 pub mod rrc_filter;
-pub(crate) mod soft_viterbi;
 pub mod tx;
 
 use dc_block::DcBlocker;
@@ -185,7 +184,6 @@ impl G3ruh9600DemodBuilder {
 /// Outputs raw symbols.  The caller applies NRZI decoding and
 /// descrambling depending on the L2 protocol in use.
 pub struct G3ruh9600Demod {
-    #[allow(dead_code)]
     dc_block: DcBlocker,
     matched_rrc: Option<RrcFilter>,
     timing: TimingImpl,
@@ -218,10 +216,11 @@ impl G3ruh9600Demod {
         let mut symbols = Vec::new();
 
         for &raw in samples {
-            // Optional matched RRC filter at native sample rate.
+            // DC removal first, then optional matched RRC filter.
+            let dc_removed = self.dc_block.process(raw);
             let sample = match &mut self.matched_rrc {
-                Some(rrc) => rrc.process(raw),
-                None => raw,
+                Some(rrc) => rrc.process(dc_removed),
+                None => dc_removed,
             };
             match &mut self.timing {
                 TimingImpl::ZeroCrossing {

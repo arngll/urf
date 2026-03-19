@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! OpenTelemetry metrics for the daemon.
 //!
 //! When enabled, registers counters, gauges, and histograms that are
@@ -15,6 +14,7 @@ use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter};
 static METRICS: OnceLock<Metrics> = OnceLock::new();
 
 /// All daemon metrics instruments.
+#[allow(dead_code)]
 pub struct Metrics {
     pub frames_decoded: Counter<u64>,
     pub frames_failed: Counter<u64>,
@@ -99,6 +99,7 @@ pub fn record_decoded(channel: &str, framing: &str, modulation: &str) {
 }
 
 /// Record a failed frame.
+#[allow(dead_code)] // wired once collision/RS tracking added
 pub fn record_failed(channel: &str, framing: &str, modulation: &str) {
     if let Some(m) = METRICS.get() {
         m.frames_failed.add(
@@ -113,6 +114,7 @@ pub fn record_failed(channel: &str, framing: &str, modulation: &str) {
 }
 
 /// Record RS corrections.
+#[allow(dead_code)]
 pub fn record_rs_corrections(channel: &str, count: u64) {
     if let Some(m) = METRICS.get() {
         m.rs_corrections
@@ -145,6 +147,7 @@ pub fn record_inter_frame_time(channel: &str, seconds: f64) {
 }
 
 /// Record a collision.
+#[allow(dead_code)]
 pub fn record_collision(channel: &str) {
     if let Some(m) = METRICS.get() {
         m.collisions

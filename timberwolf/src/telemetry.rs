@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! L1 ambient state telemetry.
 //!
 //! Tracks PHY-level operational statistics for remote diagnostics

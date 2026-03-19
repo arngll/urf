@@ -1,5 +1,4 @@
 #![allow(clippy::needless_range_loop)]
-#![allow(dead_code)]
 //! Polyphase FIR interpolator.
 //!
 //! Upsamples by factor L using a polyphase decomposition of a prototype
@@ -97,16 +96,19 @@ impl PolyphaseInterpolator {
     }
 
     /// Upsampling factor.
+    #[cfg(test)]
     pub fn factor(&self) -> usize {
         self.factor
     }
 
     /// Access a specific sub-filter by phase index.
+    #[cfg(test)]
     pub fn sub_filter(&self, phase: usize) -> &[f32] {
         &self.sub_filters[phase]
     }
 
     /// Number of taps per sub-filter.
+    #[cfg(test)]
     pub fn sub_len(&self) -> usize {
         self.sub_len
     }
