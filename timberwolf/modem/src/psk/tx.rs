@@ -1,0 +1,143 @@
+//! QPSK/O-QPSK transmit modulator.
+//!
+//! Maps data bits through optional convolutional encoding,
+//! constellation mapping, and RRC pulse shaping to produce
+//! complex baseband I/Q samples ready for the audio adapter.
+
+use super::constellation::Constellation;
+use super::viterbi::ConvEncoder;
+use crate::g3ruh::rrc_filter::RrcFilter;
+use crate::iq::{Iq, iq};
+
+/// QPSK transmit modulator.
+pub struct QpskTx {
+    constellation: Constellation,
+    rrc_i: RrcFilter,
+    rrc_q: RrcFilter,
+    samples_per_symbol: usize,
+    fec: Option<ConvEncoder>,
+    output_buf: Vec<Iq>,
+}
+
+impl QpskTx {
+    /// Create a QPSK transmitter.
+    ///
+    /// If `use_fec` is true, applies rate-1/2 K=7 convolutional encoding
+    /// before constellation mapping.
+    pub fn new(
+        symbol_rate: f32,
+        sample_rate: f32,
+        rrc_alpha: f32,
+        rrc_taps: usize,
+        use_fec: bool,
+    ) -> Self {
+        let sps = (sample_rate / symbol_rate).round() as usize;
+        Self {
+            constellation: Constellation::Qpsk,
+            rrc_i: RrcFilter::new(rrc_alpha, symbol_rate, sample_rate, rrc_taps),
+            rrc_q: RrcFilter::new(rrc_alpha, symbol_rate, sample_rate, rrc_taps),
+            samples_per_symbol: sps,
+            fec: if use_fec {
+                Some(ConvEncoder::new())
+            } else {
+                None
+            },
+            output_buf: Vec::new(),
+        }
+    }
+
+    /// Modulate data bits into complex baseband samples.
+    ///
+    /// The output is RRC-shaped I/Q ready for the audio adapter.
+    pub fn modulate(&mut self, data_bits: &[bool]) -> &[Iq] {
+        self.output_buf.clear();
+
+        // Optional FEC encoding (rate 1/2).
+        let channel_bits: Vec<bool> = if let Some(ref mut enc) = self.fec {
+            let mut encoded = Vec::with_capacity(data_bits.len() * 2 + 12);
+            for &bit in data_bits {
+                let (g1, g2) = enc.encode_bit(bit);
+                encoded.push(g1);
+                encoded.push(g2);
+            }
+            // Flush with tail bits.
+            for _ in 0..6 {
+                let (g1, g2) = enc.encode_bit(false);
+                encoded.push(g1);
+                encoded.push(g2);
+            }
+            encoded
+        } else {
+            data_bits.to_vec()
+        };
+
+        // Map pairs of bits to QPSK symbols.
+        let bits_per_sym = self.constellation.bits_per_symbol() as usize;
+        for chunk in channel_bits.chunks(bits_per_sym) {
+            let mut sym = 0u8;
+            for (j, &bit) in chunk.iter().enumerate() {
+                if bit {
+                    sym |= 1 << (bits_per_sym - 1 - j);
+                }
+            }
+            let point = self.constellation.map(sym);
+
+            // Upsample: one symbol sample, then sps-1 zeros → RRC shapes it.
+            let shaped_i = self.rrc_i.process(point.re);
+            let shaped_q = self.rrc_q.process(point.im);
+            self.output_buf.push(iq(shaped_i, shaped_q));
+
+            for _ in 1..self.samples_per_symbol {
+                let si = self.rrc_i.process(0.0);
+                let sq = self.rrc_q.process(0.0);
+                self.output_buf.push(iq(si, sq));
+            }
+        }
+
+        &self.output_buf
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modulate_produces_samples() {
+        let mut tx = QpskTx::new(1600.0, 48000.0, 0.25, 65, false);
+        let bits: Vec<bool> = (0..32).map(|i| i % 3 == 0).collect();
+        let samples = tx.modulate(&bits);
+        // 32 bits / 2 bits per QPSK symbol = 16 symbols.
+        // 16 symbols * 30 samples/symbol = 480 samples.
+        assert!(samples.len() > 400, "got {} samples", samples.len());
+    }
+
+    #[test]
+    fn modulate_with_fec_produces_more_samples() {
+        let bits: Vec<bool> = (0..32).map(|i| i % 3 == 0).collect();
+
+        let mut tx_no_fec = QpskTx::new(1600.0, 48000.0, 0.25, 65, false);
+        let no_fec_len = tx_no_fec.modulate(&bits).len();
+
+        let mut tx_fec = QpskTx::new(1600.0, 48000.0, 0.25, 65, true);
+        let fec_len = tx_fec.modulate(&bits).len();
+
+        // Rate 1/2 FEC doubles the channel bits + tail bits.
+        assert!(
+            fec_len > no_fec_len,
+            "FEC should produce more samples: {} vs {}",
+            fec_len,
+            no_fec_len
+        );
+    }
+
+    #[test]
+    fn output_has_energy() {
+        let mut tx = QpskTx::new(1600.0, 48000.0, 0.25, 65, false);
+        let bits: Vec<bool> = (0..64).map(|i| i % 2 == 0).collect();
+        let samples = tx.modulate(&bits);
+
+        let energy: f32 = samples.iter().map(|s| s.norm_sqr()).sum::<f32>() / samples.len() as f32;
+        assert!(energy > 0.001, "output should have energy, got {}", energy);
+    }
+}

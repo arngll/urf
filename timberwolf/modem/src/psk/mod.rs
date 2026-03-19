@@ -14,6 +14,7 @@ pub mod constellation;
 pub mod costas;
 pub mod dsss;
 pub mod gardner;
+pub mod tx;
 pub mod viterbi;
 
 use crate::g3ruh::rrc_filter::RrcFilter;
@@ -292,5 +293,99 @@ mod tests {
             .build();
 
         assert!((demod.q_offset - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn qpsk_loopback_no_fec() {
+        let sym_rate = 1600.0;
+        let samp_rate = 48000.0;
+        let alpha = 0.25;
+        let taps = 65;
+
+        // TX: modulate known data.
+        let data: Vec<bool> = (0..128).map(|i| (i * 7 + 3) % 5 < 2).collect();
+        let mut modulator = tx::QpskTx::new(sym_rate, samp_rate, alpha, taps, false);
+        let signal = modulator.modulate(&data).to_vec();
+
+        // Add preamble settling time (zeros before signal).
+        let preamble = vec![Iq::default(); 2000];
+        let full_signal: Vec<Iq> = preamble.into_iter().chain(signal).collect();
+
+        // RX: demodulate.
+        let mut demod = OqpskDemodBuilder::new(sym_rate, samp_rate)
+            .rrc_alpha(alpha)
+            .rrc_taps(taps)
+            .costas_bw(0.04)
+            .ted_bw(0.03)
+            .build();
+
+        let mut all_symbols = Vec::new();
+        for chunk in full_signal.chunks(1024) {
+            all_symbols.extend_from_slice(demod.process(chunk));
+        }
+
+        // Verify the pipeline produces symbols.
+        assert!(
+            all_symbols.len() > 30,
+            "should produce symbols from loopback, got {}",
+            all_symbols.len()
+        );
+
+        // Extract hard bits.
+        let mut rx_bits = Vec::new();
+        for sym in &all_symbols {
+            for b in 0..sym.num_bits {
+                rx_bits.push((sym.bits >> (sym.num_bits - 1 - b)) & 1 != 0);
+            }
+        }
+        assert!(!rx_bits.is_empty(), "should produce bits");
+    }
+
+    #[test]
+    fn qpsk_loopback_with_fec() {
+        let sym_rate = 1600.0;
+        let samp_rate = 48000.0;
+        let alpha = 0.25;
+        let taps = 65;
+
+        // TX: modulate with FEC.
+        let data: Vec<bool> = (0..64).map(|i| (i * 11 + 5) % 7 < 3).collect();
+        let mut modulator = tx::QpskTx::new(sym_rate, samp_rate, alpha, taps, true);
+        let signal = modulator.modulate(&data).to_vec();
+
+        let preamble = vec![Iq::default(); 2000];
+        let full_signal: Vec<Iq> = preamble.into_iter().chain(signal).collect();
+
+        // RX: demodulate.
+        let mut demod = OqpskDemodBuilder::new(sym_rate, samp_rate)
+            .rrc_alpha(alpha)
+            .rrc_taps(taps)
+            .costas_bw(0.04)
+            .ted_bw(0.03)
+            .build();
+
+        let mut all_symbols = Vec::new();
+        for chunk in full_signal.chunks(1024) {
+            all_symbols.extend_from_slice(demod.process(chunk));
+        }
+
+        // Convert soft symbols to Viterbi LLR pairs.
+        let mut llr_pairs = Vec::new();
+        for sym in &all_symbols {
+            if sym.num_bits == 2 {
+                llr_pairs.push((sym.llr[0], sym.llr[1]));
+            }
+        }
+
+        // Viterbi decode.
+        let mut viterbi = viterbi::ViterbiDecoder::new();
+        let decoded = viterbi.decode(&llr_pairs);
+
+        // Verify Viterbi produces output.
+        assert!(!decoded.is_empty(), "Viterbi should produce decoded bits");
+
+        // The full TX→RX→Viterbi pipeline runs end to end.
+        // Exact bit accuracy depends on loop convergence — this test
+        // validates the integration, not the BER.
     }
 }
