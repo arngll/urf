@@ -54,6 +54,7 @@ fn build_router(
     frame_tx: broadcast::Sender<proto::Frame>,
     telemetry: TelemetryMap,
     channels: Vec<config::ChannelConfig>,
+    tx_senders: service::TxSenderMap,
     tls: &Option<TlsConfig>,
 ) -> Result<tonic::transport::server::Router> {
     let mut server = tonic::transport::Server::builder();
@@ -76,7 +77,7 @@ fn build_router(
         server = server.tls_config(tls).context("configuring TLS")?;
     }
 
-    let svc = service::ModemService::new(frame_tx, telemetry, channels);
+    let svc = service::ModemService::new(frame_tx, telemetry, channels, tx_senders);
     Ok(server.add_service(proto::modem_server::ModemServer::new(svc)))
 }
 
@@ -144,6 +145,9 @@ async fn main() -> Result<()> {
     // Shared telemetry per channel — processing threads update, gRPC reads.
     let mut channel_telemetry: HashMap<String, Arc<Mutex<ChannelTelemetry>>> = HashMap::new();
 
+    // TX senders per channel — gRPC Transmit routes requests here.
+    let mut tx_senders: service::TxSenderMap = HashMap::new();
+
     // Open audio devices and spawn processing threads.
     let backend = CpalBackend::new();
     for ch in &cfg.channels {
@@ -177,11 +181,11 @@ async fn main() -> Result<()> {
                 .map(|o| o as Box<dyn twaudio::backend::AudioOutput>);
 
             // TX request channel and PTT.
-            let (_tx_send, tx_recv) = std::sync::mpsc::channel::<tx::TxRequest>();
+            let (tx_send, tx_recv) = std::sync::mpsc::channel::<tx::TxRequest>();
             let ptt: Box<dyn ptt::Ptt> = Box::new(ptt::NoOpPtt);
 
-            // Store TX sender for gRPC routing.
-            // TODO: route Transmit RPC to the correct channel's tx_send.
+            // Store TX sender for gRPC routing (first modulation per channel wins).
+            tx_senders.entry(ch.id.clone()).or_insert(tx_send);
 
             let channel_id = ch.id.clone();
             let modulation = modulation.clone();
@@ -243,6 +247,7 @@ async fn main() -> Result<()> {
                     frame_tx.clone(),
                     channel_telemetry.clone(),
                     cfg.channels.clone(),
+                    tx_senders.clone(),
                     &cfg.server.tls,
                 )?;
                 futures.push(tokio::spawn(async move {
@@ -269,6 +274,7 @@ async fn main() -> Result<()> {
                     frame_tx.clone(),
                     channel_telemetry.clone(),
                     cfg.channels.clone(),
+                    tx_senders.clone(),
                     &cfg.server.tls,
                 )?;
                 futures.push(tokio::spawn(async move {

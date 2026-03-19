@@ -11,12 +11,17 @@ use crate::TelemetryMap;
 use crate::config;
 use crate::proto;
 use crate::proto::modem_server::Modem;
+use crate::tx::{TxRequest, TxResult};
+
+/// Map of channel ID → TX request sender.
+pub type TxSenderMap = std::collections::HashMap<String, std::sync::mpsc::Sender<TxRequest>>;
 
 /// The gRPC service implementation.
 pub struct ModemService {
     frame_tx: broadcast::Sender<proto::Frame>,
     telemetry: TelemetryMap,
     channels: Vec<config::ChannelConfig>,
+    tx_senders: TxSenderMap,
 }
 
 impl ModemService {
@@ -24,11 +29,13 @@ impl ModemService {
         frame_tx: broadcast::Sender<proto::Frame>,
         telemetry: TelemetryMap,
         channels: Vec<config::ChannelConfig>,
+        tx_senders: TxSenderMap,
     ) -> Self {
         Self {
             frame_tx,
             telemetry,
             channels,
+            tx_senders,
         }
     }
 }
@@ -54,13 +61,78 @@ impl Modem for ModemService {
 
     async fn transmit(
         &self,
-        _req: Request<proto::TransmitRequest>,
+        req: Request<proto::TransmitRequest>,
     ) -> Result<Response<proto::TransmitResponse>, Status> {
-        // TODO: route to the appropriate channel's TX queue.
-        Ok(Response::new(proto::TransmitResponse {
-            accepted: false,
-            error: "TX not yet implemented".into(),
-        }))
+        let inner = req.into_inner();
+
+        let channel = &inner.channel;
+        let tx_sender = match self.tx_senders.get(channel) {
+            Some(s) => s,
+            None => {
+                return Ok(Response::new(proto::TransmitResponse {
+                    accepted: false,
+                    error: format!("unknown channel: '{}'", channel),
+                }));
+            }
+        };
+
+        let modulation = match proto::Modulation::try_from(inner.modulation) {
+            Ok(proto::Modulation::Afsk1200) => config::Modulation::Afsk1200,
+            Ok(proto::Modulation::G3ruh9600) => config::Modulation::G3ruh9600,
+            Ok(proto::Modulation::Qpsk) => config::Modulation::Qpsk,
+            Ok(proto::Modulation::Oqpsk) => config::Modulation::Oqpsk,
+            _ => {
+                return Ok(Response::new(proto::TransmitResponse {
+                    accepted: false,
+                    error: "unknown modulation".into(),
+                }));
+            }
+        };
+
+        let framing = match proto::Framing::try_from(inner.framing) {
+            Ok(proto::Framing::Hdlc) => config::Framing::Hdlc,
+            Ok(proto::Framing::Fx25) => config::Framing::Fx25,
+            Ok(proto::Framing::Il2p) => config::Framing::Il2p,
+            Ok(proto::Framing::Ieee802154) => config::Framing::Ieee802154,
+            _ => {
+                return Ok(Response::new(proto::TransmitResponse {
+                    accepted: false,
+                    error: "unknown framing".into(),
+                }));
+            }
+        };
+
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+
+        let tx_req = TxRequest {
+            payload: inner.payload.into(),
+            framing,
+            modulation,
+            reply: reply_tx,
+        };
+
+        if tx_sender.send(tx_req).is_err() {
+            return Ok(Response::new(proto::TransmitResponse {
+                accepted: false,
+                error: "channel processing thread not running".into(),
+            }));
+        }
+
+        // Await the processing thread's reply.
+        match reply_rx.await {
+            Ok(TxResult::Accepted) => Ok(Response::new(proto::TransmitResponse {
+                accepted: true,
+                error: String::new(),
+            })),
+            Ok(TxResult::Error(e)) => Ok(Response::new(proto::TransmitResponse {
+                accepted: false,
+                error: e,
+            })),
+            Err(_) => Ok(Response::new(proto::TransmitResponse {
+                accepted: false,
+                error: "processing thread dropped reply".into(),
+            })),
+        }
     }
 
     async fn get_channel_stats(
