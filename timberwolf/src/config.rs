@@ -319,6 +319,19 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
             id
         );
 
+        // Validate framing/modulation compatibility.
+        // 802.15.4 requires O-QPSK (uses DSSS at the PHY layer).
+        if framings.contains(&Framing::Ieee802154) {
+            let has_oqpsk = modulations
+                .iter()
+                .any(|m| matches!(m, ModulationConfig::Oqpsk(_)));
+            ensure!(
+                has_oqpsk,
+                "channel '{}': 802.15.4 framing requires O-QPSK modulation",
+                id
+            );
+        }
+
         let ptt = parse_ptt(children)?;
 
         channels.push(ChannelConfig {
@@ -979,5 +992,54 @@ channel "uhf" {
 "#;
         let cfg = DaemonConfig::parse(input).unwrap();
         assert_eq!(cfg.channels[0].ptt, PttConfig::Gpio(17));
+    }
+
+    #[test]
+    fn rejects_802154_on_afsk() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "bad" {
+    device "default"
+    sample-rate 44100
+    modulation { afsk1200 }
+    framing "802.15.4"
+}
+"#;
+        let err = DaemonConfig::parse(input).unwrap_err();
+        let msg = format!("{:#}", err);
+        assert!(msg.contains("802.15.4"), "should mention 802.15.4: {}", msg);
+        assert!(
+            msg.contains("O-QPSK") || msg.contains("oqpsk"),
+            "should mention O-QPSK: {}",
+            msg
+        );
+    }
+
+    #[test]
+    fn accepts_802154_on_oqpsk() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "zigbee" {
+    device "default"
+    sample-rate 48000
+    modulation {
+        oqpsk {
+            symbol-rate 62500
+            baseband "direct"
+        }
+    }
+    framing "802.15.4"
+}
+"#;
+        let cfg = DaemonConfig::parse(input).unwrap();
+        assert_eq!(cfg.channels[0].framings, vec![Framing::Ieee802154]);
     }
 }
