@@ -14,7 +14,6 @@ use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter};
 static METRICS: OnceLock<Metrics> = OnceLock::new();
 
 /// All daemon metrics instruments.
-#[allow(dead_code)]
 pub struct Metrics {
     pub frames_decoded: Counter<u64>,
     pub frames_failed: Counter<u64>,
@@ -145,7 +144,6 @@ pub fn record_inter_frame_time(channel: &str, seconds: f64) {
 }
 
 /// Record a collision.
-#[allow(dead_code)]
 pub fn record_collision(channel: &str) {
     if let Some(m) = METRICS.get() {
         m.collisions

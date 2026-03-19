@@ -4,6 +4,7 @@
 //! G3RUH 9600), decodes with multiple L2 framings (HDLC, FX.25, IL2P)
 //! in parallel, and exposes frames via gRPC streaming.
 
+mod collision;
 mod config;
 mod metrics;
 mod processing;

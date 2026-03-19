@@ -34,6 +34,7 @@ use twmodem::psk::viterbi::ViterbiDecoder;
 
 use twl2::DecodedFrame;
 
+use crate::collision::CollisionDetector;
 use crate::config;
 use crate::proto;
 use crate::telemetry::ChannelTelemetry;
@@ -244,6 +245,7 @@ fn run_afsk_pipeline(
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
     let mut recent_frames: HashSet<Vec<u8>> = HashSet::new();
     let mut last_frame_ns: i64 = 0;
+    let mut collision_det = CollisionDetector::new(50);
     let mut audio_buf = [0.0f32; CHUNK_SIZE];
 
     loop {
@@ -299,6 +301,8 @@ fn run_afsk_pipeline(
                                 &frame_tx,
                                 &mut recent_frames,
                                 &mut last_frame_ns,
+                                &mut collision_det,
+                                &shared_telemetry,
                             );
                         }
                         Ok(None) => {}
@@ -335,6 +339,8 @@ fn run_afsk_pipeline(
                                 &frame_tx,
                                 &mut recent_frames,
                                 &mut last_frame_ns,
+                                &mut collision_det,
+                                &shared_telemetry,
                             );
                         }
                         Ok(None) => {}
@@ -369,6 +375,8 @@ fn run_afsk_pipeline(
                                 &frame_tx,
                                 &mut recent_frames,
                                 &mut last_frame_ns,
+                                &mut collision_det,
+                                &shared_telemetry,
                             );
                         }
                         Ok(None) => {}
@@ -405,6 +413,7 @@ fn run_g3ruh(
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
     let mut recent_frames: HashSet<Vec<u8>> = HashSet::new();
     let mut last_frame_ns: i64 = 0;
+    let mut collision_det = CollisionDetector::new(50);
     let mut audio_buf = [0.0f32; CHUNK_SIZE];
 
     loop {
@@ -458,6 +467,8 @@ fn run_g3ruh(
                             &frame_tx,
                             &mut recent_frames,
                             &mut last_frame_ns,
+                            &mut collision_det,
+                            &shared_telemetry,
                         );
                     }
                     Ok(None) => {}
@@ -498,6 +509,8 @@ fn run_g3ruh(
                             &frame_tx,
                             &mut recent_frames,
                             &mut last_frame_ns,
+                            &mut collision_det,
+                            &shared_telemetry,
                         );
                     }
                     Ok(None) => {}
@@ -536,6 +549,8 @@ fn run_g3ruh(
                             &frame_tx,
                             &mut recent_frames,
                             &mut last_frame_ns,
+                            &mut collision_det,
+                            &shared_telemetry,
                         );
                     }
                     Ok(None) => {}
@@ -621,6 +636,7 @@ fn run_psk(
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
     let mut recent_frames: HashSet<Vec<u8>> = HashSet::new();
     let mut last_frame_ns: i64 = 0;
+    let mut collision_det = CollisionDetector::new(50);
 
     // Audio buffer: stereo needs 2x samples for the same number of I/Q samples.
     let audio_chunk = if is_stereo {
@@ -730,6 +746,8 @@ fn run_psk(
                             &frame_tx,
                             &mut recent_frames,
                             &mut last_frame_ns,
+                            &mut collision_det,
+                            &shared_telemetry,
                         );
                     }
                     Ok(None) => {}
@@ -770,6 +788,8 @@ fn run_psk(
                             &frame_tx,
                             &mut recent_frames,
                             &mut last_frame_ns,
+                            &mut collision_det,
+                            &shared_telemetry,
                         );
                     }
                     Ok(None) => {}
@@ -808,6 +828,8 @@ fn run_psk(
                             &frame_tx,
                             &mut recent_frames,
                             &mut last_frame_ns,
+                            &mut collision_det,
+                            &shared_telemetry,
                         );
                     }
                     Ok(None) => {}
@@ -874,6 +896,8 @@ fn run_psk(
                             &frame_tx,
                             &mut recent_frames,
                             &mut last_frame_ns,
+                            &mut collision_det,
+                            &shared_telemetry,
                         );
                     }
                     Ok(None) => {}
@@ -908,6 +932,8 @@ fn emit_frame(
     frame_tx: &broadcast::Sender<proto::Frame>,
     recent: &mut HashSet<Vec<u8>>,
     last_frame_ns: &mut i64,
+    collision_det: &mut crate::collision::CollisionDetector,
+    shared_telemetry: &std::sync::Arc<std::sync::Mutex<crate::telemetry::ChannelTelemetry>>,
 ) {
     let key = data.to_vec();
     if !recent.insert(key) {
@@ -921,6 +947,12 @@ fn emit_frame(
 
     let framing_str = format!("{:?}", framing);
     let mod_str = format!("{:?}", modulation);
+
+    // Collision detection.
+    if collision_det.record_frame(timestamp_ns, &data) {
+        shared_telemetry.lock().unwrap().collisions += 1;
+        crate::metrics::record_collision(channel_id);
+    }
 
     // OTel metrics (no-op if telemetry disabled).
     crate::metrics::record_decoded(channel_id, &framing_str, &mod_str);
