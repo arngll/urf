@@ -36,6 +36,8 @@ fn proto_modulation(m: config::Modulation) -> proto::Modulation {
     match m {
         config::Modulation::Afsk1200 => proto::Modulation::Afsk1200,
         config::Modulation::G3ruh9600 => proto::Modulation::G3ruh9600,
+        config::Modulation::Qpsk => proto::Modulation::Qpsk,
+        config::Modulation::Oqpsk => proto::Modulation::Oqpsk,
     }
 }
 
@@ -155,7 +157,7 @@ impl PathDecoders {
 /// demodulates, decodes, and sends frames to the broadcast channel.
 pub fn run_channel(
     channel_id: String,
-    modulation: config::Modulation,
+    modulation: config::ModulationConfig,
     framings: Vec<config::Framing>,
     sample_rate: u32,
     audio_in: Box<dyn AudioInput>,
@@ -163,7 +165,7 @@ pub fn run_channel(
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
 ) {
     match modulation {
-        config::Modulation::Afsk1200 => {
+        config::ModulationConfig::Afsk1200 => {
             run_afsk_pipeline(
                 channel_id,
                 framings,
@@ -173,7 +175,7 @@ pub fn run_channel(
                 shared_telemetry,
             );
         }
-        config::Modulation::G3ruh9600 => {
+        config::ModulationConfig::G3ruh9600 => {
             run_g3ruh(
                 channel_id,
                 framings,
@@ -182,6 +184,13 @@ pub fn run_channel(
                 frame_tx,
                 shared_telemetry,
             );
+        }
+        config::ModulationConfig::Qpsk(_) | config::ModulationConfig::Oqpsk(_) => {
+            tracing::warn!(
+                channel = %channel_id,
+                "PSK processing not yet wired into daemon — RX only via O-QPSK demod crate"
+            );
+            // TODO: wire PSK demod into processing loop with I/Q adapter
         }
     }
 }

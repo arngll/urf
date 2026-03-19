@@ -152,7 +152,7 @@ async fn main() -> Result<()> {
             .or_insert_with(|| Arc::new(Mutex::new(ChannelTelemetry::new())))
             .clone();
 
-        for &modulation in &ch.modulations {
+        for modulation in &ch.modulations {
             let audio_in = backend
                 .open_input(
                     &ch.device,
@@ -164,6 +164,7 @@ async fn main() -> Result<()> {
                 .map_err(|e| anyhow::anyhow!("channel '{}': {}", ch.id, e))?;
 
             let channel_id = ch.id.clone();
+            let modulation = modulation.clone();
             let framings = ch.framings.clone();
             let sample_rate = ch.sample_rate;
             let tx = frame_tx.clone();

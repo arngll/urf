@@ -96,7 +96,7 @@ impl Modem for ModemService {
                 modulations: ch
                     .modulations
                     .iter()
-                    .map(|&m| proto_modulation(m).into())
+                    .map(|m| proto_modulation(m.modulation_type()).into())
                     .collect(),
                 framing: ch
                     .framings
@@ -147,6 +147,8 @@ fn proto_modulation(m: config::Modulation) -> proto::Modulation {
     match m {
         config::Modulation::Afsk1200 => proto::Modulation::Afsk1200,
         config::Modulation::G3ruh9600 => proto::Modulation::G3ruh9600,
+        config::Modulation::Qpsk => proto::Modulation::Qpsk,
+        config::Modulation::Oqpsk => proto::Modulation::Oqpsk,
     }
 }
 

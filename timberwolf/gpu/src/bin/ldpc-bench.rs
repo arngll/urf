@@ -46,12 +46,16 @@ fn main() {
                 .map(|i| {
                     let mut byte = 0u8;
                     for b in 0..8 {
-                        if decoded[i * 8 + b] { byte |= 1 << (7 - b); }
+                        if decoded[i * 8 + b] {
+                            byte |= 1 << (7 - b);
+                        }
                     }
                     byte
                 })
                 .collect();
-            if decoded_bytes != data { cpu_ok = false; }
+            if decoded_bytes != data {
+                cpu_ok = false;
+            }
         }
         let cpu_us = cpu_start.elapsed().as_micros() as f64 / iterations as f64;
 
@@ -60,10 +64,13 @@ fn main() {
         let gpu = match twgpu::ldpc::GpuLdpcDecoder::new(&h) {
             Some(g) => g,
             None => {
-                println!("{}", serde_json::json!({
-                    "code": name,
-                    "error": "no GPU available"
-                }));
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "code": name,
+                        "error": "no GPU available"
+                    })
+                );
                 continue;
             }
         };
@@ -79,12 +86,16 @@ fn main() {
                 .map(|i| {
                     let mut byte = 0u8;
                     for b in 0..8 {
-                        if decoded[i * 8 + b] { byte |= 1 << (7 - b); }
+                        if decoded[i * 8 + b] {
+                            byte |= 1 << (7 - b);
+                        }
                     }
                     byte
                 })
                 .collect();
-            if decoded_bytes != data { gpu_ok = false; }
+            if decoded_bytes != data {
+                gpu_ok = false;
+            }
         }
         let gpu_us = gpu_start.elapsed().as_micros() as f64 / iterations as f64;
 

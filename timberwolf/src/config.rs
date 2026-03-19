@@ -65,16 +65,73 @@ pub struct ChannelConfig {
     /// Audio sample rate in Hz.
     pub sample_rate: u32,
     /// Modulations active on this channel (RX runs all simultaneously).
-    pub modulations: Vec<Modulation>,
+    pub modulations: Vec<ModulationConfig>,
     /// Framing types active on this channel.
     pub framings: Vec<Framing>,
 }
 
-/// Modulation scheme.  Each value fully specifies scheme and symbol rate.
+/// Modulation type tag — used for telemetry keys, proto mapping, and
+/// anywhere a simple identifier suffices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Modulation {
     Afsk1200,
     G3ruh9600,
+    Qpsk,
+    Oqpsk,
+}
+
+/// PSK-specific configuration.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PskConfig {
+    /// Symbol rate in baud.
+    pub symbol_rate: f32,
+    /// RRC roll-off factor (0.0–1.0, default 0.25).
+    pub rrc_alpha: f32,
+    /// FEC type.
+    pub fec: FecType,
+    /// Baseband mode.
+    pub baseband: BasebandMode,
+}
+
+/// FEC type for PSK modulation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FecType {
+    /// No FEC.
+    None,
+    /// Rate-1/2 K=7 convolutional code with Viterbi decoding.
+    ViterbiK7,
+    /// CCSDS LDPC TC512 (n=512, k=256, rate 1/2).
+    LdpcTc512,
+}
+
+/// Baseband mode for PSK channels.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BasebandMode {
+    /// Stereo audio: I=left, Q=right.
+    Direct,
+    /// Single-channel audio with NCO at the given carrier frequency.
+    Carrier { carrier_hz: f32 },
+}
+
+/// Full modulation configuration for a channel.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModulationConfig {
+    Afsk1200,
+    G3ruh9600,
+    Qpsk(PskConfig),
+    Oqpsk(PskConfig),
+}
+
+impl ModulationConfig {
+    /// The modulation type tag.
+    pub fn modulation_type(&self) -> Modulation {
+        match self {
+            ModulationConfig::Afsk1200 => Modulation::Afsk1200,
+            ModulationConfig::G3ruh9600 => Modulation::G3ruh9600,
+            ModulationConfig::Qpsk(_) => Modulation::Qpsk,
+            ModulationConfig::Oqpsk(_) => Modulation::Oqpsk,
+        }
+    }
 }
 
 /// Framing type.
@@ -224,14 +281,8 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
         let sample_rate = u32::try_from(sample_rate)
             .with_context(|| format!("channel '{}': sample-rate out of range", id))?;
 
-        let modulations = children
-            .iter_args("modulation")
-            .map(|v| {
-                let s = v.as_string().context("modulation must be a string")?;
-                parse_modulation(s)
-            })
-            .collect::<Result<Vec<_>>>()
-            .with_context(|| format!("channel '{}'", id))?;
+        let modulations =
+            parse_modulations(children).with_context(|| format!("channel '{}'", id))?;
 
         ensure!(
             !modulations.is_empty(),
@@ -266,12 +317,116 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
     Ok(channels)
 }
 
-fn parse_modulation(s: &str) -> Result<Modulation> {
-    match s {
-        "afsk1200" => Ok(Modulation::Afsk1200),
-        "g3ruh9600" => Ok(Modulation::G3ruh9600),
-        other => bail!("unknown modulation: '{}'", other),
+/// Parse the `modulation { ... }` block.
+///
+/// Each child node is a modulation type.  Simple types (afsk1200, g3ruh9600)
+/// are leaf nodes.  PSK types (qpsk, oqpsk) have a child block with parameters.
+fn parse_modulations(channel_children: &KdlDocument) -> Result<Vec<ModulationConfig>> {
+    let mod_node = channel_children
+        .get("modulation")
+        .context("missing 'modulation' block")?;
+
+    // Backwards compat: if modulation has arguments (old style), parse as simple strings.
+    let args: Vec<&str> = mod_node
+        .entries()
+        .iter()
+        .filter(|e| e.name().is_none())
+        .filter_map(|e| e.value().as_string())
+        .collect();
+
+    if !args.is_empty() {
+        return args
+            .into_iter()
+            .map(|s| match s {
+                "afsk1200" => Ok(ModulationConfig::Afsk1200),
+                "g3ruh9600" => Ok(ModulationConfig::G3ruh9600),
+                other => bail!("unknown modulation: '{}'", other),
+            })
+            .collect();
     }
+
+    // Block style: children are modulation types.
+    let children = mod_node
+        .children()
+        .context("'modulation' must have arguments or a body")?;
+
+    let mut mods = Vec::new();
+    for child in children.nodes() {
+        match child.name().value() {
+            "afsk1200" => mods.push(ModulationConfig::Afsk1200),
+            "g3ruh9600" => mods.push(ModulationConfig::G3ruh9600),
+            "qpsk" => {
+                let psk = parse_psk_config(child)?;
+                mods.push(ModulationConfig::Qpsk(psk));
+            }
+            "oqpsk" => {
+                let psk = parse_psk_config(child)?;
+                mods.push(ModulationConfig::Oqpsk(psk));
+            }
+            other => bail!("unknown modulation type: '{}'", other),
+        }
+    }
+
+    Ok(mods)
+}
+
+fn parse_psk_config(node: &kdl::KdlNode) -> Result<PskConfig> {
+    let children = node
+        .children()
+        .context("PSK modulation requires a configuration block")?;
+
+    let symbol_rate = children
+        .get_arg("symbol-rate")
+        .and_then(|v| {
+            v.as_integer()
+                .map(|i| i as f32)
+                .or_else(|| v.as_float().map(|f| f as f32))
+        })
+        .context("PSK requires 'symbol-rate'")?;
+
+    let rrc_alpha = children
+        .get_arg("rrc-alpha")
+        .and_then(|v| v.as_float().map(|f| f as f32))
+        .unwrap_or(0.25);
+
+    let fec = match children.get_arg("fec").and_then(|v| v.as_string()) {
+        Some("none") | None => FecType::None,
+        Some("viterbi-k7") => FecType::ViterbiK7,
+        Some("ldpc-tc512") => FecType::LdpcTc512,
+        Some(other) => bail!("unknown FEC type: '{}'", other),
+    };
+
+    let baseband = match children.get("baseband") {
+        None => BasebandMode::Direct,
+        Some(bb_node) => {
+            let mode = bb_node
+                .get(0)
+                .and_then(|v| v.as_string())
+                .context("'baseband' requires a mode argument")?;
+            match mode {
+                "direct" => BasebandMode::Direct,
+                "carrier" => {
+                    let hz = bb_node
+                        .get(1)
+                        .and_then(|v| {
+                            v.as_integer()
+                                .map(|i| i as f32)
+                                .or_else(|| v.as_float().map(|f| f as f32))
+                        })
+                        .context("'baseband carrier' requires a frequency argument")?;
+                    BasebandMode::Carrier { carrier_hz: hz }
+                }
+                other => bail!("unknown baseband mode: '{}'", other),
+            }
+        }
+    };
+
+    Ok(PskConfig {
+        symbol_rate,
+        rrc_alpha,
+        fec,
+        baseband,
+    })
 }
 
 fn parse_framing(s: &str) -> Result<Framing> {
@@ -347,7 +502,7 @@ channel "uhf" {
         assert_eq!(ch.id, "vhf");
         assert_eq!(ch.device, "hw:1,0");
         assert_eq!(ch.sample_rate, 44100);
-        assert_eq!(ch.modulations, vec![Modulation::Afsk1200]);
+        assert_eq!(ch.modulations, vec![ModulationConfig::Afsk1200]);
         assert_eq!(ch.framings, vec![Framing::Hdlc]);
     }
 
@@ -374,7 +529,7 @@ channel "uhf" {
         assert_eq!(vhf.id, "vhf");
         assert_eq!(vhf.device, "hw:1,0");
         assert_eq!(vhf.sample_rate, 44100);
-        assert_eq!(vhf.modulations, vec![Modulation::Afsk1200]);
+        assert_eq!(vhf.modulations, vec![ModulationConfig::Afsk1200]);
         assert_eq!(
             vhf.framings,
             vec![Framing::Hdlc, Framing::Fx25, Framing::Il2p]
@@ -384,7 +539,7 @@ channel "uhf" {
         assert_eq!(uhf.id, "uhf");
         assert_eq!(uhf.device, "hw:2,0");
         assert_eq!(uhf.sample_rate, 48000);
-        assert_eq!(uhf.modulations, vec![Modulation::G3ruh9600]);
+        assert_eq!(uhf.modulations, vec![ModulationConfig::G3ruh9600]);
         assert_eq!(uhf.framings, vec![Framing::Hdlc, Framing::Il2p]);
     }
 
@@ -620,6 +775,102 @@ channel "test" {
     fn telemetry_defaults_off() {
         let cfg = DaemonConfig::parse(MINIMAL).unwrap();
         assert!(!cfg.server.telemetry);
+    }
+
+    #[test]
+    fn psk_modulation_block() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "psk" {
+    device "hw:1,0"
+    sample-rate 48000
+    framing "hdlc"
+    modulation {
+        qpsk {
+            symbol-rate 16000
+            rrc-alpha 0.25
+            fec "viterbi-k7"
+            baseband "carrier" 1700
+        }
+    }
+}
+"#;
+        let cfg = DaemonConfig::parse(input).unwrap();
+        assert_eq!(cfg.channels.len(), 1);
+        let ch = &cfg.channels[0];
+        assert_eq!(ch.modulations.len(), 1);
+        match &ch.modulations[0] {
+            ModulationConfig::Qpsk(psk) => {
+                assert!((psk.symbol_rate - 16000.0).abs() < 1.0);
+                assert!((psk.rrc_alpha - 0.25).abs() < 0.01);
+                assert_eq!(psk.fec, FecType::ViterbiK7);
+                assert_eq!(psk.baseband, BasebandMode::Carrier { carrier_hz: 1700.0 });
+            }
+            other => panic!("expected Qpsk, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn psk_direct_baseband() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "sdr" {
+    device "hw:1,0"
+    sample-rate 48000
+    framing "hdlc"
+    modulation {
+        oqpsk {
+            symbol-rate 62500
+            baseband "direct"
+        }
+    }
+}
+"#;
+        let cfg = DaemonConfig::parse(input).unwrap();
+        match &cfg.channels[0].modulations[0] {
+            ModulationConfig::Oqpsk(psk) => {
+                assert!((psk.symbol_rate - 62500.0).abs() < 1.0);
+                assert!((psk.rrc_alpha - 0.25).abs() < 0.01); // default
+                assert_eq!(psk.fec, FecType::None); // default
+                assert_eq!(psk.baseband, BasebandMode::Direct);
+            }
+            other => panic!("expected Oqpsk, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn mixed_modulation_block() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "multi" {
+    device "default"
+    sample-rate 48000
+    framing "hdlc"
+    modulation {
+        afsk1200
+        qpsk {
+            symbol-rate 16000
+        }
+    }
+}
+"#;
+        let cfg = DaemonConfig::parse(input).unwrap();
+        let ch = &cfg.channels[0];
+        assert_eq!(ch.modulations.len(), 2);
+        assert_eq!(ch.modulations[0], ModulationConfig::Afsk1200);
+        assert!(matches!(&ch.modulations[1], ModulationConfig::Qpsk(_)));
     }
 
     #[test]
