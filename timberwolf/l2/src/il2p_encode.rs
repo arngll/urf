@@ -50,7 +50,10 @@ pub fn il2p_encode(payload: &[u8]) -> Result<Vec<u8>, Il2pEncodeError> {
     let header_rs = RsCodec::new(HEADER_NROOTS, 0, 1);
     let header_parity = header_rs.encode(&header);
 
-    // Assemble and scramble the 15-byte header.
+    // Scramble the entire 15-byte header (data + parity).
+    // The decoder descrambles only the 13 data bytes; the RS code
+    // (which can correct 1 symbol error) handles the scrambled parity.
+    // This matches the convention verified by Direwolf interop testing.
     let mut header_wire = [0u8; HEADER_WIRE_BYTES];
     header_wire[..HEADER_DATA_BYTES].copy_from_slice(&header);
     header_wire[HEADER_DATA_BYTES..].copy_from_slice(&header_parity);

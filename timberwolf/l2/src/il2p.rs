@@ -374,13 +374,15 @@ impl Il2pDecoder {
 
     /// RS-decode the header, extract payload info, and transition state.
     fn process_header(&mut self, wire: &[u8]) -> Result<Option<Il2pFrame>, Il2pError> {
-        // Descramble the 13 data bytes (not the 2 parity bytes).
+        // Descramble only the 13 data bytes. The 2 parity bytes are
+        // transmitted unscrambled (RS parity was computed over plaintext
+        // header data, not scrambled data — unlike the payload blocks
+        // where RS is computed over scrambled data).
         let mut descrambled = [0u8; HEADER_WIRE_BYTES];
         descramble_block(
             &wire[..HEADER_DATA_BYTES],
             &mut descrambled[..HEADER_DATA_BYTES],
         );
-        // Parity bytes are not scrambled.
         descrambled[HEADER_DATA_BYTES..].copy_from_slice(&wire[HEADER_DATA_BYTES..]);
 
         // RS decode: RS(255,253) shortened to (15,13).
