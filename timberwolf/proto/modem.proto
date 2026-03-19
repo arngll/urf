@@ -137,6 +137,9 @@ message ChannelStats {
 
   // Uptime of this channel in nanoseconds (monotonic, matches Frame.timestamp_ns).
   int64 uptime_ns = 13;
+
+  // Whether the transmitter is currently keyed (PTT active).
+  bool ptt_keyed = 14;
 }
 
 // ---------------------------------------------------------------------------

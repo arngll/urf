@@ -5,6 +5,8 @@
 //! encoder, L2 encodes, modulates, keys PTT, writes audio, and replies.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use twaudio::backend::AudioOutput;
 use twaudio::iq_adapter::{IqAdapter, IqMode};
@@ -107,6 +109,7 @@ pub fn run_tx(
     sample_rate: u32,
     mut audio_out: Box<dyn AudioOutput>,
     mut ptt: Box<dyn Ptt>,
+    ptt_state: Arc<AtomicBool>,
     rx: std::sync::mpsc::Receiver<TxRequest>,
 ) {
     let sr = sample_rate as f32;
@@ -171,7 +174,9 @@ pub fn run_tx(
         let samples = encoder.encode(&bits);
 
         // Key PTT.
+        ptt_state.store(true, Ordering::Relaxed);
         if let Err(e) = ptt.as_mut().key() {
+            ptt_state.store(false, Ordering::Relaxed);
             let _ = req.reply.send(TxResult::Error(format!("PTT key: {}", e)));
             continue;
         }
@@ -187,6 +192,7 @@ pub fn run_tx(
         }
 
         // Unkey PTT.
+        ptt_state.store(false, Ordering::Relaxed);
         let _ = ptt.as_mut().unkey();
 
         let _ = req.reply.send(TxResult::Accepted);

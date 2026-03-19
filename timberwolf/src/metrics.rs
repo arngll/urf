@@ -99,7 +99,6 @@ pub fn record_decoded(channel: &str, framing: &str, modulation: &str) {
 }
 
 /// Record a failed frame.
-#[allow(dead_code)] // wired once collision/RS tracking added
 pub fn record_failed(channel: &str, framing: &str, modulation: &str) {
     if let Some(m) = METRICS.get() {
         m.frames_failed.add(
@@ -114,7 +113,6 @@ pub fn record_failed(channel: &str, framing: &str, modulation: &str) {
 }
 
 /// Record RS corrections.
-#[allow(dead_code)]
 pub fn record_rs_corrections(channel: &str, count: u64) {
     if let Some(m) = METRICS.get() {
         m.rs_corrections

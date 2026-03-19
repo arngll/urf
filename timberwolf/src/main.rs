@@ -15,6 +15,7 @@ pub(crate) mod tx;
 mod tx_thread;
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
@@ -32,6 +33,9 @@ pub mod proto {
 
 /// Shared telemetry state, keyed by channel ID.
 pub type TelemetryMap = HashMap<String, Arc<Mutex<ChannelTelemetry>>>;
+
+/// Shared PTT keyed state, keyed by channel ID.
+pub type PttStateMap = HashMap<String, Arc<AtomicBool>>;
 
 /// Timberwolf packet radio modem daemon.
 #[derive(Parser, Debug)]
@@ -56,6 +60,7 @@ fn build_router(
     telemetry: TelemetryMap,
     channels: Vec<config::ChannelConfig>,
     tx_senders: service::TxSenderMap,
+    ptt_states: PttStateMap,
     tls: &Option<TlsConfig>,
 ) -> Result<tonic::transport::server::Router> {
     let mut server = tonic::transport::Server::builder();
@@ -78,7 +83,7 @@ fn build_router(
         server = server.tls_config(tls).context("configuring TLS")?;
     }
 
-    let svc = service::ModemService::new(frame_tx, telemetry, channels, tx_senders);
+    let svc = service::ModemService::new(frame_tx, telemetry, channels, tx_senders, ptt_states);
     Ok(server.add_service(proto::modem_server::ModemServer::new(svc)))
 }
 
@@ -149,6 +154,9 @@ async fn main() -> Result<()> {
     // TX senders per channel — gRPC Transmit routes requests here.
     let mut tx_senders: service::TxSenderMap = HashMap::new();
 
+    // Shared PTT keyed state per channel.
+    let mut ptt_states: PttStateMap = HashMap::new();
+
     // Processing thread join handles for clean shutdown.
     let mut thread_handles: Vec<std::thread::JoinHandle<()>> = Vec::new();
 
@@ -189,6 +197,9 @@ async fn main() -> Result<()> {
 
             tx_senders.insert(ch.id.clone(), tx_send);
 
+            let ptt_flag = Arc::new(AtomicBool::new(false));
+            ptt_states.insert(ch.id.clone(), ptt_flag.clone());
+
             let tx_channel_id = ch.id.clone();
             let tx_modulations = ch.modulations.clone();
             let tx_sample_rate = ch.sample_rate;
@@ -202,6 +213,7 @@ async fn main() -> Result<()> {
                         tx_sample_rate,
                         audio_out,
                         ptt_impl,
+                        ptt_flag,
                         tx_recv,
                     );
                 })
@@ -290,6 +302,7 @@ async fn main() -> Result<()> {
                     channel_telemetry.clone(),
                     cfg.channels.clone(),
                     tx_senders.clone(),
+                    ptt_states.clone(),
                     &cfg.server.tls,
                 )?;
                 futures.push(tokio::spawn(async move {
@@ -317,6 +330,7 @@ async fn main() -> Result<()> {
                     channel_telemetry.clone(),
                     cfg.channels.clone(),
                     tx_senders.clone(),
+                    ptt_states.clone(),
                     &cfg.server.tls,
                 )?;
                 futures.push(tokio::spawn(async move {

@@ -22,6 +22,7 @@ pub struct ModemService {
     telemetry: TelemetryMap,
     channels: Vec<config::ChannelConfig>,
     tx_senders: TxSenderMap,
+    ptt_states: crate::PttStateMap,
 }
 
 impl ModemService {
@@ -30,12 +31,14 @@ impl ModemService {
         telemetry: TelemetryMap,
         channels: Vec<config::ChannelConfig>,
         tx_senders: TxSenderMap,
+        ptt_states: crate::PttStateMap,
     ) -> Self {
         Self {
             frame_tx,
             telemetry,
             channels,
             tx_senders,
+            ptt_states,
         }
     }
 }
@@ -147,7 +150,12 @@ impl Modem for ModemService {
             .filter(|(id, _)| filter.is_empty() || *id == filter)
             .map(|(id, telem)| {
                 let t = telem.lock().unwrap();
-                build_channel_stats(id, &t)
+                let ptt = self
+                    .ptt_states
+                    .get(id.as_str())
+                    .map(|a| a.load(std::sync::atomic::Ordering::Relaxed))
+                    .unwrap_or(false);
+                build_channel_stats(id, &t, ptt)
             })
             .collect();
 
@@ -186,6 +194,7 @@ impl Modem for ModemService {
 fn build_channel_stats(
     channel_id: &str,
     t: &crate::telemetry::ChannelTelemetry,
+    ptt_keyed: bool,
 ) -> proto::ChannelStats {
     let frame_counts = t
         .frame_counts
@@ -212,6 +221,7 @@ fn build_channel_stats(
         inter_frame_time_window: t.inter_frame_window(),
         collisions: t.collisions,
         uptime_ns: t.uptime_ns(),
+        ptt_keyed,
     }
 }
 

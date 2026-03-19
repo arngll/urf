@@ -18,8 +18,9 @@ pub trait Ptt: Send + 'static {
     fn key(&mut self) -> Result<()>;
     /// Unkey the transmitter (PTT off).
     fn unkey(&mut self) -> Result<()>;
-    /// Current state.
-    #[allow(dead_code)] // public API, not yet queried by daemon
+    /// Current state.  PTT cross-thread signaling uses AtomicBool;
+    /// this method is for direct callers (tests, future CLI commands).
+    #[allow(dead_code)]
     fn is_keyed(&self) -> bool;
 }
 
@@ -33,7 +34,6 @@ impl Ptt for NoOpPtt {
     fn unkey(&mut self) -> Result<()> {
         Ok(())
     }
-    #[allow(dead_code)] // public API, not yet queried by daemon
     fn is_keyed(&self) -> bool {
         false
     }
@@ -66,7 +66,6 @@ impl Ptt for SerialRtsPtt {
         Ok(())
     }
 
-    #[allow(dead_code)] // public API, not yet queried by daemon
     fn is_keyed(&self) -> bool {
         self.keyed
     }
@@ -99,7 +98,6 @@ impl Ptt for SerialDtrPtt {
         Ok(())
     }
 
-    #[allow(dead_code)] // public API, not yet queried by daemon
     fn is_keyed(&self) -> bool {
         self.keyed
     }
@@ -144,7 +142,6 @@ impl Ptt for GpioPtt {
         Ok(())
     }
 
-    #[allow(dead_code)] // public API, not yet queried by daemon
     fn is_keyed(&self) -> bool {
         self.keyed
     }
