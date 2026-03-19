@@ -1,8 +1,9 @@
 //! GPU-accelerated DSP via wgpu compute shaders.
 //!
-//! Offloads the AFSK correlator fan-out to the GPU. The compute shader
-//! processes a chunk of audio samples in parallel, computing the sliding
-//! window correlation for all samples simultaneously.
+//! - AFSK correlator: parallel sliding window correlation.
+//! - Viterbi K=7: 64-state trellis in a single workgroup with shared memory.
+
+pub mod viterbi;
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
