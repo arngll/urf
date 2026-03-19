@@ -68,6 +68,21 @@ pub struct ChannelConfig {
     pub modulations: Vec<ModulationConfig>,
     /// Framing types active on this channel.
     pub framings: Vec<Framing>,
+    /// PTT control method.  Default is NoOp (receive-only).
+    pub ptt: PttConfig,
+}
+
+/// PTT configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PttConfig {
+    /// No PTT control (receive-only or VOX).
+    NoOp,
+    /// Assert RTS on a serial port.
+    SerialRts(PathBuf),
+    /// Assert DTR on a serial port.
+    SerialDtr(PathBuf),
+    /// Assert a GPIO pin (Linux sysfs).
+    Gpio(u32),
 }
 
 /// Modulation type tag — used for telemetry keys, proto mapping, and
@@ -305,12 +320,15 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
             id
         );
 
+        let ptt = parse_ptt(children)?;
+
         channels.push(ChannelConfig {
             id,
             device,
             sample_rate,
             modulations,
             framings,
+            ptt,
         });
     }
 
@@ -407,6 +425,46 @@ fn parse_psk_config(node: &kdl::KdlNode) -> Result<PskConfig> {
         fec,
         baseband,
     })
+}
+
+fn parse_ptt(channel_children: &KdlDocument) -> Result<PttConfig> {
+    let node = match channel_children.get("ptt") {
+        Some(n) => n,
+        None => return Ok(PttConfig::NoOp),
+    };
+    let children = node.children().context("'ptt' must have a body")?;
+
+    let child = children
+        .nodes()
+        .first()
+        .context("'ptt' block must specify a type")?;
+
+    match child.name().value() {
+        "noop" => Ok(PttConfig::NoOp),
+        "serial-rts" => {
+            let path = child
+                .get(0)
+                .and_then(|v| v.as_string())
+                .context("'serial-rts' requires a device path")?;
+            Ok(PttConfig::SerialRts(PathBuf::from(path)))
+        }
+        "serial-dtr" => {
+            let path = child
+                .get(0)
+                .and_then(|v| v.as_string())
+                .context("'serial-dtr' requires a device path")?;
+            Ok(PttConfig::SerialDtr(PathBuf::from(path)))
+        }
+        "gpio" => {
+            let pin = child
+                .get(0)
+                .and_then(|v| v.as_integer())
+                .context("'gpio' requires a pin number")?;
+            let pin = u32::try_from(pin).context("GPIO pin out of range")?;
+            Ok(PttConfig::Gpio(pin))
+        }
+        other => bail!("unknown PTT type: '{}'", other),
+    }
 }
 
 fn parse_framing(s: &str) -> Result<Framing> {
@@ -869,5 +927,58 @@ channel "test" {
 "#;
         let err = DaemonConfig::parse(input).unwrap_err();
         assert!(err.to_string().contains("device"), "{}", err);
+    }
+
+    #[test]
+    fn ptt_defaults_noop() {
+        let cfg = DaemonConfig::parse(MINIMAL).unwrap();
+        assert_eq!(cfg.channels[0].ptt, PttConfig::NoOp);
+    }
+
+    #[test]
+    fn ptt_serial_rts() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "vhf" {
+    device "default"
+    sample-rate 44100
+    modulation { afsk1200 }
+    framing "hdlc"
+    ptt {
+        serial-rts "/dev/ttyUSB0"
+    }
+}
+"#;
+        let cfg = DaemonConfig::parse(input).unwrap();
+        assert_eq!(
+            cfg.channels[0].ptt,
+            PttConfig::SerialRts(PathBuf::from("/dev/ttyUSB0"))
+        );
+    }
+
+    #[test]
+    fn ptt_gpio() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "uhf" {
+    device "default"
+    sample-rate 48000
+    modulation { g3ruh9600 }
+    framing "hdlc"
+    ptt {
+        gpio 17
+    }
+}
+"#;
+        let cfg = DaemonConfig::parse(input).unwrap();
+        assert_eq!(cfg.channels[0].ptt, PttConfig::Gpio(17));
     }
 }

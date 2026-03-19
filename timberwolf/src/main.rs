@@ -192,7 +192,18 @@ async fn main() -> Result<()> {
 
             // TX request channel and PTT.
             let (tx_send, tx_recv) = std::sync::mpsc::channel::<tx::TxRequest>();
-            let ptt: Box<dyn ptt::Ptt> = Box::new(ptt::NoOpPtt);
+            let ptt: Box<dyn ptt::Ptt> = match &ch.ptt {
+                config::PttConfig::NoOp => Box::new(ptt::NoOpPtt),
+                config::PttConfig::SerialRts(path) => {
+                    Box::new(ptt::SerialRtsPtt::new(path.clone()))
+                }
+                config::PttConfig::SerialDtr(path) => {
+                    Box::new(ptt::SerialDtrPtt::new(path.clone()))
+                }
+                config::PttConfig::Gpio(pin) => ptt::GpioPtt::new(*pin)
+                    .map(|g| Box::new(g) as Box<dyn ptt::Ptt>)
+                    .map_err(|e| anyhow::anyhow!("channel '{}': GPIO PTT: {}", ch.id, e))?,
+            };
 
             // Store TX sender for gRPC routing (first modulation per channel wins).
             tx_senders.entry(ch.id.clone()).or_insert(tx_send);
