@@ -4,9 +4,9 @@
 //! receive and transmit.  Multiple backends support different hardware:
 //!
 //! - **NoOp**: no PTT control (receive-only or radio handles VOX).
-//! - **SerialRts**: assert RTS on a serial port (most common for TNC setups).
-//! - **SerialDtr**: assert DTR on a serial port.
-//! - **Gpio**: assert a GPIO pin (Raspberry Pi, embedded Linux).
+//! - **SerialRts**: assert RTS on a serial port via `serialport` crate.
+//! - **SerialDtr**: assert DTR on a serial port via `serialport` crate.
+//! - **Gpio**: assert a GPIO pin via `embedded-hal` OutputPin trait.
 
 use std::path::PathBuf;
 
@@ -34,126 +34,99 @@ impl Ptt for NoOpPtt {
 
 /// Serial RTS PTT: asserts RTS on a serial port to key the transmitter.
 pub struct SerialRtsPtt {
-    path: PathBuf,
+    port: Box<dyn serialport::SerialPort>,
 }
 
 impl SerialRtsPtt {
-    pub fn new(path: PathBuf) -> Self {
-        Self { path }
+    pub fn new(path: PathBuf) -> Result<Self> {
+        let port = serialport::new(path.to_string_lossy(), 9600)
+            .open()
+            .with_context(|| format!("opening serial port for PTT: {}", path.display()))?;
+        Ok(Self { port })
     }
 }
 
 impl Ptt for SerialRtsPtt {
     fn key(&mut self) -> Result<()> {
-        set_serial_pin(&self.path, SerialPin::Rts, true)
-            .with_context(|| format!("PTT key RTS: {}", self.path.display()))
+        self.port
+            .write_request_to_send(true)
+            .context("PTT key: RTS assert failed")
     }
 
     fn unkey(&mut self) -> Result<()> {
-        set_serial_pin(&self.path, SerialPin::Rts, false)
-            .with_context(|| format!("PTT unkey RTS: {}", self.path.display()))
+        self.port
+            .write_request_to_send(false)
+            .context("PTT unkey: RTS deassert failed")
     }
 }
 
 /// Serial DTR PTT: asserts DTR on a serial port to key the transmitter.
 pub struct SerialDtrPtt {
-    path: PathBuf,
+    port: Box<dyn serialport::SerialPort>,
 }
 
 impl SerialDtrPtt {
-    pub fn new(path: PathBuf) -> Self {
-        Self { path }
+    pub fn new(path: PathBuf) -> Result<Self> {
+        let port = serialport::new(path.to_string_lossy(), 9600)
+            .open()
+            .with_context(|| format!("opening serial port for PTT: {}", path.display()))?;
+        Ok(Self { port })
     }
 }
 
 impl Ptt for SerialDtrPtt {
     fn key(&mut self) -> Result<()> {
-        set_serial_pin(&self.path, SerialPin::Dtr, true)
-            .with_context(|| format!("PTT key DTR: {}", self.path.display()))
+        self.port
+            .write_data_terminal_ready(true)
+            .context("PTT key: DTR assert failed")
     }
 
     fn unkey(&mut self) -> Result<()> {
-        set_serial_pin(&self.path, SerialPin::Dtr, false)
-            .with_context(|| format!("PTT unkey DTR: {}", self.path.display()))
+        self.port
+            .write_data_terminal_ready(false)
+            .context("PTT unkey: DTR deassert failed")
     }
 }
 
-/// GPIO PTT: asserts a Linux sysfs GPIO pin.
+/// GPIO PTT: asserts a GPIO output pin via embedded-hal OutputPin.
+///
+/// On Linux, use `linux-embedded-hal` to get a pin implementing OutputPin.
+/// Other platforms provide their own embedded-hal implementations.
 pub struct GpioPtt {
-    pin: u32,
+    pin: linux_embedded_hal::SysfsPin,
 }
 
 impl GpioPtt {
-    pub fn new(pin: u32) -> Result<Self> {
-        // Export the GPIO pin. If already exported, the kernel returns
-        // EBUSY or EINVAL — both are fine, we just need the pin available.
-        let export_path = "/sys/class/gpio/export";
-        if let Err(e) = std::fs::write(export_path, pin.to_string()) {
-            let is_already_exported =
-                matches!(e.raw_os_error(), Some(libc::EBUSY) | Some(libc::EINVAL));
-            if !is_already_exported {
-                return Err(e).with_context(|| format!("exporting GPIO pin {}", pin));
-            }
-        }
+    pub fn new(pin_num: u32) -> Result<Self> {
+        use embedded_hal::digital::OutputPin;
+        use linux_embedded_hal::SysfsPin;
 
-        // Set direction to output.
-        let dir_path = format!("/sys/class/gpio/gpio{}/direction", pin);
-        std::fs::write(&dir_path, "out")
-            .with_context(|| format!("setting GPIO {} direction", pin))?;
-
+        let mut pin = SysfsPin::new(pin_num as u64);
+        pin.export()
+            .with_context(|| format!("exporting GPIO pin {}", pin_num))?;
+        pin.set_direction(linux_embedded_hal::sysfs_gpio::Direction::Out)
+            .with_context(|| format!("setting GPIO {} direction", pin_num))?;
+        // Start low (unkeyed).
+        pin.set_low()
+            .map_err(|e| anyhow::anyhow!("GPIO {} set low: {}", pin_num, e))?;
         Ok(Self { pin })
     }
 }
 
 impl Ptt for GpioPtt {
     fn key(&mut self) -> Result<()> {
-        let path = format!("/sys/class/gpio/gpio{}/value", self.pin);
-        std::fs::write(&path, "1").with_context(|| format!("GPIO {} key", self.pin))
+        use embedded_hal::digital::OutputPin;
+        self.pin
+            .set_high()
+            .map_err(|e| anyhow::anyhow!("GPIO key: {}", e))
     }
 
     fn unkey(&mut self) -> Result<()> {
-        let path = format!("/sys/class/gpio/gpio{}/value", self.pin);
-        std::fs::write(&path, "0").with_context(|| format!("GPIO {} unkey", self.pin))
+        use embedded_hal::digital::OutputPin;
+        self.pin
+            .set_low()
+            .map_err(|e| anyhow::anyhow!("GPIO unkey: {}", e))
     }
-}
-
-// ---------------------------------------------------------------------------
-// Serial pin control via ioctl
-// ---------------------------------------------------------------------------
-
-enum SerialPin {
-    Rts,
-    Dtr,
-}
-
-fn set_serial_pin(path: &std::path::Path, pin: SerialPin, assert: bool) -> Result<()> {
-    use std::os::unix::io::AsRawFd;
-
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(path)
-        .with_context(|| format!("opening serial port: {}", path.display()))?;
-
-    let fd = file.as_raw_fd();
-    let bit = match pin {
-        SerialPin::Rts => libc::TIOCM_RTS,
-        SerialPin::Dtr => libc::TIOCM_DTR,
-    };
-
-    let result = unsafe {
-        if assert {
-            libc::ioctl(fd, libc::TIOCMBIS as _, &bit)
-        } else {
-            libc::ioctl(fd, libc::TIOCMBIC as _, &bit)
-        }
-    };
-
-    if result < 0 {
-        anyhow::bail!("ioctl failed: {}", std::io::Error::last_os_error());
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]

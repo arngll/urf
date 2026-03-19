@@ -188,15 +188,18 @@ async fn main() -> Result<()> {
             let (tx_send, tx_recv) = std::sync::mpsc::channel::<tx::TxRequest>();
             let ptt_impl: Box<dyn ptt::Ptt> = match &ch.ptt {
                 config::PttConfig::NoOp => Box::new(ptt::NoOpPtt),
-                config::PttConfig::SerialRts(path) => {
-                    Box::new(ptt::SerialRtsPtt::new(path.clone()))
-                }
-                config::PttConfig::SerialDtr(path) => {
-                    Box::new(ptt::SerialDtrPtt::new(path.clone()))
-                }
-                config::PttConfig::Gpio(pin) => ptt::GpioPtt::new(*pin)
-                    .map(|g| Box::new(g) as Box<dyn ptt::Ptt>)
-                    .map_err(|e| anyhow::anyhow!("channel '{}': GPIO PTT: {}", ch.id, e))?,
+                config::PttConfig::SerialRts(path) => Box::new(
+                    ptt::SerialRtsPtt::new(path.clone())
+                        .map_err(|e| anyhow::anyhow!("channel '{}': RTS PTT: {}", ch.id, e))?,
+                ),
+                config::PttConfig::SerialDtr(path) => Box::new(
+                    ptt::SerialDtrPtt::new(path.clone())
+                        .map_err(|e| anyhow::anyhow!("channel '{}': DTR PTT: {}", ch.id, e))?,
+                ),
+                config::PttConfig::Gpio(pin) => Box::new(
+                    ptt::GpioPtt::new(*pin)
+                        .map_err(|e| anyhow::anyhow!("channel '{}': GPIO PTT: {}", ch.id, e))?,
+                ),
             };
 
             let ptt_active = Arc::new(AtomicBool::new(false));
