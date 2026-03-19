@@ -3,10 +3,6 @@
 //! Recovers the 1200 baud bit clock from the discriminator output by
 //! tracking zero-crossings and nudging the phase accumulator.
 
-/// Default phase correction factor applied on zero-crossings.
-#[allow(dead_code)] // used by ClockRecovery::new(), which is test-only
-const DEFAULT_PHASE_CORRECTION: f32 = 0.75;
-
 /// DPLL bit clock recovery.
 pub(crate) struct ClockRecovery {
     /// Phase accumulator (0.0 to 1.0 represents one bit period).
@@ -21,17 +17,6 @@ pub(crate) struct ClockRecovery {
 }
 
 impl ClockRecovery {
-    /// Create a new clock recovery for the given sample and baud rates.
-    #[allow(dead_code)] // used in tests
-    pub fn new(sample_rate: f32, baud_rate: f32) -> Self {
-        Self {
-            phase: 0.0,
-            phase_inc: baud_rate / sample_rate,
-            last_sample: 0.0,
-            phase_correction: DEFAULT_PHASE_CORRECTION,
-        }
-    }
-
     /// Create with a custom phase correction factor.
     pub fn with_correction(sample_rate: f32, baud_rate: f32, correction: f32) -> Self {
         Self {
@@ -82,12 +67,18 @@ impl ClockRecovery {
 mod tests {
     use super::*;
 
+    const DEFAULT_PHASE_CORRECTION: f32 = 0.75;
     const SAMPLE_RATE: f32 = 48000.0;
     const BAUD_RATE: f32 = 1200.0;
 
+    /// Convenience constructor for tests using default phase correction.
+    fn new_clock(sample_rate: f32, baud_rate: f32) -> ClockRecovery {
+        ClockRecovery::with_correction(sample_rate, baud_rate, DEFAULT_PHASE_CORRECTION)
+    }
+
     #[test]
     fn recovers_clean_square_wave() {
-        let mut clock = ClockRecovery::new(SAMPLE_RATE, BAUD_RATE);
+        let mut clock = new_clock(SAMPLE_RATE, BAUD_RATE);
         let samples_per_bit = (SAMPLE_RATE / BAUD_RATE) as usize;
 
         // Generate a clean alternating square wave: +1 for one bit, -1 for next.
@@ -136,7 +127,7 @@ mod tests {
 
     #[test]
     fn recovers_constant_mark() {
-        let mut clock = ClockRecovery::new(SAMPLE_RATE, BAUD_RATE);
+        let mut clock = new_clock(SAMPLE_RATE, BAUD_RATE);
         let samples_per_bit = (SAMPLE_RATE / BAUD_RATE) as usize;
 
         // Constant positive signal (all marks).
