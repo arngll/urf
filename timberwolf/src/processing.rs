@@ -6,6 +6,7 @@
 //! and sends decoded frames to the broadcast channel.
 
 use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use bytes::Bytes;
@@ -71,6 +72,7 @@ pub fn run_channel(
     sample_rate: u32,
     mut audio_in: Box<dyn AudioInput>,
     frame_tx: broadcast::Sender<proto::Frame>,
+    shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
 ) {
     let start_time = Instant::now();
     let proto_mod = proto_modulation(modulation);
@@ -110,7 +112,7 @@ pub fn run_channel(
     };
 
     let mut hdlc_buf = [0u8; HDLC_BUF_SIZE];
-    let mut telemetry = ChannelTelemetry::new();
+    let mut signal_meter = crate::signal_meter::SignalMeter::new(sample_rate as f32);
     let mut recent_frames: HashSet<Vec<u8>> = HashSet::new();
     let mut audio_buf = [0.0f32; CHUNK_SIZE];
 
@@ -122,7 +124,18 @@ pub fn run_channel(
         }
 
         let samples = &audio_buf[..n];
+
+        // Update signal level measurement.
+        signal_meter.process(samples);
+
         let symbols = demod.process(samples);
+
+        // Lock telemetry for this chunk.
+        let mut telemetry = shared_telemetry.lock().unwrap();
+        let sig = signal_meter.snapshot();
+        telemetry.signal_rms = sig.signal_rms;
+        telemetry.noise_rms = sig.noise_rms;
+        telemetry.occupancy = sig.occupancy;
 
         for sym in symbols {
             // For G3RUH: descramble then NRZI decode.

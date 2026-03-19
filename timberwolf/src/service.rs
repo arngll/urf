@@ -7,17 +7,23 @@ use tokio_stream::Stream;
 use tokio_stream::wrappers::BroadcastStream;
 use tonic::{Request, Response, Status};
 
+use crate::TelemetryMap;
+use crate::config;
 use crate::proto;
 use crate::proto::modem_server::Modem;
 
 /// The gRPC service implementation.
 pub struct ModemService {
     frame_tx: broadcast::Sender<proto::Frame>,
+    telemetry: TelemetryMap,
 }
 
 impl ModemService {
-    pub fn new(frame_tx: broadcast::Sender<proto::Frame>) -> Self {
-        Self { frame_tx }
+    pub fn new(frame_tx: broadcast::Sender<proto::Frame>, telemetry: TelemetryMap) -> Self {
+        Self {
+            frame_tx,
+            telemetry,
+        }
     }
 }
 
@@ -32,11 +38,9 @@ impl Modem for ModemService {
         use tokio_stream::StreamExt;
 
         let rx = self.frame_tx.subscribe();
-        let stream = BroadcastStream::new(rx).filter_map(|result| {
-            match result {
-                Ok(frame) => Some(Ok(frame)),
-                Err(_) => None, // skip lagged messages
-            }
+        let stream = BroadcastStream::new(rx).filter_map(|result| match result {
+            Ok(frame) => Some(Ok(frame)),
+            Err(_) => None, // skip lagged messages
         });
 
         Ok(Response::new(Box::pin(stream)))
@@ -55,21 +59,79 @@ impl Modem for ModemService {
 
     async fn get_channel_stats(
         &self,
-        _req: Request<proto::ChannelStatsRequest>,
+        req: Request<proto::ChannelStatsRequest>,
     ) -> Result<Response<proto::ChannelStatsResponse>, Status> {
-        // TODO: collect stats from processing threads.
-        Ok(Response::new(proto::ChannelStatsResponse {
-            channels: vec![],
-        }))
+        let filter = &req.get_ref().channel;
+
+        let channels: Vec<proto::ChannelStats> = self
+            .telemetry
+            .iter()
+            .filter(|(id, _)| filter.is_empty() || *id == filter)
+            .map(|(id, telem)| {
+                let t = telem.lock().unwrap();
+                build_channel_stats(id, &t)
+            })
+            .collect();
+
+        Ok(Response::new(proto::ChannelStatsResponse { channels }))
     }
 
     async fn list_channels(
         &self,
         _req: Request<proto::ListChannelsRequest>,
     ) -> Result<Response<proto::ListChannelsResponse>, Status> {
-        // TODO: return configured channels.
+        // TODO: return configured channels with their capabilities.
         Ok(Response::new(proto::ListChannelsResponse {
             channels: vec![],
         }))
+    }
+}
+
+/// Convert internal telemetry to proto ChannelStats.
+fn build_channel_stats(
+    channel_id: &str,
+    t: &crate::telemetry::ChannelTelemetry,
+) -> proto::ChannelStats {
+    let frame_counts = t
+        .frame_counts
+        .iter()
+        .map(|(key, count)| proto::FrameCount {
+            framing: proto_framing(key.framing).into(),
+            modulation: proto_modulation(key.modulation).into(),
+            decoded: count.decoded,
+            failed: count.failed,
+        })
+        .collect();
+
+    proto::ChannelStats {
+        channel: channel_id.into(),
+        frame_counts,
+        rs_corrections_total: t.rs_corrections_total,
+        signal_rms: t.signal_rms,
+        noise_rms: t.noise_rms,
+        snr_db: t.snr_db(),
+        occupancy: t.occupancy,
+        inter_frame_time_p50_ns: t.inter_frame_p50_ns(),
+        inter_frame_time_p95_ns: t.inter_frame_p95_ns(),
+        inter_frame_time_p99_ns: t.inter_frame_p99_ns(),
+        inter_frame_time_window: t.inter_frame_window(),
+        collisions: t.collisions,
+        uptime_ns: t.uptime_ns(),
+    }
+}
+
+fn proto_modulation(m: config::Modulation) -> proto::Modulation {
+    match m {
+        config::Modulation::Afsk1200 => proto::Modulation::Afsk1200,
+        config::Modulation::G3ruh9600 => proto::Modulation::G3ruh9600,
+    }
+}
+
+fn proto_framing(f: config::Framing) -> proto::Framing {
+    match f {
+        config::Framing::Hdlc => proto::Framing::Hdlc,
+        config::Framing::Fx25 => proto::Framing::Fx25,
+        config::Framing::Il2p => proto::Framing::Il2p,
+        config::Framing::Ieee802154 => proto::Framing::Ieee802154,
     }
 }

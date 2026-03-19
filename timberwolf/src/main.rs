@@ -8,19 +8,27 @@ mod config;
 mod metrics;
 mod processing;
 mod service;
+pub(crate) mod signal_meter;
 mod telemetry;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use clap::Parser;
 use tokio::sync::broadcast;
 
 use config::{DaemonConfig, ListenAddr, Port, TlsConfig};
+use telemetry::ChannelTelemetry;
 use twaudio::backend::{AudioBackend, StreamConfig};
 use twaudio::cpal_backend::CpalBackend;
 
 pub mod proto {
     tonic::include_proto!("modem");
 }
+
+/// Shared telemetry state, keyed by channel ID.
+pub type TelemetryMap = HashMap<String, Arc<Mutex<ChannelTelemetry>>>;
 
 /// Timberwolf packet radio modem daemon.
 #[derive(Parser, Debug)]
@@ -38,6 +46,7 @@ struct Args {
 /// Build a tonic server (with optional TLS) and add the modem service.
 fn build_router(
     frame_tx: broadcast::Sender<proto::Frame>,
+    telemetry: TelemetryMap,
     tls: &Option<TlsConfig>,
 ) -> Result<tonic::transport::server::Router> {
     let mut server = tonic::transport::Server::builder();
@@ -60,7 +69,7 @@ fn build_router(
         server = server.tls_config(tls).context("configuring TLS")?;
     }
 
-    let svc = service::ModemService::new(frame_tx);
+    let svc = service::ModemService::new(frame_tx, telemetry);
     Ok(server.add_service(proto::modem_server::ModemServer::new(svc)))
 }
 
@@ -110,9 +119,18 @@ async fn main() -> Result<()> {
     // Frame broadcast channel — processing threads send, gRPC streams receive.
     let (frame_tx, _) = broadcast::channel(256);
 
+    // Shared telemetry per channel — processing threads update, gRPC reads.
+    let mut channel_telemetry: HashMap<String, Arc<Mutex<ChannelTelemetry>>> = HashMap::new();
+
     // Open audio devices and spawn processing threads.
     let backend = CpalBackend::new();
     for ch in &cfg.channels {
+        // One shared telemetry per channel (shared across modulation threads).
+        let telem = channel_telemetry
+            .entry(ch.id.clone())
+            .or_insert_with(|| Arc::new(Mutex::new(ChannelTelemetry::new())))
+            .clone();
+
         for &modulation in &ch.modulations {
             let audio_in = backend
                 .open_input(
@@ -128,6 +146,7 @@ async fn main() -> Result<()> {
             let framings = ch.framings.clone();
             let sample_rate = ch.sample_rate;
             let tx = frame_tx.clone();
+            let telem = telem.clone();
 
             tracing::info!(
                 channel = %ch.id,
@@ -146,6 +165,7 @@ async fn main() -> Result<()> {
                         sample_rate,
                         audio_in,
                         tx,
+                        telem,
                     );
                 })
                 .with_context(|| format!("spawning thread for channel '{}'", ch.id))?;
@@ -174,7 +194,8 @@ async fn main() -> Result<()> {
 
                 tracing::info!("listening on tcp://{}", socket_addr);
 
-                let router = build_router(frame_tx.clone(), &cfg.server.tls)?;
+                let router =
+                    build_router(frame_tx.clone(), channel_telemetry.clone(), &cfg.server.tls)?;
                 futures.push(tokio::spawn(async move {
                     router.serve(socket_addr).await.context("TCP server failed")
                 }));
@@ -195,7 +216,8 @@ async fn main() -> Result<()> {
 
                 tracing::info!("listening on unix://{}", path.display());
 
-                let router = build_router(frame_tx.clone(), &cfg.server.tls)?;
+                let router =
+                    build_router(frame_tx.clone(), channel_telemetry.clone(), &cfg.server.tls)?;
                 futures.push(tokio::spawn(async move {
                     router
                         .serve_with_incoming(stream)
