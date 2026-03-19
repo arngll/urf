@@ -22,7 +22,7 @@ use twmodem::nrzi::NrziDecoder;
 
 use crate::config;
 use crate::proto;
-use crate::telemetry::{ChannelTelemetry, FramingType};
+use crate::telemetry::ChannelTelemetry;
 
 const CHUNK_SIZE: usize = 1024;
 const HDLC_BUF_SIZE: usize = 4096;
@@ -32,16 +32,6 @@ fn proto_modulation(m: config::Modulation) -> proto::Modulation {
     match m {
         config::Modulation::Afsk1200 => proto::Modulation::Afsk1200,
         config::Modulation::G3ruh9600 => proto::Modulation::G3ruh9600,
-    }
-}
-
-/// Map config framing to telemetry framing type.
-fn telemetry_framing(f: config::Framing) -> FramingType {
-    match f {
-        config::Framing::Hdlc => FramingType::Hdlc,
-        config::Framing::Fx25 => FramingType::Fx25,
-        config::Framing::Il2p => FramingType::Il2p,
-        config::Framing::Ieee802154 => FramingType::Ieee802154,
     }
 }
 
@@ -150,7 +140,7 @@ pub fn run_channel(
             if let Some(ref mut h) = hdlc {
                 match h.push_bit(nrzi_bit, &mut hdlc_buf) {
                     Ok(Some(frame)) => {
-                        telemetry.record_frame(FramingType::Hdlc, 0);
+                        telemetry.record_frame(config::Framing::Hdlc, modulation, 0);
                         emit_frame(
                             &channel_id,
                             proto::Framing::Hdlc,
@@ -163,7 +153,7 @@ pub fn run_channel(
                     }
                     Ok(None) => {}
                     Err(_) => {
-                        telemetry.record_failure(FramingType::Hdlc);
+                        telemetry.record_failure(config::Framing::Hdlc, modulation);
                         *h = HdlcDecoder::new();
                     }
                 }
@@ -173,7 +163,7 @@ pub fn run_channel(
             if let Some(ref mut f) = fx25 {
                 match f.push_bit(nrzi_bit) {
                     Ok(Some(frame)) => {
-                        telemetry.record_frame(FramingType::Fx25, 0);
+                        telemetry.record_frame(config::Framing::Fx25, modulation, 0);
                         emit_frame(
                             &channel_id,
                             proto::Framing::Fx25,
@@ -186,7 +176,7 @@ pub fn run_channel(
                     }
                     Ok(None) => {}
                     Err(_) => {
-                        telemetry.record_failure(FramingType::Fx25);
+                        telemetry.record_failure(config::Framing::Fx25, modulation);
                     }
                 }
             }
@@ -195,7 +185,7 @@ pub fn run_channel(
             if let Some(ref mut i) = il2p {
                 match i.push_bit(sym) {
                     Ok(Some(frame)) => {
-                        telemetry.record_frame(FramingType::Il2p, 0);
+                        telemetry.record_frame(config::Framing::Il2p, modulation, 0);
                         emit_frame(
                             &channel_id,
                             proto::Framing::Il2p,
@@ -208,7 +198,7 @@ pub fn run_channel(
                     }
                     Ok(None) => {}
                     Err(_) => {
-                        telemetry.record_failure(FramingType::Il2p);
+                        telemetry.record_failure(config::Framing::Il2p, modulation);
                     }
                 }
             }
