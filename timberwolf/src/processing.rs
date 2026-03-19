@@ -21,6 +21,7 @@ use twl2::fx25::Fx25Decoder;
 use twl2::fx25_encode::fx25_encode;
 use twl2::hdlc::HdlcDecoder;
 use twl2::hdlc_encode::hdlc_encode;
+use twl2::ieee802154::Ieee802154Encoder;
 use twl2::il2p::Il2pDecoder;
 use twl2::il2p_encode::il2p_encode;
 use twmodem::afsk::tx::Afsk1200Tx;
@@ -542,6 +543,32 @@ impl TxEncoder for G3ruh9600Tx {
 const TX_PREAMBLE_FLAGS: usize = 32;
 const TX_TAIL_FLAGS: usize = 4;
 
+/// L2 encode a payload with the given framing type.
+/// Returns the encoded bytes ready for bit conversion and modulation.
+fn l2_encode(payload: &[u8], framing: config::Framing) -> Result<Vec<u8>, String> {
+    match framing {
+        config::Framing::Hdlc => {
+            let mut buf = [0u8; 8192];
+            hdlc_encode(payload, &mut buf)
+                .map(|len| buf[..len].to_vec())
+                .map_err(|e| format!("HDLC encode: {}", e))
+        }
+        config::Framing::Fx25 => {
+            let mut hdlc_buf = [0u8; 8192];
+            let hdlc_len = hdlc_encode(payload, &mut hdlc_buf)
+                .map_err(|e| format!("HDLC encode for FX.25: {}", e))?;
+            fx25_encode(&hdlc_buf[..hdlc_len]).map_err(|e| format!("FX.25 encode: {}", e))
+        }
+        config::Framing::Il2p => il2p_encode(payload).map_err(|e| format!("IL2P encode: {}", e)),
+        config::Framing::Ieee802154 => {
+            let mut buf = [0u8; 256];
+            Ieee802154Encoder::encode(payload, &mut buf)
+                .map(|len| buf[..len].to_vec())
+                .map_err(|e| format!("802.15.4 encode: {}", e))
+        }
+    }
+}
+
 /// Handle a TX request: L2 encode, modulate, PTT key, write audio, PTT unkey.
 fn handle_tx(
     req: TxRequest,
@@ -559,55 +586,11 @@ fn handle_tx(
         }
     };
 
-    // L2 encode based on framing type.
-    let encoded_bytes = match req.framing {
-        config::Framing::Hdlc => {
-            let mut buf = [0u8; 8192];
-            match hdlc_encode(&req.payload, &mut buf) {
-                Ok(len) => buf[..len].to_vec(),
-                Err(e) => {
-                    let _ = req
-                        .reply
-                        .send(TxResult::Error(format!("HDLC encode: {}", e)));
-                    return;
-                }
-            }
-        }
-        config::Framing::Fx25 => {
-            // FX.25 wraps an HDLC frame in RS FEC.  Encode HDLC first.
-            let mut hdlc_buf = [0u8; 8192];
-            let hdlc_len = match hdlc_encode(&req.payload, &mut hdlc_buf) {
-                Ok(len) => len,
-                Err(e) => {
-                    let _ = req
-                        .reply
-                        .send(TxResult::Error(format!("HDLC encode: {}", e)));
-                    return;
-                }
-            };
-            match fx25_encode(&hdlc_buf[..hdlc_len]) {
-                Ok(block) => block,
-                Err(e) => {
-                    let _ = req
-                        .reply
-                        .send(TxResult::Error(format!("FX.25 encode: {}", e)));
-                    return;
-                }
-            }
-        }
-        config::Framing::Il2p => match il2p_encode(&req.payload) {
-            Ok(block) => block,
-            Err(e) => {
-                let _ = req
-                    .reply
-                    .send(TxResult::Error(format!("IL2P encode: {}", e)));
-                return;
-            }
-        },
-        config::Framing::Ieee802154 => {
-            let _ = req
-                .reply
-                .send(TxResult::Error("802.15.4 TX not yet implemented".into()));
+    // L2 encode.
+    let encoded_bytes = match l2_encode(&req.payload, req.framing) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            let _ = req.reply.send(TxResult::Error(e));
             return;
         }
     };
@@ -862,25 +845,11 @@ fn handle_psk_tx(
         }
     };
 
-    // L2 encode to bits.
-    let encoded_bytes = match req.framing {
-        config::Framing::Hdlc => {
-            let mut buf = [0u8; 8192];
-            match hdlc_encode(&req.payload, &mut buf) {
-                Ok(len) => buf[..len].to_vec(),
-                Err(e) => {
-                    let _ = req
-                        .reply
-                        .send(TxResult::Error(format!("HDLC encode: {}", e)));
-                    return;
-                }
-            }
-        }
-        other => {
-            let _ = req.reply.send(TxResult::Error(format!(
-                "{:?} TX over PSK not yet supported",
-                other
-            )));
+    // L2 encode.
+    let encoded_bytes = match l2_encode(&req.payload, req.framing) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            let _ = req.reply.send(TxResult::Error(e));
             return;
         }
     };
