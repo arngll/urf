@@ -151,10 +151,15 @@ pub fn run_tx(
             }
         };
 
-        // Convert bytes to bits with preamble and tail.
+        // Convert bytes to bits.  HDLC-based framings (HDLC, FX.25) need
+        // flag preamble/tail.  IL2P and 802.15.4 already include their own
+        // sync words / preamble in the encoded output.
+        let needs_flags = matches!(req.framing, config::Framing::Hdlc | config::Framing::Fx25);
+        let preamble_count = if needs_flags { TX_PREAMBLE_FLAGS } else { 0 };
+        let tail_count = if needs_flags { TX_TAIL_FLAGS } else { 0 };
         let mut bits =
-            Vec::with_capacity(TX_PREAMBLE_FLAGS * 8 + encoded_bytes.len() * 8 + TX_TAIL_FLAGS * 8);
-        for _ in 0..TX_PREAMBLE_FLAGS {
+            Vec::with_capacity(preamble_count * 8 + encoded_bytes.len() * 8 + tail_count * 8);
+        for _ in 0..preamble_count {
             for bit_idx in (0..8).rev() {
                 bits.push((0x7E >> bit_idx) & 1 != 0);
             }
@@ -164,7 +169,7 @@ pub fn run_tx(
                 bits.push((byte >> bit_idx) & 1 != 0);
             }
         }
-        for _ in 0..TX_TAIL_FLAGS {
+        for _ in 0..tail_count {
             for bit_idx in (0..8).rev() {
                 bits.push((0x7E >> bit_idx) & 1 != 0);
             }
@@ -182,18 +187,25 @@ pub fn run_tx(
         }
 
         // Write audio.
+        let write_start = std::time::Instant::now();
         let mut offset = 0;
         while offset < samples.len() {
             let written = audio_out.write(&samples[offset..]);
             if written == 0 {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
+            if write_start.elapsed() > std::time::Duration::from_secs(30) {
+                tracing::error!(channel = %channel_id, "TX audio write timeout, unkeying PTT");
+                break;
+            }
             offset += written;
         }
 
         // Unkey PTT.
         ptt_state.store(false, Ordering::Relaxed);
-        let _ = ptt.as_mut().unkey();
+        if let Err(e) = ptt.as_mut().unkey() {
+            tracing::error!(channel = %channel_id, error = %e, "Failed to unkey PTT — radio may be stuck keyed");
+        }
 
         let _ = req.reply.send(TxResult::Accepted);
     }

@@ -43,7 +43,7 @@ impl AudioBackend for CpalBackend {
         device_id: &str,
         config: &StreamConfig,
     ) -> Result<Box<dyn AudioInput>, BackendError> {
-        let device = find_device(&self.host, device_id)?;
+        let device = find_device(&self.host, device_id, DeviceDirection::Input)?;
 
         let stream_config = cpal::StreamConfig {
             channels: config.channels,
@@ -90,7 +90,7 @@ impl AudioBackend for CpalBackend {
         device_id: &str,
         config: &StreamConfig,
     ) -> Result<Box<dyn AudioOutput>, BackendError> {
-        let device = find_device(&self.host, device_id)?;
+        let device = find_device(&self.host, device_id, DeviceDirection::Output)?;
 
         let stream_config = cpal::StreamConfig {
             channels: config.channels,
@@ -187,13 +187,25 @@ impl AudioOutput for CpalOutput {
     }
 }
 
-/// Find a device by name.  "default" returns the host's default device.
-fn find_device(host: &cpal::Host, id: &str) -> Result<cpal::Device, BackendError> {
+/// Whether we need an input or output device.
+enum DeviceDirection {
+    Input,
+    Output,
+}
+
+/// Find a device by name.  "default" returns the host's default device
+/// for the requested direction.
+fn find_device(
+    host: &cpal::Host,
+    id: &str,
+    direction: DeviceDirection,
+) -> Result<cpal::Device, BackendError> {
     if id == "default" {
-        return host
-            .default_input_device()
-            .or_else(|| host.default_output_device())
-            .ok_or_else(|| BackendError::DeviceNotFound("no default device".into()));
+        return match direction {
+            DeviceDirection::Input => host.default_input_device(),
+            DeviceDirection::Output => host.default_output_device(),
+        }
+        .ok_or_else(|| BackendError::DeviceNotFound("no default device".into()));
     }
 
     host.devices()

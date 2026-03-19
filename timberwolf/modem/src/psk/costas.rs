@@ -101,15 +101,10 @@ impl CostasLoop {
     }
 }
 
-fn wrap_phase(mut phase: f32) -> f32 {
+fn wrap_phase(phase: f32) -> f32 {
     use std::f32::consts::PI;
-    while phase > PI {
-        phase -= 2.0 * PI;
-    }
-    while phase < -PI {
-        phase += 2.0 * PI;
-    }
-    phase
+    let two_pi = 2.0 * PI;
+    phase - two_pi * (phase / two_pi).round()
 }
 
 #[cfg(test)]

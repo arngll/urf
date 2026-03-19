@@ -269,6 +269,8 @@ enum DecoderState {
         total_wire_bytes: usize,
         current_byte: u8,
         bit_pos: u8,
+        /// RS corrections from the header decode.
+        header_rs_corrections: usize,
     },
 }
 
@@ -345,6 +347,7 @@ impl Il2pDecoder {
                 total_wire_bytes,
                 current_byte,
                 bit_pos,
+                header_rs_corrections,
             } => {
                 *current_byte = (*current_byte << 1) | u8::from(bit);
                 *bit_pos += 1;
@@ -358,8 +361,9 @@ impl Il2pDecoder {
                         let buf = std::mem::take(buf);
                         let info = *header_info;
                         let lay = *layout;
+                        let hdr_corr = *header_rs_corrections;
                         self.state = DecoderState::Hunting;
-                        return self.process_payload(&info, &lay, &buf);
+                        return self.process_payload(&info, &lay, &buf, hdr_corr);
                     }
                 }
 
@@ -388,7 +392,8 @@ impl Il2pDecoder {
         codeword[pad..k].copy_from_slice(&descrambled[..HEADER_DATA_BYTES]);
         codeword[k..].copy_from_slice(&descrambled[HEADER_DATA_BYTES..]);
 
-        rs.decode(&mut codeword)
+        let header_corrections = rs
+            .decode(&mut codeword)
             .map_err(|_| Il2pError::HeaderRsFailed)?;
 
         let mut header_data = [0u8; HEADER_DATA_BYTES];
@@ -401,7 +406,7 @@ impl Il2pDecoder {
             self.state = DecoderState::Hunting;
             return Ok(Some(Il2pFrame {
                 data: Bytes::new(),
-                rs_corrections: 0,
+                rs_corrections: header_corrections,
             }));
         }
 
@@ -416,6 +421,7 @@ impl Il2pDecoder {
             total_wire_bytes: total_wire,
             current_byte: 0,
             bit_pos: 0,
+            header_rs_corrections: header_corrections,
         };
 
         Ok(None)
@@ -427,12 +433,13 @@ impl Il2pDecoder {
         info: &HeaderInfo,
         layout: &BlockLayout,
         wire: &[u8],
+        header_rs_corrections: usize,
     ) -> Result<Option<Il2pFrame>, Il2pError> {
         let rs = RsCodec::new(PAYLOAD_NROOTS, 0, 1);
         let k_full = 255 - PAYLOAD_NROOTS; // 239
 
         let mut payload = Vec::with_capacity(info.payload_byte_count);
-        let mut total_corrections: usize = 0;
+        let mut total_corrections: usize = header_rs_corrections;
         let mut offset = 0;
 
         // Process large blocks first, then small blocks.

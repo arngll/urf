@@ -147,7 +147,7 @@ mod tests {
         for i in 0..16 {
             for j in (i + 1)..16 {
                 let matching = 32 - (CHIP_SEQUENCES[i] ^ CHIP_SEQUENCES[j]).count_ones();
-                // 802.15.4 sequences should have cross-correlation ≤ 20/32.
+                // 802.15.4 sequences should have cross-correlation ≤ 24/32.
                 assert!(
                     matching <= 24,
                     "sequences {} and {} too similar: {}/32 matching",

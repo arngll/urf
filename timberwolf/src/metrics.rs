@@ -30,6 +30,9 @@ pub struct Metrics {
 /// Returns the `SdkMeterProvider` which must be kept alive for the
 /// lifetime of the program (dropping it shuts down the pipeline).
 pub fn init() -> Result<opentelemetry_sdk::metrics::SdkMeterProvider> {
+    if METRICS.get().is_some() {
+        anyhow::bail!("metrics already initialized");
+    }
     use opentelemetry_sdk::metrics::SdkMeterProvider;
 
     let exporter = opentelemetry_otlp::MetricExporter::builder()

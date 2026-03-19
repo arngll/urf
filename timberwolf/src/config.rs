@@ -396,7 +396,11 @@ fn parse_psk_config(node: &kdl::KdlNode) -> Result<PskConfig> {
 
     let rrc_alpha = children
         .get_arg("rrc-alpha")
-        .and_then(|v| v.as_float().map(|f| f as f32))
+        .and_then(|v| {
+            v.as_float()
+                .map(|f| f as f32)
+                .or_else(|| v.as_integer().map(|i| i as f32))
+        })
         .unwrap_or(0.25);
 
     let fec = match children.get_arg("fec").and_then(|v| v.as_string()) {

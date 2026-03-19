@@ -168,7 +168,7 @@ impl ChannelTelemetry {
 
     /// Estimated SNR in dB (signal_rms / noise_rms).
     pub fn snr_db(&self) -> f64 {
-        if self.noise_rms > 0.0 {
+        if self.signal_rms > 0.0 && self.noise_rms > 0.0 {
             20.0 * (self.signal_rms / self.noise_rms).log10()
         } else {
             0.0

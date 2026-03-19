@@ -142,6 +142,10 @@ impl OqpskDemod {
     }
 
     /// Create an O-QPSK demodulator with default settings.
+    ///
+    /// **Note:** The half-symbol Q-channel timing offset that distinguishes
+    /// O-QPSK from QPSK is not yet implemented. This currently behaves
+    /// identically to QPSK. See timberwolf-aop.19 for tracking.
     pub fn oqpsk(symbol_rate: f32, sample_rate: f32) -> Self {
         OqpskDemodBuilder::new(symbol_rate, sample_rate)
             .q_offset(0.5)

@@ -31,7 +31,7 @@ impl Constellation {
 
     /// Map a symbol index to a constellation point (unit energy).
     ///
-    /// QPSK uses Gray coding: 00→(+1,+1), 01→(-1,+1), 11→(-1,-1), 10→(+1,-1).
+    /// QPSK uses Gray coding: 00→(+1,+1), 01→(+1,-1), 10→(-1,+1), 11→(-1,-1).
     /// Each point is normalized to 1/√2 so that average energy = 1.
     pub fn map(self, symbol: u8) -> Iq {
         let s = std::f32::consts::FRAC_1_SQRT_2;

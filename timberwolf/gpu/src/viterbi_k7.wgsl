@@ -110,7 +110,7 @@ fn viterbi_decode(@builtin(local_invocation_id) lid: vec3<u32>) {
     }
 
     // Find best final state.
-    let final_base = select(next_base, curr_base, params.num_steps % 2u != 0u);
+    let final_base = select(curr_base, next_base, params.num_steps % 2u != 0u);
     var best_state = 0u;
     var best_metric = -1e30;
     for (var s = 0u; s < NUM_STATES; s++) {

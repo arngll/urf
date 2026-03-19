@@ -16,7 +16,7 @@ pub(crate) mod tx;
 mod tx_thread;
 
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
@@ -161,6 +161,9 @@ async fn main() -> Result<()> {
     // Processing thread join handles for clean shutdown.
     let mut thread_handles: Vec<std::thread::JoinHandle<()>> = Vec::new();
 
+    // Shutdown flag for RX processing threads.
+    let shutdown_flag = Arc::new(AtomicBool::new(false));
+
     // Open audio devices and spawn processing threads.
     let backend = CpalBackend::new();
     for ch in &cfg.channels {
@@ -250,6 +253,7 @@ async fn main() -> Result<()> {
             let sample_rate = ch.sample_rate;
             let frame_broadcast = frame_tx.clone();
             let telem = telem.clone();
+            let shutdown = shutdown_flag.clone();
 
             tracing::info!(
                 channel = %ch.id,
@@ -269,6 +273,7 @@ async fn main() -> Result<()> {
                         audio_in,
                         frame_broadcast,
                         telem,
+                        shutdown,
                     );
                 })
                 .with_context(|| format!("spawning thread for channel '{}'", ch.id))?;
@@ -396,7 +401,10 @@ async fn main() -> Result<()> {
 
     tracing::info!("timberwolf shutting down");
 
-    // Drop TX senders — processing threads will see Disconnected and exit.
+    // Signal RX processing threads to stop.
+    shutdown_flag.store(true, Ordering::Relaxed);
+
+    // Drop TX senders — TX threads will see Disconnected and exit.
     drop(tx_senders);
 
     // Join processing threads.

@@ -111,11 +111,15 @@ pub struct GpioPtt {
 
 impl GpioPtt {
     pub fn new(pin: u32) -> Result<Self> {
-        // Export the GPIO pin if not already exported.
+        // Export the GPIO pin. If already exported, the kernel returns
+        // EBUSY or EINVAL — both are fine, we just need the pin available.
         let export_path = "/sys/class/gpio/export";
-        if !PathBuf::from(format!("/sys/class/gpio/gpio{}", pin)).exists() {
-            std::fs::write(export_path, pin.to_string())
-                .with_context(|| format!("exporting GPIO pin {}", pin))?;
+        if let Err(e) = std::fs::write(export_path, pin.to_string()) {
+            let is_already_exported =
+                matches!(e.raw_os_error(), Some(libc::EBUSY) | Some(libc::EINVAL));
+            if !is_already_exported {
+                return Err(e).with_context(|| format!("exporting GPIO pin {}", pin));
+            }
         }
 
         // Set direction to output.

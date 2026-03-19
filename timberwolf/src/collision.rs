@@ -28,7 +28,7 @@ impl CollisionDetector {
     pub fn new(min_gap_ms: u64) -> Self {
         Self {
             last_frame: None,
-            min_gap_ns: (min_gap_ms as i64) * 1_000_000,
+            min_gap_ns: min_gap_ms.saturating_mul(1_000_000).min(i64::MAX as u64) as i64,
             collisions: 0,
         }
     }
@@ -56,7 +56,7 @@ impl CollisionDetector {
 }
 
 /// Simple non-cryptographic hash for frame identity comparison.
-fn simple_hash(data: &[u8]) -> u64 {
+pub(crate) fn simple_hash(data: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325; // FNV offset basis
     for &b in data {
         h ^= b as u64;

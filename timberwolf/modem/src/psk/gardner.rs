@@ -89,6 +89,7 @@ impl GardnerTed {
                 let error = gardner_error(self.prev_symbol, symbol, self.midpoint);
                 // PI loop filter.
                 self.integrator += self.ki * error;
+                self.integrator = self.integrator.clamp(-self.sps / 4.0, self.sps / 4.0);
                 self.phase += self.kp * error + self.integrator;
                 // Clamp phase adjustment to prevent instability.
                 self.phase = self.phase.clamp(-self.sps / 4.0, self.sps / 4.0);

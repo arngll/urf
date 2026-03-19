@@ -2,6 +2,7 @@
 //!
 //! - AFSK correlator: parallel sliding window correlation.
 //! - Viterbi K=7: 64-state trellis in a single workgroup with shared memory.
+//! - LDPC BP: min-sum belief propagation with CSR parity check matrix.
 
 pub mod ldpc;
 pub mod viterbi;
@@ -201,7 +202,9 @@ impl GpuCorrelator {
         slice.map_async(wgpu::MapMode::Read, move |result| {
             tx.send(result).unwrap();
         });
-        self.device.poll(wgpu::PollType::Wait).ok();
+        self.device
+            .poll(wgpu::PollType::Wait)
+            .expect("GPU poll failed");
         rx.recv().unwrap().unwrap();
 
         let data = slice.get_mapped_range();

@@ -81,7 +81,7 @@ impl SignalMeter {
             let effective_noise = self.noise_floor.max(1e-6);
             let threshold = effective_noise * self.squelch_ratio;
             let signal_present = if self.envelope > threshold { 1.0 } else { 0.0 };
-            // Exponential moving average with ~1s time constant.
+            // Exponential moving average with ~250ms time constant.
             let occ_alpha = self.noise_alpha * 2.0;
             self.occupancy += occ_alpha * (signal_present - self.occupancy);
         }

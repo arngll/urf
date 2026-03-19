@@ -28,7 +28,7 @@ higher-order modulations (8-PSK, 16-QAM).
 | PSK-24 | 16 kbaud | QPSK | rate-3/4 | ~24 kbps |
 | PSK-32 | 16 kbaud | QPSK | none | 32 kbps |
 | PSK-48 | 16 kbaud | 8-PSK | rate-1/2 K=7 | ~24 kbps |
-| 802.15.4 | 62.5 kchip | O-QPSK+DSSS | - | 250 kbps |
+| 802.15.4 | 2 Mchip/s (62.5 ksym) | O-QPSK+DSSS | - | 250 kbps |
 
 The 802.15.4 case is different (DSSS spreading at chip rate, not raw
 symbols) but shares the O-QPSK demod core.
@@ -156,7 +156,7 @@ on complex samples.
 Rate-1/2, constraint length K=7 convolutional code (64-state trellis).
 Same code as Voyager, widely used in amateur satellite work.
 
-- Generator polynomials: G1=0x6d, G2=0x4f (octal 171, 133)
+- Generator polynomials: G1=0x79, G2=0x5B (octal 171, 133)
 - 64 states — trivial on CPU, also fits the GPU shader
 - Soft-input Viterbi using the demapper's confidence values
 - Puncturing for rate-3/4: delete every other parity bit

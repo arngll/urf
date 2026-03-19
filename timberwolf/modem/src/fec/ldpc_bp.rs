@@ -73,6 +73,8 @@ pub struct BpDecoder {
     v2c: Vec<f32>,
     /// Scaling factor for min-sum approximation (typically 0.75–0.8).
     alpha: f32,
+    /// Precomputed reverse index: for each variable, which edge indices connect to it.
+    var_edges: Vec<Vec<usize>>,
 }
 
 impl BpDecoder {
@@ -80,11 +82,23 @@ impl BpDecoder {
     pub fn new(code: LDPCCode) -> Self {
         let h = ParityCheckMatrix::from_code(code);
         let num_edges = h.num_edges();
+
+        // Precompute the column view (variable-to-edge mapping).
+        let mut var_edges: Vec<Vec<usize>> = vec![Vec::new(); h.num_vars];
+        for check in 0..h.num_checks {
+            let start = h.row_ptr[check];
+            let end = h.row_ptr[check + 1];
+            for idx in start..end {
+                var_edges[h.col_idx[idx]].push(idx);
+            }
+        }
+
         Self {
             h,
             c2v: vec![0.0; num_edges],
             v2c: vec![0.0; num_edges],
             alpha: 0.75,
+            var_edges,
         }
     }
 
@@ -166,19 +180,7 @@ impl BpDecoder {
 
     /// Variable node update.
     fn variable_node_update(&mut self, channel_llr: &[f32]) {
-        // Build a reverse index: for each variable, which edges connect to it.
-        // (This is the column view of the H matrix.)
-        // For efficiency in a real implementation, this would be precomputed.
-        let mut var_edges: Vec<Vec<usize>> = vec![Vec::new(); self.h.num_vars];
-        for check in 0..self.h.num_checks {
-            let start = self.h.row_ptr[check];
-            let end = self.h.row_ptr[check + 1];
-            for idx in start..end {
-                var_edges[self.h.col_idx[idx]].push(idx);
-            }
-        }
-
-        for (var, edges) in var_edges.iter().enumerate() {
+        for (var, edges) in self.var_edges.iter().enumerate() {
             // Total belief = channel LLR + sum of all incoming c2v messages.
             let total: f32 = channel_llr[var] + edges.iter().map(|&idx| self.c2v[idx]).sum::<f32>();
 

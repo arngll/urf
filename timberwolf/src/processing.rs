@@ -8,6 +8,7 @@
 //! conditioning stages, deduplicating decoded frames across all paths.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -167,6 +168,7 @@ impl PathDecoders {
 /// This runs on a dedicated OS thread (not async). It reads audio,
 /// demodulates, decodes, and sends frames to the broadcast channel.
 /// TX is handled by a separate per-channel TX thread.
+#[allow(clippy::too_many_arguments)]
 pub fn run_channel(
     channel_id: String,
     modulation: config::ModulationConfig,
@@ -175,6 +177,7 @@ pub fn run_channel(
     audio_in: Box<dyn AudioInput>,
     frame_tx: broadcast::Sender<proto::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
+    shutdown: Arc<AtomicBool>,
 ) {
     match modulation {
         config::ModulationConfig::Afsk1200 => {
@@ -185,6 +188,7 @@ pub fn run_channel(
                 audio_in,
                 frame_tx,
                 shared_telemetry,
+                shutdown,
             );
         }
         config::ModulationConfig::G3ruh9600 => {
@@ -195,6 +199,7 @@ pub fn run_channel(
                 audio_in,
                 frame_tx,
                 shared_telemetry,
+                shutdown,
             );
         }
         config::ModulationConfig::Qpsk(ref psk) | config::ModulationConfig::Oqpsk(ref psk) => {
@@ -212,6 +217,7 @@ pub fn run_channel(
                 audio_in,
                 frame_tx,
                 shared_telemetry,
+                shutdown,
             );
         }
     }
@@ -229,6 +235,7 @@ fn run_afsk_pipeline(
     mut audio_in: Box<dyn AudioInput>,
     frame_tx: broadcast::Sender<proto::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
+    shutdown: Arc<AtomicBool>,
 ) {
     let start_time = Instant::now();
     let sr = sample_rate as f32;
@@ -243,12 +250,15 @@ fn run_afsk_pipeline(
         .collect();
 
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
-    let mut recent_frames: HashSet<Vec<u8>> = HashSet::new();
+    let mut recent_frames: HashSet<u64> = HashSet::new();
     let mut last_frame_ns: i64 = 0;
     let mut collision_det = CollisionDetector::new(50);
     let mut audio_buf = [0.0f32; CHUNK_SIZE];
 
     loop {
+        if shutdown.load(Ordering::Relaxed) {
+            break;
+        }
         let n = audio_in.read(&mut audio_buf);
         if n == 0 {
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -402,6 +412,7 @@ fn run_g3ruh(
     mut audio_in: Box<dyn AudioInput>,
     frame_tx: broadcast::Sender<proto::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
+    shutdown: Arc<AtomicBool>,
 ) {
     let start_time = Instant::now();
     let sr = sample_rate as f32;
@@ -411,12 +422,15 @@ fn run_g3ruh(
     let mut descrambler = G3ruhDescrambler::new();
     let mut pd = PathDecoders::new(&framings);
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
-    let mut recent_frames: HashSet<Vec<u8>> = HashSet::new();
+    let mut recent_frames: HashSet<u64> = HashSet::new();
     let mut last_frame_ns: i64 = 0;
     let mut collision_det = CollisionDetector::new(50);
     let mut audio_buf = [0.0f32; CHUNK_SIZE];
 
     loop {
+        if shutdown.load(Ordering::Relaxed) {
+            break;
+        }
         let n = audio_in.read(&mut audio_buf);
         if n == 0 {
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -609,6 +623,7 @@ fn run_psk(
     mut audio_in: Box<dyn AudioInput>,
     frame_tx: broadcast::Sender<proto::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
+    shutdown: Arc<AtomicBool>,
 ) {
     let start_time = Instant::now();
     let sr = sample_rate as f32;
@@ -634,7 +649,7 @@ fn run_psk(
     // L2 decoders (single path for PSK).
     let mut pd = PathDecoders::new(&framings);
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
-    let mut recent_frames: HashSet<Vec<u8>> = HashSet::new();
+    let mut recent_frames: HashSet<u64> = HashSet::new();
     let mut last_frame_ns: i64 = 0;
     let mut collision_det = CollisionDetector::new(50);
 
@@ -659,11 +674,17 @@ fn run_psk(
     // FEC decoder (if configured).
     let mut fec_decoder: Option<ViterbiDecoder> = match psk_config.fec {
         config::FecType::ViterbiK7 => Some(ViterbiDecoder::new()),
-        config::FecType::None | config::FecType::LdpcTc512 => None,
-        // LDPC is block-based and needs frame sync — not wired for streaming yet.
+        config::FecType::None => None,
+        config::FecType::LdpcTc512 => {
+            tracing::warn!(channel = %channel_id, "LDPC FEC configured but not yet supported for streaming — running without FEC");
+            None
+        }
     };
 
     loop {
+        if shutdown.load(Ordering::Relaxed) {
+            break;
+        }
         let n = audio_in.read(&mut audio_buf);
         if n == 0 {
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -918,6 +939,26 @@ fn run_psk(
     }
 }
 
+fn framing_name(f: proto::Framing) -> &'static str {
+    match f {
+        proto::Framing::Hdlc => "Hdlc",
+        proto::Framing::Fx25 => "Fx25",
+        proto::Framing::Il2p => "Il2p",
+        proto::Framing::Ieee802154 => "Ieee802154",
+        _ => "Unknown",
+    }
+}
+
+fn modulation_name(m: proto::Modulation) -> &'static str {
+    match m {
+        proto::Modulation::Afsk1200 => "Afsk1200",
+        proto::Modulation::G3ruh9600 => "G3ruh9600",
+        proto::Modulation::Qpsk => "Qpsk",
+        proto::Modulation::Oqpsk => "Oqpsk",
+        _ => "Unknown",
+    }
+}
+
 /// Emit a frame to the broadcast channel, deduplicating by content.
 #[allow(clippy::too_many_arguments)]
 fn emit_frame(
@@ -930,23 +971,23 @@ fn emit_frame(
     noise_rms: f64,
     timestamp_ns: i64,
     frame_tx: &broadcast::Sender<proto::Frame>,
-    recent: &mut HashSet<Vec<u8>>,
+    recent: &mut HashSet<u64>,
     last_frame_ns: &mut i64,
     collision_det: &mut crate::collision::CollisionDetector,
     shared_telemetry: &std::sync::Arc<std::sync::Mutex<crate::telemetry::ChannelTelemetry>>,
 ) {
-    let key = data.to_vec();
-    if !recent.insert(key) {
+    let hash = crate::collision::simple_hash(&data);
+    if !recent.insert(hash) {
         return;
     }
 
-    // Bound the dedup set size.
-    if recent.len() > 1000 {
+    // Bound the dedup set size (8 bytes per entry, 10000 = ~80KB).
+    if recent.len() > 10000 {
         recent.clear();
     }
 
-    let framing_str = format!("{:?}", framing);
-    let mod_str = format!("{:?}", modulation);
+    let framing_str = framing_name(framing);
+    let mod_str = modulation_name(modulation);
 
     // Collision detection.
     if collision_det.record_frame(timestamp_ns, &data) {
@@ -955,7 +996,7 @@ fn emit_frame(
     }
 
     // OTel metrics (no-op if telemetry disabled).
-    crate::metrics::record_decoded(channel_id, &framing_str, &mod_str);
+    crate::metrics::record_decoded(channel_id, framing_str, mod_str);
 
     // Inter-frame timing.
     if *last_frame_ns > 0 {

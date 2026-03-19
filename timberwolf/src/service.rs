@@ -149,7 +149,7 @@ impl Modem for ModemService {
             .iter()
             .filter(|(id, _)| filter.is_empty() || *id == filter)
             .map(|(id, telem)| {
-                let t = telem.lock().unwrap();
+                let t = telem.lock().unwrap_or_else(|e| e.into_inner());
                 let ptt = self
                     .ptt_states
                     .get(id.as_str())

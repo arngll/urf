@@ -1,4 +1,7 @@
-//! QPSK/O-QPSK transmit modulator.
+//! QPSK transmit modulator.
+//!
+//! Note: O-QPSK half-symbol Q-channel delay is not yet implemented.
+//! This modulator produces standard QPSK regardless of offset setting.
 //!
 //! Maps data bits through optional convolutional encoding,
 //! constellation mapping, and RRC pulse shaping to produce
@@ -53,7 +56,10 @@ impl QpskTx {
         self.output_buf.clear();
 
         // Optional FEC encoding (rate 1/2).
-        let channel_bits: Vec<bool> = if let Some(ref mut enc) = self.fec {
+        // A fresh encoder is used each call so that shift-register state
+        // from a previous frame does not leak into the next one.
+        let channel_bits: Vec<bool> = if self.fec.is_some() {
+            let mut enc = ConvEncoder::new();
             let mut encoded = Vec::with_capacity(data_bits.len() * 2 + 12);
             for &bit in data_bits {
                 let (g1, g2) = enc.encode_bit(bit);

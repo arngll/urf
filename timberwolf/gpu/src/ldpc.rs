@@ -268,7 +268,9 @@ impl GpuLdpcDecoder {
         slice.map_async(wgpu::MapMode::Read, move |result| {
             tx.send(result).unwrap();
         });
-        self.device.poll(wgpu::PollType::Wait).ok();
+        self.device
+            .poll(wgpu::PollType::Wait)
+            .expect("GPU poll failed");
         rx.recv().unwrap().unwrap();
 
         let data = slice.get_mapped_range();

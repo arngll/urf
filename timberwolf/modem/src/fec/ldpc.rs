@@ -34,9 +34,9 @@ pub fn encode(code: LDPCCode, data: &[u8]) -> Vec<u8> {
 /// Decode a received codeword using bit-flipping.
 ///
 /// `received` is the received codeword bytes (potentially with errors).
-/// Returns the decoded data bytes (first `k/8` bytes of corrected codeword).
-/// `max_iterations` controls how many BF iterations to run (typically 20-100).
-pub fn decode(code: LDPCCode, received: &[u8], max_iterations: usize) -> Vec<u8> {
+/// Returns the decoded data bytes (first `k/8` bytes of corrected codeword),
+/// or `None` if decoding did not converge within `max_iterations`.
+pub fn decode(code: LDPCCode, received: &[u8], max_iterations: usize) -> Option<Vec<u8>> {
     let n_bytes = code.n() / 8;
     assert_eq!(
         received.len(),
@@ -50,10 +50,13 @@ pub fn decode(code: LDPCCode, received: &[u8], max_iterations: usize) -> Vec<u8>
     let mut working = vec![0u8; code.decode_bf_working_len()];
     let mut output = vec![0u8; code.output_len()];
 
-    code.decode_bf(received, &mut output, &mut working, max_iterations);
+    let (converged, _iters) = code.decode_bf(received, &mut output, &mut working, max_iterations);
+    if !converged {
+        return None;
+    }
 
     let k_bytes = code.k() / 8;
-    output[..k_bytes].to_vec()
+    Some(output[..k_bytes].to_vec())
 }
 
 /// Code parameters for display/selection.
@@ -97,7 +100,7 @@ mod tests {
         assert_eq!(codeword.len(), 16); // n=128 bits = 16 bytes
 
         // Clean channel: no errors.
-        let decoded = decode(code, &codeword, 20);
+        let decoded = decode(code, &codeword, 20).expect("decode should converge");
         assert_eq!(decoded, data);
     }
 
@@ -109,7 +112,7 @@ mod tests {
         let codeword = encode(code, &data);
         assert_eq!(codeword.len(), 32); // n=256 bits = 32 bytes
 
-        let decoded = decode(code, &codeword, 20);
+        let decoded = decode(code, &codeword, 20).expect("decode should converge");
         assert_eq!(decoded, data);
     }
 
@@ -121,7 +124,7 @@ mod tests {
         let codeword = encode(code, &data);
         assert_eq!(codeword.len(), 64);
 
-        let decoded = decode(code, &codeword, 20);
+        let decoded = decode(code, &codeword, 20).expect("decode should converge");
         assert_eq!(decoded, data);
     }
 
@@ -136,7 +139,7 @@ mod tests {
         codeword[0] ^= 0x55;
         codeword[10] ^= 0x03;
 
-        let decoded = decode(code, &codeword, 100);
+        let decoded = decode(code, &codeword, 100).expect("decode should converge");
         assert_eq!(decoded, data, "LDPC should correct sparse bit errors");
     }
 
@@ -156,12 +159,12 @@ mod tests {
     fn tm2048_rate_half() {
         let code = LDPCCode::TM2048;
         let k_bytes = code.k() / 8; // 1024/8 = 128 bytes
-        let data: Vec<u8> = (0..k_bytes as u8).collect();
+        let data: Vec<u8> = (0..k_bytes).map(|i| i as u8).collect();
 
         let codeword = encode(code, &data);
         assert_eq!(codeword.len(), 256); // 2048/8
 
-        let decoded = decode(code, &codeword, 20);
+        let decoded = decode(code, &codeword, 20).expect("decode should converge");
         assert_eq!(decoded, data);
     }
 }
