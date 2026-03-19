@@ -21,25 +21,25 @@ use bytes::Bytes;
 use crate::rs::RsCodec;
 
 /// IL2P sync word: 0xF15E48, transmitted MSB first (24 bits).
-const SYNC_WORD: u32 = 0xF15E48;
+pub(crate) const SYNC_WORD: u32 = 0xF15E48;
 
 /// Maximum Hamming distance for sync word detection.
 const MAX_SYNC_HAMMING_DISTANCE: u32 = 1;
 
 /// RS parity symbols per header block.
-const HEADER_NROOTS: usize = 2;
+pub(crate) const HEADER_NROOTS: usize = 2;
 
 /// RS parity symbols per payload block.
-const PAYLOAD_NROOTS: usize = 16;
+pub(crate) const PAYLOAD_NROOTS: usize = 16;
 
 /// Header data bytes (before RS parity).
-const HEADER_DATA_BYTES: usize = 13;
+pub(crate) const HEADER_DATA_BYTES: usize = 13;
 
 /// Total header bytes on the wire (data + parity).
-const HEADER_WIRE_BYTES: usize = HEADER_DATA_BYTES + HEADER_NROOTS;
+pub(crate) const HEADER_WIRE_BYTES: usize = HEADER_DATA_BYTES + HEADER_NROOTS;
 
 /// Maximum payload byte count from the 10-bit field.
-const MAX_PAYLOAD_BYTES: usize = 1023;
+pub(crate) const MAX_PAYLOAD_BYTES: usize = 1023;
 
 /// Maximum data bytes per payload RS block.
 const MAX_BLOCK_DATA: usize = 239;

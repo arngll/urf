@@ -18,9 +18,11 @@ use tokio::sync::broadcast;
 use twaudio::backend::{AudioInput, AudioOutput};
 use twaudio::iq_adapter::{IqAdapter, IqMode};
 use twl2::fx25::Fx25Decoder;
+use twl2::fx25_encode::fx25_encode;
 use twl2::hdlc::HdlcDecoder;
 use twl2::hdlc_encode::hdlc_encode;
 use twl2::il2p::Il2pDecoder;
+use twl2::il2p_encode::il2p_encode;
 use twmodem::afsk::tx::Afsk1200Tx;
 use twmodem::g3ruh::G3ruh9600Demod;
 use twmodem::g3ruh::descrambler::G3ruhDescrambler;
@@ -29,6 +31,7 @@ use twmodem::iq::Iq;
 use twmodem::nrzi::NrziDecoder;
 use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, Pipeline, TimingSpec};
 use twmodem::psk::OqpskDemodBuilder;
+use twmodem::psk::tx::QpskTx;
 
 use crate::config;
 use crate::proto;
@@ -226,6 +229,8 @@ pub fn run_channel(
                 q_offset,
                 modulation.modulation_type(),
                 audio_in,
+                audio_out,
+                ptt,
                 tx_rx,
                 frame_tx,
                 shared_telemetry,
@@ -569,17 +574,36 @@ fn handle_tx(
             }
         }
         config::Framing::Fx25 => {
-            let _ = req
-                .reply
-                .send(TxResult::Error("FX.25 TX not yet implemented".into()));
-            return;
+            // FX.25 wraps an HDLC frame in RS FEC.  Encode HDLC first.
+            let mut hdlc_buf = [0u8; 8192];
+            let hdlc_len = match hdlc_encode(&req.payload, &mut hdlc_buf) {
+                Ok(len) => len,
+                Err(e) => {
+                    let _ = req
+                        .reply
+                        .send(TxResult::Error(format!("HDLC encode: {}", e)));
+                    return;
+                }
+            };
+            match fx25_encode(&hdlc_buf[..hdlc_len]) {
+                Ok(block) => block,
+                Err(e) => {
+                    let _ = req
+                        .reply
+                        .send(TxResult::Error(format!("FX.25 encode: {}", e)));
+                    return;
+                }
+            }
         }
-        config::Framing::Il2p => {
-            let _ = req
-                .reply
-                .send(TxResult::Error("IL2P TX not yet implemented".into()));
-            return;
-        }
+        config::Framing::Il2p => match il2p_encode(&req.payload) {
+            Ok(block) => block,
+            Err(e) => {
+                let _ = req
+                    .reply
+                    .send(TxResult::Error(format!("IL2P encode: {}", e)));
+                return;
+            }
+        },
         config::Framing::Ieee802154 => {
             let _ = req
                 .reply
@@ -649,6 +673,8 @@ fn run_psk(
     q_offset: f32,
     mod_type: config::Modulation,
     mut audio_in: Box<dyn AudioInput>,
+    mut audio_out: Option<Box<dyn AudioOutput>>,
+    mut ptt: Box<dyn Ptt>,
     tx_rx: std::sync::mpsc::Receiver<TxRequest>,
     frame_tx: broadcast::Sender<proto::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
@@ -688,13 +714,34 @@ fn run_psk(
     let mut audio_buf = vec![0.0f32; audio_chunk];
     let mut iq_buf = vec![Iq::default(); CHUNK_SIZE];
 
+    let use_fec = matches!(psk_config.fec, config::FecType::ViterbiK7);
+    let mut psk_tx_enc = QpskTx::new(
+        psk_config.symbol_rate,
+        sr,
+        psk_config.rrc_alpha,
+        65,
+        use_fec,
+    );
+    let mut tx_iq_adapter = IqAdapter::new(
+        match &psk_config.baseband {
+            config::BasebandMode::Direct => IqMode::Direct,
+            config::BasebandMode::Carrier { carrier_hz } => IqMode::Carrier {
+                carrier_hz: *carrier_hz,
+            },
+        },
+        sr,
+    );
+
     loop {
         // Check for pending TX requests.
         if let Ok(req) = tx_rx.try_recv() {
-            // PSK TX not yet implemented — reject.
-            let _ = req
-                .reply
-                .send(TxResult::Error("PSK TX not yet implemented".into()));
+            handle_psk_tx(
+                req,
+                &mut psk_tx_enc,
+                &mut tx_iq_adapter,
+                &mut audio_out,
+                &mut ptt,
+            );
         }
 
         let n = audio_in.read(&mut audio_buf);
@@ -795,6 +842,81 @@ fn run_psk(
             }
         }
     }
+}
+
+/// Handle a PSK TX request: L2 encode → QpskTx modulate → I/Q adapter → audio out.
+fn handle_psk_tx(
+    req: TxRequest,
+    psk_tx: &mut QpskTx,
+    iq_adapter: &mut IqAdapter,
+    audio_out: &mut Option<Box<dyn AudioOutput>>,
+    ptt: &mut Box<dyn Ptt>,
+) {
+    let out = match audio_out.as_mut() {
+        Some(o) => o,
+        None => {
+            let _ = req
+                .reply
+                .send(TxResult::Error("no audio output configured".into()));
+            return;
+        }
+    };
+
+    // L2 encode to bits.
+    let encoded_bytes = match req.framing {
+        config::Framing::Hdlc => {
+            let mut buf = [0u8; 8192];
+            match hdlc_encode(&req.payload, &mut buf) {
+                Ok(len) => buf[..len].to_vec(),
+                Err(e) => {
+                    let _ = req
+                        .reply
+                        .send(TxResult::Error(format!("HDLC encode: {}", e)));
+                    return;
+                }
+            }
+        }
+        other => {
+            let _ = req.reply.send(TxResult::Error(format!(
+                "{:?} TX over PSK not yet supported",
+                other
+            )));
+            return;
+        }
+    };
+
+    // Convert bytes to bits.
+    let bits: Vec<bool> = encoded_bytes
+        .iter()
+        .flat_map(|&byte| (0..8).rev().map(move |i| (byte >> i) & 1 != 0))
+        .collect();
+
+    // Modulate to complex baseband.
+    let iq_samples = psk_tx.modulate(&bits).to_vec();
+
+    // Convert I/Q to real audio.
+    let max_real = iq_samples.len() * 2; // stereo worst case
+    let mut real_audio = vec![0.0f32; max_real];
+    let real_len = iq_adapter.from_iq(&iq_samples, &mut real_audio);
+
+    // Key PTT.
+    if let Err(e) = ptt.as_mut().key() {
+        let _ = req.reply.send(TxResult::Error(format!("PTT key: {}", e)));
+        return;
+    }
+
+    // Write audio.
+    let mut offset = 0;
+    while offset < real_len {
+        let written = out.write(&real_audio[offset..real_len]);
+        if written == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        offset += written;
+    }
+
+    let _ = ptt.as_mut().unkey();
+    let _ = req.reply.send(TxResult::Accepted);
 }
 
 fn emit_frame(
