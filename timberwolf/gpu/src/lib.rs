@@ -3,6 +3,7 @@
 //! - AFSK correlator: parallel sliding window correlation.
 //! - Viterbi K=7: 64-state trellis in a single workgroup with shared memory.
 
+pub mod ldpc;
 pub mod viterbi;
 
 use bytemuck::{Pod, Zeroable};

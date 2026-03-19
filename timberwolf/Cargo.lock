@@ -2998,6 +2998,7 @@ name = "twgpu"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "labrador-ldpc",
  "pollster",
  "serde_json",
  "twmodem",
