@@ -22,7 +22,7 @@ use twl2::fx25::Fx25Decoder;
 use twl2::fx25_encode::fx25_encode;
 use twl2::hdlc::HdlcDecoder;
 use twl2::hdlc_encode::hdlc_encode;
-use twl2::ieee802154::Ieee802154Encoder;
+use twl2::ieee802154::{Ieee802154Decoder, Ieee802154Encoder};
 use twl2::il2p::Il2pDecoder;
 use twl2::il2p_encode::il2p_encode;
 use twmodem::afsk::tx::Afsk1200Tx;
@@ -33,7 +33,9 @@ use twmodem::iq::Iq;
 use twmodem::nrzi::NrziDecoder;
 use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, Pipeline, TimingSpec};
 use twmodem::psk::OqpskDemodBuilder;
+use twmodem::psk::dsss;
 use twmodem::psk::tx::QpskTx;
+use twmodem::psk::viterbi::ViterbiDecoder;
 
 use crate::config;
 use crate::proto;
@@ -700,6 +702,22 @@ fn run_psk(
     let mut audio_buf = vec![0.0f32; audio_chunk];
     let mut iq_buf = vec![Iq::default(); CHUNK_SIZE];
 
+    // 802.15.4 DSSS path: accumulate chips, despread to nibbles, decode frames.
+    let has_802154 = framings.contains(&config::Framing::Ieee802154);
+    let mut ieee_decoder = if has_802154 {
+        Some(Ieee802154Decoder::new())
+    } else {
+        None
+    };
+    let mut chip_buf: Vec<f32> = Vec::new(); // soft chips for DSSS
+
+    // FEC decoder (if configured).
+    let mut fec_decoder: Option<ViterbiDecoder> = match psk_config.fec {
+        config::FecType::ViterbiK7 => Some(ViterbiDecoder::new()),
+        config::FecType::None | config::FecType::LdpcTc512 => None,
+        // LDPC is block-based and needs frame sync — not wired for streaming yet.
+    };
+
     let use_fec = matches!(psk_config.fec, config::FecType::ViterbiK7);
     let mut psk_tx_enc = QpskTx::new(
         psk_config.symbol_rate,
@@ -755,75 +773,150 @@ fn run_psk(
 
         let timestamp_ns = start_time.elapsed().as_nanos() as i64;
 
-        // Feed hard-decision bits to L2 decoders.
-        for sym in soft_symbols {
-            for b in 0..sym.num_bits {
-                let bit = (sym.bits >> (sym.num_bits - 1 - b)) & 1 != 0;
-
-                // HDLC.
-                if let Some(ref mut h) = pd.hdlc {
-                    match h.push_bit(bit, &mut pd.hdlc_buf) {
-                        Ok(Some(frame)) => {
-                            telemetry.record_frame(config::Framing::Hdlc, mod_type, 0);
-                            emit_frame(
-                                &channel_id,
-                                proto::Framing::Hdlc,
-                                proto_mod,
-                                frame,
-                                timestamp_ns,
-                                &frame_tx,
-                                &mut recent_frames,
-                            );
-                        }
-                        Ok(None) => {}
-                        Err(_) => {
-                            telemetry.record_failure(config::Framing::Hdlc, mod_type);
-                            *h = HdlcDecoder::new();
-                        }
+        // Decode soft symbols to bits, optionally through FEC.
+        let decoded_bits: Vec<bool> = match fec_decoder {
+            Some(ref mut viterbi) => {
+                // Collect LLR pairs from QPSK soft symbols.
+                let llr_pairs: Vec<(f32, f32)> = soft_symbols
+                    .iter()
+                    .filter(|s| s.num_bits == 2)
+                    .map(|s| (s.llr[0], s.llr[1]))
+                    .collect();
+                if llr_pairs.is_empty() {
+                    Vec::new()
+                } else {
+                    viterbi.decode(&llr_pairs)
+                }
+            }
+            None => {
+                // No FEC: extract hard bits directly.
+                let mut bits = Vec::new();
+                for sym in soft_symbols {
+                    for b in 0..sym.num_bits {
+                        bits.push((sym.bits >> (sym.num_bits - 1 - b)) & 1 != 0);
                     }
                 }
+                bits
+            }
+        };
 
-                // FX.25.
-                if let Some(ref mut f) = pd.fx25 {
-                    match f.push_bit(bit) {
-                        Ok(Some(frame)) => {
-                            telemetry.record_frame(config::Framing::Fx25, mod_type, 0);
-                            emit_frame(
-                                &channel_id,
-                                proto::Framing::Fx25,
-                                proto_mod,
-                                frame,
-                                timestamp_ns,
-                                &frame_tx,
-                                &mut recent_frames,
-                            );
-                        }
-                        Ok(None) => {}
-                        Err(_) => {
-                            telemetry.record_failure(config::Framing::Fx25, mod_type);
-                        }
+        // Feed decoded bits to L2 decoders.
+        for bit in &decoded_bits {
+            let bit = *bit;
+
+            // HDLC.
+            if let Some(ref mut h) = pd.hdlc {
+                match h.push_bit(bit, &mut pd.hdlc_buf) {
+                    Ok(Some(frame)) => {
+                        telemetry.record_frame(config::Framing::Hdlc, mod_type, 0);
+                        emit_frame(
+                            &channel_id,
+                            proto::Framing::Hdlc,
+                            proto_mod,
+                            frame,
+                            timestamp_ns,
+                            &frame_tx,
+                            &mut recent_frames,
+                        );
+                    }
+                    Ok(None) => {}
+                    Err(_) => {
+                        telemetry.record_failure(config::Framing::Hdlc, mod_type);
+                        *h = HdlcDecoder::new();
                     }
                 }
+            }
 
-                // IL2P.
-                if let Some(ref mut i) = pd.il2p {
-                    match i.push_bit(bit) {
-                        Ok(Some(frame)) => {
-                            telemetry.record_frame(config::Framing::Il2p, mod_type, 0);
-                            emit_frame(
-                                &channel_id,
-                                proto::Framing::Il2p,
-                                proto_mod,
-                                frame.data,
-                                timestamp_ns,
-                                &frame_tx,
-                                &mut recent_frames,
-                            );
-                        }
-                        Ok(None) => {}
-                        Err(_) => {
-                            telemetry.record_failure(config::Framing::Il2p, mod_type);
-                        }
+            // FX.25.
+            if let Some(ref mut f) = pd.fx25 {
+                match f.push_bit(bit) {
+                    Ok(Some(frame)) => {
+                        telemetry.record_frame(config::Framing::Fx25, mod_type, 0);
+                        emit_frame(
+                            &channel_id,
+                            proto::Framing::Fx25,
+                            proto_mod,
+                            frame,
+                            timestamp_ns,
+                            &frame_tx,
+                            &mut recent_frames,
+                        );
+                    }
+                    Ok(None) => {}
+                    Err(_) => {
+                        telemetry.record_failure(config::Framing::Fx25, mod_type);
+                    }
+                }
+            }
+
+            // IL2P.
+            if let Some(ref mut i) = pd.il2p {
+                match i.push_bit(bit) {
+                    Ok(Some(frame)) => {
+                        telemetry.record_frame(config::Framing::Il2p, mod_type, 0);
+                        emit_frame(
+                            &channel_id,
+                            proto::Framing::Il2p,
+                            proto_mod,
+                            frame.data,
+                            timestamp_ns,
+                            &frame_tx,
+                            &mut recent_frames,
+                        );
+                    }
+                    Ok(None) => {}
+                    Err(_) => {
+                        telemetry.record_failure(config::Framing::Il2p, mod_type);
+                    }
+                }
+            }
+        }
+
+        // 802.15.4 DSSS path: accumulate soft chips, despread, decode.
+        if let Some(ref mut ieee_dec) = ieee_decoder {
+            // Collect soft chip values from the demod output.
+            // For 802.15.4, each QPSK "symbol" is actually a chip pair.
+            for sym in soft_symbols {
+                for b in 0..sym.num_bits {
+                    // Convert hard bit to soft chip (±1.0 with confidence).
+                    let bit = (sym.bits >> (sym.num_bits - 1 - b)) & 1;
+                    let soft = if bit != 0 {
+                        sym.llr[b as usize]
+                    } else {
+                        -sym.llr[b as usize]
+                    };
+                    chip_buf.push(soft);
+                }
+            }
+
+            // Process pairs of 32-chip sequences → one byte (two nibbles).
+            // 802.15.4: low nibble first per spec.
+            while chip_buf.len() >= 64 {
+                let low_chips: [f32; 32] = chip_buf[..32].try_into().unwrap();
+                let high_chips: [f32; 32] = chip_buf[32..64].try_into().unwrap();
+                chip_buf.drain(..64);
+
+                let (low_nibble, _) = dsss::despread_soft(&low_chips);
+                let (high_nibble, _) = dsss::despread_soft(&high_chips);
+                let byte = (high_nibble << 4) | low_nibble;
+
+                let mut ieee_buf = [0u8; 256];
+                match ieee_dec.push_byte(byte, &mut ieee_buf) {
+                    Ok(Some(frame)) => {
+                        telemetry.record_frame(config::Framing::Ieee802154, mod_type, 0);
+                        emit_frame(
+                            &channel_id,
+                            proto::Framing::Ieee802154,
+                            proto_mod,
+                            frame,
+                            timestamp_ns,
+                            &frame_tx,
+                            &mut recent_frames,
+                        );
+                    }
+                    Ok(None) => {}
+                    Err(_) => {
+                        telemetry.record_failure(config::Framing::Ieee802154, mod_type);
                     }
                 }
             }
@@ -832,6 +925,7 @@ fn run_psk(
 }
 
 /// Handle a PSK TX request: L2 encode → QpskTx modulate → I/Q adapter → audio out.
+#[allow(clippy::too_many_arguments)]
 fn handle_psk_tx(
     req: TxRequest,
     psk_tx: &mut QpskTx,
