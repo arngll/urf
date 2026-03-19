@@ -11,8 +11,9 @@ mod telemetry;
 
 use anyhow::{Context, Result};
 use clap::Parser;
+use tokio::sync::broadcast;
 
-use config::{DaemonConfig, ListenAddr, Port};
+use config::{DaemonConfig, ListenAddr, Port, TlsConfig};
 use twaudio::backend::{AudioBackend, StreamConfig};
 use twaudio::cpal_backend::CpalBackend;
 
@@ -31,6 +32,35 @@ struct Args {
     /// Log level filter (e.g., "info", "debug", "timberwolf=trace").
     #[arg(long, default_value = "info")]
     log_level: String,
+}
+
+/// Build a tonic server (with optional TLS) and add the modem service.
+fn build_router(
+    frame_tx: broadcast::Sender<proto::Frame>,
+    tls: &Option<TlsConfig>,
+) -> Result<tonic::transport::server::Router> {
+    let mut server = tonic::transport::Server::builder();
+
+    if let Some(tls_cfg) = tls {
+        let cert = std::fs::read(&tls_cfg.cert)
+            .with_context(|| format!("reading TLS cert: {}", tls_cfg.cert.display()))?;
+        let key = std::fs::read(&tls_cfg.key)
+            .with_context(|| format!("reading TLS key: {}", tls_cfg.key.display()))?;
+
+        let identity = tonic::transport::Identity::from_pem(cert, key);
+        let mut tls = tonic::transport::ServerTlsConfig::new().identity(identity);
+
+        if let Some(ref ca_path) = tls_cfg.client_ca {
+            let ca = std::fs::read(ca_path)
+                .with_context(|| format!("reading client CA: {}", ca_path.display()))?;
+            tls = tls.client_ca_root(tonic::transport::Certificate::from_pem(ca));
+        }
+
+        server = server.tls_config(tls).context("configuring TLS")?;
+    }
+
+    let svc = service::ModemService::new(frame_tx);
+    Ok(server.add_service(proto::modem_server::ModemServer::new(svc)))
 }
 
 #[tokio::main]
@@ -54,7 +84,7 @@ async fn main() -> Result<()> {
     );
 
     // Frame broadcast channel — processing threads send, gRPC streams receive.
-    let (frame_tx, _) = tokio::sync::broadcast::channel(256);
+    let (frame_tx, _) = broadcast::channel(256);
 
     // Open audio devices and spawn processing threads.
     let backend = CpalBackend::new();
@@ -98,53 +128,69 @@ async fn main() -> Result<()> {
         }
     }
 
-    // Build the gRPC server.
-    let svc = service::ModemService::new(frame_tx.clone());
-    let router =
-        tonic::transport::Server::builder().add_service(proto::modem_server::ModemServer::new(svc));
-
-    // Serve on the first configured listener.
-    // TODO: serve on multiple addresses concurrently.
-    let addr = cfg
-        .server
-        .listen
-        .first()
-        .context("no listen addresses configured")?;
-
-    match addr {
-        ListenAddr::Tcp { host, port } => {
-            let port_num = match port {
-                Port::Number(n) => *n,
-                Port::Service(name) => {
-                    anyhow::bail!("service name resolution not yet implemented: '{}'", name);
-                }
-            };
-            let socket_addr: std::net::SocketAddr = format!("{}:{}", host, port_num)
-                .parse()
-                .with_context(|| format!("invalid listen address: {}:{}", host, port_num))?;
-
-            tracing::info!("listening on tcp://{}", socket_addr);
-            router.serve(socket_addr).await?;
-        }
-        ListenAddr::Unix(path) => {
-            // Remove stale socket if it exists.
-            if path.exists() {
-                std::fs::remove_file(path)
-                    .with_context(|| format!("removing stale socket: {}", path.display()))?;
-            }
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)
-                    .with_context(|| format!("creating socket dir: {}", parent.display()))?;
-            }
-
-            let uds = tokio::net::UnixListener::bind(path)
-                .with_context(|| format!("binding unix socket: {}", path.display()))?;
-            let stream = tokio_stream::wrappers::UnixListenerStream::new(uds);
-
-            tracing::info!("listening on unix://{}", path.display());
-            router.serve_with_incoming(stream).await?;
+    if let Some(ref tls_cfg) = cfg.server.tls {
+        if tls_cfg.client_ca.is_some() {
+            tracing::info!("TLS enabled with mTLS (client certificates required)");
+        } else {
+            tracing::info!("TLS enabled (server-only, no client auth)");
         }
     }
 
-    Ok(())
+    // Serve on all configured listeners concurrently.
+    let mut futures: Vec<tokio::task::JoinHandle<Result<()>>> = Vec::new();
+
+    for addr in &cfg.server.listen {
+        match addr {
+            ListenAddr::Tcp { host, port } => {
+                let port_num = match port {
+                    Port::Number(n) => *n,
+                    Port::Service(name) => {
+                        anyhow::bail!("service name resolution not yet implemented: '{}'", name);
+                    }
+                };
+                let socket_addr: std::net::SocketAddr = format!("{}:{}", host, port_num)
+                    .parse()
+                    .with_context(|| format!("invalid listen address: {}:{}", host, port_num))?;
+
+                tracing::info!("listening on tcp://{}", socket_addr);
+
+                let router = build_router(frame_tx.clone(), &cfg.server.tls)?;
+                futures.push(tokio::spawn(async move {
+                    router.serve(socket_addr).await.context("TCP server failed")
+                }));
+            }
+            ListenAddr::Unix(path) => {
+                if path.exists() {
+                    std::fs::remove_file(path)
+                        .with_context(|| format!("removing stale socket: {}", path.display()))?;
+                }
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)
+                        .with_context(|| format!("creating socket dir: {}", parent.display()))?;
+                }
+
+                let uds = tokio::net::UnixListener::bind(path)
+                    .with_context(|| format!("binding unix socket: {}", path.display()))?;
+                let stream = tokio_stream::wrappers::UnixListenerStream::new(uds);
+
+                tracing::info!("listening on unix://{}", path.display());
+
+                let router = build_router(frame_tx.clone(), &cfg.server.tls)?;
+                futures.push(tokio::spawn(async move {
+                    router
+                        .serve_with_incoming(stream)
+                        .await
+                        .context("UDS server failed")
+                }));
+            }
+        }
+    }
+
+    if futures.is_empty() {
+        anyhow::bail!("no listen addresses configured");
+    }
+
+    // If any server task exits, shut down.
+    let (result, _, _) = futures::future::select_all(futures).await;
+    result.context("server task panicked")?
 }
