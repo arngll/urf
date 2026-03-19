@@ -50,6 +50,9 @@ pub struct ServerConfig {
     /// TLS configuration.  Applies to TCP listeners only.
     /// If absent, TCP listeners are plaintext.
     pub tls: Option<TlsConfig>,
+    /// Enable OpenTelemetry metrics export.  Default false.
+    /// Exporter details come from standard OTel env vars.
+    pub telemetry: bool,
 }
 
 /// A configured receive/transmit channel.
@@ -149,7 +152,16 @@ fn parse_server(doc: &KdlDocument) -> Result<ServerConfig> {
 
     let tls = parse_tls(children)?;
 
-    Ok(ServerConfig { listen, tls })
+    let telemetry = children
+        .get_arg("telemetry")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    Ok(ServerConfig {
+        listen,
+        tls,
+        telemetry,
+    })
 }
 
 fn parse_tls(server_children: &KdlDocument) -> Result<Option<TlsConfig>> {
@@ -328,6 +340,7 @@ channel "uhf" {
         );
 
         assert!(cfg.server.tls.is_none());
+        assert!(!cfg.server.telemetry);
 
         assert_eq!(cfg.channels.len(), 1);
         let ch = &cfg.channels[0];
@@ -581,6 +594,32 @@ channel "test" {
 "#;
         let err = DaemonConfig::parse(input).unwrap_err();
         assert!(err.to_string().contains("key"), "{}", err);
+    }
+
+    #[test]
+    fn telemetry_enabled() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+    telemetry #true
+}
+channel "test" {
+    device "default"
+    sample-rate 44100
+    modulation "afsk1200"
+    framing "hdlc"
+}
+"#;
+        let cfg = DaemonConfig::parse(input).unwrap();
+        assert!(cfg.server.telemetry);
+    }
+
+    #[test]
+    fn telemetry_defaults_off() {
+        let cfg = DaemonConfig::parse(MINIMAL).unwrap();
+        assert!(!cfg.server.telemetry);
     }
 
     #[test]

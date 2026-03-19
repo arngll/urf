@@ -226,6 +226,13 @@ fn emit_frame(
         recent.clear();
     }
 
+    // OTel metrics (no-op if telemetry disabled).
+    crate::metrics::record_decoded(
+        channel_id,
+        &format!("{:?}", framing),
+        &format!("{:?}", modulation),
+    );
+
     let _ = frame_tx.send(proto::Frame {
         channel: channel_id.into(),
         framing: framing.into(),

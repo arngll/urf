@@ -5,6 +5,7 @@
 //! in parallel, and exposes frames via gRPC streaming.
 
 mod config;
+mod metrics;
 mod processing;
 mod service;
 mod telemetry;
@@ -91,6 +92,14 @@ async fn main() -> Result<()> {
         .with_context(|| format!("reading config file: {}", args.config))?;
     let cfg = DaemonConfig::parse(&config_text)
         .with_context(|| format!("parsing config file: {}", args.config))?;
+
+    // Initialize OTel metrics if enabled.
+    let _meter_provider = if cfg.server.telemetry {
+        tracing::info!("OpenTelemetry metrics enabled");
+        Some(metrics::init().context("initializing OTel metrics")?)
+    } else {
+        None
+    };
 
     tracing::info!(
         "timberwolf starting: {} channel(s), {} listener(s)",
