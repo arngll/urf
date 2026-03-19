@@ -1,0 +1,317 @@
+//! Min-sum belief propagation decoder for LDPC codes.
+//!
+//! Soft-input soft-output decoder that operates on LLR values.
+//! Uses the min-sum approximation (simpler than sum-product, good
+//! performance, GPU-friendly).
+//!
+//! The decoder extracts the parity check matrix from labrador-ldpc's
+//! `iter_paritychecks()` and converts it to CSR format for efficient
+//! iteration.
+
+use labrador_ldpc::LDPCCode;
+
+/// CSR (compressed sparse row) representation of the parity check matrix.
+/// Rows = check nodes, columns = variable nodes.
+pub struct ParityCheckMatrix {
+    /// Number of check nodes (rows).
+    pub num_checks: usize,
+    /// Number of variable nodes (columns).
+    pub num_vars: usize,
+    /// Row pointer: row_ptr[i]..row_ptr[i+1] indexes into col_idx for check i.
+    pub row_ptr: Vec<usize>,
+    /// Column indices: the variable nodes connected to each check.
+    pub col_idx: Vec<usize>,
+}
+
+impl ParityCheckMatrix {
+    /// Extract the H matrix from a labrador-ldpc code.
+    pub fn from_code(code: LDPCCode) -> Self {
+        let num_checks = code.n() - code.k();
+        let num_vars = code.n();
+
+        // Collect all (check, var) edges and sort by check.
+        let mut edges: Vec<(usize, usize)> = code.iter_paritychecks().collect();
+        edges.sort_unstable();
+
+        // Build CSR.
+        let mut row_ptr = vec![0usize; num_checks + 1];
+        let mut col_idx = Vec::with_capacity(edges.len());
+
+        for &(check, var) in &edges {
+            col_idx.push(var);
+            row_ptr[check + 1] += 1;
+        }
+
+        // Cumulative sum.
+        for i in 1..=num_checks {
+            row_ptr[i] += row_ptr[i - 1];
+        }
+
+        Self {
+            num_checks,
+            num_vars,
+            row_ptr,
+            col_idx,
+        }
+    }
+
+    /// Number of edges in the Tanner graph.
+    pub fn num_edges(&self) -> usize {
+        self.col_idx.len()
+    }
+}
+
+/// Min-sum belief propagation LDPC decoder.
+///
+/// Operates on LLR values: positive = bit more likely 0,
+/// negative = bit more likely 1.
+pub struct BpDecoder {
+    h: ParityCheckMatrix,
+    /// Check-to-variable messages, indexed same as col_idx.
+    c2v: Vec<f32>,
+    /// Variable-to-check messages, indexed same as col_idx.
+    v2c: Vec<f32>,
+    /// Scaling factor for min-sum approximation (typically 0.75–0.8).
+    alpha: f32,
+}
+
+impl BpDecoder {
+    /// Create a new BP decoder for the given LDPC code.
+    pub fn new(code: LDPCCode) -> Self {
+        let h = ParityCheckMatrix::from_code(code);
+        let num_edges = h.num_edges();
+        Self {
+            h,
+            c2v: vec![0.0; num_edges],
+            v2c: vec![0.0; num_edges],
+            alpha: 0.75,
+        }
+    }
+
+    /// Decode received LLR values.
+    ///
+    /// `channel_llr[i]` is the channel LLR for variable node i.
+    /// Returns hard-decision bits after `max_iter` iterations.
+    pub fn decode(&mut self, channel_llr: &[f32], max_iter: usize) -> Vec<bool> {
+        let n = self.h.num_vars;
+        assert_eq!(channel_llr.len(), n);
+
+        // Initialize messages.
+        self.c2v.fill(0.0);
+
+        // Initialize v2c from channel LLRs.
+        for check in 0..self.h.num_checks {
+            let start = self.h.row_ptr[check];
+            let end = self.h.row_ptr[check + 1];
+            for idx in start..end {
+                self.v2c[idx] = channel_llr[self.h.col_idx[idx]];
+            }
+        }
+
+        for _iter in 0..max_iter {
+            // Check node update (min-sum).
+            self.check_node_update();
+
+            // Variable node update.
+            self.variable_node_update(channel_llr);
+
+            // Early termination: check if all parity checks are satisfied.
+            let decisions = self.hard_decisions(channel_llr);
+            if self.all_checks_satisfied(&decisions) {
+                return decisions;
+            }
+        }
+
+        self.hard_decisions(channel_llr)
+    }
+
+    /// Min-sum check node update.
+    fn check_node_update(&mut self) {
+        for check in 0..self.h.num_checks {
+            let start = self.h.row_ptr[check];
+            let end = self.h.row_ptr[check + 1];
+
+            // For each edge, compute the product of signs and minimum of
+            // magnitudes of all *other* incoming messages.
+            // Two-pass approach: compute total sign and two smallest magnitudes.
+            let mut total_sign = 1i8;
+            let mut min1 = f32::INFINITY;
+            let mut min2 = f32::INFINITY;
+            let mut min1_idx = 0;
+
+            for idx in start..end {
+                let msg = self.v2c[idx];
+                if msg < 0.0 {
+                    total_sign = -total_sign;
+                }
+                let abs = msg.abs();
+                if abs < min1 {
+                    min2 = min1;
+                    min1 = abs;
+                    min1_idx = idx;
+                } else if abs < min2 {
+                    min2 = abs;
+                }
+            }
+
+            // Compute outgoing c2v messages.
+            for idx in start..end {
+                let msg = self.v2c[idx];
+                let sign = if msg < 0.0 { -total_sign } else { total_sign };
+                let min = if idx == min1_idx { min2 } else { min1 };
+                self.c2v[idx] = (sign as f32) * min * self.alpha;
+            }
+        }
+    }
+
+    /// Variable node update.
+    fn variable_node_update(&mut self, channel_llr: &[f32]) {
+        // Build a reverse index: for each variable, which edges connect to it.
+        // (This is the column view of the H matrix.)
+        // For efficiency in a real implementation, this would be precomputed.
+        let mut var_edges: Vec<Vec<usize>> = vec![Vec::new(); self.h.num_vars];
+        for check in 0..self.h.num_checks {
+            let start = self.h.row_ptr[check];
+            let end = self.h.row_ptr[check + 1];
+            for idx in start..end {
+                var_edges[self.h.col_idx[idx]].push(idx);
+            }
+        }
+
+        for (var, edges) in var_edges.iter().enumerate() {
+            // Total belief = channel LLR + sum of all incoming c2v messages.
+            let total: f32 = channel_llr[var] + edges.iter().map(|&idx| self.c2v[idx]).sum::<f32>();
+
+            // Outgoing v2c = total - the incoming c2v for this edge.
+            for &idx in edges {
+                self.v2c[idx] = total - self.c2v[idx];
+            }
+        }
+    }
+
+    /// Hard decisions based on current beliefs.
+    fn hard_decisions(&self, channel_llr: &[f32]) -> Vec<bool> {
+        let mut var_sum = channel_llr.to_vec();
+
+        for check in 0..self.h.num_checks {
+            let start = self.h.row_ptr[check];
+            let end = self.h.row_ptr[check + 1];
+            for idx in start..end {
+                var_sum[self.h.col_idx[idx]] += self.c2v[idx];
+            }
+        }
+
+        var_sum.iter().map(|&llr| llr < 0.0).collect()
+    }
+
+    /// Check if all parity checks are satisfied by the given decisions.
+    fn all_checks_satisfied(&self, decisions: &[bool]) -> bool {
+        for check in 0..self.h.num_checks {
+            let start = self.h.row_ptr[check];
+            let end = self.h.row_ptr[check + 1];
+            let mut parity = false;
+            for idx in start..end {
+                parity ^= decisions[self.h.col_idx[idx]];
+            }
+            if parity {
+                return false; // odd parity = check failed
+            }
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parity_matrix_structure_tc128() {
+        let h = ParityCheckMatrix::from_code(LDPCCode::TC128);
+        assert_eq!(h.num_checks, 64);
+        assert_eq!(h.num_vars, 128);
+        assert!(h.num_edges() > 0, "should have edges");
+
+        // All column indices should be valid.
+        for &col in &h.col_idx {
+            assert!(col < 128, "invalid column index: {}", col);
+        }
+    }
+
+    #[test]
+    fn bp_decode_clean_tc128() {
+        let code = LDPCCode::TC128;
+        let data: Vec<u8> = (0..8).collect();
+
+        let mut codeword = vec![0u8; code.n() / 8];
+        code.copy_encode(&data, &mut codeword);
+
+        // Convert to LLR: 0 bit → +1.0, 1 bit → -1.0.
+        let llr: Vec<f32> = (0..code.n())
+            .map(|i| {
+                let byte = codeword[i / 8];
+                let bit = (byte >> (7 - i % 8)) & 1;
+                if bit == 0 { 1.0 } else { -1.0 }
+            })
+            .collect();
+
+        let mut decoder = BpDecoder::new(code);
+        let decoded = decoder.decode(&llr, 50);
+
+        // Convert bits back to bytes and check.
+        let decoded_bytes: Vec<u8> = (0..code.n() / 8)
+            .map(|i| {
+                let mut byte = 0u8;
+                for b in 0..8 {
+                    if decoded[i * 8 + b] {
+                        byte |= 1 << (7 - b);
+                    }
+                }
+                byte
+            })
+            .collect();
+
+        assert_eq!(
+            &decoded_bytes[..8],
+            &data[..],
+            "clean BP decode should match input"
+        );
+    }
+
+    #[test]
+    fn bp_corrects_errors_tc128() {
+        let code = LDPCCode::TC128;
+        let data: Vec<u8> = (0..8).map(|i| i * 17 + 5).collect();
+
+        let mut codeword = vec![0u8; code.n() / 8];
+        code.copy_encode(&data, &mut codeword);
+
+        // Corrupt a byte.
+        codeword[0] ^= 0x55;
+
+        let llr: Vec<f32> = (0..code.n())
+            .map(|i| {
+                let byte = codeword[i / 8];
+                let bit = (byte >> (7 - i % 8)) & 1;
+                if bit == 0 { 1.0 } else { -1.0 }
+            })
+            .collect();
+
+        let mut decoder = BpDecoder::new(code);
+        let decoded = decoder.decode(&llr, 100);
+
+        let decoded_bytes: Vec<u8> = (0..8)
+            .map(|i| {
+                let mut byte = 0u8;
+                for b in 0..8 {
+                    if decoded[i * 8 + b] {
+                        byte |= 1 << (7 - b);
+                    }
+                }
+                byte
+            })
+            .collect();
+
+        assert_eq!(decoded_bytes, data, "BP should correct sparse errors");
+    }
+}
