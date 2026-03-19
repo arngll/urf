@@ -8,14 +8,13 @@
 //! conditioning stages, deduplicating decoded frames across all paths.
 
 use std::collections::HashSet;
-use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use bytes::Bytes;
 use tokio::sync::broadcast;
 
-use twaudio::backend::{AudioInput, AudioOutput};
+use twaudio::backend::AudioInput;
 use twaudio::iq_adapter::{IqAdapter, IqMode};
 use twl2::fx25::Fx25Decoder;
 use twl2::fx25_encode::fx25_encode;
@@ -24,23 +23,18 @@ use twl2::hdlc_encode::hdlc_encode;
 use twl2::ieee802154::{Ieee802154Decoder, Ieee802154Encoder};
 use twl2::il2p::Il2pDecoder;
 use twl2::il2p_encode::il2p_encode;
-use twmodem::afsk::tx::Afsk1200Tx;
 use twmodem::g3ruh::G3ruh9600Demod;
 use twmodem::g3ruh::descrambler::G3ruhDescrambler;
-use twmodem::g3ruh::tx::G3ruh9600Tx;
 use twmodem::iq::Iq;
 use twmodem::nrzi::NrziDecoder;
 use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, Pipeline, TimingSpec};
 use twmodem::psk::OqpskDemodBuilder;
 use twmodem::psk::dsss;
-use twmodem::psk::tx::QpskTx;
 use twmodem::psk::viterbi::ViterbiDecoder;
 
 use crate::config;
 use crate::proto;
-use crate::ptt::Ptt;
 use crate::telemetry::ChannelTelemetry;
-use crate::tx::{TxRequest, TxResult};
 
 const CHUNK_SIZE: usize = 1024;
 const HDLC_BUF_SIZE: usize = 4096;
@@ -165,20 +159,17 @@ impl PathDecoders {
     }
 }
 
-/// Run the processing loop for one channel and one modulation.
+/// Run the RX processing loop for one channel and one modulation.
 ///
 /// This runs on a dedicated OS thread (not async). It reads audio,
 /// demodulates, decodes, and sends frames to the broadcast channel.
-#[allow(clippy::too_many_arguments)]
+/// TX is handled by a separate per-channel TX thread.
 pub fn run_channel(
     channel_id: String,
     modulation: config::ModulationConfig,
     framings: Vec<config::Framing>,
     sample_rate: u32,
     audio_in: Box<dyn AudioInput>,
-    audio_out: Option<Box<dyn AudioOutput>>,
-    ptt: Box<dyn Ptt>,
-    tx_rx: std::sync::mpsc::Receiver<TxRequest>,
     frame_tx: broadcast::Sender<proto::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
 ) {
@@ -189,9 +180,6 @@ pub fn run_channel(
                 framings,
                 sample_rate,
                 audio_in,
-                audio_out,
-                ptt,
-                tx_rx,
                 frame_tx,
                 shared_telemetry,
             );
@@ -202,9 +190,6 @@ pub fn run_channel(
                 framings,
                 sample_rate,
                 audio_in,
-                audio_out,
-                ptt,
-                tx_rx,
                 frame_tx,
                 shared_telemetry,
             );
@@ -222,9 +207,6 @@ pub fn run_channel(
                 q_offset,
                 modulation.modulation_type(),
                 audio_in,
-                audio_out,
-                ptt,
-                tx_rx,
                 frame_tx,
                 shared_telemetry,
             );
@@ -237,15 +219,11 @@ pub fn run_channel(
 /// Multiple demod paths share conditioning and correlator stages.
 /// Each path has its own NRZI decoder and L2 decoders.  Frames are
 /// deduplicated across all paths.
-#[allow(clippy::too_many_arguments)]
 fn run_afsk_pipeline(
     channel_id: String,
     framings: Vec<config::Framing>,
     sample_rate: u32,
     mut audio_in: Box<dyn AudioInput>,
-    mut audio_out: Option<Box<dyn AudioOutput>>,
-    mut ptt: Box<dyn Ptt>,
-    tx_rx: std::sync::mpsc::Receiver<TxRequest>,
     frame_tx: broadcast::Sender<proto::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
 ) {
@@ -261,19 +239,12 @@ fn run_afsk_pipeline(
         .map(|_| PathDecoders::new(&framings))
         .collect();
 
-    let mut afsk_tx_enc = Afsk1200Tx::new(sr);
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
     let mut recent_frames: HashSet<Vec<u8>> = HashSet::new();
     let mut last_frame_ns: i64 = 0;
     let mut audio_buf = [0.0f32; CHUNK_SIZE];
 
     loop {
-        match tx_rx.try_recv() {
-            Ok(req) => handle_tx(req, &mut afsk_tx_enc, &mut audio_out, &mut ptt),
-            Err(TryRecvError::Empty) => {}
-            Err(TryRecvError::Disconnected) => break,
-        }
-
         let n = audio_in.read(&mut audio_buf);
         if n == 0 {
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -399,15 +370,11 @@ fn run_afsk_pipeline(
 }
 
 /// G3RUH 9600 processing (single path).
-#[allow(clippy::too_many_arguments)]
 fn run_g3ruh(
     channel_id: String,
     framings: Vec<config::Framing>,
     sample_rate: u32,
     mut audio_in: Box<dyn AudioInput>,
-    mut audio_out: Option<Box<dyn AudioOutput>>,
-    mut ptt: Box<dyn Ptt>,
-    tx_rx: std::sync::mpsc::Receiver<TxRequest>,
     frame_tx: broadcast::Sender<proto::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
 ) {
@@ -417,7 +384,6 @@ fn run_g3ruh(
 
     let mut demod = G3ruh9600Demod::new(sr);
     let mut descrambler = G3ruhDescrambler::new();
-    let mut g3ruh_tx_enc = G3ruh9600Tx::new(sr);
     let mut pd = PathDecoders::new(&framings);
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
     let mut recent_frames: HashSet<Vec<u8>> = HashSet::new();
@@ -425,12 +391,6 @@ fn run_g3ruh(
     let mut audio_buf = [0.0f32; CHUNK_SIZE];
 
     loop {
-        match tx_rx.try_recv() {
-            Ok(req) => handle_tx(req, &mut g3ruh_tx_enc, &mut audio_out, &mut ptt),
-            Err(TryRecvError::Empty) => {}
-            Err(TryRecvError::Disconnected) => break,
-        }
-
         let n = audio_in.read(&mut audio_buf);
         if n == 0 {
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -531,31 +491,9 @@ fn run_g3ruh(
     }
 }
 
-/// Trait for TX audio encoders (abstracts AFSK/G3RUH differences).
-trait TxEncoder {
-    /// Encode data bits into audio samples.
-    fn encode_bits(&mut self, bits: &[bool]) -> Vec<f32>;
-}
-
-impl TxEncoder for Afsk1200Tx {
-    fn encode_bits(&mut self, bits: &[bool]) -> Vec<f32> {
-        self.encode_bits(bits)
-    }
-}
-
-impl TxEncoder for G3ruh9600Tx {
-    fn encode_bits(&mut self, bits: &[bool]) -> Vec<f32> {
-        self.encode_bits(bits)
-    }
-}
-
-/// Number of HDLC flag bytes to send as preamble/tail.
-const TX_PREAMBLE_FLAGS: usize = 32;
-const TX_TAIL_FLAGS: usize = 4;
-
 /// L2 encode a payload with the given framing type.
 /// Returns the encoded bytes ready for bit conversion and modulation.
-fn l2_encode(payload: &[u8], framing: config::Framing) -> Result<Vec<u8>, String> {
+pub(crate) fn l2_encode(payload: &[u8], framing: config::Framing) -> Result<Vec<u8>, String> {
     match framing {
         config::Framing::Hdlc => {
             let mut buf = [0u8; 8192];
@@ -579,83 +517,6 @@ fn l2_encode(payload: &[u8], framing: config::Framing) -> Result<Vec<u8>, String
     }
 }
 
-/// Handle a TX request: L2 encode, modulate, PTT key, write audio, PTT unkey.
-fn handle_tx(
-    req: TxRequest,
-    encoder: &mut dyn TxEncoder,
-    audio_out: &mut Option<Box<dyn AudioOutput>>,
-    ptt: &mut Box<dyn Ptt>,
-) {
-    let out = match audio_out.as_mut() {
-        Some(o) => o,
-        None => {
-            let _ = req
-                .reply
-                .send(TxResult::Error("no audio output configured".into()));
-            return;
-        }
-    };
-
-    // L2 encode.
-    let encoded_bytes = match l2_encode(&req.payload, req.framing) {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            let _ = req.reply.send(TxResult::Error(e));
-            return;
-        }
-    };
-
-    // Convert encoded bytes to bits.
-    let mut bits =
-        Vec::with_capacity(TX_PREAMBLE_FLAGS * 8 + encoded_bytes.len() * 8 + TX_TAIL_FLAGS * 8);
-
-    // Preamble: flag bytes (0x7E).
-    for _ in 0..TX_PREAMBLE_FLAGS {
-        for bit_idx in (0..8).rev() {
-            bits.push((0x7E >> bit_idx) & 1 != 0);
-        }
-    }
-
-    // Frame data.
-    for &byte in &encoded_bytes {
-        for bit_idx in (0..8).rev() {
-            bits.push((byte >> bit_idx) & 1 != 0);
-        }
-    }
-
-    // Tail flags.
-    for _ in 0..TX_TAIL_FLAGS {
-        for bit_idx in (0..8).rev() {
-            bits.push((0x7E >> bit_idx) & 1 != 0);
-        }
-    }
-
-    // Modulate to audio.
-    let samples = encoder.encode_bits(&bits);
-
-    // Key PTT.
-    if let Err(e) = ptt.as_mut().key() {
-        let _ = req.reply.send(TxResult::Error(format!("PTT key: {}", e)));
-        return;
-    }
-
-    // Write audio samples.
-    let mut offset = 0;
-    while offset < samples.len() {
-        let written = out.write(&samples[offset..]);
-        if written == 0 {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        offset += written;
-    }
-
-    // Unkey PTT.
-    let _ = ptt.as_mut().unkey();
-
-    let _ = req.reply.send(TxResult::Accepted);
-}
-
-/// Emit a frame to the broadcast channel, deduplicating by content.
 /// PSK (QPSK/O-QPSK) processing with I/Q adapter.
 #[allow(clippy::too_many_arguments)]
 fn run_psk(
@@ -666,9 +527,6 @@ fn run_psk(
     q_offset: f32,
     mod_type: config::Modulation,
     mut audio_in: Box<dyn AudioInput>,
-    mut audio_out: Option<Box<dyn AudioOutput>>,
-    mut ptt: Box<dyn Ptt>,
-    tx_rx: std::sync::mpsc::Receiver<TxRequest>,
     frame_tx: broadcast::Sender<proto::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
 ) {
@@ -724,37 +582,7 @@ fn run_psk(
         // LDPC is block-based and needs frame sync — not wired for streaming yet.
     };
 
-    let use_fec = matches!(psk_config.fec, config::FecType::ViterbiK7);
-    let mut psk_tx_enc = QpskTx::new(
-        psk_config.symbol_rate,
-        sr,
-        psk_config.rrc_alpha,
-        65,
-        use_fec,
-    );
-    let mut tx_iq_adapter = IqAdapter::new(
-        match &psk_config.baseband {
-            config::BasebandMode::Direct => IqMode::Direct,
-            config::BasebandMode::Carrier { carrier_hz } => IqMode::Carrier {
-                carrier_hz: *carrier_hz,
-            },
-        },
-        sr,
-    );
-
     loop {
-        match tx_rx.try_recv() {
-            Ok(req) => handle_psk_tx(
-                req,
-                &mut psk_tx_enc,
-                &mut tx_iq_adapter,
-                &mut audio_out,
-                &mut ptt,
-            ),
-            Err(TryRecvError::Empty) => {}
-            Err(TryRecvError::Disconnected) => break,
-        }
-
         let n = audio_in.read(&mut audio_buf);
         if n == 0 {
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -938,68 +766,7 @@ fn run_psk(
     }
 }
 
-/// Handle a PSK TX request: L2 encode → QpskTx modulate → I/Q adapter → audio out.
-#[allow(clippy::too_many_arguments)]
-fn handle_psk_tx(
-    req: TxRequest,
-    psk_tx: &mut QpskTx,
-    iq_adapter: &mut IqAdapter,
-    audio_out: &mut Option<Box<dyn AudioOutput>>,
-    ptt: &mut Box<dyn Ptt>,
-) {
-    let out = match audio_out.as_mut() {
-        Some(o) => o,
-        None => {
-            let _ = req
-                .reply
-                .send(TxResult::Error("no audio output configured".into()));
-            return;
-        }
-    };
-
-    // L2 encode.
-    let encoded_bytes = match l2_encode(&req.payload, req.framing) {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            let _ = req.reply.send(TxResult::Error(e));
-            return;
-        }
-    };
-
-    // Convert bytes to bits.
-    let bits: Vec<bool> = encoded_bytes
-        .iter()
-        .flat_map(|&byte| (0..8).rev().map(move |i| (byte >> i) & 1 != 0))
-        .collect();
-
-    // Modulate to complex baseband.
-    let iq_samples = psk_tx.modulate(&bits).to_vec();
-
-    // Convert I/Q to real audio.
-    let max_real = iq_samples.len() * 2; // stereo worst case
-    let mut real_audio = vec![0.0f32; max_real];
-    let real_len = iq_adapter.from_iq(&iq_samples, &mut real_audio);
-
-    // Key PTT.
-    if let Err(e) = ptt.as_mut().key() {
-        let _ = req.reply.send(TxResult::Error(format!("PTT key: {}", e)));
-        return;
-    }
-
-    // Write audio.
-    let mut offset = 0;
-    while offset < real_len {
-        let written = out.write(&real_audio[offset..real_len]);
-        if written == 0 {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        offset += written;
-    }
-
-    let _ = ptt.as_mut().unkey();
-    let _ = req.reply.send(TxResult::Accepted);
-}
-
+/// Emit a frame to the broadcast channel, deduplicating by content.
 #[allow(clippy::too_many_arguments)]
 fn emit_frame(
     channel_id: &str,

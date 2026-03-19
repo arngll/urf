@@ -76,7 +76,7 @@ impl Modem for ModemService {
             }
         };
 
-        let _modulation = match proto::Modulation::try_from(inner.modulation) {
+        let modulation = match proto::Modulation::try_from(inner.modulation) {
             Ok(proto::Modulation::Afsk1200) => config::Modulation::Afsk1200,
             Ok(proto::Modulation::G3ruh9600) => config::Modulation::G3ruh9600,
             Ok(proto::Modulation::Qpsk) => config::Modulation::Qpsk,
@@ -107,6 +107,7 @@ impl Modem for ModemService {
         let tx_req = TxRequest {
             payload: inner.payload.into(),
             framing,
+            modulation,
             reply: reply_tx,
         };
 

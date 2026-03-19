@@ -1,0 +1,196 @@
+//! Per-channel TX thread.
+//!
+//! Owns the audio output, PTT, and all TX encoders for a channel's
+//! configured modulations.  Receives TxRequests, selects the matching
+//! encoder, L2 encodes, modulates, keys PTT, writes audio, and replies.
+
+use std::collections::HashMap;
+
+use twaudio::backend::AudioOutput;
+use twaudio::iq_adapter::{IqAdapter, IqMode};
+use twmodem::afsk::tx::Afsk1200Tx;
+use twmodem::g3ruh::tx::G3ruh9600Tx;
+use twmodem::psk::tx::QpskTx;
+
+use crate::config::{self, Modulation, ModulationConfig};
+use crate::processing::l2_encode;
+use crate::ptt::Ptt;
+use crate::tx::{TxRequest, TxResult};
+
+/// A TX encoder for one modulation type.
+enum TxEncoder {
+    Afsk(Afsk1200Tx),
+    G3ruh(G3ruh9600Tx),
+    Psk {
+        modulator: QpskTx,
+        iq_adapter: IqAdapter,
+    },
+}
+
+impl TxEncoder {
+    /// Encode bits to audio samples.
+    fn encode(&mut self, bits: &[bool]) -> Vec<f32> {
+        match self {
+            TxEncoder::Afsk(tx) => tx.encode_bits(bits),
+            TxEncoder::G3ruh(tx) => tx.encode_bits(bits),
+            TxEncoder::Psk {
+                modulator,
+                iq_adapter,
+            } => {
+                let iq_samples = modulator.modulate(bits).to_vec();
+                let max_real = iq_samples.len() * 2;
+                let mut real = vec![0.0f32; max_real];
+                let len = iq_adapter.from_iq(&iq_samples, &mut real);
+                real.truncate(len);
+                real
+            }
+        }
+    }
+}
+
+/// Build TX encoders for a channel's configured modulations.
+fn build_encoders(
+    modulations: &[ModulationConfig],
+    sample_rate: f32,
+) -> HashMap<Modulation, TxEncoder> {
+    let mut map = HashMap::new();
+    for m in modulations {
+        match m {
+            ModulationConfig::Afsk1200 => {
+                map.insert(
+                    Modulation::Afsk1200,
+                    TxEncoder::Afsk(Afsk1200Tx::new(sample_rate)),
+                );
+            }
+            ModulationConfig::G3ruh9600 => {
+                map.insert(
+                    Modulation::G3ruh9600,
+                    TxEncoder::G3ruh(G3ruh9600Tx::new(sample_rate)),
+                );
+            }
+            ModulationConfig::Qpsk(psk) | ModulationConfig::Oqpsk(psk) => {
+                let use_fec = matches!(psk.fec, config::FecType::ViterbiK7);
+                let modulator =
+                    QpskTx::new(psk.symbol_rate, sample_rate, psk.rrc_alpha, 65, use_fec);
+                let iq_mode = match &psk.baseband {
+                    config::BasebandMode::Direct => IqMode::Direct,
+                    config::BasebandMode::Carrier { carrier_hz } => IqMode::Carrier {
+                        carrier_hz: *carrier_hz,
+                    },
+                };
+                let iq_adapter = IqAdapter::new(iq_mode, sample_rate);
+                let mod_type = m.modulation_type();
+                map.insert(
+                    mod_type,
+                    TxEncoder::Psk {
+                        modulator,
+                        iq_adapter,
+                    },
+                );
+            }
+        }
+    }
+    map
+}
+
+/// Preamble/tail flag count for HDLC-based framings.
+const TX_PREAMBLE_FLAGS: usize = 32;
+const TX_TAIL_FLAGS: usize = 4;
+
+/// Run the TX thread for one channel.
+///
+/// Blocks forever, processing TX requests from the mpsc receiver.
+/// Returns when the sender is dropped (shutdown).
+pub fn run_tx(
+    channel_id: String,
+    modulations: Vec<ModulationConfig>,
+    sample_rate: u32,
+    mut audio_out: Box<dyn AudioOutput>,
+    mut ptt: Box<dyn Ptt>,
+    rx: std::sync::mpsc::Receiver<TxRequest>,
+) {
+    let sr = sample_rate as f32;
+    let mut encoders = build_encoders(&modulations, sr);
+
+    let supported: Vec<Modulation> = modulations.iter().map(|m| m.modulation_type()).collect();
+
+    loop {
+        let req = match rx.recv() {
+            Ok(r) => r,
+            Err(_) => break, // sender dropped → shutdown
+        };
+
+        // Check if the requested modulation is configured on this channel.
+        if !supported.contains(&req.modulation) {
+            let _ = req.reply.send(TxResult::Error(format!(
+                "modulation {:?} not configured on channel '{}' (available: {:?})",
+                req.modulation, channel_id, supported,
+            )));
+            continue;
+        }
+
+        let encoder = match encoders.get_mut(&req.modulation) {
+            Some(e) => e,
+            None => {
+                let _ = req
+                    .reply
+                    .send(TxResult::Error("encoder not available".into()));
+                continue;
+            }
+        };
+
+        // L2 encode.
+        let encoded_bytes = match l2_encode(&req.payload, req.framing) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                let _ = req.reply.send(TxResult::Error(e));
+                continue;
+            }
+        };
+
+        // Convert bytes to bits with preamble and tail.
+        let mut bits =
+            Vec::with_capacity(TX_PREAMBLE_FLAGS * 8 + encoded_bytes.len() * 8 + TX_TAIL_FLAGS * 8);
+        for _ in 0..TX_PREAMBLE_FLAGS {
+            for bit_idx in (0..8).rev() {
+                bits.push((0x7E >> bit_idx) & 1 != 0);
+            }
+        }
+        for &byte in &encoded_bytes {
+            for bit_idx in (0..8).rev() {
+                bits.push((byte >> bit_idx) & 1 != 0);
+            }
+        }
+        for _ in 0..TX_TAIL_FLAGS {
+            for bit_idx in (0..8).rev() {
+                bits.push((0x7E >> bit_idx) & 1 != 0);
+            }
+        }
+
+        // Modulate.
+        let samples = encoder.encode(&bits);
+
+        // Key PTT.
+        if let Err(e) = ptt.as_mut().key() {
+            let _ = req.reply.send(TxResult::Error(format!("PTT key: {}", e)));
+            continue;
+        }
+
+        // Write audio.
+        let mut offset = 0;
+        while offset < samples.len() {
+            let written = audio_out.write(&samples[offset..]);
+            if written == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            offset += written;
+        }
+
+        // Unkey PTT.
+        let _ = ptt.as_mut().unkey();
+
+        let _ = req.reply.send(TxResult::Accepted);
+    }
+
+    tracing::debug!(channel = %channel_id, "TX thread exiting");
+}

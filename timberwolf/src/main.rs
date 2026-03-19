@@ -12,6 +12,7 @@ mod service;
 pub(crate) mod signal_meter;
 mod telemetry;
 pub(crate) mod tx;
+mod tx_thread;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -160,6 +161,55 @@ async fn main() -> Result<()> {
             .or_insert_with(|| Arc::new(Mutex::new(ChannelTelemetry::new())))
             .clone();
 
+        // Per-channel TX thread: owns audio output, PTT, all TX encoders.
+        {
+            let audio_out = backend
+                .open_output(
+                    &ch.device,
+                    &StreamConfig {
+                        sample_rate: ch.sample_rate,
+                        channels: 1, // TX is always mono (modulator produces mono)
+                    },
+                )
+                .map_err(|e| anyhow::anyhow!("channel '{}' TX output: {}", ch.id, e))?;
+
+            let (tx_send, tx_recv) = std::sync::mpsc::channel::<tx::TxRequest>();
+            let ptt_impl: Box<dyn ptt::Ptt> = match &ch.ptt {
+                config::PttConfig::NoOp => Box::new(ptt::NoOpPtt),
+                config::PttConfig::SerialRts(path) => {
+                    Box::new(ptt::SerialRtsPtt::new(path.clone()))
+                }
+                config::PttConfig::SerialDtr(path) => {
+                    Box::new(ptt::SerialDtrPtt::new(path.clone()))
+                }
+                config::PttConfig::Gpio(pin) => ptt::GpioPtt::new(*pin)
+                    .map(|g| Box::new(g) as Box<dyn ptt::Ptt>)
+                    .map_err(|e| anyhow::anyhow!("channel '{}': GPIO PTT: {}", ch.id, e))?,
+            };
+
+            tx_senders.insert(ch.id.clone(), tx_send);
+
+            let tx_channel_id = ch.id.clone();
+            let tx_modulations = ch.modulations.clone();
+            let tx_sample_rate = ch.sample_rate;
+
+            let tx_handle = std::thread::Builder::new()
+                .name(format!("{}-tx", ch.id))
+                .spawn(move || {
+                    tx_thread::run_tx(
+                        tx_channel_id,
+                        tx_modulations,
+                        tx_sample_rate,
+                        audio_out,
+                        ptt_impl,
+                        tx_recv,
+                    );
+                })
+                .with_context(|| format!("spawning TX thread for channel '{}'", ch.id))?;
+            thread_handles.push(tx_handle);
+        }
+
+        // Per-modulation RX threads.
         for modulation in &ch.modulations {
             // PSK direct baseband needs stereo (I/Q on two channels).
             let audio_channels = match modulation {
@@ -180,36 +230,6 @@ async fn main() -> Result<()> {
                     },
                 )
                 .map_err(|e| anyhow::anyhow!("channel '{}': {}", ch.id, e))?;
-
-            // Audio output for TX (optional — may not be available).
-            let audio_out = backend
-                .open_output(
-                    &ch.device,
-                    &StreamConfig {
-                        sample_rate: ch.sample_rate,
-                        channels: audio_channels,
-                    },
-                )
-                .ok()
-                .map(|o| o as Box<dyn twaudio::backend::AudioOutput>);
-
-            // TX request channel and PTT.
-            let (tx_send, tx_recv) = std::sync::mpsc::channel::<tx::TxRequest>();
-            let ptt: Box<dyn ptt::Ptt> = match &ch.ptt {
-                config::PttConfig::NoOp => Box::new(ptt::NoOpPtt),
-                config::PttConfig::SerialRts(path) => {
-                    Box::new(ptt::SerialRtsPtt::new(path.clone()))
-                }
-                config::PttConfig::SerialDtr(path) => {
-                    Box::new(ptt::SerialDtrPtt::new(path.clone()))
-                }
-                config::PttConfig::Gpio(pin) => ptt::GpioPtt::new(*pin)
-                    .map(|g| Box::new(g) as Box<dyn ptt::Ptt>)
-                    .map_err(|e| anyhow::anyhow!("channel '{}': GPIO PTT: {}", ch.id, e))?,
-            };
-
-            // Store TX sender for gRPC routing (first modulation per channel wins).
-            tx_senders.entry(ch.id.clone()).or_insert(tx_send);
 
             let channel_id = ch.id.clone();
             let modulation = modulation.clone();
@@ -234,9 +254,6 @@ async fn main() -> Result<()> {
                         framings,
                         sample_rate,
                         audio_in,
-                        audio_out,
-                        ptt,
-                        tx_recv,
                         frame_broadcast,
                         telem,
                     );
