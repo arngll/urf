@@ -63,6 +63,21 @@ fn build_router(
     Ok(server.add_service(proto::modem_server::ModemServer::new(svc)))
 }
 
+/// Resolve a host and port/service name to a socket address via getaddrinfo.
+fn resolve_tcp(host: &str, port: &str) -> Result<std::net::SocketAddr> {
+    use dns_lookup::getaddrinfo;
+
+    let addrs: Vec<_> = getaddrinfo(Some(host), Some(port), None)
+        .map_err(|e| anyhow::anyhow!("resolving {}:{}: {:?}", host, port, e))?
+        .collect::<std::io::Result<Vec<_>>>()
+        .with_context(|| format!("resolving {}:{}", host, port))?;
+
+    addrs
+        .first()
+        .map(|ai| ai.sockaddr)
+        .with_context(|| format!("no addresses found for {}:{}", host, port))
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
@@ -142,15 +157,11 @@ async fn main() -> Result<()> {
     for addr in &cfg.server.listen {
         match addr {
             ListenAddr::Tcp { host, port } => {
-                let port_num = match port {
-                    Port::Number(n) => *n,
-                    Port::Service(name) => {
-                        anyhow::bail!("service name resolution not yet implemented: '{}'", name);
-                    }
+                let port_str = match port {
+                    Port::Number(n) => n.to_string(),
+                    Port::Service(name) => name.clone(),
                 };
-                let socket_addr: std::net::SocketAddr = format!("{}:{}", host, port_num)
-                    .parse()
-                    .with_context(|| format!("invalid listen address: {}:{}", host, port_num))?;
+                let socket_addr = resolve_tcp(host, &port_str)?;
 
                 tracing::info!("listening on tcp://{}", socket_addr);
 
