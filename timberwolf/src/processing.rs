@@ -554,20 +554,43 @@ fn handle_tx(
         }
     };
 
-    // L2 encode: currently only HDLC. FX.25 and IL2P TX would go here.
-    let mut hdlc_buf = [0u8; 8192];
-    let encoded_len = match hdlc_encode(&req.payload, &mut hdlc_buf) {
-        Ok(len) => len,
-        Err(e) => {
+    // L2 encode based on framing type.
+    let encoded_bytes = match req.framing {
+        config::Framing::Hdlc => {
+            let mut buf = [0u8; 8192];
+            match hdlc_encode(&req.payload, &mut buf) {
+                Ok(len) => buf[..len].to_vec(),
+                Err(e) => {
+                    let _ = req
+                        .reply
+                        .send(TxResult::Error(format!("HDLC encode: {}", e)));
+                    return;
+                }
+            }
+        }
+        config::Framing::Fx25 => {
             let _ = req
                 .reply
-                .send(TxResult::Error(format!("HDLC encode: {}", e)));
+                .send(TxResult::Error("FX.25 TX not yet implemented".into()));
+            return;
+        }
+        config::Framing::Il2p => {
+            let _ = req
+                .reply
+                .send(TxResult::Error("IL2P TX not yet implemented".into()));
+            return;
+        }
+        config::Framing::Ieee802154 => {
+            let _ = req
+                .reply
+                .send(TxResult::Error("802.15.4 TX not yet implemented".into()));
             return;
         }
     };
 
-    // Convert HDLC bytes to bits.
-    let mut bits = Vec::with_capacity(TX_PREAMBLE_FLAGS * 8 + encoded_len * 8 + TX_TAIL_FLAGS * 8);
+    // Convert encoded bytes to bits.
+    let mut bits =
+        Vec::with_capacity(TX_PREAMBLE_FLAGS * 8 + encoded_bytes.len() * 8 + TX_TAIL_FLAGS * 8);
 
     // Preamble: flag bytes (0x7E).
     for _ in 0..TX_PREAMBLE_FLAGS {
@@ -577,7 +600,7 @@ fn handle_tx(
     }
 
     // Frame data.
-    for &byte in &hdlc_buf[..encoded_len] {
+    for &byte in &encoded_bytes {
         for bit_idx in (0..8).rev() {
             bits.push((byte >> bit_idx) & 1 != 0);
         }
