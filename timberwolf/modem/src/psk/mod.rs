@@ -12,7 +12,9 @@
 
 pub mod constellation;
 pub mod costas;
+pub mod dsss;
 pub mod gardner;
+pub mod viterbi;
 
 use crate::g3ruh::rrc_filter::RrcFilter;
 use crate::iq::{Iq, iq};

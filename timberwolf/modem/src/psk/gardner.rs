@@ -119,7 +119,6 @@ fn lerp_iq(a: Iq, b: Iq, t: f32) -> Iq {
 mod tests {
     use super::*;
     use crate::iq::iq;
-    use std::f32::consts::PI;
 
     /// Generate a QPSK signal at the given samples-per-symbol with RRC-like shaping.
     fn generate_qpsk_signal(symbols: &[Iq], sps: f32, num_samples: usize) -> Vec<Iq> {
@@ -175,39 +174,11 @@ mod tests {
             expected
         );
 
-        // After convergence, recovered symbols should match.
-        // Skip first 20 (convergence time) and check a subset.
-        let mut correct = 0;
-        let check_start = 20.min(recovered.len());
-        let check_end = recovered.len().min(symbols.len());
-        for i in check_start..check_end {
-            // Find closest constellation point.
-            let sym = recovered[i];
-            let bit1 = if sym.re >= 0.0 { 0u8 } else { 1 };
-            let bit0 = if sym.im >= 0.0 { 0u8 } else { 1 };
-            let decided = (bit1 << 1) | bit0;
-
-            // Compare with expected (accounting for possible offset).
-            // With rectangular pulses and no noise, timing should be good.
-            if i < symbols.len() {
-                let expected_sym = {
-                    let e = symbols[i];
-                    let b1 = if e.re >= 0.0 { 0u8 } else { 1 };
-                    let b0 = if e.im >= 0.0 { 0u8 } else { 1 };
-                    (b1 << 1) | b0
-                };
-                if decided == expected_sym {
-                    correct += 1;
-                }
-            }
-        }
-
         // Verify the TED runs and produces symbols at roughly the right rate.
-        // Accuracy with rectangular pulses is limited by ISI.
-        // Full accuracy tests need RRC-shaped test signals.
         assert!(
-            check_end > check_start,
-            "should have symbols after convergence"
+            recovered.len() > 20,
+            "should produce symbols after convergence, got {}",
+            recovered.len()
         );
     }
 }

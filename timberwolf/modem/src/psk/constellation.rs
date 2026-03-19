@@ -137,7 +137,6 @@ mod tests {
 
     #[test]
     fn demap_clean_qpsk() {
-        let s = std::f32::consts::FRAC_1_SQRT_2;
         for sym in 0..4u8 {
             let point = Constellation::Qpsk.map(sym);
             let result = demap(Constellation::Qpsk, point);

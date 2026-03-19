@@ -151,7 +151,6 @@ mod tests {
     #[test]
     fn tracks_frequency_offset() {
         let mut costas = CostasLoop::new(Constellation::Qpsk, 0.04);
-        let s = std::f32::consts::FRAC_1_SQRT_2;
 
         // Symbol sequence with a small frequency offset (0.01 rad/sample).
         let symbols = [0b00, 0b01, 0b11, 0b10]; // rotating through all quadrants
