@@ -326,29 +326,9 @@ fn parse_modulations(channel_children: &KdlDocument) -> Result<Vec<ModulationCon
         .get("modulation")
         .context("missing 'modulation' block")?;
 
-    // Backwards compat: if modulation has arguments (old style), parse as simple strings.
-    let args: Vec<&str> = mod_node
-        .entries()
-        .iter()
-        .filter(|e| e.name().is_none())
-        .filter_map(|e| e.value().as_string())
-        .collect();
-
-    if !args.is_empty() {
-        return args
-            .into_iter()
-            .map(|s| match s {
-                "afsk1200" => Ok(ModulationConfig::Afsk1200),
-                "g3ruh9600" => Ok(ModulationConfig::G3ruh9600),
-                other => bail!("unknown modulation: '{}'", other),
-            })
-            .collect();
-    }
-
-    // Block style: children are modulation types.
     let children = mod_node
         .children()
-        .context("'modulation' must have arguments or a body")?;
+        .context("'modulation' must have a body")?;
 
     let mut mods = Vec::new();
     for child in children.nodes() {
@@ -453,7 +433,7 @@ server {
 channel "vhf" {
     device "hw:1,0"
     sample-rate 44100
-    modulation "afsk1200"
+    modulation { afsk1200 }
     framing "hdlc"
 }
 "#;
@@ -469,14 +449,14 @@ server {
 channel "vhf" {
     device "hw:1,0"
     sample-rate 44100
-    modulation "afsk1200"
+    modulation { afsk1200 }
     framing "hdlc" "fx25" "il2p"
 }
 
 channel "uhf" {
     device "hw:2,0"
     sample-rate 48000
-    modulation "g3ruh9600"
+    modulation { g3ruh9600 }
     framing "hdlc" "il2p"
 }
 "#;
@@ -554,7 +534,7 @@ server {
 channel "test" {
     device "default"
     sample-rate 44100
-    modulation "afsk1200"
+    modulation { afsk1200 }
     framing "hdlc"
 }
 "#;
@@ -577,7 +557,7 @@ server {
 channel "test" {
     device "default"
     sample-rate 44100
-    modulation "afsk1200"
+    modulation { afsk1200 }
     framing "hdlc"
 }
 "#;
@@ -597,7 +577,7 @@ channel "test" {
 channel "test" {
     device "default"
     sample-rate 44100
-    modulation "afsk1200"
+    modulation { afsk1200 }
     framing "hdlc"
 }
 "#;
@@ -615,7 +595,7 @@ server {
 channel "test" {
     device "default"
     sample-rate 44100
-    modulation "afsk1200"
+    modulation { afsk1200 }
     framing "hdlc"
 }
 "#;
@@ -647,7 +627,7 @@ server {
 channel "test" {
     device "default"
     sample-rate 44100
-    modulation "fsk300"
+    modulation { fsk300 }
     framing "hdlc"
 }
 "#;
@@ -667,7 +647,7 @@ server {
 channel "test" {
     device "default"
     sample-rate 44100
-    modulation "afsk1200"
+    modulation { afsk1200 }
     framing "scramble"
 }
 "#;
@@ -691,7 +671,7 @@ server {
 channel "test" {
     device "default"
     sample-rate 44100
-    modulation "afsk1200"
+    modulation { afsk1200 }
     framing "hdlc"
 }
 "#;
@@ -718,7 +698,7 @@ server {
 channel "test" {
     device "default"
     sample-rate 44100
-    modulation "afsk1200"
+    modulation { afsk1200 }
     framing "hdlc"
 }
 "#;
@@ -743,7 +723,7 @@ server {
 channel "test" {
     device "default"
     sample-rate 44100
-    modulation "afsk1200"
+    modulation { afsk1200 }
     framing "hdlc"
 }
 "#;
@@ -763,7 +743,7 @@ server {
 channel "test" {
     device "default"
     sample-rate 44100
-    modulation "afsk1200"
+    modulation { afsk1200 }
     framing "hdlc"
 }
 "#;
@@ -883,7 +863,7 @@ server {
 }
 channel "test" {
     sample-rate 44100
-    modulation "afsk1200"
+    modulation { afsk1200 }
     framing "hdlc"
 }
 "#;

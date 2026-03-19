@@ -27,7 +27,9 @@ server {
 channel "vhf" {
     device "default"
     sample-rate 44100
-    modulation "afsk1200"
+    modulation {
+        afsk1200
+    }
     framing "hdlc" "fx25" "il2p"
 }
 
@@ -35,6 +37,23 @@ channel "vhf" {
 // channel "uhf" {
 //     device "hw:2,0"
 //     sample-rate 48000
-//     modulation "g3ruh9600"
+//     modulation {
+//         g3ruh9600
+//     }
 //     framing "hdlc" "il2p"
+// }
+
+// PSK channel: QPSK at 16 kbaud with Viterbi FEC via sound card.
+// channel "psk" {
+//     device "hw:1,0"
+//     sample-rate 48000
+//     modulation {
+//         qpsk {
+//             symbol-rate 16000
+//             rrc-alpha 0.25
+//             fec "viterbi-k7"
+//             baseband "carrier" 1700
+//         }
+//     }
+//     framing "hdlc"
 // }
