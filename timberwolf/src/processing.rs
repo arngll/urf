@@ -9,6 +9,7 @@
 //! conditioning stages, deduplicating decoded frames across all paths.
 
 use std::collections::HashSet;
+use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -275,9 +276,10 @@ fn run_afsk_pipeline(
     let mut audio_buf = [0.0f32; CHUNK_SIZE];
 
     loop {
-        // Check for pending TX requests (non-blocking).
-        if let Ok(req) = tx_rx.try_recv() {
-            handle_tx(req, &mut afsk_tx_enc, &mut audio_out, &mut ptt);
+        match tx_rx.try_recv() {
+            Ok(req) => handle_tx(req, &mut afsk_tx_enc, &mut audio_out, &mut ptt),
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => break,
         }
 
         let n = audio_in.read(&mut audio_buf);
@@ -423,9 +425,10 @@ fn run_g3ruh(
     let mut audio_buf = [0.0f32; CHUNK_SIZE];
 
     loop {
-        // Check for pending TX requests (non-blocking).
-        if let Ok(req) = tx_rx.try_recv() {
-            handle_tx(req, &mut g3ruh_tx_enc, &mut audio_out, &mut ptt);
+        match tx_rx.try_recv() {
+            Ok(req) => handle_tx(req, &mut g3ruh_tx_enc, &mut audio_out, &mut ptt),
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => break,
         }
 
         let n = audio_in.read(&mut audio_buf);
@@ -716,15 +719,16 @@ fn run_psk(
     );
 
     loop {
-        // Check for pending TX requests.
-        if let Ok(req) = tx_rx.try_recv() {
-            handle_psk_tx(
+        match tx_rx.try_recv() {
+            Ok(req) => handle_psk_tx(
                 req,
                 &mut psk_tx_enc,
                 &mut tx_iq_adapter,
                 &mut audio_out,
                 &mut ptt,
-            );
+            ),
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => break,
         }
 
         let n = audio_in.read(&mut audio_buf);

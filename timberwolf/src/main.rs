@@ -148,6 +148,9 @@ async fn main() -> Result<()> {
     // TX senders per channel — gRPC Transmit routes requests here.
     let mut tx_senders: service::TxSenderMap = HashMap::new();
 
+    // Processing thread join handles for clean shutdown.
+    let mut thread_handles: Vec<std::thread::JoinHandle<()>> = Vec::new();
+
     // Open audio devices and spawn processing threads.
     let backend = CpalBackend::new();
     for ch in &cfg.channels {
@@ -222,7 +225,7 @@ async fn main() -> Result<()> {
                 "starting processing thread",
             );
 
-            std::thread::Builder::new()
+            let handle = std::thread::Builder::new()
                 .name(format!("{}-{:?}", channel_id, modulation))
                 .spawn(move || {
                     processing::run_channel(
@@ -239,6 +242,7 @@ async fn main() -> Result<()> {
                     );
                 })
                 .with_context(|| format!("spawning thread for channel '{}'", ch.id))?;
+            thread_handles.push(handle);
         }
     }
 
@@ -312,7 +316,67 @@ async fn main() -> Result<()> {
         anyhow::bail!("no listen addresses configured");
     }
 
-    // If any server task exits, shut down.
-    let (result, _, _) = futures::future::select_all(futures).await;
-    result.context("server task panicked")?
+    // Wait for shutdown signal or server exit.
+    // SIGHUP triggers config reload without shutting down.
+    let config_path = args.config.clone();
+    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("failed to register SIGTERM handler");
+    let mut sighup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
+        .expect("failed to register SIGHUP handler");
+
+    loop {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {
+                tracing::info!("received SIGINT, shutting down");
+                break;
+            }
+            _ = sigterm.recv() => {
+                tracing::info!("received SIGTERM, shutting down");
+                break;
+            }
+            _ = sighup.recv() => {
+                tracing::info!("received SIGHUP, reloading config");
+                match std::fs::read_to_string(&config_path)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|text| DaemonConfig::parse(&text))
+                {
+                    Ok(new_cfg) => {
+                        tracing::info!(
+                            channels = new_cfg.channels.len(),
+                            listeners = new_cfg.server.listen.len(),
+                            "config reloaded successfully (changes take effect on restart)"
+                        );
+                    }
+                    Err(e) => {
+                        tracing::error!("config reload failed: {:#}", e);
+                    }
+                }
+                // Continue running — SIGHUP doesn't shut down.
+            }
+            (result, _, _) = futures::future::select_all(&mut futures) => {
+                if let Err(e) = result {
+                    tracing::error!("server task failed: {:?}", e);
+                }
+                break;
+            }
+        }
+    }
+
+    tracing::info!("timberwolf shutting down");
+
+    // Drop TX senders — processing threads will see Disconnected and exit.
+    drop(tx_senders);
+
+    // Join processing threads.
+    for handle in thread_handles {
+        let name = handle.thread().name().unwrap_or("unnamed").to_string();
+        if let Err(e) = handle.join() {
+            tracing::error!(thread = %name, "processing thread panicked: {:?}", e);
+        } else {
+            tracing::debug!(thread = %name, "processing thread exited");
+        }
+    }
+
+    tracing::info!("shutdown complete");
+    Ok(())
 }
