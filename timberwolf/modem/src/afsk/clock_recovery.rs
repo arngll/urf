@@ -67,13 +67,13 @@ impl ClockRecovery {
 mod tests {
     use super::*;
 
-    const DEFAULT_PHASE_CORRECTION: f32 = 0.75;
+    const TEST_PHASE_CORRECTION: f32 = 0.75;
     const SAMPLE_RATE: f32 = 48000.0;
     const BAUD_RATE: f32 = 1200.0;
 
     /// Convenience constructor for tests using default phase correction.
     fn new_clock(sample_rate: f32, baud_rate: f32) -> ClockRecovery {
-        ClockRecovery::with_correction(sample_rate, baud_rate, DEFAULT_PHASE_CORRECTION)
+        ClockRecovery::with_correction(sample_rate, baud_rate, TEST_PHASE_CORRECTION)
     }
 
     #[test]
