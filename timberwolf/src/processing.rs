@@ -32,6 +32,8 @@ use twmodem::psk::OqpskDemodBuilder;
 use twmodem::psk::dsss;
 use twmodem::psk::viterbi::ViterbiDecoder;
 
+use twl2::DecodedFrame;
+
 use crate::config;
 use crate::proto;
 use crate::telemetry::ChannelTelemetry;
@@ -288,6 +290,9 @@ fn run_afsk_pipeline(
                                 proto::Framing::Hdlc,
                                 proto::Modulation::Afsk1200,
                                 frame,
+                                0,
+                                telemetry.signal_rms,
+                                telemetry.noise_rms,
                                 timestamp_ns,
                                 &frame_tx,
                                 &mut recent_frames,
@@ -312,13 +317,17 @@ fn run_afsk_pipeline(
                             telemetry.record_frame(
                                 config::Framing::Fx25,
                                 config::Modulation::Afsk1200,
-                                0,
+                                frame.rs_corrections(),
                             );
+                            let rs = frame.rs_corrections();
                             emit_frame(
                                 &channel_id,
                                 proto::Framing::Fx25,
                                 proto::Modulation::Afsk1200,
-                                frame,
+                                frame.data,
+                                rs,
+                                telemetry.signal_rms,
+                                telemetry.noise_rms,
                                 timestamp_ns,
                                 &frame_tx,
                                 &mut recent_frames,
@@ -342,13 +351,16 @@ fn run_afsk_pipeline(
                             telemetry.record_frame(
                                 config::Framing::Il2p,
                                 config::Modulation::Afsk1200,
-                                0,
+                                frame.rs_corrections,
                             );
                             emit_frame(
                                 &channel_id,
                                 proto::Framing::Il2p,
                                 proto::Modulation::Afsk1200,
                                 frame.data,
+                                frame.rs_corrections,
+                                telemetry.signal_rms,
+                                telemetry.noise_rms,
                                 timestamp_ns,
                                 &frame_tx,
                                 &mut recent_frames,
@@ -428,6 +440,9 @@ fn run_g3ruh(
                             proto::Framing::Hdlc,
                             proto::Modulation::G3ruh9600,
                             frame,
+                            0,
+                            telemetry.signal_rms,
+                            telemetry.noise_rms,
                             timestamp_ns,
                             &frame_tx,
                             &mut recent_frames,
@@ -446,12 +461,20 @@ fn run_g3ruh(
             if let Some(ref mut f) = pd.fx25 {
                 match f.push_bit(nrzi_bit) {
                     Ok(Some(frame)) => {
-                        telemetry.record_frame(config::Framing::Fx25, modulation, 0);
+                        telemetry.record_frame(
+                            config::Framing::Fx25,
+                            modulation,
+                            frame.rs_corrections(),
+                        );
+                        let rs = frame.rs_corrections();
                         emit_frame(
                             &channel_id,
                             proto::Framing::Fx25,
                             proto::Modulation::G3ruh9600,
-                            frame,
+                            frame.data,
+                            rs,
+                            telemetry.signal_rms,
+                            telemetry.noise_rms,
                             timestamp_ns,
                             &frame_tx,
                             &mut recent_frames,
@@ -469,12 +492,19 @@ fn run_g3ruh(
             if let Some(ref mut i) = pd.il2p {
                 match i.push_bit(sym) {
                     Ok(Some(frame)) => {
-                        telemetry.record_frame(config::Framing::Il2p, modulation, 0);
+                        telemetry.record_frame(
+                            config::Framing::Il2p,
+                            modulation,
+                            frame.rs_corrections,
+                        );
                         emit_frame(
                             &channel_id,
                             proto::Framing::Il2p,
                             proto::Modulation::G3ruh9600,
                             frame.data,
+                            frame.rs_corrections,
+                            telemetry.signal_rms,
+                            telemetry.noise_rms,
                             timestamp_ns,
                             &frame_tx,
                             &mut recent_frames,
@@ -652,6 +682,9 @@ fn run_psk(
                             proto::Framing::Hdlc,
                             proto_mod,
                             frame,
+                            0,
+                            telemetry.signal_rms,
+                            telemetry.noise_rms,
                             timestamp_ns,
                             &frame_tx,
                             &mut recent_frames,
@@ -670,12 +703,20 @@ fn run_psk(
             if let Some(ref mut f) = pd.fx25 {
                 match f.push_bit(bit) {
                     Ok(Some(frame)) => {
-                        telemetry.record_frame(config::Framing::Fx25, mod_type, 0);
+                        telemetry.record_frame(
+                            config::Framing::Fx25,
+                            mod_type,
+                            frame.rs_corrections(),
+                        );
+                        let rs = frame.rs_corrections();
                         emit_frame(
                             &channel_id,
                             proto::Framing::Fx25,
                             proto_mod,
-                            frame,
+                            frame.data,
+                            rs,
+                            telemetry.signal_rms,
+                            telemetry.noise_rms,
                             timestamp_ns,
                             &frame_tx,
                             &mut recent_frames,
@@ -693,12 +734,19 @@ fn run_psk(
             if let Some(ref mut i) = pd.il2p {
                 match i.push_bit(bit) {
                     Ok(Some(frame)) => {
-                        telemetry.record_frame(config::Framing::Il2p, mod_type, 0);
+                        telemetry.record_frame(
+                            config::Framing::Il2p,
+                            mod_type,
+                            frame.rs_corrections,
+                        );
                         emit_frame(
                             &channel_id,
                             proto::Framing::Il2p,
                             proto_mod,
                             frame.data,
+                            frame.rs_corrections,
+                            telemetry.signal_rms,
+                            telemetry.noise_rms,
                             timestamp_ns,
                             &frame_tx,
                             &mut recent_frames,
@@ -750,6 +798,9 @@ fn run_psk(
                             proto::Framing::Ieee802154,
                             proto_mod,
                             frame,
+                            0,
+                            telemetry.signal_rms,
+                            telemetry.noise_rms,
                             timestamp_ns,
                             &frame_tx,
                             &mut recent_frames,
@@ -773,6 +824,9 @@ fn emit_frame(
     framing: proto::Framing,
     modulation: proto::Modulation,
     data: Bytes,
+    rs_corrections: usize,
+    signal_rms: f64,
+    noise_rms: f64,
     timestamp_ns: i64,
     frame_tx: &broadcast::Sender<proto::Frame>,
     recent: &mut HashSet<Vec<u8>>,
@@ -801,12 +855,28 @@ fn emit_frame(
     }
     *last_frame_ns = timestamp_ns;
 
+    // RS corrections OTel metric.
+    if rs_corrections > 0 {
+        crate::metrics::record_rs_corrections(channel_id, rs_corrections as u64);
+    }
+
+    let snr_db = if noise_rms > 0.0 {
+        20.0 * (signal_rms / noise_rms).log10()
+    } else {
+        0.0
+    };
+
     let _ = frame_tx.send(proto::Frame {
         channel: channel_id.into(),
         framing: framing.into(),
         modulation: modulation.into(),
         payload: data.to_vec(),
-        signal: None,
+        signal: Some(proto::SignalReport {
+            level: signal_rms as f32,
+            noise_floor: noise_rms as f32,
+            snr_db: snr_db as f32,
+            rs_corrections: rs_corrections as i32,
+        }),
         timestamp_ns,
     });
 }

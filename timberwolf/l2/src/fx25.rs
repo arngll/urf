@@ -143,6 +143,24 @@ pub fn match_tag(value: u64) -> Option<&'static TagDef> {
         .find(|t| (t.value ^ value).count_ones() <= MAX_TAG_HAMMING_DISTANCE)
 }
 
+/// A decoded FX.25 frame.
+#[derive(Debug, Clone)]
+pub struct Fx25Frame {
+    /// The decoded AX.25 frame bytes.
+    pub data: Bytes,
+    /// Number of RS symbol errors corrected.
+    pub rs_corrections: usize,
+}
+
+impl crate::DecodedFrame for Fx25Frame {
+    fn data(&self) -> &[u8] {
+        &self.data
+    }
+    fn rs_corrections(&self) -> usize {
+        self.rs_corrections
+    }
+}
+
 /// Errors from FX.25 decoding.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Fx25Error {
@@ -189,7 +207,7 @@ impl Fx25Decoder {
     /// Feed one bit. Returns a corrected AX.25 frame (as raw bytes
     /// including FCS) when a complete FX.25 block is received and
     /// RS decoding succeeds.
-    pub fn push_bit(&mut self, bit: bool) -> Result<Option<Bytes>, Fx25Error> {
+    pub fn push_bit(&mut self, bit: bool) -> Result<Option<Fx25Frame>, Fx25Error> {
         self.bit_count += 1;
 
         if let Some(ref mut state) = self.collecting {
@@ -232,7 +250,7 @@ impl Fx25Decoder {
     }
 
     /// RS decode a complete block, extract the AX.25 frame.
-    fn decode_block(&self, tag: &TagDef, block: &[u8]) -> Result<Option<Bytes>, Fx25Error> {
+    fn decode_block(&self, tag: &TagDef, block: &[u8]) -> Result<Option<Fx25Frame>, Fx25Error> {
         let nroots = tag.check_bytes;
         let k_full = 255 - nroots;
 
@@ -252,7 +270,8 @@ impl Fx25Decoder {
 
         // RS decode with our custom fcr=1 codec.
         let rs = crate::rs::RsCodec::fx25(nroots);
-        rs.decode(&mut codeword)
+        let corrections = rs
+            .decode(&mut codeword)
             .map_err(|_| Fx25Error::RsDecodeFailed)?;
 
         let corrected_data = &codeword[..tag.k_radio];
@@ -268,7 +287,10 @@ impl Fx25Decoder {
             return Err(Fx25Error::NoFrameFound);
         }
 
-        Ok(Some(Bytes::copy_from_slice(&corrected_data[..frame_len])))
+        Ok(Some(Fx25Frame {
+            data: Bytes::copy_from_slice(&corrected_data[..frame_len]),
+            rs_corrections: corrections,
+        }))
     }
 }
 

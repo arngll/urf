@@ -62,6 +62,17 @@ pub enum Il2pError {
 pub struct Il2pFrame {
     /// The decoded payload bytes (AX.25 frame content).
     pub data: Bytes,
+    /// Total RS symbol corrections across header and payload blocks.
+    pub rs_corrections: usize,
+}
+
+impl crate::DecodedFrame for Il2pFrame {
+    fn data(&self) -> &[u8] {
+        &self.data
+    }
+    fn rs_corrections(&self) -> usize {
+        self.rs_corrections
+    }
 }
 
 /// IL2P TX scrambler: LFSR x^9 + x^4 + 1, Galois configuration.
@@ -388,7 +399,10 @@ impl Il2pDecoder {
         if info.payload_byte_count == 0 {
             // Header-only frame (no payload).
             self.state = DecoderState::Hunting;
-            return Ok(Some(Il2pFrame { data: Bytes::new() }));
+            return Ok(Some(Il2pFrame {
+                data: Bytes::new(),
+                rs_corrections: 0,
+            }));
         }
 
         let layout = BlockLayout::compute(info.payload_byte_count)
@@ -418,6 +432,7 @@ impl Il2pDecoder {
         let k_full = 255 - PAYLOAD_NROOTS; // 239
 
         let mut payload = Vec::with_capacity(info.payload_byte_count);
+        let mut total_corrections: usize = 0;
         let mut offset = 0;
 
         // Process large blocks first, then small blocks.
@@ -437,8 +452,10 @@ impl Il2pDecoder {
             codeword[pad..k_full].copy_from_slice(&block_wire[..data_size]);
             codeword[k_full..].copy_from_slice(&block_wire[data_size..]);
 
-            rs.decode(&mut codeword)
+            let block_corrections = rs
+                .decode(&mut codeword)
                 .map_err(|_| Il2pError::PayloadRsFailed { block: block_idx })?;
+            total_corrections += block_corrections;
 
             // THEN descramble the corrected data.
             let mut descrambled = vec![0u8; data_size];
@@ -448,6 +465,7 @@ impl Il2pDecoder {
 
         Ok(Some(Il2pFrame {
             data: Bytes::from(payload),
+            rs_corrections: total_corrections,
         }))
     }
 }
