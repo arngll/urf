@@ -11,6 +11,7 @@ mod ptt;
 mod service;
 pub(crate) mod signal_meter;
 mod telemetry;
+pub(crate) mod tx;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -163,11 +164,30 @@ async fn main() -> Result<()> {
                 )
                 .map_err(|e| anyhow::anyhow!("channel '{}': {}", ch.id, e))?;
 
+            // Audio output for TX (optional — may not be available).
+            let audio_out = backend
+                .open_output(
+                    &ch.device,
+                    &StreamConfig {
+                        sample_rate: ch.sample_rate,
+                        channels: 1,
+                    },
+                )
+                .ok()
+                .map(|o| o as Box<dyn twaudio::backend::AudioOutput>);
+
+            // TX request channel and PTT.
+            let (_tx_send, tx_recv) = std::sync::mpsc::channel::<tx::TxRequest>();
+            let ptt: Box<dyn ptt::Ptt> = Box::new(ptt::NoOpPtt);
+
+            // Store TX sender for gRPC routing.
+            // TODO: route Transmit RPC to the correct channel's tx_send.
+
             let channel_id = ch.id.clone();
             let modulation = modulation.clone();
             let framings = ch.framings.clone();
             let sample_rate = ch.sample_rate;
-            let tx = frame_tx.clone();
+            let frame_broadcast = frame_tx.clone();
             let telem = telem.clone();
 
             tracing::info!(
@@ -186,7 +206,10 @@ async fn main() -> Result<()> {
                         framings,
                         sample_rate,
                         audio_in,
-                        tx,
+                        audio_out,
+                        ptt,
+                        tx_recv,
+                        frame_broadcast,
                         telem,
                     );
                 })
