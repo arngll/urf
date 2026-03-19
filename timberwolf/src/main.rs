@@ -158,12 +158,22 @@ async fn main() -> Result<()> {
             .clone();
 
         for modulation in &ch.modulations {
+            // PSK direct baseband needs stereo (I/Q on two channels).
+            let audio_channels = match modulation {
+                config::ModulationConfig::Qpsk(p) | config::ModulationConfig::Oqpsk(p)
+                    if matches!(p.baseband, config::BasebandMode::Direct) =>
+                {
+                    2
+                }
+                _ => 1,
+            };
+
             let audio_in = backend
                 .open_input(
                     &ch.device,
                     &StreamConfig {
                         sample_rate: ch.sample_rate,
-                        channels: 1,
+                        channels: audio_channels,
                     },
                 )
                 .map_err(|e| anyhow::anyhow!("channel '{}': {}", ch.id, e))?;
@@ -174,7 +184,7 @@ async fn main() -> Result<()> {
                     &ch.device,
                     &StreamConfig {
                         sample_rate: ch.sample_rate,
-                        channels: 1,
+                        channels: audio_channels,
                     },
                 )
                 .ok()

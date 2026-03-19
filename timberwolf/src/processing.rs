@@ -16,6 +16,7 @@ use bytes::Bytes;
 use tokio::sync::broadcast;
 
 use twaudio::backend::{AudioInput, AudioOutput};
+use twaudio::iq_adapter::{IqAdapter, IqMode};
 use twl2::fx25::Fx25Decoder;
 use twl2::hdlc::HdlcDecoder;
 use twl2::hdlc_encode::hdlc_encode;
@@ -24,8 +25,10 @@ use twmodem::afsk::tx::Afsk1200Tx;
 use twmodem::g3ruh::G3ruh9600Demod;
 use twmodem::g3ruh::descrambler::G3ruhDescrambler;
 use twmodem::g3ruh::tx::G3ruh9600Tx;
+use twmodem::iq::Iq;
 use twmodem::nrzi::NrziDecoder;
 use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, Pipeline, TimingSpec};
+use twmodem::psk::OqpskDemodBuilder;
 
 use crate::config;
 use crate::proto;
@@ -210,10 +213,22 @@ pub fn run_channel(
                 shared_telemetry,
             );
         }
-        config::ModulationConfig::Qpsk(_) | config::ModulationConfig::Oqpsk(_) => {
-            tracing::warn!(
-                channel = %channel_id,
-                "PSK processing not yet wired into daemon — RX only via O-QPSK demod crate"
+        config::ModulationConfig::Qpsk(ref psk) | config::ModulationConfig::Oqpsk(ref psk) => {
+            let q_offset = match &modulation {
+                config::ModulationConfig::Oqpsk(_) => 0.5,
+                _ => 0.0,
+            };
+            run_psk(
+                channel_id,
+                framings,
+                sample_rate,
+                psk.clone(),
+                q_offset,
+                modulation.modulation_type(),
+                audio_in,
+                tx_rx,
+                frame_tx,
+                shared_telemetry,
             );
         }
     }
@@ -601,6 +616,164 @@ fn handle_tx(
 }
 
 /// Emit a frame to the broadcast channel, deduplicating by content.
+/// PSK (QPSK/O-QPSK) processing with I/Q adapter.
+#[allow(clippy::too_many_arguments)]
+fn run_psk(
+    channel_id: String,
+    framings: Vec<config::Framing>,
+    sample_rate: u32,
+    psk_config: config::PskConfig,
+    q_offset: f32,
+    mod_type: config::Modulation,
+    mut audio_in: Box<dyn AudioInput>,
+    tx_rx: std::sync::mpsc::Receiver<TxRequest>,
+    frame_tx: broadcast::Sender<proto::Frame>,
+    shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
+) {
+    let start_time = Instant::now();
+    let sr = sample_rate as f32;
+
+    // I/Q adapter: converts real audio to complex baseband.
+    let iq_mode = match &psk_config.baseband {
+        config::BasebandMode::Direct => IqMode::Direct,
+        config::BasebandMode::Carrier { carrier_hz } => IqMode::Carrier {
+            carrier_hz: *carrier_hz,
+        },
+    };
+    let is_stereo = matches!(iq_mode, IqMode::Direct);
+    let mut iq_adapter = IqAdapter::new(iq_mode, sr);
+
+    // O-QPSK/QPSK demodulator.
+    let mut demod = OqpskDemodBuilder::new(psk_config.symbol_rate, sr)
+        .q_offset(q_offset)
+        .rrc_alpha(psk_config.rrc_alpha)
+        .build();
+
+    let proto_mod = proto_modulation(mod_type);
+
+    // L2 decoders (single path for PSK).
+    let mut pd = PathDecoders::new(&framings);
+    let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
+    let mut recent_frames: HashSet<Vec<u8>> = HashSet::new();
+
+    // Audio buffer: stereo needs 2x samples for the same number of I/Q samples.
+    let audio_chunk = if is_stereo {
+        CHUNK_SIZE * 2
+    } else {
+        CHUNK_SIZE
+    };
+    let mut audio_buf = vec![0.0f32; audio_chunk];
+    let mut iq_buf = vec![Iq::default(); CHUNK_SIZE];
+
+    loop {
+        // Check for pending TX requests.
+        if let Ok(req) = tx_rx.try_recv() {
+            // PSK TX not yet implemented — reject.
+            let _ = req
+                .reply
+                .send(TxResult::Error("PSK TX not yet implemented".into()));
+        }
+
+        let n = audio_in.read(&mut audio_buf);
+        if n == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            continue;
+        }
+
+        // Convert real audio to complex baseband.
+        let num_iq = iq_adapter.to_iq(&audio_buf[..n], &mut iq_buf);
+        let iq_samples = &iq_buf[..num_iq];
+
+        // Signal meter on the raw audio (before I/Q conversion).
+        signal_meter.process(&audio_buf[..n]);
+
+        // Demodulate.
+        let soft_symbols = demod.process(iq_samples);
+
+        let mut telemetry = shared_telemetry.lock().unwrap();
+        let sig = signal_meter.snapshot();
+        telemetry.signal_rms = sig.signal_rms;
+        telemetry.noise_rms = sig.noise_rms;
+        telemetry.occupancy = sig.occupancy;
+
+        let timestamp_ns = start_time.elapsed().as_nanos() as i64;
+
+        // Feed hard-decision bits to L2 decoders.
+        for sym in soft_symbols {
+            for b in 0..sym.num_bits {
+                let bit = (sym.bits >> (sym.num_bits - 1 - b)) & 1 != 0;
+
+                // HDLC.
+                if let Some(ref mut h) = pd.hdlc {
+                    match h.push_bit(bit, &mut pd.hdlc_buf) {
+                        Ok(Some(frame)) => {
+                            telemetry.record_frame(config::Framing::Hdlc, mod_type, 0);
+                            emit_frame(
+                                &channel_id,
+                                proto::Framing::Hdlc,
+                                proto_mod,
+                                frame,
+                                timestamp_ns,
+                                &frame_tx,
+                                &mut recent_frames,
+                            );
+                        }
+                        Ok(None) => {}
+                        Err(_) => {
+                            telemetry.record_failure(config::Framing::Hdlc, mod_type);
+                            *h = HdlcDecoder::new();
+                        }
+                    }
+                }
+
+                // FX.25.
+                if let Some(ref mut f) = pd.fx25 {
+                    match f.push_bit(bit) {
+                        Ok(Some(frame)) => {
+                            telemetry.record_frame(config::Framing::Fx25, mod_type, 0);
+                            emit_frame(
+                                &channel_id,
+                                proto::Framing::Fx25,
+                                proto_mod,
+                                frame,
+                                timestamp_ns,
+                                &frame_tx,
+                                &mut recent_frames,
+                            );
+                        }
+                        Ok(None) => {}
+                        Err(_) => {
+                            telemetry.record_failure(config::Framing::Fx25, mod_type);
+                        }
+                    }
+                }
+
+                // IL2P.
+                if let Some(ref mut i) = pd.il2p {
+                    match i.push_bit(bit) {
+                        Ok(Some(frame)) => {
+                            telemetry.record_frame(config::Framing::Il2p, mod_type, 0);
+                            emit_frame(
+                                &channel_id,
+                                proto::Framing::Il2p,
+                                proto_mod,
+                                frame.data,
+                                timestamp_ns,
+                                &frame_tx,
+                                &mut recent_frames,
+                            );
+                        }
+                        Ok(None) => {}
+                        Err(_) => {
+                            telemetry.record_failure(config::Framing::Il2p, mod_type);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn emit_frame(
     channel_id: &str,
     framing: proto::Framing,
