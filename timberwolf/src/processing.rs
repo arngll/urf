@@ -4,6 +4,9 @@
 //! Each channel runs a dedicated OS thread (not async) that reads
 //! audio samples, runs the modem demodulator, fans out to L2 decoders,
 //! and sends decoded frames to the broadcast channel.
+//!
+//! AFSK uses pipeline diversity: multiple demod paths with shared
+//! conditioning stages, deduplicating decoded frames across all paths.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -16,10 +19,10 @@ use twaudio::backend::AudioInput;
 use twl2::fx25::Fx25Decoder;
 use twl2::hdlc::HdlcDecoder;
 use twl2::il2p::Il2pDecoder;
-use twmodem::afsk::Afsk1200Demod;
 use twmodem::g3ruh::G3ruh9600Demod;
 use twmodem::g3ruh::descrambler::G3ruhDescrambler;
 use twmodem::nrzi::NrziDecoder;
+use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, Pipeline, TimingSpec};
 
 use crate::config;
 use crate::proto;
@@ -36,27 +39,112 @@ fn proto_modulation(m: config::Modulation) -> proto::Modulation {
     }
 }
 
-/// Map config framing to proto framing.
-fn proto_framing(f: config::Framing) -> proto::Framing {
-    match f {
-        config::Framing::Hdlc => proto::Framing::Hdlc,
-        config::Framing::Fx25 => proto::Framing::Fx25,
-        config::Framing::Il2p => proto::Framing::Il2p,
-        config::Framing::Ieee802154 => proto::Framing::Ieee802154,
-    }
+/// Build the standard AFSK diversity path specs for a given sample rate.
+///
+/// Six paths across two conditioning groups (flat, de-emphasized),
+/// three correlator widths, and varying phase corrections.  This is
+/// the set that produced 983/~1000 on WA8LMF Track 1.
+fn afsk_diversity_specs(sample_rate: f32) -> Vec<PathSpec> {
+    let window_default = (sample_rate / 1200.0) as usize;
+    let window_wide = ((sample_rate / 1200.0) * 1.5) as usize;
+    let window_long = ((sample_rate / 1200.0) * 1.25) as usize;
+
+    let flat = CondSpec {
+        dc_block: false,
+        agc: false,
+        pre_emphasis: false,
+    };
+    let deemph = CondSpec {
+        dc_block: false,
+        agc: false,
+        pre_emphasis: true,
+    };
+
+    vec![
+        // Flat conditioning, default correlator, two timing corrections.
+        PathSpec {
+            cond: flat.clone(),
+            corr: CorrSpec {
+                window_len: window_default,
+            },
+            timing: TimingSpec {
+                phase_correction: 0.07,
+            },
+        },
+        PathSpec {
+            cond: flat.clone(),
+            corr: CorrSpec {
+                window_len: window_default,
+            },
+            timing: TimingSpec {
+                phase_correction: 0.10,
+            },
+        },
+        // Flat, wide correlator.
+        PathSpec {
+            cond: flat.clone(),
+            corr: CorrSpec {
+                window_len: window_wide,
+            },
+            timing: TimingSpec {
+                phase_correction: 0.07,
+            },
+        },
+        // Flat, long correlator.
+        PathSpec {
+            cond: flat.clone(),
+            corr: CorrSpec {
+                window_len: window_long,
+            },
+            timing: TimingSpec {
+                phase_correction: 0.05,
+            },
+        },
+        // De-emphasized conditioning group.
+        PathSpec {
+            cond: deemph.clone(),
+            corr: CorrSpec {
+                window_len: window_default,
+            },
+            timing: TimingSpec {
+                phase_correction: 0.07,
+            },
+        },
+        PathSpec {
+            cond: deemph.clone(),
+            corr: CorrSpec {
+                window_len: window_long,
+            },
+            timing: TimingSpec {
+                phase_correction: 0.07,
+            },
+        },
+    ]
 }
 
-/// Demodulator abstraction — hides AFSK vs G3RUH behind a common interface.
-enum Demod {
-    Afsk(Afsk1200Demod),
-    G3ruh(G3ruh9600Demod),
+/// Per-path L2 decoder state.
+struct PathDecoders {
+    nrzi: NrziDecoder,
+    hdlc: Option<HdlcDecoder>,
+    fx25: Option<Fx25Decoder>,
+    il2p: Option<Il2pDecoder>,
+    hdlc_buf: [u8; HDLC_BUF_SIZE],
 }
 
-impl Demod {
-    fn process(&mut self, samples: &[f32]) -> Vec<bool> {
-        match self {
-            Demod::Afsk(d) => d.process(samples),
-            Demod::G3ruh(d) => d.process(samples),
+impl PathDecoders {
+    fn new(framings: &[config::Framing]) -> Self {
+        Self {
+            nrzi: NrziDecoder::new(),
+            hdlc: framings
+                .contains(&config::Framing::Hdlc)
+                .then(HdlcDecoder::new),
+            fx25: framings
+                .contains(&config::Framing::Fx25)
+                .then(Fx25Decoder::new),
+            il2p: framings
+                .contains(&config::Framing::Il2p)
+                .then(Il2pDecoder::new),
+            hdlc_buf: [0u8; HDLC_BUF_SIZE],
         }
     }
 }
@@ -70,49 +158,60 @@ pub fn run_channel(
     modulation: config::Modulation,
     framings: Vec<config::Framing>,
     sample_rate: u32,
+    audio_in: Box<dyn AudioInput>,
+    frame_tx: broadcast::Sender<proto::Frame>,
+    shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
+) {
+    match modulation {
+        config::Modulation::Afsk1200 => {
+            run_afsk_pipeline(
+                channel_id,
+                framings,
+                sample_rate,
+                audio_in,
+                frame_tx,
+                shared_telemetry,
+            );
+        }
+        config::Modulation::G3ruh9600 => {
+            run_g3ruh(
+                channel_id,
+                framings,
+                sample_rate,
+                audio_in,
+                frame_tx,
+                shared_telemetry,
+            );
+        }
+    }
+}
+
+/// AFSK processing with pipeline diversity.
+///
+/// Multiple demod paths share conditioning and correlator stages.
+/// Each path has its own NRZI decoder and L2 decoders.  Frames are
+/// deduplicated across all paths.
+fn run_afsk_pipeline(
+    channel_id: String,
+    framings: Vec<config::Framing>,
+    sample_rate: u32,
     mut audio_in: Box<dyn AudioInput>,
     frame_tx: broadcast::Sender<proto::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
 ) {
     let start_time = Instant::now();
-    let proto_mod = proto_modulation(modulation);
+    let sr = sample_rate as f32;
 
-    // Demodulator.
-    let mut demod = match modulation {
-        config::Modulation::Afsk1200 => Demod::Afsk(Afsk1200Demod::new(sample_rate as f32)),
-        config::Modulation::G3ruh9600 => Demod::G3ruh(G3ruh9600Demod::new(sample_rate as f32)),
-    };
+    let specs = afsk_diversity_specs(sr);
+    let mut pipeline = Pipeline::from_specs(&specs, sr);
+    let num_paths = pipeline.num_paths();
 
-    // NRZI decoder (AFSK and G3RUH both use NRZI; IL2P bypasses it).
-    let mut nrzi = NrziDecoder::new();
+    // Per-path L2 decoders.
+    let mut paths: Vec<PathDecoders> = (0..num_paths)
+        .map(|_| PathDecoders::new(&framings))
+        .collect();
 
-    // G3RUH descrambler (only for G3RUH modulation).
-    let mut descrambler = match modulation {
-        config::Modulation::G3ruh9600 => Some(G3ruhDescrambler::new()),
-        _ => None,
-    };
-
-    // L2 decoders.
-    let has_framing = |f: config::Framing| framings.contains(&f);
-
-    let mut hdlc = if has_framing(config::Framing::Hdlc) {
-        Some(HdlcDecoder::new())
-    } else {
-        None
-    };
-    let mut fx25 = if has_framing(config::Framing::Fx25) {
-        Some(Fx25Decoder::new())
-    } else {
-        None
-    };
-    let mut il2p = if has_framing(config::Framing::Il2p) {
-        Some(Il2pDecoder::new())
-    } else {
-        None
-    };
-
-    let mut hdlc_buf = [0u8; HDLC_BUF_SIZE];
-    let mut signal_meter = crate::signal_meter::SignalMeter::new(sample_rate as f32);
+    let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
     let mut recent_frames: HashSet<Vec<u8>> = HashSet::new();
     let mut audio_buf = [0.0f32; CHUNK_SIZE];
 
@@ -124,40 +223,169 @@ pub fn run_channel(
         }
 
         let samples = &audio_buf[..n];
-
-        // Update signal level measurement.
         signal_meter.process(samples);
 
-        let symbols = demod.process(samples);
+        let path_syms = pipeline.process(samples);
 
-        // Lock telemetry for this chunk.
         let mut telemetry = shared_telemetry.lock().unwrap();
         let sig = signal_meter.snapshot();
         telemetry.signal_rms = sig.signal_rms;
         telemetry.noise_rms = sig.noise_rms;
         telemetry.occupancy = sig.occupancy;
 
-        for sym in symbols {
-            // For G3RUH: descramble then NRZI decode.
-            // For AFSK: just NRZI decode.
-            let nrzi_bit = if let Some(ref mut ds) = descrambler {
-                let descrambled = ds.descramble_bit(sym);
-                nrzi.decode(descrambled)
-            } else {
-                nrzi.decode(sym)
-            };
+        let timestamp_ns = start_time.elapsed().as_nanos() as i64;
 
-            let timestamp_ns = start_time.elapsed().as_nanos() as i64;
+        for (path_idx, syms) in path_syms.iter().enumerate() {
+            let pd = &mut paths[path_idx];
+
+            for &sym in syms {
+                let nrzi_bit = pd.nrzi.decode(sym);
+
+                // HDLC.
+                if let Some(ref mut h) = pd.hdlc {
+                    match h.push_bit(nrzi_bit, &mut pd.hdlc_buf) {
+                        Ok(Some(frame)) => {
+                            telemetry.record_frame(
+                                config::Framing::Hdlc,
+                                config::Modulation::Afsk1200,
+                                0,
+                            );
+                            emit_frame(
+                                &channel_id,
+                                proto::Framing::Hdlc,
+                                proto::Modulation::Afsk1200,
+                                frame,
+                                timestamp_ns,
+                                &frame_tx,
+                                &mut recent_frames,
+                            );
+                        }
+                        Ok(None) => {}
+                        Err(_) => {
+                            telemetry.record_failure(
+                                config::Framing::Hdlc,
+                                config::Modulation::Afsk1200,
+                            );
+                            *h = HdlcDecoder::new();
+                        }
+                    }
+                }
+
+                // FX.25.
+                if let Some(ref mut f) = pd.fx25 {
+                    match f.push_bit(nrzi_bit) {
+                        Ok(Some(frame)) => {
+                            telemetry.record_frame(
+                                config::Framing::Fx25,
+                                config::Modulation::Afsk1200,
+                                0,
+                            );
+                            emit_frame(
+                                &channel_id,
+                                proto::Framing::Fx25,
+                                proto::Modulation::Afsk1200,
+                                frame,
+                                timestamp_ns,
+                                &frame_tx,
+                                &mut recent_frames,
+                            );
+                        }
+                        Ok(None) => {}
+                        Err(_) => {
+                            telemetry.record_failure(
+                                config::Framing::Fx25,
+                                config::Modulation::Afsk1200,
+                            );
+                        }
+                    }
+                }
+
+                // IL2P (raw symbols, no NRZI).
+                if let Some(ref mut i) = pd.il2p {
+                    match i.push_bit(sym) {
+                        Ok(Some(frame)) => {
+                            telemetry.record_frame(
+                                config::Framing::Il2p,
+                                config::Modulation::Afsk1200,
+                                0,
+                            );
+                            emit_frame(
+                                &channel_id,
+                                proto::Framing::Il2p,
+                                proto::Modulation::Afsk1200,
+                                frame.data,
+                                timestamp_ns,
+                                &frame_tx,
+                                &mut recent_frames,
+                            );
+                        }
+                        Ok(None) => {}
+                        Err(_) => {
+                            telemetry.record_failure(
+                                config::Framing::Il2p,
+                                config::Modulation::Afsk1200,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// G3RUH 9600 processing (single path).
+fn run_g3ruh(
+    channel_id: String,
+    framings: Vec<config::Framing>,
+    sample_rate: u32,
+    mut audio_in: Box<dyn AudioInput>,
+    frame_tx: broadcast::Sender<proto::Frame>,
+    shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
+) {
+    let start_time = Instant::now();
+    let sr = sample_rate as f32;
+    let modulation = config::Modulation::G3ruh9600;
+
+    let mut demod = G3ruh9600Demod::new(sr);
+    let mut descrambler = G3ruhDescrambler::new();
+    let mut pd = PathDecoders::new(&framings);
+    let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
+    let mut recent_frames: HashSet<Vec<u8>> = HashSet::new();
+    let mut audio_buf = [0.0f32; CHUNK_SIZE];
+
+    loop {
+        let n = audio_in.read(&mut audio_buf);
+        if n == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            continue;
+        }
+
+        let samples = &audio_buf[..n];
+        signal_meter.process(samples);
+
+        let symbols = demod.process(samples);
+
+        let mut telemetry = shared_telemetry.lock().unwrap();
+        let sig = signal_meter.snapshot();
+        telemetry.signal_rms = sig.signal_rms;
+        telemetry.noise_rms = sig.noise_rms;
+        telemetry.occupancy = sig.occupancy;
+
+        let timestamp_ns = start_time.elapsed().as_nanos() as i64;
+
+        for sym in symbols {
+            let descrambled = descrambler.descramble_bit(sym);
+            let nrzi_bit = pd.nrzi.decode(descrambled);
 
             // HDLC.
-            if let Some(ref mut h) = hdlc {
-                match h.push_bit(nrzi_bit, &mut hdlc_buf) {
+            if let Some(ref mut h) = pd.hdlc {
+                match h.push_bit(nrzi_bit, &mut pd.hdlc_buf) {
                     Ok(Some(frame)) => {
                         telemetry.record_frame(config::Framing::Hdlc, modulation, 0);
                         emit_frame(
                             &channel_id,
                             proto::Framing::Hdlc,
-                            proto_mod,
+                            proto::Modulation::G3ruh9600,
                             frame,
                             timestamp_ns,
                             &frame_tx,
@@ -172,15 +400,15 @@ pub fn run_channel(
                 }
             }
 
-            // FX.25 (also uses NRZI-decoded bits).
-            if let Some(ref mut f) = fx25 {
+            // FX.25.
+            if let Some(ref mut f) = pd.fx25 {
                 match f.push_bit(nrzi_bit) {
                     Ok(Some(frame)) => {
                         telemetry.record_frame(config::Framing::Fx25, modulation, 0);
                         emit_frame(
                             &channel_id,
                             proto::Framing::Fx25,
-                            proto_mod,
+                            proto::Modulation::G3ruh9600,
                             frame,
                             timestamp_ns,
                             &frame_tx,
@@ -195,14 +423,14 @@ pub fn run_channel(
             }
 
             // IL2P (raw symbols, no NRZI).
-            if let Some(ref mut i) = il2p {
+            if let Some(ref mut i) = pd.il2p {
                 match i.push_bit(sym) {
                     Ok(Some(frame)) => {
                         telemetry.record_frame(config::Framing::Il2p, modulation, 0);
                         emit_frame(
                             &channel_id,
                             proto::Framing::Il2p,
-                            proto_mod,
+                            proto::Modulation::G3ruh9600,
                             frame.data,
                             timestamp_ns,
                             &frame_tx,
