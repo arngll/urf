@@ -14,4 +14,5 @@ pub mod g3ruh;
 pub mod iq;
 pub mod nrzi;
 pub mod pipeline;
+pub mod psk;
 pub(crate) mod simd;
