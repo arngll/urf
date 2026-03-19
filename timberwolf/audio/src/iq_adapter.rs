@@ -1,14 +1,14 @@
 //! I/Q audio adapter.
 //!
 //! Converts between hardware audio (real f32 samples) and complex
-//! baseband (IqSample) at the system boundary.  Two modes:
+//! baseband (`Iq`) at the system boundary.  Two modes:
 //!
 //! - **Direct**: stereo audio, I=left Q=right.  For SDRs and radios
 //!   with direct modulator/discriminator access.
 //! - **Carrier**: single-channel audio with an NCO that shifts between
 //!   baseband and an audio-frequency carrier.  For standard sound cards.
 
-use twmodem::iq::IqSample;
+use twmodem::iq::{Iq, iq};
 
 /// I/Q adapter configuration.
 #[derive(Debug, Clone)]
@@ -48,26 +48,24 @@ impl IqAdapter {
     /// For Direct mode, `real` contains interleaved stereo [L, R, L, R, ...].
     /// For Carrier mode, `real` contains mono samples.
     ///
-    /// Writes to `iq` and returns the number of IQ samples produced.
-    pub fn to_iq(&mut self, real: &[f32], iq: &mut [IqSample]) -> usize {
+    /// Writes to `out` and returns the number of IQ samples produced.
+    pub fn to_iq(&mut self, real: &[f32], out: &mut [Iq]) -> usize {
         match self.mode {
             IqMode::Direct => {
-                // Deinterleave stereo: pairs of (L, R) → IqSample(L, R).
-                let n = (real.len() / 2).min(iq.len());
+                let n = (real.len() / 2).min(out.len());
                 for k in 0..n {
-                    iq[k] = IqSample::new(real[k * 2], real[k * 2 + 1]);
+                    out[k] = iq(real[k * 2], real[k * 2 + 1]);
                 }
                 n
             }
             IqMode::Carrier { .. } => {
                 // NCO down-conversion: multiply by e^{-j * 2π * fc * t}.
-                let n = real.len().min(iq.len());
+                let n = real.len().min(out.len());
                 for k in 0..n {
                     let (sin, cos) = self.nco_phase.sin_cos();
-                    iq[k] = IqSample::new(real[k] * cos, -real[k] * sin);
+                    out[k] = iq(real[k] * cos, -real[k] * sin);
                     self.nco_phase += self.nco_inc;
                 }
-                // Keep phase in [0, 2π) to avoid precision loss.
                 self.nco_phase %= 2.0 * std::f32::consts::PI;
                 n
             }
@@ -80,23 +78,22 @@ impl IqAdapter {
     /// For Carrier mode, writes mono samples.
     ///
     /// Returns the number of real samples written.
-    pub fn from_iq(&mut self, iq: &[IqSample], real: &mut [f32]) -> usize {
+    pub fn from_iq(&mut self, samples: &[Iq], real: &mut [f32]) -> usize {
         match self.mode {
             IqMode::Direct => {
-                // Interleave: IqSample(I, Q) → (L=I, R=Q).
-                let n = iq.len().min(real.len() / 2);
+                let n = samples.len().min(real.len() / 2);
                 for k in 0..n {
-                    real[k * 2] = iq[k].i;
-                    real[k * 2 + 1] = iq[k].q;
+                    real[k * 2] = samples[k].re;
+                    real[k * 2 + 1] = samples[k].im;
                 }
                 n * 2
             }
             IqMode::Carrier { .. } => {
                 // NCO up-conversion: real = I*cos(ωt) - Q*sin(ωt).
-                let n = iq.len().min(real.len());
+                let n = samples.len().min(real.len());
                 for k in 0..n {
                     let (sin, cos) = self.nco_phase.sin_cos();
-                    real[k] = iq[k].i * cos - iq[k].q * sin;
+                    real[k] = samples[k].re * cos - samples[k].im * sin;
                     self.nco_phase += self.nco_inc;
                 }
                 self.nco_phase %= 2.0 * std::f32::consts::PI;
@@ -120,20 +117,20 @@ mod tests {
     fn direct_deinterleave() {
         let mut adapter = IqAdapter::new(IqMode::Direct, 48000.0);
         let stereo = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
-        let mut iq = [IqSample::ZERO; 3];
-        let n = adapter.to_iq(&stereo, &mut iq);
+        let mut out = [Iq::default(); 3];
+        let n = adapter.to_iq(&stereo, &mut out);
         assert_eq!(n, 3);
-        assert_eq!(iq[0], IqSample::new(1.0, 2.0));
-        assert_eq!(iq[1], IqSample::new(3.0, 4.0));
-        assert_eq!(iq[2], IqSample::new(5.0, 6.0));
+        assert_eq!(out[0], iq(1.0, 2.0));
+        assert_eq!(out[1], iq(3.0, 4.0));
+        assert_eq!(out[2], iq(5.0, 6.0));
     }
 
     #[test]
     fn direct_interleave() {
         let mut adapter = IqAdapter::new(IqMode::Direct, 48000.0);
-        let iq = [IqSample::new(1.0, 2.0), IqSample::new(3.0, 4.0)];
+        let samples = [iq(1.0, 2.0), iq(3.0, 4.0)];
         let mut real = [0.0f32; 4];
-        let n = adapter.from_iq(&iq, &mut real);
+        let n = adapter.from_iq(&samples, &mut real);
         assert_eq!(n, 4);
         assert_eq!(real, [1.0, 2.0, 3.0, 4.0]);
     }
@@ -142,10 +139,10 @@ mod tests {
     fn direct_round_trip() {
         let mut adapter = IqAdapter::new(IqMode::Direct, 48000.0);
         let original = [1.0, 2.0, 3.0, 4.0];
-        let mut iq = [IqSample::ZERO; 2];
-        adapter.to_iq(&original, &mut iq);
+        let mut out = [Iq::default(); 2];
+        adapter.to_iq(&original, &mut out);
         let mut recovered = [0.0f32; 4];
-        adapter.from_iq(&iq, &mut recovered);
+        adapter.from_iq(&out, &mut recovered);
         assert_eq!(recovered, original);
     }
 
@@ -162,32 +159,31 @@ mod tests {
 
         // Down-convert to baseband.
         let mut rx = IqAdapter::new(IqMode::Carrier { carrier_hz }, sr);
-        let mut iq = vec![IqSample::ZERO; n];
-        rx.to_iq(&real_in, &mut iq);
+        let mut out = vec![Iq::default(); n];
+        rx.to_iq(&real_in, &mut out);
 
-        // At baseband, a pure carrier becomes DC (I ≈ 1, Q ≈ 0 after settling).
-        // Check the last quarter (after NCO settles).
-        let tail = &iq[n * 3 / 4..];
-        let avg_i: f32 = tail.iter().map(|s| s.i).sum::<f32>() / tail.len() as f32;
-        let avg_q: f32 = tail.iter().map(|s| s.q).sum::<f32>() / tail.len() as f32;
+        // At baseband, a pure carrier becomes DC (re ≈ 0.5, im ≈ 0).
+        // (0.5 because mixing produces sum and difference; the difference
+        // is DC, the sum is at 2*fc which averages out over samples.)
+        let tail = &out[n * 3 / 4..];
+        let avg_re: f32 = tail.iter().map(|s| s.re).sum::<f32>() / tail.len() as f32;
+        let avg_im: f32 = tail.iter().map(|s| s.im).sum::<f32>() / tail.len() as f32;
         assert!(
-            avg_i.abs() > 0.3,
-            "I should be nonzero for carrier at baseband, got {}",
-            avg_i
+            avg_re.abs() > 0.3,
+            "re should be nonzero for carrier at baseband, got {}",
+            avg_re
         );
         assert!(
-            avg_q.abs() < 0.1,
-            "Q should be near zero for pure carrier, got {}",
-            avg_q
+            avg_im.abs() < 0.1,
+            "im should be near zero for pure carrier, got {}",
+            avg_im
         );
 
         // Up-convert back to audio.
         let mut tx = IqAdapter::new(IqMode::Carrier { carrier_hz }, sr);
         let mut real_out = vec![0.0f32; n];
-        tx.from_iq(&iq, &mut real_out);
+        tx.from_iq(&out, &mut real_out);
 
-        // The output should resemble the input (allowing for double-frequency artifact).
-        // Check correlation — the signal should have energy at the carrier frequency.
         let energy: f32 = real_out.iter().map(|s| s * s).sum::<f32>() / n as f32;
         assert!(energy > 0.1, "output should have energy, got {}", energy);
     }
