@@ -10,6 +10,7 @@
 
 pub mod afsk;
 pub(crate) mod dc_block;
+pub mod fec;
 pub mod g3ruh;
 pub mod iq;
 pub mod nrzi;
