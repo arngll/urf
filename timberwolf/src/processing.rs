@@ -12,6 +12,46 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+/// Bounded sliding-window deduplication set.
+///
+/// Uses a circular buffer + hash set to provide O(1) lookup and bounded
+/// memory.  When the capacity is reached, the oldest entry is evicted.
+struct RecentFrames {
+    hashes: Vec<u64>,
+    set: HashSet<u64>,
+    capacity: usize,
+    next: usize,
+}
+
+impl RecentFrames {
+    fn new(capacity: usize) -> Self {
+        Self {
+            hashes: Vec::with_capacity(capacity),
+            set: HashSet::with_capacity(capacity),
+            capacity,
+            next: 0,
+        }
+    }
+
+    /// Returns true if this is a new (not recently seen) frame.
+    fn insert(&mut self, hash: u64) -> bool {
+        if self.set.contains(&hash) {
+            return false;
+        }
+        // Evict oldest if at capacity.
+        if self.hashes.len() >= self.capacity {
+            let old = self.hashes[self.next];
+            self.set.remove(&old);
+            self.hashes[self.next] = hash;
+        } else {
+            self.hashes.push(hash);
+        }
+        self.set.insert(hash);
+        self.next = (self.next + 1) % self.capacity;
+        true
+    }
+}
+
 use bytes::Bytes;
 use tokio::sync::broadcast;
 
@@ -250,7 +290,7 @@ fn run_afsk_pipeline(
         .collect();
 
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
-    let mut recent_frames: HashSet<u64> = HashSet::new();
+    let mut recent_frames = RecentFrames::new(1000);
     let mut last_frame_ns: i64 = 0;
     let mut collision_det = CollisionDetector::new(50);
     let mut audio_buf = [0.0f32; CHUNK_SIZE];
@@ -284,6 +324,9 @@ fn run_afsk_pipeline(
 
         let timestamp_ns = start_time.elapsed().as_nanos() as i64;
 
+        let mut pending_frames: Vec<(config::Framing, config::Modulation, usize)> = Vec::new();
+        let mut pending_failures: Vec<(config::Framing, config::Modulation)> = Vec::new();
+
         for (path_idx, syms) in path_syms.iter().enumerate() {
             let pd = &mut paths[path_idx];
 
@@ -294,11 +337,11 @@ fn run_afsk_pipeline(
                 if let Some(ref mut h) = pd.hdlc {
                     match h.push_bit(nrzi_bit, &mut pd.hdlc_buf) {
                         Ok(Some(frame)) => {
-                            shared_telemetry.lock().unwrap().record_frame(
+                            pending_frames.push((
                                 config::Framing::Hdlc,
                                 config::Modulation::Afsk1200,
                                 0,
-                            );
+                            ));
                             emit_frame(
                                 &channel_id,
                                 proto::Framing::Hdlc,
@@ -317,10 +360,8 @@ fn run_afsk_pipeline(
                         }
                         Ok(None) => {}
                         Err(_) => {
-                            shared_telemetry.lock().unwrap().record_failure(
-                                config::Framing::Hdlc,
-                                config::Modulation::Afsk1200,
-                            );
+                            pending_failures
+                                .push((config::Framing::Hdlc, config::Modulation::Afsk1200));
                             crate::metrics::record_failed(&channel_id, "Hdlc", "Afsk1200");
                             *h = HdlcDecoder::new();
                         }
@@ -331,12 +372,12 @@ fn run_afsk_pipeline(
                 if let Some(ref mut f) = pd.fx25 {
                     match f.push_bit(nrzi_bit) {
                         Ok(Some(frame)) => {
-                            shared_telemetry.lock().unwrap().record_frame(
+                            let rs = frame.rs_corrections();
+                            pending_frames.push((
                                 config::Framing::Fx25,
                                 config::Modulation::Afsk1200,
-                                frame.rs_corrections(),
-                            );
-                            let rs = frame.rs_corrections();
+                                rs,
+                            ));
                             emit_frame(
                                 &channel_id,
                                 proto::Framing::Fx25,
@@ -355,10 +396,8 @@ fn run_afsk_pipeline(
                         }
                         Ok(None) => {}
                         Err(_) => {
-                            shared_telemetry.lock().unwrap().record_failure(
-                                config::Framing::Fx25,
-                                config::Modulation::Afsk1200,
-                            );
+                            pending_failures
+                                .push((config::Framing::Fx25, config::Modulation::Afsk1200));
                             crate::metrics::record_failed(&channel_id, "Fx25", "Afsk1200");
                         }
                     }
@@ -368,11 +407,11 @@ fn run_afsk_pipeline(
                 if let Some(ref mut i) = pd.il2p {
                     match i.push_bit(sym) {
                         Ok(Some(frame)) => {
-                            shared_telemetry.lock().unwrap().record_frame(
+                            pending_frames.push((
                                 config::Framing::Il2p,
                                 config::Modulation::Afsk1200,
                                 frame.rs_corrections,
-                            );
+                            ));
                             emit_frame(
                                 &channel_id,
                                 proto::Framing::Il2p,
@@ -391,14 +430,22 @@ fn run_afsk_pipeline(
                         }
                         Ok(None) => {}
                         Err(_) => {
-                            shared_telemetry.lock().unwrap().record_failure(
-                                config::Framing::Il2p,
-                                config::Modulation::Afsk1200,
-                            );
+                            pending_failures
+                                .push((config::Framing::Il2p, config::Modulation::Afsk1200));
                             crate::metrics::record_failed(&channel_id, "Il2p", "Afsk1200");
                         }
                     }
                 }
+            }
+        }
+
+        if !pending_frames.is_empty() || !pending_failures.is_empty() {
+            let mut telemetry = shared_telemetry.lock().unwrap();
+            for (framing, modulation, rs) in pending_frames.drain(..) {
+                telemetry.record_frame(framing, modulation, rs);
+            }
+            for (framing, modulation) in pending_failures.drain(..) {
+                telemetry.record_failure(framing, modulation);
             }
         }
     }
@@ -422,7 +469,7 @@ fn run_g3ruh(
     let mut descrambler = G3ruhDescrambler::new();
     let mut pd = PathDecoders::new(&framings);
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
-    let mut recent_frames: HashSet<u64> = HashSet::new();
+    let mut recent_frames = RecentFrames::new(1000);
     let mut last_frame_ns: i64 = 0;
     let mut collision_det = CollisionDetector::new(50);
     let mut audio_buf = [0.0f32; CHUNK_SIZE];
@@ -456,6 +503,9 @@ fn run_g3ruh(
 
         let timestamp_ns = start_time.elapsed().as_nanos() as i64;
 
+        let mut pending_frames: Vec<(config::Framing, config::Modulation, usize)> = Vec::new();
+        let mut pending_failures: Vec<(config::Framing, config::Modulation)> = Vec::new();
+
         for sym in symbols {
             let descrambled = descrambler.descramble_bit(sym);
             let nrzi_bit = pd.nrzi.decode(descrambled);
@@ -464,11 +514,7 @@ fn run_g3ruh(
             if let Some(ref mut h) = pd.hdlc {
                 match h.push_bit(nrzi_bit, &mut pd.hdlc_buf) {
                     Ok(Some(frame)) => {
-                        shared_telemetry.lock().unwrap().record_frame(
-                            config::Framing::Hdlc,
-                            modulation,
-                            0,
-                        );
+                        pending_frames.push((config::Framing::Hdlc, modulation, 0));
                         emit_frame(
                             &channel_id,
                             proto::Framing::Hdlc,
@@ -487,10 +533,7 @@ fn run_g3ruh(
                     }
                     Ok(None) => {}
                     Err(_) => {
-                        shared_telemetry
-                            .lock()
-                            .unwrap()
-                            .record_failure(config::Framing::Hdlc, modulation);
+                        pending_failures.push((config::Framing::Hdlc, modulation));
                         crate::metrics::record_failed(
                             &channel_id,
                             "Hdlc",
@@ -505,12 +548,8 @@ fn run_g3ruh(
             if let Some(ref mut f) = pd.fx25 {
                 match f.push_bit(nrzi_bit) {
                     Ok(Some(frame)) => {
-                        shared_telemetry.lock().unwrap().record_frame(
-                            config::Framing::Fx25,
-                            modulation,
-                            frame.rs_corrections(),
-                        );
                         let rs = frame.rs_corrections();
+                        pending_frames.push((config::Framing::Fx25, modulation, rs));
                         emit_frame(
                             &channel_id,
                             proto::Framing::Fx25,
@@ -529,10 +568,7 @@ fn run_g3ruh(
                     }
                     Ok(None) => {}
                     Err(_) => {
-                        shared_telemetry
-                            .lock()
-                            .unwrap()
-                            .record_failure(config::Framing::Fx25, modulation);
+                        pending_failures.push((config::Framing::Fx25, modulation));
                         crate::metrics::record_failed(
                             &channel_id,
                             "Fx25",
@@ -546,11 +582,11 @@ fn run_g3ruh(
             if let Some(ref mut i) = pd.il2p {
                 match i.push_bit(sym) {
                     Ok(Some(frame)) => {
-                        shared_telemetry.lock().unwrap().record_frame(
+                        pending_frames.push((
                             config::Framing::Il2p,
                             modulation,
                             frame.rs_corrections,
-                        );
+                        ));
                         emit_frame(
                             &channel_id,
                             proto::Framing::Il2p,
@@ -569,10 +605,7 @@ fn run_g3ruh(
                     }
                     Ok(None) => {}
                     Err(_) => {
-                        shared_telemetry
-                            .lock()
-                            .unwrap()
-                            .record_failure(config::Framing::Il2p, modulation);
+                        pending_failures.push((config::Framing::Il2p, modulation));
                         crate::metrics::record_failed(
                             &channel_id,
                             "Il2p",
@@ -580,6 +613,16 @@ fn run_g3ruh(
                         );
                     }
                 }
+            }
+        }
+
+        if !pending_frames.is_empty() || !pending_failures.is_empty() {
+            let mut telemetry = shared_telemetry.lock().unwrap();
+            for (framing, modulation, rs) in pending_frames.drain(..) {
+                telemetry.record_frame(framing, modulation, rs);
+            }
+            for (framing, modulation) in pending_failures.drain(..) {
+                telemetry.record_failure(framing, modulation);
             }
         }
     }
@@ -649,7 +692,7 @@ fn run_psk(
     // L2 decoders (single path for PSK).
     let mut pd = PathDecoders::new(&framings);
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
-    let mut recent_frames: HashSet<u64> = HashSet::new();
+    let mut recent_frames = RecentFrames::new(1000);
     let mut last_frame_ns: i64 = 0;
     let mut collision_det = CollisionDetector::new(50);
 
@@ -742,6 +785,9 @@ fn run_psk(
             }
         };
 
+        let mut pending_frames: Vec<(config::Framing, config::Modulation, usize)> = Vec::new();
+        let mut pending_failures: Vec<(config::Framing, config::Modulation)> = Vec::new();
+
         // Feed decoded bits to L2 decoders.
         for bit in &decoded_bits {
             let bit = *bit;
@@ -750,11 +796,7 @@ fn run_psk(
             if let Some(ref mut h) = pd.hdlc {
                 match h.push_bit(bit, &mut pd.hdlc_buf) {
                     Ok(Some(frame)) => {
-                        shared_telemetry.lock().unwrap().record_frame(
-                            config::Framing::Hdlc,
-                            mod_type,
-                            0,
-                        );
+                        pending_frames.push((config::Framing::Hdlc, mod_type, 0));
                         emit_frame(
                             &channel_id,
                             proto::Framing::Hdlc,
@@ -773,10 +815,7 @@ fn run_psk(
                     }
                     Ok(None) => {}
                     Err(_) => {
-                        shared_telemetry
-                            .lock()
-                            .unwrap()
-                            .record_failure(config::Framing::Hdlc, mod_type);
+                        pending_failures.push((config::Framing::Hdlc, mod_type));
                         crate::metrics::record_failed(
                             &channel_id,
                             "Hdlc",
@@ -791,12 +830,8 @@ fn run_psk(
             if let Some(ref mut f) = pd.fx25 {
                 match f.push_bit(bit) {
                     Ok(Some(frame)) => {
-                        shared_telemetry.lock().unwrap().record_frame(
-                            config::Framing::Fx25,
-                            mod_type,
-                            frame.rs_corrections(),
-                        );
                         let rs = frame.rs_corrections();
+                        pending_frames.push((config::Framing::Fx25, mod_type, rs));
                         emit_frame(
                             &channel_id,
                             proto::Framing::Fx25,
@@ -815,10 +850,7 @@ fn run_psk(
                     }
                     Ok(None) => {}
                     Err(_) => {
-                        shared_telemetry
-                            .lock()
-                            .unwrap()
-                            .record_failure(config::Framing::Fx25, mod_type);
+                        pending_failures.push((config::Framing::Fx25, mod_type));
                         crate::metrics::record_failed(
                             &channel_id,
                             "Fx25",
@@ -832,11 +864,11 @@ fn run_psk(
             if let Some(ref mut i) = pd.il2p {
                 match i.push_bit(bit) {
                     Ok(Some(frame)) => {
-                        shared_telemetry.lock().unwrap().record_frame(
+                        pending_frames.push((
                             config::Framing::Il2p,
                             mod_type,
                             frame.rs_corrections,
-                        );
+                        ));
                         emit_frame(
                             &channel_id,
                             proto::Framing::Il2p,
@@ -855,10 +887,7 @@ fn run_psk(
                     }
                     Ok(None) => {}
                     Err(_) => {
-                        shared_telemetry
-                            .lock()
-                            .unwrap()
-                            .record_failure(config::Framing::Il2p, mod_type);
+                        pending_failures.push((config::Framing::Il2p, mod_type));
                         crate::metrics::record_failed(
                             &channel_id,
                             "Il2p",
@@ -900,11 +929,7 @@ fn run_psk(
                 let mut ieee_buf = [0u8; 256];
                 match ieee_dec.push_byte(byte, &mut ieee_buf) {
                     Ok(Some(frame)) => {
-                        shared_telemetry.lock().unwrap().record_frame(
-                            config::Framing::Ieee802154,
-                            mod_type,
-                            0,
-                        );
+                        pending_frames.push((config::Framing::Ieee802154, mod_type, 0));
                         emit_frame(
                             &channel_id,
                             proto::Framing::Ieee802154,
@@ -923,10 +948,7 @@ fn run_psk(
                     }
                     Ok(None) => {}
                     Err(_) => {
-                        shared_telemetry
-                            .lock()
-                            .unwrap()
-                            .record_failure(config::Framing::Ieee802154, mod_type);
+                        pending_failures.push((config::Framing::Ieee802154, mod_type));
                         crate::metrics::record_failed(
                             &channel_id,
                             "Ieee802154",
@@ -934,6 +956,16 @@ fn run_psk(
                         );
                     }
                 }
+            }
+        }
+
+        if !pending_frames.is_empty() || !pending_failures.is_empty() {
+            let mut telemetry = shared_telemetry.lock().unwrap();
+            for (framing, modulation, rs) in pending_frames.drain(..) {
+                telemetry.record_frame(framing, modulation, rs);
+            }
+            for (framing, modulation) in pending_failures.drain(..) {
+                telemetry.record_failure(framing, modulation);
             }
         }
     }
@@ -971,7 +1003,7 @@ fn emit_frame(
     noise_rms: f64,
     timestamp_ns: i64,
     frame_tx: &broadcast::Sender<proto::Frame>,
-    recent: &mut HashSet<u64>,
+    recent: &mut RecentFrames,
     last_frame_ns: &mut i64,
     collision_det: &mut crate::collision::CollisionDetector,
     shared_telemetry: &std::sync::Arc<std::sync::Mutex<crate::telemetry::ChannelTelemetry>>,
@@ -979,11 +1011,6 @@ fn emit_frame(
     let hash = crate::collision::simple_hash(&data);
     if !recent.insert(hash) {
         return;
-    }
-
-    // Bound the dedup set size (8 bytes per entry, 10000 = ~80KB).
-    if recent.len() > 10000 {
-        recent.clear();
     }
 
     let framing_str = framing_name(framing);

@@ -80,8 +80,9 @@ pub struct ViterbiDecoder {
     trellis: Trellis,
     /// Path metrics for current and previous time steps (ping-pong).
     metrics: [Vec<f32>; 2],
-    /// Survivor path storage: for each (time, state), the predecessor state.
-    survivors: Vec<Vec<u8>>,
+    /// Flat survivor storage: survivors[t * NUM_STATES + state] = predecessor.
+    /// Pre-allocated to avoid per-step heap allocation.
+    survivors: Vec<u8>,
     /// Which metrics buffer is current (0 or 1).
     current: usize,
 }
@@ -117,15 +118,15 @@ impl ViterbiDecoder {
         self.metrics[0][0] = 0.0;
         self.metrics[1].fill(f32::NEG_INFINITY);
         self.current = 0;
-        self.survivors.clear();
+        self.survivors.resize(channel_llrs.len() * NUM_STATES, 0);
 
         // Forward pass: ACS (add-compare-select).
-        for &(llr0, llr1) in channel_llrs {
+        for (step, &(llr0, llr1)) in channel_llrs.iter().enumerate() {
             let prev = self.current;
             let next = 1 - prev;
             self.metrics[next].fill(f32::NEG_INFINITY);
 
-            let mut surv = vec![0u8; NUM_STATES];
+            let base = step * NUM_STATES;
 
             for (state, (t0, t1)) in self.trellis.transitions.iter().enumerate() {
                 let bm0 = branch_metric(llr0, llr1, t0.output.0, t0.output.1);
@@ -136,14 +137,13 @@ impl ViterbiDecoder {
 
                 if m0 >= m1 {
                     self.metrics[next][state] = m0;
-                    surv[state] = t0.prev;
+                    self.survivors[base + state] = t0.prev;
                 } else {
                     self.metrics[next][state] = m1;
-                    surv[state] = t1.prev;
+                    self.survivors[base + state] = t1.prev;
                 }
             }
 
-            self.survivors.push(surv);
             self.current = next;
         }
 
@@ -158,12 +158,12 @@ impl ViterbiDecoder {
             }
         }
 
-        let len = self.survivors.len();
+        let len = channel_llrs.len();
         let mut bits = vec![false; len];
         for t in (0..len).rev() {
             // The input bit that led to this state is the MSB of the state.
             bits[t] = (state >> 5) & 1 != 0;
-            state = self.survivors[t][state] as usize;
+            state = self.survivors[t * NUM_STATES + state] as usize;
         }
 
         bits
