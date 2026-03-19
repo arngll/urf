@@ -7,6 +7,7 @@
 mod config;
 mod metrics;
 mod processing;
+mod ptt;
 mod service;
 pub(crate) mod signal_meter;
 mod telemetry;
@@ -41,12 +42,17 @@ struct Args {
     /// Log level filter (e.g., "info", "debug", "timberwolf=trace").
     #[arg(long, default_value = "info")]
     log_level: String,
+
+    /// List available audio devices and exit.
+    #[arg(long)]
+    list_devices: bool,
 }
 
 /// Build a tonic server (with optional TLS) and add the modem service.
 fn build_router(
     frame_tx: broadcast::Sender<proto::Frame>,
     telemetry: TelemetryMap,
+    channels: Vec<config::ChannelConfig>,
     tls: &Option<TlsConfig>,
 ) -> Result<tonic::transport::server::Router> {
     let mut server = tonic::transport::Server::builder();
@@ -69,7 +75,7 @@ fn build_router(
         server = server.tls_config(tls).context("configuring TLS")?;
     }
 
-    let svc = service::ModemService::new(frame_tx, telemetry);
+    let svc = service::ModemService::new(frame_tx, telemetry, channels);
     Ok(server.add_service(proto::modem_server::ModemServer::new(svc)))
 }
 
@@ -91,6 +97,21 @@ fn resolve_tcp(host: &str, port: &str) -> Result<std::net::SocketAddr> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
+
+    // List audio devices and exit if requested.
+    if args.list_devices {
+        let backend = CpalBackend::new();
+        for dev in backend.list_devices() {
+            let dir = match (dev.is_input, dev.is_output) {
+                (true, true) => "input/output",
+                (true, false) => "input",
+                (false, true) => "output",
+                (false, false) => "unknown",
+            };
+            println!("{}\t{}\t{}", dev.id, dev.name, dir);
+        }
+        return Ok(());
+    }
 
     tracing_subscriber::fmt()
         .with_env_filter(&args.log_level)
@@ -194,8 +215,12 @@ async fn main() -> Result<()> {
 
                 tracing::info!("listening on tcp://{}", socket_addr);
 
-                let router =
-                    build_router(frame_tx.clone(), channel_telemetry.clone(), &cfg.server.tls)?;
+                let router = build_router(
+                    frame_tx.clone(),
+                    channel_telemetry.clone(),
+                    cfg.channels.clone(),
+                    &cfg.server.tls,
+                )?;
                 futures.push(tokio::spawn(async move {
                     router.serve(socket_addr).await.context("TCP server failed")
                 }));
@@ -216,8 +241,12 @@ async fn main() -> Result<()> {
 
                 tracing::info!("listening on unix://{}", path.display());
 
-                let router =
-                    build_router(frame_tx.clone(), channel_telemetry.clone(), &cfg.server.tls)?;
+                let router = build_router(
+                    frame_tx.clone(),
+                    channel_telemetry.clone(),
+                    cfg.channels.clone(),
+                    &cfg.server.tls,
+                )?;
                 futures.push(tokio::spawn(async move {
                     router
                         .serve_with_incoming(stream)

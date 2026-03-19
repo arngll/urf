@@ -16,13 +16,19 @@ use crate::proto::modem_server::Modem;
 pub struct ModemService {
     frame_tx: broadcast::Sender<proto::Frame>,
     telemetry: TelemetryMap,
+    channels: Vec<config::ChannelConfig>,
 }
 
 impl ModemService {
-    pub fn new(frame_tx: broadcast::Sender<proto::Frame>, telemetry: TelemetryMap) -> Self {
+    pub fn new(
+        frame_tx: broadcast::Sender<proto::Frame>,
+        telemetry: TelemetryMap,
+        channels: Vec<config::ChannelConfig>,
+    ) -> Self {
         Self {
             frame_tx,
             telemetry,
+            channels,
         }
     }
 }
@@ -80,10 +86,27 @@ impl Modem for ModemService {
         &self,
         _req: Request<proto::ListChannelsRequest>,
     ) -> Result<Response<proto::ListChannelsResponse>, Status> {
-        // TODO: return configured channels with their capabilities.
-        Ok(Response::new(proto::ListChannelsResponse {
-            channels: vec![],
-        }))
+        let channels = self
+            .channels
+            .iter()
+            .map(|ch| proto::ChannelInfo {
+                channel: ch.id.clone(),
+                audio_device: ch.device.clone(),
+                sample_rate: ch.sample_rate,
+                modulations: ch
+                    .modulations
+                    .iter()
+                    .map(|&m| proto_modulation(m).into())
+                    .collect(),
+                framing: ch
+                    .framings
+                    .iter()
+                    .map(|&f| proto_framing(f).into())
+                    .collect(),
+            })
+            .collect();
+
+        Ok(Response::new(proto::ListChannelsResponse { channels }))
     }
 }
 
