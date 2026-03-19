@@ -220,7 +220,7 @@ impl Afsk1200DemodBuilder {
         let clock = if uses_mm {
             None
         } else {
-            Some(ClockRecovery::with_correction(
+            Some(ClockRecovery::new(
                 self.sample_rate,
                 BAUD_RATE,
                 self.phase_correction,

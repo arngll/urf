@@ -18,7 +18,7 @@ pub(crate) struct ClockRecovery {
 
 impl ClockRecovery {
     /// Create with a custom phase correction factor.
-    pub fn with_correction(sample_rate: f32, baud_rate: f32, correction: f32) -> Self {
+    pub fn new(sample_rate: f32, baud_rate: f32, correction: f32) -> Self {
         Self {
             phase: 0.0,
             phase_inc: baud_rate / sample_rate,
@@ -71,14 +71,9 @@ mod tests {
     const SAMPLE_RATE: f32 = 48000.0;
     const BAUD_RATE: f32 = 1200.0;
 
-    /// Convenience constructor for tests using default phase correction.
-    fn new_clock(sample_rate: f32, baud_rate: f32) -> ClockRecovery {
-        ClockRecovery::with_correction(sample_rate, baud_rate, TEST_PHASE_CORRECTION)
-    }
-
     #[test]
     fn recovers_clean_square_wave() {
-        let mut clock = new_clock(SAMPLE_RATE, BAUD_RATE);
+        let mut clock = ClockRecovery::new(SAMPLE_RATE, BAUD_RATE, TEST_PHASE_CORRECTION);
         let samples_per_bit = (SAMPLE_RATE / BAUD_RATE) as usize;
 
         // Generate a clean alternating square wave: +1 for one bit, -1 for next.
@@ -127,7 +122,7 @@ mod tests {
 
     #[test]
     fn recovers_constant_mark() {
-        let mut clock = new_clock(SAMPLE_RATE, BAUD_RATE);
+        let mut clock = ClockRecovery::new(SAMPLE_RATE, BAUD_RATE, TEST_PHASE_CORRECTION);
         let samples_per_bit = (SAMPLE_RATE / BAUD_RATE) as usize;
 
         // Constant positive signal (all marks).
@@ -152,7 +147,7 @@ mod tests {
 
     #[test]
     fn custom_correction_recovers() {
-        let mut clock = ClockRecovery::with_correction(SAMPLE_RATE, BAUD_RATE, 0.5);
+        let mut clock = ClockRecovery::new(SAMPLE_RATE, BAUD_RATE, 0.5);
         let samples_per_bit = (SAMPLE_RATE / BAUD_RATE) as usize;
 
         let num_bits = 20;

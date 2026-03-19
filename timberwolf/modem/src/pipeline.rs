@@ -106,7 +106,7 @@ impl Pipeline {
                             .map(|ts| {
                                 leaf_idx += 1;
                                 Leaf {
-                                    clock: ClockRecovery::with_correction(
+                                    clock: ClockRecovery::new(
                                         sample_rate,
                                         BAUD_RATE,
                                         ts.phase_correction,

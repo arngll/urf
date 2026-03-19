@@ -36,17 +36,6 @@ impl G3ruhClockRecovery {
         }
     }
 
-    /// Create with a custom phase correction factor.
-    #[cfg(test)]
-    pub fn with_correction(sample_rate: f32, correction: f32) -> Self {
-        Self {
-            phase: 0.0,
-            phase_inc: BAUD_RATE / sample_rate,
-            last_sample: 0.0,
-            phase_correction: correction,
-        }
-    }
-
     /// Feed one filtered sample.
     ///
     /// Returns `Some(bit)` when the clock fires (one bit period elapsed).
@@ -92,6 +81,17 @@ mod tests {
     use super::*;
 
     const SAMPLE_RATE: f32 = 48000.0;
+
+    impl G3ruhClockRecovery {
+        fn with_correction(sample_rate: f32, correction: f32) -> Self {
+            Self {
+                phase: 0.0,
+                phase_inc: BAUD_RATE / sample_rate,
+                last_sample: 0.0,
+                phase_correction: correction,
+            }
+        }
+    }
 
     #[test]
     fn recovers_clean_square_wave() {
