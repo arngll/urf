@@ -139,7 +139,7 @@ message ChannelStats {
   int64 uptime_ns = 13;
 
   // Whether the transmitter is currently keyed (PTT active).
-  bool ptt_keyed = 14;
+  bool ptt_active = 14;
 }
 
 // ---------------------------------------------------------------------------

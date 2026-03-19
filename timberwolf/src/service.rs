@@ -1,45 +1,28 @@
 //! gRPC service implementation.
 
 use std::pin::Pin;
+use std::sync::Arc;
 
 use tokio::sync::broadcast;
 use tokio_stream::Stream;
 use tokio_stream::wrappers::BroadcastStream;
 use tonic::{Request, Response, Status};
 
-use crate::TelemetryMap;
+use crate::ChannelMap;
 use crate::config;
 use crate::proto;
 use crate::proto::modem_server::Modem;
 use crate::tx::{TxRequest, TxResult};
 
-/// Map of channel ID → TX request sender.
-pub type TxSenderMap = std::collections::HashMap<String, std::sync::mpsc::Sender<TxRequest>>;
-
 /// The gRPC service implementation.
 pub struct ModemService {
     frame_tx: broadcast::Sender<proto::Frame>,
-    telemetry: TelemetryMap,
-    channels: Vec<config::ChannelConfig>,
-    tx_senders: TxSenderMap,
-    ptt_states: crate::PttStateMap,
+    channels: Arc<ChannelMap>,
 }
 
 impl ModemService {
-    pub fn new(
-        frame_tx: broadcast::Sender<proto::Frame>,
-        telemetry: TelemetryMap,
-        channels: Vec<config::ChannelConfig>,
-        tx_senders: TxSenderMap,
-        ptt_states: crate::PttStateMap,
-    ) -> Self {
-        Self {
-            frame_tx,
-            telemetry,
-            channels,
-            tx_senders,
-            ptt_states,
-        }
+    pub fn new(frame_tx: broadcast::Sender<proto::Frame>, channels: Arc<ChannelMap>) -> Self {
+        Self { frame_tx, channels }
     }
 }
 
@@ -69,8 +52,8 @@ impl Modem for ModemService {
         let inner = req.into_inner();
 
         let channel = &inner.channel;
-        let tx_sender = match self.tx_senders.get(channel) {
-            Some(s) => s,
+        let handle = match self.channels.get(channel) {
+            Some(h) => h,
             None => {
                 return Ok(Response::new(proto::TransmitResponse {
                     accepted: false,
@@ -114,7 +97,7 @@ impl Modem for ModemService {
             reply: reply_tx,
         };
 
-        if tx_sender.send(tx_req).is_err() {
+        if handle.tx_sender.send(tx_req).is_err() {
             return Ok(Response::new(proto::TransmitResponse {
                 accepted: false,
                 error: "channel processing thread not running".into(),
@@ -145,16 +128,12 @@ impl Modem for ModemService {
         let filter = &req.get_ref().channel;
 
         let channels: Vec<proto::ChannelStats> = self
-            .telemetry
+            .channels
             .iter()
             .filter(|(id, _)| filter.is_empty() || *id == filter)
-            .map(|(id, telem)| {
-                let t = telem.lock().unwrap_or_else(|e| e.into_inner());
-                let ptt = self
-                    .ptt_states
-                    .get(id.as_str())
-                    .map(|a| a.load(std::sync::atomic::Ordering::Relaxed))
-                    .unwrap_or(false);
+            .map(|(id, handle)| {
+                let t = handle.telemetry.lock().unwrap_or_else(|e| e.into_inner());
+                let ptt = handle.is_ptt_active();
                 build_channel_stats(id, &t, ptt)
             })
             .collect();
@@ -168,21 +147,24 @@ impl Modem for ModemService {
     ) -> Result<Response<proto::ListChannelsResponse>, Status> {
         let channels = self
             .channels
-            .iter()
-            .map(|ch| proto::ChannelInfo {
-                channel: ch.id.clone(),
-                audio_device: ch.device.clone(),
-                sample_rate: ch.sample_rate,
-                modulations: ch
-                    .modulations
-                    .iter()
-                    .map(|m| proto_modulation(m.modulation_type()).into())
-                    .collect(),
-                framing: ch
-                    .framings
-                    .iter()
-                    .map(|&f| proto_framing(f).into())
-                    .collect(),
+            .values()
+            .map(|handle| {
+                let ch = &handle.config;
+                proto::ChannelInfo {
+                    channel: ch.id.clone(),
+                    audio_device: ch.device.clone(),
+                    sample_rate: ch.sample_rate,
+                    modulations: ch
+                        .modulations
+                        .iter()
+                        .map(|m| proto_modulation(m.modulation_type()).into())
+                        .collect(),
+                    framing: ch
+                        .framings
+                        .iter()
+                        .map(|&f| proto_framing(f).into())
+                        .collect(),
+                }
             })
             .collect();
 
@@ -194,7 +176,7 @@ impl Modem for ModemService {
 fn build_channel_stats(
     channel_id: &str,
     t: &crate::telemetry::ChannelTelemetry,
-    ptt_keyed: bool,
+    ptt_active: bool,
 ) -> proto::ChannelStats {
     let frame_counts = t
         .frame_counts
@@ -221,7 +203,7 @@ fn build_channel_stats(
         inter_frame_time_window: t.inter_frame_window(),
         collisions: t.collisions,
         uptime_ns: t.uptime_ns(),
-        ptt_keyed,
+        ptt_active,
     }
 }
 

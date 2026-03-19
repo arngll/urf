@@ -32,11 +32,23 @@ pub mod proto {
     tonic::include_proto!("modem");
 }
 
-/// Shared telemetry state, keyed by channel ID.
-pub type TelemetryMap = HashMap<String, Arc<Mutex<ChannelTelemetry>>>;
+/// Per-channel shared state accessible by the gRPC service.
+pub struct ChannelHandle {
+    pub config: config::ChannelConfig,
+    pub telemetry: Arc<Mutex<ChannelTelemetry>>,
+    pub ptt_active: Arc<AtomicBool>,
+    pub tx_sender: std::sync::mpsc::Sender<tx::TxRequest>,
+}
 
-/// Shared PTT keyed state, keyed by channel ID.
-pub type PttStateMap = HashMap<String, Arc<AtomicBool>>;
+impl ChannelHandle {
+    /// Whether the transmitter is currently keyed.
+    pub fn is_ptt_active(&self) -> bool {
+        self.ptt_active.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// All channels, keyed by channel ID.
+pub type ChannelMap = HashMap<String, ChannelHandle>;
 
 /// Timberwolf packet radio modem daemon.
 #[derive(Parser, Debug)]
@@ -58,10 +70,7 @@ struct Args {
 /// Build a tonic server (with optional TLS) and add the modem service.
 fn build_router(
     frame_tx: broadcast::Sender<proto::Frame>,
-    telemetry: TelemetryMap,
-    channels: Vec<config::ChannelConfig>,
-    tx_senders: service::TxSenderMap,
-    ptt_states: PttStateMap,
+    channels: Arc<ChannelMap>,
     tls: &Option<TlsConfig>,
 ) -> Result<tonic::transport::server::Router> {
     let mut server = tonic::transport::Server::builder();
@@ -84,7 +93,7 @@ fn build_router(
         server = server.tls_config(tls).context("configuring TLS")?;
     }
 
-    let svc = service::ModemService::new(frame_tx, telemetry, channels, tx_senders, ptt_states);
+    let svc = service::ModemService::new(frame_tx, channels);
     Ok(server.add_service(proto::modem_server::ModemServer::new(svc)))
 }
 
@@ -149,14 +158,8 @@ async fn main() -> Result<()> {
     // Frame broadcast channel — processing threads send, gRPC streams receive.
     let (frame_tx, _) = broadcast::channel(256);
 
-    // Shared telemetry per channel — processing threads update, gRPC reads.
-    let mut channel_telemetry: HashMap<String, Arc<Mutex<ChannelTelemetry>>> = HashMap::new();
-
-    // TX senders per channel — gRPC Transmit routes requests here.
-    let mut tx_senders: service::TxSenderMap = HashMap::new();
-
-    // Shared PTT keyed state per channel.
-    let mut ptt_states: PttStateMap = HashMap::new();
+    // Per-channel state: config, telemetry, PTT, TX sender.
+    let mut channels: ChannelMap = HashMap::new();
 
     // Processing thread join handles for clean shutdown.
     let mut thread_handles: Vec<std::thread::JoinHandle<()>> = Vec::new();
@@ -168,13 +171,10 @@ async fn main() -> Result<()> {
     let backend = CpalBackend::new();
     for ch in &cfg.channels {
         // One shared telemetry per channel (shared across modulation threads).
-        let telem = channel_telemetry
-            .entry(ch.id.clone())
-            .or_insert_with(|| Arc::new(Mutex::new(ChannelTelemetry::new())))
-            .clone();
+        let telem = Arc::new(Mutex::new(ChannelTelemetry::new()));
 
         // Per-channel TX thread: owns audio output, PTT, all TX encoders.
-        {
+        let (tx_send, ptt_active) = {
             let audio_out = backend
                 .open_output(
                     &ch.device,
@@ -199,10 +199,8 @@ async fn main() -> Result<()> {
                     .map_err(|e| anyhow::anyhow!("channel '{}': GPIO PTT: {}", ch.id, e))?,
             };
 
-            tx_senders.insert(ch.id.clone(), tx_send);
-
-            let ptt_flag = Arc::new(AtomicBool::new(false));
-            ptt_states.insert(ch.id.clone(), ptt_flag.clone());
+            let ptt_active = Arc::new(AtomicBool::new(false));
+            let ptt_active_clone = ptt_active.clone();
 
             let tx_channel_id = ch.id.clone();
             let tx_modulations = ch.modulations.clone();
@@ -217,13 +215,25 @@ async fn main() -> Result<()> {
                         tx_sample_rate,
                         audio_out,
                         ptt_impl,
-                        ptt_flag,
+                        ptt_active_clone,
                         tx_recv,
                     );
                 })
                 .with_context(|| format!("spawning TX thread for channel '{}'", ch.id))?;
             thread_handles.push(tx_handle);
-        }
+
+            (tx_send, ptt_active)
+        };
+
+        channels.insert(
+            ch.id.clone(),
+            ChannelHandle {
+                config: ch.clone(),
+                telemetry: telem.clone(),
+                ptt_active,
+                tx_sender: tx_send,
+            },
+        );
 
         // Per-modulation RX threads.
         for modulation in &ch.modulations {
@@ -289,6 +299,9 @@ async fn main() -> Result<()> {
         }
     }
 
+    // Wrap channel map in Arc for sharing across listeners.
+    let channels = Arc::new(channels);
+
     // Serve on all configured listeners concurrently.
     let mut futures: Vec<tokio::task::JoinHandle<Result<()>>> = Vec::new();
 
@@ -303,14 +316,8 @@ async fn main() -> Result<()> {
 
                 tracing::info!("listening on tcp://{}", socket_addr);
 
-                let router = build_router(
-                    frame_tx.clone(),
-                    channel_telemetry.clone(),
-                    cfg.channels.clone(),
-                    tx_senders.clone(),
-                    ptt_states.clone(),
-                    &cfg.server.tls,
-                )?;
+                let router =
+                    build_router(frame_tx.clone(), Arc::clone(&channels), &cfg.server.tls)?;
                 futures.push(tokio::spawn(async move {
                     router.serve(socket_addr).await.context("TCP server failed")
                 }));
@@ -331,14 +338,8 @@ async fn main() -> Result<()> {
 
                 tracing::info!("listening on unix://{}", path.display());
 
-                let router = build_router(
-                    frame_tx.clone(),
-                    channel_telemetry.clone(),
-                    cfg.channels.clone(),
-                    tx_senders.clone(),
-                    ptt_states.clone(),
-                    &cfg.server.tls,
-                )?;
+                let router =
+                    build_router(frame_tx.clone(), Arc::clone(&channels), &cfg.server.tls)?;
                 futures.push(tokio::spawn(async move {
                     router
                         .serve_with_incoming(stream)
@@ -404,8 +405,8 @@ async fn main() -> Result<()> {
     // Signal RX processing threads to stop.
     shutdown_flag.store(true, Ordering::Relaxed);
 
-    // Drop TX senders — TX threads will see Disconnected and exit.
-    drop(tx_senders);
+    // Drop channel map — TX senders drop, TX threads see Disconnected and exit.
+    drop(channels);
 
     // Join processing threads.
     for handle in thread_handles {

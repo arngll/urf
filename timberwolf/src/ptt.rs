@@ -18,10 +18,6 @@ pub trait Ptt: Send + 'static {
     fn key(&mut self) -> Result<()>;
     /// Unkey the transmitter (PTT off).
     fn unkey(&mut self) -> Result<()>;
-    /// Current state.  PTT cross-thread signaling uses AtomicBool;
-    /// this method is for direct callers (tests, future CLI commands).
-    #[allow(dead_code)]
-    fn is_keyed(&self) -> bool;
 }
 
 /// No-op PTT: does nothing.  For receive-only or VOX-controlled radios.
@@ -34,79 +30,57 @@ impl Ptt for NoOpPtt {
     fn unkey(&mut self) -> Result<()> {
         Ok(())
     }
-    fn is_keyed(&self) -> bool {
-        false
-    }
 }
 
 /// Serial RTS PTT: asserts RTS on a serial port to key the transmitter.
 pub struct SerialRtsPtt {
     path: PathBuf,
-    keyed: bool,
 }
 
 impl SerialRtsPtt {
     pub fn new(path: PathBuf) -> Self {
-        Self { path, keyed: false }
+        Self { path }
     }
 }
 
 impl Ptt for SerialRtsPtt {
     fn key(&mut self) -> Result<()> {
         set_serial_pin(&self.path, SerialPin::Rts, true)
-            .with_context(|| format!("PTT key RTS: {}", self.path.display()))?;
-        self.keyed = true;
-        Ok(())
+            .with_context(|| format!("PTT key RTS: {}", self.path.display()))
     }
 
     fn unkey(&mut self) -> Result<()> {
         set_serial_pin(&self.path, SerialPin::Rts, false)
-            .with_context(|| format!("PTT unkey RTS: {}", self.path.display()))?;
-        self.keyed = false;
-        Ok(())
-    }
-
-    fn is_keyed(&self) -> bool {
-        self.keyed
+            .with_context(|| format!("PTT unkey RTS: {}", self.path.display()))
     }
 }
 
 /// Serial DTR PTT: asserts DTR on a serial port to key the transmitter.
 pub struct SerialDtrPtt {
     path: PathBuf,
-    keyed: bool,
 }
 
 impl SerialDtrPtt {
     pub fn new(path: PathBuf) -> Self {
-        Self { path, keyed: false }
+        Self { path }
     }
 }
 
 impl Ptt for SerialDtrPtt {
     fn key(&mut self) -> Result<()> {
         set_serial_pin(&self.path, SerialPin::Dtr, true)
-            .with_context(|| format!("PTT key DTR: {}", self.path.display()))?;
-        self.keyed = true;
-        Ok(())
+            .with_context(|| format!("PTT key DTR: {}", self.path.display()))
     }
 
     fn unkey(&mut self) -> Result<()> {
         set_serial_pin(&self.path, SerialPin::Dtr, false)
-            .with_context(|| format!("PTT unkey DTR: {}", self.path.display()))?;
-        self.keyed = false;
-        Ok(())
-    }
-
-    fn is_keyed(&self) -> bool {
-        self.keyed
+            .with_context(|| format!("PTT unkey DTR: {}", self.path.display()))
     }
 }
 
 /// GPIO PTT: asserts a Linux sysfs GPIO pin.
 pub struct GpioPtt {
     pin: u32,
-    keyed: bool,
 }
 
 impl GpioPtt {
@@ -127,27 +101,19 @@ impl GpioPtt {
         std::fs::write(&dir_path, "out")
             .with_context(|| format!("setting GPIO {} direction", pin))?;
 
-        Ok(Self { pin, keyed: false })
+        Ok(Self { pin })
     }
 }
 
 impl Ptt for GpioPtt {
     fn key(&mut self) -> Result<()> {
         let path = format!("/sys/class/gpio/gpio{}/value", self.pin);
-        std::fs::write(&path, "1").with_context(|| format!("GPIO {} key", self.pin))?;
-        self.keyed = true;
-        Ok(())
+        std::fs::write(&path, "1").with_context(|| format!("GPIO {} key", self.pin))
     }
 
     fn unkey(&mut self) -> Result<()> {
         let path = format!("/sys/class/gpio/gpio{}/value", self.pin);
-        std::fs::write(&path, "0").with_context(|| format!("GPIO {} unkey", self.pin))?;
-        self.keyed = false;
-        Ok(())
-    }
-
-    fn is_keyed(&self) -> bool {
-        self.keyed
+        std::fs::write(&path, "0").with_context(|| format!("GPIO {} unkey", self.pin))
     }
 }
 
@@ -197,9 +163,7 @@ mod tests {
     #[test]
     fn noop_ptt_does_nothing() {
         let mut ptt = NoOpPtt;
-        assert!(!ptt.is_keyed());
         ptt.key().unwrap();
-        assert!(!ptt.is_keyed()); // NoOp never reports keyed
         ptt.unkey().unwrap();
     }
 }

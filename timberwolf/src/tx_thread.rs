@@ -109,7 +109,7 @@ pub fn run_tx(
     sample_rate: u32,
     mut audio_out: Box<dyn AudioOutput>,
     mut ptt: Box<dyn Ptt>,
-    ptt_state: Arc<AtomicBool>,
+    ptt_active: Arc<AtomicBool>,
     rx: std::sync::mpsc::Receiver<TxRequest>,
 ) {
     let sr = sample_rate as f32;
@@ -179,9 +179,9 @@ pub fn run_tx(
         let samples = encoder.encode(&bits);
 
         // Key PTT.
-        ptt_state.store(true, Ordering::Relaxed);
+        ptt_active.store(true, Ordering::Relaxed);
         if let Err(e) = ptt.as_mut().key() {
-            ptt_state.store(false, Ordering::Relaxed);
+            ptt_active.store(false, Ordering::Relaxed);
             let _ = req.reply.send(TxResult::Error(format!("PTT key: {}", e)));
             continue;
         }
@@ -202,7 +202,7 @@ pub fn run_tx(
         }
 
         // Unkey PTT.
-        ptt_state.store(false, Ordering::Relaxed);
+        ptt_active.store(false, Ordering::Relaxed);
         if let Err(e) = ptt.as_mut().unkey() {
             tracing::error!(channel = %channel_id, error = %e, "Failed to unkey PTT — radio may be stuck keyed");
         }
