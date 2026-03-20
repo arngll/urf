@@ -7,3 +7,14 @@ edition = "2024"
 labrador-ldpc = "1.2"
 num-complex = "0.4"
 pulp = "0.22"
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "afsk"
+harness = false
+
+[[bench]]
+name = "g3ruh"
+harness = false

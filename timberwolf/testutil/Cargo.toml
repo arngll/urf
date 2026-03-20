@@ -11,3 +11,14 @@ twaudio = { path = "../audio" }
 twmodem = { path = "../modem" }
 twl2 = { path = "../l2" }
 twgpu = { path = "../gpu" }
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "telemetry"
+harness = false
+
+[[bench]]
+name = "latency"
+harness = false
