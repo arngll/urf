@@ -176,6 +176,27 @@ fn afsk_diversity_specs(sample_rate: f32) -> Vec<PathSpec> {
     ]
 }
 
+/// Convert user-configured AFSK paths to pipeline PathSpecs.
+fn afsk_paths_to_specs(paths: &[config::AfskPathConfig], sample_rate: f32) -> Vec<PathSpec> {
+    let default_window = (sample_rate / 1200.0) as usize;
+    paths
+        .iter()
+        .map(|p| PathSpec {
+            cond: CondSpec {
+                dc_block: p.dc_block,
+                agc: p.agc,
+                pre_emphasis: p.pre_emphasis,
+            },
+            corr: CorrSpec {
+                window_len: ((default_window as f32) * p.window).round() as usize,
+            },
+            timing: TimingSpec {
+                phase_correction: p.phase_correction,
+            },
+        })
+        .collect()
+}
+
 /// Per-path L2 decoder state.
 struct PathDecoders {
     nrzi: NrziDecoder,
@@ -220,10 +241,11 @@ pub fn run_channel(
     shutdown: Arc<AtomicBool>,
 ) {
     match modulation {
-        config::ModulationConfig::Afsk1200 => {
+        config::ModulationConfig::Afsk1200(ref paths) => {
             run_afsk_pipeline(
                 channel_id,
                 framings,
+                paths,
                 sample_rate,
                 audio_in,
                 frame_tx,
@@ -268,9 +290,11 @@ pub fn run_channel(
 /// Multiple demod paths share conditioning and correlator stages.
 /// Each path has its own NRZI decoder and L2 decoders.  Frames are
 /// deduplicated across all paths.
+#[allow(clippy::too_many_arguments)]
 fn run_afsk_pipeline(
     channel_id: String,
     framings: Vec<config::Framing>,
+    custom_paths: &[config::AfskPathConfig],
     sample_rate: u32,
     mut audio_in: Box<dyn AudioInput>,
     frame_tx: broadcast::Sender<proto::Frame>,
@@ -280,7 +304,11 @@ fn run_afsk_pipeline(
     let start_time = Instant::now();
     let sr = sample_rate as f32;
 
-    let specs = afsk_diversity_specs(sr);
+    let specs = if custom_paths.is_empty() {
+        afsk_diversity_specs(sr)
+    } else {
+        afsk_paths_to_specs(custom_paths, sr)
+    };
     let mut pipeline = Pipeline::from_specs(&specs, sr);
     let num_paths = pipeline.num_paths();
 

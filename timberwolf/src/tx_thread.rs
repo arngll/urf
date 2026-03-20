@@ -78,7 +78,7 @@ fn build_encoders(
     let mut map = HashMap::new();
     for m in modulations {
         match m {
-            ModulationConfig::Afsk1200 => {
+            ModulationConfig::Afsk1200(_) => {
                 map.insert(
                     Modulation::Afsk1200,
                     TxEncoder::Afsk(Afsk1200Tx::new(sample_rate)),

@@ -128,10 +128,31 @@ pub enum BasebandMode {
     Carrier { carrier_hz: f32 },
 }
 
+/// AFSK diversity path configuration.
+///
+/// Each path defines a demodulator with specific conditioning, correlator
+/// window, and timing recovery settings.  The pipeline automatically shares
+/// stages across paths with identical settings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AfskPathConfig {
+    /// Enable 6 dB/octave pre-emphasis filter.
+    pub pre_emphasis: bool,
+    /// Enable DC-blocking highpass filter.
+    pub dc_block: bool,
+    /// Enable automatic gain control.
+    pub agc: bool,
+    /// Correlator window length as a multiplier of the default (sr / 1200).
+    /// 1.0 = one symbol period.
+    pub window: f32,
+    /// DPLL phase correction factor (0.0–1.0).
+    pub phase_correction: f32,
+}
+
 /// Full modulation configuration for a channel.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModulationConfig {
-    Afsk1200,
+    /// AFSK 1200.  Empty vec = use built-in 6-path diversity set.
+    Afsk1200(Vec<AfskPathConfig>),
     G3ruh9600,
     Qpsk(PskConfig),
     Oqpsk(PskConfig),
@@ -141,7 +162,7 @@ impl ModulationConfig {
     /// The modulation type tag.
     pub fn modulation_type(&self) -> Modulation {
         match self {
-            ModulationConfig::Afsk1200 => Modulation::Afsk1200,
+            ModulationConfig::Afsk1200(_) => Modulation::Afsk1200,
             ModulationConfig::G3ruh9600 => Modulation::G3ruh9600,
             ModulationConfig::Qpsk(_) => Modulation::Qpsk,
             ModulationConfig::Oqpsk(_) => Modulation::Oqpsk,
@@ -375,7 +396,10 @@ fn parse_modulations(channel_children: &KdlDocument) -> Result<Vec<ModulationCon
     let mut mods = Vec::new();
     for child in children.nodes() {
         match child.name().value() {
-            "afsk1200" => mods.push(ModulationConfig::Afsk1200),
+            "afsk1200" => {
+                let paths = parse_afsk_paths(child)?;
+                mods.push(ModulationConfig::Afsk1200(paths));
+            }
             "g3ruh9600" => mods.push(ModulationConfig::G3ruh9600),
             "qpsk" => {
                 let psk = parse_psk_config(child)?;
@@ -452,6 +476,81 @@ fn parse_psk_config(node: &kdl::KdlNode) -> Result<PskConfig> {
         rrc_alpha,
         fec,
         baseband,
+    })
+}
+
+/// Default DPLL phase correction for AFSK 1200.
+const DEFAULT_PHASE_CORRECTION: f32 = 0.07;
+
+fn parse_afsk_paths(node: &kdl::KdlNode) -> Result<Vec<AfskPathConfig>> {
+    let children = match node.children() {
+        None => return Ok(Vec::new()), // bare afsk1200
+        Some(c) => c,
+    };
+
+    let mut paths = Vec::new();
+    for child in children.nodes() {
+        match child.name().value() {
+            "path" => paths.push(parse_one_afsk_path(child)?),
+            other => bail!("afsk1200: unknown node '{}', expected 'path'", other),
+        }
+    }
+
+    ensure!(
+        !paths.is_empty(),
+        "afsk1200 block must contain at least one 'path'"
+    );
+
+    Ok(paths)
+}
+
+fn parse_one_afsk_path(node: &kdl::KdlNode) -> Result<AfskPathConfig> {
+    let pre_emphasis = node
+        .get("pre-emphasis")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let dc_block = node
+        .get("dc-block")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let agc = node.get("agc").and_then(|v| v.as_bool()).unwrap_or(false);
+
+    let window = node
+        .get("window")
+        .and_then(|v| {
+            v.as_float()
+                .map(|f| f as f32)
+                .or_else(|| v.as_integer().map(|i| i as f32))
+        })
+        .unwrap_or(1.0);
+
+    ensure!(
+        window > 0.0,
+        "afsk1200 path: 'window' must be positive, got {window}"
+    );
+
+    let phase_correction = node
+        .get("phase-correction")
+        .and_then(|v| {
+            v.as_float()
+                .map(|f| f as f32)
+                .or_else(|| v.as_integer().map(|i| i as f32))
+        })
+        .unwrap_or(DEFAULT_PHASE_CORRECTION);
+
+    ensure!(
+        (0.0..=1.0).contains(&phase_correction),
+        "afsk1200 path: 'phase-correction' must be in 0.0..=1.0, got {phase_correction}"
+    );
+
+    Ok(AfskPathConfig {
+        pre_emphasis,
+        dc_block,
+        agc,
+        window,
+        phase_correction,
     })
 }
 
@@ -568,7 +667,7 @@ channel "uhf" {
         assert_eq!(ch.id, "vhf");
         assert_eq!(ch.device, "hw:1,0");
         assert_eq!(ch.sample_rate, 44100);
-        assert_eq!(ch.modulations, vec![ModulationConfig::Afsk1200]);
+        assert_eq!(ch.modulations, vec![ModulationConfig::Afsk1200(vec![])]);
         assert_eq!(ch.framings, vec![Framing::Hdlc]);
     }
 
@@ -595,7 +694,7 @@ channel "uhf" {
         assert_eq!(vhf.id, "vhf");
         assert_eq!(vhf.device, "hw:1,0");
         assert_eq!(vhf.sample_rate, 44100);
-        assert_eq!(vhf.modulations, vec![ModulationConfig::Afsk1200]);
+        assert_eq!(vhf.modulations, vec![ModulationConfig::Afsk1200(vec![])]);
         assert_eq!(
             vhf.framings,
             vec![Framing::Hdlc, Framing::Fx25, Framing::Il2p]
@@ -935,7 +1034,7 @@ channel "multi" {
         let cfg = DaemonConfig::parse(input).unwrap();
         let ch = &cfg.channels[0];
         assert_eq!(ch.modulations.len(), 2);
-        assert_eq!(ch.modulations[0], ModulationConfig::Afsk1200);
+        assert!(matches!(&ch.modulations[0], ModulationConfig::Afsk1200(p) if p.is_empty()));
         assert!(matches!(&ch.modulations[1], ModulationConfig::Qpsk(_)));
     }
 
@@ -1057,5 +1156,234 @@ channel "zigbee" {
 "#;
         let cfg = DaemonConfig::parse(input).unwrap();
         assert_eq!(cfg.channels[0].framings, vec![Framing::Ieee802154]);
+    }
+
+    // ---- AFSK diversity path config tests ----
+
+    #[test]
+    fn bare_afsk1200_uses_default_paths() {
+        let cfg = DaemonConfig::parse(MINIMAL).unwrap();
+        match &cfg.channels[0].modulations[0] {
+            ModulationConfig::Afsk1200(paths) => {
+                assert!(
+                    paths.is_empty(),
+                    "bare afsk1200 should have empty paths (= use defaults)"
+                );
+            }
+            other => panic!("expected Afsk1200, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn afsk1200_custom_paths() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "vhf" {
+    device "hw:1,0"
+    sample-rate 48000
+    modulation {
+        afsk1200 {
+            path phase-correction=0.07
+            path phase-correction=0.10
+            path pre-emphasis=#true phase-correction=0.07
+            path window=1.5 phase-correction=0.05
+        }
+    }
+    framing "hdlc"
+}
+"#;
+        let cfg = DaemonConfig::parse(input).unwrap();
+        match &cfg.channels[0].modulations[0] {
+            ModulationConfig::Afsk1200(paths) => {
+                assert_eq!(paths.len(), 4);
+
+                // Path 0: all defaults except phase-correction.
+                assert!(!paths[0].pre_emphasis);
+                assert!(!paths[0].dc_block);
+                assert!(!paths[0].agc);
+                assert!((paths[0].window - 1.0).abs() < 0.01);
+                assert!((paths[0].phase_correction - 0.07).abs() < 0.001);
+
+                // Path 2: pre-emphasis enabled.
+                assert!(paths[2].pre_emphasis);
+                assert!((paths[2].phase_correction - 0.07).abs() < 0.001);
+
+                // Path 3: wide window.
+                assert!((paths[3].window - 1.5).abs() < 0.01);
+                assert!((paths[3].phase_correction - 0.05).abs() < 0.001);
+            }
+            other => panic!("expected Afsk1200, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn afsk1200_path_all_conditioning() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "vhf" {
+    device "hw:1,0"
+    sample-rate 48000
+    modulation {
+        afsk1200 {
+            path dc-block=#true agc=#true pre-emphasis=#true window=1.25 phase-correction=0.03
+        }
+    }
+    framing "hdlc"
+}
+"#;
+        let cfg = DaemonConfig::parse(input).unwrap();
+        match &cfg.channels[0].modulations[0] {
+            ModulationConfig::Afsk1200(paths) => {
+                assert_eq!(paths.len(), 1);
+                assert!(paths[0].dc_block);
+                assert!(paths[0].agc);
+                assert!(paths[0].pre_emphasis);
+                assert!((paths[0].window - 1.25).abs() < 0.01);
+                assert!((paths[0].phase_correction - 0.03).abs() < 0.001);
+            }
+            other => panic!("expected Afsk1200, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn afsk1200_path_defaults() {
+        // A bare `path` with no properties should use all defaults.
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "vhf" {
+    device "hw:1,0"
+    sample-rate 48000
+    modulation {
+        afsk1200 {
+            path
+        }
+    }
+    framing "hdlc"
+}
+"#;
+        let cfg = DaemonConfig::parse(input).unwrap();
+        match &cfg.channels[0].modulations[0] {
+            ModulationConfig::Afsk1200(paths) => {
+                assert_eq!(paths.len(), 1);
+                assert!(!paths[0].pre_emphasis);
+                assert!(!paths[0].dc_block);
+                assert!(!paths[0].agc);
+                assert!((paths[0].window - 1.0).abs() < 0.01);
+                assert!((paths[0].phase_correction - 0.07).abs() < 0.001);
+            }
+            other => panic!("expected Afsk1200, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn afsk1200_rejects_empty_paths_block() {
+        // afsk1200 with children but no path nodes is an error.
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "vhf" {
+    device "hw:1,0"
+    sample-rate 48000
+    modulation {
+        afsk1200 {
+        }
+    }
+    framing "hdlc"
+}
+"#;
+        let err = DaemonConfig::parse(input).unwrap_err();
+        let msg = format!("{:#}", err);
+        assert!(msg.contains("path"), "should mention 'path': {}", msg);
+    }
+
+    #[test]
+    fn afsk1200_rejects_bad_window() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "vhf" {
+    device "hw:1,0"
+    sample-rate 48000
+    modulation {
+        afsk1200 {
+            path window=0.0
+        }
+    }
+    framing "hdlc"
+}
+"#;
+        let err = DaemonConfig::parse(input).unwrap_err();
+        let msg = format!("{:#}", err);
+        assert!(msg.contains("window"), "should mention 'window': {}", msg);
+    }
+
+    #[test]
+    fn afsk1200_rejects_bad_phase_correction() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "vhf" {
+    device "hw:1,0"
+    sample-rate 48000
+    modulation {
+        afsk1200 {
+            path phase-correction=-0.1
+        }
+    }
+    framing "hdlc"
+}
+"#;
+        let err = DaemonConfig::parse(input).unwrap_err();
+        let msg = format!("{:#}", err);
+        assert!(
+            msg.contains("phase-correction"),
+            "should mention 'phase-correction': {}",
+            msg
+        );
+    }
+
+    #[test]
+    fn afsk1200_rejects_unknown_node() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "vhf" {
+    device "hw:1,0"
+    sample-rate 48000
+    modulation {
+        afsk1200 {
+            paht phase-correction=0.07
+        }
+    }
+    framing "hdlc"
+}
+"#;
+        let err = DaemonConfig::parse(input).unwrap_err();
+        let msg = format!("{:#}", err);
+        assert!(msg.contains("paht"), "should mention typo 'paht': {}", msg);
     }
 }
