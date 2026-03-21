@@ -2,3 +2,9 @@
 # Dolt database files (added by bd init)
 .dolt/
 *.db
+
+# Beads jolt cache
+.beads/jolt/
+
+# Reference PDFs (large binary files)
+docs/*.pdf

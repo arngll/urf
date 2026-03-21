@@ -1,0 +1,793 @@
+# Multi-Protocol Packet Radio Node Architecture
+
+## Problem
+
+Build a packet radio infrastructure node that digipeats, bridges
+multiple radio ports, and routes traffic.  The node supports both
+AX.25 (v2.0/v2.2 with NET/ROM) and ARNGLL link-layer protocols.
+It connects to the timberwolf softmodem via gRPC for Layer 1 services
+(modulation, framing, FCS).  Everything above raw frame bytes is our
+responsibility.
+
+Supporting both protocols from the start keeps the architecture honest:
+the abstraction boundaries must be protocol-generic where appropriate,
+preventing AX.25-specific assumptions from leaking into layers that
+should be agnostic.
+
+AX.25 interoperability targets: LinBPQ/BPQ32 (v2.2), Linux kernel AX.25
+(v2.0 only), JNOS2, and other standard amateur packet implementations.
+
+ARNGLL: digipeating (relay) and bridging initially.  Higher-level
+protocols over ARNGLL are deferred.
+
+## Decisions
+
+| Decision | Choice | Rationale |
+|----------|--------|-----------|
+| Node role | Digipeater, bridge, NET/ROM router | Infrastructure node; user-facing gateway deferred |
+| Protocols | AX.25 (v2.0/v2.2) + ARNGLL | Multi-protocol from day one keeps abstractions honest |
+| Port topology | Multi-port, static config, protocol-agnostic | Validated against timberwolf `ListChannels` at startup |
+| Config format | KDL | Consistent with timberwolf |
+| AX.25 version | v2.2 with automatic v2.0 fallback | Full spec compliance; Linux interop via fallback |
+| Workspace | Two crates: `protocol` (lib) + `ukza` (bin) | Functional core / imperative shell |
+| Concurrency | OS threads; async contained to gRPC adapter | Simple, debuggable; tonic requires tokio anyway |
+| Digipeat/relay | Pure functions in protocol crate | Stateless frame transformation, per-protocol |
+| Identity | Node callsign + hamaddr, optional per-port override | All protocols on any port |
+| State machine | Typestate pattern with consume-and-produce transitions | Type-safe, pure, functional; stable Rust |
+| License | MIT | Consistent with ARNGLL reference code |
+
+## Architecture
+
+### Workspace Layout
+
+```
+ukza/
+├── protocol/              # Library crate: pure, sync, no I/O
+│   └── src/
+│       ├── lib.rs         # Top-level frame classifier (classify())
+│       ├── callsign.rs   # Callsign: the fundamental primitive
+│       ├── station.rs    # Ssid, station::Id = Callsign + Ssid
+│       ├── hamaddr/       # ARNCE encoding: Callsign → HamAddr
+│       │   ├── mod.rs
+│       │   ├── ham_addr.rs # HamAddr: 2-8 byte numeric callsign encoding
+│       │   ├── ham_char.rs # Character set and encoding tables
+│       │   └── eui.rs     # EUI-48 / EUI-64 conversion
+│       ├── ax25/
+│       │   ├── mod.rs
+│       │   ├── frame.rs   # Frame, ControlField, Pid types
+│       │   ├── state.rs   # Data-link state machine (typestate pattern)
+│       │   └── digipeat.rs
+│       ├── arngll/
+│       │   ├── mod.rs
+│       │   ├── frame.rs   # FrameInfo, FCF, NetworkId, frame types
+│       │   └── relay.rs   # Pure relay function
+│       └── netrom/
+│           ├── mod.rs
+│           ├── header.rs  # Network + transport header parsing
+│           ├── routing.rs # Routing table, NODES broadcast, quality calc
+│           └── transport.rs # Circuit state machine
+├── src/                   # Binary crate: daemon
+│   ├── main.rs
+│   ├── config.rs          # KDL config parsing
+│   ├── modem.rs           # Thin async gRPC adapter (tonic/tokio)
+│   ├── port.rs            # Per-port OS thread
+│   ├── router.rs          # NET/ROM routing thread
+│   └── bridge.rs          # Inter-port forwarding rules
+├── proto/
+│   └── modem.proto        # Copied from timberwolf
+└── build.rs               # tonic-build for proto compilation
+```
+
+### Crate Boundaries
+
+**`protocol`** — pure library, no async, no I/O, no network dependencies.
+Contains all protocol logic as data transformations: ARNCE address
+encoding (`hamaddr` module), AX.25 frame parsing and state machine,
+ARNGLL frame parsing, digipeat/relay functions, NET/ROM headers and
+routing.  The `hamaddr` module is a shared foundation used by ARNGLL
+frames, and later by IPv6-over-ARNGLL address derivation.  Tested
+with unit tests and property tests against known byte sequences.
+
+**`ukza`** — binary crate.  Depends on `protocol`, `tonic`, `tokio`,
+`crossbeam`, `kdl`.  Contains the async gRPC adapter, OS threads,
+config parsing, and the orchestration logic.
+
+### Protocol Crate Design
+
+#### Frame Classification
+
+Ports are protocol-agnostic.  The physical layer (timberwolf) tells us
+how a frame was modulated and framed (AFSK1200/HDLC, G3RUH/FX.25,
+IL2P) but not what link-layer protocol the bytes contain.  Just as
+Ethernet doesn't know whether a frame carries IPv4, IPv6, or IPX, a
+radio port doesn't know whether it received AX.25 or ARNGLL.
+
+The protocol crate provides a top-level classifier:
+
+```rust
+pub enum LinkFrame {
+    Ax25(ax25::Frame),
+    Arngll(arngll::FrameInfo, Vec<u8>),
+}
+
+pub fn classify(raw: &[u8]) -> Result<LinkFrame, FrameError>
+```
+
+Discrimination heuristic:
+- AX.25: the first 6 bytes of the destination address have bit 0 = 0
+  (HDLC extension bit), and contain shifted uppercase ASCII.  The 7th
+  byte (SSID) also has bit 0 = 0 (unless it's the last address subfield).
+  Minimum frame size: 15 bytes (14 address + 1 control).
+- ARNGLL: first byte bits 7-6 are the version (0x0 experimental, 0x1
+  release).  Bits 5-4 are frame type (0-3).  The combination of version
+  and type fields produces values that don't overlap with valid AX.25
+  shifted-ASCII first bytes for version 0 (0x00-0x3F).  Version 1
+  (0x40-0x7F) overlaps with AX.25 shifted digits; disambiguation uses
+  the second byte (ARNGLL FCF LSB has flag bits; AX.25 second address
+  byte is another shifted character).
+
+The classifier is a pure function.  If both parsers reject the frame,
+return `FrameError`.
+
+#### `callsign` (top-level primitive)
+
+- **`Callsign`** — newtype over `[u8; 6]`, uppercase ASCII only.
+  `TryFrom<&str>` validates and pads.  Display impl strips padding.
+  The operator's license call.  This is the fundamental atom of
+  amateur radio identity — used in station IDs, NET/ROM node
+  identities, routing tables, ARNCE encoding, and config.
+
+#### `station`
+
+- **`Ssid`** — newtype over `u8` (0-15).  Secondary Station Identifier.
+- **`station::Id`** — `Callsign` + `Ssid`.  The logical identity of a
+  station on the air.  Protocol-agnostic: used for matching, routing,
+  display, config.  Two frames from the same station compare equal by
+  `Id` regardless of any protocol-specific metadata bits.
+
+#### `ax25::frame`
+
+Core types for AX.25 frame parsing and encoding:
+
+Frames use `station::WireId` for addressing.  No intermediate
+"address field" struct — the frame has destination, source, and
+digipeaters as direct fields:
+
+- **`station::WireId`** — the on-wire 7-byte address subfield: a
+  `station::Id` plus AX.25 metadata (`c` for command/response,
+  `h` for has-been-repeated, `reserved` bits).  The extension bit
+  (end-of-address-chain marker) is handled during frame encoding/
+  decoding, not stored per entry.
+- **`Frame`** — destination `WireId` + source `WireId` +
+  digipeaters `Vec<WireId>` + `ControlField` + optional `Pid` +
+  optional info payload.  `CommandResponse` is derived from the
+  `c` fields of destination and source, not stored separately.
+  Encodes/decodes the HDLC extension bit chain per AX.25 sections
+  3.12.1-3.12.5.
+- **`ControlField`** — enum over I/S/U frame types with their fields:
+  - `I { nr: u8, ns: u8, poll: bool }` (mod-8 or mod-128)
+  - `S { kind: SupervisoryKind, nr: u8, poll_final: bool }`
+  - `U { kind: UnnumberedKind, poll_final: bool }`
+- **`Pid`** — enum for protocol identifiers (0xCF = NET/ROM, 0xF0 = no
+  L3, 0x08 = segment, etc.).
+- **`CommandResponse`** — derived from `c` fields of destination and
+  source `WireId`: `Command`, `Response`, `OldVersion` (both C values
+  same).  Method on `Frame`, not stored.
+
+Bit ordering: timberwolf delivers bytes after HDLC bit-unstuffing and
+FCS verification.  The payload bytes are already in octet form with
+LSbit-first ordering within each octet.  We parse octets directly.
+
+#### `ax25::state`
+
+The AX.25 data-link state machine, faithful to the SDL in Appendix C4
+(Data-Link State Machine) of the v2.2 spec.  Implemented using the
+typestate pattern: each protocol state is a distinct Rust type, and
+transition methods consume the current state and return the next state.
+
+##### State Types
+
+Each AX.25 state is a separate struct carrying only the data relevant
+to that state:
+
+```rust
+/// No connection exists.  Carries no protocol state.
+pub struct Disconnected;
+
+/// SABME or SABM sent, awaiting UA or DM.
+pub struct AwaitingConnection {
+    pub modulus: Modulus,     // SABME → 128, SABM → 8
+    pub retry_count: u8,
+}
+
+/// DISC sent, awaiting UA or DM.
+pub struct AwaitingRelease {
+    pub retry_count: u8,
+}
+
+/// Active data transfer.  Carries all sequence state.
+pub struct Connected {
+    pub vs: SeqNum,          // send state variable V(S)
+    pub vr: SeqNum,          // receive state variable V(R)
+    pub va: SeqNum,          // acknowledge state variable V(A)
+    pub modulus: Modulus,     // 8 or 128
+    pub reject_mode: RejectMode,
+    pub peer_busy: bool,
+    pub own_busy: bool,
+    pub ack_pending: bool,
+    pub reject_exception: bool,
+    pub srej_enabled: bool,
+    pub retry_count: u8,
+    pub iframe_queue: VecDeque<Vec<u8>>,
+    pub pending_iframes: VecDeque<PendingIframe>,
+}
+
+/// Retransmission recovery.  Same data as Connected plus
+/// the recovery-specific flag.
+pub struct TimerRecovery {
+    pub inner: Connected,
+}
+```
+
+`TimerRecovery` wraps `Connected` because they share nearly identical
+data and event handling.  Shared logic lives in methods on `Connected`
+that `TimerRecovery` delegates to via `Deref` or explicit forwarding.
+
+##### Shared Context
+
+Negotiated parameters and link identity are carried separately from
+state, threaded through transition methods by reference:
+
+```rust
+pub struct LinkContext {
+    pub local_id: station::Id,
+    pub remote_id: station::Id,
+    pub params: NegotiatedParams,
+}
+
+pub struct NegotiatedParams {
+    pub modulus: Modulus,        // 8 or 128
+    pub window_size: u8,        // k: max outstanding I-frames
+    pub max_info_len: u16,      // N1: max I-field octets
+    pub ack_timeout: Duration,  // T1
+    pub resp_delay: Duration,   // T2
+    pub idle_timeout: Duration, // T3
+    pub max_retries: u8,        // N2
+    pub reject_mode: RejectMode,
+}
+```
+
+##### Transition Pattern
+
+Each state type has methods for events it can receive.  Each method
+consumes `self` and returns `(NextState, outputs)`.  The specific
+`NextState` type in the return position documents exactly which
+transitions are possible:
+
+```rust
+impl Disconnected {
+    /// Upper layer requests connection.
+    pub fn on_connect_request(self, ctx: &mut LinkContext)
+        -> (AwaitingConnection, SmallVec<[Output; 4]>)
+
+    /// Peer sends SABM.
+    pub fn on_sabm(self, ctx: &mut LinkContext, frame: &Frame)
+        -> (Connected, SmallVec<[Output; 4]>)
+
+    /// Peer sends SABME.
+    pub fn on_sabme(self, ctx: &mut LinkContext, frame: &Frame)
+        -> (Connected, SmallVec<[Output; 4]>)
+}
+
+impl Connected {
+    /// Receive an I-frame — stay Connected.
+    pub fn on_i_frame(self, ctx: &mut LinkContext, frame: &Frame)
+        -> (Connected, SmallVec<[Output; 4]>)
+
+    /// T1 expires — enter timer recovery.
+    pub fn on_t1_expired(self, ctx: &mut LinkContext)
+        -> (TimerRecovery, SmallVec<[Output; 4]>)
+
+    /// Peer disconnects.
+    pub fn on_disc(self, ctx: &mut LinkContext, frame: &Frame)
+        -> (Disconnected, SmallVec<[Output; 4]>)
+
+    /// SABM(E) received while connected — link reset.
+    pub fn on_sabm_while_connected(self, ctx: &mut LinkContext, frame: &Frame)
+        -> (Connected, SmallVec<[Output; 4]>)
+}
+```
+
+For events where multiple next states are possible (e.g., a frame
+received in Connected could stay Connected or go to Disconnected if
+it's a DISC), either:
+- Separate methods per specific event (`on_disc`, `on_i_frame`), or
+- Return a state-specific enum when branching is truly dynamic.
+
+The port thread dispatches to these typed methods after matching the
+incoming event against the current state via the `Link` enum.
+
+##### Runtime Dispatch Envelope
+
+The port thread holds links as a runtime enum that wraps the typed
+states.  This is the only place where dynamic dispatch occurs:
+
+```rust
+pub enum Link {
+    Disconnected(Disconnected),
+    AwaitingConnection(AwaitingConnection),
+    AwaitingRelease(AwaitingRelease),
+    Connected(Connected),
+    TimerRecovery(TimerRecovery),
+}
+```
+
+Each variant's handler matches the incoming event and calls the
+appropriate typed transition method, then wraps the result back into
+`Link`.  The `Link` enum is not part of the protocol crate's public
+API for state transitions — it exists in the daemon crate (or a thin
+dispatch module) to bridge between runtime dynamics and compile-time
+type safety.
+
+##### Output Actions
+
+```rust
+pub enum Output {
+    /// Transmit a frame on the radio port.
+    Transmit(Frame),
+    /// Start, stop, or restart a timer.
+    Timer(TimerControl),
+    /// Indication to the upper layer (connect, disconnect, data, error).
+    Indication(Indication),
+}
+
+pub enum TimerControl {
+    Start(TimerId, Duration),
+    Stop(TimerId),
+    Restart(TimerId, Duration),
+}
+
+pub enum TimerId { T1, T2, T3 }
+```
+
+##### Version Negotiation
+
+Connection establishment flow:
+1. Send SABME, enter `AwaitingConnection { modulus: Mod128 }`.
+   Start T1.
+2. If UA received → v2.2 mode.  Send XID command with our parameters.
+   Enter an XID-negotiation sub-state (tracked as a flag on Connected,
+   with T1 covering the XID exchange timeout).
+3. If DM received to SABME → fall back.  Send SABM, enter
+   `AwaitingConnection { modulus: Mod8 }`.  Restart T1.
+4. After SABM+UA → v2.0 mode (mod-8, implicit REJ, no segmenter).
+   Enter `Connected` with v2.0 default parameters.
+5. XID response received → negotiate parameters (modulus, window size,
+   I-field length, ack timer, retries, HDLC optional functions).
+   Update `LinkContext::params`.  Transition to full `Connected`.
+6. If peer sends FRMR to XID → use v2.0 defaults in `params`.
+
+Per-link state: each data-link instance tracks its negotiated parameters
+independently.  Some peers may be v2.2, others v2.0 simultaneously.
+
+#### `ax25::digipeat`
+
+```rust
+pub fn digipeat(
+    frame: &Frame,
+    our_ids: &[station::Id],
+) -> Option<Frame>
+```
+
+Returns `Some(modified_frame)` if the frame should be digipeated:
+the next unrepeated digipeater address matches one of our station IDs,
+all preceding H-bits are set.  Sets the H-bit on the matching entry.
+Returns `None` if no digipeating is needed.
+
+The digipeat function only produces the modified frame — it does not
+decide where to transmit.  The port thread determines the output:
+- **Same-port**: the simplex digipeater case (hilltop station with one
+  radio, connecting stations on either side).
+- **Cross-port**: the cross-band digipeater case (receive on 2m,
+  retransmit on 70cm).  The port thread forwards the digipeated frame
+  to another port via bridge channels.
+
+#### `arngll::frame`
+
+Core types for ARNGLL frame parsing and encoding, reimplemented from
+the ARNGLL specification (reference code: `arngll-rust`, MIT license):
+
+- **`FrameInfo`** — parsed ARNGLL frame: frame type, addresses,
+  optional network ID, optional relay address, optional security
+  header, ack-requested flag, direction bit.
+- **`FrameType`** — `Beacon`, `Data`, `Ack`, `MacCommand`.
+- **`NetworkId`** — newtype over `u16`.
+- **`Fcf`** — Frame Control Field (2 bytes): version, frame type,
+  address lengths, flags.
+
+Addresses use `HamAddr` from the `hamaddr` crate.  Variable-length
+(2/4/6/8 bytes) based on callsign length.
+
+Frame parsing: `FrameInfo::try_from_bytes(&[u8]) -> Result<(FrameInfo, &[u8])>`
+where the returned slice is the payload.  Encoding via
+`FrameInfo::to_vec(&self, payload: &[u8]) -> Vec<u8>`.
+
+FCS handling: when operating over HDLC (timberwolf), the HDLC layer
+handles FCS.  The ARNGLL-level FCS is only relevant for non-HDLC
+transports.  We do not double-FCS.
+
+#### `arngll::relay`
+
+```rust
+pub fn relay(
+    frame: &FrameInfo,
+    payload: &[u8],
+    our_addresses: &[HamAddr],
+) -> Option<(FrameInfo, Vec<u8>)>
+```
+
+ARNGLL relay is simpler than AX.25 digipeating: a single relay address
+with a direction bit.  If the frame's relay address matches one of our
+addresses and the direction bit indicates it's heading toward the relay
+(not yet relayed), flip the direction bit and retransmit.
+
+As with AX.25 digipeating, the relay function only produces the
+modified frame.  The port thread decides output: same-port (simplex)
+or cross-port (cross-band) via bridge channels.
+
+MAC-layer ack generation is a separate concern: when `ack_requested`
+is set on a received frame, produce an ack frame with the CRC of the
+original frame.
+
+#### `netrom::header`
+
+Network header (15 bytes):
+- Origin callsign (7 bytes, AX.25 shifted format)
+- Destination callsign (7 bytes, AX.25 shifted format)
+- Time-to-live (1 byte)
+
+Both callsign fields use the same 7-byte encoding as AX.25 address
+subfields (6 shifted ASCII bytes + SSID byte), but they are standalone
+fields — the HDLC extension bit (bit 0 of the SSID byte) has no
+chain-termination meaning here.  Parsed with a dedicated `NodeAddress`
+reader, not the AX.25 address-chain parser.
+
+Transport header (5 bytes):
+- Circuit index (1 byte)
+- Circuit ID (1 byte)
+- TX sequence number / remote circuit index (1 byte) — repurposed
+  in connect-ack
+- RX sequence number / remote circuit ID (1 byte) — repurposed
+  in connect-ack
+- Opcode and flags (1 byte): bits 0-3 opcode, bit 4 reserved,
+  bit 5 more-follows, bit 6 NAK, bit 7 choke
+
+Opcodes: connect request (0x01), connect ack (0x02), disconnect
+request (0x03), disconnect ack (0x04), information (0x05),
+information ack (0x06).
+
+The choke flag (bit 7) has dual meaning: in information/info-ack it
+means "stop sending"; in connect-ack it means "connection refused."
+
+Additional fields per opcode carried in the info payload:
+- Connect request: proposed window size (1 byte), originating user
+  callsign (7 bytes), originating node callsign (7 bytes).
+- Connect ack: accepted window size (1 byte).  The transport header's
+  TX-seq and RX-seq bytes carry the responder's circuit index and
+  circuit ID respectively (not sequence numbers).
+
+Types mirror the wire format with `TryFrom<&[u8]>` and `encode()`.
+
+#### `netrom::routing`
+
+Routing table data structure:
+
+- **Destination list**: known nodes, each with up to 3 routes sorted by
+  quality.  Each route: quality (0-255), obsolescence count, pointer
+  to neighbor.
+- **Neighbor list**: directly-connected nodes with path quality and port
+  assignment.
+
+Operations:
+- `update_from_broadcast()` — process a NODES broadcast UI frame.
+  Implements the 9 heuristic rules from the NET/ROM spec: quality
+  calculation `[(broadcast_quality * path_quality) + 128] / 256`,
+  trivial loop detection, max destinations, obsolescence management.
+- `generate_broadcast()` — produce NODES broadcast payload(s).
+  Up to 11 destinations per UI frame, quality-zero routes excluded.
+- `find_route()` — look up best route for a destination callsign.
+- `age_routes()` — decrement obsolescence counts, purge zeros.
+- `add_neighbor()` / `remove_neighbor()` — manual route management.
+
+#### `netrom::transport`
+
+Circuit manager state machine.  Uses the same typestate pattern as
+`ax25::state`: per-circuit state types with consume-and-produce
+transition methods.
+
+Per-circuit state:
+- Circuit index + ID (local and remote)
+- TX/RX sequence numbers (8-bit, window up to 127)
+- Window size (negotiated)
+- Choke state
+- Retransmission queue
+
+### Daemon Crate Design
+
+#### `config`
+
+KDL configuration file parsed into typed structs via `kdl` crate.
+Digipeat aliases are parsed and validated as `Vec<station::Id>` at
+config load time (parse, don't validate).
+
+Ports are protocol-agnostic — they carry both AX.25 and ARNGLL
+identities.  Any protocol can arrive on any port; the frame classifier
+determines what was received.
+
+```kdl
+node {
+    callsign "VK3XX"        // primary AX.25 callsign (also NET/ROM)
+    hamaddr "VK3XX"          // ARNGLL identity (ARNCE-encoded)
+    alias "MELB"             // NET/ROM node alias
+}
+
+port "vhf" {
+    channel "2m"
+    callsign "VK3XX-1"      // optional: override node callsign for this port
+    modulation "AFSK1200"
+    framing "HDLC"
+    // AX.25 parameters (used when AX.25 frames are received)
+    t1 3000
+    t2 1000
+    t3 30000
+    n2 10
+    max-frame-size 256
+    window-size 7
+    digipeat-aliases "RELAY" "WIDE1-1"
+}
+
+port "uhf" {
+    channel "70cm"
+    callsign "VK3XX-2"
+    modulation "G3RUH9600"
+    framing "HDLC"
+}
+
+netrom {
+    quality 200
+    broadcast-interval 3600
+    ttl 7
+    min-quality 10
+    max-destinations 200
+    obsolescence-init 6
+    window-size 4
+}
+
+bridge {
+    link "vhf" "uhf"
+}
+```
+
+Both AX.25 callsign and ARNGLL hamaddr default from the `node`
+block.  Ports may override the AX.25 callsign (e.g., to use
+different SSIDs per band), but sharing the same callsign across
+all ports is valid and common.
+
+At startup: validate port channel names against timberwolf
+`ListChannels`.  Validate all callsigns and hamaddrs.  Reject unknown
+modulation/framing combinations.
+
+#### `modem`
+
+Thin async adapter.  Runs a small tokio runtime:
+
+- A single `ReceiveFrames` stream (the RPC takes an empty
+  `ReceiveRequest` — there is no per-channel subscription).
+  A demultiplexer task reads from this stream and dispatches each
+  frame to the correct per-port `crossbeam::channel::Sender` based
+  on the `Frame.channel` field.
+- Each port thread holds a `crossbeam::channel::Sender` for outbound
+  frames.  A dedicated tokio task per port drains these channels and
+  calls the `Transmit` RPC with the correct channel name.
+
+The async boundary is entirely within this module.  No async types
+leak into port threads or protocol logic.
+
+#### `port`
+
+Per-port OS thread.  Protocol-agnostic: every port handles both AX.25
+and ARNGLL frames.  The frame classifier determines the protocol;
+protocol-specific handling follows.
+
+Each port thread owns:
+- AX.25 data-link state machines for connections on this port,
+  stored as `HashMap<(station::Id, station::Id), Link>` keyed by
+  (remote, local) station identifier pair.
+- A timer store: `BTreeMap<Instant, (LinkKey, TimerId)>` tracking all
+  active timer deadlines across all AX.25 state machines.
+  `nearest_timer_deadline()` is `timers.keys().next()`.  When a state
+  machine emits `TimerControl::Start`, the port thread inserts into
+  the map; `Stop` removes; `Restart` removes then inserts.
+- Both AX.25 and ARNGLL identity information (callsign+SSID, hamaddr,
+  digipeat aliases).
+- Crossbeam channels: inbound frames from modem adapter, outbound
+  frames to modem adapter, channels to/from other port threads for
+  bridging, channel to NET/ROM router thread.
+
+Main loop:
+```
+loop {
+    timeout = nearest_timer_deadline() - now;
+    crossbeam::select! {
+        recv(from_modem) -> raw => {
+            match classify(&raw) {
+                LinkFrame::Ax25(frame) => {
+                    if let Some(digi) = digipeat(&frame, &our_ax25_addrs) {
+                        send_to_modem(digi.encode());
+                    }
+                    if frame_is_for_us_ax25(&frame) {
+                        route_to_state_machine(frame);
+                    }
+                }
+                LinkFrame::Arngll(info, payload) => {
+                    if let Some(relayed) = relay(&info, &payload, &our_hamaddrs) {
+                        send_to_modem(relayed);
+                    }
+                    if let Some(ack) = info.generate_ack_frame(&payload) {
+                        send_to_modem(ack);
+                    }
+                }
+            }
+        }
+        recv(from_router) -> cmd => {
+            handle_router_command(cmd);
+        }
+        recv(from_bridge) -> raw_bytes => {
+            send_to_modem(raw_bytes);
+        }
+        default(timeout) => {
+            fire_expired_timers();
+        }
+    }
+}
+```
+
+State machine dispatch (AX.25): the port thread matches on the `Link`
+enum, then calls the appropriate typed transition method on the inner
+state.  The result (new state + outputs) is wrapped back into `Link`
+and stored.
+
+#### `router`
+
+NET/ROM routing thread.  AX.25 only (NET/ROM is an AX.25 Layer 3
+protocol).  Owns:
+- The routing table (`netrom::routing::RoutingTable`).
+- NET/ROM transport circuits.
+- Periodic broadcast timer.
+
+Receives NET/ROM frames (PID=0xCF) from AX.25 port threads.  For each:
+1. Parse network header.  Decrement TTL.
+2. If destination is us → pass to circuit manager.
+3. If destination is elsewhere → find route, forward to appropriate
+   port thread.
+4. If TTL=0 → discard.
+
+NODES broadcasts: on timer expiry, generate broadcast payloads and
+send as UI frames (destination "NODES", PID=0xCF) on all AX.25 ports.
+
+#### `bridge`
+
+Inter-port frame forwarding logic, not a separate thread.  Port threads
+call bridge functions to determine whether a received frame should be
+forwarded, and if so, to which port.  Each port thread holds
+`crossbeam::channel::Sender` handles to every other port it is bridged
+with (created at startup based on config).
+
+Forwarding decision is made by the originating port thread:
+1. Check bridge rules for this port pair.
+2. If rules match, clone the frame bytes and send on the destination
+   port's bridge channel.
+3. The destination port receives on its `from_bridge` channel and
+   transmits.
+
+Bridging operates on raw frame bytes — the bridge layer does not
+parse frames.  Since ports are protocol-agnostic and any port can
+receive any protocol, raw-byte forwarding is always valid: if a frame
+parsed correctly on the source port, it will parse correctly on the
+destination port.  Cross-protocol translation (rewriting an AX.25
+frame as ARNGLL or vice versa) is not performed and is out of scope.
+
+Bridging applies to:
+- UI frames / data frames (connectionless traffic)
+- Digipeated/relayed frames where the next hop is on a different port
+- Configurable filtering (by destination, etc.)
+
+### Data Flow
+
+```
+                         ┌─────────────────────┐
+                         │     Timberwolf       │
+                         │   (gRPC / Layer 1)   │
+                         └────────┬─────────────┘
+                                  │
+                    ReceiveFrames (single stream, all channels)
+                           Transmit (per frame, specifies channel)
+                                  │
+                         ┌────────┴─────────────┐
+                         │   modem.rs (tokio)    │
+                         │   async gRPC adapter  │
+                         │                       │
+                         │   demux by channel →  │
+                         └──┬────────────┬───────┘
+                            │            │
+                    crossbeam channels (per port)
+                            │            │
+             ┌──────────────┴──┐  ┌──────┴──────────────┐
+             │  port "vhf"     │  │  port "uhf"         │
+             │  (OS thread)    │  │  (OS thread)        │
+             │                 │  │                     │
+             │  classify() →   │  │  classify() →       │
+             │  AX.25:         │  │  AX.25:             │
+             │   - digipeat    │  │   - digipeat        │
+             │   - state mach. │  │   - state mach.     │
+             │  ARNGLL:        │  │  ARNGLL:            │
+             │   - relay       │  │   - relay           │
+             │   - MAC ack     │  │   - MAC ack         │
+             │  - timer store  │  │  - timer store      │
+             └──────┬──────┬──┘  └──┬──────┬────────────┘
+                    │      │ bridge │      │
+                    │      └───────→┘      │
+                    │                      │
+                    └──────────┬───────────┘
+                               │ AX.25 PID=0xCF
+             ┌─────────────────┴─────────────┐
+             │  router (OS thread)           │
+             │  - routing table              │
+             │  - NODES broadcasts           │
+             │  - circuit manager            │
+             └───────────────────────────────┘
+```
+
+### Interop Strategy
+
+Version detection and fallback is per-link, handled entirely within
+the state machine types.  The daemon does not need to know which version
+a peer uses; it simply delivers events and executes output actions.
+
+| Peer | Detection | Mode |
+|------|-----------|------|
+| LinBPQ/BPQ32 | Responds UA to SABME, XID succeeds | Full v2.2 |
+| Linux kernel | Responds DM to SABME | Fall back to SABM → v2.0 |
+| JNOS2 | Varies; XID may or may not succeed | v2.2 or v2.0 per negotiation |
+| Old TNCs | Both C-bits = 0 | Pre-v2.0 compatible mode |
+| ARNGLL nodes | N/A (different protocol) | ARNGLL relay/bridge only |
+
+### Testing Strategy
+
+**`hamaddr` crate**: unit tests with known callsign→address conversions
+from the ARNCE spec (N6DRC → 5CAC-70F8, etc.).  Round-trip property
+tests.
+
+**Protocol crate**: unit tests with exact byte sequences from the specs.
+The AX.25 spec includes worked examples (Figures 3.4, 3.5, 3.6, 3.7,
+3.8, 4.6) with hex values — these become test vectors.  ARNGLL test
+vectors from the reference implementation.  State machine tests
+exercise specific SDL transition sequences by calling typed transition
+methods directly — no runtime dispatch needed in tests.  Property
+tests for frame round-tripping (parse → encode → parse = identity).
+
+**Daemon crate**: integration tests using mock channels (crossbeam
+channels in place of the real modem adapter).  Verify digipeat/relay
+behavior, routing table convergence, multi-port bridging.
+
+### Out of Scope
+
+- User-facing application layer (BBS gateway, node shell, program spawning)
+- Higher-level protocols over ARNGLL (6LoWPAN, CoAP, etc.)
+- Cross-protocol frame translation (AX.25 ↔ ARNGLL rewriting)
+- APRS
+- IP encapsulation over AX.25 (PID 0xCC/0xCD)
+- Monitoring / sniffer mode
+- Dynamic channel discovery (startup validation only)
+- ARNGLL security (AES-OCB) — deferred
+- ARNGLL coordinator/TSA assignment — deferred
