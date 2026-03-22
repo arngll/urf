@@ -533,6 +533,54 @@ impl Frame {
             _ => CommandResponse::OldVersion,
         }
     }
+
+    /// Build a command U-frame (dst C=1, src C=0).
+    pub fn command_u(dst: station::Id, src: station::Id, kind: UnnumberedKind, poll: bool) -> Self {
+        Self {
+            dst: WireId::new(dst, true),
+            src: WireId::new(src, false),
+            digipeaters: vec![],
+            control: ControlField::U {
+                kind,
+                poll_final: poll,
+            },
+            pid: None,
+            info: Vec::new(),
+        }
+    }
+
+    /// Build a response U-frame with F=0 (dst C=0, src C=1).
+    pub fn response_u(dst: station::Id, src: station::Id, kind: UnnumberedKind) -> Self {
+        Self::response_u_final(dst, src, kind, false)
+    }
+
+    /// Build a response U-frame with explicit F bit (dst C=0, src C=1).
+    pub fn response_u_final(
+        dst: station::Id,
+        src: station::Id,
+        kind: UnnumberedKind,
+        final_bit: bool,
+    ) -> Self {
+        Self {
+            dst: WireId::new(dst, false),
+            src: WireId::new(src, true),
+            digipeaters: vec![],
+            control: ControlField::U {
+                kind,
+                poll_final: final_bit,
+            },
+            pid: None,
+            info: Vec::new(),
+        }
+    }
+
+    /// The P/F bit from the control field.
+    pub fn poll_final(&self) -> bool {
+        match self.control {
+            ControlField::I { poll, .. } => poll,
+            ControlField::S { poll_final, .. } | ControlField::U { poll_final, .. } => poll_final,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

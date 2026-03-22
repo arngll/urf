@@ -1,9 +1,8 @@
-//! AX.25 data-link state machine types.
+//! AX.25 data-link state machine.
 //!
 //! Each protocol state is a distinct Rust type; transition methods consume
 //! the current state and produce the next, making invalid transitions a
-//! compile-time error.  This module defines the types only — transition
-//! logic is added incrementally in subsequent tasks.
+//! compile-time error.
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
@@ -12,7 +11,9 @@ use std::fmt;
 use std::ops::Deref;
 use std::time::Duration;
 
-use super::{Frame, Seq};
+use smallvec::{SmallVec, smallvec};
+
+use super::{Frame, Seq, UnnumberedKind};
 use crate::station;
 
 // ---------------------------------------------------------------------------
@@ -364,12 +365,123 @@ pub struct LinkContext {
 }
 
 // ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/// Build a command U-frame addressed via a `LinkContext`.
+fn command_u(ctx: &LinkContext, kind: UnnumberedKind, poll: bool) -> Frame {
+    Frame::command_u(ctx.remote_id, ctx.local_id, kind, poll)
+}
+
+#[allow(dead_code)] // Used by AwaitingConnection transitions.
+/// Build a response U-frame (F=0) addressed via a `LinkContext`.
+fn response_u(ctx: &LinkContext, kind: UnnumberedKind) -> Frame {
+    Frame::response_u(ctx.remote_id, ctx.local_id, kind)
+}
+
+/// Build a response U-frame with F bit copied from incoming frame.
+fn response_u_echoing(ctx: &LinkContext, kind: UnnumberedKind, frame: &Frame) -> Frame {
+    Frame::response_u_final(ctx.remote_id, ctx.local_id, kind, frame.poll_final())
+}
+
+// ---------------------------------------------------------------------------
+// Disconnected transitions (spec Appendix C4, state 0)
+// ---------------------------------------------------------------------------
+
+impl Disconnected {
+    /// Upper layer requests connection.  Send SABME P=1, start T1.
+    pub fn on_connect_request(
+        self,
+        ctx: &mut LinkContext,
+    ) -> (AwaitingConnection, SmallVec<[Output; 4]>) {
+        let sabme = command_u(ctx, UnnumberedKind::Sabme, true);
+        let outputs = smallvec![
+            Output::Transmit(sabme),
+            Output::Timer(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
+        ];
+        let next = AwaitingConnection {
+            modulus: Modulus::Mod128,
+            retry_count: 0,
+        };
+        (next, outputs)
+    }
+
+    /// Peer sends SABM — accept v2.0 connection.
+    pub fn on_sabm(
+        self,
+        ctx: &mut LinkContext,
+        frame: &Frame,
+    ) -> (Connected, SmallVec<[Output; 4]>) {
+        accept_connection(ctx, frame, Modulus::Mod8, RejectMode::Rej)
+    }
+
+    /// Peer sends SABME — accept v2.2 connection.
+    pub fn on_sabme(
+        self,
+        ctx: &mut LinkContext,
+        frame: &Frame,
+    ) -> (Connected, SmallVec<[Output; 4]>) {
+        accept_connection(ctx, frame, Modulus::Mod128, RejectMode::Rej)
+    }
+
+    /// Peer sends DISC while disconnected — respond with DM.
+    pub fn on_disc(
+        self,
+        ctx: &LinkContext,
+        frame: &Frame,
+    ) -> (Disconnected, SmallVec<[Output; 4]>) {
+        let dm = response_u_echoing(ctx, UnnumberedKind::Dm, frame);
+        (Disconnected, smallvec![Output::Transmit(dm)])
+    }
+
+    /// Peer sends UI while disconnected — deliver payload.
+    pub fn on_ui(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, SmallVec<[Output; 4]>) {
+        let mut outputs: SmallVec<[Output; 4]> =
+            smallvec![Output::Indication(Indication::UnitData {
+                data: frame.info.clone(),
+            })];
+        if frame.poll_final() {
+            outputs.push(Output::Transmit(Frame::response_u_final(
+                ctx.remote_id,
+                ctx.local_id,
+                UnnumberedKind::Dm,
+                true,
+            )));
+        }
+        (Disconnected, outputs)
+    }
+}
+
+/// Accept an incoming connection (shared by on_sabm and on_sabme).
+fn accept_connection(
+    ctx: &mut LinkContext,
+    frame: &Frame,
+    modulus: Modulus,
+    reject_mode: RejectMode,
+) -> (Connected, SmallVec<[Output; 4]>) {
+    ctx.params.modulus = modulus;
+    ctx.params.reject_mode = reject_mode;
+    let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
+    let connected = Connected::initial(modulus, reject_mode);
+    let outputs = smallvec![
+        Output::Transmit(ua),
+        Output::Timer(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout)),
+        Output::Indication(Indication::Connect {
+            remote: ctx.remote_id,
+        }),
+    ];
+    (connected, outputs)
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
+    use super::super::{ControlField, UnnumberedKind};
     use super::*;
+    use crate::station::WireId;
 
     // --- Modulus ---
 
@@ -477,5 +589,230 @@ mod tests {
         assert!(ErrorCode::A.to_string().starts_with("A:"));
         assert!(ErrorCode::G.to_string().starts_with("G:"));
         assert!(ErrorCode::K.to_string().starts_with("K:"));
+    }
+
+    // --- Disconnected transitions ---
+
+    fn test_ctx() -> LinkContext {
+        LinkContext {
+            local_id: station::Id::try_from("NJ7P").unwrap(),
+            remote_id: station::Id::try_from("N7LEM").unwrap(),
+            params: NegotiatedParams::v2_0_defaults(),
+        }
+    }
+
+    /// Build a command U-frame from peer (NJ7P←N7LEM) for testing.
+    fn inbound_u_frame(kind: UnnumberedKind, poll: bool) -> Frame {
+        Frame {
+            dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), true),
+            src: WireId::new(station::Id::try_from("N7LEM").unwrap(), false),
+            digipeaters: vec![],
+            control: ControlField::U {
+                kind,
+                poll_final: poll,
+            },
+            pid: None,
+            info: Vec::new(),
+        }
+    }
+
+    fn ui_frame(poll: bool, data: &[u8]) -> Frame {
+        Frame {
+            dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), true),
+            src: WireId::new(station::Id::try_from("N7LEM").unwrap(), false),
+            digipeaters: vec![],
+            control: ControlField::U {
+                kind: UnnumberedKind::Ui,
+                poll_final: poll,
+            },
+            pid: Some(super::super::Pid::NoLayer3),
+            info: data.to_vec(),
+        }
+    }
+
+    #[test]
+    fn disconnected_connect_request() {
+        let mut ctx = test_ctx();
+        let t1 = ctx.params.ack_timeout;
+        let (state, outputs) = Disconnected.on_connect_request(&mut ctx);
+
+        assert_eq!(
+            state,
+            AwaitingConnection {
+                modulus: Modulus::Mod128,
+                retry_count: 0,
+            }
+        );
+        assert_eq!(outputs.len(), 2);
+
+        // SABME P=1, command (dst C=1, src C=0)
+        let Output::Transmit(ref frame) = outputs[0] else {
+            panic!("expected Transmit");
+        };
+        assert_eq!(frame.dst.id, ctx.remote_id);
+        assert!(frame.dst.c_or_h);
+        assert_eq!(frame.src.id, ctx.local_id);
+        assert!(!frame.src.c_or_h);
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Sabme,
+                poll_final: true,
+            }
+        );
+
+        assert_eq!(
+            outputs[1],
+            Output::Timer(TimerControl::Start(TimerId::T1, t1))
+        );
+    }
+
+    #[test]
+    fn disconnected_on_sabm() {
+        let mut ctx = test_ctx();
+        let t3 = ctx.params.idle_timeout;
+        let remote = ctx.remote_id;
+        let (state, outputs) =
+            Disconnected.on_sabm(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabm, true));
+
+        // Connected in mod-8 mode
+        assert_eq!(state.vs.value(), 0);
+        assert_eq!(state.vr.value(), 0);
+        assert_eq!(state.va.value(), 0);
+        assert_eq!(state.modulus, Modulus::Mod8);
+        assert_eq!(state.reject_mode, RejectMode::Rej);
+
+        // Context updated to mod-8
+        assert_eq!(ctx.params.modulus, Modulus::Mod8);
+
+        assert_eq!(outputs.len(), 3);
+
+        // UA F=1 (copies P=1), response (dst C=0, src C=1)
+        let Output::Transmit(ref ua) = outputs[0] else {
+            panic!("expected Transmit");
+        };
+        assert!(!ua.dst.c_or_h);
+        assert!(ua.src.c_or_h);
+        assert_eq!(
+            ua.control,
+            ControlField::U {
+                kind: UnnumberedKind::Ua,
+                poll_final: true,
+            }
+        );
+
+        assert_eq!(
+            outputs[1],
+            Output::Timer(TimerControl::Start(TimerId::T3, t3))
+        );
+        assert_eq!(
+            outputs[2],
+            Output::Indication(Indication::Connect { remote })
+        );
+    }
+
+    #[test]
+    fn disconnected_on_sabme() {
+        let mut ctx = test_ctx();
+        let (state, outputs) =
+            Disconnected.on_sabme(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabme, true));
+
+        assert_eq!(state.modulus, Modulus::Mod128);
+        assert_eq!(state.vs.value(), 0);
+        assert_eq!(ctx.params.modulus, Modulus::Mod128);
+        assert_eq!(outputs.len(), 3);
+
+        let Output::Transmit(ref ua) = outputs[0] else {
+            panic!("expected Transmit");
+        };
+        assert_eq!(
+            ua.control,
+            ControlField::U {
+                kind: UnnumberedKind::Ua,
+                poll_final: true,
+            }
+        );
+    }
+
+    #[test]
+    fn disconnected_on_disc() {
+        let ctx = test_ctx();
+        let (state, outputs) =
+            Disconnected.on_disc(&ctx, &inbound_u_frame(UnnumberedKind::Disc, true));
+
+        assert_eq!(state, Disconnected);
+        assert_eq!(outputs.len(), 1);
+
+        // DM F=1 (copies P=1), response
+        let Output::Transmit(ref dm) = outputs[0] else {
+            panic!("expected Transmit");
+        };
+        assert!(!dm.dst.c_or_h);
+        assert!(dm.src.c_or_h);
+        assert_eq!(
+            dm.control,
+            ControlField::U {
+                kind: UnnumberedKind::Dm,
+                poll_final: true,
+            }
+        );
+    }
+
+    #[test]
+    fn disconnected_on_disc_p0() {
+        let ctx = test_ctx();
+        let (_, outputs) =
+            Disconnected.on_disc(&ctx, &inbound_u_frame(UnnumberedKind::Disc, false));
+
+        let Output::Transmit(ref dm) = outputs[0] else {
+            panic!("expected Transmit");
+        };
+        assert_eq!(
+            dm.control,
+            ControlField::U {
+                kind: UnnumberedKind::Dm,
+                poll_final: false,
+            }
+        );
+    }
+
+    #[test]
+    fn disconnected_on_ui_delivers_payload() {
+        let ctx = test_ctx();
+        let (state, outputs) = Disconnected.on_ui(&ctx, &ui_frame(false, b"hello"));
+
+        assert_eq!(state, Disconnected);
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(
+            outputs[0],
+            Output::Indication(Indication::UnitData {
+                data: b"hello".to_vec(),
+            })
+        );
+    }
+
+    #[test]
+    fn disconnected_on_ui_p1_also_sends_dm() {
+        let ctx = test_ctx();
+        let (_, outputs) = Disconnected.on_ui(&ctx, &ui_frame(true, b"poll"));
+
+        assert_eq!(outputs.len(), 2);
+        assert_eq!(
+            outputs[0],
+            Output::Indication(Indication::UnitData {
+                data: b"poll".to_vec(),
+            })
+        );
+
+        let Output::Transmit(ref dm) = outputs[1] else {
+            panic!("expected Transmit");
+        };
+        assert_eq!(
+            dm.control,
+            ControlField::U {
+                kind: UnnumberedKind::Dm,
+                poll_final: true,
+            }
+        );
     }
 }
