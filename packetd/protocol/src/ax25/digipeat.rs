@@ -34,6 +34,7 @@ mod tests {
     use super::*;
     use crate::ax25::frame::{ControlField, Pid, UnnumberedKind};
     use crate::station::{Id, WireId};
+    use bytes::Bytes;
 
     fn wire(s: &str, c_or_h: bool) -> WireId {
         WireId::new(Id::try_from(s).unwrap(), c_or_h)
@@ -49,7 +50,7 @@ mod tests {
                 poll_final: false,
             },
             pid: Some(Pid::NoLayer3),
-            info: Vec::new(),
+            info: Bytes::new(),
         }
     }
     fn id(s: &str) -> Id {

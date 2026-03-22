@@ -13,6 +13,8 @@
 
 use std::fmt;
 
+use bytes::Bytes;
+
 use crate::station::{self, WireId};
 
 // ---------------------------------------------------------------------------
@@ -641,7 +643,7 @@ pub struct Frame {
     /// Protocol identifier (present for I and UI frames).
     pub(crate) pid: Option<Pid>,
     /// Information field (may be empty).
-    pub(crate) info: Vec<u8>,
+    pub(crate) info: Bytes,
 }
 
 impl Frame {
@@ -724,9 +726,9 @@ impl Frame {
         };
 
         let info = if pos < bytes.len() {
-            bytes[pos..].to_vec()
+            Bytes::copy_from_slice(&bytes[pos..])
         } else {
-            Vec::new()
+            Bytes::new()
         };
 
         Ok(Frame {
@@ -787,7 +789,7 @@ impl Frame {
                 poll_final: poll.is_set(),
             },
             pid: None,
-            info: Vec::new(),
+            info: Bytes::new(),
         }
     }
 
@@ -807,7 +809,7 @@ impl Frame {
                 poll_final: final_bit.is_set(),
             },
             pid: None,
-            info: Vec::new(),
+            info: Bytes::new(),
         }
     }
 
@@ -836,7 +838,7 @@ impl Frame {
             digipeaters: vec![],
             control: ControlField::I { ns, nr, poll },
             pid: Some(pid),
-            info: info.to_vec(),
+            info: Bytes::copy_from_slice(info),
         }
     }
 
@@ -858,7 +860,7 @@ impl Frame {
                 poll_final: final_bit.is_set(),
             },
             pid: None,
-            info: Vec::new(),
+            info: Bytes::new(),
         }
     }
 
@@ -880,7 +882,7 @@ impl Frame {
                 poll_final: poll.is_set(),
             },
             pid: None,
-            info: Vec::new(),
+            info: Bytes::new(),
         }
     }
 }
@@ -1495,7 +1497,7 @@ mod tests {
             }
         );
         assert_eq!(frame.pid, Some(Pid::NoLayer3));
-        assert_eq!(frame.info, b"Hello");
+        assert_eq!(&frame.info[..], b"Hello");
     }
 
     #[test]

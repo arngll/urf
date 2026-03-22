@@ -6,6 +6,7 @@
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
+use bytes::Bytes;
 use smallvec::{SmallVec, smallvec};
 
 use super::state::{
@@ -31,7 +32,7 @@ pub enum Event {
     /// Upper layer requests disconnect.
     DisconnectRequest,
     /// Upper layer wants to send data.
-    DataRequest(Vec<u8>),
+    DataRequest(Bytes),
     /// A frame was received from the radio port.
     FrameReceived(Frame),
     /// T1 timer expired.
@@ -282,7 +283,8 @@ mod tests {
         assert!(outputs.contains(&Output::Indication(Indication::ConnectConfirm)));
 
         // 4. Send data → I-frame transmitted.
-        let (link, outputs) = link.handle(&mut ctx, Event::DataRequest(b"hello".to_vec()));
+        let (link, outputs) =
+            link.handle(&mut ctx, Event::DataRequest(Bytes::from_static(b"hello")));
         assert!(matches!(link, Link::Connected(_)));
         assert!(outputs.iter().any(|o| matches!(o, Output::Transmit(_))));
 
