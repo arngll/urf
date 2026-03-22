@@ -6,3 +6,4 @@
 //! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
 
 pub mod header;
+pub mod routing;
