@@ -486,7 +486,7 @@ impl Frame {
     /// Derive the command/response classification from the C bits of the
     /// destination and source address subfields.
     pub fn command_response(&self) -> CommandResponse {
-        match (self.dst.c, self.src.c) {
+        match (self.dst.c_or_h, self.src.c_or_h) {
             (true, false) => CommandResponse::Command,
             (false, true) => CommandResponse::Response,
             _ => CommandResponse::OldVersion,
@@ -998,8 +998,8 @@ mod tests {
     #[test]
     fn parse_fig34_c_bits() {
         let frame = Frame::parse(&FIG34).unwrap();
-        assert!(frame.dst.c, "destination C bit must be 1");
-        assert!(!frame.src.c, "source C bit must be 0");
+        assert!(frame.dst.c_or_h, "destination C bit must be 1");
+        assert!(!frame.src.c_or_h, "source C bit must be 0");
     }
 
     #[test]
@@ -1018,7 +1018,7 @@ mod tests {
             frame.digipeaters[0].id,
             station::Id::try_from("N7OO-1").unwrap()
         );
-        assert!(frame.digipeaters[0].h, "digipeater H bit must be set");
+        assert!(frame.digipeaters[0].c_or_h, "digipeater H bit must be set");
         assert_eq!(
             frame.control,
             ControlField::I {

@@ -168,20 +168,19 @@ impl From<callsign::ParseError> for DecodeError {
 /// The on-wire 7-byte AX.25 address subfield.
 ///
 /// Bytes 0–5 carry the callsign characters, each shifted left 1 bit.
-/// Byte 6 (the SSID byte) carries: C/H flag (bit 7), reserved bits (bits 5–6),
-/// SSID (bits 1–4), and the extension bit (bit 0) which is returned separately.
+/// Byte 6 (the SSID byte) carries: bit 7 (C/H), reserved bits (5–6),
+/// SSID (1–4), and the extension bit (0) returned separately.
 ///
-/// Both `c` (command/response) and `h` (has-been-repeated) map to bit 7 of
-/// the SSID byte.  The caller (frame parser) determines which semantic applies
-/// based on the address chain position.
+/// Bit 7 has dual meaning depending on position in the address chain:
+/// destination/source → command/response flag, digipeater → has-been-repeated.
+/// `WireId` stores the raw bit; the frame parser interprets it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct WireId {
     /// The logical station identity (callsign + SSID).
     pub(crate) id: Id,
-    /// Command/response bit (bit 7 of SSID byte; meaningful for dest/source).
-    pub(crate) c: bool,
-    /// Has-been-repeated bit (bit 7 of SSID byte; meaningful for digipeater entries).
-    pub(crate) h: bool,
+    /// Bit 7 of the SSID byte: command/response for dst/src, has-been-repeated
+    /// for digipeaters.  Interpretation depends on address chain position.
+    pub(crate) c_or_h: bool,
     /// Reserved bits 5–6 of the SSID byte (spec says both set to 1; stored raw).
     pub(crate) reserved: u8,
 }
@@ -218,7 +217,7 @@ impl WireId {
 
         // Byte 6: SSID byte.
         let ssid_byte = bytes[6];
-        let bit7 = (ssid_byte >> 7) & 1 == 1;
+        let c_or_h = (ssid_byte >> 7) & 1 == 1;
         let reserved = (ssid_byte >> 5) & 0b11;
         let ssid_val = (ssid_byte >> 1) & 0b1111;
         let extension = ssid_byte & 1 == 1;
@@ -229,9 +228,7 @@ impl WireId {
         Ok((
             WireId {
                 id: Id { call, ssid },
-                // Both c and h reflect bit 7; the frame parser chooses which is meaningful.
-                c: bit7,
-                h: bit7,
+                c_or_h,
                 reserved,
             },
             extension,
@@ -250,12 +247,7 @@ impl WireId {
             *slot = if ch == 0 { b' ' << 1 } else { ch << 1 };
         }
 
-        // Byte 6: SSID byte.
-        // bit 7 = c or h (same wire bit; either being set produces 1).
-        // bits 5–6 = reserved (2 bits).
-        // bits 1–4 = SSID (4 bits).
-        // bit 0 = extension.
-        let ssid_byte = (((self.c | self.h) as u8) << 7)
+        let ssid_byte = ((self.c_or_h as u8) << 7)
             | ((self.reserved & 0b11) << 5)
             | ((self.id.ssid.0 & 0b1111) << 1)
             | (extension as u8);
@@ -373,9 +365,7 @@ mod tests {
     fn wireid_decode_destination() {
         let (wire, ext) = WireId::decode(&DST_BYTES).unwrap();
         assert_eq!(wire.id, Id::try_from("NJ7P-0").unwrap());
-        assert!(wire.c);
-        // h mirrors c: both reflect bit 7 of the SSID byte.
-        assert!(wire.h);
+        assert!(wire.c_or_h);
         assert_eq!(wire.reserved, 3);
         assert!(!ext);
     }
@@ -384,9 +374,7 @@ mod tests {
     fn wireid_decode_source() {
         let (wire, ext) = WireId::decode(&SRC_BYTES).unwrap();
         assert_eq!(wire.id, Id::try_from("N7LEM-0").unwrap());
-        assert!(!wire.c);
-        // h mirrors c: both reflect bit 7 of the SSID byte.
-        assert!(!wire.h);
+        assert!(!wire.c_or_h);
         assert_eq!(wire.reserved, 3);
         assert!(ext);
     }
@@ -395,9 +383,7 @@ mod tests {
     fn wireid_decode_destination_with_ssid_7() {
         let (wire, ext) = WireId::decode(&DST7_BYTES).unwrap();
         assert_eq!(wire.id, Id::try_from("NJ7P-7").unwrap());
-        assert!(wire.c);
-        // h mirrors c: both reflect bit 7 of the SSID byte.
-        assert!(wire.h);
+        assert!(wire.c_or_h);
         assert_eq!(wire.reserved, 3);
         assert!(!ext);
     }
@@ -406,8 +392,7 @@ mod tests {
     fn wireid_encode_destination() {
         let wire = WireId {
             id: Id::try_from("NJ7P-0").unwrap(),
-            c: true,
-            h: false,
+            c_or_h: true,
             reserved: 3,
         };
         assert_eq!(wire.encode(false), DST_BYTES);
@@ -417,8 +402,7 @@ mod tests {
     fn wireid_encode_source() {
         let wire = WireId {
             id: Id::try_from("N7LEM-0").unwrap(),
-            c: false,
-            h: false,
+            c_or_h: false,
             reserved: 3,
         };
         assert_eq!(wire.encode(true), SRC_BYTES);
@@ -443,30 +427,25 @@ mod tests {
     }
 
     #[test]
-    fn wireid_encode_digipeater_uses_h_bit() {
-        // Digipeater entry: c=false, h=true → bit 7 must be 1.
+    fn wireid_encode_c_or_h_set() {
         let wire = WireId {
             id: Id::try_from("NJ7P-0").unwrap(),
-            c: false,
-            h: true,
+            c_or_h: true,
             reserved: 3,
         };
         let encoded = wire.encode(false);
-        // Bit 7 of SSID byte should be set (h=true).
         assert_eq!(encoded[6], 0xE0);
     }
 
     #[test]
-    fn wireid_h_bit_stored_separately() {
-        // Digipeater entry: H=1 (has-been-repeated), C=0, reserved=11, SSID=0, extension=0
-        // SSID byte: bit7=H=1 → 0x80 | reserved 0x60 | SSID 0x00 | ext 0x00 = 0xE0
-        // Same byte value as C=1, but the semantic meaning differs by context.
-        // When decoded, bit 7 sets BOTH c and h to the same raw value.
-        // The frame parser chooses which field to use based on address chain position.
-        let bytes: [u8; 7] = [0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xE0];
-        let (wire, _ext) = WireId::decode(&bytes).unwrap();
-        // bit 7 of SSID byte: raw value is 1
-        assert!(wire.c); // bit 7 stored as c
-        assert!(wire.h); // bit 7 also stored as h (same bit, dual meaning)
+    fn wireid_encode_c_or_h_clear() {
+        let wire = WireId {
+            id: Id::try_from("NJ7P-0").unwrap(),
+            c_or_h: false,
+            reserved: 3,
+        };
+        let encoded = wire.encode(false);
+        // bit 7 clear: 0x00 | reserved 0x60 | SSID 0x00 | ext 0x00 = 0x60
+        assert_eq!(encoded[6], 0x60);
     }
 }
