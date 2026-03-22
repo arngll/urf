@@ -95,6 +95,21 @@ const VERSION_EXPERIMENTAL: u8 = 0;
 const VERSION_1: u8 = 1;
 
 // ---------------------------------------------------------------------------
+// Direction
+// ---------------------------------------------------------------------------
+
+/// Relay direction bit in ARNGLL frames.
+///
+/// Indicates whether a frame is traveling toward or from the relay station.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Direction {
+    /// Frame is heading toward the relay (not yet relayed).
+    Inbound,
+    /// Frame was sent by the relay station (already relayed).
+    Outbound,
+}
+
+// ---------------------------------------------------------------------------
 // FrameInfo
 // ---------------------------------------------------------------------------
 
@@ -107,16 +122,14 @@ pub struct FrameInfo {
     pub(crate) frame_type: FrameType,
     /// Whether the sender requests a MAC-layer acknowledgment.
     pub(crate) ack_requested: bool,
-    /// True if this frame was sent by the named relay station (direction bit).
-    pub(crate) is_from_relay: bool,
     /// Optional network identifier.
     pub(crate) network_id: Option<NetworkId>,
     /// Destination address (empty for Ack frames).
     pub(crate) dst: HamAddr,
     /// Source address.
     pub(crate) src: HamAddr,
-    /// Optional relay address.
-    pub(crate) relay: Option<HamAddr>,
+    /// Optional relay address and direction.
+    pub(crate) relay: Option<(HamAddr, Direction)>,
     /// Acknowledgment CRC (only meaningful for Ack frames).
     pub(crate) ack_crc: u16,
 }
@@ -127,7 +140,6 @@ impl FrameInfo {
         version: VERSION_EXPERIMENTAL,
         frame_type: FrameType::Data,
         ack_requested: false,
-        is_from_relay: false,
         network_id: None,
         dst: HamAddr::EMPTY,
         src: HamAddr::EMPTY,
@@ -209,7 +221,12 @@ impl FrameInfo {
             let a =
                 HamAddr::parse(&bytes[pos..pos + relay_len]).map_err(|_| Error::InvalidAddress)?;
             pos += relay_len;
-            Some(a)
+            let dir = if is_from_relay {
+                Direction::Outbound
+            } else {
+                Direction::Inbound
+            };
+            Some((a, dir))
         } else {
             None
         };
@@ -234,7 +251,6 @@ impl FrameInfo {
                 version: ver,
                 frame_type,
                 ack_requested,
-                is_from_relay,
                 network_id,
                 dst,
                 src,
@@ -257,11 +273,15 @@ impl FrameInfo {
         out.push(msb);
 
         if self.frame_type != FrameType::Ack {
-            let relay_len_code = self.relay.map(|r| (r.len() / 2 - 1) as u8).unwrap_or(0);
+            let relay_len_code = self
+                .relay
+                .map(|(r, _)| (r.len() / 2 - 1) as u8)
+                .unwrap_or(0);
+            let is_from_relay = matches!(self.relay, Some((_, Direction::Outbound)));
             let lsb = ((self.network_id.is_some() as u8) << 6)
                 | ((self.ack_requested as u8) << 5)
                 | ((self.relay.is_some() as u8) << 4)
-                | ((self.is_from_relay as u8) << 3)
+                | ((is_from_relay as u8) << 3)
                 | relay_len_code;
             out.push(lsb);
         }
@@ -273,7 +293,7 @@ impl FrameInfo {
             out.extend_from_slice(self.dst.as_bytes());
         }
         out.extend_from_slice(self.src.as_bytes());
-        if let Some(relay) = self.relay {
+        if let Some((relay, _)) = self.relay {
             out.extend_from_slice(relay.as_bytes());
         }
         if self.frame_type == FrameType::Ack {
@@ -372,7 +392,7 @@ mod tests {
             frame_type: FrameType::Data,
             dst: addr("X1X"),
             src: addr("HUXLEY"),
-            relay: Some(addr("VK3XX")),
+            relay: Some((addr("VK3XX"), Direction::Inbound)),
             ..FrameInfo::EMPTY
         };
         let payload = b"Hello";
@@ -387,10 +407,9 @@ mod tests {
         let frame = FrameInfo {
             frame_type: FrameType::Data,
             ack_requested: true,
-            is_from_relay: true,
             dst: addr("X1X"),
             src: addr("HUXLEY"),
-            relay: Some(addr("N6DRC")),
+            relay: Some((addr("N6DRC"), Direction::Outbound)),
             ..FrameInfo::EMPTY
         };
         let payload = b"test";
@@ -474,7 +493,7 @@ mod tests {
             frame_type: FrameType::Data,
             dst: addr("X1X"),
             src: addr("HUXLEY"),
-            relay: Some(addr("VK3XX")),
+            relay: Some((addr("VK3XX"), Direction::Inbound)),
             ..FrameInfo::EMPTY
         };
         let bytes = frame.to_vec(b"");
@@ -495,5 +514,51 @@ mod tests {
         // Provide only 3 (FCF + src, no CRC).
         let bytes = [0x20, 0xFF, 0xFF];
         assert_eq!(FrameInfo::parse(&bytes), Err(Error::TooShort(3)));
+    }
+
+    #[test]
+    fn roundtrip_relay_direction_toward() {
+        // Inbound encodes direction bit = 0.
+        let frame = FrameInfo {
+            frame_type: FrameType::Data,
+            dst: addr("X1X"),
+            src: addr("HUXLEY"),
+            relay: Some((addr("VK3XX"), Direction::Inbound)),
+            ..FrameInfo::EMPTY
+        };
+        let bytes = frame.to_vec(b"test");
+        let (decoded, payload) = FrameInfo::parse(&bytes).unwrap();
+        assert_eq!(decoded.relay, Some((addr("VK3XX"), Direction::Inbound)));
+        assert_eq!(payload, b"test");
+    }
+
+    #[test]
+    fn roundtrip_relay_direction_from() {
+        // Outbound encodes direction bit = 1.
+        let frame = FrameInfo {
+            frame_type: FrameType::Data,
+            dst: addr("X1X"),
+            src: addr("HUXLEY"),
+            relay: Some((addr("N6DRC"), Direction::Outbound)),
+            ..FrameInfo::EMPTY
+        };
+        let bytes = frame.to_vec(b"relayed");
+        let (decoded, payload) = FrameInfo::parse(&bytes).unwrap();
+        assert_eq!(decoded.relay, Some((addr("N6DRC"), Direction::Outbound)));
+        assert_eq!(payload, b"relayed");
+    }
+
+    #[test]
+    fn no_relay_means_no_direction() {
+        let frame = FrameInfo {
+            frame_type: FrameType::Data,
+            dst: addr("X1X"),
+            src: addr("HUXLEY"),
+            ..FrameInfo::EMPTY
+        };
+        assert!(frame.relay.is_none());
+        let bytes = frame.to_vec(b"");
+        let (decoded, _) = FrameInfo::parse(&bytes).unwrap();
+        assert!(decoded.relay.is_none());
     }
 }

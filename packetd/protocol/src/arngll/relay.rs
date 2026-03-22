@@ -6,7 +6,7 @@
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
-use crate::arngll::frame::{FrameInfo, FrameType};
+use crate::arngll::frame::{Direction, FrameInfo, FrameType};
 use crate::hamaddr::HamAddr;
 
 /// Relay a frame if its relay address matches one of our addresses and
@@ -15,15 +15,15 @@ use crate::hamaddr::HamAddr;
 /// Returns a modified `FrameInfo` with the direction bit flipped, or `None`
 /// if no relaying is needed.  The payload is unchanged by relay.
 pub fn relay(frame: &FrameInfo, our_addresses: &[HamAddr]) -> Option<FrameInfo> {
-    let relay_addr = frame.relay?;
-    if frame.is_from_relay {
+    let (relay_addr, dir) = frame.relay?;
+    if dir == Direction::Outbound {
         return None;
     }
     if !our_addresses.contains(&relay_addr) {
         return None;
     }
     Some(FrameInfo {
-        is_from_relay: true,
+        relay: Some((relay_addr, Direction::Outbound)),
         ..*frame
     })
 }
@@ -40,7 +40,7 @@ pub fn generate_ack(frame: &FrameInfo, raw_frame: &[u8]) -> Option<FrameInfo> {
     if !frame.ack_requested {
         return None;
     }
-    let src = if let (Some(relay), true) = (frame.relay, frame.is_from_relay) {
+    let src = if let Some((relay, Direction::Outbound)) = frame.relay {
         relay
     } else {
         frame.dst
@@ -61,31 +61,29 @@ mod tests {
         HamAddr::try_from_callsign(s).unwrap()
     }
 
-    fn data_frame_with_relay(relay_addr: HamAddr, from_relay: bool) -> FrameInfo {
+    fn data_frame_with_relay(relay_addr: HamAddr, dir: Direction) -> FrameInfo {
         FrameInfo {
             frame_type: FrameType::Data,
             dst: addr("X1X"),
             src: addr("HUXLEY"),
-            relay: Some(relay_addr),
-            is_from_relay: from_relay,
+            relay: Some((relay_addr, dir)),
             ..FrameInfo::EMPTY
         }
     }
 
     #[test]
     fn relay_matches_toward_relay() {
-        let frame = data_frame_with_relay(addr("VK3XX"), false);
+        let frame = data_frame_with_relay(addr("VK3XX"), Direction::Inbound);
         let our = [addr("VK3XX")];
         let relayed = relay(&frame, &our).unwrap();
-        assert!(relayed.is_from_relay);
-        assert_eq!(relayed.relay, Some(addr("VK3XX")));
+        assert_eq!(relayed.relay, Some((addr("VK3XX"), Direction::Outbound)));
         assert_eq!(relayed.dst, frame.dst);
         assert_eq!(relayed.src, frame.src);
     }
 
     #[test]
     fn relay_already_relayed() {
-        let frame = data_frame_with_relay(addr("VK3XX"), true);
+        let frame = data_frame_with_relay(addr("VK3XX"), Direction::Outbound);
         let our = [addr("VK3XX")];
         assert!(relay(&frame, &our).is_none());
     }
@@ -104,7 +102,7 @@ mod tests {
 
     #[test]
     fn relay_no_match() {
-        let frame = data_frame_with_relay(addr("OTHER"), false);
+        let frame = data_frame_with_relay(addr("OTHER"), Direction::Inbound);
         let our = [addr("VK3XX")];
         assert!(relay(&frame, &our).is_none());
     }
@@ -130,10 +128,9 @@ mod tests {
         let frame = FrameInfo {
             frame_type: FrameType::Data,
             ack_requested: true,
-            is_from_relay: true,
             dst: addr("X1X"),
             src: addr("HUXLEY"),
-            relay: Some(addr("VK3XX")),
+            relay: Some((addr("VK3XX"), Direction::Outbound)),
             ..FrameInfo::EMPTY
         };
         let raw = frame.to_vec(b"relay");

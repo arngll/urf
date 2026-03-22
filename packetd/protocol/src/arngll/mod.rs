@@ -7,4 +7,4 @@
 
 pub mod frame;
 pub mod relay;
-pub use frame::{Error, FrameInfo, FrameType, NetworkId};
+pub use frame::{Direction, Error, FrameInfo, FrameType, NetworkId};
