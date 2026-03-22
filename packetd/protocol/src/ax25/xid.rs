@@ -1,4 +1,3 @@
-#![allow(dead_code)] // Production callers arrive with state machine XID integration.
 //! XID (Exchange Identification) parameter negotiation.
 //!
 //! After v2.2 connection setup (SABME → UA), both sides exchange XID
@@ -44,7 +43,7 @@ const HDLC_UI: u32 = 1 << 23;
 
 /// Error returned when XID info bytes cannot be parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ParseError {
+pub enum Error {
     /// Info field too short for the FI/GI/GL header.
     TooShort,
     /// Format identifier is not 0x82.
@@ -55,7 +54,7 @@ pub enum ParseError {
     Truncated,
 }
 
-impl std::fmt::Display for ParseError {
+impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::TooShort => f.write_str("XID info too short"),
@@ -68,7 +67,7 @@ impl std::fmt::Display for ParseError {
     }
 }
 
-impl std::error::Error for ParseError {}
+impl std::error::Error for Error {}
 
 /// Parameters extracted from an XID frame's info field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,19 +123,19 @@ impl XidParams {
     }
 
     /// Parse XID parameters from the info field of an XID frame.
-    pub(crate) fn parse(info: &[u8]) -> Result<Self, ParseError> {
+    pub(crate) fn parse(info: &[u8]) -> Result<Self, Error> {
         if info.len() < 4 {
-            return Err(ParseError::TooShort);
+            return Err(Error::TooShort);
         }
         if info[0] != FORMAT_IDENTIFIER {
-            return Err(ParseError::BadFormatIdentifier(info[0]));
+            return Err(Error::BadFormatIdentifier(info[0]));
         }
         if info[1] != GROUP_IDENTIFIER {
-            return Err(ParseError::BadGroupIdentifier(info[1]));
+            return Err(Error::BadGroupIdentifier(info[1]));
         }
         let group_len = u16::from_be_bytes([info[2], info[3]]) as usize;
         if info.len() < 4 + group_len {
-            return Err(ParseError::Truncated);
+            return Err(Error::Truncated);
         }
 
         let mut params = Self {
@@ -286,14 +285,14 @@ mod tests {
 
     #[test]
     fn parse_header_validation() {
-        assert_eq!(XidParams::parse(&[]), Err(ParseError::TooShort));
+        assert_eq!(XidParams::parse(&[]), Err(Error::TooShort));
         assert_eq!(
             XidParams::parse(&[0x00, 0x80, 0x00, 0x00]),
-            Err(ParseError::BadFormatIdentifier(0x00))
+            Err(Error::BadFormatIdentifier(0x00))
         );
         assert_eq!(
             XidParams::parse(&[0x82, 0x00, 0x00, 0x00]),
-            Err(ParseError::BadGroupIdentifier(0x00))
+            Err(Error::BadGroupIdentifier(0x00))
         );
     }
 
@@ -302,7 +301,7 @@ mod tests {
         // GL says 10 bytes but only 2 follow.
         assert_eq!(
             XidParams::parse(&[0x82, 0x80, 0x00, 0x0A, 0x00, 0x00]),
-            Err(ParseError::Truncated)
+            Err(Error::Truncated)
         );
     }
 

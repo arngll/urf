@@ -56,7 +56,7 @@ impl TryFrom<u8> for Ssid {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParseError {
     /// The callsign portion was invalid.
-    Callsign(callsign::ParseError),
+    Callsign(callsign::Error),
     /// The SSID portion could not be parsed as a number.
     SsidNotANumber,
     /// The SSID value was out of range.
@@ -82,8 +82,8 @@ impl std::error::Error for ParseError {
     }
 }
 
-impl From<callsign::ParseError> for ParseError {
-    fn from(e: callsign::ParseError) -> Self {
+impl From<callsign::Error> for ParseError {
+    fn from(e: callsign::Error) -> Self {
         Self::Callsign(e)
     }
 }
@@ -135,7 +135,7 @@ pub enum DecodeError {
     /// or space (0x20).
     InvalidChar { byte_index: usize, raw: u8 },
     /// The callsign portion was not valid.
-    Callsign(callsign::ParseError),
+    Callsign(callsign::Error),
 }
 
 impl fmt::Display for DecodeError {
@@ -159,8 +159,8 @@ impl std::error::Error for DecodeError {
     }
 }
 
-impl From<callsign::ParseError> for DecodeError {
-    fn from(e: callsign::ParseError) -> Self {
+impl From<callsign::Error> for DecodeError {
+    fn from(e: callsign::Error) -> Self {
         Self::Callsign(e)
     }
 }
@@ -221,7 +221,7 @@ impl WireId {
         // Empty callsign (all spaces on wire) is the only case try_from would reject.
         let sig_len = call_bytes.iter().position(|&b| b == 0).unwrap_or(6);
         if sig_len == 0 {
-            return Err(DecodeError::Callsign(callsign::ParseError::Empty));
+            return Err(DecodeError::Callsign(callsign::Error::Empty));
         }
         let call = Callsign(call_bytes);
 

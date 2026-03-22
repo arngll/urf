@@ -211,7 +211,7 @@ impl TryFrom<Eui48> for HamAddr {
         bytes[0] = clear_flag(bytes[0]);
         bytes.rotate_left(1);
 
-        let addr = HamAddr::try_from_bytes(&bytes).map_err(|_| ConversionError)?;
+        let addr = HamAddr::parse(&bytes).map_err(|_| ConversionError)?;
         addr.reverse_eui48_hack().ok_or(ConversionError)
     }
 }
@@ -240,7 +240,7 @@ impl TryFrom<Eui64> for HamAddr {
         bytes[0] = clear_flag(bytes[0]);
         bytes.rotate_left(1);
 
-        let addr = HamAddr::try_from_bytes(&bytes).map_err(|_| ConversionError)?;
+        let addr = HamAddr::parse(&bytes).map_err(|_| ConversionError)?;
         addr.reverse_eui64_hack().ok_or(ConversionError)
     }
 }

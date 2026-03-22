@@ -136,7 +136,7 @@ impl FrameInfo {
     };
 
     /// Parse raw bytes into a `FrameInfo` and a payload slice.
-    pub fn try_from_bytes(bytes: &[u8]) -> Result<(Self, &[u8]), Error> {
+    pub fn parse(bytes: &[u8]) -> Result<(Self, &[u8]), Error> {
         if bytes.len() < 3 {
             return Err(Error::TooShort(bytes.len()));
         }
@@ -188,8 +188,8 @@ impl FrameInfo {
             if pos + dst_len > bytes.len() {
                 return Err(Error::TooShort(bytes.len()));
             }
-            let a = HamAddr::try_from_bytes(&bytes[pos..pos + dst_len])
-                .map_err(|_| Error::InvalidAddress)?;
+            let a =
+                HamAddr::parse(&bytes[pos..pos + dst_len]).map_err(|_| Error::InvalidAddress)?;
             pos += dst_len;
             a
         } else {
@@ -199,16 +199,15 @@ impl FrameInfo {
         if pos + src_len > bytes.len() {
             return Err(Error::TooShort(bytes.len()));
         }
-        let src = HamAddr::try_from_bytes(&bytes[pos..pos + src_len])
-            .map_err(|_| Error::InvalidAddress)?;
+        let src = HamAddr::parse(&bytes[pos..pos + src_len]).map_err(|_| Error::InvalidAddress)?;
         pos += src_len;
 
         let relay = if has_relay {
             if pos + relay_len > bytes.len() {
                 return Err(Error::TooShort(bytes.len()));
             }
-            let a = HamAddr::try_from_bytes(&bytes[pos..pos + relay_len])
-                .map_err(|_| Error::InvalidAddress)?;
+            let a =
+                HamAddr::parse(&bytes[pos..pos + relay_len]).map_err(|_| Error::InvalidAddress)?;
             pos += relay_len;
             Some(a)
         } else {
@@ -308,7 +307,7 @@ mod tests {
         };
         let payload = b"Payload";
         let bytes = frame.to_vec(payload);
-        let (decoded, decoded_payload) = FrameInfo::try_from_bytes(&bytes).unwrap();
+        let (decoded, decoded_payload) = FrameInfo::parse(&bytes).unwrap();
         assert_eq!(decoded, frame);
         assert_eq!(decoded_payload, payload);
     }
@@ -322,7 +321,7 @@ mod tests {
             ..FrameInfo::EMPTY
         };
         let bytes = frame.to_vec(&[]);
-        let (decoded, decoded_payload) = FrameInfo::try_from_bytes(&bytes).unwrap();
+        let (decoded, decoded_payload) = FrameInfo::parse(&bytes).unwrap();
         assert_eq!(decoded, frame);
         assert!(decoded_payload.is_empty());
     }
@@ -333,7 +332,7 @@ mod tests {
             0x05, 0x40, 0x13, 0x37, 0x5C, 0xAC, 0x70, 0xF8, 0x5C, 0xB6, 0x26, 0xE8, 0x06, 0x28,
             0x39, 0x41, 0x4D, 0x2D, 0x54, 0x41, 0x4B, 0x00, 0x29, 0x18, 0xFA, 0x9C,
         ];
-        let (frame, payload) = FrameInfo::try_from_bytes(&bytes).unwrap();
+        let (frame, payload) = FrameInfo::parse(&bytes).unwrap();
 
         assert_eq!(frame.frame_type, FrameType::Beacon);
         assert_eq!(frame.network_id, Some(NetworkId(0x1337)));
@@ -362,7 +361,7 @@ mod tests {
             0x06, 0x28, 0x39, 0x41, 0x4D, 0x2D, 0x54, 0x41, 0x4B, 0x00, 0x29, 0x18, 0xFA, 0x9C,
         ];
         let bytes = frame.to_vec(payload);
-        let (decoded, decoded_payload) = FrameInfo::try_from_bytes(&bytes).unwrap();
+        let (decoded, decoded_payload) = FrameInfo::parse(&bytes).unwrap();
         assert_eq!(decoded, frame);
         assert_eq!(decoded_payload, payload);
     }
@@ -378,7 +377,7 @@ mod tests {
         };
         let payload = b"Hello";
         let bytes = frame.to_vec(payload);
-        let (decoded, decoded_payload) = FrameInfo::try_from_bytes(&bytes).unwrap();
+        let (decoded, decoded_payload) = FrameInfo::parse(&bytes).unwrap();
         assert_eq!(decoded, frame);
         assert_eq!(decoded_payload, payload);
     }
@@ -396,23 +395,20 @@ mod tests {
         };
         let payload = b"test";
         let bytes = frame.to_vec(payload);
-        let (decoded, decoded_payload) = FrameInfo::try_from_bytes(&bytes).unwrap();
+        let (decoded, decoded_payload) = FrameInfo::parse(&bytes).unwrap();
         assert_eq!(decoded, frame);
         assert_eq!(decoded_payload, payload);
     }
 
     #[test]
     fn parse_too_short() {
-        assert_eq!(FrameInfo::try_from_bytes(&[0x05]), Err(Error::TooShort(1)));
+        assert_eq!(FrameInfo::parse(&[0x05]), Err(Error::TooShort(1)));
     }
 
     #[test]
     fn parse_bad_version() {
         // Version 2 (bits 7-6 = 0b10) is unsupported.
         let bytes = [0x80, 0x00, 0x00, 0x00, 0x00];
-        assert_eq!(
-            FrameInfo::try_from_bytes(&bytes),
-            Err(Error::UnsupportedVersion(2))
-        );
+        assert_eq!(FrameInfo::parse(&bytes), Err(Error::UnsupportedVersion(2)));
     }
 }

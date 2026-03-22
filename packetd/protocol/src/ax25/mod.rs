@@ -8,6 +8,7 @@ pub mod digipeat;
 pub mod frame;
 pub mod link;
 pub mod state;
+#[allow(dead_code)] // Callers arrive with state machine XID integration.
 pub mod xid;
 pub use frame::{
     CommandResponse, ControlDecodeError, ControlField, Error, Final, Frame, Modulus, Pid, Poll,

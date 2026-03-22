@@ -9,7 +9,7 @@ use std::fmt;
 
 /// Error returned when a string cannot be parsed as a callsign.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ParseError {
+pub enum Error {
     /// Input was empty.
     Empty,
     /// Input exceeded 6 characters.
@@ -18,7 +18,7 @@ pub enum ParseError {
     InvalidChar(char),
 }
 
-impl fmt::Display for ParseError {
+impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Empty => f.write_str("callsign must not be empty"),
@@ -28,7 +28,7 @@ impl fmt::Display for ParseError {
     }
 }
 
-impl std::error::Error for ParseError {}
+impl std::error::Error for Error {}
 
 /// A callsign: 1–6 uppercase ASCII alphanumeric chars,
 /// stored as 6 bytes right-padded with zero bytes.
@@ -50,19 +50,19 @@ impl Callsign {
 }
 
 impl TryFrom<&str> for Callsign {
-    type Error = ParseError;
+    type Error = Error;
 
     fn try_from(s: &str) -> Result<Self, Self::Error> {
         if s.is_empty() {
-            return Err(ParseError::Empty);
+            return Err(Error::Empty);
         }
         if s.len() > 6 {
-            return Err(ParseError::TooLong);
+            return Err(Error::TooLong);
         }
         let mut bytes = [0u8; 6];
         for (i, c) in s.chars().enumerate() {
             if !matches!(c, 'A'..='Z' | '0'..='9') {
-                return Err(ParseError::InvalidChar(c));
+                return Err(Error::InvalidChar(c));
             }
             bytes[i] = c as u8;
         }
@@ -72,9 +72,8 @@ impl TryFrom<&str> for Callsign {
 
 impl fmt::Display for Callsign {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // All stored bytes are ASCII (validated in TryFrom).
-        let s =
-            std::str::from_utf8(self.as_bytes()).expect("callsign bytes are always valid ASCII");
+        // Safety: all stored bytes are validated ASCII in TryFrom.
+        let s = unsafe { std::str::from_utf8_unchecked(self.as_bytes()) };
         f.write_str(s)
     }
 }

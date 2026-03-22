@@ -95,7 +95,7 @@ impl HamAddr {
     }
 
     /// Construct from a byte slice (must be 2, 4, 6, or 8 bytes).
-    pub fn try_from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+    pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() > 8 || bytes.len() < 2 || !bytes.len().is_multiple_of(2) {
             return Err(Error::InvalidLength(bytes.len()));
         }
@@ -199,8 +199,12 @@ impl From<&Callsign> for HamAddr {
     fn from(call: &Callsign) -> Self {
         let mut chars = [HamChar::NUL; 12];
         for (i, &b) in call.as_bytes().iter().enumerate() {
-            // Callsign invariant: A–Z, 0–9 only — all valid ARNCE.
-            chars[i] = HamChar::from_ascii(b).unwrap();
+            // Safety: Callsign invariant guarantees A–Z, 0–9 only,
+            // which are all valid ARNCE characters.
+            chars[i] = match HamChar::from_ascii(b) {
+                Some(hc) => hc,
+                None => unreachable!("Callsign byte is not valid ARNCE"),
+            };
         }
         Self::from_ham_chars(&chars)
     }
@@ -292,18 +296,18 @@ mod tests {
         assert_eq!(addr.chunks(), chunks);
     }
 
-    // --- try_from_bytes ---
+    // --- parse ---
 
     #[test]
     fn from_bytes_4() {
-        let addr = HamAddr::try_from_bytes(&[0x5C, 0xAC, 0x70, 0xF8]).unwrap();
+        let addr = HamAddr::parse(&[0x5C, 0xAC, 0x70, 0xF8]).unwrap();
         assert_eq!(addr.chunks(), [0x5CAC, 0x70F8, 0, 0]);
     }
 
     #[test]
     fn from_bytes_invalid_length() {
-        assert!(HamAddr::try_from_bytes(&[0x5C]).is_err());
-        assert!(HamAddr::try_from_bytes(&[0x5C, 0xAC, 0x70]).is_err());
+        assert!(HamAddr::parse(&[0x5C]).is_err());
+        assert!(HamAddr::parse(&[0x5C, 0xAC, 0x70]).is_err());
     }
 
     // --- as_bytes trimming ---

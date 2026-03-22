@@ -59,7 +59,7 @@ pub fn classify(raw: &[u8]) -> Result<LinkFrame, ClassifyError> {
 
     let try_ax25 = || ax25::Frame::parse(raw).ok().map(LinkFrame::Ax25);
     let try_arngll = || {
-        arngll::FrameInfo::try_from_bytes(raw)
+        arngll::FrameInfo::parse(raw)
             .ok()
             .map(|(info, payload)| LinkFrame::Arngll(info, payload.to_vec()))
     };
