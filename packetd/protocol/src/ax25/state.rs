@@ -518,6 +518,61 @@ impl Deref for TimerRecovery {
     }
 }
 
+impl TimerRecovery {
+    /// T1 expired — send enquiry (RR P=1) or give up.
+    pub fn on_t1_expired(mut self, ctx: &LinkContext) -> TimerRecoveryT1Result {
+        if self.inner.retry_count >= ctx.params.max_retries {
+            let outputs = smallvec![Output::Indication(Indication::Error { code: ErrorCode::I })];
+            return TimerRecoveryT1Result::GiveUp(Disconnected, outputs);
+        }
+        self.inner.retry_count += 1;
+        let rr = Frame::command_s(
+            ctx.remote_id,
+            ctx.local_id,
+            SupervisoryKind::Rr,
+            self.inner.vr,
+            Poll::Poll,
+        );
+        let outputs = smallvec![
+            Output::Transmit(rr),
+            Output::Timer(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
+        ];
+        TimerRecoveryT1Result::Retry(self, outputs)
+    }
+
+    /// RR/RNR response with F=1 — recovery complete, return to Connected.
+    pub fn on_final_response(mut self, frame: &Frame) -> (Connected, SmallVec<[Output; 4]>) {
+        let mut outputs: SmallVec<[Output; 4]> = SmallVec::new();
+
+        // Process N(R) from the response.
+        if let ControlField::S { nr, kind, .. } = frame.control {
+            if nr.in_window(self.inner.va, self.inner.vs) {
+                self.inner.va = nr;
+                self.inner.retry_count = 0;
+            }
+            self.inner.peer_busy = kind == SupervisoryKind::Rnr;
+            if self.inner.va == self.inner.vs {
+                outputs.push(Output::Timer(TimerControl::Stop(TimerId::T1)));
+            }
+        }
+
+        (self.inner, outputs)
+    }
+
+    /// Received an I-frame during timer recovery — delegate to Connected.
+    pub fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> SmallVec<[Output; 4]> {
+        self.inner.on_i_frame(ctx, frame)
+    }
+}
+
+/// Result of T1 expiry in TimerRecovery.
+pub enum TimerRecoveryT1Result {
+    /// Retry: send enquiry, stay in TimerRecovery.
+    Retry(TimerRecovery, SmallVec<[Output; 4]>),
+    /// Give up: N2 retries exceeded.
+    GiveUp(Disconnected, SmallVec<[Output; 4]>),
+}
+
 // ---------------------------------------------------------------------------
 // LinkContext
 // ---------------------------------------------------------------------------
@@ -1725,5 +1780,105 @@ mod tests {
         assert!(outputs.contains(&Output::Indication(Indication::Error {
             code: ErrorCode::F,
         })));
+    }
+
+    // --- TimerRecovery ---
+
+    #[test]
+    fn timer_recovery_t1_sends_enquiry() {
+        let ctx = test_ctx();
+        let conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+        let tr = TimerRecovery { inner: conn };
+        let result = tr.on_t1_expired(&ctx);
+
+        let TimerRecoveryT1Result::Retry(next, outputs) = result else {
+            panic!("expected Retry");
+        };
+        assert_eq!(next.inner.retry_count, 1);
+
+        // RR P=1 enquiry (command).
+        let Output::Transmit(ref rr) = outputs[0] else {
+            panic!("expected Transmit");
+        };
+        assert!(rr.dst.c_or_h); // command
+        assert_eq!(
+            rr.control,
+            ControlField::S {
+                kind: SupervisoryKind::Rr,
+                nr: Seq::zero(Modulus::Mod8),
+                poll_final: true,
+            }
+        );
+
+        // T1 restarted.
+        assert!(outputs.contains(&Output::Timer(TimerControl::Start(
+            TimerId::T1,
+            ctx.params.ack_timeout,
+        ))));
+    }
+
+    #[test]
+    fn timer_recovery_t1_gives_up() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+        conn.retry_count = ctx.params.max_retries;
+        let tr = TimerRecovery { inner: conn };
+        let result = tr.on_t1_expired(&ctx);
+
+        let TimerRecoveryT1Result::GiveUp(next, outputs) = result else {
+            panic!("expected GiveUp");
+        };
+        assert_eq!(next, Disconnected);
+        assert_eq!(
+            outputs[0],
+            Output::Indication(Indication::Error { code: ErrorCode::I })
+        );
+    }
+
+    #[test]
+    fn timer_recovery_final_response_recovers() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+
+        // Send a frame so V(S)=1, V(A)=0.
+        conn.on_data_request(&ctx, b"test".to_vec());
+
+        let tr = TimerRecovery { inner: conn };
+
+        // RR F=1 with N(R)=1 — acks our frame, recovery complete.
+        let rr_response = Frame {
+            dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), false),
+            src: WireId::new(station::Id::try_from("N7LEM").unwrap(), true),
+            digipeaters: vec![],
+            control: ControlField::S {
+                kind: SupervisoryKind::Rr,
+                nr: Seq::new(1, Modulus::Mod8).unwrap(),
+                poll_final: true,
+            },
+            pid: None,
+            info: Vec::new(),
+        };
+
+        let (connected, outputs) = tr.on_final_response(&rr_response);
+        assert_eq!(connected.va.value(), 1);
+        assert_eq!(connected.retry_count, 0);
+        // T1 stopped since all acked.
+        assert!(outputs.contains(&Output::Timer(TimerControl::Stop(TimerId::T1))));
+    }
+
+    #[test]
+    fn timer_recovery_delegates_i_frame() {
+        let ctx = test_ctx();
+        let conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+        let mut tr = TimerRecovery { inner: conn };
+
+        let outputs = tr.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"during_recovery"));
+
+        // Data delivered.
+        assert!(outputs.contains(&Output::Indication(Indication::Data {
+            data: b"during_recovery".to_vec(),
+        })));
+        // V(R) advanced.
+        assert_eq!(tr.inner.vr.value(), 1);
     }
 }

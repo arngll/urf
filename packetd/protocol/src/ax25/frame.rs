@@ -752,6 +752,28 @@ impl Frame {
             info: Vec::new(),
         }
     }
+
+    /// Build a command S-frame (dst C=1, src C=0).
+    pub fn command_s(
+        dst: station::Id,
+        src: station::Id,
+        kind: SupervisoryKind,
+        nr: Seq,
+        poll: Poll,
+    ) -> Self {
+        Self {
+            dst: WireId::new(dst, true),
+            src: WireId::new(src, false),
+            digipeaters: vec![],
+            control: ControlField::S {
+                kind,
+                nr,
+                poll_final: poll.is_set(),
+            },
+            pid: None,
+            info: Vec::new(),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
