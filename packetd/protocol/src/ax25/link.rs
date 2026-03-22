@@ -10,8 +10,8 @@ use smallvec::{SmallVec, smallvec};
 
 use super::state::{
     AwaitingConnection, AwaitingConnectionDmResult, AwaitingConnectionT1Result, AwaitingRelease,
-    AwaitingReleaseT1Result, Connected, Disconnected, LinkContext, Output, TimerRecovery,
-    TimerRecoveryT1Result,
+    AwaitingReleaseT1Result, Connected, Disconnected, Indication, LinkContext, Output,
+    TimerRecovery, TimerRecoveryT1Result,
 };
 use super::{ControlField, Frame, UnnumberedKind};
 
@@ -163,8 +163,13 @@ impl Link {
                 }
             }
             (Link::Connected(mut s), Event::DataRequest(data)) => {
-                let out = s.on_data_request(ctx, data).unwrap_or_default();
-                (Link::Connected(s), out)
+                match s.on_data_request(ctx, data) {
+                    Ok(out) => (Link::Connected(s), out),
+                    Err(data) => (
+                        Link::Connected(s),
+                        smallvec![Output::Indication(Indication::DataRequestRejected { data })],
+                    ),
+                }
             }
             (Link::Connected(s), Event::DisconnectRequest) => {
                 let (next, out) = s.on_disconnect_request(ctx);

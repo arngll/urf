@@ -135,6 +135,9 @@ pub enum Indication {
     UnitData { data: Vec<u8> },
     /// DL-ERROR Indication: protocol error occurred.
     Error { code: ErrorCode },
+    /// DL-DATA Request rejected: window full or peer busy.
+    /// Returns the data to the caller for retry or buffering.
+    DataRequestRejected { data: Vec<u8> },
 }
 
 // ---------------------------------------------------------------------------
@@ -309,19 +312,19 @@ impl Connected {
         self.retry_count = 0;
     }
 
-    /// Upper layer requests data transmission.  Returns `None` if the
-    /// send window is full or the peer is busy.
+    /// Upper layer requests data transmission.  Returns `Err(data)` if
+    /// the send window is full or the peer is busy, giving the data back.
     pub fn on_data_request(
         &mut self,
         ctx: &LinkContext,
         data: Vec<u8>,
-    ) -> Option<SmallVec<[Output; 4]>> {
+    ) -> Result<SmallVec<[Output; 4]>, Vec<u8>> {
         if self.peer_busy {
-            return None;
+            return Err(data);
         }
         let outstanding = self.vs.distance_from(self.va);
         if outstanding >= ctx.params.window_size {
-            return None;
+            return Err(data);
         }
 
         let iframe = Frame::command_i(
@@ -346,7 +349,7 @@ impl Connected {
                 ctx.params.ack_timeout,
             )));
         }
-        Some(outputs)
+        Ok(outputs)
     }
 
     /// Received a supervisory frame (RR, RNR, REJ, SREJ) from the peer.
@@ -1455,10 +1458,10 @@ mod tests {
     fn connected_send_increments_vs() {
         let ctx = test_ctx();
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
-        conn.on_data_request(&ctx, b"first".to_vec());
+        let _ = conn.on_data_request(&ctx, b"first".to_vec());
         assert_eq!(conn.vs.value(), 1);
 
-        conn.on_data_request(&ctx, b"second".to_vec());
+        let _ = conn.on_data_request(&ctx, b"second".to_vec());
         assert_eq!(conn.vs.value(), 2);
     }
 
@@ -1482,11 +1485,11 @@ mod tests {
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
 
         // Fill the window (2 frames).
-        assert!(conn.on_data_request(&ctx, b"one".to_vec()).is_some());
-        assert!(conn.on_data_request(&ctx, b"two".to_vec()).is_some());
+        assert!(conn.on_data_request(&ctx, b"one".to_vec()).is_ok());
+        assert!(conn.on_data_request(&ctx, b"two".to_vec()).is_ok());
 
         // Window full — third send returns None.
-        assert!(conn.on_data_request(&ctx, b"three".to_vec()).is_none());
+        assert!(conn.on_data_request(&ctx, b"three".to_vec()).is_err());
     }
 
     #[test]
@@ -1546,8 +1549,8 @@ mod tests {
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
 
         // Send two frames so V(S)=2.
-        conn.on_data_request(&ctx, b"a".to_vec());
-        conn.on_data_request(&ctx, b"b".to_vec());
+        let _ = conn.on_data_request(&ctx, b"a".to_vec());
+        let _ = conn.on_data_request(&ctx, b"b".to_vec());
         assert_eq!(conn.vs.value(), 2);
         assert_eq!(conn.va.value(), 0);
 
@@ -1564,9 +1567,9 @@ mod tests {
     fn connected_rr_drains_pending() {
         let ctx = test_ctx();
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
-        conn.on_data_request(&ctx, b"a".to_vec());
-        conn.on_data_request(&ctx, b"b".to_vec());
-        conn.on_data_request(&ctx, b"c".to_vec());
+        let _ = conn.on_data_request(&ctx, b"a".to_vec());
+        let _ = conn.on_data_request(&ctx, b"b".to_vec());
+        let _ = conn.on_data_request(&ctx, b"c".to_vec());
         assert_eq!(conn.pending_iframes.len(), 3);
 
         // RR N(R)=2 — acks frames 0 and 1, frame 2 still pending.
@@ -1617,7 +1620,7 @@ mod tests {
 
         // Send 3 frames: V(S)=3, V(A)=0.
         for i in 0..3 {
-            conn.on_data_request(&ctx, vec![i]);
+            let _ = conn.on_data_request(&ctx, vec![i]);
         }
         assert_eq!(conn.vs.value(), 3);
 
@@ -1639,8 +1642,8 @@ mod tests {
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
 
         // Send 2 frames.
-        conn.on_data_request(&ctx, b"a".to_vec());
-        conn.on_data_request(&ctx, b"b".to_vec());
+        let _ = conn.on_data_request(&ctx, b"a".to_vec());
+        let _ = conn.on_data_request(&ctx, b"b".to_vec());
 
         // RR N(R)=2 → all acked, T1 stopped.
         let outputs = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
@@ -1653,12 +1656,12 @@ mod tests {
         let ctx = test_ctx();
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
 
-        conn.on_data_request(&ctx, b"a".to_vec());
+        let _ = conn.on_data_request(&ctx, b"a".to_vec());
         conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rnr, 1, false));
 
         assert!(conn.peer_busy);
         // Can't send while peer is busy.
-        assert!(conn.on_data_request(&ctx, b"b".to_vec()).is_none());
+        assert!(conn.on_data_request(&ctx, b"b".to_vec()).is_err());
     }
 
     #[test]
@@ -1667,9 +1670,9 @@ mod tests {
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
 
         // Send 3 frames: N(S) = 0, 1, 2.
-        conn.on_data_request(&ctx, b"zero".to_vec());
-        conn.on_data_request(&ctx, b"one".to_vec());
-        conn.on_data_request(&ctx, b"two".to_vec());
+        let _ = conn.on_data_request(&ctx, b"zero".to_vec());
+        let _ = conn.on_data_request(&ctx, b"one".to_vec());
+        let _ = conn.on_data_request(&ctx, b"two".to_vec());
         assert_eq!(conn.vs.value(), 3);
 
         // REJ N(R)=1 → acks frame 0, retransmit from 1.
@@ -1694,9 +1697,9 @@ mod tests {
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Srej);
 
         // Send 3 frames.
-        conn.on_data_request(&ctx, b"zero".to_vec());
-        conn.on_data_request(&ctx, b"one".to_vec());
-        conn.on_data_request(&ctx, b"two".to_vec());
+        let _ = conn.on_data_request(&ctx, b"zero".to_vec());
+        let _ = conn.on_data_request(&ctx, b"one".to_vec());
+        let _ = conn.on_data_request(&ctx, b"two".to_vec());
 
         // SREJ N(R)=1 → retransmit only frame 1.
         let outputs = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Srej, 1, false));
@@ -1782,7 +1785,7 @@ mod tests {
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
 
         // Advance sequence state.
-        conn.on_data_request(&ctx, b"data".to_vec());
+        let _ = conn.on_data_request(&ctx, b"data".to_vec());
         assert_eq!(conn.vs.value(), 1);
 
         // SABM received while connected → link reset.
@@ -1871,7 +1874,7 @@ mod tests {
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
 
         // Send a frame so V(S)=1, V(A)=0.
-        conn.on_data_request(&ctx, b"test".to_vec());
+        let _ = conn.on_data_request(&ctx, b"test".to_vec());
 
         let tr = TimerRecovery { inner: conn };
 
