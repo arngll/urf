@@ -442,6 +442,62 @@ impl Connected {
 
         outputs
     }
+
+    /// Upper layer requests disconnect.  Send DISC, start T1.
+    pub fn on_disconnect_request(
+        self,
+        ctx: &LinkContext,
+    ) -> (AwaitingRelease, SmallVec<[Output; 4]>) {
+        let disc = command_u(ctx, UnnumberedKind::Disc);
+        let outputs = smallvec![
+            Output::Transmit(disc),
+            Output::Timer(TimerControl::Stop(TimerId::T3)),
+            Output::Timer(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
+        ];
+        (AwaitingRelease { retry_count: 0 }, outputs)
+    }
+
+    /// Peer sends DISC — disconnect.
+    pub fn on_disc(
+        self,
+        ctx: &LinkContext,
+        frame: &Frame,
+    ) -> (Disconnected, SmallVec<[Output; 4]>) {
+        let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
+        let outputs = smallvec![
+            Output::Transmit(ua),
+            Output::Timer(TimerControl::Stop(TimerId::T1)),
+            Output::Timer(TimerControl::Stop(TimerId::T3)),
+            Output::Indication(Indication::Disconnect {
+                remote: ctx.remote_id,
+            }),
+        ];
+        (Disconnected, outputs)
+    }
+
+    /// SABM(E) received while connected — link reset (error F).
+    pub fn on_sabm_while_connected(
+        self,
+        ctx: &mut LinkContext,
+        frame: &Frame,
+    ) -> (Connected, SmallVec<[Output; 4]>) {
+        let modulus = match frame.control {
+            ControlField::U {
+                kind: UnnumberedKind::Sabme,
+                ..
+            } => Modulus::Mod128,
+            _ => Modulus::Mod8,
+        };
+        ctx.params.modulus = modulus;
+        let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
+        let connected = Connected::initial(modulus, RejectMode::Rej);
+        let outputs = smallvec![
+            Output::Transmit(ua),
+            Output::Timer(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout)),
+            Output::Indication(Indication::Error { code: ErrorCode::F }),
+        ];
+        (connected, outputs)
+    }
 }
 
 /// State 4: timer recovery — retransmission after T1 expiry.
@@ -1570,5 +1626,104 @@ mod tests {
             unreachable!()
         };
         assert_eq!(frame.info, b"one");
+    }
+
+    // --- Connected disconnect and link reset ---
+
+    #[test]
+    fn connected_disconnect_request() {
+        let ctx = test_ctx();
+        let conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+        let (state, outputs) = conn.on_disconnect_request(&ctx);
+
+        assert_eq!(state, AwaitingRelease { retry_count: 0 });
+
+        // DISC command.
+        let Output::Transmit(ref disc) = outputs[0] else {
+            panic!("expected Transmit");
+        };
+        assert!(disc.dst.c_or_h); // command
+        assert_eq!(
+            disc.control,
+            ControlField::U {
+                kind: UnnumberedKind::Disc,
+                poll_final: true,
+            }
+        );
+
+        // T1 started.
+        assert!(outputs.contains(&Output::Timer(TimerControl::Start(
+            TimerId::T1,
+            ctx.params.ack_timeout,
+        ))));
+    }
+
+    #[test]
+    fn connected_on_disc() {
+        let ctx = test_ctx();
+        let conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+        let (state, outputs) = conn.on_disc(&ctx, &inbound_u_frame(UnnumberedKind::Disc, true));
+
+        assert_eq!(state, Disconnected);
+
+        // UA response with F=1.
+        let Output::Transmit(ref ua) = outputs[0] else {
+            panic!("expected Transmit");
+        };
+        assert!(!ua.dst.c_or_h); // response
+        assert_eq!(
+            ua.control,
+            ControlField::U {
+                kind: UnnumberedKind::Ua,
+                poll_final: true,
+            }
+        );
+
+        // T1 and T3 stopped.
+        assert!(outputs.contains(&Output::Timer(TimerControl::Stop(TimerId::T1))));
+        assert!(outputs.contains(&Output::Timer(TimerControl::Stop(TimerId::T3))));
+
+        // Disconnect indication.
+        assert!(
+            outputs.contains(&Output::Indication(Indication::Disconnect {
+                remote: ctx.remote_id,
+            }))
+        );
+    }
+
+    #[test]
+    fn connected_sabm_while_connected_resets() {
+        let mut ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+
+        // Advance sequence state.
+        conn.on_data_request(&ctx, b"data".to_vec());
+        assert_eq!(conn.vs.value(), 1);
+
+        // SABM received while connected → link reset.
+        let (reset, outputs) =
+            conn.on_sabm_while_connected(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabm, true));
+
+        // All sequence numbers reset to zero.
+        assert_eq!(reset.vs.value(), 0);
+        assert_eq!(reset.vr.value(), 0);
+        assert_eq!(reset.va.value(), 0);
+
+        // UA sent.
+        let Output::Transmit(ref ua) = outputs[0] else {
+            panic!("expected Transmit");
+        };
+        assert_eq!(
+            ua.control,
+            ControlField::U {
+                kind: UnnumberedKind::Ua,
+                poll_final: true,
+            }
+        );
+
+        // Error F indication.
+        assert!(outputs.contains(&Output::Indication(Indication::Error {
+            code: ErrorCode::F,
+        })));
     }
 }
