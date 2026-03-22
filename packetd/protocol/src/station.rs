@@ -177,13 +177,13 @@ impl From<callsign::ParseError> for DecodeError {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct WireId {
     /// The logical station identity (callsign + SSID).
-    pub id: Id,
+    pub(crate) id: Id,
     /// Command/response bit (bit 7 of SSID byte; meaningful for dest/source).
-    pub c: bool,
+    pub(crate) c: bool,
     /// Has-been-repeated bit (bit 7 of SSID byte; meaningful for digipeater entries).
-    pub h: bool,
+    pub(crate) h: bool,
     /// Reserved bits 5–6 of the SSID byte (spec says both set to 1; stored raw).
-    pub reserved: u8,
+    pub(crate) reserved: u8,
 }
 
 impl WireId {
@@ -208,12 +208,13 @@ impl WireId {
             call_bytes[i] = if ch == b' ' { 0 } else { ch };
         }
 
-        // Build the callsign string from significant bytes (non-zero).
+        // Construct Callsign directly — we already validated all bytes above.
+        // Empty callsign (all spaces on wire) is the only case try_from would reject.
         let sig_len = call_bytes.iter().position(|&b| b == 0).unwrap_or(6);
-        // SAFETY: all bytes are validated ASCII above.
-        let call_str = std::str::from_utf8(&call_bytes[..sig_len])
-            .expect("validated ASCII bytes are valid UTF-8");
-        let call = Callsign::try_from(call_str)?;
+        if sig_len == 0 {
+            return Err(DecodeError::Callsign(callsign::ParseError::Empty));
+        }
+        let call = Callsign(call_bytes);
 
         // Byte 6: SSID byte.
         let ssid_byte = bytes[6];
@@ -222,7 +223,8 @@ impl WireId {
         let ssid_val = (ssid_byte >> 1) & 0b1111;
         let extension = ssid_byte & 1 == 1;
 
-        let ssid = Ssid::try_from(ssid_val).expect("4-bit value is always 0–15");
+        // 4-bit masked value is always 0–15, so Ssid invariant holds.
+        let ssid = Ssid(ssid_val);
 
         Ok((
             WireId {

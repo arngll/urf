@@ -72,15 +72,9 @@ impl TryFrom<&str> for Callsign {
 
 impl fmt::Display for Callsign {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Strip trailing zero padding before displaying.
-        let end = self
-            .0
-            .iter()
-            .rposition(|&b| b != 0)
-            .map(|i| i + 1)
-            .unwrap_or(0);
         // All stored bytes are ASCII (validated in TryFrom).
-        let s = std::str::from_utf8(&self.0[..end]).expect("callsign bytes are always valid ASCII");
+        let s =
+            std::str::from_utf8(self.as_bytes()).expect("callsign bytes are always valid ASCII");
         f.write_str(s)
     }
 }

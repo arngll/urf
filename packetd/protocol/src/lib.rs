@@ -6,3 +6,5 @@ pub mod callsign;
 pub use callsign::Callsign;
 
 pub mod station;
+
+pub mod ax25;
