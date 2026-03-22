@@ -5,6 +5,7 @@ edition = "2024"
 license = "MIT"
 
 [dependencies]
+crc = "3"
 smallvec = "1"
 
 [dev-dependencies]

@@ -28,12 +28,15 @@ pub fn relay(frame: &FrameInfo, our_addresses: &[HamAddr]) -> Option<FrameInfo> 
     })
 }
 
+/// CRC-16/X.25 (CRC-CCITT) used for ARNGLL MAC-layer ack CRC.
+const CRC_X25: crc::Crc<u16> = crc::Crc::<u16>::new(&crc::CRC_16_IBM_SDLC);
+
 /// Generate a MAC-layer Ack frame if `ack_requested` is set on the input frame.
 ///
 /// The Ack frame's source is the destination of the original frame (or the
-/// relay address if the frame was relayed to us).  The `ack_crc` is set to 0;
-/// proper CRC-16/X.25 computation is a follow-up task.
-pub fn generate_ack(frame: &FrameInfo) -> Option<FrameInfo> {
+/// relay address if the frame was relayed to us).  `raw_frame` is the
+/// original frame bytes used to compute the ack CRC.
+pub fn generate_ack(frame: &FrameInfo, raw_frame: &[u8]) -> Option<FrameInfo> {
     if !frame.ack_requested {
         return None;
     }
@@ -45,6 +48,7 @@ pub fn generate_ack(frame: &FrameInfo) -> Option<FrameInfo> {
     Some(FrameInfo {
         frame_type: FrameType::Ack,
         src,
+        ack_crc: CRC_X25.checksum(raw_frame),
         ..FrameInfo::EMPTY
     })
 }
@@ -114,9 +118,11 @@ mod tests {
             src: addr("HUXLEY"),
             ..FrameInfo::EMPTY
         };
-        let ack = generate_ack(&frame).unwrap();
+        let raw = frame.to_vec(b"test");
+        let ack = generate_ack(&frame, &raw).unwrap();
         assert_eq!(ack.frame_type, FrameType::Ack);
         assert_eq!(ack.src, frame.dst);
+        assert_ne!(ack.ack_crc, 0); // CRC computed from raw bytes.
     }
 
     #[test]
@@ -130,10 +136,11 @@ mod tests {
             relay: Some(addr("VK3XX")),
             ..FrameInfo::EMPTY
         };
-        let ack = generate_ack(&frame).unwrap();
+        let raw = frame.to_vec(b"relay");
+        let ack = generate_ack(&frame, &raw).unwrap();
         assert_eq!(ack.frame_type, FrameType::Ack);
-        // Ack source should be the relay address, not dst.
         assert_eq!(ack.src, addr("VK3XX"));
+        assert_ne!(ack.ack_crc, 0);
     }
 
     #[test]
@@ -145,6 +152,21 @@ mod tests {
             src: addr("HUXLEY"),
             ..FrameInfo::EMPTY
         };
-        assert!(generate_ack(&frame).is_none());
+        assert!(generate_ack(&frame, &[]).is_none());
+    }
+
+    #[test]
+    fn ack_crc_is_deterministic() {
+        let frame = FrameInfo {
+            frame_type: FrameType::Data,
+            ack_requested: true,
+            dst: addr("VK3XX"),
+            src: addr("HUXLEY"),
+            ..FrameInfo::EMPTY
+        };
+        let raw = frame.to_vec(b"determinism");
+        let ack1 = generate_ack(&frame, &raw).unwrap();
+        let ack2 = generate_ack(&frame, &raw).unwrap();
+        assert_eq!(ack1.ack_crc, ack2.ack_crc);
     }
 }
