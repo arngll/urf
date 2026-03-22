@@ -81,7 +81,8 @@ edition = "2024"
 license = "MIT"
 
 [dependencies]
-smallvec = "1"
+bytes = "1"
+crc = "3"
 
 [dev-dependencies]
 ```
@@ -623,7 +624,7 @@ jj new
 This is the largest phase.  The state machine is built incrementally,
 one state at a time, following the SDL in Appendix C4 of the v2.2 spec.
 
-### Task 14: State machine types and Output enum
+### Task 14: State machine types and Effects struct
 
 **Files:**
 - Create: `protocol/src/ax25/state.rs`
@@ -631,8 +632,9 @@ one state at a time, following the SDL in Appendix C4 of the v2.2 spec.
 
 Define the state structs (`Disconnected`, `AwaitingConnection`,
 `AwaitingRelease`, `Connected`, `TimerRecovery`), `LinkContext`,
-`NegotiatedParams`, `Output`, `TimerControl`, `TimerId`.  No
-transition logic yet — just the type definitions.
+`NegotiatedParams`, `Effects`, `Transmit`, `Timers`, `TimerControl`,
+`TimerId`, `Indication`.  No transition logic yet — just the type
+definitions.
 
 - [ ] **Step 1: Define types, verify compiles**
 
@@ -663,12 +665,14 @@ Reference: AX.25 v2.2 spec section 6.3.5, Appendix C4 state 0.
 - [ ] **Step 1: Write failing tests**
 
 Test: `Disconnected.on_connect_request(ctx)` returns
-`(AwaitingConnection { modulus: Mod128, retry_count: 0 }, outputs)`
-where outputs contains `Transmit(SABME frame)` and `Timer(Start(T1, _))`.
+`(AwaitingConnection { modulus: Mod128, retry_count: 0 }, effects)`
+where `effects.transmit` is `Transmit::Send(SABME frame)` and
+`effects.timers` is `Timers::One(Start(T1, _))`.
 
 Test: `Disconnected.on_sabm(ctx, sabm_frame)` returns
-`(Connected { vs: 0, vr: 0, va: 0, .. }, outputs)` where outputs
-contains `Transmit(UA frame)` and `Indication(ConnectIndication)`.
+`(Connected { vs: 0, vr: 0, va: 0, .. }, effects)` where
+`effects.transmit` is `Transmit::Send(UA frame)` and
+`effects.indication` is `Some(Indication::Connect { .. })`.
 
 Mark `#[ignore]`.
 

@@ -60,7 +60,7 @@ ukza/
 │       │   └── digipeat.rs
 │       ├── arngll/
 │       │   ├── mod.rs
-│       │   ├── frame.rs   # FrameInfo, FCF, NetworkId, frame types
+│       │   ├── frame.rs   # FrameInfo, Direction, FCF, NetworkId, frame types
 │       │   └── relay.rs   # Pure relay function
 │       └── netrom/
 │           ├── mod.rs
@@ -274,36 +274,36 @@ pub struct NegotiatedParams {
 Two method patterns:
 
 **State-changing transitions** consume `self` and return
-`(NextState, SmallVec<[Output; 4]>)`.  The return type documents
-which state the transition leads to:
+`(NextState, Effects)`.  The return type documents which state the
+transition leads to:
 
 ```rust
 impl Disconnected {
     pub fn on_connect_request(self, ctx: &mut LinkContext)
-        -> (AwaitingConnection, SmallVec<[Output; 4]>)
+        -> (AwaitingConnection, Effects)
     pub fn on_sabm(self, ctx: &mut LinkContext, frame: &Frame)
-        -> (Connected, SmallVec<[Output; 4]>)
+        -> (Connected, Effects)
 }
 
 impl Connected {
     pub fn on_disc(self, ctx: &LinkContext, frame: &Frame)
-        -> (Disconnected, SmallVec<[Output; 4]>)
+        -> (Disconnected, Effects)
     pub fn on_disconnect_request(self, ctx: &LinkContext)
-        -> (AwaitingRelease, SmallVec<[Output; 4]>)
+        -> (AwaitingRelease, Effects)
 }
 ```
 
-**In-state operations** use `&mut self` and return only outputs,
+**In-state operations** use `&mut self` and return only effects,
 because the state type does not change:
 
 ```rust
 impl Connected {
     pub fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame)
-        -> SmallVec<[Output; 4]>
+        -> Effects
     pub fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame)
-        -> SmallVec<[Output; 4]>
-    pub fn on_data_request(&mut self, ctx: &LinkContext, data: Vec<u8>)
-        -> Option<SmallVec<[Output; 4]>>
+        -> Effects
+    pub fn on_data_request(&mut self, ctx: &LinkContext, data: Bytes)
+        -> Result<Effects, Bytes>
 }
 ```
 
@@ -312,8 +312,8 @@ return a state-specific enum:
 
 ```rust
 pub enum AwaitingConnectionDmResult {
-    Fallback(AwaitingConnection, SmallVec<[Output; 4]>),
-    Disconnected(Disconnected, SmallVec<[Output; 4]>),
+    Fallback(AwaitingConnection, Effects),
+    Disconnected(Disconnected, Effects),
 }
 ```
 
@@ -349,29 +349,43 @@ pub enum Event {
 
 impl Link {
     pub fn handle(self, ctx: &mut LinkContext, event: Event)
-        -> (Link, SmallVec<[Output; 4]>)
+        -> (Link, Effects)
 }
 ```
 
 `handle` matches on `(state, event)`, calls the appropriate typed
 transition method on the inner state, wraps the result back into
-`Link`, and returns it with the output actions.  The daemon's port
-thread uses this without needing to know which state the link is in.
+`Link`, and returns it with the effects.  The daemon's port thread
+uses this without needing to know which state the link is in.
 
 Unhandled (state, event) combinations return the state unchanged with
-empty outputs — the port thread does not need to enumerate all
+`Effects::EMPTY` — the port thread does not need to enumerate all
 combinations.
 
-##### Output Actions
+##### Effects
+
+Each transition returns a structured `Effects` value rather than a
+bag of mixed output variants.  The field types encode the cardinality
+constraints — at most one transmit action, up to two timer operations,
+and at most one indication — making effect patterns compiler-checked.
 
 ```rust
-pub enum Output {
-    /// Transmit a frame on the radio port.
-    Transmit(Frame),
-    /// Start, stop, or restart a timer.
-    Timer(TimerControl),
-    /// Indication to the upper layer (connect, disconnect, data, error).
-    Indication(Indication),
+pub struct Effects {
+    pub transmit: Transmit,
+    pub timers: Timers,
+    pub indication: Option<Indication>,
+}
+
+pub enum Transmit {
+    None,
+    Send(Frame),
+    Retransmit(Vec<Frame>),  // REJ recovery only
+}
+
+pub enum Timers {
+    None,
+    One(TimerControl),
+    Two(TimerControl, TimerControl),
 }
 
 pub enum TimerControl {
@@ -382,6 +396,9 @@ pub enum TimerControl {
 
 pub enum TimerId { T1, T2, T3 }
 ```
+
+`Effects::EMPTY` is a const with all fields at their zero/none values,
+used with struct update syntax: `Effects { transmit: Transmit::Send(frame), ..Effects::EMPTY }`.
 
 ##### Version Negotiation
 
@@ -480,8 +497,11 @@ Core types for ARNGLL frame parsing and encoding, reimplemented from
 the ARNGLL specification (reference code: `arngll-rust`, MIT license):
 
 - **`FrameInfo`** — parsed ARNGLL frame: frame type, addresses,
-  optional network ID, optional relay address, optional security
-  header, ack-requested flag, direction bit.
+  optional network ID, optional relay address with `Direction`
+  (`Inbound`/`Outbound`), optional security header, ack-requested flag.
+- **`Direction`** — relay direction: `Inbound` (toward relay) or
+  `Outbound` (from relay).  Bundled with the relay address as
+  `relay: Option<(HamAddr, Direction)>` — no direction without a relay.
 - **`FrameType`** — `Beacon`, `Data`, `Ack`, `MacCommand`.
 - **`NetworkId`** — newtype over `u16`.
 - **`Fcf`** — Frame Control Field (2 bytes): version, frame type,
@@ -490,7 +510,7 @@ the ARNGLL specification (reference code: `arngll-rust`, MIT license):
 Addresses use `HamAddr` from the `hamaddr` crate.  Variable-length
 (2/4/6/8 bytes) based on callsign length.
 
-Frame parsing: `FrameInfo::try_from_bytes(&[u8]) -> Result<(FrameInfo, &[u8])>`
+Frame parsing: `FrameInfo::parse(&[u8]) -> Result<(FrameInfo, &[u8]), Error>`
 where the returned slice is the payload.  Encoding via
 `FrameInfo::to_vec(&self, payload: &[u8]) -> Vec<u8>`.
 
@@ -503,15 +523,14 @@ transports.  We do not double-FCS.
 ```rust
 pub fn relay(
     frame: &FrameInfo,
-    payload: &[u8],
     our_addresses: &[HamAddr],
-) -> Option<(FrameInfo, Vec<u8>)>
+) -> Option<FrameInfo>
 ```
 
 ARNGLL relay is simpler than AX.25 digipeating: a single relay address
-with a direction bit.  If the frame's relay address matches one of our
-addresses and the direction bit indicates it's heading toward the relay
-(not yet relayed), flip the direction bit and retransmit.
+with a `Direction`.  If the frame's relay address matches one of our
+addresses and the direction is `Inbound` (heading toward the relay),
+flip it to `Outbound` and retransmit.  The payload is unchanged.
 
 As with AX.25 digipeating, the relay function only produces the
 modified frame.  The port thread decides output: same-port (simplex)
