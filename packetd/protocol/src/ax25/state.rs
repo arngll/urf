@@ -261,8 +261,6 @@ pub struct Connected {
     pub(crate) reject_exception: bool,
     /// Retransmission attempt count.
     pub(crate) retry_count: u8,
-    /// Outbound I-frames queued for transmission.
-    pub(crate) iframe_queue: VecDeque<Vec<u8>>,
     /// Transmitted I-frames awaiting acknowledgment.
     pub(crate) pending_iframes: VecDeque<PendingIframe>,
 }
@@ -285,7 +283,6 @@ impl Connected {
             ack_pending: false,
             reject_exception: false,
             retry_count: 0,
-            iframe_queue: VecDeque::new(),
             pending_iframes: VecDeque::new(),
         }
     }
@@ -293,6 +290,23 @@ impl Connected {
     /// Whether SREJ mode is enabled for this link.
     pub(crate) fn srej_enabled(&self) -> bool {
         self.reject_mode == RejectMode::Srej
+    }
+
+    /// Advance V(A) to `nr` and drain acknowledged frames from
+    /// `pending_iframes`.
+    fn acknowledge_up_to(&mut self, nr: Seq) {
+        while let Some(front) = self.pending_iframes.front() {
+            if front.ns != self.va {
+                break;
+            }
+            if self.va == nr {
+                break;
+            }
+            self.pending_iframes.pop_front();
+            self.va = self.va.next();
+        }
+        self.va = nr;
+        self.retry_count = 0;
     }
 
     /// Upper layer requests data transmission.  Returns `None` if the
@@ -344,13 +358,12 @@ impl Connected {
             _ => return outputs,
         };
 
-        // Validate and advance V(A).
+        // Validate and advance V(A), drain acknowledged frames.
         if !nr.in_window(self.va, self.vs) {
             outputs.push(Output::Indication(Indication::Error { code: ErrorCode::J }));
             return outputs;
         }
-        self.va = nr;
-        self.retry_count = 0;
+        self.acknowledge_up_to(nr);
 
         match kind {
             SupervisoryKind::Rr => {
@@ -411,10 +424,8 @@ impl Connected {
 
         // Process N(R): acknowledge our frames up to N(R).
         if nr.in_window(self.va, self.vs) {
-            self.va = nr;
-            self.retry_count = 0;
+            self.acknowledge_up_to(nr);
         } else {
-            // N(R) sequence error — spec section 4.3.3.3.
             outputs.push(Output::Indication(Indication::Error { code: ErrorCode::J }));
             return outputs;
         }
@@ -914,9 +925,8 @@ mod tests {
     }
 
     #[test]
-    fn connected_initial_queues_are_empty() {
+    fn connected_initial_pending_empty() {
         let conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
-        assert!(conn.iframe_queue.is_empty());
         assert!(conn.pending_iframes.is_empty());
     }
 
@@ -1541,9 +1551,29 @@ mod tests {
         assert_eq!(conn.vs.value(), 2);
         assert_eq!(conn.va.value(), 0);
 
+        assert_eq!(conn.pending_iframes.len(), 2);
+
         // Receive I-frame with N(R)=2 — peer acks both our frames.
         conn.on_i_frame(&ctx, &inbound_i_frame(0, 2, b"reply"));
         assert_eq!(conn.va.value(), 2);
+        // Acknowledged frames drained from pending queue.
+        assert!(conn.pending_iframes.is_empty());
+    }
+
+    #[test]
+    fn connected_rr_drains_pending() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+        conn.on_data_request(&ctx, b"a".to_vec());
+        conn.on_data_request(&ctx, b"b".to_vec());
+        conn.on_data_request(&ctx, b"c".to_vec());
+        assert_eq!(conn.pending_iframes.len(), 3);
+
+        // RR N(R)=2 — acks frames 0 and 1, frame 2 still pending.
+        conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
+        assert_eq!(conn.va.value(), 2);
+        assert_eq!(conn.pending_iframes.len(), 1);
+        assert_eq!(conn.pending_iframes[0].data, b"c");
     }
 
     #[test]
