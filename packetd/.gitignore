@@ -1,4 +1,7 @@
 
+# Rust build artifacts
+/target/
+
 # Dolt database files (added by bd init)
 .dolt/
 *.db
