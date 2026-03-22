@@ -129,7 +129,7 @@ mod tests {
     // --- Display ---
 
     #[test]
-    fn display_strips_trailing_spaces() {
+    fn display_strips_trailing_padding() {
         let cs = Callsign::try_from("NJ7P").unwrap();
         assert_eq!(cs.to_string(), "NJ7P");
     }
