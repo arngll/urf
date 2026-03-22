@@ -1,0 +1,150 @@
+//! ARNGLL relay and MAC-layer acknowledgment.
+//!
+//! `relay` flips the direction bit when a frame's relay address matches
+//! one of our addresses.  `generate_ack` produces an Ack frame when
+//! `ack_requested` is set.
+//!
+//! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
+
+use crate::arngll::frame::{FrameInfo, FrameType};
+use crate::hamaddr::HamAddr;
+
+/// Relay a frame if its relay address matches one of our addresses and
+/// the direction bit indicates it is heading toward the relay (not yet relayed).
+///
+/// Returns a modified `FrameInfo` with the direction bit flipped, or `None`
+/// if no relaying is needed.  The payload is unchanged by relay.
+pub fn relay(frame: &FrameInfo, our_addresses: &[HamAddr]) -> Option<FrameInfo> {
+    let relay_addr = frame.relay?;
+    if frame.is_from_relay {
+        return None;
+    }
+    if !our_addresses.contains(&relay_addr) {
+        return None;
+    }
+    Some(FrameInfo {
+        is_from_relay: true,
+        ..*frame
+    })
+}
+
+/// Generate a MAC-layer Ack frame if `ack_requested` is set on the input frame.
+///
+/// The Ack frame's source is the destination of the original frame (or the
+/// relay address if the frame was relayed to us).  The `ack_crc` is set to 0;
+/// proper CRC-16/X.25 computation is a follow-up task.
+pub fn generate_ack(frame: &FrameInfo) -> Option<FrameInfo> {
+    if !frame.ack_requested {
+        return None;
+    }
+    let src = if let (Some(relay), true) = (frame.relay, frame.is_from_relay) {
+        relay
+    } else {
+        frame.dst
+    };
+    Some(FrameInfo {
+        frame_type: FrameType::Ack,
+        src,
+        ..FrameInfo::EMPTY
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn addr(s: &str) -> HamAddr {
+        HamAddr::try_from_callsign(s).unwrap()
+    }
+
+    fn data_frame_with_relay(relay_addr: HamAddr, from_relay: bool) -> FrameInfo {
+        FrameInfo {
+            frame_type: FrameType::Data,
+            dst: addr("X1X"),
+            src: addr("HUXLEY"),
+            relay: Some(relay_addr),
+            is_from_relay: from_relay,
+            ..FrameInfo::EMPTY
+        }
+    }
+
+    #[test]
+    fn relay_matches_toward_relay() {
+        let frame = data_frame_with_relay(addr("VK3XX"), false);
+        let our = [addr("VK3XX")];
+        let relayed = relay(&frame, &our).unwrap();
+        assert!(relayed.is_from_relay);
+        assert_eq!(relayed.relay, Some(addr("VK3XX")));
+        assert_eq!(relayed.dst, frame.dst);
+        assert_eq!(relayed.src, frame.src);
+    }
+
+    #[test]
+    fn relay_already_relayed() {
+        let frame = data_frame_with_relay(addr("VK3XX"), true);
+        let our = [addr("VK3XX")];
+        assert!(relay(&frame, &our).is_none());
+    }
+
+    #[test]
+    fn relay_no_relay_addr() {
+        let frame = FrameInfo {
+            frame_type: FrameType::Data,
+            dst: addr("X1X"),
+            src: addr("HUXLEY"),
+            ..FrameInfo::EMPTY
+        };
+        let our = [addr("VK3XX")];
+        assert!(relay(&frame, &our).is_none());
+    }
+
+    #[test]
+    fn relay_no_match() {
+        let frame = data_frame_with_relay(addr("OTHER"), false);
+        let our = [addr("VK3XX")];
+        assert!(relay(&frame, &our).is_none());
+    }
+
+    #[test]
+    fn ack_generation() {
+        let frame = FrameInfo {
+            frame_type: FrameType::Data,
+            ack_requested: true,
+            dst: addr("VK3XX"),
+            src: addr("HUXLEY"),
+            ..FrameInfo::EMPTY
+        };
+        let ack = generate_ack(&frame).unwrap();
+        assert_eq!(ack.frame_type, FrameType::Ack);
+        assert_eq!(ack.src, frame.dst);
+    }
+
+    #[test]
+    fn ack_generation_via_relay() {
+        let frame = FrameInfo {
+            frame_type: FrameType::Data,
+            ack_requested: true,
+            is_from_relay: true,
+            dst: addr("X1X"),
+            src: addr("HUXLEY"),
+            relay: Some(addr("VK3XX")),
+            ..FrameInfo::EMPTY
+        };
+        let ack = generate_ack(&frame).unwrap();
+        assert_eq!(ack.frame_type, FrameType::Ack);
+        // Ack source should be the relay address, not dst.
+        assert_eq!(ack.src, addr("VK3XX"));
+    }
+
+    #[test]
+    fn no_ack_when_not_requested() {
+        let frame = FrameInfo {
+            frame_type: FrameType::Data,
+            ack_requested: false,
+            dst: addr("VK3XX"),
+            src: addr("HUXLEY"),
+            ..FrameInfo::EMPTY
+        };
+        assert!(generate_ack(&frame).is_none());
+    }
+}
