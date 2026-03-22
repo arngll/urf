@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use smallvec::{SmallVec, smallvec};
 
-use super::{Frame, Modulus, Seq, UnnumberedKind};
+use super::{Final, Frame, Modulus, Poll, Seq, UnnumberedKind};
 use crate::station;
 
 // ---------------------------------------------------------------------------
@@ -352,18 +352,17 @@ pub struct LinkContext {
 ///
 /// All state machine commands set P=1 (requesting a response with F=1).
 fn command_u(ctx: &LinkContext, kind: UnnumberedKind) -> Frame {
-    Frame::command_u(ctx.remote_id, ctx.local_id, kind, true)
+    Frame::command_u(ctx.remote_id, ctx.local_id, kind, Poll::Poll)
 }
 
-#[allow(dead_code)] // Used by AwaitingConnection transitions.
-/// Build a response U-frame (F=0) addressed via a `LinkContext`.
-fn response_u(ctx: &LinkContext, kind: UnnumberedKind) -> Frame {
-    Frame::response_u(ctx.remote_id, ctx.local_id, kind)
-}
-
-/// Build a response U-frame with F bit copied from incoming frame.
+/// Build a response U-frame with F copied from incoming frame's P bit.
 fn response_u_echoing(ctx: &LinkContext, kind: UnnumberedKind, frame: &Frame) -> Frame {
-    Frame::response_u_final(ctx.remote_id, ctx.local_id, kind, frame.poll_final())
+    Frame::response_u(
+        ctx.remote_id,
+        ctx.local_id,
+        kind,
+        Final::from_bit(frame.poll_final()),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -423,11 +422,11 @@ impl Disconnected {
                 data: frame.info.clone(),
             })];
         if frame.poll_final() {
-            outputs.push(Output::Transmit(Frame::response_u_final(
+            outputs.push(Output::Transmit(Frame::response_u(
                 ctx.remote_id,
                 ctx.local_id,
                 UnnumberedKind::Dm,
-                true,
+                Final::Final,
             )));
         }
         (Disconnected, outputs)

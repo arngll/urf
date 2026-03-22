@@ -76,6 +76,45 @@ impl Modulus {
 }
 
 // ---------------------------------------------------------------------------
+// Poll / Final
+// ---------------------------------------------------------------------------
+
+/// The P bit on a command frame: are we demanding a response?
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Poll {
+    /// P=1: demanding a response with F=1.
+    Poll,
+    /// P=0: no response demanded.
+    NoPoll,
+}
+
+impl Poll {
+    pub(crate) fn is_set(self) -> bool {
+        matches!(self, Self::Poll)
+    }
+}
+
+/// The F bit on a response frame: are we answering a demand?
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Final {
+    /// F=1: this is the response to a Poll.
+    Final,
+    /// F=0: unsolicited response.
+    NotFinal,
+}
+
+impl Final {
+    pub(crate) fn is_set(self) -> bool {
+        matches!(self, Self::Final)
+    }
+
+    /// Convert a raw P/F bit (e.g. from an incoming frame) to Final.
+    pub fn from_bit(set: bool) -> Self {
+        if set { Self::Final } else { Self::NotFinal }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Seq
 // ---------------------------------------------------------------------------
 
@@ -617,31 +656,26 @@ impl Frame {
     }
 
     /// Build a command U-frame (dst C=1, src C=0).
-    pub fn command_u(dst: station::Id, src: station::Id, kind: UnnumberedKind, poll: bool) -> Self {
+    pub fn command_u(dst: station::Id, src: station::Id, kind: UnnumberedKind, poll: Poll) -> Self {
         Self {
             dst: WireId::new(dst, true),
             src: WireId::new(src, false),
             digipeaters: vec![],
             control: ControlField::U {
                 kind,
-                poll_final: poll,
+                poll_final: poll.is_set(),
             },
             pid: None,
             info: Vec::new(),
         }
     }
 
-    /// Build a response U-frame with F=0 (dst C=0, src C=1).
-    pub fn response_u(dst: station::Id, src: station::Id, kind: UnnumberedKind) -> Self {
-        Self::response_u_final(dst, src, kind, false)
-    }
-
-    /// Build a response U-frame with explicit F bit (dst C=0, src C=1).
-    pub fn response_u_final(
+    /// Build a response U-frame (dst C=0, src C=1).
+    pub fn response_u(
         dst: station::Id,
         src: station::Id,
         kind: UnnumberedKind,
-        final_bit: bool,
+        final_bit: Final,
     ) -> Self {
         Self {
             dst: WireId::new(dst, false),
@@ -649,7 +683,7 @@ impl Frame {
             digipeaters: vec![],
             control: ControlField::U {
                 kind,
-                poll_final: final_bit,
+                poll_final: final_bit.is_set(),
             },
             pid: None,
             info: Vec::new(),
