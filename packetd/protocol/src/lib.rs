@@ -8,3 +8,5 @@ pub use callsign::Callsign;
 pub mod station;
 
 pub mod ax25;
+
+pub mod hamaddr;
