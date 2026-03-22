@@ -70,6 +70,8 @@ pub enum Error {
     UnsupportedVersion(u8),
     /// Address bytes could not be parsed.
     InvalidAddress,
+    /// Frame has security flag set but security parsing is not implemented.
+    SecurityNotSupported,
 }
 
 impl fmt::Display for Error {
@@ -78,6 +80,7 @@ impl fmt::Display for Error {
             Self::TooShort(n) => write!(f, "ARNGLL frame too short: {n} bytes"),
             Self::UnsupportedVersion(v) => write!(f, "unsupported ARNGLL version: {v}"),
             Self::InvalidAddress => f.write_str("invalid ARNGLL address"),
+            Self::SecurityNotSupported => f.write_str("ARNGLL security not supported"),
         }
     }
 }
@@ -98,6 +101,8 @@ const VERSION_1: u8 = 1;
 /// A parsed ARNGLL frame (header fields only; payload returned separately).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct FrameInfo {
+    /// ARNGLL version (0 = experimental, 1 = release).
+    pub(crate) version: u8,
     /// The frame type (Beacon, Data, Ack, MacCommand).
     pub(crate) frame_type: FrameType,
     /// Whether the sender requests a MAC-layer acknowledgment.
@@ -119,6 +124,7 @@ pub struct FrameInfo {
 impl FrameInfo {
     /// An empty/default frame for use as a base.
     pub const EMPTY: Self = Self {
+        version: VERSION_EXPERIMENTAL,
         frame_type: FrameType::Data,
         ack_requested: false,
         is_from_relay: false,
@@ -220,15 +226,13 @@ impl FrameInfo {
             0
         };
 
-        // Skip security header parsing (deferred per design doc).
-        // Security-enabled frames will parse incorrectly — the payload
-        // will contain the security header and MIC bytes.
         if has_security {
-            // Future: parse SecInfo here, trim MIC from payload tail.
+            return Err(Error::SecurityNotSupported);
         }
 
         Ok((
             FrameInfo {
+                version: ver,
                 frame_type,
                 ack_requested,
                 is_from_relay,
@@ -247,7 +251,7 @@ impl FrameInfo {
         let header_max = 2 + 2 + 8 + 8 + 8 + 2; // FCF + netid + dst + src + relay + ack_crc
         let mut out = Vec::with_capacity(header_max + payload.len());
 
-        let msb = (VERSION_EXPERIMENTAL << 6)
+        let msb = (self.version << 6)
             | (self.frame_type.to_u8() << 4)
             | (((self.dst.len() / 2 - 1) as u8) << 2)
             | ((self.src.len() / 2 - 1) as u8);
