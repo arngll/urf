@@ -147,6 +147,17 @@ impl FrameInfo {
         ack_crc: 0,
     };
 
+    /// Build a data frame with the given addresses and optional relay.
+    pub fn data(dst: HamAddr, src: HamAddr, relay: Option<(HamAddr, Direction)>) -> Self {
+        Self {
+            frame_type: FrameType::Data,
+            dst,
+            src,
+            relay,
+            ..Self::EMPTY
+        }
+    }
+
     /// Parse raw bytes into a `FrameInfo` and a payload slice.
     pub fn parse(bytes: &[u8]) -> Result<(Self, &[u8]), Error> {
         if bytes.len() < 3 {
@@ -319,12 +330,7 @@ mod tests {
 
     #[test]
     fn roundtrip_data_frame() {
-        let frame = FrameInfo {
-            frame_type: FrameType::Data,
-            dst: addr("X1X"),
-            src: addr("HUXLEY"),
-            ..FrameInfo::EMPTY
-        };
+        let frame = FrameInfo::data(addr("X1X"), addr("HUXLEY"), None);
         let payload = b"Payload";
         let bytes = frame.to_vec(payload);
         let (decoded, decoded_payload) = FrameInfo::parse(&bytes).unwrap();
@@ -388,13 +394,11 @@ mod tests {
 
     #[test]
     fn roundtrip_data_with_relay() {
-        let frame = FrameInfo {
-            frame_type: FrameType::Data,
-            dst: addr("X1X"),
-            src: addr("HUXLEY"),
-            relay: Some((addr("VK3XX"), Direction::Inbound)),
-            ..FrameInfo::EMPTY
-        };
+        let frame = FrameInfo::data(
+            addr("X1X"),
+            addr("HUXLEY"),
+            Some((addr("VK3XX"), Direction::Inbound)),
+        );
         let payload = b"Hello";
         let bytes = frame.to_vec(payload);
         let (decoded, decoded_payload) = FrameInfo::parse(&bytes).unwrap();
@@ -436,12 +440,7 @@ mod tests {
     #[test]
     fn parse_security_flagged_frame() {
         // Build a Data frame with security bit set in LSB.
-        let frame = FrameInfo {
-            frame_type: FrameType::Data,
-            dst: addr("X1X"),
-            src: addr("HUXLEY"),
-            ..FrameInfo::EMPTY
-        };
+        let frame = FrameInfo::data(addr("X1X"), addr("HUXLEY"), None);
         let mut bytes = frame.to_vec(b"payload");
         // Set security bit (bit 7 of LSB, which is bytes[1]).
         bytes[1] |= 0x80;
@@ -489,13 +488,11 @@ mod tests {
     #[test]
     fn parse_truncated_relay_address() {
         // Data frame with relay flag set but relay bytes truncated.
-        let frame = FrameInfo {
-            frame_type: FrameType::Data,
-            dst: addr("X1X"),
-            src: addr("HUXLEY"),
-            relay: Some((addr("VK3XX"), Direction::Inbound)),
-            ..FrameInfo::EMPTY
-        };
+        let frame = FrameInfo::data(
+            addr("X1X"),
+            addr("HUXLEY"),
+            Some((addr("VK3XX"), Direction::Inbound)),
+        );
         let bytes = frame.to_vec(b"");
         // Chop off the relay address bytes.
         let relay_start = bytes.len() - addr("VK3XX").len();
@@ -519,13 +516,11 @@ mod tests {
     #[test]
     fn roundtrip_relay_direction_toward() {
         // Inbound encodes direction bit = 0.
-        let frame = FrameInfo {
-            frame_type: FrameType::Data,
-            dst: addr("X1X"),
-            src: addr("HUXLEY"),
-            relay: Some((addr("VK3XX"), Direction::Inbound)),
-            ..FrameInfo::EMPTY
-        };
+        let frame = FrameInfo::data(
+            addr("X1X"),
+            addr("HUXLEY"),
+            Some((addr("VK3XX"), Direction::Inbound)),
+        );
         let bytes = frame.to_vec(b"test");
         let (decoded, payload) = FrameInfo::parse(&bytes).unwrap();
         assert_eq!(decoded.relay, Some((addr("VK3XX"), Direction::Inbound)));
@@ -535,13 +530,11 @@ mod tests {
     #[test]
     fn roundtrip_relay_direction_from() {
         // Outbound encodes direction bit = 1.
-        let frame = FrameInfo {
-            frame_type: FrameType::Data,
-            dst: addr("X1X"),
-            src: addr("HUXLEY"),
-            relay: Some((addr("N6DRC"), Direction::Outbound)),
-            ..FrameInfo::EMPTY
-        };
+        let frame = FrameInfo::data(
+            addr("X1X"),
+            addr("HUXLEY"),
+            Some((addr("N6DRC"), Direction::Outbound)),
+        );
         let bytes = frame.to_vec(b"relayed");
         let (decoded, payload) = FrameInfo::parse(&bytes).unwrap();
         assert_eq!(decoded.relay, Some((addr("N6DRC"), Direction::Outbound)));
@@ -550,12 +543,7 @@ mod tests {
 
     #[test]
     fn no_relay_means_no_direction() {
-        let frame = FrameInfo {
-            frame_type: FrameType::Data,
-            dst: addr("X1X"),
-            src: addr("HUXLEY"),
-            ..FrameInfo::EMPTY
-        };
+        let frame = FrameInfo::data(addr("X1X"), addr("HUXLEY"), None);
         assert!(frame.relay.is_none());
         let bytes = frame.to_vec(b"");
         let (decoded, _) = FrameInfo::parse(&bytes).unwrap();

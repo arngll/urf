@@ -126,12 +126,11 @@ mod classify_tests {
 
     #[test]
     fn classify_arngll_v0_not_misclassified_as_ax25() {
-        let arngll_v0 = arngll::FrameInfo {
-            frame_type: arngll::FrameType::Data,
-            dst: hamaddr::HamAddr::try_from_callsign("X1X").unwrap(),
-            src: hamaddr::HamAddr::try_from_callsign("N6DRC").unwrap(),
-            ..arngll::FrameInfo::EMPTY
-        };
+        let arngll_v0 = arngll::FrameInfo::data(
+            hamaddr::HamAddr::try_from_callsign("X1X").unwrap(),
+            hamaddr::HamAddr::try_from_callsign("N6DRC").unwrap(),
+            None,
+        );
         let bytes = arngll_v0.to_vec(b"test");
         let result = classify(&bytes).unwrap();
         let LinkFrame::Arngll(info, payload) = result else {

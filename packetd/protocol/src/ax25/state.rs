@@ -232,6 +232,31 @@ impl NegotiatedParams {
             reject_mode: RejectMode::Rej,
         }
     }
+
+    /// Construct negotiated parameters from explicit values.
+    ///
+    /// Used by the daemon to build params from configuration.
+    /// Starts with modulus=Mod8 (upgraded by version negotiation)
+    /// and reject_mode=Rej.
+    pub fn from_config(
+        window_size: u8,
+        max_info_len: u16,
+        ack_timeout: Duration,
+        resp_delay: Duration,
+        idle_timeout: Duration,
+        max_retries: u8,
+    ) -> Self {
+        Self {
+            modulus: Modulus::Mod8,
+            window_size,
+            max_info_len,
+            ack_timeout,
+            resp_delay,
+            idle_timeout,
+            max_retries,
+            reject_mode: RejectMode::Rej,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -765,6 +790,17 @@ pub struct LinkContext {
     pub(crate) remote_id: station::Id,
     /// Current negotiated parameters.
     pub(crate) params: NegotiatedParams,
+}
+
+impl LinkContext {
+    /// Construct a new link context for a peer connection.
+    pub fn new(local_id: station::Id, remote_id: station::Id, params: NegotiatedParams) -> Self {
+        Self {
+            local_id,
+            remote_id,
+            params,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

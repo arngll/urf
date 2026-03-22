@@ -885,6 +885,26 @@ impl Frame {
             info: Bytes::new(),
         }
     }
+
+    /// Destination station identity.
+    pub fn dst_id(&self) -> &station::Id {
+        &self.dst.id
+    }
+
+    /// Source station identity.
+    pub fn src_id(&self) -> &station::Id {
+        &self.src.id
+    }
+
+    /// The control field.
+    pub fn control(&self) -> &ControlField {
+        &self.control
+    }
+
+    /// The information field payload.
+    pub fn info(&self) -> &Bytes {
+        &self.info
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -62,13 +62,7 @@ mod tests {
     }
 
     fn data_frame_with_relay(relay_addr: HamAddr, dir: Direction) -> FrameInfo {
-        FrameInfo {
-            frame_type: FrameType::Data,
-            dst: addr("X1X"),
-            src: addr("HUXLEY"),
-            relay: Some((relay_addr, dir)),
-            ..FrameInfo::EMPTY
-        }
+        FrameInfo::data(addr("X1X"), addr("HUXLEY"), Some((relay_addr, dir)))
     }
 
     #[test]
