@@ -411,4 +411,89 @@ mod tests {
         let bytes = [0x80, 0x00, 0x00, 0x00, 0x00];
         assert_eq!(FrameInfo::parse(&bytes), Err(Error::UnsupportedVersion(2)));
     }
+
+    // --- Security flag → SecurityNotSupported ---
+
+    #[test]
+    fn parse_security_flagged_frame() {
+        // Build a Data frame with security bit set in LSB.
+        let frame = FrameInfo {
+            frame_type: FrameType::Data,
+            dst: addr("X1X"),
+            src: addr("HUXLEY"),
+            ..FrameInfo::EMPTY
+        };
+        let mut bytes = frame.to_vec(b"payload");
+        // Set security bit (bit 7 of LSB, which is bytes[1]).
+        bytes[1] |= 0x80;
+        assert_eq!(FrameInfo::parse(&bytes), Err(Error::SecurityNotSupported));
+    }
+
+    // --- Truncated field paths ---
+
+    #[test]
+    fn parse_truncated_lsb() {
+        // Data frame MSB only (1 byte) — no LSB available.
+        // MSB: ver=0, type=Data(1), dst_len=00(2 bytes), src_len=00(2 bytes).
+        let bytes = [0x10];
+        assert_eq!(FrameInfo::parse(&bytes), Err(Error::TooShort(1)));
+    }
+
+    #[test]
+    fn parse_truncated_network_id() {
+        // Data frame with netid flag set but no netid bytes.
+        // MSB: ver=0, type=Data, dst=2, src=2.
+        // LSB: netid=1, no security, no ack, no relay.
+        let bytes = [0x10, 0x40];
+        assert_eq!(FrameInfo::parse(&bytes), Err(Error::TooShort(2)));
+    }
+
+    #[test]
+    fn parse_truncated_dst_address() {
+        // Data frame with enough for FCF but not enough for dst address.
+        // MSB: ver=0, type=Data, dst_len=00(2 bytes), src_len=00(2 bytes).
+        // LSB: no flags.
+        let bytes = [0x10, 0x00];
+        assert_eq!(FrameInfo::parse(&bytes), Err(Error::TooShort(2)));
+    }
+
+    #[test]
+    fn parse_truncated_src_address() {
+        // Data frame with dst present but src truncated.
+        // MSB: ver=0, type=Data, dst_len=00(2 bytes), src_len=01(4 bytes).
+        // LSB: no flags.
+        // Need: 2 FCF + 2 dst + 4 src = 8; provide only 5.
+        let bytes = [0x11, 0x00, 0xFF, 0xFF, 0xFF];
+        assert_eq!(FrameInfo::parse(&bytes), Err(Error::TooShort(5)));
+    }
+
+    #[test]
+    fn parse_truncated_relay_address() {
+        // Data frame with relay flag set but relay bytes truncated.
+        let frame = FrameInfo {
+            frame_type: FrameType::Data,
+            dst: addr("X1X"),
+            src: addr("HUXLEY"),
+            relay: Some(addr("VK3XX")),
+            ..FrameInfo::EMPTY
+        };
+        let bytes = frame.to_vec(b"");
+        // Chop off the relay address bytes.
+        let relay_start = bytes.len() - addr("VK3XX").len();
+        let truncated = &bytes[..relay_start];
+        assert_eq!(
+            FrameInfo::parse(truncated),
+            Err(Error::TooShort(truncated.len()))
+        );
+    }
+
+    #[test]
+    fn parse_truncated_ack_crc() {
+        // Ack frame with truncated CRC.
+        // MSB: ver=0, type=Ack(2), dst_len=00, src_len=00(2 bytes).
+        // No LSB for Ack. Need: 1 FCF + 2 src + 2 CRC = 5.
+        // Provide only 3 (FCF + src, no CRC).
+        let bytes = [0x20, 0xFF, 0xFF];
+        assert_eq!(FrameInfo::parse(&bytes), Err(Error::TooShort(3)));
+    }
 }

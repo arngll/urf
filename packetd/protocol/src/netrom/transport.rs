@@ -408,4 +408,36 @@ mod tests {
 
         assert!(active.send_data(Bytes::from_static(b"blocked")).is_none());
     }
+
+    // --- Connection refused ---
+
+    #[test]
+    fn connect_refused_via_choke() {
+        let user = crate::netrom::header::NodeAddress {
+            id: station::Id::try_from("NJ7P").unwrap(),
+        };
+        let node = crate::netrom::header::NodeAddress {
+            id: station::Id::try_from("NJ7P-2").unwrap(),
+        };
+        let (pending, _) = Idle.connect(local_cid(), remote_id(), 4, user, node);
+
+        // Connect-ack with choke=true → connection refused.
+        let refused_hdr = TransportHeader {
+            circuit_index: pending.local.index,
+            circuit_id: pending.local.id,
+            tx_seq: 0,
+            rx_seq: 0,
+            opcode: Opcode::ConnectAck,
+            more_follows: false,
+            nak: false,
+            choke: true,
+        };
+        let result = pending.on_connect_ack(&refused_hdr);
+
+        let ConnectAckResult::Refused(_, outputs) = result else {
+            panic!("expected Refused");
+        };
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(outputs[0], Output::Indication(Indication::ConnectRefused));
+    }
 }

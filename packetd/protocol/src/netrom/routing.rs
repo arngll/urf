@@ -464,4 +464,160 @@ mod tests {
         );
         assert_eq!(rt.destination_count(), 0);
     }
+
+    // --- age_routes with mixed obsolescence ---
+
+    #[test]
+    fn age_routes_mixed_obsolescence() {
+        let mut rt = RoutingTable::new(id("NJ7P"), 6, 200);
+        rt.add_neighbor(id("N7LEM"), 192);
+        rt.add_neighbor(id("VK2ABC"), 192);
+
+        // Add two routes to the same destination via different neighbors.
+        rt.update_from_broadcast(
+            &id("N7LEM"),
+            &[NodesEntry {
+                destination: id("VK3XX"),
+                alias: alias("MELB"),
+                best_neighbor: id("VK3XX"),
+                quality: 200,
+            }],
+        );
+        // Second route, same destination, different neighbor.
+        rt.update_from_broadcast(
+            &id("VK2ABC"),
+            &[NodesEntry {
+                destination: id("VK3XX"),
+                alias: alias("MELB"),
+                best_neighbor: id("VK3XX"),
+                quality: 150,
+            }],
+        );
+        assert_eq!(rt.destinations.get(&id("VK3XX")).unwrap().routes.len(), 2);
+
+        // Age 5 times → both routes go from 6 to 1.
+        for _ in 0..5 {
+            rt.age_routes();
+        }
+        assert_eq!(rt.destinations.get(&id("VK3XX")).unwrap().routes.len(), 2);
+
+        // Now refresh route via N7LEM (obsolescence back to 6).
+        rt.update_from_broadcast(
+            &id("N7LEM"),
+            &[NodesEntry {
+                destination: id("VK3XX"),
+                alias: alias("MELB"),
+                best_neighbor: id("VK3XX"),
+                quality: 200,
+            }],
+        );
+
+        // Age once more → VK2ABC route goes 1→0 (purged), N7LEM goes 6→5 (survives).
+        rt.age_routes();
+        let dest = rt.destinations.get(&id("VK3XX")).unwrap();
+        assert_eq!(dest.routes.len(), 1);
+        assert_eq!(dest.routes[0].neighbor, id("N7LEM"));
+    }
+
+    // --- NODES broadcast roundtrip: generate → encode → parse → same routes ---
+
+    #[test]
+    fn nodes_broadcast_roundtrip() {
+        let mut rt = RoutingTable::new(id("NJ7P"), 6, 200);
+        rt.add_neighbor(id("N7LEM"), 192);
+        rt.update_from_broadcast(
+            &id("N7LEM"),
+            &[
+                NodesEntry {
+                    destination: id("VK3XX"),
+                    alias: alias("MELB"),
+                    best_neighbor: id("VK3XX"),
+                    quality: 200,
+                },
+                NodesEntry {
+                    destination: id("VK2ABC"),
+                    alias: alias("SYD"),
+                    best_neighbor: id("VK2ABC"),
+                    quality: 150,
+                },
+            ],
+        );
+
+        // Generate broadcast entries.
+        let entries = rt.generate_broadcast();
+        assert_eq!(entries.len(), 2);
+
+        // Encode all entries into a byte buffer.
+        let mut payload = Vec::new();
+        for entry in &entries {
+            payload.extend_from_slice(&entry.encode());
+        }
+
+        // Parse the byte buffer back into entries.
+        let parsed = NodesEntry::parse_broadcast(&payload);
+        assert_eq!(parsed.len(), entries.len());
+
+        // Verify each parsed entry matches the original.
+        for (original, decoded) in entries.iter().zip(parsed.iter()) {
+            assert_eq!(original.destination, decoded.destination);
+            assert_eq!(original.alias, decoded.alias);
+            assert_eq!(original.best_neighbor, decoded.best_neighbor);
+            assert_eq!(original.quality, decoded.quality);
+        }
+    }
+
+    // --- remove_neighbor purges routes through that neighbor ---
+
+    #[test]
+    fn remove_neighbor_purges_routes() {
+        let mut rt = RoutingTable::new(id("NJ7P"), 6, 200);
+        rt.add_neighbor(id("N7LEM"), 192);
+        rt.add_neighbor(id("VK2ABC"), 192);
+
+        // Route to VK3XX via N7LEM.
+        rt.update_from_broadcast(
+            &id("N7LEM"),
+            &[NodesEntry {
+                destination: id("VK3XX"),
+                alias: alias("MELB"),
+                best_neighbor: id("VK3XX"),
+                quality: 200,
+            }],
+        );
+        // Route to VK3XX also via VK2ABC.
+        rt.update_from_broadcast(
+            &id("VK2ABC"),
+            &[NodesEntry {
+                destination: id("VK3XX"),
+                alias: alias("MELB"),
+                best_neighbor: id("VK3XX"),
+                quality: 150,
+            }],
+        );
+        assert_eq!(rt.destinations.get(&id("VK3XX")).unwrap().routes.len(), 2);
+
+        // Route to W6AME only via N7LEM.
+        rt.update_from_broadcast(
+            &id("N7LEM"),
+            &[NodesEntry {
+                destination: id("W6AME"),
+                alias: alias("SFBA"),
+                best_neighbor: id("W6AME"),
+                quality: 180,
+            }],
+        );
+        assert!(rt.find_route(&id("W6AME")).is_some());
+
+        // Remove N7LEM neighbor.
+        rt.remove_neighbor(&id("N7LEM"));
+
+        // VK3XX should still have 1 route (via VK2ABC).
+        let dest = rt.destinations.get(&id("VK3XX")).unwrap();
+        assert_eq!(dest.routes.len(), 1);
+        assert_eq!(dest.routes[0].neighbor, id("VK2ABC"));
+
+        // W6AME only had routes through N7LEM — destination removed entirely.
+        assert!(rt.find_route(&id("W6AME")).is_none());
+        assert_eq!(rt.destination_count(), 1);
+    }
 }

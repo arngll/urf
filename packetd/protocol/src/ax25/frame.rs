@@ -1693,4 +1693,61 @@ mod tests {
         let decoded = ControlField::decode_mod128(encoded).unwrap();
         assert_eq!(decoded, cf);
     }
+
+    // --- Frame::parse_with_modulus Mod128 ---
+
+    #[test]
+    fn parse_mod128_i_frame_two_byte_control() {
+        // Build a mod-128 I-frame: NJ7P ← N7LEM, N(S)=42, N(R)=99, P=1.
+        let i_ctrl = ControlField::I {
+            ns: s128(42),
+            nr: s128(99),
+            poll: Poll::Poll,
+        };
+        let frame = Frame {
+            dst: station::WireId::new(station::Id::try_from("NJ7P").unwrap(), true),
+            src: station::WireId::new(station::Id::try_from("N7LEM").unwrap(), false),
+            digipeaters: vec![],
+            control: i_ctrl,
+            pid: Some(Pid::NoLayer3),
+            info: Bytes::from_static(b"mod128"),
+        };
+        let encoded = frame.encode();
+
+        // Parse with Mod128 — should recover the 2-byte control field.
+        let parsed = Frame::parse_with_modulus(&encoded, Modulus::Mod128).unwrap();
+        assert_eq!(parsed.control, i_ctrl);
+        assert_eq!(parsed.pid, Some(Pid::NoLayer3));
+        assert_eq!(&parsed.info[..], b"mod128");
+    }
+
+    #[test]
+    fn parse_mod128_u_frame_still_one_byte() {
+        // U-frames are always 1-byte control regardless of modulus.
+        let frame = Frame::parse_with_modulus(&SABM_FRAME, Modulus::Mod128).unwrap();
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Sabm,
+                poll_final: true,
+            }
+        );
+    }
+
+    #[test]
+    fn parse_mod128_too_short_for_control() {
+        // 14 address bytes + 1 byte = 15, but mod-128 I/S needs 2 control bytes.
+        // Craft a byte stream that looks like an I-frame (bit 0 = 0) but
+        // has only 1 byte after the address.
+        let mut bytes = [0u8; 15];
+        // Destination: NJ7P-0, C=1, ext=0
+        bytes[0..7].copy_from_slice(&[0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xE0]);
+        // Source: N7LEM-0, C=0, ext=1
+        bytes[7..14].copy_from_slice(&[0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x61]);
+        // Single control byte: 0x00 → looks like I-frame (bit 0 = 0).
+        bytes[14] = 0x00;
+
+        let result = Frame::parse_with_modulus(&bytes, Modulus::Mod128);
+        assert_eq!(result, Err(Error::TooShort(15)));
+    }
 }
