@@ -251,13 +251,14 @@ pub enum UnnumberedKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlField {
     /// Information frame: carries sequence numbers and a poll bit.
+    /// I-frames are always commands, so the P/F bit is always Poll.
     I {
         /// Send sequence number N(S).
         ns: Seq,
         /// Receive sequence number N(R).
         nr: Seq,
-        /// Poll bit (bit 4).
-        poll: bool,
+        /// Poll bit — I-frames are always commands.
+        poll: Poll,
     },
     /// Supervisory frame: flow control and acknowledgment.
     S {
@@ -291,7 +292,11 @@ impl ControlField {
                 value: (byte >> 1) & 0b111,
                 modulus: Modulus::Mod8,
             };
-            let poll = (byte >> 4) & 1 == 1;
+            let poll = if (byte >> 4) & 1 == 1 {
+                Poll::Poll
+            } else {
+                Poll::NoPoll
+            };
             let nr = Seq {
                 value: (byte >> 5) & 0b111,
                 modulus: Modulus::Mod8,
@@ -345,7 +350,7 @@ impl ControlField {
                 // bits 1–3 = N(S)
                 // bit 4 = P
                 // bits 5–7 = N(R)
-                (nr.value << 5) | ((*poll as u8) << 4) | (ns.value << 1)
+                (nr.value << 5) | ((poll.is_set() as u8) << 4) | (ns.value << 1)
             }
             ControlField::S {
                 kind,
@@ -396,7 +401,11 @@ impl ControlField {
                 value: (b0 >> 1) & 0x7F,
                 modulus: Modulus::Mod128,
             };
-            let poll = b1 & 0x01 == 1;
+            let poll = if b1 & 0x01 == 1 {
+                Poll::Poll
+            } else {
+                Poll::NoPoll
+            };
             let nr = Seq {
                 value: (b1 >> 1) & 0x7F,
                 modulus: Modulus::Mod128,
@@ -433,7 +442,7 @@ impl ControlField {
         match self {
             ControlField::I { ns, nr, poll } => {
                 let b0 = ns.value << 1; // bit 0 = 0
-                let b1 = nr.value << 1 | (*poll as u8);
+                let b1 = nr.value << 1 | (poll.is_set() as u8);
                 [b0, b1]
             }
             ControlField::S {
@@ -805,7 +814,7 @@ impl Frame {
     /// The P/F bit from the control field.
     pub fn poll_final(&self) -> bool {
         match self.control {
-            ControlField::I { poll, .. } => poll,
+            ControlField::I { poll, .. } => poll.is_set(),
             ControlField::S { poll_final, .. } | ControlField::U { poll_final, .. } => poll_final,
         }
     }
@@ -825,11 +834,7 @@ impl Frame {
             dst: WireId::new(dst, true),
             src: WireId::new(src, false),
             digipeaters: vec![],
-            control: ControlField::I {
-                ns,
-                nr,
-                poll: poll.is_set(),
-            },
+            control: ControlField::I { ns, nr, poll },
             pid: Some(pid),
             info: info.to_vec(),
         }
@@ -912,7 +917,7 @@ mod tests {
             Ok(ControlField::I {
                 ns: s8(7),
                 nr: s8(1),
-                poll: true
+                poll: Poll::Poll
             })
         );
     }
@@ -1384,7 +1389,7 @@ mod tests {
             ControlField::I {
                 ns: s8(7),
                 nr: s8(1),
-                poll: true,
+                poll: Poll::Poll,
             }
         );
         assert_eq!(frame.pid, Some(Pid::NoLayer3));
@@ -1420,7 +1425,7 @@ mod tests {
             ControlField::I {
                 ns: s8(7),
                 nr: s8(1),
-                poll: true,
+                poll: Poll::Poll,
             }
         );
         assert_eq!(frame.pid, Some(Pid::NoLayer3));
@@ -1642,7 +1647,7 @@ mod tests {
             ControlField::I {
                 ns: s128(42),
                 nr: s128(99),
-                poll: true,
+                poll: Poll::Poll,
             }
         );
     }
@@ -1668,7 +1673,7 @@ mod tests {
         let cf = ControlField::I {
             ns: s128(42),
             nr: s128(99),
-            poll: true,
+            poll: Poll::Poll,
         };
         let encoded = cf.encode_mod128();
         let decoded = ControlField::decode_mod128(encoded).unwrap();

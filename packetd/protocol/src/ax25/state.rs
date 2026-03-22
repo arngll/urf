@@ -594,7 +594,9 @@ pub enum TimerRecoveryT1Result {
 /// Per-link context threaded through transition methods.
 ///
 /// Carries identity and negotiated parameters, separate from protocol
-/// state so that transitions remain pure data transformations.
+/// state.  Connection-establishing transitions (accept_connection,
+/// on_ua, on_sabm_while_connected) update `params` to reflect the
+/// negotiated mode — this is intentional mutation via `&mut self`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkContext {
     /// Our station identity on this link.
@@ -1424,7 +1426,7 @@ mod tests {
             control: ControlField::I {
                 ns: Seq::new(ns, Modulus::Mod8).unwrap(),
                 nr: Seq::new(nr, Modulus::Mod8).unwrap(),
-                poll: false,
+                poll: Poll::NoPoll,
             },
             pid: Some(super::super::Pid::NoLayer3),
             info: data.to_vec(),
@@ -1448,7 +1450,7 @@ mod tests {
             ControlField::I {
                 ns: Seq::new(0, Modulus::Mod8).unwrap(),
                 nr: Seq::new(0, Modulus::Mod8).unwrap(),
-                poll: false,
+                poll: Poll::NoPoll,
             }
         );
         assert_eq!(frame.info, b"hello");
