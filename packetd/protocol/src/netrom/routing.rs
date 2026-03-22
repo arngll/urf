@@ -11,6 +11,8 @@ use std::collections::HashMap;
 
 use crate::station;
 
+use super::header::NodeAddress;
+
 /// Maximum routes stored per destination.
 const MAX_ROUTES_PER_DEST: usize = 3;
 
@@ -71,6 +73,54 @@ pub struct NodesEntry {
     pub(crate) best_neighbor: station::Id,
     /// Quality via that neighbor.
     pub(crate) quality: u8,
+}
+
+/// NODES broadcast entry size: 7 (dest) + 6 (alias) + 7 (neighbor) + 1 (quality).
+const NODES_ENTRY_SIZE: usize = 21;
+
+impl NodesEntry {
+    /// Parse NODES broadcast payload into entries.
+    ///
+    /// The payload is a sequence of 21-byte entries (after the "FF" signature
+    /// byte and sending node's callsign, which are handled by the caller).
+    pub fn parse_broadcast(payload: &[u8]) -> Vec<NodesEntry> {
+        let mut entries = Vec::new();
+        let mut pos = 0;
+        while pos + NODES_ENTRY_SIZE <= payload.len() {
+            let chunk = &payload[pos..pos + NODES_ENTRY_SIZE];
+            if let (Ok(dest), Ok(neighbor)) = (
+                NodeAddress::parse(chunk[0..7].try_into().unwrap()),
+                NodeAddress::parse(chunk[13..20].try_into().unwrap()),
+            ) {
+                let mut alias = [b' '; 6];
+                alias.copy_from_slice(&chunk[7..13]);
+                entries.push(NodesEntry {
+                    destination: dest.id(),
+                    alias,
+                    best_neighbor: neighbor.id(),
+                    quality: chunk[20],
+                });
+            }
+            pos += NODES_ENTRY_SIZE;
+        }
+        entries
+    }
+
+    /// Encode a NODES broadcast entry to 21 bytes.
+    pub fn encode(&self) -> [u8; NODES_ENTRY_SIZE] {
+        let mut out = [0u8; NODES_ENTRY_SIZE];
+        let dest = NodeAddress {
+            id: self.destination,
+        };
+        let neighbor = NodeAddress {
+            id: self.best_neighbor,
+        };
+        out[0..7].copy_from_slice(&dest.encode());
+        out[7..13].copy_from_slice(&self.alias);
+        out[13..20].copy_from_slice(&neighbor.encode());
+        out[20] = self.quality;
+        out
+    }
 }
 
 impl RoutingTable {

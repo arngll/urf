@@ -37,6 +37,10 @@ pub enum Event {
     FrameReceived(Frame),
     /// T1 timer expired.
     T1Expired,
+    /// T2 timer expired (delayed acknowledgment).
+    T2Expired,
+    /// T3 timer expired (idle link supervision).
+    T3Expired,
 }
 
 impl Link {
@@ -192,8 +196,15 @@ impl Link {
             }
             (Link::Connected(s), Event::T1Expired) => {
                 let tr = TimerRecovery { inner: s };
-                let (link, out) = handle_timer_recovery_t1(tr, ctx);
-                (link, out)
+                handle_timer_recovery_t1(tr, ctx)
+            }
+            (Link::Connected(mut s), Event::T2Expired) => {
+                let out = s.on_t2_expired(ctx);
+                (Link::Connected(s), out)
+            }
+            (Link::Connected(s), Event::T3Expired) => {
+                let (tr, out) = s.on_t3_expired(ctx);
+                (Link::TimerRecovery(tr), out)
             }
 
             // --- TimerRecovery ---
@@ -207,7 +218,7 @@ impl Link {
                         poll_final: true, ..
                     } => {
                         // F=1 response — recovery complete.
-                        let (connected, out) = tr.on_final_response(&frame);
+                        let (connected, out) = tr.on_final_response(ctx, &frame);
                         (Link::Connected(connected), out)
                     }
                     ControlField::S { .. } => {
@@ -291,8 +302,23 @@ mod tests {
                 .any(|o| matches!(o, Output::Timer(TimerControl::Start(TimerId::T1, _))))
         );
 
-        // 3. UA received → Connected.
+        // 3. UA received → Connected (v2.2: XID pending, ConnectConfirm deferred).
         let (link, outputs) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+        assert!(matches!(link, Link::Connected(_)));
+        // XID command sent, ConnectConfirm NOT yet emitted.
+        assert!(outputs.iter().any(|o| matches!(o, Output::Transmit(_))));
+        assert!(!outputs.contains(&Output::Indication(Indication::ConnectConfirm)));
+
+        // 3b. XID response → ConnectConfirm now emitted.
+        let xid_params = crate::ax25::xid::XidParams::from_params(&ctx.params);
+        let mut xid_resp = Frame::response_u(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            UnnumberedKind::Xid,
+            Final::Final,
+        );
+        xid_resp.info = Bytes::from(xid_params.encode());
+        let (link, outputs) = link.handle(&mut ctx, Event::FrameReceived(xid_resp));
         assert!(matches!(link, Link::Connected(_)));
         assert!(outputs.contains(&Output::Indication(Indication::ConnectConfirm)));
 

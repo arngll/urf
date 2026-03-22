@@ -99,11 +99,16 @@ pub struct DisconnectPending {
 
 impl Idle {
     /// Initiate a connection.
+    ///
+    /// `user_call` is the originating user's callsign.
+    /// `node_call` is the originating node's callsign.
     pub fn connect(
         self,
         local: CircuitId,
         remote_id: station::Id,
         window_size: u8,
+        user_call: crate::netrom::header::NodeAddress,
+        node_call: crate::netrom::header::NodeAddress,
     ) -> (ConnectPending, Vec<Output>) {
         let hdr = TransportHeader {
             circuit_index: local.index,
@@ -115,36 +120,36 @@ impl Idle {
             nak: false,
             choke: false,
         };
+        // Info: window_size (1) + user callsign (7) + node callsign (7).
+        let mut info = Vec::with_capacity(15);
+        info.push(window_size);
+        info.extend_from_slice(&user_call.encode());
+        info.extend_from_slice(&node_call.encode());
         (
             ConnectPending {
                 local,
                 remote_id,
                 window_size,
             },
-            vec![Output::Send(hdr, Bytes::from(vec![window_size]))],
+            vec![Output::Send(hdr, Bytes::from(info))],
         )
     }
 }
 
+/// Result of receiving connect-ack: accepted or refused.
+pub enum ConnectAckResult {
+    /// Connection accepted.
+    Accepted(Active, Vec<Output>),
+    /// Connection refused — back to Idle.
+    Refused(Idle, Vec<Output>),
+}
+
 impl ConnectPending {
     /// Connect-ack received.
-    pub fn on_connect_ack(self, hdr: &TransportHeader) -> (Active, Vec<Output>) {
+    pub fn on_connect_ack(self, hdr: &TransportHeader) -> ConnectAckResult {
         if hdr.is_connection_refused() {
-            // This shouldn't be called for refused — caller should check.
-            // But handle gracefully.
-            return (
-                Active {
-                    local: self.local,
-                    remote: CircuitId {
-                        index: hdr.tx_seq,
-                        id: hdr.rx_seq,
-                    },
-                    tx_seq: 0,
-                    rx_seq: 0,
-                    window_size: self.window_size,
-                    peer_choked: false,
-                    pending: VecDeque::new(),
-                },
+            return ConnectAckResult::Refused(
+                Idle,
                 vec![Output::Indication(Indication::ConnectRefused)],
             );
         }
@@ -152,8 +157,7 @@ impl ConnectPending {
             index: hdr.tx_seq,
             id: hdr.rx_seq,
         };
-        // Window size from connect-ack payload would be parsed by caller.
-        (
+        ConnectAckResult::Accepted(
             Active {
                 local: self.local,
                 remote,
@@ -206,7 +210,7 @@ impl Active {
             let ack = TransportHeader {
                 circuit_index: self.remote.index,
                 circuit_id: self.remote.id,
-                tx_seq: self.rx_seq,
+                tx_seq: self.tx_seq,
                 rx_seq: self.rx_seq,
                 opcode: Opcode::InformationAck,
                 more_follows: false,
@@ -280,7 +284,13 @@ mod tests {
     #[test]
     fn connect_lifecycle() {
         // Connect.
-        let (pending, outputs) = Idle.connect(local_cid(), remote_id(), 4);
+        let user = crate::netrom::header::NodeAddress {
+            id: station::Id::try_from("NJ7P").unwrap(),
+        };
+        let node = crate::netrom::header::NodeAddress {
+            id: station::Id::try_from("NJ7P-2").unwrap(),
+        };
+        let (pending, outputs) = Idle.connect(local_cid(), remote_id(), 4, user, node);
         assert_eq!(outputs.len(), 1);
         let Output::Send(ref hdr, _) = outputs[0] else {
             panic!("expected Send");
@@ -298,7 +308,9 @@ mod tests {
             nak: false,
             choke: false,
         };
-        let (active, outputs) = pending.on_connect_ack(&ack_hdr);
+        let ConnectAckResult::Accepted(active, outputs) = pending.on_connect_ack(&ack_hdr) else {
+            panic!("expected Accepted");
+        };
         assert_eq!(active.remote, CircuitId { index: 10, id: 20 });
         assert!(
             outputs.contains(&Output::Indication(Indication::ConnectConfirm {

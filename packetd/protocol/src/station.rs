@@ -125,6 +125,37 @@ impl fmt::Display for Id {
 }
 
 // ---------------------------------------------------------------------------
+// Shared shifted-ASCII decode
+// ---------------------------------------------------------------------------
+
+/// Decode 6 shifted-ASCII bytes into a Callsign + extract the SSID nibble
+/// from byte 7.  Shared by `WireId::decode` (AX.25) and
+/// `netrom::NodeAddress::parse` (NET/ROM).
+///
+/// Returns `(Callsign, ssid_value, raw_ssid_byte)`.
+pub(crate) fn decode_shifted_ascii(bytes: &[u8; 7]) -> Result<(Callsign, u8, u8), DecodeError> {
+    let mut call_bytes = [0u8; 6];
+    for (i, &b) in bytes[..6].iter().enumerate() {
+        let ch = b >> 1;
+        if !matches!(ch, b'A'..=b'Z' | b'0'..=b'9' | b' ') {
+            return Err(DecodeError::InvalidChar {
+                byte_index: i,
+                raw: b,
+            });
+        }
+        call_bytes[i] = if ch == b' ' { 0 } else { ch };
+    }
+    let sig_len = call_bytes.iter().position(|&b| b == 0).unwrap_or(6);
+    if sig_len == 0 {
+        return Err(DecodeError::Callsign(callsign::Error::Empty));
+    }
+    let call = Callsign(call_bytes);
+    let ssid_byte = bytes[6];
+    let ssid_val = (ssid_byte >> 1) & 0b1111;
+    Ok((call, ssid_val, ssid_byte))
+}
+
+// ---------------------------------------------------------------------------
 // WireId
 // ---------------------------------------------------------------------------
 
@@ -202,37 +233,10 @@ impl WireId {
     /// is NOT stored in `WireId`; the frame-level parser uses it to determine
     /// whether more address subfields follow.
     pub fn decode(bytes: &[u8; 7]) -> Result<(Self, bool), DecodeError> {
-        // Bytes 0–5: each is an ASCII character shifted left 1 bit.
-        // Shift right to recover the character; valid values are A–Z, 0–9, or space (0x20).
-        let mut call_bytes = [0u8; 6];
-        for (i, &b) in bytes[..6].iter().enumerate() {
-            let ch = b >> 1;
-            if !matches!(ch, b'A'..=b'Z' | b'0'..=b'9' | b' ') {
-                return Err(DecodeError::InvalidChar {
-                    byte_index: i,
-                    raw: b,
-                });
-            }
-            // Store zero for padding spaces so Callsign's internal layout is correct.
-            call_bytes[i] = if ch == b' ' { 0 } else { ch };
-        }
-
-        // Construct Callsign directly — we already validated all bytes above.
-        // Empty callsign (all spaces on wire) is the only case try_from would reject.
-        let sig_len = call_bytes.iter().position(|&b| b == 0).unwrap_or(6);
-        if sig_len == 0 {
-            return Err(DecodeError::Callsign(callsign::Error::Empty));
-        }
-        let call = Callsign(call_bytes);
-
-        // Byte 6: SSID byte.
-        let ssid_byte = bytes[6];
+        let (call, ssid_val, ssid_byte) = decode_shifted_ascii(bytes)?;
         let c_or_h = (ssid_byte >> 7) & 1 == 1;
         let reserved = (ssid_byte >> 5) & 0b11;
-        let ssid_val = (ssid_byte >> 1) & 0b1111;
         let extension = ssid_byte & 1 == 1;
-
-        // 4-bit masked value is always 0–15, so Ssid invariant holds.
         let ssid = Ssid(ssid_val);
 
         Ok((

@@ -230,7 +230,7 @@ pub struct Disconnected;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AwaitingConnection {
     /// Modulus attempted: Mod128 for SABME, Mod8 for SABM fallback.
-    pub modulus: Modulus,
+    pub(crate) modulus: Modulus,
     /// Connection attempts so far.
     pub(crate) retry_count: u8,
 }
@@ -252,9 +252,9 @@ pub struct Connected {
     /// V(A): acknowledge state variable — last acknowledged N(S).
     pub(crate) va: Seq,
     /// Operational modulus.
-    pub modulus: Modulus,
+    pub(crate) modulus: Modulus,
     /// Reject recovery mode.
-    pub reject_mode: RejectMode,
+    pub(crate) reject_mode: RejectMode,
     /// Peer's receiver is busy (received RNR).
     pub(crate) peer_busy: bool,
     /// Our receiver is busy (layer 3 flow control).
@@ -316,6 +316,44 @@ impl Connected {
         self.retry_count = 0;
     }
 
+    /// T2 expired — send pending acknowledgment if one is due.
+    pub fn on_t2_expired(&mut self, ctx: &LinkContext) -> SmallVec<[Output; 4]> {
+        let mut outputs: SmallVec<[Output; 4]> = SmallVec::new();
+        if self.ack_pending {
+            self.ack_pending = false;
+            let rr = Frame::response_s(
+                ctx.remote_id,
+                ctx.local_id,
+                SupervisoryKind::Rr,
+                self.vr,
+                Final::NotFinal,
+            );
+            outputs.push(Output::Transmit(rr));
+        }
+        outputs
+    }
+
+    /// T3 expired — idle supervision.  Send enquiry (RR P=1) to check
+    /// if the peer is still alive.  Enters timer recovery.
+    pub fn on_t3_expired(
+        self,
+        ctx: &LinkContext,
+    ) -> (super::state::TimerRecovery, SmallVec<[Output; 4]>) {
+        let rr = Frame::command_s(
+            ctx.remote_id,
+            ctx.local_id,
+            SupervisoryKind::Rr,
+            self.vr,
+            Poll::Poll,
+        );
+        let outputs = smallvec![
+            Output::Timer(TimerControl::Stop(TimerId::T3)),
+            Output::Transmit(rr),
+            Output::Timer(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
+        ];
+        (TimerRecovery { inner: self }, outputs)
+    }
+
     /// Upper layer requests data transmission.  Returns `Err(data)` if
     /// the send window is full or the peer is busy, giving the data back.
     pub fn on_data_request(
@@ -323,7 +361,7 @@ impl Connected {
         ctx: &LinkContext,
         data: Bytes,
     ) -> Result<SmallVec<[Output; 4]>, Bytes> {
-        if self.peer_busy {
+        if self.peer_busy || self.xid_pending {
             return Err(data);
         }
         let outstanding = self.vs.distance_from(self.va);
@@ -536,6 +574,8 @@ impl Connected {
             self.modulus = ctx.params.modulus;
             self.reject_mode = ctx.params.reject_mode;
         }
+        // XID exchange complete — connection is now fully established.
+        outputs.push(Output::Indication(Indication::ConnectConfirm));
         outputs
     }
 
@@ -550,6 +590,8 @@ impl Connected {
             ctx.params = NegotiatedParams::v2_0_defaults();
             self.modulus = ctx.params.modulus;
             self.reject_mode = ctx.params.reject_mode;
+            // Fallback complete — connection established with v2.0 params.
+            outputs.push(Output::Indication(Indication::ConnectConfirm));
         }
         outputs
     }
@@ -596,20 +638,29 @@ impl TimerRecovery {
     }
 
     /// RR/RNR response with F=1 — recovery complete, return to Connected.
-    pub fn on_final_response(mut self, frame: &Frame) -> (Connected, SmallVec<[Output; 4]>) {
+    pub fn on_final_response(
+        mut self,
+        ctx: &LinkContext,
+        frame: &Frame,
+    ) -> (Connected, SmallVec<[Output; 4]>) {
         let mut outputs: SmallVec<[Output; 4]> = SmallVec::new();
 
         // Process N(R) from the response.
         if let ControlField::S { nr, kind, .. } = frame.control {
             if nr.in_window(self.inner.va, self.inner.vs) {
-                self.inner.va = nr;
-                self.inner.retry_count = 0;
+                self.inner.acknowledge_up_to(nr);
             }
             self.inner.peer_busy = kind == SupervisoryKind::Rnr;
             if self.inner.va == self.inner.vs {
                 outputs.push(Output::Timer(TimerControl::Stop(TimerId::T1)));
             }
         }
+
+        // Restart T3 (idle supervision) now that recovery is complete.
+        outputs.push(Output::Timer(TimerControl::Start(
+            TimerId::T3,
+            ctx.params.idle_timeout,
+        )));
 
         (self.inner, outputs)
     }
@@ -778,19 +829,15 @@ impl AwaitingConnection {
         };
         ctx.params.modulus = self.modulus;
         let mut connected = Connected::initial(self.modulus, reject_mode);
-        let mut outputs: SmallVec<[Output; 4]> = smallvec![
-            Output::Timer(TimerControl::Stop(TimerId::T1)),
-            Output::Indication(Indication::ConnectConfirm),
-        ];
+        let mut outputs: SmallVec<[Output; 4]> =
+            smallvec![Output::Timer(TimerControl::Stop(TimerId::T1)),];
 
         if self.modulus == Modulus::Mod128 {
             // v2.2: send XID command to negotiate parameters.
+            // ConnectConfirm is deferred until on_xid_response completes.
             let xid_info = super::xid::XidParams::from_params(&ctx.params).encode();
-            let xid_frame =
+            let mut xid_frame =
                 Frame::command_u(ctx.remote_id, ctx.local_id, UnnumberedKind::Xid, Poll::Poll);
-            // Attach the XID info as the frame's payload — XID is a U-frame
-            // with an info field.
-            let mut xid_frame = xid_frame;
             xid_frame.info = Bytes::from(xid_info);
             outputs.push(Output::Transmit(xid_frame));
             outputs.push(Output::Timer(TimerControl::Start(
@@ -798,6 +845,9 @@ impl AwaitingConnection {
                 ctx.params.ack_timeout,
             )));
             connected.xid_pending = true;
+        } else {
+            // v2.0: connection fully established, no XID needed.
+            outputs.push(Output::Indication(Indication::ConnectConfirm));
         }
 
         (connected, outputs)
@@ -878,13 +928,7 @@ impl AwaitingRelease {
         _ctx: &LinkContext,
         _frame: &Frame,
     ) -> (Disconnected, SmallVec<[Output; 4]>) {
-        (
-            Disconnected,
-            smallvec![
-                Output::Timer(TimerControl::Stop(TimerId::T1)),
-                Output::Indication(Indication::DisconnectConfirm),
-            ],
-        )
+        self.release_confirmed()
     }
 
     /// DM received — peer already disconnected, same effect as UA.
@@ -893,6 +937,10 @@ impl AwaitingRelease {
         _ctx: &LinkContext,
         _frame: &Frame,
     ) -> (Disconnected, SmallVec<[Output; 4]>) {
+        self.release_confirmed()
+    }
+
+    fn release_confirmed(self) -> (Disconnected, SmallVec<[Output; 4]>) {
         (
             Disconnected,
             smallvec![
@@ -1273,11 +1321,11 @@ mod tests {
         assert_eq!(connected.vr.value(), 0);
         assert_eq!(ctx.params.modulus, Modulus::Mod128);
 
-        // v2.2: 4 outputs — stop T1, confirm, XID command, restart T1.
-        assert_eq!(outputs.len(), 4);
+        // v2.2: 3 outputs — stop T1, XID command, restart T1.
+        // ConnectConfirm deferred until XID response.
+        assert_eq!(outputs.len(), 3);
         assert_eq!(outputs[0], Output::Timer(TimerControl::Stop(TimerId::T1)));
-        assert_eq!(outputs[1], Output::Indication(Indication::ConnectConfirm));
-        let Output::Transmit(ref xid) = outputs[2] else {
+        let Output::Transmit(ref xid) = outputs[1] else {
             panic!("expected XID Transmit");
         };
         assert_eq!(
@@ -1986,7 +2034,7 @@ mod tests {
             info: Bytes::new(),
         };
 
-        let (connected, outputs) = tr.on_final_response(&rr_response);
+        let (connected, outputs) = tr.on_final_response(&ctx, &rr_response);
         assert_eq!(connected.va.value(), 1);
         assert_eq!(connected.retry_count, 0);
         // T1 stopped since all acked.

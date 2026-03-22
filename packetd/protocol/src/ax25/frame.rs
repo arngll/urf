@@ -439,13 +439,14 @@ impl ControlField {
         }
     }
 
-    /// Encode as two bytes (mod-128).  Panics for U-frames (always 1 byte).
-    pub fn encode_mod128(&self) -> [u8; 2] {
+    /// Encode as two bytes (mod-128).  Returns `None` for U-frames
+    /// (which always use 1-byte encoding).
+    pub fn encode_mod128(&self) -> Option<[u8; 2]> {
         match self {
             ControlField::I { ns, nr, poll } => {
-                let b0 = ns.value << 1; // bit 0 = 0
+                let b0 = ns.value << 1;
                 let b1 = nr.value << 1 | (poll.is_set() as u8);
-                [b0, b1]
+                Some([b0, b1])
             }
             ControlField::S {
                 kind,
@@ -460,11 +461,9 @@ impl ControlField {
                 };
                 let b0 = (ss << 2) | 0b01;
                 let b1 = (nr.value << 1) | (*poll_final as u8);
-                [b0, b1]
+                Some([b0, b1])
             }
-            ControlField::U { .. } => {
-                panic!("U-frames use 1-byte encoding; use encode_mod8");
-            }
+            ControlField::U { .. } => None,
         }
     }
 }
@@ -756,7 +755,8 @@ impl Frame {
             ControlField::I { ns, .. } | ControlField::S { nr: ns, .. }
                 if ns.modulus() == Modulus::Mod128 =>
             {
-                out.extend_from_slice(&self.control.encode_mod128());
+                // unwrap safe: we matched I or S above, not U.
+                out.extend_from_slice(&self.control.encode_mod128().unwrap());
             }
             _ => out.push(self.control.encode_mod8()),
         }
@@ -1677,7 +1677,7 @@ mod tests {
             nr: s128(99),
             poll: Poll::Poll,
         };
-        let encoded = cf.encode_mod128();
+        let encoded = cf.encode_mod128().unwrap();
         let decoded = ControlField::decode_mod128(encoded).unwrap();
         assert_eq!(decoded, cf);
     }
@@ -1689,7 +1689,7 @@ mod tests {
             nr: s128(100),
             poll_final: true,
         };
-        let encoded = cf.encode_mod128();
+        let encoded = cf.encode_mod128().unwrap();
         let decoded = ControlField::decode_mod128(encoded).unwrap();
         assert_eq!(decoded, cf);
     }

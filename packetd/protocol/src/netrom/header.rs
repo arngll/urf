@@ -11,7 +11,6 @@
 
 use std::fmt;
 
-use crate::callsign::Callsign;
 use crate::station::{self, Ssid};
 
 // ---------------------------------------------------------------------------
@@ -33,28 +32,15 @@ impl NodeAddress {
     ///
     /// Same shifted-ASCII decoding as AX.25, but ignores the extension bit.
     pub fn parse(bytes: &[u8; 7]) -> Result<Self, DecodeError> {
-        let mut call_bytes = [0u8; 6];
-        for (i, &b) in bytes[..6].iter().enumerate() {
-            let ch = b >> 1;
-            if !matches!(ch, b'A'..=b'Z' | b'0'..=b'9' | b' ') {
-                return Err(DecodeError::InvalidChar {
-                    byte_index: i,
-                    raw: b,
-                });
-            }
-            call_bytes[i] = if ch == b' ' { 0 } else { ch };
-        }
-        let sig_len = call_bytes.iter().position(|&b| b == 0).unwrap_or(6);
-        if sig_len == 0 {
-            return Err(DecodeError::EmptyCallsign);
-        }
-        let call = Callsign(call_bytes);
-
-        let ssid_byte = bytes[6];
-        // Ignore extension bit (bit 0) — not meaningful in NET/ROM.
-        let ssid_val = (ssid_byte >> 1) & 0b1111;
+        let (call, ssid_val, _ssid_byte) =
+            station::decode_shifted_ascii(bytes).map_err(|e| match e {
+                station::DecodeError::InvalidChar { byte_index, raw } => {
+                    DecodeError::InvalidChar { byte_index, raw }
+                }
+                station::DecodeError::Callsign(_) => DecodeError::EmptyCallsign,
+            })?;
+        // Extension bit (bit 0) ignored — not meaningful in NET/ROM.
         let ssid = Ssid(ssid_val);
-
         Ok(NodeAddress {
             id: station::Id { call, ssid },
         })

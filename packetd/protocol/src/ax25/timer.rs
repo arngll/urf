@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn baud_rate_floor_1200() {
         // 256 bytes max frame, 1200 baud.
-        // t1_min = 256 * 8 * 2 / 1200 = 3413 bits / 1200 = ~3.41s
+        // t1_min = 256 * 8 * 2 / 1200 = 4096 bits / 1200 = ~3.41s
         let est = RttEstimator::new(Duration::from_secs(3), 1200, 256);
         let t1_min = est.t1_min();
         // 256*8*2 = 4096 bits. 4096/1200 = 3.413s = 3413333us.
