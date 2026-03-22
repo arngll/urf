@@ -54,6 +54,33 @@ impl HamChar {
     pub const fn is_nul(self) -> bool {
         self.0 == 0
     }
+
+    /// Replace chars whose encoded values have nonzero low 3 bits with
+    /// equivalents that have zero low bits.  Used by EUI-48/64 encoding
+    /// to preserve the flag byte.  Returns `None` if the char cannot
+    /// be replaced (value not in {NUL, '1', '2', '3', '4'}).
+    pub(crate) const fn try_apply_eui_hack(self) -> Option<Self> {
+        match self.0 {
+            0 => Some(Self(0)),
+            28 => Some(Self(8)),
+            29 => Some(Self(16)),
+            30 => Some(Self(24)),
+            31 => Some(Self(32)),
+            _ => None,
+        }
+    }
+
+    /// Reverse the EUI hack substitution.
+    pub(crate) const fn try_reverse_eui_hack(self) -> Option<Self> {
+        match self.0 {
+            0 => Some(Self(0)),
+            8 => Some(Self(28)),
+            16 => Some(Self(29)),
+            24 => Some(Self(30)),
+            32 => Some(Self(31)),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Debug for HamChar {
@@ -116,6 +143,24 @@ impl Chunk {
     /// True if all three characters are NUL.
     pub const fn is_empty(&self) -> bool {
         self.0[0].is_nul()
+    }
+
+    /// Apply the EUI hack to the third character of this chunk.
+    pub(crate) fn try_apply_eui_hack(self) -> Option<Self> {
+        Some(Chunk([
+            self.0[0],
+            self.0[1],
+            self.0[2].try_apply_eui_hack()?,
+        ]))
+    }
+
+    /// Reverse the EUI hack on the third character.
+    pub(crate) fn try_reverse_eui_hack(self) -> Option<Self> {
+        Some(Chunk([
+            self.0[0],
+            self.0[1],
+            self.0[2].try_reverse_eui_hack()?,
+        ]))
     }
 }
 
