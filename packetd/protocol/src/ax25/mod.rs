@@ -4,6 +4,7 @@
 //! construction: control field encoding, protocol identifiers, frame
 //! assembly, and digipeating logic.
 
+pub mod digipeat;
 pub mod frame;
 pub use frame::{
     CommandResponse, ControlDecodeError, ControlField, Error, Frame, Pid, Seq, SupervisoryKind,

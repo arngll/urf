@@ -186,6 +186,16 @@ pub struct WireId {
 }
 
 impl WireId {
+    /// Construct a `WireId` with spec-compliant reserved bits (both set to 1).
+    #[allow(dead_code)] // Used in tests now; production use comes with state machine.
+    pub(crate) fn new(id: Id, c_or_h: bool) -> Self {
+        Self {
+            id,
+            c_or_h,
+            reserved: 3,
+        }
+    }
+
     /// Parse 7 bytes into a `WireId`.
     ///
     /// Returns `(WireId, extension_bit)`.  The extension bit (bit 0 of byte 6)
@@ -248,8 +258,8 @@ impl WireId {
         }
 
         let ssid_byte = ((self.c_or_h as u8) << 7)
-            | ((self.reserved & 0b11) << 5)
-            | ((self.id.ssid.0 & 0b1111) << 1)
+            | (self.reserved << 5)
+            | (self.id.ssid.0 << 1)
             | (extension as u8);
         out[6] = ssid_byte;
 
@@ -390,21 +400,13 @@ mod tests {
 
     #[test]
     fn wireid_encode_destination() {
-        let wire = WireId {
-            id: Id::try_from("NJ7P-0").unwrap(),
-            c_or_h: true,
-            reserved: 3,
-        };
+        let wire = WireId::new(Id::try_from("NJ7P-0").unwrap(), true);
         assert_eq!(wire.encode(false), DST_BYTES);
     }
 
     #[test]
     fn wireid_encode_source() {
-        let wire = WireId {
-            id: Id::try_from("N7LEM-0").unwrap(),
-            c_or_h: false,
-            reserved: 3,
-        };
+        let wire = WireId::new(Id::try_from("N7LEM-0").unwrap(), false);
         assert_eq!(wire.encode(true), SRC_BYTES);
     }
 
@@ -428,24 +430,14 @@ mod tests {
 
     #[test]
     fn wireid_encode_c_or_h_set() {
-        let wire = WireId {
-            id: Id::try_from("NJ7P-0").unwrap(),
-            c_or_h: true,
-            reserved: 3,
-        };
-        let encoded = wire.encode(false);
-        assert_eq!(encoded[6], 0xE0);
+        let wire = WireId::new(Id::try_from("NJ7P-0").unwrap(), true);
+        assert_eq!(wire.encode(false)[6], 0xE0);
     }
 
     #[test]
     fn wireid_encode_c_or_h_clear() {
-        let wire = WireId {
-            id: Id::try_from("NJ7P-0").unwrap(),
-            c_or_h: false,
-            reserved: 3,
-        };
-        let encoded = wire.encode(false);
+        let wire = WireId::new(Id::try_from("NJ7P-0").unwrap(), false);
         // bit 7 clear: 0x00 | reserved 0x60 | SSID 0x00 | ext 0x00 = 0x60
-        assert_eq!(encoded[6], 0x60);
+        assert_eq!(wire.encode(false)[6], 0x60);
     }
 }

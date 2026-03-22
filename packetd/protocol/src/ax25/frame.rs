@@ -215,7 +215,7 @@ impl ControlField {
                 // bits 1–3 = N(S)
                 // bit 4 = P
                 // bits 5–7 = N(R)
-                ((nr.0 & 0b111) << 5) | ((*poll as u8) << 4) | ((ns.0 & 0b111) << 1)
+                (nr.0 << 5) | ((*poll as u8) << 4) | (ns.0 << 1)
             }
             ControlField::S {
                 kind,
@@ -232,7 +232,7 @@ impl ControlField {
                 // bits 2–3 = SS
                 // bit 4 = P/F
                 // bits 5–7 = N(R)
-                ((nr.0 & 0b111) << 5) | ((*poll_final as u8) << 4) | (ss << 2) | 0b01
+                (nr.0 << 5) | ((*poll_final as u8) << 4) | (ss << 2) | 0b01
             }
             ControlField::U { kind, poll_final } => {
                 let base: u8 = match kind {
@@ -383,6 +383,12 @@ impl From<station::DecodeError> for Error {
     }
 }
 
+impl From<ControlDecodeError> for Error {
+    fn from(e: ControlDecodeError) -> Self {
+        Self::Control(e)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // CommandResponse
 // ---------------------------------------------------------------------------
@@ -463,7 +469,7 @@ impl Frame {
         if pos >= bytes.len() {
             return Err(Error::TooShort(bytes.len()));
         }
-        let control = ControlField::decode_mod8(bytes[pos]).map_err(Error::Control)?;
+        let control = ControlField::decode_mod8(bytes[pos])?;
         pos += 1;
 
         let has_pid = matches!(
