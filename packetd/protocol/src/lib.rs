@@ -11,3 +11,140 @@ pub mod arngll;
 pub mod ax25;
 
 pub mod hamaddr;
+
+// ---------------------------------------------------------------------------
+// Frame classifier
+// ---------------------------------------------------------------------------
+
+use std::fmt;
+
+/// A classified link-layer frame: either AX.25 or ARNGLL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkFrame {
+    /// An AX.25 frame.
+    Ax25(ax25::Frame),
+    /// An ARNGLL frame (header + payload).
+    Arngll(arngll::FrameInfo, Vec<u8>),
+}
+
+/// Error returned when raw bytes cannot be classified as any supported protocol.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClassifyError {
+    /// Frame is too short for any protocol.
+    TooShort(usize),
+    /// Neither parser accepted the bytes.
+    Unrecognized,
+}
+
+impl fmt::Display for ClassifyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooShort(n) => write!(f, "frame too short to classify: {n} bytes"),
+            Self::Unrecognized => f.write_str("unrecognized frame format"),
+        }
+    }
+}
+
+impl std::error::Error for ClassifyError {}
+
+/// Classify raw bytes (after HDLC deframing) as AX.25 or ARNGLL.
+///
+/// Uses a discriminating heuristic based on byte patterns, not
+/// sequential try-and-fallback.  If the primary guess fails,
+/// falls back to the other parser.
+pub fn classify(raw: &[u8]) -> Result<LinkFrame, ClassifyError> {
+    if raw.len() < 5 {
+        return Err(ClassifyError::TooShort(raw.len()));
+    }
+
+    let try_ax25 = || ax25::Frame::parse(raw).ok().map(LinkFrame::Ax25);
+    let try_arngll = || {
+        arngll::FrameInfo::try_from_bytes(raw)
+            .ok()
+            .map(|(info, payload)| LinkFrame::Arngll(info, payload.to_vec()))
+    };
+
+    // AX.25 shifted-ASCII destination bytes have bit 0 = 0 and values >= 0x82.
+    // ARNGLL v0 (first byte 0x00-0x3F) never overlaps.  ARNGLL v1 (0x40-0x7F)
+    // overlaps AX.25 shifted digits/space; the second byte disambiguates
+    // because AX.25 address bytes always have bit 0 = 0.
+    let arngll_first = match raw[0] >> 6 {
+        0 => true,
+        1 => raw[1] & 1 != 0,
+        _ => false,
+    };
+
+    if arngll_first {
+        try_arngll().or_else(try_ax25)
+    } else {
+        try_ax25().or_else(try_arngll)
+    }
+    .ok_or(ClassifyError::Unrecognized)
+}
+
+#[cfg(test)]
+mod classify_tests {
+    use super::*;
+
+    // Known AX.25 frame (Figure 3.4 from Task 6): NJ7P ← N7LEM, I frame.
+    const AX25_FRAME: [u8; 16] = [
+        0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xE0, 0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x61, 0x3E,
+        0xF0,
+    ];
+
+    // Known ARNGLL beacon (spec vector from Task 11).
+    const ARNGLL_FRAME: [u8; 26] = [
+        0x05, 0x40, 0x13, 0x37, 0x5C, 0xAC, 0x70, 0xF8, 0x5C, 0xB6, 0x26, 0xE8, 0x06, 0x28, 0x39,
+        0x41, 0x4D, 0x2D, 0x54, 0x41, 0x4B, 0x00, 0x29, 0x18, 0xFA, 0x9C,
+    ];
+
+    #[test]
+    fn classify_ax25() {
+        let result = classify(&AX25_FRAME).unwrap();
+        let LinkFrame::Ax25(frame) = result else {
+            panic!("expected Ax25 variant");
+        };
+        assert_eq!(frame.dst.id, station::Id::try_from("NJ7P").unwrap());
+        assert_eq!(frame.src.id, station::Id::try_from("N7LEM").unwrap());
+    }
+
+    #[test]
+    fn classify_arngll() {
+        let result = classify(&ARNGLL_FRAME).unwrap();
+        let LinkFrame::Arngll(info, _payload) = result else {
+            panic!("expected Arngll variant");
+        };
+        assert_eq!(info.frame_type, arngll::FrameType::Beacon);
+        assert_eq!(info.network_id, Some(arngll::NetworkId(0x1337)));
+    }
+
+    #[test]
+    fn classify_too_short() {
+        assert_eq!(classify(&[0x05, 0x40]), Err(ClassifyError::TooShort(2)));
+    }
+
+    #[test]
+    fn classify_arngll_v0_not_misclassified_as_ax25() {
+        let arngll_v0 = arngll::FrameInfo {
+            frame_type: arngll::FrameType::Data,
+            dst: hamaddr::HamAddr::try_from_callsign("X1X").unwrap(),
+            src: hamaddr::HamAddr::try_from_callsign("N6DRC").unwrap(),
+            ..arngll::FrameInfo::EMPTY
+        };
+        let bytes = arngll_v0.to_vec(b"test");
+        let result = classify(&bytes).unwrap();
+        let LinkFrame::Arngll(info, payload) = result else {
+            panic!("expected Arngll variant");
+        };
+        assert_eq!(info.frame_type, arngll::FrameType::Data);
+        assert_eq!(payload, b"test");
+    }
+
+    #[test]
+    fn classify_unrecognized() {
+        assert_eq!(
+            classify(&[0xFF, 0xFF, 0xFF, 0xFF, 0xFF]),
+            Err(ClassifyError::Unrecognized)
+        );
+    }
+}
