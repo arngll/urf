@@ -6,6 +6,7 @@
 
 pub mod digipeat;
 pub mod frame;
+pub mod state;
 pub use frame::{
     CommandResponse, ControlDecodeError, ControlField, Error, Frame, Pid, Seq, SupervisoryKind,
     UnnumberedKind,
