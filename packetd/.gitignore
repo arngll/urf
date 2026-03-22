@@ -11,3 +11,6 @@
 
 # Reference PDFs (large binary files)
 docs/*.pdf
+
+# Serena MCP
+.serena/

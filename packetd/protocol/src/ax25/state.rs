@@ -12,7 +12,6 @@ use std::ops::Deref;
 use std::time::Duration;
 
 use bytes::Bytes;
-use smallvec::{SmallVec, smallvec};
 
 use super::{ControlField, Final, Frame, Modulus, Pid, Poll, Seq, SupervisoryKind, UnnumberedKind};
 use crate::station;
@@ -142,21 +141,53 @@ pub enum Indication {
 }
 
 // ---------------------------------------------------------------------------
-// Output
+// Effects
 // ---------------------------------------------------------------------------
 
-/// Actions emitted by state machine transitions.
-///
-/// The port thread executes these: transmit frames, manage timers,
-/// deliver indications to the upper layer.
+/// Transmit actions from a state machine transition.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Output {
-    /// Transmit a frame on the radio port.
-    Transmit(Frame),
-    /// Start, stop, or restart a timer.
-    Timer(TimerControl),
-    /// Indication to the upper layer.
-    Indication(Indication),
+pub enum Transmit {
+    /// No frame to send.
+    None,
+    /// Send a single frame.
+    Send(Frame),
+    /// Retransmit multiple pending I-frames (REJ recovery).
+    Retransmit(Vec<Frame>),
+}
+
+/// Timer actions from a state machine transition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Timers {
+    /// No timer changes.
+    None,
+    /// A single timer operation.
+    One(TimerControl),
+    /// Two timer operations (e.g., stop T1 + start T3).
+    Two(TimerControl, TimerControl),
+}
+
+/// Structured effects from a state machine transition.
+///
+/// Each transition produces at most one transmit action, up to two timer
+/// operations, and at most one indication.  Fields are typed to make
+/// effect patterns compiler-checked rather than bag-searched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Effects {
+    /// Frame(s) to transmit on the radio port.
+    pub transmit: Transmit,
+    /// Timer start/stop/restart operations.
+    pub timers: Timers,
+    /// Optional indication to the upper layer.
+    pub indication: Option<Indication>,
+}
+
+impl Effects {
+    /// Empty effects — no transmit, no timer changes, no indication.
+    pub const EMPTY: Self = Self {
+        transmit: Transmit::None,
+        timers: Timers::None,
+        indication: None,
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -317,28 +348,28 @@ impl Connected {
     }
 
     /// T2 expired — send pending acknowledgment if one is due.
-    pub fn on_t2_expired(&mut self, ctx: &LinkContext) -> SmallVec<[Output; 4]> {
-        let mut outputs: SmallVec<[Output; 4]> = SmallVec::new();
-        if self.ack_pending {
+    pub fn on_t2_expired(&mut self, ctx: &LinkContext) -> Effects {
+        let transmit = if self.ack_pending {
             self.ack_pending = false;
-            let rr = Frame::response_s(
+            Transmit::Send(Frame::response_s(
                 ctx.remote_id,
                 ctx.local_id,
                 SupervisoryKind::Rr,
                 self.vr,
                 Final::NotFinal,
-            );
-            outputs.push(Output::Transmit(rr));
+            ))
+        } else {
+            Transmit::None
+        };
+        Effects {
+            transmit,
+            ..Effects::EMPTY
         }
-        outputs
     }
 
     /// T3 expired — idle supervision.  Send enquiry (RR P=1) to check
     /// if the peer is still alive.  Enters timer recovery.
-    pub fn on_t3_expired(
-        self,
-        ctx: &LinkContext,
-    ) -> (super::state::TimerRecovery, SmallVec<[Output; 4]>) {
+    pub fn on_t3_expired(self, ctx: &LinkContext) -> (super::state::TimerRecovery, Effects) {
         let rr = Frame::command_s(
             ctx.remote_id,
             ctx.local_id,
@@ -346,21 +377,20 @@ impl Connected {
             self.vr,
             Poll::Poll,
         );
-        let outputs = smallvec![
-            Output::Timer(TimerControl::Stop(TimerId::T3)),
-            Output::Transmit(rr),
-            Output::Timer(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
-        ];
-        (TimerRecovery { inner: self }, outputs)
+        let effects = Effects {
+            transmit: Transmit::Send(rr),
+            timers: Timers::Two(
+                TimerControl::Stop(TimerId::T3),
+                TimerControl::Start(TimerId::T1, ctx.params.ack_timeout),
+            ),
+            ..Effects::EMPTY
+        };
+        (TimerRecovery { inner: self }, effects)
     }
 
     /// Upper layer requests data transmission.  Returns `Err(data)` if
     /// the send window is full or the peer is busy, giving the data back.
-    pub fn on_data_request(
-        &mut self,
-        ctx: &LinkContext,
-        data: Bytes,
-    ) -> Result<SmallVec<[Output; 4]>, Bytes> {
+    pub fn on_data_request(&mut self, ctx: &LinkContext, data: Bytes) -> Result<Effects, Bytes> {
         if self.peer_busy || self.xid_pending {
             return Err(data);
         }
@@ -383,50 +413,87 @@ impl Connected {
         self.vs = self.vs.next();
         self.ack_pending = false;
 
-        let mut outputs: SmallVec<[Output; 4]> = smallvec![Output::Transmit(iframe)];
         // Start T1 if this is the first outstanding frame.
-        if outstanding == 0 {
-            outputs.push(Output::Timer(TimerControl::Start(
-                TimerId::T1,
-                ctx.params.ack_timeout,
-            )));
-        }
-        Ok(outputs)
+        let timers = if outstanding == 0 {
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout))
+        } else {
+            Timers::None
+        };
+        Ok(Effects {
+            transmit: Transmit::Send(iframe),
+            timers,
+            ..Effects::EMPTY
+        })
     }
 
     /// Received a supervisory frame (RR, RNR, REJ, SREJ) from the peer.
-    pub fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> SmallVec<[Output; 4]> {
-        let mut outputs: SmallVec<[Output; 4]> = SmallVec::new();
-
+    pub fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
         let (kind, nr) = match frame.control {
             ControlField::S { kind, nr, .. } => (kind, nr),
-            _ => return outputs,
+            _ => return Effects::EMPTY,
         };
 
         // Validate and advance V(A), drain acknowledged frames.
         if !nr.in_window(self.va, self.vs) {
-            outputs.push(Output::Indication(Indication::Error { code: ErrorCode::J }));
-            return outputs;
+            return Effects {
+                indication: Some(Indication::Error { code: ErrorCode::J }),
+                ..Effects::EMPTY
+            };
         }
         self.acknowledge_up_to(nr);
 
         match kind {
             SupervisoryKind::Rr => {
                 self.peer_busy = false;
-                if self.va == self.vs {
-                    outputs.push(Output::Timer(TimerControl::Stop(TimerId::T1)));
+                let timers = if self.va == self.vs {
+                    Timers::One(TimerControl::Stop(TimerId::T1))
+                } else {
+                    Timers::None
+                };
+                Effects {
+                    timers,
+                    ..Effects::EMPTY
                 }
             }
             SupervisoryKind::Rnr => {
                 self.peer_busy = true;
+                Effects::EMPTY
             }
             SupervisoryKind::Rej => {
                 self.peer_busy = false;
                 self.reject_exception = false;
                 // Retransmit pending I-frames from N(R) onward.
-                for pending in &self.pending_iframes {
-                    if pending.ns.in_window(nr, self.vs) && pending.ns != self.vs {
-                        outputs.push(Output::Transmit(Frame::command_i(
+                let frames: Vec<Frame> = self
+                    .pending_iframes
+                    .iter()
+                    .filter(|p| p.ns.in_window(nr, self.vs) && p.ns != self.vs)
+                    .map(|p| {
+                        Frame::command_i(
+                            ctx.remote_id,
+                            ctx.local_id,
+                            p.ns,
+                            self.vr,
+                            Poll::NoPoll,
+                            Pid::NoLayer3,
+                            &p.data,
+                        )
+                    })
+                    .collect();
+                let transmit = if frames.is_empty() {
+                    Transmit::None
+                } else {
+                    Transmit::Retransmit(frames)
+                };
+                Effects {
+                    transmit,
+                    ..Effects::EMPTY
+                }
+            }
+            SupervisoryKind::Srej => {
+                // Retransmit only the specific frame at N(R).
+                let transmit =
+                    if let Some(pending) = self.pending_iframes.iter().find(|p| p.ns == nr) {
+                        Transmit::Send(Frame::command_i(
                             ctx.remote_id,
                             ctx.local_id,
                             pending.ns,
@@ -434,55 +501,47 @@ impl Connected {
                             Poll::NoPoll,
                             Pid::NoLayer3,
                             &pending.data,
-                        )));
-                    }
-                }
-            }
-            SupervisoryKind::Srej => {
-                // Retransmit only the specific frame at N(R).
-                if let Some(pending) = self.pending_iframes.iter().find(|p| p.ns == nr) {
-                    outputs.push(Output::Transmit(Frame::command_i(
-                        ctx.remote_id,
-                        ctx.local_id,
-                        pending.ns,
-                        self.vr,
-                        Poll::NoPoll,
-                        Pid::NoLayer3,
-                        &pending.data,
-                    )));
+                        ))
+                    } else {
+                        Transmit::None
+                    };
+                Effects {
+                    transmit,
+                    ..Effects::EMPTY
                 }
             }
         }
-
-        outputs
     }
 
     /// Received an I-frame from the peer.
-    pub fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> SmallVec<[Output; 4]> {
-        let mut outputs: SmallVec<[Output; 4]> = SmallVec::new();
-
+    pub fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
         // Extract sequence numbers from the I-frame control field.
         let (ns, nr) = match frame.control {
             ControlField::I { ns, nr, .. } => (ns, nr),
-            _ => return outputs, // Not an I-frame — ignore.
+            _ => return Effects::EMPTY, // Not an I-frame — ignore.
         };
 
         // Process N(R): acknowledge our frames up to N(R).
         if nr.in_window(self.va, self.vs) {
             self.acknowledge_up_to(nr);
         } else {
-            outputs.push(Output::Indication(Indication::Error { code: ErrorCode::J }));
-            return outputs;
+            return Effects {
+                indication: Some(Indication::Error { code: ErrorCode::J }),
+                ..Effects::EMPTY
+            };
         }
 
         // Check N(S) against V(R).
         if ns == self.vr {
             // In sequence: deliver data, advance V(R).
-            outputs.push(Output::Indication(Indication::Data {
-                data: frame.info.clone(),
-            }));
             self.vr = self.vr.next();
             self.ack_pending = true;
+            Effects {
+                indication: Some(Indication::Data {
+                    data: frame.info.clone(),
+                }),
+                ..Effects::EMPTY
+            }
         } else if !self.reject_exception {
             // Out of sequence and no REJ outstanding: send REJ.
             self.reject_exception = true;
@@ -493,42 +552,43 @@ impl Connected {
                 self.vr,
                 Final::NotFinal,
             );
-            outputs.push(Output::Transmit(rej));
+            Effects {
+                transmit: Transmit::Send(rej),
+                ..Effects::EMPTY
+            }
+        } else {
+            Effects::EMPTY
         }
-
-        outputs
     }
 
     /// Upper layer requests disconnect.  Send DISC, start T1.
-    pub fn on_disconnect_request(
-        self,
-        ctx: &LinkContext,
-    ) -> (AwaitingRelease, SmallVec<[Output; 4]>) {
+    pub fn on_disconnect_request(self, ctx: &LinkContext) -> (AwaitingRelease, Effects) {
         let disc = command_u(ctx, UnnumberedKind::Disc);
-        let outputs = smallvec![
-            Output::Transmit(disc),
-            Output::Timer(TimerControl::Stop(TimerId::T3)),
-            Output::Timer(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
-        ];
-        (AwaitingRelease { retry_count: 0 }, outputs)
+        let effects = Effects {
+            transmit: Transmit::Send(disc),
+            timers: Timers::Two(
+                TimerControl::Stop(TimerId::T3),
+                TimerControl::Start(TimerId::T1, ctx.params.ack_timeout),
+            ),
+            ..Effects::EMPTY
+        };
+        (AwaitingRelease { retry_count: 0 }, effects)
     }
 
     /// Peer sends DISC — disconnect.
-    pub fn on_disc(
-        self,
-        ctx: &LinkContext,
-        frame: &Frame,
-    ) -> (Disconnected, SmallVec<[Output; 4]>) {
+    pub fn on_disc(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
-        let outputs = smallvec![
-            Output::Transmit(ua),
-            Output::Timer(TimerControl::Stop(TimerId::T1)),
-            Output::Timer(TimerControl::Stop(TimerId::T3)),
-            Output::Indication(Indication::Disconnect {
+        let effects = Effects {
+            transmit: Transmit::Send(ua),
+            timers: Timers::Two(
+                TimerControl::Stop(TimerId::T1),
+                TimerControl::Stop(TimerId::T3),
+            ),
+            indication: Some(Indication::Disconnect {
                 remote: ctx.remote_id,
             }),
-        ];
-        (Disconnected, outputs)
+        };
+        (Disconnected, effects)
     }
 
     /// SABM(E) received while connected — link reset (error F).
@@ -536,7 +596,7 @@ impl Connected {
         self,
         ctx: &mut LinkContext,
         frame: &Frame,
-    ) -> (Connected, SmallVec<[Output; 4]>) {
+    ) -> (Connected, Effects) {
         let modulus = match frame.control {
             ControlField::U {
                 kind: UnnumberedKind::Sabme,
@@ -547,26 +607,20 @@ impl Connected {
         ctx.params.modulus = modulus;
         let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
         let connected = Connected::initial(modulus, RejectMode::Rej);
-        let outputs = smallvec![
-            Output::Transmit(ua),
-            Output::Timer(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout)),
-            Output::Indication(Indication::Error { code: ErrorCode::F }),
-        ];
-        (connected, outputs)
+        let effects = Effects {
+            transmit: Transmit::Send(ua),
+            timers: Timers::One(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout)),
+            indication: Some(Indication::Error { code: ErrorCode::F }),
+        };
+        (connected, effects)
     }
 
     /// XID response received — negotiate parameters with peer.
-    pub fn on_xid_response(
-        &mut self,
-        ctx: &mut LinkContext,
-        frame: &Frame,
-    ) -> SmallVec<[Output; 4]> {
-        let mut outputs: SmallVec<[Output; 4]> = SmallVec::new();
+    pub fn on_xid_response(&mut self, ctx: &mut LinkContext, frame: &Frame) -> Effects {
         if !self.xid_pending {
-            return outputs;
+            return Effects::EMPTY;
         }
         self.xid_pending = false;
-        outputs.push(Output::Timer(TimerControl::Stop(TimerId::T1)));
 
         let our_xid = super::xid::XidParams::from_params(&ctx.params);
         if let Ok(peer_xid) = super::xid::XidParams::parse(&frame.info) {
@@ -575,25 +629,31 @@ impl Connected {
             self.reject_mode = ctx.params.reject_mode;
         }
         // XID exchange complete — connection is now fully established.
-        outputs.push(Output::Indication(Indication::ConnectConfirm));
-        outputs
+        Effects {
+            timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+            indication: Some(Indication::ConnectConfirm),
+            ..Effects::EMPTY
+        }
     }
 
     /// FRMR received — peer doesn't understand our frame (e.g., XID).
     /// Fall back to v2.0 defaults if XID was pending.
-    pub fn on_frmr(&mut self, ctx: &mut LinkContext) -> SmallVec<[Output; 4]> {
-        let mut outputs: SmallVec<[Output; 4]> = SmallVec::new();
+    pub fn on_frmr(&mut self, ctx: &mut LinkContext) -> Effects {
         if self.xid_pending {
             self.xid_pending = false;
-            outputs.push(Output::Timer(TimerControl::Stop(TimerId::T1)));
             // Peer doesn't support XID — use v2.0 defaults.
             ctx.params = NegotiatedParams::v2_0_defaults();
             self.modulus = ctx.params.modulus;
             self.reject_mode = ctx.params.reject_mode;
             // Fallback complete — connection established with v2.0 params.
-            outputs.push(Output::Indication(Indication::ConnectConfirm));
+            Effects {
+                timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+                indication: Some(Indication::ConnectConfirm),
+                ..Effects::EMPTY
+            }
+        } else {
+            Effects::EMPTY
         }
-        outputs
     }
 }
 
@@ -619,8 +679,11 @@ impl TimerRecovery {
     /// T1 expired — send enquiry (RR P=1) or give up.
     pub fn on_t1_expired(mut self, ctx: &LinkContext) -> TimerRecoveryT1Result {
         if self.inner.retry_count >= ctx.params.max_retries {
-            let outputs = smallvec![Output::Indication(Indication::Error { code: ErrorCode::I })];
-            return TimerRecoveryT1Result::GiveUp(Disconnected, outputs);
+            let effects = Effects {
+                indication: Some(Indication::Error { code: ErrorCode::I }),
+                ..Effects::EMPTY
+            };
+            return TimerRecoveryT1Result::GiveUp(Disconnected, effects);
         }
         self.inner.retry_count += 1;
         let rr = Frame::command_s(
@@ -630,20 +693,17 @@ impl TimerRecovery {
             self.inner.vr,
             Poll::Poll,
         );
-        let outputs = smallvec![
-            Output::Transmit(rr),
-            Output::Timer(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
-        ];
-        TimerRecoveryT1Result::Retry(self, outputs)
+        let effects = Effects {
+            transmit: Transmit::Send(rr),
+            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
+            ..Effects::EMPTY
+        };
+        TimerRecoveryT1Result::Retry(self, effects)
     }
 
     /// RR/RNR response with F=1 — recovery complete, return to Connected.
-    pub fn on_final_response(
-        mut self,
-        ctx: &LinkContext,
-        frame: &Frame,
-    ) -> (Connected, SmallVec<[Output; 4]>) {
-        let mut outputs: SmallVec<[Output; 4]> = SmallVec::new();
+    pub fn on_final_response(mut self, ctx: &LinkContext, frame: &Frame) -> (Connected, Effects) {
+        let mut stop_t1 = false;
 
         // Process N(R) from the response.
         if let ControlField::S { nr, kind, .. } = frame.control {
@@ -651,22 +711,30 @@ impl TimerRecovery {
                 self.inner.acknowledge_up_to(nr);
             }
             self.inner.peer_busy = kind == SupervisoryKind::Rnr;
-            if self.inner.va == self.inner.vs {
-                outputs.push(Output::Timer(TimerControl::Stop(TimerId::T1)));
-            }
+            stop_t1 = self.inner.va == self.inner.vs;
         }
 
         // Restart T3 (idle supervision) now that recovery is complete.
-        outputs.push(Output::Timer(TimerControl::Start(
-            TimerId::T3,
-            ctx.params.idle_timeout,
-        )));
+        let timers = if stop_t1 {
+            Timers::Two(
+                TimerControl::Stop(TimerId::T1),
+                TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
+            )
+        } else {
+            Timers::One(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout))
+        };
 
-        (self.inner, outputs)
+        (
+            self.inner,
+            Effects {
+                timers,
+                ..Effects::EMPTY
+            },
+        )
     }
 
     /// Received an I-frame during timer recovery — delegate to Connected.
-    pub fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> SmallVec<[Output; 4]> {
+    pub fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> Effects {
         self.inner.on_i_frame(ctx, frame)
     }
 }
@@ -674,9 +742,9 @@ impl TimerRecovery {
 /// Result of T1 expiry in TimerRecovery.
 pub enum TimerRecoveryT1Result {
     /// Retry: send enquiry, stay in TimerRecovery.
-    Retry(TimerRecovery, SmallVec<[Output; 4]>),
+    Retry(TimerRecovery, Effects),
     /// Give up: N2 retries exceeded.
-    GiveUp(Disconnected, SmallVec<[Output; 4]>),
+    GiveUp(Disconnected, Effects),
 }
 
 // ---------------------------------------------------------------------------
@@ -726,65 +794,62 @@ fn response_u_echoing(ctx: &LinkContext, kind: UnnumberedKind, frame: &Frame) ->
 
 impl Disconnected {
     /// Upper layer requests connection.  Send SABME P=1, start T1.
-    pub fn on_connect_request(
-        self,
-        ctx: &mut LinkContext,
-    ) -> (AwaitingConnection, SmallVec<[Output; 4]>) {
+    pub fn on_connect_request(self, ctx: &mut LinkContext) -> (AwaitingConnection, Effects) {
         let sabme = command_u(ctx, UnnumberedKind::Sabme);
-        let outputs = smallvec![
-            Output::Transmit(sabme),
-            Output::Timer(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
-        ];
+        let effects = Effects {
+            transmit: Transmit::Send(sabme),
+            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
+            ..Effects::EMPTY
+        };
         let next = AwaitingConnection {
             modulus: Modulus::Mod128,
             retry_count: 0,
         };
-        (next, outputs)
+        (next, effects)
     }
 
     /// Peer sends SABM — accept v2.0 connection.
-    pub fn on_sabm(
-        self,
-        ctx: &mut LinkContext,
-        frame: &Frame,
-    ) -> (Connected, SmallVec<[Output; 4]>) {
+    pub fn on_sabm(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
         accept_connection(ctx, frame, Modulus::Mod8, RejectMode::Rej)
     }
 
     /// Peer sends SABME — accept v2.2 connection.
-    pub fn on_sabme(
-        self,
-        ctx: &mut LinkContext,
-        frame: &Frame,
-    ) -> (Connected, SmallVec<[Output; 4]>) {
+    pub fn on_sabme(self, ctx: &mut LinkContext, frame: &Frame) -> (Connected, Effects) {
         accept_connection(ctx, frame, Modulus::Mod128, RejectMode::Rej)
     }
 
     /// Peer sends DISC while disconnected — respond with DM.
-    pub fn on_disc(
-        self,
-        ctx: &LinkContext,
-        frame: &Frame,
-    ) -> (Disconnected, SmallVec<[Output; 4]>) {
+    pub fn on_disc(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         let dm = response_u_echoing(ctx, UnnumberedKind::Dm, frame);
-        (Disconnected, smallvec![Output::Transmit(dm)])
+        (
+            Disconnected,
+            Effects {
+                transmit: Transmit::Send(dm),
+                ..Effects::EMPTY
+            },
+        )
     }
 
     /// Peer sends UI while disconnected — deliver payload.
-    pub fn on_ui(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, SmallVec<[Output; 4]>) {
-        let mut outputs: SmallVec<[Output; 4]> =
-            smallvec![Output::Indication(Indication::UnitData {
-                data: frame.info.clone(),
-            })];
-        if frame.poll_final() {
-            outputs.push(Output::Transmit(Frame::response_u(
+    pub fn on_ui(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+        let transmit = if frame.poll_final() {
+            Transmit::Send(Frame::response_u(
                 ctx.remote_id,
                 ctx.local_id,
                 UnnumberedKind::Dm,
                 Final::Final,
-            )));
-        }
-        (Disconnected, outputs)
+            ))
+        } else {
+            Transmit::None
+        };
+        let effects = Effects {
+            transmit,
+            indication: Some(Indication::UnitData {
+                data: frame.info.clone(),
+            }),
+            ..Effects::EMPTY
+        };
+        (Disconnected, effects)
     }
 }
 
@@ -794,19 +859,19 @@ fn accept_connection(
     frame: &Frame,
     modulus: Modulus,
     reject_mode: RejectMode,
-) -> (Connected, SmallVec<[Output; 4]>) {
+) -> (Connected, Effects) {
     ctx.params.modulus = modulus;
     ctx.params.reject_mode = reject_mode;
     let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
     let connected = Connected::initial(modulus, reject_mode);
-    let outputs = smallvec![
-        Output::Transmit(ua),
-        Output::Timer(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout)),
-        Output::Indication(Indication::Connect {
+    let effects = Effects {
+        transmit: Transmit::Send(ua),
+        timers: Timers::One(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout)),
+        indication: Some(Indication::Connect {
             remote: ctx.remote_id,
         }),
-    ];
-    (connected, outputs)
+    };
+    (connected, effects)
 }
 
 // ---------------------------------------------------------------------------
@@ -818,19 +883,13 @@ impl AwaitingConnection {
     ///
     /// For v2.2 (Mod128): sends XID command to negotiate parameters and
     /// sets `xid_pending`.  For v2.0 (Mod8): connection is fully established.
-    pub fn on_ua(
-        self,
-        ctx: &mut LinkContext,
-        _frame: &Frame,
-    ) -> (Connected, SmallVec<[Output; 4]>) {
+    pub fn on_ua(self, ctx: &mut LinkContext, _frame: &Frame) -> (Connected, Effects) {
         let reject_mode = match self.modulus {
             Modulus::Mod128 => ctx.params.reject_mode,
             Modulus::Mod8 => RejectMode::Rej,
         };
         ctx.params.modulus = self.modulus;
         let mut connected = Connected::initial(self.modulus, reject_mode);
-        let mut outputs: SmallVec<[Output; 4]> =
-            smallvec![Output::Timer(TimerControl::Stop(TimerId::T1)),];
 
         if self.modulus == Modulus::Mod128 {
             // v2.2: send XID command to negotiate parameters.
@@ -839,18 +898,25 @@ impl AwaitingConnection {
             let mut xid_frame =
                 Frame::command_u(ctx.remote_id, ctx.local_id, UnnumberedKind::Xid, Poll::Poll);
             xid_frame.info = Bytes::from(xid_info);
-            outputs.push(Output::Transmit(xid_frame));
-            outputs.push(Output::Timer(TimerControl::Start(
-                TimerId::T1,
-                ctx.params.ack_timeout,
-            )));
             connected.xid_pending = true;
+            let effects = Effects {
+                transmit: Transmit::Send(xid_frame),
+                timers: Timers::Two(
+                    TimerControl::Stop(TimerId::T1),
+                    TimerControl::Start(TimerId::T1, ctx.params.ack_timeout),
+                ),
+                ..Effects::EMPTY
+            };
+            (connected, effects)
         } else {
             // v2.0: connection fully established, no XID needed.
-            outputs.push(Output::Indication(Indication::ConnectConfirm));
+            let effects = Effects {
+                timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+                indication: Some(Indication::ConnectConfirm),
+                ..Effects::EMPTY
+            };
+            (connected, effects)
         }
-
-        (connected, outputs)
     }
 
     /// DM received — v2.0 fallback (if Mod128) or give up (if Mod8).
@@ -859,21 +925,24 @@ impl AwaitingConnection {
             Modulus::Mod128 => {
                 // Peer rejected SABME — fall back to SABM (v2.0).
                 let sabm = command_u(ctx, UnnumberedKind::Sabm);
-                let outputs = smallvec![
-                    Output::Transmit(sabm),
-                    Output::Timer(TimerControl::Restart(TimerId::T1, ctx.params.ack_timeout)),
-                ];
+                let effects = Effects {
+                    transmit: Transmit::Send(sabm),
+                    timers: Timers::One(TimerControl::Restart(TimerId::T1, ctx.params.ack_timeout)),
+                    ..Effects::EMPTY
+                };
                 let next = AwaitingConnection {
                     modulus: Modulus::Mod8,
                     retry_count: 0,
                 };
-                AwaitingConnectionDmResult::Fallback(next, outputs)
+                AwaitingConnectionDmResult::Fallback(next, effects)
             }
             Modulus::Mod8 => {
                 // Peer rejected SABM too — give up.
-                let outputs =
-                    smallvec![Output::Indication(Indication::Error { code: ErrorCode::G })];
-                AwaitingConnectionDmResult::Disconnected(Disconnected, outputs)
+                let effects = Effects {
+                    indication: Some(Indication::Error { code: ErrorCode::G }),
+                    ..Effects::EMPTY
+                };
+                AwaitingConnectionDmResult::Disconnected(Disconnected, effects)
             }
         }
     }
@@ -881,40 +950,44 @@ impl AwaitingConnection {
     /// T1 expired — retry or give up.
     pub fn on_t1_expired(self, ctx: &LinkContext) -> AwaitingConnectionT1Result {
         if self.retry_count >= ctx.params.max_retries {
-            let outputs = smallvec![Output::Indication(Indication::Error { code: ErrorCode::G })];
-            return AwaitingConnectionT1Result::GiveUp(Disconnected, outputs);
+            let effects = Effects {
+                indication: Some(Indication::Error { code: ErrorCode::G }),
+                ..Effects::EMPTY
+            };
+            return AwaitingConnectionT1Result::GiveUp(Disconnected, effects);
         }
         let kind = match self.modulus {
             Modulus::Mod128 => UnnumberedKind::Sabme,
             Modulus::Mod8 => UnnumberedKind::Sabm,
         };
         let frame = command_u(ctx, kind);
-        let outputs = smallvec![
-            Output::Transmit(frame),
-            Output::Timer(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
-        ];
+        let effects = Effects {
+            transmit: Transmit::Send(frame),
+            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
+            ..Effects::EMPTY
+        };
         let next = AwaitingConnection {
             modulus: self.modulus,
             retry_count: self.retry_count + 1,
         };
-        AwaitingConnectionT1Result::Retry(next, outputs)
+        AwaitingConnectionT1Result::Retry(next, effects)
     }
 }
 
 /// Result of receiving DM in AwaitingConnection: either fallback or disconnect.
 pub enum AwaitingConnectionDmResult {
     /// Fall back to v2.0: send SABM, stay in AwaitingConnection(Mod8).
-    Fallback(AwaitingConnection, SmallVec<[Output; 4]>),
+    Fallback(AwaitingConnection, Effects),
     /// Give up: peer rejected both SABME and SABM.
-    Disconnected(Disconnected, SmallVec<[Output; 4]>),
+    Disconnected(Disconnected, Effects),
 }
 
 /// Result of T1 expiry in AwaitingConnection: retry or give up.
 pub enum AwaitingConnectionT1Result {
     /// Retry: resend SABME/SABM, stay in AwaitingConnection.
-    Retry(AwaitingConnection, SmallVec<[Output; 4]>),
+    Retry(AwaitingConnection, Effects),
     /// Give up: N2 retries exceeded.
-    GiveUp(Disconnected, SmallVec<[Output; 4]>),
+    GiveUp(Disconnected, Effects),
 }
 
 // ---------------------------------------------------------------------------
@@ -923,57 +996,52 @@ pub enum AwaitingConnectionT1Result {
 
 impl AwaitingRelease {
     /// UA received — disconnect confirmed.
-    pub fn on_ua(
-        self,
-        _ctx: &LinkContext,
-        _frame: &Frame,
-    ) -> (Disconnected, SmallVec<[Output; 4]>) {
+    pub fn on_ua(self, _ctx: &LinkContext, _frame: &Frame) -> (Disconnected, Effects) {
         self.release_confirmed()
     }
 
     /// DM received — peer already disconnected, same effect as UA.
-    pub fn on_dm(
-        self,
-        _ctx: &LinkContext,
-        _frame: &Frame,
-    ) -> (Disconnected, SmallVec<[Output; 4]>) {
+    pub fn on_dm(self, _ctx: &LinkContext, _frame: &Frame) -> (Disconnected, Effects) {
         self.release_confirmed()
     }
 
-    fn release_confirmed(self) -> (Disconnected, SmallVec<[Output; 4]>) {
-        (
-            Disconnected,
-            smallvec![
-                Output::Timer(TimerControl::Stop(TimerId::T1)),
-                Output::Indication(Indication::DisconnectConfirm),
-            ],
-        )
+    fn release_confirmed(self) -> (Disconnected, Effects) {
+        let effects = Effects {
+            timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+            indication: Some(Indication::DisconnectConfirm),
+            ..Effects::EMPTY
+        };
+        (Disconnected, effects)
     }
 
     /// T1 expired — retry DISC or give up.
     pub fn on_t1_expired(self, ctx: &LinkContext) -> AwaitingReleaseT1Result {
         if self.retry_count >= ctx.params.max_retries {
-            let outputs = smallvec![Output::Indication(Indication::Error { code: ErrorCode::H })];
-            return AwaitingReleaseT1Result::GiveUp(Disconnected, outputs);
+            let effects = Effects {
+                indication: Some(Indication::Error { code: ErrorCode::H }),
+                ..Effects::EMPTY
+            };
+            return AwaitingReleaseT1Result::GiveUp(Disconnected, effects);
         }
         let disc = command_u(ctx, UnnumberedKind::Disc);
-        let outputs = smallvec![
-            Output::Transmit(disc),
-            Output::Timer(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
-        ];
+        let effects = Effects {
+            transmit: Transmit::Send(disc),
+            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
+            ..Effects::EMPTY
+        };
         let next = AwaitingRelease {
             retry_count: self.retry_count + 1,
         };
-        AwaitingReleaseT1Result::Retry(next, outputs)
+        AwaitingReleaseT1Result::Retry(next, effects)
     }
 }
 
 /// Result of T1 expiry in AwaitingRelease: retry or give up.
 pub enum AwaitingReleaseT1Result {
     /// Retry: resend DISC, stay in AwaitingRelease.
-    Retry(AwaitingRelease, SmallVec<[Output; 4]>),
+    Retry(AwaitingRelease, Effects),
     /// Give up: N2 retries exceeded.
-    GiveUp(Disconnected, SmallVec<[Output; 4]>),
+    GiveUp(Disconnected, Effects),
 }
 
 // ---------------------------------------------------------------------------
@@ -1115,7 +1183,7 @@ mod tests {
     fn disconnected_connect_request() {
         let mut ctx = test_ctx();
         let t1 = ctx.params.ack_timeout;
-        let (state, outputs) = Disconnected.on_connect_request(&mut ctx);
+        let (state, effects) = Disconnected.on_connect_request(&mut ctx);
 
         assert_eq!(
             state,
@@ -1124,11 +1192,10 @@ mod tests {
                 retry_count: 0,
             }
         );
-        assert_eq!(outputs.len(), 2);
 
         // SABME P=1, command (dst C=1, src C=0)
-        let Output::Transmit(ref frame) = outputs[0] else {
-            panic!("expected Transmit");
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
         };
         assert_eq!(frame.dst.id, ctx.remote_id);
         assert!(frame.dst.c_or_h);
@@ -1143,8 +1210,8 @@ mod tests {
         );
 
         assert_eq!(
-            outputs[1],
-            Output::Timer(TimerControl::Start(TimerId::T1, t1))
+            effects.timers,
+            Timers::One(TimerControl::Start(TimerId::T1, t1))
         );
     }
 
@@ -1153,7 +1220,7 @@ mod tests {
         let mut ctx = test_ctx();
         let t3 = ctx.params.idle_timeout;
         let remote = ctx.remote_id;
-        let (state, outputs) =
+        let (state, effects) =
             Disconnected.on_sabm(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabm, true));
 
         // Connected in mod-8 mode
@@ -1166,11 +1233,9 @@ mod tests {
         // Context updated to mod-8
         assert_eq!(ctx.params.modulus, Modulus::Mod8);
 
-        assert_eq!(outputs.len(), 3);
-
         // UA F=1 (copies P=1), response (dst C=0, src C=1)
-        let Output::Transmit(ref ua) = outputs[0] else {
-            panic!("expected Transmit");
+        let Transmit::Send(ref ua) = effects.transmit else {
+            panic!("expected Send");
         };
         assert!(!ua.dst.c_or_h);
         assert!(ua.src.c_or_h);
@@ -1183,28 +1248,24 @@ mod tests {
         );
 
         assert_eq!(
-            outputs[1],
-            Output::Timer(TimerControl::Start(TimerId::T3, t3))
+            effects.timers,
+            Timers::One(TimerControl::Start(TimerId::T3, t3))
         );
-        assert_eq!(
-            outputs[2],
-            Output::Indication(Indication::Connect { remote })
-        );
+        assert_eq!(effects.indication, Some(Indication::Connect { remote }));
     }
 
     #[test]
     fn disconnected_on_sabme() {
         let mut ctx = test_ctx();
-        let (state, outputs) =
+        let (state, effects) =
             Disconnected.on_sabme(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabme, true));
 
         assert_eq!(state.modulus, Modulus::Mod128);
         assert_eq!(state.vs.value(), 0);
         assert_eq!(ctx.params.modulus, Modulus::Mod128);
-        assert_eq!(outputs.len(), 3);
 
-        let Output::Transmit(ref ua) = outputs[0] else {
-            panic!("expected Transmit");
+        let Transmit::Send(ref ua) = effects.transmit else {
+            panic!("expected Send");
         };
         assert_eq!(
             ua.control,
@@ -1218,15 +1279,14 @@ mod tests {
     #[test]
     fn disconnected_on_disc() {
         let ctx = test_ctx();
-        let (state, outputs) =
+        let (state, effects) =
             Disconnected.on_disc(&ctx, &inbound_u_frame(UnnumberedKind::Disc, true));
 
         assert_eq!(state, Disconnected);
-        assert_eq!(outputs.len(), 1);
 
         // DM F=1 (copies P=1), response
-        let Output::Transmit(ref dm) = outputs[0] else {
-            panic!("expected Transmit");
+        let Transmit::Send(ref dm) = effects.transmit else {
+            panic!("expected Send");
         };
         assert!(!dm.dst.c_or_h);
         assert!(dm.src.c_or_h);
@@ -1242,11 +1302,11 @@ mod tests {
     #[test]
     fn disconnected_on_disc_p0() {
         let ctx = test_ctx();
-        let (_, outputs) =
+        let (_, effects) =
             Disconnected.on_disc(&ctx, &inbound_u_frame(UnnumberedKind::Disc, false));
 
-        let Output::Transmit(ref dm) = outputs[0] else {
-            panic!("expected Transmit");
+        let Transmit::Send(ref dm) = effects.transmit else {
+            panic!("expected Send");
         };
         assert_eq!(
             dm.control,
@@ -1260,13 +1320,13 @@ mod tests {
     #[test]
     fn disconnected_on_ui_delivers_payload() {
         let ctx = test_ctx();
-        let (state, outputs) = Disconnected.on_ui(&ctx, &ui_frame(false, b"hello"));
+        let (state, effects) = Disconnected.on_ui(&ctx, &ui_frame(false, b"hello"));
 
         assert_eq!(state, Disconnected);
-        assert_eq!(outputs.len(), 1);
+        assert_eq!(effects.transmit, Transmit::None);
         assert_eq!(
-            outputs[0],
-            Output::Indication(Indication::UnitData {
+            effects.indication,
+            Some(Indication::UnitData {
                 data: Bytes::from_static(b"hello"),
             })
         );
@@ -1275,18 +1335,17 @@ mod tests {
     #[test]
     fn disconnected_on_ui_p1_also_sends_dm() {
         let ctx = test_ctx();
-        let (_, outputs) = Disconnected.on_ui(&ctx, &ui_frame(true, b"poll"));
+        let (_, effects) = Disconnected.on_ui(&ctx, &ui_frame(true, b"poll"));
 
-        assert_eq!(outputs.len(), 2);
         assert_eq!(
-            outputs[0],
-            Output::Indication(Indication::UnitData {
+            effects.indication,
+            Some(Indication::UnitData {
                 data: Bytes::from_static(b"poll"),
             })
         );
 
-        let Output::Transmit(ref dm) = outputs[1] else {
-            panic!("expected Transmit");
+        let Transmit::Send(ref dm) = effects.transmit else {
+            panic!("expected Send");
         };
         assert_eq!(
             dm.control,
@@ -1314,19 +1373,17 @@ mod tests {
             modulus: Modulus::Mod128,
             retry_count: 0,
         };
-        let (connected, outputs) = state.on_ua(&mut ctx, &ua_frame());
+        let (connected, effects) = state.on_ua(&mut ctx, &ua_frame());
 
         assert_eq!(connected.modulus, Modulus::Mod128);
         assert_eq!(connected.vs.value(), 0);
         assert_eq!(connected.vr.value(), 0);
         assert_eq!(ctx.params.modulus, Modulus::Mod128);
 
-        // v2.2: 3 outputs — stop T1, XID command, restart T1.
+        // v2.2: XID command sent, stop T1 + restart T1.
         // ConnectConfirm deferred until XID response.
-        assert_eq!(outputs.len(), 3);
-        assert_eq!(outputs[0], Output::Timer(TimerControl::Stop(TimerId::T1)));
-        let Output::Transmit(ref xid) = outputs[1] else {
-            panic!("expected XID Transmit");
+        let Transmit::Send(ref xid) = effects.transmit else {
+            panic!("expected XID Send");
         };
         assert_eq!(
             xid.control,
@@ -1336,6 +1393,14 @@ mod tests {
             }
         );
         assert!(!xid.info.is_empty()); // XID info field present.
+        assert_eq!(
+            effects.timers,
+            Timers::Two(
+                TimerControl::Stop(TimerId::T1),
+                TimerControl::Start(TimerId::T1, ctx.params.ack_timeout),
+            )
+        );
+        assert_eq!(effects.indication, None);
         assert!(connected.xid_pending);
     }
 
@@ -1346,11 +1411,12 @@ mod tests {
             modulus: Modulus::Mod8,
             retry_count: 2,
         };
-        let (connected, outputs) = state.on_ua(&mut ctx, &ua_frame());
+        let (connected, effects) = state.on_ua(&mut ctx, &ua_frame());
 
         assert_eq!(connected.modulus, Modulus::Mod8);
         assert_eq!(connected.reject_mode, RejectMode::Rej);
-        assert_eq!(outputs.len(), 2);
+        assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
     }
 
     #[test]
@@ -1363,16 +1429,15 @@ mod tests {
         };
         let result = state.on_dm(&mut ctx, &dm_frame());
 
-        let AwaitingConnectionDmResult::Fallback(next, outputs) = result else {
+        let AwaitingConnectionDmResult::Fallback(next, effects) = result else {
             panic!("expected Fallback");
         };
         assert_eq!(next.modulus, Modulus::Mod8);
         assert_eq!(next.retry_count, 0);
 
-        assert_eq!(outputs.len(), 2);
         // SABM P=1 (command)
-        let Output::Transmit(ref frame) = outputs[0] else {
-            panic!("expected Transmit");
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
         };
         assert_eq!(
             frame.control,
@@ -1382,8 +1447,8 @@ mod tests {
             }
         );
         assert_eq!(
-            outputs[1],
-            Output::Timer(TimerControl::Restart(TimerId::T1, t1))
+            effects.timers,
+            Timers::One(TimerControl::Restart(TimerId::T1, t1))
         );
     }
 
@@ -1396,14 +1461,13 @@ mod tests {
         };
         let result = state.on_dm(&mut ctx, &dm_frame());
 
-        let AwaitingConnectionDmResult::Disconnected(next, outputs) = result else {
+        let AwaitingConnectionDmResult::Disconnected(next, effects) = result else {
             panic!("expected Disconnected");
         };
         assert_eq!(next, Disconnected);
-        assert_eq!(outputs.len(), 1);
         assert_eq!(
-            outputs[0],
-            Output::Indication(Indication::Error { code: ErrorCode::G })
+            effects.indication,
+            Some(Indication::Error { code: ErrorCode::G })
         );
     }
 
@@ -1417,15 +1481,14 @@ mod tests {
         };
         let result = state.on_t1_expired(&ctx);
 
-        let AwaitingConnectionT1Result::Retry(next, outputs) = result else {
+        let AwaitingConnectionT1Result::Retry(next, effects) = result else {
             panic!("expected Retry");
         };
         assert_eq!(next.modulus, Modulus::Mod128);
         assert_eq!(next.retry_count, 1);
 
-        assert_eq!(outputs.len(), 2);
-        let Output::Transmit(ref frame) = outputs[0] else {
-            panic!("expected Transmit");
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
         };
         assert_eq!(
             frame.control,
@@ -1435,8 +1498,8 @@ mod tests {
             }
         );
         assert_eq!(
-            outputs[1],
-            Output::Timer(TimerControl::Start(TimerId::T1, t1))
+            effects.timers,
+            Timers::One(TimerControl::Start(TimerId::T1, t1))
         );
     }
 
@@ -1449,14 +1512,13 @@ mod tests {
         };
         let result = state.on_t1_expired(&ctx);
 
-        let AwaitingConnectionT1Result::GiveUp(next, outputs) = result else {
+        let AwaitingConnectionT1Result::GiveUp(next, effects) = result else {
             panic!("expected GiveUp");
         };
         assert_eq!(next, Disconnected);
-        assert_eq!(outputs.len(), 1);
         assert_eq!(
-            outputs[0],
-            Output::Indication(Indication::Error { code: ErrorCode::G })
+            effects.indication,
+            Some(Indication::Error { code: ErrorCode::G })
         );
     }
 
@@ -1466,30 +1528,22 @@ mod tests {
     fn awaiting_release_on_ua() {
         let ctx = test_ctx();
         let state = AwaitingRelease { retry_count: 0 };
-        let (next, outputs) = state.on_ua(&ctx, &ua_frame());
+        let (next, effects) = state.on_ua(&ctx, &ua_frame());
 
         assert_eq!(next, Disconnected);
-        assert_eq!(outputs.len(), 2);
-        assert_eq!(outputs[0], Output::Timer(TimerControl::Stop(TimerId::T1)));
-        assert_eq!(
-            outputs[1],
-            Output::Indication(Indication::DisconnectConfirm)
-        );
+        assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+        assert_eq!(effects.indication, Some(Indication::DisconnectConfirm));
     }
 
     #[test]
     fn awaiting_release_on_dm() {
         let ctx = test_ctx();
         let state = AwaitingRelease { retry_count: 0 };
-        let (next, outputs) = state.on_dm(&ctx, &dm_frame());
+        let (next, effects) = state.on_dm(&ctx, &dm_frame());
 
         assert_eq!(next, Disconnected);
-        assert_eq!(outputs.len(), 2);
-        assert_eq!(outputs[0], Output::Timer(TimerControl::Stop(TimerId::T1)));
-        assert_eq!(
-            outputs[1],
-            Output::Indication(Indication::DisconnectConfirm)
-        );
+        assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+        assert_eq!(effects.indication, Some(Indication::DisconnectConfirm));
     }
 
     #[test]
@@ -1499,14 +1553,13 @@ mod tests {
         let state = AwaitingRelease { retry_count: 0 };
         let result = state.on_t1_expired(&ctx);
 
-        let AwaitingReleaseT1Result::Retry(next, outputs) = result else {
+        let AwaitingReleaseT1Result::Retry(next, effects) = result else {
             panic!("expected Retry");
         };
         assert_eq!(next.retry_count, 1);
 
-        assert_eq!(outputs.len(), 2);
-        let Output::Transmit(ref disc) = outputs[0] else {
-            panic!("expected Transmit");
+        let Transmit::Send(ref disc) = effects.transmit else {
+            panic!("expected Send");
         };
         assert_eq!(
             disc.control,
@@ -1516,8 +1569,8 @@ mod tests {
             }
         );
         assert_eq!(
-            outputs[1],
-            Output::Timer(TimerControl::Start(TimerId::T1, t1))
+            effects.timers,
+            Timers::One(TimerControl::Start(TimerId::T1, t1))
         );
     }
 
@@ -1529,14 +1582,13 @@ mod tests {
         };
         let result = state.on_t1_expired(&ctx);
 
-        let AwaitingReleaseT1Result::GiveUp(next, outputs) = result else {
+        let AwaitingReleaseT1Result::GiveUp(next, effects) = result else {
             panic!("expected GiveUp");
         };
         assert_eq!(next, Disconnected);
-        assert_eq!(outputs.len(), 1);
         assert_eq!(
-            outputs[0],
-            Output::Indication(Indication::Error { code: ErrorCode::H })
+            effects.indication,
+            Some(Indication::Error { code: ErrorCode::H })
         );
     }
 
@@ -1561,13 +1613,13 @@ mod tests {
     fn connected_send_i_frame() {
         let ctx = test_ctx();
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
-        let outputs = conn
+        let effects = conn
             .on_data_request(&ctx, Bytes::from_static(b"hello"))
             .unwrap();
 
         // I-frame: N(S)=0, N(R)=0, command, P=0
-        let Output::Transmit(ref frame) = outputs[0] else {
-            panic!("expected Transmit");
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
         };
         assert!(frame.dst.c_or_h); // command
         assert!(!frame.src.c_or_h);
@@ -1597,15 +1649,14 @@ mod tests {
     fn connected_send_starts_t1() {
         let ctx = test_ctx();
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
-        let outputs = conn
+        let effects = conn
             .on_data_request(&ctx, Bytes::from_static(b"data"))
             .unwrap();
 
-        assert!(
-            outputs
-                .iter()
-                .any(|o| matches!(o, Output::Timer(TimerControl::Start(TimerId::T1, _))))
-        );
+        assert!(matches!(
+            effects.timers,
+            Timers::One(TimerControl::Start(TimerId::T1, _))
+        ));
     }
 
     #[test]
@@ -1635,12 +1686,15 @@ mod tests {
     fn connected_receive_i_frame() {
         let ctx = test_ctx();
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
-        let outputs = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"payload"));
+        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"payload"));
 
         // Data delivered to upper layer.
-        assert!(outputs.contains(&Output::Indication(Indication::Data {
-            data: Bytes::from_static(b"payload"),
-        })));
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Data {
+                data: Bytes::from_static(b"payload"),
+            })
+        );
 
         // V(R) incremented.
         assert_eq!(conn.vr.value(), 1);
@@ -1652,15 +1706,11 @@ mod tests {
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
 
         // Expect N(S)=0, receive N(S)=2 — out of sequence.
-        let outputs = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"skipped"));
+        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"skipped"));
 
         // REJ sent with N(R)=V(R)=0.
-        let Output::Transmit(frame) = outputs
-            .iter()
-            .find(|o| matches!(o, Output::Transmit(_)))
-            .unwrap()
-        else {
-            unreachable!()
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
         };
         assert_eq!(
             frame.control,
@@ -1675,11 +1725,7 @@ mod tests {
         assert_eq!(conn.vr.value(), 0);
 
         // No data delivered.
-        assert!(
-            !outputs
-                .iter()
-                .any(|o| matches!(o, Output::Indication(Indication::Data { .. })))
-        );
+        assert_eq!(effects.indication, None);
     }
 
     #[test]
@@ -1724,12 +1770,11 @@ mod tests {
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
 
         // V(S)=0, V(A)=0. N(R)=5 is outside [0, 0] → error J.
-        let outputs = conn.on_i_frame(&ctx, &inbound_i_frame(0, 5, b"bad_nr"));
+        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 5, b"bad_nr"));
 
-        assert_eq!(outputs.len(), 1);
         assert_eq!(
-            outputs[0],
-            Output::Indication(Indication::Error { code: ErrorCode::J })
+            effects.indication,
+            Some(Indication::Error { code: ErrorCode::J })
         );
         // V(A) unchanged.
         assert_eq!(conn.va.value(), 0);
@@ -1764,15 +1809,11 @@ mod tests {
         assert_eq!(conn.vs.value(), 3);
 
         // RR N(R)=2 → V(A) advances to 2.
-        let outputs = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
+        let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
         assert_eq!(conn.va.value(), 2);
 
         // Still have frame 2 outstanding, so T1 not stopped.
-        assert!(
-            !outputs
-                .iter()
-                .any(|o| matches!(o, Output::Timer(TimerControl::Stop(TimerId::T1))))
-        );
+        assert_eq!(effects.timers, Timers::None);
     }
 
     #[test]
@@ -1785,9 +1826,9 @@ mod tests {
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"b"));
 
         // RR N(R)=2 → all acked, T1 stopped.
-        let outputs = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
+        let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
         assert_eq!(conn.va.value(), 2);
-        assert!(outputs.contains(&Output::Timer(TimerControl::Stop(TimerId::T1))));
+        assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
     }
 
     #[test]
@@ -1818,15 +1859,14 @@ mod tests {
         assert_eq!(conn.vs.value(), 3);
 
         // REJ N(R)=1 → acks frame 0, retransmit from 1.
-        let outputs = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 1, false));
+        let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 1, false));
         assert_eq!(conn.va.value(), 1);
 
         // Should retransmit frames 1 and 2.
-        let transmits: Vec<_> = outputs
-            .iter()
-            .filter(|o| matches!(o, Output::Transmit(_)))
-            .collect();
-        assert_eq!(transmits.len(), 2);
+        let Transmit::Retransmit(ref frames) = effects.transmit else {
+            panic!("expected Retransmit");
+        };
+        assert_eq!(frames.len(), 2);
 
         // V(S) stays at 3 (retransmits don't change V(S) — they reuse the
         // original N(S) values).
@@ -1844,16 +1884,11 @@ mod tests {
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"two"));
 
         // SREJ N(R)=1 → retransmit only frame 1.
-        let outputs = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Srej, 1, false));
+        let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Srej, 1, false));
 
-        let transmits: Vec<_> = outputs
-            .iter()
-            .filter(|o| matches!(o, Output::Transmit(_)))
-            .collect();
-        assert_eq!(transmits.len(), 1);
         // Verify it's the right frame.
-        let Output::Transmit(frame) = transmits[0] else {
-            unreachable!()
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
         };
         assert_eq!(&frame.info[..], b"one");
     }
@@ -1864,13 +1899,13 @@ mod tests {
     fn connected_disconnect_request() {
         let ctx = test_ctx();
         let conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
-        let (state, outputs) = conn.on_disconnect_request(&ctx);
+        let (state, effects) = conn.on_disconnect_request(&ctx);
 
         assert_eq!(state, AwaitingRelease { retry_count: 0 });
 
         // DISC command.
-        let Output::Transmit(ref disc) = outputs[0] else {
-            panic!("expected Transmit");
+        let Transmit::Send(ref disc) = effects.transmit else {
+            panic!("expected Send");
         };
         assert!(disc.dst.c_or_h); // command
         assert_eq!(
@@ -1881,24 +1916,27 @@ mod tests {
             }
         );
 
-        // T1 started.
-        assert!(outputs.contains(&Output::Timer(TimerControl::Start(
-            TimerId::T1,
-            ctx.params.ack_timeout,
-        ))));
+        // T3 stopped, T1 started.
+        assert_eq!(
+            effects.timers,
+            Timers::Two(
+                TimerControl::Stop(TimerId::T3),
+                TimerControl::Start(TimerId::T1, ctx.params.ack_timeout),
+            )
+        );
     }
 
     #[test]
     fn connected_on_disc() {
         let ctx = test_ctx();
         let conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
-        let (state, outputs) = conn.on_disc(&ctx, &inbound_u_frame(UnnumberedKind::Disc, true));
+        let (state, effects) = conn.on_disc(&ctx, &inbound_u_frame(UnnumberedKind::Disc, true));
 
         assert_eq!(state, Disconnected);
 
         // UA response with F=1.
-        let Output::Transmit(ref ua) = outputs[0] else {
-            panic!("expected Transmit");
+        let Transmit::Send(ref ua) = effects.transmit else {
+            panic!("expected Send");
         };
         assert!(!ua.dst.c_or_h); // response
         assert_eq!(
@@ -1910,14 +1948,20 @@ mod tests {
         );
 
         // T1 and T3 stopped.
-        assert!(outputs.contains(&Output::Timer(TimerControl::Stop(TimerId::T1))));
-        assert!(outputs.contains(&Output::Timer(TimerControl::Stop(TimerId::T3))));
+        assert_eq!(
+            effects.timers,
+            Timers::Two(
+                TimerControl::Stop(TimerId::T1),
+                TimerControl::Stop(TimerId::T3),
+            )
+        );
 
         // Disconnect indication.
-        assert!(
-            outputs.contains(&Output::Indication(Indication::Disconnect {
-                remote: ctx.remote_id,
-            }))
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Disconnect {
+                remote: ctx.remote_id
+            })
         );
     }
 
@@ -1931,7 +1975,7 @@ mod tests {
         assert_eq!(conn.vs.value(), 1);
 
         // SABM received while connected → link reset.
-        let (reset, outputs) =
+        let (reset, effects) =
             conn.on_sabm_while_connected(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabm, true));
 
         // All sequence numbers reset to zero.
@@ -1940,8 +1984,8 @@ mod tests {
         assert_eq!(reset.va.value(), 0);
 
         // UA sent.
-        let Output::Transmit(ref ua) = outputs[0] else {
-            panic!("expected Transmit");
+        let Transmit::Send(ref ua) = effects.transmit else {
+            panic!("expected Send");
         };
         assert_eq!(
             ua.control,
@@ -1952,9 +1996,10 @@ mod tests {
         );
 
         // Error F indication.
-        assert!(outputs.contains(&Output::Indication(Indication::Error {
-            code: ErrorCode::F,
-        })));
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Error { code: ErrorCode::F })
+        );
     }
 
     // --- TimerRecovery ---
@@ -1966,14 +2011,14 @@ mod tests {
         let tr = TimerRecovery { inner: conn };
         let result = tr.on_t1_expired(&ctx);
 
-        let TimerRecoveryT1Result::Retry(next, outputs) = result else {
+        let TimerRecoveryT1Result::Retry(next, effects) = result else {
             panic!("expected Retry");
         };
         assert_eq!(next.inner.retry_count, 1);
 
         // RR P=1 enquiry (command).
-        let Output::Transmit(ref rr) = outputs[0] else {
-            panic!("expected Transmit");
+        let Transmit::Send(ref rr) = effects.transmit else {
+            panic!("expected Send");
         };
         assert!(rr.dst.c_or_h); // command
         assert_eq!(
@@ -1986,10 +2031,10 @@ mod tests {
         );
 
         // T1 restarted.
-        assert!(outputs.contains(&Output::Timer(TimerControl::Start(
-            TimerId::T1,
-            ctx.params.ack_timeout,
-        ))));
+        assert_eq!(
+            effects.timers,
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout))
+        );
     }
 
     #[test]
@@ -2000,13 +2045,13 @@ mod tests {
         let tr = TimerRecovery { inner: conn };
         let result = tr.on_t1_expired(&ctx);
 
-        let TimerRecoveryT1Result::GiveUp(next, outputs) = result else {
+        let TimerRecoveryT1Result::GiveUp(next, effects) = result else {
             panic!("expected GiveUp");
         };
         assert_eq!(next, Disconnected);
         assert_eq!(
-            outputs[0],
-            Output::Indication(Indication::Error { code: ErrorCode::I })
+            effects.indication,
+            Some(Indication::Error { code: ErrorCode::I })
         );
     }
 
@@ -2034,11 +2079,17 @@ mod tests {
             info: Bytes::new(),
         };
 
-        let (connected, outputs) = tr.on_final_response(&ctx, &rr_response);
+        let (connected, effects) = tr.on_final_response(&ctx, &rr_response);
         assert_eq!(connected.va.value(), 1);
         assert_eq!(connected.retry_count, 0);
-        // T1 stopped since all acked.
-        assert!(outputs.contains(&Output::Timer(TimerControl::Stop(TimerId::T1))));
+        // T1 stopped since all acked, T3 started.
+        assert_eq!(
+            effects.timers,
+            Timers::Two(
+                TimerControl::Stop(TimerId::T1),
+                TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
+            )
+        );
     }
 
     #[test]
@@ -2047,12 +2098,15 @@ mod tests {
         let conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
         let mut tr = TimerRecovery { inner: conn };
 
-        let outputs = tr.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"during_recovery"));
+        let effects = tr.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"during_recovery"));
 
         // Data delivered.
-        assert!(outputs.contains(&Output::Indication(Indication::Data {
-            data: Bytes::from_static(b"during_recovery"),
-        })));
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Data {
+                data: Bytes::from_static(b"during_recovery"),
+            })
+        );
         // V(R) advanced.
         assert_eq!(tr.inner.vr.value(), 1);
     }
@@ -2075,11 +2129,11 @@ mod tests {
         let mut xid_frame = inbound_u_frame(UnnumberedKind::Xid, false);
         xid_frame.info = Bytes::from(xid_info);
 
-        let outputs = conn.on_xid_response(&mut ctx, &xid_frame);
+        let effects = conn.on_xid_response(&mut ctx, &xid_frame);
 
         assert!(!conn.xid_pending);
         assert_eq!(ctx.params.window_size, 2); // Negotiated to peer's smaller value.
-        assert!(outputs.contains(&Output::Timer(TimerControl::Stop(TimerId::T1))));
+        assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
     }
 
     #[test]
@@ -2089,12 +2143,12 @@ mod tests {
         let mut conn = Connected::initial(Modulus::Mod128, RejectMode::Rej);
         conn.xid_pending = true;
 
-        let outputs = conn.on_frmr(&mut ctx);
+        let effects = conn.on_frmr(&mut ctx);
 
         assert!(!conn.xid_pending);
         assert_eq!(ctx.params.modulus, Modulus::Mod8);
         assert_eq!(conn.modulus, Modulus::Mod8);
-        assert!(outputs.contains(&Output::Timer(TimerControl::Stop(TimerId::T1))));
+        assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
     }
 
     #[test]
@@ -2102,7 +2156,7 @@ mod tests {
         let mut ctx = test_ctx();
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
 
-        let outputs = conn.on_frmr(&mut ctx);
-        assert!(outputs.is_empty());
+        let effects = conn.on_frmr(&mut ctx);
+        assert_eq!(effects, Effects::EMPTY);
     }
 }
