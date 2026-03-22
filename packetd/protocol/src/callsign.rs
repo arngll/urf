@@ -1,9 +1,9 @@
 //! Callsign — the fundamental atom of amateur radio identity.
 //!
-//! An AX.25 callsign is 1–6 uppercase ASCII alphanumeric characters,
-//! stored right-padded with spaces to exactly 6 bytes.
-//!
-//! Reference: AX.25 v2.2 spec §3.12, figures 3.5/3.6.
+//! A callsign is 1–6 uppercase ASCII alphanumeric characters,
+//! stored right-padded with zero bytes to exactly 6 bytes.
+//! The zero-padding is internal storage; wire encoding (shifted ASCII,
+//! space-padded) is handled by `station::WireId`.
 
 use std::fmt;
 
@@ -30,8 +30,8 @@ impl fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
-/// An AX.25 callsign: 1–6 uppercase ASCII alphanumeric chars,
-/// stored as 6 bytes right-padded with spaces (`b' '`).
+/// A callsign: 1–6 uppercase ASCII alphanumeric chars,
+/// stored as 6 bytes right-padded with zero bytes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Callsign(pub(crate) [u8; 6]);
 
@@ -45,7 +45,7 @@ impl TryFrom<&str> for Callsign {
         if s.len() > 6 {
             return Err(ParseError::TooLong);
         }
-        let mut bytes = [b' '; 6];
+        let mut bytes = [0u8; 6];
         for (i, c) in s.chars().enumerate() {
             if !matches!(c, 'A'..='Z' | '0'..='9') {
                 return Err(ParseError::InvalidChar(c));
@@ -58,14 +58,14 @@ impl TryFrom<&str> for Callsign {
 
 impl fmt::Display for Callsign {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Strip trailing space padding before displaying.
+        // Strip trailing zero padding before displaying.
         let end = self
             .0
             .iter()
-            .rposition(|&b| b != b' ')
+            .rposition(|&b| b != 0)
             .map(|i| i + 1)
             .unwrap_or(0);
-        // All stored bytes are ASCII (validated in TryFrom), so this is always valid UTF-8.
+        // All stored bytes are ASCII (validated in TryFrom).
         let s = std::str::from_utf8(&self.0[..end]).expect("callsign bytes are always valid ASCII");
         f.write_str(s)
     }
@@ -80,19 +80,19 @@ mod tests {
     #[test]
     fn n7lem_encodes_correctly() {
         let cs = Callsign::try_from("N7LEM").unwrap();
-        assert_eq!(cs.0, [b'N', b'7', b'L', b'E', b'M', b' ']);
+        assert_eq!(cs.0, [b'N', b'7', b'L', b'E', b'M', 0]);
     }
 
     #[test]
     fn nj7p_encodes_correctly() {
         let cs = Callsign::try_from("NJ7P").unwrap();
-        assert_eq!(cs.0, [b'N', b'J', b'7', b'P', b' ', b' ']);
+        assert_eq!(cs.0, [b'N', b'J', b'7', b'P', 0, 0]);
     }
 
     #[test]
     fn n7oo_encodes_correctly() {
         let cs = Callsign::try_from("N7OO").unwrap();
-        assert_eq!(cs.0, [b'N', b'7', b'O', b'O', b' ', b' ']);
+        assert_eq!(cs.0, [b'N', b'7', b'O', b'O', 0, 0]);
     }
 
     // --- error cases ---
