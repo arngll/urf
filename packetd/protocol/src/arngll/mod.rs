@@ -1,0 +1,9 @@
+//! ARNGLL link-layer frame types.
+//!
+//! ARNGLL frames use HamAddr addresses and a two-byte Frame Control Field (FCF)
+//! encoding version, frame type, address lengths, and optional fields.
+//!
+//! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
+
+pub mod frame;
+pub use frame::{Error, FrameInfo, FrameType, NetworkId};

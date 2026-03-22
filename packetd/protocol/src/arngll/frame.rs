@@ -1,0 +1,414 @@
+//! ARNGLL frame parsing and encoding.
+//!
+//! The Frame Control Field (FCF) is 1–2 bytes:
+//! - MSB: version (2), frame type (2), dst addr len (2), src addr len (2)
+//! - LSB (non-Ack only): security (1), netid (1), ack-req (1), relay (1),
+//!   direction (1), reserved (2), relay addr len (2)
+//!
+//! Ack frames omit the LSB and have no destination, relay, security, or payload.
+//!
+//! Reference: ARNGLL spec (n6drc-arngll.md).
+
+use std::fmt;
+
+use crate::hamaddr::HamAddr;
+
+// ---------------------------------------------------------------------------
+// NetworkId
+// ---------------------------------------------------------------------------
+
+/// ARNGLL network identifier (16-bit).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct NetworkId(pub(crate) u16);
+
+impl fmt::Debug for NetworkId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "[{:04X}]", self.0)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FrameType
+// ---------------------------------------------------------------------------
+
+/// ARNGLL frame type (2 bits in FCF).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameType {
+    Beacon = 0,
+    Data = 1,
+    Ack = 2,
+    MacCommand = 3,
+}
+
+impl FrameType {
+    /// Decode from 2-bit value (0–3). Panics on values > 3.
+    fn from_bits(v: u8) -> Self {
+        match v {
+            0 => Self::Beacon,
+            1 => Self::Data,
+            2 => Self::Ack,
+            3 => Self::MacCommand,
+            _ => unreachable!("FrameType::from_bits called with value > 3"),
+        }
+    }
+
+    fn to_u8(self) -> u8 {
+        self as u8
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Error
+// ---------------------------------------------------------------------------
+
+/// Error returned when bytes cannot be parsed as an ARNGLL frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    /// Frame is too short.
+    TooShort(usize),
+    /// Unsupported protocol version.
+    UnsupportedVersion(u8),
+    /// Address bytes could not be parsed.
+    InvalidAddress,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooShort(n) => write!(f, "ARNGLL frame too short: {n} bytes"),
+            Self::UnsupportedVersion(v) => write!(f, "unsupported ARNGLL version: {v}"),
+            Self::InvalidAddress => f.write_str("invalid ARNGLL address"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+// ---------------------------------------------------------------------------
+// Version constants
+// ---------------------------------------------------------------------------
+
+const VERSION_EXPERIMENTAL: u8 = 0;
+const VERSION_1: u8 = 1;
+
+// ---------------------------------------------------------------------------
+// FrameInfo
+// ---------------------------------------------------------------------------
+
+/// A parsed ARNGLL frame (header fields only; payload returned separately).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct FrameInfo {
+    /// The frame type (Beacon, Data, Ack, MacCommand).
+    pub(crate) frame_type: FrameType,
+    /// Whether the sender requests a MAC-layer acknowledgment.
+    pub(crate) ack_requested: bool,
+    /// True if this frame was sent by the named relay station (direction bit).
+    pub(crate) is_from_relay: bool,
+    /// Optional network identifier.
+    pub(crate) network_id: Option<NetworkId>,
+    /// Destination address (empty for Ack frames).
+    pub(crate) dst: HamAddr,
+    /// Source address.
+    pub(crate) src: HamAddr,
+    /// Optional relay address.
+    pub(crate) relay: Option<HamAddr>,
+    /// Acknowledgment CRC (only meaningful for Ack frames).
+    pub(crate) ack_crc: u16,
+}
+
+impl FrameInfo {
+    /// An empty/default frame for use as a base.
+    pub const EMPTY: Self = Self {
+        frame_type: FrameType::Data,
+        ack_requested: false,
+        is_from_relay: false,
+        network_id: None,
+        dst: HamAddr::EMPTY,
+        src: HamAddr::EMPTY,
+        relay: None,
+        ack_crc: 0,
+    };
+
+    /// Parse raw bytes into a `FrameInfo` and a payload slice.
+    pub fn try_from_bytes(bytes: &[u8]) -> Result<(Self, &[u8]), Error> {
+        if bytes.len() < 3 {
+            return Err(Error::TooShort(bytes.len()));
+        }
+
+        let msb = bytes[0];
+        let ver = msb >> 6;
+        if ver != VERSION_EXPERIMENTAL && ver != VERSION_1 {
+            return Err(Error::UnsupportedVersion(ver));
+        }
+
+        let frame_type = FrameType::from_bits((msb >> 4) & 0b11);
+        let dst_len = (((msb >> 2) & 0b11) as usize + 1) * 2;
+        let src_len = ((msb & 0b11) as usize + 1) * 2;
+
+        let mut pos = 1;
+
+        // Ack frames: FCF is 1 byte only, no LSB.
+        let (has_security, has_netid, ack_requested, has_relay, is_from_relay, relay_len) =
+            if frame_type != FrameType::Ack {
+                if pos >= bytes.len() {
+                    return Err(Error::TooShort(bytes.len()));
+                }
+                let lsb = bytes[pos];
+                pos += 1;
+                (
+                    lsb & 0x80 != 0,
+                    lsb & 0x40 != 0,
+                    lsb & 0x20 != 0,
+                    lsb & 0x10 != 0,
+                    lsb & 0x08 != 0,
+                    ((lsb & 0b11) as usize + 1) * 2,
+                )
+            } else {
+                (false, false, false, false, false, 0)
+            };
+
+        let network_id = if has_netid {
+            if pos + 2 > bytes.len() {
+                return Err(Error::TooShort(bytes.len()));
+            }
+            let nid = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]);
+            pos += 2;
+            Some(NetworkId(nid))
+        } else {
+            None
+        };
+
+        let dst = if frame_type != FrameType::Ack {
+            if pos + dst_len > bytes.len() {
+                return Err(Error::TooShort(bytes.len()));
+            }
+            let a = HamAddr::try_from_bytes(&bytes[pos..pos + dst_len])
+                .map_err(|_| Error::InvalidAddress)?;
+            pos += dst_len;
+            a
+        } else {
+            HamAddr::EMPTY
+        };
+
+        if pos + src_len > bytes.len() {
+            return Err(Error::TooShort(bytes.len()));
+        }
+        let src = HamAddr::try_from_bytes(&bytes[pos..pos + src_len])
+            .map_err(|_| Error::InvalidAddress)?;
+        pos += src_len;
+
+        let relay = if has_relay {
+            if pos + relay_len > bytes.len() {
+                return Err(Error::TooShort(bytes.len()));
+            }
+            let a = HamAddr::try_from_bytes(&bytes[pos..pos + relay_len])
+                .map_err(|_| Error::InvalidAddress)?;
+            pos += relay_len;
+            Some(a)
+        } else {
+            None
+        };
+
+        let ack_crc = if frame_type == FrameType::Ack {
+            if pos + 2 > bytes.len() {
+                return Err(Error::TooShort(bytes.len()));
+            }
+            let crc = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]);
+            pos += 2;
+            crc
+        } else {
+            0
+        };
+
+        // Skip security header parsing (deferred per design doc).
+        // Security-enabled frames will parse incorrectly — the payload
+        // will contain the security header and MIC bytes.
+        if has_security {
+            // Future: parse SecInfo here, trim MIC from payload tail.
+        }
+
+        Ok((
+            FrameInfo {
+                frame_type,
+                ack_requested,
+                is_from_relay,
+                network_id,
+                dst,
+                src,
+                relay,
+                ack_crc,
+            },
+            &bytes[pos..],
+        ))
+    }
+
+    /// Encode this frame with the given payload into a byte vector.
+    pub fn to_vec(&self, payload: &[u8]) -> Vec<u8> {
+        let header_max = 2 + 2 + 8 + 8 + 8 + 2; // FCF + netid + dst + src + relay + ack_crc
+        let mut out = Vec::with_capacity(header_max + payload.len());
+
+        let msb = (VERSION_EXPERIMENTAL << 6)
+            | (self.frame_type.to_u8() << 4)
+            | (((self.dst.len() / 2 - 1) as u8) << 2)
+            | ((self.src.len() / 2 - 1) as u8);
+        out.push(msb);
+
+        if self.frame_type != FrameType::Ack {
+            let relay_len_code = self.relay.map(|r| (r.len() / 2 - 1) as u8).unwrap_or(0);
+            let lsb = ((self.network_id.is_some() as u8) << 6)
+                | ((self.ack_requested as u8) << 5)
+                | ((self.relay.is_some() as u8) << 4)
+                | ((self.is_from_relay as u8) << 3)
+                | relay_len_code;
+            out.push(lsb);
+        }
+
+        if let Some(nid) = self.network_id {
+            out.extend_from_slice(&nid.0.to_be_bytes());
+        }
+        if self.frame_type != FrameType::Ack {
+            out.extend_from_slice(self.dst.as_bytes());
+        }
+        out.extend_from_slice(self.src.as_bytes());
+        if let Some(relay) = self.relay {
+            out.extend_from_slice(relay.as_bytes());
+        }
+        if self.frame_type == FrameType::Ack {
+            out.extend_from_slice(&self.ack_crc.to_be_bytes());
+        }
+        out.extend_from_slice(payload);
+
+        out
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn addr(s: &str) -> HamAddr {
+        HamAddr::try_from_callsign(s).unwrap()
+    }
+
+    #[test]
+    fn roundtrip_data_frame() {
+        let frame = FrameInfo {
+            frame_type: FrameType::Data,
+            dst: addr("X1X"),
+            src: addr("HUXLEY"),
+            ..FrameInfo::EMPTY
+        };
+        let payload = b"Payload";
+        let bytes = frame.to_vec(payload);
+        let (decoded, decoded_payload) = FrameInfo::try_from_bytes(&bytes).unwrap();
+        assert_eq!(decoded, frame);
+        assert_eq!(decoded_payload, payload);
+    }
+
+    #[test]
+    fn roundtrip_ack_frame() {
+        let frame = FrameInfo {
+            frame_type: FrameType::Ack,
+            src: addr("HUXLEY"),
+            ack_crc: 0xBEEF,
+            ..FrameInfo::EMPTY
+        };
+        let bytes = frame.to_vec(&[]);
+        let (decoded, decoded_payload) = FrameInfo::try_from_bytes(&bytes).unwrap();
+        assert_eq!(decoded, frame);
+        assert!(decoded_payload.is_empty());
+    }
+
+    #[test]
+    fn parse_beacon_spec_vector() {
+        let bytes = [
+            0x05, 0x40, 0x13, 0x37, 0x5C, 0xAC, 0x70, 0xF8, 0x5C, 0xB6, 0x26, 0xE8, 0x06, 0x28,
+            0x39, 0x41, 0x4D, 0x2D, 0x54, 0x41, 0x4B, 0x00, 0x29, 0x18, 0xFA, 0x9C,
+        ];
+        let (frame, payload) = FrameInfo::try_from_bytes(&bytes).unwrap();
+
+        assert_eq!(frame.frame_type, FrameType::Beacon);
+        assert_eq!(frame.network_id, Some(NetworkId(0x1337)));
+        assert_eq!(frame.dst, addr("N6DRC"));
+        assert_eq!(frame.src, addr("N6NFI"));
+        assert!(!frame.ack_requested);
+        assert!(frame.relay.is_none());
+        assert_eq!(
+            payload,
+            &[
+                0x06, 0x28, 0x39, 0x41, 0x4D, 0x2D, 0x54, 0x41, 0x4B, 0x00, 0x29, 0x18, 0xFA, 0x9C
+            ]
+        );
+    }
+
+    #[test]
+    fn roundtrip_beacon_with_netid() {
+        let frame = FrameInfo {
+            frame_type: FrameType::Beacon,
+            network_id: Some(NetworkId(0x1337)),
+            dst: addr("N6DRC"),
+            src: addr("N6NFI"),
+            ..FrameInfo::EMPTY
+        };
+        let payload = &[
+            0x06, 0x28, 0x39, 0x41, 0x4D, 0x2D, 0x54, 0x41, 0x4B, 0x00, 0x29, 0x18, 0xFA, 0x9C,
+        ];
+        let bytes = frame.to_vec(payload);
+        let (decoded, decoded_payload) = FrameInfo::try_from_bytes(&bytes).unwrap();
+        assert_eq!(decoded, frame);
+        assert_eq!(decoded_payload, payload);
+    }
+
+    #[test]
+    fn roundtrip_data_with_relay() {
+        let frame = FrameInfo {
+            frame_type: FrameType::Data,
+            dst: addr("X1X"),
+            src: addr("HUXLEY"),
+            relay: Some(addr("VK3XX")),
+            ..FrameInfo::EMPTY
+        };
+        let payload = b"Hello";
+        let bytes = frame.to_vec(payload);
+        let (decoded, decoded_payload) = FrameInfo::try_from_bytes(&bytes).unwrap();
+        assert_eq!(decoded, frame);
+        assert_eq!(decoded_payload, payload);
+    }
+
+    #[test]
+    fn roundtrip_data_ack_requested_from_relay() {
+        let frame = FrameInfo {
+            frame_type: FrameType::Data,
+            ack_requested: true,
+            is_from_relay: true,
+            dst: addr("X1X"),
+            src: addr("HUXLEY"),
+            relay: Some(addr("N6DRC")),
+            ..FrameInfo::EMPTY
+        };
+        let payload = b"test";
+        let bytes = frame.to_vec(payload);
+        let (decoded, decoded_payload) = FrameInfo::try_from_bytes(&bytes).unwrap();
+        assert_eq!(decoded, frame);
+        assert_eq!(decoded_payload, payload);
+    }
+
+    #[test]
+    fn parse_too_short() {
+        assert_eq!(FrameInfo::try_from_bytes(&[0x05]), Err(Error::TooShort(1)));
+    }
+
+    #[test]
+    fn parse_bad_version() {
+        // Version 2 (bits 7-6 = 0b10) is unsupported.
+        let bytes = [0x80, 0x00, 0x00, 0x00, 0x00];
+        assert_eq!(
+            FrameInfo::try_from_bytes(&bytes),
+            Err(Error::UnsupportedVersion(2))
+        );
+    }
+}
