@@ -10,3 +10,16 @@ license = "MIT"
 
 [dependencies]
 protocol = { path = "protocol" }
+tonic = { version = "0.12", features = ["tls"] }
+prost = "0.13"
+tokio = { version = "1", features = ["full"] }
+crossbeam-channel = "0.5"
+kdl = "6"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+bytes = "1"
+
+[build-dependencies]
+tonic-build = "0.12"
