@@ -265,6 +265,8 @@ pub struct Connected {
     pub(crate) reject_exception: bool,
     /// Retransmission attempt count.
     pub(crate) retry_count: u8,
+    /// XID exchange pending (v2.2 parameter negotiation in progress).
+    pub(crate) xid_pending: bool,
     /// Transmitted I-frames awaiting acknowledgment.
     pub(crate) pending_iframes: VecDeque<PendingIframe>,
 }
@@ -287,6 +289,7 @@ impl Connected {
             ack_pending: false,
             reject_exception: false,
             retry_count: 0,
+            xid_pending: false,
             pending_iframes: VecDeque::new(),
         }
     }
@@ -513,6 +516,43 @@ impl Connected {
         ];
         (connected, outputs)
     }
+
+    /// XID response received — negotiate parameters with peer.
+    pub fn on_xid_response(
+        &mut self,
+        ctx: &mut LinkContext,
+        frame: &Frame,
+    ) -> SmallVec<[Output; 4]> {
+        let mut outputs: SmallVec<[Output; 4]> = SmallVec::new();
+        if !self.xid_pending {
+            return outputs;
+        }
+        self.xid_pending = false;
+        outputs.push(Output::Timer(TimerControl::Stop(TimerId::T1)));
+
+        let our_xid = super::xid::XidParams::from_params(&ctx.params);
+        if let Ok(peer_xid) = super::xid::XidParams::parse(&frame.info) {
+            ctx.params = our_xid.negotiate(&peer_xid);
+            self.modulus = ctx.params.modulus;
+            self.reject_mode = ctx.params.reject_mode;
+        }
+        outputs
+    }
+
+    /// FRMR received — peer doesn't understand our frame (e.g., XID).
+    /// Fall back to v2.0 defaults if XID was pending.
+    pub fn on_frmr(&mut self, ctx: &mut LinkContext) -> SmallVec<[Output; 4]> {
+        let mut outputs: SmallVec<[Output; 4]> = SmallVec::new();
+        if self.xid_pending {
+            self.xid_pending = false;
+            outputs.push(Output::Timer(TimerControl::Stop(TimerId::T1)));
+            // Peer doesn't support XID — use v2.0 defaults.
+            ctx.params = NegotiatedParams::v2_0_defaults();
+            self.modulus = ctx.params.modulus;
+            self.reject_mode = ctx.params.reject_mode;
+        }
+        outputs
+    }
 }
 
 /// State 4: timer recovery — retransmission after T1 expiry.
@@ -724,6 +764,9 @@ fn accept_connection(
 
 impl AwaitingConnection {
     /// UA received — connection established.
+    ///
+    /// For v2.2 (Mod128): sends XID command to negotiate parameters and
+    /// sets `xid_pending`.  For v2.0 (Mod8): connection is fully established.
     pub fn on_ua(
         self,
         ctx: &mut LinkContext,
@@ -734,11 +777,29 @@ impl AwaitingConnection {
             Modulus::Mod8 => RejectMode::Rej,
         };
         ctx.params.modulus = self.modulus;
-        let connected = Connected::initial(self.modulus, reject_mode);
-        let outputs = smallvec![
+        let mut connected = Connected::initial(self.modulus, reject_mode);
+        let mut outputs: SmallVec<[Output; 4]> = smallvec![
             Output::Timer(TimerControl::Stop(TimerId::T1)),
             Output::Indication(Indication::ConnectConfirm),
         ];
+
+        if self.modulus == Modulus::Mod128 {
+            // v2.2: send XID command to negotiate parameters.
+            let xid_info = super::xid::XidParams::from_params(&ctx.params).encode();
+            let xid_frame =
+                Frame::command_u(ctx.remote_id, ctx.local_id, UnnumberedKind::Xid, Poll::Poll);
+            // Attach the XID info as the frame's payload — XID is a U-frame
+            // with an info field.
+            let mut xid_frame = xid_frame;
+            xid_frame.info = Bytes::from(xid_info);
+            outputs.push(Output::Transmit(xid_frame));
+            outputs.push(Output::Timer(TimerControl::Start(
+                TimerId::T1,
+                ctx.params.ack_timeout,
+            )));
+            connected.xid_pending = true;
+        }
+
         (connected, outputs)
     }
 
@@ -1212,9 +1273,22 @@ mod tests {
         assert_eq!(connected.vr.value(), 0);
         assert_eq!(ctx.params.modulus, Modulus::Mod128);
 
-        assert_eq!(outputs.len(), 2);
+        // v2.2: 4 outputs — stop T1, confirm, XID command, restart T1.
+        assert_eq!(outputs.len(), 4);
         assert_eq!(outputs[0], Output::Timer(TimerControl::Stop(TimerId::T1)));
         assert_eq!(outputs[1], Output::Indication(Indication::ConnectConfirm));
+        let Output::Transmit(ref xid) = outputs[2] else {
+            panic!("expected XID Transmit");
+        };
+        assert_eq!(
+            xid.control,
+            ControlField::U {
+                kind: UnnumberedKind::Xid,
+                poll_final: true,
+            }
+        );
+        assert!(!xid.info.is_empty()); // XID info field present.
+        assert!(connected.xid_pending);
     }
 
     #[test]
@@ -1933,5 +2007,54 @@ mod tests {
         })));
         // V(R) advanced.
         assert_eq!(tr.inner.vr.value(), 1);
+    }
+
+    // --- XID integration ---
+
+    #[test]
+    fn xid_response_negotiates_params() {
+        let mut ctx = test_ctx();
+        ctx.params.modulus = Modulus::Mod128;
+        ctx.params.window_size = 7;
+        let mut conn = Connected::initial(Modulus::Mod128, RejectMode::Rej);
+        conn.xid_pending = true;
+
+        // Peer XID response with smaller window.
+        let mut peer_xid = super::super::xid::XidParams::from_params(&ctx.params);
+        peer_xid.window_size_rx = 2;
+        let xid_info = peer_xid.encode();
+
+        let mut xid_frame = inbound_u_frame(UnnumberedKind::Xid, false);
+        xid_frame.info = Bytes::from(xid_info);
+
+        let outputs = conn.on_xid_response(&mut ctx, &xid_frame);
+
+        assert!(!conn.xid_pending);
+        assert_eq!(ctx.params.window_size, 2); // Negotiated to peer's smaller value.
+        assert!(outputs.contains(&Output::Timer(TimerControl::Stop(TimerId::T1))));
+    }
+
+    #[test]
+    fn frmr_falls_back_to_v20() {
+        let mut ctx = test_ctx();
+        ctx.params.modulus = Modulus::Mod128;
+        let mut conn = Connected::initial(Modulus::Mod128, RejectMode::Rej);
+        conn.xid_pending = true;
+
+        let outputs = conn.on_frmr(&mut ctx);
+
+        assert!(!conn.xid_pending);
+        assert_eq!(ctx.params.modulus, Modulus::Mod8);
+        assert_eq!(conn.modulus, Modulus::Mod8);
+        assert!(outputs.contains(&Output::Timer(TimerControl::Stop(TimerId::T1))));
+    }
+
+    #[test]
+    fn frmr_ignored_when_no_xid_pending() {
+        let mut ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+
+        let outputs = conn.on_frmr(&mut ctx);
+        assert!(outputs.is_empty());
     }
 }

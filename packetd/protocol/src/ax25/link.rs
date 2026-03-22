@@ -160,6 +160,20 @@ impl Link {
                         let (next, out) = s.on_sabm_while_connected(ctx, &frame);
                         (Link::Connected(next), out)
                     }
+                    ControlField::U {
+                        kind: UnnumberedKind::Xid,
+                        ..
+                    } => {
+                        let out = s.on_xid_response(ctx, &frame);
+                        (Link::Connected(s), out)
+                    }
+                    ControlField::U {
+                        kind: UnnumberedKind::Frmr,
+                        ..
+                    } => {
+                        let out = s.on_frmr(ctx);
+                        (Link::Connected(s), out)
+                    }
                     _ => (Link::Connected(s), smallvec![]),
                 }
             }
