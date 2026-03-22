@@ -1,0 +1,937 @@
+//! KDL configuration parsing.
+//!
+//! Parse, don't validate: callsigns become `Callsign`, hamaddrs become
+//! `HamAddr`, port names are validated, modulation/framing strings map
+//! to enums.
+
+// Awaiting daemon wiring — these types are `pub(crate)` but only used from
+// tests in this module for now.
+#![allow(dead_code)]
+
+use std::collections::HashMap;
+use std::fmt;
+use std::time::Duration;
+
+use protocol::Callsign;
+use protocol::hamaddr::HamAddr;
+use protocol::station;
+
+// ---------------------------------------------------------------------------
+// Error
+// ---------------------------------------------------------------------------
+
+/// Error returned when configuration cannot be parsed.
+#[derive(Debug)]
+pub(crate) enum ConfigError {
+    /// The KDL text could not be parsed.
+    Kdl(kdl::KdlError),
+    /// A required node is missing from the document.
+    MissingNode(&'static str),
+    /// A required field is missing from a node.
+    MissingField { node: String, field: &'static str },
+    /// A field's value has the wrong type (expected a string, got integer, etc.).
+    WrongType {
+        node: String,
+        field: &'static str,
+        expected: &'static str,
+    },
+    /// A string field value is not valid for the domain type.
+    InvalidValue {
+        node: String,
+        field: &'static str,
+        value: String,
+        reason: String,
+    },
+    /// An integer field value is out of range.
+    OutOfRange {
+        node: String,
+        field: &'static str,
+        value: i128,
+        range: &'static str,
+    },
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Kdl(e) => write!(f, "KDL parse error: {e}"),
+            Self::MissingNode(name) => write!(f, "missing required node: {name}"),
+            Self::MissingField { node, field } => {
+                write!(f, "missing required field '{field}' in node '{node}'")
+            }
+            Self::WrongType {
+                node,
+                field,
+                expected,
+            } => {
+                write!(f, "field '{field}' in node '{node}' must be {expected}")
+            }
+            Self::InvalidValue {
+                node,
+                field,
+                value,
+                reason,
+            } => {
+                write!(
+                    f,
+                    "invalid value \"{value}\" for '{field}' in node '{node}': {reason}"
+                )
+            }
+            Self::OutOfRange {
+                node,
+                field,
+                value,
+                range,
+            } => {
+                write!(
+                    f,
+                    "value {value} for '{field}' in node '{node}' out of range ({range})"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Kdl(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<kdl::KdlError> for ConfigError {
+    fn from(e: kdl::KdlError) -> Self {
+        Self::Kdl(e)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Modulation
+// ---------------------------------------------------------------------------
+
+/// RF modulation type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Modulation {
+    Afsk1200,
+    G3ruh9600,
+    Qpsk,
+    Oqpsk,
+}
+
+impl std::str::FromStr for Modulation {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "AFSK1200" => Ok(Self::Afsk1200),
+            "G3RUH9600" => Ok(Self::G3ruh9600),
+            "QPSK" => Ok(Self::Qpsk),
+            "OQPSK" => Ok(Self::Oqpsk),
+            _ => Err(()),
+        }
+    }
+}
+
+impl fmt::Display for Modulation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Afsk1200 => "AFSK1200",
+            Self::G3ruh9600 => "G3RUH9600",
+            Self::Qpsk => "QPSK",
+            Self::Oqpsk => "OQPSK",
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Framing
+// ---------------------------------------------------------------------------
+
+/// Link-layer framing type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Framing {
+    Hdlc,
+    Fx25,
+    Il2p,
+    Ieee802154,
+}
+
+impl std::str::FromStr for Framing {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "HDLC" => Ok(Self::Hdlc),
+            "FX25" | "FX.25" => Ok(Self::Fx25),
+            "IL2P" => Ok(Self::Il2p),
+            "IEEE802154" | "IEEE802.15.4" => Ok(Self::Ieee802154),
+            _ => Err(()),
+        }
+    }
+}
+
+impl fmt::Display for Framing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Hdlc => "HDLC",
+            Self::Fx25 => "FX25",
+            Self::Il2p => "IL2P",
+            Self::Ieee802154 => "IEEE802154",
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Ax25Params
+// ---------------------------------------------------------------------------
+
+/// AX.25 v2.0 link-layer parameters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ax25Params {
+    /// T1: outstanding I-frame or P-bit timeout.
+    pub(crate) t1: Duration,
+    /// T2: response delay timer.
+    pub(crate) t2: Duration,
+    /// T3: inactive link timer.
+    pub(crate) t3: Duration,
+    /// N2: maximum retransmission count.
+    pub(crate) n2: u8,
+    /// Maximum frame information-field size in octets.
+    pub(crate) max_frame_size: u16,
+    /// Maximum outstanding I-frames (k).
+    pub(crate) window_size: u8,
+}
+
+impl Default for Ax25Params {
+    fn default() -> Self {
+        Self {
+            t1: Duration::from_millis(3000),
+            t2: Duration::from_millis(1000),
+            t3: Duration::from_secs(30),
+            n2: 10,
+            max_frame_size: 256,
+            window_size: 7,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Config structs
+// ---------------------------------------------------------------------------
+
+/// Node identity configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NodeConfig {
+    pub(crate) callsign: Callsign,
+    pub(crate) hamaddr: HamAddr,
+    pub(crate) alias: Option<String>,
+}
+
+/// Per-port configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PortConfig {
+    pub(crate) name: String,
+    pub(crate) channel: String,
+    pub(crate) callsign: Option<station::Id>,
+    pub(crate) modulation: Modulation,
+    pub(crate) framing: Framing,
+    pub(crate) ax25: Ax25Params,
+    pub(crate) digipeat_aliases: Vec<station::Id>,
+}
+
+/// NET/ROM layer-3 parameters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NetromConfig {
+    pub(crate) quality: u8,
+    pub(crate) broadcast_interval: Duration,
+    pub(crate) ttl: u8,
+    pub(crate) min_quality: u8,
+    pub(crate) max_destinations: u16,
+    pub(crate) obsolescence_init: u8,
+    pub(crate) window_size: u8,
+}
+
+/// Bridge configuration — pairs of port names to link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BridgeConfig {
+    pub(crate) links: Vec<(String, String)>,
+}
+
+/// Top-level daemon configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Config {
+    pub(crate) node: NodeConfig,
+    pub(crate) ports: HashMap<String, PortConfig>,
+    pub(crate) netrom: Option<NetromConfig>,
+    pub(crate) bridge: Option<BridgeConfig>,
+}
+
+// ---------------------------------------------------------------------------
+// Parsing helpers
+// ---------------------------------------------------------------------------
+
+/// Get a required child node from a document.
+fn require_node<'a>(
+    doc: &'a kdl::KdlDocument,
+    name: &'static str,
+) -> Result<&'a kdl::KdlNode, ConfigError> {
+    doc.get(name).ok_or(ConfigError::MissingNode(name))
+}
+
+/// Get a required string argument (first positional) from a child node of `doc`.
+fn require_str_arg<'a>(
+    doc: &'a kdl::KdlDocument,
+    parent: &str,
+    field: &'static str,
+) -> Result<&'a str, ConfigError> {
+    let node = doc.get(field).ok_or_else(|| ConfigError::MissingField {
+        node: parent.to_owned(),
+        field,
+    })?;
+    node.get(0)
+        .and_then(|v| v.as_string())
+        .ok_or_else(|| ConfigError::WrongType {
+            node: parent.to_owned(),
+            field,
+            expected: "a string",
+        })
+}
+
+/// Get an optional string argument from a child node of `doc`.
+fn opt_str_arg<'a>(doc: &'a kdl::KdlDocument, field: &str) -> Option<&'a str> {
+    doc.get(field)
+        .and_then(|n| n.get(0))
+        .and_then(|v| v.as_string())
+}
+
+/// Get a required integer from a child node of `doc`, bounded by a range.
+fn require_int(
+    doc: &kdl::KdlDocument,
+    parent: &str,
+    field: &'static str,
+) -> Result<i128, ConfigError> {
+    let node = doc.get(field).ok_or_else(|| ConfigError::MissingField {
+        node: parent.to_owned(),
+        field,
+    })?;
+    node.get(0)
+        .and_then(|v| v.as_integer())
+        .ok_or_else(|| ConfigError::WrongType {
+            node: parent.to_owned(),
+            field,
+            expected: "an integer",
+        })
+}
+
+/// Get an optional integer from a child node of `doc`.
+fn opt_int(doc: &kdl::KdlDocument, field: &str) -> Option<i128> {
+    doc.get(field)
+        .and_then(|n| n.get(0))
+        .and_then(|v| v.as_integer())
+}
+
+/// Convert an i128 to a bounded u8.
+fn to_u8(value: i128, parent: &str, field: &'static str) -> Result<u8, ConfigError> {
+    u8::try_from(value).map_err(|_| ConfigError::OutOfRange {
+        node: parent.to_owned(),
+        field,
+        value,
+        range: "0..=255",
+    })
+}
+
+/// Convert an i128 to a bounded u16.
+fn to_u16(value: i128, parent: &str, field: &'static str) -> Result<u16, ConfigError> {
+    u16::try_from(value).map_err(|_| ConfigError::OutOfRange {
+        node: parent.to_owned(),
+        field,
+        value,
+        range: "0..=65535",
+    })
+}
+
+/// Convert an i128 to a non-negative millisecond Duration.
+fn to_duration_ms(value: i128, parent: &str, field: &'static str) -> Result<Duration, ConfigError> {
+    let ms = u64::try_from(value).map_err(|_| ConfigError::OutOfRange {
+        node: parent.to_owned(),
+        field,
+        value,
+        range: "0..=2^64-1 (milliseconds)",
+    })?;
+    Ok(Duration::from_millis(ms))
+}
+
+// ---------------------------------------------------------------------------
+// Parsing implementation
+// ---------------------------------------------------------------------------
+
+impl Config {
+    /// Parse a KDL document into a typed `Config`.
+    pub(crate) fn from_kdl(doc: &kdl::KdlDocument) -> Result<Self, ConfigError> {
+        let node = parse_node(doc)?;
+        let ports = parse_ports(doc)?;
+        let netrom = parse_netrom(doc)?;
+        let bridge = parse_bridge(doc)?;
+
+        Ok(Config {
+            node,
+            ports,
+            netrom,
+            bridge,
+        })
+    }
+
+    /// Parse a KDL string into a typed `Config`.
+    pub(crate) fn parse(input: &str) -> Result<Self, ConfigError> {
+        let doc: kdl::KdlDocument = input.parse()?;
+        Self::from_kdl(&doc)
+    }
+}
+
+fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
+    let node = require_node(doc, "node")?;
+    let children = node.children().ok_or(ConfigError::MissingNode("node"))?;
+
+    let callsign_str = require_str_arg(children, "node", "callsign")?;
+    let callsign = Callsign::try_from(callsign_str).map_err(|e| ConfigError::InvalidValue {
+        node: "node".into(),
+        field: "callsign",
+        value: callsign_str.to_owned(),
+        reason: e.to_string(),
+    })?;
+
+    let hamaddr_str = require_str_arg(children, "node", "hamaddr")?;
+    let hamaddr =
+        HamAddr::try_from_callsign(hamaddr_str).map_err(|e| ConfigError::InvalidValue {
+            node: "node".into(),
+            field: "hamaddr",
+            value: hamaddr_str.to_owned(),
+            reason: e.to_string(),
+        })?;
+
+    let alias = opt_str_arg(children, "alias").map(String::from);
+
+    Ok(NodeConfig {
+        callsign,
+        hamaddr,
+        alias,
+    })
+}
+
+fn parse_ports(doc: &kdl::KdlDocument) -> Result<HashMap<String, PortConfig>, ConfigError> {
+    let mut ports = HashMap::new();
+
+    for node in doc.nodes().iter().filter(|n| n.name().value() == "port") {
+        let port = parse_port(node)?;
+        ports.insert(port.name.clone(), port);
+    }
+
+    Ok(ports)
+}
+
+fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
+    let name = node
+        .get(0)
+        .and_then(|v| v.as_string())
+        .ok_or_else(|| ConfigError::MissingField {
+            node: "port".into(),
+            field: "name (first argument)",
+        })?
+        .to_owned();
+
+    let children = node.children().ok_or_else(|| ConfigError::MissingField {
+        node: format!("port \"{name}\""),
+        field: "children block",
+    })?;
+
+    let port_label = format!("port \"{name}\"");
+
+    let channel = require_str_arg(children, &port_label, "channel")?.to_owned();
+
+    let callsign = match opt_str_arg(children, "callsign") {
+        Some(s) => {
+            let id = station::Id::try_from(s).map_err(|e| ConfigError::InvalidValue {
+                node: port_label.clone(),
+                field: "callsign",
+                value: s.to_owned(),
+                reason: e.to_string(),
+            })?;
+            Some(id)
+        }
+        None => None,
+    };
+
+    let mod_str = require_str_arg(children, &port_label, "modulation")?;
+    let modulation: Modulation = mod_str.parse().map_err(|()| ConfigError::InvalidValue {
+        node: port_label.clone(),
+        field: "modulation",
+        value: mod_str.to_owned(),
+        reason: "unknown modulation type".into(),
+    })?;
+
+    let frame_str = require_str_arg(children, &port_label, "framing")?;
+    let framing: Framing = frame_str.parse().map_err(|()| ConfigError::InvalidValue {
+        node: port_label.clone(),
+        field: "framing",
+        value: frame_str.to_owned(),
+        reason: "unknown framing type".into(),
+    })?;
+
+    let ax25 = parse_ax25_params(children, &port_label)?;
+
+    let digipeat_aliases = parse_digipeat_aliases(children, &port_label)?;
+
+    Ok(PortConfig {
+        name,
+        channel,
+        callsign,
+        modulation,
+        framing,
+        ax25,
+        digipeat_aliases,
+    })
+}
+
+fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params, ConfigError> {
+    let mut params = Ax25Params::default();
+
+    if let Some(v) = opt_int(doc, "t1") {
+        params.t1 = to_duration_ms(v, parent, "t1")?;
+    }
+    if let Some(v) = opt_int(doc, "t2") {
+        params.t2 = to_duration_ms(v, parent, "t2")?;
+    }
+    if let Some(v) = opt_int(doc, "t3") {
+        params.t3 = to_duration_ms(v, parent, "t3")?;
+    }
+    if let Some(v) = opt_int(doc, "n2") {
+        params.n2 = to_u8(v, parent, "n2")?;
+    }
+    if let Some(v) = opt_int(doc, "max-frame-size") {
+        params.max_frame_size = to_u16(v, parent, "max-frame-size")?;
+    }
+    if let Some(v) = opt_int(doc, "window-size") {
+        params.window_size = to_u8(v, parent, "window-size")?;
+    }
+
+    Ok(params)
+}
+
+fn parse_digipeat_aliases(
+    doc: &kdl::KdlDocument,
+    parent: &str,
+) -> Result<Vec<station::Id>, ConfigError> {
+    let node = match doc.get("digipeat-aliases") {
+        Some(n) => n,
+        None => return Ok(Vec::new()),
+    };
+
+    let mut aliases = Vec::new();
+    for entry in node.entries() {
+        // Only positional arguments.
+        if entry.name().is_some() {
+            continue;
+        }
+        let s = entry
+            .value()
+            .as_string()
+            .ok_or_else(|| ConfigError::WrongType {
+                node: parent.to_owned(),
+                field: "digipeat-aliases",
+                expected: "string arguments",
+            })?;
+        let id = station::Id::try_from(s).map_err(|e| ConfigError::InvalidValue {
+            node: parent.to_owned(),
+            field: "digipeat-aliases",
+            value: s.to_owned(),
+            reason: e.to_string(),
+        })?;
+        aliases.push(id);
+    }
+
+    Ok(aliases)
+}
+
+fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, ConfigError> {
+    let node = match doc.get("netrom") {
+        Some(n) => n,
+        None => return Ok(None),
+    };
+
+    let children = node.children().ok_or_else(|| ConfigError::MissingField {
+        node: "netrom".into(),
+        field: "children block",
+    })?;
+
+    let quality_val = require_int(children, "netrom", "quality")?;
+    let quality = to_u8(quality_val, "netrom", "quality")?;
+
+    let interval_val = require_int(children, "netrom", "broadcast-interval")?;
+    let broadcast_interval =
+        Duration::from_secs(
+            u64::try_from(interval_val).map_err(|_| ConfigError::OutOfRange {
+                node: "netrom".into(),
+                field: "broadcast-interval",
+                value: interval_val,
+                range: "0..=2^64-1 (seconds)",
+            })?,
+        );
+
+    let ttl_val = require_int(children, "netrom", "ttl")?;
+    let ttl = to_u8(ttl_val, "netrom", "ttl")?;
+
+    let min_q_val = require_int(children, "netrom", "min-quality")?;
+    let min_quality = to_u8(min_q_val, "netrom", "min-quality")?;
+
+    let max_dest_val = require_int(children, "netrom", "max-destinations")?;
+    let max_destinations = to_u16(max_dest_val, "netrom", "max-destinations")?;
+
+    let obs_val = require_int(children, "netrom", "obsolescence-init")?;
+    let obsolescence_init = to_u8(obs_val, "netrom", "obsolescence-init")?;
+
+    let ws_val = require_int(children, "netrom", "window-size")?;
+    let window_size = to_u8(ws_val, "netrom", "window-size")?;
+
+    Ok(Some(NetromConfig {
+        quality,
+        broadcast_interval,
+        ttl,
+        min_quality,
+        max_destinations,
+        obsolescence_init,
+        window_size,
+    }))
+}
+
+fn parse_bridge(doc: &kdl::KdlDocument) -> Result<Option<BridgeConfig>, ConfigError> {
+    let node = match doc.get("bridge") {
+        Some(n) => n,
+        None => return Ok(None),
+    };
+
+    let children = node.children().ok_or_else(|| ConfigError::MissingField {
+        node: "bridge".into(),
+        field: "children block",
+    })?;
+
+    let mut links = Vec::new();
+    for child in children
+        .nodes()
+        .iter()
+        .filter(|n| n.name().value() == "link")
+    {
+        let a = child
+            .get(0)
+            .and_then(|v| v.as_string())
+            .ok_or_else(|| ConfigError::MissingField {
+                node: "bridge link".into(),
+                field: "first port name",
+            })?
+            .to_owned();
+
+        let b = child
+            .get(1)
+            .and_then(|v| v.as_string())
+            .ok_or_else(|| ConfigError::MissingField {
+                node: "bridge link".into(),
+                field: "second port name",
+            })?
+            .to_owned();
+
+        links.push((a, b));
+    }
+
+    Ok(Some(BridgeConfig { links }))
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MINIMAL_CONFIG: &str = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}
+
+port "vhf" {
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+"#;
+
+    const FULL_CONFIG: &str = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+    alias "MELB"
+}
+
+port "vhf" {
+    channel "2m"
+    callsign "VK3XX-1"
+    modulation "AFSK1200"
+    framing "HDLC"
+    t1 3000
+    t2 1000
+    t3 30000
+    n2 10
+    max-frame-size 256
+    window-size 7
+    digipeat-aliases "RELAY" "WIDE1-1"
+}
+
+port "uhf" {
+    channel "70cm"
+    callsign "VK3XX-2"
+    modulation "G3RUH9600"
+    framing "HDLC"
+}
+
+netrom {
+    quality 200
+    broadcast-interval 3600
+    ttl 7
+    min-quality 10
+    max-destinations 200
+    obsolescence-init 6
+    window-size 4
+}
+
+bridge {
+    link "vhf" "uhf"
+}
+"#;
+
+    // --- Minimal config ---
+
+    #[test]
+    fn parse_minimal_config() {
+        let cfg = Config::parse(MINIMAL_CONFIG).unwrap();
+
+        assert_eq!(cfg.node.callsign, Callsign::try_from("VK3XX").unwrap());
+        assert_eq!(
+            cfg.node.hamaddr,
+            HamAddr::try_from_callsign("VK3XX").unwrap()
+        );
+        assert_eq!(cfg.node.alias, None);
+
+        assert_eq!(cfg.ports.len(), 1);
+        let vhf = &cfg.ports["vhf"];
+        assert_eq!(vhf.name, "vhf");
+        assert_eq!(vhf.channel, "2m");
+        assert_eq!(vhf.callsign, None);
+        assert_eq!(vhf.modulation, Modulation::Afsk1200);
+        assert_eq!(vhf.framing, Framing::Hdlc);
+        assert_eq!(vhf.ax25, Ax25Params::default());
+        assert!(vhf.digipeat_aliases.is_empty());
+
+        assert!(cfg.netrom.is_none());
+        assert!(cfg.bridge.is_none());
+    }
+
+    // --- Full config ---
+
+    #[test]
+    fn parse_full_config() {
+        let cfg = Config::parse(FULL_CONFIG).unwrap();
+
+        // Node identity.
+        assert_eq!(cfg.node.callsign, Callsign::try_from("VK3XX").unwrap());
+        assert_eq!(
+            cfg.node.hamaddr,
+            HamAddr::try_from_callsign("VK3XX").unwrap()
+        );
+        assert_eq!(cfg.node.alias.as_deref(), Some("MELB"));
+
+        // Ports.
+        assert_eq!(cfg.ports.len(), 2);
+
+        let vhf = &cfg.ports["vhf"];
+        assert_eq!(vhf.name, "vhf");
+        assert_eq!(vhf.channel, "2m");
+        assert_eq!(
+            vhf.callsign,
+            Some(station::Id::try_from("VK3XX-1").unwrap())
+        );
+        assert_eq!(vhf.modulation, Modulation::Afsk1200);
+        assert_eq!(vhf.framing, Framing::Hdlc);
+        assert_eq!(vhf.ax25.t1, Duration::from_millis(3000));
+        assert_eq!(vhf.ax25.t2, Duration::from_millis(1000));
+        assert_eq!(vhf.ax25.t3, Duration::from_millis(30000));
+        assert_eq!(vhf.ax25.n2, 10);
+        assert_eq!(vhf.ax25.max_frame_size, 256);
+        assert_eq!(vhf.ax25.window_size, 7);
+        assert_eq!(
+            vhf.digipeat_aliases,
+            vec![
+                station::Id::try_from("RELAY").unwrap(),
+                station::Id::try_from("WIDE1-1").unwrap(),
+            ]
+        );
+
+        let uhf = &cfg.ports["uhf"];
+        assert_eq!(uhf.name, "uhf");
+        assert_eq!(uhf.channel, "70cm");
+        assert_eq!(
+            uhf.callsign,
+            Some(station::Id::try_from("VK3XX-2").unwrap())
+        );
+        assert_eq!(uhf.modulation, Modulation::G3ruh9600);
+        assert_eq!(uhf.framing, Framing::Hdlc);
+        // UHF port uses defaults for AX.25 params.
+        assert_eq!(uhf.ax25, Ax25Params::default());
+        assert!(uhf.digipeat_aliases.is_empty());
+
+        // NET/ROM.
+        let netrom = cfg.netrom.as_ref().unwrap();
+        assert_eq!(netrom.quality, 200);
+        assert_eq!(netrom.broadcast_interval, Duration::from_secs(3600));
+        assert_eq!(netrom.ttl, 7);
+        assert_eq!(netrom.min_quality, 10);
+        assert_eq!(netrom.max_destinations, 200);
+        assert_eq!(netrom.obsolescence_init, 6);
+        assert_eq!(netrom.window_size, 4);
+
+        // Bridge.
+        let bridge = cfg.bridge.as_ref().unwrap();
+        assert_eq!(bridge.links, vec![("vhf".into(), "uhf".into())]);
+    }
+
+    // --- Error: missing node callsign ---
+
+    #[test]
+    fn error_missing_node_callsign() {
+        let input = r#"
+node {
+    hamaddr "VK3XX"
+}
+
+port "vhf" {
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+"#;
+        let err = Config::parse(input).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("callsign"),
+            "error should mention callsign: {msg}"
+        );
+    }
+
+    // --- Error: unknown modulation ---
+
+    #[test]
+    fn error_unknown_modulation() {
+        let input = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}
+
+port "vhf" {
+    channel "2m"
+    modulation "FOOBAR"
+    framing "HDLC"
+}
+"#;
+        let err = Config::parse(input).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("FOOBAR") && msg.contains("modulation"),
+            "error should mention the bad value: {msg}"
+        );
+    }
+
+    // --- Error: invalid callsign ---
+
+    #[test]
+    fn error_invalid_callsign() {
+        let input = r#"
+node {
+    callsign "toolongcallsign"
+    hamaddr "VK3XX"
+}
+
+port "vhf" {
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+"#;
+        let err = Config::parse(input).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("callsign"),
+            "error should mention callsign: {msg}"
+        );
+    }
+
+    // --- Default AX.25 params ---
+
+    #[test]
+    fn ax25_params_default_values() {
+        let params = Ax25Params::default();
+        assert_eq!(params.t1, Duration::from_millis(3000));
+        assert_eq!(params.t2, Duration::from_millis(1000));
+        assert_eq!(params.t3, Duration::from_secs(30));
+        assert_eq!(params.n2, 10);
+        assert_eq!(params.max_frame_size, 256);
+        assert_eq!(params.window_size, 7);
+    }
+
+    // --- Modulation FromStr ---
+
+    #[test]
+    fn modulation_from_str_valid() {
+        assert_eq!("AFSK1200".parse::<Modulation>(), Ok(Modulation::Afsk1200));
+        assert_eq!("G3RUH9600".parse::<Modulation>(), Ok(Modulation::G3ruh9600));
+        assert_eq!("QPSK".parse::<Modulation>(), Ok(Modulation::Qpsk));
+        assert_eq!("OQPSK".parse::<Modulation>(), Ok(Modulation::Oqpsk));
+    }
+
+    #[test]
+    fn modulation_from_str_invalid() {
+        assert!("UNKNOWN".parse::<Modulation>().is_err());
+    }
+
+    // --- Framing FromStr ---
+
+    #[test]
+    fn framing_from_str_valid() {
+        assert_eq!("HDLC".parse::<Framing>(), Ok(Framing::Hdlc));
+        assert_eq!("FX25".parse::<Framing>(), Ok(Framing::Fx25));
+        assert_eq!("IL2P".parse::<Framing>(), Ok(Framing::Il2p));
+        assert_eq!("IEEE802154".parse::<Framing>(), Ok(Framing::Ieee802154));
+    }
+
+    #[test]
+    fn framing_from_str_invalid() {
+        assert!("UNKNOWN".parse::<Framing>().is_err());
+    }
+
+    // --- Error: missing node block entirely ---
+
+    #[test]
+    fn error_missing_node_block() {
+        let input = r#"
+port "vhf" {
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+"#;
+        let err = Config::parse(input).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("node"), "error should mention node: {msg}");
+    }
+}
