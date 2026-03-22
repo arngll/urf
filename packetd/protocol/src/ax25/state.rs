@@ -226,7 +226,7 @@ pub struct Disconnected;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AwaitingConnection {
     /// Modulus attempted: Mod128 for SABME, Mod8 for SABM fallback.
-    pub(crate) modulus: Modulus,
+    pub modulus: Modulus,
     /// Connection attempts so far.
     pub(crate) retry_count: u8,
 }
@@ -248,9 +248,9 @@ pub struct Connected {
     /// V(A): acknowledge state variable — last acknowledged N(S).
     pub(crate) va: Seq,
     /// Operational modulus.
-    pub(crate) modulus: Modulus,
+    pub modulus: Modulus,
     /// Reject recovery mode.
-    pub(crate) reject_mode: RejectMode,
+    pub reject_mode: RejectMode,
     /// Peer's receiver is busy (received RNR).
     pub(crate) peer_busy: bool,
     /// Our receiver is busy (layer 3 flow control).

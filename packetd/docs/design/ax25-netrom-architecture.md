@@ -54,8 +54,9 @@ ukza/
 │       │   └── eui.rs     # EUI-48 / EUI-64 conversion
 │       ├── ax25/
 │       │   ├── mod.rs
-│       │   ├── frame.rs   # Frame, ControlField, Pid types
+│       │   ├── frame.rs   # Frame, ControlField, Pid, Seq, Modulus, Poll/Final
 │       │   ├── state.rs   # Data-link state machine (typestate pattern)
+│       │   ├── link.rs    # Link runtime dispatch envelope
 │       │   └── digipeat.rs
 │       ├── arngll/
 │       │   ├── mod.rs
@@ -324,10 +325,12 @@ pub enum Link {
 
 Each variant's handler matches the incoming event and calls the
 appropriate typed transition method, then wraps the result back into
-`Link`.  The `Link` enum is not part of the protocol crate's public
-API for state transitions — it exists in the daemon crate (or a thin
-dispatch module) to bridge between runtime dynamics and compile-time
-type safety.
+`Link`.  The `Link` enum lives in the protocol crate (`ax25::link`)
+alongside the typed states it wraps.  It is the thin runtime dispatch
+layer that bridges dynamic event handling with the compile-time type
+safety of the typestate transitions.  The daemon's port thread uses
+`Link::handle(ctx, event)` without needing to know which state the
+link is in.
 
 ##### Output Actions
 

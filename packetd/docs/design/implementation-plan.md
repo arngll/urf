@@ -950,17 +950,16 @@ jj new
 ### Task 23: Link runtime dispatch envelope
 
 **Files:**
-- Create: `src/link.rs` (daemon crate, NOT protocol crate)
-- Modify: `src/main.rs`
+- Created: `protocol/src/ax25/link.rs`
+- Modified: `protocol/src/ax25/mod.rs`
 
-The `Link` enum wrapping all states lives in the daemon crate per the
-spec: "The `Link` enum is not part of the protocol crate's public API
-for state transitions — it exists in the daemon crate to bridge between
-runtime dynamics and compile-time type safety."
+The `Link` enum wrapping all states lives in the protocol crate
+(`ax25::link`) alongside the typed states it dispatches to.  This
+keeps the runtime dispatch layer close to the types it wraps and
+avoids leaking `pub(crate)` fields across crate boundaries.
 
 The `Link` enum has a `handle(self, ctx, event) -> (Link, outputs)`
-method that matches state × event and delegates to typed transitions
-on the protocol crate's state types.
+method that matches state × event and delegates to typed transitions.
 
 - [ ] **Step 1: Write integration test**
 
