@@ -335,6 +335,70 @@ impl Connected {
         Some(outputs)
     }
 
+    /// Received a supervisory frame (RR, RNR, REJ, SREJ) from the peer.
+    pub fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> SmallVec<[Output; 4]> {
+        let mut outputs: SmallVec<[Output; 4]> = SmallVec::new();
+
+        let (kind, nr) = match frame.control {
+            ControlField::S { kind, nr, .. } => (kind, nr),
+            _ => return outputs,
+        };
+
+        // Validate and advance V(A).
+        if !nr.in_window(self.va, self.vs) {
+            outputs.push(Output::Indication(Indication::Error { code: ErrorCode::J }));
+            return outputs;
+        }
+        self.va = nr;
+        self.retry_count = 0;
+
+        match kind {
+            SupervisoryKind::Rr => {
+                self.peer_busy = false;
+                if self.va == self.vs {
+                    outputs.push(Output::Timer(TimerControl::Stop(TimerId::T1)));
+                }
+            }
+            SupervisoryKind::Rnr => {
+                self.peer_busy = true;
+            }
+            SupervisoryKind::Rej => {
+                self.peer_busy = false;
+                self.reject_exception = false;
+                // Retransmit pending I-frames from N(R) onward.
+                for pending in &self.pending_iframes {
+                    if pending.ns.in_window(nr, self.vs) && pending.ns != self.vs {
+                        outputs.push(Output::Transmit(Frame::command_i(
+                            ctx.remote_id,
+                            ctx.local_id,
+                            pending.ns,
+                            self.vr,
+                            Poll::NoPoll,
+                            Pid::NoLayer3,
+                            &pending.data,
+                        )));
+                    }
+                }
+            }
+            SupervisoryKind::Srej => {
+                // Retransmit only the specific frame at N(R).
+                if let Some(pending) = self.pending_iframes.iter().find(|p| p.ns == nr) {
+                    outputs.push(Output::Transmit(Frame::command_i(
+                        ctx.remote_id,
+                        ctx.local_id,
+                        pending.ns,
+                        self.vr,
+                        Poll::NoPoll,
+                        Pid::NoLayer3,
+                        &pending.data,
+                    )));
+                }
+            }
+        }
+
+        outputs
+    }
+
     /// Received an I-frame from the peer.
     pub fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> SmallVec<[Output; 4]> {
         let mut outputs: SmallVec<[Output; 4]> = SmallVec::new();
@@ -1386,5 +1450,125 @@ mod tests {
         );
         // V(A) unchanged.
         assert_eq!(conn.va.value(), 0);
+    }
+
+    // --- Connected supervisory frame handling ---
+
+    fn inbound_s_frame(kind: SupervisoryKind, nr: u8, poll: bool) -> Frame {
+        Frame {
+            dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), true),
+            src: WireId::new(station::Id::try_from("N7LEM").unwrap(), false),
+            digipeaters: vec![],
+            control: ControlField::S {
+                kind,
+                nr: Seq::new(nr, Modulus::Mod8).unwrap(),
+                poll_final: poll,
+            },
+            pid: None,
+            info: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn connected_rr_advances_va() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+
+        // Send 3 frames: V(S)=3, V(A)=0.
+        for i in 0..3 {
+            conn.on_data_request(&ctx, vec![i]);
+        }
+        assert_eq!(conn.vs.value(), 3);
+
+        // RR N(R)=2 → V(A) advances to 2.
+        let outputs = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
+        assert_eq!(conn.va.value(), 2);
+
+        // Still have frame 2 outstanding, so T1 not stopped.
+        assert!(
+            !outputs
+                .iter()
+                .any(|o| matches!(o, Output::Timer(TimerControl::Stop(TimerId::T1))))
+        );
+    }
+
+    #[test]
+    fn connected_rr_all_acked_stops_t1() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+
+        // Send 2 frames.
+        conn.on_data_request(&ctx, b"a".to_vec());
+        conn.on_data_request(&ctx, b"b".to_vec());
+
+        // RR N(R)=2 → all acked, T1 stopped.
+        let outputs = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
+        assert_eq!(conn.va.value(), 2);
+        assert!(outputs.contains(&Output::Timer(TimerControl::Stop(TimerId::T1))));
+    }
+
+    #[test]
+    fn connected_rnr_sets_peer_busy() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+
+        conn.on_data_request(&ctx, b"a".to_vec());
+        conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rnr, 1, false));
+
+        assert!(conn.peer_busy);
+        // Can't send while peer is busy.
+        assert!(conn.on_data_request(&ctx, b"b".to_vec()).is_none());
+    }
+
+    #[test]
+    fn connected_rej_retransmits() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+
+        // Send 3 frames: N(S) = 0, 1, 2.
+        conn.on_data_request(&ctx, b"zero".to_vec());
+        conn.on_data_request(&ctx, b"one".to_vec());
+        conn.on_data_request(&ctx, b"two".to_vec());
+        assert_eq!(conn.vs.value(), 3);
+
+        // REJ N(R)=1 → acks frame 0, retransmit from 1.
+        let outputs = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 1, false));
+        assert_eq!(conn.va.value(), 1);
+
+        // Should retransmit frames 1 and 2.
+        let transmits: Vec<_> = outputs
+            .iter()
+            .filter(|o| matches!(o, Output::Transmit(_)))
+            .collect();
+        assert_eq!(transmits.len(), 2);
+
+        // V(S) stays at 3 (retransmits don't change V(S) — they reuse the
+        // original N(S) values).
+        assert_eq!(conn.vs.value(), 3);
+    }
+
+    #[test]
+    fn connected_srej_retransmits_one() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Srej);
+
+        // Send 3 frames.
+        conn.on_data_request(&ctx, b"zero".to_vec());
+        conn.on_data_request(&ctx, b"one".to_vec());
+        conn.on_data_request(&ctx, b"two".to_vec());
+
+        // SREJ N(R)=1 → retransmit only frame 1.
+        let outputs = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Srej, 1, false));
+
+        let transmits: Vec<_> = outputs
+            .iter()
+            .filter(|o| matches!(o, Output::Transmit(_)))
+            .collect();
+        assert_eq!(transmits.len(), 1);
+        // Verify it's the right frame.
+        let Output::Transmit(frame) = transmits[0] else {
+            unreachable!()
+        };
+        assert_eq!(frame.info, b"one");
     }
 }
