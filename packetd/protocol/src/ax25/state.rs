@@ -368,9 +368,11 @@ pub struct LinkContext {
 // Helpers
 // ---------------------------------------------------------------------------
 
-/// Build a command U-frame addressed via a `LinkContext`.
-fn command_u(ctx: &LinkContext, kind: UnnumberedKind, poll: bool) -> Frame {
-    Frame::command_u(ctx.remote_id, ctx.local_id, kind, poll)
+/// Build a command U-frame with P=1 addressed via a `LinkContext`.
+///
+/// All state machine commands set P=1 (requesting a response with F=1).
+fn command_u(ctx: &LinkContext, kind: UnnumberedKind) -> Frame {
+    Frame::command_u(ctx.remote_id, ctx.local_id, kind, true)
 }
 
 #[allow(dead_code)] // Used by AwaitingConnection transitions.
@@ -394,7 +396,7 @@ impl Disconnected {
         self,
         ctx: &mut LinkContext,
     ) -> (AwaitingConnection, SmallVec<[Output; 4]>) {
-        let sabme = command_u(ctx, UnnumberedKind::Sabme, true);
+        let sabme = command_u(ctx, UnnumberedKind::Sabme);
         let outputs = smallvec![
             Output::Transmit(sabme),
             Output::Timer(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
@@ -471,6 +473,94 @@ fn accept_connection(
         }),
     ];
     (connected, outputs)
+}
+
+// ---------------------------------------------------------------------------
+// AwaitingConnection transitions (spec Appendix C4, states 1/5)
+// ---------------------------------------------------------------------------
+
+impl AwaitingConnection {
+    /// UA received — connection established.
+    pub fn on_ua(
+        self,
+        ctx: &mut LinkContext,
+        _frame: &Frame,
+    ) -> (Connected, SmallVec<[Output; 4]>) {
+        let reject_mode = match self.modulus {
+            Modulus::Mod128 => ctx.params.reject_mode,
+            Modulus::Mod8 => RejectMode::Rej,
+        };
+        ctx.params.modulus = self.modulus;
+        let connected = Connected::initial(self.modulus, reject_mode);
+        let outputs = smallvec![
+            Output::Timer(TimerControl::Stop(TimerId::T1)),
+            Output::Indication(Indication::ConnectConfirm),
+        ];
+        (connected, outputs)
+    }
+
+    /// DM received — v2.0 fallback (if Mod128) or give up (if Mod8).
+    pub fn on_dm(self, ctx: &mut LinkContext, _frame: &Frame) -> AwaitingConnectionDmResult {
+        match self.modulus {
+            Modulus::Mod128 => {
+                // Peer rejected SABME — fall back to SABM (v2.0).
+                let sabm = command_u(ctx, UnnumberedKind::Sabm);
+                let outputs = smallvec![
+                    Output::Transmit(sabm),
+                    Output::Timer(TimerControl::Restart(TimerId::T1, ctx.params.ack_timeout)),
+                ];
+                let next = AwaitingConnection {
+                    modulus: Modulus::Mod8,
+                    retry_count: 0,
+                };
+                AwaitingConnectionDmResult::Fallback(next, outputs)
+            }
+            Modulus::Mod8 => {
+                // Peer rejected SABM too — give up.
+                let outputs =
+                    smallvec![Output::Indication(Indication::Error { code: ErrorCode::G })];
+                AwaitingConnectionDmResult::Disconnected(Disconnected, outputs)
+            }
+        }
+    }
+
+    /// T1 expired — retry or give up.
+    pub fn on_t1_expired(self, ctx: &LinkContext) -> AwaitingConnectionT1Result {
+        if self.retry_count >= ctx.params.max_retries {
+            let outputs = smallvec![Output::Indication(Indication::Error { code: ErrorCode::G })];
+            return AwaitingConnectionT1Result::GiveUp(Disconnected, outputs);
+        }
+        let kind = match self.modulus {
+            Modulus::Mod128 => UnnumberedKind::Sabme,
+            Modulus::Mod8 => UnnumberedKind::Sabm,
+        };
+        let frame = command_u(ctx, kind);
+        let outputs = smallvec![
+            Output::Transmit(frame),
+            Output::Timer(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
+        ];
+        let next = AwaitingConnection {
+            modulus: self.modulus,
+            retry_count: self.retry_count + 1,
+        };
+        AwaitingConnectionT1Result::Retry(next, outputs)
+    }
+}
+
+/// Result of receiving DM in AwaitingConnection: either fallback or disconnect.
+pub enum AwaitingConnectionDmResult {
+    /// Fall back to v2.0: send SABM, stay in AwaitingConnection(Mod8).
+    Fallback(AwaitingConnection, SmallVec<[Output; 4]>),
+    /// Give up: peer rejected both SABME and SABM.
+    Disconnected(Disconnected, SmallVec<[Output; 4]>),
+}
+
+/// Result of T1 expiry in AwaitingConnection: retry or give up.
+pub enum AwaitingConnectionT1Result {
+    /// Retry: resend SABME/SABM, stay in AwaitingConnection.
+    Retry(AwaitingConnection, SmallVec<[Output; 4]>),
+    /// Give up: N2 retries exceeded.
+    GiveUp(Disconnected, SmallVec<[Output; 4]>),
 }
 
 // ---------------------------------------------------------------------------
@@ -813,6 +903,156 @@ mod tests {
                 kind: UnnumberedKind::Dm,
                 poll_final: true,
             }
+        );
+    }
+
+    // --- AwaitingConnection transitions ---
+
+    fn ua_frame() -> Frame {
+        inbound_u_frame(UnnumberedKind::Ua, true)
+    }
+
+    fn dm_frame() -> Frame {
+        inbound_u_frame(UnnumberedKind::Dm, true)
+    }
+
+    #[test]
+    fn awaiting_mod128_on_ua_connects() {
+        let mut ctx = test_ctx();
+        let state = AwaitingConnection {
+            modulus: Modulus::Mod128,
+            retry_count: 0,
+        };
+        let (connected, outputs) = state.on_ua(&mut ctx, &ua_frame());
+
+        assert_eq!(connected.modulus, Modulus::Mod128);
+        assert_eq!(connected.vs.value(), 0);
+        assert_eq!(connected.vr.value(), 0);
+        assert_eq!(ctx.params.modulus, Modulus::Mod128);
+
+        assert_eq!(outputs.len(), 2);
+        assert_eq!(outputs[0], Output::Timer(TimerControl::Stop(TimerId::T1)));
+        assert_eq!(outputs[1], Output::Indication(Indication::ConnectConfirm));
+    }
+
+    #[test]
+    fn awaiting_mod8_on_ua_connects() {
+        let mut ctx = test_ctx();
+        let state = AwaitingConnection {
+            modulus: Modulus::Mod8,
+            retry_count: 2,
+        };
+        let (connected, outputs) = state.on_ua(&mut ctx, &ua_frame());
+
+        assert_eq!(connected.modulus, Modulus::Mod8);
+        assert_eq!(connected.reject_mode, RejectMode::Rej);
+        assert_eq!(outputs.len(), 2);
+    }
+
+    #[test]
+    fn awaiting_mod128_on_dm_falls_back_to_sabm() {
+        let mut ctx = test_ctx();
+        let t1 = ctx.params.ack_timeout;
+        let state = AwaitingConnection {
+            modulus: Modulus::Mod128,
+            retry_count: 0,
+        };
+        let result = state.on_dm(&mut ctx, &dm_frame());
+
+        let AwaitingConnectionDmResult::Fallback(next, outputs) = result else {
+            panic!("expected Fallback");
+        };
+        assert_eq!(next.modulus, Modulus::Mod8);
+        assert_eq!(next.retry_count, 0);
+
+        assert_eq!(outputs.len(), 2);
+        // SABM P=1 (command)
+        let Output::Transmit(ref frame) = outputs[0] else {
+            panic!("expected Transmit");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Sabm,
+                poll_final: true,
+            }
+        );
+        assert_eq!(
+            outputs[1],
+            Output::Timer(TimerControl::Restart(TimerId::T1, t1))
+        );
+    }
+
+    #[test]
+    fn awaiting_mod8_on_dm_disconnects() {
+        let mut ctx = test_ctx();
+        let state = AwaitingConnection {
+            modulus: Modulus::Mod8,
+            retry_count: 0,
+        };
+        let result = state.on_dm(&mut ctx, &dm_frame());
+
+        let AwaitingConnectionDmResult::Disconnected(next, outputs) = result else {
+            panic!("expected Disconnected");
+        };
+        assert_eq!(next, Disconnected);
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(
+            outputs[0],
+            Output::Indication(Indication::Error { code: ErrorCode::G })
+        );
+    }
+
+    #[test]
+    fn awaiting_t1_retries_when_under_n2() {
+        let ctx = test_ctx();
+        let t1 = ctx.params.ack_timeout;
+        let state = AwaitingConnection {
+            modulus: Modulus::Mod128,
+            retry_count: 0,
+        };
+        let result = state.on_t1_expired(&ctx);
+
+        let AwaitingConnectionT1Result::Retry(next, outputs) = result else {
+            panic!("expected Retry");
+        };
+        assert_eq!(next.modulus, Modulus::Mod128);
+        assert_eq!(next.retry_count, 1);
+
+        assert_eq!(outputs.len(), 2);
+        let Output::Transmit(ref frame) = outputs[0] else {
+            panic!("expected Transmit");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Sabme,
+                poll_final: true,
+            }
+        );
+        assert_eq!(
+            outputs[1],
+            Output::Timer(TimerControl::Start(TimerId::T1, t1))
+        );
+    }
+
+    #[test]
+    fn awaiting_t1_gives_up_at_n2() {
+        let ctx = test_ctx();
+        let state = AwaitingConnection {
+            modulus: Modulus::Mod128,
+            retry_count: ctx.params.max_retries,
+        };
+        let result = state.on_t1_expired(&ctx);
+
+        let AwaitingConnectionT1Result::GiveUp(next, outputs) = result else {
+            panic!("expected GiveUp");
+        };
+        assert_eq!(next, Disconnected);
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(
+            outputs[0],
+            Output::Indication(Indication::Error { code: ErrorCode::G })
         );
     }
 }
