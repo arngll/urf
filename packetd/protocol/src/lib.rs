@@ -9,6 +9,7 @@ pub mod station;
 
 pub mod arngll;
 pub mod ax25;
+pub mod netrom;
 
 pub mod hamaddr;
 
