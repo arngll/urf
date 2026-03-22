@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use smallvec::{SmallVec, smallvec};
 
-use super::{Final, Frame, Modulus, Poll, Seq, UnnumberedKind};
+use super::{ControlField, Final, Frame, Modulus, Pid, Poll, Seq, SupervisoryKind, UnnumberedKind};
 use crate::station;
 
 // ---------------------------------------------------------------------------
@@ -267,6 +267,9 @@ pub struct Connected {
     pub(crate) pending_iframes: VecDeque<PendingIframe>,
 }
 
+// In-state operations use `&mut self` rather than consume-and-produce because
+// the state type does not change.  State-changing transitions (disc, sabm
+// received, t1 expiry) consume self and return the new state type.
 #[allow(dead_code)] // Methods used by tests and upcoming transition tasks.
 impl Connected {
     /// Initial Connected state: all sequences zero, all flags clear.
@@ -293,18 +296,87 @@ impl Connected {
     }
 
     /// Upper layer requests data transmission.  Returns `None` if the
-    /// send window is full (V(S) - V(A) >= k).
+    /// send window is full or the peer is busy.
     pub fn on_data_request(
         &mut self,
-        _ctx: &LinkContext,
-        _data: Vec<u8>,
+        ctx: &LinkContext,
+        data: Vec<u8>,
     ) -> Option<SmallVec<[Output; 4]>> {
-        todo!()
+        if self.peer_busy {
+            return None;
+        }
+        let outstanding = self.vs.distance_from(self.va);
+        if outstanding >= ctx.params.window_size {
+            return None;
+        }
+
+        let iframe = Frame::command_i(
+            ctx.remote_id,
+            ctx.local_id,
+            self.vs,
+            self.vr,
+            Poll::NoPoll,
+            Pid::NoLayer3,
+            &data,
+        );
+        self.pending_iframes
+            .push_back(PendingIframe { ns: self.vs, data });
+        self.vs = self.vs.next();
+        self.ack_pending = false;
+
+        let mut outputs: SmallVec<[Output; 4]> = smallvec![Output::Transmit(iframe)];
+        // Start T1 if this is the first outstanding frame.
+        if outstanding == 0 {
+            outputs.push(Output::Timer(TimerControl::Start(
+                TimerId::T1,
+                ctx.params.ack_timeout,
+            )));
+        }
+        Some(outputs)
     }
 
     /// Received an I-frame from the peer.
-    pub fn on_i_frame(&mut self, _ctx: &LinkContext, _frame: &Frame) -> SmallVec<[Output; 4]> {
-        todo!()
+    pub fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame) -> SmallVec<[Output; 4]> {
+        let mut outputs: SmallVec<[Output; 4]> = SmallVec::new();
+
+        // Extract sequence numbers from the I-frame control field.
+        let (ns, nr) = match frame.control {
+            ControlField::I { ns, nr, .. } => (ns, nr),
+            _ => return outputs, // Not an I-frame — ignore.
+        };
+
+        // Process N(R): acknowledge our frames up to N(R).
+        if nr.in_window(self.va, self.vs) {
+            self.va = nr;
+            self.retry_count = 0;
+        } else {
+            // N(R) sequence error — spec section 4.3.3.3.
+            outputs.push(Output::Indication(Indication::Error { code: ErrorCode::J }));
+            return outputs;
+        }
+
+        // Check N(S) against V(R).
+        if ns == self.vr {
+            // In sequence: deliver data, advance V(R).
+            outputs.push(Output::Indication(Indication::Data {
+                data: frame.info.clone(),
+            }));
+            self.vr = self.vr.next();
+            self.ack_pending = true;
+        } else if !self.reject_exception {
+            // Out of sequence and no REJ outstanding: send REJ.
+            self.reject_exception = true;
+            let rej = Frame::response_s(
+                ctx.remote_id,
+                ctx.local_id,
+                SupervisoryKind::Rej,
+                self.vr,
+                Final::NotFinal,
+            );
+            outputs.push(Output::Transmit(rej));
+        }
+
+        outputs
     }
 }
 
@@ -609,7 +681,7 @@ pub enum AwaitingReleaseT1Result {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{ControlField, UnnumberedKind};
+    use super::super::{ControlField, SupervisoryKind, UnnumberedKind};
     use super::*;
     use crate::station::WireId;
 
@@ -1152,5 +1224,167 @@ mod tests {
             outputs[0],
             Output::Indication(Indication::Error { code: ErrorCode::H })
         );
+    }
+
+    // --- Connected I-frame send/receive ---
+
+    fn inbound_i_frame(ns: u8, nr: u8, data: &[u8]) -> Frame {
+        Frame {
+            dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), true),
+            src: WireId::new(station::Id::try_from("N7LEM").unwrap(), false),
+            digipeaters: vec![],
+            control: ControlField::I {
+                ns: Seq::new(ns, Modulus::Mod8).unwrap(),
+                nr: Seq::new(nr, Modulus::Mod8).unwrap(),
+                poll: false,
+            },
+            pid: Some(super::super::Pid::NoLayer3),
+            info: data.to_vec(),
+        }
+    }
+
+    #[test]
+    fn connected_send_i_frame() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+        let outputs = conn.on_data_request(&ctx, b"hello".to_vec()).unwrap();
+
+        // I-frame: N(S)=0, N(R)=0, command, P=0
+        let Output::Transmit(ref frame) = outputs[0] else {
+            panic!("expected Transmit");
+        };
+        assert!(frame.dst.c_or_h); // command
+        assert!(!frame.src.c_or_h);
+        assert_eq!(
+            frame.control,
+            ControlField::I {
+                ns: Seq::new(0, Modulus::Mod8).unwrap(),
+                nr: Seq::new(0, Modulus::Mod8).unwrap(),
+                poll: false,
+            }
+        );
+        assert_eq!(frame.info, b"hello");
+    }
+
+    #[test]
+    fn connected_send_increments_vs() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+        conn.on_data_request(&ctx, b"first".to_vec());
+        assert_eq!(conn.vs.value(), 1);
+
+        conn.on_data_request(&ctx, b"second".to_vec());
+        assert_eq!(conn.vs.value(), 2);
+    }
+
+    #[test]
+    fn connected_send_starts_t1() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+        let outputs = conn.on_data_request(&ctx, b"data".to_vec()).unwrap();
+
+        assert!(
+            outputs
+                .iter()
+                .any(|o| matches!(o, Output::Timer(TimerControl::Start(TimerId::T1, _))))
+        );
+    }
+
+    #[test]
+    fn connected_send_window_full() {
+        let mut ctx = test_ctx();
+        ctx.params.window_size = 2;
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+
+        // Fill the window (2 frames).
+        assert!(conn.on_data_request(&ctx, b"one".to_vec()).is_some());
+        assert!(conn.on_data_request(&ctx, b"two".to_vec()).is_some());
+
+        // Window full — third send returns None.
+        assert!(conn.on_data_request(&ctx, b"three".to_vec()).is_none());
+    }
+
+    #[test]
+    fn connected_receive_i_frame() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+        let outputs = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"payload"));
+
+        // Data delivered to upper layer.
+        assert!(outputs.contains(&Output::Indication(Indication::Data {
+            data: b"payload".to_vec(),
+        })));
+
+        // V(R) incremented.
+        assert_eq!(conn.vr.value(), 1);
+    }
+
+    #[test]
+    fn connected_receive_out_of_sequence() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+
+        // Expect N(S)=0, receive N(S)=2 — out of sequence.
+        let outputs = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"skipped"));
+
+        // REJ sent with N(R)=V(R)=0.
+        let Output::Transmit(frame) = outputs
+            .iter()
+            .find(|o| matches!(o, Output::Transmit(_)))
+            .unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::S {
+                kind: SupervisoryKind::Rej,
+                nr: Seq::new(0, Modulus::Mod8).unwrap(),
+                poll_final: false,
+            }
+        );
+
+        // V(R) unchanged.
+        assert_eq!(conn.vr.value(), 0);
+
+        // No data delivered.
+        assert!(
+            !outputs
+                .iter()
+                .any(|o| matches!(o, Output::Indication(Indication::Data { .. })))
+        );
+    }
+
+    #[test]
+    fn connected_receive_updates_va() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+
+        // Send two frames so V(S)=2.
+        conn.on_data_request(&ctx, b"a".to_vec());
+        conn.on_data_request(&ctx, b"b".to_vec());
+        assert_eq!(conn.vs.value(), 2);
+        assert_eq!(conn.va.value(), 0);
+
+        // Receive I-frame with N(R)=2 — peer acks both our frames.
+        conn.on_i_frame(&ctx, &inbound_i_frame(0, 2, b"reply"));
+        assert_eq!(conn.va.value(), 2);
+    }
+
+    #[test]
+    fn connected_receive_invalid_nr() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+
+        // V(S)=0, V(A)=0. N(R)=5 is outside [0, 0] → error J.
+        let outputs = conn.on_i_frame(&ctx, &inbound_i_frame(0, 5, b"bad_nr"));
+
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(
+            outputs[0],
+            Output::Indication(Indication::Error { code: ErrorCode::J })
+        );
+        // V(A) unchanged.
+        assert_eq!(conn.va.value(), 0);
     }
 }

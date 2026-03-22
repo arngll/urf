@@ -159,12 +159,21 @@ impl Seq {
         }
     }
 
+    /// Modular distance from `other` to `self`: `(self - other) mod m`.
+    pub fn distance_from(self, other: Seq) -> u8 {
+        debug_assert_eq!(self.modulus, other.modulus);
+        let m = self.modulus.value();
+        (self.value + m - other.value) % m
+    }
+
     /// Check whether `self` (as N(R)) satisfies `va <= self <= vs` in
     /// modular sequence space.
     ///
     /// This is the validity check for received N(R) values per AX.25
     /// section 4.3.3.3: "V(A) <= N(R) <= V(S)".
     pub fn in_window(self, va: Seq, vs: Seq) -> bool {
+        debug_assert_eq!(self.modulus, va.modulus);
+        debug_assert_eq!(self.modulus, vs.modulus);
         let m = self.modulus.value() as u16;
         let nr = self.value as u16;
         let a = va.value as u16;
@@ -695,6 +704,52 @@ impl Frame {
         match self.control {
             ControlField::I { poll, .. } => poll,
             ControlField::S { poll_final, .. } | ControlField::U { poll_final, .. } => poll_final,
+        }
+    }
+
+    /// Build a command I-frame (dst C=1, src C=0).
+    pub fn command_i(
+        dst: station::Id,
+        src: station::Id,
+        ns: Seq,
+        nr: Seq,
+        poll: Poll,
+        pid: Pid,
+        info: &[u8],
+    ) -> Self {
+        Self {
+            dst: WireId::new(dst, true),
+            src: WireId::new(src, false),
+            digipeaters: vec![],
+            control: ControlField::I {
+                ns,
+                nr,
+                poll: poll.is_set(),
+            },
+            pid: Some(pid),
+            info: info.to_vec(),
+        }
+    }
+
+    /// Build a response S-frame (dst C=0, src C=1).
+    pub fn response_s(
+        dst: station::Id,
+        src: station::Id,
+        kind: SupervisoryKind,
+        nr: Seq,
+        final_bit: Final,
+    ) -> Self {
+        Self {
+            dst: WireId::new(dst, false),
+            src: WireId::new(src, true),
+            digipeaters: vec![],
+            control: ControlField::S {
+                kind,
+                nr,
+                poll_final: final_bit.is_set(),
+            },
+            pid: None,
+            info: Vec::new(),
         }
     }
 }
