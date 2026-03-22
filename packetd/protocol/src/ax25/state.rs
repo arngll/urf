@@ -13,43 +13,8 @@ use std::time::Duration;
 
 use smallvec::{SmallVec, smallvec};
 
-use super::{Frame, Seq, UnnumberedKind};
+use super::{Frame, Modulus, Seq, UnnumberedKind};
 use crate::station;
-
-// ---------------------------------------------------------------------------
-// Modulus
-// ---------------------------------------------------------------------------
-
-/// The operational modulus of an AX.25 link.
-///
-/// Determines sequence number range and control field encoding:
-/// - `Mod8`: 3-bit sequence numbers (0–7), single-byte control field (v2.0).
-/// - `Mod128`: 7-bit sequence numbers (0–127), two-byte control field (v2.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Modulus {
-    /// Modulo-8 operation (AX.25 v2.0).
-    Mod8,
-    /// Modulo-128 operation (AX.25 v2.2).
-    Mod128,
-}
-
-impl Modulus {
-    /// The numeric modulus value: 8 or 128.
-    pub fn value(self) -> u8 {
-        match self {
-            Self::Mod8 => 8,
-            Self::Mod128 => 128,
-        }
-    }
-
-    /// Maximum window size for this modulus: 7 or 127.
-    pub fn max_window(self) -> u8 {
-        match self {
-            Self::Mod8 => 7,
-            Self::Mod128 => 127,
-        }
-    }
-}
 
 // ---------------------------------------------------------------------------
 // RejectMode
@@ -633,28 +598,6 @@ mod tests {
     use super::super::{ControlField, UnnumberedKind};
     use super::*;
     use crate::station::WireId;
-
-    // --- Modulus ---
-
-    #[test]
-    fn modulus_mod8_value_is_8() {
-        assert_eq!(Modulus::Mod8.value(), 8);
-    }
-
-    #[test]
-    fn modulus_mod128_value_is_128() {
-        assert_eq!(Modulus::Mod128.value(), 128);
-    }
-
-    #[test]
-    fn modulus_mod8_max_window_is_7() {
-        assert_eq!(Modulus::Mod8.max_window(), 7);
-    }
-
-    #[test]
-    fn modulus_mod128_max_window_is_127() {
-        assert_eq!(Modulus::Mod128.max_window(), 127);
-    }
 
     // --- NegotiatedParams v2.0 defaults ---
 

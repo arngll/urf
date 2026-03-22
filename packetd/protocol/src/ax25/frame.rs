@@ -40,6 +40,45 @@ impl std::error::Error for ControlDecodeError {}
 // Seq
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Modulus
+// ---------------------------------------------------------------------------
+
+/// The operational modulus of an AX.25 link.
+///
+/// Determines sequence number range and control field encoding:
+/// - `Mod8`: 3-bit sequence numbers (0–7), single-byte control field (v2.0).
+/// - `Mod128`: 7-bit sequence numbers (0–127), two-byte control field (v2.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Modulus {
+    /// Modulo-8 operation (AX.25 v2.0).
+    Mod8,
+    /// Modulo-128 operation (AX.25 v2.2).
+    Mod128,
+}
+
+impl Modulus {
+    /// The numeric modulus value: 8 or 128.
+    pub fn value(self) -> u8 {
+        match self {
+            Self::Mod8 => 8,
+            Self::Mod128 => 128,
+        }
+    }
+
+    /// Maximum window size for this modulus: 7 or 127.
+    pub fn max_window(self) -> u8 {
+        match self {
+            Self::Mod8 => 7,
+            Self::Mod128 => 127,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Seq
+// ---------------------------------------------------------------------------
+
 /// An AX.25 sequence number, validated for a specific modulus.
 ///
 /// Mod-8: 3-bit value (0–7), used in single-byte control fields.
@@ -61,6 +100,27 @@ impl Seq {
     /// The raw numeric value.
     pub fn value(self) -> u8 {
         self.0
+    }
+
+    /// Increment by 1, wrapping at the modulus.
+    pub fn next(self, modulus: Modulus) -> Self {
+        Self((self.0 + 1) % modulus.value())
+    }
+
+    /// Check whether `self` (as N(R)) satisfies `va <= self <= vs` in
+    /// modular sequence space.
+    ///
+    /// This is the validity check for received N(R) values per AX.25
+    /// section 4.3.3.3: "V(A) <= N(R) <= V(S)".
+    pub fn in_window(self, va: Seq, vs: Seq, modulus: Modulus) -> bool {
+        let m = modulus.value() as u16;
+        let nr = self.0 as u16;
+        let a = va.0 as u16;
+        let s = vs.0 as u16;
+        // Normalize to va=0 so the comparison becomes 0 <= nr' <= vs'.
+        let nr_norm = (nr + m - a) % m;
+        let vs_norm = (s + m - a) % m;
+        nr_norm <= vs_norm
     }
 }
 
@@ -1253,5 +1313,72 @@ mod tests {
     fn roundtrip_rr() {
         let frame = Frame::parse(&RR_FRAME).unwrap();
         assert_eq!(frame.encode(), RR_FRAME);
+    }
+
+    // --- Seq arithmetic ---
+
+    #[test]
+    fn seq_next_mod8_wraps() {
+        assert_eq!(Seq(7).next(Modulus::Mod8), Seq(0));
+    }
+
+    #[test]
+    fn seq_next_mod8_increments() {
+        assert_eq!(Seq(3).next(Modulus::Mod8), Seq(4));
+    }
+
+    #[test]
+    fn seq_next_mod128_wraps() {
+        assert_eq!(Seq(127).next(Modulus::Mod128), Seq(0));
+    }
+
+    #[test]
+    fn seq_in_window_simple() {
+        // va=2, vs=5: N(R) in {2,3,4,5} are valid.
+        assert!(Seq(2).in_window(Seq(2), Seq(5), Modulus::Mod8));
+        assert!(Seq(3).in_window(Seq(2), Seq(5), Modulus::Mod8));
+        assert!(Seq(5).in_window(Seq(2), Seq(5), Modulus::Mod8));
+        assert!(!Seq(6).in_window(Seq(2), Seq(5), Modulus::Mod8));
+        assert!(!Seq(1).in_window(Seq(2), Seq(5), Modulus::Mod8));
+    }
+
+    #[test]
+    fn seq_in_window_wrapping() {
+        // va=6, vs=2 (wrapped): valid N(R) = {6,7,0,1,2}.
+        assert!(Seq(6).in_window(Seq(6), Seq(2), Modulus::Mod8));
+        assert!(Seq(7).in_window(Seq(6), Seq(2), Modulus::Mod8));
+        assert!(Seq(0).in_window(Seq(6), Seq(2), Modulus::Mod8));
+        assert!(Seq(2).in_window(Seq(6), Seq(2), Modulus::Mod8));
+        assert!(!Seq(3).in_window(Seq(6), Seq(2), Modulus::Mod8));
+        assert!(!Seq(5).in_window(Seq(6), Seq(2), Modulus::Mod8));
+    }
+
+    #[test]
+    fn seq_in_window_equal() {
+        // va == vs: only N(R) == va is valid (empty window).
+        assert!(Seq(3).in_window(Seq(3), Seq(3), Modulus::Mod8));
+        assert!(!Seq(4).in_window(Seq(3), Seq(3), Modulus::Mod8));
+    }
+
+    // --- Modulus ---
+
+    #[test]
+    fn modulus_mod8_value_is_8() {
+        assert_eq!(Modulus::Mod8.value(), 8);
+    }
+
+    #[test]
+    fn modulus_mod128_value_is_128() {
+        assert_eq!(Modulus::Mod128.value(), 128);
+    }
+
+    #[test]
+    fn modulus_mod8_max_window_is_7() {
+        assert_eq!(Modulus::Mod8.max_window(), 7);
+    }
+
+    #[test]
+    fn modulus_mod128_max_window_is_127() {
+        assert_eq!(Modulus::Mod128.max_window(), 127);
     }
 }
