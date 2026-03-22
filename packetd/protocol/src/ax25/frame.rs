@@ -741,7 +741,14 @@ impl Frame {
             out.extend_from_slice(&digi.encode(i + 1 == self.digipeaters.len()));
         }
 
-        out.push(self.control.encode_mod8());
+        match self.control {
+            ControlField::I { ns, .. } | ControlField::S { nr: ns, .. }
+                if ns.modulus() == Modulus::Mod128 =>
+            {
+                out.extend_from_slice(&self.control.encode_mod128());
+            }
+            _ => out.push(self.control.encode_mod8()),
+        }
         if let Some(pid) = self.pid {
             out.push(pid.to_byte());
         }
@@ -813,6 +820,7 @@ impl Frame {
         pid: Pid,
         info: &[u8],
     ) -> Self {
+        debug_assert_eq!(ns.modulus(), nr.modulus());
         Self {
             dst: WireId::new(dst, true),
             src: WireId::new(src, false),
