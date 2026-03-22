@@ -1,27 +1,32 @@
-//! AX.25 control field and protocol-identifier types.
+//! AX.25 frame types: full-frame parsing/encoding and field types.
 //!
-//! `ControlField` models the three AX.25 frame classes (I, S, U) parsed from
-//! a single byte (mod-8) or two bytes (mod-128, future).  `Pid` models the
-//! protocol-identifier octet carried in I and UI frames.
+//! `Frame` parses raw bytes (after HDLC deframing and FCS verification) into
+//! structured fields: address chain, control, optional PID, optional info.
+//! `ControlField` models the three frame classes (I, S, U) from one byte
+//! (mod-8) or two (mod-128, future).  `Pid` models the protocol-identifier.
 //!
-//! All decoding follows AX.25 v2.2 spec figures 4.1a/4.1b (control field
-//! formats), figure 4.4 (U frame control-field encodings), and figure 3.2
-//! (PID definitions).  Bit 0 is the LSB — the first bit transmitted.
+//! All decoding follows AX.25 v2.2 spec sections 3.12 (address field),
+//! figures 4.1a/4.1b (control field), figure 4.4 (U frame encodings),
+//! and figure 3.2 (PID definitions).  Bit 0 is the LSB — first bit transmitted.
+//!
+//! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
 use std::fmt;
 
+use crate::station::{self, WireId};
+
 // ---------------------------------------------------------------------------
-// DecodeError
+// ControlDecodeError
 // ---------------------------------------------------------------------------
 
 /// Error returned when a byte cannot be decoded as a valid `ControlField`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DecodeError {
+pub enum ControlDecodeError {
     /// The M-bits in a U frame do not match any known frame type.
     UnknownUFrame(u8),
 }
 
-impl fmt::Display for DecodeError {
+impl fmt::Display for ControlDecodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnknownUFrame(b) => write!(f, "unknown U-frame control byte: 0x{b:02X}"),
@@ -29,7 +34,7 @@ impl fmt::Display for DecodeError {
     }
 }
 
-impl std::error::Error for DecodeError {}
+impl std::error::Error for ControlDecodeError {}
 
 // ---------------------------------------------------------------------------
 // SupervisoryKind
@@ -123,7 +128,7 @@ const U_TYPE_MASK: u8 = 0b1110_1111;
 
 impl ControlField {
     /// Decode a single byte as a mod-8 control field.
-    pub fn decode_mod8(byte: u8) -> Result<Self, DecodeError> {
+    pub fn decode_mod8(byte: u8) -> Result<Self, ControlDecodeError> {
         if byte & 0x01 == 0 {
             // I frame: bit 0 = 0.
             let ns = (byte >> 1) & 0b111;
@@ -161,7 +166,7 @@ impl ControlField {
                 0x03 => UnnumberedKind::Ui,
                 0xAF => UnnumberedKind::Xid,
                 0xE3 => UnnumberedKind::Test,
-                _ => return Err(DecodeError::UnknownUFrame(byte)),
+                _ => return Err(ControlDecodeError::UnknownUFrame(byte)),
             };
             Ok(ControlField::U { kind, poll_final })
         }
@@ -292,6 +297,199 @@ impl Pid {
             Pid::NoLayer3 => 0xF0,
             Pid::Escape => 0xFF,
             Pid::Other(b) => b,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Error
+// ---------------------------------------------------------------------------
+
+/// Error returned when raw bytes cannot be parsed as an AX.25 frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    /// Frame is too short to contain the minimum address + control fields
+    /// (14 address bytes + 1 control byte = 15).
+    TooShort(usize),
+    /// An address subfield could not be decoded.
+    Address(station::DecodeError),
+    /// The extension bit was never set — the address chain has no terminator.
+    UnterminatedAddressChain,
+    /// The control field byte could not be decoded.
+    Control(ControlDecodeError),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooShort(n) => write!(f, "frame too short: {n} bytes (minimum 15)"),
+            Self::Address(e) => write!(f, "address decode error: {e}"),
+            Self::UnterminatedAddressChain => {
+                f.write_str("address chain has no extension-bit terminator")
+            }
+            Self::Control(e) => write!(f, "control field error: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Address(e) => Some(e),
+            Self::Control(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<station::DecodeError> for Error {
+    fn from(e: station::DecodeError) -> Self {
+        Self::Address(e)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CommandResponse
+// ---------------------------------------------------------------------------
+
+/// Command/response classification derived from the C bits in the destination
+/// and source address subfields (AX.25 v2.2 section 6.1.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandResponse {
+    /// Destination C=1, Source C=0: a command frame.
+    Command,
+    /// Destination C=0, Source C=1: a response frame.
+    Response,
+    /// Both C bits have the same value: pre-v2.0 or old-version compatibility.
+    OldVersion,
+}
+
+// ---------------------------------------------------------------------------
+// Frame
+// ---------------------------------------------------------------------------
+
+/// A parsed AX.25 frame.
+///
+/// Destination and source are `WireId` values; zero or more digipeater
+/// entries follow.  The `control` field identifies the frame class (I/S/U),
+/// and I and UI frames carry a `Pid` and optional info payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    /// Destination address subfield.
+    pub(crate) dst: WireId,
+    /// Source address subfield.
+    pub(crate) src: WireId,
+    /// Digipeater address subfields (0–8 per spec, but we accept any count).
+    pub(crate) digipeaters: Vec<WireId>,
+    /// Control field (I, S, or U).
+    pub(crate) control: ControlField,
+    /// Protocol identifier (present for I and UI frames).
+    pub(crate) pid: Option<Pid>,
+    /// Information field (may be empty).
+    pub(crate) info: Vec<u8>,
+}
+
+impl Frame {
+    /// Parse raw bytes (after HDLC deframing) into a `Frame`.
+    ///
+    /// The input must contain at least 15 bytes (14 address + 1 control).
+    /// Address subfields are 7 bytes each; the chain ends when the extension
+    /// bit (bit 0 of byte 6 in a subfield) is 1.
+    pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() < 15 {
+            return Err(Error::TooShort(bytes.len()));
+        }
+
+        // Destination and source are always the first two 7-byte subfields.
+        let (dst, dst_ext) = WireId::decode(bytes[0..7].try_into().unwrap())?;
+        if dst_ext {
+            // Extension bit set on destination — no source address present.
+            return Err(Error::TooShort(bytes.len()));
+        }
+        let (src, src_ext) = WireId::decode(bytes[7..14].try_into().unwrap())?;
+
+        // Digipeaters follow the source, if any.
+        let mut pos = 14;
+        let mut digipeaters = Vec::new();
+        if !src_ext {
+            loop {
+                if pos + 7 > bytes.len() {
+                    return Err(Error::UnterminatedAddressChain);
+                }
+                let (digi, ext) = WireId::decode(bytes[pos..pos + 7].try_into().unwrap())?;
+                digipeaters.push(digi);
+                pos += 7;
+                if ext {
+                    break;
+                }
+            }
+        }
+
+        if pos >= bytes.len() {
+            return Err(Error::TooShort(bytes.len()));
+        }
+        let control = ControlField::decode_mod8(bytes[pos]).map_err(Error::Control)?;
+        pos += 1;
+
+        let has_pid = matches!(
+            control,
+            ControlField::I { .. }
+                | ControlField::U {
+                    kind: UnnumberedKind::Ui,
+                    ..
+                }
+        );
+        let pid = if has_pid && pos < bytes.len() {
+            let p = Pid::from_byte(bytes[pos]);
+            pos += 1;
+            Some(p)
+        } else {
+            None
+        };
+
+        let info = if pos < bytes.len() {
+            bytes[pos..].to_vec()
+        } else {
+            Vec::new()
+        };
+
+        Ok(Frame {
+            dst,
+            src,
+            digipeaters,
+            control,
+            pid,
+            info,
+        })
+    }
+
+    /// Encode the frame back to bytes.
+    pub fn encode(&self) -> Vec<u8> {
+        let n_addrs = 2 + self.digipeaters.len();
+        let mut out = Vec::with_capacity(n_addrs * 7 + 1 + 1 + self.info.len());
+
+        out.extend_from_slice(&self.dst.encode(false));
+        out.extend_from_slice(&self.src.encode(self.digipeaters.is_empty()));
+        for (i, digi) in self.digipeaters.iter().enumerate() {
+            out.extend_from_slice(&digi.encode(i + 1 == self.digipeaters.len()));
+        }
+
+        out.push(self.control.encode_mod8());
+        if let Some(pid) = self.pid {
+            out.push(pid.to_byte());
+        }
+        out.extend_from_slice(&self.info);
+
+        out
+    }
+
+    /// Derive the command/response classification from the C bits of the
+    /// destination and source address subfields.
+    pub fn command_response(&self) -> CommandResponse {
+        match (self.dst.c, self.src.c) {
+            (true, false) => CommandResponse::Command,
+            (false, true) => CommandResponse::Response,
+            _ => CommandResponse::OldVersion,
         }
     }
 }
@@ -745,5 +943,226 @@ mod tests {
             assert_eq!(Pid::from_byte(byte), expected, "decode 0x{byte:02X}");
             assert_eq!(expected.to_byte(), byte, "encode 0x{byte:02X}");
         }
+    }
+
+    // =========================================================================
+    // Frame tests — spec vectors from AX.25 v2.2 figures 3.4 and 3.8
+    // =========================================================================
+
+    // Wire encoding (verified by passing WireId tests in station.rs):
+    //   NJ7P-0 dest (C=1, ext=0): 9C 94 6E A0 40 40 E0
+    //   N7LEM-0 src  (C=0, ext=1): 9C 6E 98 8A 9A 40 61
+
+    // Figure 3.4: N7LEM → NJ7P, I frame, N(S)=7, N(R)=1, P=1, PID=F0, no info.
+    // Wire: dest(7) + src(7) + control(1) + PID(1) = 16 bytes.
+    const FIG34: [u8; 16] = [
+        0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xE0, // dest NJ7P-0, C=1, ext=0
+        0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x61, // src  N7LEM-0, C=0, ext=1
+        0x3E, // control: I, N(S)=7, N(R)=1, P=1
+        0xF0, // PID: No Layer 3
+    ];
+
+    // Figure 3.8: same frame with digipeater N7OO-1 (H=1).
+    // Source ext bit changes to 0 (not last); digi has ext=1 (last).
+    // N7OO-1 digi (H=1, reserved=11, SSID=1, ext=1):
+    //   'N'<<1=9C '7'<<1=6E 'O'<<1=9E 'O'<<1=9E ' '<<1=40 ' '<<1=40
+    //   SSID byte: H=1 | reserved=11 | SSID=0001 | ext=1 = 0xE3
+    const FIG38: [u8; 23] = [
+        0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xE0, // dest NJ7P-0, C=1, ext=0
+        0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x60, // src  N7LEM-0, C=0, ext=0
+        0x9C, 0x6E, 0x9E, 0x9E, 0x40, 0x40, 0xE3, // digi N7OO-1, H=1, ext=1
+        0x3E, // control: I, N(S)=7, N(R)=1, P=1
+        0xF0, // PID: No Layer 3
+    ];
+
+    // --- Frame::parse ---
+
+    #[test]
+    fn parse_fig34_no_digi() {
+        let frame = Frame::parse(&FIG34).unwrap();
+        assert_eq!(frame.dst.id, station::Id::try_from("NJ7P").unwrap());
+        assert_eq!(frame.src.id, station::Id::try_from("N7LEM").unwrap());
+        assert!(frame.digipeaters.is_empty());
+        assert_eq!(
+            frame.control,
+            ControlField::I {
+                ns: 7,
+                nr: 1,
+                poll: true,
+            }
+        );
+        assert_eq!(frame.pid, Some(Pid::NoLayer3));
+        assert!(frame.info.is_empty());
+    }
+
+    #[test]
+    fn parse_fig34_c_bits() {
+        let frame = Frame::parse(&FIG34).unwrap();
+        assert!(frame.dst.c, "destination C bit must be 1");
+        assert!(!frame.src.c, "source C bit must be 0");
+    }
+
+    #[test]
+    fn parse_fig34_command_response() {
+        let frame = Frame::parse(&FIG34).unwrap();
+        assert_eq!(frame.command_response(), CommandResponse::Command);
+    }
+
+    #[test]
+    fn parse_fig38_with_digi() {
+        let frame = Frame::parse(&FIG38).unwrap();
+        assert_eq!(frame.dst.id, station::Id::try_from("NJ7P").unwrap());
+        assert_eq!(frame.src.id, station::Id::try_from("N7LEM").unwrap());
+        assert_eq!(frame.digipeaters.len(), 1);
+        assert_eq!(
+            frame.digipeaters[0].id,
+            station::Id::try_from("N7OO-1").unwrap()
+        );
+        assert!(frame.digipeaters[0].h, "digipeater H bit must be set");
+        assert_eq!(
+            frame.control,
+            ControlField::I {
+                ns: 7,
+                nr: 1,
+                poll: true,
+            }
+        );
+        assert_eq!(frame.pid, Some(Pid::NoLayer3));
+        assert!(frame.info.is_empty());
+    }
+
+    // --- Frame::encode roundtrip ---
+
+    #[test]
+    fn roundtrip_fig34() {
+        let frame = Frame::parse(&FIG34).unwrap();
+        assert_eq!(frame.encode(), FIG34);
+    }
+
+    #[test]
+    fn roundtrip_fig38() {
+        let frame = Frame::parse(&FIG38).unwrap();
+        assert_eq!(frame.encode(), FIG38);
+    }
+
+    // --- SABM frame (U frame, no PID, no info, minimum 15 bytes) ---
+
+    const SABM_FRAME: [u8; 15] = [
+        0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xE0, // dest NJ7P-0, C=1, ext=0
+        0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x61, // src  N7LEM-0, C=0, ext=1
+        0x3F, // control: SABM, P=1
+    ];
+
+    #[test]
+    fn parse_sabm_no_pid_no_info() {
+        let frame = Frame::parse(&SABM_FRAME).unwrap();
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Sabm,
+                poll_final: true,
+            }
+        );
+        assert_eq!(frame.pid, None);
+        assert!(frame.info.is_empty());
+    }
+
+    #[test]
+    fn roundtrip_sabm() {
+        let frame = Frame::parse(&SABM_FRAME).unwrap();
+        assert_eq!(frame.encode(), SABM_FRAME);
+    }
+
+    // --- UI frame with info payload ---
+
+    const UI_HELLO: [u8; 21] = [
+        0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xE0, // dest NJ7P-0, C=1, ext=0
+        0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x61, // src  N7LEM-0, C=0, ext=1
+        0x03, // control: UI, P/F=0
+        0xF0, // PID: No L3
+        b'H', b'e', b'l', b'l', b'o',
+    ];
+
+    #[test]
+    fn parse_ui_with_info() {
+        let frame = Frame::parse(&UI_HELLO).unwrap();
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Ui,
+                poll_final: false,
+            }
+        );
+        assert_eq!(frame.pid, Some(Pid::NoLayer3));
+        assert_eq!(frame.info, b"Hello");
+    }
+
+    #[test]
+    fn roundtrip_ui_hello() {
+        let frame = Frame::parse(&UI_HELLO).unwrap();
+        assert_eq!(frame.encode(), UI_HELLO);
+    }
+
+    // --- CommandResponse ---
+
+    #[test]
+    fn command_response_response() {
+        // Swap C bits: dst.C=0, src.C=1 → Response.
+        let mut bytes = FIG34;
+        bytes[6] = 0x60; // dest SSID byte: C=0, reserved=11, SSID=0, ext=0
+        bytes[13] = 0xE1; // src SSID byte: C=1, reserved=11, SSID=0, ext=1
+        let frame = Frame::parse(&bytes).unwrap();
+        assert_eq!(frame.command_response(), CommandResponse::Response);
+    }
+
+    #[test]
+    fn command_response_old_version() {
+        // Both C=0 → OldVersion.
+        let mut bytes = FIG34;
+        bytes[6] = 0x60; // dest C=0
+        bytes[13] = 0x61; // src C=0
+        let frame = Frame::parse(&bytes).unwrap();
+        assert_eq!(frame.command_response(), CommandResponse::OldVersion);
+    }
+
+    // --- Error cases ---
+
+    #[test]
+    fn parse_too_short() {
+        assert_eq!(Frame::parse(&[0u8; 14]), Err(Error::TooShort(14)));
+    }
+
+    #[test]
+    fn parse_empty() {
+        assert_eq!(Frame::parse(&[]), Err(Error::TooShort(0)));
+    }
+
+    // --- S frame (no PID, no info) ---
+
+    const RR_FRAME: [u8; 15] = [
+        0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xE0, // dest NJ7P-0, C=1, ext=0
+        0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x61, // src  N7LEM-0, C=0, ext=1
+        0x01, // control: S/RR, N(R)=0, P/F=0
+    ];
+
+    #[test]
+    fn parse_s_frame_no_pid() {
+        let frame = Frame::parse(&RR_FRAME).unwrap();
+        assert_eq!(
+            frame.control,
+            ControlField::S {
+                kind: SupervisoryKind::Rr,
+                nr: 0,
+                poll_final: false,
+            }
+        );
+        assert_eq!(frame.pid, None, "S frames must not have PID");
+        assert!(frame.info.is_empty());
+    }
+
+    #[test]
+    fn roundtrip_rr() {
+        let frame = Frame::parse(&RR_FRAME).unwrap();
+        assert_eq!(frame.encode(), RR_FRAME);
     }
 }

@@ -5,4 +5,7 @@
 //! assembly, and digipeating logic.
 
 pub mod frame;
-pub use frame::{ControlField, DecodeError, Pid, SupervisoryKind, UnnumberedKind};
+pub use frame::{
+    CommandResponse, ControlDecodeError, ControlField, Error, Frame, Pid, SupervisoryKind,
+    UnnumberedKind,
+};
