@@ -165,10 +165,25 @@ digipeaters as direct fields:
   `c` fields of destination and source, not stored separately.
   Encodes/decodes the HDLC extension bit chain per AX.25 sections
   3.12.1-3.12.5.
+- **`Modulus`** — `Mod8` or `Mod128`.  Determines sequence number range,
+  control field encoding width, and maximum window size.
+- **`Seq`** — sequence number composed with its `Modulus` at construction
+  time.  Carries `value: u8` and `modulus: Modulus`.  Provides `next()`
+  (wrapping increment), `distance_from()` (modular subtraction), and
+  `in_window(va, vs)` (modular range check for N(R) validation).
+- **`Poll`** / **`Final`** — domain enums for the P/F bit.  `Poll`
+  (`Poll` / `NoPoll`) is used in command frame constructors; `Final`
+  (`Final` / `NotFinal`) in response frame constructors.  Eliminates
+  bare booleans at the API boundary.
 - **`ControlField`** — enum over I/S/U frame types with their fields:
-  - `I { nr: u8, ns: u8, poll: bool }` (mod-8 or mod-128)
-  - `S { kind: SupervisoryKind, nr: u8, poll_final: bool }`
+  - `I { ns: Seq, nr: Seq, poll: bool }` (mod-8; mod-128 pending)
+  - `S { kind: SupervisoryKind, nr: Seq, poll_final: bool }`
   - `U { kind: UnnumberedKind, poll_final: bool }`
+- **Frame constructors** — `Frame::command_u`, `command_i`, `command_s`
+  accept `Poll`; `Frame::response_u`, `response_s` accept `Final`.
+  The P/F enums are collapsed to `bool` inside `ControlField` (wire
+  level) — the type safety lives at the construction API, not the
+  stored representation.
 - **`Pid`** — enum for protocol identifiers (0xCF = NET/ROM, 0xF0 = no
   L3, 0x08 = segment, etc.).
 - **`CommandResponse`** — derived from `c` fields of destination and
@@ -192,43 +207,39 @@ Each AX.25 state is a separate struct carrying only the data relevant
 to that state:
 
 ```rust
-/// No connection exists.  Carries no protocol state.
 pub struct Disconnected;
 
-/// SABME or SABM sent, awaiting UA or DM.
 pub struct AwaitingConnection {
-    pub modulus: Modulus,     // SABME → 128, SABM → 8
-    pub retry_count: u8,
+    modulus: Modulus,         // SABME → Mod128, SABM → Mod8
+    retry_count: u8,
 }
 
-/// DISC sent, awaiting UA or DM.
 pub struct AwaitingRelease {
-    pub retry_count: u8,
+    retry_count: u8,
 }
 
-/// Active data transfer.  Carries all sequence state.
 pub struct Connected {
-    pub vs: SeqNum,          // send state variable V(S)
-    pub vr: SeqNum,          // receive state variable V(R)
-    pub va: SeqNum,          // acknowledge state variable V(A)
-    pub modulus: Modulus,     // 8 or 128
-    pub reject_mode: RejectMode,
-    pub peer_busy: bool,
-    pub own_busy: bool,
-    pub ack_pending: bool,
-    pub reject_exception: bool,
-    pub srej_enabled: bool,
-    pub retry_count: u8,
-    pub iframe_queue: VecDeque<Vec<u8>>,
-    pub pending_iframes: VecDeque<PendingIframe>,
+    vs: Seq,                 // V(S): next N(S) to assign
+    vr: Seq,                 // V(R): next expected N(S)
+    va: Seq,                 // V(A): last acknowledged N(S)
+    modulus: Modulus,
+    reject_mode: RejectMode, // srej_enabled derived: reject_mode == Srej
+    peer_busy: bool,
+    own_busy: bool,
+    ack_pending: bool,
+    reject_exception: bool,
+    retry_count: u8,
+    pending_iframes: VecDeque<PendingIframe>,
 }
 
-/// Retransmission recovery.  Same data as Connected plus
-/// the recovery-specific flag.
 pub struct TimerRecovery {
-    pub inner: Connected,
+    inner: Connected,
 }
 ```
+
+`srej_enabled` is derived from `reject_mode` via a method, not stored
+as a separate field.  Fields are `pub(crate)` — the state machine API
+is the transition methods, not field access.
 
 `TimerRecovery` wraps `Connected` because they share nearly identical
 data and event handling.  Shared logic lives in methods on `Connected`
@@ -247,66 +258,67 @@ pub struct LinkContext {
 }
 
 pub struct NegotiatedParams {
-    pub modulus: Modulus,        // 8 or 128
-    pub window_size: u8,        // k: max outstanding I-frames
-    pub max_info_len: u16,      // N1: max I-field octets
-    pub ack_timeout: Duration,  // T1
-    pub resp_delay: Duration,   // T2
-    pub idle_timeout: Duration, // T3
-    pub max_retries: u8,        // N2
-    pub reject_mode: RejectMode,
+    modulus: Modulus,            // 8 or 128
+    window_size: u8,            // k: max outstanding I-frames
+    max_info_len: u16,          // N1: max I-field octets
+    ack_timeout: Duration,      // T1 (initial; adaptive T1 overrides)
+    resp_delay: Duration,       // T2
+    idle_timeout: Duration,     // T3
+    max_retries: u8,            // N2
+    reject_mode: RejectMode,
 }
 ```
 
 ##### Transition Pattern
 
-Each state type has methods for events it can receive.  Each method
-consumes `self` and returns `(NextState, outputs)`.  The specific
-`NextState` type in the return position documents exactly which
-transitions are possible:
+Two method patterns:
+
+**State-changing transitions** consume `self` and return
+`(NextState, SmallVec<[Output; 4]>)`.  The return type documents
+which state the transition leads to:
 
 ```rust
 impl Disconnected {
-    /// Upper layer requests connection.
     pub fn on_connect_request(self, ctx: &mut LinkContext)
         -> (AwaitingConnection, SmallVec<[Output; 4]>)
-
-    /// Peer sends SABM.
     pub fn on_sabm(self, ctx: &mut LinkContext, frame: &Frame)
-        -> (Connected, SmallVec<[Output; 4]>)
-
-    /// Peer sends SABME.
-    pub fn on_sabme(self, ctx: &mut LinkContext, frame: &Frame)
         -> (Connected, SmallVec<[Output; 4]>)
 }
 
 impl Connected {
-    /// Receive an I-frame — stay Connected.
-    pub fn on_i_frame(self, ctx: &mut LinkContext, frame: &Frame)
-        -> (Connected, SmallVec<[Output; 4]>)
-
-    /// T1 expires — enter timer recovery.
-    pub fn on_t1_expired(self, ctx: &mut LinkContext)
-        -> (TimerRecovery, SmallVec<[Output; 4]>)
-
-    /// Peer disconnects.
-    pub fn on_disc(self, ctx: &mut LinkContext, frame: &Frame)
+    pub fn on_disc(self, ctx: &LinkContext, frame: &Frame)
         -> (Disconnected, SmallVec<[Output; 4]>)
-
-    /// SABM(E) received while connected — link reset.
-    pub fn on_sabm_while_connected(self, ctx: &mut LinkContext, frame: &Frame)
-        -> (Connected, SmallVec<[Output; 4]>)
+    pub fn on_disconnect_request(self, ctx: &LinkContext)
+        -> (AwaitingRelease, SmallVec<[Output; 4]>)
 }
 ```
 
-For events where multiple next states are possible (e.g., a frame
-received in Connected could stay Connected or go to Disconnected if
-it's a DISC), either:
-- Separate methods per specific event (`on_disc`, `on_i_frame`), or
-- Return a state-specific enum when branching is truly dynamic.
+**In-state operations** use `&mut self` and return only outputs,
+because the state type does not change:
 
-The port thread dispatches to these typed methods after matching the
-incoming event against the current state via the `Link` enum.
+```rust
+impl Connected {
+    pub fn on_i_frame(&mut self, ctx: &LinkContext, frame: &Frame)
+        -> SmallVec<[Output; 4]>
+    pub fn on_s_frame(&mut self, ctx: &LinkContext, frame: &Frame)
+        -> SmallVec<[Output; 4]>
+    pub fn on_data_request(&mut self, ctx: &LinkContext, data: Vec<u8>)
+        -> Option<SmallVec<[Output; 4]>>
+}
+```
+
+**Branching transitions** (where multiple next states are possible)
+return a state-specific enum:
+
+```rust
+pub enum AwaitingConnectionDmResult {
+    Fallback(AwaitingConnection, SmallVec<[Output; 4]>),
+    Disconnected(Disconnected, SmallVec<[Output; 4]>),
+}
+```
+
+The `Link` enum in `ax25::link` dispatches events to these typed
+methods at runtime.
 
 ##### Runtime Dispatch Envelope
 
@@ -323,14 +335,32 @@ pub enum Link {
 }
 ```
 
-Each variant's handler matches the incoming event and calls the
-appropriate typed transition method, then wraps the result back into
-`Link`.  The `Link` enum lives in the protocol crate (`ax25::link`)
-alongside the typed states it wraps.  It is the thin runtime dispatch
-layer that bridges dynamic event handling with the compile-time type
-safety of the typestate transitions.  The daemon's port thread uses
-`Link::handle(ctx, event)` without needing to know which state the
-link is in.
+The `Link` enum lives in the protocol crate (`ax25::link`) alongside
+the typed states it wraps.  It dispatches via a single method:
+
+```rust
+pub enum Event {
+    ConnectRequest,
+    DisconnectRequest,
+    DataRequest(Vec<u8>),
+    FrameReceived(Frame),
+    T1Expired,
+}
+
+impl Link {
+    pub fn handle(self, ctx: &mut LinkContext, event: Event)
+        -> (Link, SmallVec<[Output; 4]>)
+}
+```
+
+`handle` matches on `(state, event)`, calls the appropriate typed
+transition method on the inner state, wraps the result back into
+`Link`, and returns it with the output actions.  The daemon's port
+thread uses this without needing to know which state the link is in.
+
+Unhandled (state, event) combinations return the state unchanged with
+empty outputs — the port thread does not need to enumerate all
+combinations.
 
 ##### Output Actions
 
@@ -372,6 +402,55 @@ Connection establishment flow:
 
 Per-link state: each data-link instance tracks its negotiated parameters
 independently.  Some peers may be v2.2, others v2.0 simultaneously.
+
+##### XID Parameter Negotiation (`ax25::xid`)
+
+XID frames carry operational parameters in ISO 8885 TLV encoding:
+FI (0x82) + GI (0x80) + 2-byte group length + PI/PL/PV tuples.
+
+`XidParams` captures the negotiable parameters:
+- Classes of Procedures (PI 0x02): balanced ABM, mod-128 capability
+- HDLC Optional Functions (PI 0x03): REJ, SREJ support
+- I-field length receive (PI 0x06): max info octets (in bits on wire)
+- Window size receive (PI 0x08): max outstanding I-frames
+- Ack timer (PI 0x09): T1 suggestion in milliseconds
+- Retries (PI 0x0A): N2
+
+`XidParams::negotiate(&self, peer)` produces `NegotiatedParams` using:
+- Sizes: min(ours, theirs) — honour receiver limits
+- Capabilities: intersection — both must support
+- Timer/retries: max — use the more conservative value
+
+##### Adaptive Timer Architecture
+
+**Layer 2 (AX.25 data link):**
+
+T1 is computed adaptively from measured round-trip time:
+`T1 = max(t1_min, 2 * RTT)` with linear backoff on retry.
+
+The T1 floor (`t1_min`) is derived from the physical link speed:
+`t1_min = frame_bits * 2 / baud_rate`, ensuring T1 never expires
+faster than a frame can physically round-trip.  The baud rate is
+implicit in the modulation type reported by Timberwolf's
+`ListChannels` (AFSK1200 → 1200, G3RUH9600 → 9600).
+
+RTT is measured from sending a frame with P=1 to receiving the
+response with F=1.  EWMA smoothing tracks the running estimate.
+
+**DCD-aware timer pausing:** When the channel is busy (DCD detected
+by Timberwolf), T1 and T3 countdown is paused.  The physical channel
+is occupied, so timeouts are not meaningful.  Timers resume on DCD
+clear.
+
+**T2 over-sampling:** T2 fires at 6–8x its nominal resolution for
+tighter RTT measurement and faster delayed-ack response.
+
+**Layer 4 (NET/ROM transport):**
+
+NET/ROM circuit sessions use Jacobson/Karels (RFC 6298) adaptive T1
+with RTTVAR tracking.  Binary exponential backoff: `2^min(retries, 4)`,
+capped at 600 seconds.  New sessions seed their initial SRTT from the
+destination node's known SRTT in the routing table.
 
 #### `ax25::digipeat`
 
@@ -629,7 +708,11 @@ loop {
                         send_to_modem(digi.encode());
                     }
                     if frame_is_for_us_ax25(&frame) {
-                        route_to_state_machine(frame);
+                        let key = (frame.src.id, our_id);
+                        let link = links.remove(&key).unwrap_or(Link::Disconnected(..));
+                        let (link, outputs) = link.handle(&mut ctx, Event::FrameReceived(frame));
+                        links.insert(key, link);
+                        process_outputs(outputs);
                     }
                 }
                 LinkFrame::Arngll(info, payload) => {
@@ -655,9 +738,10 @@ loop {
 }
 ```
 
-State machine dispatch (AX.25): the port thread matches on the `Link`
-enum, then calls the appropriate typed transition method on the inner
-state.  The result (new state + outputs) is wrapped back into `Link`
+State machine dispatch (AX.25): the port thread calls
+`link.handle(&mut ctx, Event::FrameReceived(frame))`.  The `Link`
+enum matches the current state against the frame type and dispatches
+to the appropriate typed transition.  The result (new `Link` + outputs)
 and stored.
 
 #### `router`
