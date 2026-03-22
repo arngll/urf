@@ -6,6 +6,6 @@
 
 pub mod frame;
 pub use frame::{
-    CommandResponse, ControlDecodeError, ControlField, Error, Frame, Pid, SupervisoryKind,
+    CommandResponse, ControlDecodeError, ControlField, Error, Frame, Pid, Seq, SupervisoryKind,
     UnnumberedKind,
 };

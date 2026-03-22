@@ -37,6 +37,40 @@ impl fmt::Display for ControlDecodeError {
 impl std::error::Error for ControlDecodeError {}
 
 // ---------------------------------------------------------------------------
+// Seq
+// ---------------------------------------------------------------------------
+
+/// An AX.25 sequence number, validated for a specific modulus.
+///
+/// Mod-8: 3-bit value (0–7), used in single-byte control fields.
+/// Mod-128: 7-bit value (0–127), used in two-byte control fields.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Seq(pub(crate) u8);
+
+impl Seq {
+    /// Create a mod-8 sequence number (0–7).
+    pub fn mod8(v: u8) -> Option<Self> {
+        (v < 8).then_some(Self(v))
+    }
+
+    /// Create a mod-128 sequence number (0–127).
+    pub fn mod128(v: u8) -> Option<Self> {
+        (v < 128).then_some(Self(v))
+    }
+
+    /// The raw numeric value.
+    pub fn value(self) -> u8 {
+        self.0
+    }
+}
+
+impl fmt::Display for Seq {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // SupervisoryKind
 // ---------------------------------------------------------------------------
 
@@ -97,10 +131,10 @@ pub enum UnnumberedKind {
 pub enum ControlField {
     /// Information frame: carries sequence numbers and a poll bit.
     I {
-        /// Send sequence number N(S), bits 1–3.
-        ns: u8,
-        /// Receive sequence number N(R), bits 5–7.
-        nr: u8,
+        /// Send sequence number N(S).
+        ns: Seq,
+        /// Receive sequence number N(R).
+        nr: Seq,
         /// Poll bit (bit 4).
         poll: bool,
     },
@@ -108,8 +142,8 @@ pub enum ControlField {
     S {
         /// Sub-type (RR/RNR/REJ/SREJ), from bits 2–3.
         kind: SupervisoryKind,
-        /// Receive sequence number N(R), bits 5–7.
-        nr: u8,
+        /// Receive sequence number N(R).
+        nr: Seq,
         /// Poll/Final bit (bit 4).
         poll_final: bool,
     },
@@ -131,9 +165,10 @@ impl ControlField {
     pub fn decode_mod8(byte: u8) -> Result<Self, ControlDecodeError> {
         if byte & 0x01 == 0 {
             // I frame: bit 0 = 0.
-            let ns = (byte >> 1) & 0b111;
+            // 3-bit masked values are always valid for mod8.
+            let ns = Seq((byte >> 1) & 0b111);
             let poll = (byte >> 4) & 1 == 1;
-            let nr = (byte >> 5) & 0b111;
+            let nr = Seq((byte >> 5) & 0b111);
             Ok(ControlField::I { ns, nr, poll })
         } else if byte & 0x03 == 0x01 {
             // S frame: bit 0 = 1, bit 1 = 0.
@@ -145,7 +180,7 @@ impl ControlField {
                 _ => unreachable!(),
             };
             let poll_final = (byte >> 4) & 1 == 1;
-            let nr = (byte >> 5) & 0b111;
+            let nr = Seq((byte >> 5) & 0b111);
             Ok(ControlField::S {
                 kind,
                 nr,
@@ -180,7 +215,7 @@ impl ControlField {
                 // bits 1–3 = N(S)
                 // bit 4 = P
                 // bits 5–7 = N(R)
-                ((*nr & 0b111) << 5) | ((*poll as u8) << 4) | ((*ns & 0b111) << 1)
+                ((nr.0 & 0b111) << 5) | ((*poll as u8) << 4) | ((ns.0 & 0b111) << 1)
             }
             ControlField::S {
                 kind,
@@ -197,7 +232,7 @@ impl ControlField {
                 // bits 2–3 = SS
                 // bit 4 = P/F
                 // bits 5–7 = N(R)
-                ((*nr & 0b111) << 5) | ((*poll_final as u8) << 4) | (ss << 2) | 0b01
+                ((nr.0 & 0b111) << 5) | ((*poll_final as u8) << 4) | (ss << 2) | 0b01
             }
             ControlField::U { kind, poll_final } => {
                 let base: u8 = match kind {
@@ -514,8 +549,8 @@ mod tests {
         assert_eq!(
             ControlField::decode_mod8(0x3E),
             Ok(ControlField::I {
-                ns: 7,
-                nr: 1,
+                ns: Seq(7),
+                nr: Seq(1),
                 poll: true
             })
         );
@@ -528,7 +563,7 @@ mod tests {
             ControlField::decode_mod8(0x01),
             Ok(ControlField::S {
                 kind: SupervisoryKind::Rr,
-                nr: 0,
+                nr: Seq(0),
                 poll_final: false,
             })
         );
@@ -541,7 +576,7 @@ mod tests {
             ControlField::decode_mod8(0x05),
             Ok(ControlField::S {
                 kind: SupervisoryKind::Rnr,
-                nr: 0,
+                nr: Seq(0),
                 poll_final: false,
             })
         );
@@ -554,7 +589,7 @@ mod tests {
             ControlField::decode_mod8(0x09),
             Ok(ControlField::S {
                 kind: SupervisoryKind::Rej,
-                nr: 0,
+                nr: Seq(0),
                 poll_final: false,
             })
         );
@@ -567,7 +602,7 @@ mod tests {
             ControlField::decode_mod8(0x0D),
             Ok(ControlField::S {
                 kind: SupervisoryKind::Srej,
-                nr: 0,
+                nr: Seq(0),
                 poll_final: false,
             })
         );
@@ -986,8 +1021,8 @@ mod tests {
         assert_eq!(
             frame.control,
             ControlField::I {
-                ns: 7,
-                nr: 1,
+                ns: Seq(7),
+                nr: Seq(1),
                 poll: true,
             }
         );
@@ -1022,8 +1057,8 @@ mod tests {
         assert_eq!(
             frame.control,
             ControlField::I {
-                ns: 7,
-                nr: 1,
+                ns: Seq(7),
+                nr: Seq(1),
                 poll: true,
             }
         );
@@ -1152,7 +1187,7 @@ mod tests {
             frame.control,
             ControlField::S {
                 kind: SupervisoryKind::Rr,
-                nr: 0,
+                nr: Seq(0),
                 poll_final: false,
             }
         );
