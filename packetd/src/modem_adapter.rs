@@ -1,0 +1,313 @@
+//! Async/sync bridge for the timberwolf modem gRPC service.
+//!
+//! Owns a tokio runtime internally. No async types leak outside.
+//! The `start` function connects to the modem, creates per-port
+//! crossbeam channel pairs, and spawns background receive/transmit
+//! tasks. Dropping the `ModemHandle` cancels all tasks.
+
+// Wiring to daemon main loop pending — suppress dead-code warnings
+// for the public-to-crate API surface.
+#![allow(dead_code)]
+
+use std::collections::HashMap;
+
+use crossbeam_channel::{Receiver, Sender};
+use tracing::{error, warn};
+
+use crate::modem;
+
+/// Crossbeam channel capacity for per-port frame queues.
+const CHANNEL_CAPACITY: usize = 64;
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+/// A per-port channel pair for communicating with the modem.
+pub(crate) struct PortHandle {
+    /// Receive decoded frames from modem for this port.
+    pub(crate) rx: Receiver<modem::Frame>,
+    /// Send frames to modem for transmission on this port.
+    pub(crate) tx: Sender<TransmitRequest>,
+}
+
+/// Request to transmit a frame on a specific port.
+pub(crate) struct TransmitRequest {
+    /// Modulation to use.
+    pub(crate) modulation: i32,
+    /// Framing to use.
+    pub(crate) framing: i32,
+    /// Raw frame bytes.
+    pub(crate) payload: Vec<u8>,
+}
+
+/// Handle to the running modem adapter.
+///
+/// Dropping this handle signals the adapter to shut down: the runtime
+/// is dropped, which cancels all spawned tasks, and the crossbeam
+/// senders are dropped, causing receivers to see `Disconnected`.
+pub(crate) struct ModemHandle {
+    /// Per-port communication handles, keyed by port name.
+    pub(crate) ports: HashMap<String, PortHandle>,
+    /// The tokio runtime (kept alive while the handle exists).
+    _runtime: tokio::runtime::Runtime,
+}
+
+/// Port specification for the modem adapter.
+pub(crate) struct PortSpec {
+    /// Port name (matches config).
+    pub(crate) name: String,
+    /// Timberwolf channel name.
+    pub(crate) channel: String,
+}
+
+// ---------------------------------------------------------------------------
+// Demux — pure function, testable without gRPC
+// ---------------------------------------------------------------------------
+
+/// Dispatch a received frame to the correct port's inbound sender.
+///
+/// Looks up `frame.channel` in `senders`. If no port matches, logs a
+/// warning and drops the frame. If the channel is full, logs a warning
+/// and drops the frame (backpressure).
+pub(crate) fn demux_frame(senders: &HashMap<String, Sender<modem::Frame>>, frame: modem::Frame) {
+    match senders.get(&frame.channel) {
+        Some(tx) => {
+            if let Err(e) = tx.try_send(frame) {
+                warn!(error = %e, "demux: port channel full or disconnected, dropping frame");
+            }
+        }
+        None => {
+            warn!(channel = %frame.channel, "demux: no port for channel, dropping frame");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Start
+// ---------------------------------------------------------------------------
+
+/// Connect to timberwolf and start the receive/transmit bridge.
+///
+/// Returns a handle with per-port channel pairs. The adapter runs
+/// background tasks on its own tokio runtime.
+pub(crate) fn start(addr: &str, ports: &[PortSpec]) -> anyhow::Result<ModemHandle> {
+    let runtime = tokio::runtime::Runtime::new()?;
+
+    // Connect the gRPC client on the runtime.
+    let mut client =
+        runtime.block_on(modem::modem_client::ModemClient::connect(addr.to_owned()))?;
+
+    // Build per-port channels.
+    // inbound: modem → port (receive path)
+    // outbound: port → modem (transmit path)
+    let mut port_handles = HashMap::new();
+    let mut demux_senders: HashMap<String, Sender<modem::Frame>> = HashMap::new();
+
+    for spec in ports {
+        let (in_tx, in_rx) = crossbeam_channel::bounded(CHANNEL_CAPACITY);
+        let (out_tx, out_rx) = crossbeam_channel::bounded::<TransmitRequest>(CHANNEL_CAPACITY);
+
+        demux_senders.insert(spec.channel.clone(), in_tx);
+
+        // Spawn a transmit task for this port.
+        let channel_name = spec.channel.clone();
+        let mut tx_client = client.clone();
+        runtime.spawn(async move {
+            transmit_loop(&mut tx_client, &channel_name, out_rx).await;
+        });
+
+        port_handles.insert(
+            spec.name.clone(),
+            PortHandle {
+                rx: in_rx,
+                tx: out_tx,
+            },
+        );
+    }
+
+    // Spawn the receive (demux) task.
+    runtime.spawn(async move {
+        receive_loop(&mut client, demux_senders).await;
+    });
+
+    Ok(ModemHandle {
+        ports: port_handles,
+        _runtime: runtime,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Background tasks
+// ---------------------------------------------------------------------------
+
+/// Read from the modem's frame stream and demux to per-port senders.
+async fn receive_loop(
+    client: &mut modem::modem_client::ModemClient<tonic::transport::Channel>,
+    senders: HashMap<String, Sender<modem::Frame>>,
+) {
+    let stream = match client.receive_frames(modem::ReceiveRequest {}).await {
+        Ok(resp) => resp.into_inner(),
+        Err(e) => {
+            error!(error = %e, "receive_loop: failed to open frame stream");
+            return;
+        }
+    };
+
+    let mut stream = stream;
+    loop {
+        match stream.message().await {
+            Ok(Some(frame)) => demux_frame(&senders, frame),
+            Ok(None) => {
+                warn!("receive_loop: frame stream ended");
+                return;
+            }
+            Err(e) => {
+                error!(error = %e, "receive_loop: stream error");
+                return;
+            }
+        }
+    }
+}
+
+/// Read transmit requests from a port's outbound channel and send via gRPC.
+async fn transmit_loop(
+    client: &mut modem::modem_client::ModemClient<tonic::transport::Channel>,
+    channel_name: &str,
+    rx: Receiver<TransmitRequest>,
+) {
+    while let Ok(req) = rx.recv() {
+        let grpc_req = modem::TransmitRequest {
+            channel: channel_name.to_owned(),
+            modulation: req.modulation,
+            framing: req.framing,
+            payload: req.payload,
+        };
+
+        match client.transmit(grpc_req).await {
+            Ok(resp) => {
+                let resp = resp.into_inner();
+                if !resp.accepted {
+                    warn!(
+                        channel = channel_name,
+                        error = resp.error,
+                        "transmit rejected by modem"
+                    );
+                }
+            }
+            Err(e) => {
+                error!(
+                    channel = channel_name,
+                    error = %e,
+                    "transmit RPC failed"
+                );
+            }
+        }
+    }
+    // Sender dropped — port is shutting down.
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn demux_dispatches_to_correct_port() {
+        let (tx_a, rx_a) = crossbeam_channel::bounded(4);
+        let (tx_b, rx_b) = crossbeam_channel::bounded(4);
+        let mut senders = HashMap::new();
+        senders.insert("2m".to_owned(), tx_a);
+        senders.insert("70cm".to_owned(), tx_b);
+
+        let frame_a = modem::Frame {
+            channel: "2m".into(),
+            ..Default::default()
+        };
+        let frame_b = modem::Frame {
+            channel: "70cm".into(),
+            ..Default::default()
+        };
+        let frame_unknown = modem::Frame {
+            channel: "unknown".into(),
+            ..Default::default()
+        };
+
+        demux_frame(&senders, frame_a);
+        demux_frame(&senders, frame_b);
+        demux_frame(&senders, frame_unknown); // should be dropped, not panic
+
+        assert_eq!(rx_a.try_recv().unwrap().channel, "2m");
+        assert_eq!(rx_b.try_recv().unwrap().channel, "70cm");
+        assert!(rx_a.try_recv().is_err()); // no more
+        assert!(rx_b.try_recv().is_err()); // no more
+    }
+
+    #[test]
+    fn demux_drops_frame_when_channel_full() {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let mut senders = HashMap::new();
+        senders.insert("2m".to_owned(), tx);
+
+        // Fill the channel.
+        let frame1 = modem::Frame {
+            channel: "2m".into(),
+            ..Default::default()
+        };
+        demux_frame(&senders, frame1);
+
+        // This should be dropped (channel full), not panic.
+        let frame2 = modem::Frame {
+            channel: "2m".into(),
+            payload: vec![0xff],
+            ..Default::default()
+        };
+        demux_frame(&senders, frame2);
+
+        // Only the first frame should be present.
+        assert_eq!(rx.try_recv().unwrap().payload, Vec::<u8>::new());
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn demux_drops_frame_when_receiver_disconnected() {
+        let (tx, rx) = crossbeam_channel::bounded(4);
+        let mut senders = HashMap::new();
+        senders.insert("2m".to_owned(), tx);
+
+        // Drop the receiver to simulate disconnect.
+        drop(rx);
+
+        // Should not panic.
+        let frame = modem::Frame {
+            channel: "2m".into(),
+            ..Default::default()
+        };
+        demux_frame(&senders, frame);
+    }
+
+    #[test]
+    fn transmit_request_fields() {
+        let req = TransmitRequest {
+            modulation: 1,
+            framing: 2,
+            payload: vec![0xDE, 0xAD],
+        };
+        assert_eq!(req.modulation, 1);
+        assert_eq!(req.framing, 2);
+        assert_eq!(req.payload, [0xDE, 0xAD]);
+    }
+
+    #[test]
+    fn port_spec_fields() {
+        let spec = PortSpec {
+            name: "vhf".into(),
+            channel: "2m".into(),
+        };
+        assert_eq!(spec.name, "vhf");
+        assert_eq!(spec.channel, "2m");
+    }
+}
