@@ -35,6 +35,20 @@ impl std::error::Error for ParseError {}
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Callsign(pub(crate) [u8; 6]);
 
+impl Callsign {
+    /// The number of significant characters (excluding zero-padding).
+    /// Always >= 1 (empty callsigns are rejected by TryFrom).
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        self.0.iter().position(|&b| b == 0).unwrap_or(6)
+    }
+
+    /// The significant bytes (excluding zero-padding).
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0[..self.len()]
+    }
+}
+
 impl TryFrom<&str> for Callsign {
     type Error = ParseError;
 
@@ -118,6 +132,28 @@ mod tests {
     fn display_strips_trailing_spaces() {
         let cs = Callsign::try_from("NJ7P").unwrap();
         assert_eq!(cs.to_string(), "NJ7P");
+    }
+
+    // --- len and as_bytes ---
+
+    #[test]
+    fn len_short_callsign() {
+        assert_eq!(Callsign::try_from("NJ7P").unwrap().len(), 4);
+    }
+
+    #[test]
+    fn len_full_callsign() {
+        assert_eq!(Callsign::try_from("N7LEM0").unwrap().len(), 6);
+    }
+
+    #[test]
+    fn as_bytes_returns_significant_only() {
+        assert_eq!(Callsign::try_from("NJ7P").unwrap().as_bytes(), b"NJ7P");
+    }
+
+    #[test]
+    fn as_bytes_full_callsign() {
+        assert_eq!(Callsign::try_from("N7LEM0").unwrap().as_bytes(), b"N7LEM0");
     }
 
     // --- Equality ---
