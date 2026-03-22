@@ -8,6 +8,7 @@ pub mod digipeat;
 pub mod frame;
 pub mod link;
 pub mod state;
+pub mod xid;
 pub use frame::{
     CommandResponse, ControlDecodeError, ControlField, Error, Final, Frame, Modulus, Pid, Poll,
     Seq, SupervisoryKind, UnnumberedKind,
