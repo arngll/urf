@@ -79,32 +79,45 @@ impl Modulus {
 // Seq
 // ---------------------------------------------------------------------------
 
-/// An AX.25 sequence number, validated for a specific modulus.
+/// An AX.25 sequence number, composed with its modulus.
 ///
-/// Mod-8: 3-bit value (0–7), used in single-byte control fields.
-/// Mod-128: 7-bit value (0–127), used in two-byte control fields.
+/// The modulus determines the valid range and wrapping behavior:
+/// - Mod-8: values 0–7, used in single-byte control fields (v2.0).
+/// - Mod-128: values 0–127, used in two-byte control fields (v2.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Seq(pub(crate) u8);
+pub struct Seq {
+    pub(crate) value: u8,
+    pub(crate) modulus: Modulus,
+}
 
 impl Seq {
-    /// Create a mod-8 sequence number (0–7).
-    pub fn mod8(v: u8) -> Option<Self> {
-        (v < 8).then_some(Self(v))
+    /// Create a sequence number, returning `None` if the value exceeds
+    /// the modulus range.
+    pub fn new(value: u8, modulus: Modulus) -> Option<Self> {
+        (value < modulus.value()).then_some(Self { value, modulus })
     }
 
-    /// Create a mod-128 sequence number (0–127).
-    pub fn mod128(v: u8) -> Option<Self> {
-        (v < 128).then_some(Self(v))
+    /// Zero for the given modulus.
+    pub fn zero(modulus: Modulus) -> Self {
+        Self { value: 0, modulus }
     }
 
     /// The raw numeric value.
     pub fn value(self) -> u8 {
-        self.0
+        self.value
+    }
+
+    /// The modulus this sequence number belongs to.
+    pub fn modulus(self) -> Modulus {
+        self.modulus
     }
 
     /// Increment by 1, wrapping at the modulus.
-    pub fn next(self, modulus: Modulus) -> Self {
-        Self((self.0 + 1) % modulus.value())
+    pub fn next(self) -> Self {
+        Self {
+            value: (self.value + 1) % self.modulus.value(),
+            modulus: self.modulus,
+        }
     }
 
     /// Check whether `self` (as N(R)) satisfies `va <= self <= vs` in
@@ -112,11 +125,11 @@ impl Seq {
     ///
     /// This is the validity check for received N(R) values per AX.25
     /// section 4.3.3.3: "V(A) <= N(R) <= V(S)".
-    pub fn in_window(self, va: Seq, vs: Seq, modulus: Modulus) -> bool {
-        let m = modulus.value() as u16;
-        let nr = self.0 as u16;
-        let a = va.0 as u16;
-        let s = vs.0 as u16;
+    pub fn in_window(self, va: Seq, vs: Seq) -> bool {
+        let m = self.modulus.value() as u16;
+        let nr = self.value as u16;
+        let a = va.value as u16;
+        let s = vs.value as u16;
         // Normalize to va=0 so the comparison becomes 0 <= nr' <= vs'.
         let nr_norm = (nr + m - a) % m;
         let vs_norm = (s + m - a) % m;
@@ -126,7 +139,7 @@ impl Seq {
 
 impl fmt::Display for Seq {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
+        write!(f, "{}", self.value)
     }
 }
 
@@ -226,9 +239,15 @@ impl ControlField {
         if byte & 0x01 == 0 {
             // I frame: bit 0 = 0.
             // 3-bit masked values are always valid for mod8.
-            let ns = Seq((byte >> 1) & 0b111);
+            let ns = Seq {
+                value: (byte >> 1) & 0b111,
+                modulus: Modulus::Mod8,
+            };
             let poll = (byte >> 4) & 1 == 1;
-            let nr = Seq((byte >> 5) & 0b111);
+            let nr = Seq {
+                value: (byte >> 5) & 0b111,
+                modulus: Modulus::Mod8,
+            };
             Ok(ControlField::I { ns, nr, poll })
         } else if byte & 0x03 == 0x01 {
             // S frame: bit 0 = 1, bit 1 = 0.
@@ -240,7 +259,10 @@ impl ControlField {
                 _ => unreachable!(),
             };
             let poll_final = (byte >> 4) & 1 == 1;
-            let nr = Seq((byte >> 5) & 0b111);
+            let nr = Seq {
+                value: (byte >> 5) & 0b111,
+                modulus: Modulus::Mod8,
+            };
             Ok(ControlField::S {
                 kind,
                 nr,
@@ -275,7 +297,7 @@ impl ControlField {
                 // bits 1–3 = N(S)
                 // bit 4 = P
                 // bits 5–7 = N(R)
-                (nr.0 << 5) | ((*poll as u8) << 4) | (ns.0 << 1)
+                (nr.value << 5) | ((*poll as u8) << 4) | (ns.value << 1)
             }
             ControlField::S {
                 kind,
@@ -292,7 +314,7 @@ impl ControlField {
                 // bits 2–3 = SS
                 // bit 4 = P/F
                 // bits 5–7 = N(R)
-                (nr.0 << 5) | ((*poll_final as u8) << 4) | (ss << 2) | 0b01
+                (nr.value << 5) | ((*poll_final as u8) << 4) | (ss << 2) | 0b01
             }
             ControlField::U { kind, poll_final } => {
                 let base: u8 = match kind {
@@ -651,6 +673,16 @@ impl Frame {
 mod tests {
     use super::*;
 
+    /// Shorthand for mod-8 sequence numbers in tests.
+    fn s8(v: u8) -> Seq {
+        Seq::new(v, Modulus::Mod8).unwrap()
+    }
+
+    /// Shorthand for mod-128 sequence numbers in tests.
+    fn s128(v: u8) -> Seq {
+        Seq::new(v, Modulus::Mod128).unwrap()
+    }
+
     // --- ControlField decode (mod-8) spec vectors ---
 
     // 0x3E = 0b00111110
@@ -663,8 +695,8 @@ mod tests {
         assert_eq!(
             ControlField::decode_mod8(0x3E),
             Ok(ControlField::I {
-                ns: Seq(7),
-                nr: Seq(1),
+                ns: s8(7),
+                nr: s8(1),
                 poll: true
             })
         );
@@ -677,7 +709,7 @@ mod tests {
             ControlField::decode_mod8(0x01),
             Ok(ControlField::S {
                 kind: SupervisoryKind::Rr,
-                nr: Seq(0),
+                nr: s8(0),
                 poll_final: false,
             })
         );
@@ -690,7 +722,7 @@ mod tests {
             ControlField::decode_mod8(0x05),
             Ok(ControlField::S {
                 kind: SupervisoryKind::Rnr,
-                nr: Seq(0),
+                nr: s8(0),
                 poll_final: false,
             })
         );
@@ -703,7 +735,7 @@ mod tests {
             ControlField::decode_mod8(0x09),
             Ok(ControlField::S {
                 kind: SupervisoryKind::Rej,
-                nr: Seq(0),
+                nr: s8(0),
                 poll_final: false,
             })
         );
@@ -716,7 +748,7 @@ mod tests {
             ControlField::decode_mod8(0x0D),
             Ok(ControlField::S {
                 kind: SupervisoryKind::Srej,
-                nr: Seq(0),
+                nr: s8(0),
                 poll_final: false,
             })
         );
@@ -1135,8 +1167,8 @@ mod tests {
         assert_eq!(
             frame.control,
             ControlField::I {
-                ns: Seq(7),
-                nr: Seq(1),
+                ns: s8(7),
+                nr: s8(1),
                 poll: true,
             }
         );
@@ -1171,8 +1203,8 @@ mod tests {
         assert_eq!(
             frame.control,
             ControlField::I {
-                ns: Seq(7),
-                nr: Seq(1),
+                ns: s8(7),
+                nr: s8(1),
                 poll: true,
             }
         );
@@ -1301,7 +1333,7 @@ mod tests {
             frame.control,
             ControlField::S {
                 kind: SupervisoryKind::Rr,
-                nr: Seq(0),
+                nr: s8(0),
                 poll_final: false,
             }
         );
@@ -1319,45 +1351,45 @@ mod tests {
 
     #[test]
     fn seq_next_mod8_wraps() {
-        assert_eq!(Seq(7).next(Modulus::Mod8), Seq(0));
+        assert_eq!(s8(7).next(), s8(0));
     }
 
     #[test]
     fn seq_next_mod8_increments() {
-        assert_eq!(Seq(3).next(Modulus::Mod8), Seq(4));
+        assert_eq!(s8(3).next(), s8(4));
     }
 
     #[test]
     fn seq_next_mod128_wraps() {
-        assert_eq!(Seq(127).next(Modulus::Mod128), Seq(0));
+        assert_eq!(s128(127).next(), s128(0));
     }
 
     #[test]
     fn seq_in_window_simple() {
         // va=2, vs=5: N(R) in {2,3,4,5} are valid.
-        assert!(Seq(2).in_window(Seq(2), Seq(5), Modulus::Mod8));
-        assert!(Seq(3).in_window(Seq(2), Seq(5), Modulus::Mod8));
-        assert!(Seq(5).in_window(Seq(2), Seq(5), Modulus::Mod8));
-        assert!(!Seq(6).in_window(Seq(2), Seq(5), Modulus::Mod8));
-        assert!(!Seq(1).in_window(Seq(2), Seq(5), Modulus::Mod8));
+        assert!(s8(2).in_window(s8(2), s8(5)));
+        assert!(s8(3).in_window(s8(2), s8(5)));
+        assert!(s8(5).in_window(s8(2), s8(5)));
+        assert!(!s8(6).in_window(s8(2), s8(5)));
+        assert!(!s8(1).in_window(s8(2), s8(5)));
     }
 
     #[test]
     fn seq_in_window_wrapping() {
         // va=6, vs=2 (wrapped): valid N(R) = {6,7,0,1,2}.
-        assert!(Seq(6).in_window(Seq(6), Seq(2), Modulus::Mod8));
-        assert!(Seq(7).in_window(Seq(6), Seq(2), Modulus::Mod8));
-        assert!(Seq(0).in_window(Seq(6), Seq(2), Modulus::Mod8));
-        assert!(Seq(2).in_window(Seq(6), Seq(2), Modulus::Mod8));
-        assert!(!Seq(3).in_window(Seq(6), Seq(2), Modulus::Mod8));
-        assert!(!Seq(5).in_window(Seq(6), Seq(2), Modulus::Mod8));
+        assert!(s8(6).in_window(s8(6), s8(2)));
+        assert!(s8(7).in_window(s8(6), s8(2)));
+        assert!(s8(0).in_window(s8(6), s8(2)));
+        assert!(s8(2).in_window(s8(6), s8(2)));
+        assert!(!s8(3).in_window(s8(6), s8(2)));
+        assert!(!s8(5).in_window(s8(6), s8(2)));
     }
 
     #[test]
     fn seq_in_window_equal() {
         // va == vs: only N(R) == va is valid (empty window).
-        assert!(Seq(3).in_window(Seq(3), Seq(3), Modulus::Mod8));
-        assert!(!Seq(4).in_window(Seq(3), Seq(3), Modulus::Mod8));
+        assert!(s8(3).in_window(s8(3), s8(3)));
+        assert!(!s8(4).in_window(s8(3), s8(3)));
     }
 
     // --- Modulus ---

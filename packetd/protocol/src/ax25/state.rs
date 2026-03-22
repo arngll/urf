@@ -267,14 +267,14 @@ pub struct Connected {
     pub(crate) pending_iframes: VecDeque<PendingIframe>,
 }
 
-#[allow(dead_code)] // Callers arrive in Tasks 15-21 (state transitions).
+#[allow(dead_code)] // Methods used by tests and upcoming transition tasks.
 impl Connected {
     /// Initial Connected state: all sequences zero, all flags clear.
     pub(crate) fn initial(modulus: Modulus, reject_mode: RejectMode) -> Self {
         Self {
-            vs: Seq(0),
-            vr: Seq(0),
-            va: Seq(0),
+            vs: Seq::zero(modulus),
+            vr: Seq::zero(modulus),
+            va: Seq::zero(modulus),
             modulus,
             reject_mode,
             peer_busy: false,
@@ -290,6 +290,21 @@ impl Connected {
     /// Whether SREJ mode is enabled for this link.
     pub(crate) fn srej_enabled(&self) -> bool {
         self.reject_mode == RejectMode::Srej
+    }
+
+    /// Upper layer requests data transmission.  Returns `None` if the
+    /// send window is full (V(S) - V(A) >= k).
+    pub fn on_data_request(
+        &mut self,
+        _ctx: &LinkContext,
+        _data: Vec<u8>,
+    ) -> Option<SmallVec<[Output; 4]>> {
+        todo!()
+    }
+
+    /// Received an I-frame from the peer.
+    pub fn on_i_frame(&mut self, _ctx: &LinkContext, _frame: &Frame) -> SmallVec<[Output; 4]> {
+        todo!()
     }
 }
 
