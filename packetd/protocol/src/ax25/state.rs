@@ -564,6 +564,67 @@ pub enum AwaitingConnectionT1Result {
 }
 
 // ---------------------------------------------------------------------------
+// AwaitingRelease transitions (spec Appendix C4, state 2)
+// ---------------------------------------------------------------------------
+
+impl AwaitingRelease {
+    /// UA received — disconnect confirmed.
+    pub fn on_ua(
+        self,
+        _ctx: &LinkContext,
+        _frame: &Frame,
+    ) -> (Disconnected, SmallVec<[Output; 4]>) {
+        (
+            Disconnected,
+            smallvec![
+                Output::Timer(TimerControl::Stop(TimerId::T1)),
+                Output::Indication(Indication::DisconnectConfirm),
+            ],
+        )
+    }
+
+    /// DM received — peer already disconnected, same effect as UA.
+    pub fn on_dm(
+        self,
+        _ctx: &LinkContext,
+        _frame: &Frame,
+    ) -> (Disconnected, SmallVec<[Output; 4]>) {
+        (
+            Disconnected,
+            smallvec![
+                Output::Timer(TimerControl::Stop(TimerId::T1)),
+                Output::Indication(Indication::DisconnectConfirm),
+            ],
+        )
+    }
+
+    /// T1 expired — retry DISC or give up.
+    pub fn on_t1_expired(self, ctx: &LinkContext) -> AwaitingReleaseT1Result {
+        if self.retry_count >= ctx.params.max_retries {
+            let outputs = smallvec![Output::Indication(Indication::Error { code: ErrorCode::H })];
+            return AwaitingReleaseT1Result::GiveUp(Disconnected, outputs);
+        }
+        let disc = command_u(ctx, UnnumberedKind::Disc);
+        let outputs = smallvec![
+            Output::Transmit(disc),
+            Output::Timer(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
+        ];
+        let next = AwaitingRelease {
+            retry_count: self.retry_count + 1,
+        };
+        AwaitingReleaseT1Result::Retry(next, outputs)
+    }
+}
+
+/// Result of T1 expiry in AwaitingRelease: retry or give up.
+pub enum AwaitingReleaseT1Result {
+    /// Retry: resend DISC, stay in AwaitingRelease.
+    Retry(AwaitingRelease, SmallVec<[Output; 4]>),
+    /// Give up: N2 retries exceeded.
+    GiveUp(Disconnected, SmallVec<[Output; 4]>),
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -1053,6 +1114,86 @@ mod tests {
         assert_eq!(
             outputs[0],
             Output::Indication(Indication::Error { code: ErrorCode::G })
+        );
+    }
+
+    // --- AwaitingRelease transitions ---
+
+    #[test]
+    fn awaiting_release_on_ua() {
+        let ctx = test_ctx();
+        let state = AwaitingRelease { retry_count: 0 };
+        let (next, outputs) = state.on_ua(&ctx, &ua_frame());
+
+        assert_eq!(next, Disconnected);
+        assert_eq!(outputs.len(), 2);
+        assert_eq!(outputs[0], Output::Timer(TimerControl::Stop(TimerId::T1)));
+        assert_eq!(
+            outputs[1],
+            Output::Indication(Indication::DisconnectConfirm)
+        );
+    }
+
+    #[test]
+    fn awaiting_release_on_dm() {
+        let ctx = test_ctx();
+        let state = AwaitingRelease { retry_count: 0 };
+        let (next, outputs) = state.on_dm(&ctx, &dm_frame());
+
+        assert_eq!(next, Disconnected);
+        assert_eq!(outputs.len(), 2);
+        assert_eq!(outputs[0], Output::Timer(TimerControl::Stop(TimerId::T1)));
+        assert_eq!(
+            outputs[1],
+            Output::Indication(Indication::DisconnectConfirm)
+        );
+    }
+
+    #[test]
+    fn awaiting_release_t1_retries() {
+        let ctx = test_ctx();
+        let t1 = ctx.params.ack_timeout;
+        let state = AwaitingRelease { retry_count: 0 };
+        let result = state.on_t1_expired(&ctx);
+
+        let AwaitingReleaseT1Result::Retry(next, outputs) = result else {
+            panic!("expected Retry");
+        };
+        assert_eq!(next.retry_count, 1);
+
+        assert_eq!(outputs.len(), 2);
+        let Output::Transmit(ref disc) = outputs[0] else {
+            panic!("expected Transmit");
+        };
+        assert_eq!(
+            disc.control,
+            ControlField::U {
+                kind: UnnumberedKind::Disc,
+                poll_final: true,
+            }
+        );
+        assert_eq!(
+            outputs[1],
+            Output::Timer(TimerControl::Start(TimerId::T1, t1))
+        );
+    }
+
+    #[test]
+    fn awaiting_release_t1_gives_up() {
+        let ctx = test_ctx();
+        let state = AwaitingRelease {
+            retry_count: ctx.params.max_retries,
+        };
+        let result = state.on_t1_expired(&ctx);
+
+        let AwaitingReleaseT1Result::GiveUp(next, outputs) = result else {
+            panic!("expected GiveUp");
+        };
+        assert_eq!(next, Disconnected);
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(
+            outputs[0],
+            Output::Indication(Indication::Error { code: ErrorCode::H })
         );
     }
 }
