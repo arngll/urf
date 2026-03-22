@@ -381,6 +381,81 @@ impl ControlField {
             }
         }
     }
+
+    /// Decode two bytes as a mod-128 control field.
+    ///
+    /// I-frame: byte0 bit 0 = 0, bits 1-7 = N(S); byte1 bit 0 = P, bits 1-7 = N(R).
+    /// S-frame: byte0 bits 0-1 = 01, bits 2-3 = SS; byte1 bit 0 = P/F, bits 1-7 = N(R).
+    /// U-frames are always 1 byte — use `decode_mod8` for those.
+    pub fn decode_mod128(bytes: [u8; 2]) -> Result<Self, ControlDecodeError> {
+        let b0 = bytes[0];
+        let b1 = bytes[1];
+        if b0 & 0x01 == 0 {
+            // I frame.
+            let ns = Seq {
+                value: (b0 >> 1) & 0x7F,
+                modulus: Modulus::Mod128,
+            };
+            let poll = b1 & 0x01 == 1;
+            let nr = Seq {
+                value: (b1 >> 1) & 0x7F,
+                modulus: Modulus::Mod128,
+            };
+            Ok(ControlField::I { ns, nr, poll })
+        } else if b0 & 0x03 == 0x01 {
+            // S frame.
+            let kind = match (b0 >> 2) & 0b11 {
+                0b00 => SupervisoryKind::Rr,
+                0b01 => SupervisoryKind::Rnr,
+                0b10 => SupervisoryKind::Rej,
+                0b11 => SupervisoryKind::Srej,
+                _ => unreachable!(),
+            };
+            let poll_final = b1 & 0x01 == 1;
+            let nr = Seq {
+                value: (b1 >> 1) & 0x7F,
+                modulus: Modulus::Mod128,
+            };
+            Ok(ControlField::S {
+                kind,
+                nr,
+                poll_final,
+            })
+        } else {
+            // U-frames are 1 byte — this shouldn't be called for them,
+            // but we can decode byte 0 as a U-frame for robustness.
+            Self::decode_mod8(b0)
+        }
+    }
+
+    /// Encode as two bytes (mod-128).  Panics for U-frames (always 1 byte).
+    pub fn encode_mod128(&self) -> [u8; 2] {
+        match self {
+            ControlField::I { ns, nr, poll } => {
+                let b0 = ns.value << 1; // bit 0 = 0
+                let b1 = nr.value << 1 | (*poll as u8);
+                [b0, b1]
+            }
+            ControlField::S {
+                kind,
+                nr,
+                poll_final,
+            } => {
+                let ss: u8 = match kind {
+                    SupervisoryKind::Rr => 0b00,
+                    SupervisoryKind::Rnr => 0b01,
+                    SupervisoryKind::Rej => 0b10,
+                    SupervisoryKind::Srej => 0b11,
+                };
+                let b0 = (ss << 2) | 0b01;
+                let b1 = (nr.value << 1) | (*poll_final as u8);
+                [b0, b1]
+            }
+            ControlField::U { .. } => {
+                panic!("U-frames use 1-byte encoding; use encode_mod8");
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -561,25 +636,23 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// Parse raw bytes (after HDLC deframing) into a `Frame`.
-    ///
-    /// The input must contain at least 15 bytes (14 address + 1 control).
-    /// Address subfields are 7 bytes each; the chain ends when the extension
-    /// bit (bit 0 of byte 6 in a subfield) is 1.
+    /// Parse raw bytes (after HDLC deframing) as a mod-8 frame.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
+        Self::parse_with_modulus(bytes, Modulus::Mod8)
+    }
+
+    /// Parse raw bytes with a specific modulus for the control field.
+    pub fn parse_with_modulus(bytes: &[u8], modulus: Modulus) -> Result<Self, Error> {
         if bytes.len() < 15 {
             return Err(Error::TooShort(bytes.len()));
         }
 
-        // Destination and source are always the first two 7-byte subfields.
         let (dst, dst_ext) = WireId::decode(bytes[0..7].try_into().unwrap())?;
         if dst_ext {
-            // Extension bit set on destination — no source address present.
             return Err(Error::TooShort(bytes.len()));
         }
         let (src, src_ext) = WireId::decode(bytes[7..14].try_into().unwrap())?;
 
-        // Digipeaters follow the source, if any.
         let mut pos = 14;
         let mut digipeaters = Vec::new();
         if !src_ext {
@@ -599,8 +672,31 @@ impl Frame {
         if pos >= bytes.len() {
             return Err(Error::TooShort(bytes.len()));
         }
-        let control = ControlField::decode_mod8(bytes[pos])?;
-        pos += 1;
+
+        // U-frames are always 1-byte control regardless of modulus.
+        // For I/S frames, mod-128 uses 2 bytes.
+        let control = if bytes[pos] & 0x03 == 0x03 {
+            // U-frame: always 1 byte.
+            let c = ControlField::decode_mod8(bytes[pos])?;
+            pos += 1;
+            c
+        } else {
+            match modulus {
+                Modulus::Mod8 => {
+                    let c = ControlField::decode_mod8(bytes[pos])?;
+                    pos += 1;
+                    c
+                }
+                Modulus::Mod128 => {
+                    if pos + 2 > bytes.len() {
+                        return Err(Error::TooShort(bytes.len()));
+                    }
+                    let c = ControlField::decode_mod128([bytes[pos], bytes[pos + 1]])?;
+                    pos += 2;
+                    c
+                }
+            }
+        };
 
         let has_pid = matches!(
             control,
@@ -1523,5 +1619,63 @@ mod tests {
     #[test]
     fn modulus_mod128_max_window_is_127() {
         assert_eq!(Modulus::Mod128.max_window(), 127);
+    }
+
+    // --- Mod-128 control field ---
+
+    #[test]
+    fn decode_mod128_i_frame() {
+        // N(S)=42, P=1, N(R)=99.
+        // Byte 0: 42 << 1 = 84 (0x54), bit 0 = 0.
+        // Byte 1: 99 << 1 | 1 = 199 (0xC7).
+        let cf = ControlField::decode_mod128([0x54, 0xC7]).unwrap();
+        assert_eq!(
+            cf,
+            ControlField::I {
+                ns: s128(42),
+                nr: s128(99),
+                poll: true,
+            }
+        );
+    }
+
+    #[test]
+    fn decode_mod128_s_frame_rr() {
+        // RR: SS=00, P/F=0, N(R)=50.
+        // Byte 0: (00 << 2) | 01 = 0x01.
+        // Byte 1: 50 << 1 | 0 = 100 (0x64).
+        let cf = ControlField::decode_mod128([0x01, 0x64]).unwrap();
+        assert_eq!(
+            cf,
+            ControlField::S {
+                kind: SupervisoryKind::Rr,
+                nr: s128(50),
+                poll_final: false,
+            }
+        );
+    }
+
+    #[test]
+    fn encode_mod128_i_frame_roundtrip() {
+        let cf = ControlField::I {
+            ns: s128(42),
+            nr: s128(99),
+            poll: true,
+        };
+        let encoded = cf.encode_mod128();
+        let decoded = ControlField::decode_mod128(encoded).unwrap();
+        assert_eq!(decoded, cf);
+    }
+
+    #[test]
+    fn encode_mod128_s_frame_roundtrip() {
+        let cf = ControlField::S {
+            kind: SupervisoryKind::Srej,
+            nr: s128(100),
+            poll_final: true,
+        };
+        let encoded = cf.encode_mod128();
+        let decoded = ControlField::decode_mod128(encoded).unwrap();
+        assert_eq!(decoded, cf);
     }
 }
