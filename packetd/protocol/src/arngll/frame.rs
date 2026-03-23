@@ -11,7 +11,45 @@
 
 use std::fmt;
 
+use modular_bitfield::prelude::*;
+
 use crate::hamaddr::HamAddr;
+
+// ---------------------------------------------------------------------------
+// FCF bitfield types
+// ---------------------------------------------------------------------------
+
+/// Frame Control Field MSB (1 byte).
+///
+/// Layout (MSB-first in spec, LSB-first in modular_bitfield):
+///   [version:2][frame_type:2][dst_len:2][src_len:2]
+#[bitfield(bits = 8)]
+#[derive(Debug, Clone, Copy)]
+#[allow(dead_code)]
+pub(crate) struct FcfMsb {
+    pub src_len: B2,
+    pub dst_len: B2,
+    pub frame_type: B2,
+    pub version: B2,
+}
+
+/// Frame Control Field LSB (1 byte, non-Ack frames only).
+///
+/// Layout (MSB-first in spec, LSB-first in modular_bitfield):
+///   [security:1][netid:1][ack_req:1][relay:1][direction:1][reserved:1][relay_len:2]
+#[bitfield(bits = 8)]
+#[derive(Debug, Clone, Copy)]
+#[allow(dead_code)]
+pub(crate) struct FcfLsb {
+    pub relay_len: B2,
+    #[skip]
+    __reserved: B1,
+    pub direction: bool,
+    pub relay: bool,
+    pub ack_requested: bool,
+    pub netid: bool,
+    pub security: bool,
+}
 
 // ---------------------------------------------------------------------------
 // NetworkId
@@ -164,15 +202,15 @@ impl FrameInfo {
             return Err(Error::TooShort(bytes.len()));
         }
 
-        let msb = bytes[0];
-        let ver = msb >> 6;
+        let msb = FcfMsb::from_bytes([bytes[0]]);
+        let ver = msb.version();
         if ver != VERSION_EXPERIMENTAL && ver != VERSION_1 {
             return Err(Error::UnsupportedVersion(ver));
         }
 
-        let frame_type = FrameType::from_bits((msb >> 4) & 0b11);
-        let dst_len = (((msb >> 2) & 0b11) as usize + 1) * 2;
-        let src_len = ((msb & 0b11) as usize + 1) * 2;
+        let frame_type = FrameType::from_bits(msb.frame_type());
+        let dst_len = (msb.dst_len() as usize + 1) * 2;
+        let src_len = (msb.src_len() as usize + 1) * 2;
 
         let mut pos = 1;
 
@@ -182,15 +220,15 @@ impl FrameInfo {
                 if pos >= bytes.len() {
                     return Err(Error::TooShort(bytes.len()));
                 }
-                let lsb = bytes[pos];
+                let lsb = FcfLsb::from_bytes([bytes[pos]]);
                 pos += 1;
                 (
-                    lsb & 0x80 != 0,
-                    lsb & 0x40 != 0,
-                    lsb & 0x20 != 0,
-                    lsb & 0x10 != 0,
-                    lsb & 0x08 != 0,
-                    ((lsb & 0b11) as usize + 1) * 2,
+                    lsb.security(),
+                    lsb.netid(),
+                    lsb.ack_requested(),
+                    lsb.relay(),
+                    lsb.direction(),
+                    (lsb.relay_len() as usize + 1) * 2,
                 )
             } else {
                 (false, false, false, false, false, 0)
@@ -277,24 +315,26 @@ impl FrameInfo {
         let header_max = 2 + 2 + 8 + 8 + 8 + 2; // FCF + netid + dst + src + relay + ack_crc
         let mut out = Vec::with_capacity(header_max + payload.len());
 
-        let msb = (self.version << 6)
-            | (self.frame_type.to_u8() << 4)
-            | (((self.dst.len() / 2 - 1) as u8) << 2)
-            | ((self.src.len() / 2 - 1) as u8);
-        out.push(msb);
+        let msb = FcfMsb::new()
+            .with_version(self.version)
+            .with_frame_type(self.frame_type.to_u8())
+            .with_dst_len((self.dst.len() / 2 - 1) as u8)
+            .with_src_len((self.src.len() / 2 - 1) as u8);
+        out.push(msb.into_bytes()[0]);
 
         if self.frame_type != FrameType::Ack {
             let relay_len_code = self
                 .relay
                 .map(|(r, _)| (r.len() / 2 - 1) as u8)
                 .unwrap_or(0);
-            let is_from_relay = matches!(self.relay, Some((_, Direction::Outbound)));
-            let lsb = ((self.network_id.is_some() as u8) << 6)
-                | ((self.ack_requested as u8) << 5)
-                | ((self.relay.is_some() as u8) << 4)
-                | ((is_from_relay as u8) << 3)
-                | relay_len_code;
-            out.push(lsb);
+            let is_outbound = matches!(self.relay, Some((_, Direction::Outbound)));
+            let lsb = FcfLsb::new()
+                .with_netid(self.network_id.is_some())
+                .with_ack_requested(self.ack_requested)
+                .with_relay(self.relay.is_some())
+                .with_direction(is_outbound)
+                .with_relay_len(relay_len_code);
+            out.push(lsb.into_bytes()[0]);
         }
 
         if let Some(nid) = self.network_id {
@@ -548,5 +588,83 @@ mod tests {
         let bytes = frame.to_vec(b"");
         let (decoded, _) = FrameInfo::parse(&bytes).unwrap();
         assert!(decoded.relay.is_none());
+    }
+
+    // --- FCF bitfield layout verification ---
+
+    #[test]
+    fn fcf_msb_beacon_spec_vector() {
+        // ARNGLL spec beacon: MSB = 0x05
+        // version=0, type=Beacon(0), dst_len=1(4 bytes), src_len=1(4 bytes)
+        let msb = FcfMsb::from_bytes([0x05]);
+        assert_eq!(msb.version(), 0);
+        assert_eq!(msb.frame_type(), 0); // Beacon
+        assert_eq!(msb.dst_len(), 1);
+        assert_eq!(msb.src_len(), 1);
+    }
+
+    #[test]
+    fn fcf_msb_roundtrip() {
+        // Data frame (type=1), version=0, dst_len=0(2 bytes), src_len=1(4 bytes)
+        let msb = FcfMsb::new()
+            .with_version(0)
+            .with_frame_type(1)
+            .with_dst_len(0)
+            .with_src_len(1);
+        assert_eq!(msb.into_bytes(), [0x11]);
+
+        // Verify against hand-computed: (0 << 6) | (1 << 4) | (0 << 2) | 1 = 0x11
+    }
+
+    #[test]
+    fn fcf_msb_all_fields_max() {
+        // version=3, type=3, dst=3, src=3 → 0xFF
+        let msb = FcfMsb::new()
+            .with_version(3)
+            .with_frame_type(3)
+            .with_dst_len(3)
+            .with_src_len(3);
+        assert_eq!(msb.into_bytes(), [0xFF]);
+    }
+
+    #[test]
+    fn fcf_lsb_beacon_spec_vector() {
+        // ARNGLL spec beacon: LSB = 0x40
+        // netid=true, all others=false
+        let lsb = FcfLsb::from_bytes([0x40]);
+        assert!(!lsb.security());
+        assert!(lsb.netid());
+        assert!(!lsb.ack_requested());
+        assert!(!lsb.relay());
+        assert!(!lsb.direction());
+        assert_eq!(lsb.relay_len(), 0);
+    }
+
+    #[test]
+    fn fcf_lsb_relay_inbound() {
+        // relay=true, direction=false (Inbound), relay_len=0 → bit 4 set → 0x10
+        let lsb = FcfLsb::new().with_relay(true).with_direction(false);
+        assert_eq!(lsb.into_bytes(), [0x10]);
+    }
+
+    #[test]
+    fn fcf_lsb_relay_outbound() {
+        // relay=true, direction=true (Outbound), relay_len=0 → bits 4,3 set → 0x18
+        let lsb = FcfLsb::new().with_relay(true).with_direction(true);
+        assert_eq!(lsb.into_bytes(), [0x18]);
+    }
+
+    #[test]
+    fn fcf_lsb_all_flags() {
+        // security + netid + ack + relay + dir + relay_len=3
+        // = 0x80 | 0x40 | 0x20 | 0x10 | 0x08 | 0x03 = 0xFB (reserved bit 2 is 0)
+        let lsb = FcfLsb::new()
+            .with_security(true)
+            .with_netid(true)
+            .with_ack_requested(true)
+            .with_relay(true)
+            .with_direction(true)
+            .with_relay_len(3);
+        assert_eq!(lsb.into_bytes(), [0xFB]);
     }
 }
