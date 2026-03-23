@@ -428,6 +428,14 @@ fn parse_ports(doc: &kdl::KdlDocument) -> Result<HashMap<String, PortConfig>, Co
 
     for node in doc.nodes().iter().filter(|n| n.name().value() == "port") {
         let port = parse_port(node)?;
+        if ports.contains_key(&port.name) {
+            return Err(ConfigError::InvalidValue {
+                node: "port".into(),
+                field: "name",
+                value: port.name,
+                reason: "duplicate port name".into(),
+            });
+        }
         ports.insert(port.name.clone(), port);
     }
 
@@ -936,5 +944,35 @@ port "vhf" {
         let err = Config::parse(input).unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("node"), "error should mention node: {msg}");
+    }
+
+    // --- Error: duplicate port names ---
+
+    #[test]
+    fn error_duplicate_port_name() {
+        let input = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}
+
+port "vhf" {
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+
+port "vhf" {
+    channel "70cm"
+    modulation "G3RUH9600"
+    framing "HDLC"
+}
+"#;
+        let err = Config::parse(input).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("duplicate") && msg.contains("vhf"),
+            "error should mention duplicate port name: {msg}"
+        );
     }
 }

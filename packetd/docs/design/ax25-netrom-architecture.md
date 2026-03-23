@@ -342,7 +342,7 @@ the typed states it wraps.  It dispatches via a single method:
 pub enum Event {
     ConnectRequest,
     DisconnectRequest,
-    DataRequest(Vec<u8>),
+    DataRequest(Bytes),
     FrameReceived(Frame),
     T1Expired,
 }
@@ -735,11 +735,11 @@ loop {
                     }
                 }
                 LinkFrame::Arngll(info, payload) => {
-                    if let Some(relayed) = relay(&info, &payload, &our_hamaddrs) {
-                        send_to_modem(relayed);
+                    if let Some(relayed) = relay(&info, &our_hamaddrs) {
+                        send_to_modem(relayed.to_vec(&payload));
                     }
-                    if let Some(ack) = info.generate_ack_frame(&payload) {
-                        send_to_modem(ack);
+                    if let Some(ack) = generate_ack(&info, &raw) {
+                        send_to_modem(ack.to_vec(&[]));
                     }
                 }
             }
