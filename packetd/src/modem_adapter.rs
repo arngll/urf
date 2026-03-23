@@ -104,10 +104,12 @@ pub(crate) fn demux_frame(senders: &HashMap<String, Sender<modem::Frame>>, frame
     match senders.get(&frame.channel) {
         Some(tx) => {
             if let Err(e) = tx.try_send(frame) {
+                crate::metrics::record_frame_dropped("backpressure");
                 warn!(error = %e, "demux: port channel full or disconnected, dropping frame");
             }
         }
         None => {
+            crate::metrics::record_frame_dropped("unknown_channel");
             warn!(channel = %frame.channel, "demux: no port for channel, dropping frame");
         }
     }
@@ -195,6 +197,7 @@ async fn receive_loop(
                             break;
                         }
                         Err(e) => {
+                            crate::metrics::record_grpc_error("receive_stream");
                             error!(error = %e, "receive stream error");
                             break;
                         }
@@ -202,6 +205,7 @@ async fn receive_loop(
                 }
             }
             Err(e) => {
+                crate::metrics::record_grpc_error("receive_stream_open");
                 error!(error = %e, "failed to open receive stream");
             }
         }
@@ -248,6 +252,7 @@ async fn transmit_loop(
                 }
             }
             Err(e) => {
+                crate::metrics::record_grpc_error("transmit");
                 error!(
                     channel = %channel_name,
                     error = %e,

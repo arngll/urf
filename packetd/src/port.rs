@@ -184,6 +184,7 @@ impl Port {
 
 impl Port {
     fn handle_received_frame(&mut self, raw: &[u8]) {
+        crate::metrics::record_frame_received(&self.name);
         match classify(raw) {
             Ok(LinkFrame::Ax25(frame)) => self.dispatch_ax25(frame),
             Ok(LinkFrame::Arngll(info, payload)) => {
@@ -235,6 +236,8 @@ impl Port {
             .remove(&key)
             .unwrap_or(Link::Disconnected(Disconnected));
 
+        let was_disconnected = matches!(link, Link::Disconnected(_));
+
         trace!(
             port = %self.name, remote = %key.0, local = %key.1,
             state = %link, event = %event, "dispatching link event"
@@ -257,6 +260,10 @@ impl Port {
         // Only store non-Disconnected links.  Disconnected is the default
         // state (created on demand above), so storing it wastes memory.
         if !matches!(new_link, Link::Disconnected(_)) {
+            // Track new link creation (transition from Disconnected).
+            if was_disconnected {
+                crate::metrics::record_link_created(&self.name);
+            }
             self.links.insert(key, new_link);
         }
 
@@ -299,6 +306,7 @@ impl Port {
             self.handle_indication(&key, indication);
 
             if is_teardown {
+                crate::metrics::record_link_torn_down(&self.name);
                 debug!(
                     port = %self.name, remote = %key.0, local = %key.1,
                     "link teardown — removing state and timers"
@@ -311,6 +319,7 @@ impl Port {
     }
 
     fn transmit(&self, payload: Vec<u8>) {
+        crate::metrics::record_frame_transmitted(&self.name);
         let req = TransmitRequest {
             modulation: self.modulation,
             framing: self.framing,
@@ -419,6 +428,7 @@ impl Port {
 
         for (comp_key, key, timer_id) in expired {
             self.timers.remove(&comp_key);
+            crate::metrics::record_timer_fire(&self.name, &timer_id.to_string());
             debug!(
                 port = %self.name, remote = %key.0, local = %key.1,
                 timer = %timer_id, "timer fired"

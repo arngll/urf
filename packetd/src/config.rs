@@ -223,6 +223,8 @@ pub(crate) struct NodeConfig {
     pub(crate) callsign: Callsign,
     pub(crate) hamaddr: HamAddr,
     pub(crate) alias: Option<String>,
+    /// Enable OpenTelemetry metrics export.  Default false.
+    pub(crate) telemetry: bool,
 }
 
 /// Per-port configuration.
@@ -494,10 +496,17 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
 
     let alias = opt_str_arg(children, "alias").map(String::from);
 
+    let telemetry = children
+        .get("telemetry")
+        .and_then(|n| n.get(0))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
     Ok(NodeConfig {
         callsign,
         hamaddr,
         alias,
+        telemetry,
     })
 }
 
@@ -1361,5 +1370,32 @@ port "vhf" {{
         // window-size=7 is the Mod8 maximum.
         let cfg = Config::parse(&config_with_ax25("window-size 7")).unwrap();
         assert_eq!(cfg.ports["vhf"].ax25.window_size, 7);
+    }
+
+    // --- Telemetry config ---
+
+    #[test]
+    fn telemetry_defaults_off() {
+        let cfg = Config::parse(MINIMAL_CONFIG).unwrap();
+        assert!(!cfg.node.telemetry);
+    }
+
+    #[test]
+    fn telemetry_enabled() {
+        let input = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+    telemetry #true
+}
+
+port "vhf" {
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+"#;
+        let cfg = Config::parse(input).unwrap();
+        assert!(cfg.node.telemetry);
     }
 }

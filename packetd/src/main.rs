@@ -6,6 +6,7 @@
 //! crate handles I/O, configuration, and thread orchestration.
 
 mod config;
+mod metrics;
 mod modem_adapter;
 mod port;
 
@@ -16,6 +17,7 @@ pub mod modem {
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use anyhow::Context;
 use clap::Parser;
 use tracing::info;
 
@@ -51,6 +53,14 @@ fn main() -> anyhow::Result<()> {
             channel: p.channel.clone(),
         })
         .collect();
+
+    // Initialize OTel metrics if enabled.
+    let _meter_provider = if config.node.telemetry {
+        info!("OpenTelemetry metrics enabled");
+        Some(metrics::init().context("initializing OTel metrics")?)
+    } else {
+        None
+    };
 
     // Register signal handlers for graceful shutdown.
     let shutdown = Arc::new(AtomicBool::new(false));
