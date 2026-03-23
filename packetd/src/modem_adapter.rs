@@ -6,14 +6,48 @@
 //! tasks. Dropping the `ModemHandle` cancels all tasks.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender};
-use tracing::{error, warn};
+use tracing::{error, info, warn};
 
 use crate::modem;
 
 /// Crossbeam channel capacity for per-port frame queues.
 const CHANNEL_CAPACITY: usize = 64;
+
+// ---------------------------------------------------------------------------
+// Backoff
+// ---------------------------------------------------------------------------
+
+/// Exponential backoff timer for reconnection.
+struct Backoff {
+    current: Duration,
+    initial: Duration,
+    max: Duration,
+}
+
+impl Backoff {
+    fn new(initial: Duration, max: Duration) -> Self {
+        Self {
+            current: initial,
+            initial,
+            max,
+        }
+    }
+
+    /// Return the current delay and advance to the next step.
+    fn next(&mut self) -> Duration {
+        let delay = self.current;
+        self.current = (self.current * 2).min(self.max);
+        delay
+    }
+
+    /// Reset to the initial delay after a successful operation.
+    fn reset(&mut self) {
+        self.current = self.initial;
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Types
@@ -91,7 +125,7 @@ pub(crate) fn start(addr: &str, ports: &[PortSpec]) -> anyhow::Result<ModemHandl
     let runtime = tokio::runtime::Runtime::new()?;
 
     // Connect the gRPC client on the runtime.
-    let mut client =
+    let client =
         runtime.block_on(modem::modem_client::ModemClient::connect(addr.to_owned()))?;
 
     // Build per-port channels.
@@ -108,9 +142,9 @@ pub(crate) fn start(addr: &str, ports: &[PortSpec]) -> anyhow::Result<ModemHandl
 
         // Spawn a transmit task for this port.
         let channel_name = spec.channel.clone();
-        let mut tx_client = client.clone();
+        let tx_client = client.clone();
         runtime.spawn(async move {
-            transmit_loop(&mut tx_client, &channel_name, out_rx).await;
+            transmit_loop(tx_client, channel_name, out_rx).await;
         });
 
         port_handles.insert(
@@ -124,7 +158,7 @@ pub(crate) fn start(addr: &str, ports: &[PortSpec]) -> anyhow::Result<ModemHandl
 
     // Spawn the receive (demux) task.
     runtime.spawn(async move {
-        receive_loop(&mut client, demux_senders).await;
+        receive_loop(client, demux_senders).await;
     });
 
     Ok(ModemHandle {
@@ -138,43 +172,65 @@ pub(crate) fn start(addr: &str, ports: &[PortSpec]) -> anyhow::Result<ModemHandl
 // ---------------------------------------------------------------------------
 
 /// Read from the modem's frame stream and demux to per-port senders.
+///
+/// Reconnects with exponential backoff when the stream dies.  Runs
+/// until the tokio runtime is dropped (ModemHandle dropped).
 async fn receive_loop(
-    client: &mut modem::modem_client::ModemClient<tonic::transport::Channel>,
+    mut client: modem::modem_client::ModemClient<tonic::transport::Channel>,
     senders: HashMap<String, Sender<modem::Frame>>,
 ) {
-    let stream = match client.receive_frames(modem::ReceiveRequest {}).await {
-        Ok(resp) => resp.into_inner(),
-        Err(e) => {
-            error!(error = %e, "receive_loop: failed to open frame stream");
-            return;
-        }
-    };
+    let mut backoff = Backoff::new(Duration::from_millis(100), Duration::from_secs(30));
 
-    let mut stream = stream;
     loop {
-        match stream.message().await {
-            Ok(Some(frame)) => demux_frame(&senders, frame),
-            Ok(None) => {
-                warn!("receive_loop: frame stream ended");
-                return;
+        match client.receive_frames(modem::ReceiveRequest {}).await {
+            Ok(resp) => {
+                info!("receive stream connected");
+                backoff.reset();
+                let mut stream = resp.into_inner();
+
+                loop {
+                    match stream.message().await {
+                        Ok(Some(frame)) => demux_frame(&senders, frame),
+                        Ok(None) => {
+                            warn!("receive stream ended by server");
+                            break;
+                        }
+                        Err(e) => {
+                            error!(error = %e, "receive stream error");
+                            break;
+                        }
+                    }
+                }
             }
             Err(e) => {
-                error!(error = %e, "receive_loop: stream error");
-                return;
+                error!(error = %e, "failed to open receive stream");
             }
         }
+
+        let delay = backoff.next();
+        warn!(
+            delay_ms = delay.as_millis() as u64,
+            "reconnecting receive stream"
+        );
+        tokio::time::sleep(delay).await;
     }
 }
 
 /// Read transmit requests from a port's outbound channel and send via gRPC.
+///
+/// On consecutive failures, backs off briefly to avoid log spam and
+/// give the connection time to recover.  The tonic Channel handles
+/// underlying reconnection for unary RPCs.
 async fn transmit_loop(
-    client: &mut modem::modem_client::ModemClient<tonic::transport::Channel>,
-    channel_name: &str,
+    mut client: modem::modem_client::ModemClient<tonic::transport::Channel>,
+    channel_name: String,
     rx: Receiver<TransmitRequest>,
 ) {
+    let mut backoff = Backoff::new(Duration::from_millis(100), Duration::from_secs(5));
+
     while let Ok(req) = rx.recv() {
         let grpc_req = modem::TransmitRequest {
-            channel: channel_name.to_owned(),
+            channel: channel_name.clone(),
             modulation: req.modulation,
             framing: req.framing,
             payload: req.payload,
@@ -182,10 +238,11 @@ async fn transmit_loop(
 
         match client.transmit(grpc_req).await {
             Ok(resp) => {
+                backoff.reset();
                 let resp = resp.into_inner();
                 if !resp.accepted {
                     warn!(
-                        channel = channel_name,
+                        channel = %channel_name,
                         error = resp.error,
                         "transmit rejected by modem"
                     );
@@ -193,10 +250,12 @@ async fn transmit_loop(
             }
             Err(e) => {
                 error!(
-                    channel = channel_name,
+                    channel = %channel_name,
                     error = %e,
                     "transmit RPC failed"
                 );
+                let delay = backoff.next();
+                tokio::time::sleep(delay).await;
             }
         }
     }
@@ -209,6 +268,8 @@ async fn transmit_loop(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -284,6 +345,37 @@ mod tests {
         };
         demux_frame(&senders, frame);
     }
+
+    // --- Backoff ---
+
+    #[test]
+    fn backoff_doubles_each_step() {
+        let mut b = Backoff::new(Duration::from_millis(100), Duration::from_secs(30));
+        assert_eq!(b.next(), Duration::from_millis(100));
+        assert_eq!(b.next(), Duration::from_millis(200));
+        assert_eq!(b.next(), Duration::from_millis(400));
+        assert_eq!(b.next(), Duration::from_millis(800));
+    }
+
+    #[test]
+    fn backoff_caps_at_max() {
+        let mut b = Backoff::new(Duration::from_secs(16), Duration::from_secs(30));
+        assert_eq!(b.next(), Duration::from_secs(16));
+        assert_eq!(b.next(), Duration::from_secs(30)); // capped, not 32
+        assert_eq!(b.next(), Duration::from_secs(30)); // stays at max
+    }
+
+    #[test]
+    fn backoff_reset_returns_to_initial() {
+        let mut b = Backoff::new(Duration::from_millis(100), Duration::from_secs(30));
+        b.next();
+        b.next();
+        b.next();
+        b.reset();
+        assert_eq!(b.next(), Duration::from_millis(100));
+    }
+
+    // --- TransmitRequest ---
 
     #[test]
     fn transmit_request_fields() {
