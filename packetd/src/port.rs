@@ -311,8 +311,9 @@ impl Port {
                     port = %self.name, remote = %key.0, local = %key.1,
                     "link teardown — removing state and timers"
                 );
-                self.links.remove(&key);
-                self.contexts.remove(&key);
+                // Link was already not re-inserted (Disconnected) by dispatch_link_event.
+                // Context cleanup is handled by the post-call guard there.
+                // Only timers need explicit cleanup here.
                 self.timers.retain(|_, (k, _)| *k != key);
             }
         }

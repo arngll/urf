@@ -31,10 +31,7 @@ struct Metrics {
 /// Call once at startup.  Returns the `SdkMeterProvider` which must
 /// be kept alive for the lifetime of the program (dropping it shuts
 /// down the pipeline).
-pub fn init() -> Result<opentelemetry_sdk::metrics::SdkMeterProvider> {
-    if METRICS.get().is_some() {
-        anyhow::bail!("metrics already initialized");
-    }
+pub(crate) fn init() -> Result<opentelemetry_sdk::metrics::SdkMeterProvider> {
     use opentelemetry_sdk::metrics::SdkMeterProvider;
 
     let exporter = opentelemetry_otlp::MetricExporter::builder()
@@ -50,7 +47,9 @@ pub fn init() -> Result<opentelemetry_sdk::metrics::SdkMeterProvider> {
 
     let meter = opentelemetry::global::meter("ukza");
     let metrics = create_instruments(&meter);
-    let _ = METRICS.set(metrics);
+    METRICS
+        .set(metrics)
+        .map_err(|_| anyhow::anyhow!("metrics already initialized"))?;
 
     Ok(provider)
 }
@@ -92,51 +91,60 @@ fn create_instruments(meter: &Meter) -> Metrics {
 // Recording functions — no-ops when metrics are not initialized
 // ---------------------------------------------------------------------------
 
+/// Increment a counter with a single attribute, if metrics are active.
+fn count(counter: &Counter<u64>, attrs: &[KeyValue]) {
+    counter.add(1, attrs);
+}
+
 /// Record a received frame.
-pub fn record_frame_received(port: &str) {
+pub(crate) fn record_frame_received(port: &str) {
     if let Some(m) = METRICS.get() {
-        m.frames_received
-            .add(1, &[KeyValue::new("port", port.to_string())]);
+        count(
+            &m.frames_received,
+            &[KeyValue::new("port", port.to_string())],
+        );
     }
 }
 
 /// Record a transmitted frame.
-pub fn record_frame_transmitted(port: &str) {
+pub(crate) fn record_frame_transmitted(port: &str) {
     if let Some(m) = METRICS.get() {
-        m.frames_transmitted
-            .add(1, &[KeyValue::new("port", port.to_string())]);
+        count(
+            &m.frames_transmitted,
+            &[KeyValue::new("port", port.to_string())],
+        );
     }
 }
 
 /// Record a dropped frame (backpressure or unknown channel).
-pub fn record_frame_dropped(reason: &str) {
+pub(crate) fn record_frame_dropped(reason: &'static str) {
     if let Some(m) = METRICS.get() {
-        m.frames_dropped
-            .add(1, &[KeyValue::new("reason", reason.to_string())]);
+        count(&m.frames_dropped, &[KeyValue::new("reason", reason)]);
     }
 }
 
 /// Record a new link creation.
-pub fn record_link_created(port: &str) {
+pub(crate) fn record_link_created(port: &str) {
     if let Some(m) = METRICS.get() {
-        m.links_created
-            .add(1, &[KeyValue::new("port", port.to_string())]);
+        count(&m.links_created, &[KeyValue::new("port", port.to_string())]);
     }
 }
 
 /// Record a link teardown.
-pub fn record_link_torn_down(port: &str) {
+pub(crate) fn record_link_torn_down(port: &str) {
     if let Some(m) = METRICS.get() {
-        m.links_torn_down
-            .add(1, &[KeyValue::new("port", port.to_string())]);
+        count(
+            &m.links_torn_down,
+            &[KeyValue::new("port", port.to_string())],
+        );
     }
 }
 
 /// Record a timer fire.
-pub fn record_timer_fire(port: &str, timer: &str) {
+pub(crate) fn record_timer_fire(port: &str, timer: &str) {
     if let Some(m) = METRICS.get() {
-        m.timer_fires.add(
-            1,
+        count(
+            &m.timer_fires,
             &[
                 KeyValue::new("port", port.to_string()),
                 KeyValue::new("timer", timer.to_string()),
@@ -146,9 +154,8 @@ pub fn record_timer_fire(port: &str, timer: &str) {
 }
 
 /// Record a gRPC error.
-pub fn record_grpc_error(operation: &str) {
+pub(crate) fn record_grpc_error(operation: &'static str) {
     if let Some(m) = METRICS.get() {
-        m.grpc_errors
-            .add(1, &[KeyValue::new("operation", operation.to_string())]);
+        count(&m.grpc_errors, &[KeyValue::new("operation", operation)]);
     }
 }

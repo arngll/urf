@@ -651,34 +651,39 @@ fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params,
 
 /// Domain-level validation of AX.25 parameters.
 fn validate_ax25_params(params: &Ax25Params, parent: &str) -> Result<(), ConfigError> {
-    let reject = |field: &'static str, reason: String| ConfigError::InvalidValue {
+    let reject = |field: &'static str, value: String, reason: String| ConfigError::InvalidValue {
         node: parent.to_owned(),
         field,
-        value: String::new(),
+        value,
         reason,
     };
 
     if params.t1.is_zero() {
-        return Err(reject("t1", "must be greater than zero".into()));
+        return Err(reject("t1", "0".into(), "must be greater than zero".into()));
     }
     if params.t2 >= params.t1 {
         return Err(reject(
             "t2",
-            format!(
-                "must be less than t1 ({}ms), got {}ms",
-                params.t1.as_millis(),
-                params.t2.as_millis()
-            ),
+            params.t2.as_millis().to_string(),
+            format!("must be less than t1 ({}ms)", params.t1.as_millis(),),
         ));
     }
     if params.n2 == 0 {
-        return Err(reject("n2", "must be greater than zero".into()));
+        return Err(reject("n2", "0".into(), "must be greater than zero".into()));
     }
     if params.max_frame_size == 0 {
-        return Err(reject("max-frame-size", "must be greater than zero".into()));
+        return Err(reject(
+            "max-frame-size",
+            "0".into(),
+            "must be greater than zero".into(),
+        ));
     }
     if params.window_size == 0 || params.window_size > 7 {
-        return Err(reject("window-size", "must be 1..=7 (Mod8 maximum)".into()));
+        return Err(reject(
+            "window-size",
+            params.window_size.to_string(),
+            "must be 1..=7 (Mod8 maximum)".into(),
+        ));
     }
 
     Ok(())

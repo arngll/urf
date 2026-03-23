@@ -39,7 +39,7 @@ impl Backoff {
     /// Return the current delay and advance to the next step.
     fn next(&mut self) -> Duration {
         let delay = self.current;
-        self.current = (self.current * 2).min(self.max);
+        self.current = self.current.saturating_mul(2).min(self.max);
         delay
     }
 
