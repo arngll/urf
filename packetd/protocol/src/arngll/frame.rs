@@ -111,6 +111,8 @@ pub enum Error {
     UnsupportedVersion(u8),
     /// Address bytes could not be parsed.
     InvalidAddress,
+    /// Ack frame has non-zero destination address length (spec violation).
+    AckWithDst,
     /// Frame has security flag set but security parsing is not implemented.
     SecurityNotSupported,
 }
@@ -120,6 +122,7 @@ impl fmt::Display for Error {
         match self {
             Self::TooShort(n) => write!(f, "ARNGLL frame too short: {n} bytes"),
             Self::UnsupportedVersion(v) => write!(f, "unsupported ARNGLL version: {v}"),
+            Self::AckWithDst => f.write_str("ARNGLL Ack frame has non-zero dst_len"),
             Self::InvalidAddress => f.write_str("invalid ARNGLL address"),
             Self::SecurityNotSupported => f.write_str("ARNGLL security not supported"),
         }
@@ -234,10 +237,17 @@ impl FrameInfo {
         let header_max = 2 + 2 + 8 + 8 + 8 + 2; // FCF + netid + dst + src + relay + ack_crc
         let mut out = Vec::with_capacity(header_max + payload.len());
 
+        // Spec: "For ACK packets, the destination address length flag
+        // MUST be set to zero."
+        let dst_len_code = if self.frame_type == FrameType::Ack {
+            0
+        } else {
+            (self.dst.len() / 2 - 1) as u8
+        };
         let msb = FcfMsb::new()
             .with_version(self.version)
             .with_frame_type(self.frame_type.to_u8())
-            .with_dst_len((self.dst.len() / 2 - 1) as u8)
+            .with_dst_len(dst_len_code)
             .with_src_len((self.src.len() / 2 - 1) as u8);
         out.push(msb.into_bytes()[0]);
 
@@ -296,8 +306,13 @@ fn parse_arngll(input: &mut &[u8]) -> winnow::PResult<FrameInfo, Error> {
     }
 
     let frame_type = FrameType::from_bits(msb.frame_type());
-    let dst_len = (msb.dst_len() as usize + 1) * 2;
     let src_len = (msb.src_len() as usize + 1) * 2;
+
+    // Spec: Ack frames MUST have dst_len=0; reject otherwise.
+    if frame_type == FrameType::Ack && msb.dst_len() != 0 {
+        return Err(winnow::error::ErrMode::Backtrack(Error::AckWithDst));
+    }
+    let dst_len = (msb.dst_len() as usize + 1) * 2;
 
     // LSB — present for non-Ack frames.
     let (has_security, has_netid, ack_requested, has_relay, is_from_relay, relay_len) =
@@ -708,6 +723,55 @@ mod tests {
         // relay=true, direction=true (Outbound), relay_len=0 → bits 4,3 set → 0x18
         let lsb = FcfLsb::new().with_relay(true).with_direction(true);
         assert_eq!(lsb.into_bytes(), [0x18]);
+    }
+
+    #[test]
+    fn ack_encodes_dst_len_zero() {
+        // Spec: "For ACK packets, the destination address length flag MUST
+        // be set to zero."  Even if self.dst is non-empty, the MSB dst_len
+        // must be 0.
+        let frame = FrameInfo {
+            frame_type: FrameType::Ack,
+            dst: addr("N6DRC"), // non-empty dst — encoder must ignore it
+            src: addr("N6NFI"),
+            ack_crc: 0x1234,
+            ..FrameInfo::EMPTY
+        };
+        let bytes = frame.to_vec(&[]);
+        let msb = FcfMsb::from_bytes([bytes[0]]);
+        assert_eq!(msb.dst_len(), 0, "Ack MSB dst_len must be 0");
+    }
+
+    #[test]
+    fn ack_spec_vector_fcf_msb() {
+        // ARNGLL spec Ack example: MSB = 0x21
+        // version=0, frame_type=2(Ack), dst_len=0, src_len=1(4 bytes)
+        let frame = FrameInfo {
+            frame_type: FrameType::Ack,
+            src: addr("N6NFI"),
+            ack_crc: 0xBEEF,
+            ..FrameInfo::EMPTY
+        };
+        let bytes = frame.to_vec(&[]);
+        assert_eq!(bytes[0], 0x21, "Ack MSB should match spec vector");
+    }
+
+    #[test]
+    fn reject_ack_with_nonzero_dst_len() {
+        // Spec: "a value other than zero being present in the destination
+        // address length field MUST cause the entire packet to be ignored."
+        //
+        // Craft an Ack MSB with dst_len=1 (invalid per spec).
+        let msb = FcfMsb::new()
+            .with_version(0)
+            .with_frame_type(FrameType::Ack.to_u8())
+            .with_dst_len(1) // invalid for Ack
+            .with_src_len(1);
+        let src_bytes = addr("N6NFI").as_bytes()[..4].to_vec();
+        let mut bytes = vec![msb.into_bytes()[0]];
+        bytes.extend_from_slice(&src_bytes);
+        bytes.extend_from_slice(&0xBEEFu16.to_be_bytes());
+        assert!(FrameInfo::parse(&bytes).is_err());
     }
 
     #[test]
