@@ -249,19 +249,7 @@ impl Port {
         }
 
         if let Some(indication) = effects.indication {
-            // Clean up after terminal events: remove link, context, and timers.
-            // Only errors indicating link death warrant teardown.
-            // Error F (link reset) and J (sequence error) are recoverable.
-            use protocol::ax25::state::ErrorCode;
-            let is_teardown = matches!(
-                indication,
-                Indication::Disconnect { .. }
-                    | Indication::DisconnectConfirm
-                    | Indication::Error {
-                        code: ErrorCode::G | ErrorCode::H | ErrorCode::I
-                    }
-            );
-
+            let is_teardown = indication.is_terminal();
             self.handle_indication(&key, indication);
 
             if is_teardown {

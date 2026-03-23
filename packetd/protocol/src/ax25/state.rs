@@ -77,6 +77,16 @@ pub enum ErrorCode {
     K,
 }
 
+impl ErrorCode {
+    /// True if this error means the link is dead and should be torn down.
+    ///
+    /// Terminal errors (G, H, I) accompany transitions to Disconnected
+    /// state.  All other errors are recoverable within a connected link.
+    pub fn is_terminal(&self) -> bool {
+        matches!(self, Self::G | Self::H | Self::I)
+    }
+}
+
 impl std::error::Error for ErrorCode {}
 
 impl fmt::Display for ErrorCode {
@@ -138,6 +148,20 @@ pub enum Indication {
     /// DL-DATA Request rejected: window full or peer busy.
     /// Returns the data to the caller for retry or buffering.
     DataRequestRejected { data: Bytes },
+}
+
+impl Indication {
+    /// True if this indication signals the link has been torn down.
+    ///
+    /// Terminal indications: Disconnect, DisconnectConfirm, and errors
+    /// with terminal codes (G, H, I).
+    pub fn is_terminal(&self) -> bool {
+        match self {
+            Self::Disconnect { .. } | Self::DisconnectConfirm => true,
+            Self::Error { code } => code.is_terminal(),
+            _ => false,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1174,6 +1198,51 @@ mod tests {
         assert!(ErrorCode::A.to_string().starts_with("A:"));
         assert!(ErrorCode::G.to_string().starts_with("G:"));
         assert!(ErrorCode::K.to_string().starts_with("K:"));
+    }
+
+    #[test]
+    fn terminal_error_codes() {
+        // G (connection timeout), H (disconnect timeout), I (N2 exceeded)
+        // are terminal — they accompany transitions to Disconnected.
+        assert!(ErrorCode::G.is_terminal());
+        assert!(ErrorCode::H.is_terminal());
+        assert!(ErrorCode::I.is_terminal());
+    }
+
+    #[test]
+    fn recoverable_error_codes() {
+        // All other codes are recoverable — the link stays connected.
+        assert!(!ErrorCode::A.is_terminal());
+        assert!(!ErrorCode::B.is_terminal());
+        assert!(!ErrorCode::C.is_terminal());
+        assert!(!ErrorCode::D.is_terminal());
+        assert!(!ErrorCode::E.is_terminal());
+        assert!(!ErrorCode::F.is_terminal());
+        assert!(!ErrorCode::J.is_terminal());
+        assert!(!ErrorCode::K.is_terminal());
+    }
+
+    #[test]
+    fn indication_terminal_variants() {
+        let id = station::Id::try_from("NJ7P").unwrap();
+        assert!(Indication::Disconnect { remote: id }.is_terminal());
+        assert!(Indication::DisconnectConfirm.is_terminal());
+        assert!(Indication::Error { code: ErrorCode::G }.is_terminal());
+        assert!(Indication::Error { code: ErrorCode::H }.is_terminal());
+        assert!(Indication::Error { code: ErrorCode::I }.is_terminal());
+    }
+
+    #[test]
+    fn indication_non_terminal_variants() {
+        assert!(!Indication::ConnectConfirm.is_terminal());
+        assert!(!Indication::Error { code: ErrorCode::F }.is_terminal());
+        assert!(!Indication::Error { code: ErrorCode::J }.is_terminal());
+        assert!(
+            !Indication::Data {
+                data: Bytes::from_static(b"x")
+            }
+            .is_terminal()
+        );
     }
 
     // --- Disconnected transitions ---
