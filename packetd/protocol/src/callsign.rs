@@ -72,8 +72,7 @@ impl TryFrom<&str> for Callsign {
 
 impl fmt::Display for Callsign {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Safety: all stored bytes are validated ASCII in TryFrom.
-        let s = unsafe { std::str::from_utf8_unchecked(self.as_bytes()) };
+        let s = std::str::from_utf8(self.as_bytes()).expect("callsign bytes are validated ASCII");
         f.write_str(s)
     }
 }
