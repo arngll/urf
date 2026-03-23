@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
-use tracing::{debug, info, warn};
+use tracing::{debug, info, trace, warn};
 
 use protocol::ax25::Frame;
 use protocol::ax25::digipeat::digipeat;
@@ -212,12 +212,25 @@ impl Port {
             .remove(&key)
             .unwrap_or(Link::Disconnected(Disconnected));
 
+        trace!(
+            port = %self.name, remote = %key.0, local = %key.1,
+            state = %link, event = %event, "dispatching link event"
+        );
+
         let ctx = self
             .contexts
             .entry(key)
             .or_insert_with(|| LinkContext::new(key.1, key.0, self.default_params.clone()));
 
         let (new_link, effects) = link.handle(ctx, event);
+
+        if effects == Effects::EMPTY {
+            trace!(
+                port = %self.name, remote = %key.0, local = %key.1,
+                state = %new_link, "event had no effect"
+            );
+        }
+
         self.links.insert(key, new_link);
         self.process_effects(key, effects);
     }
@@ -253,6 +266,10 @@ impl Port {
             self.handle_indication(&key, indication);
 
             if is_teardown {
+                debug!(
+                    port = %self.name, remote = %key.0, local = %key.1,
+                    "link teardown — removing state and timers"
+                );
                 self.links.remove(&key);
                 self.contexts.remove(&key);
                 self.timers.retain(|_, (k, _)| *k != key);
@@ -316,13 +333,25 @@ impl Port {
     fn apply_timer_at(&mut self, key: LinkKey, tc: TimerControl, now: Instant) {
         match tc {
             TimerControl::Start(id, dur) => {
+                debug!(
+                    port = %self.name, remote = %key.0, local = %key.1,
+                    timer = %id, duration_ms = dur.as_millis() as u64, "timer start"
+                );
                 let seq = self.next_timer_seq();
                 self.timers.insert((now + dur, seq), (key, id));
             }
             TimerControl::Stop(id) => {
+                debug!(
+                    port = %self.name, remote = %key.0, local = %key.1,
+                    timer = %id, "timer stop"
+                );
                 self.cancel_timer(key, id);
             }
             TimerControl::Restart(id, dur) => {
+                debug!(
+                    port = %self.name, remote = %key.0, local = %key.1,
+                    timer = %id, duration_ms = dur.as_millis() as u64, "timer restart"
+                );
                 self.cancel_timer(key, id);
                 let seq = self.next_timer_seq();
                 self.timers.insert((now + dur, seq), (key, id));
@@ -357,6 +386,10 @@ impl Port {
 
         for (comp_key, key, timer_id) in expired {
             self.timers.remove(&comp_key);
+            debug!(
+                port = %self.name, remote = %key.0, local = %key.1,
+                timer = %timer_id, "timer fired"
+            );
             let event = match timer_id {
                 TimerId::T1 => Event::T1Expired,
                 TimerId::T2 => Event::T2Expired,

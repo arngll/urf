@@ -6,6 +6,8 @@
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
+use std::fmt;
+
 use bytes::Bytes;
 
 use super::state::{
@@ -40,6 +42,32 @@ pub enum Event {
     T2Expired,
     /// T3 timer expired (idle link supervision).
     T3Expired,
+}
+
+impl fmt::Display for Link {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Disconnected(_) => f.write_str("Disconnected"),
+            Self::AwaitingConnection(_) => f.write_str("AwaitingConnection"),
+            Self::AwaitingRelease(_) => f.write_str("AwaitingRelease"),
+            Self::Connected(_) => f.write_str("Connected"),
+            Self::TimerRecovery(_) => f.write_str("TimerRecovery"),
+        }
+    }
+}
+
+impl fmt::Display for Event {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ConnectRequest => f.write_str("ConnectRequest"),
+            Self::DisconnectRequest => f.write_str("DisconnectRequest"),
+            Self::DataRequest(_) => f.write_str("DataRequest"),
+            Self::FrameReceived(_) => f.write_str("FrameReceived"),
+            Self::T1Expired => f.write_str("T1Expired"),
+            Self::T2Expired => f.write_str("T2Expired"),
+            Self::T3Expired => f.write_str("T3Expired"),
+        }
+    }
 }
 
 impl Link {
@@ -255,7 +283,6 @@ fn handle_timer_recovery_t1(tr: TimerRecovery, ctx: &LinkContext) -> (Link, Effe
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
 
     use super::super::state::{
         Effects, Indication, NegotiatedParams, TimerControl, TimerId, Timers, Transmit,
@@ -1186,6 +1213,23 @@ mod tests {
         assert_eq!(
             effects.timers,
             Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout))
+        );
+    }
+
+    // --- Display impls ---
+
+    #[test]
+    fn link_display_shows_state_name() {
+        assert_eq!(Link::Disconnected(Disconnected).to_string(), "Disconnected");
+    }
+
+    #[test]
+    fn event_display_shows_variant() {
+        assert_eq!(Event::ConnectRequest.to_string(), "ConnectRequest");
+        assert_eq!(Event::T1Expired.to_string(), "T1Expired");
+        assert_eq!(
+            Event::DataRequest(Bytes::from_static(b"x")).to_string(),
+            "DataRequest"
         );
     }
 

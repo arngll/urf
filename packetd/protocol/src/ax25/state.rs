@@ -44,6 +44,16 @@ pub enum TimerId {
     T3,
 }
 
+impl fmt::Display for TimerId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::T1 => f.write_str("T1"),
+            Self::T2 => f.write_str("T2"),
+            Self::T3 => f.write_str("T3"),
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // ErrorCode
 // ---------------------------------------------------------------------------
@@ -1189,6 +1199,15 @@ mod tests {
         let conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
         let tr = TimerRecovery { inner: conn };
         assert_eq!(tr.modulus, Modulus::Mod8);
+    }
+
+    // --- TimerId ---
+
+    #[test]
+    fn timer_id_display() {
+        assert_eq!(TimerId::T1.to_string(), "T1");
+        assert_eq!(TimerId::T2.to_string(), "T2");
+        assert_eq!(TimerId::T3.to_string(), "T3");
     }
 
     // --- ErrorCode ---
