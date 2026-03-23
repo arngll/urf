@@ -5,10 +5,6 @@
 //! crossbeam channel pairs, and spawns background receive/transmit
 //! tasks. Dropping the `ModemHandle` cancels all tasks.
 
-// Wiring to daemon main loop pending — suppress dead-code warnings
-// for the public-to-crate API surface.
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 
 use crossbeam_channel::{Receiver, Sender};

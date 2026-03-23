@@ -6,10 +6,6 @@
 //!
 //! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
 
-// Wiring to daemon main loop pending — suppress dead-code warnings
-// for the public-to-crate API surface.
-#![allow(dead_code)]
-
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
@@ -749,9 +745,8 @@ mod tests {
 
     #[test]
     fn process_effects_transmit_sends_to_channel() {
-        let (in_tx, in_rx) = crossbeam_channel::bounded(16);
+        let (_in_tx, in_rx) = crossbeam_channel::bounded(16);
         let (out_tx, out_rx) = crossbeam_channel::bounded(16);
-        std::mem::forget(in_tx);
 
         let config = PortConfig {
             name: "tx-test".into(),
@@ -835,10 +830,8 @@ mod tests {
 
     #[test]
     fn port_new_falls_back_to_node_id() {
-        let (in_tx, in_rx) = crossbeam_channel::bounded(16);
-        let (out_tx, out_rx) = crossbeam_channel::bounded(16);
-        std::mem::forget(in_tx);
-        std::mem::forget(out_rx);
+        let (_in_tx, in_rx) = crossbeam_channel::bounded(16);
+        let (out_tx, _out_rx) = crossbeam_channel::bounded(16);
 
         let config = PortConfig {
             name: "fallback".into(),

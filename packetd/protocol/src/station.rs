@@ -98,6 +98,21 @@ pub struct Id {
     pub(crate) ssid: Ssid,
 }
 
+impl Id {
+    pub fn new(call: Callsign, ssid: Ssid) -> Self {
+        Self { call, ssid }
+    }
+}
+
+impl From<Callsign> for Id {
+    fn from(call: Callsign) -> Self {
+        Id {
+            call,
+            ssid: Ssid(0),
+        }
+    }
+}
+
 impl TryFrom<&str> for Id {
     type Error = ParseError;
 

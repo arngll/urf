@@ -4,10 +4,6 @@
 //! `HamAddr`, port names are validated, modulation/framing strings map
 //! to enums.
 
-// Awaiting daemon wiring — these types are `pub(crate)` but only used from
-// tests in this module for now.
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 use std::fmt;
 use std::time::Duration;
@@ -559,23 +555,45 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
     let modulations = parse_multi_enum::<Modulation>(children, &port_label, "modulation")?;
     let framings = parse_multi_enum::<Framing>(children, &port_label, "framing")?;
 
-    // Defaults: explicit override or first listed.
+    // Defaults: explicit override or first listed.  Must be in the supported list.
     let default_modulation = match opt_str_arg(children, "default-modulation") {
-        Some(s) => s.parse().map_err(|()| ConfigError::InvalidValue {
-            node: port_label.clone(),
-            field: "default-modulation",
-            value: s.to_owned(),
-            reason: "unknown modulation type".into(),
-        })?,
+        Some(s) => {
+            let m: Modulation = s.parse().map_err(|()| ConfigError::InvalidValue {
+                node: port_label.clone(),
+                field: "default-modulation",
+                value: s.to_owned(),
+                reason: "unknown modulation type".into(),
+            })?;
+            if !modulations.contains(&m) {
+                return Err(ConfigError::InvalidValue {
+                    node: port_label.clone(),
+                    field: "default-modulation",
+                    value: s.to_owned(),
+                    reason: "not in supported modulations list".into(),
+                });
+            }
+            m
+        }
         None => modulations[0],
     };
     let default_framing = match opt_str_arg(children, "default-framing") {
-        Some(s) => s.parse().map_err(|()| ConfigError::InvalidValue {
-            node: port_label.clone(),
-            field: "default-framing",
-            value: s.to_owned(),
-            reason: "unknown framing type".into(),
-        })?,
+        Some(s) => {
+            let f: Framing = s.parse().map_err(|()| ConfigError::InvalidValue {
+                node: port_label.clone(),
+                field: "default-framing",
+                value: s.to_owned(),
+                reason: "unknown framing type".into(),
+            })?;
+            if !framings.contains(&f) {
+                return Err(ConfigError::InvalidValue {
+                    node: port_label.clone(),
+                    field: "default-framing",
+                    value: s.to_owned(),
+                    reason: "not in supported framings list".into(),
+                });
+            }
+            f
+        }
         None => framings[0],
     };
 
@@ -1194,5 +1212,28 @@ port "vhf" {
         let vhf = &cfg.ports["vhf"];
         assert_eq!(vhf.default_modulation, Modulation::G3ruh9600);
         assert_eq!(vhf.default_framing, Framing::Fx25);
+    }
+
+    #[test]
+    fn error_default_not_in_supported_list() {
+        let input = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}
+
+port "vhf" {
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+    default-modulation "G3RUH9600"
+}
+"#;
+        let err = Config::parse(input).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("not in supported"),
+            "error should reject default not in list: {msg}"
+        );
     }
 }
