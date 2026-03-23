@@ -12,6 +12,9 @@
 use std::fmt;
 
 use modular_bitfield::prelude::*;
+use winnow::Parser;
+use winnow::binary::be_u16;
+use winnow::token::take;
 
 use crate::hamaddr::HamAddr;
 
@@ -125,6 +128,21 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+impl winnow::error::ParserError<&[u8]> for Error {
+    fn from_error_kind(input: &&[u8], _kind: winnow::error::ErrorKind) -> Self {
+        Error::TooShort(input.len())
+    }
+
+    fn append(
+        self,
+        _input: &&[u8],
+        _token_start: &<&[u8] as winnow::stream::Stream>::Checkpoint,
+        _kind: winnow::error::ErrorKind,
+    ) -> Self {
+        self
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Version constants
 // ---------------------------------------------------------------------------
@@ -198,116 +216,17 @@ impl FrameInfo {
 
     /// Parse raw bytes into a `FrameInfo` and a payload slice.
     pub fn parse(bytes: &[u8]) -> Result<(Self, &[u8]), Error> {
-        if bytes.len() < 3 {
-            return Err(Error::TooShort(bytes.len()));
-        }
-
-        let msb = FcfMsb::from_bytes([bytes[0]]);
-        let ver = msb.version();
-        if ver != VERSION_EXPERIMENTAL && ver != VERSION_1 {
-            return Err(Error::UnsupportedVersion(ver));
-        }
-
-        let frame_type = FrameType::from_bits(msb.frame_type());
-        let dst_len = (msb.dst_len() as usize + 1) * 2;
-        let src_len = (msb.src_len() as usize + 1) * 2;
-
-        let mut pos = 1;
-
-        // Ack frames: FCF is 1 byte only, no LSB.
-        let (has_security, has_netid, ack_requested, has_relay, is_from_relay, relay_len) =
-            if frame_type != FrameType::Ack {
-                if pos >= bytes.len() {
-                    return Err(Error::TooShort(bytes.len()));
+        let mut input = bytes;
+        let info = parse_arngll(&mut input).map_err(|e| match e {
+            winnow::error::ErrMode::Backtrack(err) | winnow::error::ErrMode::Cut(err) => {
+                match err {
+                    Error::TooShort(_) => Error::TooShort(bytes.len()),
+                    other => other,
                 }
-                let lsb = FcfLsb::from_bytes([bytes[pos]]);
-                pos += 1;
-                (
-                    lsb.security(),
-                    lsb.netid(),
-                    lsb.ack_requested(),
-                    lsb.relay(),
-                    lsb.direction(),
-                    (lsb.relay_len() as usize + 1) * 2,
-                )
-            } else {
-                (false, false, false, false, false, 0)
-            };
-
-        let network_id = if has_netid {
-            if pos + 2 > bytes.len() {
-                return Err(Error::TooShort(bytes.len()));
             }
-            let nid = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]);
-            pos += 2;
-            Some(NetworkId(nid))
-        } else {
-            None
-        };
-
-        let dst = if frame_type != FrameType::Ack {
-            if pos + dst_len > bytes.len() {
-                return Err(Error::TooShort(bytes.len()));
-            }
-            let a =
-                HamAddr::parse(&bytes[pos..pos + dst_len]).map_err(|_| Error::InvalidAddress)?;
-            pos += dst_len;
-            a
-        } else {
-            HamAddr::EMPTY
-        };
-
-        if pos + src_len > bytes.len() {
-            return Err(Error::TooShort(bytes.len()));
-        }
-        let src = HamAddr::parse(&bytes[pos..pos + src_len]).map_err(|_| Error::InvalidAddress)?;
-        pos += src_len;
-
-        let relay = if has_relay {
-            if pos + relay_len > bytes.len() {
-                return Err(Error::TooShort(bytes.len()));
-            }
-            let a =
-                HamAddr::parse(&bytes[pos..pos + relay_len]).map_err(|_| Error::InvalidAddress)?;
-            pos += relay_len;
-            let dir = if is_from_relay {
-                Direction::Outbound
-            } else {
-                Direction::Inbound
-            };
-            Some((a, dir))
-        } else {
-            None
-        };
-
-        let ack_crc = if frame_type == FrameType::Ack {
-            if pos + 2 > bytes.len() {
-                return Err(Error::TooShort(bytes.len()));
-            }
-            let crc = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]);
-            pos += 2;
-            crc
-        } else {
-            0
-        };
-
-        if has_security {
-            return Err(Error::SecurityNotSupported);
-        }
-
-        Ok((
-            FrameInfo {
-                version: ver,
-                frame_type,
-                ack_requested,
-                network_id,
-                dst,
-                src,
-                relay,
-                ack_crc,
-            },
-            &bytes[pos..],
-        ))
+            winnow::error::ErrMode::Incomplete(_) => Error::TooShort(bytes.len()),
+        })?;
+        Ok((info, input))
     }
 
     /// Encode this frame with the given payload into a byte vector.
@@ -354,6 +273,102 @@ impl FrameInfo {
 
         out
     }
+}
+
+// ---------------------------------------------------------------------------
+// Winnow parser
+// ---------------------------------------------------------------------------
+
+/// Parse an ARNGLL frame header from a byte stream.
+///
+/// Uses our `Error` type directly as the winnow error — no wrapping,
+/// no downcasting.  On success, the input is advanced past the header;
+/// remaining bytes are the payload.
+fn parse_arngll(input: &mut &[u8]) -> winnow::PResult<FrameInfo, Error> {
+    let msb_byte: &[u8] = take(1usize).parse_next(input)?;
+    let msb = FcfMsb::from_bytes([msb_byte[0]]);
+
+    let ver = msb.version();
+    if ver != VERSION_EXPERIMENTAL && ver != VERSION_1 {
+        return Err(winnow::error::ErrMode::Backtrack(
+            Error::UnsupportedVersion(ver),
+        ));
+    }
+
+    let frame_type = FrameType::from_bits(msb.frame_type());
+    let dst_len = (msb.dst_len() as usize + 1) * 2;
+    let src_len = (msb.src_len() as usize + 1) * 2;
+
+    // LSB — present for non-Ack frames.
+    let (has_security, has_netid, ack_requested, has_relay, is_from_relay, relay_len) =
+        if frame_type != FrameType::Ack {
+            let lsb_byte: &[u8] = take(1usize).parse_next(input)?;
+            let lsb = FcfLsb::from_bytes([lsb_byte[0]]);
+            (
+                lsb.security(),
+                lsb.netid(),
+                lsb.ack_requested(),
+                lsb.relay(),
+                lsb.direction(),
+                (lsb.relay_len() as usize + 1) * 2,
+            )
+        } else {
+            (false, false, false, false, false, 0)
+        };
+
+    let network_id = if has_netid {
+        Some(NetworkId(be_u16.parse_next(input)?))
+    } else {
+        None
+    };
+
+    let dst = if frame_type != FrameType::Ack {
+        let raw: &[u8] = take(dst_len).parse_next(input)?;
+        HamAddr::parse(raw).map_err(|_| winnow::error::ErrMode::Backtrack(Error::InvalidAddress))?
+    } else {
+        HamAddr::EMPTY
+    };
+
+    let src_raw: &[u8] = take(src_len).parse_next(input)?;
+    let src = HamAddr::parse(src_raw)
+        .map_err(|_| winnow::error::ErrMode::Backtrack(Error::InvalidAddress))?;
+
+    let relay = if has_relay {
+        let relay_raw: &[u8] = take(relay_len).parse_next(input)?;
+        let a = HamAddr::parse(relay_raw)
+            .map_err(|_| winnow::error::ErrMode::Backtrack(Error::InvalidAddress))?;
+        let dir = if is_from_relay {
+            Direction::Outbound
+        } else {
+            Direction::Inbound
+        };
+        Some((a, dir))
+    } else {
+        None
+    };
+
+    let ack_crc = if frame_type == FrameType::Ack {
+        be_u16.parse_next(input)?
+    } else {
+        0
+    };
+
+    if has_security {
+        return Err(winnow::error::ErrMode::Backtrack(
+            Error::SecurityNotSupported,
+        ));
+    }
+
+    Ok(FrameInfo {
+        version: ver,
+        frame_type,
+        ack_requested,
+        network_id,
+        dst,
+        src,
+        relay,
+        ack_crc,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -588,6 +603,47 @@ mod tests {
         let bytes = frame.to_vec(b"");
         let (decoded, _) = FrameInfo::parse(&bytes).unwrap();
         assert!(decoded.relay.is_none());
+    }
+
+    // --- winnow parser ---
+
+    #[test]
+    fn winnow_parse_data_frame() {
+        // Build a known data frame, parse via the winnow combinator,
+        // verify it produces the same result as the existing parser.
+        let frame = FrameInfo::data(addr("X1X"), addr("HUXLEY"), None);
+        let bytes = frame.to_vec(b"payload");
+        let mut input = bytes.as_slice();
+        let parsed = parse_arngll(&mut input).unwrap();
+        assert_eq!(parsed, frame);
+        assert_eq!(input, b"payload");
+    }
+
+    #[test]
+    fn winnow_parse_data_with_relay() {
+        let frame = FrameInfo::data(
+            addr("X1X"),
+            addr("HUXLEY"),
+            Some((addr("VK3XX"), Direction::Inbound)),
+        );
+        let bytes = frame.to_vec(b"test");
+        let mut input = bytes.as_slice();
+        let parsed = parse_arngll(&mut input).unwrap();
+        assert_eq!(parsed, frame);
+        assert_eq!(input, b"test");
+    }
+
+    #[test]
+    fn winnow_parse_too_short() {
+        let mut input: &[u8] = &[0x05];
+        assert!(parse_arngll(&mut input).is_err());
+    }
+
+    #[test]
+    fn winnow_parse_bad_version() {
+        // Version 2 (bits 7-6 = 0b10) → unsupported.
+        let mut input: &[u8] = &[0x80, 0x00, 0x00, 0x00, 0x00];
+        assert!(parse_arngll(&mut input).is_err());
     }
 
     // --- FCF bitfield layout verification ---
