@@ -375,6 +375,36 @@ impl Config {
         let netrom = parse_netrom(doc)?;
         let bridge = parse_bridge(doc)?;
 
+        // Validate bridge links reference existing ports and aren't self-links.
+        if let Some(ref br) = bridge {
+            for (a, b) in &br.links {
+                if a == b {
+                    return Err(ConfigError::InvalidValue {
+                        node: "bridge link".into(),
+                        field: "ports",
+                        value: a.clone(),
+                        reason: "cannot link a port to itself".into(),
+                    });
+                }
+                if !ports.contains_key(a) {
+                    return Err(ConfigError::InvalidValue {
+                        node: "bridge link".into(),
+                        field: "first port",
+                        value: a.clone(),
+                        reason: "port does not exist".into(),
+                    });
+                }
+                if !ports.contains_key(b) {
+                    return Err(ConfigError::InvalidValue {
+                        node: "bridge link".into(),
+                        field: "second port",
+                        value: b.clone(),
+                        reason: "port does not exist".into(),
+                    });
+                }
+            }
+        }
+
         Ok(Config {
             node,
             ports,
@@ -973,6 +1003,62 @@ port "vhf" {
         assert!(
             msg.contains("duplicate") && msg.contains("vhf"),
             "error should mention duplicate port name: {msg}"
+        );
+    }
+
+    // --- Error: bridge self-link ---
+
+    #[test]
+    fn error_bridge_self_link() {
+        let input = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}
+
+port "vhf" {
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+
+bridge {
+    link "vhf" "vhf"
+}
+"#;
+        let err = Config::parse(input).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("itself"),
+            "error should mention self-link: {msg}"
+        );
+    }
+
+    // --- Error: bridge references nonexistent port ---
+
+    #[test]
+    fn error_bridge_unknown_port() {
+        let input = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}
+
+port "vhf" {
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+
+bridge {
+    link "vhf" "uhf"
+}
+"#;
+        let err = Config::parse(input).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("does not exist") && msg.contains("uhf"),
+            "error should mention unknown port: {msg}"
         );
     }
 }
