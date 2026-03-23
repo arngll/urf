@@ -13,6 +13,9 @@ pub mod modem {
     tonic::include_proto!("modem");
 }
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
 use clap::Parser;
 use tracing::info;
 
@@ -49,6 +52,11 @@ fn main() -> anyhow::Result<()> {
         })
         .collect();
 
+    // Register signal handlers for graceful shutdown.
+    let shutdown = Arc::new(AtomicBool::new(false));
+    signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&shutdown))?;
+    signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&shutdown))?;
+
     info!("connecting to timberwolf at {}", args.address);
     let mut modem = modem_adapter::start(&args.address, &port_specs)?;
 
@@ -63,7 +71,13 @@ fn main() -> anyhow::Result<()> {
             .ports
             .get(&name)
             .expect("modem port missing from config");
-        let mut port_thread = port::Port::new(port_config, node_id, hamaddrs.clone(), port_handle);
+        let mut port_thread = port::Port::new(
+            port_config,
+            node_id,
+            hamaddrs.clone(),
+            port_handle,
+            Arc::clone(&shutdown),
+        );
         let thread = std::thread::Builder::new()
             .name(format!("port-{name}"))
             .spawn(move || port_thread.run())?;
@@ -72,15 +86,21 @@ fn main() -> anyhow::Result<()> {
 
     info!("all port threads started, waiting for shutdown");
 
-    // Port threads exit when modem channels disconnect.
+    // Port threads exit when modem channels disconnect or shutdown signal fires.
+    let mut had_panic = false;
     for t in threads {
         if let Err(e) = t.join() {
             tracing::error!("port thread panicked: {e:?}");
+            had_panic = true;
         }
     }
 
     // modem handle dropped here — runtime shuts down.
     drop(modem);
+
+    if had_panic {
+        std::process::exit(1);
+    }
 
     Ok(())
 }

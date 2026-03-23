@@ -7,6 +7,8 @@
 //! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use tracing::{debug, info, trace, warn};
@@ -55,7 +57,12 @@ pub(crate) struct Port {
     timers: BTreeMap<(Instant, u64), (LinkKey, TimerId)>,
     /// Monotonic counter for timer insertion order.
     timer_seq: u64,
+    /// Shutdown flag (set by signal handler).
+    shutdown: Arc<AtomicBool>,
 }
+
+/// How often to check the shutdown flag when the select loop is idle.
+const SHUTDOWN_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 // ---------------------------------------------------------------------------
 // Construction
@@ -103,6 +110,7 @@ impl Port {
         node_id: station::Id,
         hamaddrs: Vec<HamAddr>,
         handle: PortHandle,
+        shutdown: Arc<AtomicBool>,
     ) -> Self {
         let local_id = config.callsign.unwrap_or(node_id);
 
@@ -123,6 +131,7 @@ impl Port {
             default_params: params_from_config(&config.ax25),
             timers: BTreeMap::new(),
             timer_seq: 0,
+            shutdown,
         }
     }
 }
@@ -132,11 +141,12 @@ impl Port {
 // ---------------------------------------------------------------------------
 
 impl Port {
-    /// Run the port event loop (blocks until modem channel disconnects).
+    /// Run the port event loop (blocks until modem channel disconnects or
+    /// shutdown is signaled).
     pub(crate) fn run(&mut self) {
         info!(port = %self.name, "port thread started");
         loop {
-            let timeout = self.nearest_timeout();
+            let timeout = self.nearest_timeout().min(SHUTDOWN_CHECK_INTERVAL);
             crossbeam_channel::select! {
                 recv(self.handle.rx) -> result => {
                     match result {
@@ -151,6 +161,19 @@ impl Port {
                     self.fire_expired_timers();
                 }
             }
+            if self.shutdown.load(Ordering::Relaxed) {
+                self.graceful_shutdown();
+                break;
+            }
+        }
+    }
+
+    /// Send DISC to all active links before exiting.
+    fn graceful_shutdown(&mut self) {
+        info!(port = %self.name, links = self.links.len(), "graceful shutdown — disconnecting active links");
+        let keys: Vec<LinkKey> = self.links.keys().copied().collect();
+        for key in keys {
+            self.dispatch_link_event(key, Event::DisconnectRequest);
         }
     }
 }
@@ -469,6 +492,7 @@ mod tests {
                 rx: in_rx,
                 tx: out_tx,
             },
+            Arc::new(AtomicBool::new(false)),
         );
         (
             port,
@@ -799,6 +823,7 @@ mod tests {
                 rx: in_rx,
                 tx: out_tx,
             },
+            Arc::new(AtomicBool::new(false)),
         );
 
         let key = (test_id("N7LEM"), test_id("VK3XX-1"));
@@ -884,6 +909,7 @@ mod tests {
                 rx: in_rx,
                 tx: out_tx,
             },
+            Arc::new(AtomicBool::new(false)),
         );
         assert_eq!(port.local_id, test_id("VK3XX"));
     }
@@ -1204,6 +1230,7 @@ mod tests {
                 rx: in_rx,
                 tx: out_tx,
             },
+            Arc::new(AtomicBool::new(false)),
         );
 
         // Send a SABM frame via the inbound channel, then drop to trigger shutdown.
@@ -1328,6 +1355,41 @@ mod tests {
             !port.contexts.contains_key(&key),
             "context for Disconnected link should be reaped"
         );
+    }
+
+    #[test]
+    fn graceful_shutdown_sends_disc() {
+        // After establishing a connected link, graceful_shutdown should
+        // send a DISC frame for each active link.
+        let (mut port, ch) = test_port_channels();
+        let key = (test_id("N7LEM"), test_id("VK3XX-1"));
+
+        // Establish a connected link by sending a SABM.
+        let sabm = Frame::command_u(
+            test_id("VK3XX-1"),
+            test_id("N7LEM"),
+            UnnumberedKind::Sabm,
+            protocol::ax25::Poll::Poll,
+        );
+        port.dispatch_link_event(key, Event::FrameReceived(sabm));
+
+        // Drain the UA response from the connect.
+        let _ = ch.out_rx.try_recv();
+
+        assert!(port.links.contains_key(&key), "link should be Connected");
+
+        // Trigger graceful shutdown.
+        port.graceful_shutdown();
+
+        // A DISC frame should be transmitted.
+        let req = ch
+            .out_rx
+            .try_recv()
+            .expect("expected DISC frame from graceful shutdown");
+        assert!(!req.payload.is_empty());
+
+        // Link should be cleaned up (AwaitingRelease or Disconnected).
+        // Either way, the shutdown initiated the disconnect process.
     }
 
     fn build_arngll_relay_frame(relay_call: &str) -> Vec<u8> {
