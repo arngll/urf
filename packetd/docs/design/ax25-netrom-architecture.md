@@ -897,3 +897,124 @@ behavior, routing table convergence, multi-port bridging.
 - Dynamic channel discovery (startup validation only)
 - ARNGLL security (AES-OCB) — deferred
 - ARNGLL coordinator/TSA assignment — deferred
+
+## Flow Control and Session Architecture
+
+### Receive Window
+
+The `VecDeque<PendingIframe>` on the send side is adequate (drain from
+front on ack).  The receive side needs a bounded ring buffer indexed
+by sequence number for O(1) SREJ handling:
+
+```rust
+struct ReceiveWindow {
+    buf: Box<[Option<Bytes>]>,  // sized to window_size
+    low: Seq,   // first undelivered
+    high: Seq,  // highest received
+}
+```
+
+SREJ(n) checks `buf[n % window_size].is_none()`.  Delivery drains
+contiguous frames from `low`.  When the window fills (no room for
+new frames), the link sets `own_busy` and sends RNR.
+
+The receive window belongs in the protocol crate (option A from the
+design discussion).  It is pure data — the state machine inserts
+frames and drains contiguous runs, emitting `Indication::Data` for
+each.  The daemon signals consumer readiness via a new event type
+(e.g., `Event::ConsumerReady`).
+
+### DataPayload Enum
+
+Delivered data is discriminated by protocol, making the PID implicit
+in the type rather than a raw value:
+
+```rust
+pub enum DataPayload {
+    Netrom(Bytes),              // PID=0xCF
+    Text(Bytes),                // PID=0xF0
+    Rose(Bytes),                // PID=0x01
+    Arp(Bytes),                 // PID=0xCD
+    Ip(Bytes),                  // PID=0xCC
+    Other { pid: Pid, data: Bytes },
+}
+```
+
+`Indication::Data(DataPayload)` and `Indication::UnitData(DataPayload)`
+carry this.  The link thread routes by variant, not by inspecting a
+raw PID byte.
+
+### Per-Link Threads
+
+The port thread becomes a dispatcher: classify frame, look up link by
+(src, dst), forward to the link's channel.  Each link gets its own
+thread with its own `crossbeam::select!` loop:
+
+```
+crossbeam::select! {
+    recv(from_port) -> frame => {
+        // frame from radio → state machine → effects
+        // Data goes into receive window
+        // if session has a pending read, drain window → session
+    }
+    recv(from_session) -> request => {
+        // Read: drain window → respond; if window has space, clear own_busy
+        // Write: Event::DataRequest → state machine
+        // Disconnect: Event::DisconnectRequest
+    }
+    default(timer_timeout) => {
+        fire_expired_timers();
+    }
+}
+```
+
+Session reads use request-response over channels: the session sends a
+Read request containing a oneshot reply sender.  The link thread holds
+it until data is available.  No polling, no spinning.
+
+### Session Boundary
+
+Sessions live in separate processes (BBS, chat, node shell).  The
+daemon exposes a gRPC (or similar) API for session management:
+connect, disconnect, read, write.  The IPC channel is the backpressure
+boundary — when the application process is slow, the channel fills,
+the link thread sees pressure, and the protocol machinery (RNR or
+NET/ROM choke) propagates it to the peer.
+
+```
+ukza daemon ←gRPC→ node-shell (interactive)
+             ←gRPC→ bbs (BBS server)
+             ←gRPC→ aprs-gateway
+```
+
+### PID Multiplexing and Head-of-Line Blocking
+
+AX.25 PID is per-frame, not per-link.  A single connected-mode link
+can carry mixed PIDs (e.g., NET/ROM 0xCF and text 0xF0 on the same
+connection).  The link thread demuxes each delivered frame by
+`DataPayload` variant to the appropriate consumer.
+
+The sequence number space is shared across all PIDs on a link.
+A slow consumer on any PID blocks the entire link (RNR is per-link,
+not per-PID).  This is a fundamental AX.25 limitation.
+
+NET/ROM mitigates this at L4: its own choke/ack mechanism provides
+per-circuit backpressure independent of AX.25 RNR.  When the NET/ROM
+consumer is slow, the circuit goes choke, the remote stops sending
+0xCF frames, and other PIDs on the same link remain unaffected.
+Text sessions lack this — slow text consumers cause head-of-line
+blocking for all PIDs on the link.
+
+### Backpressure Summary
+
+```
+Layer   Mechanism           Scope
+─────   ─────────           ─────
+L2      RNR/RR              Per-link (all PIDs blocked)
+L4      NET/ROM choke/ack   Per-circuit (only that circuit)
+L4      ROSE flow control   Per-virtual-circuit
+App     IPC channel full    Per-consumer-process
+```
+
+Each layer manages its own flow control independently.  The daemon
+bridges them: IPC backpressure → own_busy/choke → peer stops.
