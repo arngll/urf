@@ -125,8 +125,7 @@ pub(crate) fn start(addr: &str, ports: &[PortSpec]) -> anyhow::Result<ModemHandl
     let runtime = tokio::runtime::Runtime::new()?;
 
     // Connect the gRPC client on the runtime.
-    let client =
-        runtime.block_on(modem::modem_client::ModemClient::connect(addr.to_owned()))?;
+    let client = runtime.block_on(modem::modem_client::ModemClient::connect(addr.to_owned()))?;
 
     // Build per-port channels.
     // inbound: modem → port (receive path)

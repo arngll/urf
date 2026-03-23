@@ -231,8 +231,18 @@ impl Port {
             );
         }
 
-        self.links.insert(key, new_link);
+        // Only store non-Disconnected links.  Disconnected is the default
+        // state (created on demand above), so storing it wastes memory.
+        if !matches!(new_link, Link::Disconnected(_)) {
+            self.links.insert(key, new_link);
+        }
+
         self.process_effects(key, effects);
+
+        // Reap orphaned context when no live link exists for this key.
+        if !self.links.contains_key(&key) {
+            self.contexts.remove(&key);
+        }
     }
 }
 
@@ -1271,6 +1281,53 @@ mod tests {
             .try_recv()
             .expect("expected RR enquiry after T3 expiry");
         assert!(!req.payload.is_empty());
+    }
+
+    // -- stale link/context reaping --
+
+    #[test]
+    fn disconnected_link_not_stored() {
+        // A Disconnected link should never accumulate in the links HashMap.
+        // When dispatch_link_event handles an event that leaves the link
+        // Disconnected, it should not be re-inserted.
+        let (mut port, _ch) = test_port_channels();
+        let key = (test_id("N7LEM"), test_id("VK3XX-1"));
+
+        // Dispatch a frame to a non-existent link (creates Disconnected).
+        // A DM response to an unsolicited frame returns Disconnected.
+        let frame = Frame::command_u(
+            test_id("VK3XX-1"),
+            test_id("N7LEM"),
+            UnnumberedKind::Dm,
+            protocol::ax25::Poll::Poll,
+        );
+        port.dispatch_link_event(key, Event::FrameReceived(frame));
+
+        assert!(
+            !port.links.contains_key(&key),
+            "Disconnected link should not be stored"
+        );
+    }
+
+    #[test]
+    fn disconnected_link_context_reaped() {
+        // When a link returns to Disconnected, its context should be
+        // cleaned up to prevent memory leaks.
+        let (mut port, _ch) = test_port_channels();
+        let key = (test_id("N7LEM"), test_id("VK3XX-1"));
+
+        let frame = Frame::command_u(
+            test_id("VK3XX-1"),
+            test_id("N7LEM"),
+            UnnumberedKind::Dm,
+            protocol::ax25::Poll::Poll,
+        );
+        port.dispatch_link_event(key, Event::FrameReceived(frame));
+
+        assert!(
+            !port.contexts.contains_key(&key),
+            "context for Disconnected link should be reaped"
+        );
     }
 
     fn build_arngll_relay_frame(relay_call: &str) -> Vec<u8> {
