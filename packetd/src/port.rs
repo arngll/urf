@@ -956,7 +956,7 @@ mod tests {
             response.control(),
             &protocol::ax25::ControlField::U {
                 kind: UnnumberedKind::Ua,
-                poll_final: true,
+                poll_final: protocol::ax25::PollFinal::Final(protocol::ax25::Final::Final),
             }
         );
         // Link should now be Connected.
@@ -1051,7 +1051,7 @@ mod tests {
             response.control(),
             &protocol::ax25::ControlField::U {
                 kind: UnnumberedKind::Ua,
-                poll_final: true,
+                poll_final: protocol::ax25::PollFinal::Final(protocol::ax25::Final::Final),
             }
         );
     }
@@ -1160,7 +1160,7 @@ mod tests {
             response.control(),
             &protocol::ax25::ControlField::U {
                 kind: UnnumberedKind::Ua,
-                poll_final: true,
+                poll_final: protocol::ax25::PollFinal::Final(protocol::ax25::Final::Final),
             }
         );
 
@@ -1273,7 +1273,7 @@ mod tests {
             response.control(),
             &protocol::ax25::ControlField::U {
                 kind: UnnumberedKind::Ua,
-                poll_final: true,
+                poll_final: protocol::ax25::PollFinal::Final(protocol::ax25::Final::Final),
             }
         );
     }

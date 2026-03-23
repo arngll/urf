@@ -244,9 +244,7 @@ impl Link {
                         let out = tr.on_i_frame(ctx, &frame);
                         (Link::TimerRecovery(tr), out)
                     }
-                    ControlField::S {
-                        poll_final: true, ..
-                    } => {
+                    ControlField::S { poll_final, .. } if poll_final.is_set() => {
                         // F=1 response — recovery complete.
                         let (connected, out) = tr.on_final_response(ctx, &frame);
                         (Link::Connected(connected), out)
@@ -287,7 +285,7 @@ mod tests {
     use super::super::state::{
         Effects, Indication, NegotiatedParams, TimerControl, TimerId, Timers, Transmit,
     };
-    use super::super::{ControlField, Final, Poll, SupervisoryKind, UnnumberedKind};
+    use super::super::{ControlField, Final, Poll, PollFinal, SupervisoryKind, UnnumberedKind};
     use super::*;
     use crate::station;
 
@@ -346,7 +344,7 @@ mod tests {
             frame.control,
             ControlField::U {
                 kind: UnnumberedKind::Sabme,
-                poll_final: true,
+                poll_final: PollFinal::Poll(Poll::Poll),
             }
         );
         assert_eq!(
@@ -365,7 +363,7 @@ mod tests {
             frame.control,
             ControlField::U {
                 kind: UnnumberedKind::Xid,
-                poll_final: true,
+                poll_final: PollFinal::Poll(Poll::Poll),
             }
         );
         assert_ne!(effects.indication, Some(Indication::ConnectConfirm));
@@ -408,7 +406,7 @@ mod tests {
             frame.control,
             ControlField::U {
                 kind: UnnumberedKind::Ua,
-                poll_final: true,
+                poll_final: PollFinal::Final(Final::Final),
             }
         );
         assert!(matches!(
@@ -471,7 +469,7 @@ mod tests {
             frame.control,
             ControlField::U {
                 kind: UnnumberedKind::Sabme | UnnumberedKind::Sabm,
-                poll_final: true,
+                poll_final: PollFinal::Poll(Poll::Poll),
             }
         ));
         assert_eq!(
@@ -501,7 +499,7 @@ mod tests {
             frame.control,
             ControlField::U {
                 kind: UnnumberedKind::Disc,
-                poll_final: true,
+                poll_final: PollFinal::Poll(Poll::Poll),
             }
         );
         assert_eq!(
@@ -528,7 +526,7 @@ mod tests {
             frame.control,
             ControlField::S {
                 kind: SupervisoryKind::Rr,
-                poll_final: true,
+                poll_final: PollFinal::Poll(Poll::Poll),
                 ..
             }
         ));
@@ -590,7 +588,7 @@ mod tests {
             frame.control,
             ControlField::S {
                 kind: SupervisoryKind::Rr,
-                poll_final: true,
+                poll_final: PollFinal::Poll(Poll::Poll),
                 ..
             }
         ));
@@ -621,7 +619,7 @@ mod tests {
             frame.control,
             ControlField::U {
                 kind: UnnumberedKind::Ua,
-                poll_final: true,
+                poll_final: PollFinal::Final(Final::Final),
             }
         );
         // Disconnect indication.
@@ -660,7 +658,7 @@ mod tests {
             frame.control,
             ControlField::U {
                 kind: UnnumberedKind::Ua,
-                poll_final: true,
+                poll_final: PollFinal::Final(Final::Final),
             }
         );
     }
@@ -809,7 +807,7 @@ mod tests {
             frame.control,
             ControlField::U {
                 kind: UnnumberedKind::Ua,
-                poll_final: true,
+                poll_final: PollFinal::Final(Final::Final),
             }
         );
         // Connect indication with remote callsign.
@@ -843,7 +841,7 @@ mod tests {
             frame.control,
             ControlField::U {
                 kind: UnnumberedKind::Dm,
-                poll_final: true,
+                poll_final: PollFinal::Final(Final::Final),
             }
         );
         // No indication — peer sent DISC but we were already disconnected.
@@ -886,7 +884,7 @@ mod tests {
             frame.control,
             ControlField::U {
                 kind: UnnumberedKind::Dm,
-                poll_final: true,
+                poll_final: PollFinal::Final(Final::Final),
             }
         );
         assert_eq!(
@@ -916,7 +914,7 @@ mod tests {
             frame.control,
             ControlField::U {
                 kind: UnnumberedKind::Sabm,
-                poll_final: true,
+                poll_final: PollFinal::Poll(Poll::Poll),
             }
         );
         // Second DM when already in Mod8 → give up, go Disconnected.
@@ -1171,7 +1169,7 @@ mod tests {
             frame.control,
             ControlField::U {
                 kind: UnnumberedKind::Ua,
-                poll_final: true,
+                poll_final: PollFinal::Final(Final::Final),
             }
         );
         assert!(matches!(
@@ -1206,7 +1204,7 @@ mod tests {
             frame.control,
             ControlField::S {
                 kind: SupervisoryKind::Rr,
-                poll_final: true,
+                poll_final: PollFinal::Poll(Poll::Poll),
                 ..
             }
         ));

@@ -1120,7 +1120,7 @@ pub enum AwaitingReleaseT1Result {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{ControlField, SupervisoryKind, UnnumberedKind};
+    use super::super::{ControlField, PollFinal, SupervisoryKind, UnnumberedKind};
     use super::*;
     use crate::station::WireId;
     use bytes::Bytes;
@@ -1282,7 +1282,7 @@ mod tests {
             digipeaters: vec![],
             control: ControlField::U {
                 kind,
-                poll_final: poll,
+                poll_final: PollFinal::Poll(if poll { Poll::Poll } else { Poll::NoPoll }),
             },
             pid: None,
             info: Bytes::new(),
@@ -1296,7 +1296,7 @@ mod tests {
             digipeaters: vec![],
             control: ControlField::U {
                 kind: UnnumberedKind::Ui,
-                poll_final: poll,
+                poll_final: PollFinal::Poll(if poll { Poll::Poll } else { Poll::NoPoll }),
             },
             pid: Some(super::super::Pid::NoLayer3),
             info: Bytes::copy_from_slice(data),
@@ -1329,7 +1329,7 @@ mod tests {
             frame.control,
             ControlField::U {
                 kind: UnnumberedKind::Sabme,
-                poll_final: true,
+                poll_final: PollFinal::Poll(Poll::Poll),
             }
         );
 
@@ -1367,7 +1367,7 @@ mod tests {
             ua.control,
             ControlField::U {
                 kind: UnnumberedKind::Ua,
-                poll_final: true,
+                poll_final: PollFinal::Final(Final::Final),
             }
         );
 
@@ -1395,7 +1395,7 @@ mod tests {
             ua.control,
             ControlField::U {
                 kind: UnnumberedKind::Ua,
-                poll_final: true,
+                poll_final: PollFinal::Final(Final::Final),
             }
         );
     }
@@ -1418,7 +1418,7 @@ mod tests {
             dm.control,
             ControlField::U {
                 kind: UnnumberedKind::Dm,
-                poll_final: true,
+                poll_final: PollFinal::Final(Final::Final),
             }
         );
     }
@@ -1436,7 +1436,7 @@ mod tests {
             dm.control,
             ControlField::U {
                 kind: UnnumberedKind::Dm,
-                poll_final: false,
+                poll_final: PollFinal::Final(Final::NotFinal),
             }
         );
     }
@@ -1475,7 +1475,7 @@ mod tests {
             dm.control,
             ControlField::U {
                 kind: UnnumberedKind::Dm,
-                poll_final: true,
+                poll_final: PollFinal::Final(Final::Final),
             }
         );
     }
@@ -1513,7 +1513,7 @@ mod tests {
             xid.control,
             ControlField::U {
                 kind: UnnumberedKind::Xid,
-                poll_final: true,
+                poll_final: PollFinal::Poll(Poll::Poll),
             }
         );
         assert!(!xid.info.is_empty()); // XID info field present.
@@ -1567,7 +1567,7 @@ mod tests {
             frame.control,
             ControlField::U {
                 kind: UnnumberedKind::Sabm,
-                poll_final: true,
+                poll_final: PollFinal::Poll(Poll::Poll),
             }
         );
         assert_eq!(
@@ -1618,7 +1618,7 @@ mod tests {
             frame.control,
             ControlField::U {
                 kind: UnnumberedKind::Sabme,
-                poll_final: true,
+                poll_final: PollFinal::Poll(Poll::Poll),
             }
         );
         assert_eq!(
@@ -1689,7 +1689,7 @@ mod tests {
             disc.control,
             ControlField::U {
                 kind: UnnumberedKind::Disc,
-                poll_final: true,
+                poll_final: PollFinal::Poll(Poll::Poll),
             }
         );
         assert_eq!(
@@ -1841,7 +1841,7 @@ mod tests {
             ControlField::S {
                 kind: SupervisoryKind::Rej,
                 nr: Seq::new(0, Modulus::Mod8).unwrap(),
-                poll_final: false,
+                poll_final: PollFinal::Final(Final::NotFinal),
             }
         );
 
@@ -1914,7 +1914,7 @@ mod tests {
             control: ControlField::S {
                 kind,
                 nr: Seq::new(nr, Modulus::Mod8).unwrap(),
-                poll_final: poll,
+                poll_final: PollFinal::Poll(if poll { Poll::Poll } else { Poll::NoPoll }),
             },
             pid: None,
             info: Bytes::new(),
@@ -2036,7 +2036,7 @@ mod tests {
             disc.control,
             ControlField::U {
                 kind: UnnumberedKind::Disc,
-                poll_final: true,
+                poll_final: PollFinal::Poll(Poll::Poll),
             }
         );
 
@@ -2067,7 +2067,7 @@ mod tests {
             ua.control,
             ControlField::U {
                 kind: UnnumberedKind::Ua,
-                poll_final: true,
+                poll_final: PollFinal::Final(Final::Final),
             }
         );
 
@@ -2115,7 +2115,7 @@ mod tests {
             ua.control,
             ControlField::U {
                 kind: UnnumberedKind::Ua,
-                poll_final: true,
+                poll_final: PollFinal::Final(Final::Final),
             }
         );
 
@@ -2150,7 +2150,7 @@ mod tests {
             ControlField::S {
                 kind: SupervisoryKind::Rr,
                 nr: Seq::zero(Modulus::Mod8),
-                poll_final: true,
+                poll_final: PollFinal::Poll(Poll::Poll),
             }
         );
 
@@ -2197,7 +2197,7 @@ mod tests {
             control: ControlField::S {
                 kind: SupervisoryKind::Rr,
                 nr: Seq::new(1, Modulus::Mod8).unwrap(),
-                poll_final: true,
+                poll_final: PollFinal::Final(Final::Final),
             },
             pid: None,
             info: Bytes::new(),

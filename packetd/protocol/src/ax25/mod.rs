@@ -13,5 +13,5 @@ pub mod timer;
 pub mod xid;
 pub use frame::{
     CommandResponse, ControlDecodeError, ControlField, Error, Final, Frame, Modulus, Pid, Poll,
-    Seq, SupervisoryKind, UnnumberedKind,
+    PollFinal, Seq, SupervisoryKind, UnnumberedKind,
 };

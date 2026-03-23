@@ -28,7 +28,7 @@ pub fn digipeat(frame: &mut Frame, our_ids: &[station::Id]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ax25::frame::{ControlField, Pid, UnnumberedKind};
+    use crate::ax25::frame::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
     use crate::station::{Id, WireId};
     use bytes::Bytes;
 
@@ -43,7 +43,7 @@ mod tests {
             digipeaters,
             control: ControlField::U {
                 kind: UnnumberedKind::Ui,
-                poll_final: false,
+                poll_final: PollFinal::Poll(Poll::NoPoll),
             },
             pid: Some(Pid::NoLayer3),
             info: Bytes::new(),
