@@ -11,7 +11,7 @@
 use std::fmt;
 
 use bit_field::BitField;
-use modular_bitfield::prelude::*;
+use bitfield_struct::bitfield;
 
 use crate::callsign::{self, Callsign};
 
@@ -167,7 +167,7 @@ pub(crate) fn decode_shifted_ascii(bytes: &[u8; 7]) -> Result<(Callsign, SsidByt
     if sig_len == 0 {
         return Err(DecodeError::Callsign(callsign::Error::Empty));
     }
-    Ok((Callsign(call_bytes), SsidByte::from_bytes([bytes[6]])))
+    Ok((Callsign(call_bytes), SsidByte::from_bits(bytes[6])))
 }
 
 // ---------------------------------------------------------------------------
@@ -212,13 +212,14 @@ impl From<callsign::Error> for DecodeError {
 }
 
 /// AX.25 SSID byte layout: `[C/H:1][reserved:2][SSID:4][extension:1]`.
-#[bitfield(bits = 8)]
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
+#[bitfield(u8)]
+#[derive(PartialEq, Eq)]
 pub(crate) struct SsidByte {
     pub extension: bool,
-    pub ssid: B4,
-    pub reserved: B2,
+    #[bits(4)]
+    pub ssid: u8,
+    #[bits(2)]
+    pub reserved: u8,
     pub c_or_h: bool,
 }
 
@@ -291,7 +292,7 @@ impl WireId {
             .with_reserved(self.reserved)
             .with_ssid(self.id.ssid.0)
             .with_extension(extension)
-            .into_bytes()[0];
+            .into_bits();
 
         out
     }
@@ -476,7 +477,7 @@ mod tests {
     #[test]
     fn ssid_byte_decode_layout() {
         // 0xE0 = 0b1110_0000 → C/H=1, reserved=11, SSID=0, extension=0
-        let sb = SsidByte::from_bytes([0xE0]);
+        let sb = SsidByte::from_bits(0xE0);
         assert!(sb.c_or_h());
         assert_eq!(sb.reserved(), 3);
         assert_eq!(sb.ssid(), 0);
@@ -492,13 +493,13 @@ mod tests {
             .with_reserved(3)
             .with_ssid(7)
             .with_extension(true);
-        assert_eq!(sb.into_bytes(), [0xEF]);
+        assert_eq!(sb.into_bits(), 0xEF);
     }
 
     #[test]
     fn ssid_byte_extension_only() {
         // Just extension bit set: 0x01
-        let sb = SsidByte::from_bytes([0x01]);
+        let sb = SsidByte::from_bits(0x01);
         assert!(!sb.c_or_h());
         assert_eq!(sb.reserved(), 0);
         assert_eq!(sb.ssid(), 0);

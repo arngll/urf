@@ -11,7 +11,7 @@
 
 use std::fmt;
 
-use modular_bitfield::prelude::*;
+use bitfield_struct::bitfield;
 use winnow::Parser;
 use winnow::binary::be_u16;
 use winnow::token::take;
@@ -24,29 +24,32 @@ use crate::hamaddr::HamAddr;
 
 /// Frame Control Field MSB (1 byte).
 ///
-/// Layout (MSB-first in spec, LSB-first in modular_bitfield):
+/// Layout (MSB-first in spec, LSB-first on wire):
 ///   [version:2][frame_type:2][dst_len:2][src_len:2]
-#[bitfield(bits = 8)]
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
+#[bitfield(u8)]
+#[derive(PartialEq, Eq)]
 pub(crate) struct FcfMsb {
-    pub src_len: B2,
-    pub dst_len: B2,
-    pub frame_type: B2,
-    pub version: B2,
+    #[bits(2)]
+    pub src_len: u8,
+    #[bits(2)]
+    pub dst_len: u8,
+    #[bits(2)]
+    pub frame_type: u8,
+    #[bits(2)]
+    pub version: u8,
 }
 
 /// Frame Control Field LSB (1 byte, non-Ack frames only).
 ///
-/// Layout (MSB-first in spec, LSB-first in modular_bitfield):
+/// Layout (MSB-first in spec, LSB-first on wire):
 ///   [security:1][netid:1][ack_req:1][relay:1][direction:1][reserved:1][relay_len:2]
-#[bitfield(bits = 8)]
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
+#[bitfield(u8)]
+#[derive(PartialEq, Eq)]
 pub(crate) struct FcfLsb {
-    pub relay_len: B2,
-    #[skip]
-    __reserved: B1,
+    #[bits(2)]
+    pub relay_len: u8,
+    #[bits(1)]
+    __reserved: u8,
     pub direction: bool,
     pub relay: bool,
     pub ack_requested: bool,
@@ -249,7 +252,7 @@ impl FrameInfo {
             .with_frame_type(self.frame_type.to_u8())
             .with_dst_len(dst_len_code)
             .with_src_len((self.src.len() / 2 - 1) as u8);
-        out.push(msb.into_bytes()[0]);
+        out.push(msb.into_bits());
 
         if self.frame_type != FrameType::Ack {
             let relay_len_code = self
@@ -263,7 +266,7 @@ impl FrameInfo {
                 .with_relay(self.relay.is_some())
                 .with_direction(is_outbound)
                 .with_relay_len(relay_len_code);
-            out.push(lsb.into_bytes()[0]);
+            out.push(lsb.into_bits());
         }
 
         if let Some(nid) = self.network_id {
@@ -296,7 +299,7 @@ impl FrameInfo {
 /// remaining bytes are the payload.
 fn parse_arngll(input: &mut &[u8]) -> winnow::PResult<FrameInfo, Error> {
     let msb_byte: &[u8] = take(1usize).parse_next(input)?;
-    let msb = FcfMsb::from_bytes([msb_byte[0]]);
+    let msb = FcfMsb::from_bits(msb_byte[0]);
 
     let ver = msb.version();
     if ver != VERSION_EXPERIMENTAL && ver != VERSION_1 {
@@ -318,7 +321,7 @@ fn parse_arngll(input: &mut &[u8]) -> winnow::PResult<FrameInfo, Error> {
     let (has_security, has_netid, ack_requested, has_relay, is_from_relay, relay_len) =
         if frame_type != FrameType::Ack {
             let lsb_byte: &[u8] = take(1usize).parse_next(input)?;
-            let lsb = FcfLsb::from_bytes([lsb_byte[0]]);
+            let lsb = FcfLsb::from_bits(lsb_byte[0]);
             (
                 lsb.security(),
                 lsb.netid(),
@@ -667,7 +670,7 @@ mod tests {
     fn fcf_msb_beacon_spec_vector() {
         // ARNGLL spec beacon: MSB = 0x05
         // version=0, type=Beacon(0), dst_len=1(4 bytes), src_len=1(4 bytes)
-        let msb = FcfMsb::from_bytes([0x05]);
+        let msb = FcfMsb::from_bits(0x05);
         assert_eq!(msb.version(), 0);
         assert_eq!(msb.frame_type(), 0); // Beacon
         assert_eq!(msb.dst_len(), 1);
@@ -682,7 +685,7 @@ mod tests {
             .with_frame_type(1)
             .with_dst_len(0)
             .with_src_len(1);
-        assert_eq!(msb.into_bytes(), [0x11]);
+        assert_eq!(msb.into_bits(), 0x11);
 
         // Verify against hand-computed: (0 << 6) | (1 << 4) | (0 << 2) | 1 = 0x11
     }
@@ -695,14 +698,14 @@ mod tests {
             .with_frame_type(3)
             .with_dst_len(3)
             .with_src_len(3);
-        assert_eq!(msb.into_bytes(), [0xFF]);
+        assert_eq!(msb.into_bits(), 0xFF);
     }
 
     #[test]
     fn fcf_lsb_beacon_spec_vector() {
         // ARNGLL spec beacon: LSB = 0x40
         // netid=true, all others=false
-        let lsb = FcfLsb::from_bytes([0x40]);
+        let lsb = FcfLsb::from_bits(0x40);
         assert!(!lsb.security());
         assert!(lsb.netid());
         assert!(!lsb.ack_requested());
@@ -715,14 +718,14 @@ mod tests {
     fn fcf_lsb_relay_inbound() {
         // relay=true, direction=false (Inbound), relay_len=0 → bit 4 set → 0x10
         let lsb = FcfLsb::new().with_relay(true).with_direction(false);
-        assert_eq!(lsb.into_bytes(), [0x10]);
+        assert_eq!(lsb.into_bits(), 0x10);
     }
 
     #[test]
     fn fcf_lsb_relay_outbound() {
         // relay=true, direction=true (Outbound), relay_len=0 → bits 4,3 set → 0x18
         let lsb = FcfLsb::new().with_relay(true).with_direction(true);
-        assert_eq!(lsb.into_bytes(), [0x18]);
+        assert_eq!(lsb.into_bits(), 0x18);
     }
 
     #[test]
@@ -738,7 +741,7 @@ mod tests {
             ..FrameInfo::EMPTY
         };
         let bytes = frame.to_vec(&[]);
-        let msb = FcfMsb::from_bytes([bytes[0]]);
+        let msb = FcfMsb::from_bits(bytes[0]);
         assert_eq!(msb.dst_len(), 0, "Ack MSB dst_len must be 0");
     }
 
@@ -768,7 +771,7 @@ mod tests {
             .with_dst_len(1) // invalid for Ack
             .with_src_len(1);
         let src_bytes = addr("N6NFI").as_bytes()[..4].to_vec();
-        let mut bytes = vec![msb.into_bytes()[0]];
+        let mut bytes = vec![msb.into_bits()];
         bytes.extend_from_slice(&src_bytes);
         bytes.extend_from_slice(&0xBEEFu16.to_be_bytes());
         assert!(FrameInfo::parse(&bytes).is_err());
@@ -785,6 +788,6 @@ mod tests {
             .with_relay(true)
             .with_direction(true)
             .with_relay_len(3);
-        assert_eq!(lsb.into_bytes(), [0xFB]);
+        assert_eq!(lsb.into_bits(), 0xFB);
     }
 }
