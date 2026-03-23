@@ -336,14 +336,19 @@ impl Port {
                 self.timers.insert((now + dur, seq), (key, id));
             }
             TimerControl::Stop(id) => {
-                self.timers.retain(|_, (k, t)| !(*k == key && *t == id));
+                self.cancel_timer(key, id);
             }
             TimerControl::Restart(id, dur) => {
-                self.timers.retain(|_, (k, t)| !(*k == key && *t == id));
+                self.cancel_timer(key, id);
                 let seq = self.next_timer_seq();
                 self.timers.insert((now + dur, seq), (key, id));
             }
         }
+    }
+
+    /// Remove all timer entries for the given link and timer ID.
+    fn cancel_timer(&mut self, key: LinkKey, id: TimerId) {
+        self.timers.retain(|_, (k, t)| !(*k == key && *t == id));
     }
 
     fn next_timer_seq(&mut self) -> u64 {

@@ -251,6 +251,7 @@ pub(crate) struct PortConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NetromConfig {
     pub(crate) quality: u8,
+    /// NODES broadcast interval (config value is in seconds, not ms like AX.25 timers).
     pub(crate) broadcast_interval: Duration,
     pub(crate) ttl: u8,
     pub(crate) min_quality: u8,
