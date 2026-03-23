@@ -9,24 +9,20 @@
 use crate::ax25::frame::Frame;
 use crate::station;
 
-/// Inspect the frame's digipeater path and return a modified frame if the
-/// next unrepeated hop matches one of our station IDs.
+/// Mark the next digipeater hop if it matches one of our station IDs.
 ///
-/// Returns `Some(modified_frame)` when:
-/// - All preceding digipeater entries have H=1 (already relayed).
-/// - The first entry with H=0 matches one of `our_ids`.
-/// - The H bit on that entry is set to 1 in the returned frame.
-///
-/// Returns `None` if no digipeating is needed (no match, no digipeaters,
-/// or the path is fully consumed).
-pub fn digipeat(frame: &Frame, our_ids: &[station::Id]) -> Option<Frame> {
-    let next_hop = frame.digipeaters.iter().position(|d| !d.c_or_h)?;
+/// Sets the H bit on the first unrepeated entry that matches `our_ids`.
+/// Returns `true` if the frame should be retransmitted (H bit was set).
+pub fn digipeat(frame: &mut Frame, our_ids: &[station::Id]) -> bool {
+    let next_hop = match frame.digipeaters.iter().position(|d| !d.c_or_h) {
+        Some(i) => i,
+        None => return false,
+    };
     if !our_ids.contains(&frame.digipeaters[next_hop].id) {
-        return None;
+        return false;
     }
-    let mut result = frame.clone();
-    result.digipeaters[next_hop].c_or_h = true;
-    Some(result)
+    frame.digipeaters[next_hop].c_or_h = true;
+    true
 }
 
 #[cfg(test)]
@@ -57,72 +53,72 @@ mod tests {
         Id::try_from(s).unwrap()
     }
 
-    // Scenario 1: single digi, H=0, matches our ID → digipeated.
+    // Scenario 1: single digi, H=0, matches our ID → H bit flipped.
     #[test]
     fn single_digi_match() {
-        let frame = ui_frame(vec![wire("VK3XX-1", false)]);
+        let mut frame = ui_frame(vec![wire("VK3XX-1", false)]);
+        let dst = frame.dst;
+        let src = frame.src;
+        let control = frame.control.clone();
         let our_ids = [id("VK3XX-1")];
-        let result = digipeat(&frame, &our_ids).unwrap();
-        assert!(result.digipeaters[0].c_or_h, "H bit must be set");
+        assert!(digipeat(&mut frame, &our_ids));
+        assert!(frame.digipeaters[0].c_or_h, "H bit must be set");
         // Rest of frame unchanged.
-        assert_eq!(result.dst, frame.dst);
-        assert_eq!(result.src, frame.src);
-        assert_eq!(result.control, frame.control);
-        assert_eq!(result.pid, frame.pid);
-        assert_eq!(result.info, frame.info);
-        // Original frame not mutated.
-        assert!(!frame.digipeaters[0].c_or_h);
+        assert_eq!(frame.dst, dst);
+        assert_eq!(frame.src, src);
+        assert_eq!(frame.control, control);
     }
 
-    // Scenario 2: single digi, H=0, does NOT match → None.
+    // Scenario 2: single digi, H=0, does NOT match → false, frame unchanged.
     #[test]
     fn single_digi_no_match() {
-        let frame = ui_frame(vec![wire("OTHER", false)]);
+        let mut frame = ui_frame(vec![wire("OTHER", false)]);
         let our_ids = [id("VK3XX-1")];
-        assert!(digipeat(&frame, &our_ids).is_none());
+        assert!(!digipeat(&mut frame, &our_ids));
+        assert!(!frame.digipeaters[0].c_or_h, "H bit must stay clear");
     }
 
     // Scenario 3: alias match (RELAY).
     #[test]
     fn alias_match() {
-        let frame = ui_frame(vec![wire("RELAY", false)]);
+        let mut frame = ui_frame(vec![wire("RELAY", false)]);
         let our_ids = [id("RELAY")];
-        let result = digipeat(&frame, &our_ids).unwrap();
-        assert!(result.digipeaters[0].c_or_h);
+        assert!(digipeat(&mut frame, &our_ids));
+        assert!(frame.digipeaters[0].c_or_h);
     }
 
     // Scenario 4: two digis, first already done (H=1), second matches → digipeated.
     #[test]
     fn second_digi_after_done_first() {
-        let frame = ui_frame(vec![wire("A", true), wire("B", false)]);
+        let mut frame = ui_frame(vec![wire("A", true), wire("B", false)]);
         let our_ids = [id("B")];
-        let result = digipeat(&frame, &our_ids).unwrap();
-        assert!(result.digipeaters[0].c_or_h, "first H stays set");
-        assert!(result.digipeaters[1].c_or_h, "second H must be set");
+        assert!(digipeat(&mut frame, &our_ids));
+        assert!(frame.digipeaters[0].c_or_h, "first H stays set");
+        assert!(frame.digipeaters[1].c_or_h, "second H must be set");
     }
 
-    // Scenario 5: two digis, first NOT done (H=0), second matches us → None.
+    // Scenario 5: two digis, first NOT done (H=0), second matches us → false.
     // We are not the next hop; A must relay first.
     #[test]
     fn skip_when_prior_not_done() {
-        let frame = ui_frame(vec![wire("A", false), wire("B", false)]);
+        let mut frame = ui_frame(vec![wire("A", false), wire("B", false)]);
         let our_ids = [id("B")];
-        assert!(digipeat(&frame, &our_ids).is_none());
+        assert!(!digipeat(&mut frame, &our_ids));
     }
 
-    // Scenario 6: no digipeaters → None.
+    // Scenario 6: no digipeaters → false.
     #[test]
     fn no_digipeaters() {
-        let frame = ui_frame(vec![]);
+        let mut frame = ui_frame(vec![]);
         let our_ids = [id("VK3XX-1")];
-        assert!(digipeat(&frame, &our_ids).is_none());
+        assert!(!digipeat(&mut frame, &our_ids));
     }
 
-    // Scenario 7: all H=1 (fully digipeated) → None.
+    // Scenario 7: all H=1 (fully digipeated) → false.
     #[test]
     fn fully_digipeated() {
-        let frame = ui_frame(vec![wire("A", true), wire("B", true)]);
+        let mut frame = ui_frame(vec![wire("A", true), wire("B", true)]);
         let our_ids = [id("A"), id("B")];
-        assert!(digipeat(&frame, &our_ids).is_none());
+        assert!(!digipeat(&mut frame, &our_ids));
     }
 }

@@ -196,10 +196,10 @@ impl Port {
         }
     }
 
-    fn dispatch_ax25(&mut self, frame: Frame) {
-        // 1. Digipeat check.
-        if let Some(digi) = digipeat(&frame, &self.digipeat_ids) {
-            self.transmit(digi.encode());
+    fn dispatch_ax25(&mut self, mut frame: Frame) {
+        // 1. Digipeat check — mutates H bit in place.
+        if digipeat(&mut frame, &self.digipeat_ids) {
+            self.transmit(frame.encode());
         }
 
         // 2. Is it for us?
