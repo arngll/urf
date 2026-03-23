@@ -392,7 +392,10 @@ impl Config {
 
 fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
     let node = require_node(doc, "node")?;
-    let children = node.children().ok_or(ConfigError::MissingNode("node"))?;
+    let children = node.children().ok_or_else(|| ConfigError::MissingField {
+        node: "node".into(),
+        field: "children block",
+    })?;
 
     let callsign_str = require_str_arg(children, "node", "callsign")?;
     let callsign = Callsign::try_from(callsign_str).map_err(|e| ConfigError::InvalidValue {

@@ -227,7 +227,20 @@ impl Active {
     /// Info-ack received — acknowledge our sent frames.
     pub fn on_info_ack(&mut self, hdr: &TransportHeader) {
         self.peer_choked = hdr.choke;
-        // Remove acknowledged frames.
+
+        // Validate rx_seq is within the pending window before removing.
+        // A stale or duplicate ack outside the window must be ignored
+        // to avoid draining unrelated pending frames.
+        let oldest = match self.pending.front() {
+            Some((seq, _)) => *seq,
+            None => return,
+        };
+        let distance = hdr.rx_seq.wrapping_sub(oldest);
+        if distance > self.pending.len() as u8 {
+            return;
+        }
+
+        // Remove acknowledged frames up to (not including) rx_seq.
         while let Some((seq, _)) = self.pending.front() {
             if *seq == hdr.rx_seq {
                 break;
