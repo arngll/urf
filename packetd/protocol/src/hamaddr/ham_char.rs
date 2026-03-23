@@ -361,4 +361,264 @@ mod tests {
         ]);
         assert_eq!(u16::from(chunk), 0x1EAB);
     }
+
+    // --- HamChar: EUI hack ---
+
+    #[test]
+    fn eui_hack_nul_maps_to_nul() {
+        let result = HamChar::NUL.try_apply_eui_hack().unwrap();
+        assert_eq!(result.index(), 0);
+    }
+
+    #[test]
+    fn eui_hack_digit_1_maps_to_h() {
+        // Index 28 ('1') → index 8 ('H')
+        let one = HamChar::from_ascii(b'1').unwrap();
+        assert_eq!(one.index(), 28);
+        let result = one.try_apply_eui_hack().unwrap();
+        assert_eq!(result.index(), 8);
+        assert_eq!(result.to_ascii(), b'H');
+    }
+
+    #[test]
+    fn eui_hack_digit_2_maps_to_p() {
+        // Index 29 ('2') → index 16 ('P')
+        let two = HamChar::from_ascii(b'2').unwrap();
+        assert_eq!(two.index(), 29);
+        let result = two.try_apply_eui_hack().unwrap();
+        assert_eq!(result.index(), 16);
+        assert_eq!(result.to_ascii(), b'P');
+    }
+
+    #[test]
+    fn eui_hack_digit_3_maps_to_x() {
+        // Index 30 ('3') → index 24 ('X')
+        let three = HamChar::from_ascii(b'3').unwrap();
+        assert_eq!(three.index(), 30);
+        let result = three.try_apply_eui_hack().unwrap();
+        assert_eq!(result.index(), 24);
+        assert_eq!(result.to_ascii(), b'X');
+    }
+
+    #[test]
+    fn eui_hack_digit_4_maps_to_5() {
+        // Index 31 ('4') → index 32 ('5')
+        let four = HamChar::from_ascii(b'4').unwrap();
+        assert_eq!(four.index(), 31);
+        let result = four.try_apply_eui_hack().unwrap();
+        assert_eq!(result.index(), 32);
+        assert_eq!(result.to_ascii(), b'5');
+    }
+
+    #[test]
+    fn eui_hack_non_replaceable_returns_none() {
+        let a = HamChar::from_ascii(b'A').unwrap();
+        assert!(a.try_apply_eui_hack().is_none());
+
+        let nine = HamChar::from_ascii(b'9').unwrap();
+        assert!(nine.try_apply_eui_hack().is_none());
+    }
+
+    // --- HamChar: reverse EUI hack ---
+
+    #[test]
+    fn reverse_eui_hack_nul_maps_to_nul() {
+        let result = HamChar::NUL.try_reverse_eui_hack().unwrap();
+        assert_eq!(result.index(), 0);
+    }
+
+    #[test]
+    fn reverse_eui_hack_h_maps_to_digit_1() {
+        // Index 8 ('H') → index 28 ('1')
+        let h = HamChar::from_ascii(b'H').unwrap();
+        assert_eq!(h.index(), 8);
+        let result = h.try_reverse_eui_hack().unwrap();
+        assert_eq!(result.index(), 28);
+        assert_eq!(result.to_ascii(), b'1');
+    }
+
+    #[test]
+    fn reverse_eui_hack_p_maps_to_digit_2() {
+        // Index 16 ('P') → index 29 ('2')
+        let p = HamChar::from_ascii(b'P').unwrap();
+        assert_eq!(p.index(), 16);
+        let result = p.try_reverse_eui_hack().unwrap();
+        assert_eq!(result.index(), 29);
+        assert_eq!(result.to_ascii(), b'2');
+    }
+
+    #[test]
+    fn reverse_eui_hack_x_maps_to_digit_3() {
+        // Index 24 ('X') → index 30 ('3')
+        let x = HamChar::from_ascii(b'X').unwrap();
+        assert_eq!(x.index(), 24);
+        let result = x.try_reverse_eui_hack().unwrap();
+        assert_eq!(result.index(), 30);
+        assert_eq!(result.to_ascii(), b'3');
+    }
+
+    #[test]
+    fn reverse_eui_hack_5_maps_to_digit_4() {
+        // Index 32 ('5') → index 31 ('4')
+        let five = HamChar::from_ascii(b'5').unwrap();
+        assert_eq!(five.index(), 32);
+        let result = five.try_reverse_eui_hack().unwrap();
+        assert_eq!(result.index(), 31);
+        assert_eq!(result.to_ascii(), b'4');
+    }
+
+    #[test]
+    fn reverse_eui_hack_non_replaceable_returns_none() {
+        let a = HamChar::from_ascii(b'A').unwrap();
+        assert!(a.try_reverse_eui_hack().is_none());
+
+        let z = HamChar::from_ascii(b'Z').unwrap();
+        assert!(z.try_reverse_eui_hack().is_none());
+    }
+
+    #[test]
+    fn eui_hack_roundtrip() {
+        // apply then reverse should give back the original
+        for &b in &[0u8, b'1', b'2', b'3', b'4'] {
+            let orig = HamChar::from_ascii(b).unwrap();
+            let hacked = orig.try_apply_eui_hack().unwrap();
+            let restored = hacked.try_reverse_eui_hack().unwrap();
+            assert_eq!(
+                restored.index(),
+                orig.index(),
+                "roundtrip failed for byte {b}"
+            );
+        }
+    }
+
+    // --- HamChar: Debug and Display ---
+
+    #[test]
+    fn debug_nul_shows_nul() {
+        assert_eq!(format!("{:?}", HamChar::NUL), "NUL");
+    }
+
+    #[test]
+    fn debug_letter_shows_quoted_char() {
+        let a = HamChar::from_ascii(b'A').unwrap();
+        assert_eq!(format!("{:?}", a), "'A'");
+
+        let z = HamChar::from_ascii(b'Z').unwrap();
+        assert_eq!(format!("{:?}", z), "'Z'");
+    }
+
+    #[test]
+    fn debug_digit_shows_quoted_char() {
+        let zero = HamChar::from_ascii(b'0').unwrap();
+        assert_eq!(format!("{:?}", zero), "'0'");
+    }
+
+    #[test]
+    fn display_nul_shows_unicode_symbol() {
+        assert_eq!(format!("{}", HamChar::NUL), "\u{2400}");
+    }
+
+    #[test]
+    fn display_letter_shows_ascii() {
+        let k = HamChar::from_ascii(b'K').unwrap();
+        assert_eq!(format!("{}", k), "K");
+    }
+
+    #[test]
+    fn display_special_shows_ascii() {
+        let slash = HamChar::from_ascii(b'/').unwrap();
+        assert_eq!(format!("{}", slash), "/");
+
+        let dash = HamChar::from_ascii(b'-').unwrap();
+        assert_eq!(format!("{}", dash), "-");
+    }
+
+    // --- InvalidChunk: Display ---
+
+    #[test]
+    fn invalid_chunk_display() {
+        assert_eq!(format!("{}", InvalidChunk), "invalid ARNCE chunk value");
+    }
+
+    #[test]
+    fn invalid_chunk_is_error_trait() {
+        let err: &dyn std::error::Error = &InvalidChunk;
+        assert_eq!(err.to_string(), "invalid ARNCE chunk value");
+    }
+
+    // --- Chunk: len = 1 ---
+
+    #[test]
+    fn chunk_len_one() {
+        // A single char followed by two NULs: A__ → 1*1600 + 0 + 0 = 1600 = 0x0640
+        let chunk = Chunk::try_from(0x0640).unwrap();
+        assert_eq!(chunk.len(), 1);
+        assert_eq!(chunk.0[0].to_ascii(), b'A');
+        assert!(chunk.0[1].is_nul());
+        assert!(chunk.0[2].is_nul());
+    }
+
+    // --- Chunk: EUI hack ---
+
+    #[test]
+    fn chunk_apply_eui_hack_replaces_third_char() {
+        // Chunk with third char = '1' (index 28) → should become index 8 ('H')
+        let chunk = Chunk([
+            HamChar::from_ascii(b'A').unwrap(),
+            HamChar::from_ascii(b'B').unwrap(),
+            HamChar::from_ascii(b'1').unwrap(),
+        ]);
+        let hacked = chunk.try_apply_eui_hack().unwrap();
+        assert_eq!(hacked.0[0].to_ascii(), b'A');
+        assert_eq!(hacked.0[1].to_ascii(), b'B');
+        assert_eq!(hacked.0[2].to_ascii(), b'H');
+    }
+
+    #[test]
+    fn chunk_apply_eui_hack_non_replaceable_returns_none() {
+        let chunk = Chunk([
+            HamChar::from_ascii(b'A').unwrap(),
+            HamChar::from_ascii(b'B').unwrap(),
+            HamChar::from_ascii(b'C').unwrap(),
+        ]);
+        assert!(chunk.try_apply_eui_hack().is_none());
+    }
+
+    #[test]
+    fn chunk_reverse_eui_hack_restores_third_char() {
+        // Chunk with third char = 'H' (index 8) → should become index 28 ('1')
+        let chunk = Chunk([
+            HamChar::from_ascii(b'A').unwrap(),
+            HamChar::from_ascii(b'B').unwrap(),
+            HamChar::from_ascii(b'H').unwrap(),
+        ]);
+        let restored = chunk.try_reverse_eui_hack().unwrap();
+        assert_eq!(restored.0[0].to_ascii(), b'A');
+        assert_eq!(restored.0[1].to_ascii(), b'B');
+        assert_eq!(restored.0[2].to_ascii(), b'1');
+    }
+
+    #[test]
+    fn chunk_reverse_eui_hack_non_replaceable_returns_none() {
+        let chunk = Chunk([
+            HamChar::from_ascii(b'A').unwrap(),
+            HamChar::from_ascii(b'B').unwrap(),
+            HamChar::from_ascii(b'C').unwrap(),
+        ]);
+        assert!(chunk.try_reverse_eui_hack().is_none());
+    }
+
+    #[test]
+    fn chunk_eui_hack_roundtrip() {
+        let original = Chunk([
+            HamChar::from_ascii(b'K').unwrap(),
+            HamChar::from_ascii(b'7').unwrap(),
+            HamChar::from_ascii(b'3').unwrap(),
+        ]);
+        let hacked = original.try_apply_eui_hack().unwrap();
+        let restored = hacked.try_reverse_eui_hack().unwrap();
+        assert_eq!(restored.0[0].to_ascii(), b'K');
+        assert_eq!(restored.0[1].to_ascii(), b'7');
+        assert_eq!(restored.0[2].to_ascii(), b'3');
+    }
 }

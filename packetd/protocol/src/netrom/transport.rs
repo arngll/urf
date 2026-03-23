@@ -294,15 +294,47 @@ mod tests {
         station::Id::try_from("N7LEM").unwrap()
     }
 
-    #[test]
-    fn connect_lifecycle() {
-        // Connect.
+    fn test_active() -> Active {
+        Active {
+            local: local_cid(),
+            remote: CircuitId { index: 10, id: 20 },
+            tx_seq: 0,
+            rx_seq: 0,
+            window_size: 4,
+            peer_choked: false,
+            pending: VecDeque::new(),
+        }
+    }
+
+    fn test_ack(active: &Active, rx_seq: u8) -> TransportHeader {
+        TransportHeader {
+            circuit_index: active.local.index,
+            circuit_id: active.local.id,
+            tx_seq: 0,
+            rx_seq,
+            opcode: Opcode::InformationAck,
+            more_follows: false,
+            nak: false,
+            choke: false,
+        }
+    }
+
+    fn test_node_addrs() -> (
+        crate::netrom::header::NodeAddress,
+        crate::netrom::header::NodeAddress,
+    ) {
         let user = crate::netrom::header::NodeAddress {
             id: station::Id::try_from("NJ7P").unwrap(),
         };
         let node = crate::netrom::header::NodeAddress {
             id: station::Id::try_from("NJ7P-2").unwrap(),
         };
+        (user, node)
+    }
+
+    #[test]
+    fn connect_lifecycle() {
+        let (user, node) = test_node_addrs();
         let (pending, outputs) = Idle.connect(local_cid(), remote_id(), 4, user, node);
         assert_eq!(outputs.len(), 1);
         let Output::Send(ref hdr, _) = outputs[0] else {
@@ -310,7 +342,6 @@ mod tests {
         };
         assert_eq!(hdr.opcode, Opcode::ConnectRequest);
 
-        // Connect-ack.
         let ack_hdr = TransportHeader {
             circuit_index: pending.local.index,
             circuit_id: pending.local.id,
@@ -331,7 +362,6 @@ mod tests {
             }))
         );
 
-        // Send data.
         let mut active = active;
         let out = active.send_data(Bytes::from_static(b"hello")).unwrap();
         let Output::Send(ref hdr, ref data) = out else {
@@ -341,30 +371,19 @@ mod tests {
         assert_eq!(hdr.tx_seq, 0);
         assert_eq!(&data[..], b"hello");
 
-        // Disconnect.
         let (pending, outputs) = active.disconnect();
         let Output::Send(ref hdr, _) = outputs[0] else {
             panic!("expected Send");
         };
         assert_eq!(hdr.opcode, Opcode::DisconnectRequest);
 
-        // Disconnect-ack.
         let (_, outputs) = pending.on_disconnect_ack();
         assert!(outputs.contains(&Output::Indication(Indication::Disconnected)));
     }
 
     #[test]
     fn receive_data_and_ack() {
-        let active = Active {
-            local: local_cid(),
-            remote: CircuitId { index: 10, id: 20 },
-            tx_seq: 0,
-            rx_seq: 0,
-            window_size: 4,
-            peer_choked: false,
-            pending: VecDeque::new(),
-        };
-        let mut active = active;
+        let mut active = test_active();
 
         let info_hdr = TransportHeader {
             circuit_index: active.local.index,
@@ -381,7 +400,6 @@ mod tests {
         assert!(outputs.contains(&Output::Indication(Indication::Data {
             data: Bytes::from_static(b"world"),
         })));
-        // Info-ack sent.
         assert!(
             outputs
                 .iter()
@@ -393,13 +411,8 @@ mod tests {
     #[test]
     fn window_full_blocks_send() {
         let mut active = Active {
-            local: local_cid(),
-            remote: CircuitId { index: 10, id: 20 },
-            tx_seq: 0,
-            rx_seq: 0,
             window_size: 2,
-            peer_choked: false,
-            pending: VecDeque::new(),
+            ..test_active()
         };
 
         assert!(active.send_data(Bytes::from_static(b"a")).is_some());
@@ -410,13 +423,8 @@ mod tests {
     #[test]
     fn choke_blocks_send() {
         let mut active = Active {
-            local: local_cid(),
-            remote: CircuitId { index: 10, id: 20 },
-            tx_seq: 0,
-            rx_seq: 0,
-            window_size: 4,
             peer_choked: true,
-            pending: VecDeque::new(),
+            ..test_active()
         };
 
         assert!(active.send_data(Bytes::from_static(b"blocked")).is_none());
@@ -426,15 +434,10 @@ mod tests {
 
     #[test]
     fn connect_refused_via_choke() {
-        let user = crate::netrom::header::NodeAddress {
-            id: station::Id::try_from("NJ7P").unwrap(),
-        };
-        let node = crate::netrom::header::NodeAddress {
-            id: station::Id::try_from("NJ7P-2").unwrap(),
-        };
+        let (user, node) = test_node_addrs();
         let (pending, _) = Idle.connect(local_cid(), remote_id(), 4, user, node);
 
-        // Connect-ack with choke=true → connection refused.
+        // choke=true in ConnectAck signals refusal.
         let refused_hdr = TransportHeader {
             circuit_index: pending.local.index,
             circuit_id: pending.local.id,
@@ -452,5 +455,260 @@ mod tests {
         };
         assert_eq!(outputs.len(), 1);
         assert_eq!(outputs[0], Output::Indication(Indication::ConnectRefused));
+    }
+
+    // --- Disconnect lifecycle ---
+
+    #[test]
+    fn disconnect_sends_disconnect_request_to_remote() {
+        let active = Active {
+            tx_seq: 5,
+            rx_seq: 3,
+            ..test_active()
+        };
+        let (dp, outputs) = active.disconnect();
+        assert_eq!(dp.local, local_cid());
+        assert_eq!(dp.remote, CircuitId { index: 10, id: 20 });
+        assert_eq!(outputs.len(), 1);
+        let Output::Send(ref hdr, ref data) = outputs[0] else {
+            panic!("expected Send");
+        };
+        assert_eq!(hdr.opcode, Opcode::DisconnectRequest);
+        assert_eq!(hdr.circuit_index, 10);
+        assert_eq!(hdr.circuit_id, 20);
+        assert!(data.is_empty());
+    }
+
+    #[test]
+    fn disconnect_ack_returns_idle_and_indication() {
+        let dp = DisconnectPending {
+            local: local_cid(),
+            remote: CircuitId { index: 10, id: 20 },
+        };
+        let (idle, outputs) = dp.on_disconnect_ack();
+        let _ = idle;
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(outputs[0], Output::Indication(Indication::Disconnected));
+    }
+
+    // --- Stale ack guard ---
+
+    #[test]
+    fn info_ack_stale_ack_ignored() {
+        // Pending: seq 5, 6, 7. rx_seq=3 is before oldest (5), so stale.
+        let mut active = Active {
+            tx_seq: 8,
+            pending: VecDeque::from([
+                (5, Bytes::from_static(b"a")),
+                (6, Bytes::from_static(b"b")),
+                (7, Bytes::from_static(b"c")),
+            ]),
+            ..test_active()
+        };
+        let ack = test_ack(&active, 3);
+        active.on_info_ack(&ack);
+        assert_eq!(active.pending.len(), 3);
+    }
+
+    #[test]
+    fn info_ack_empty_pending_ignored() {
+        let mut active = test_active();
+        let ack = test_ack(&active, 5);
+        active.on_info_ack(&ack);
+        assert!(active.pending.is_empty());
+    }
+
+    #[test]
+    fn info_ack_removes_acknowledged_frames() {
+        // Pending: seq 0, 1, 2. Ack rx_seq=2 removes seq 0 and 1.
+        let mut active = Active {
+            tx_seq: 3,
+            pending: VecDeque::from([
+                (0, Bytes::from_static(b"a")),
+                (1, Bytes::from_static(b"b")),
+                (2, Bytes::from_static(b"c")),
+            ]),
+            ..test_active()
+        };
+        let ack = test_ack(&active, 2);
+        active.on_info_ack(&ack);
+        assert_eq!(active.pending.len(), 1);
+        assert_eq!(active.pending[0].0, 2);
+    }
+
+    #[test]
+    fn info_ack_acknowledges_all_pending() {
+        // Pending: seq 0, 1. Ack rx_seq=2 removes both.
+        let mut active = Active {
+            tx_seq: 2,
+            pending: VecDeque::from([(0, Bytes::from_static(b"a")), (1, Bytes::from_static(b"b"))]),
+            ..test_active()
+        };
+        let ack = test_ack(&active, 2);
+        active.on_info_ack(&ack);
+        assert!(active.pending.is_empty());
+    }
+
+    // --- Choke handling ---
+
+    #[test]
+    fn info_ack_with_choke_sets_peer_choked() {
+        let mut active = test_active();
+        let ack = TransportHeader {
+            choke: true,
+            ..test_ack(&active, 0)
+        };
+        active.on_info_ack(&ack);
+        assert!(active.peer_choked);
+    }
+
+    #[test]
+    fn info_ack_without_choke_clears_peer_choked() {
+        let mut active = Active {
+            peer_choked: true,
+            ..test_active()
+        };
+        let ack = test_ack(&active, 0);
+        active.on_info_ack(&ack);
+        assert!(!active.peer_choked);
+    }
+
+    #[test]
+    fn on_information_choke_sets_peer_choked() {
+        let mut active = test_active();
+        let info_hdr = TransportHeader {
+            circuit_index: active.local.index,
+            circuit_id: active.local.id,
+            tx_seq: 0,
+            rx_seq: 0,
+            opcode: Opcode::Information,
+            more_follows: false,
+            nak: false,
+            choke: true,
+        };
+        active.on_information(&info_hdr, Bytes::from_static(b"data"));
+        assert!(active.peer_choked);
+    }
+
+    // --- Out-of-order data ---
+
+    #[test]
+    fn on_information_out_of_order_ignored() {
+        let mut active = test_active();
+        // tx_seq=5 but rx_seq=0 expected, so out of order.
+        let info_hdr = TransportHeader {
+            circuit_index: active.local.index,
+            circuit_id: active.local.id,
+            tx_seq: 5,
+            rx_seq: 0,
+            opcode: Opcode::Information,
+            more_follows: false,
+            nak: false,
+            choke: false,
+        };
+        let outputs = active.on_information(&info_hdr, Bytes::from_static(b"ooo"));
+        assert!(outputs.is_empty());
+        assert_eq!(active.rx_seq, 0);
+    }
+
+    // --- Send data tracks tx_seq wrapping ---
+
+    #[test]
+    fn send_data_wraps_tx_seq() {
+        let mut active = Active {
+            tx_seq: 255,
+            ..test_active()
+        };
+        let out = active.send_data(Bytes::from_static(b"wrap")).unwrap();
+        let Output::Send(ref hdr, _) = out else {
+            panic!("expected Send");
+        };
+        assert_eq!(hdr.tx_seq, 255);
+        assert_eq!(active.tx_seq, 0);
+    }
+
+    // --- Connect request info payload ---
+
+    #[test]
+    fn connect_request_info_contains_window_and_callsigns() {
+        let (user, node) = test_node_addrs();
+        let (_, outputs) = Idle.connect(local_cid(), remote_id(), 7, user, node);
+        let Output::Send(_, ref data) = outputs[0] else {
+            panic!("expected Send");
+        };
+        assert_eq!(data.len(), 15);
+        assert_eq!(data[0], 7);
+    }
+
+    // --- Ack after window opens ---
+
+    #[test]
+    fn ack_opens_window_for_send() {
+        let mut active = Active {
+            window_size: 1,
+            ..test_active()
+        };
+        assert!(active.send_data(Bytes::from_static(b"a")).is_some());
+        assert!(active.send_data(Bytes::from_static(b"b")).is_none());
+
+        let ack = test_ack(&active, 1);
+        active.on_info_ack(&ack);
+        assert!(active.pending.is_empty());
+        assert!(active.send_data(Bytes::from_static(b"c")).is_some());
+    }
+
+    // --- Stale ack with wrapping ---
+
+    #[test]
+    fn info_ack_stale_with_wrapping_ignored() {
+        // Oldest pending=254. rx_seq=252: distance = 252-254 mod 256 = 254 > pending.len()=2.
+        let mut active = Active {
+            pending: VecDeque::from([
+                (254, Bytes::from_static(b"x")),
+                (255, Bytes::from_static(b"y")),
+            ]),
+            ..test_active()
+        };
+        let ack = test_ack(&active, 252);
+        active.on_info_ack(&ack);
+        assert_eq!(active.pending.len(), 2);
+    }
+
+    // --- Connect pending stores local circuit and window ---
+
+    #[test]
+    fn connect_pending_preserves_local_circuit() {
+        let (user, node) = test_node_addrs();
+        let (pending, _) = Idle.connect(local_cid(), remote_id(), 6, user, node);
+        assert_eq!(pending.local, local_cid());
+        assert_eq!(pending.window_size, 6);
+        assert_eq!(pending.remote_id, remote_id());
+    }
+
+    // --- Receive data wraps rx_seq ---
+
+    #[test]
+    fn on_information_wraps_rx_seq() {
+        let mut active = Active {
+            rx_seq: 255,
+            ..test_active()
+        };
+        let info_hdr = TransportHeader {
+            circuit_index: active.local.index,
+            circuit_id: active.local.id,
+            tx_seq: 255,
+            rx_seq: 0,
+            opcode: Opcode::Information,
+            more_follows: false,
+            nak: false,
+            choke: false,
+        };
+        let outputs = active.on_information(&info_hdr, Bytes::from_static(b"wrap"));
+        assert!(
+            outputs
+                .iter()
+                .any(|o| matches!(o, Output::Indication(Indication::Data { .. })))
+        );
+        assert_eq!(active.rx_seq, 0);
     }
 }

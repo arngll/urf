@@ -1893,4 +1893,312 @@ mod tests {
         assert!(!b1.poll_final());
         assert_eq!(b1.nr(), 50);
     }
+
+    // --- Display impls ---
+
+    #[test]
+    fn control_decode_error_display_unknown_u_frame() {
+        let e = ControlDecodeError::UnknownUFrame(0xAB);
+        assert_eq!(e.to_string(), "unknown U-frame control byte: 0xAB");
+    }
+
+    #[test]
+    fn frame_error_display_too_short() {
+        let e = Error::TooShort(5);
+        assert_eq!(e.to_string(), "frame too short: 5 bytes (minimum 15)");
+    }
+
+    #[test]
+    fn frame_error_display_address() {
+        let e = Error::Address(station::DecodeError::InvalidChar {
+            byte_index: 2,
+            raw: 0x01,
+        });
+        assert_eq!(
+            e.to_string(),
+            "address decode error: invalid character byte 0x01 at index 2"
+        );
+    }
+
+    #[test]
+    fn frame_error_display_unterminated_chain() {
+        let e = Error::UnterminatedAddressChain;
+        assert_eq!(
+            e.to_string(),
+            "address chain has no extension-bit terminator"
+        );
+    }
+
+    #[test]
+    fn frame_error_display_control() {
+        let e = Error::Control(ControlDecodeError::UnknownUFrame(0xFF));
+        assert_eq!(
+            e.to_string(),
+            "control field error: unknown U-frame control byte: 0xFF"
+        );
+    }
+
+    #[test]
+    fn frame_error_source_address() {
+        use std::error::Error as StdError;
+        let e = Error::Address(station::DecodeError::InvalidChar {
+            byte_index: 0,
+            raw: 0x01,
+        });
+        assert!(e.source().is_some());
+    }
+
+    #[test]
+    fn frame_error_source_control() {
+        use std::error::Error as StdError;
+        let e = Error::Control(ControlDecodeError::UnknownUFrame(0xFF));
+        assert!(e.source().is_some());
+    }
+
+    #[test]
+    fn frame_error_source_too_short_is_none() {
+        use std::error::Error as StdError;
+        let e = Error::TooShort(0);
+        assert!(e.source().is_none());
+    }
+
+    #[test]
+    fn frame_error_source_unterminated_is_none() {
+        use std::error::Error as StdError;
+        let e = Error::UnterminatedAddressChain;
+        assert!(e.source().is_none());
+    }
+
+    // --- Frame accessor methods ---
+
+    #[test]
+    fn frame_dst_id_returns_destination() {
+        let frame = Frame::parse(&FIG34).unwrap();
+        assert_eq!(*frame.dst_id(), station::Id::try_from("NJ7P").unwrap());
+    }
+
+    #[test]
+    fn frame_src_id_returns_source() {
+        let frame = Frame::parse(&FIG34).unwrap();
+        assert_eq!(*frame.src_id(), station::Id::try_from("N7LEM").unwrap());
+    }
+
+    #[test]
+    fn frame_control_accessor() {
+        let frame = Frame::parse(&SABM_FRAME).unwrap();
+        assert_eq!(
+            *frame.control(),
+            ControlField::U {
+                kind: UnnumberedKind::Sabm,
+                poll_final: true,
+            }
+        );
+    }
+
+    #[test]
+    fn frame_info_accessor_empty() {
+        let frame = Frame::parse(&FIG34).unwrap();
+        assert!(frame.info().is_empty());
+    }
+
+    #[test]
+    fn frame_info_accessor_with_payload() {
+        let frame = Frame::parse(&UI_HELLO).unwrap();
+        assert_eq!(&frame.info()[..], b"Hello");
+    }
+
+    // --- Frame::parse edge cases ---
+
+    #[test]
+    fn parse_unknown_control_field() {
+        // Build a valid address chain then put an unknown U-frame byte.
+        // 0xC3 with bits 0-1 = 11 (U-frame), M-bits don't match any known type.
+        // 0x23 = 0b00100011: bits 0-1 = 11 (U), M-bits = 00-01-0 → not a known U-frame.
+        let mut bytes = SABM_FRAME;
+        bytes[14] = 0x23; // Unknown U-frame M-bits.
+        let result = Frame::parse(&bytes);
+        assert_eq!(
+            result,
+            Err(Error::Control(ControlDecodeError::UnknownUFrame(0x23)))
+        );
+    }
+
+    #[test]
+    fn parse_unterminated_digipeater_chain() {
+        // Source ext=0 (has digipeaters) but the frame ends before digipeater data.
+        let mut bytes = [0u8; 15];
+        // Destination: NJ7P-0, C=1, ext=0
+        bytes[0..7].copy_from_slice(&[0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xE0]);
+        // Source: N7LEM-0, C=0, ext=0 (signals digipeaters follow)
+        bytes[7..14].copy_from_slice(&[0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x60]);
+        // Only 1 byte left, need 7 for digipeater.
+        bytes[14] = 0x00;
+        let result = Frame::parse(&bytes);
+        assert_eq!(result, Err(Error::UnterminatedAddressChain));
+    }
+
+    #[test]
+    fn parse_destination_ext_bit_set_rejects() {
+        // If destination has extension bit set, the frame is malformed
+        // (too few addresses).
+        let mut bytes = SABM_FRAME;
+        bytes[6] |= 0x01; // Set destination extension bit.
+        let result = Frame::parse(&bytes);
+        // Destination ext=1 triggers the TooShort early return.
+        assert_eq!(result, Err(Error::TooShort(15)));
+    }
+
+    #[test]
+    fn parse_two_digipeaters() {
+        // Build a frame with two digipeaters in the chain.
+        let mut bytes = Vec::with_capacity(30);
+        // Destination: NJ7P-0, C=1, ext=0
+        bytes.extend_from_slice(&[0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xE0]);
+        // Source: N7LEM-0, C=0, ext=0 (digipeaters follow)
+        bytes.extend_from_slice(&[0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x60]);
+        // Digi 1: N7OO-1, H=1, ext=0 (not last)
+        bytes.extend_from_slice(&[0x9C, 0x6E, 0x9E, 0x9E, 0x40, 0x40, 0xE2]);
+        // Digi 2: NJ7P-2, H=0, ext=1 (last)
+        bytes.extend_from_slice(&[0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0x65]);
+        // Control: SABM with P=1
+        bytes.push(0x3F);
+
+        let frame = Frame::parse(&bytes).unwrap();
+        assert_eq!(frame.digipeaters.len(), 2);
+        assert_eq!(
+            frame.digipeaters[0].id,
+            station::Id::try_from("N7OO-1").unwrap()
+        );
+        assert_eq!(
+            frame.digipeaters[1].id,
+            station::Id::try_from("NJ7P-2").unwrap()
+        );
+    }
+
+    #[test]
+    fn parse_frame_no_control_byte_after_address() {
+        // Exactly 14 bytes of valid addresses but source ext=1 means
+        // we expect a control byte at position 14 — but frame is exactly 14 bytes.
+        // This triggers TooShort(14) before even getting to the address.
+        let result = Frame::parse(&FIG34[..14]);
+        assert_eq!(result, Err(Error::TooShort(14)));
+    }
+
+    // --- Poll/Final helpers ---
+
+    #[test]
+    fn poll_is_set_true() {
+        assert!(Poll::Poll.is_set());
+    }
+
+    #[test]
+    fn poll_is_set_false() {
+        assert!(!Poll::NoPoll.is_set());
+    }
+
+    #[test]
+    fn final_is_set_true() {
+        assert!(Final::Final.is_set());
+    }
+
+    #[test]
+    fn final_is_set_false() {
+        assert!(!Final::NotFinal.is_set());
+    }
+
+    #[test]
+    fn final_from_bit_true() {
+        assert_eq!(Final::from_bit(true), Final::Final);
+    }
+
+    #[test]
+    fn final_from_bit_false() {
+        assert_eq!(Final::from_bit(false), Final::NotFinal);
+    }
+
+    // --- poll_final accessor on Frame ---
+
+    #[test]
+    fn frame_poll_final_i_frame() {
+        let frame = Frame::parse(&FIG34).unwrap();
+        // FIG34 has P=1.
+        assert!(frame.poll_final());
+    }
+
+    #[test]
+    fn frame_poll_final_s_frame() {
+        let frame = Frame::parse(&RR_FRAME).unwrap();
+        // RR_FRAME has P/F=0.
+        assert!(!frame.poll_final());
+    }
+
+    #[test]
+    fn frame_poll_final_u_frame() {
+        let frame = Frame::parse(&SABM_FRAME).unwrap();
+        // SABM_FRAME has P=1.
+        assert!(frame.poll_final());
+    }
+
+    // --- Seq Display ---
+
+    #[test]
+    fn seq_display() {
+        assert_eq!(s8(5).to_string(), "5");
+        assert_eq!(s128(100).to_string(), "100");
+    }
+
+    // --- Seq::new rejects out of range ---
+
+    #[test]
+    fn seq_new_rejects_out_of_range_mod8() {
+        assert!(Seq::new(8, Modulus::Mod8).is_none());
+    }
+
+    #[test]
+    fn seq_new_rejects_out_of_range_mod128() {
+        assert!(Seq::new(128, Modulus::Mod128).is_none());
+    }
+
+    // --- Seq distance_from ---
+
+    #[test]
+    fn seq_distance_from_no_wrap() {
+        assert_eq!(s8(5).distance_from(s8(2)), 3);
+    }
+
+    #[test]
+    fn seq_distance_from_with_wrap() {
+        // 1 - 6 mod 8 = 3
+        assert_eq!(s8(1).distance_from(s8(6)), 3);
+    }
+
+    // --- encode_mod128 returns None for U-frame ---
+
+    #[test]
+    fn encode_mod128_u_frame_returns_none() {
+        let cf = ControlField::U {
+            kind: UnnumberedKind::Sabm,
+            poll_final: false,
+        };
+        assert!(cf.encode_mod128().is_none());
+    }
+
+    // --- From impls for Error ---
+
+    #[test]
+    fn error_from_decode_error() {
+        let de = station::DecodeError::InvalidChar {
+            byte_index: 0,
+            raw: 0x01,
+        };
+        let e: Error = de.into();
+        assert!(matches!(e, Error::Address(_)));
+    }
+
+    #[test]
+    fn error_from_control_decode_error() {
+        let cde = ControlDecodeError::UnknownUFrame(0xFF);
+        let e: Error = cde.into();
+        assert!(matches!(e, Error::Control(_)));
+    }
 }

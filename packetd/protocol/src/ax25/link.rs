@@ -255,37 +255,50 @@ fn handle_timer_recovery_t1(tr: TimerRecovery, ctx: &LinkContext) -> (Link, Effe
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::super::state::{
         Effects, Indication, NegotiatedParams, TimerControl, TimerId, Timers, Transmit,
     };
-    use super::super::{Final, Poll, UnnumberedKind};
+    use super::super::{ControlField, Final, Poll, SupervisoryKind, UnnumberedKind};
     use super::*;
     use crate::station;
 
+    // Test station IDs: peer sends to us.
+    const LOCAL: &str = "NJ7P";
+    const REMOTE: &str = "N7LEM";
+
+    fn local_id() -> station::Id {
+        station::Id::try_from(LOCAL).unwrap()
+    }
+    fn remote_id() -> station::Id {
+        station::Id::try_from(REMOTE).unwrap()
+    }
+
+    /// Build a command U-frame from the remote peer to us.
+    fn inbound_command(kind: UnnumberedKind) -> Frame {
+        Frame::command_u(local_id(), remote_id(), kind, Poll::Poll)
+    }
+
+    /// Build a response U-frame from the remote peer to us.
+    fn inbound_response(kind: UnnumberedKind, f: Final) -> Frame {
+        Frame::response_u(local_id(), remote_id(), kind, f)
+    }
+
     fn test_ctx() -> LinkContext {
         LinkContext {
-            local_id: station::Id::try_from("NJ7P").unwrap(),
-            remote_id: station::Id::try_from("N7LEM").unwrap(),
+            local_id: local_id(),
+            remote_id: remote_id(),
             params: NegotiatedParams::v2_0_defaults(),
         }
     }
 
     fn ua_response() -> Frame {
-        Frame::response_u(
-            station::Id::try_from("NJ7P").unwrap(),
-            station::Id::try_from("N7LEM").unwrap(),
-            UnnumberedKind::Ua,
-            Final::Final,
-        )
+        inbound_response(UnnumberedKind::Ua, Final::Final)
     }
 
     fn disc_command() -> Frame {
-        Frame::command_u(
-            station::Id::try_from("NJ7P").unwrap(),
-            station::Id::try_from("N7LEM").unwrap(),
-            UnnumberedKind::Disc,
-            Poll::Poll,
-        )
+        inbound_command(UnnumberedKind::Disc)
     }
 
     /// Full connection lifecycle: connect → data → disconnect.
@@ -299,17 +312,35 @@ mod tests {
         // 2. Connect request → AwaitingConnection, SABME sent.
         let (link, effects) = link.handle(&mut ctx, Event::ConnectRequest);
         assert!(matches!(link, Link::AwaitingConnection(_)));
-        assert!(matches!(effects.transmit, Transmit::Send(_)));
-        assert!(matches!(
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Sabme,
+                poll_final: true,
+            }
+        );
+        assert_eq!(
             effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, _))
-        ));
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout))
+        );
 
         // 3. UA received → Connected (v2.2: XID pending, ConnectConfirm deferred).
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
         assert!(matches!(link, Link::Connected(_)));
         // XID command sent, ConnectConfirm NOT yet emitted.
-        assert!(matches!(effects.transmit, Transmit::Send(_)));
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Xid,
+                poll_final: true,
+            }
+        );
         assert_ne!(effects.indication, Some(Indication::ConnectConfirm));
 
         // 3b. XID response → ConnectConfirm now emitted.
@@ -329,11 +360,30 @@ mod tests {
         let (link, effects) =
             link.handle(&mut ctx, Event::DataRequest(Bytes::from_static(b"hello")));
         assert!(matches!(link, Link::Connected(_)));
-        assert!(matches!(effects.transmit, Transmit::Send(_)));
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert!(matches!(
+            frame.control,
+            ControlField::I {
+                poll: Poll::NoPoll,
+                ..
+            }
+        ));
 
         // 5. DISC received → Disconnected, UA sent.
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(disc_command()));
         assert!(matches!(link, Link::Disconnected(_)));
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Ua,
+                poll_final: true,
+            }
+        );
         assert!(matches!(
             effects.indication,
             Some(Indication::Disconnect { .. })
@@ -346,21 +396,11 @@ mod tests {
     // --- Helpers ---
 
     fn sabm_command() -> Frame {
-        Frame::command_u(
-            station::Id::try_from("NJ7P").unwrap(),
-            station::Id::try_from("N7LEM").unwrap(),
-            UnnumberedKind::Sabm,
-            Poll::Poll,
-        )
+        inbound_command(UnnumberedKind::Sabm)
     }
 
     fn frmr_response() -> Frame {
-        Frame::response_u(
-            station::Id::try_from("NJ7P").unwrap(),
-            station::Id::try_from("N7LEM").unwrap(),
-            UnnumberedKind::Frmr,
-            Final::Final,
-        )
+        inbound_response(UnnumberedKind::Frmr, Final::Final)
     }
 
     /// Drive link from Disconnected to Connected (v2.0 mode, no XID).
@@ -396,11 +436,21 @@ mod tests {
         // T1 expired with retries remaining → stays in AwaitingConnection.
         let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
         assert!(matches!(link, Link::AwaitingConnection(_)));
-        assert!(matches!(effects.transmit, Transmit::Send(_)));
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        // Retransmits SABME (or SABM after fallback).
         assert!(matches!(
-            effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, _))
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Sabme | UnnumberedKind::Sabm,
+                poll_final: true,
+            }
         ));
+        assert_eq!(
+            effects.timers,
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout))
+        );
     }
 
     // --- AwaitingRelease: T1 expired → retry ---
@@ -417,11 +467,20 @@ mod tests {
         // T1 expired → retry, stays in AwaitingRelease.
         let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
         assert!(matches!(link, Link::AwaitingRelease(_)));
-        assert!(matches!(effects.transmit, Transmit::Send(_)));
-        assert!(matches!(
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Disc,
+                poll_final: true,
+            }
+        );
+        assert_eq!(
             effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, _))
-        ));
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout))
+        );
     }
 
     // --- Connected: T1 expired → TimerRecovery ---
@@ -435,11 +494,21 @@ mod tests {
         let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
         assert!(matches!(link, Link::TimerRecovery(_)));
         // Enquiry RR P=1 sent.
-        assert!(matches!(effects.transmit, Transmit::Send(_)));
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
         assert!(matches!(
-            effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, _))
+            frame.control,
+            ControlField::S {
+                kind: SupervisoryKind::Rr,
+                poll_final: true,
+                ..
+            }
         ));
+        assert_eq!(
+            effects.timers,
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout))
+        );
     }
 
     // --- Connected: T2 expired → sends RR if ack pending ---
@@ -465,7 +534,16 @@ mod tests {
         // T2 expired → sends RR with pending ack.
         let (link, effects) = link.handle(&mut ctx, Event::T2Expired);
         assert!(matches!(link, Link::Connected(_)));
-        assert!(matches!(effects.transmit, Transmit::Send(_)));
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert!(matches!(
+            frame.control,
+            ControlField::S {
+                kind: SupervisoryKind::Rr,
+                ..
+            }
+        ));
     }
 
     // --- Connected: T3 expired → enters TimerRecovery ---
@@ -478,15 +556,25 @@ mod tests {
         // T3 expired → enters TimerRecovery, RR P=1 enquiry sent.
         let (link, effects) = link.handle(&mut ctx, Event::T3Expired);
         assert!(matches!(link, Link::TimerRecovery(_)));
-        assert!(matches!(effects.transmit, Transmit::Send(_)));
-        // T3 stopped, T1 started.
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
         assert!(matches!(
+            frame.control,
+            ControlField::S {
+                kind: SupervisoryKind::Rr,
+                poll_final: true,
+                ..
+            }
+        ));
+        // T3 stopped, T1 started.
+        assert_eq!(
             effects.timers,
             Timers::Two(
                 TimerControl::Stop(TimerId::T3),
-                TimerControl::Start(TimerId::T1, _),
+                TimerControl::Start(TimerId::T1, ctx.params.ack_timeout),
             )
-        ));
+        );
     }
 
     // --- Connected: DISC received → Disconnected ---
@@ -499,7 +587,16 @@ mod tests {
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(disc_command()));
         assert!(matches!(link, Link::Disconnected(_)));
         // UA sent.
-        assert!(matches!(effects.transmit, Transmit::Send(_)));
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Ua,
+                poll_final: true,
+            }
+        );
         // Disconnect indication.
         assert!(matches!(
             effects.indication,
@@ -529,7 +626,16 @@ mod tests {
             })
         );
         // UA response sent.
-        assert!(matches!(effects.transmit, Transmit::Send(_)));
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Ua,
+                poll_final: true,
+            }
+        );
     }
 
     // --- Connected: FRMR received with xid_pending → v2.0 fallback ---
@@ -605,5 +711,505 @@ mod tests {
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
         assert!(matches!(link, Link::AwaitingConnection(_)));
         assert_eq!(effects, Effects::EMPTY);
+    }
+
+    // --- Helpers for new tests ---
+
+    fn sabme_command() -> Frame {
+        inbound_command(UnnumberedKind::Sabme)
+    }
+
+    fn dm_response() -> Frame {
+        inbound_response(UnnumberedKind::Dm, Final::Final)
+    }
+
+    fn ui_frame(info: &[u8], poll: Poll) -> Frame {
+        let mut frame = Frame::command_u(local_id(), remote_id(), UnnumberedKind::Ui, poll);
+        frame.info = Bytes::copy_from_slice(info);
+        frame
+    }
+
+    fn rr_response(final_bit: Final) -> Frame {
+        Frame::response_s(
+            local_id(),
+            remote_id(),
+            super::super::SupervisoryKind::Rr,
+            super::super::Seq::zero(super::super::Modulus::Mod8),
+            final_bit,
+        )
+    }
+
+    fn rr_command() -> Frame {
+        Frame::command_s(
+            local_id(),
+            remote_id(),
+            super::super::SupervisoryKind::Rr,
+            super::super::Seq::zero(super::super::Modulus::Mod8),
+            Poll::NoPoll,
+        )
+    }
+
+    /// Drive link into AwaitingRelease via connected_link → DisconnectRequest.
+    fn awaiting_release_link(ctx: &mut LinkContext) -> Link {
+        let link = connected_link(ctx);
+        let (link, _) = link.handle(ctx, Event::DisconnectRequest);
+        assert!(matches!(link, Link::AwaitingRelease(_)));
+        link
+    }
+
+    /// Drive link into TimerRecovery via connected_link → T1Expired.
+    fn timer_recovery_link(ctx: &mut LinkContext) -> Link {
+        let link = connected_link(ctx);
+        let (link, _) = link.handle(ctx, Event::T1Expired);
+        assert!(matches!(link, Link::TimerRecovery(_)));
+        link
+    }
+
+    // --- Arm 1: Disconnected + SABME received → Connected ---
+
+    #[test]
+    fn disconnected_sabme_received_connects() {
+        let mut ctx = test_ctx();
+        let link = Link::Disconnected(Disconnected);
+
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabme_command()));
+        assert!(matches!(link, Link::Connected(_)));
+        // UA sent in response to SABME.
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Ua,
+                poll_final: true,
+            }
+        );
+        // Connect indication with remote callsign.
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Connect {
+                remote: station::Id::try_from("N7LEM").unwrap(),
+            })
+        );
+        // T3 started for idle supervision.
+        assert_eq!(
+            effects.timers,
+            Timers::One(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout))
+        );
+    }
+
+    // --- Arm 2: Disconnected + DISC received → stays Disconnected, DM sent ---
+
+    #[test]
+    fn disconnected_disc_received_sends_dm() {
+        let mut ctx = test_ctx();
+        let link = Link::Disconnected(Disconnected);
+
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(disc_command()));
+        assert!(matches!(link, Link::Disconnected(_)));
+        // DM response sent.
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Dm,
+                poll_final: true,
+            }
+        );
+        // No indication — peer sent DISC but we were already disconnected.
+        assert_eq!(effects.indication, None);
+    }
+
+    // --- Arm 3: Disconnected + UI received → stays Disconnected, UnitData indication ---
+
+    #[test]
+    fn disconnected_ui_received_delivers_unit_data() {
+        let mut ctx = test_ctx();
+        let link = Link::Disconnected(Disconnected);
+
+        let frame = ui_frame(b"beacon", Poll::NoPoll);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
+        assert!(matches!(link, Link::Disconnected(_)));
+        assert_eq!(
+            effects.indication,
+            Some(Indication::UnitData {
+                data: Bytes::from_static(b"beacon"),
+            })
+        );
+        // No P bit → no DM response.
+        assert_eq!(effects.transmit, Transmit::None);
+    }
+
+    #[test]
+    fn disconnected_ui_with_poll_sends_dm_response() {
+        let mut ctx = test_ctx();
+        let link = Link::Disconnected(Disconnected);
+
+        let frame = ui_frame(b"poll-beacon", Poll::Poll);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
+        assert!(matches!(link, Link::Disconnected(_)));
+        // P=1 → DM response sent.
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Dm,
+                poll_final: true,
+            }
+        );
+        assert_eq!(
+            effects.indication,
+            Some(Indication::UnitData {
+                data: Bytes::from_static(b"poll-beacon"),
+            })
+        );
+    }
+
+    // --- Arm 4: AwaitingConnection + DM → Disconnected path (Mod8 rejection) ---
+
+    #[test]
+    fn awaiting_connection_dm_mod8_disconnects() {
+        let mut ctx = test_ctx();
+        let link = Link::Disconnected(Disconnected);
+        // ConnectRequest → SABME sent (Mod128).
+        let (link, _) = link.handle(&mut ctx, Event::ConnectRequest);
+        // DM → falls back to SABM (Mod8), stays AwaitingConnection.
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
+        assert!(matches!(link, Link::AwaitingConnection(_)));
+        // SABM fallback command sent.
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Sabm,
+                poll_final: true,
+            }
+        );
+        // Second DM when already in Mod8 → give up, go Disconnected.
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
+        assert!(matches!(link, Link::Disconnected(_)));
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Error {
+                code: super::super::state::ErrorCode::G,
+            })
+        );
+    }
+
+    // --- Arm 5: AwaitingConnection + T1 → GiveUp path ---
+
+    #[test]
+    fn awaiting_connection_t1_expired_gives_up_after_max_retries() {
+        let mut ctx = test_ctx();
+        let link = Link::Disconnected(Disconnected);
+        let (mut link, _) = link.handle(&mut ctx, Event::ConnectRequest);
+        assert!(matches!(link, Link::AwaitingConnection(_)));
+
+        // Exhaust all retries (max_retries = 10).
+        for _ in 0..ctx.params.max_retries {
+            let (next, _) = link.handle(&mut ctx, Event::T1Expired);
+            assert!(matches!(next, Link::AwaitingConnection(_)));
+            link = next;
+        }
+
+        // One more T1 → give up.
+        let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
+        assert!(matches!(link, Link::Disconnected(_)));
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Error {
+                code: super::super::state::ErrorCode::G,
+            })
+        );
+    }
+
+    // --- Arm 6: AwaitingRelease + UA received → Disconnected ---
+
+    #[test]
+    fn awaiting_release_ua_received_disconnects() {
+        let mut ctx = test_ctx();
+        let link = awaiting_release_link(&mut ctx);
+
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+        assert!(matches!(link, Link::Disconnected(_)));
+        assert_eq!(effects.indication, Some(Indication::DisconnectConfirm));
+        assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+    }
+
+    // --- Arm 7: AwaitingRelease + DM received → Disconnected ---
+
+    #[test]
+    fn awaiting_release_dm_received_disconnects() {
+        let mut ctx = test_ctx();
+        let link = awaiting_release_link(&mut ctx);
+
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
+        assert!(matches!(link, Link::Disconnected(_)));
+        assert_eq!(effects.indication, Some(Indication::DisconnectConfirm));
+        assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+    }
+
+    // --- Arm 8: AwaitingRelease + unhandled frame → no-op ---
+
+    #[test]
+    fn awaiting_release_unhandled_frame_is_noop() {
+        let mut ctx = test_ctx();
+        let link = awaiting_release_link(&mut ctx);
+
+        // An I-frame in AwaitingRelease is not handled → stays, empty effects.
+        let i_frame = Frame::command_i(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            super::super::Seq::zero(super::super::Modulus::Mod8),
+            super::super::Seq::zero(super::super::Modulus::Mod8),
+            Poll::NoPoll,
+            super::super::Pid::NoLayer3,
+            b"stray",
+        );
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
+        assert!(matches!(link, Link::AwaitingRelease(_)));
+        assert_eq!(effects, Effects::EMPTY);
+    }
+
+    // --- Arm 9: AwaitingRelease + T1 → GiveUp ---
+
+    #[test]
+    fn awaiting_release_t1_expired_gives_up_after_max_retries() {
+        let mut ctx = test_ctx();
+        let mut link = awaiting_release_link(&mut ctx);
+
+        // Exhaust all retries (max_retries = 10).
+        for _ in 0..ctx.params.max_retries {
+            let (next, _) = link.handle(&mut ctx, Event::T1Expired);
+            assert!(matches!(next, Link::AwaitingRelease(_)));
+            link = next;
+        }
+
+        // One more T1 → give up.
+        let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
+        assert!(matches!(link, Link::Disconnected(_)));
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Error {
+                code: super::super::state::ErrorCode::H,
+            })
+        );
+    }
+
+    // --- Arm 10: Connected + S-frame dispatch ---
+
+    #[test]
+    fn connected_s_frame_rr_processes_ack() {
+        let mut ctx = test_ctx();
+        let link = connected_link(&mut ctx);
+
+        // Send data to have an outstanding I-frame.
+        let (link, _) = link.handle(&mut ctx, Event::DataRequest(Bytes::from_static(b"test")));
+        assert!(matches!(link, Link::Connected(_)));
+
+        // RR acknowledging our frame — stays Connected, stops T1.
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr_command()));
+        assert!(matches!(link, Link::Connected(_)));
+        // No error indication.
+        assert_eq!(effects.indication, None);
+    }
+
+    // --- Arm 11: Connected + unhandled frame (e.g. DM) ---
+
+    #[test]
+    fn connected_unhandled_u_frame_is_noop() {
+        let mut ctx = test_ctx();
+        let link = connected_link(&mut ctx);
+
+        // A UA response in Connected is not handled by any specific arm → catch-all.
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+        assert!(matches!(link, Link::Connected(_)));
+        assert_eq!(effects, Effects::EMPTY);
+    }
+
+    // --- Arm 12: Connected + DataRequest rejected (peer busy / xid pending) ---
+
+    #[test]
+    fn connected_data_request_rejected_when_peer_busy() {
+        let mut ctx = test_ctx();
+        let link = connected_link(&mut ctx);
+
+        // Receive RNR to set peer_busy.
+        let rnr = Frame::command_s(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            super::super::SupervisoryKind::Rnr,
+            super::super::Seq::zero(super::super::Modulus::Mod8),
+            Poll::NoPoll,
+        );
+        let (link, _) = link.handle(&mut ctx, Event::FrameReceived(rnr));
+        assert!(matches!(link, Link::Connected(_)));
+
+        // DataRequest when peer is busy → rejected.
+        let (link, effects) = link.handle(
+            &mut ctx,
+            Event::DataRequest(Bytes::from_static(b"rejected")),
+        );
+        assert!(matches!(link, Link::Connected(_)));
+        assert_eq!(
+            effects.indication,
+            Some(Indication::DataRequestRejected {
+                data: Bytes::from_static(b"rejected"),
+            })
+        );
+        assert_eq!(effects.transmit, Transmit::None);
+    }
+
+    // --- Arm 13: TimerRecovery + FrameReceived dispatch ---
+
+    #[test]
+    fn timer_recovery_i_frame_received() {
+        let mut ctx = test_ctx();
+        let link = timer_recovery_link(&mut ctx);
+
+        // I-frame during recovery → processed, stays in TimerRecovery.
+        let i_frame = Frame::command_i(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            super::super::Seq::zero(super::super::Modulus::Mod8),
+            super::super::Seq::zero(super::super::Modulus::Mod8),
+            Poll::NoPoll,
+            super::super::Pid::NoLayer3,
+            b"recovery-data",
+        );
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
+        assert!(matches!(link, Link::TimerRecovery(_)));
+        // Data delivered.
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Data {
+                data: Bytes::from_static(b"recovery-data"),
+            })
+        );
+    }
+
+    #[test]
+    fn timer_recovery_s_frame_f1_completes_recovery() {
+        let mut ctx = test_ctx();
+        let link = timer_recovery_link(&mut ctx);
+
+        // RR F=1 → recovery complete, back to Connected.
+        let (link, effects) =
+            link.handle(&mut ctx, Event::FrameReceived(rr_response(Final::Final)));
+        assert!(matches!(link, Link::Connected(_)));
+        // T3 restarted for idle supervision.
+        let idle = ctx.params.idle_timeout;
+        match effects.timers {
+            Timers::One(TimerControl::Start(TimerId::T3, dur)) => {
+                assert_eq!(dur, idle);
+            }
+            Timers::Two(TimerControl::Stop(TimerId::T1), TimerControl::Start(TimerId::T3, dur)) => {
+                assert_eq!(dur, idle);
+            }
+            other => panic!("expected T3 start, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn timer_recovery_s_frame_no_f_stays_in_recovery() {
+        let mut ctx = test_ctx();
+        let link = timer_recovery_link(&mut ctx);
+
+        // S-frame without F=1 → stays in TimerRecovery, ack processed.
+        let (link, effects) =
+            link.handle(&mut ctx, Event::FrameReceived(rr_response(Final::NotFinal)));
+        assert!(matches!(link, Link::TimerRecovery(_)));
+        // No error.
+        assert_eq!(effects.indication, None);
+    }
+
+    #[test]
+    fn timer_recovery_disc_received_disconnects() {
+        let mut ctx = test_ctx();
+        let link = timer_recovery_link(&mut ctx);
+
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(disc_command()));
+        assert!(matches!(link, Link::Disconnected(_)));
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Ua,
+                poll_final: true,
+            }
+        );
+        assert!(matches!(
+            effects.indication,
+            Some(Indication::Disconnect { .. })
+        ));
+    }
+
+    #[test]
+    fn timer_recovery_unhandled_frame_is_noop() {
+        let mut ctx = test_ctx();
+        let link = timer_recovery_link(&mut ctx);
+
+        // UA in TimerRecovery → catch-all no-op.
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+        assert!(matches!(link, Link::TimerRecovery(_)));
+        assert_eq!(effects, Effects::EMPTY);
+    }
+
+    #[test]
+    fn timer_recovery_t1_expired_retry() {
+        let mut ctx = test_ctx();
+        let link = timer_recovery_link(&mut ctx);
+
+        // T1 expired with retries remaining → stays in TimerRecovery.
+        let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
+        assert!(matches!(link, Link::TimerRecovery(_)));
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert!(matches!(
+            frame.control,
+            ControlField::S {
+                kind: SupervisoryKind::Rr,
+                poll_final: true,
+                ..
+            }
+        ));
+        assert_eq!(
+            effects.timers,
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout))
+        );
+    }
+
+    #[test]
+    fn timer_recovery_t1_expired_gives_up_after_max_retries() {
+        let mut ctx = test_ctx();
+        let mut link = timer_recovery_link(&mut ctx);
+
+        // Entering TimerRecovery via Connected::T1Expired already consumed
+        // one retry (retry_count = 1).  Exhaust the remaining retries.
+        for _ in 1..ctx.params.max_retries {
+            let (next, _) = link.handle(&mut ctx, Event::T1Expired);
+            assert!(matches!(next, Link::TimerRecovery(_)));
+            link = next;
+        }
+
+        // One more T1 → give up (retry_count == max_retries).
+        let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
+        assert!(matches!(link, Link::Disconnected(_)));
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Error {
+                code: super::super::state::ErrorCode::I,
+            })
+        );
     }
 }
