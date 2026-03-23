@@ -32,17 +32,17 @@ impl NodeAddress {
     ///
     /// Same shifted-ASCII decoding as AX.25, but ignores the extension bit.
     pub fn parse(bytes: &[u8; 7]) -> Result<Self, DecodeError> {
-        let (call, ssid_val, _ssid_byte) =
-            station::decode_shifted_ascii(bytes).map_err(|e| match e {
-                station::DecodeError::InvalidChar { byte_index, raw } => {
-                    DecodeError::InvalidChar { byte_index, raw }
-                }
-                station::DecodeError::Callsign(_) => DecodeError::EmptyCallsign,
-            })?;
-        // Extension bit (bit 0) ignored — not meaningful in NET/ROM.
-        let ssid = Ssid(ssid_val);
+        let (call, sb) = station::decode_shifted_ascii(bytes).map_err(|e| match e {
+            station::DecodeError::InvalidChar { byte_index, raw } => {
+                DecodeError::InvalidChar { byte_index, raw }
+            }
+            station::DecodeError::Callsign(_) => DecodeError::EmptyCallsign,
+        })?;
         Ok(NodeAddress {
-            id: station::Id { call, ssid },
+            id: station::Id {
+                call,
+                ssid: Ssid(sb.ssid()),
+            },
         })
     }
 

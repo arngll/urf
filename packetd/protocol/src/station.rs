@@ -10,6 +10,9 @@
 
 use std::fmt;
 
+use bit_field::BitField;
+use modular_bitfield::prelude::*;
+
 use crate::callsign::{self, Callsign};
 
 // ---------------------------------------------------------------------------
@@ -132,11 +135,11 @@ impl fmt::Display for Id {
 /// from byte 7.  Shared by `WireId::decode` (AX.25) and
 /// `netrom::NodeAddress::parse` (NET/ROM).
 ///
-/// Returns `(Callsign, ssid_value, raw_ssid_byte)`.
-pub(crate) fn decode_shifted_ascii(bytes: &[u8; 7]) -> Result<(Callsign, u8, u8), DecodeError> {
+/// Returns `(Callsign, SsidByte)`.
+pub(crate) fn decode_shifted_ascii(bytes: &[u8; 7]) -> Result<(Callsign, SsidByte), DecodeError> {
     let mut call_bytes = [0u8; 6];
     for (i, &b) in bytes[..6].iter().enumerate() {
-        let ch = b >> 1;
+        let ch = b.get_bits(1..8);
         if !matches!(ch, b'A'..=b'Z' | b'0'..=b'9' | b' ') {
             return Err(DecodeError::InvalidChar {
                 byte_index: i,
@@ -149,10 +152,7 @@ pub(crate) fn decode_shifted_ascii(bytes: &[u8; 7]) -> Result<(Callsign, u8, u8)
     if sig_len == 0 {
         return Err(DecodeError::Callsign(callsign::Error::Empty));
     }
-    let call = Callsign(call_bytes);
-    let ssid_byte = bytes[6];
-    let ssid_val = (ssid_byte >> 1) & 0b1111;
-    Ok((call, ssid_val, ssid_byte))
+    Ok((Callsign(call_bytes), SsidByte::from_bytes([bytes[6]])))
 }
 
 // ---------------------------------------------------------------------------
@@ -196,6 +196,17 @@ impl From<callsign::Error> for DecodeError {
     }
 }
 
+/// AX.25 SSID byte layout: `[C/H:1][reserved:2][SSID:4][extension:1]`.
+#[bitfield(bits = 8)]
+#[derive(Debug, Clone, Copy)]
+#[allow(dead_code)]
+pub(crate) struct SsidByte {
+    pub extension: bool,
+    pub ssid: B4,
+    pub reserved: B2,
+    pub c_or_h: bool,
+}
+
 /// The on-wire 7-byte AX.25 address subfield.
 ///
 /// Bytes 0–5 carry the callsign characters, each shifted left 1 bit.
@@ -233,19 +244,18 @@ impl WireId {
     /// is NOT stored in `WireId`; the frame-level parser uses it to determine
     /// whether more address subfields follow.
     pub fn decode(bytes: &[u8; 7]) -> Result<(Self, bool), DecodeError> {
-        let (call, ssid_val, ssid_byte) = decode_shifted_ascii(bytes)?;
-        let c_or_h = (ssid_byte >> 7) & 1 == 1;
-        let reserved = (ssid_byte >> 5) & 0b11;
-        let extension = ssid_byte & 1 == 1;
-        let ssid = Ssid(ssid_val);
+        let (call, sb) = decode_shifted_ascii(bytes)?;
 
         Ok((
             WireId {
-                id: Id { call, ssid },
-                c_or_h,
-                reserved,
+                id: Id {
+                    call,
+                    ssid: Ssid(sb.ssid()),
+                },
+                c_or_h: sb.c_or_h(),
+                reserved: sb.reserved(),
             },
-            extension,
+            sb.extension(),
         ))
     }
 
@@ -253,19 +263,20 @@ impl WireId {
     pub fn encode(&self, extension: bool) -> [u8; 7] {
         let mut out = [0u8; 7];
 
-        // Bytes 0–5: callsign characters shifted left 1 bit, padded with shifted space (0x40).
+        // Bytes 0–5: callsign characters in shifted-ASCII (7-bit value in bits 1–7).
         let call = self.id.call;
         for (i, slot) in out[..6].iter_mut().enumerate() {
             let ch = call.0[i];
-            // Internal zero-padding → wire space-padding (0x20 << 1 = 0x40).
-            *slot = if ch == 0 { b' ' << 1 } else { ch << 1 };
+            let ascii = if ch == 0 { b' ' } else { ch };
+            slot.set_bits(1..8, ascii);
         }
 
-        let ssid_byte = ((self.c_or_h as u8) << 7)
-            | (self.reserved << 5)
-            | (self.id.ssid.0 << 1)
-            | (extension as u8);
-        out[6] = ssid_byte;
+        out[6] = SsidByte::new()
+            .with_c_or_h(self.c_or_h)
+            .with_reserved(self.reserved)
+            .with_ssid(self.id.ssid.0)
+            .with_extension(extension)
+            .into_bytes()[0];
 
         out
     }
@@ -443,5 +454,56 @@ mod tests {
         let wire = WireId::new(Id::try_from("NJ7P-0").unwrap(), false);
         // bit 7 clear: 0x00 | reserved 0x60 | SSID 0x00 | ext 0x00 = 0x60
         assert_eq!(wire.encode(false)[6], 0x60);
+    }
+
+    // --- SsidByte bitfield layout ---
+
+    #[test]
+    fn ssid_byte_decode_layout() {
+        // 0xE0 = 0b1110_0000 → C/H=1, reserved=11, SSID=0, extension=0
+        let sb = SsidByte::from_bytes([0xE0]);
+        assert!(sb.c_or_h());
+        assert_eq!(sb.reserved(), 3);
+        assert_eq!(sb.ssid(), 0);
+        assert!(!sb.extension());
+    }
+
+    #[test]
+    fn ssid_byte_full_roundtrip() {
+        // C/H=1, reserved=11, SSID=7, extension=1
+        // = 0x80 | 0x60 | (7<<1) | 1 = 0x80 | 0x60 | 0x0E | 0x01 = 0xEF
+        let sb = SsidByte::new()
+            .with_c_or_h(true)
+            .with_reserved(3)
+            .with_ssid(7)
+            .with_extension(true);
+        assert_eq!(sb.into_bytes(), [0xEF]);
+    }
+
+    #[test]
+    fn ssid_byte_extension_only() {
+        // Just extension bit set: 0x01
+        let sb = SsidByte::from_bytes([0x01]);
+        assert!(!sb.c_or_h());
+        assert_eq!(sb.reserved(), 0);
+        assert_eq!(sb.ssid(), 0);
+        assert!(sb.extension());
+    }
+
+    // --- bit_field shifted ASCII ---
+
+    #[test]
+    fn shifted_ascii_extract() {
+        // 'N' = 0x4E, shifted = 0x4E << 1 = 0x9C
+        let wire_byte: u8 = 0x9C;
+        let ascii = wire_byte.get_bits(1..8) as u8;
+        assert_eq!(ascii, b'N');
+    }
+
+    #[test]
+    fn shifted_ascii_insert() {
+        let mut wire_byte: u8 = 0;
+        wire_byte.set_bits(1..8, b'N');
+        assert_eq!(wire_byte, 0x9C);
     }
 }
