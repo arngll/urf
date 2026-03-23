@@ -636,7 +636,7 @@ port "vhf" {
     channel "2m"
     callsign "VK3XX-1"      // optional: override node callsign for this port
     modulation "AFSK1200"
-    framing "HDLC"
+    framing "HDLC" "FX25" "IL2P"  // multiple supported; first is default
     // AX.25 parameters (used when AX.25 frames are received)
     t1 3000
     t2 1000

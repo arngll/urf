@@ -235,8 +235,14 @@ pub(crate) struct PortConfig {
     pub(crate) name: String,
     pub(crate) channel: String,
     pub(crate) callsign: Option<station::Id>,
-    pub(crate) modulation: Modulation,
-    pub(crate) framing: Framing,
+    /// Supported modulation types (at least one required).
+    pub(crate) modulations: Vec<Modulation>,
+    /// Supported framing types (at least one required).
+    pub(crate) framings: Vec<Framing>,
+    /// Default modulation for new outbound connections.
+    pub(crate) default_modulation: Modulation,
+    /// Default framing for new outbound connections.
+    pub(crate) default_framing: Framing,
     pub(crate) ax25: Ax25Params,
     pub(crate) digipeat_aliases: Vec<station::Id>,
 }
@@ -361,6 +367,51 @@ fn to_duration_ms(value: i128, parent: &str, field: &'static str) -> Result<Dura
         range: "0..=2^64-1 (milliseconds)",
     })?;
     Ok(Duration::from_millis(ms))
+}
+
+/// Parse all positional string arguments from a KDL node as enum values.
+///
+/// At least one value is required. Handles both single (`modulation "AFSK1200"`)
+/// and multi-value (`framing "HDLC" "FX25" "IL2P"`) forms.
+fn parse_multi_enum<T: std::str::FromStr<Err = ()> + Copy>(
+    doc: &kdl::KdlDocument,
+    parent: &str,
+    field: &'static str,
+) -> Result<Vec<T>, ConfigError> {
+    let node = doc.get(field).ok_or_else(|| ConfigError::MissingField {
+        node: parent.to_owned(),
+        field,
+    })?;
+
+    let mut values = Vec::new();
+    for entry in node.entries() {
+        if entry.name().is_some() {
+            continue; // Skip named properties.
+        }
+        let s = entry
+            .value()
+            .as_string()
+            .ok_or_else(|| ConfigError::WrongType {
+                node: parent.to_owned(),
+                field,
+                expected: "string arguments",
+            })?;
+        let val: T = s.parse().map_err(|()| ConfigError::InvalidValue {
+            node: parent.to_owned(),
+            field,
+            value: s.to_owned(),
+            reason: format!("unknown {field} type"),
+        })?;
+        values.push(val);
+    }
+
+    if values.is_empty() {
+        return Err(ConfigError::MissingField {
+            node: parent.to_owned(),
+            field,
+        });
+    }
+    Ok(values)
 }
 
 // ---------------------------------------------------------------------------
@@ -504,21 +555,28 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
         None => None,
     };
 
-    let mod_str = require_str_arg(children, &port_label, "modulation")?;
-    let modulation: Modulation = mod_str.parse().map_err(|()| ConfigError::InvalidValue {
-        node: port_label.clone(),
-        field: "modulation",
-        value: mod_str.to_owned(),
-        reason: "unknown modulation type".into(),
-    })?;
+    let modulations = parse_multi_enum::<Modulation>(children, &port_label, "modulation")?;
+    let framings = parse_multi_enum::<Framing>(children, &port_label, "framing")?;
 
-    let frame_str = require_str_arg(children, &port_label, "framing")?;
-    let framing: Framing = frame_str.parse().map_err(|()| ConfigError::InvalidValue {
-        node: port_label.clone(),
-        field: "framing",
-        value: frame_str.to_owned(),
-        reason: "unknown framing type".into(),
-    })?;
+    // Defaults: explicit override or first listed.
+    let default_modulation = match opt_str_arg(children, "default-modulation") {
+        Some(s) => s.parse().map_err(|()| ConfigError::InvalidValue {
+            node: port_label.clone(),
+            field: "default-modulation",
+            value: s.to_owned(),
+            reason: "unknown modulation type".into(),
+        })?,
+        None => modulations[0],
+    };
+    let default_framing = match opt_str_arg(children, "default-framing") {
+        Some(s) => s.parse().map_err(|()| ConfigError::InvalidValue {
+            node: port_label.clone(),
+            field: "default-framing",
+            value: s.to_owned(),
+            reason: "unknown framing type".into(),
+        })?,
+        None => framings[0],
+    };
 
     let ax25 = parse_ax25_params(children, &port_label)?;
 
@@ -528,8 +586,10 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
         name,
         channel,
         callsign,
-        modulation,
-        framing,
+        modulations,
+        framings,
+        default_modulation,
+        default_framing,
         ax25,
         digipeat_aliases,
     })
@@ -769,8 +829,8 @@ bridge {
         assert_eq!(vhf.name, "vhf");
         assert_eq!(vhf.channel, "2m");
         assert_eq!(vhf.callsign, None);
-        assert_eq!(vhf.modulation, Modulation::Afsk1200);
-        assert_eq!(vhf.framing, Framing::Hdlc);
+        assert_eq!(vhf.default_modulation, Modulation::Afsk1200);
+        assert_eq!(vhf.default_framing, Framing::Hdlc);
         assert_eq!(vhf.ax25, Ax25Params::default());
         assert!(vhf.digipeat_aliases.is_empty());
 
@@ -802,8 +862,8 @@ bridge {
             vhf.callsign,
             Some(station::Id::try_from("VK3XX-1").unwrap())
         );
-        assert_eq!(vhf.modulation, Modulation::Afsk1200);
-        assert_eq!(vhf.framing, Framing::Hdlc);
+        assert_eq!(vhf.default_modulation, Modulation::Afsk1200);
+        assert_eq!(vhf.default_framing, Framing::Hdlc);
         assert_eq!(vhf.ax25.t1, Duration::from_millis(3000));
         assert_eq!(vhf.ax25.t2, Duration::from_millis(1000));
         assert_eq!(vhf.ax25.t3, Duration::from_millis(30000));
@@ -825,8 +885,8 @@ bridge {
             uhf.callsign,
             Some(station::Id::try_from("VK3XX-2").unwrap())
         );
-        assert_eq!(uhf.modulation, Modulation::G3ruh9600);
-        assert_eq!(uhf.framing, Framing::Hdlc);
+        assert_eq!(uhf.default_modulation, Modulation::G3ruh9600);
+        assert_eq!(uhf.default_framing, Framing::Hdlc);
         // UHF port uses defaults for AX.25 params.
         assert_eq!(uhf.ax25, Ax25Params::default());
         assert!(uhf.digipeat_aliases.is_empty());
@@ -1060,5 +1120,78 @@ bridge {
             msg.contains("does not exist") && msg.contains("uhf"),
             "error should mention unknown port: {msg}"
         );
+    }
+
+    // --- Multi-modulation/framing ---
+
+    #[test]
+    fn parse_multi_framing() {
+        let input = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}
+
+port "vhf" {
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC" "FX25" "IL2P"
+}
+"#;
+        let cfg = Config::parse(input).unwrap();
+        let vhf = &cfg.ports["vhf"];
+        assert_eq!(vhf.modulations, vec![Modulation::Afsk1200]);
+        assert_eq!(
+            vhf.framings,
+            vec![Framing::Hdlc, Framing::Fx25, Framing::Il2p]
+        );
+        // Default is first listed.
+        assert_eq!(vhf.default_modulation, Modulation::Afsk1200);
+        assert_eq!(vhf.default_framing, Framing::Hdlc);
+    }
+
+    #[test]
+    fn parse_multi_modulation() {
+        let input = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}
+
+port "vhf" {
+    channel "2m"
+    modulation "AFSK1200" "G3RUH9600"
+    framing "HDLC"
+}
+"#;
+        let cfg = Config::parse(input).unwrap();
+        let vhf = &cfg.ports["vhf"];
+        assert_eq!(
+            vhf.modulations,
+            vec![Modulation::Afsk1200, Modulation::G3ruh9600]
+        );
+        assert_eq!(vhf.default_modulation, Modulation::Afsk1200);
+    }
+
+    #[test]
+    fn parse_explicit_defaults() {
+        let input = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}
+
+port "vhf" {
+    channel "2m"
+    modulation "AFSK1200" "G3RUH9600"
+    framing "HDLC" "FX25"
+    default-modulation "G3RUH9600"
+    default-framing "FX25"
+}
+"#;
+        let cfg = Config::parse(input).unwrap();
+        let vhf = &cfg.ports["vhf"];
+        assert_eq!(vhf.default_modulation, Modulation::G3ruh9600);
+        assert_eq!(vhf.default_framing, Framing::Fx25);
     }
 }
