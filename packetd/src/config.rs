@@ -636,7 +636,43 @@ fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params,
         params.window_size = to_u8(v, parent, "window-size")?;
     }
 
+    validate_ax25_params(&params, parent)?;
     Ok(params)
+}
+
+/// Domain-level validation of AX.25 parameters.
+fn validate_ax25_params(params: &Ax25Params, parent: &str) -> Result<(), ConfigError> {
+    let reject = |field: &'static str, reason: String| ConfigError::InvalidValue {
+        node: parent.to_owned(),
+        field,
+        value: String::new(),
+        reason,
+    };
+
+    if params.t1.is_zero() {
+        return Err(reject("t1", "must be greater than zero".into()));
+    }
+    if params.t2 >= params.t1 {
+        return Err(reject(
+            "t2",
+            format!(
+                "must be less than t1 ({}ms), got {}ms",
+                params.t1.as_millis(),
+                params.t2.as_millis()
+            ),
+        ));
+    }
+    if params.n2 == 0 {
+        return Err(reject("n2", "must be greater than zero".into()));
+    }
+    if params.max_frame_size == 0 {
+        return Err(reject("max-frame-size", "must be greater than zero".into()));
+    }
+    if params.window_size == 0 || params.window_size > 7 {
+        return Err(reject("window-size", "must be 1..=7 (Mod8 maximum)".into()));
+    }
+
+    Ok(())
 }
 
 fn parse_digipeat_aliases(
@@ -1235,5 +1271,95 @@ port "vhf" {
             msg.contains("not in supported"),
             "error should reject default not in list: {msg}"
         );
+    }
+
+    // --- AX.25 param validation ---
+
+    /// Build a minimal config with a single port and custom AX.25 overrides.
+    fn config_with_ax25(overrides: &str) -> String {
+        format!(
+            r#"
+node {{
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}}
+
+port "vhf" {{
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+    {overrides}
+}}
+"#
+        )
+    }
+
+    #[test]
+    fn error_window_size_zero() {
+        let err = Config::parse(&config_with_ax25("window-size 0")).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("window-size"),
+            "error should mention field: {msg}"
+        );
+    }
+
+    #[test]
+    fn error_window_size_exceeds_mod8() {
+        let err = Config::parse(&config_with_ax25("window-size 8")).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("window-size"),
+            "error should mention field: {msg}"
+        );
+    }
+
+    #[test]
+    fn error_n2_zero() {
+        let err = Config::parse(&config_with_ax25("n2 0")).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("n2"), "error should mention field: {msg}");
+    }
+
+    #[test]
+    fn error_max_frame_size_zero() {
+        let err = Config::parse(&config_with_ax25("max-frame-size 0")).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("max-frame-size"),
+            "error should mention field: {msg}"
+        );
+    }
+
+    #[test]
+    fn error_t1_zero() {
+        let err = Config::parse(&config_with_ax25("t1 0")).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("t1"), "error should mention field: {msg}");
+    }
+
+    #[test]
+    fn error_t2_not_less_than_t1() {
+        // t2 must be strictly less than t1.
+        let err = Config::parse(&config_with_ax25("t1 1000\nt2 1000")).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("t2"), "error should mention t2: {msg}");
+    }
+
+    #[test]
+    fn valid_ax25_boundary_values() {
+        // window-size=1, n2=1, max-frame-size=1, t1=1, t2 < t1 (defaults)
+        let cfg =
+            Config::parse(&config_with_ax25("window-size 1\nn2 1\nmax-frame-size 1")).unwrap();
+        assert_eq!(cfg.ports["vhf"].ax25.window_size, 1);
+        assert_eq!(cfg.ports["vhf"].ax25.n2, 1);
+        assert_eq!(cfg.ports["vhf"].ax25.max_frame_size, 1);
+    }
+
+    #[test]
+    fn valid_ax25_max_window() {
+        // window-size=7 is the Mod8 maximum.
+        let cfg = Config::parse(&config_with_ax25("window-size 7")).unwrap();
+        assert_eq!(cfg.ports["vhf"].ax25.window_size, 7);
     }
 }
