@@ -13,6 +13,8 @@
 
 use std::fmt;
 
+use modular_bitfield::prelude::*;
+
 use bytes::Bytes;
 
 use crate::station::{self, WireId};
@@ -284,49 +286,116 @@ pub enum ControlField {
 /// the type-determining bits (bits 7–5, 3–2, 1–0).
 const U_TYPE_MASK: u8 = 0b1110_1111;
 
+/// Map 2-bit SS code to supervisory frame kind.
+fn supervisory_from_ss(ss: u8) -> SupervisoryKind {
+    match ss {
+        0b00 => SupervisoryKind::Rr,
+        0b01 => SupervisoryKind::Rnr,
+        0b10 => SupervisoryKind::Rej,
+        0b11 => SupervisoryKind::Srej,
+        _ => unreachable!("SS is 2 bits"),
+    }
+}
+
+/// Map supervisory frame kind to 2-bit SS code.
+fn ss_from_supervisory(kind: SupervisoryKind) -> u8 {
+    match kind {
+        SupervisoryKind::Rr => 0b00,
+        SupervisoryKind::Rnr => 0b01,
+        SupervisoryKind::Rej => 0b10,
+        SupervisoryKind::Srej => 0b11,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Control field bitfield types
+// ---------------------------------------------------------------------------
+
+/// Mod-8 I-frame control byte: `[N(R):3][P:1][N(S):3][0:1]`.
+#[bitfield(bits = 8)]
+#[derive(Debug, Clone, Copy)]
+#[allow(dead_code)]
+pub(crate) struct IControlMod8 {
+    pub i_marker: B1, // bit 0 = 0 for I-frame
+    pub ns: B3,       // bits 1-3: send sequence
+    pub poll: bool,   // bit 4: poll
+    pub nr: B3,       // bits 5-7: receive sequence
+}
+
+/// Mod-8 S-frame control byte: `[N(R):3][P/F:1][SS:2][01:2]`.
+#[bitfield(bits = 8)]
+#[derive(Debug, Clone, Copy)]
+#[allow(dead_code)]
+pub(crate) struct SControlMod8 {
+    pub s_marker: B2,     // bits 0-1 = 01 for S-frame
+    pub ss: B2,           // bits 2-3: supervisory kind
+    pub poll_final: bool, // bit 4: poll/final
+    pub nr: B3,           // bits 5-7: receive sequence
+}
+
+/// Mod-128 I-frame control field byte 0: `[N(S):7][0:1]`.
+#[bitfield(bits = 8)]
+#[derive(Debug, Clone, Copy)]
+#[allow(dead_code)]
+pub(crate) struct IControlMod128B0 {
+    pub i_marker: B1, // bit 0 = 0 for I-frame
+    pub ns: B7,       // bits 1-7: send sequence
+}
+
+/// Mod-128 I/S-frame control field byte 1: `[N(R):7][P/F:1]`.
+#[bitfield(bits = 8)]
+#[derive(Debug, Clone, Copy)]
+#[allow(dead_code)]
+pub(crate) struct ControlMod128B1 {
+    pub poll_final: bool, // bit 0: poll/final
+    pub nr: B7,           // bits 1-7: receive sequence
+}
+
+/// Mod-128 S-frame control field byte 0: `[0:4][SS:2][01:2]`.
+#[bitfield(bits = 8)]
+#[derive(Debug, Clone, Copy)]
+#[allow(dead_code)]
+pub(crate) struct SControlMod128B0 {
+    pub s_marker: B2, // bits 0-1 = 01
+    pub ss: B2,       // bits 2-3: supervisory kind
+    #[skip]
+    __reserved: B4, // bits 4-7: unused
+}
+
 impl ControlField {
     /// Decode a single byte as a mod-8 control field.
     pub fn decode_mod8(byte: u8) -> Result<Self, ControlDecodeError> {
         if byte & 0x01 == 0 {
             // I frame: bit 0 = 0.
-            // 3-bit masked values are always valid for mod8.
+            let ctl = IControlMod8::from_bytes([byte]);
+            debug_assert_eq!(ctl.i_marker(), 0);
             let ns = Seq {
-                value: (byte >> 1) & 0b111,
+                value: ctl.ns(),
                 modulus: Modulus::Mod8,
-            };
-            let poll = if (byte >> 4) & 1 == 1 {
-                Poll::Poll
-            } else {
-                Poll::NoPoll
             };
             let nr = Seq {
-                value: (byte >> 5) & 0b111,
+                value: ctl.nr(),
                 modulus: Modulus::Mod8,
             };
+            let poll = if ctl.poll() { Poll::Poll } else { Poll::NoPoll };
             Ok(ControlField::I { ns, nr, poll })
         } else if byte & 0x03 == 0x01 {
-            // S frame: bit 0 = 1, bit 1 = 0.
-            let kind = match (byte >> 2) & 0b11 {
-                0b00 => SupervisoryKind::Rr,
-                0b01 => SupervisoryKind::Rnr,
-                0b10 => SupervisoryKind::Rej,
-                0b11 => SupervisoryKind::Srej,
-                _ => unreachable!(),
-            };
-            let poll_final = (byte >> 4) & 1 == 1;
+            // S frame: bits 0-1 = 01.
+            let ctl = SControlMod8::from_bytes([byte]);
+            debug_assert_eq!(ctl.s_marker(), 1);
+            let kind = supervisory_from_ss(ctl.ss());
             let nr = Seq {
-                value: (byte >> 5) & 0b111,
+                value: ctl.nr(),
                 modulus: Modulus::Mod8,
             };
             Ok(ControlField::S {
                 kind,
                 nr,
-                poll_final,
+                poll_final: ctl.poll_final(),
             })
         } else {
-            // U frame: bits 0–1 = 11.
+            // U frame: bits 0-1 = 11.  M-bits are scattered, use lookup.
             let poll_final = (byte >> 4) & 1 == 1;
-            // Strip the P/F bit to identify the frame type.
             let kind_byte = byte & U_TYPE_MASK;
             let kind = match kind_byte {
                 0x2F => UnnumberedKind::Sabm,
@@ -347,30 +416,21 @@ impl ControlField {
     /// Encode as a single byte (mod-8).
     pub fn encode_mod8(&self) -> u8 {
         match self {
-            ControlField::I { ns, nr, poll } => {
-                // bit 0 = 0 (I frame marker)
-                // bits 1–3 = N(S)
-                // bit 4 = P
-                // bits 5–7 = N(R)
-                (nr.value << 5) | ((poll.is_set() as u8) << 4) | (ns.value << 1)
-            }
+            ControlField::I { ns, nr, poll } => IControlMod8::new()
+                .with_ns(ns.value)
+                .with_poll(poll.is_set())
+                .with_nr(nr.value)
+                .into_bytes()[0],
             ControlField::S {
                 kind,
                 nr,
                 poll_final,
-            } => {
-                let ss: u8 = match kind {
-                    SupervisoryKind::Rr => 0b00,
-                    SupervisoryKind::Rnr => 0b01,
-                    SupervisoryKind::Rej => 0b10,
-                    SupervisoryKind::Srej => 0b11,
-                };
-                // bit 0 = 1, bit 1 = 0 (S frame markers)
-                // bits 2–3 = SS
-                // bit 4 = P/F
-                // bits 5–7 = N(R)
-                (nr.value << 5) | ((*poll_final as u8) << 4) | (ss << 2) | 0b01
-            }
+            } => SControlMod8::new()
+                .with_s_marker(1)
+                .with_ss(ss_from_supervisory(*kind))
+                .with_poll_final(*poll_final)
+                .with_nr(nr.value)
+                .into_bytes()[0],
             ControlField::U { kind, poll_final } => {
                 let base: u8 = match kind {
                     UnnumberedKind::Sabm => 0x2F,
@@ -383,7 +443,6 @@ impl ControlField {
                     UnnumberedKind::Xid => 0xAF,
                     UnnumberedKind::Test => 0xE3,
                 };
-                // Set or clear the P/F bit (bit 4) on the base value.
                 if *poll_final { base | 0x10 } else { base }
             }
         }
@@ -391,51 +450,45 @@ impl ControlField {
 
     /// Decode two bytes as a mod-128 control field.
     ///
-    /// I-frame: byte0 bit 0 = 0, bits 1-7 = N(S); byte1 bit 0 = P, bits 1-7 = N(R).
-    /// S-frame: byte0 bits 0-1 = 01, bits 2-3 = SS; byte1 bit 0 = P/F, bits 1-7 = N(R).
     /// U-frames are always 1 byte — use `decode_mod8` for those.
     pub fn decode_mod128(bytes: [u8; 2]) -> Result<Self, ControlDecodeError> {
-        let b0 = bytes[0];
-        let b1 = bytes[1];
-        if b0 & 0x01 == 0 {
+        if bytes[0] & 0x01 == 0 {
             // I frame.
+            let b0 = IControlMod128B0::from_bytes([bytes[0]]);
+            debug_assert_eq!(b0.i_marker(), 0);
+            let b1 = ControlMod128B1::from_bytes([bytes[1]]);
             let ns = Seq {
-                value: (b0 >> 1) & 0x7F,
+                value: b0.ns(),
                 modulus: Modulus::Mod128,
             };
-            let poll = if b1 & 0x01 == 1 {
+            let nr = Seq {
+                value: b1.nr(),
+                modulus: Modulus::Mod128,
+            };
+            let poll = if b1.poll_final() {
                 Poll::Poll
             } else {
                 Poll::NoPoll
             };
-            let nr = Seq {
-                value: (b1 >> 1) & 0x7F,
-                modulus: Modulus::Mod128,
-            };
             Ok(ControlField::I { ns, nr, poll })
-        } else if b0 & 0x03 == 0x01 {
+        } else if bytes[0] & 0x03 == 0x01 {
             // S frame.
-            let kind = match (b0 >> 2) & 0b11 {
-                0b00 => SupervisoryKind::Rr,
-                0b01 => SupervisoryKind::Rnr,
-                0b10 => SupervisoryKind::Rej,
-                0b11 => SupervisoryKind::Srej,
-                _ => unreachable!(),
-            };
-            let poll_final = b1 & 0x01 == 1;
+            let b0 = SControlMod128B0::from_bytes([bytes[0]]);
+            debug_assert_eq!(b0.s_marker(), 1);
+            let b1 = ControlMod128B1::from_bytes([bytes[1]]);
+            let kind = supervisory_from_ss(b0.ss());
             let nr = Seq {
-                value: (b1 >> 1) & 0x7F,
+                value: b1.nr(),
                 modulus: Modulus::Mod128,
             };
             Ok(ControlField::S {
                 kind,
                 nr,
-                poll_final,
+                poll_final: b1.poll_final(),
             })
         } else {
-            // U-frames are 1 byte — this shouldn't be called for them,
-            // but we can decode byte 0 as a U-frame for robustness.
-            Self::decode_mod8(b0)
+            // U-frames are 1 byte — decode byte 0 for robustness.
+            Self::decode_mod8(bytes[0])
         }
     }
 
@@ -444,8 +497,11 @@ impl ControlField {
     pub fn encode_mod128(&self) -> Option<[u8; 2]> {
         match self {
             ControlField::I { ns, nr, poll } => {
-                let b0 = ns.value << 1;
-                let b1 = nr.value << 1 | (poll.is_set() as u8);
+                let b0 = IControlMod128B0::new().with_ns(ns.value).into_bytes()[0];
+                let b1 = ControlMod128B1::new()
+                    .with_poll_final(poll.is_set())
+                    .with_nr(nr.value)
+                    .into_bytes()[0];
                 Some([b0, b1])
             }
             ControlField::S {
@@ -453,14 +509,14 @@ impl ControlField {
                 nr,
                 poll_final,
             } => {
-                let ss: u8 = match kind {
-                    SupervisoryKind::Rr => 0b00,
-                    SupervisoryKind::Rnr => 0b01,
-                    SupervisoryKind::Rej => 0b10,
-                    SupervisoryKind::Srej => 0b11,
-                };
-                let b0 = (ss << 2) | 0b01;
-                let b1 = (nr.value << 1) | (*poll_final as u8);
+                let b0 = SControlMod128B0::new()
+                    .with_s_marker(1)
+                    .with_ss(ss_from_supervisory(*kind))
+                    .into_bytes()[0];
+                let b1 = ControlMod128B1::new()
+                    .with_poll_final(*poll_final)
+                    .with_nr(nr.value)
+                    .into_bytes()[0];
                 Some([b0, b1])
             }
             ControlField::U { .. } => None,
@@ -1769,5 +1825,72 @@ mod tests {
 
         let result = Frame::parse_with_modulus(&bytes, Modulus::Mod128);
         assert_eq!(result, Err(Error::TooShort(15)));
+    }
+
+    // --- Control field bitfield layout verification ---
+
+    #[test]
+    fn i_control_mod8_layout() {
+        // I-frame: N(R)=3, P=1, N(S)=5 → 0x7A
+        let ctl = IControlMod8::from_bytes([0x7A]);
+        assert_eq!(ctl.i_marker(), 0);
+        assert_eq!(ctl.ns(), 5);
+        assert!(ctl.poll());
+        assert_eq!(ctl.nr(), 3);
+    }
+
+    #[test]
+    fn i_control_mod8_roundtrip() {
+        let ctl = IControlMod8::new().with_ns(2).with_poll(true).with_nr(7);
+        // (7<<5)|(1<<4)|(2<<1)|0 = 0xF4
+        assert_eq!(ctl.into_bytes()[0], 0xF4);
+    }
+
+    #[test]
+    fn s_control_mod8_layout() {
+        // S-frame: 0x2F decoded as mod-8 → SABM (that's U, wrong test)
+        // RR: N(R)=4, P/F=0, SS=00 → (4<<5)|(0<<4)|(0<<2)|01 = 0x81
+        let ctl = SControlMod8::from_bytes([0x81]);
+        assert_eq!(ctl.s_marker(), 1); // bits 0-1 = 01
+        assert_eq!(ctl.ss(), 0); // RR
+        assert!(!ctl.poll_final());
+        assert_eq!(ctl.nr(), 4);
+    }
+
+    #[test]
+    fn s_control_mod8_roundtrip() {
+        // REJ: SS=10, N(R)=6, P/F=1 → (6<<5)|(1<<4)|(2<<2)|01 = 0xC0|0x10|0x08|0x01 = 0xD9
+        let ctl = SControlMod8::new()
+            .with_s_marker(1)
+            .with_ss(2)
+            .with_poll_final(true)
+            .with_nr(6);
+        assert_eq!(ctl.into_bytes()[0], 0xD9);
+    }
+
+    #[test]
+    fn i_control_mod128_layout() {
+        // Byte 0: N(S)=42 → (42<<1)|0 = 0x54
+        let b0 = IControlMod128B0::from_bytes([0x54]);
+        assert_eq!(b0.i_marker(), 0);
+        assert_eq!(b0.ns(), 42);
+
+        // Byte 1: N(R)=100, P=1 → (100<<1)|1 = 0xC9
+        let b1 = ControlMod128B1::from_bytes([0xC9]);
+        assert!(b1.poll_final());
+        assert_eq!(b1.nr(), 100);
+    }
+
+    #[test]
+    fn s_control_mod128_layout() {
+        // Byte 0: SS=11(SREJ), marker=01 → (3<<2)|01 = 0x0D
+        let b0 = SControlMod128B0::from_bytes([0x0D]);
+        assert_eq!(b0.s_marker(), 1);
+        assert_eq!(b0.ss(), 3);
+
+        // Byte 1: N(R)=50, P/F=0 → (50<<1)|0 = 0x64
+        let b1 = ControlMod128B1::from_bytes([0x64]);
+        assert!(!b1.poll_final());
+        assert_eq!(b1.nr(), 50);
     }
 }
