@@ -14,6 +14,8 @@
 use std::fmt;
 
 use modular_bitfield::prelude::*;
+use winnow::Parser;
+use winnow::token::take;
 
 use bytes::Bytes;
 
@@ -654,6 +656,21 @@ impl From<station::DecodeError> for Error {
     }
 }
 
+impl winnow::error::ParserError<&[u8]> for Error {
+    fn from_error_kind(input: &&[u8], _kind: winnow::error::ErrorKind) -> Self {
+        Error::TooShort(input.len())
+    }
+
+    fn append(
+        self,
+        _input: &&[u8],
+        _token_start: &<&[u8] as winnow::stream::Stream>::Checkpoint,
+        _kind: winnow::error::ErrorKind,
+    ) -> Self {
+        self
+    }
+}
+
 impl From<ControlDecodeError> for Error {
     fn from(e: ControlDecodeError) -> Self {
         Self::Control(e)
@@ -709,90 +726,19 @@ impl Frame {
 
     /// Parse raw bytes with a specific modulus for the control field.
     pub fn parse_with_modulus(bytes: &[u8], modulus: Modulus) -> Result<Self, Error> {
+        // Minimum: 14 address bytes + 1 control byte.
         if bytes.len() < 15 {
             return Err(Error::TooShort(bytes.len()));
         }
-
-        let (dst, dst_ext) = WireId::decode(bytes[0..7].try_into().unwrap())?;
-        if dst_ext {
-            return Err(Error::TooShort(bytes.len()));
-        }
-        let (src, src_ext) = WireId::decode(bytes[7..14].try_into().unwrap())?;
-
-        let mut pos = 14;
-        let mut digipeaters = Vec::new();
-        if !src_ext {
-            loop {
-                if pos + 7 > bytes.len() {
-                    return Err(Error::UnterminatedAddressChain);
-                }
-                let (digi, ext) = WireId::decode(bytes[pos..pos + 7].try_into().unwrap())?;
-                digipeaters.push(digi);
-                pos += 7;
-                if ext {
-                    break;
+        let mut input = bytes;
+        parse_ax25_frame(&mut input, modulus).map_err(|e| match e {
+            winnow::error::ErrMode::Backtrack(err) | winnow::error::ErrMode::Cut(err) => {
+                match err {
+                    Error::TooShort(_) => Error::TooShort(bytes.len()),
+                    other => other,
                 }
             }
-        }
-
-        if pos >= bytes.len() {
-            return Err(Error::TooShort(bytes.len()));
-        }
-
-        // U-frames are always 1-byte control regardless of modulus.
-        // For I/S frames, mod-128 uses 2 bytes.
-        let control = if bytes[pos] & 0x03 == 0x03 {
-            // U-frame: always 1 byte.
-            let c = ControlField::decode_mod8(bytes[pos])?;
-            pos += 1;
-            c
-        } else {
-            match modulus {
-                Modulus::Mod8 => {
-                    let c = ControlField::decode_mod8(bytes[pos])?;
-                    pos += 1;
-                    c
-                }
-                Modulus::Mod128 => {
-                    if pos + 2 > bytes.len() {
-                        return Err(Error::TooShort(bytes.len()));
-                    }
-                    let c = ControlField::decode_mod128([bytes[pos], bytes[pos + 1]])?;
-                    pos += 2;
-                    c
-                }
-            }
-        };
-
-        let has_pid = matches!(
-            control,
-            ControlField::I { .. }
-                | ControlField::U {
-                    kind: UnnumberedKind::Ui,
-                    ..
-                }
-        );
-        let pid = if has_pid && pos < bytes.len() {
-            let p = Pid::from_byte(bytes[pos]);
-            pos += 1;
-            Some(p)
-        } else {
-            None
-        };
-
-        let info = if pos < bytes.len() {
-            Bytes::copy_from_slice(&bytes[pos..])
-        } else {
-            Bytes::new()
-        };
-
-        Ok(Frame {
-            dst,
-            src,
-            digipeaters,
-            control,
-            pid,
-            info,
+            winnow::error::ErrMode::Incomplete(_) => Error::TooShort(bytes.len()),
         })
     }
 
@@ -961,6 +907,98 @@ impl Frame {
     pub fn info(&self) -> &Bytes {
         &self.info
     }
+}
+
+// ---------------------------------------------------------------------------
+// Winnow parser
+// ---------------------------------------------------------------------------
+
+/// Parse a 7-byte AX.25 address subfield, returning (WireId, extension_bit).
+fn parse_address(input: &mut &[u8]) -> winnow::PResult<(WireId, bool), Error> {
+    let raw: &[u8] = take(7usize).parse_next(input)?;
+    let bytes: [u8; 7] = raw.try_into().unwrap();
+    WireId::decode(&bytes).map_err(|e| winnow::error::ErrMode::Backtrack(Error::Address(e)))
+}
+
+/// Parse a complete AX.25 frame from a byte stream.
+fn parse_ax25_frame(input: &mut &[u8], modulus: Modulus) -> winnow::PResult<Frame, Error> {
+    // Destination address (extension bit must be clear — more addresses follow).
+    let (dst, dst_ext) = parse_address(input)?;
+    if dst_ext {
+        return Err(winnow::error::ErrMode::Backtrack(Error::TooShort(0)));
+    }
+
+    // Source address.
+    let (src, src_ext) = parse_address(input)?;
+
+    // Digipeater chain: read until extension bit is set.
+    let mut digipeaters = Vec::new();
+    if !src_ext {
+        loop {
+            let (digi, ext) = parse_address(input).map_err(|e| match e {
+                // Running out of input during digipeater chain = unterminated.
+                winnow::error::ErrMode::Backtrack(Error::TooShort(_)) => {
+                    winnow::error::ErrMode::Backtrack(Error::UnterminatedAddressChain)
+                }
+                other => other,
+            })?;
+            digipeaters.push(digi);
+            if ext {
+                break;
+            }
+        }
+    }
+
+    // Control field: U-frames are always 1 byte; I/S depend on modulus.
+    let ctrl_byte: &[u8] = take(1usize).parse_next(input)?;
+    let control = if ctrl_byte[0] & 0x03 == 0x03 {
+        // U-frame: always 1 byte.
+        ControlField::decode_mod8(ctrl_byte[0])
+            .map_err(|e| winnow::error::ErrMode::Backtrack(Error::Control(e)))?
+    } else {
+        match modulus {
+            Modulus::Mod8 => ControlField::decode_mod8(ctrl_byte[0])
+                .map_err(|e| winnow::error::ErrMode::Backtrack(Error::Control(e)))?,
+            Modulus::Mod128 => {
+                let second: &[u8] = take(1usize).parse_next(input)?;
+                ControlField::decode_mod128([ctrl_byte[0], second[0]])
+                    .map_err(|e| winnow::error::ErrMode::Backtrack(Error::Control(e)))?
+            }
+        }
+    };
+
+    // PID: present for I-frames and UI frames.
+    let has_pid = matches!(
+        control,
+        ControlField::I { .. }
+            | ControlField::U {
+                kind: UnnumberedKind::Ui,
+                ..
+            }
+    );
+    let pid = if has_pid && !input.is_empty() {
+        let p_byte: &[u8] = take(1usize).parse_next(input)?;
+        Some(Pid::from_byte(p_byte[0]))
+    } else {
+        None
+    };
+
+    // Remaining bytes are the info field.
+    let info = if input.is_empty() {
+        Bytes::new()
+    } else {
+        let rest: &[u8] = take(input.len()).parse_next(input)?;
+        Bytes::copy_from_slice(rest)
+    };
+
+    Ok(Frame {
+        dst,
+        src,
+        digipeaters,
+        control,
+        pid,
+        info,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -2200,5 +2238,57 @@ mod tests {
         let cde = ControlDecodeError::UnknownUFrame(0xFF);
         let e: Error = cde.into();
         assert!(matches!(e, Error::Control(_)));
+    }
+
+    // --- winnow parser ---
+
+    #[test]
+    fn winnow_parse_sabm_frame() {
+        // Known SABM frame from earlier tests.
+        let frame = Frame::command_u(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            UnnumberedKind::Sabm,
+            Poll::Poll,
+        );
+        let bytes = frame.encode();
+        let mut input = bytes.as_slice();
+        let parsed = parse_ax25_frame(&mut input, Modulus::Mod8).unwrap();
+        assert_eq!(parsed.dst.id, station::Id::try_from("NJ7P").unwrap());
+        assert_eq!(parsed.src.id, station::Id::try_from("N7LEM").unwrap());
+        assert!(parsed.digipeaters.is_empty());
+        assert_eq!(
+            parsed.control,
+            ControlField::U {
+                kind: UnnumberedKind::Sabm,
+                poll_final: true,
+            }
+        );
+        assert!(parsed.info.is_empty());
+        assert!(input.is_empty());
+    }
+
+    #[test]
+    fn winnow_parse_i_frame_with_info() {
+        let frame = Frame::command_i(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            s8(0),
+            s8(0),
+            Poll::NoPoll,
+            Pid::NoLayer3,
+            b"Hello",
+        );
+        let bytes = frame.encode();
+        let mut input = bytes.as_slice();
+        let parsed = parse_ax25_frame(&mut input, Modulus::Mod8).unwrap();
+        assert_eq!(parsed.pid, Some(Pid::NoLayer3));
+        assert_eq!(&parsed.info[..], b"Hello");
+    }
+
+    #[test]
+    fn winnow_parse_too_short() {
+        let mut input: &[u8] = &[0x00; 10];
+        assert!(parse_ax25_frame(&mut input, Modulus::Mod8).is_err());
     }
 }
