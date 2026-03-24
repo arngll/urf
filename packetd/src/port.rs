@@ -63,6 +63,10 @@ pub(crate) struct Port {
     shutdown: Arc<AtomicBool>,
     /// Per-peer version overrides (from config).
     peer_overrides: HashMap<station::Id, protocol::ax25::VersionOverride>,
+    /// Last time user data was received per link (kill timer tracking).
+    last_data: BTreeMap<LinkKey, Instant>,
+    /// Kill timer duration — disconnect links idle this long with no user data.
+    kill_timeout: Duration,
 }
 
 /// How often to check the shutdown flag when the select loop is idle.
@@ -139,6 +143,8 @@ impl Port {
             timer_seq: 0,
             shutdown,
             peer_overrides,
+            last_data: BTreeMap::new(),
+            kill_timeout: Duration::from_secs(config.ax25.kill_timeout_secs.into()),
         }
     }
 }
@@ -166,6 +172,7 @@ impl Port {
                 }
                 default(timeout) => {
                     self.fire_expired_timers();
+                    self.reap_idle_links();
                 }
             }
             if self.shutdown.load(Ordering::Relaxed) {
@@ -341,24 +348,29 @@ impl Port {
         }
     }
 
-    fn handle_indication(&self, key: &LinkKey, ind: Indication) {
+    fn handle_indication(&mut self, key: &LinkKey, ind: Indication) {
         let remote = &key.0;
         let local = &key.1;
         match ind {
             Indication::Connect { remote: ref r } => {
                 info!(port = %self.name, %r, %local, "link connected");
+                self.last_data.insert(*key, Instant::now());
             }
             Indication::ConnectConfirm => {
                 info!(port = %self.name, %remote, %local, "connection confirmed");
+                self.last_data.insert(*key, Instant::now());
             }
             Indication::Disconnect { remote: ref r } => {
                 info!(port = %self.name, %r, %local, "link disconnected");
+                self.last_data.remove(key);
             }
             Indication::DisconnectConfirm => {
                 info!(port = %self.name, %remote, %local, "disconnect confirmed");
+                self.last_data.remove(key);
             }
             Indication::Data { ref data } => {
                 info!(port = %self.name, %remote, %local, len = data.len(), "received data");
+                self.last_data.insert(*key, Instant::now());
             }
             Indication::UnitData { ref data } => {
                 info!(port = %self.name, %remote, %local, len = data.len(), "received UI data");
@@ -464,6 +476,31 @@ impl Port {
             .next()
             .map(|&(deadline, _)| deadline.saturating_duration_since(now))
             .unwrap_or(Duration::MAX)
+    }
+
+    /// Disconnect links that have been idle (no user data) beyond kill_timeout.
+    ///
+    /// This is a daemon-level policy, not an AX.25 protocol timer.
+    fn reap_idle_links(&mut self) {
+        if self.kill_timeout.is_zero() {
+            return; // disabled
+        }
+        let now = Instant::now();
+        let stale: Vec<LinkKey> = self
+            .last_data
+            .iter()
+            .filter(|(key, ts)| {
+                now.duration_since(**ts) >= self.kill_timeout && self.links.contains_key(key)
+            })
+            .map(|(key, _)| *key)
+            .collect();
+        for key in stale {
+            info!(
+                port = %self.name, remote = %key.0, local = %key.1,
+                "kill timer: disconnecting idle link"
+            );
+            self.dispatch_link_event(key, Event::DisconnectRequest);
+        }
     }
 }
 

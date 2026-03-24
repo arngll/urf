@@ -32,7 +32,7 @@ impl std::error::Error for Error {}
 
 /// A callsign: 1–6 uppercase ASCII alphanumeric chars,
 /// stored as 6 bytes right-padded with zero bytes.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Callsign(pub(crate) [u8; 6]);
 
 impl Callsign {

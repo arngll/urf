@@ -37,7 +37,7 @@ impl fmt::Display for SsidError {
 impl std::error::Error for SsidError {}
 
 /// An SSID (Secondary Station Identifier): a value in the range 0–15.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Ssid(pub(crate) u8);
 
 impl TryFrom<u8> for Ssid {
@@ -92,7 +92,7 @@ impl From<callsign::Error> for ParseError {
 }
 
 /// The logical identity of an amateur radio station: callsign plus SSID.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Id {
     pub(crate) call: Callsign,
     pub(crate) ssid: Ssid,

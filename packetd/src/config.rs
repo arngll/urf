@@ -210,6 +210,9 @@ pub(crate) struct Ax25Params {
     pub(crate) max_frame_size: u16,
     /// Maximum outstanding I-frames (k).
     pub(crate) window_size: u8,
+    /// Kill timer: disconnect links idle this long with no user data (seconds).
+    /// 0 = disabled.
+    pub(crate) kill_timeout_secs: u16,
 }
 
 impl Default for Ax25Params {
@@ -221,6 +224,7 @@ impl Default for Ax25Params {
             n2: 10,
             max_frame_size: 256,
             window_size: 7,
+            kill_timeout_secs: 600,
         }
     }
 }
@@ -660,6 +664,9 @@ fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params,
     }
     if let Some(v) = opt_int(doc, "window-size") {
         params.window_size = to_u8(v, parent, "window-size")?;
+    }
+    if let Some(v) = opt_int(doc, "kill-timeout") {
+        params.kill_timeout_secs = to_u16(v, parent, "kill-timeout")?;
     }
 
     validate_ax25_params(&params, parent)?;
