@@ -450,7 +450,7 @@ impl Connected {
             transmit: Transmit::Send(rr),
             timers: Timers::Two(
                 TimerControl::Stop(TimerId::T3),
-                TimerControl::Start(TimerId::T1, ctx.params.ack_timeout),
+                TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
             ),
             ..Effects::EMPTY
         };
@@ -484,7 +484,7 @@ impl Connected {
 
         // Start T1 if this is the first outstanding frame.
         let timers = if outstanding == 0 {
-            Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout))
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1()))
         } else {
             Timers::None
         };
@@ -637,7 +637,7 @@ impl Connected {
             transmit: Transmit::Send(disc),
             timers: Timers::Two(
                 TimerControl::Stop(TimerId::T3),
-                TimerControl::Start(TimerId::T1, ctx.params.ack_timeout),
+                TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
             ),
             ..Effects::EMPTY
         };
@@ -764,7 +764,7 @@ impl TimerRecovery {
         );
         let effects = Effects {
             transmit: Transmit::Send(rr),
-            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
+            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
             ..Effects::EMPTY
         };
         TimerRecoveryT1Result::Retry(self, effects)
@@ -834,17 +834,33 @@ pub struct LinkContext {
     pub(crate) remote_id: station::Id,
     /// Current negotiated parameters.
     pub(crate) params: NegotiatedParams,
+    /// Adaptive T1 timer estimator (baud-rate floor + EWMA RTT).
+    pub(crate) rtt: super::timer::RttEstimator,
     /// Per-peer version override.
     pub(crate) version_override: VersionOverride,
 }
 
 impl LinkContext {
     /// Construct a new link context for a peer connection.
-    pub fn new(local_id: station::Id, remote_id: station::Id, params: NegotiatedParams) -> Self {
+    ///
+    /// `baud_rate` is the physical link speed (e.g. 1200 for AFSK1200).
+    /// Used to compute the T1 floor so it never expires faster than a
+    /// frame can physically round-trip.
+    pub fn new(
+        local_id: station::Id,
+        remote_id: station::Id,
+        params: NegotiatedParams,
+        baud_rate: u32,
+    ) -> Self {
+        // Dest(7) + Src(7) + Control(2) + PID(1) + FCS(2) + Flag(1).
+        const AX25_OVERHEAD: u32 = 20;
+        let max_frame_octets = params.max_info_len as u32 + AX25_OVERHEAD;
+        let rtt = super::timer::RttEstimator::new(params.ack_timeout, baud_rate, max_frame_octets);
         Self {
             local_id,
             remote_id,
             params,
+            rtt,
             version_override: VersionOverride::Auto,
         }
     }
@@ -911,7 +927,7 @@ impl Disconnected {
         let frame = command_u(ctx, kind);
         let effects = Effects {
             transmit: Transmit::Send(frame),
-            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
+            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
             ..Effects::EMPTY
         };
         let next = AwaitingConnection {
@@ -1017,7 +1033,7 @@ impl AwaitingConnection {
                 transmit: Transmit::Send(xid_frame),
                 timers: Timers::Two(
                     TimerControl::Stop(TimerId::T1),
-                    TimerControl::Start(TimerId::T1, ctx.params.ack_timeout),
+                    TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
                 ),
                 ..Effects::EMPTY
             };
@@ -1041,7 +1057,7 @@ impl AwaitingConnection {
                 let sabm = command_u(ctx, UnnumberedKind::Sabm);
                 let effects = Effects {
                     transmit: Transmit::Send(sabm),
-                    timers: Timers::One(TimerControl::Restart(TimerId::T1, ctx.params.ack_timeout)),
+                    timers: Timers::One(TimerControl::Restart(TimerId::T1, ctx.rtt.t1())),
                     ..Effects::EMPTY
                 };
                 let next = AwaitingConnection {
@@ -1080,7 +1096,7 @@ impl AwaitingConnection {
             let frame = command_u(ctx, UnnumberedKind::Sabm);
             let effects = Effects {
                 transmit: Transmit::Send(frame),
-                timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
+                timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
                 ..Effects::EMPTY
             };
             let next = AwaitingConnection {
@@ -1097,7 +1113,7 @@ impl AwaitingConnection {
         let frame = command_u(ctx, kind);
         let effects = Effects {
             transmit: Transmit::Send(frame),
-            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
+            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
             ..Effects::EMPTY
         };
         let next = AwaitingConnection {
@@ -1160,7 +1176,7 @@ impl AwaitingRelease {
         let disc = command_u(ctx, UnnumberedKind::Disc);
         let effects = Effects {
             transmit: Transmit::Send(disc),
-            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
+            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
             ..Effects::EMPTY
         };
         let next = AwaitingRelease {
@@ -1335,6 +1351,7 @@ mod tests {
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
             NegotiatedParams::v2_0_defaults(),
+            1200,
         )
     }
 
@@ -1370,7 +1387,7 @@ mod tests {
     #[test]
     fn disconnected_connect_request() {
         let mut ctx = test_ctx();
-        let t1 = ctx.params.ack_timeout;
+        let t1 = ctx.rtt.t1();
         let (state, effects) = Disconnected.on_connect_request(&mut ctx);
 
         assert_eq!(
@@ -1645,7 +1662,7 @@ mod tests {
             effects.timers,
             Timers::Two(
                 TimerControl::Stop(TimerId::T1),
-                TimerControl::Start(TimerId::T1, ctx.params.ack_timeout),
+                TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
             )
         );
         assert_eq!(effects.indication, None);
@@ -1670,7 +1687,7 @@ mod tests {
     #[test]
     fn awaiting_mod128_on_dm_falls_back_to_sabm() {
         let mut ctx = test_ctx();
-        let t1 = ctx.params.ack_timeout;
+        let t1 = ctx.rtt.t1();
         let state = AwaitingConnection {
             modulus: Modulus::Mod128,
             retry_count: 0,
@@ -1722,7 +1739,7 @@ mod tests {
     #[test]
     fn awaiting_t1_retries_when_under_n2() {
         let ctx = test_ctx();
-        let t1 = ctx.params.ack_timeout;
+        let t1 = ctx.rtt.t1();
         let state = AwaitingConnection {
             modulus: Modulus::Mod128,
             retry_count: 0,
@@ -1756,7 +1773,7 @@ mod tests {
         // After sabme_max_retries unanswered SABMEs, fall back to SABM
         // instead of continuing SABME retries (handles silent TNCs like TM-D710).
         let ctx = test_ctx();
-        let t1 = ctx.params.ack_timeout;
+        let t1 = ctx.rtt.t1();
         let state = AwaitingConnection {
             modulus: Modulus::Mod128,
             retry_count: ctx.params.sabme_max_retries,
@@ -1847,7 +1864,7 @@ mod tests {
     #[test]
     fn awaiting_release_t1_retries() {
         let ctx = test_ctx();
-        let t1 = ctx.params.ack_timeout;
+        let t1 = ctx.rtt.t1();
         let state = AwaitingRelease { retry_count: 0 };
         let result = state.on_t1_expired(&ctx);
 
@@ -2219,7 +2236,7 @@ mod tests {
             effects.timers,
             Timers::Two(
                 TimerControl::Stop(TimerId::T3),
-                TimerControl::Start(TimerId::T1, ctx.params.ack_timeout),
+                TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
             )
         );
     }
@@ -2331,7 +2348,7 @@ mod tests {
         // T1 restarted.
         assert_eq!(
             effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout))
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1()))
         );
     }
 

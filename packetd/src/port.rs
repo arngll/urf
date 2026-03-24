@@ -57,6 +57,8 @@ pub(crate) struct Port {
     timers: BTreeMap<(Instant, u64), (LinkKey, TimerId)>,
     /// Monotonic counter for timer insertion order.
     timer_seq: u64,
+    /// Physical link baud rate for adaptive T1 computation.
+    baud_rate: u32,
     /// Shutdown flag (set by signal handler).
     shutdown: Arc<AtomicBool>,
     /// Per-peer version overrides (from config).
@@ -129,6 +131,7 @@ impl Port {
             handle,
             modulation: modulation_to_proto(config.default_modulation),
             framing: framing_to_proto(config.default_framing),
+            baud_rate: config.default_modulation.baud_rate(),
             links: HashMap::new(),
             contexts: HashMap::new(),
             default_params: params_from_config(&config.ax25),
@@ -248,7 +251,7 @@ impl Port {
         );
 
         let ctx = self.contexts.entry(key).or_insert_with(|| {
-            let lctx = LinkContext::new(key.1, key.0, self.default_params.clone());
+            let lctx = LinkContext::new(key.1, key.0, self.default_params.clone(), self.baud_rate);
             match self.peer_overrides.get(&key.0) {
                 Some(&ovr) => lctx.with_version_override(ovr),
                 None => lctx,

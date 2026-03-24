@@ -130,6 +130,18 @@ impl std::str::FromStr for Modulation {
     }
 }
 
+impl Modulation {
+    /// Physical baud rate for this modulation type.
+    pub(crate) fn baud_rate(self) -> u32 {
+        match self {
+            Self::Afsk1200 => 1200,
+            Self::G3ruh9600 => 9600,
+            Self::Qpsk => 9600,
+            Self::Oqpsk => 9600,
+        }
+    }
+}
+
 impl fmt::Display for Modulation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {

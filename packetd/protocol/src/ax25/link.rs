@@ -311,7 +311,12 @@ mod tests {
     }
 
     fn test_ctx() -> LinkContext {
-        LinkContext::new(local_id(), remote_id(), NegotiatedParams::v2_0_defaults())
+        LinkContext::new(
+            local_id(),
+            remote_id(),
+            NegotiatedParams::v2_0_defaults(),
+            1200,
+        )
     }
 
     fn ua_response() -> Frame {
@@ -345,7 +350,7 @@ mod tests {
         );
         assert_eq!(
             effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout))
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1()))
         );
 
         // 3. UA received → Connected (v2.2: XID pending, ConnectConfirm deferred).
@@ -470,7 +475,7 @@ mod tests {
         ));
         assert_eq!(
             effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout))
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1()))
         );
     }
 
@@ -500,7 +505,7 @@ mod tests {
         );
         assert_eq!(
             effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout))
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1()))
         );
     }
 
@@ -528,7 +533,7 @@ mod tests {
         ));
         assert_eq!(
             effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout))
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1()))
         );
     }
 
@@ -593,7 +598,7 @@ mod tests {
             effects.timers,
             Timers::Two(
                 TimerControl::Stop(TimerId::T3),
-                TimerControl::Start(TimerId::T1, ctx.params.ack_timeout),
+                TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
             )
         );
     }
@@ -1218,7 +1223,7 @@ mod tests {
         ));
         assert_eq!(
             effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout))
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1()))
         );
     }
 
