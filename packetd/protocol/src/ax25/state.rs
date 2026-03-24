@@ -834,6 +834,8 @@ pub struct LinkContext {
     pub(crate) remote_id: station::Id,
     /// Current negotiated parameters.
     pub(crate) params: NegotiatedParams,
+    /// Per-peer version override.
+    pub(crate) version_override: VersionOverride,
 }
 
 impl LinkContext {
@@ -843,8 +845,30 @@ impl LinkContext {
             local_id,
             remote_id,
             params,
+            version_override: VersionOverride::Auto,
         }
     }
+
+    /// Set the per-peer version negotiation override.
+    pub fn with_version_override(mut self, ovr: VersionOverride) -> Self {
+        self.version_override = ovr;
+        self
+    }
+}
+
+/// Per-peer AX.25 version negotiation override.
+///
+/// Operators can pre-configure this for peers known to have broken or
+/// partial v2.2 support, avoiding wasted round-trips.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VersionOverride {
+    /// Try v2.2 first (SABME), fall back to v2.0 automatically (default).
+    #[default]
+    Auto,
+    /// Force v2.0 only — send SABM directly, never try SABME.
+    ForceV20,
+    /// Try v2.2 (SABME) but skip XID parameter negotiation.
+    NoXid,
 }
 
 // ---------------------------------------------------------------------------
@@ -873,16 +897,25 @@ fn response_u_echoing(ctx: &LinkContext, kind: UnnumberedKind, frame: &Frame) ->
 // ---------------------------------------------------------------------------
 
 impl Disconnected {
-    /// Upper layer requests connection.  Send SABME P=1, start T1.
+    /// Upper layer requests connection.  Respects `version_override`:
+    /// - `Auto`: send SABME P=1 (try v2.2 first).
+    /// - `ForceV20`: send SABM P=1 directly (skip SABME).
+    /// - `NoXid`: send SABME P=1 (XID skipped later in on_ua).
     pub fn on_connect_request(self, ctx: &mut LinkContext) -> (AwaitingConnection, Effects) {
-        let sabme = command_u(ctx, UnnumberedKind::Sabme);
+        let (kind, modulus) = match ctx.version_override {
+            VersionOverride::ForceV20 => (UnnumberedKind::Sabm, Modulus::Mod8),
+            VersionOverride::Auto | VersionOverride::NoXid => {
+                (UnnumberedKind::Sabme, Modulus::Mod128)
+            }
+        };
+        let frame = command_u(ctx, kind);
         let effects = Effects {
-            transmit: Transmit::Send(sabme),
+            transmit: Transmit::Send(frame),
             timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
             ..Effects::EMPTY
         };
         let next = AwaitingConnection {
-            modulus: Modulus::Mod128,
+            modulus,
             retry_count: 0,
         };
         (next, effects)
@@ -971,7 +1004,8 @@ impl AwaitingConnection {
         ctx.params.modulus = self.modulus;
         let mut connected = Connected::initial(self.modulus, reject_mode);
 
-        if self.modulus == Modulus::Mod128 {
+        let skip_xid = ctx.version_override == VersionOverride::NoXid;
+        if self.modulus == Modulus::Mod128 && !skip_xid {
             // v2.2: send XID command to negotiate parameters.
             // ConnectConfirm is deferred until on_xid_response completes.
             let xid_info = super::xid::XidParams::from_params(&ctx.params).encode();
@@ -1297,11 +1331,11 @@ mod tests {
     // --- Disconnected transitions ---
 
     fn test_ctx() -> LinkContext {
-        LinkContext {
-            local_id: station::Id::try_from("NJ7P").unwrap(),
-            remote_id: station::Id::try_from("N7LEM").unwrap(),
-            params: NegotiatedParams::v2_0_defaults(),
-        }
+        LinkContext::new(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            NegotiatedParams::v2_0_defaults(),
+        )
     }
 
     /// Build a command U-frame from peer (NJ7P←N7LEM) for testing.
@@ -1367,6 +1401,66 @@ mod tests {
             effects.timers,
             Timers::One(TimerControl::Start(TimerId::T1, t1))
         );
+    }
+
+    #[test]
+    fn connect_request_force_v20_sends_sabm() {
+        let mut ctx = test_ctx();
+        ctx.version_override = VersionOverride::ForceV20;
+        let (state, effects) = Disconnected.on_connect_request(&mut ctx);
+
+        assert_eq!(state.modulus, Modulus::Mod8);
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Sabm,
+                poll_final: PollFinal::Poll(Poll::Poll),
+            }
+        );
+    }
+
+    #[test]
+    fn connect_request_noxid_sends_sabme() {
+        let mut ctx = test_ctx();
+        ctx.version_override = VersionOverride::NoXid;
+        let (state, effects) = Disconnected.on_connect_request(&mut ctx);
+
+        assert_eq!(state.modulus, Modulus::Mod128);
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Sabme,
+                poll_final: PollFinal::Poll(Poll::Poll),
+            }
+        );
+    }
+
+    #[test]
+    fn noxid_ua_skips_xid_exchange() {
+        // With NoXid override, UA after SABME should complete connection
+        // immediately (ConnectConfirm) without sending XID.
+        let mut ctx = test_ctx();
+        ctx.version_override = VersionOverride::NoXid;
+        let state = AwaitingConnection {
+            modulus: Modulus::Mod128,
+            retry_count: 0,
+        };
+        let ua = Frame::response_u(
+            ctx.local_id,
+            ctx.remote_id,
+            UnnumberedKind::Ua,
+            Final::Final,
+        );
+        let (connected, effects) = state.on_ua(&mut ctx, &ua);
+
+        assert!(!connected.xid_pending, "XID should be skipped");
+        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
     }
 
     #[test]

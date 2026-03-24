@@ -311,11 +311,7 @@ mod tests {
     }
 
     fn test_ctx() -> LinkContext {
-        LinkContext {
-            local_id: local_id(),
-            remote_id: remote_id(),
-            params: NegotiatedParams::v2_0_defaults(),
-        }
+        LinkContext::new(local_id(), remote_id(), NegotiatedParams::v2_0_defaults())
     }
 
     fn ua_response() -> Frame {

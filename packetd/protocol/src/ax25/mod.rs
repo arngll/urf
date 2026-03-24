@@ -15,3 +15,4 @@ pub use frame::{
     CommandResponse, ControlDecodeError, ControlField, Error, Final, Frame, Modulus, Pid, Poll,
     PollFinal, Seq, SupervisoryKind, UnnumberedKind,
 };
+pub use state::VersionOverride;

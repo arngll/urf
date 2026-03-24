@@ -87,6 +87,7 @@ fn main() -> anyhow::Result<()> {
             hamaddrs.clone(),
             port_handle,
             Arc::clone(&shutdown),
+            config.peers.clone(),
         );
         let thread = std::thread::Builder::new()
             .name(format!("port-{name}"))

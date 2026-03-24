@@ -271,6 +271,8 @@ pub(crate) struct Config {
     pub(crate) ports: HashMap<String, PortConfig>,
     pub(crate) netrom: Option<NetromConfig>,
     pub(crate) bridge: Option<BridgeConfig>,
+    /// Per-peer AX.25 version overrides.
+    pub(crate) peers: HashMap<station::Id, protocol::ax25::VersionOverride>,
 }
 
 // ---------------------------------------------------------------------------
@@ -455,11 +457,14 @@ impl Config {
             }
         }
 
+        let peers = parse_peers(doc)?;
+
         Ok(Config {
             node,
             ports,
             netrom,
             bridge,
+            peers,
         })
     }
 
@@ -722,6 +727,69 @@ fn parse_digipeat_aliases(
     }
 
     Ok(aliases)
+}
+
+/// Parse the optional `peers {}` block for per-station version overrides.
+///
+/// ```kdl
+/// peers {
+///     "TM-D710" "force-v20"
+///     "BROKEN-1" "no-xid"
+/// }
+/// ```
+fn parse_peers(
+    doc: &kdl::KdlDocument,
+) -> Result<HashMap<station::Id, protocol::ax25::VersionOverride>, ConfigError> {
+    use protocol::ax25::VersionOverride;
+
+    let node = match doc.get("peers") {
+        Some(n) => n,
+        None => return Ok(HashMap::new()),
+    };
+
+    let children = match node.children() {
+        Some(c) => c,
+        None => return Ok(HashMap::new()),
+    };
+
+    let mut peers = HashMap::new();
+    for entry in children.nodes() {
+        let callsign = entry.name().to_string();
+        let id =
+            station::Id::try_from(callsign.as_str()).map_err(|e| ConfigError::InvalidValue {
+                node: "peers".into(),
+                field: "callsign",
+                value: callsign.clone(),
+                reason: e.to_string(),
+            })?;
+
+        let mode_str =
+            entry
+                .get(0)
+                .and_then(|v| v.as_string())
+                .ok_or_else(|| ConfigError::MissingField {
+                    node: format!("peers {callsign}"),
+                    field: "mode",
+                })?;
+
+        let mode = match mode_str {
+            "force-v20" => VersionOverride::ForceV20,
+            "no-xid" => VersionOverride::NoXid,
+            "auto" => VersionOverride::Auto,
+            other => {
+                return Err(ConfigError::InvalidValue {
+                    node: "peers".into(),
+                    field: "mode",
+                    value: other.to_string(),
+                    reason: "expected force-v20, no-xid, or auto".into(),
+                });
+            }
+        };
+
+        peers.insert(id, mode);
+    }
+
+    Ok(peers)
 }
 
 fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, ConfigError> {
@@ -1402,5 +1470,70 @@ port "vhf" {
 "#;
         let cfg = Config::parse(input).unwrap();
         assert!(cfg.node.telemetry);
+    }
+
+    // --- Peer overrides ---
+
+    #[test]
+    fn peers_default_empty() {
+        let cfg = Config::parse(MINIMAL_CONFIG).unwrap();
+        assert!(cfg.peers.is_empty());
+    }
+
+    #[test]
+    fn peers_parsed() {
+        let input = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}
+
+port "vhf" {
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+
+peers {
+    N7LEM "force-v20"
+    NJ7P "no-xid"
+}
+"#;
+        let cfg = Config::parse(input).unwrap();
+        use protocol::ax25::VersionOverride;
+        assert_eq!(
+            cfg.peers[&station::Id::try_from("N7LEM").unwrap()],
+            VersionOverride::ForceV20
+        );
+        assert_eq!(
+            cfg.peers[&station::Id::try_from("NJ7P").unwrap()],
+            VersionOverride::NoXid
+        );
+    }
+
+    #[test]
+    fn peers_invalid_mode() {
+        let input = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}
+
+port "vhf" {
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+
+peers {
+    N7LEM "bogus"
+}
+"#;
+        let err = Config::parse(input).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("force-v20"),
+            "error should list valid modes: {msg}"
+        );
     }
 }

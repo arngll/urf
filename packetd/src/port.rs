@@ -59,6 +59,8 @@ pub(crate) struct Port {
     timer_seq: u64,
     /// Shutdown flag (set by signal handler).
     shutdown: Arc<AtomicBool>,
+    /// Per-peer version overrides (from config).
+    peer_overrides: HashMap<station::Id, protocol::ax25::VersionOverride>,
 }
 
 /// How often to check the shutdown flag when the select loop is idle.
@@ -111,6 +113,7 @@ impl Port {
         hamaddrs: Vec<HamAddr>,
         handle: PortHandle,
         shutdown: Arc<AtomicBool>,
+        peer_overrides: HashMap<station::Id, protocol::ax25::VersionOverride>,
     ) -> Self {
         let local_id = config.callsign.unwrap_or(node_id);
 
@@ -132,6 +135,7 @@ impl Port {
             timers: BTreeMap::new(),
             timer_seq: 0,
             shutdown,
+            peer_overrides,
         }
     }
 }
@@ -243,10 +247,13 @@ impl Port {
             state = %link, event = %event, "dispatching link event"
         );
 
-        let ctx = self
-            .contexts
-            .entry(key)
-            .or_insert_with(|| LinkContext::new(key.1, key.0, self.default_params.clone()));
+        let ctx = self.contexts.entry(key).or_insert_with(|| {
+            let lctx = LinkContext::new(key.1, key.0, self.default_params.clone());
+            match self.peer_overrides.get(&key.0) {
+                Some(&ovr) => lctx.with_version_override(ovr),
+                None => lctx,
+            }
+        });
 
         let (new_link, effects) = link.handle(ctx, event);
 
@@ -504,6 +511,7 @@ mod tests {
                 tx: out_tx,
             },
             Arc::new(AtomicBool::new(false)),
+            HashMap::new(),
         );
         (
             port,
@@ -835,6 +843,7 @@ mod tests {
                 tx: out_tx,
             },
             Arc::new(AtomicBool::new(false)),
+            HashMap::new(),
         );
 
         let key = (test_id("N7LEM"), test_id("VK3XX-1"));
@@ -921,6 +930,7 @@ mod tests {
                 tx: out_tx,
             },
             Arc::new(AtomicBool::new(false)),
+            HashMap::new(),
         );
         assert_eq!(port.local_id, test_id("VK3XX"));
     }
@@ -1242,6 +1252,7 @@ mod tests {
                 tx: out_tx,
             },
             Arc::new(AtomicBool::new(false)),
+            HashMap::new(),
         );
 
         // Send a SABM frame via the inbound channel, then drop to trigger shutdown.
