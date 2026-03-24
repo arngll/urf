@@ -8,12 +8,12 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::Sender;
 use tracing::{error, info, warn};
 
 use crate::modem;
 
-/// Crossbeam channel capacity for per-port frame queues.
+/// Channel capacity for per-port frame queues.
 const CHANNEL_CAPACITY: usize = 64;
 
 // ---------------------------------------------------------------------------
@@ -56,9 +56,9 @@ impl Backoff {
 /// A per-port channel pair for communicating with the modem.
 pub(crate) struct PortHandle {
     /// Receive decoded frames from modem for this port.
-    pub(crate) rx: Receiver<modem::Frame>,
+    pub(crate) rx: crossbeam_channel::Receiver<modem::Frame>,
     /// Send frames to modem for transmission on this port.
-    pub(crate) tx: Sender<TransmitRequest>,
+    pub(crate) tx: tokio::sync::mpsc::Sender<TransmitRequest>,
 }
 
 /// Request to transmit a frame on a specific port.
@@ -137,7 +137,7 @@ pub(crate) fn start(addr: &str, ports: &[PortSpec]) -> anyhow::Result<ModemHandl
 
     for spec in ports {
         let (in_tx, in_rx) = crossbeam_channel::bounded(CHANNEL_CAPACITY);
-        let (out_tx, out_rx) = crossbeam_channel::bounded::<TransmitRequest>(CHANNEL_CAPACITY);
+        let (out_tx, out_rx) = tokio::sync::mpsc::channel::<TransmitRequest>(CHANNEL_CAPACITY);
 
         demux_senders.insert(spec.channel.clone(), in_tx);
 
@@ -227,11 +227,11 @@ async fn receive_loop(
 async fn transmit_loop(
     mut client: modem::modem_client::ModemClient<tonic::transport::Channel>,
     channel_name: String,
-    rx: Receiver<TransmitRequest>,
+    mut rx: tokio::sync::mpsc::Receiver<TransmitRequest>,
 ) {
     let mut backoff = Backoff::new(Duration::from_millis(100), Duration::from_secs(5));
 
-    while let Ok(req) = rx.recv() {
+    while let Some(req) = rx.recv().await {
         let grpc_req = modem::TransmitRequest {
             channel: channel_name.clone(),
             modulation: req.modulation,

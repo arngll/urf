@@ -522,12 +522,12 @@ mod tests {
     /// Dropping this struct cleanly disconnects both channels.
     struct TestChannels {
         _in_tx: crossbeam_channel::Sender<crate::modem::Frame>,
-        out_rx: crossbeam_channel::Receiver<TransmitRequest>,
+        out_rx: tokio::sync::mpsc::Receiver<TransmitRequest>,
     }
 
     fn test_port_channels() -> (Port, TestChannels) {
         let (in_tx, in_rx) = crossbeam_channel::bounded(16);
-        let (out_tx, out_rx) = crossbeam_channel::bounded(16);
+        let (out_tx, out_rx) = tokio::sync::mpsc::channel(16);
 
         let config = PortConfig {
             name: "test".into(),
@@ -859,7 +859,7 @@ mod tests {
     #[test]
     fn process_effects_transmit_sends_to_channel() {
         let (_in_tx, in_rx) = crossbeam_channel::bounded(16);
-        let (out_tx, out_rx) = crossbeam_channel::bounded(16);
+        let (out_tx, mut out_rx) = tokio::sync::mpsc::channel(16);
 
         let config = PortConfig {
             name: "tx-test".into(),
@@ -946,7 +946,7 @@ mod tests {
     #[test]
     fn port_new_falls_back_to_node_id() {
         let (_in_tx, in_rx) = crossbeam_channel::bounded(16);
-        let (out_tx, _out_rx) = crossbeam_channel::bounded(16);
+        let (out_tx, _out_rx) = tokio::sync::mpsc::channel(16);
 
         let config = PortConfig {
             name: "fallback".into(),
@@ -988,7 +988,7 @@ mod tests {
 
     #[test]
     fn sabm_for_us_produces_ua_response() {
-        let (mut port, ch) = test_port_channels();
+        let (mut port, mut ch) = test_port_channels();
 
         // Peer sends SABM addressed to us.
         let sabm = Frame::command_u(
@@ -1037,7 +1037,7 @@ mod tests {
 
     #[test]
     fn frame_not_for_us_produces_nothing() {
-        let (mut port, ch) = test_port_channels();
+        let (mut port, mut ch) = test_port_channels();
 
         // Frame addressed to someone else.
         let frame = Frame::command_u(
@@ -1078,7 +1078,7 @@ mod tests {
 
     #[test]
     fn raw_ax25_sabm_classifies_and_dispatches() {
-        let (mut port, ch) = test_port_channels();
+        let (mut port, mut ch) = test_port_channels();
 
         // Encode a SABM frame to raw bytes.
         let sabm = Frame::command_u(
@@ -1108,7 +1108,7 @@ mod tests {
 
     #[test]
     fn raw_unrecognized_bytes_ignored() {
-        let (mut port, ch) = test_port_channels();
+        let (mut port, mut ch) = test_port_channels();
 
         // Garbage bytes — should not panic or produce output.
         port.handle_received_frame(&[0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
@@ -1120,7 +1120,7 @@ mod tests {
 
     #[test]
     fn arngll_relay_produces_relayed_frame() {
-        let (mut port, ch) = test_port_channels();
+        let (mut port, mut ch) = test_port_channels();
 
         // Build an ARNGLL data frame with relay = our hamaddr, direction Inbound.
         // Construct via parse round-trip since FrameInfo fields are pub(crate).
@@ -1135,7 +1135,7 @@ mod tests {
 
     #[test]
     fn arngll_no_relay_when_not_our_address() {
-        let (mut port, ch) = test_port_channels();
+        let (mut port, mut ch) = test_port_channels();
 
         let raw = build_arngll_relay_frame("OTHER");
 
@@ -1175,7 +1175,7 @@ mod tests {
 
     #[test]
     fn link_lifecycle_connect_then_disconnect() {
-        let (mut port, ch) = test_port_channels();
+        let (mut port, mut ch) = test_port_channels();
 
         // 1. SABM from peer → UA response, link becomes Connected.
         let sabm = Frame::command_u(
@@ -1232,7 +1232,7 @@ mod tests {
 
     #[test]
     fn multiple_links_independent() {
-        let (mut port, ch) = test_port_channels();
+        let (mut port, mut ch) = test_port_channels();
 
         // Two peers connect simultaneously.
         let sabm_a = Frame::command_u(
@@ -1268,7 +1268,7 @@ mod tests {
     #[test]
     fn run_loop_processes_frame_from_channel() {
         let (in_tx, in_rx) = crossbeam_channel::bounded(16);
-        let (out_tx, out_rx) = crossbeam_channel::bounded(16);
+        let (out_tx, mut out_rx) = tokio::sync::mpsc::channel(16);
 
         let config = PortConfig {
             name: "run-test".into(),
@@ -1333,7 +1333,7 @@ mod tests {
 
     #[test]
     fn fire_timer_dispatches_to_state_machine() {
-        let (mut port, ch) = test_port_channels();
+        let (mut port, mut ch) = test_port_channels();
 
         // Set up a connected link first (via SABM).
         let sabm = Frame::command_u(
@@ -1422,7 +1422,7 @@ mod tests {
     fn graceful_shutdown_sends_disc() {
         // After establishing a connected link, graceful_shutdown should
         // send a DISC frame for each active link.
-        let (mut port, ch) = test_port_channels();
+        let (mut port, mut ch) = test_port_channels();
         let key = (test_id("N7LEM"), test_id("VK3XX-1"));
 
         // Establish a connected link by sending a SABM.
