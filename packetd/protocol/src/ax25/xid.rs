@@ -253,6 +253,7 @@ impl XidParams {
             resp_delay: Duration::from_millis(500),
             idle_timeout: Duration::from_secs(180),
             max_retries: self.retries.max(peer.retries),
+            sabme_max_retries: NegotiatedParams::DEFAULT_SABME_MAX_RETRIES,
             reject_mode,
         }
     }
@@ -271,6 +272,7 @@ mod tests {
             resp_delay: Duration::from_millis(500),
             idle_timeout: Duration::from_secs(180),
             max_retries: 10,
+            sabme_max_retries: NegotiatedParams::DEFAULT_SABME_MAX_RETRIES,
             reject_mode: RejectMode::Rej,
         })
     }

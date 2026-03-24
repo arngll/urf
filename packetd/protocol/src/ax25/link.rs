@@ -937,7 +937,19 @@ mod tests {
         let (mut link, _) = link.handle(&mut ctx, Event::ConnectRequest);
         assert!(matches!(link, Link::AwaitingConnection(_)));
 
-        // Exhaust all retries (max_retries = 10).
+        // Phase 1: SABME retries until sabme_max_retries triggers fallback.
+        let sabme_retries = ctx.params.sabme_max_retries;
+        for _ in 0..sabme_retries {
+            let (next, _) = link.handle(&mut ctx, Event::T1Expired);
+            assert!(matches!(next, Link::AwaitingConnection(_)));
+            link = next;
+        }
+        // Fallback: next T1 expiry switches to Mod8/SABM, resets retry_count.
+        let (next, _) = link.handle(&mut ctx, Event::T1Expired);
+        assert!(matches!(next, Link::AwaitingConnection(_)));
+        link = next;
+
+        // Phase 2: SABM retries until max_retries.
         for _ in 0..ctx.params.max_retries {
             let (next, _) = link.handle(&mut ctx, Event::T1Expired);
             assert!(matches!(next, Link::AwaitingConnection(_)));

@@ -410,12 +410,15 @@ Connection establishment flow:
    with T1 covering the XID exchange timeout).
 3. If DM received to SABME → fall back.  Send SABM, enter
    `AwaitingConnection { modulus: Mod8 }`.  Restart T1.
-4. After SABM+UA → v2.0 mode (mod-8, implicit REJ, no segmenter).
+4. If SABME goes unanswered `sabme_max_retries` times (default 3) →
+   fall back to SABM (v2.0), reset retry count.  Handles TNCs like
+   the TM-D710 that silently ignore SABME.
+5. After SABM+UA → v2.0 mode (mod-8, implicit REJ, no segmenter).
    Enter `Connected` with v2.0 default parameters.
-5. XID response received → negotiate parameters (modulus, window size,
+6. XID response received → negotiate parameters (modulus, window size,
    I-field length, ack timer, retries, HDLC optional functions).
    Update `LinkContext::params`.  Transition to full `Connected`.
-6. If peer sends FRMR to XID → use v2.0 defaults in `params`.
+7. If peer sends FRMR to XID → use v2.0 defaults in `params`.
 
 Per-link state: each data-link instance tracks its negotiated parameters
 independently.  Some peers may be v2.2, others v2.0 simultaneously.
@@ -865,6 +868,7 @@ a peer uses; it simply delivers events and executes output actions.
 | LinBPQ/BPQ32 | Responds UA to SABME, XID succeeds | Full v2.2 |
 | Linux kernel | Responds DM to SABME | Fall back to SABM → v2.0 |
 | JNOS2 | Varies; XID may or may not succeed | v2.2 or v2.0 per negotiation |
+| TM-D710/silent TNCs | No response to SABME (timeout) | Fall back to SABM after sabme_max_retries |
 | Old TNCs | Both C-bits = 0 | Pre-v2.0 compatible mode |
 | ARNGLL nodes | N/A (different protocol) | ARNGLL relay/bridge only |
 

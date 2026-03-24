@@ -247,12 +247,20 @@ pub struct NegotiatedParams {
     pub(crate) idle_timeout: Duration,
     /// N2: maximum retry count.
     pub(crate) max_retries: u8,
+    /// Maximum SABME retries before falling back to SABM.
+    ///
+    /// Handles TNCs (e.g. TM-D710) that silently ignore SABME.
+    /// After this many unanswered SABMEs, switch to SABM (v2.0).
+    pub(crate) sabme_max_retries: u8,
     /// Reject recovery mode.
     pub(crate) reject_mode: RejectMode,
 }
 
 #[allow(dead_code)] // Callers arrive in Tasks 15-21 (state transitions).
 impl NegotiatedParams {
+    /// Default SABME retry limit before falling back to SABM.
+    pub(crate) const DEFAULT_SABME_MAX_RETRIES: u8 = 3;
+
     /// Default parameters for AX.25 v2.0 operation.
     pub(crate) fn v2_0_defaults() -> Self {
         Self {
@@ -263,6 +271,7 @@ impl NegotiatedParams {
             resp_delay: Duration::from_millis(500),
             idle_timeout: Duration::from_secs(180),
             max_retries: 10,
+            sabme_max_retries: Self::DEFAULT_SABME_MAX_RETRIES,
             reject_mode: RejectMode::Rej,
         }
     }
@@ -288,6 +297,7 @@ impl NegotiatedParams {
             resp_delay,
             idle_timeout,
             max_retries,
+            sabme_max_retries: Self::DEFAULT_SABME_MAX_RETRIES,
             reject_mode: RejectMode::Rej,
         }
     }
@@ -1017,7 +1027,11 @@ impl AwaitingConnection {
         }
     }
 
-    /// T1 expired — retry or give up.
+    /// T1 expired — retry, fall back to v2.0, or give up.
+    ///
+    /// If attempting Mod128 (SABME) and we've hit `sabme_max_retries`
+    /// unanswered, fall back to SABM (v2.0) instead of giving up.
+    /// This handles TNCs like the TM-D710 that silently ignore SABME.
     pub fn on_t1_expired(self, ctx: &LinkContext) -> AwaitingConnectionT1Result {
         if self.retry_count >= ctx.params.max_retries {
             let effects = Effects {
@@ -1026,6 +1040,22 @@ impl AwaitingConnection {
             };
             return AwaitingConnectionT1Result::GiveUp(Disconnected, effects);
         }
+
+        // Fall back to SABM after exhausting SABME retries on silent peers.
+        if self.modulus == Modulus::Mod128 && self.retry_count >= ctx.params.sabme_max_retries {
+            let frame = command_u(ctx, UnnumberedKind::Sabm);
+            let effects = Effects {
+                transmit: Transmit::Send(frame),
+                timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.params.ack_timeout)),
+                ..Effects::EMPTY
+            };
+            let next = AwaitingConnection {
+                modulus: Modulus::Mod8,
+                retry_count: 0,
+            };
+            return AwaitingConnectionT1Result::Retry(next, effects);
+        }
+
         let kind = match self.modulus {
             Modulus::Mod128 => UnnumberedKind::Sabme,
             Modulus::Mod8 => UnnumberedKind::Sabm,
@@ -1625,6 +1655,56 @@ mod tests {
             effects.timers,
             Timers::One(TimerControl::Start(TimerId::T1, t1))
         );
+    }
+
+    #[test]
+    fn awaiting_mod128_t1_falls_back_to_sabm_after_threshold() {
+        // After sabme_max_retries unanswered SABMEs, fall back to SABM
+        // instead of continuing SABME retries (handles silent TNCs like TM-D710).
+        let ctx = test_ctx();
+        let t1 = ctx.params.ack_timeout;
+        let state = AwaitingConnection {
+            modulus: Modulus::Mod128,
+            retry_count: ctx.params.sabme_max_retries,
+        };
+        let result = state.on_t1_expired(&ctx);
+
+        let AwaitingConnectionT1Result::Retry(next, effects) = result else {
+            panic!("expected Retry (fallback to SABM)");
+        };
+        assert_eq!(next.modulus, Modulus::Mod8, "should fall back to Mod8");
+        assert_eq!(next.retry_count, 0, "retry count resets on fallback");
+
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Sabm,
+                poll_final: PollFinal::Poll(Poll::Poll),
+            }
+        );
+        assert_eq!(
+            effects.timers,
+            Timers::One(TimerControl::Start(TimerId::T1, t1))
+        );
+    }
+
+    #[test]
+    fn awaiting_mod8_t1_does_not_fall_back() {
+        // Mod8 retries should continue as SABM (no further fallback).
+        let ctx = test_ctx();
+        let state = AwaitingConnection {
+            modulus: Modulus::Mod8,
+            retry_count: ctx.params.sabme_max_retries,
+        };
+        let result = state.on_t1_expired(&ctx);
+
+        let AwaitingConnectionT1Result::Retry(next, _) = result else {
+            panic!("expected Retry");
+        };
+        assert_eq!(next.modulus, Modulus::Mod8, "stays Mod8");
     }
 
     #[test]
