@@ -7,6 +7,7 @@
 pub mod digipeat;
 pub mod frame;
 pub mod link;
+pub(crate) mod recv_window;
 pub mod state;
 pub mod timer;
 #[allow(dead_code)] // Callers arrive with state machine XID integration.
