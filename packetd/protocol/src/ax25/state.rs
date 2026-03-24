@@ -705,11 +705,17 @@ impl Connected {
         self.xid_pending = false;
 
         let our_xid = super::xid::XidParams::from_params(&ctx.params);
-        if let Ok(peer_xid) = super::xid::XidParams::parse(&frame.info) {
-            ctx.params = our_xid.negotiate(&peer_xid);
-            self.modulus = ctx.params.modulus;
-            self.reject_mode = ctx.params.reject_mode;
+        match super::xid::XidParams::parse(&frame.info) {
+            Ok(peer_xid) => {
+                ctx.params = our_xid.negotiate(&peer_xid);
+            }
+            Err(_) => {
+                // Malformed XID — fall back to v2.0 defaults.
+                ctx.params = NegotiatedParams::v2_0_defaults();
+            }
         }
+        self.modulus = ctx.params.modulus;
+        self.reject_mode = ctx.params.reject_mode;
         // XID exchange complete — connection is now fully established.
         Effects {
             timers: Timers::One(TimerControl::Stop(TimerId::T1)),
@@ -2482,6 +2488,27 @@ mod tests {
         assert!(!conn.xid_pending);
         assert_eq!(ctx.params.window_size, 2); // Negotiated to peer's smaller value.
         assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+    }
+
+    #[test]
+    fn xid_parse_failure_falls_back_to_v20() {
+        let mut ctx = test_ctx();
+        ctx.params.modulus = Modulus::Mod128;
+        ctx.params.window_size = 32;
+        let mut conn = Connected::initial(Modulus::Mod128, RejectMode::Rej);
+        conn.xid_pending = true;
+
+        // Malformed XID — garbage bytes.
+        let mut xid_frame = inbound_u_frame(UnnumberedKind::Xid, false);
+        xid_frame.info = Bytes::from_static(b"\xff\xff\xff");
+
+        let effects = conn.on_xid_response(&mut ctx, &xid_frame);
+
+        assert!(!conn.xid_pending);
+        // Should fall back to v2.0 defaults.
+        assert_eq!(ctx.params.modulus, Modulus::Mod8);
+        assert_eq!(ctx.params.window_size, 4);
+        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
     }
 
     #[test]
