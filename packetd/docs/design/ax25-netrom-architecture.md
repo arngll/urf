@@ -907,26 +907,64 @@ behavior, routing table convergence, multi-port bridging.
 ### Receive Window
 
 The `VecDeque<PendingIframe>` on the send side is adequate (drain from
-front on ack).  The receive side needs a bounded ring buffer indexed
-by sequence number for O(1) SREJ handling:
+front on ack).  The receive side uses a bounded ring buffer indexed by
+sequence number — the `ReceiveWindow`:
 
 ```rust
 struct ReceiveWindow {
     buf: Box<[Option<Bytes>]>,  // sized to window_size
-    low: Seq,   // first undelivered
-    high: Seq,  // highest received
+    low: Seq,   // first unconsumed (== V(R) for ack purposes)
+    high: Seq,  // highest received sequence number
 }
 ```
 
-SREJ(n) checks `buf[n % window_size].is_none()`.  Delivery drains
-contiguous frames from `low`.  When the window fills (no room for
-new frames), the link sets `own_busy` and sends RNR.
+The receive window is the data delivery interface between the link
+(producer) and the session (consumer).  `on_i_frame` never emits
+`Indication::Data`; it inserts frames into the window and sends
+protocol responses only.  The session pulls data via `take_next()`.
 
-The receive window belongs in the protocol crate (option A from the
-design discussion).  It is pure data — the state machine inserts
-frames and drains contiguous runs, emitting `Indication::Data` for
-each.  The daemon signals consumer readiness via a new event type
-(e.g., `Event::ConsumerReady`).
+#### Frame receipt (`on_i_frame`)
+
+After processing N(R) to acknowledge outgoing frames:
+
+1. **N(S) below `low`** — already received and consumed.  Send
+   RR(`low`) to reaffirm our position.
+2. **N(S) above window or window full** — cannot accept.  Send RNR.
+3. **Within window** — capture old `high`, call `insert(ns, data)`:
+   - **REJ mode:** if `ReceiveWindow::has_gap()` (any `None` slot
+     in `[low, high)`) and `!reject_exception`, send REJ(`low`),
+     set `reject_exception`.
+   - **SREJ mode:** if `ns > old_high`, compute the newly revealed
+     gap range `old_high..ns` (always contiguous, because nothing
+     above `high` has ever been received).  If the range exceeds
+     half the window size or 8 frames (whichever is smaller), fall
+     back to REJ(`low`) — either threshold alone triggers fallback.
+     Otherwise, send SREJ for each sequence in the range.
+   - When `high == low`, the window is empty: no gaps possible.
+
+#### Session consumption
+
+The session (via the daemon's per-link thread) calls `take_next()` to
+pull deliverable frames:
+
+- Returns `Some(data)` if `buf[0]` is occupied, advancing `low` and
+  freeing a slot.
+- Returns `None` if the head slot is empty (gap or window empty).
+- The daemon handles blocking: if no data is available and a session
+  read is pending, the link thread holds the request until a frame
+  arrives and fills the head slot.
+
+#### Flow control
+
+- **Window full** → `own_busy = true`, send RNR to peer.
+- **Session drains, space opens** → `own_busy = false`, send RR to
+  resume flow.
+- The peer's T1 timer provides retransmission as a backstop; SREJ
+  accelerates gap recovery but is not required for correctness.
+
+The receive window belongs in the protocol crate.  It is pure data —
+no blocking, no I/O.  Blocking/waking semantics live in the daemon's
+per-link thread.
 
 ### DataPayload Enum
 
@@ -958,11 +996,13 @@ thread with its own `crossbeam::select!` loop:
 crossbeam::select! {
     recv(from_port) -> frame => {
         // frame from radio → state machine → effects
-        // Data goes into receive window
-        // if session has a pending read, drain window → session
+        // on_i_frame inserts into receive window (no Indication::Data)
+        // effects carry protocol responses only (RR, RNR, REJ, SREJ)
+        // if session has a pending read, try take_next() → deliver
     }
     recv(from_session) -> request => {
-        // Read: drain window → respond; if window has space, clear own_busy
+        // Read: take_next() → respond if data available; else hold request
+        //   if space opened and own_busy was set, clear own_busy, send RR
         // Write: Event::DataRequest → state machine
         // Disconnect: Event::DisconnectRequest
     }
@@ -974,7 +1014,9 @@ crossbeam::select! {
 
 Session reads use request-response over channels: the session sends a
 Read request containing a oneshot reply sender.  The link thread holds
-it until data is available.  No polling, no spinning.
+it until data is available.  No polling, no spinning.  Each successful
+`take_next()` frees a slot in the receive window; the link thread
+checks whether to clear `own_busy` and send RR after each drain.
 
 ### Session Boundary
 

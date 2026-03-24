@@ -191,8 +191,13 @@ impl Seq {
 
     /// Increment by 1, wrapping at the modulus.
     pub fn next(self) -> Self {
+        self.advance(1)
+    }
+
+    /// Advance by `n`, wrapping at the modulus.
+    pub fn advance(self, n: u8) -> Self {
         Self {
-            value: (self.value + 1) % self.modulus.value(),
+            value: ((self.value as u16 + n as u16) % self.modulus.value() as u16) as u8,
             modulus: self.modulus,
         }
     }

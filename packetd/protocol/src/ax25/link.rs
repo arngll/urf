@@ -1124,13 +1124,13 @@ mod tests {
         );
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
         assert!(matches!(link, Link::TimerRecovery(_)));
-        // Data delivered.
-        assert_eq!(
-            effects.indication,
-            Some(Indication::Data {
-                data: Bytes::from_static(b"recovery-data"),
-            })
-        );
+        // Data is in the receive window, NOT in effects.indication.
+        assert!(!matches!(effects.indication, Some(Indication::Data { .. })));
+        // Frame accessible via the window.
+        let Link::TimerRecovery(tr) = &link else {
+            panic!("expected TimerRecovery");
+        };
+        assert_eq!(tr.recv_window.occupancy(), 1);
     }
 
     #[test]
