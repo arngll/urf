@@ -2134,6 +2134,78 @@ mod tests {
         assert_eq!(conn.va.value(), 0);
     }
 
+    // --- Receive window integration ---
+
+    #[test]
+    #[ignore] // TDD: will pass after receive window integration.
+    fn recv_window_out_of_order_buffered() {
+        // Receive frame 1 before frame 0.  Frame 1 should be buffered
+        // (no Data indication), and REJ sent for the gap.
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+
+        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"second"));
+
+        // No data delivered (frame buffered, gap at 0).
+        assert!(
+            effects.indication.is_none()
+                || !matches!(effects.indication, Some(Indication::Data { .. }))
+        );
+        // REJ sent for the missing frame.
+        assert!(matches!(effects.transmit, Transmit::Send(_)));
+        // V(R) NOT advanced (gap at 0).
+        assert_eq!(conn.vr.value(), 0);
+    }
+
+    #[test]
+    #[ignore] // TDD: will pass after receive window integration.
+    fn recv_window_gap_fill_delivers_run() {
+        // Receive frame 1 (buffered), then frame 0 (fills gap).
+        // Frame 0 should deliver data, and V(R) should advance past
+        // both (to 2), indicating frame 1 is also deliverable.
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+
+        // Frame 1 first — buffered.
+        conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"second"));
+
+        // Frame 0 fills the gap.
+        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"first"));
+
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Data {
+                data: Bytes::from_static(b"first")
+            })
+        );
+        // V(R) advanced past both frames — buffered frame 1 was drained.
+        assert_eq!(conn.vr.value(), 2);
+    }
+
+    #[test]
+    #[ignore] // TDD: will pass after receive window integration.
+    fn recv_window_srej_for_gap() {
+        // In SREJ mode, out-of-sequence frame sends SREJ for the specific
+        // missing sequence, not REJ for the whole window.
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Srej);
+
+        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"second"));
+
+        // SREJ for sequence 0 (the gap).
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected SREJ frame");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::S {
+                kind: SupervisoryKind::Srej,
+                nr: Seq::zero(Modulus::Mod8),
+                poll_final: PollFinal::Final(Final::NotFinal),
+            }
+        );
+    }
+
     // --- Connected supervisory frame handling ---
 
     fn inbound_s_frame(kind: SupervisoryKind, nr: u8, poll: bool) -> Frame {
