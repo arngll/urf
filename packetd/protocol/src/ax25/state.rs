@@ -254,6 +254,12 @@ pub struct NegotiatedParams {
     pub(crate) sabme_max_retries: u8,
     /// Reject recovery mode.
     pub(crate) reject_mode: RejectMode,
+    /// Tolerate invalid N(R) values instead of triggering Error J.
+    ///
+    /// When true (default), silently ignore out-of-window N(R) values,
+    /// matching Direwolf and ubpq behavior.  When false, emit Error J
+    /// per strict spec compliance.
+    pub(crate) tolerant_nr: bool,
 }
 
 #[allow(dead_code)] // Callers arrive in Tasks 15-21 (state transitions).
@@ -273,6 +279,7 @@ impl NegotiatedParams {
             max_retries: 10,
             sabme_max_retries: Self::DEFAULT_SABME_MAX_RETRIES,
             reject_mode: RejectMode::Rej,
+            tolerant_nr: true,
         }
     }
 
@@ -299,6 +306,7 @@ impl NegotiatedParams {
             max_retries,
             sabme_max_retries: Self::DEFAULT_SABME_MAX_RETRIES,
             reject_mode: RejectMode::Rej,
+            tolerant_nr: true,
         }
     }
 }
@@ -504,6 +512,9 @@ impl Connected {
 
         // Validate and advance V(A), drain acknowledged frames.
         if !nr.in_window(self.va, self.vs) {
+            if ctx.params.tolerant_nr {
+                return Effects::EMPTY;
+            }
             return Effects {
                 indication: Some(Indication::Error { code: ErrorCode::J }),
                 ..Effects::EMPTY
@@ -593,6 +604,8 @@ impl Connected {
         // Process N(R): acknowledge our frames up to N(R).
         if nr.in_window(self.va, self.vs) {
             self.acknowledge_up_to(nr);
+        } else if ctx.params.tolerant_nr {
+            // Silently ignore invalid N(R) — matches Direwolf/ubpq behavior.
         } else {
             return Effects {
                 indication: Some(Indication::Error { code: ErrorCode::J }),
@@ -2080,18 +2093,38 @@ mod tests {
     }
 
     #[test]
-    fn connected_receive_invalid_nr() {
+    fn connected_receive_invalid_nr_tolerant() {
+        // Default: tolerant_nr=true. Invalid N(R) is silently ignored,
+        // data is still delivered (matching Direwolf/ubpq behavior).
         let ctx = test_ctx();
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
 
-        // V(S)=0, V(A)=0. N(R)=5 is outside [0, 0] → error J.
+        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 5, b"bad_nr"));
+
+        // Data is delivered despite invalid N(R).
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Data {
+                data: Bytes::from_static(b"bad_nr")
+            })
+        );
+        // V(A) unchanged (invalid N(R) not applied).
+        assert_eq!(conn.va.value(), 0);
+    }
+
+    #[test]
+    fn connected_receive_invalid_nr_strict() {
+        // With tolerant_nr=false, invalid N(R) triggers Error J.
+        let mut ctx = test_ctx();
+        ctx.params.tolerant_nr = false;
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej);
+
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 5, b"bad_nr"));
 
         assert_eq!(
             effects.indication,
             Some(Indication::Error { code: ErrorCode::J })
         );
-        // V(A) unchanged.
         assert_eq!(conn.va.value(), 0);
     }
 

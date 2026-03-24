@@ -4,7 +4,7 @@
 //! `HamAddr`, port names are validated, modulation/framing strings map
 //! to enums.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
@@ -284,11 +284,11 @@ pub(crate) struct BridgeConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Config {
     pub(crate) node: NodeConfig,
-    pub(crate) ports: HashMap<String, PortConfig>,
+    pub(crate) ports: BTreeMap<String, PortConfig>,
     pub(crate) netrom: Option<NetromConfig>,
     pub(crate) bridge: Option<BridgeConfig>,
     /// Per-peer AX.25 version overrides.
-    pub(crate) peers: HashMap<station::Id, protocol::ax25::VersionOverride>,
+    pub(crate) peers: BTreeMap<station::Id, protocol::ax25::VersionOverride>,
 }
 
 // ---------------------------------------------------------------------------
@@ -531,8 +531,8 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
     })
 }
 
-fn parse_ports(doc: &kdl::KdlDocument) -> Result<HashMap<String, PortConfig>, ConfigError> {
-    let mut ports = HashMap::new();
+fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, PortConfig>, ConfigError> {
+    let mut ports = BTreeMap::new();
 
     for node in doc.nodes().iter().filter(|n| n.name().value() == "port") {
         let port = parse_port(node)?;
@@ -758,20 +758,20 @@ fn parse_digipeat_aliases(
 /// ```
 fn parse_peers(
     doc: &kdl::KdlDocument,
-) -> Result<HashMap<station::Id, protocol::ax25::VersionOverride>, ConfigError> {
+) -> Result<BTreeMap<station::Id, protocol::ax25::VersionOverride>, ConfigError> {
     use protocol::ax25::VersionOverride;
 
     let node = match doc.get("peers") {
         Some(n) => n,
-        None => return Ok(HashMap::new()),
+        None => return Ok(BTreeMap::new()),
     };
 
     let children = match node.children() {
         Some(c) => c,
-        None => return Ok(HashMap::new()),
+        None => return Ok(BTreeMap::new()),
     };
 
-    let mut peers = HashMap::new();
+    let mut peers = BTreeMap::new();
     for entry in children.nodes() {
         let callsign = entry.name().to_string();
         let id =

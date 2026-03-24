@@ -255,6 +255,7 @@ impl XidParams {
             max_retries: self.retries.max(peer.retries),
             sabme_max_retries: NegotiatedParams::DEFAULT_SABME_MAX_RETRIES,
             reject_mode,
+            tolerant_nr: true,
         }
     }
 }
@@ -274,6 +275,7 @@ mod tests {
             max_retries: 10,
             sabme_max_retries: NegotiatedParams::DEFAULT_SABME_MAX_RETRIES,
             reject_mode: RejectMode::Rej,
+            tolerant_nr: true,
         })
     }
 

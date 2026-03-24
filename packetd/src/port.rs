@@ -6,7 +6,7 @@
 //!
 //! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -47,9 +47,9 @@ pub(crate) struct Port {
     /// Default framing for transmit (proto i32 value).
     framing: i32,
     /// AX.25 link state machines, keyed by (remote, local).
-    links: HashMap<LinkKey, Link>,
+    links: BTreeMap<LinkKey, Link>,
     /// AX.25 link contexts (params per link).
-    contexts: HashMap<LinkKey, LinkContext>,
+    contexts: BTreeMap<LinkKey, LinkContext>,
     /// Default negotiated params (from config).
     default_params: NegotiatedParams,
     /// Timer store: (deadline, seq) -> (link key, timer ID).
@@ -62,7 +62,7 @@ pub(crate) struct Port {
     /// Shutdown flag (set by signal handler).
     shutdown: Arc<AtomicBool>,
     /// Per-peer version overrides (from config).
-    peer_overrides: HashMap<station::Id, protocol::ax25::VersionOverride>,
+    peer_overrides: BTreeMap<station::Id, protocol::ax25::VersionOverride>,
     /// Last time user data was received per link (kill timer tracking).
     last_data: BTreeMap<LinkKey, Instant>,
     /// Kill timer duration — disconnect links idle this long with no user data.
@@ -119,7 +119,7 @@ impl Port {
         hamaddrs: Vec<HamAddr>,
         handle: PortHandle,
         shutdown: Arc<AtomicBool>,
-        peer_overrides: HashMap<station::Id, protocol::ax25::VersionOverride>,
+        peer_overrides: BTreeMap<station::Id, protocol::ax25::VersionOverride>,
     ) -> Self {
         let local_id = config.callsign.unwrap_or(node_id);
 
@@ -136,8 +136,8 @@ impl Port {
             modulation: modulation_to_proto(config.default_modulation),
             framing: framing_to_proto(config.default_framing),
             baud_rate: config.default_modulation.baud_rate(),
-            links: HashMap::new(),
-            contexts: HashMap::new(),
+            links: BTreeMap::new(),
+            contexts: BTreeMap::new(),
             default_params: params_from_config(&config.ax25),
             timers: BTreeMap::new(),
             timer_seq: 0,
@@ -330,8 +330,9 @@ impl Port {
                 );
                 // Link was already not re-inserted (Disconnected) by dispatch_link_event.
                 // Context cleanup is handled by the post-call guard there.
-                // Only timers need explicit cleanup here.
+                // Timers and kill-timer tracking need explicit cleanup here.
                 self.timers.retain(|_, (k, _)| *k != key);
+                self.last_data.remove(&key);
             }
         }
     }
@@ -362,11 +363,9 @@ impl Port {
             }
             Indication::Disconnect { remote: ref r } => {
                 info!(port = %self.name, %r, %local, "link disconnected");
-                self.last_data.remove(key);
             }
             Indication::DisconnectConfirm => {
                 info!(port = %self.name, %remote, %local, "disconnect confirmed");
-                self.last_data.remove(key);
             }
             Indication::Data { ref data } => {
                 info!(port = %self.name, %remote, %local, len = data.len(), "received data");
@@ -551,7 +550,7 @@ mod tests {
                 tx: out_tx,
             },
             Arc::new(AtomicBool::new(false)),
-            HashMap::new(),
+            BTreeMap::new(),
         );
         (
             port,
@@ -883,7 +882,7 @@ mod tests {
                 tx: out_tx,
             },
             Arc::new(AtomicBool::new(false)),
-            HashMap::new(),
+            BTreeMap::new(),
         );
 
         let key = (test_id("N7LEM"), test_id("VK3XX-1"));
@@ -970,7 +969,7 @@ mod tests {
                 tx: out_tx,
             },
             Arc::new(AtomicBool::new(false)),
-            HashMap::new(),
+            BTreeMap::new(),
         );
         assert_eq!(port.local_id, test_id("VK3XX"));
     }
@@ -1292,7 +1291,7 @@ mod tests {
                 tx: out_tx,
             },
             Arc::new(AtomicBool::new(false)),
-            HashMap::new(),
+            BTreeMap::new(),
         );
 
         // Send a SABM frame via the inbound channel, then drop to trigger shutdown.
@@ -1376,7 +1375,7 @@ mod tests {
 
     #[test]
     fn disconnected_link_not_stored() {
-        // A Disconnected link should never accumulate in the links HashMap.
+        // A Disconnected link should never accumulate in the links map.
         // When dispatch_link_event handles an event that leaves the link
         // Disconnected, it should not be re-inserted.
         let (mut port, _ch) = test_port_channels();
