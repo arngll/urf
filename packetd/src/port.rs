@@ -70,6 +70,32 @@ pub(crate) struct Mac {
 
 #[allow(dead_code)] // Wired into switch/link in ukza-y3s.5 and ukza-y3s.6.
 impl Mac {
+    /// Construct a new Mac from port configuration.
+    #[allow(clippy::too_many_arguments)] // Mac holds all port identity.
+    pub(crate) fn new(
+        name: String,
+        local_id: station::Id,
+        hamaddrs: Vec<HamAddr>,
+        digipeat_ids: Vec<station::Id>,
+        default_params: NegotiatedParams,
+        baud_rate: u32,
+        kill_timeout: Duration,
+        peer_overrides: BTreeMap<station::Id, protocol::ax25::VersionOverride>,
+        tx: crossbeam_channel::Sender<Bytes>,
+    ) -> Self {
+        Self {
+            name,
+            local_id,
+            hamaddrs,
+            digipeat_ids,
+            default_params,
+            baud_rate,
+            kill_timeout,
+            peer_overrides,
+            tx,
+        }
+    }
+
     /// Transmit raw bytes on this port.
     pub(crate) fn transmit(&self, bytes: Bytes) {
         if let Err(e) = self.tx.try_send(bytes) {
@@ -127,8 +153,10 @@ pub(crate) struct SwitchPort {
 
 /// Per-port thread state.
 pub(crate) struct Port {
-    /// Port name (from config).
+    /// Port name (from config, for logging).
     name: String,
+    /// Opaque port identifier for switch routing.
+    port_id: Id,
     /// Our AX.25 station ID on this port.
     local_id: station::Id,
     /// Our ARNGLL addresses.
@@ -199,8 +227,10 @@ impl Port {
     ///
     /// `node_id` is the node-level station identity.  If the port config
     /// has its own callsign, that overrides `node_id` for this port.
+    #[allow(clippy::too_many_arguments)] // Shrinks when identity moves to Mac (ukza-937).
     pub(crate) fn new(
         config: &PortConfig,
+        port_id: Id,
         node_id: station::Id,
         hamaddrs: Vec<HamAddr>,
         handle: PortHandle,
@@ -212,6 +242,7 @@ impl Port {
 
         Self {
             name: config.name.clone(),
+            port_id,
             local_id,
             hamaddrs,
             handle,
@@ -323,7 +354,7 @@ impl Port {
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
         let entry = LinkEntry {
             tx: link_tx.clone(),
-            port: self.name.clone(),
+            port: self.port_id,
         };
 
         if let Some(existing_tx) = self.switch.get_or_insert_link(key, entry) {
@@ -351,7 +382,7 @@ impl Port {
             version_override,
         };
         self.switch
-            .request_new_link(key, self.name.clone(), link_rx, link_params);
+            .request_new_link(key, self.port_id, link_rx, link_params);
     }
 
     /// Wrap raw bytes in a TransmitRequest and send to the modem.
@@ -442,7 +473,10 @@ mod tests {
         let (mac, _rx) = test_mac();
         assert_eq!(mac.name(), "vhf");
         assert_eq!(mac.local_id(), test_id("VK3XX-1"));
-        assert_eq!(mac.hamaddrs(), &[HamAddr::try_from_callsign("VK3XX").unwrap()]);
+        assert_eq!(
+            mac.hamaddrs(),
+            &[HamAddr::try_from_callsign("VK3XX").unwrap()]
+        );
         assert_eq!(mac.digipeat_ids(), &[test_id("RELAY")]);
         assert_eq!(mac.baud_rate(), 1200);
         assert_eq!(mac.kill_timeout(), Duration::from_secs(600));
@@ -466,7 +500,8 @@ mod tests {
             hamaddrs: vec![],
             digipeat_ids: vec![],
             default_params: NegotiatedParams::from_config(
-                7, 256,
+                7,
+                256,
                 Duration::from_millis(3000),
                 Duration::from_millis(500),
                 Duration::from_secs(180),
@@ -498,7 +533,27 @@ mod tests {
         let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
         let mut ports = BTreeMap::new();
-        ports.insert("test".to_owned(), port_tx);
+        ports.insert(
+            Id(0),
+            Arc::new(Mac::new(
+                "test".into(),
+                test_id("VK3XX-1"),
+                vec![HamAddr::try_from_callsign("VK3XX").unwrap()],
+                vec![test_id("RELAY")],
+                NegotiatedParams::from_config(
+                    7,
+                    256,
+                    Duration::from_millis(3000),
+                    Duration::from_millis(500),
+                    Duration::from_secs(180),
+                    10,
+                ),
+                1200,
+                Duration::from_secs(600),
+                BTreeMap::new(),
+                port_tx,
+            )),
+        );
         let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
 
         let config = PortConfig {
@@ -519,6 +574,7 @@ mod tests {
         };
         let port = Port::new(
             &config,
+            Id(0),
             test_id("VK3XX"),
             vec![HamAddr::try_from_callsign("VK3XX").unwrap()],
             PortHandle {
@@ -638,6 +694,7 @@ mod tests {
         let switch_port = SwitchPort { switch, port_rx };
         let port = Port::new(
             &config,
+            Id(0),
             test_id("VK3XX"),
             vec![],
             PortHandle {
@@ -768,6 +825,7 @@ mod tests {
         };
         let mut port = Port::new(
             &config,
+            Id(0),
             test_id("VK3XX"),
             vec![],
             PortHandle {

@@ -16,6 +16,8 @@ use tracing::warn;
 
 use protocol::station;
 
+use crate::port;
+
 /// Key for AX.25 link state machines: (remote, local) station IDs.
 pub(crate) type LinkKey = (station::Id, station::Id);
 
@@ -24,8 +26,8 @@ pub(crate) struct LinkEntry {
     /// Send frames to this link's thread.
     pub(crate) tx: Sender<protocol::ax25::Frame>,
     /// Which port this link lives on (for transmit routing).
-    #[allow(dead_code)] // Read by upcoming session/bridge routing.
-    pub(crate) port: String,
+    #[allow(dead_code)] // Read by upcoming frame routing (ukza-937).
+    pub(crate) port: port::Id,
 }
 
 /// Parameters carried by [`Command::NewLink`] for link thread construction.
@@ -45,7 +47,7 @@ pub(crate) enum Command {
     /// the receiver end of the placeholder's channel.
     NewLink {
         key: LinkKey,
-        port: String,
+        port: port::Id,
         frame_rx: crossbeam_channel::Receiver<protocol::ax25::Frame>,
         link_params: LinkParams,
     },
@@ -63,7 +65,7 @@ impl std::fmt::Debug for Command {
                 .debug_struct("NewLink")
                 .field("remote", &key.0)
                 .field("local", &key.1)
-                .field("port", port)
+                .field("port", &port.0)
                 .finish_non_exhaustive(),
             Self::LinkDown { key } => f
                 .debug_struct("LinkDown")
@@ -83,14 +85,17 @@ impl std::fmt::Debug for Command {
 #[derive(Clone)]
 pub(crate) struct Handle {
     links: Arc<RwLock<BTreeMap<LinkKey, LinkEntry>>>,
-    /// Port transmit channels.  Frozen at startup -- no `RwLock` needed.
-    ports: Arc<BTreeMap<String, Sender<Bytes>>>,
+    /// Port Mac objects.  Frozen at startup -- no `RwLock` needed.
+    ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
     mgmt: Sender<Command>,
 }
 
 impl Handle {
     /// Create a new switch handle.
-    pub(crate) fn new(ports: Arc<BTreeMap<String, Sender<Bytes>>>, mgmt: Sender<Command>) -> Self {
+    pub(crate) fn new(
+        ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
+        mgmt: Sender<Command>,
+    ) -> Self {
         Self {
             links: Arc::new(RwLock::new(BTreeMap::new())),
             ports,
@@ -141,20 +146,23 @@ impl Handle {
         table.remove(key);
     }
 
-    /// Transmit raw bytes on a named port.
+    /// Transmit raw bytes on a port.
     ///
-    /// Logs a warning if the port is unknown or its channel is full.
-    pub(crate) fn transmit_on_port(&self, name: &str, bytes: Bytes) {
-        match self.ports.get(name) {
-            Some(tx) => {
-                if let Err(e) = tx.try_send(bytes) {
-                    warn!(port = name, "port transmit channel full: {e}");
-                }
-            }
+    /// Looks up the port's [`Mac`](port::Mac) and calls
+    /// [`Mac::transmit`](port::Mac::transmit).
+    pub(crate) fn transmit_on_port(&self, id: port::Id, bytes: Bytes) {
+        match self.ports.get(&id) {
+            Some(mac) => mac.transmit(bytes),
             None => {
-                warn!(port = name, "transmit on unknown port");
+                warn!(port = %id, "transmit on unknown port");
             }
         }
+    }
+
+    /// Look up a port's Mac by ID.
+    #[allow(dead_code)] // Used in tests; production use arrives with ukza-937.
+    pub(crate) fn mac(&self, id: port::Id) -> Option<&Arc<port::Mac>> {
+        self.ports.get(&id)
     }
 
     /// Returns `true` if the link table is empty.
@@ -173,7 +181,7 @@ impl Handle {
     pub(crate) fn request_new_link(
         &self,
         key: LinkKey,
-        port: String,
+        port: port::Id,
         frame_rx: crossbeam_channel::Receiver<protocol::ax25::Frame>,
         link_params: LinkParams,
     ) {
@@ -224,7 +232,7 @@ impl Handle {
 /// preventing a self-referential keepalive on the management channel.
 struct MgmtHandle {
     links: Arc<RwLock<BTreeMap<LinkKey, LinkEntry>>>,
-    ports: Arc<BTreeMap<String, Sender<Bytes>>>,
+    ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
 }
 
 impl MgmtHandle {
@@ -265,7 +273,7 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
         match cmd {
             Command::NewLink {
                 key,
-                port,
+                port: port_id,
                 frame_rx,
                 link_params,
             } => {
@@ -275,15 +283,21 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
                     mgmt.remove_link(&key);
                     continue;
                 };
+                let port_name = mgmt
+                    .ports
+                    .get(&port_id)
+                    .map(|m| m.name().to_owned())
+                    .unwrap_or_else(|| format!("port-{port_id}"));
                 let switch = mgmt.link_handle(tx);
-                let port_name = port.clone();
                 let thread_name = format!("link-{}-{}", key.0, key.1);
+                let spawn_name = port_name.clone();
                 match std::thread::Builder::new()
                     .name(thread_name)
                     .spawn(move || {
                         let mut lt = crate::link_thread::LinkThread::new(
                             key,
-                            port,
+                            port_id,
+                            spawn_name,
                             frame_rx,
                             link_params,
                             switch,
@@ -342,28 +356,59 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::port;
     use protocol::ax25::Frame;
+    use protocol::ax25::state::NegotiatedParams;
+    use protocol::hamaddr::HamAddr;
+    use std::time::Duration;
 
     fn test_id(call: &str) -> station::Id {
         station::Id::try_from(call).unwrap()
     }
 
+    const VHF: port::Id = port::Id(0);
+    const UHF: port::Id = port::Id(1);
+
+    /// Build a Mac for test use with a port name and its transmit channel.
+    fn test_mac(name: &str, tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
+        Arc::new(port::Mac::new(
+            name.into(),
+            test_id("NJ7P"),
+            vec![HamAddr::try_from_callsign("NJ7P").unwrap()],
+            vec![],
+            NegotiatedParams::from_config(
+                4,
+                256,
+                Duration::from_millis(3000),
+                Duration::from_millis(500),
+                Duration::from_secs(180),
+                10,
+            ),
+            1200,
+            Duration::from_secs(600),
+            BTreeMap::new(),
+            tx,
+        ))
+    }
+
     /// Helper: build a Handle with the given port names and a
-    /// management channel, returning the handle plus the mgmt receiver.
+    /// management channel, returning the handle plus the mgmt receiver
+    /// and per-port receive channels.
     fn test_handle(
         port_names: &[&str],
     ) -> (
         Handle,
         crossbeam_channel::Receiver<Command>,
-        BTreeMap<String, crossbeam_channel::Receiver<Bytes>>,
+        BTreeMap<port::Id, crossbeam_channel::Receiver<Bytes>>,
     ) {
         let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
         let mut ports = BTreeMap::new();
         let mut port_rxs = BTreeMap::new();
-        for &name in port_names {
+        for (i, &name) in port_names.iter().enumerate() {
+            let id = port::Id(i as u16);
             let (tx, rx) = crossbeam_channel::unbounded();
-            ports.insert(name.to_owned(), tx);
-            port_rxs.insert(name.to_owned(), rx);
+            ports.insert(id, test_mac(name, tx));
+            port_rxs.insert(id, rx);
         }
         let handle = Handle::new(Arc::new(ports), mgmt_tx);
         (handle, mgmt_rx, port_rxs)
@@ -401,7 +446,7 @@ mod tests {
             key,
             LinkEntry {
                 tx: link_tx,
-                port: "vhf".to_owned(),
+                port: VHF,
             },
         );
 
@@ -424,15 +469,25 @@ mod tests {
     #[test]
     fn handle_transmit_on_port() {
         let (handle, _mgmt_rx, port_rxs) = test_handle(&["vhf"]);
-        let vhf_rx = &port_rxs["vhf"];
+        let vhf_rx = &port_rxs[&VHF];
 
         // Transmit on a known port.
-        handle.transmit_on_port("vhf", Bytes::from_static(b"test"));
+        handle.transmit_on_port(VHF, Bytes::from_static(b"test"));
         let received = vhf_rx.recv().unwrap();
         assert_eq!(&received[..], b"test");
 
         // Transmit on unknown port should not panic (just logs).
-        handle.transmit_on_port("nonexistent", Bytes::from_static(b"gone"));
+        handle.transmit_on_port(UHF, Bytes::from_static(b"gone"));
+    }
+
+    #[test]
+    fn handle_mac_lookup() {
+        let (handle, _mgmt_rx, _port_rxs) = test_handle(&["vhf"]);
+        let mac = handle.mac(VHF).expect("vhf mac should exist");
+        assert_eq!(mac.name(), "vhf");
+        assert_eq!(mac.local_id(), test_id("NJ7P"));
+
+        assert!(handle.mac(UHF).is_none());
     }
 
     // -- management thread --
@@ -460,7 +515,7 @@ mod tests {
     #[test]
     fn management_new_link_spawns_thread() {
         let (handle, mgmt_rx, port_rxs) = test_handle(&["vhf"]);
-        let vhf_rx = &port_rxs["vhf"];
+        let vhf_rx = &port_rxs[&VHF];
 
         let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
 
@@ -470,7 +525,7 @@ mod tests {
             key,
             LinkEntry {
                 tx: link_tx.clone(),
-                port: "vhf".to_owned(),
+                port: VHF,
             },
         );
 
@@ -490,7 +545,7 @@ mod tests {
         });
 
         // Request link creation via typed method.
-        handle.request_new_link(key, "vhf".to_owned(), link_rx, test_link_params());
+        handle.request_new_link(key, VHF, link_rx, test_link_params());
 
         // The spawned link thread should process the SABM and emit UA
         // on the port channel.
@@ -533,7 +588,7 @@ mod tests {
         let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
         let (_link_tx, link_rx) = crossbeam_channel::bounded(64);
 
-        handle.request_new_link(key, "vhf".to_owned(), link_rx, test_link_params());
+        handle.request_new_link(key, VHF, link_rx, test_link_params());
 
         let cmd = mgmt_rx
             .try_recv()
@@ -541,8 +596,8 @@ mod tests {
         assert!(
             matches!(
                 cmd,
-                Command::NewLink { key: k, port: ref p, .. }
-                if k == key && p == "vhf"
+                Command::NewLink { key: k, port: p, .. }
+                if k == key && p == VHF
             ),
             "expected NewLink with correct key and port, got {cmd:?}"
         );
@@ -595,7 +650,7 @@ mod tests {
             key,
             LinkEntry {
                 tx: link_tx,
-                port: "vhf".to_owned(),
+                port: VHF,
             },
         );
         assert!(links.read().unwrap().contains_key(&key));

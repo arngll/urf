@@ -24,7 +24,9 @@ const SHUTDOWN_CHECK: Duration = Duration::from_secs(1);
 pub(crate) struct LinkThread {
     /// Link key: (remote, local) station IDs.
     key: LinkKey,
-    /// Which port this link lives on (for transmit routing).
+    /// Port identifier for transmit routing through the switch.
+    port_id: crate::port::Id,
+    /// Cached port name for logging.
     port_name: String,
     /// AX.25 link state machine.
     link: Link,
@@ -55,6 +57,7 @@ impl LinkThread {
     /// The `key` is (remote, local) — `LinkContext` takes (local, remote).
     pub(crate) fn new(
         key: LinkKey,
+        port_id: crate::port::Id,
         port_name: String,
         frame_rx: crossbeam_channel::Receiver<Frame>,
         link_params: LinkParams,
@@ -65,6 +68,7 @@ impl LinkThread {
 
         Self {
             key,
+            port_id,
             port_name,
             link: Link::Disconnected(Disconnected),
             ctx,
@@ -224,13 +228,13 @@ impl LinkThread {
             Transmit::Send(frame) => {
                 crate::metrics::record_frame_transmitted(&self.port_name);
                 self.switch
-                    .transmit_on_port(&self.port_name, frame.encode().into());
+                    .transmit_on_port(self.port_id, frame.encode().into());
             }
             Transmit::Retransmit(frames) => {
                 for frame in frames {
                     crate::metrics::record_frame_transmitted(&self.port_name);
                     self.switch
-                        .transmit_on_port(&self.port_name, frame.encode().into());
+                        .transmit_on_port(self.port_id, frame.encode().into());
                 }
             }
             Transmit::None => {}
@@ -405,9 +409,11 @@ mod tests {
     use protocol::ax25::frame::UnnumberedKind;
     use protocol::ax25::state::NegotiatedParams;
     use protocol::ax25::{Poll, VersionOverride};
+    use protocol::hamaddr::HamAddr;
     use protocol::station;
 
     use super::*;
+    use crate::port;
     use crate::switch::LinkParams;
 
     fn test_id(call: &str) -> station::Id {
@@ -425,7 +431,27 @@ mod tests {
         let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
         let mut ports = BTreeMap::new();
-        ports.insert("vhf".to_owned(), port_tx);
+        ports.insert(
+            port::Id(0),
+            Arc::new(port::Mac::new(
+                "vhf".into(),
+                test_id("NJ7P"),
+                vec![HamAddr::try_from_callsign("NJ7P").unwrap()],
+                vec![],
+                NegotiatedParams::from_config(
+                    4,
+                    256,
+                    Duration::from_millis(3000),
+                    Duration::from_millis(500),
+                    Duration::from_secs(180),
+                    10,
+                ),
+                1200,
+                Duration::from_secs(600),
+                BTreeMap::new(),
+                port_tx,
+            )),
+        );
         let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
         let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
         let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
@@ -444,7 +470,14 @@ mod tests {
             version_override: VersionOverride::Auto,
         };
 
-        let lt = LinkThread::new(key, "vhf".into(), frame_rx, link_params, switch);
+        let lt = LinkThread::new(
+            key,
+            crate::port::Id(0),
+            "vhf".into(),
+            frame_rx,
+            link_params,
+            switch,
+        );
         (lt, frame_tx, port_rx, mgmt_rx)
     }
 
@@ -480,7 +513,14 @@ mod tests {
             version_override: VersionOverride::Auto,
         };
 
-        let lt = LinkThread::new(key, "vhf".into(), frame_rx, link_params, switch);
+        let lt = LinkThread::new(
+            key,
+            crate::port::Id(0),
+            "vhf".into(),
+            frame_rx,
+            link_params,
+            switch,
+        );
 
         assert_eq!(lt.port_name(), "vhf");
         assert_eq!(*lt.key(), key);
