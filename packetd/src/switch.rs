@@ -87,18 +87,36 @@ pub(crate) struct Handle {
     links: Arc<RwLock<BTreeMap<LinkKey, LinkEntry>>>,
     /// Port Mac objects.  Frozen at startup -- no `RwLock` needed.
     ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
+    /// All station identities → owning port.  Built at construction,
+    /// used by route_frame for multi-port digipeat and delivery.
+    id_to_port: Arc<BTreeMap<station::Id, port::Id>>,
+    /// All station IDs across all ports (digipeat check list).
+    all_ids: Arc<Vec<station::Id>>,
     mgmt: Sender<Command>,
 }
 
 impl Handle {
     /// Create a new switch handle.
+    ///
+    /// Builds the identity-to-port map from all ports' local IDs and
+    /// digipeat aliases.
     pub(crate) fn new(
         ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
         mgmt: Sender<Command>,
     ) -> Self {
+        let mut id_map = BTreeMap::new();
+        for (&pid, mac) in ports.iter() {
+            id_map.insert(mac.local_id(), pid);
+            for &alias in mac.digipeat_ids() {
+                id_map.insert(alias, pid);
+            }
+        }
+        let all_ids: Vec<station::Id> = id_map.keys().copied().collect();
         Self {
             links: Arc::new(RwLock::new(BTreeMap::new())),
             ports,
+            id_to_port: Arc::new(id_map),
+            all_ids: Arc::new(all_ids),
             mgmt,
         }
     }
@@ -113,7 +131,6 @@ impl Handle {
     }
 
     /// Insert a link entry into the routing table.
-    #[allow(dead_code)] // Used in tests; production use arrives with ukza-937.
     pub(crate) fn insert_link(&self, key: LinkKey, entry: LinkEntry) {
         let mut table = self.links.write().expect("link table lock poisoned");
         table.insert(key, entry);
@@ -140,7 +157,6 @@ impl Handle {
     }
 
     /// Remove a link entry from the routing table.
-    #[allow(dead_code)] // Used in tests; production use arrives with ukza-937.
     pub(crate) fn remove_link(&self, key: &LinkKey) {
         let mut table = self.links.write().expect("link table lock poisoned");
         table.remove(key);
@@ -160,7 +176,6 @@ impl Handle {
     }
 
     /// Look up a port's Mac by ID.
-    #[allow(dead_code)] // Used in tests; production use arrives with ukza-937.
     pub(crate) fn mac(&self, id: port::Id) -> Option<&Arc<port::Mac>> {
         self.ports.get(&id)
     }
@@ -170,6 +185,142 @@ impl Handle {
     pub(crate) fn has_no_links(&self) -> bool {
         let table = self.links.read().expect("link table lock poisoned");
         table.is_empty()
+    }
+
+    // -- Frame routing ---------------------------------------------------
+
+    /// Classify and route a received frame.
+    ///
+    /// Called by the port thread for every frame received from the modem.
+    /// Handles AX.25 (digipeat + link dispatch) and ARNGLL (relay + ack).
+    pub(crate) fn route_frame(&self, port_id: port::Id, raw: &[u8]) {
+        let Some(mac) = self.ports.get(&port_id) else {
+            warn!(port = %port_id, "route_frame on unknown port");
+            return;
+        };
+        crate::metrics::record_frame_received(mac.name());
+
+        match protocol::classify(raw) {
+            Ok(protocol::LinkFrame::Ax25(frame)) => {
+                self.route_ax25(port_id, frame);
+            }
+            Ok(protocol::LinkFrame::Arngll(info, payload)) => {
+                self.route_arngll(port_id, mac, &info, &payload, raw);
+            }
+            Err(e) => {
+                tracing::debug!(port = %mac.name(), error = %e, "unrecognized frame");
+            }
+        }
+    }
+
+    /// Route a classified AX.25 frame: digipeat, then deliver if for us.
+    ///
+    /// Checks all ports' identities for digipeat matches (cross-port
+    /// digipeating).  Consecutive hops that belong to us are consumed
+    /// without intermediate RF transmission.  The output port tracks
+    /// to the last port whose identity matched a consumed hop.
+    fn route_ax25(
+        &self,
+        port_id: port::Id,
+        mut frame: protocol::ax25::Frame,
+    ) {
+        // Consume all consecutive hops that belong to any of our ports.
+        let mut output_port = port_id;
+        let mut digipeated = false;
+        while let Some(matched_id) =
+            protocol::ax25::digipeat::digipeat(&mut frame, &self.all_ids)
+        {
+            if let Some(&pid) = self.id_to_port.get(&matched_id) {
+                output_port = pid;
+            }
+            digipeated = true;
+        }
+
+        let path_done = frame.path_complete();
+        let dst_port = self.id_to_port.get(frame.dst_id()).copied();
+        let for_us = dst_port.is_some() && path_done;
+
+        // Retransmit if we digipeated but the frame isn't for us here.
+        if digipeated && !for_us {
+            self.transmit_on_port(output_port, frame.encode().into());
+        }
+
+        // Deliver if addressed to us and the path is fully traversed.
+        if let Some(dp) = dst_port {
+            if path_done {
+                let mac = &self.ports[&dp];
+                let key = (*frame.src_id(), mac.local_id());
+                self.dispatch_to_link(dp, mac, key, frame);
+            }
+        }
+    }
+
+    /// Route a classified ARNGLL frame: relay and generate MAC ack.
+    fn route_arngll(
+        &self,
+        port_id: port::Id,
+        mac: &port::Mac,
+        info: &protocol::arngll::FrameInfo,
+        payload: &[u8],
+        raw: &[u8],
+    ) {
+        if let Some(relayed) = protocol::arngll::relay::relay(info, mac.hamaddrs()) {
+            self.transmit_on_port(port_id, relayed.to_vec(payload).into());
+        }
+        if let Some(ack) = protocol::arngll::relay::generate_ack(info, raw) {
+            self.transmit_on_port(port_id, ack.to_vec(&[]).into());
+        }
+    }
+
+    /// Route a frame to the link thread for the given key, creating
+    /// one if none exists.
+    fn dispatch_to_link(
+        &self,
+        port_id: port::Id,
+        mac: &port::Mac,
+        key: LinkKey,
+        frame: protocol::ax25::Frame,
+    ) {
+        // Fast path: existing link — read lock only, no allocation.
+        if let Some(tx) = self.lookup_link(&key) {
+            if let Err(e) = tx.try_send(frame) {
+                warn!(port = %mac.name(), error = %e, "link channel full or disconnected");
+            }
+            return;
+        }
+
+        // Slow path: new link — allocate channel, atomic insert.
+        let (link_tx, link_rx) = crossbeam_channel::bounded(64);
+        let entry = LinkEntry {
+            tx: link_tx.clone(),
+            port: port_id,
+        };
+
+        if let Some(existing_tx) = self.get_or_insert_link(key, entry) {
+            // Lost the insert race — another port created it first.
+            if let Err(e) = existing_tx.try_send(frame) {
+                warn!(port = %mac.name(), error = %e, "link channel full or disconnected");
+            }
+            return;
+        }
+
+        // We inserted a new placeholder — queue the initial frame
+        // and request link thread creation.
+        let _ = link_tx.try_send(frame);
+
+        let version_override = mac
+            .peer_overrides()
+            .get(&key.0)
+            .copied()
+            .unwrap_or(protocol::ax25::VersionOverride::Auto);
+
+        let link_params = LinkParams {
+            params: mac.default_params().clone(),
+            baud_rate: mac.baud_rate(),
+            kill_timeout: mac.kill_timeout(),
+            version_override,
+        };
+        self.request_new_link(key, port_id, link_rx, link_params);
     }
 
     /// Request creation of a new link thread.
@@ -221,6 +372,8 @@ impl Handle {
         let mgmt_handle = MgmtHandle {
             links: self.links,
             ports: self.ports,
+            id_to_port: self.id_to_port,
+            all_ids: self.all_ids,
         };
         (mgmt_handle, self.mgmt)
     }
@@ -233,6 +386,8 @@ impl Handle {
 struct MgmtHandle {
     links: Arc<RwLock<BTreeMap<LinkKey, LinkEntry>>>,
     ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
+    id_to_port: Arc<BTreeMap<station::Id, port::Id>>,
+    all_ids: Arc<Vec<station::Id>>,
 }
 
 impl MgmtHandle {
@@ -247,6 +402,8 @@ impl MgmtHandle {
         Handle {
             links: Arc::clone(&self.links),
             ports: Arc::clone(&self.ports),
+            id_to_port: Arc::clone(&self.id_to_port),
+            all_ids: Arc::clone(&self.all_ids),
             mgmt: mgmt.clone(),
         }
     }
@@ -676,5 +833,243 @@ mod tests {
             "link entry should be removed after LinkDown"
         );
         assert!(table.is_empty());
+    }
+
+    // -- route_frame --
+
+    /// Build a Mac with digipeat aliases for routing tests.
+    fn test_mac_with_digipeat(
+        name: &str,
+        local: &str,
+        aliases: &[&str],
+        tx: crossbeam_channel::Sender<Bytes>,
+    ) -> Arc<port::Mac> {
+        Arc::new(port::Mac::new(
+            name.into(),
+            test_id(local),
+            vec![HamAddr::try_from_callsign(local).unwrap()],
+            aliases.iter().map(|a| test_id(a)).collect(),
+            NegotiatedParams::from_config(
+                4, 256,
+                Duration::from_millis(3000),
+                Duration::from_millis(500),
+                Duration::from_secs(180),
+                10,
+            ),
+            1200,
+            Duration::from_secs(600),
+            BTreeMap::new(),
+            tx,
+        ))
+    }
+
+    fn test_handle_with_digipeat(
+        local: &str,
+        aliases: &[&str],
+    ) -> (
+        Handle,
+        crossbeam_channel::Receiver<Command>,
+        crossbeam_channel::Receiver<Bytes>,
+    ) {
+        let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
+        let (port_tx, port_rx) = crossbeam_channel::unbounded();
+        let mut ports = BTreeMap::new();
+        ports.insert(VHF, test_mac_with_digipeat("vhf", local, aliases, port_tx));
+        let handle = Handle::new(Arc::new(ports), mgmt_tx);
+        (handle, mgmt_rx, port_rx)
+    }
+
+    #[test]
+    fn route_frame_ax25_for_us_creates_link() {
+        let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+
+        // SABM from N7LEM to NJ7P — should create a link.
+        let sabm = Frame::command_u(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            protocol::ax25::frame::UnnumberedKind::Sabm,
+            protocol::ax25::Poll::Poll,
+        );
+        let raw = sabm.encode();
+        handle.route_frame(VHF, &raw);
+
+        // A link entry should exist.
+        let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+        assert!(
+            handle.lookup_link(&key).is_some(),
+            "link should be created for frame addressed to us"
+        );
+
+        // A NewLink command should have been sent.
+        let cmd = mgmt_rx.try_recv().expect("expected NewLink command");
+        assert!(matches!(cmd, Command::NewLink { .. }));
+    }
+
+    #[test]
+    fn route_frame_ax25_not_for_us_ignored() {
+        let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+
+        // Frame addressed to someone else.
+        let frame = Frame::command_u(
+            test_id("OTHER"),
+            test_id("N7LEM"),
+            protocol::ax25::frame::UnnumberedKind::Sabm,
+            protocol::ax25::Poll::Poll,
+        );
+        let raw = frame.encode();
+        handle.route_frame(VHF, &raw);
+
+        assert!(handle.has_no_links(), "no link for frame not addressed to us");
+        assert!(port_rx.try_recv().is_err(), "no transmit for non-digipeatable frame");
+    }
+
+    #[test]
+    fn route_frame_ax25_digipeat_retransmits() {
+        let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
+
+        // Frame from N7LEM to VK3XX via RELAY (unrepeated).
+        let frame = Frame::command_u(
+            test_id("VK3XX"),
+            test_id("N7LEM"),
+            protocol::ax25::frame::UnnumberedKind::Ui,
+            protocol::ax25::Poll::NoPoll,
+        )
+        .with_digipeaters(&[test_id("RELAY")]);
+        let raw = frame.encode();
+        handle.route_frame(VHF, &raw);
+
+        // Should retransmit with H-bit set.
+        let transmitted = port_rx.try_recv().expect("expected digipeated retransmit");
+        let retx = Frame::parse(&transmitted).unwrap();
+        assert!(retx.path_complete(), "H-bit should be set on RELAY");
+        // Not for us, so no link created.
+        assert!(handle.has_no_links());
+    }
+
+    #[test]
+    fn route_frame_ax25_digipeat_self_test_no_retransmit() {
+        // Self-test: NJ7P sends to NJ7P via RELAY. We are NJ7P with
+        // alias RELAY. After marking H, path is complete and dst is us
+        // — deliver without retransmitting.
+        let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
+
+        let frame = Frame::command_u(
+            test_id("NJ7P"),
+            test_id("NJ7P"),
+            protocol::ax25::frame::UnnumberedKind::Sabm,
+            protocol::ax25::Poll::Poll,
+        )
+        .with_digipeaters(&[test_id("RELAY")]);
+        let raw = frame.encode();
+        handle.route_frame(VHF, &raw);
+
+        // Should NOT retransmit (we're the final destination).
+        assert!(
+            port_rx.try_recv().is_err(),
+            "should not retransmit when we are both digipeater and destination"
+        );
+        // Should create a link (frame delivered to us).
+        let cmd = mgmt_rx.try_recv().expect("expected NewLink for self-test");
+        assert!(matches!(cmd, Command::NewLink { .. }));
+    }
+
+    #[test]
+    fn route_frame_ax25_consecutive_hops_no_intermediate_transmit() {
+        // Path: A→B(H=1)→us1→us2→C→us. We are NJ7P with aliases
+        // RELAY and WIDE. Consecutive hops us1=RELAY, us2=WIDE should
+        // both be marked without retransmitting between them.
+        let (handle, _mgmt_rx, port_rx) =
+            test_handle_with_digipeat("NJ7P", &["RELAY", "WIDE"]);
+
+        // B already repeated, RELAY and WIDE unrepeated, then OTHER.
+        // Use parse/encode roundtrip to build the frame with mixed H-bits.
+        let frame = Frame::command_u(
+            test_id("VK3XX"),
+            test_id("N7LEM"),
+            protocol::ax25::frame::UnnumberedKind::Ui,
+            protocol::ax25::Poll::NoPoll,
+        )
+        .with_digipeaters(&[test_id("RELAY"), test_id("WIDE"), test_id("OTHER")]);
+        let raw = frame.encode();
+        handle.route_frame(VHF, &raw);
+
+        // Should retransmit once (after marking both RELAY and WIDE).
+        let transmitted = port_rx.try_recv().expect("expected single retransmit");
+        let retx = Frame::parse(&transmitted).unwrap();
+        // RELAY and WIDE marked, OTHER still unrepeated.
+        assert!(!retx.path_complete(), "OTHER should still be unrepeated");
+
+        // Only ONE transmission (no intermediate retransmit between RELAY and WIDE).
+        assert!(
+            port_rx.try_recv().is_err(),
+            "should be exactly one retransmit, not two"
+        );
+    }
+
+    #[test]
+    fn route_frame_ax25_existing_link_routes_frame() {
+        let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+
+        // Pre-insert a link.
+        let (link_tx, link_rx) = crossbeam_channel::bounded(64);
+        handle.insert_link(key, LinkEntry { tx: link_tx, port: VHF });
+
+        // Send a frame for existing link.
+        let frame = Frame::command_u(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            protocol::ax25::frame::UnnumberedKind::Sabm,
+            protocol::ax25::Poll::Poll,
+        );
+        let raw = frame.encode();
+        handle.route_frame(VHF, &raw);
+
+        // Frame should arrive on existing link's channel.
+        let received = link_rx.try_recv().expect("frame should route to existing link");
+        assert_eq!(*received.dst_id(), test_id("NJ7P"));
+    }
+
+    #[test]
+    fn route_frame_arngll_relay() {
+        let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+
+        // Build ARNGLL data frame with relay = NJ7P, direction Inbound.
+        let arngll_info = protocol::arngll::FrameInfo::data(
+            HamAddr::try_from_callsign("X1X").unwrap(),
+            HamAddr::try_from_callsign("HUXLEY").unwrap(),
+            Some((
+                HamAddr::try_from_callsign("NJ7P").unwrap(),
+                protocol::arngll::Direction::Inbound,
+            )),
+        );
+        let raw = arngll_info.to_vec(b"test-payload");
+        handle.route_frame(VHF, &raw);
+
+        // Should produce a relayed frame (direction flipped).
+        let transmitted = port_rx.try_recv().expect("expected relayed ARNGLL frame");
+        assert!(!transmitted.is_empty());
+    }
+
+    #[test]
+    fn route_frame_garbage_no_panic() {
+        let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        handle.route_frame(VHF, &[0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
+        assert!(port_rx.try_recv().is_err(), "no output for garbage");
+        assert!(handle.has_no_links());
+    }
+
+    #[test]
+    fn route_frame_unknown_port_no_panic() {
+        let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        // Unknown port::Id should not panic.
+        let sabm = Frame::command_u(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            protocol::ax25::frame::UnnumberedKind::Sabm,
+            protocol::ax25::Poll::Poll,
+        );
+        handle.route_frame(UHF, &sabm.encode());
+        assert!(handle.has_no_links());
     }
 }

@@ -959,6 +959,20 @@ impl Frame {
     pub fn info(&self) -> &Bytes {
         &self.info
     }
+
+    /// Add digipeater addresses to this frame (builder-style).
+    ///
+    /// Each ID starts unrepeated (H=0).
+    pub fn with_digipeaters(mut self, ids: &[station::Id]) -> Self {
+        self.digipeaters = ids.iter().map(|id| WireId::new(*id, false)).collect();
+        self
+    }
+
+    /// Returns `true` if the digipeater path is fully traversed
+    /// (all entries have H=1, or no entries exist).
+    pub fn path_complete(&self) -> bool {
+        self.digipeaters.iter().all(|d| d.c_or_h)
+    }
 }
 
 // ---------------------------------------------------------------------------
