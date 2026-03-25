@@ -68,12 +68,15 @@ ukza/
 │           ├── routing.rs # Routing table, NODES broadcast, quality calc
 │           └── transport.rs # Circuit state machine
 ├── src/                   # Binary crate: daemon
-│   ├── main.rs
+│   ├── main.rs            # Startup, thread spawning, shutdown
 │   ├── config.rs          # KDL config parsing
-│   ├── modem.rs           # Thin async gRPC adapter (tonic/tokio)
-│   ├── port.rs            # Per-port OS thread
-│   ├── router.rs          # NET/ROM routing thread
-│   └── bridge.rs          # Inter-port forwarding rules
+│   ├── modem_adapter.rs   # Async gRPC bridge to timberwolf
+│   ├── switch.rs          # SwitchHandle (shared routing table),
+│   │                      #   run_management (link lifecycle)
+│   ├── port.rs            # Thin per-port I/O thread
+│   ├── link_thread.rs     # Per-link OS thread (state machine,
+│   │                      #   timers, receive window)
+│   └── metrics.rs         # OpenTelemetry OTLP counters
 ├── proto/
 │   └── modem.proto        # Copied from timberwolf
 └── build.rs               # tonic-build for proto compilation
@@ -476,23 +479,20 @@ destination node's known SRTT in the routing table.
 
 ```rust
 pub fn digipeat(
-    frame: &Frame,
+    frame: &mut Frame,
     our_ids: &[station::Id],
-) -> Option<Frame>
+) -> bool
 ```
 
-Returns `Some(modified_frame)` if the frame should be digipeated:
-the next unrepeated digipeater address matches one of our station IDs,
-all preceding H-bits are set.  Sets the H-bit on the matching entry.
-Returns `None` if no digipeating is needed.
+Mutates the frame in place: if the next unrepeated digipeater address
+matches one of our station IDs (all preceding H-bits set), sets the
+H-bit on the matching entry and returns `true`.  Returns `false` if
+no digipeating is needed.
 
-The digipeat function only produces the modified frame — it does not
-decide where to transmit.  The port thread determines the output:
-- **Same-port**: the simplex digipeater case (hilltop station with one
-  radio, connecting stations on either side).
-- **Cross-port**: the cross-band digipeater case (receive on 2m,
-  retransmit on 70cm).  The port thread forwards the digipeated frame
-  to another port via bridge channels.
+The digipeat function only modifies the frame — it does not decide
+where to transmit.  The switch determines the output:
+- **Same-port**: transmit back on the receiving port.
+- **Cross-port**: transmit on the bridged port (per bridge config).
 
 #### `arngll::frame`
 
@@ -986,23 +986,54 @@ pub enum DataPayload {
 carry this.  The link thread routes by variant, not by inspecting a
 raw PID byte.
 
-### Per-Link Threads
+### Switch Architecture
 
-The port thread becomes a dispatcher: classify frame, look up link by
-(src, dst), forward to the link's channel.  Each link gets its own
-thread with its own `crossbeam::select!` loop:
+The switch is the central routing entity.  It is a shared data
+structure (`SwitchHandle`) held by all port and link threads, not a
+single-threaded bottleneck.  Ports are thin I/O wrappers; all
+classification, digipeat, bridge, and link dispatch happens through
+the switch.
+
+```
+Modem A ←→ Port A ←→          ←→ Link Thread (N7LEM ↔ NJ7P)
+                      Switch   ←→ Link Thread (VK3RR ↔ NJ7P)
+Modem B ←→ Port B ←→          ←→ ...
+```
+
+**`SwitchHandle`** (Clone, shared by all threads):
+- `links: Arc<RwLock<BTreeMap<LinkKey, LinkEntry>>>` — read-heavy,
+  write-rare.  `lookup_link` clones the sender and releases the lock
+  before the caller sends.
+- `ports: Arc<BTreeMap<String, Sender<Bytes>>>` — frozen at startup,
+  no lock needed.
+- `mgmt: Sender<SwitchCommand>` — for link lifecycle (NewLink,
+  LinkDown, Shutdown).
+
+**Port thread** receives raw bytes from the modem and forwards them
+to the switch for classification and routing.  It also receives
+encoded frames from link threads (via the switch's port map) and
+transmits them to the modem.
+
+**Frame routing** (in the switch / port dispatch path):
+1. `classify(raw)` → AX.25 or ARNGLL.
+2. AX.25: `digipeat()` → transmit on same or bridged port.
+   If for us: dispatch to link thread (lookup or create).
+   Bridge: forward to paired port.
+3. ARNGLL: `relay()` → transmit.  `generate_ack()` → transmit.
+
+**Link thread** owns its state machine, context, timers, and
+receive window.  Runs in its own OS thread with `crossbeam::select!`:
 
 ```
 crossbeam::select! {
-    recv(from_port) -> frame => {
-        // frame from radio → state machine → effects
-        // on_i_frame inserts into receive window (no Indication::Data)
-        // effects carry protocol responses only (RR, RNR, REJ, SREJ)
-        // if session has a pending read, try take_next() → deliver
+    recv(from_switch) -> frame => {
+        // frame → state machine → effects
+        // on_i_frame inserts into receive window
+        // effects: transmit via switch, apply timers
+        // if session has a pending read, try take_next()
     }
     recv(from_session) -> request => {
-        // Read: take_next() → respond if data available; else hold request
-        //   if space opened and own_busy was set, clear own_busy, send RR
+        // Read: take_next() → respond; clear own_busy if space
         // Write: Event::DataRequest → state machine
         // Disconnect: Event::DisconnectRequest
     }
@@ -1011,6 +1042,12 @@ crossbeam::select! {
     }
 }
 ```
+
+**Management thread** (`run_management`): handles `NewLink` (spawn
+link thread in named OS thread), `LinkDown` (remove from table,
+join thread), `Shutdown` (drop internal sender, drain remaining
+`LinkDown` messages, join threads).  Uses `MgmtHandle` (no mgmt
+sender) to prevent self-referential keepalive on the channel.
 
 Session reads use request-response over channels: the session sends a
 Read request containing a oneshot reply sender.  The link thread holds
