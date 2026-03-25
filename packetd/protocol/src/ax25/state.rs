@@ -315,10 +315,12 @@ impl NegotiatedParams {
 // ---------------------------------------------------------------------------
 
 /// An I-frame transmitted but not yet acknowledged.
+///
+/// The N(S) for entry `i` is `va.advance(i)` — derived from
+/// position, not stored.  The queue is contiguous by construction
+/// (push_back only, pop_front only).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingIframe {
-    /// The N(S) this frame was sent with.
-    pub(crate) ns: Seq,
     /// The I-field payload.
     pub(crate) data: Bytes,
 }
@@ -408,24 +410,25 @@ impl Connected {
         }
     }
 
+    /// The N(S) for the pending frame at the given index.
+    /// Derived from V(A) + index — not stored in the entry.
+    pub(crate) fn pending_ns(&self, index: usize) -> Seq {
+        self.va.advance(index as u8)
+    }
+
     /// Whether SREJ mode is enabled for this link.
     pub(crate) fn srej_enabled(&self) -> bool {
         self.reject_mode == RejectMode::Srej
     }
 
-    /// Advance V(A) to `nr` and drain acknowledged frames from
-    /// `pending_iframes`.
+    /// Advance V(A) to `nr` and drain acknowledged frames.
+    ///
+    /// The pending queue is contiguous by construction — entry `i`
+    /// has N(S) = `va.advance(i)`.  The drain count is exact.
     fn acknowledge_up_to(&mut self, nr: Seq) {
-        while let Some(front) = self.pending_iframes.front() {
-            if front.ns != self.va {
-                break;
-            }
-            if self.va == nr {
-                break;
-            }
-            self.pending_iframes.pop_front();
-            self.va = self.va.next();
-        }
+        let count = nr.distance_from(self.va) as usize;
+        let drain = count.min(self.pending_iframes.len());
+        self.pending_iframes.drain(..drain);
         self.va = nr;
         self.retry_count = 0;
     }
@@ -491,8 +494,7 @@ impl Connected {
             Pid::NoLayer3,
             &data,
         );
-        self.pending_iframes
-            .push_back(PendingIframe { ns: self.vs, data });
+        self.pending_iframes.push_back(PendingIframe { data });
         self.vs = self.vs.next();
         self.ack_pending = false;
 
@@ -549,15 +551,18 @@ impl Connected {
                 self.peer_busy = false;
                 self.reject_exception = false;
                 // Retransmit pending I-frames from N(R) onward.
+                // N(S) for entry i is va.advance(i); skip entries before nr.
+                let skip = nr.distance_from(self.va) as usize;
                 let frames: Vec<Frame> = self
                     .pending_iframes
                     .iter()
-                    .filter(|p| p.ns.in_window(nr, self.vs) && p.ns != self.vs)
-                    .map(|p| {
+                    .enumerate()
+                    .skip(skip)
+                    .map(|(i, p)| {
                         Frame::command_i(
                             ctx.remote_id,
                             ctx.local_id,
-                            p.ns,
+                            self.va.advance(i as u8),
                             self.vr,
                             Poll::NoPoll,
                             Pid::NoLayer3,
@@ -577,20 +582,21 @@ impl Connected {
             }
             SupervisoryKind::Srej => {
                 // Retransmit only the specific frame at N(R).
-                let transmit =
-                    if let Some(pending) = self.pending_iframes.iter().find(|p| p.ns == nr) {
-                        Transmit::Send(Frame::command_i(
-                            ctx.remote_id,
-                            ctx.local_id,
-                            pending.ns,
-                            self.vr,
-                            Poll::NoPoll,
-                            Pid::NoLayer3,
-                            &pending.data,
-                        ))
-                    } else {
-                        Transmit::None
-                    };
+                // Index directly: nr.distance_from(va).
+                let index = nr.distance_from(self.va) as usize;
+                let transmit = if let Some(pending) = self.pending_iframes.get(index) {
+                    Transmit::Send(Frame::command_i(
+                        ctx.remote_id,
+                        ctx.local_id,
+                        nr,
+                        self.vr,
+                        Poll::NoPoll,
+                        Pid::NoLayer3,
+                        &pending.data,
+                    ))
+                } else {
+                    Transmit::None
+                };
                 Effects {
                     transmit,
                     ..Effects::EMPTY
@@ -2190,6 +2196,31 @@ mod tests {
         assert_eq!(conn.va.value(), 2);
         assert_eq!(conn.pending_iframes.len(), 1);
         assert_eq!(&conn.pending_iframes[0].data[..], b"c");
+    }
+
+    #[test]
+    fn pending_ns_derived_from_position() {
+        // After removing ns from PendingIframe, the sequence number
+        // is derived from va + index.  Verify this after partial ack.
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, 4);
+
+        // Send 4 frames: N(S) = 0, 1, 2, 3.
+        for msg in [b"a", b"b", b"c", b"d"] {
+            conn.on_data_request(&ctx, Bytes::from_static(msg)).unwrap();
+        }
+        assert_eq!(conn.pending_iframes.len(), 4);
+
+        // Ack first 2: V(A) advances to 2.
+        conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
+        assert_eq!(conn.va.value(), 2);
+        assert_eq!(conn.pending_iframes.len(), 2);
+
+        // Remaining frames have N(S) = 2 and 3 (derived from va + index).
+        assert_eq!(conn.pending_ns(0).value(), 2);
+        assert_eq!(conn.pending_ns(1).value(), 3);
+        assert_eq!(&conn.pending_iframes[0].data[..], b"c");
+        assert_eq!(&conn.pending_iframes[1].data[..], b"d");
     }
 
     #[test]
