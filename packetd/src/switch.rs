@@ -45,6 +45,9 @@ pub(crate) enum SwitchCommand {
     },
     /// A link has been torn down.
     LinkDown { key: LinkKey },
+    /// Shut down the management loop.  The management thread drops its
+    /// internal sender so the channel closes once all link threads exit.
+    Shutdown,
 }
 
 /// Shared routing table for frame dispatch.
@@ -139,6 +142,136 @@ impl SwitchHandle {
     /// Reference to the management channel sender.
     pub(crate) fn mgmt(&self) -> &Sender<SwitchCommand> {
         &self.mgmt
+    }
+
+    /// Decompose into components for the management thread.
+    ///
+    /// Returns `(MgmtHandle, Sender)`.  The `MgmtHandle` has the link
+    /// table and port map but no management sender, so the management
+    /// thread does not keep its own channel alive.  The sender is used
+    /// to build `SwitchHandle`s for spawned link threads, then dropped
+    /// when the loop exits.
+    fn into_management(self) -> (MgmtHandle, Sender<SwitchCommand>) {
+        let mgmt_handle = MgmtHandle {
+            links: self.links,
+            ports: self.ports,
+        };
+        (mgmt_handle, self.mgmt)
+    }
+}
+
+/// Restricted handle used only by `run_management`.
+///
+/// Contains the link table and port map but not the management sender,
+/// preventing a self-referential keepalive on the management channel.
+struct MgmtHandle {
+    links: Arc<RwLock<BTreeMap<LinkKey, LinkEntry>>>,
+    ports: Arc<BTreeMap<String, Sender<Bytes>>>,
+}
+
+impl MgmtHandle {
+    /// Remove a link entry from the routing table.
+    fn remove_link(&self, key: &LinkKey) {
+        let mut table = self.links.write().expect("link table lock poisoned");
+        table.remove(key);
+    }
+
+    /// Build a full [`SwitchHandle`] for a link thread.
+    fn link_handle(&self, mgmt: &Sender<SwitchCommand>) -> SwitchHandle {
+        SwitchHandle {
+            links: Arc::clone(&self.links),
+            ports: Arc::clone(&self.ports),
+            mgmt: mgmt.clone(),
+        }
+    }
+}
+
+/// Run the switch management loop.
+///
+/// Handles link lifecycle: spawning new link threads on `NewLink`,
+/// cleaning up on `LinkDown`.  Runs until `Shutdown` is received or
+/// all command senders are dropped.
+///
+/// On `Shutdown`, drops the internal sender so the channel closes once
+/// all active link threads exit, then drains remaining `LinkDown`
+/// messages before joining threads.
+pub(crate) fn run_management(rx: crossbeam_channel::Receiver<SwitchCommand>, handle: SwitchHandle) {
+    // Decompose: management holds MgmtHandle (no sender); link threads
+    // get full SwitchHandles built from the sender.  After Shutdown the
+    // sender is dropped so the channel closes once link threads exit.
+    let (mgmt, tx) = handle.into_management();
+    let mut mgmt_tx = Some(tx);
+    let mut threads: BTreeMap<LinkKey, (String, std::thread::JoinHandle<()>)> = BTreeMap::new();
+
+    while let Ok(cmd) = rx.recv() {
+        match cmd {
+            SwitchCommand::NewLink {
+                key,
+                port,
+                frame_rx,
+                link_params,
+            } => {
+                // After Shutdown, reject late arrivals.
+                let Some(ref tx) = mgmt_tx else {
+                    tracing::warn!("NewLink after Shutdown -- ignoring");
+                    mgmt.remove_link(&key);
+                    continue;
+                };
+                let switch = mgmt.link_handle(tx);
+                let port_name = port.clone();
+                let thread_name = format!("link-{}-{}", key.0, key.1);
+                match std::thread::Builder::new()
+                    .name(thread_name)
+                    .spawn(move || {
+                        let mut lt = crate::link_thread::LinkThread::new(
+                            key,
+                            port,
+                            frame_rx,
+                            link_params,
+                            switch,
+                        );
+                        lt.run();
+                    }) {
+                    Ok(jh) => {
+                        tracing::info!(
+                            port = %port_name, remote = %key.0, local = %key.1,
+                            "link thread spawned"
+                        );
+                        threads.insert(key, (port_name, jh));
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, "failed to spawn link thread");
+                        mgmt.remove_link(&key);
+                    }
+                }
+            }
+            SwitchCommand::LinkDown { key } => {
+                mgmt.remove_link(&key);
+                if let Some((port_name, jh)) = threads.remove(&key) {
+                    let _ = jh.join();
+                    tracing::info!(
+                        port = %port_name, remote = %key.0, local = %key.1,
+                        "link thread joined"
+                    );
+                    crate::metrics::record_link_torn_down(&port_name);
+                }
+            }
+            SwitchCommand::Shutdown => {
+                tracing::info!("management shutdown requested");
+                // Drop our sender so the channel closes once all link
+                // threads finish and drop their senders.
+                mgmt_tx = None;
+            }
+        }
+    }
+
+    // All senders dropped -- join remaining threads.
+    for (key, (port_name, jh)) in threads {
+        let _ = jh.join();
+        tracing::info!(
+            port = %port_name, remote = %key.0, local = %key.1,
+            "link thread joined (shutdown)"
+        );
     }
 }
 
@@ -236,5 +369,147 @@ mod tests {
 
         // Transmit on unknown port should not panic (just logs).
         handle.transmit_on_port("nonexistent", Bytes::from_static(b"gone"));
+    }
+
+    // -- management thread --
+
+    fn test_link_params() -> LinkParams {
+        use protocol::ax25::VersionOverride;
+        use protocol::ax25::state::NegotiatedParams;
+        use std::time::Duration;
+
+        LinkParams {
+            params: NegotiatedParams::from_config(
+                4,
+                256,
+                Duration::from_millis(3000),
+                Duration::from_millis(500),
+                Duration::from_secs(180),
+                10,
+            ),
+            baud_rate: 1200,
+            kill_timeout: Duration::from_secs(600),
+            version_override: VersionOverride::Auto,
+        }
+    }
+
+    #[test]
+    fn management_new_link_spawns_thread() {
+        let (handle, mgmt_rx, port_rxs) = test_handle(&["vhf"]);
+        let vhf_rx = &port_rxs["vhf"];
+
+        let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+
+        // Create a placeholder link entry (as dispatch_to_link does).
+        let (link_tx, link_rx) = crossbeam_channel::bounded(64);
+        handle.insert_link(
+            key,
+            LinkEntry {
+                tx: link_tx.clone(),
+                port: "vhf".to_owned(),
+            },
+        );
+
+        // Send a SABM into the link channel before the thread spawns.
+        let sabm = Frame::command_u(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            protocol::ax25::frame::UnnumberedKind::Sabm,
+            protocol::ax25::Poll::Poll,
+        );
+        link_tx.send(sabm).unwrap();
+
+        // Run management in a background thread.
+        let mgmt_handle = handle.clone();
+        let mgmt_thread = std::thread::spawn(move || {
+            run_management(mgmt_rx, mgmt_handle);
+        });
+
+        // Send the NewLink command.
+        handle
+            .mgmt()
+            .send(SwitchCommand::NewLink {
+                key,
+                port: "vhf".to_owned(),
+                frame_rx: link_rx,
+                link_params: test_link_params(),
+            })
+            .unwrap();
+
+        // The spawned link thread should process the SABM and emit UA
+        // on the port channel.
+        let response_bytes = vhf_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("expected UA on port channel from spawned link thread");
+        let response = Frame::parse(&response_bytes).expect("valid AX.25 frame");
+        assert!(
+            matches!(
+                response.control(),
+                protocol::ax25::frame::ControlField::U {
+                    kind: protocol::ax25::frame::UnnumberedKind::Ua,
+                    ..
+                }
+            ),
+            "expected UA response, got {:?}",
+            response.control()
+        );
+
+        // Shut down: remove the link entry (drops the channel sender
+        // clone in the switch table), drop our link_tx, tell management
+        // to release its internal sender, then drop our handle.
+        // Once all frame senders are gone the link thread's frame_rx
+        // disconnects, causing it to exit and send LinkDown.
+        handle.remove_link(&key);
+        drop(link_tx);
+        handle.mgmt().send(SwitchCommand::Shutdown).unwrap();
+        drop(handle);
+        drop(port_rxs);
+        mgmt_thread
+            .join()
+            .expect("management thread should exit cleanly");
+    }
+
+    #[test]
+    fn management_link_down_removes_entry() {
+        let (handle, mgmt_rx, _port_rxs) = test_handle(&["vhf"]);
+
+        // Grab the link table Arc for post-join verification, without
+        // keeping a SwitchHandle (and its mgmt sender) alive.
+        let links = Arc::clone(&handle.links);
+
+        let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+
+        // Pre-insert a link entry so there is something to remove.
+        let (link_tx, _link_rx) = crossbeam_channel::unbounded();
+        handle.insert_link(
+            key,
+            LinkEntry {
+                tx: link_tx,
+                port: "vhf".to_owned(),
+            },
+        );
+        assert!(links.read().unwrap().contains_key(&key));
+
+        // Run management in a background thread.
+        let mgmt_handle = handle.clone();
+        let mgmt_thread = std::thread::spawn(move || {
+            run_management(mgmt_rx, mgmt_handle);
+        });
+
+        // Send LinkDown then Shutdown, drop all handles.
+        handle.mgmt().send(SwitchCommand::LinkDown { key }).unwrap();
+        handle.mgmt().send(SwitchCommand::Shutdown).unwrap();
+        drop(handle);
+        mgmt_thread
+            .join()
+            .expect("management thread should exit cleanly");
+
+        // The link entry should have been removed by the management loop.
+        let table = links.read().unwrap();
+        assert!(
+            !table.contains_key(&key),
+            "link entry should be removed after LinkDown"
+        );
+        assert!(table.is_empty());
     }
 }
