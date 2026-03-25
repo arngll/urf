@@ -15,10 +15,7 @@ use crate::station;
 /// Returns the matched station ID if the H bit was set, or `None` if
 /// no match (the frame should not be retransmitted by us).
 pub fn digipeat(frame: &mut Frame, our_ids: &[station::Id]) -> Option<station::Id> {
-    let next_hop = match frame.digipeaters.iter().position(|d| !d.c_or_h) {
-        Some(i) => i,
-        None => return None,
-    };
+    let next_hop = frame.digipeaters.iter().position(|d| !d.c_or_h)?;
     let id = frame.digipeaters[next_hop].id;
     if !our_ids.contains(&id) {
         return None;

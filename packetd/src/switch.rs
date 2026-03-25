@@ -131,6 +131,7 @@ impl Handle {
     }
 
     /// Insert a link entry into the routing table.
+    #[allow(dead_code)] // Used in tests; production uses get_or_insert_link.
     pub(crate) fn insert_link(&self, key: LinkKey, entry: LinkEntry) {
         let mut table = self.links.write().expect("link table lock poisoned");
         table.insert(key, entry);
@@ -157,6 +158,7 @@ impl Handle {
     }
 
     /// Remove a link entry from the routing table.
+    #[allow(dead_code)] // Used in tests; production uses MgmtHandle::remove_link.
     pub(crate) fn remove_link(&self, key: &LinkKey) {
         let mut table = self.links.write().expect("link table lock poisoned");
         table.remove(key);
@@ -176,6 +178,7 @@ impl Handle {
     }
 
     /// Look up a port's Mac by ID.
+    #[allow(dead_code)] // Public API; route_frame accesses ports directly.
     pub(crate) fn mac(&self, id: port::Id) -> Option<&Arc<port::Mac>> {
         self.ports.get(&id)
     }
@@ -219,17 +222,11 @@ impl Handle {
     /// digipeating).  Consecutive hops that belong to us are consumed
     /// without intermediate RF transmission.  The output port tracks
     /// to the last port whose identity matched a consumed hop.
-    fn route_ax25(
-        &self,
-        port_id: port::Id,
-        mut frame: protocol::ax25::Frame,
-    ) {
+    fn route_ax25(&self, port_id: port::Id, mut frame: protocol::ax25::Frame) {
         // Consume all consecutive hops that belong to any of our ports.
         let mut output_port = port_id;
         let mut digipeated = false;
-        while let Some(matched_id) =
-            protocol::ax25::digipeat::digipeat(&mut frame, &self.all_ids)
-        {
+        while let Some(matched_id) = protocol::ax25::digipeat::digipeat(&mut frame, &self.all_ids) {
             if let Some(&pid) = self.id_to_port.get(&matched_id) {
                 output_port = pid;
             }
@@ -246,12 +243,12 @@ impl Handle {
         }
 
         // Deliver if addressed to us and the path is fully traversed.
-        if let Some(dp) = dst_port {
-            if path_done {
-                let mac = &self.ports[&dp];
-                let key = (*frame.src_id(), mac.local_id());
-                self.dispatch_to_link(dp, mac, key, frame);
-            }
+        if let Some(dp) = dst_port
+            && path_done
+        {
+            let mac = &self.ports[&dp];
+            let key = (*frame.src_id(), mac.local_id());
+            self.dispatch_to_link(dp, mac, key, frame);
         }
     }
 
@@ -850,7 +847,8 @@ mod tests {
             vec![HamAddr::try_from_callsign(local).unwrap()],
             aliases.iter().map(|a| test_id(a)).collect(),
             NegotiatedParams::from_config(
-                4, 256,
+                4,
+                256,
                 Duration::from_millis(3000),
                 Duration::from_millis(500),
                 Duration::from_secs(180),
@@ -919,8 +917,14 @@ mod tests {
         let raw = frame.encode();
         handle.route_frame(VHF, &raw);
 
-        assert!(handle.has_no_links(), "no link for frame not addressed to us");
-        assert!(port_rx.try_recv().is_err(), "no transmit for non-digipeatable frame");
+        assert!(
+            handle.has_no_links(),
+            "no link for frame not addressed to us"
+        );
+        assert!(
+            port_rx.try_recv().is_err(),
+            "no transmit for non-digipeatable frame"
+        );
     }
 
     #[test]
@@ -978,8 +982,7 @@ mod tests {
         // Path: A→B(H=1)→us1→us2→C→us. We are NJ7P with aliases
         // RELAY and WIDE. Consecutive hops us1=RELAY, us2=WIDE should
         // both be marked without retransmitting between them.
-        let (handle, _mgmt_rx, port_rx) =
-            test_handle_with_digipeat("NJ7P", &["RELAY", "WIDE"]);
+        let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY", "WIDE"]);
 
         // B already repeated, RELAY and WIDE unrepeated, then OTHER.
         // Use parse/encode roundtrip to build the frame with mixed H-bits.
@@ -1013,7 +1016,13 @@ mod tests {
 
         // Pre-insert a link.
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        handle.insert_link(key, LinkEntry { tx: link_tx, port: VHF });
+        handle.insert_link(
+            key,
+            LinkEntry {
+                tx: link_tx,
+                port: VHF,
+            },
+        );
 
         // Send a frame for existing link.
         let frame = Frame::command_u(
@@ -1026,7 +1035,9 @@ mod tests {
         handle.route_frame(VHF, &raw);
 
         // Frame should arrive on existing link's channel.
-        let received = link_rx.try_recv().expect("frame should route to existing link");
+        let received = link_rx
+            .try_recv()
+            .expect("frame should route to existing link");
         assert_eq!(*received.dst_id(), test_id("NJ7P"));
     }
 

@@ -14,17 +14,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 
-use protocol::ax25::Frame;
 use protocol::ax25::state::NegotiatedParams;
 use protocol::hamaddr::HamAddr;
 use protocol::station;
-use protocol::{LinkFrame, classify};
 
 use crate::config::{Framing, Modulation, PortConfig};
 use crate::modem_adapter::{PortHandle, TransmitRequest};
-use crate::switch::{self, LinkEntry, LinkKey, LinkParams};
+use crate::switch;
 
 /// Opaque port identifier for internal routing.
 ///
@@ -273,7 +271,7 @@ impl Port {
             crossbeam_channel::select! {
                 recv(self.handle.rx) -> result => {
                     match result {
-                        Ok(frame) => self.handle_received_frame(&frame.payload),
+                        Ok(frame) => self.switch.route_frame(self.port_id, &frame.payload),
                         Err(_) => {
                             info!(port = %self.mac.name(), "modem channel disconnected");
                             break;
@@ -293,98 +291,6 @@ impl Port {
                 break;
             }
         }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Frame handling
-// ---------------------------------------------------------------------------
-
-impl Port {
-    fn handle_received_frame(&mut self, raw: &[u8]) {
-        crate::metrics::record_frame_received(self.mac.name());
-        match classify(raw) {
-            Ok(LinkFrame::Ax25(frame)) => self.dispatch_ax25(frame),
-            Ok(LinkFrame::Arngll(info, payload)) => {
-                self.dispatch_arngll(&info, &payload, raw);
-            }
-            Err(e) => {
-                debug!(port = %self.mac.name(), error = %e, "unrecognized frame");
-            }
-        }
-    }
-
-    fn dispatch_ax25(&self, frame: Frame) {
-        // Digipeat and bridge routing are the switch's job (Task 8).
-        // The port just dispatches frames addressed to us.
-        if self.frame_is_for_us(&frame) {
-            let key = (*frame.src_id(), self.mac.local_id());
-            self.dispatch_to_link(key, frame);
-        }
-    }
-
-    /// An AX.25 frame is "for us" if the destination matches our local ID.
-    fn frame_is_for_us(&self, frame: &Frame) -> bool {
-        *frame.dst_id() == self.mac.local_id()
-    }
-
-    fn dispatch_arngll(&mut self, info: &protocol::arngll::FrameInfo, payload: &[u8], raw: &[u8]) {
-        // 1. Relay check.
-        if let Some(relayed) = protocol::arngll::relay::relay(info, self.mac.hamaddrs()) {
-            self.transmit_to_modem(relayed.to_vec(payload).into());
-        }
-
-        // 2. MAC ack.
-        if let Some(ack) = protocol::arngll::relay::generate_ack(info, raw) {
-            self.transmit_to_modem(ack.to_vec(&[]).into());
-        }
-    }
-
-    /// Route a frame to the link thread for the given key, creating one
-    /// if none exists.
-    fn dispatch_to_link(&self, key: LinkKey, frame: Frame) {
-        // Fast path: existing link — read lock only, no allocation.
-        if let Some(tx) = self.switch.lookup_link(&key) {
-            if let Err(e) = tx.try_send(frame) {
-                warn!(port = %self.mac.name(), error = %e, "link channel full or disconnected");
-            }
-            return;
-        }
-
-        // Slow path: new link — allocate channel, atomic insert.
-        let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        let entry = LinkEntry {
-            tx: link_tx.clone(),
-            port: self.port_id,
-        };
-
-        if let Some(existing_tx) = self.switch.get_or_insert_link(key, entry) {
-            // Lost the insert race — another port created it first.
-            if let Err(e) = existing_tx.try_send(frame) {
-                warn!(port = %self.mac.name(), error = %e, "link channel full or disconnected");
-            }
-            return;
-        }
-
-        // We inserted a new placeholder — queue the initial frame
-        // and request link thread creation.
-        let _ = link_tx.try_send(frame);
-
-        let version_override = self
-            .mac
-            .peer_overrides()
-            .get(&key.0)
-            .copied()
-            .unwrap_or(protocol::ax25::VersionOverride::Auto);
-
-        let link_params = LinkParams {
-            params: self.mac.default_params().clone(),
-            baud_rate: self.mac.baud_rate(),
-            kill_timeout: self.mac.kill_timeout(),
-            version_override,
-        };
-        self.switch
-            .request_new_link(key, self.port_id, link_rx, link_params);
     }
 
     /// Wrap raw bytes in a TransmitRequest and send to the modem.
@@ -564,6 +470,7 @@ mod tests {
 
     /// Holds channel endpoints that must stay alive for the port to work.
     /// Dropping this struct cleanly disconnects both channels.
+    #[allow(dead_code)] // Fields kept alive for channel lifetime.
     struct TestChannels {
         _in_tx: crossbeam_channel::Sender<crate::modem::Frame>,
         out_rx: tokio::sync::mpsc::Receiver<TransmitRequest>,
@@ -627,45 +534,6 @@ mod tests {
                 _mgmt_rx: mgmt_rx,
             },
         )
-    }
-
-    // -- frame_is_for_us --
-
-    #[test]
-    fn frame_for_us_matching_dst() {
-        let (port, _ch) = test_port_channels();
-        let frame = Frame::command_u(
-            test_id("VK3XX-1"),
-            test_id("N7LEM"),
-            UnnumberedKind::Sabm,
-            protocol::ax25::Poll::Poll,
-        );
-        assert!(port.frame_is_for_us(&frame));
-    }
-
-    #[test]
-    fn frame_not_for_us_different_dst() {
-        let (port, _ch) = test_port_channels();
-        let frame = Frame::command_u(
-            test_id("OTHER"),
-            test_id("N7LEM"),
-            UnnumberedKind::Sabm,
-            protocol::ax25::Poll::Poll,
-        );
-        assert!(!port.frame_is_for_us(&frame));
-    }
-
-    #[test]
-    fn frame_not_for_us_alias_only() {
-        // Digipeat alias should NOT count as "for us" in direct addressing.
-        let (port, _ch) = test_port_channels();
-        let frame = Frame::command_u(
-            test_id("RELAY"),
-            test_id("N7LEM"),
-            UnnumberedKind::Sabm,
-            protocol::ax25::Poll::Poll,
-        );
-        assert!(!port.frame_is_for_us(&frame));
     }
 
     // -- modulation/framing mapping --
@@ -737,95 +605,6 @@ mod tests {
         assert_eq!(port.mac.local_id(), test_id("VK3XX"));
     }
 
-    // -- frame dispatch --
-
-    #[test]
-    fn frame_not_for_us_produces_nothing() {
-        let (port, mut ch) = test_port_channels();
-
-        // Frame addressed to someone else.
-        let frame = Frame::command_u(
-            test_id("OTHER"),
-            test_id("N7LEM"),
-            UnnumberedKind::Sabm,
-            protocol::ax25::Poll::Poll,
-        );
-        port.dispatch_ax25(frame);
-
-        assert!(
-            ch.out_rx.try_recv().is_err(),
-            "no transmission for frame not addressed to us"
-        );
-        assert!(
-            ch.switch.has_no_links(),
-            "no link created for frame not for us"
-        );
-    }
-
-    #[test]
-    fn raw_ax25_sabm_classifies_and_dispatches() {
-        let (mut port, ch) = test_port_channels();
-
-        // Encode a SABM frame to raw bytes.
-        let sabm = Frame::command_u(
-            test_id("VK3XX-1"),
-            test_id("N7LEM"),
-            UnnumberedKind::Sabm,
-            protocol::ax25::Poll::Poll,
-        );
-        let raw = sabm.encode();
-
-        // Feed raw bytes -- should classify as AX.25 and dispatch via switch.
-        port.handle_received_frame(&raw);
-
-        // A link entry should now exist in the switch.
-        let key: LinkKey = (test_id("N7LEM"), test_id("VK3XX-1"));
-        assert!(
-            ch.switch.lookup_link(&key).is_some(),
-            "link entry should be created in switch"
-        );
-    }
-
-    #[test]
-    fn raw_unrecognized_bytes_ignored() {
-        let (mut port, mut ch) = test_port_channels();
-
-        // Garbage bytes -- should not panic or produce output.
-        port.handle_received_frame(&[0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
-
-        assert!(ch.out_rx.try_recv().is_err());
-    }
-
-    // -- ARNGLL dispatch --
-
-    #[test]
-    fn arngll_relay_produces_relayed_frame() {
-        let (mut port, mut ch) = test_port_channels();
-
-        // Build an ARNGLL data frame with relay = our hamaddr, direction Inbound.
-        let raw = build_arngll_relay_frame("VK3XX");
-
-        port.handle_received_frame(&raw);
-
-        // Should produce a relayed frame (direction flipped to Outbound).
-        let req = ch.out_rx.try_recv().expect("expected relayed frame");
-        assert!(!req.payload.is_empty());
-    }
-
-    #[test]
-    fn arngll_no_relay_when_not_our_address() {
-        let (mut port, mut ch) = test_port_channels();
-
-        let raw = build_arngll_relay_frame("OTHER");
-
-        port.handle_received_frame(&raw);
-
-        assert!(
-            ch.out_rx.try_recv().is_err(),
-            "no relay when address doesn't match"
-        );
-    }
-
     // -- run loop integration --
 
     #[test]
@@ -834,7 +613,6 @@ mod tests {
         let (out_tx, _out_rx) = tokio::sync::mpsc::channel(16);
         let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
-        let switch = switch::Handle::new(Arc::new(BTreeMap::new()), mgmt_tx);
 
         let config = PortConfig {
             name: "run-test".into(),
@@ -856,6 +634,11 @@ mod tests {
             port_tx,
         ));
 
+        // Register the Mac in the switch so route_frame can find it.
+        let mut ports = BTreeMap::new();
+        ports.insert(Id(0), Arc::clone(&mac));
+        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
+
         let switch_port = SwitchPort {
             switch: switch.clone(),
             port_rx,
@@ -873,7 +656,7 @@ mod tests {
         );
 
         // Send a SABM frame via the inbound channel, then drop to trigger shutdown.
-        let sabm = Frame::command_u(
+        let sabm = protocol::ax25::Frame::command_u(
             test_id("VK3XX-1"),
             test_id("N7LEM"),
             UnnumberedKind::Sabm,
@@ -896,7 +679,7 @@ mod tests {
         port.run();
 
         // A link entry should have been created in the switch.
-        let key: LinkKey = (test_id("N7LEM"), test_id("VK3XX-1"));
+        let key: switch::LinkKey = (test_id("N7LEM"), test_id("VK3XX-1"));
         assert!(
             switch.lookup_link(&key).is_some(),
             "link entry should be created via run loop"
@@ -908,18 +691,5 @@ mod tests {
             matches!(cmd, switch::Command::NewLink { .. }),
             "expected NewLink command"
         );
-    }
-
-    fn build_arngll_relay_frame(relay_call: &str) -> Vec<u8> {
-        use protocol::arngll::{Direction, FrameInfo};
-        FrameInfo::data(
-            HamAddr::try_from_callsign("X1X").unwrap(),
-            HamAddr::try_from_callsign("N7LEM").unwrap(),
-            Some((
-                HamAddr::try_from_callsign(relay_call).unwrap(),
-                Direction::Inbound,
-            )),
-        )
-        .to_vec(b"test")
     }
 }
