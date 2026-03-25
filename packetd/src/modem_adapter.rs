@@ -68,7 +68,7 @@ pub(crate) struct TransmitRequest {
     /// Framing to use.
     pub(crate) framing: i32,
     /// Raw frame bytes.
-    pub(crate) payload: Vec<u8>,
+    pub(crate) payload: bytes::Bytes,
 }
 
 /// Handle to the running modem adapter.
@@ -236,7 +236,7 @@ async fn transmit_loop(
             channel: channel_name.clone(),
             modulation: req.modulation,
             framing: req.framing,
-            payload: req.payload,
+            payload: req.payload.to_vec(),
         };
 
         match client.transmit(grpc_req).await {
@@ -386,11 +386,11 @@ mod tests {
         let req = TransmitRequest {
             modulation: 1,
             framing: 2,
-            payload: vec![0xDE, 0xAD],
+            payload: bytes::Bytes::from_static(&[0xDE, 0xAD]),
         };
         assert_eq!(req.modulation, 1);
         assert_eq!(req.framing, 2);
-        assert_eq!(req.payload, [0xDE, 0xAD]);
+        assert_eq!(&req.payload[..], &[0xDE, 0xAD]);
     }
 
     #[test]

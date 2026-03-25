@@ -274,7 +274,7 @@ impl Port {
         let req = TransmitRequest {
             modulation: self.modulation,
             framing: self.framing,
-            payload: bytes.to_vec(),
+            payload: bytes,
         };
         if let Err(e) = self.handle.tx.try_send(req) {
             warn!(port = %self.name, error = %e, "modem transmit channel full or disconnected");
