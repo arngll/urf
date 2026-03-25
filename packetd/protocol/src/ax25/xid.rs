@@ -12,7 +12,7 @@
 use std::time::Duration;
 
 use super::Modulus;
-use super::state::{NegotiatedParams, RejectMode};
+use super::state::{NegotiatedParams, RejectMode, WindowSize};
 
 // Wire format constants.
 const FORMAT_IDENTIFIER: u8 = 0x82; // ISO 8885
@@ -106,7 +106,7 @@ impl XidParams {
             classes,
             hdlc_options: hdlc,
             i_field_length_rx: params.max_info_len,
-            window_size_rx: params.window_size,
+            window_size_rx: params.window_size.get(),
             ack_timer_ms: params.ack_timeout.as_millis() as u32,
             retries: params.max_retries,
         }
@@ -244,10 +244,14 @@ impl XidParams {
         };
 
         let max_window = modulus.max_window();
+        let raw_window = self.window_size_rx.min(peer.window_size_rx).min(max_window);
+        // Clamp to 1 if both peers advertised 0 (defensive).
+        let window_size = WindowSize::new(raw_window, modulus)
+            .unwrap_or_else(|| WindowSize::new(1, modulus).unwrap());
 
         NegotiatedParams {
             modulus,
-            window_size: self.window_size_rx.min(peer.window_size_rx).min(max_window),
+            window_size,
             max_info_len: self.i_field_length_rx.min(peer.i_field_length_rx),
             ack_timeout: Duration::from_millis(self.ack_timer_ms.max(peer.ack_timer_ms) as u64),
             resp_delay: Duration::from_millis(500),
@@ -267,7 +271,7 @@ mod tests {
     fn v22_params() -> XidParams {
         XidParams::from_params(&NegotiatedParams {
             modulus: Modulus::Mod128,
-            window_size: 7,
+            window_size: WindowSize::new(7, Modulus::Mod128).unwrap(),
             max_info_len: 256,
             ack_timeout: Duration::from_millis(3000),
             resp_delay: Duration::from_millis(500),
@@ -346,7 +350,7 @@ mod tests {
             ..v22_params()
         };
         let result = ours.negotiate(&theirs);
-        assert_eq!(result.window_size, 2);
+        assert_eq!(result.window_size.get(), 2);
     }
 
     #[test]

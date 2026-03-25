@@ -10,7 +10,7 @@ use bytes::Bytes;
 use proptest::prelude::*;
 
 use super::frame::{Frame, Modulus, Seq, SupervisoryKind};
-use super::state::{Connected, LinkContext, NegotiatedParams, RejectMode};
+use super::state::{Connected, LinkContext, NegotiatedParams, RejectMode, WindowSize};
 use super::{Final, Pid, Poll};
 use crate::station;
 
@@ -157,7 +157,7 @@ proptest! {
         events in prop::collection::vec(protocol_event_strategy(), 1..30)
     ) {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, 4);
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, WindowSize::new(4, Modulus::Mod8).unwrap());
         check_all_invariants(&conn, "init");
 
         for (i, event) in events.iter().enumerate() {
@@ -172,7 +172,7 @@ proptest! {
         ack_nr in 0u8..5,
     ) {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, 4);
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, WindowSize::new(4, Modulus::Mod8).unwrap());
 
         for _ in 0..send_count {
             let _ = conn.on_data_request(&ctx, Bytes::from_static(b"x"));
@@ -196,7 +196,7 @@ proptest! {
         consumes in 0u8..8,
     ) {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, 4);
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, WindowSize::new(4, Modulus::Mod8).unwrap());
 
         for &ns in &inserts {
             if let Some(ns_seq) = Seq::new(ns, Modulus::Mod8) {
