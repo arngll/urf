@@ -41,6 +41,83 @@ impl std::fmt::Display for Id {
     }
 }
 
+/// The port's typed face to upper layers.
+///
+/// Holds immutable port identity, configuration, and a hidden transmit
+/// channel.  The switch holds `Arc<Mac>` per port — upper layers call
+/// methods on Mac rather than sending on channels directly.
+#[allow(dead_code)] // Wired into switch in ukza-y3s.5.
+pub(crate) struct Mac {
+    /// Human-readable port name (from config, for logging).
+    name: String,
+    /// Our AX.25 station ID on this port.
+    local_id: station::Id,
+    /// Our ARNGLL addresses.
+    hamaddrs: Vec<HamAddr>,
+    /// Digipeat aliases for this port.
+    digipeat_ids: Vec<station::Id>,
+    /// Default negotiated params for new links.
+    default_params: NegotiatedParams,
+    /// Physical link baud rate.
+    baud_rate: u32,
+    /// Kill timer duration for new links.
+    kill_timeout: Duration,
+    /// Per-peer version overrides.
+    peer_overrides: BTreeMap<station::Id, protocol::ax25::VersionOverride>,
+    /// Transmit channel (hidden — use [`Mac::transmit`]).
+    tx: crossbeam_channel::Sender<Bytes>,
+}
+
+#[allow(dead_code)] // Wired into switch/link in ukza-y3s.5 and ukza-y3s.6.
+impl Mac {
+    /// Transmit raw bytes on this port.
+    pub(crate) fn transmit(&self, bytes: Bytes) {
+        if let Err(e) = self.tx.try_send(bytes) {
+            tracing::warn!(port = %self.name, "port transmit channel full: {e}");
+        }
+    }
+
+    /// Human-readable port name.
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Our AX.25 station ID on this port.
+    pub(crate) fn local_id(&self) -> station::Id {
+        self.local_id
+    }
+
+    /// Our ARNGLL addresses.
+    pub(crate) fn hamaddrs(&self) -> &[HamAddr] {
+        &self.hamaddrs
+    }
+
+    /// Digipeat aliases for this port.
+    pub(crate) fn digipeat_ids(&self) -> &[station::Id] {
+        &self.digipeat_ids
+    }
+
+    /// Default negotiated params for new links.
+    pub(crate) fn default_params(&self) -> &NegotiatedParams {
+        &self.default_params
+    }
+
+    /// Physical link baud rate.
+    pub(crate) fn baud_rate(&self) -> u32 {
+        self.baud_rate
+    }
+
+    /// Kill timer duration.
+    pub(crate) fn kill_timeout(&self) -> Duration {
+        self.kill_timeout
+    }
+
+    /// Per-peer version overrides.
+    pub(crate) fn peer_overrides(&self) -> &BTreeMap<station::Id, protocol::ax25::VersionOverride> {
+        &self.peer_overrides
+    }
+}
+
 /// Port-side connection to the switch: the shared routing table and
 /// a channel for receiving frames from link threads to transmit.
 pub(crate) struct SwitchPort {
@@ -333,6 +410,75 @@ mod tests {
 
     fn test_id(s: &str) -> station::Id {
         station::Id::try_from(s).unwrap()
+    }
+
+    // -- port::Mac --
+
+    fn test_mac() -> (Mac, crossbeam_channel::Receiver<Bytes>) {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let mac = Mac {
+            name: "vhf".into(),
+            local_id: test_id("VK3XX-1"),
+            hamaddrs: vec![HamAddr::try_from_callsign("VK3XX").unwrap()],
+            digipeat_ids: vec![test_id("RELAY")],
+            default_params: NegotiatedParams::from_config(
+                7,
+                256,
+                Duration::from_millis(3000),
+                Duration::from_millis(500),
+                Duration::from_secs(180),
+                10,
+            ),
+            baud_rate: 1200,
+            kill_timeout: Duration::from_secs(600),
+            peer_overrides: BTreeMap::new(),
+            tx,
+        };
+        (mac, rx)
+    }
+
+    #[test]
+    fn mac_accessors() {
+        let (mac, _rx) = test_mac();
+        assert_eq!(mac.name(), "vhf");
+        assert_eq!(mac.local_id(), test_id("VK3XX-1"));
+        assert_eq!(mac.hamaddrs(), &[HamAddr::try_from_callsign("VK3XX").unwrap()]);
+        assert_eq!(mac.digipeat_ids(), &[test_id("RELAY")]);
+        assert_eq!(mac.baud_rate(), 1200);
+        assert_eq!(mac.kill_timeout(), Duration::from_secs(600));
+        assert!(mac.peer_overrides().is_empty());
+    }
+
+    #[test]
+    fn mac_transmit_sends_on_channel() {
+        let (mac, rx) = test_mac();
+        mac.transmit(Bytes::from_static(b"test-frame"));
+        let received = rx.try_recv().expect("expected bytes on channel");
+        assert_eq!(&received[..], b"test-frame");
+    }
+
+    #[test]
+    fn mac_transmit_full_channel_does_not_panic() {
+        let (tx, _rx) = crossbeam_channel::bounded(0); // zero-capacity
+        let mac = Mac {
+            name: "full".into(),
+            local_id: test_id("VK3XX"),
+            hamaddrs: vec![],
+            digipeat_ids: vec![],
+            default_params: NegotiatedParams::from_config(
+                7, 256,
+                Duration::from_millis(3000),
+                Duration::from_millis(500),
+                Duration::from_secs(180),
+                10,
+            ),
+            baud_rate: 1200,
+            kill_timeout: Duration::ZERO,
+            peer_overrides: BTreeMap::new(),
+            tx,
+        };
+        // Should log a warning, not panic.
+        mac.transmit(Bytes::from_static(b"dropped"));
     }
 
     /// Holds channel endpoints that must stay alive for the port to work.
