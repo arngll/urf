@@ -12,6 +12,10 @@ pub mod state;
 pub mod timer;
 #[allow(dead_code)] // Callers arrive with state machine XID integration.
 pub mod xid;
+
+#[cfg(test)]
+mod proptest_connected;
+
 pub use frame::{
     CommandResponse, ControlDecodeError, ControlField, Error, Final, Frame, Modulus, Pid, Poll,
     PollFinal, Seq, SupervisoryKind, UnnumberedKind,

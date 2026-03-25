@@ -1,0 +1,230 @@
+//! Property-based tests for the AX.25 connected-mode state machine.
+//!
+//! Each invariant corresponds to a safety property in the TLA+ model
+//! (`docs/formal/ax25_connected.tla`).  Random event sequences exercise
+//! the state machine and check invariants after every transition.
+
+#![cfg(test)]
+
+use bytes::Bytes;
+use proptest::prelude::*;
+
+use super::frame::{Frame, Modulus, Seq, SupervisoryKind};
+use super::state::{Connected, LinkContext, NegotiatedParams, RejectMode};
+use super::{Final, Pid, Poll};
+use crate::station;
+
+fn test_id(call: &str) -> station::Id {
+    station::Id::try_from(call).unwrap()
+}
+
+fn test_ctx() -> LinkContext {
+    LinkContext::new(
+        test_id("NJ7P"),
+        test_id("N7LEM"),
+        NegotiatedParams::v2_0_defaults(),
+        1200,
+    )
+}
+
+/// Protocol events we can generate for property testing.
+#[derive(Debug, Clone)]
+enum ProtocolEvent {
+    SendData,
+    PeerRr(u8),
+    PeerIFrame(u8),
+    SessionConsume,
+}
+
+fn protocol_event_strategy() -> impl Strategy<Value = ProtocolEvent> {
+    prop_oneof![
+        Just(ProtocolEvent::SendData),
+        (0u8..8).prop_map(ProtocolEvent::PeerRr),
+        (0u8..8).prop_map(ProtocolEvent::PeerIFrame),
+        Just(ProtocolEvent::SessionConsume),
+    ]
+}
+
+fn apply_event(conn: &mut Connected, ctx: &LinkContext, event: &ProtocolEvent) {
+    match event {
+        ProtocolEvent::SendData => {
+            let _ = conn.on_data_request(ctx, Bytes::from_static(b"x"));
+        }
+        ProtocolEvent::PeerRr(nr) => {
+            let Some(nr_seq) = Seq::new(*nr, Modulus::Mod8) else {
+                return;
+            };
+            if !nr_seq.in_window(conn.va, conn.vs) {
+                return;
+            }
+            let frame = Frame::response_s(
+                test_id("NJ7P"),
+                test_id("N7LEM"),
+                SupervisoryKind::Rr,
+                nr_seq,
+                Final::NotFinal,
+            );
+            conn.on_s_frame(ctx, &frame);
+        }
+        ProtocolEvent::PeerIFrame(ns) => {
+            let Some(ns_seq) = Seq::new(*ns, Modulus::Mod8) else {
+                return;
+            };
+            let frame = Frame::command_i(
+                test_id("NJ7P"),
+                test_id("N7LEM"),
+                ns_seq,
+                Seq::zero(Modulus::Mod8),
+                Poll::NoPoll,
+                Pid::NoLayer3,
+                b"data",
+            );
+            conn.on_i_frame(ctx, &frame);
+        }
+        ProtocolEvent::SessionConsume => {
+            // Model what take_data will do: consume + clear own_busy
+            // when the window is no longer at full extent.
+            if conn.recv_window.take_next().is_some() && conn.own_busy {
+                if !conn.recv_window.is_full() {
+                    conn.own_busy = false;
+                }
+            }
+        }
+    }
+}
+
+/// TLA+ invariant: PendingCountMatchesWindow
+fn pending_count_matches_window(conn: &Connected) {
+    let outstanding = conn.vs.distance_from(conn.va) as usize;
+    assert_eq!(
+        outstanding,
+        conn.pending_iframes.len(),
+        "PendingCountMatchesWindow: vs={} va={} outstanding={} pending={}",
+        conn.vs.value(),
+        conn.va.value(),
+        outstanding,
+        conn.pending_iframes.len()
+    );
+}
+
+/// TLA+ invariant: SendWindowBounded
+fn send_window_bounded(conn: &Connected) {
+    let outstanding = conn.vs.distance_from(conn.va) as usize;
+    assert!(
+        outstanding <= 4,
+        "SendWindowBounded: outstanding={outstanding}"
+    );
+}
+
+/// TLA+ invariant: RecvWindowBounded
+fn recv_window_bounded(conn: &Connected) {
+    let extent = conn
+        .recv_window
+        .high()
+        .distance_from(conn.recv_window.low()) as usize;
+    assert!(
+        extent <= conn.recv_window.capacity(),
+        "RecvWindowBounded: extent={extent} capacity={}",
+        conn.recv_window.capacity()
+    );
+}
+
+/// TLA+ invariant: BusyOnlyWhenFull
+fn busy_only_when_full(conn: &Connected) {
+    if conn.own_busy {
+        assert!(
+            conn.recv_window.is_full(),
+            "BusyOnlyWhenFull: own_busy but not full"
+        );
+    }
+}
+
+/// TLA+ invariant: EmptyImpliesClear
+fn empty_implies_clear(conn: &Connected) {
+    if conn.recv_window.low() == conn.recv_window.high() {
+        assert!(
+            !conn.recv_window.has_gap(),
+            "EmptyImpliesClear: window empty but has_gap is true"
+        );
+    }
+}
+
+fn check_all_invariants(conn: &Connected, label: &str) {
+    pending_count_matches_window(conn);
+    send_window_bounded(conn);
+    recv_window_bounded(conn);
+    busy_only_when_full(conn);
+    empty_implies_clear(conn);
+}
+
+proptest! {
+    #[test]
+    fn random_events_preserve_invariants(
+        events in prop::collection::vec(protocol_event_strategy(), 1..30)
+    ) {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, 4);
+        check_all_invariants(&conn, "init");
+
+        for (i, event) in events.iter().enumerate() {
+            apply_event(&mut conn, &ctx, event);
+            check_all_invariants(&conn, &format!("event {i}: {event:?}"));
+        }
+    }
+
+    #[test]
+    fn send_ack_preserves_pending_count(
+        send_count in 1u8..5,
+        ack_nr in 0u8..5,
+    ) {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, 4);
+
+        for _ in 0..send_count {
+            let _ = conn.on_data_request(&ctx, Bytes::from_static(b"x"));
+        }
+
+        let nr = Seq::new(ack_nr.min(conn.vs.value()), Modulus::Mod8).unwrap();
+        if nr.in_window(conn.va, conn.vs) {
+            let frame = Frame::response_s(
+                test_id("NJ7P"), test_id("N7LEM"),
+                SupervisoryKind::Rr, nr, Final::NotFinal,
+            );
+            conn.on_s_frame(&ctx, &frame);
+        }
+
+        check_all_invariants(&conn, "after send+ack");
+    }
+
+    #[test]
+    fn recv_insert_consume_bounded(
+        inserts in prop::collection::vec(0u8..8, 1..8),
+        consumes in 0u8..8,
+    ) {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, 4);
+
+        for &ns in &inserts {
+            if let Some(ns_seq) = Seq::new(ns, Modulus::Mod8) {
+                let frame = Frame::command_i(
+                    test_id("NJ7P"), test_id("N7LEM"),
+                    ns_seq, Seq::zero(Modulus::Mod8),
+                    Poll::NoPoll, Pid::NoLayer3, b"d",
+                );
+                conn.on_i_frame(&ctx, &frame);
+            }
+        }
+
+        check_all_invariants(&conn, "after inserts");
+
+        for _ in 0..consumes {
+            if conn.recv_window.take_next().is_some() && conn.own_busy {
+                if !conn.recv_window.is_full() {
+                    conn.own_busy = false;
+                }
+            }
+        }
+
+        check_all_invariants(&conn, "after consumes");
+    }
+}

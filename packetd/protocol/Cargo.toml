@@ -12,3 +12,4 @@ bitfield-struct = "0.12"
 winnow = "0.6"
 
 [dev-dependencies]
+proptest = "1.11.0"
