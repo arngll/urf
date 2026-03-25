@@ -126,14 +126,14 @@ impl Handle {
     /// Acquires a read lock, clones the sender, and releases the lock
     /// before returning -- callers never hold the lock while sending.
     pub(crate) fn lookup_link(&self, key: &LinkKey) -> Option<Sender<protocol::ax25::Frame>> {
-        let table = self.links.read().expect("link table lock poisoned");
+        let table = self.links.read().unwrap_or_else(|e| e.into_inner());
         table.get(key).map(|entry| entry.tx.clone())
     }
 
     /// Insert a link entry into the routing table.
     #[allow(dead_code)] // Used in tests; production uses get_or_insert_link.
     pub(crate) fn insert_link(&self, key: LinkKey, entry: LinkEntry) {
-        let mut table = self.links.write().expect("link table lock poisoned");
+        let mut table = self.links.write().unwrap_or_else(|e| e.into_inner());
         table.insert(key, entry);
     }
 
@@ -147,7 +147,7 @@ impl Handle {
         key: LinkKey,
         entry: LinkEntry,
     ) -> Option<Sender<protocol::ax25::Frame>> {
-        let mut table = self.links.write().expect("link table lock poisoned");
+        let mut table = self.links.write().unwrap_or_else(|e| e.into_inner());
         match table.entry(key) {
             std::collections::btree_map::Entry::Occupied(e) => Some(e.get().tx.clone()),
             std::collections::btree_map::Entry::Vacant(e) => {
@@ -160,7 +160,7 @@ impl Handle {
     /// Remove a link entry from the routing table.
     #[allow(dead_code)] // Used in tests; production uses MgmtHandle::remove_link.
     pub(crate) fn remove_link(&self, key: &LinkKey) {
-        let mut table = self.links.write().expect("link table lock poisoned");
+        let mut table = self.links.write().unwrap_or_else(|e| e.into_inner());
         table.remove(key);
     }
 
@@ -186,7 +186,7 @@ impl Handle {
     /// Returns `true` if the link table is empty.
     #[allow(dead_code)] // Used in tests.
     pub(crate) fn has_no_links(&self) -> bool {
-        let table = self.links.read().expect("link table lock poisoned");
+        let table = self.links.read().unwrap_or_else(|e| e.into_inner());
         table.is_empty()
     }
 
@@ -390,7 +390,7 @@ struct MgmtHandle {
 impl MgmtHandle {
     /// Remove a link entry from the routing table.
     fn remove_link(&self, key: &LinkKey) {
-        let mut table = self.links.write().expect("link table lock poisoned");
+        let mut table = self.links.write().unwrap_or_else(|e| e.into_inner());
         table.remove(key);
     }
 
@@ -847,6 +847,38 @@ mod tests {
             "link entry should be removed after LinkDown"
         );
         assert!(table.is_empty());
+    }
+
+    // -- poison resilience --
+
+    #[test]
+    fn handle_survives_poisoned_link_table() {
+        let (handle, _mgmt_rx, _port_rxs) = test_handle(&["vhf"]);
+        let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+
+        // Poison the RwLock by panicking while holding a write guard.
+        let links = Arc::clone(&handle.links);
+        let _ = std::thread::spawn(move || {
+            let _guard = links.write().unwrap();
+            panic!("poisoning the lock");
+        })
+        .join();
+
+        // All operations should still work — poison cleared, not cascaded.
+        assert!(handle.lookup_link(&key).is_none());
+        assert!(handle.has_no_links());
+
+        let (link_tx, _link_rx) = crossbeam_channel::unbounded();
+        handle.insert_link(
+            key,
+            LinkEntry {
+                tx: link_tx,
+                port: VHF,
+            },
+        );
+        assert!(handle.lookup_link(&key).is_some());
+        handle.remove_link(&key);
+        assert!(handle.has_no_links());
     }
 
     // -- link guard --
