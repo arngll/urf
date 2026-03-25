@@ -78,7 +78,6 @@ fn main() -> anyhow::Result<()> {
 
     // Build Mac per port.  The port owns the Mac (MAC sublayer between
     // PHY and upper layers); the switch holds a shared reference.
-    let mut macs: BTreeMap<port::Id, Arc<port::Mac>> = BTreeMap::new();
     let mut port_state: BTreeMap<
         String,
         (
@@ -97,13 +96,17 @@ fn main() -> anyhow::Result<()> {
             config.peers.clone(),
             tx,
         ));
-        macs.insert(port_id, Arc::clone(&mac));
         port_state.insert(name.clone(), (port_id, mac, rx));
     }
 
     // Management channel for switch commands (NewLink, LinkDown).
+    // Derive the switch's port map from port_state (single source of truth).
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
-    let switch = switch::Handle::new(Arc::new(macs), mgmt_tx);
+    let switch_ports: BTreeMap<port::Id, Arc<port::Mac>> = port_state
+        .values()
+        .map(|(id, mac, _)| (*id, Arc::clone(mac)))
+        .collect();
+    let switch = switch::Handle::new(Arc::new(switch_ports), mgmt_tx);
 
     // Spawn the switch management thread.
     let mgmt_switch = switch.clone();

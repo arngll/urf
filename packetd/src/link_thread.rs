@@ -26,7 +26,7 @@ pub(crate) struct LinkThread {
     key: LinkKey,
     /// Port identifier for transmit routing through the switch.
     port_id: crate::port::Id,
-    /// Cached port name for logging.
+    /// Port name cached at construction to avoid Arc lookup on every log.
     port_name: String,
     /// AX.25 link state machine.
     link: Link,
@@ -420,43 +420,30 @@ mod tests {
         station::Id::try_from(call).unwrap()
     }
 
-    /// Build a LinkThread with a "vhf" port and return the frame_tx sender
-    /// plus the port's receive channel (where transmitted bytes appear).
-    fn test_link_thread() -> (
-        LinkThread,
-        crossbeam_channel::Sender<Frame>,
-        crossbeam_channel::Receiver<Bytes>,
-        crossbeam_channel::Receiver<switch::Command>,
-    ) {
-        let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
-        let (port_tx, port_rx) = crossbeam_channel::unbounded();
-        let mut ports = BTreeMap::new();
-        ports.insert(
-            port::Id(0),
-            Arc::new(port::Mac::new(
-                "vhf".into(),
-                test_id("NJ7P"),
-                vec![HamAddr::try_from_callsign("NJ7P").unwrap()],
-                vec![],
-                NegotiatedParams::from_config(
-                    4,
-                    256,
-                    Duration::from_millis(3000),
-                    Duration::from_millis(500),
-                    Duration::from_secs(180),
-                    10,
-                ),
-                1200,
-                Duration::from_secs(600),
-                BTreeMap::new(),
-                port_tx,
-            )),
-        );
-        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
-        let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
-        let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+    /// Build a test Mac with a "vhf" port and its transmit channel.
+    fn test_mac(tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
+        Arc::new(port::Mac::new(
+            "vhf".into(),
+            test_id("NJ7P"),
+            vec![HamAddr::try_from_callsign("NJ7P").unwrap()],
+            vec![],
+            NegotiatedParams::from_config(
+                4,
+                256,
+                Duration::from_millis(3000),
+                Duration::from_millis(500),
+                Duration::from_secs(180),
+                10,
+            ),
+            1200,
+            Duration::from_secs(600),
+            BTreeMap::new(),
+            tx,
+        ))
+    }
 
-        let link_params = LinkParams {
+    fn test_link_params() -> LinkParams {
+        LinkParams {
             params: NegotiatedParams::from_config(
                 4,
                 256,
@@ -468,14 +455,31 @@ mod tests {
             baud_rate: 1200,
             kill_timeout: Duration::from_secs(600),
             version_override: VersionOverride::Auto,
-        };
+        }
+    }
+
+    /// Build a LinkThread with a "vhf" port and return the frame_tx sender
+    /// plus the port's receive channel (where transmitted bytes appear).
+    fn test_link_thread() -> (
+        LinkThread,
+        crossbeam_channel::Sender<Frame>,
+        crossbeam_channel::Receiver<Bytes>,
+        crossbeam_channel::Receiver<switch::Command>,
+    ) {
+        let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
+        let (port_tx, port_rx) = crossbeam_channel::unbounded();
+        let mut ports = BTreeMap::new();
+        ports.insert(port::Id(0), test_mac(port_tx));
+        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
+        let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
+        let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
 
         let lt = LinkThread::new(
             key,
-            crate::port::Id(0),
+            port::Id(0),
             "vhf".into(),
             frame_rx,
-            link_params,
+            test_link_params(),
             switch,
         );
         (lt, frame_tx, port_rx, mgmt_rx)
@@ -499,26 +503,12 @@ mod tests {
         let (_frame_tx, frame_rx) = crossbeam_channel::bounded(16);
         let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
 
-        let link_params = LinkParams {
-            params: NegotiatedParams::from_config(
-                4,
-                256,
-                Duration::from_millis(3000),
-                Duration::from_millis(500),
-                Duration::from_secs(180),
-                10,
-            ),
-            baud_rate: 1200,
-            kill_timeout: Duration::from_secs(600),
-            version_override: VersionOverride::Auto,
-        };
-
         let lt = LinkThread::new(
             key,
-            crate::port::Id(0),
+            port::Id(0),
             "vhf".into(),
             frame_rx,
-            link_params,
+            test_link_params(),
             switch,
         );
 

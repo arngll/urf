@@ -32,7 +32,6 @@ use crate::switch::{self, LinkEntry, LinkKey, LinkParams};
 /// uses `Id` for lightweight hot-path lookup.  Assigned sequentially
 /// at startup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[allow(dead_code)] // Wired into switch in ukza-y3s.5.
 pub(crate) struct Id(pub(crate) u16);
 
 impl std::fmt::Display for Id {
@@ -46,7 +45,6 @@ impl std::fmt::Display for Id {
 /// Holds immutable port identity, configuration, and a hidden transmit
 /// channel.  The switch holds `Arc<Mac>` per port — upper layers call
 /// methods on Mac rather than sending on channels directly.
-#[allow(dead_code)] // Wired into switch in ukza-y3s.5.
 pub(crate) struct Mac {
     /// Human-readable port name (from config, for logging).
     name: String,
@@ -55,6 +53,7 @@ pub(crate) struct Mac {
     /// Our ARNGLL addresses.
     hamaddrs: Vec<HamAddr>,
     /// Digipeat aliases for this port.
+    #[allow(dead_code)] // Used by switch frame routing (ukza-937).
     digipeat_ids: Vec<station::Id>,
     /// Default negotiated params for new links.
     default_params: NegotiatedParams,
@@ -68,7 +67,6 @@ pub(crate) struct Mac {
     tx: crossbeam_channel::Sender<Bytes>,
 }
 
-#[allow(dead_code)] // Wired into switch/link in ukza-y3s.5 and ukza-y3s.6.
 impl Mac {
     /// Construct a Mac from port configuration.
     ///
@@ -151,6 +149,7 @@ impl Mac {
     }
 
     /// Digipeat aliases for this port.
+    #[allow(dead_code)] // Used by switch frame routing (ukza-937).
     pub(crate) fn digipeat_ids(&self) -> &[station::Id] {
         &self.digipeat_ids
     }
@@ -494,12 +493,12 @@ mod tests {
 
     fn test_mac() -> (Mac, crossbeam_channel::Receiver<Bytes>) {
         let (tx, rx) = crossbeam_channel::unbounded();
-        let mac = Mac {
-            name: "vhf".into(),
-            local_id: test_id("VK3XX-1"),
-            hamaddrs: vec![HamAddr::try_from_callsign("VK3XX").unwrap()],
-            digipeat_ids: vec![test_id("RELAY")],
-            default_params: NegotiatedParams::from_config(
+        let mac = Mac::new(
+            "vhf".into(),
+            test_id("VK3XX-1"),
+            vec![HamAddr::try_from_callsign("VK3XX").unwrap()],
+            vec![test_id("RELAY")],
+            NegotiatedParams::from_config(
                 7,
                 256,
                 Duration::from_millis(3000),
@@ -507,11 +506,11 @@ mod tests {
                 Duration::from_secs(180),
                 10,
             ),
-            baud_rate: 1200,
-            kill_timeout: Duration::from_secs(600),
-            peer_overrides: BTreeMap::new(),
+            1200,
+            Duration::from_secs(600),
+            BTreeMap::new(),
             tx,
-        };
+        );
         (mac, rx)
     }
 
@@ -541,12 +540,12 @@ mod tests {
     #[test]
     fn mac_transmit_full_channel_does_not_panic() {
         let (tx, _rx) = crossbeam_channel::bounded(0); // zero-capacity
-        let mac = Mac {
-            name: "full".into(),
-            local_id: test_id("VK3XX"),
-            hamaddrs: vec![],
-            digipeat_ids: vec![],
-            default_params: NegotiatedParams::from_config(
+        let mac = Mac::new(
+            "full".into(),
+            test_id("VK3XX"),
+            vec![],
+            vec![],
+            NegotiatedParams::from_config(
                 7,
                 256,
                 Duration::from_millis(3000),
@@ -554,11 +553,11 @@ mod tests {
                 Duration::from_secs(180),
                 10,
             ),
-            baud_rate: 1200,
-            kill_timeout: Duration::ZERO,
-            peer_overrides: BTreeMap::new(),
+            1200,
+            Duration::ZERO,
+            BTreeMap::new(),
             tx,
-        };
+        );
         // Should log a warning, not panic.
         mac.transmit(Bytes::from_static(b"dropped"));
     }
