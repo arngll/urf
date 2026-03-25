@@ -230,7 +230,7 @@ impl Effects {
 /// Parameters governing a data-link connection.
 ///
 /// Begin at v2.0 defaults; updated by XID negotiation in v2.2 mode.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NegotiatedParams {
     /// Sequence number modulus (8 or 128).
     pub(crate) modulus: Modulus,

@@ -312,7 +312,7 @@ impl Handle {
             .unwrap_or(protocol::ax25::VersionOverride::Auto);
 
         let link_params = LinkParams {
-            params: mac.default_params().clone(),
+            params: *mac.default_params(),
             baud_rate: mac.baud_rate(),
             kill_timeout: mac.kill_timeout(),
             version_override,
