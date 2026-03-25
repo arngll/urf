@@ -479,6 +479,29 @@ impl Connected {
         self.va.advance(index as u8)
     }
 
+    /// Consume the next deliverable frame for the session.
+    ///
+    /// Returns `Some((data, effects))` if the head slot is occupied.
+    /// Advances V(R).  If the flow state is `RxBusy` and the window
+    /// is no longer full, transitions to non-busy and produces an
+    /// RR effect to resume flow.
+    pub fn take_data(&mut self, ctx: &LinkContext) -> Option<(Bytes, Effects)> {
+        let data = self.recv_window.take_next()?;
+        self.vr = self.recv_window.low();
+
+        let effects = if self.flow.rx_busy() && !self.recv_window.is_full() {
+            self.flow = self.flow.clear_rx_busy();
+            Effects {
+                transmit: Transmit::Send(response_s(ctx, SupervisoryKind::Rr, self.vr)),
+                ..Effects::EMPTY
+            }
+        } else {
+            Effects::EMPTY
+        };
+
+        Some((data, effects))
+    }
+
     /// Whether SREJ mode is enabled for this link.
     pub(crate) fn srej_enabled(&self) -> bool {
         self.reject_mode == RejectMode::Srej
@@ -2424,6 +2447,67 @@ mod tests {
             }
         );
         assert!(conn.flow.rx_busy());
+    }
+
+    #[test]
+    fn take_data_delivers_and_syncs_vr() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, 4);
+
+        // Insert frame 0.
+        conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"hello"));
+
+        // take_data returns the frame and syncs vr.
+        let (data, effects) = conn.take_data(&ctx).expect("data should be available");
+        assert_eq!(&data[..], b"hello");
+        assert_eq!(conn.vr.value(), 1);
+        assert_eq!(effects, Effects::EMPTY); // not rx-busy, no RR needed
+    }
+
+    #[test]
+    fn take_data_clears_rx_busy_and_sends_rr() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, 3);
+
+        // Fill 3-slot window.
+        conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+        conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+        conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+
+        // Trigger RxBusy by receiving a 4th frame.
+        conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
+        assert!(conn.flow.rx_busy());
+
+        // Consume one frame — clears RxBusy, produces RR.
+        let (data, effects) = conn.take_data(&ctx).expect("data available");
+        assert_eq!(&data[..], b"a");
+        assert!(!conn.flow.rx_busy());
+        assert_eq!(conn.flow, FlowState::Ready);
+
+        // Effects should contain RR with updated V(R).
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected RR frame");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::S {
+                kind: SupervisoryKind::Rr,
+                nr: Seq::new(1, Modulus::Mod8).unwrap(),
+                poll_final: PollFinal::Final(Final::NotFinal),
+            }
+        );
+    }
+
+    #[test]
+    fn take_data_returns_none_on_gap() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, 4);
+
+        // Insert frame 1 (gap at 0).
+        conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+
+        // take_data returns None — gap at head.
+        assert!(conn.take_data(&ctx).is_none());
     }
 
     #[test]

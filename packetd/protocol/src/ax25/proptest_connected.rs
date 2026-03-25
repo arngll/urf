@@ -82,13 +82,7 @@ fn apply_event(conn: &mut Connected, ctx: &LinkContext, event: &ProtocolEvent) {
             conn.on_i_frame(ctx, &frame);
         }
         ProtocolEvent::SessionConsume => {
-            // Model what take_data will do: consume + transition
-            // RxBusy → Ready (or BothBusy → TxBusy) when space opens.
-            if conn.recv_window.take_next().is_some() && conn.flow.rx_busy() {
-                if !conn.recv_window.is_full() {
-                    conn.flow = conn.flow.clear_rx_busy();
-                }
-            }
+            conn.take_data(ctx);
         }
     }
 }
