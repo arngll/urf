@@ -913,10 +913,16 @@ sequence number — the `ReceiveWindow`:
 ```rust
 struct ReceiveWindow {
     buf: Box<[Option<Bytes>]>,  // sized to window_size
+    head: usize,                // buf index of low (ring index)
     low: Seq,   // first unconsumed (== V(R) for ack purposes)
-    high: Seq,  // highest received sequence number
+    high: Seq,  // one past highest received; low == high means empty
 }
 ```
+
+`low` and `high` form a half-open range `[low, high)`.  When
+`low == high`, the window is empty.  The `head` counter increments
+modulo capacity independently of the sequence modulus, avoiding
+slot aliasing when `window_size` does not divide the modulus.
 
 The receive window is the data delivery interface between the link
 (producer) and the session (consumer).  `on_i_frame` never emits
@@ -1000,29 +1006,71 @@ Modem A ←→ Port A ←→          ←→ Link Thread (N7LEM ↔ NJ7P)
 Modem B ←→ Port B ←→          ←→ ...
 ```
 
+#### Port Mac Abstraction
+
+Each port presents a `Mac` object to the upper layers — the port's
+typed interface.  The switch holds `Arc<Mac>` per port.  Upper layers
+interact with ports by calling methods on the Mac, not by sending on
+channels directly.  The channel implementation is hidden.
+
+```rust
+struct Mac {
+    // Immutable identity (no channels needed)
+    local_id: station::Id,
+    hamaddrs: Vec<HamAddr>,
+    digipeat_ids: Vec<station::Id>,
+    default_params: NegotiatedParams,
+    baud_rate: u32,
+    kill_timeout: Duration,
+    peer_overrides: BTreeMap<station::Id, VersionOverride>,
+    // Transmit (channel hidden behind method)
+    tx: Sender<Bytes>,
+}
+```
+
+Methods: `transmit(Bytes)`, `local_id()`, `digipeat_ids()`,
+`hamaddrs()`, `default_params()`, `baud_rate()`, `kill_timeout()`,
+`peer_overrides()`.
+
+Ports are identified by an opaque `PortId` (integral newtype), not
+by name strings.  Ports have human-readable names (from config) but
+internal routing uses `PortId` for lightweight hot-path lookup.
+
+#### SwitchHandle
+
 **`SwitchHandle`** (Clone, shared by all threads):
 - `links: Arc<RwLock<BTreeMap<LinkKey, LinkEntry>>>` — read-heavy,
   write-rare.  `lookup_link` clones the sender and releases the lock
   before the caller sends.
-- `ports: Arc<BTreeMap<String, Sender<Bytes>>>` — frozen at startup,
+- `ports: Arc<BTreeMap<PortId, Arc<Mac>>>` — frozen at startup,
   no lock needed.
 - `mgmt: Sender<SwitchCommand>` — for link lifecycle (NewLink,
   LinkDown, Shutdown).
+- Bridge config: which ports are paired for frame forwarding.
 
-**Port thread** receives raw bytes from the modem and forwards them
-to the switch for classification and routing.  It also receives
-encoded frames from link threads (via the switch's port map) and
-transmits them to the modem.
+All transmit goes through the switch — `switch.transmit(port_id,
+bytes)` looks up the `Arc<Mac>` and calls `mac.transmit()`.  This
+gives the switch a single interception point for metrics, MHEARD,
+multicast, bridge forwarding, and future features.
 
-**Frame routing** (in the switch / port dispatch path):
+**Port thread** receives raw bytes from the modem and calls
+`switch.route_frame(port_id, raw)` for classification and routing.
+It also receives encoded frames from the switch (via the Mac's
+transmit channel) and forwards them to the modem.
+
+**Frame routing** (`switch.route_frame`):
 1. `classify(raw)` → AX.25 or ARNGLL.
-2. AX.25: `digipeat()` → transmit on same or bridged port.
-   If for us: dispatch to link thread (lookup or create).
-   Bridge: forward to paired port.
-3. ARNGLL: `relay()` → transmit.  `generate_ack()` → transmit.
+2. AX.25: `digipeat(frame, mac.digipeat_ids())` → transmit on
+   same or bridged port.  If for us (`mac.local_id()`): dispatch
+   to link thread (lookup or create).  Bridge: forward to paired
+   port.
+3. ARNGLL: `relay(info, mac.hamaddrs())` → transmit.
+   `generate_ack(info, raw)` → transmit.
 
 **Link thread** owns its state machine, context, timers, and
-receive window.  Runs in its own OS thread with `crossbeam::select!`:
+receive window.  Holds a `SwitchHandle` and its `PortId` (not the
+`Arc<Mac>` directly — all transmit routes through the switch).
+Runs in its own OS thread with `crossbeam::select!`:
 
 ```
 crossbeam::select! {
