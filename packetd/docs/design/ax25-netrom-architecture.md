@@ -995,7 +995,7 @@ raw PID byte.
 ### Switch Architecture
 
 The switch is the central routing entity.  It is a shared data
-structure (`SwitchHandle`) held by all port and link threads, not a
+structure (`switch::Handle`) held by all port and link threads, not a
 single-threaded bottleneck.  Ports are thin I/O wrappers; all
 classification, digipeat, bridge, and link dispatch happens through
 the switch.
@@ -1008,14 +1008,16 @@ Modem B ←→ Port B ←→          ←→ ...
 
 #### Port Mac Abstraction
 
-Each port presents a `Mac` object to the upper layers — the port's
-typed interface.  The switch holds `Arc<Mac>` per port.  Upper layers
-interact with ports by calling methods on the Mac, not by sending on
-channels directly.  The channel implementation is hidden.
+Each port presents a `port::Mac` to the upper layers — the port's
+typed interface, like a hardware MAC sublayer between PHY and LLC.
+The port owns its Mac and shares it with the switch via `Arc<Mac>`.
+Upper layers interact with ports by calling methods on the Mac, not
+by sending on channels directly.  The channel implementation is hidden.
 
 ```rust
+// port.rs
 struct Mac {
-    // Immutable identity (no channels needed)
+    name: String,              // human-readable (for logging)
     local_id: station::Id,
     hamaddrs: Vec<HamAddr>,
     digipeat_ids: Vec<station::Id>,
@@ -1023,42 +1025,57 @@ struct Mac {
     baud_rate: u32,
     kill_timeout: Duration,
     peer_overrides: BTreeMap<station::Id, VersionOverride>,
-    // Transmit (channel hidden behind method)
-    tx: Sender<Bytes>,
+    tx: Sender<Bytes>,         // hidden behind transmit()
 }
 ```
 
-Methods: `transmit(Bytes)`, `local_id()`, `digipeat_ids()`,
-`hamaddrs()`, `default_params()`, `baud_rate()`, `kill_timeout()`,
-`peer_overrides()`.
+**Construction:** `Mac::from_config(&PortConfig, node_id, hamaddrs,
+peer_overrides, tx)` derives identity and link params from config.
+Port callsign overrides node_id when present.
 
-Ports are identified by an opaque `PortId` (integral newtype), not
-by name strings.  Ports have human-readable names (from config) but
-internal routing uses `PortId` for lightweight hot-path lookup.
+**Methods:** `transmit(Bytes)`, `name()`, `local_id()`,
+`digipeat_ids()`, `hamaddrs()`, `default_params()`, `baud_rate()`,
+`kill_timeout()`, `peer_overrides()`.
 
-#### SwitchHandle
+**Ownership:** Port constructs Mac from its config, wraps in
+`Arc<Mac>`, keeps a reference, and gives one to the switch at
+registration.  Port reads identity from `self.mac` — it has no
+duplicate identity fields.
 
-**`SwitchHandle`** (Clone, shared by all threads):
+Ports are identified by an opaque `port::Id` (u16 newtype), not
+by name strings.  Ports have human-readable names (via `mac.name()`)
+but internal routing uses `port::Id` for lightweight hot-path lookup.
+
+#### switch::Handle
+
+**`switch::Handle`** (Clone, shared by all threads):
 - `links: Arc<RwLock<BTreeMap<LinkKey, LinkEntry>>>` — read-heavy,
   write-rare.  `lookup_link` clones the sender and releases the lock
   before the caller sends.
-- `ports: Arc<BTreeMap<PortId, Arc<Mac>>>` — frozen at startup,
-  no lock needed.
-- `mgmt: Sender<SwitchCommand>` — for link lifecycle (NewLink,
-  LinkDown, Shutdown).
+- `ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>` — frozen at
+  startup, no lock needed.
+- `mgmt: Sender<Command>` — private; callers use typed methods.
 - Bridge config: which ports are paired for frame forwarding.
 
-All transmit goes through the switch — `switch.transmit(port_id,
-bytes)` looks up the `Arc<Mac>` and calls `mac.transmit()`.  This
-gives the switch a single interception point for metrics, MHEARD,
+**Typed methods** (callers never construct `Command` variants):
+- `request_new_link(key, port_id, frame_rx, link_params)`
+- `link_down(key)`
+- `shutdown()`
+- `transmit_on_port(port_id, bytes)` — looks up `Arc<Mac>`, calls
+  `mac.transmit()`.
+- `mac(port_id)` — returns `Option<&Arc<Mac>>`.
+
+All transmit goes through the switch — `handle.transmit_on_port(id,
+bytes)` is the single interception point for metrics, MHEARD,
 multicast, bridge forwarding, and future features.
 
-**Port thread** receives raw bytes from the modem and calls
-`switch.route_frame(port_id, raw)` for classification and routing.
-It also receives encoded frames from the switch (via the Mac's
-transmit channel) and forwards them to the modem.
+**Port thread** receives raw bytes from the modem and classifies
+them.  Currently dispatches locally; frame routing will move to
+`switch.route_frame(port_id, raw)` (ukza-937).  Port also receives
+encoded frames from the switch (via the Mac's transmit channel)
+and forwards them to the modem.
 
-**Frame routing** (`switch.route_frame`):
+**Frame routing** (target: `switch.route_frame`, ukza-937):
 1. `classify(raw)` → AX.25 or ARNGLL.
 2. AX.25: `digipeat(frame, mac.digipeat_ids())` → transmit on
    same or bridged port.  If for us (`mac.local_id()`): dispatch
@@ -1068,8 +1085,8 @@ transmit channel) and forwards them to the modem.
    `generate_ack(info, raw)` → transmit.
 
 **Link thread** owns its state machine, context, timers, and
-receive window.  Holds a `SwitchHandle` and its `PortId` (not the
-`Arc<Mac>` directly — all transmit routes through the switch).
+receive window.  Holds a `switch::Handle` and its `port::Id` (not
+the `Arc<Mac>` directly — all transmit routes through the switch).
 Runs in its own OS thread with `crossbeam::select!`:
 
 ```
