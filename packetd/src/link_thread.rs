@@ -228,7 +228,7 @@ impl LinkThread {
                 self.switch
                     .transmit_on_port(self.port_id, frame.encode().into());
             }
-            Transmit::Retransmit(frames) => {
+            Transmit::SendAll(frames) => {
                 for frame in frames {
                     crate::metrics::record_frame_transmitted(&self.port_name);
                     self.switch

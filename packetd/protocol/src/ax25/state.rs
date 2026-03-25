@@ -184,8 +184,8 @@ pub enum Transmit {
     None,
     /// Send a single frame.
     Send(Frame),
-    /// Retransmit multiple pending I-frames (REJ recovery / SREJ).
-    Retransmit(Vec<Frame>),
+    /// Send multiple frames (REJ recovery retransmissions or SREJ batch).
+    SendAll(Vec<Frame>),
 }
 
 /// Timer actions from a state machine transition.
@@ -687,7 +687,7 @@ impl Connected {
                 let transmit = if frames.is_empty() {
                     Transmit::None
                 } else {
-                    Transmit::Retransmit(frames)
+                    Transmit::SendAll(frames)
                 };
                 Effects {
                     transmit,
@@ -840,7 +840,7 @@ impl Connected {
                         .map(|i| response_s(ctx, SupervisoryKind::Srej, old_high.advance(i as u8)))
                         .collect();
                     Effects {
-                        transmit: Transmit::Retransmit(frames),
+                        transmit: Transmit::SendAll(frames),
                         ..Effects::EMPTY
                     }
                 }
@@ -2700,7 +2700,7 @@ mod tests {
         assert_eq!(conn.va.value(), 1);
 
         // Should retransmit frames 1 and 2.
-        let Transmit::Retransmit(ref frames) = effects.transmit else {
+        let Transmit::SendAll(ref frames) = effects.transmit else {
             panic!("expected Retransmit");
         };
         assert_eq!(frames.len(), 2);
