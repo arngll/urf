@@ -21,6 +21,7 @@ pub(crate) struct LinkEntry {
     /// Send frames to this link's thread.
     pub(crate) tx: Sender<protocol::ax25::Frame>,
     /// Which port this link lives on (for transmit routing).
+    #[allow(dead_code)] // Read by upcoming session/bridge routing.
     pub(crate) port: String,
 }
 
@@ -63,6 +64,7 @@ pub(crate) struct SwitchHandle {
     mgmt: Sender<SwitchCommand>,
 }
 
+#[allow(dead_code)] // Methods used by tests and upcoming session/bridge tasks.
 impl SwitchHandle {
     /// Create a new switch handle.
     pub(crate) fn new(
@@ -267,11 +269,17 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<SwitchCommand>, han
 
     // All senders dropped -- join remaining threads.
     for (key, (port_name, jh)) in threads {
-        let _ = jh.join();
-        tracing::info!(
-            port = %port_name, remote = %key.0, local = %key.1,
-            "link thread joined (shutdown)"
-        );
+        if let Err(e) = jh.join() {
+            tracing::error!(
+                port = %port_name, remote = %key.0, local = %key.1,
+                "link thread panicked at shutdown: {e:?}"
+            );
+        } else {
+            tracing::info!(
+                port = %port_name, remote = %key.0, local = %key.1,
+                "link thread joined (shutdown)"
+            );
+        }
     }
 }
 

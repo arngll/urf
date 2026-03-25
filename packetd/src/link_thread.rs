@@ -78,11 +78,13 @@ impl LinkThread {
     }
 
     /// The port this link is associated with.
+    #[allow(dead_code)] // Used in tests.
     pub(crate) fn port_name(&self) -> &str {
         &self.port_name
     }
 
     /// The (remote, local) key identifying this link.
+    #[allow(dead_code)] // Used in tests.
     pub(crate) fn key(&self) -> &LinkKey {
         &self.key
     }

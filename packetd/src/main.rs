@@ -6,12 +6,10 @@
 //! crate handles I/O, configuration, and thread orchestration.
 
 mod config;
-#[allow(dead_code)] // Callers arrive with port refactor and main wiring.
 mod link_thread;
 mod metrics;
 mod modem_adapter;
 mod port;
-#[allow(dead_code)] // Callers arrive with port refactor and main wiring.
 mod switch;
 
 pub mod modem {
@@ -89,8 +87,14 @@ fn main() -> anyhow::Result<()> {
     }
 
     // Management channel for switch commands (NewLink, LinkDown).
-    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+    let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let switch = switch::SwitchHandle::new(Arc::new(port_txs), mgmt_tx);
+
+    // Spawn the switch management thread.
+    let mgmt_switch = switch.clone();
+    let mgmt_thread = std::thread::Builder::new()
+        .name("switch-mgmt".into())
+        .spawn(move || switch::run_management(mgmt_rx, mgmt_switch))?;
 
     // Spawn a thread per port.  Each thread takes ownership of its
     // PortHandle (the crossbeam Receiver is not Clone).
@@ -130,8 +134,21 @@ fn main() -> anyhow::Result<()> {
             had_panic = true;
         }
     }
+    info!("all port threads exited");
 
-    // modem handle dropped here — runtime shuts down.
+    // Tell the management thread to shut down, then drop our switch
+    // handle so the management channel closes after all link threads exit.
+    if let Err(e) = switch.mgmt().send(switch::SwitchCommand::Shutdown) {
+        tracing::error!("failed to send Shutdown to management: {e}");
+    }
+    drop(switch);
+    if let Err(e) = mgmt_thread.join() {
+        tracing::error!("management thread panicked: {e:?}");
+        had_panic = true;
+    }
+    info!("management thread exited");
+
+    // Modem handle dropped here — runtime shuts down.
     drop(modem);
 
     if had_panic {
