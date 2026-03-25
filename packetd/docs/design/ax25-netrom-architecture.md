@@ -481,13 +481,14 @@ destination node's known SRTT in the routing table.
 pub fn digipeat(
     frame: &mut Frame,
     our_ids: &[station::Id],
-) -> bool
+) -> Option<station::Id>
 ```
 
 Mutates the frame in place: if the next unrepeated digipeater address
 matches one of our station IDs (all preceding H-bits set), sets the
-H-bit on the matching entry and returns `true`.  Returns `false` if
-no digipeating is needed.
+H-bit on the matching entry and returns the matched ID.  Returns
+`None` if no digipeating is needed.  The matched ID tells the caller
+which port the hop belongs to (for cross-port digipeat tracking).
 
 The digipeat function only modifies the frame — it does not decide
 where to transmit.  The switch determines the output:
@@ -699,72 +700,35 @@ leak into port threads or protocol logic.
 
 #### `port`
 
-Per-port OS thread.  Protocol-agnostic: every port handles both AX.25
-and ARNGLL frames.  The frame classifier determines the protocol;
-protocol-specific handling follows.
+Per-port OS thread.  A thin I/O wrapper with no protocol knowledge.
+The port owns its `Mac` (shared with the switch via `Arc<Mac>`)
+and handles two channels:
 
-Each port thread owns:
-- AX.25 data-link state machines for connections on this port,
-  stored as `HashMap<(station::Id, station::Id), Link>` keyed by
-  (remote, local) station identifier pair.
-- A timer store: `BTreeMap<Instant, (LinkKey, TimerId)>` tracking all
-  active timer deadlines across all AX.25 state machines.
-  `nearest_timer_deadline()` is `timers.keys().next()`.  When a state
-  machine emits `TimerControl::Start`, the port thread inserts into
-  the map; `Stop` removes; `Restart` removes then inserts.
-- Both AX.25 and ARNGLL identity information (callsign+SSID, hamaddr,
-  digipeat aliases).
-- Crossbeam channels: inbound frames from modem adapter, outbound
-  frames to modem adapter, channels to/from other port threads for
-  bridging, channel to NET/ROM router thread.
-
-Main loop:
 ```
-loop {
-    timeout = nearest_timer_deadline() - now;
-    crossbeam::select! {
-        recv(from_modem) -> raw => {
-            match classify(&raw) {
-                LinkFrame::Ax25(frame) => {
-                    if let Some(digi) = digipeat(&frame, &our_ax25_addrs) {
-                        send_to_modem(digi.encode());
-                    }
-                    if frame_is_for_us_ax25(&frame) {
-                        let key = (frame.src.id, our_id);
-                        let link = links.remove(&key).unwrap_or(Link::Disconnected(..));
-                        let (link, outputs) = link.handle(&mut ctx, Event::FrameReceived(frame));
-                        links.insert(key, link);
-                        process_outputs(outputs);
-                    }
-                }
-                LinkFrame::Arngll(info, payload) => {
-                    if let Some(relayed) = relay(&info, &our_hamaddrs) {
-                        send_to_modem(relayed.to_vec(&payload));
-                    }
-                    if let Some(ack) = generate_ack(&info, &raw) {
-                        send_to_modem(ack.to_vec(&[]));
-                    }
-                }
-            }
-        }
-        recv(from_router) -> cmd => {
-            handle_router_command(cmd);
-        }
-        recv(from_bridge) -> raw_bytes => {
-            send_to_modem(raw_bytes);
-        }
-        default(timeout) => {
-            fire_expired_timers();
-        }
-    }
+crossbeam::select! {
+    recv(modem_rx) -> raw => switch.route_frame(port_id, &raw),
+    recv(port_rx)  -> bytes => transmit_to_modem(bytes),
+    default(1s) => check_shutdown(),
 }
 ```
 
-State machine dispatch (AX.25): the port thread calls
+All frame classification, digipeating, relay, and link dispatch
+happen in the switch via `route_frame`.  The port's only job is
+modem I/O and shutdown.
+
+#### `link_thread`
+
+Each AX.25 data-link connection runs in its own OS thread.  Owns:
+- The link state machine (`Link` enum).
+- `LinkContext` (params, RTT estimator, version override).
+- Timer store: `BTreeMap<(Instant, u64), TimerId>`.
+- A `switch::Handle` and its `port::Id` for transmit routing.
+
+State machine dispatch: the link thread calls
 `link.handle(&mut ctx, Event::FrameReceived(frame))`.  The `Link`
 enum matches the current state against the frame type and dispatches
-to the appropriate typed transition.  The result (new `Link` + outputs)
-and stored.
+to the appropriate typed transition.  The result (new `Link` + effects)
+is stored; effects are processed (transmit, timers, indications).
 
 #### `router`
 
@@ -974,8 +938,9 @@ per-link thread.
 
 ### DataPayload Enum
 
-Delivered data is discriminated by protocol, making the PID implicit
-in the type rather than a raw value:
+**Future**: delivered data will be discriminated by protocol, making
+the PID implicit in the type rather than a raw value.  Not yet
+implemented — currently `Indication::Data` carries raw `Bytes`.
 
 ```rust
 pub enum DataPayload {
