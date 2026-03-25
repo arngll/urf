@@ -22,7 +22,7 @@ use protocol::hamaddr::HamAddr;
 use protocol::station;
 use protocol::{LinkFrame, classify};
 
-use crate::config::{Ax25Params, Framing, Modulation, PortConfig};
+use crate::config::{Framing, Modulation, PortConfig};
 use crate::modem_adapter::{PortHandle, TransmitRequest};
 use crate::switch::{self, LinkEntry, LinkKey, LinkParams};
 
@@ -70,8 +70,40 @@ pub(crate) struct Mac {
 
 #[allow(dead_code)] // Wired into switch/link in ukza-y3s.5 and ukza-y3s.6.
 impl Mac {
-    /// Construct a new Mac from port configuration.
-    #[allow(clippy::too_many_arguments)] // Mac holds all port identity.
+    /// Construct a Mac from port configuration.
+    ///
+    /// Derives identity and link parameters from `config`.  The port
+    /// callsign overrides `node_id` when present.
+    pub(crate) fn from_config(
+        config: &PortConfig,
+        node_id: station::Id,
+        hamaddrs: Vec<HamAddr>,
+        peer_overrides: BTreeMap<station::Id, protocol::ax25::VersionOverride>,
+        tx: crossbeam_channel::Sender<Bytes>,
+    ) -> Self {
+        Self {
+            name: config.name.clone(),
+            local_id: config.callsign.unwrap_or(node_id),
+            hamaddrs,
+            digipeat_ids: config.digipeat_aliases.clone(),
+            default_params: NegotiatedParams::from_config(
+                config.ax25.window_size,
+                config.ax25.max_frame_size,
+                config.ax25.t1,
+                config.ax25.t2,
+                config.ax25.t3,
+                config.ax25.n2,
+            ),
+            baud_rate: config.default_modulation.baud_rate(),
+            kill_timeout: Duration::from_secs(config.ax25.kill_timeout_secs.into()),
+            peer_overrides,
+            tx,
+        }
+    }
+
+    /// Construct a Mac with explicit fields (for tests).
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         name: String,
         local_id: station::Id,
@@ -152,15 +184,15 @@ pub(crate) struct SwitchPort {
 }
 
 /// Per-port thread state.
+///
+/// The port is a thin I/O wrapper: modem handle, switch connection,
+/// and shutdown flag.  All identity and link parameters live on the
+/// [`Mac`], which the port owns and shares with the switch.
 pub(crate) struct Port {
-    /// Port name (from config, for logging).
-    name: String,
     /// Opaque port identifier for switch routing.
     port_id: Id,
-    /// Our AX.25 station ID on this port.
-    local_id: station::Id,
-    /// Our ARNGLL addresses.
-    hamaddrs: Vec<HamAddr>,
+    /// MAC sublayer — port identity, link params, transmit channel.
+    mac: Arc<Mac>,
     /// Modem communication channels.
     handle: PortHandle,
     /// Default modulation for transmit (proto i32 value).
@@ -173,14 +205,6 @@ pub(crate) struct Port {
     port_rx: crossbeam_channel::Receiver<Bytes>,
     /// Shutdown flag (set by signal handler).
     shutdown: Arc<AtomicBool>,
-    /// Default negotiated params for new links (read-only config).
-    default_params: NegotiatedParams,
-    /// Physical link baud rate for adaptive T1 computation (read-only config).
-    baud_rate: u32,
-    /// Kill timer duration for new links (read-only config).
-    kill_timeout: Duration,
-    /// Per-peer version overrides (read-only config).
-    peer_overrides: BTreeMap<station::Id, protocol::ax25::VersionOverride>,
 }
 
 /// How often to check the shutdown flag when the select loop is idle.
@@ -210,51 +234,29 @@ fn framing_to_proto(f: Framing) -> i32 {
     }
 }
 
-/// Build `NegotiatedParams` from config `Ax25Params`.
-fn params_from_config(ax25: &Ax25Params) -> NegotiatedParams {
-    NegotiatedParams::from_config(
-        ax25.window_size,
-        ax25.max_frame_size,
-        ax25.t1,
-        ax25.t2,
-        ax25.t3,
-        ax25.n2,
-    )
-}
-
 impl Port {
-    /// Create a new port thread state from configuration.
+    /// Create a new port thread state.
     ///
-    /// `node_id` is the node-level station identity.  If the port config
-    /// has its own callsign, that overrides `node_id` for this port.
-    #[allow(clippy::too_many_arguments)] // Shrinks when identity moves to Mac (ukza-937).
+    /// The port takes ownership of the [`Mac`] (via `Arc`) which holds
+    /// all identity and link parameters.  The same `Arc<Mac>` is shared
+    /// with the switch for frame routing.
     pub(crate) fn new(
-        config: &PortConfig,
         port_id: Id,
-        node_id: station::Id,
-        hamaddrs: Vec<HamAddr>,
+        mac: Arc<Mac>,
+        config: &PortConfig,
         handle: PortHandle,
         shutdown: Arc<AtomicBool>,
         switch_port: SwitchPort,
-        peer_overrides: BTreeMap<station::Id, protocol::ax25::VersionOverride>,
     ) -> Self {
-        let local_id = config.callsign.unwrap_or(node_id);
-
         Self {
-            name: config.name.clone(),
             port_id,
-            local_id,
-            hamaddrs,
+            mac,
             handle,
             modulation: modulation_to_proto(config.default_modulation),
             framing: framing_to_proto(config.default_framing),
             switch: switch_port.switch,
             port_rx: switch_port.port_rx,
             shutdown,
-            default_params: params_from_config(&config.ax25),
-            baud_rate: config.default_modulation.baud_rate(),
-            kill_timeout: Duration::from_secs(config.ax25.kill_timeout_secs.into()),
-            peer_overrides,
         }
     }
 }
@@ -267,14 +269,14 @@ impl Port {
     /// Run the port event loop (blocks until modem channel disconnects or
     /// shutdown is signaled).
     pub(crate) fn run(&mut self) {
-        info!(port = %self.name, "port thread started");
+        info!(port = %self.mac.name(), "port thread started");
         loop {
             crossbeam_channel::select! {
                 recv(self.handle.rx) -> result => {
                     match result {
                         Ok(frame) => self.handle_received_frame(&frame.payload),
                         Err(_) => {
-                            info!(port = %self.name, "modem channel disconnected");
+                            info!(port = %self.mac.name(), "modem channel disconnected");
                             break;
                         }
                     }
@@ -301,14 +303,14 @@ impl Port {
 
 impl Port {
     fn handle_received_frame(&mut self, raw: &[u8]) {
-        crate::metrics::record_frame_received(&self.name);
+        crate::metrics::record_frame_received(self.mac.name());
         match classify(raw) {
             Ok(LinkFrame::Ax25(frame)) => self.dispatch_ax25(frame),
             Ok(LinkFrame::Arngll(info, payload)) => {
                 self.dispatch_arngll(&info, &payload, raw);
             }
             Err(e) => {
-                debug!(port = %self.name, error = %e, "unrecognized frame");
+                debug!(port = %self.mac.name(), error = %e, "unrecognized frame");
             }
         }
     }
@@ -317,19 +319,19 @@ impl Port {
         // Digipeat and bridge routing are the switch's job (Task 8).
         // The port just dispatches frames addressed to us.
         if self.frame_is_for_us(&frame) {
-            let key = (*frame.src_id(), self.local_id);
+            let key = (*frame.src_id(), self.mac.local_id());
             self.dispatch_to_link(key, frame);
         }
     }
 
     /// An AX.25 frame is "for us" if the destination matches our local ID.
     fn frame_is_for_us(&self, frame: &Frame) -> bool {
-        *frame.dst_id() == self.local_id
+        *frame.dst_id() == self.mac.local_id()
     }
 
     fn dispatch_arngll(&mut self, info: &protocol::arngll::FrameInfo, payload: &[u8], raw: &[u8]) {
         // 1. Relay check.
-        if let Some(relayed) = protocol::arngll::relay::relay(info, &self.hamaddrs) {
+        if let Some(relayed) = protocol::arngll::relay::relay(info, self.mac.hamaddrs()) {
             self.transmit_to_modem(relayed.to_vec(payload).into());
         }
 
@@ -345,7 +347,7 @@ impl Port {
         // Fast path: existing link — read lock only, no allocation.
         if let Some(tx) = self.switch.lookup_link(&key) {
             if let Err(e) = tx.try_send(frame) {
-                warn!(port = %self.name, error = %e, "link channel full or disconnected");
+                warn!(port = %self.mac.name(), error = %e, "link channel full or disconnected");
             }
             return;
         }
@@ -360,7 +362,7 @@ impl Port {
         if let Some(existing_tx) = self.switch.get_or_insert_link(key, entry) {
             // Lost the insert race — another port created it first.
             if let Err(e) = existing_tx.try_send(frame) {
-                warn!(port = %self.name, error = %e, "link channel full or disconnected");
+                warn!(port = %self.mac.name(), error = %e, "link channel full or disconnected");
             }
             return;
         }
@@ -370,15 +372,16 @@ impl Port {
         let _ = link_tx.try_send(frame);
 
         let version_override = self
-            .peer_overrides
+            .mac
+            .peer_overrides()
             .get(&key.0)
             .copied()
             .unwrap_or(protocol::ax25::VersionOverride::Auto);
 
         let link_params = LinkParams {
-            params: self.default_params.clone(),
-            baud_rate: self.baud_rate,
-            kill_timeout: self.kill_timeout,
+            params: self.mac.default_params().clone(),
+            baud_rate: self.mac.baud_rate(),
+            kill_timeout: self.mac.kill_timeout(),
             version_override,
         };
         self.switch
@@ -387,14 +390,14 @@ impl Port {
 
     /// Wrap raw bytes in a TransmitRequest and send to the modem.
     fn transmit_to_modem(&self, bytes: Bytes) {
-        crate::metrics::record_frame_transmitted(&self.name);
+        crate::metrics::record_frame_transmitted(self.mac.name());
         let req = TransmitRequest {
             modulation: self.modulation,
             framing: self.framing,
             payload: bytes,
         };
         if let Err(e) = self.handle.tx.try_send(req) {
-            warn!(port = %self.name, error = %e, "modem transmit channel full or disconnected");
+            warn!(port = %self.mac.name(), error = %e, "modem transmit channel full or disconnected");
         }
     }
 }
@@ -408,6 +411,8 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
     use std::sync::Arc;
+
+    use crate::config::Ax25Params;
 
     use protocol::ax25::frame::UnnumberedKind;
     use protocol::station;
@@ -441,6 +446,48 @@ mod tests {
 
     fn test_id(s: &str) -> station::Id {
         station::Id::try_from(s).unwrap()
+    }
+
+    // -- Mac::from_config --
+
+    fn test_port_config(name: &str, callsign: Option<&str>) -> PortConfig {
+        PortConfig {
+            name: name.into(),
+            channel: "ch".into(),
+            callsign: callsign.map(test_id),
+            modulations: vec![Modulation::Afsk1200],
+            framings: vec![Framing::Hdlc],
+            default_modulation: Modulation::Afsk1200,
+            default_framing: Framing::Hdlc,
+            ax25: Ax25Params::default(),
+            digipeat_aliases: vec![test_id("RELAY")],
+        }
+    }
+
+    #[test]
+    fn mac_from_config_derives_fields() {
+        let config = test_port_config("vhf", Some("VK3XX-1"));
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let mac = Mac::from_config(
+            &config,
+            test_id("VK3XX"),
+            vec![HamAddr::try_from_callsign("VK3XX").unwrap()],
+            BTreeMap::new(),
+            tx,
+        );
+        assert_eq!(mac.name(), "vhf");
+        // Port callsign overrides node_id.
+        assert_eq!(mac.local_id(), test_id("VK3XX-1"));
+        assert_eq!(mac.digipeat_ids(), &[test_id("RELAY")]);
+        assert_eq!(mac.baud_rate(), 1200);
+    }
+
+    #[test]
+    fn mac_from_config_falls_back_to_node_id() {
+        let config = test_port_config("uhf", None);
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let mac = Mac::from_config(&config, test_id("VK3XX"), vec![], BTreeMap::new(), tx);
+        assert_eq!(mac.local_id(), test_id("VK3XX"));
     }
 
     // -- port::Mac --
@@ -532,29 +579,6 @@ mod tests {
         // Build a switch::Handle with a port transmit channel.
         let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
-        let mut ports = BTreeMap::new();
-        ports.insert(
-            Id(0),
-            Arc::new(Mac::new(
-                "test".into(),
-                test_id("VK3XX-1"),
-                vec![HamAddr::try_from_callsign("VK3XX").unwrap()],
-                vec![test_id("RELAY")],
-                NegotiatedParams::from_config(
-                    7,
-                    256,
-                    Duration::from_millis(3000),
-                    Duration::from_millis(500),
-                    Duration::from_secs(180),
-                    10,
-                ),
-                1200,
-                Duration::from_secs(600),
-                BTreeMap::new(),
-                port_tx,
-            )),
-        );
-        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
 
         let config = PortConfig {
             name: "test".into(),
@@ -568,22 +592,32 @@ mod tests {
             digipeat_aliases: vec![test_id("RELAY")],
         };
 
+        let mac = Arc::new(Mac::from_config(
+            &config,
+            test_id("VK3XX"),
+            vec![HamAddr::try_from_callsign("VK3XX").unwrap()],
+            BTreeMap::new(),
+            port_tx,
+        ));
+
+        let mut ports = BTreeMap::new();
+        ports.insert(Id(0), Arc::clone(&mac));
+        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
+
         let switch_port = SwitchPort {
             switch: switch.clone(),
             port_rx,
         };
         let port = Port::new(
-            &config,
             Id(0),
-            test_id("VK3XX"),
-            vec![HamAddr::try_from_callsign("VK3XX").unwrap()],
+            mac,
+            &config,
             PortHandle {
                 rx: in_rx,
                 tx: out_tx,
             },
             Arc::new(AtomicBool::new(false)),
             switch_port,
-            BTreeMap::new(),
         );
         (
             port,
@@ -653,22 +687,12 @@ mod tests {
         assert_eq!(framing_to_proto(Framing::Ieee802154), 4);
     }
 
-    // -- params_from_config --
-
-    #[test]
-    fn params_from_default_config() {
-        let ax25 = Ax25Params::default();
-        let params = params_from_config(&ax25);
-        let expected = NegotiatedParams::from_config(7, 256, ax25.t1, ax25.t2, ax25.t3, ax25.n2);
-        assert_eq!(params, expected);
-    }
-
     // -- Port::new --
 
     #[test]
     fn port_new_uses_port_callsign() {
         let (port, _ch) = test_port_channels();
-        assert_eq!(port.local_id, test_id("VK3XX-1"));
+        assert_eq!(port.mac.local_id(), test_id("VK3XX-1"));
     }
 
     #[test]
@@ -676,7 +700,7 @@ mod tests {
         let (_in_tx, in_rx) = crossbeam_channel::bounded(16);
         let (out_tx, _out_rx) = tokio::sync::mpsc::channel(16);
         let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
-        let (_port_tx, port_rx) = crossbeam_channel::unbounded();
+        let (port_tx, port_rx) = crossbeam_channel::unbounded();
         let switch = switch::Handle::new(Arc::new(BTreeMap::new()), mgmt_tx);
 
         let config = PortConfig {
@@ -691,21 +715,27 @@ mod tests {
             digipeat_aliases: vec![],
         };
 
-        let switch_port = SwitchPort { switch, port_rx };
-        let port = Port::new(
+        let mac = Arc::new(Mac::from_config(
             &config,
-            Id(0),
             test_id("VK3XX"),
             vec![],
+            BTreeMap::new(),
+            port_tx,
+        ));
+
+        let switch_port = SwitchPort { switch, port_rx };
+        let port = Port::new(
+            Id(0),
+            mac,
+            &config,
             PortHandle {
                 rx: in_rx,
                 tx: out_tx,
             },
             Arc::new(AtomicBool::new(false)),
             switch_port,
-            BTreeMap::new(),
         );
-        assert_eq!(port.local_id, test_id("VK3XX"));
+        assert_eq!(port.mac.local_id(), test_id("VK3XX"));
     }
 
     // -- frame dispatch --
@@ -804,7 +834,7 @@ mod tests {
         let (in_tx, in_rx) = crossbeam_channel::bounded(16);
         let (out_tx, _out_rx) = tokio::sync::mpsc::channel(16);
         let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
-        let (_port_tx, port_rx) = crossbeam_channel::unbounded();
+        let (port_tx, port_rx) = crossbeam_channel::unbounded();
         let switch = switch::Handle::new(Arc::new(BTreeMap::new()), mgmt_tx);
 
         let config = PortConfig {
@@ -819,22 +849,28 @@ mod tests {
             digipeat_aliases: vec![],
         };
 
+        let mac = Arc::new(Mac::from_config(
+            &config,
+            test_id("VK3XX"),
+            vec![],
+            BTreeMap::new(),
+            port_tx,
+        ));
+
         let switch_port = SwitchPort {
             switch: switch.clone(),
             port_rx,
         };
         let mut port = Port::new(
-            &config,
             Id(0),
-            test_id("VK3XX"),
-            vec![],
+            mac,
+            &config,
             PortHandle {
                 rx: in_rx,
                 tx: out_tx,
             },
             Arc::new(AtomicBool::new(false)),
             switch_port,
-            BTreeMap::new(),
         );
 
         // Send a SABM frame via the inbound channel, then drop to trigger shutdown.

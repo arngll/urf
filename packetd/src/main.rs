@@ -76,35 +76,29 @@ fn main() -> anyhow::Result<()> {
     let node_id = protocol::station::Id::from(config.node.callsign);
     let hamaddrs = vec![config.node.hamaddr];
 
-    // Build Mac and transmit channels per port.  The switch holds
-    // Arc<Mac> per PortId; each port thread receives on port_rx.
+    // Build Mac per port.  The port owns the Mac (MAC sublayer between
+    // PHY and upper layers); the switch holds a shared reference.
     let mut macs: BTreeMap<port::Id, Arc<port::Mac>> = BTreeMap::new();
-    let mut port_rxs: BTreeMap<String, (port::Id, crossbeam_channel::Receiver<bytes::Bytes>)> =
-        BTreeMap::new();
+    let mut port_state: BTreeMap<
+        String,
+        (
+            port::Id,
+            Arc<port::Mac>,
+            crossbeam_channel::Receiver<bytes::Bytes>,
+        ),
+    > = BTreeMap::new();
     for (i, (name, port_cfg)) in config.ports.iter().enumerate() {
         let port_id = port::Id(i as u16);
         let (tx, rx) = crossbeam_channel::bounded(128);
-        let local_id = port_cfg.callsign.unwrap_or(node_id);
-        let mac = Arc::new(port::Mac::new(
-            name.clone(),
-            local_id,
+        let mac = Arc::new(port::Mac::from_config(
+            port_cfg,
+            node_id,
             hamaddrs.clone(),
-            port_cfg.digipeat_aliases.clone(),
-            protocol::ax25::state::NegotiatedParams::from_config(
-                port_cfg.ax25.window_size,
-                port_cfg.ax25.max_frame_size,
-                port_cfg.ax25.t1,
-                port_cfg.ax25.t2,
-                port_cfg.ax25.t3,
-                port_cfg.ax25.n2,
-            ),
-            port_cfg.default_modulation.baud_rate(),
-            std::time::Duration::from_secs(port_cfg.ax25.kill_timeout_secs.into()),
             config.peers.clone(),
             tx,
         ));
-        macs.insert(port_id, mac);
-        port_rxs.insert(name.clone(), (port_id, rx));
+        macs.insert(port_id, Arc::clone(&mac));
+        port_state.insert(name.clone(), (port_id, mac, rx));
     }
 
     // Management channel for switch commands (NewLink, LinkDown).
@@ -125,20 +119,20 @@ fn main() -> anyhow::Result<()> {
             .ports
             .get(&name)
             .expect("modem port missing from config");
-        let (port_id, port_rx) = port_rxs.remove(&name).expect("port_rx missing for port");
+        let (port_id, mac, port_rx) = port_state
+            .remove(&name)
+            .expect("port state missing for port");
         let switch_port = port::SwitchPort {
             switch: switch.clone(),
             port_rx,
         };
         let mut port_thread = port::Port::new(
-            port_config,
             port_id,
-            node_id,
-            hamaddrs.clone(),
+            mac,
+            port_config,
             port_handle,
             Arc::clone(&shutdown),
             switch_port,
-            config.peers.clone(),
         );
         let thread = std::thread::Builder::new()
             .name(format!("port-{name}"))
