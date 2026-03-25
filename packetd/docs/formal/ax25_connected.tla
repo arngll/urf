@@ -2,16 +2,17 @@
 \* AX.25 connected-mode state machine with send/receive sides.
 \*
 \* Models the Connected state for a single link with both the send
-\* side (pending_iframes, V(S), V(A), acknowledge_up_to) and the
+\* side (pending count, V(S), V(A), acknowledge_up_to) and the
 \* receive side (ReceiveWindow, V(R), own_busy, SREJ/REJ).
 \*
-\* Peers are modeled as a single sender (their V(S)) and a single
-\* receiver (their acknowledgment N(R)).  The channel between them
-\* can lose or reorder frames.
+\* The pending queue is modeled as a count, not a sequence of N(S)
+\* values.  N(S) for entry i is va + i (mod Modulus).  This matches
+\* the Rust code where PendingIframe has no ns field — contiguity
+\* is structural.
 \*
-\* To check: tlc -config ax25-connected.cfg ax25_connected
+\* To check: tlc -deadlock -config ax25_connected.cfg ax25_connected
 
-EXTENDS Integers, Sequences, FiniteSets
+EXTENDS Integers, FiniteSets
 
 CONSTANTS
     Modulus,        \* Sequence number modulus (8 or 128)
@@ -30,14 +31,12 @@ ModNext(a) == ModAdd(a, 1)
 ModSub(a, b) == (a - b + Modulus) % Modulus
 
 \* Is x in the half-open interval [lo, hi) modular?
-\* When lo == hi the interval is empty.
 ModInRange(x, lo, hi) ==
     LET d_x  == ModSub(x, lo)
         d_hi == ModSub(hi, lo)
     IN  d_hi > 0 /\ d_x < d_hi
 
-\* Is nr in [va, vs] (inclusive on both ends, modular)?
-\* This is the N(R) validity check from the spec.
+\* Is nr in [va, vs] (inclusive, modular)?  N(R) validity check.
 NrInWindow(nr, va_val, vs_val) ==
     LET d_nr == ModSub(nr, va_val)
         d_vs == ModSub(vs_val, va_val)
@@ -51,7 +50,7 @@ VARIABLES
     \* --- Our send side ---
     vs,                 \* V(S): next sequence to assign
     va,                 \* V(A): oldest unacknowledged
-    pending,            \* Sequence of pending frame N(S) values
+    pending_count,      \* Number of pending (unacked) frames
     peer_busy,          \* Peer sent RNR
 
     \* --- Our receive side ---
@@ -70,14 +69,17 @@ VARIABLES
     delivered,          \* Frames delivered to session
     total_events        \* Bounding counter
 
-vars == <<vs, va, pending, peer_busy,
+vars == <<vs, va, pending_count, peer_busy,
           vr, recv_buf, recv_head, recv_high, own_busy, reject_exception,
           peer_vs, peer_va,
           delivered, total_events>>
 
 \* ================================================================
-\* Receive window helpers
+\* Helpers
 \* ================================================================
+
+\* N(S) for pending frame at index i (derived from position + V(A)).
+PendingNs(i) == ModAdd(va, i)
 
 SlotIndex(ns) ==
     (recv_head + ModSub(ns, vr)) % WindowSize
@@ -95,7 +97,7 @@ RecvWindowEmpty == recv_high = vr
 Init ==
     /\ vs = 0
     /\ va = 0
-    /\ pending = <<>>
+    /\ pending_count = 0
     /\ peer_busy = FALSE
     /\ vr = 0
     /\ recv_buf = [i \in 0..(WindowSize - 1) |-> FALSE]
@@ -118,7 +120,7 @@ SendData ==
     /\ total_events < MaxFrames
     /\ ~peer_busy
     /\ ModSub(vs, va) < WindowSize   \* Send window not full
-    /\ pending' = Append(pending, vs)
+    /\ pending_count' = pending_count + 1
     /\ vs' = ModNext(vs)
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<va, peer_busy,
@@ -126,24 +128,24 @@ SendData ==
                     reject_exception, peer_vs, peer_va, delivered>>
 
 \* Peer acknowledges our frames: sends RR with N(R).
-\* Models receiving an S-frame RR with valid N(R).
-\* This exercises acknowledge_up_to.
+\* Models acknowledge_up_to: drain count = nr.distance_from(va),
+\* capped at pending_count.  Matches the Rust code exactly:
+\*   let count = nr.distance_from(self.va) as usize;
+\*   let drain = count.min(self.pending_iframes.len());
+\*   self.pending_iframes.drain(..drain);
+\*   self.va = nr;
 PeerAcks ==
     /\ total_events < MaxFrames
-    /\ Len(pending) > 0
+    /\ pending_count > 0
     /\ \E nr \in 0..(Modulus - 1) :
         /\ NrInWindow(nr, va, vs)
         /\ nr # va                     \* Actually acks something
-        \* --- acknowledge_up_to logic (matching Rust code) ---
-        /\ LET \* Drain loop: advance va while front.ns == va and va != nr
-               \* This models the while loop in acknowledge_up_to.
-               \* After the loop, va is set to nr unconditionally.
-               new_va == nr             \* THE BUG: unconditional va = nr
+        /\ LET count == ModSub(nr, va)
+               drain == IF count < pending_count THEN count
+                        ELSE pending_count
            IN
-           \* Remove drained frames from pending.
-           /\ pending' = SelectSeq(pending,
-                LAMBDA s : ~ModInRange(s, va, nr))
-           /\ va' = new_va
+           /\ pending_count' = pending_count - drain
+           /\ va' = nr
         /\ peer_busy' = FALSE
         /\ total_events' = total_events + 1
         /\ UNCHANGED <<vs, vr, recv_buf, recv_head, recv_high,
@@ -155,7 +157,7 @@ PeerSendsRnr ==
     /\ total_events < MaxFrames
     /\ peer_busy' = TRUE
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending,
+    /\ UNCHANGED <<vs, va, pending_count,
                     vr, recv_buf, recv_head, recv_high, own_busy,
                     reject_exception, peer_vs, peer_va, delivered>>
 
@@ -188,47 +190,42 @@ PeerSendsFrame ==
             ELSE own_busy
        /\ reject_exception' =
             IF distance > 0 /\ ~reject_exception
-            THEN TRUE    \* Gap detected, REJ sent
+            THEN TRUE
             ELSE reject_exception
        /\ total_events' = total_events + 1
-       /\ UNCHANGED <<vs, va, pending, peer_busy,
+       /\ UNCHANGED <<vs, va, pending_count, peer_busy,
                        vr, recv_head, peer_va, delivered>>
 
-\* Peer sends an out-of-order I-frame (skipping one).
-\* Models packet loss: peer_vs advances by 2 (gap of 1).
+\* Peer's frame is lost (models packet loss).
 PeerLosesFrame ==
     /\ total_events < MaxFrames
     /\ ~own_busy
-    /\ ModSub(ModNext(peer_vs), vr) < WindowSize  \* ns+1 still in window
-    /\ peer_vs' = ModNext(peer_vs)   \* Skip one sequence number
+    /\ ModSub(ModNext(peer_vs), vr) < WindowSize
+    /\ peer_vs' = ModNext(peer_vs)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending, peer_busy,
+    /\ UNCHANGED <<vs, va, pending_count, peer_busy,
                     vr, recv_buf, recv_head, recv_high, own_busy,
                     reject_exception, peer_va, delivered>>
 
 \* Session consumes data from the window head (take_data).
-\* Advances vr, clears own_busy if space opens.
 SessionConsumes ==
     /\ recv_buf[recv_head] = TRUE
     /\ recv_buf' = [recv_buf EXCEPT ![recv_head] = FALSE]
     /\ recv_head' = (recv_head + 1) % WindowSize
     /\ vr' = ModNext(vr)
     /\ delivered' = delivered + 1
-    \* Advance peer_va to track our consumption (peer sees our RR).
     /\ peer_va' = ModNext(vr)
-    \* Clear own_busy if window is no longer full after consumption.
     /\ own_busy' =
         IF own_busy
         THEN LET new_extent == ModSub(recv_high, ModNext(vr))
              IN  IF new_extent < WindowSize THEN FALSE ELSE TRUE
         ELSE FALSE
-    \* Clear reject_exception when gap is filled (simplified).
     /\ reject_exception' =
         IF recv_buf[(recv_head + 1) % WindowSize] = TRUE
-        THEN FALSE  \* Next slot also filled, gap resolved
+        THEN FALSE
         ELSE reject_exception
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending, peer_busy,
+    /\ UNCHANGED <<vs, va, pending_count, peer_busy,
                     recv_high, peer_vs>>
 
 \* ================================================================
@@ -247,10 +244,10 @@ Next ==
 \* Safety invariants
 \* ================================================================
 
-\* Type invariant: all variables in expected ranges.
 TypeOK ==
     /\ vs \in 0..(Modulus - 1)
     /\ va \in 0..(Modulus - 1)
+    /\ pending_count \in 0..WindowSize
     /\ vr \in 0..(Modulus - 1)
     /\ recv_high \in 0..(Modulus - 1)
     /\ recv_head \in 0..(WindowSize - 1)
@@ -260,29 +257,21 @@ TypeOK ==
     /\ peer_vs \in 0..(Modulus - 1)
     /\ peer_va \in 0..(Modulus - 1)
 
-\* V(A) never exceeds V(S): the number of outstanding frames
-\* is always <= WindowSize.
+\* V(S) - V(A) == pending_count (structural contiguity).
+\* This is the key invariant: the pending count exactly matches
+\* the distance between va and vs.
+PendingCountMatchesWindow ==
+    ModSub(vs, va) = pending_count
+
+\* Send window never exceeds capacity.
 SendWindowBounded ==
     ModSub(vs, va) <= WindowSize
-
-\* The pending queue is consistent with V(A) and V(S):
-\* every pending frame has N(S) in [V(A), V(S)).
-PendingInWindow ==
-    \A i \in 1..Len(pending) :
-        ModInRange(pending[i], va, vs)
-
-\* V(A) never jumps past a pending frame.
-\* THIS IS THE PROPERTY THAT CATCHES THE acknowledge_up_to BUG.
-\* If there are pending frames, the oldest must have N(S) == V(A).
-\* If V(A) jumped past it, this invariant is violated.
-AckConsistentWithPending ==
-    Len(pending) > 0 => pending[1] = va
 
 \* Receive window extent never exceeds capacity.
 RecvWindowBounded ==
     RecvWindowExtent <= WindowSize
 
-\* Empty window has no occupied slots.
+\* Empty receive window has no occupied slots.
 EmptyImpliesClear ==
     RecvWindowEmpty =>
         \A i \in 0..(WindowSize - 1) : recv_buf[i] = FALSE
@@ -291,8 +280,7 @@ EmptyImpliesClear ==
 BusyOnlyWhenFull ==
     own_busy => RecvWindowExtent >= WindowSize
 
-\* No slot aliasing: occupied slots have distinct sequence numbers.
-\* (Guaranteed by the SlotIndex formula, verified here.)
+\* No slot aliasing in the receive window.
 NoAliasing ==
     \A ns1, ns2 \in 0..(Modulus - 1) :
         /\ ModInRange(ns1, vr, recv_high)
@@ -302,23 +290,19 @@ NoAliasing ==
         /\ recv_buf[SlotIndex(ns2)]
         => SlotIndex(ns1) # SlotIndex(ns2)
 
-\* Combined safety invariant.
 SafetyInvariant ==
     /\ TypeOK
+    /\ PendingCountMatchesWindow
     /\ SendWindowBounded
-    /\ PendingInWindow
-    /\ AckConsistentWithPending
     /\ RecvWindowBounded
     /\ EmptyImpliesClear
     /\ BusyOnlyWhenFull
     /\ NoAliasing
 
 \* ================================================================
-\* Liveness properties
+\* Liveness
 \* ================================================================
 
-\* If a frame is at the window head, it is eventually delivered.
-\* Requires weak fairness on SessionConsumes.
 EventualDelivery ==
     [](recv_buf[recv_head] => <>(delivered > 0))
 

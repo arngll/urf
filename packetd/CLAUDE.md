@@ -134,6 +134,9 @@ This project uses Jujutsu (`jj`) for version control (colocated with git).
   Exit 2 = blocked.  Fix all issues in one pass.
 * If the change alters behavior governed by `docs/design/`, update the
   design doc in the same commit.
+* If the change touches protocol logic, review the TLA+ model
+  (`docs/formal/ax25_connected.tla`).  Disagreement between model
+  and code is a bug.
 
 ### Memory
 
@@ -195,6 +198,10 @@ A test is a specification.  Write the answer down.
 * **A test that can't fail is not a test.**
 * **Prefer compiler enforcement** over source-text assertions.
 * **Unit tests = worked examples; property tests = theorems.**  Use both.
+  Property tests (`proptest`) check the same invariants as the TLA+
+  model: sequence window bounds, receive window correctness, no
+  aliasing, flow control consistency.  They run on every build and
+  catch invariant violations that unit tests miss.
 * **Fix the system, not the test.**  Don't weaken assertions.
 * **Test-first, always.**  Write test → see it fail → implement →
   see it pass.
