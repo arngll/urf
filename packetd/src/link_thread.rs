@@ -122,8 +122,6 @@ impl LinkThread {
                 }
             }
         }
-        // Notify switch that this link is done.
-        self.switch.link_down(self.key);
     }
 
     /// Process one event (non-blocking).  Returns `false` if the

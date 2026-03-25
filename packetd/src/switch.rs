@@ -406,6 +406,21 @@ impl MgmtHandle {
     }
 }
 
+/// Run `f` with a guaranteed [`Handle::link_down`] on exit.
+///
+/// Catches panics so that the link table entry is always cleaned up,
+/// even if the link thread's run loop panics.
+fn with_link_guard(key: LinkKey, switch: &Handle, f: impl FnOnce()) {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    switch.link_down(key);
+    if let Err(payload) = result {
+        tracing::error!(
+            remote = %key.0, local = %key.1,
+            "link thread panicked: {payload:?}"
+        );
+    }
+}
+
 /// Run the switch management loop.
 ///
 /// Handles link lifecycle: spawning new link threads on `NewLink`,
@@ -448,15 +463,17 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
                 match std::thread::Builder::new()
                     .name(thread_name)
                     .spawn(move || {
-                        let mut lt = crate::link_thread::LinkThread::new(
-                            key,
-                            port_id,
-                            spawn_name,
-                            frame_rx,
-                            link_params,
-                            switch,
-                        );
-                        lt.run();
+                        with_link_guard(key, &switch, || {
+                            let mut lt = crate::link_thread::LinkThread::new(
+                                key,
+                                port_id,
+                                spawn_name,
+                                frame_rx,
+                                link_params,
+                                switch.clone(),
+                            );
+                            lt.run();
+                        });
                     }) {
                     Ok(jh) => {
                         tracing::info!(
@@ -830,6 +847,42 @@ mod tests {
             "link entry should be removed after LinkDown"
         );
         assert!(table.is_empty());
+    }
+
+    // -- link guard --
+
+    #[test]
+    fn link_guard_sends_link_down_on_normal_exit() {
+        let (handle, mgmt_rx, _port_rxs) = test_handle(&[]);
+        let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+
+        with_link_guard(key, &handle, || {
+            // Normal exit — guard should still send LinkDown.
+        });
+
+        let cmd = mgmt_rx
+            .try_recv()
+            .expect("expected LinkDown after normal exit");
+        assert!(
+            matches!(cmd, Command::LinkDown { key: k } if k == key),
+            "expected LinkDown with correct key, got {cmd:?}"
+        );
+    }
+
+    #[test]
+    fn link_guard_sends_link_down_on_panic() {
+        let (handle, mgmt_rx, _port_rxs) = test_handle(&[]);
+        let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+
+        with_link_guard(key, &handle, || {
+            panic!("simulated link thread panic");
+        });
+
+        let cmd = mgmt_rx.try_recv().expect("expected LinkDown after panic");
+        assert!(
+            matches!(cmd, Command::LinkDown { key: k } if k == key),
+            "expected LinkDown with correct key after panic, got {cmd:?}"
+        );
     }
 
     // -- route_frame --
