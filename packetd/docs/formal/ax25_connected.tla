@@ -3,12 +3,15 @@
 \*
 \* Models the Connected state for a single link with both the send
 \* side (pending count, V(S), V(A), acknowledge_up_to) and the
-\* receive side (ReceiveWindow, V(R), own_busy, SREJ/REJ).
+\* receive side (ReceiveWindow, V(R), flow control).
 \*
 \* The pending queue is modeled as a count, not a sequence of N(S)
 \* values.  N(S) for entry i is va + i (mod Modulus).  This matches
 \* the Rust code where PendingIframe has no ns field — contiguity
 \* is structural.
+\*
+\* Flow control uses a four-state enum matching the Rust FlowState:
+\* Ready, RxBusy, TxBusy, BothBusy.
 \*
 \* To check: tlc -deadlock -config ax25_connected.cfg ax25_connected
 
@@ -22,6 +25,27 @@ CONSTANTS
 ASSUME WindowSize \in 1..(Modulus - 1)
 ASSUME Modulus \in {8, 128}
 
+\* Flow control states (matches Rust FlowState enum).
+FlowStates == {"Ready", "RxBusy", "TxBusy", "BothBusy"}
+
+\* Predicates on flow state.
+IsRxBusy(f) == f \in {"RxBusy", "BothBusy"}
+IsTxBusy(f) == f \in {"TxBusy", "BothBusy"}
+
+\* Transitions.
+SetRxBusy(f) == CASE f = "Ready"  -> "RxBusy"
+                  [] f = "TxBusy" -> "BothBusy"
+                  [] OTHER        -> f
+ClearRxBusy(f) == CASE f = "RxBusy"   -> "Ready"
+                    [] f = "BothBusy" -> "TxBusy"
+                    [] OTHER          -> f
+SetTxBusy(f) == CASE f = "Ready"  -> "TxBusy"
+                  [] f = "RxBusy" -> "BothBusy"
+                  [] OTHER        -> f
+ClearTxBusy(f) == CASE f = "TxBusy"   -> "Ready"
+                    [] f = "BothBusy" -> "RxBusy"
+                    [] OTHER          -> f
+
 \* ================================================================
 \* Modular arithmetic helpers
 \* ================================================================
@@ -30,13 +54,11 @@ ModAdd(a, b) == (a + b) % Modulus
 ModNext(a) == ModAdd(a, 1)
 ModSub(a, b) == (a - b + Modulus) % Modulus
 
-\* Is x in the half-open interval [lo, hi) modular?
 ModInRange(x, lo, hi) ==
     LET d_x  == ModSub(x, lo)
         d_hi == ModSub(hi, lo)
     IN  d_hi > 0 /\ d_x < d_hi
 
-\* Is nr in [va, vs] (inclusive, modular)?  N(R) validity check.
 NrInWindow(nr, va_val, vs_val) ==
     LET d_nr == ModSub(nr, va_val)
         d_vs == ModSub(vs_val, va_val)
@@ -47,30 +69,16 @@ NrInWindow(nr, va_val, vs_val) ==
 \* ================================================================
 
 VARIABLES
-    \* --- Our send side ---
-    vs,                 \* V(S): next sequence to assign
-    va,                 \* V(A): oldest unacknowledged
-    pending_count,      \* Number of pending (unacked) frames
-    peer_busy,          \* Peer sent RNR
+    vs, va, pending_count,  \* Send side
+    vr, recv_buf, recv_head, recv_high, \* Receive window
+    flow_state,             \* FlowState enum
+    reject_exception,
+    peer_vs, peer_va,       \* Peer environment
+    delivered, total_events
 
-    \* --- Our receive side ---
-    vr,                 \* V(R): next expected (== recv_window.low)
-    recv_buf,           \* Function [0..WindowSize-1] -> BOOLEAN
-    recv_head,          \* Ring buffer head index
-    recv_high,          \* One past highest received
-    own_busy,           \* We sent RNR (window full)
-    reject_exception,   \* We sent REJ (awaiting retransmit)
-
-    \* --- Peer's send side (environment model) ---
-    peer_vs,            \* Peer's next N(S) to send
-    peer_va,            \* Peer's V(A) (tracks our acks)
-
-    \* --- Observables ---
-    delivered,          \* Frames delivered to session
-    total_events        \* Bounding counter
-
-vars == <<vs, va, pending_count, peer_busy,
-          vr, recv_buf, recv_head, recv_high, own_busy, reject_exception,
+vars == <<vs, va, pending_count,
+          vr, recv_buf, recv_head, recv_high,
+          flow_state, reject_exception,
           peer_vs, peer_va,
           delivered, total_events>>
 
@@ -78,16 +86,11 @@ vars == <<vs, va, pending_count, peer_busy,
 \* Helpers
 \* ================================================================
 
-\* N(S) for pending frame at index i (derived from position + V(A)).
-PendingNs(i) == ModAdd(va, i)
-
 SlotIndex(ns) ==
     (recv_head + ModSub(ns, vr)) % WindowSize
 
 RecvWindowExtent == ModSub(recv_high, vr)
-
 RecvWindowFull == RecvWindowExtent = WindowSize
-
 RecvWindowEmpty == recv_high = vr
 
 \* ================================================================
@@ -95,81 +98,67 @@ RecvWindowEmpty == recv_high = vr
 \* ================================================================
 
 Init ==
-    /\ vs = 0
-    /\ va = 0
-    /\ pending_count = 0
-    /\ peer_busy = FALSE
+    /\ vs = 0  /\ va = 0  /\ pending_count = 0
     /\ vr = 0
     /\ recv_buf = [i \in 0..(WindowSize - 1) |-> FALSE]
-    /\ recv_head = 0
-    /\ recv_high = 0
-    /\ own_busy = FALSE
+    /\ recv_head = 0  /\ recv_high = 0
+    /\ flow_state = "Ready"
     /\ reject_exception = FALSE
-    /\ peer_vs = 0
-    /\ peer_va = 0
-    /\ delivered = 0
-    /\ total_events = 0
+    /\ peer_vs = 0  /\ peer_va = 0
+    /\ delivered = 0  /\ total_events = 0
 
 \* ================================================================
 \* Send side actions
 \* ================================================================
 
-\* We send an I-frame: assign N(S) = vs, advance vs.
-\* Models on_data_request.
+\* on_data_request: rejected when TxBusy.
 SendData ==
     /\ total_events < MaxFrames
-    /\ ~peer_busy
-    /\ ModSub(vs, va) < WindowSize   \* Send window not full
+    /\ ~IsTxBusy(flow_state)
+    /\ ModSub(vs, va) < WindowSize
     /\ pending_count' = pending_count + 1
     /\ vs' = ModNext(vs)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<va, peer_busy,
-                    vr, recv_buf, recv_head, recv_high, own_busy,
-                    reject_exception, peer_vs, peer_va, delivered>>
+    /\ UNCHANGED <<va, vr, recv_buf, recv_head, recv_high,
+                    flow_state, reject_exception,
+                    peer_vs, peer_va, delivered>>
 
-\* Peer acknowledges our frames: sends RR with N(R).
-\* Models acknowledge_up_to: drain count = nr.distance_from(va),
-\* capped at pending_count.  Matches the Rust code exactly:
-\*   let count = nr.distance_from(self.va) as usize;
-\*   let drain = count.min(self.pending_iframes.len());
-\*   self.pending_iframes.drain(..drain);
-\*   self.va = nr;
+\* Peer sends RR(nr): exit_tx_busy + acknowledge_up_to.
 PeerAcks ==
     /\ total_events < MaxFrames
     /\ pending_count > 0
     /\ \E nr \in 0..(Modulus - 1) :
         /\ NrInWindow(nr, va, vs)
-        /\ nr # va                     \* Actually acks something
+        /\ nr # va
         /\ LET count == ModSub(nr, va)
                drain == IF count < pending_count THEN count
                         ELSE pending_count
            IN
            /\ pending_count' = pending_count - drain
            /\ va' = nr
-        /\ peer_busy' = FALSE
+        /\ flow_state' = ClearTxBusy(flow_state)
         /\ total_events' = total_events + 1
         /\ UNCHANGED <<vs, vr, recv_buf, recv_head, recv_high,
-                        own_busy, reject_exception, peer_vs, peer_va,
-                        delivered>>
+                        reject_exception, peer_vs, peer_va, delivered>>
 
-\* Peer sends RNR — flow control.
+\* Peer sends RNR: enter_tx_busy.
 PeerSendsRnr ==
     /\ total_events < MaxFrames
-    /\ peer_busy' = TRUE
+    /\ flow_state' = SetTxBusy(flow_state)
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vs, va, pending_count,
-                    vr, recv_buf, recv_head, recv_high, own_busy,
+                    vr, recv_buf, recv_head, recv_high,
                     reject_exception, peer_vs, peer_va, delivered>>
 
 \* ================================================================
 \* Receive side actions
 \* ================================================================
 
-\* Peer sends I-frame with N(S) = peer_vs.
-\* Models on_i_frame receive path (insert into window).
+\* Peer sends I-frame: insert into window.
+\* If window full after insert: enter_rx_busy.
 PeerSendsFrame ==
     /\ total_events < MaxFrames
-    /\ ~own_busy
+    /\ ~IsRxBusy(flow_state)
     /\ LET ns == peer_vs
            distance == ModSub(ns, vr)
        IN
@@ -181,33 +170,34 @@ PeerSendsFrame ==
             THEN ModNext(ns)
             ELSE recv_high
        /\ peer_vs' = ModNext(peer_vs)
-       \* Set own_busy if window became full.
-       /\ own_busy' = IF ModSub(
-              (IF ModSub(ModNext(ns), vr) > ModSub(recv_high, vr)
-               THEN ModNext(ns) ELSE recv_high),
-              vr) = WindowSize
-            THEN TRUE
-            ELSE own_busy
+       /\ flow_state' =
+            IF ModSub(
+                (IF ModSub(ModNext(ns), vr) > ModSub(recv_high, vr)
+                 THEN ModNext(ns) ELSE recv_high),
+                vr) = WindowSize
+            THEN SetRxBusy(flow_state)
+            ELSE flow_state
        /\ reject_exception' =
             IF distance > 0 /\ ~reject_exception
             THEN TRUE
             ELSE reject_exception
        /\ total_events' = total_events + 1
-       /\ UNCHANGED <<vs, va, pending_count, peer_busy,
+       /\ UNCHANGED <<vs, va, pending_count,
                        vr, recv_head, peer_va, delivered>>
 
-\* Peer's frame is lost (models packet loss).
+\* Packet loss: peer skips one sequence number.
 PeerLosesFrame ==
     /\ total_events < MaxFrames
-    /\ ~own_busy
+    /\ ~IsRxBusy(flow_state)
     /\ ModSub(ModNext(peer_vs), vr) < WindowSize
     /\ peer_vs' = ModNext(peer_vs)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending_count, peer_busy,
-                    vr, recv_buf, recv_head, recv_high, own_busy,
-                    reject_exception, peer_va, delivered>>
+    /\ UNCHANGED <<vs, va, pending_count,
+                    vr, recv_buf, recv_head, recv_high,
+                    flow_state, reject_exception,
+                    peer_va, delivered>>
 
-\* Session consumes data from the window head (take_data).
+\* take_data: consume from head, sync vr, clear RxBusy if space.
 SessionConsumes ==
     /\ recv_buf[recv_head] = TRUE
     /\ recv_buf' = [recv_buf EXCEPT ![recv_head] = FALSE]
@@ -215,21 +205,20 @@ SessionConsumes ==
     /\ vr' = ModNext(vr)
     /\ delivered' = delivered + 1
     /\ peer_va' = ModNext(vr)
-    /\ own_busy' =
-        IF own_busy
-        THEN LET new_extent == ModSub(recv_high, ModNext(vr))
-             IN  IF new_extent < WindowSize THEN FALSE ELSE TRUE
-        ELSE FALSE
+    /\ flow_state' =
+        IF IsRxBusy(flow_state) /\
+           ModSub(recv_high, ModNext(vr)) < WindowSize
+        THEN ClearRxBusy(flow_state)
+        ELSE flow_state
     /\ reject_exception' =
         IF recv_buf[(recv_head + 1) % WindowSize] = TRUE
         THEN FALSE
         ELSE reject_exception
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending_count, peer_busy,
-                    recv_high, peer_vs>>
+    /\ UNCHANGED <<vs, va, pending_count, recv_high, peer_vs>>
 
 \* ================================================================
-\* Combined next-state relation
+\* Next
 \* ================================================================
 
 Next ==
@@ -251,36 +240,29 @@ TypeOK ==
     /\ vr \in 0..(Modulus - 1)
     /\ recv_high \in 0..(Modulus - 1)
     /\ recv_head \in 0..(WindowSize - 1)
-    /\ own_busy \in BOOLEAN
-    /\ peer_busy \in BOOLEAN
+    /\ flow_state \in FlowStates
     /\ reject_exception \in BOOLEAN
     /\ peer_vs \in 0..(Modulus - 1)
     /\ peer_va \in 0..(Modulus - 1)
 
-\* V(S) - V(A) == pending_count (structural contiguity).
-\* This is the key invariant: the pending count exactly matches
-\* the distance between va and vs.
 PendingCountMatchesWindow ==
     ModSub(vs, va) = pending_count
 
-\* Send window never exceeds capacity.
 SendWindowBounded ==
     ModSub(vs, va) <= WindowSize
 
-\* Receive window extent never exceeds capacity.
 RecvWindowBounded ==
     RecvWindowExtent <= WindowSize
 
-\* Empty receive window has no occupied slots.
 EmptyImpliesClear ==
     RecvWindowEmpty =>
         \A i \in 0..(WindowSize - 1) : recv_buf[i] = FALSE
 
-\* own_busy only when window is at capacity.
-BusyOnlyWhenFull ==
-    own_busy => RecvWindowExtent >= WindowSize
+\* RxBusy only when window extent == capacity.
+RxBusyOnlyWhenFull ==
+    IsRxBusy(flow_state) => RecvWindowFull
 
-\* No slot aliasing in the receive window.
+\* No slot aliasing.
 NoAliasing ==
     \A ns1, ns2 \in 0..(Modulus - 1) :
         /\ ModInRange(ns1, vr, recv_high)
@@ -296,7 +278,7 @@ SafetyInvariant ==
     /\ SendWindowBounded
     /\ RecvWindowBounded
     /\ EmptyImpliesClear
-    /\ BusyOnlyWhenFull
+    /\ RxBusyOnlyWhenFull
     /\ NoAliasing
 
 \* ================================================================
@@ -305,10 +287,6 @@ SafetyInvariant ==
 
 EventualDelivery ==
     [](recv_buf[recv_head] => <>(delivered > 0))
-
-\* ================================================================
-\* Specification
-\* ================================================================
 
 Spec == Init /\ [][Next]_vars /\ WF_vars(SessionConsumes)
 

@@ -479,6 +479,33 @@ impl Connected {
         self.va.advance(index as u8)
     }
 
+    // ---------------------------------------------------------------
+    // Flow control transitions — each produces the correct Effects.
+    // ---------------------------------------------------------------
+
+    /// Transition to RxBusy: our receiver is full, send RNR.
+    fn enter_rx_busy(&mut self, ctx: &LinkContext) -> Effects {
+        self.flow = self.flow.set_rx_busy();
+        Effects {
+            transmit: Transmit::Send(response_s(
+                ctx,
+                SupervisoryKind::Rnr,
+                self.recv_window.low(),
+            )),
+            ..Effects::EMPTY
+        }
+    }
+
+    /// Transition: peer sent RNR — we cannot transmit.
+    fn enter_tx_busy(&mut self) {
+        self.flow = self.flow.set_tx_busy();
+    }
+
+    /// Transition: peer sent RR or REJ — we can transmit again.
+    fn exit_tx_busy(&mut self) {
+        self.flow = self.flow.clear_tx_busy();
+    }
+
     /// Consume the next deliverable frame for the session.
     ///
     /// Returns `Some((data, effects))` if the head slot is occupied.
@@ -618,7 +645,7 @@ impl Connected {
 
         match kind {
             SupervisoryKind::Rr => {
-                self.flow = self.flow.clear_tx_busy();
+                self.exit_tx_busy();
                 let timers = if self.va == self.vs {
                     Timers::One(TimerControl::Stop(TimerId::T1))
                 } else {
@@ -630,11 +657,11 @@ impl Connected {
                 }
             }
             SupervisoryKind::Rnr => {
-                self.flow = self.flow.set_tx_busy();
+                self.enter_tx_busy();
                 Effects::EMPTY
             }
             SupervisoryKind::Rej => {
-                self.flow = self.flow.clear_tx_busy();
+                self.exit_tx_busy();
                 self.reject_exception = false;
                 // Retransmit pending I-frames from N(R) onward.
                 // N(S) for entry i is va.advance(i); skip entries before nr.
@@ -724,27 +751,20 @@ impl Connected {
             // Outside the window.  Distinguish below-low (retransmit
             // of already-consumed frame) from above-window.
             let modulus = self.modulus.value() as usize;
-            let response_kind = if distance >= modulus / 2 {
+            if distance >= modulus / 2 {
                 // Below low — already consumed.  Reaffirm position.
-                SupervisoryKind::Rr
-            } else {
-                // Above window — cannot accept.
-                self.flow = self.flow.set_rx_busy();
-                SupervisoryKind::Rnr
-            };
-            return Effects {
-                transmit: Transmit::Send(response_s(ctx, response_kind, low)),
-                ..Effects::EMPTY
-            };
+                return Effects {
+                    transmit: Transmit::Send(response_s(ctx, SupervisoryKind::Rr, low)),
+                    ..Effects::EMPTY
+                };
+            }
+            // Above window — cannot accept.
+            return self.enter_rx_busy(ctx);
         }
 
         // Window full — cannot accept even though N(S) is in range.
         if self.recv_window.is_full() {
-            self.flow = self.flow.set_rx_busy();
-            return Effects {
-                transmit: Transmit::Send(response_s(ctx, SupervisoryKind::Rnr, low)),
-                ..Effects::EMPTY
-            };
+            return self.enter_rx_busy(ctx);
         }
 
         // Insert into the window.
@@ -982,11 +1002,11 @@ impl TimerRecovery {
             if nr.in_window(self.inner.va, self.inner.vs) {
                 self.inner.acknowledge_up_to(nr);
             }
-            self.inner.flow = if kind == SupervisoryKind::Rnr {
-                self.inner.flow.set_tx_busy()
+            if kind == SupervisoryKind::Rnr {
+                self.inner.enter_tx_busy();
             } else {
-                self.inner.flow.clear_tx_busy()
-            };
+                self.inner.exit_tx_busy();
+            }
             stop_t1 = self.inner.va == self.inner.vs;
         }
 
