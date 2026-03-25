@@ -3,7 +3,7 @@
 //! Each radio port runs in its own OS thread with a synchronous
 //! crossbeam `select!` loop.  The port is a thin dispatcher: it
 //! classifies received frames and routes them to link threads via
-//! the [`SwitchHandle`], and transmits outbound bytes from link
+//! the [`switch::Handle`], and transmits outbound bytes from link
 //! threads to the modem.
 //!
 //! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
@@ -24,12 +24,12 @@ use protocol::{LinkFrame, classify};
 
 use crate::config::{Ax25Params, Framing, Modulation, PortConfig};
 use crate::modem_adapter::{PortHandle, TransmitRequest};
-use crate::switch::{LinkEntry, LinkKey, LinkParams, SwitchCommand, SwitchHandle};
+use crate::switch::{self, LinkEntry, LinkKey, LinkParams};
 
 /// Port-side connection to the switch: the shared routing table and
 /// a channel for receiving frames from link threads to transmit.
 pub(crate) struct SwitchPort {
-    pub(crate) switch: SwitchHandle,
+    pub(crate) switch: switch::Handle,
     pub(crate) port_rx: crossbeam_channel::Receiver<Bytes>,
 }
 
@@ -48,7 +48,7 @@ pub(crate) struct Port {
     /// Default framing for transmit (proto i32 value).
     framing: i32,
     /// Shared routing table for frame dispatch.
-    switch: SwitchHandle,
+    switch: switch::Handle,
     /// Frames from link threads to transmit on the modem.
     port_rx: crossbeam_channel::Receiver<Bytes>,
     /// Shutdown flag (set by signal handler).
@@ -258,14 +258,8 @@ impl Port {
             kill_timeout: self.kill_timeout,
             version_override,
         };
-        if let Err(e) = self.switch.mgmt().try_send(SwitchCommand::NewLink {
-            key,
-            port: self.name.clone(),
-            frame_rx: link_rx,
-            link_params,
-        }) {
-            warn!(port = %self.name, error = %e, "management channel full or disconnected");
-        }
+        self.switch
+            .request_new_link(key, self.name.clone(), link_rx, link_params);
     }
 
     /// Wrap raw bytes in a TransmitRequest and send to the modem.
@@ -304,20 +298,20 @@ mod tests {
     struct TestChannels {
         _in_tx: crossbeam_channel::Sender<crate::modem::Frame>,
         out_rx: tokio::sync::mpsc::Receiver<TransmitRequest>,
-        switch: SwitchHandle,
-        _mgmt_rx: crossbeam_channel::Receiver<SwitchCommand>,
+        switch: switch::Handle,
+        _mgmt_rx: crossbeam_channel::Receiver<switch::Command>,
     }
 
     fn test_port_channels() -> (Port, TestChannels) {
         let (in_tx, in_rx) = crossbeam_channel::bounded(16);
         let (out_tx, out_rx) = tokio::sync::mpsc::channel(16);
 
-        // Build a SwitchHandle with a port transmit channel.
+        // Build a switch::Handle with a port transmit channel.
         let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
         let mut ports = BTreeMap::new();
         ports.insert("test".to_owned(), port_tx);
-        let switch = SwitchHandle::new(Arc::new(ports), mgmt_tx);
+        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
 
         let config = PortConfig {
             name: "test".into(),
@@ -439,7 +433,7 @@ mod tests {
         let (out_tx, _out_rx) = tokio::sync::mpsc::channel(16);
         let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
         let (_port_tx, port_rx) = crossbeam_channel::unbounded();
-        let switch = SwitchHandle::new(Arc::new(BTreeMap::new()), mgmt_tx);
+        let switch = switch::Handle::new(Arc::new(BTreeMap::new()), mgmt_tx);
 
         let config = PortConfig {
             name: "fallback".into(),
@@ -566,7 +560,7 @@ mod tests {
         let (out_tx, _out_rx) = tokio::sync::mpsc::channel(16);
         let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
         let (_port_tx, port_rx) = crossbeam_channel::unbounded();
-        let switch = SwitchHandle::new(Arc::new(BTreeMap::new()), mgmt_tx);
+        let switch = switch::Handle::new(Arc::new(BTreeMap::new()), mgmt_tx);
 
         let config = PortConfig {
             name: "run-test".into(),
@@ -630,7 +624,7 @@ mod tests {
         // A NewLink command should have been sent to management.
         let cmd = mgmt_rx.try_recv().expect("expected NewLink command");
         assert!(
-            matches!(cmd, SwitchCommand::NewLink { .. }),
+            matches!(cmd, switch::Command::NewLink { .. }),
             "expected NewLink command"
         );
     }

@@ -88,7 +88,7 @@ fn main() -> anyhow::Result<()> {
 
     // Management channel for switch commands (NewLink, LinkDown).
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
-    let switch = switch::SwitchHandle::new(Arc::new(port_txs), mgmt_tx);
+    let switch = switch::Handle::new(Arc::new(port_txs), mgmt_tx);
 
     // Spawn the switch management thread.
     let mgmt_switch = switch.clone();
@@ -138,9 +138,7 @@ fn main() -> anyhow::Result<()> {
 
     // Tell the management thread to shut down, then drop our switch
     // handle so the management channel closes after all link threads exit.
-    if let Err(e) = switch.mgmt().send(switch::SwitchCommand::Shutdown) {
-        tracing::error!("failed to send Shutdown to management: {e}");
-    }
+    switch.shutdown();
     drop(switch);
     if let Err(e) = mgmt_thread.join() {
         tracing::error!("management thread panicked: {e:?}");

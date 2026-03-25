@@ -15,7 +15,7 @@ use protocol::ax25::state::{
     Disconnected, Effects, Indication, LinkContext, TimerControl, TimerId, Timers, Transmit,
 };
 
-use crate::switch::{LinkKey, LinkParams, SwitchCommand, SwitchHandle};
+use crate::switch::{self, LinkKey, LinkParams};
 
 /// How often to check for channel disconnect when no timers are pending.
 const SHUTDOWN_CHECK: Duration = Duration::from_secs(1);
@@ -33,7 +33,7 @@ pub(crate) struct LinkThread {
     /// Receive frames from the switch/port dispatcher.
     frame_rx: crossbeam_channel::Receiver<Frame>,
     /// Shared switch handle for transmitting and management.
-    switch: SwitchHandle,
+    switch: switch::Handle,
     /// Timer store: (deadline, seq) -> TimerId.
     /// Single-link, so no LinkKey needed in the value.
     timers: BTreeMap<(Instant, u64), TimerId>,
@@ -58,7 +58,7 @@ impl LinkThread {
         port_name: String,
         frame_rx: crossbeam_channel::Receiver<Frame>,
         link_params: LinkParams,
-        switch: SwitchHandle,
+        switch: switch::Handle,
     ) -> Self {
         let ctx = LinkContext::new(key.1, key.0, link_params.params, link_params.baud_rate)
             .with_version_override(link_params.version_override);
@@ -97,7 +97,7 @@ impl LinkThread {
 impl LinkThread {
     /// Main event loop — blocks until the frame channel disconnects.
     ///
-    /// On exit, notifies the switch via `SwitchCommand::LinkDown`.
+    /// On exit, notifies the switch via [`switch::Handle::link_down`].
     pub(crate) fn run(&mut self) {
         loop {
             let timeout = self.nearest_timeout().min(SHUTDOWN_CHECK);
@@ -119,10 +119,7 @@ impl LinkThread {
             }
         }
         // Notify switch that this link is done.
-        let _ = self
-            .switch
-            .mgmt()
-            .try_send(SwitchCommand::LinkDown { key: self.key });
+        self.switch.link_down(self.key);
     }
 
     /// Process one event (non-blocking).  Returns `false` if the
@@ -423,13 +420,13 @@ mod tests {
         LinkThread,
         crossbeam_channel::Sender<Frame>,
         crossbeam_channel::Receiver<Bytes>,
-        crossbeam_channel::Receiver<SwitchCommand>,
+        crossbeam_channel::Receiver<switch::Command>,
     ) {
         let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
         let mut ports = BTreeMap::new();
         ports.insert("vhf".to_owned(), port_tx);
-        let switch = SwitchHandle::new(Arc::new(ports), mgmt_tx);
+        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
         let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
         let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
 
@@ -465,7 +462,7 @@ mod tests {
     fn link_thread_construction() {
         let (mgmt_tx, _mgmt_rx) = crossbeam_channel::bounded(16);
         let ports = Arc::new(BTreeMap::new());
-        let switch = SwitchHandle::new(ports, mgmt_tx);
+        let switch = switch::Handle::new(ports, mgmt_tx);
         let (_frame_tx, frame_rx) = crossbeam_channel::bounded(16);
         let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
 
