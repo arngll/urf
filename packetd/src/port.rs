@@ -26,6 +26,21 @@ use crate::config::{Ax25Params, Framing, Modulation, PortConfig};
 use crate::modem_adapter::{PortHandle, TransmitRequest};
 use crate::switch::{self, LinkEntry, LinkKey, LinkParams};
 
+/// Opaque port identifier for internal routing.
+///
+/// Ports have human-readable names (from config) but internal routing
+/// uses `Id` for lightweight hot-path lookup.  Assigned sequentially
+/// at startup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[allow(dead_code)] // Wired into switch in ukza-y3s.5.
+pub(crate) struct Id(pub(crate) u16);
+
+impl std::fmt::Display for Id {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 /// Port-side connection to the switch: the shared routing table and
 /// a channel for receiving frames from link threads to transmit.
 pub(crate) struct SwitchPort {
@@ -287,10 +302,37 @@ mod tests {
     use std::sync::Arc;
 
     use protocol::ax25::frame::UnnumberedKind;
-    use protocol::station::Id;
+    use protocol::station;
 
-    fn test_id(s: &str) -> Id {
-        Id::try_from(s).unwrap()
+    // -- port::Id --
+
+    #[test]
+    fn port_id_display() {
+        let id = super::Id(42);
+        assert_eq!(format!("{id}"), "42");
+    }
+
+    #[test]
+    fn port_id_copy_eq_ord() {
+        let a = super::Id(1);
+        let b = super::Id(2);
+        let a2 = a; // Copy
+        assert_eq!(a, a2);
+        assert_ne!(a, b);
+        assert!(a < b);
+    }
+
+    #[test]
+    fn port_id_btree_key() {
+        let mut map = BTreeMap::new();
+        map.insert(super::Id(0), "vhf");
+        map.insert(super::Id(1), "uhf");
+        assert_eq!(map[&super::Id(0)], "vhf");
+        assert_eq!(map[&super::Id(1)], "uhf");
+    }
+
+    fn test_id(s: &str) -> station::Id {
+        station::Id::try_from(s).unwrap()
     }
 
     /// Holds channel endpoints that must stay alive for the port to work.
