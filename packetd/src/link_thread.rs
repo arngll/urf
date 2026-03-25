@@ -589,4 +589,243 @@ mod tests {
             response.control()
         );
     }
+
+    // -- timer management --
+
+    #[test]
+    fn nearest_timeout_empty() {
+        let (lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
+        let now = Instant::now();
+        assert_eq!(lt.nearest_timeout_at(now), Duration::MAX);
+    }
+
+    #[test]
+    fn nearest_timeout_with_timers() {
+        let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
+        let now = Instant::now();
+
+        lt.apply_timer_at(
+            TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+            now,
+        );
+        lt.apply_timer_at(
+            TimerControl::Start(TimerId::T3, Duration::from_millis(500)),
+            now,
+        );
+
+        let timeout = lt.nearest_timeout_at(now);
+        assert_eq!(timeout, Duration::from_millis(100));
+    }
+
+    #[test]
+    fn apply_timer_start_and_stop() {
+        let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
+        let now = Instant::now();
+
+        lt.apply_timer_at(
+            TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+            now,
+        );
+        assert_eq!(lt.timers.len(), 1);
+        let (&(deadline, _seq), &timer_id) = lt.timers.iter().next().unwrap();
+        assert_eq!(deadline, now + Duration::from_millis(100));
+        assert_eq!(timer_id, TimerId::T1);
+
+        lt.apply_timer_at(TimerControl::Stop(TimerId::T1), now);
+        assert!(lt.timers.is_empty());
+        assert_eq!(lt.nearest_timeout_at(now), Duration::MAX);
+    }
+
+    #[test]
+    fn apply_timer_restart() {
+        let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
+        let now = Instant::now();
+
+        lt.apply_timer_at(
+            TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+            now,
+        );
+
+        let later = now + Duration::from_millis(50);
+        lt.apply_timer_at(
+            TimerControl::Restart(TimerId::T1, Duration::from_millis(200)),
+            later,
+        );
+
+        // Should have exactly one timer entry after restart.
+        assert_eq!(lt.timers.len(), 1);
+
+        // Deadline should reflect the restart: later + 200ms, not now + 100ms.
+        let (&(deadline, _seq), &timer_id) = lt.timers.iter().next().unwrap();
+        assert_eq!(deadline, later + Duration::from_millis(200));
+        assert_eq!(timer_id, TimerId::T1);
+
+        // nearest_timeout from `later` should be 200ms.
+        assert_eq!(lt.nearest_timeout_at(later), Duration::from_millis(200));
+    }
+
+    #[test]
+    fn fire_expired_timers_only_fires_due() {
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+        let now = Instant::now();
+
+        // Establish a connection so timer events are meaningful.
+        frame_tx.send(sabm_frame()).unwrap();
+        assert!(lt.process_one());
+        // Drain the UA response.
+        let _ = port_rx.try_recv();
+
+        // Clear state-machine-produced timers so we control the setup.
+        lt.timers.clear();
+
+        // Insert two timers: T1 at 100ms, T3 at 500ms.
+        lt.apply_timer_at(
+            TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+            now,
+        );
+        lt.apply_timer_at(
+            TimerControl::Start(TimerId::T3, Duration::from_millis(500)),
+            now,
+        );
+        assert_eq!(lt.timers.len(), 2);
+
+        // Fire at now+200ms — only T1 should fire.
+        let fire_time = now + Duration::from_millis(200);
+        lt.fire_expired_timers_at(fire_time);
+
+        // T1 fired — the state machine processed T1Expired and may have
+        // produced a frame (and possibly restarted T1 with a new deadline).
+        // The key invariant: T3 at now+500ms was NOT fired.
+        let t3_present = lt.timers.iter().any(|(&(deadline, _), &id)| {
+            id == TimerId::T3 && deadline == now + Duration::from_millis(500)
+        });
+        assert!(
+            t3_present,
+            "T3 at original deadline should still be pending"
+        );
+
+        // The original T1 at now+100ms must have been consumed (any new T1
+        // added by the state machine will have a deadline after fire_time).
+        let stale_t1 = lt
+            .timers
+            .iter()
+            .any(|(&(deadline, _), &id)| id == TimerId::T1 && deadline <= fire_time);
+        assert!(!stale_t1, "original T1 should have been consumed");
+
+        // T1 firing should have dispatched T1Expired, producing a
+        // supervisory frame (P=1 enquiry).
+        let response_bytes = port_rx
+            .try_recv()
+            .expect("T1 expiry should produce a transmitted frame");
+        let response = Frame::parse(&response_bytes).expect("valid AX.25 frame");
+        assert!(
+            matches!(
+                response.control(),
+                protocol::ax25::frame::ControlField::S { .. }
+            ),
+            "expected supervisory frame from T1 expiry, got {:?}",
+            response.control()
+        );
+    }
+
+    // -- effects processing --
+
+    #[test]
+    fn process_effects_empty() {
+        let (mut lt, _frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+
+        lt.process_effects(Effects::EMPTY);
+
+        // No frame transmitted, no timers started.
+        assert!(port_rx.try_recv().is_err(), "no bytes on port channel");
+        assert!(lt.timers.is_empty());
+    }
+
+    #[test]
+    fn process_effects_transmit() {
+        let (mut lt, _frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+
+        let frame = Frame::command_u(
+            test_id("N7LEM"),
+            test_id("NJ7P"),
+            UnnumberedKind::Ua,
+            Poll::NoPoll,
+        );
+        let expected_bytes = frame.encode();
+
+        let effects = Effects {
+            transmit: Transmit::Send(frame),
+            timers: Timers::None,
+            indication: None,
+        };
+        lt.process_effects(effects);
+
+        let transmitted = port_rx.try_recv().expect("expected bytes on port channel");
+        assert_eq!(&transmitted[..], &expected_bytes[..]);
+    }
+
+    // -- link lifecycle --
+
+    #[test]
+    fn link_lifecycle_connect_disconnect() {
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+
+        // 1. SABM from peer -> UA response, link becomes Connected.
+        frame_tx.send(sabm_frame()).unwrap();
+        assert!(lt.process_one());
+
+        assert!(
+            !matches!(lt.link, Link::Disconnected(_)),
+            "link should be connected after SABM"
+        );
+
+        let ua_bytes = port_rx.try_recv().expect("expected UA response");
+        let ua = Frame::parse(&ua_bytes).expect("valid AX.25 frame");
+        assert!(
+            matches!(
+                ua.control(),
+                protocol::ax25::frame::ControlField::U {
+                    kind: UnnumberedKind::Ua,
+                    ..
+                }
+            ),
+            "expected UA, got {:?}",
+            ua.control()
+        );
+
+        // 2. DISC from peer -> UA response, link returns to Disconnected.
+        let disc = Frame::command_u(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            UnnumberedKind::Disc,
+            Poll::Poll,
+        );
+        frame_tx.send(disc).unwrap();
+        assert!(lt.process_one());
+
+        let disc_ua_bytes = port_rx.try_recv().expect("expected UA for DISC");
+        let disc_ua = Frame::parse(&disc_ua_bytes).expect("valid AX.25 frame");
+        assert!(
+            matches!(
+                disc_ua.control(),
+                protocol::ax25::frame::ControlField::U {
+                    kind: UnnumberedKind::Ua,
+                    ..
+                }
+            ),
+            "expected UA for DISC, got {:?}",
+            disc_ua.control()
+        );
+
+        assert!(
+            matches!(lt.link, Link::Disconnected(_)),
+            "link should be Disconnected after DISC"
+        );
+
+        // Timers should be cleared after disconnect.
+        assert!(
+            lt.timers.is_empty(),
+            "timers should be cleared after disconnect"
+        );
+    }
 }
