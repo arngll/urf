@@ -18,6 +18,7 @@ use super::frame::Seq;
 /// `low` and `high` form a half-open range `[low, high)` of sequence
 /// numbers the window knows about.  When `low == high`, the window
 /// is empty.
+#[allow(dead_code)] // Callers arrive in connected-state I-frame handling.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReceiveWindow {
     /// Ring buffer slots, sized to window_size.
@@ -32,6 +33,7 @@ pub(crate) struct ReceiveWindow {
     high: Seq,
 }
 
+#[allow(dead_code)] // Callers arrive in connected-state I-frame handling.
 impl ReceiveWindow {
     /// Create a new receive window.
     pub(crate) fn new(window_size: u8, initial_vr: Seq) -> Self {

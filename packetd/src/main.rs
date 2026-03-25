@@ -6,6 +6,8 @@
 //! crate handles I/O, configuration, and thread orchestration.
 
 mod config;
+#[allow(dead_code)] // Callers arrive with port refactor and main wiring.
+mod link_thread;
 mod metrics;
 mod modem_adapter;
 mod port;
