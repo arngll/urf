@@ -9,6 +9,8 @@ mod config;
 mod metrics;
 mod modem_adapter;
 mod port;
+#[allow(dead_code)] // Callers arrive with port refactor and main wiring.
+mod switch;
 
 pub mod modem {
     tonic::include_proto!("modem");
