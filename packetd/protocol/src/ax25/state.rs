@@ -205,6 +205,7 @@ pub enum Timers {
 /// operations, and at most one indication.  Fields are typed to make
 /// effect patterns compiler-checked rather than bag-searched.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use = "ignoring effects loses transmissions and timer updates"]
 pub struct Effects {
     /// Frame(s) to transmit on the radio port.
     pub transmit: Transmit,
@@ -2286,7 +2287,7 @@ mod tests {
         assert_eq!(conn.pending_iframes.len(), 2);
 
         // Receive I-frame with N(R)=2 — peer acks both our frames.
-        conn.on_i_frame(&ctx, &inbound_i_frame(0, 2, b"reply"));
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 2, b"reply"));
         assert_eq!(conn.va.value(), 2);
         // Acknowledged frames drained from pending queue.
         assert!(conn.pending_iframes.is_empty());
@@ -2302,7 +2303,7 @@ mod tests {
         assert_eq!(conn.pending_iframes.len(), 3);
 
         // RR N(R)=2 — acks frames 0 and 1, frame 2 still pending.
-        conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
+        let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
         assert_eq!(conn.va.value(), 2);
         assert_eq!(conn.pending_iframes.len(), 1);
         assert_eq!(&conn.pending_iframes[0].data[..], b"c");
@@ -2317,12 +2318,12 @@ mod tests {
 
         // Send 4 frames: N(S) = 0, 1, 2, 3.
         for msg in [b"a", b"b", b"c", b"d"] {
-            conn.on_data_request(&ctx, Bytes::from_static(msg)).unwrap();
+            let _ = conn.on_data_request(&ctx, Bytes::from_static(msg)).unwrap();
         }
         assert_eq!(conn.pending_iframes.len(), 4);
 
         // Ack first 2: V(A) advances to 2.
-        conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
+        let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
         assert_eq!(conn.va.value(), 2);
         assert_eq!(conn.pending_iframes.len(), 2);
 
@@ -2421,7 +2422,7 @@ mod tests {
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, 4);
 
         // Insert and consume frame 0 to advance low to 1.
-        conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"first"));
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"first"));
         conn.recv_window.take_next();
 
         // Now frame 0 arrives again (retransmit).
@@ -2448,9 +2449,9 @@ mod tests {
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, 3);
 
         // Fill 3-slot window.
-        conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
-        conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
-        conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
 
         // Next frame can't fit.
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
@@ -2475,7 +2476,7 @@ mod tests {
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, 4);
 
         // Insert frame 0.
-        conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"hello"));
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"hello"));
 
         // take_data returns the frame and syncs vr.
         let (data, effects) = conn.take_data(&ctx).expect("data should be available");
@@ -2490,12 +2491,12 @@ mod tests {
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, 3);
 
         // Fill 3-slot window.
-        conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
-        conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
-        conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
 
         // Trigger RxBusy by receiving a 4th frame.
-        conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
         assert!(conn.flow.rx_busy());
 
         // Consume one frame — clears RxBusy, produces RR.
@@ -2524,7 +2525,7 @@ mod tests {
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, 4);
 
         // Insert frame 1 (gap at 0).
-        conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
 
         // take_data returns None — gap at head.
         assert!(conn.take_data(&ctx).is_none());
@@ -2538,7 +2539,7 @@ mod tests {
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Srej, 7);
 
         // Frame 0 first (in order, no gap).
-        conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
 
         // Frame 2 arrives — gap at 1.
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
@@ -2583,7 +2584,7 @@ mod tests {
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Srej, 7);
 
         // Frame 2 arrives — SREJ(0), SREJ(1) for the gap.
-        conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
 
         // Frame 1 fills part of the gap — should be silent.
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
@@ -2673,7 +2674,7 @@ mod tests {
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, 4);
 
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"a"));
-        conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rnr, 1, false));
+        let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rnr, 1, false));
 
         assert!(conn.flow.tx_busy());
         // Can't send while peer is busy.

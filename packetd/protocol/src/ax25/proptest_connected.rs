@@ -64,7 +64,7 @@ fn apply_event(conn: &mut Connected, ctx: &LinkContext, event: &ProtocolEvent) {
                 nr_seq,
                 Final::NotFinal,
             );
-            conn.on_s_frame(ctx, &frame);
+            let _ = conn.on_s_frame(ctx, &frame);
         }
         ProtocolEvent::PeerIFrame(ns) => {
             let Some(ns_seq) = Seq::new(*ns, Modulus::Mod8) else {
@@ -79,10 +79,10 @@ fn apply_event(conn: &mut Connected, ctx: &LinkContext, event: &ProtocolEvent) {
                 Pid::NoLayer3,
                 b"data",
             );
-            conn.on_i_frame(ctx, &frame);
+            let _ = conn.on_i_frame(ctx, &frame);
         }
         ProtocolEvent::SessionConsume => {
-            conn.take_data(ctx);
+            let _ = conn.take_data(ctx);
         }
     }
 }
@@ -184,7 +184,7 @@ proptest! {
                 test_id("NJ7P"), test_id("N7LEM"),
                 SupervisoryKind::Rr, nr, Final::NotFinal,
             );
-            conn.on_s_frame(&ctx, &frame);
+            let _ = conn.on_s_frame(&ctx, &frame);
         }
 
         check_all_invariants(&conn, "after send+ack");
@@ -205,7 +205,7 @@ proptest! {
                     ns_seq, Seq::zero(Modulus::Mod8),
                     Poll::NoPoll, Pid::NoLayer3, b"d",
                 );
-                conn.on_i_frame(&ctx, &frame);
+                let _ = conn.on_i_frame(&ctx, &frame);
             }
         }
 
