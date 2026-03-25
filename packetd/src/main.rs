@@ -18,6 +18,7 @@ pub mod modem {
     tonic::include_proto!("modem");
 }
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -77,6 +78,20 @@ fn main() -> anyhow::Result<()> {
     let node_id = protocol::station::Id::from(config.node.callsign);
     let hamaddrs = vec![config.node.hamaddr];
 
+    // Build per-port transmit channels for the switch.  Each port thread
+    // receives on port_rx; link threads send via the SwitchHandle.
+    let mut port_txs: BTreeMap<String, crossbeam_channel::Sender<bytes::Bytes>> = BTreeMap::new();
+    let mut port_rxs: BTreeMap<String, crossbeam_channel::Receiver<bytes::Bytes>> = BTreeMap::new();
+    for name in config.ports.keys() {
+        let (tx, rx) = crossbeam_channel::bounded(128);
+        port_txs.insert(name.clone(), tx);
+        port_rxs.insert(name.clone(), rx);
+    }
+
+    // Management channel for switch commands (NewLink, LinkDown).
+    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+    let switch = switch::SwitchHandle::new(Arc::new(port_txs), mgmt_tx);
+
     // Spawn a thread per port.  Each thread takes ownership of its
     // PortHandle (the crossbeam Receiver is not Clone).
     let mut threads = Vec::new();
@@ -85,12 +100,18 @@ fn main() -> anyhow::Result<()> {
             .ports
             .get(&name)
             .expect("modem port missing from config");
+        let port_rx = port_rxs.remove(&name).expect("port_rx missing for port");
+        let switch_port = port::SwitchPort {
+            switch: switch.clone(),
+            port_rx,
+        };
         let mut port_thread = port::Port::new(
             port_config,
             node_id,
             hamaddrs.clone(),
             port_handle,
             Arc::clone(&shutdown),
+            switch_port,
             config.peers.clone(),
         );
         let thread = std::thread::Builder::new()

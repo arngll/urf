@@ -88,6 +88,26 @@ impl SwitchHandle {
         table.insert(key, entry);
     }
 
+    /// Atomically look up or insert a link entry.
+    ///
+    /// If the key exists, returns the existing sender (cloned).
+    /// If vacant, inserts the entry and returns `None`.
+    /// Holds a single write lock across both operations — no TOCTOU.
+    pub(crate) fn get_or_insert_link(
+        &self,
+        key: LinkKey,
+        entry: LinkEntry,
+    ) -> Option<Sender<protocol::ax25::Frame>> {
+        let mut table = self.links.write().expect("link table lock poisoned");
+        match table.entry(key) {
+            std::collections::btree_map::Entry::Occupied(e) => Some(e.get().tx.clone()),
+            std::collections::btree_map::Entry::Vacant(e) => {
+                e.insert(entry);
+                None
+            }
+        }
+    }
+
     /// Remove a link entry from the routing table.
     pub(crate) fn remove_link(&self, key: &LinkKey) {
         let mut table = self.links.write().expect("link table lock poisoned");
