@@ -82,11 +82,11 @@ fn apply_event(conn: &mut Connected, ctx: &LinkContext, event: &ProtocolEvent) {
             conn.on_i_frame(ctx, &frame);
         }
         ProtocolEvent::SessionConsume => {
-            // Model what take_data will do: consume + clear own_busy
-            // when the window is no longer at full extent.
-            if conn.recv_window.take_next().is_some() && conn.own_busy {
+            // Model what take_data will do: consume + transition
+            // RxBusy → Ready (or BothBusy → TxBusy) when space opens.
+            if conn.recv_window.take_next().is_some() && conn.flow.rx_busy() {
                 if !conn.recv_window.is_full() {
-                    conn.own_busy = false;
+                    conn.flow = conn.flow.clear_rx_busy();
                 }
             }
         }
@@ -129,12 +129,12 @@ fn recv_window_bounded(conn: &Connected) {
     );
 }
 
-/// TLA+ invariant: BusyOnlyWhenFull
-fn busy_only_when_full(conn: &Connected) {
-    if conn.own_busy {
+/// TLA+ invariant: RxBusyOnlyWhenFull
+fn rx_busy_only_when_full(conn: &Connected) {
+    if conn.flow.rx_busy() {
         assert!(
             conn.recv_window.is_full(),
-            "BusyOnlyWhenFull: own_busy but not full"
+            "RxBusyOnlyWhenFull: flow is rx-busy but window not full"
         );
     }
 }
@@ -153,7 +153,7 @@ fn check_all_invariants(conn: &Connected, label: &str) {
     pending_count_matches_window(conn);
     send_window_bounded(conn);
     recv_window_bounded(conn);
-    busy_only_when_full(conn);
+    rx_busy_only_when_full(conn);
     empty_implies_clear(conn);
 }
 
@@ -218,9 +218,9 @@ proptest! {
         check_all_invariants(&conn, "after inserts");
 
         for _ in 0..consumes {
-            if conn.recv_window.take_next().is_some() && conn.own_busy {
+            if conn.recv_window.take_next().is_some() && conn.flow.rx_busy() {
                 if !conn.recv_window.is_full() {
-                    conn.own_busy = false;
+                    conn.flow = conn.flow.clear_rx_busy();
                 }
             }
         }

@@ -351,6 +351,72 @@ pub struct AwaitingRelease {
     pub(crate) retry_count: u8,
 }
 
+/// Flow control sub-state within Connected.
+///
+/// Determines frame generation behavior: which directions can
+/// send data and what supervisory responses are produced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowState {
+    /// Normal operation — both directions open.
+    Ready,
+    /// Our receiver is full, we sent RNR.  We owe the peer an RR
+    /// when space opens (via `take_data`).
+    RxBusy,
+    /// Peer sent us RNR — we cannot transmit I-frames.
+    TxBusy,
+    /// Both directions blocked.
+    BothBusy,
+}
+
+#[allow(dead_code)] // rx_busy/clear_rx_busy used by proptest; production callers arrive with take_data.
+impl FlowState {
+    /// True if we have sent RNR (our receiver is busy).
+    pub(crate) fn rx_busy(self) -> bool {
+        matches!(self, Self::RxBusy | Self::BothBusy)
+    }
+
+    /// True if the peer has sent RNR (we cannot transmit).
+    pub(crate) fn tx_busy(self) -> bool {
+        matches!(self, Self::TxBusy | Self::BothBusy)
+    }
+
+    /// Transition: we sent RNR (receiver full).
+    pub(crate) fn set_rx_busy(self) -> Self {
+        match self {
+            Self::Ready => Self::RxBusy,
+            Self::TxBusy => Self::BothBusy,
+            other => other, // already rx-busy
+        }
+    }
+
+    /// Transition: we cleared RNR (space opened, sending RR).
+    pub(crate) fn clear_rx_busy(self) -> Self {
+        match self {
+            Self::RxBusy => Self::Ready,
+            Self::BothBusy => Self::TxBusy,
+            other => other, // already not rx-busy
+        }
+    }
+
+    /// Transition: peer sent RNR.
+    pub(crate) fn set_tx_busy(self) -> Self {
+        match self {
+            Self::Ready => Self::TxBusy,
+            Self::RxBusy => Self::BothBusy,
+            other => other, // already tx-busy
+        }
+    }
+
+    /// Transition: peer sent RR (cleared their busy).
+    pub(crate) fn clear_tx_busy(self) -> Self {
+        match self {
+            Self::TxBusy => Self::Ready,
+            Self::BothBusy => Self::RxBusy,
+            other => other, // already not tx-busy
+        }
+    }
+}
+
 /// State 3: active data transfer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connected {
@@ -365,10 +431,8 @@ pub struct Connected {
     pub(crate) modulus: Modulus,
     /// Reject recovery mode.
     pub(crate) reject_mode: RejectMode,
-    /// Peer's receiver is busy (received RNR).
-    pub(crate) peer_busy: bool,
-    /// Our receiver is busy (layer 3 flow control).
-    pub(crate) own_busy: bool,
+    /// Flow control sub-state.
+    pub(crate) flow: FlowState,
     /// An acknowledgment is pending (T2 running).
     pub(crate) ack_pending: bool,
     /// REJ has been sent, awaiting retransmission.
@@ -399,8 +463,7 @@ impl Connected {
             va: Seq::zero(modulus),
             modulus,
             reject_mode,
-            peer_busy: false,
-            own_busy: false,
+            flow: FlowState::Ready,
             ack_pending: false,
             reject_exception: false,
             retry_count: 0,
@@ -477,7 +540,7 @@ impl Connected {
     /// Upper layer requests data transmission.  Returns `Err(data)` if
     /// the send window is full or the peer is busy, giving the data back.
     pub fn on_data_request(&mut self, ctx: &LinkContext, data: Bytes) -> Result<Effects, Bytes> {
-        if self.peer_busy || self.xid_pending {
+        if self.flow.tx_busy() || self.xid_pending {
             return Err(data);
         }
         let outstanding = self.vs.distance_from(self.va);
@@ -532,7 +595,7 @@ impl Connected {
 
         match kind {
             SupervisoryKind::Rr => {
-                self.peer_busy = false;
+                self.flow = self.flow.clear_tx_busy();
                 let timers = if self.va == self.vs {
                     Timers::One(TimerControl::Stop(TimerId::T1))
                 } else {
@@ -544,11 +607,11 @@ impl Connected {
                 }
             }
             SupervisoryKind::Rnr => {
-                self.peer_busy = true;
+                self.flow = self.flow.set_tx_busy();
                 Effects::EMPTY
             }
             SupervisoryKind::Rej => {
-                self.peer_busy = false;
+                self.flow = self.flow.clear_tx_busy();
                 self.reject_exception = false;
                 // Retransmit pending I-frames from N(R) onward.
                 // N(S) for entry i is va.advance(i); skip entries before nr.
@@ -643,7 +706,7 @@ impl Connected {
                 SupervisoryKind::Rr
             } else {
                 // Above window — cannot accept.
-                self.own_busy = true;
+                self.flow = self.flow.set_rx_busy();
                 SupervisoryKind::Rnr
             };
             return Effects {
@@ -654,7 +717,7 @@ impl Connected {
 
         // Window full — cannot accept even though N(S) is in range.
         if self.recv_window.is_full() {
-            self.own_busy = true;
+            self.flow = self.flow.set_rx_busy();
             return Effects {
                 transmit: Transmit::Send(response_s(ctx, SupervisoryKind::Rnr, low)),
                 ..Effects::EMPTY
@@ -896,7 +959,11 @@ impl TimerRecovery {
             if nr.in_window(self.inner.va, self.inner.vs) {
                 self.inner.acknowledge_up_to(nr);
             }
-            self.inner.peer_busy = kind == SupervisoryKind::Rnr;
+            self.inner.flow = if kind == SupervisoryKind::Rnr {
+                self.inner.flow.set_tx_busy()
+            } else {
+                self.inner.flow.clear_tx_busy()
+            };
             stop_t1 = self.inner.va == self.inner.vs;
         }
 
@@ -1372,8 +1439,8 @@ mod tests {
     #[test]
     fn connected_initial_flags_are_clear() {
         let conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, 4);
-        assert!(!conn.peer_busy);
-        assert!(!conn.own_busy);
+        assert!(!conn.flow.tx_busy());
+        assert!(!conn.flow.rx_busy());
         assert!(!conn.ack_pending);
         assert!(!conn.reject_exception);
         assert!(!conn.srej_enabled());
@@ -2356,7 +2423,7 @@ mod tests {
                 poll_final: PollFinal::Final(Final::NotFinal),
             }
         );
-        assert!(conn.own_busy);
+        assert!(conn.flow.rx_busy());
     }
 
     #[test]
@@ -2497,14 +2564,14 @@ mod tests {
     }
 
     #[test]
-    fn connected_rnr_sets_peer_busy() {
+    fn connected_rnr_sets_tx_busy() {
         let ctx = test_ctx();
         let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, 4);
 
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"a"));
         conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rnr, 1, false));
 
-        assert!(conn.peer_busy);
+        assert!(conn.flow.tx_busy());
         // Can't send while peer is busy.
         assert!(
             conn.on_data_request(&ctx, Bytes::from_static(b"b"))
