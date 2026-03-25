@@ -1069,20 +1069,35 @@ All transmit goes through the switch — `handle.transmit_on_port(id,
 bytes)` is the single interception point for metrics, MHEARD,
 multicast, bridge forwarding, and future features.
 
-**Port thread** receives raw bytes from the modem and classifies
-them.  Currently dispatches locally; frame routing will move to
-`switch.route_frame(port_id, raw)` (ukza-937).  Port also receives
-encoded frames from the switch (via the Mac's transmit channel)
-and forwards them to the modem.
+**Port thread** is a thin I/O wrapper with no protocol knowledge.
+It receives raw bytes from the modem and calls
+`switch.route_frame(port_id, raw)`.  It also receives encoded
+frames from the switch (via the Mac's transmit channel) and
+forwards them to the modem.
 
-**Frame routing** (target: `switch.route_frame`, ukza-937):
+**Frame routing** (`handle.route_frame(port_id, raw)`):
 1. `classify(raw)` → AX.25 or ARNGLL.
-2. AX.25: `digipeat(frame, mac.digipeat_ids())` → transmit on
-   same or bridged port.  If for us (`mac.local_id()`): dispatch
-   to link thread (lookup or create).  Bridge: forward to paired
-   port.
-3. ARNGLL: `relay(info, mac.hamaddrs())` → transmit.
-   `generate_ack(info, raw)` → transmit.
+2. AX.25 path:
+   a. **Digipeat**: `while digipeat(&mut frame, all_ids)` — marks
+      all consecutive hops that belong to any of our ports without
+      intermediate RF transmission.  Tracks the output port (last
+      port whose identity matched).  Cross-port digipeating falls
+      out naturally from the precomputed `id_to_port` map.
+   b. If digipeated and the frame is not for us: retransmit on the
+      output port.
+   c. If `dst_id` is one of our identities and the path is fully
+      traversed (`path_complete`): dispatch to link thread on the
+      destination's port.
+   d. Self-test case (dst is us, we are also a digipeater in the
+      path): deliver without retransmitting.
+3. ARNGLL path: `relay(info, mac.hamaddrs())` → transmit on port.
+   `generate_ack(info, raw)` → transmit on port.
+
+**Loop prevention**:
+- AX.25: H-bit mechanism — `digipeat()` only marks unrepeated hops.
+  Once set, a hop is never re-consumed.
+- ARNGLL: Direction bit — `relay()` only acts on `Inbound`.  After
+  flipping to `Outbound`, the frame is not re-relayed.
 
 **Link thread** owns its state machine, context, timers, and
 receive window.  Holds a `switch::Handle` and its `port::Id` (not
