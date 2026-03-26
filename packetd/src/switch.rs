@@ -394,6 +394,18 @@ impl MgmtHandle {
         table.remove(key);
     }
 
+    /// Clear all link entries from the routing table.
+    ///
+    /// Drops every [`LinkEntry`] — disconnecting all link threads'
+    /// `frame_rx` channels so they can exit gracefully.  Returns the
+    /// number of entries cleared.
+    fn clear_links(&self) -> usize {
+        let mut table = self.links.write().unwrap_or_else(|e| e.into_inner());
+        let count = table.len();
+        table.clear();
+        count
+    }
+
     /// Build a full [`Handle`] for a link thread.
     fn link_handle(&self, mgmt: &Sender<Command>) -> Handle {
         Handle {
@@ -421,21 +433,25 @@ fn with_link_guard(key: LinkKey, switch: &Handle, f: impl FnOnce()) {
     }
 }
 
+/// How long to wait for link threads to exit during shutdown before
+/// giving up and detaching them.
+const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Run the switch management loop.
 ///
 /// Handles link lifecycle: spawning new link threads on `NewLink`,
 /// cleaning up on `LinkDown`.  Runs until `Shutdown` is received or
 /// all command senders are dropped.
 ///
-/// On `Shutdown`, drops the internal sender so the channel closes once
-/// all active link threads exit, then drains remaining `LinkDown`
-/// messages before joining threads.
+/// On `Shutdown`, clears the link table (disconnecting all link
+/// threads' `frame_rx` channels), drops the internal sender, then
+/// drains `LinkDown` messages with a timeout before joining threads.
 pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: Handle) {
     // Decompose: management holds MgmtHandle (no sender); link threads
     // get full Handles built from the sender.  After Shutdown the
     // sender is dropped so the channel closes once link threads exit.
     let (mgmt, tx) = handle.into_management();
-    let mut mgmt_tx = Some(tx);
+    let mgmt_tx = Some(tx);
     let mut threads: BTreeMap<LinkKey, (String, std::thread::JoinHandle<()>)> = BTreeMap::new();
 
     while let Ok(cmd) = rx.recv() {
@@ -501,25 +517,58 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
             }
             Command::Shutdown => {
                 tracing::info!("management shutdown requested");
+                // Clear the link table first — drops all LinkEntry.tx
+                // senders, disconnecting link threads' frame_rx channels
+                // so they can exit.
+                let cleared = mgmt.clear_links();
+                if cleared > 0 {
+                    tracing::info!(count = cleared, "cleared link table for shutdown");
+                }
                 // Drop our sender so the channel closes once all link
-                // threads finish and drop their senders.
-                mgmt_tx = None;
+                // threads finish and drop their Handle senders.
+                drop(mgmt_tx);
+                break;
             }
         }
     }
 
-    // All senders dropped -- join remaining threads.
-    for (key, (port_name, jh)) in threads {
-        if let Err(e) = jh.join() {
-            tracing::error!(
-                port = %port_name, remote = %key.0, local = %key.1,
-                "link thread panicked at shutdown: {e:?}"
+    // Drain remaining LinkDown messages with a timeout.  Link threads
+    // should exit quickly (frame_rx is already disconnected), but we
+    // don't wait forever in case one is stuck.
+    let deadline = std::time::Instant::now() + SHUTDOWN_TIMEOUT;
+    while !threads.is_empty() {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            tracing::warn!(
+                count = threads.len(),
+                "shutdown timeout — detaching remaining link threads"
             );
-        } else {
-            tracing::info!(
-                port = %port_name, remote = %key.0, local = %key.1,
-                "link thread joined (shutdown)"
-            );
+            break;
+        }
+        match rx.recv_timeout(remaining) {
+            Ok(Command::LinkDown { key }) => {
+                if let Some((port_name, jh)) = threads.remove(&key) {
+                    let _ = jh.join();
+                    tracing::info!(
+                        port = %port_name, remote = %key.0, local = %key.1,
+                        "link thread joined (shutdown)"
+                    );
+                    crate::metrics::record_link_torn_down(&port_name);
+                }
+            }
+            Ok(cmd) => {
+                tracing::debug!("ignoring {cmd:?} during shutdown drain");
+            }
+            Err(_) => {
+                // Channel closed (all senders dropped) or timeout.
+                if !threads.is_empty() {
+                    tracing::warn!(
+                        count = threads.len(),
+                        "shutdown drain ended with unjoinable link threads"
+                    );
+                }
+                break;
+            }
         }
     }
 }
@@ -848,6 +897,74 @@ mod tests {
             "link entry should be removed after LinkDown"
         );
         assert!(table.is_empty());
+    }
+
+    // -- shutdown with active links --
+
+    #[test]
+    fn shutdown_with_active_link_completes() {
+        // Regression test for ukza-a5y: shutdown deadlocks when link
+        // table entries are not cleared — link threads can't exit because
+        // their frame_rx senders live in the uncleaned table.
+        let (handle, mgmt_rx, port_rxs) = test_handle(&["vhf"]);
+        let vhf_rx = &port_rxs[&VHF];
+
+        let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+
+        // Create a placeholder link entry (as dispatch_to_link does).
+        let (link_tx, link_rx) = crossbeam_channel::bounded(64);
+        handle.insert_link(
+            key,
+            LinkEntry {
+                tx: link_tx.clone(),
+                port: VHF,
+            },
+        );
+
+        // Send a SABM so the link thread has something to process.
+        let sabm = Frame::command_u(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            protocol::ax25::frame::UnnumberedKind::Sabm,
+            protocol::ax25::Poll::Poll,
+        );
+        link_tx.send(sabm).unwrap();
+
+        // Run management in a background thread.
+        let links = Arc::clone(&handle.links);
+        let mgmt_handle = handle.clone();
+        let mgmt_thread = std::thread::spawn(move || {
+            run_management(mgmt_rx, mgmt_handle);
+        });
+
+        // Request link creation — spawns a real link thread.
+        handle.request_new_link(key, VHF, link_rx, test_link_params());
+
+        // Wait for the link thread to respond with UA.
+        let _ua = vhf_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("expected UA from spawned link thread");
+
+        // Now shut down WITHOUT manually removing the link entry or
+        // dropping link_tx.  Before the fix, this would deadlock because
+        // the link table kept frame_rx senders alive.
+        handle.shutdown();
+        drop(link_tx);
+        drop(handle);
+        drop(port_rxs);
+
+        // Management thread must join within a bounded time.
+        // If the deadlock is present, this will hang forever.
+        let join_result = std::thread::spawn(move || mgmt_thread.join()).join();
+        match join_result {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => panic!("management thread panicked: {e:?}"),
+            Err(_) => panic!("timed out waiting for management shutdown — deadlock?"),
+        }
+
+        // Link table should be empty.
+        let table = links.read().unwrap();
+        assert!(table.is_empty(), "link table should be cleared on shutdown");
     }
 
     // -- poison resilience --
