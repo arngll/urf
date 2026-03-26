@@ -455,8 +455,6 @@ pub struct Connected {
     pub(crate) vr: Seq,
     /// V(A): acknowledge state variable — last acknowledged N(S).
     pub(crate) va: Seq,
-    /// Operational modulus.
-    pub(crate) modulus: Modulus,
     /// Reject recovery mode.
     pub(crate) reject_mode: RejectMode,
     /// Flow control sub-state.
@@ -493,7 +491,6 @@ impl Connected {
             vs: Seq::zero(modulus),
             vr: Seq::zero(modulus),
             va: Seq::zero(modulus),
-            modulus,
             reject_mode,
             flow: FlowState::Ready,
             ack_pending: false,
@@ -506,6 +503,26 @@ impl Connected {
                 Seq::zero(modulus),
             ),
         }
+    }
+
+    /// Operational modulus.
+    pub(crate) fn modulus(&self) -> Modulus {
+        self.vs.modulus()
+    }
+
+    /// Apply negotiated parameters after XID exchange or FRMR fallback.
+    ///
+    /// Rebuilds vs/vr/va and recv_window unconditionally — both modulus
+    /// and window_size may have changed.  Safe because XID happens at
+    /// connection start when sequences are zero and recv_window is empty.
+    fn apply_negotiated_params(&mut self, params: &NegotiatedParams) {
+        let m = params.modulus;
+        self.vs = Seq::zero(m);
+        self.vr = Seq::zero(m);
+        self.va = Seq::zero(m);
+        self.recv_window =
+            super::recv_window::ReceiveWindow::new(params.window_size.get(), Seq::zero(m));
+        self.reject_mode = params.reject_mode;
     }
 
     /// The N(S) for the pending frame at the given index.
@@ -793,7 +810,7 @@ impl Connected {
         if distance >= window_size {
             // Outside the window.  Distinguish below-low (retransmit
             // of already-consumed frame) from above-window.
-            let modulus = self.modulus.value() as usize;
+            let modulus = self.modulus().value() as usize;
             if distance >= modulus / 2 {
                 // Below low — already consumed.  Reaffirm position.
                 return Effects {
@@ -966,8 +983,7 @@ impl Connected {
                 ctx.params = NegotiatedParams::v2_0_defaults();
             }
         }
-        self.modulus = ctx.params.modulus;
-        self.reject_mode = ctx.params.reject_mode;
+        self.apply_negotiated_params(&ctx.params);
         // XID exchange complete — connection is now fully established.
         Effects {
             timers: Timers::One(TimerControl::Stop(TimerId::T1)),
@@ -983,8 +999,7 @@ impl Connected {
             self.xid_pending = false;
             // Peer doesn't support XID — use v2.0 defaults.
             ctx.params = NegotiatedParams::v2_0_defaults();
-            self.modulus = ctx.params.modulus;
-            self.reject_mode = ctx.params.reject_mode;
+            self.apply_negotiated_params(&ctx.params);
             // Fallback complete — connection established with v2.0 params.
             Effects {
                 timers: Timers::One(TimerControl::Stop(TimerId::T1)),
@@ -1551,7 +1566,7 @@ mod tests {
         assert_eq!(conn.vs.value(), 0);
         assert_eq!(conn.vr.value(), 0);
         assert_eq!(conn.va.value(), 0);
-        assert_eq!(conn.modulus, Modulus::Mod8);
+        assert_eq!(conn.modulus(), Modulus::Mod8);
         assert_eq!(conn.reject_mode, RejectMode::Rej);
     }
 
@@ -1579,7 +1594,7 @@ mod tests {
             RejectMode::Srej,
             WindowSize::new(32, Modulus::Mod128).unwrap(),
         );
-        assert_eq!(conn.modulus, Modulus::Mod128);
+        assert_eq!(conn.modulus(), Modulus::Mod128);
         assert_eq!(conn.reject_mode, RejectMode::Srej);
         assert!(conn.srej_enabled());
     }
@@ -1795,7 +1810,7 @@ mod tests {
         assert_eq!(state.vs.value(), 0);
         assert_eq!(state.vr.value(), 0);
         assert_eq!(state.va.value(), 0);
-        assert_eq!(state.modulus, Modulus::Mod8);
+        assert_eq!(state.modulus(), Modulus::Mod8);
         assert_eq!(state.reject_mode, RejectMode::Rej);
 
         // Context updated to mod-8
@@ -1828,7 +1843,7 @@ mod tests {
         let (state, effects) =
             Disconnected.on_sabme(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabme, true));
 
-        assert_eq!(state.modulus, Modulus::Mod128);
+        assert_eq!(state.modulus(), Modulus::Mod128);
         assert_eq!(state.vs.value(), 0);
         assert_eq!(ctx.params.modulus, Modulus::Mod128);
 
@@ -1943,7 +1958,7 @@ mod tests {
         };
         let (connected, effects) = state.on_ua(&mut ctx, &ua_frame());
 
-        assert_eq!(connected.modulus, Modulus::Mod128);
+        assert_eq!(connected.modulus(), Modulus::Mod128);
         assert_eq!(connected.vs.value(), 0);
         assert_eq!(connected.vr.value(), 0);
         assert_eq!(ctx.params.modulus, Modulus::Mod128);
@@ -1981,7 +1996,7 @@ mod tests {
         };
         let (connected, effects) = state.on_ua(&mut ctx, &ua_frame());
 
-        assert_eq!(connected.modulus, Modulus::Mod8);
+        assert_eq!(connected.modulus(), Modulus::Mod8);
         assert_eq!(connected.reject_mode, RejectMode::Rej);
         assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
         assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
@@ -3325,6 +3340,9 @@ mod tests {
 
         assert!(!conn.xid_pending);
         assert_eq!(ctx.params.window_size.get(), 2); // Negotiated to peer's smaller value.
+        // recv_window must be rebuilt with the negotiated capacity,
+        // even when modulus is unchanged (both sides Mod128).
+        assert_eq!(conn.recv_window.capacity(), 2);
         assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
     }
 
@@ -3368,8 +3386,80 @@ mod tests {
 
         assert!(!conn.xid_pending);
         assert_eq!(ctx.params.modulus, Modulus::Mod8);
-        assert_eq!(conn.modulus, Modulus::Mod8);
+        assert_eq!(conn.modulus(), Modulus::Mod8);
         assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+    }
+
+    #[test]
+    fn xid_fallback_rebuilds_seq_modulus() {
+        // XID parse failure causes modulus fallback from Mod128→Mod8.
+        // The Seq values (vs, vr, va) must be rebuilt with the new
+        // modulus — otherwise modulus() (derived from vs) would
+        // disagree with ctx.params.modulus.
+        let mut ctx = test_ctx();
+        ctx.params.modulus = Modulus::Mod128;
+        ctx.params.window_size = WindowSize::new(32, Modulus::Mod128).unwrap();
+        let mut conn = Connected::initial(
+            Modulus::Mod128,
+            RejectMode::Rej,
+            WindowSize::new(32, Modulus::Mod128).unwrap(),
+        );
+        conn.xid_pending = true;
+
+        // Verify starting modulus.
+        assert_eq!(conn.modulus(), Modulus::Mod128);
+        assert_eq!(conn.vs.modulus(), Modulus::Mod128);
+
+        // Malformed XID → falls back to v2.0 (Mod8).
+        let mut xid_frame = inbound_u_frame(UnnumberedKind::Xid, false);
+        xid_frame.info = Bytes::from_static(b"\xff\xff\xff");
+        let _ = conn.on_xid_response(&mut ctx, &xid_frame);
+
+        // All Seq values must carry the new modulus.
+        assert_eq!(conn.modulus(), Modulus::Mod8);
+        assert_eq!(conn.vs.modulus(), Modulus::Mod8);
+        assert_eq!(conn.vr.modulus(), Modulus::Mod8);
+        assert_eq!(conn.va.modulus(), Modulus::Mod8);
+    }
+
+    #[test]
+    fn frmr_fallback_rebuilds_seq_modulus() {
+        // FRMR while XID pending causes modulus fallback Mod128→Mod8.
+        // Same invariant: Seq modulus must match.
+        let mut ctx = test_ctx();
+        ctx.params.modulus = Modulus::Mod128;
+        let mut conn = Connected::initial(
+            Modulus::Mod128,
+            RejectMode::Rej,
+            WindowSize::new(32, Modulus::Mod128).unwrap(),
+        );
+        conn.xid_pending = true;
+
+        let _ = conn.on_frmr(&mut ctx);
+
+        assert_eq!(conn.modulus(), Modulus::Mod8);
+        assert_eq!(conn.vs.modulus(), Modulus::Mod8);
+        assert_eq!(conn.vr.modulus(), Modulus::Mod8);
+        assert_eq!(conn.va.modulus(), Modulus::Mod8);
+    }
+
+    #[test]
+    fn modulus_derived_from_seq() {
+        // After removing the modulus field, modulus() must be derived
+        // from vs.modulus() and agree with vr and va.
+        let conn = Connected::initial(
+            Modulus::Mod8,
+            RejectMode::Rej,
+            WindowSize::new(4, Modulus::Mod8).unwrap(),
+        );
+        assert_eq!(conn.modulus(), Modulus::Mod8);
+
+        let conn128 = Connected::initial(
+            Modulus::Mod128,
+            RejectMode::Rej,
+            WindowSize::new(32, Modulus::Mod128).unwrap(),
+        );
+        assert_eq!(conn128.modulus(), Modulus::Mod128);
     }
 
     #[test]

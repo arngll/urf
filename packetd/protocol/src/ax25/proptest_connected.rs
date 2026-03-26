@@ -111,7 +111,7 @@ fn apply_event(
     peer: &mut PeerState,
     event: &ProtocolEvent,
 ) {
-    let modulus = conn.modulus;
+    let modulus = conn.modulus();
     match event {
         ProtocolEvent::SendData => {
             let _ = conn.on_data_request(ctx, Bytes::from_static(b"x"));
