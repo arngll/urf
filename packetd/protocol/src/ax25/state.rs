@@ -2892,6 +2892,39 @@ mod tests {
     }
 
     #[test]
+    fn connected_s_frame_invalid_nr_tolerant() {
+        // S-frame with N(R) outside [V(A), V(S)] is silently ignored
+        // when tolerant_nr=true (the default).
+        let ctx = test_ctx();
+        let mut conn = default_connected();
+
+        // V(A)=0, V(S)=0.  N(R)=5 is outside [0, 0].
+        let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 5, false));
+
+        // No indication, no timers — silently dropped.
+        assert_eq!(effects, Effects::EMPTY);
+        // V(A) unchanged.
+        assert_eq!(conn.va.value(), 0);
+    }
+
+    #[test]
+    fn connected_s_frame_invalid_nr_strict() {
+        // S-frame with invalid N(R) triggers Error J when
+        // tolerant_nr=false.
+        let mut ctx = test_ctx();
+        ctx.params.tolerant_nr = false;
+        let mut conn = default_connected();
+
+        let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 5, false));
+
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Error { code: ErrorCode::J })
+        );
+        assert_eq!(conn.va.value(), 0);
+    }
+
+    #[test]
     fn connected_rej_retransmits() {
         let ctx = test_ctx();
         let mut conn = default_connected();
