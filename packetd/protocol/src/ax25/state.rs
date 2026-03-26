@@ -783,6 +783,14 @@ impl Connected {
         let distance = ns.distance_from(low) as usize;
         let window_size = self.recv_window.capacity();
 
+        // Window full — cannot accept.  Check before the distance
+        // heuristic: with window_size >= modulus/2, the frame just
+        // past the window edge is ambiguous (the modulus-distance
+        // boundary overlaps the window boundary).
+        if self.recv_window.is_full() {
+            return self.enter_rx_busy(ctx);
+        }
+
         if distance >= window_size {
             // Outside the window.  Distinguish below-low (retransmit
             // of already-consumed frame) from above-window.
@@ -798,11 +806,6 @@ impl Connected {
             return self.enter_rx_busy(ctx);
         }
 
-        // Window full — cannot accept even though N(S) is in range.
-        if self.recv_window.is_full() {
-            return self.enter_rx_busy(ctx);
-        }
-
         // Insert into the window.
         let old_high = self.recv_window.high();
         if !self.recv_window.insert(ns, frame.info.clone()) {
@@ -810,11 +813,6 @@ impl Connected {
             return Effects::EMPTY;
         }
         self.ack_pending = true;
-
-        // Window just became full — enter RxBusy and send RNR.
-        if self.recv_window.is_full() {
-            return self.enter_rx_busy(ctx);
-        }
 
         // Check for gaps requiring reject.
         self.reject_response(ctx, ns, old_high)

@@ -365,11 +365,15 @@ proptest! {
         let mut conn = default_connected();
         let mut peer = PeerState::new();
 
-        // Fill receive window (capacity 4) → RxBusy.
+        // Fill receive window (capacity 4).
         for _ in 0..4 {
             apply_event(&mut conn, &ctx, &mut peer, &ProtocolEvent::PeerIFrame);
         }
-        check_all_invariants(&conn, &ctx);
+        assert!(conn.recv_window.is_full(), "window should be full after 4 inserts");
+
+        // RxBusy is reactive: triggered by the next frame failing to insert.
+        apply_event(&mut conn, &ctx, &mut peer, &ProtocolEvent::PeerIFrame);
+        assert!(conn.flow.rx_busy(), "should be rx-busy after failed insert into full window");
 
         // Peer sends RNR → BothBusy.
         let rnr = Frame::response_s(
@@ -378,14 +382,13 @@ proptest! {
         );
         let _ = conn.on_s_frame(&ctx, &rnr);
         check_all_invariants(&conn, &ctx);
-        assert!(conn.flow.rx_busy(), "should be rx-busy after window fill");
+        assert!(conn.flow.rx_busy(), "should still be rx-busy");
         assert!(conn.flow.tx_busy(), "should be tx-busy after RNR");
 
         // Consume frames — BothBusy should transition to TxBusy, not Ready.
         for _ in 0..drain_count {
             let _ = conn.take_data(&ctx);
             check_all_invariants(&conn, &ctx);
-            // tx_busy must persist until peer sends RR.
             assert!(conn.flow.tx_busy(),
                 "TxBusy must persist through take_data — only RR clears it");
         }

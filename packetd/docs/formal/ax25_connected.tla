@@ -155,10 +155,12 @@ PeerSendsRnr ==
 \* ================================================================
 
 \* Peer sends I-frame: insert into window.
-\* If window full after insert: enter_rx_busy.
+\* RxBusy is NOT set here — it is set reactively when the next frame
+\* arrives and the window is already full (see PeerSendsFrameWhileFull).
 PeerSendsFrame ==
     /\ total_events < MaxFrames
     /\ ~IsRxBusy(flow_state)
+    /\ ~RecvWindowFull
     /\ LET ns == peer_vs
            distance == ModSub(ns, vr)
        IN
@@ -170,20 +172,27 @@ PeerSendsFrame ==
             THEN ModNext(ns)
             ELSE recv_high
        /\ peer_vs' = ModNext(peer_vs)
-       /\ flow_state' =
-            IF ModSub(
-                (IF ModSub(ModNext(ns), vr) > ModSub(recv_high, vr)
-                 THEN ModNext(ns) ELSE recv_high),
-                vr) = WindowSize
-            THEN SetRxBusy(flow_state)
-            ELSE flow_state
        /\ reject_exception' =
             IF distance > 0 /\ ~reject_exception
             THEN TRUE
             ELSE reject_exception
        /\ total_events' = total_events + 1
        /\ UNCHANGED <<vs, va, pending_count,
-                       vr, recv_head, peer_va, delivered>>
+                       vr, recv_head, peer_va, delivered,
+                       flow_state>>
+
+\* Peer sends I-frame when window is full: frame rejected, enter RxBusy.
+\* RNR(vr) tells the peer "I received up to vr-1 but cannot accept more."
+PeerSendsFrameWhileFull ==
+    /\ total_events < MaxFrames
+    /\ ~IsRxBusy(flow_state)
+    /\ RecvWindowFull
+    /\ flow_state' = SetRxBusy(flow_state)
+    /\ peer_vs' = ModNext(peer_vs)
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, pending_count,
+                    vr, recv_buf, recv_head, recv_high,
+                    reject_exception, peer_va, delivered>>
 
 \* Packet loss: peer skips one sequence number.
 PeerLosesFrame ==
@@ -226,6 +235,7 @@ Next ==
     \/ PeerAcks
     \/ PeerSendsRnr
     \/ PeerSendsFrame
+    \/ PeerSendsFrameWhileFull
     \/ PeerLosesFrame
     \/ SessionConsumes
 
