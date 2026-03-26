@@ -1174,6 +1174,32 @@ mod tests {
     // Exhaustive tests over small parameter spaces, verifying the same
     // properties as docs/formal/digipeat.tla.
 
+    /// Build a two-port switch for routing tests.
+    fn test_two_port_handle(
+        vhf_local: &str,
+        vhf_aliases: &[&str],
+        uhf_local: &str,
+        uhf_aliases: &[&str],
+    ) -> (
+        Handle,
+        crossbeam_channel::Receiver<Bytes>,
+        crossbeam_channel::Receiver<Bytes>,
+    ) {
+        let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+        let (vhf_tx, vhf_rx) = crossbeam_channel::unbounded();
+        let (uhf_tx, uhf_rx) = crossbeam_channel::unbounded();
+        let mut ports = BTreeMap::new();
+        ports.insert(
+            VHF,
+            test_mac_with_digipeat("vhf", vhf_local, vhf_aliases, vhf_tx),
+        );
+        ports.insert(
+            UHF,
+            test_mac_with_digipeat("uhf", uhf_local, uhf_aliases, uhf_tx),
+        );
+        (Handle::new(Arc::new(ports), mgmt_tx), vhf_rx, uhf_rx)
+    }
+
     /// For every combination of dst and 1-hop path, verify:
     /// - MutualExclusion: not both delivered and retransmitted
     /// - NoLostDelivery: dst=us + path_complete => delivered
@@ -1182,17 +1208,7 @@ mod tests {
     fn routing_properties_one_hop() {
         use protocol::ax25::frame::UnnumberedKind;
 
-        // Two ports: VHF (NJ7P + RELAY), UHF (VK3XX).
-        let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
-        let (vhf_tx, vhf_rx) = crossbeam_channel::unbounded();
-        let (uhf_tx, uhf_rx) = crossbeam_channel::unbounded();
-        let mut ports = BTreeMap::new();
-        ports.insert(
-            VHF,
-            test_mac_with_digipeat("vhf", "NJ7P", &["RELAY"], vhf_tx),
-        );
-        ports.insert(UHF, test_mac_with_digipeat("uhf", "VK3XX", &[], uhf_tx));
-        let handle = Handle::new(Arc::new(ports), mgmt_tx);
+        let (handle, vhf_rx, uhf_rx) = test_two_port_handle("NJ7P", &["RELAY"], "VK3XX", &[]);
 
         let all_ids = ["NJ7P", "RELAY", "VK3XX", "OTHER"];
 
@@ -1261,13 +1277,7 @@ mod tests {
     /// identity, retransmit goes out on UHF.
     #[test]
     fn routing_cross_port_retransmit() {
-        let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
-        let (vhf_tx, vhf_rx) = crossbeam_channel::unbounded();
-        let (uhf_tx, uhf_rx) = crossbeam_channel::unbounded();
-        let mut ports = BTreeMap::new();
-        ports.insert(VHF, test_mac_with_digipeat("vhf", "NJ7P", &[], vhf_tx));
-        ports.insert(UHF, test_mac_with_digipeat("uhf", "VK3XX", &[], uhf_tx));
-        let handle = Handle::new(Arc::new(ports), mgmt_tx);
+        let (handle, vhf_rx, uhf_rx) = test_two_port_handle("NJ7P", &[], "VK3XX", &[]);
 
         // Frame arrives on VHF, digi hop is VK3XX (UHF's identity).
         let frame = Frame::command_u(

@@ -152,29 +152,10 @@ fn apply_event(
 // Invariants — direct translations of TLA+ SafetyInvariant
 // =========================================================================
 
-/// TLA+ TypeOK: all state variables in valid ranges.
-fn type_ok(conn: &Connected) {
-    assert!(
-        conn.vs.value() < 8,
-        "TypeOK: vs={} out of range",
-        conn.vs.value()
-    );
-    assert!(
-        conn.va.value() < 8,
-        "TypeOK: va={} out of range",
-        conn.va.value()
-    );
-    assert!(
-        conn.vr.value() < 8,
-        "TypeOK: vr={} out of range",
-        conn.vr.value()
-    );
-    assert!(
-        conn.pending_iframes.len() <= conn.recv_window.capacity(),
-        "TypeOK: pending_count={} > window_size={}",
-        conn.pending_iframes.len(),
-        conn.recv_window.capacity()
-    );
+fn recv_window_extent(conn: &Connected) -> usize {
+    conn.recv_window
+        .high()
+        .distance_from(conn.recv_window.low()) as usize
 }
 
 /// TLA+ PendingCountMatchesWindow: ModSub(vs, va) = pending_count
@@ -191,7 +172,8 @@ fn pending_count_matches_window(conn: &Connected) {
     );
 }
 
-/// TLA+ SendWindowBounded: ModSub(vs, va) <= WindowSize
+/// TLA+ SendWindowBounded + AckNeverExceedsSend:
+/// ModSub(vs, va) <= WindowSize.
 fn send_window_bounded(conn: &Connected) {
     let outstanding = conn.vs.distance_from(conn.va) as usize;
     let window_size = conn.recv_window.capacity();
@@ -202,11 +184,7 @@ fn send_window_bounded(conn: &Connected) {
 }
 
 /// TLA+ RecvWindowBounded: RecvWindowExtent <= WindowSize
-fn recv_window_bounded(conn: &Connected) {
-    let extent = conn
-        .recv_window
-        .high()
-        .distance_from(conn.recv_window.low()) as usize;
+fn recv_window_bounded(conn: &Connected, extent: usize) {
     assert!(
         extent <= conn.recv_window.capacity(),
         "RecvWindowBounded: extent={extent} capacity={}",
@@ -225,24 +203,19 @@ fn rx_busy_only_when_full(conn: &Connected) {
 }
 
 /// TLA+ EmptyImpliesClear: RecvWindowEmpty => all slots FALSE.
-fn empty_implies_clear(conn: &Connected) {
+fn empty_implies_clear(conn: &Connected, occupancy: usize) {
     if conn.recv_window.low() == conn.recv_window.high() {
         assert_eq!(
-            conn.recv_window.occupancy(),
-            0,
-            "EmptyImpliesClear: window empty (low==high) but occupancy={}",
-            conn.recv_window.occupancy()
+            occupancy, 0,
+            "EmptyImpliesClear: window empty (low==high) but occupancy={occupancy}",
         );
     }
 }
 
-/// TLA+ NoAliasing: occupancy never exceeds window extent.
-fn no_aliasing(conn: &Connected) {
-    let extent = conn
-        .recv_window
-        .high()
-        .distance_from(conn.recv_window.low()) as usize;
-    let occupancy = conn.recv_window.occupancy();
+/// TLA+ NoAliasing: distinct ns values in [vr, high) cannot alias
+/// to the same buffer slot.  Occupancy can never exceed the window
+/// extent — if it did, two distinct ns values would share a slot.
+fn no_aliasing(extent: usize, occupancy: usize) {
     assert!(
         occupancy <= extent,
         "NoAliasing: occupancy={occupancy} > extent={extent}"
@@ -260,29 +233,17 @@ fn vr_matches_low(conn: &Connected) {
     );
 }
 
-/// AckNeverExceedsSend: va is always in [0, vs] modularly.
-/// Equivalently: distance(vs, va) <= window_size.
-fn ack_never_exceeds_send(conn: &Connected) {
-    let d = conn.vs.distance_from(conn.va);
-    assert!(
-        d as usize <= conn.recv_window.capacity(),
-        "AckNeverExceedsSend: vs={} va={} distance={}",
-        conn.vs.value(),
-        conn.va.value(),
-        d
-    );
-}
-
 fn check_all_invariants(conn: &Connected) {
-    type_ok(conn);
+    let extent = recv_window_extent(conn);
+    let occupancy = conn.recv_window.occupancy();
+
     pending_count_matches_window(conn);
     send_window_bounded(conn);
-    recv_window_bounded(conn);
+    recv_window_bounded(conn, extent);
     rx_busy_only_when_full(conn);
-    empty_implies_clear(conn);
-    no_aliasing(conn);
+    empty_implies_clear(conn, occupancy);
+    no_aliasing(extent, occupancy);
     vr_matches_low(conn);
-    ack_never_exceeds_send(conn);
 }
 
 // =========================================================================
