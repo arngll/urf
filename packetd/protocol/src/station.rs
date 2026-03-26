@@ -287,6 +287,7 @@ impl WireId {
             slot.set_bits(1..8, ascii);
         }
 
+        debug_assert!(self.id.ssid.0 <= 15, "SSID must be 0..=15");
         out[6] = SsidByte::new()
             .with_c_or_h(self.c_or_h)
             .with_reserved(self.reserved)

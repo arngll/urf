@@ -53,8 +53,11 @@ impl std::error::Error for ClassifyError {}
 /// Uses a discriminating heuristic based on byte patterns, not
 /// sequential try-and-fallback.  If the primary guess fails,
 /// falls back to the other parser.
+/// Shortest valid frame: ARNGLL with 1-byte FCF MSB, 2-byte src, 2-byte ack CRC.
+const MIN_FRAME_LEN: usize = 5;
+
 pub fn classify(raw: &[u8]) -> Result<LinkFrame, ClassifyError> {
-    if raw.len() < 5 {
+    if raw.len() < MIN_FRAME_LEN {
         return Err(ClassifyError::TooShort(raw.len()));
     }
 
