@@ -16,6 +16,11 @@ use crate::modem;
 /// Channel capacity for per-port frame queues.
 const CHANNEL_CAPACITY: usize = 64;
 
+/// Maximum raw frame size accepted from the modem.  Large enough for
+/// a full IP datagram carried via AX.25 segmentation or ARNGLL.
+/// Frames beyond this are dropped at the system boundary.
+const MAX_RAW_FRAME_SIZE: usize = 65535;
+
 // ---------------------------------------------------------------------------
 // Backoff
 // ---------------------------------------------------------------------------
@@ -101,6 +106,16 @@ pub(crate) struct PortSpec {
 /// warning and drops the frame. If the channel is full, logs a warning
 /// and drops the frame (backpressure).
 pub(crate) fn demux_frame(senders: &HashMap<String, Sender<modem::Frame>>, frame: modem::Frame) {
+    if frame.payload.len() > MAX_RAW_FRAME_SIZE {
+        crate::metrics::record_frame_dropped("oversized");
+        warn!(
+            channel = %frame.channel,
+            size = frame.payload.len(),
+            max = MAX_RAW_FRAME_SIZE,
+            "demux: oversized frame, dropping"
+        );
+        return;
+    }
     match senders.get(&frame.channel) {
         Some(tx) => {
             if let Err(e) = tx.try_send(frame) {
@@ -374,6 +389,43 @@ mod tests {
             ..Default::default()
         };
         demux_frame(&senders, frame);
+    }
+
+    // --- Oversized frame guard ---
+
+    #[test]
+    fn demux_drops_oversized_frame() {
+        let (tx, rx) = crossbeam_channel::bounded(4);
+        let mut senders = HashMap::new();
+        senders.insert("2m".to_owned(), tx);
+
+        let frame = modem::Frame {
+            channel: "2m".into(),
+            payload: vec![0u8; super::MAX_RAW_FRAME_SIZE + 1],
+            ..Default::default()
+        };
+        demux_frame(&senders, frame);
+
+        assert!(rx.try_recv().is_err(), "oversized frame should be dropped");
+    }
+
+    #[test]
+    fn demux_accepts_max_size_frame() {
+        let (tx, rx) = crossbeam_channel::bounded(4);
+        let mut senders = HashMap::new();
+        senders.insert("2m".to_owned(), tx);
+
+        let frame = modem::Frame {
+            channel: "2m".into(),
+            payload: vec![0u8; super::MAX_RAW_FRAME_SIZE],
+            ..Default::default()
+        };
+        demux_frame(&senders, frame);
+
+        assert!(
+            rx.try_recv().is_ok(),
+            "frame at max size should be accepted"
+        );
     }
 
     // --- Backoff ---
