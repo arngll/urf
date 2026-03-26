@@ -44,27 +44,49 @@ fn test_ctx() -> LinkContext {
 enum ProtocolEvent {
     /// TLA+ SendData: on_data_request.
     SendData,
-    /// TLA+ PeerAcks: peer sends RR(nr), acknowledges + clears TxBusy.
+    /// TLA+ PeerAcks: peer sends RR(nr).
     PeerRr(u8),
-    /// TLA+ PeerSendsRnr: peer sends RNR, sets TxBusy.
+    /// TLA+ PeerSendsRnr: peer sends RNR(nr).
     PeerRnr(u8),
-    /// TLA+ PeerSendsFrame: peer sends I-frame with ns.
-    PeerIFrame(u8),
+    /// TLA+ PeerSendsFrame: peer sends I-frame (ns from peer_vs).
+    PeerIFrame,
+    /// TLA+ PeerLosesFrame: peer skips a sequence number (gap).
+    PeerLosesFrame,
     /// TLA+ SessionConsumes: take_data.
     SessionConsume,
 }
 
 fn protocol_event_strategy() -> impl Strategy<Value = ProtocolEvent> {
     prop_oneof![
-        Just(ProtocolEvent::SendData),
-        (0u8..8).prop_map(ProtocolEvent::PeerRr),
-        (0u8..8).prop_map(ProtocolEvent::PeerRnr),
-        (0u8..8).prop_map(ProtocolEvent::PeerIFrame),
-        Just(ProtocolEvent::SessionConsume),
+        2 => Just(ProtocolEvent::SendData),
+        2 => (0u8..8).prop_map(ProtocolEvent::PeerRr),
+        1 => (0u8..8).prop_map(ProtocolEvent::PeerRnr),
+        3 => Just(ProtocolEvent::PeerIFrame),
+        1 => Just(ProtocolEvent::PeerLosesFrame),
+        2 => Just(ProtocolEvent::SessionConsume),
     ]
 }
 
-fn apply_event(conn: &mut Connected, ctx: &LinkContext, event: &ProtocolEvent) {
+/// Tracks peer-side state for realistic event generation.
+struct PeerState {
+    /// Peer's V(S) — next sequence number the peer will send.
+    peer_vs: Seq,
+}
+
+impl PeerState {
+    fn new() -> Self {
+        Self {
+            peer_vs: Seq::zero(Modulus::Mod8),
+        }
+    }
+}
+
+fn apply_event(
+    conn: &mut Connected,
+    ctx: &LinkContext,
+    peer: &mut PeerState,
+    event: &ProtocolEvent,
+) {
     match event {
         ProtocolEvent::SendData => {
             let _ = conn.on_data_request(ctx, Bytes::from_static(b"x"));
@@ -101,20 +123,24 @@ fn apply_event(conn: &mut Connected, ctx: &LinkContext, event: &ProtocolEvent) {
             );
             let _ = conn.on_s_frame(ctx, &frame);
         }
-        ProtocolEvent::PeerIFrame(ns) => {
-            let Some(ns_seq) = Seq::new(*ns, Modulus::Mod8) else {
-                return;
-            };
+        ProtocolEvent::PeerIFrame => {
+            // Use tracked peer_vs for realistic sequencing.
             let frame = Frame::command_i(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
-                ns_seq,
+                peer.peer_vs,
                 Seq::zero(Modulus::Mod8),
                 Poll::NoPoll,
                 Pid::NoLayer3,
                 b"data",
             );
             let _ = conn.on_i_frame(ctx, &frame);
+            peer.peer_vs = peer.peer_vs.next();
+        }
+        ProtocolEvent::PeerLosesFrame => {
+            // TLA+ PeerLosesFrame: skip a sequence number.
+            // The peer increments vs without sending, creating a gap.
+            peer.peer_vs = peer.peer_vs.next();
         }
         ProtocolEvent::SessionConsume => {
             let _ = conn.take_data(ctx);
@@ -125,6 +151,31 @@ fn apply_event(conn: &mut Connected, ctx: &LinkContext, event: &ProtocolEvent) {
 // =========================================================================
 // Invariants — direct translations of TLA+ SafetyInvariant
 // =========================================================================
+
+/// TLA+ TypeOK: all state variables in valid ranges.
+fn type_ok(conn: &Connected) {
+    assert!(
+        conn.vs.value() < 8,
+        "TypeOK: vs={} out of range",
+        conn.vs.value()
+    );
+    assert!(
+        conn.va.value() < 8,
+        "TypeOK: va={} out of range",
+        conn.va.value()
+    );
+    assert!(
+        conn.vr.value() < 8,
+        "TypeOK: vr={} out of range",
+        conn.vr.value()
+    );
+    assert!(
+        conn.pending_iframes.len() <= conn.recv_window.capacity(),
+        "TypeOK: pending_count={} > window_size={}",
+        conn.pending_iframes.len(),
+        conn.recv_window.capacity()
+    );
+}
 
 /// TLA+ PendingCountMatchesWindow: ModSub(vs, va) = pending_count
 fn pending_count_matches_window(conn: &Connected) {
@@ -174,7 +225,6 @@ fn rx_busy_only_when_full(conn: &Connected) {
 }
 
 /// TLA+ EmptyImpliesClear: RecvWindowEmpty => all slots FALSE.
-/// Checks that when low == high, no slots are occupied.
 fn empty_implies_clear(conn: &Connected) {
     if conn.recv_window.low() == conn.recv_window.high() {
         assert_eq!(
@@ -186,10 +236,7 @@ fn empty_implies_clear(conn: &Connected) {
     }
 }
 
-/// TLA+ NoAliasing: distinct ns values in [vr, recv_high) map to
-/// distinct buffer slots.  We verify via occupancy: the number of
-/// occupied slots equals the number of distinct sequence numbers
-/// that have been inserted without being consumed.
+/// TLA+ NoAliasing: occupancy never exceeds window extent.
 fn no_aliasing(conn: &Connected) {
     let extent = conn
         .recv_window
@@ -198,8 +245,7 @@ fn no_aliasing(conn: &Connected) {
     let occupancy = conn.recv_window.occupancy();
     assert!(
         occupancy <= extent,
-        "NoAliasing: occupancy={occupancy} > extent={extent} \
-         (more slots filled than sequence numbers in [low, high))"
+        "NoAliasing: occupancy={occupancy} > extent={extent}"
     );
 }
 
@@ -214,7 +260,21 @@ fn vr_matches_low(conn: &Connected) {
     );
 }
 
+/// AckNeverExceedsSend: va is always in [0, vs] modularly.
+/// Equivalently: distance(vs, va) <= window_size.
+fn ack_never_exceeds_send(conn: &Connected) {
+    let d = conn.vs.distance_from(conn.va);
+    assert!(
+        d as usize <= conn.recv_window.capacity(),
+        "AckNeverExceedsSend: vs={} va={} distance={}",
+        conn.vs.value(),
+        conn.va.value(),
+        d
+    );
+}
+
 fn check_all_invariants(conn: &Connected) {
+    type_ok(conn);
     pending_count_matches_window(conn);
     send_window_bounded(conn);
     recv_window_bounded(conn);
@@ -222,6 +282,7 @@ fn check_all_invariants(conn: &Connected) {
     empty_implies_clear(conn);
     no_aliasing(conn);
     vr_matches_low(conn);
+    ack_never_exceeds_send(conn);
 }
 
 // =========================================================================
@@ -229,20 +290,23 @@ fn check_all_invariants(conn: &Connected) {
 // =========================================================================
 
 proptest! {
+    /// Core suite: random event sequences with all TLA+ actions.
     #[test]
     fn random_events_preserve_invariants(
-        events in prop::collection::vec(protocol_event_strategy(), 1..30)
+        events in prop::collection::vec(protocol_event_strategy(), 1..40)
     ) {
         let ctx = test_ctx();
         let mut conn = default_connected();
+        let mut peer = PeerState::new();
         check_all_invariants(&conn);
 
         for event in &events {
-            apply_event(&mut conn, &ctx, event);
+            apply_event(&mut conn, &ctx, &mut peer, event);
             check_all_invariants(&conn);
         }
     }
 
+    /// Send + ack: pending count stays consistent.
     #[test]
     fn send_ack_preserves_pending_count(
         send_count in 1u8..5,
@@ -250,9 +314,10 @@ proptest! {
     ) {
         let ctx = test_ctx();
         let mut conn = default_connected();
+        let mut peer = PeerState::new();
 
         for _ in 0..send_count {
-            let _ = conn.on_data_request(&ctx, Bytes::from_static(b"x"));
+            apply_event(&mut conn, &ctx, &mut peer, &ProtocolEvent::SendData);
         }
 
         let nr = Seq::new(ack_nr.min(conn.vs.value()), Modulus::Mod8).unwrap();
@@ -267,36 +332,30 @@ proptest! {
         check_all_invariants(&conn);
     }
 
+    /// Receive with gaps: PeerLosesFrame creates gaps that test
+    /// SREJ/REJ and out-of-order delivery.
     #[test]
-    fn recv_insert_consume_bounded(
-        inserts in prop::collection::vec(0u8..8, 1..8),
-        consumes in 0u8..8,
+    fn recv_with_gaps_preserves_invariants(
+        events in prop::collection::vec(
+            prop_oneof![
+                3 => Just(ProtocolEvent::PeerIFrame),
+                1 => Just(ProtocolEvent::PeerLosesFrame),
+                2 => Just(ProtocolEvent::SessionConsume),
+            ],
+            1..20
+        )
     ) {
         let ctx = test_ctx();
         let mut conn = default_connected();
+        let mut peer = PeerState::new();
 
-        for &ns in &inserts {
-            if let Some(ns_seq) = Seq::new(ns, Modulus::Mod8) {
-                let frame = Frame::command_i(
-                    test_id("NJ7P"), test_id("N7LEM"),
-                    ns_seq, Seq::zero(Modulus::Mod8),
-                    Poll::NoPoll, Pid::NoLayer3, b"d",
-                );
-                let _ = conn.on_i_frame(&ctx, &frame);
-            }
+        for event in &events {
+            apply_event(&mut conn, &ctx, &mut peer, event);
+            check_all_invariants(&conn);
         }
-
-        check_all_invariants(&conn);
-
-        for _ in 0..consumes {
-            let _ = conn.take_data(&ctx);
-        }
-
-        check_all_invariants(&conn);
     }
 
-    /// RNR flow control: after peer sends RNR, we cannot send data.
-    /// After peer sends RR, we can send again.
+    /// RNR flow control cycle: send → RNR → blocked → RR → unblocked.
     #[test]
     fn rnr_flow_control_preserves_invariants(
         pre_send in 0u8..4,
@@ -304,17 +363,16 @@ proptest! {
     ) {
         let ctx = test_ctx();
         let mut conn = default_connected();
+        let mut peer = PeerState::new();
 
         for _ in 0..pre_send {
-            let _ = conn.on_data_request(&ctx, Bytes::from_static(b"x"));
+            apply_event(&mut conn, &ctx, &mut peer, &ProtocolEvent::SendData);
         }
 
         // Peer sends RNR — sets TxBusy.
         let rnr = Frame::response_s(
             test_id("NJ7P"), test_id("N7LEM"),
-            SupervisoryKind::Rnr,
-            conn.va,
-            Final::NotFinal,
+            SupervisoryKind::Rnr, conn.va, Final::NotFinal,
         );
         let _ = conn.on_s_frame(&ctx, &rnr);
         check_all_invariants(&conn);
@@ -322,18 +380,38 @@ proptest! {
 
         // SendData while TxBusy should be rejected.
         for _ in 0..post_send {
-            let _ = conn.on_data_request(&ctx, Bytes::from_static(b"y"));
+            apply_event(&mut conn, &ctx, &mut peer, &ProtocolEvent::SendData);
         }
         check_all_invariants(&conn);
 
         // Peer sends RR — clears TxBusy.
         let rr = Frame::response_s(
             test_id("NJ7P"), test_id("N7LEM"),
-            SupervisoryKind::Rr,
-            conn.va,
-            Final::NotFinal,
+            SupervisoryKind::Rr, conn.va, Final::NotFinal,
         );
         let _ = conn.on_s_frame(&ctx, &rr);
         check_all_invariants(&conn);
+    }
+
+    /// Window saturation: fill receive window, then drain.
+    /// Invariants hold throughout the fill/drain cycle.
+    #[test]
+    fn window_fill_and_drain(
+        fill_count in 1u8..6,
+        drain_count in 0u8..6,
+    ) {
+        let ctx = test_ctx();
+        let mut conn = default_connected();
+        let mut peer = PeerState::new();
+
+        for _ in 0..fill_count {
+            apply_event(&mut conn, &ctx, &mut peer, &ProtocolEvent::PeerIFrame);
+            check_all_invariants(&conn);
+        }
+
+        for _ in 0..drain_count {
+            apply_event(&mut conn, &ctx, &mut peer, &ProtocolEvent::SessionConsume);
+            check_all_invariants(&conn);
+        }
     }
 }
