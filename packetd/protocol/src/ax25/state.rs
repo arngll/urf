@@ -8,7 +8,6 @@
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::ops::Deref;
 use std::time::Duration;
 
 use super::{ControlField, Final, Frame, Modulus, Pid, Poll, Seq, SupervisoryKind, UnnumberedKind};
@@ -1008,14 +1007,6 @@ pub struct TimerRecovery {
     pub(crate) inner: Connected,
 }
 
-impl Deref for TimerRecovery {
-    type Target = Connected;
-
-    fn deref(&self) -> &Connected {
-        &self.inner
-    }
-}
-
 impl TimerRecovery {
     /// T1 expired — send enquiry (RR P=1) or give up.
     pub fn on_t1_expired(mut self, ctx: &LinkContext) -> TimerRecoveryT1Result {
@@ -1591,15 +1582,6 @@ mod tests {
         assert_eq!(conn.modulus, Modulus::Mod128);
         assert_eq!(conn.reject_mode, RejectMode::Srej);
         assert!(conn.srej_enabled());
-    }
-
-    // --- TimerRecovery ---
-
-    #[test]
-    fn timer_recovery_derefs_to_connected() {
-        let conn = default_connected();
-        let tr = TimerRecovery { inner: conn };
-        assert_eq!(tr.modulus, Modulus::Mod8);
     }
 
     // --- TimerId ---

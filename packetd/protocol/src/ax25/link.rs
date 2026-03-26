@@ -1130,7 +1130,7 @@ mod tests {
         let Link::TimerRecovery(tr) = &link else {
             panic!("expected TimerRecovery");
         };
-        assert_eq!(tr.recv_window.occupancy(), 1);
+        assert_eq!(tr.inner.recv_window.occupancy(), 1);
     }
 
     #[test]
