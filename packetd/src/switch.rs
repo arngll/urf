@@ -78,8 +78,19 @@ impl std::fmt::Debug for Command {
 }
 
 /// Default maximum number of concurrent links.
-#[allow(dead_code)] // Used in tests via Handle::new.
-const DEFAULT_MAX_LINKS: usize = 1024;
+///
+/// Zero is valid (digipeat-only node with no connected-mode links).
+pub(crate) const DEFAULT_MAX_LINKS: usize = 1024;
+
+/// Result of [`Handle::get_or_insert_link`].
+pub(crate) enum InsertOutcome {
+    /// Key already existed — cloned sender returned.
+    Existing(Sender<protocol::ax25::Frame>),
+    /// Inserted a new entry.
+    Inserted,
+    /// Link table is at `max_links` capacity — entry not inserted.
+    AtCapacity,
+}
 
 /// Shared routing table for frame dispatch.
 ///
@@ -154,24 +165,20 @@ impl Handle {
         table.insert(key, entry);
     }
 
-    /// Atomically look up or insert a link entry.
+    /// Atomically look up or insert a link entry, respecting the link limit.
     ///
-    /// If the key exists, returns the existing sender (cloned).
-    /// If vacant, inserts the entry and returns `None`.
-    /// Holds a single write lock across both operations — no TOCTOU.
-    pub(crate) fn get_or_insert_link(
-        &self,
-        key: LinkKey,
-        entry: LinkEntry,
-    ) -> Option<Sender<protocol::ax25::Frame>> {
+    /// Holds a single write lock across lookup, capacity check, and insert
+    /// — no TOCTOU between count and insertion.
+    pub(crate) fn get_or_insert_link(&self, key: LinkKey, entry: LinkEntry) -> InsertOutcome {
         let mut table = self.links.write().unwrap_or_else(|e| e.into_inner());
-        match table.entry(key) {
-            std::collections::btree_map::Entry::Occupied(e) => Some(e.get().tx.clone()),
-            std::collections::btree_map::Entry::Vacant(e) => {
-                e.insert(entry);
-                None
-            }
+        if table.contains_key(&key) {
+            return InsertOutcome::Existing(table[&key].tx.clone());
         }
+        if table.len() >= self.max_links {
+            return InsertOutcome::AtCapacity;
+        }
+        table.insert(key, entry);
+        InsertOutcome::Inserted
     }
 
     /// Remove a link entry from the routing table.
@@ -200,17 +207,16 @@ impl Handle {
         self.ports.get(&id)
     }
 
-    /// Returns `true` if the link table is empty.
-    #[allow(dead_code)] // Used in tests.
-    pub(crate) fn has_no_links(&self) -> bool {
-        let table = self.links.read().unwrap_or_else(|e| e.into_inner());
-        table.is_empty()
-    }
-
     /// Number of active links in the routing table.
     pub(crate) fn link_count(&self) -> usize {
         let table = self.links.read().unwrap_or_else(|e| e.into_inner());
         table.len()
+    }
+
+    /// Returns `true` if the link table is empty.
+    #[allow(dead_code)] // Used in tests.
+    pub(crate) fn has_no_links(&self) -> bool {
+        self.link_count() == 0
     }
 
     // -- Frame routing ---------------------------------------------------
@@ -309,29 +315,31 @@ impl Handle {
             return;
         }
 
-        // Check link count limit before allocating.
-        if self.link_count() >= self.max_links {
-            warn!(
-                port = %mac.name(), remote = %key.0, local = %key.1,
-                max = self.max_links,
-                "link count at limit — rejecting new connection"
-            );
-            return;
-        }
-
-        // Slow path: new link — allocate channel, atomic insert.
+        // Slow path: new link — allocate channel, atomic insert with
+        // capacity check (single write lock, no TOCTOU).
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
         let entry = LinkEntry {
             tx: link_tx.clone(),
             port: port_id,
         };
 
-        if let Some(existing_tx) = self.get_or_insert_link(key, entry) {
-            // Lost the insert race — another port created it first.
-            if let Err(e) = existing_tx.try_send(frame) {
-                warn!(port = %mac.name(), error = %e, "link channel full or disconnected");
+        match self.get_or_insert_link(key, entry) {
+            InsertOutcome::Existing(existing_tx) => {
+                // Lost the insert race — another port created it first.
+                if let Err(e) = existing_tx.try_send(frame) {
+                    warn!(port = %mac.name(), error = %e, "link channel full or disconnected");
+                }
+                return;
             }
-            return;
+            InsertOutcome::AtCapacity => {
+                warn!(
+                    port = %mac.name(), remote = %key.0, local = %key.1,
+                    max = self.max_links,
+                    "link count at limit — rejecting new connection"
+                );
+                return;
+            }
+            InsertOutcome::Inserted => {}
         }
 
         // We inserted a new placeholder — queue the initial frame
@@ -487,7 +495,6 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
     // get full Handles built from the sender.  After Shutdown the
     // sender is dropped so the channel closes once link threads exit.
     let (mgmt, tx) = handle.into_management();
-    let mgmt_tx = Some(tx);
     let mut threads: BTreeMap<LinkKey, (String, std::thread::JoinHandle<()>)> = BTreeMap::new();
 
     while let Ok(cmd) = rx.recv() {
@@ -498,18 +505,12 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
                 frame_rx,
                 link_params,
             } => {
-                // After Shutdown, reject late arrivals.
-                let Some(ref tx) = mgmt_tx else {
-                    tracing::warn!("NewLink after Shutdown -- ignoring");
-                    mgmt.remove_link(&key);
-                    continue;
-                };
                 let port_name = mgmt
                     .ports
                     .get(&port_id)
                     .map(|m| m.name().to_owned())
                     .unwrap_or_else(|| format!("port-{port_id}"));
-                let switch = mgmt.link_handle(tx);
+                let switch = mgmt.link_handle(&tx);
                 let thread_name = format!("link-{}-{}", key.0, key.1);
                 let spawn_name = port_name.clone();
                 match std::thread::Builder::new()
@@ -562,7 +563,7 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
                 }
                 // Drop our sender so the channel closes once all link
                 // threads finish and drop their Handle senders.
-                drop(mgmt_tx);
+                drop(tx);
                 break;
             }
         }
@@ -948,7 +949,6 @@ mod tests {
         let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1);
 
         // First SABM: should create a link.
-        let _key1: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
         let sabm1 = Frame::command_u(
             test_id("NJ7P"),
             test_id("N7LEM"),
@@ -973,7 +973,83 @@ mod tests {
         );
     }
 
-    // -- shutdown with active links --
+    #[test]
+    fn dispatch_max_links_zero_rejects_all() {
+        // max_links=0 is valid: digipeat-only node, no connected-mode links.
+        let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+        let (port_tx, _port_rx) = crossbeam_channel::unbounded();
+        let mut ports = BTreeMap::new();
+        ports.insert(VHF, test_mac("vhf", port_tx));
+        let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 0);
+
+        let sabm = Frame::command_u(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            protocol::ax25::frame::UnnumberedKind::Sabm,
+            protocol::ax25::Poll::Poll,
+        );
+        handle.route_frame(VHF, &sabm.encode());
+        assert_eq!(
+            handle.link_count(),
+            0,
+            "max_links=0 should reject all connections"
+        );
+    }
+
+    #[test]
+    fn link_teardown_frees_count_for_new_links() {
+        // After a link is torn down, the count should decrease and
+        // a new link should be accepted.
+        let (handle, _mgmt_rx, _port_rxs) = test_handle(&["vhf"]);
+
+        let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+        let (link_tx, _link_rx) = crossbeam_channel::unbounded();
+        handle.insert_link(
+            key,
+            LinkEntry {
+                tx: link_tx,
+                port: VHF,
+            },
+        );
+        assert_eq!(handle.link_count(), 1);
+
+        handle.remove_link(&key);
+        assert_eq!(
+            handle.link_count(),
+            0,
+            "count should decrease after removal"
+        );
+
+        // New link at the same key should succeed.
+        let (link_tx2, _link_rx2) = crossbeam_channel::unbounded();
+        handle.insert_link(
+            key,
+            LinkEntry {
+                tx: link_tx2,
+                port: VHF,
+            },
+        );
+        assert_eq!(handle.link_count(), 1);
+    }
+
+    // -- shutdown --
+
+    #[test]
+    fn shutdown_with_no_active_links_completes() {
+        // Shutdown when no links are active should complete immediately.
+        let (handle, mgmt_rx, _port_rxs) = test_handle(&["vhf"]);
+
+        let mgmt_handle = handle.clone();
+        let mgmt_thread = std::thread::spawn(move || {
+            run_management(mgmt_rx, mgmt_handle);
+        });
+
+        handle.shutdown();
+        drop(handle);
+        mgmt_thread
+            .join()
+            .expect("management should exit cleanly with no links");
+    }
 
     #[test]
     fn shutdown_with_active_link_completes() {

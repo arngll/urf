@@ -537,7 +537,7 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
 
     let max_links = match opt_int(children, "max-links") {
         Some(v) => to_usize(v, "node", "max-links")?,
-        None => 1024,
+        None => crate::switch::DEFAULT_MAX_LINKS,
     };
 
     Ok(NodeConfig {

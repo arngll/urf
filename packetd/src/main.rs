@@ -102,7 +102,8 @@ fn main() -> anyhow::Result<()> {
     // Management channel for switch commands (NewLink, LinkDown).
     // Bounded to prevent unbounded memory growth under load.
     // Derive the switch's port map from port_state (single source of truth).
-    let (mgmt_tx, mgmt_rx) = crossbeam_channel::bounded(1024);
+    const MGMT_CHANNEL_CAPACITY: usize = 1024;
+    let (mgmt_tx, mgmt_rx) = crossbeam_channel::bounded(MGMT_CHANNEL_CAPACITY);
     let switch_ports: BTreeMap<port::Id, Arc<port::Mac>> = port_state
         .values()
         .map(|(id, mac, _)| (*id, Arc::clone(mac)))
