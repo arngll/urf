@@ -11,19 +11,23 @@
 \* properties: a routed frame correctly enters the link, and the
 \* link invariants hold across the combined state space.
 \*
+\* WindowSize is a variable — XID negotiation can change it.
+\* Includes adversarial peer actions (frame loss, full window,
+\* above-window frames) to match ax25_connected coverage.
+\*
 \* To check: tlc -deadlock -config ax25_combined.cfg ax25_combined
 
 EXTENDS Integers, Sequences, FiniteSets
 
 CONSTANTS
     Modulus,        \* Sequence number modulus (8)
-    WindowSize,     \* k: max outstanding frames
+    MaxWindowSize,  \* Upper bound for window size
     MaxFrames,      \* Bound on total events
     PathLen,        \* Digipeater path length
     NumIds          \* Total station IDs across all ports
 
 ASSUME Modulus \in {8, 128}
-ASSUME WindowSize \in 1..(Modulus - 1)
+ASSUME MaxWindowSize \in 1..(Modulus - 1)
 ASSUME NumIds >= 1
 
 Ids == 1..NumIds
@@ -71,6 +75,7 @@ VARIABLES
     \* Connected-mode link state
     vs, va, pending_count,
     vr, recv_buf, recv_head, recv_high,
+    window_size,
     flow_state, reject_exception,
     \* Peer environment
     peer_vs,
@@ -87,6 +92,7 @@ VARIABLES
 
 vars == <<vs, va, pending_count,
           vr, recv_buf, recv_head, recv_high,
+          window_size,
           flow_state, reject_exception,
           peer_vs, our_ids,
           rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
@@ -97,10 +103,10 @@ vars == <<vs, va, pending_count,
 \* ================================================================
 
 SlotIndex(ns) ==
-    (recv_head + ModSub(ns, vr)) % WindowSize
+    (recv_head + ModSub(ns, vr)) % window_size
 
 RecvWindowExtent == ModSub(recv_high, vr)
-RecvWindowFull == RecvWindowExtent = WindowSize
+RecvWindowFull == RecvWindowExtent = window_size
 RecvWindowEmpty == recv_high = vr
 
 \* ================================================================
@@ -134,7 +140,8 @@ Init ==
     \* Connected-mode: fresh link
     /\ vs = 0  /\ va = 0  /\ pending_count = 0
     /\ vr = 0
-    /\ recv_buf = [i \in 0..(WindowSize - 1) |-> FALSE]
+    /\ window_size \in 1..MaxWindowSize
+    /\ recv_buf = [i \in 0..(window_size - 1) |-> FALSE]
     /\ recv_head = 0  /\ recv_high = 0
     /\ flow_state = "Ready"
     /\ reject_exception = FALSE
@@ -161,12 +168,12 @@ SendData ==
     /\ ~rt_active
     /\ total_events < MaxFrames
     /\ ~IsTxBusy(flow_state)
-    /\ ModSub(vs, va) < WindowSize
+    /\ ModSub(vs, va) < window_size
     /\ pending_count' = pending_count + 1
     /\ vs' = ModNext(vs)
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<va, vr, recv_buf, recv_head, recv_high,
-                    flow_state, reject_exception,
+                    window_size, flow_state, reject_exception,
                     peer_vs, our_ids,
                     rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
                     delivered_count, retransmit_count>>
@@ -188,7 +195,7 @@ PeerAcks ==
         /\ flow_state' = ClearTxBusy(flow_state)
         /\ total_events' = total_events + 1
         /\ UNCHANGED <<vs, vr, recv_buf, recv_head, recv_high,
-                        reject_exception,
+                        window_size, reject_exception,
                         peer_vs, our_ids,
                         rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
                         delivered_count, retransmit_count>>
@@ -201,7 +208,7 @@ PeerSendsRnr ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vs, va, pending_count,
                     vr, recv_buf, recv_head, recv_high,
-                    reject_exception,
+                    window_size, reject_exception,
                     peer_vs, our_ids,
                     rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
                     delivered_count, retransmit_count>>
@@ -211,23 +218,105 @@ SessionConsumes ==
     /\ ~rt_active
     /\ recv_buf[recv_head] = TRUE
     /\ recv_buf' = [recv_buf EXCEPT ![recv_head] = FALSE]
-    /\ recv_head' = (recv_head + 1) % WindowSize
+    /\ recv_head' = (recv_head + 1) % window_size
     /\ vr' = ModNext(vr)
     /\ delivered_count' = delivered_count + 1
     /\ flow_state' =
         IF IsRxBusy(flow_state) /\
-           ModSub(recv_high, ModNext(vr)) < WindowSize
+           ModSub(recv_high, ModNext(vr)) < window_size
         THEN ClearRxBusy(flow_state)
         ELSE flow_state
     /\ reject_exception' =
-        IF recv_buf[(recv_head + 1) % WindowSize] = TRUE
+        IF recv_buf[(recv_head + 1) % window_size] = TRUE
         THEN FALSE
         ELSE reject_exception
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vs, va, pending_count, recv_high,
+                    window_size,
                     peer_vs, our_ids,
                     rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
                     retransmit_count>>
+
+\* ================================================================
+\* Adversarial peer actions
+\* ================================================================
+
+\* Peer sends I-frame when window is full: rejected, enter RxBusy.
+PeerSendsFrameWhileFull ==
+    /\ ~rt_active
+    /\ total_events < MaxFrames
+    /\ ~IsRxBusy(flow_state)
+    /\ RecvWindowFull
+    /\ flow_state' = SetRxBusy(flow_state)
+    /\ peer_vs' = ModNext(peer_vs)
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, pending_count,
+                    vr, recv_buf, recv_head, recv_high,
+                    window_size, reject_exception,
+                    our_ids,
+                    rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
+                    delivered_count, retransmit_count>>
+
+\* Peer sends I-frame above window: REJ, not RxBusy.
+PeerSendsFrameAboveWindow ==
+    /\ ~rt_active
+    /\ total_events < MaxFrames
+    /\ ~IsRxBusy(flow_state)
+    /\ ~RecvWindowFull
+    /\ LET ns == peer_vs
+           distance == ModSub(ns, vr)
+       IN
+       /\ distance >= window_size
+       /\ distance < Modulus \div 2
+    /\ reject_exception' =
+        IF ~reject_exception THEN TRUE ELSE reject_exception
+    /\ peer_vs' = ModNext(peer_vs)
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, pending_count,
+                    vr, recv_buf, recv_head, recv_high,
+                    window_size, flow_state,
+                    our_ids,
+                    rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
+                    delivered_count, retransmit_count>>
+
+\* Packet loss: peer skips one sequence number.
+PeerLosesFrame ==
+    /\ ~rt_active
+    /\ total_events < MaxFrames
+    /\ ~IsRxBusy(flow_state)
+    /\ ModSub(ModNext(peer_vs), vr) < Modulus \div 2
+    /\ peer_vs' = ModNext(peer_vs)
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, pending_count,
+                    vr, recv_buf, recv_head, recv_high,
+                    window_size, flow_state, reject_exception,
+                    our_ids,
+                    rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
+                    delivered_count, retransmit_count>>
+
+\* ================================================================
+\* XID parameter negotiation
+\* ================================================================
+
+\* XID changes window size at connection start.
+XidNegotiate ==
+    /\ ~rt_active
+    /\ total_events < MaxFrames
+    /\ vs = 0  /\ vr = 0  /\ va = 0
+    /\ RecvWindowEmpty
+    /\ pending_count = 0
+    /\ \E new_ws \in 1..MaxWindowSize :
+        /\ new_ws # window_size
+        /\ window_size' = new_ws
+        /\ recv_buf' = [i \in 0..(new_ws - 1) |-> FALSE]
+        /\ recv_head' = 0
+        /\ recv_high' = 0
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, vr, pending_count,
+                    flow_state, reject_exception,
+                    peer_vs, our_ids,
+                    rt_active, rt_path, rt_dst, rt_ns, rt_digipeated,
+                    delivered_count, retransmit_count>>
 
 \* ================================================================
 \* Digipeat routing actions (multi-step for one frame)
@@ -247,7 +336,7 @@ FrameArrives ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vs, va, pending_count,
                     vr, recv_buf, recv_head, recv_high,
-                    flow_state, reject_exception,
+                    window_size, flow_state, reject_exception,
                     our_ids,
                     delivered_count, retransmit_count>>
 
@@ -260,7 +349,7 @@ ConsumeHop ==
     /\ rt_digipeated' = TRUE
     /\ UNCHANGED <<vs, va, pending_count,
                     vr, recv_buf, recv_head, recv_high,
-                    flow_state, reject_exception,
+                    window_size, flow_state, reject_exception,
                     peer_vs, our_ids,
                     rt_active, rt_dst, rt_ns,
                     delivered_count, retransmit_count, total_events>>
@@ -288,7 +377,7 @@ FinalizeRouting ==
              /\ UNCHANGED <<recv_buf, recv_high, reject_exception>>
           ELSE IF for_us /\ ~IsRxBusy(flow_state)
                   /\ ~RecvWindowFull
-                  /\ ModSub(rt_ns, vr) < WindowSize
+                  /\ ModSub(rt_ns, vr) < window_size
                   /\ recv_buf[SlotIndex(rt_ns)] = FALSE
           THEN
              /\ recv_buf' = [recv_buf EXCEPT ![SlotIndex(rt_ns)] = TRUE]
@@ -308,7 +397,7 @@ FinalizeRouting ==
             IF do_retransmit THEN retransmit_count + 1
             ELSE retransmit_count
        /\ UNCHANGED <<vs, va, pending_count,
-                       vr, recv_head,
+                       vr, recv_head, window_size,
                        peer_vs, our_ids,
                        rt_path, rt_dst, rt_ns, rt_digipeated,
                        delivered_count, total_events>>
@@ -322,6 +411,10 @@ Next ==
     \/ PeerAcks
     \/ PeerSendsRnr
     \/ SessionConsumes
+    \/ PeerSendsFrameWhileFull
+    \/ PeerSendsFrameAboveWindow
+    \/ PeerLosesFrame
+    \/ XidNegotiate
     \/ FrameArrives
     \/ ConsumeHop
     \/ FinalizeRouting
@@ -336,14 +429,14 @@ PendingCountMatchesWindow ==
     ModSub(vs, va) = pending_count
 
 SendWindowBounded ==
-    ModSub(vs, va) <= WindowSize
+    ModSub(vs, va) <= window_size
 
 RecvWindowBounded ==
-    RecvWindowExtent <= WindowSize
+    RecvWindowExtent <= window_size
 
 EmptyImpliesClear ==
     RecvWindowEmpty =>
-        \A i \in 0..(WindowSize - 1) : recv_buf[i] = FALSE
+        \A i \in 0..(window_size - 1) : recv_buf[i] = FALSE
 
 RxBusyOnlyWhenFull ==
     IsRxBusy(flow_state) => RecvWindowFull
@@ -358,10 +451,6 @@ NoAliasing ==
         => SlotIndex(ns1) # SlotIndex(ns2)
 
 \* --- Routing invariants ---
-
-\* A delivered frame was never retransmitted in the same routing pass.
-\* (Checked via the routing state: if we're delivering, rt_digipeated
-\* and for_us means no retransmit.)
 
 \* Retransmit only after digipeating at least one hop.
 RetransmitImpliesDigipeat ==
