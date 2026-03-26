@@ -9,10 +9,13 @@
 use bytes::Bytes;
 use proptest::prelude::*;
 
-use super::frame::{Frame, Modulus, Seq, SupervisoryKind};
-use super::state::{Connected, LinkContext, NegotiatedParams, RejectMode, WindowSize};
+use super::frame::{ControlField, Frame, Modulus, PollFinal, Seq, SupervisoryKind};
+use super::state::{
+    Connected, Disconnected, LinkContext, NegotiatedParams, RejectMode, TimerRecovery,
+    TimerRecoveryT1Result, WindowSize,
+};
 use super::{Final, Pid, Poll};
-use crate::station;
+use crate::station::{self, WireId};
 
 fn test_id(call: &str) -> station::Id {
     station::Id::try_from(call).unwrap()
@@ -562,6 +565,420 @@ proptest! {
         for event in &events {
             apply_event(&mut conn, &ctx, &mut peer, event);
             check_all_invariants(&conn, &ctx);
+        }
+    }
+}
+
+// =========================================================================
+// Lifecycle proptest suites — derived from TLA+ model actions
+// =========================================================================
+
+/// Link test state: mirrors TLA+ link_state variable.
+/// Tracks Connected and TimerRecovery; Disconnected is terminal.
+enum LinkTestState {
+    Connected(Connected),
+    TimerRecovery(TimerRecovery),
+    Disconnected(Disconnected),
+}
+
+/// Events that include lifecycle and timer recovery transitions.
+/// Maps directly to TLA+ Next actions.
+#[derive(Debug, Clone)]
+enum LifecycleEvent {
+    // Connected-mode data transfer.
+    SendData,
+    PeerRr(u8),
+    PeerRnr(u8),
+    PeerIFrame,
+    PeerLosesFrame,
+    SessionConsume,
+    // Timer recovery (TLA+ T3Expired, T1Expired, FinalResponse).
+    T3Expired,
+    T1Expired,
+    FinalResponseRr(u8),
+    FinalResponseRnr(u8),
+    // XID (TLA+ XidNegotiate).  Not in the random strategy since
+    // it requires vs=vr=va=0; tested in xid_then_data_exchange.
+    #[allow(dead_code)]
+    XidNegotiate(u8),
+    // Link reset (TLA+ PeerSabmWhileConnected).
+    PeerSabmReset,
+}
+
+fn lifecycle_event_strategy(modulus: u8) -> impl Strategy<Value = LifecycleEvent> {
+    prop_oneof![
+        3 => Just(LifecycleEvent::SendData),
+        2 => (0u8..modulus).prop_map(LifecycleEvent::PeerRr),
+        1 => (0u8..modulus).prop_map(LifecycleEvent::PeerRnr),
+        4 => Just(LifecycleEvent::PeerIFrame),
+        1 => Just(LifecycleEvent::PeerLosesFrame),
+        3 => Just(LifecycleEvent::SessionConsume),
+        1 => Just(LifecycleEvent::T3Expired),
+        1 => Just(LifecycleEvent::T1Expired),
+        1 => (0u8..modulus).prop_map(LifecycleEvent::FinalResponseRr),
+        1 => (0u8..modulus).prop_map(LifecycleEvent::FinalResponseRnr),
+        1 => Just(LifecycleEvent::PeerSabmReset),
+    ]
+}
+
+/// Apply a Connected-mode event (same as apply_event but returns
+/// the event if the state doesn't support it).
+fn apply_connected_event(
+    conn: &mut Connected,
+    ctx: &LinkContext,
+    peer: &mut PeerState,
+    event: &LifecycleEvent,
+) {
+    let modulus = conn.modulus();
+    match event {
+        LifecycleEvent::SendData => {
+            let _ = conn.on_data_request(ctx, Bytes::from_static(b"x"));
+        }
+        LifecycleEvent::PeerRr(nr) | LifecycleEvent::PeerRnr(nr) => {
+            let Some(nr_seq) = Seq::new(*nr, modulus) else {
+                return;
+            };
+            if !nr_seq.in_window(conn.va, conn.vs) {
+                return;
+            }
+            let kind = if matches!(event, LifecycleEvent::PeerRnr(_)) {
+                SupervisoryKind::Rnr
+            } else {
+                SupervisoryKind::Rr
+            };
+            let frame = Frame::response_s(
+                test_id("NJ7P"),
+                test_id("N7LEM"),
+                kind,
+                nr_seq,
+                Final::NotFinal,
+            );
+            let _ = conn.on_s_frame(ctx, &frame);
+        }
+        LifecycleEvent::PeerIFrame => {
+            let frame = Frame::command_i(
+                test_id("NJ7P"),
+                test_id("N7LEM"),
+                peer.peer_vs,
+                Seq::zero(modulus),
+                Poll::NoPoll,
+                Pid::NoLayer3,
+                b"data",
+            );
+            let _ = conn.on_i_frame(ctx, &frame);
+            peer.peer_vs = peer.peer_vs.next();
+        }
+        LifecycleEvent::PeerLosesFrame => {
+            peer.peer_vs = peer.peer_vs.next();
+        }
+        LifecycleEvent::SessionConsume => {
+            let _ = conn.take_data(ctx);
+        }
+        _ => {} // Lifecycle events handled at LinkTestState level.
+    }
+}
+
+fn make_final_response(nr: u8, modulus: Modulus, kind: SupervisoryKind) -> Frame {
+    Frame {
+        dst: WireId::new(test_id("NJ7P"), false),
+        src: WireId::new(test_id("N7LEM"), true),
+        digipeaters: vec![],
+        control: ControlField::S {
+            kind,
+            nr: Seq::new(nr, modulus).unwrap_or(Seq::zero(modulus)),
+            poll_final: PollFinal::Final(Final::Final),
+        },
+        pid: None,
+        info: Bytes::new(),
+    }
+}
+
+/// Apply a lifecycle event to the link state.
+/// Returns the new state after the event.
+fn apply_lifecycle_event(
+    state: LinkTestState,
+    ctx: &mut LinkContext,
+    peer: &mut PeerState,
+    event: &LifecycleEvent,
+) -> LinkTestState {
+    match state {
+        LinkTestState::Disconnected(d) => LinkTestState::Disconnected(d),
+
+        LinkTestState::Connected(mut conn) => match event {
+            LifecycleEvent::T3Expired => {
+                let (tr, _effects) = conn.on_t3_expired(ctx);
+                LinkTestState::TimerRecovery(tr)
+            }
+            LifecycleEvent::PeerSabmReset => {
+                // SABM-while-connected: reset to fresh Connected.
+                let modulus = conn.modulus();
+                let ws = ctx.params.window_size;
+                let new_conn = Connected::initial(modulus, conn.reject_mode, ws);
+                peer.peer_vs = Seq::zero(modulus);
+                LinkTestState::Connected(new_conn)
+            }
+            LifecycleEvent::XidNegotiate(new_ws_val) => {
+                // XID only valid at connection start (vs=vr=va=0).
+                if conn.vs.value() != 0 || conn.vr.value() != 0 || conn.va.value() != 0 {
+                    return LinkTestState::Connected(conn);
+                }
+                let modulus = conn.modulus();
+                let max = modulus.max_window();
+                let clamped = (*new_ws_val as u8).clamp(1, max);
+                if let Some(ws) = WindowSize::new(clamped, modulus) {
+                    ctx.params.window_size = ws;
+                    ctx.params.modulus = modulus;
+                    conn.apply_negotiated_params(&ctx.params);
+                }
+                LinkTestState::Connected(conn)
+            }
+            _ => {
+                apply_connected_event(&mut conn, ctx, peer, event);
+                LinkTestState::Connected(conn)
+            }
+        },
+
+        LinkTestState::TimerRecovery(tr) => match event {
+            LifecycleEvent::T1Expired => match tr.on_t1_expired(ctx) {
+                TimerRecoveryT1Result::Retry(tr2, _effects) => LinkTestState::TimerRecovery(tr2),
+                TimerRecoveryT1Result::GiveUp(disc, _effects) => LinkTestState::Disconnected(disc),
+            },
+            LifecycleEvent::FinalResponseRr(nr) => {
+                let modulus = tr.inner.modulus();
+                let frame = make_final_response(*nr, modulus, SupervisoryKind::Rr);
+                if let Some(nr_seq) = Seq::new(*nr, modulus) {
+                    if nr_seq.in_window(tr.inner.va, tr.inner.vs) {
+                        let (conn, _effects) = tr.on_final_response(ctx, &frame);
+                        return LinkTestState::Connected(conn);
+                    }
+                }
+                LinkTestState::TimerRecovery(tr)
+            }
+            LifecycleEvent::FinalResponseRnr(nr) => {
+                let modulus = tr.inner.modulus();
+                let frame = make_final_response(*nr, modulus, SupervisoryKind::Rnr);
+                if let Some(nr_seq) = Seq::new(*nr, modulus) {
+                    if nr_seq.in_window(tr.inner.va, tr.inner.vs) {
+                        let (conn, _effects) = tr.on_final_response(ctx, &frame);
+                        return LinkTestState::Connected(conn);
+                    }
+                }
+                LinkTestState::TimerRecovery(tr)
+            }
+            // I-frames and S-frames still accepted during TimerRecovery.
+            LifecycleEvent::PeerIFrame
+            | LifecycleEvent::SessionConsume
+            | LifecycleEvent::PeerRr(_)
+            | LifecycleEvent::PeerRnr(_)
+            | LifecycleEvent::PeerLosesFrame => {
+                let mut conn = tr.inner;
+                apply_connected_event(&mut conn, ctx, peer, event);
+                LinkTestState::TimerRecovery(TimerRecovery { inner: conn })
+            }
+            // SendData rejected in TimerRecovery, T3 ignored, XID ignored, reset works.
+            LifecycleEvent::PeerSabmReset => {
+                let modulus = tr.inner.modulus();
+                let ws = ctx.params.window_size;
+                let new_conn = Connected::initial(modulus, tr.inner.reject_mode, ws);
+                peer.peer_vs = Seq::zero(modulus);
+                LinkTestState::Connected(new_conn)
+            }
+            _ => LinkTestState::TimerRecovery(tr),
+        },
+    }
+}
+
+fn check_link_invariants(state: &LinkTestState, ctx: &LinkContext) {
+    match state {
+        LinkTestState::Connected(conn) => check_all_invariants(conn, ctx),
+        LinkTestState::TimerRecovery(tr) => {
+            check_all_invariants(&tr.inner, ctx);
+            // TLA+ RetryBounded.
+            assert!(
+                tr.inner.retry_count <= ctx.params.max_retries,
+                "RetryBounded: retry_count={} > max_retries={}",
+                tr.inner.retry_count,
+                ctx.params.max_retries
+            );
+        }
+        LinkTestState::Disconnected(_) => {} // No invariants for disconnected.
+    }
+}
+
+// =========================================================================
+// Lifecycle proptest suites
+// =========================================================================
+
+proptest! {
+    /// Full lifecycle: random events including TimerRecovery and link reset.
+    #[test]
+    fn lifecycle_random_events(
+        events in prop::collection::vec(lifecycle_event_strategy(8), 1..30)
+    ) {
+        let mut ctx = test_ctx();
+        let conn = default_connected();
+        let mut state = LinkTestState::Connected(conn);
+        let mut peer = PeerState::for_modulus(Modulus::Mod8);
+        check_link_invariants(&state, &ctx);
+
+        for event in &events {
+            state = apply_lifecycle_event(state, &mut ctx, &mut peer, event);
+            check_link_invariants(&state, &ctx);
+            if matches!(state, LinkTestState::Disconnected(_)) { break; }
+        }
+    }
+
+    /// Timer recovery cycle: send data, enter recovery, retry, recover.
+    #[test]
+    fn timer_recovery_cycle(
+        send_count in 1u8..5,
+        retry_count in 0u8..4,
+        ack_nr in 0u8..8,
+        is_rnr in proptest::bool::ANY,
+    ) {
+        let ctx = test_ctx();
+        let mut conn = default_connected();
+        let _peer = PeerState::for_modulus(Modulus::Mod8);
+
+        // Send some frames.
+        for _ in 0..send_count {
+            let _ = conn.on_data_request(&ctx, Bytes::from_static(b"x"));
+        }
+        check_all_invariants(&conn, &ctx);
+
+        // T3 → TimerRecovery.
+        let (mut tr, _) = conn.on_t3_expired(&ctx);
+        check_all_invariants(&tr.inner, &ctx);
+
+        // T1 retries.
+        for _ in 0..retry_count {
+            match tr.on_t1_expired(&ctx) {
+                TimerRecoveryT1Result::Retry(tr2, _) => tr = tr2,
+                TimerRecoveryT1Result::GiveUp(_, _) => return Ok(()),
+            }
+            check_all_invariants(&tr.inner, &ctx);
+            assert!(
+                tr.inner.retry_count <= ctx.params.max_retries,
+                "RetryBounded"
+            );
+        }
+
+        // Final response → back to Connected.
+        let modulus = tr.inner.modulus();
+        let kind = if is_rnr { SupervisoryKind::Rnr } else { SupervisoryKind::Rr };
+        let frame = make_final_response(ack_nr, modulus, kind);
+        if let Some(nr) = Seq::new(ack_nr, modulus) {
+            if nr.in_window(tr.inner.va, tr.inner.vs) {
+                let (recovered, _) = tr.on_final_response(&ctx, &frame);
+                check_all_invariants(&recovered, &ctx);
+                if is_rnr {
+                    assert!(recovered.flow.tx_busy(), "RNR must set TxBusy");
+                }
+            }
+        }
+    }
+
+    /// XID followed by data exchange: window_size change, then normal ops.
+    #[test]
+    fn xid_then_data_exchange(
+        new_ws in 1u8..7,
+        events in prop::collection::vec(mod8_event_strategy(), 1..20)
+    ) {
+        let mut ctx = test_ctx();
+        let mut conn = default_connected();
+        let mut peer = PeerState::for_modulus(Modulus::Mod8);
+
+        // XID changes window size.
+        let ws = WindowSize::new(new_ws, Modulus::Mod8).unwrap();
+        ctx.params.window_size = ws;
+        conn.apply_negotiated_params(&ctx.params);
+        check_all_invariants(&conn, &ctx);
+
+        // Verify recv_window capacity matches negotiated window.
+        assert_eq!(
+            conn.recv_window.capacity(), new_ws as usize,
+            "recv_window capacity must match negotiated window_size"
+        );
+
+        // Normal data exchange.
+        for event in &events {
+            apply_event(&mut conn, &ctx, &mut peer, event);
+            check_all_invariants(&conn, &ctx);
+        }
+    }
+
+    /// SABM-while-connected resets state, then continues.
+    #[test]
+    fn sabm_reset_then_continue(
+        pre_events in prop::collection::vec(mod8_event_strategy(), 1..10),
+        post_events in prop::collection::vec(mod8_event_strategy(), 1..10),
+    ) {
+        let ctx = test_ctx();
+        let mut conn = default_connected();
+        let mut peer = PeerState::for_modulus(Modulus::Mod8);
+
+        // Build up some state.
+        for event in &pre_events {
+            apply_event(&mut conn, &ctx, &mut peer, event);
+            check_all_invariants(&conn, &ctx);
+        }
+
+        // SABM reset — fresh Connected.
+        let modulus = conn.modulus();
+        let ws = ctx.params.window_size;
+        conn = Connected::initial(modulus, conn.reject_mode, ws);
+        peer = PeerState::for_modulus(modulus);
+        check_all_invariants(&conn, &ctx);
+
+        // Invariants must hold immediately after reset.
+        assert_eq!(conn.vs.value(), 0);
+        assert_eq!(conn.vr.value(), 0);
+        assert_eq!(conn.va.value(), 0);
+        assert_eq!(conn.pending_iframes.len(), 0);
+        assert!(!conn.flow.rx_busy());
+        assert!(!conn.flow.tx_busy());
+
+        // Continue with more events.
+        for event in &post_events {
+            apply_event(&mut conn, &ctx, &mut peer, event);
+            check_all_invariants(&conn, &ctx);
+        }
+    }
+
+    /// I-frame piggybacked N(R): peer I-frame carries ack for our sends.
+    #[test]
+    fn iframe_piggybacked_nr(
+        send_count in 1u8..5,
+        ack_nr in 0u8..8,
+    ) {
+        let ctx = test_ctx();
+        let mut conn = default_connected();
+
+        // Send some frames so we have pending acks.
+        for _ in 0..send_count {
+            let _ = conn.on_data_request(&ctx, Bytes::from_static(b"x"));
+        }
+        let pre_va = conn.va.value();
+        let vs_val = conn.vs.value();
+
+        // Peer sends I-frame with piggybacked N(R).
+        let modulus = conn.modulus();
+        if let Some(nr_seq) = Seq::new(ack_nr, modulus) {
+            if nr_seq.in_window(conn.va, conn.vs) {
+                let frame = Frame::command_i(
+                    test_id("NJ7P"), test_id("N7LEM"),
+                    Seq::zero(modulus), nr_seq,
+                    Poll::NoPoll, Pid::NoLayer3, b"data",
+                );
+                let _ = conn.on_i_frame(&ctx, &frame);
+
+                // V(A) must advance to the piggybacked N(R).
+                assert_eq!(
+                    conn.va.value(), ack_nr,
+                    "I-frame N(R) should advance V(A): pre={pre_va} nr={ack_nr} vs={vs_val}"
+                );
+                check_all_invariants(&conn, &ctx);
+            }
         }
     }
 }

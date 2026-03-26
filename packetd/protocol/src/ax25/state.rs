@@ -515,7 +515,7 @@ impl Connected {
     /// Rebuilds vs/vr/va and recv_window unconditionally — both modulus
     /// and window_size may have changed.  Safe because XID happens at
     /// connection start when sequences are zero and recv_window is empty.
-    fn apply_negotiated_params(&mut self, params: &NegotiatedParams) {
+    pub(crate) fn apply_negotiated_params(&mut self, params: &NegotiatedParams) {
         let m = params.modulus;
         self.vs = Seq::zero(m);
         self.vr = Seq::zero(m);
