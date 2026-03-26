@@ -183,11 +183,6 @@ PeerSendsFrame ==
 
 \* Peer sends I-frame when window is full: frame rejected, enter RxBusy.
 \* RNR(vr) tells the peer "I received up to vr-1 but cannot accept more."
-\*
-\* Note: the Rust code also enters RxBusy for above-window frames
-\* (distance >= WindowSize, distance < Modulus/2) even when not full.
-\* This handles adversarial peers.  The model assumes a well-behaved
-\* peer (peer_vs advances by 1), so above-window is unreachable here.
 PeerSendsFrameWhileFull ==
     /\ total_events < MaxFrames
     /\ ~IsRxBusy(flow_state)
@@ -199,11 +194,34 @@ PeerSendsFrameWhileFull ==
                     vr, recv_buf, recv_head, recv_high,
                     reject_exception, peer_va, delivered>>
 
+\* Peer sends I-frame above the window (distance >= WindowSize,
+\* distance < Modulus/2).  Frame is discarded (cannot insert).
+\* Triggers reject recovery (REJ), NOT RxBusy — this is a sequencing
+\* error, not a flow control condition.  Per AX.25 §4.3.2.4.
+PeerSendsFrameAboveWindow ==
+    /\ total_events < MaxFrames
+    /\ ~IsRxBusy(flow_state)
+    /\ ~RecvWindowFull
+    /\ LET ns == peer_vs
+           distance == ModSub(ns, vr)
+       IN
+       /\ distance >= WindowSize
+       /\ distance < Modulus \div 2
+    /\ reject_exception' =
+        IF ~reject_exception THEN TRUE ELSE reject_exception
+    /\ peer_vs' = ModNext(peer_vs)
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, pending_count,
+                    vr, recv_buf, recv_head, recv_high,
+                    flow_state, peer_va, delivered>>
+
 \* Packet loss: peer skips one sequence number.
+\* Guard relaxed: peer can skip even when above-window, modeling
+\* adversarial or buggy peers.
 PeerLosesFrame ==
     /\ total_events < MaxFrames
     /\ ~IsRxBusy(flow_state)
-    /\ ModSub(ModNext(peer_vs), vr) < WindowSize
+    /\ ModSub(ModNext(peer_vs), vr) < Modulus \div 2
     /\ peer_vs' = ModNext(peer_vs)
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vs, va, pending_count,
@@ -241,6 +259,7 @@ Next ==
     \/ PeerSendsRnr
     \/ PeerSendsFrame
     \/ PeerSendsFrameWhileFull
+    \/ PeerSendsFrameAboveWindow
     \/ PeerLosesFrame
     \/ SessionConsumes
 

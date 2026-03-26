@@ -802,8 +802,18 @@ impl Connected {
                     ..Effects::EMPTY
                 };
             }
-            // Above window — cannot accept.
-            return self.enter_rx_busy(ctx);
+            // Above window — peer skipped sequence numbers.  This is a
+            // sequencing error, not a flow control condition.  Trigger
+            // reject recovery (REJ per §4.3.2.4), not RxBusy.
+            // Frame is discarded (cannot insert outside the buffer).
+            if !self.reject_exception {
+                self.reject_exception = true;
+                return Effects {
+                    transmit: Transmit::Send(response_s(ctx, SupervisoryKind::Rej, low)),
+                    ..Effects::EMPTY
+                };
+            }
+            return Effects::EMPTY;
         }
 
         // Insert into the window.
@@ -2588,10 +2598,10 @@ mod tests {
     }
 
     /// Above-window frame when window is NOT full: distance >= window_size
-    /// but < modulus/2.  This path enters RxBusy even though the buffer
-    /// has empty slots — the peer jumped ahead of what we can accept.
+    /// but < modulus/2.  Peer skipped sequence numbers — sequencing error,
+    /// not flow control.  Sends REJ per AX.25 §4.3.2.4.
     #[test]
-    fn recv_window_above_window_not_full_sends_rnr() {
+    fn recv_window_above_window_not_full_sends_rej() {
         let ctx = test_ctx();
         let mut conn = Connected::initial(
             Modulus::Mod8,
@@ -2605,24 +2615,43 @@ mod tests {
         assert!(!conn.recv_window.is_full());
 
         // ns=3: distance=3=window_size.  Outside window but < modulus/2=4.
-        // This is the "above window" path — peer sent ahead of our window.
+        // Peer jumped ahead — trigger REJ, not RxBusy.
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"c"));
 
         let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected RNR frame, got {:?}", effects.transmit);
+            panic!("expected REJ frame, got {:?}", effects.transmit);
         };
         assert!(
             matches!(
                 frame.control,
                 ControlField::S {
-                    kind: SupervisoryKind::Rnr,
+                    kind: SupervisoryKind::Rej,
                     ..
                 }
             ),
-            "expected RNR for above-window frame, got {:?}",
+            "expected REJ for above-window frame, got {:?}",
             frame.control
         );
-        assert!(conn.flow.rx_busy());
+        assert!(!conn.flow.rx_busy(), "above-window should not enter RxBusy");
+        assert!(conn.reject_exception, "reject_exception should be set");
+
+        // ns=4: distance=4=modulus/2 → "below low" (stale), sends RR.
+        // No duplicate REJ because this frame takes a different code path.
+        let effects2 = conn.on_i_frame(&ctx, &inbound_i_frame(4, 0, b"d"));
+        let Transmit::Send(ref frame2) = effects2.transmit else {
+            panic!("expected RR for stale frame");
+        };
+        assert!(
+            matches!(
+                frame2.control,
+                ControlField::S {
+                    kind: SupervisoryKind::Rr,
+                    ..
+                }
+            ),
+            "stale frame should get RR, got {:?}",
+            frame2.control
+        );
     }
 
     #[test]
