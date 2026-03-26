@@ -56,15 +56,38 @@ enum ProtocolEvent {
     SessionConsume,
 }
 
-fn protocol_event_strategy() -> impl Strategy<Value = ProtocolEvent> {
+fn protocol_event_strategy(modulus: u8) -> impl Strategy<Value = ProtocolEvent> {
     prop_oneof![
         2 => Just(ProtocolEvent::SendData),
-        2 => (0u8..8).prop_map(ProtocolEvent::PeerRr),
-        1 => (0u8..8).prop_map(ProtocolEvent::PeerRnr),
+        2 => (0u8..modulus).prop_map(ProtocolEvent::PeerRr),
+        1 => (0u8..modulus).prop_map(ProtocolEvent::PeerRnr),
         3 => Just(ProtocolEvent::PeerIFrame),
         1 => Just(ProtocolEvent::PeerLosesFrame),
         2 => Just(ProtocolEvent::SessionConsume),
     ]
+}
+
+fn mod8_event_strategy() -> impl Strategy<Value = ProtocolEvent> {
+    protocol_event_strategy(8)
+}
+
+fn mod128_event_strategy() -> impl Strategy<Value = ProtocolEvent> {
+    protocol_event_strategy(128)
+}
+
+fn connected_mod128() -> Connected {
+    Connected::initial(
+        Modulus::Mod128,
+        RejectMode::Rej,
+        WindowSize::new(32, Modulus::Mod128).unwrap(),
+    )
+}
+
+fn ctx_mod128() -> LinkContext {
+    let mut params = NegotiatedParams::v2_0_defaults();
+    params.modulus = Modulus::Mod128;
+    params.window_size = WindowSize::new(32, Modulus::Mod128).unwrap();
+    LinkContext::new(test_id("NJ7P"), test_id("N7LEM"), params, 1200)
 }
 
 /// Tracks peer-side state for realistic event generation.
@@ -74,25 +97,27 @@ struct PeerState {
 }
 
 impl PeerState {
-    fn new() -> Self {
+    fn for_modulus(modulus: Modulus) -> Self {
         Self {
-            peer_vs: Seq::zero(Modulus::Mod8),
+            peer_vs: Seq::zero(modulus),
         }
     }
 }
 
+/// Apply a protocol event.  Reads modulus from `conn.modulus`.
 fn apply_event(
     conn: &mut Connected,
     ctx: &LinkContext,
     peer: &mut PeerState,
     event: &ProtocolEvent,
 ) {
+    let modulus = conn.modulus;
     match event {
         ProtocolEvent::SendData => {
             let _ = conn.on_data_request(ctx, Bytes::from_static(b"x"));
         }
         ProtocolEvent::PeerRr(nr) => {
-            let Some(nr_seq) = Seq::new(*nr, Modulus::Mod8) else {
+            let Some(nr_seq) = Seq::new(*nr, modulus) else {
                 return;
             };
             if !nr_seq.in_window(conn.va, conn.vs) {
@@ -108,7 +133,7 @@ fn apply_event(
             let _ = conn.on_s_frame(ctx, &frame);
         }
         ProtocolEvent::PeerRnr(nr) => {
-            let Some(nr_seq) = Seq::new(*nr, Modulus::Mod8) else {
+            let Some(nr_seq) = Seq::new(*nr, modulus) else {
                 return;
             };
             if !nr_seq.in_window(conn.va, conn.vs) {
@@ -124,12 +149,11 @@ fn apply_event(
             let _ = conn.on_s_frame(ctx, &frame);
         }
         ProtocolEvent::PeerIFrame => {
-            // Use tracked peer_vs for realistic sequencing.
             let frame = Frame::command_i(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
                 peer.peer_vs,
-                Seq::zero(Modulus::Mod8),
+                Seq::zero(modulus),
                 Poll::NoPoll,
                 Pid::NoLayer3,
                 b"data",
@@ -138,8 +162,6 @@ fn apply_event(
             peer.peer_vs = peer.peer_vs.next();
         }
         ProtocolEvent::PeerLosesFrame => {
-            // TLA+ PeerLosesFrame: skip a sequence number.
-            // The peer increments vs without sending, creating a gap.
             peer.peer_vs = peer.peer_vs.next();
         }
         ProtocolEvent::SessionConsume => {
@@ -254,11 +276,11 @@ proptest! {
     /// Core suite: random event sequences with all TLA+ actions.
     #[test]
     fn random_events_preserve_invariants(
-        events in prop::collection::vec(protocol_event_strategy(), 1..40)
+        events in prop::collection::vec(mod8_event_strategy(), 1..40)
     ) {
         let ctx = test_ctx();
         let mut conn = default_connected();
-        let mut peer = PeerState::new();
+        let mut peer = PeerState::for_modulus(Modulus::Mod8);
         check_all_invariants(&conn, &ctx);
 
         for event in &events {
@@ -275,7 +297,7 @@ proptest! {
     ) {
         let ctx = test_ctx();
         let mut conn = default_connected();
-        let mut peer = PeerState::new();
+        let mut peer = PeerState::for_modulus(Modulus::Mod8);
 
         for _ in 0..send_count {
             apply_event(&mut conn, &ctx, &mut peer, &ProtocolEvent::SendData);
@@ -308,7 +330,7 @@ proptest! {
     ) {
         let ctx = test_ctx();
         let mut conn = default_connected();
-        let mut peer = PeerState::new();
+        let mut peer = PeerState::for_modulus(Modulus::Mod8);
 
         for event in &events {
             apply_event(&mut conn, &ctx, &mut peer, event);
@@ -324,7 +346,7 @@ proptest! {
     ) {
         let ctx = test_ctx();
         let mut conn = default_connected();
-        let mut peer = PeerState::new();
+        let mut peer = PeerState::for_modulus(Modulus::Mod8);
 
         for _ in 0..pre_send {
             apply_event(&mut conn, &ctx, &mut peer, &ProtocolEvent::SendData);
@@ -363,7 +385,7 @@ proptest! {
     ) {
         let ctx = test_ctx();
         let mut conn = default_connected();
-        let mut peer = PeerState::new();
+        let mut peer = PeerState::for_modulus(Modulus::Mod8);
 
         // Fill receive window (capacity 4).
         for _ in 0..4 {
@@ -403,7 +425,72 @@ proptest! {
     ) {
         let ctx = test_ctx();
         let mut conn = default_connected();
-        let mut peer = PeerState::new();
+        let mut peer = PeerState::for_modulus(Modulus::Mod8);
+
+        for _ in 0..fill_count {
+            apply_event(&mut conn, &ctx, &mut peer, &ProtocolEvent::PeerIFrame);
+            check_all_invariants(&conn, &ctx);
+        }
+
+        for _ in 0..drain_count {
+            apply_event(&mut conn, &ctx, &mut peer, &ProtocolEvent::SessionConsume);
+            check_all_invariants(&conn, &ctx);
+        }
+    }
+}
+
+// =========================================================================
+// Mod128 proptest suites — same invariants, larger sequence space
+// =========================================================================
+
+proptest! {
+    /// Mod128 core suite: random event sequences.
+    #[test]
+    fn mod128_random_events_preserve_invariants(
+        events in prop::collection::vec(mod128_event_strategy(), 1..40)
+    ) {
+        let ctx = ctx_mod128();
+        let mut conn = connected_mod128();
+        let mut peer = PeerState::for_modulus(Modulus::Mod128);
+        check_all_invariants(&conn, &ctx);
+
+        for event in &events {
+            apply_event(&mut conn, &ctx, &mut peer, event);
+            check_all_invariants(&conn, &ctx);
+        }
+    }
+
+    /// Mod128 receive with gaps.
+    #[test]
+    fn mod128_recv_with_gaps_preserves_invariants(
+        events in prop::collection::vec(
+            prop_oneof![
+                3 => Just(ProtocolEvent::PeerIFrame),
+                1 => Just(ProtocolEvent::PeerLosesFrame),
+                2 => Just(ProtocolEvent::SessionConsume),
+            ],
+            1..30
+        )
+    ) {
+        let ctx = ctx_mod128();
+        let mut conn = connected_mod128();
+        let mut peer = PeerState::for_modulus(Modulus::Mod128);
+
+        for event in &events {
+            apply_event(&mut conn, &ctx, &mut peer, event);
+            check_all_invariants(&conn, &ctx);
+        }
+    }
+
+    /// Mod128 window saturation: fill and drain with larger capacity.
+    #[test]
+    fn mod128_window_fill_and_drain(
+        fill_count in 1u8..35,
+        drain_count in 0u8..35,
+    ) {
+        let ctx = ctx_mod128();
+        let mut conn = connected_mod128();
+        let mut peer = PeerState::for_modulus(Modulus::Mod128);
 
         for _ in 0..fill_count {
             apply_event(&mut conn, &ctx, &mut peer, &ProtocolEvent::PeerIFrame);
