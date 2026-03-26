@@ -811,6 +811,11 @@ impl Connected {
         }
         self.ack_pending = true;
 
+        // Window just became full — enter RxBusy and send RNR.
+        if self.recv_window.is_full() {
+            return self.enter_rx_busy(ctx);
+        }
+
         // Check for gaps requiring reject.
         self.reject_response(ctx, ns, old_high)
     }

@@ -174,9 +174,9 @@ fn pending_count_matches_window(conn: &Connected) {
 
 /// TLA+ SendWindowBounded + AckNeverExceedsSend:
 /// ModSub(vs, va) <= WindowSize.
-fn send_window_bounded(conn: &Connected) {
+fn send_window_bounded(conn: &Connected, ctx: &LinkContext) {
     let outstanding = conn.vs.distance_from(conn.va) as usize;
-    let window_size = conn.recv_window.capacity();
+    let window_size = ctx.params.window_size.get() as usize;
     assert!(
         outstanding <= window_size,
         "SendWindowBounded: outstanding={outstanding} window_size={window_size}"
@@ -233,12 +233,12 @@ fn vr_matches_low(conn: &Connected) {
     );
 }
 
-fn check_all_invariants(conn: &Connected) {
+fn check_all_invariants(conn: &Connected, ctx: &LinkContext) {
     let extent = recv_window_extent(conn);
     let occupancy = conn.recv_window.occupancy();
 
     pending_count_matches_window(conn);
-    send_window_bounded(conn);
+    send_window_bounded(conn, ctx);
     recv_window_bounded(conn, extent);
     rx_busy_only_when_full(conn);
     empty_implies_clear(conn, occupancy);
@@ -259,11 +259,11 @@ proptest! {
         let ctx = test_ctx();
         let mut conn = default_connected();
         let mut peer = PeerState::new();
-        check_all_invariants(&conn);
+        check_all_invariants(&conn, &ctx);
 
         for event in &events {
             apply_event(&mut conn, &ctx, &mut peer, event);
-            check_all_invariants(&conn);
+            check_all_invariants(&conn, &ctx);
         }
     }
 
@@ -290,7 +290,7 @@ proptest! {
             let _ = conn.on_s_frame(&ctx, &frame);
         }
 
-        check_all_invariants(&conn);
+        check_all_invariants(&conn, &ctx);
     }
 
     /// Receive with gaps: PeerLosesFrame creates gaps that test
@@ -312,7 +312,7 @@ proptest! {
 
         for event in &events {
             apply_event(&mut conn, &ctx, &mut peer, event);
-            check_all_invariants(&conn);
+            check_all_invariants(&conn, &ctx);
         }
     }
 
@@ -336,14 +336,14 @@ proptest! {
             SupervisoryKind::Rnr, conn.va, Final::NotFinal,
         );
         let _ = conn.on_s_frame(&ctx, &rnr);
-        check_all_invariants(&conn);
+        check_all_invariants(&conn, &ctx);
         assert!(conn.flow.tx_busy(), "RNR should set TxBusy");
 
         // SendData while TxBusy should be rejected.
         for _ in 0..post_send {
             apply_event(&mut conn, &ctx, &mut peer, &ProtocolEvent::SendData);
         }
-        check_all_invariants(&conn);
+        check_all_invariants(&conn, &ctx);
 
         // Peer sends RR — clears TxBusy.
         let rr = Frame::response_s(
@@ -351,7 +351,44 @@ proptest! {
             SupervisoryKind::Rr, conn.va, Final::NotFinal,
         );
         let _ = conn.on_s_frame(&ctx, &rr);
-        check_all_invariants(&conn);
+        check_all_invariants(&conn, &ctx);
+        assert!(!conn.flow.tx_busy(), "RR should clear TxBusy");
+    }
+
+    /// BothBusy: receive window full + peer RNR simultaneously.
+    /// take_data must transition BothBusy → TxBusy, not BothBusy → Ready.
+    #[test]
+    fn both_busy_take_data_preserves_tx_busy(
+        drain_count in 1u8..4,
+    ) {
+        let ctx = test_ctx();
+        let mut conn = default_connected();
+        let mut peer = PeerState::new();
+
+        // Fill receive window (capacity 4) → RxBusy.
+        for _ in 0..4 {
+            apply_event(&mut conn, &ctx, &mut peer, &ProtocolEvent::PeerIFrame);
+        }
+        check_all_invariants(&conn, &ctx);
+
+        // Peer sends RNR → BothBusy.
+        let rnr = Frame::response_s(
+            test_id("NJ7P"), test_id("N7LEM"),
+            SupervisoryKind::Rnr, conn.va, Final::NotFinal,
+        );
+        let _ = conn.on_s_frame(&ctx, &rnr);
+        check_all_invariants(&conn, &ctx);
+        assert!(conn.flow.rx_busy(), "should be rx-busy after window fill");
+        assert!(conn.flow.tx_busy(), "should be tx-busy after RNR");
+
+        // Consume frames — BothBusy should transition to TxBusy, not Ready.
+        for _ in 0..drain_count {
+            let _ = conn.take_data(&ctx);
+            check_all_invariants(&conn, &ctx);
+            // tx_busy must persist until peer sends RR.
+            assert!(conn.flow.tx_busy(),
+                "TxBusy must persist through take_data — only RR clears it");
+        }
     }
 
     /// Window saturation: fill receive window, then drain.
@@ -367,12 +404,12 @@ proptest! {
 
         for _ in 0..fill_count {
             apply_event(&mut conn, &ctx, &mut peer, &ProtocolEvent::PeerIFrame);
-            check_all_invariants(&conn);
+            check_all_invariants(&conn, &ctx);
         }
 
         for _ in 0..drain_count {
             apply_event(&mut conn, &ctx, &mut peer, &ProtocolEvent::SessionConsume);
-            check_all_invariants(&conn);
+            check_all_invariants(&conn, &ctx);
         }
     }
 }

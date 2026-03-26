@@ -252,7 +252,6 @@ impl LinkThread {
             self.handle_indication(indication);
 
             if is_teardown {
-                crate::metrics::record_link_torn_down(&self.port_name);
                 debug!(
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                     "link teardown — clearing timers"
