@@ -1,9 +1,10 @@
 ---- MODULE ax25_connected ----
 \* AX.25 connected-mode state machine with send/receive sides.
 \*
-\* Models the Connected state for a single link with both the send
-\* side (pending count, V(S), V(A), acknowledge_up_to) and the
-\* receive side (ReceiveWindow, V(R), flow control).
+\* Models the Connected and TimerRecovery states for a single link
+\* with both the send side (pending count, V(S), V(A),
+\* acknowledge_up_to) and the receive side (ReceiveWindow, V(R),
+\* flow control).
 \*
 \* The pending queue is modeled as a count, not a sequence of N(S)
 \* values.  N(S) for entry i is va + i (mod Modulus).  This matches
@@ -17,6 +18,11 @@
 \* change it at connection start.  MaxWindowSize bounds the state
 \* space for model checking.
 \*
+\* link_state tracks Connected vs TimerRecovery.  TimerRecovery
+\* models T1 retries, final response recovery, and give-up.
+\*
+\* I-frames carry piggybacked N(R) that acknowledges peer frames.
+\*
 \* To check: tlc -deadlock -config ax25_connected.cfg ax25_connected
 
 EXTENDS Integers, FiniteSets
@@ -24,10 +30,15 @@ EXTENDS Integers, FiniteSets
 CONSTANTS
     Modulus,        \* Sequence number modulus (8 or 128)
     MaxWindowSize,  \* Upper bound for model checking (1..Modulus-1)
+    MaxRetries,     \* N2: max retransmission attempts
     MaxFrames       \* Bound on total events (for finite model)
 
 ASSUME MaxWindowSize \in 1..(Modulus - 1)
 ASSUME Modulus \in {8, 128}
+ASSUME MaxRetries >= 1
+
+\* Link states.
+LinkStates == {"Connected", "TimerRecovery", "Disconnected"}
 
 \* Flow control states (matches Rust FlowState enum).
 FlowStates == {"Ready", "RxBusy", "TxBusy", "BothBusy"}
@@ -78,6 +89,8 @@ VARIABLES
     window_size,            \* Negotiated window size (variable)
     flow_state,             \* FlowState enum
     reject_exception,
+    link_state,             \* "Connected", "TimerRecovery", or "Disconnected"
+    retry_count,            \* Retransmission attempts (reset on recovery)
     peer_vs, peer_va,       \* Peer environment
     delivered, total_events
 
@@ -85,6 +98,7 @@ vars == <<vs, va, pending_count,
           vr, recv_buf, recv_head, recv_high,
           window_size,
           flow_state, reject_exception,
+          link_state, retry_count,
           peer_vs, peer_va,
           delivered, total_events>>
 
@@ -99,6 +113,49 @@ RecvWindowExtent == ModSub(recv_high, vr)
 RecvWindowFull == RecvWindowExtent = window_size
 RecvWindowEmpty == recv_high = vr
 
+\* Acknowledge up to nr: drain pending frames, advance va.
+AckUpTo(nr) ==
+    LET count == ModSub(nr, va)
+        drain == IF count < pending_count THEN count
+                 ELSE pending_count
+    IN
+    /\ pending_count' = pending_count - drain
+    /\ va' = nr
+
+\* Insert I-frame into receive window (shared by Connected and TimerRecovery).
+InsertIFrame(ns) ==
+    LET distance == ModSub(ns, vr) IN
+    \* In-window, not full, slot empty.
+    IF ~IsRxBusy(flow_state) /\ ~RecvWindowFull
+       /\ distance < window_size
+       /\ recv_buf[SlotIndex(ns)] = FALSE
+    THEN
+        /\ recv_buf' = [recv_buf EXCEPT ![SlotIndex(ns)] = TRUE]
+        /\ recv_high' =
+            IF ModSub(ModNext(ns), vr) > ModSub(recv_high, vr)
+            THEN ModNext(ns)
+            ELSE recv_high
+        /\ reject_exception' =
+            IF distance > 0 /\ ~reject_exception
+            THEN TRUE
+            ELSE reject_exception
+        /\ UNCHANGED flow_state
+    \* Full window: enter RxBusy.
+    ELSE IF ~IsRxBusy(flow_state) /\ RecvWindowFull
+    THEN
+        /\ flow_state' = SetRxBusy(flow_state)
+        /\ UNCHANGED <<recv_buf, recv_high, reject_exception>>
+    \* Above window: reject (not RxBusy).
+    ELSE IF ~IsRxBusy(flow_state) /\ ~RecvWindowFull
+            /\ distance >= window_size /\ distance < Modulus \div 2
+    THEN
+        /\ reject_exception' =
+            IF ~reject_exception THEN TRUE ELSE reject_exception
+        /\ UNCHANGED <<recv_buf, recv_high, flow_state>>
+    \* Already RxBusy or below-window retransmit: no-op.
+    ELSE
+        /\ UNCHANGED <<recv_buf, recv_high, flow_state, reject_exception>>
+
 \* ================================================================
 \* Init
 \* ================================================================
@@ -111,15 +168,18 @@ Init ==
     /\ recv_head = 0  /\ recv_high = 0
     /\ flow_state = "Ready"
     /\ reject_exception = FALSE
+    /\ link_state = "Connected"
+    /\ retry_count = 0
     /\ peer_vs = 0  /\ peer_va = 0
     /\ delivered = 0  /\ total_events = 0
 
 \* ================================================================
-\* Send side actions
+\* Connected state actions
 \* ================================================================
 
-\* on_data_request: rejected when TxBusy.
+\* on_data_request: rejected when TxBusy or in TimerRecovery.
 SendData ==
+    /\ link_state = "Connected"
     /\ total_events < MaxFrames
     /\ ~IsTxBusy(flow_state)
     /\ ModSub(vs, va) < window_size
@@ -128,107 +188,58 @@ SendData ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<va, vr, recv_buf, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
+                    link_state, retry_count,
                     peer_vs, peer_va, delivered>>
 
 \* Peer sends RR(nr): exit_tx_busy + acknowledge_up_to.
 PeerAcks ==
+    /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ pending_count > 0
     /\ \E nr \in 0..(Modulus - 1) :
         /\ NrInWindow(nr, va, vs)
         /\ nr # va
-        /\ LET count == ModSub(nr, va)
-               drain == IF count < pending_count THEN count
-                        ELSE pending_count
-           IN
-           /\ pending_count' = pending_count - drain
-           /\ va' = nr
+        /\ AckUpTo(nr)
         /\ flow_state' = ClearTxBusy(flow_state)
         /\ total_events' = total_events + 1
         /\ UNCHANGED <<vs, vr, recv_buf, recv_head, recv_high,
                         window_size, reject_exception,
+                        link_state, retry_count,
                         peer_vs, peer_va, delivered>>
 
 \* Peer sends RNR: enter_tx_busy.
 PeerSendsRnr ==
+    /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ flow_state' = SetTxBusy(flow_state)
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vs, va, pending_count,
                     vr, recv_buf, recv_head, recv_high,
                     window_size, reject_exception,
+                    link_state, retry_count,
                     peer_vs, peer_va, delivered>>
 
-\* ================================================================
-\* Receive side actions
-\* ================================================================
-
-\* Peer sends I-frame: insert into window.
-\* RxBusy is NOT set here — it is set reactively when the next frame
-\* arrives and the window is already full (see PeerSendsFrameWhileFull).
-PeerSendsFrame ==
+\* Peer sends I-frame with piggybacked N(R).
+\* Inserts into receive window AND acknowledges send-side frames.
+PeerSendsIFrame ==
+    /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
-    /\ ~IsRxBusy(flow_state)
-    /\ ~RecvWindowFull
-    /\ LET ns == peer_vs
-           distance == ModSub(ns, vr)
-       IN
-       /\ distance < window_size
-       /\ recv_buf[SlotIndex(ns)] = FALSE
-       /\ recv_buf' = [recv_buf EXCEPT ![SlotIndex(ns)] = TRUE]
-       /\ recv_high' =
-            IF ModSub(ModNext(ns), vr) > ModSub(recv_high, vr)
-            THEN ModNext(ns)
-            ELSE recv_high
+    /\ LET ns == peer_vs IN
+       /\ InsertIFrame(ns)
+       \* Piggybacked N(R): peer acknowledges our frames.
+       /\ \E nr \in 0..(Modulus - 1) :
+           IF NrInWindow(nr, va, vs) /\ nr # va
+           THEN AckUpTo(nr)
+           ELSE UNCHANGED <<va, pending_count>>
        /\ peer_vs' = ModNext(peer_vs)
-       /\ reject_exception' =
-            IF distance > 0 /\ ~reject_exception
-            THEN TRUE
-            ELSE reject_exception
        /\ total_events' = total_events + 1
-       /\ UNCHANGED <<vs, va, pending_count,
-                       vr, recv_head, window_size,
-                       peer_va, delivered, flow_state>>
+       /\ UNCHANGED <<vs, vr, recv_head, window_size,
+                       link_state, retry_count,
+                       peer_va, delivered>>
 
-\* Peer sends I-frame when window is full: frame rejected, enter RxBusy.
-\* RNR(vr) tells the peer "I received up to vr-1 but cannot accept more."
-PeerSendsFrameWhileFull ==
-    /\ total_events < MaxFrames
-    /\ ~IsRxBusy(flow_state)
-    /\ RecvWindowFull
-    /\ flow_state' = SetRxBusy(flow_state)
-    /\ peer_vs' = ModNext(peer_vs)
-    /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending_count,
-                    vr, recv_buf, recv_head, recv_high,
-                    window_size, reject_exception,
-                    peer_va, delivered>>
-
-\* Peer sends I-frame above the window (distance >= window_size,
-\* distance < Modulus/2).  Frame is discarded (cannot insert).
-\* Triggers reject recovery (REJ), NOT RxBusy — this is a sequencing
-\* error, not a flow control condition.  Per AX.25 §4.3.2.4.
-PeerSendsFrameAboveWindow ==
-    /\ total_events < MaxFrames
-    /\ ~IsRxBusy(flow_state)
-    /\ ~RecvWindowFull
-    /\ LET ns == peer_vs
-           distance == ModSub(ns, vr)
-       IN
-       /\ distance >= window_size
-       /\ distance < Modulus \div 2
-    /\ reject_exception' =
-        IF ~reject_exception THEN TRUE ELSE reject_exception
-    /\ peer_vs' = ModNext(peer_vs)
-    /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending_count,
-                    vr, recv_buf, recv_head, recv_high,
-                    window_size, flow_state, peer_va, delivered>>
-
-\* Packet loss: peer skips one sequence number.
-\* Guard relaxed: peer can skip even when above-window, modeling
-\* adversarial or buggy peers.
+\* Peer loses a frame (skips a sequence number).
 PeerLosesFrame ==
+    /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ ~IsRxBusy(flow_state)
     /\ ModSub(ModNext(peer_vs), vr) < Modulus \div 2
@@ -237,10 +248,12 @@ PeerLosesFrame ==
     /\ UNCHANGED <<vs, va, pending_count,
                     vr, recv_buf, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
+                    link_state, retry_count,
                     peer_va, delivered>>
 
 \* take_data: consume from head, sync vr, clear RxBusy if space.
 SessionConsumes ==
+    /\ link_state \in {"Connected", "TimerRecovery"}
     /\ recv_buf[recv_head] = TRUE
     /\ recv_buf' = [recv_buf EXCEPT ![recv_head] = FALSE]
     /\ recv_head' = (recv_head + 1) % window_size
@@ -258,7 +271,63 @@ SessionConsumes ==
         ELSE reject_exception
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vs, va, pending_count, recv_high,
-                    window_size, peer_vs>>
+                    window_size, link_state, retry_count,
+                    peer_vs>>
+
+\* ================================================================
+\* Timer recovery actions
+\* ================================================================
+
+\* T3 expires in Connected: enter TimerRecovery.
+T3Expired ==
+    /\ link_state = "Connected"
+    /\ total_events < MaxFrames
+    /\ link_state' = "TimerRecovery"
+    /\ retry_count' = 0
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, pending_count,
+                    vr, recv_buf, recv_head, recv_high,
+                    window_size, flow_state, reject_exception,
+                    peer_vs, peer_va, delivered>>
+
+\* T1 expires in TimerRecovery: retry (send enquiry) or give up.
+T1Expired ==
+    /\ link_state = "TimerRecovery"
+    /\ total_events < MaxFrames
+    /\ IF retry_count >= MaxRetries
+       THEN
+           \* Give up — disconnect (Error I).
+           /\ link_state' = "Disconnected"
+           /\ UNCHANGED retry_count
+       ELSE
+           \* Retry — send RR P=1 enquiry, increment retry_count.
+           /\ retry_count' = retry_count + 1
+           /\ UNCHANGED link_state
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, pending_count,
+                    vr, recv_buf, recv_head, recv_high,
+                    window_size, flow_state, reject_exception,
+                    peer_vs, peer_va, delivered>>
+
+\* Final response (RR/RNR with F=1): recover to Connected.
+\* Processes N(R) for partial or full ack, and RNR sets TxBusy.
+FinalResponse ==
+    /\ link_state = "TimerRecovery"
+    /\ total_events < MaxFrames
+    /\ \E nr \in 0..(Modulus - 1) :
+        /\ IF NrInWindow(nr, va, vs) /\ nr # va
+           THEN AckUpTo(nr)
+           ELSE UNCHANGED <<va, pending_count>>
+        \* Non-deterministic: RR (clear TxBusy) or RNR (set TxBusy).
+        /\ \E is_rnr \in BOOLEAN :
+            flow_state' = IF is_rnr THEN SetTxBusy(flow_state)
+                          ELSE ClearTxBusy(flow_state)
+    /\ link_state' = "Connected"
+    /\ retry_count' = 0
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, vr, recv_buf, recv_head, recv_high,
+                    window_size, reject_exception,
+                    peer_vs, peer_va, delivered>>
 
 \* ================================================================
 \* XID parameter negotiation
@@ -268,6 +337,7 @@ SessionConsumes ==
 \* Precondition: connection just established (vs=vr=va=0, window empty).
 \* This models apply_negotiated_params in the Rust code.
 XidNegotiate ==
+    /\ link_state = "Connected"
     /\ total_events < MaxFrames
     /\ vs = 0  /\ vr = 0  /\ va = 0
     /\ RecvWindowEmpty
@@ -281,6 +351,7 @@ XidNegotiate ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vs, va, vr, pending_count,
                     flow_state, reject_exception,
+                    link_state, retry_count,
                     peer_vs, peer_va, delivered>>
 
 \* ================================================================
@@ -291,11 +362,12 @@ Next ==
     \/ SendData
     \/ PeerAcks
     \/ PeerSendsRnr
-    \/ PeerSendsFrame
-    \/ PeerSendsFrameWhileFull
-    \/ PeerSendsFrameAboveWindow
+    \/ PeerSendsIFrame
     \/ PeerLosesFrame
     \/ SessionConsumes
+    \/ T3Expired
+    \/ T1Expired
+    \/ FinalResponse
     \/ XidNegotiate
 
 \* ================================================================
@@ -312,35 +384,47 @@ TypeOK ==
     /\ window_size \in 1..MaxWindowSize
     /\ flow_state \in FlowStates
     /\ reject_exception \in BOOLEAN
+    /\ link_state \in LinkStates
+    /\ retry_count \in 0..MaxRetries
     /\ peer_vs \in 0..(Modulus - 1)
     /\ peer_va \in 0..(Modulus - 1)
 
 PendingCountMatchesWindow ==
-    ModSub(vs, va) = pending_count
+    link_state # "Disconnected" =>
+        ModSub(vs, va) = pending_count
 
 SendWindowBounded ==
-    ModSub(vs, va) <= window_size
+    link_state # "Disconnected" =>
+        ModSub(vs, va) <= window_size
 
 RecvWindowBounded ==
-    RecvWindowExtent <= window_size
+    link_state # "Disconnected" =>
+        RecvWindowExtent <= window_size
 
 EmptyImpliesClear ==
-    RecvWindowEmpty =>
-        \A i \in 0..(window_size - 1) : recv_buf[i] = FALSE
+    link_state # "Disconnected" =>
+        (RecvWindowEmpty =>
+            \A i \in 0..(window_size - 1) : recv_buf[i] = FALSE)
 
 \* RxBusy only when window extent == capacity.
 RxBusyOnlyWhenFull ==
-    IsRxBusy(flow_state) => RecvWindowFull
+    link_state # "Disconnected" =>
+        (IsRxBusy(flow_state) => RecvWindowFull)
 
 \* No slot aliasing.
 NoAliasing ==
-    \A ns1, ns2 \in 0..(Modulus - 1) :
-        /\ ModInRange(ns1, vr, recv_high)
-        /\ ModInRange(ns2, vr, recv_high)
-        /\ ns1 # ns2
-        /\ recv_buf[SlotIndex(ns1)]
-        /\ recv_buf[SlotIndex(ns2)]
-        => SlotIndex(ns1) # SlotIndex(ns2)
+    link_state # "Disconnected" =>
+        \A ns1, ns2 \in 0..(Modulus - 1) :
+            /\ ModInRange(ns1, vr, recv_high)
+            /\ ModInRange(ns2, vr, recv_high)
+            /\ ns1 # ns2
+            /\ recv_buf[SlotIndex(ns1)]
+            /\ recv_buf[SlotIndex(ns2)]
+            => SlotIndex(ns1) # SlotIndex(ns2)
+
+\* TimerRecovery retry count never exceeds MaxRetries.
+RetryBounded ==
+    link_state = "TimerRecovery" => retry_count <= MaxRetries
 
 SafetyInvariant ==
     /\ TypeOK
@@ -350,13 +434,15 @@ SafetyInvariant ==
     /\ EmptyImpliesClear
     /\ RxBusyOnlyWhenFull
     /\ NoAliasing
+    /\ RetryBounded
 
 \* ================================================================
 \* Liveness
 \* ================================================================
 
+\* Data in the window is eventually delivered or the link disconnects.
 EventualDelivery ==
-    [](recv_buf[recv_head] => <>(delivered > 0))
+    [](recv_buf[recv_head] => <>(delivered > 0 \/ link_state = "Disconnected"))
 
 Spec == Init /\ [][Next]_vars /\ WF_vars(SessionConsumes)
 
