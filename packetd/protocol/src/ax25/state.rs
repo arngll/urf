@@ -2552,6 +2552,79 @@ mod tests {
         assert!(conn.flow.rx_busy());
     }
 
+    /// Window=4 (Mod8 default, = modulus/2): the is_full() guard must
+    /// fire before the distance heuristic.  Without it, ns=4 has
+    /// distance=4 >= modulus/2=4 and would be misclassified as "below low."
+    #[test]
+    fn recv_window_full_at_modulus_half_sends_rnr() {
+        let ctx = test_ctx();
+        let mut conn = default_connected(); // window=4, Mod8
+
+        // Fill all 4 slots.
+        for ns in 0u8..4 {
+            let _ = conn.on_i_frame(&ctx, &inbound_i_frame(ns, 0, b"x"));
+        }
+        assert!(conn.recv_window.is_full());
+
+        // ns=4: distance=4=modulus/2.  Without is_full() guard, this
+        // would hit "below low" and produce RR instead of RNR.
+        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(4, 0, b"y"));
+
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected RNR frame, got {:?}", effects.transmit);
+        };
+        assert!(
+            matches!(
+                frame.control,
+                ControlField::S {
+                    kind: SupervisoryKind::Rnr,
+                    ..
+                }
+            ),
+            "expected RNR, got {:?}",
+            frame.control
+        );
+        assert!(conn.flow.rx_busy());
+    }
+
+    /// Above-window frame when window is NOT full: distance >= window_size
+    /// but < modulus/2.  This path enters RxBusy even though the buffer
+    /// has empty slots — the peer jumped ahead of what we can accept.
+    #[test]
+    fn recv_window_above_window_not_full_sends_rnr() {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(
+            Modulus::Mod8,
+            RejectMode::Rej,
+            WindowSize::new(3, Modulus::Mod8).unwrap(),
+        );
+
+        // Insert frames 0 and 1 — window has 2 of 3 slots occupied.
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+        assert!(!conn.recv_window.is_full());
+
+        // ns=3: distance=3=window_size.  Outside window but < modulus/2=4.
+        // This is the "above window" path — peer sent ahead of our window.
+        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"c"));
+
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected RNR frame, got {:?}", effects.transmit);
+        };
+        assert!(
+            matches!(
+                frame.control,
+                ControlField::S {
+                    kind: SupervisoryKind::Rnr,
+                    ..
+                }
+            ),
+            "expected RNR for above-window frame, got {:?}",
+            frame.control
+        );
+        assert!(conn.flow.rx_busy());
+    }
+
     #[test]
     fn take_data_delivers_and_syncs_vr() {
         let ctx = test_ctx();

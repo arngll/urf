@@ -277,22 +277,26 @@ FinalizeRouting ==
            do_retransmit == rt_digipeated /\ ~for_us
        IN
        \* Deliver: insert into receive window if for us.
-       /\ IF for_us /\ ~IsRxBusy(flow_state)
-             /\ ModSub(rt_ns, vr) < WindowSize
-             /\ recv_buf[SlotIndex(rt_ns)] = FALSE
+       \* Three cases:
+       \*   1. Window full → enter RxBusy (reactive, per AX.25 §6.4.8)
+       \*   2. Frame in-window and slot empty → insert
+       \*   3. Otherwise → no-op (duplicate, out-of-window, or RxBusy)
+       /\ IF for_us /\ ~IsRxBusy(flow_state) /\ RecvWindowFull
+          THEN
+             \* Window full — cannot accept.  Enter RxBusy.
+             /\ flow_state' = SetRxBusy(flow_state)
+             /\ UNCHANGED <<recv_buf, recv_high, reject_exception>>
+          ELSE IF for_us /\ ~IsRxBusy(flow_state)
+                  /\ ~RecvWindowFull
+                  /\ ModSub(rt_ns, vr) < WindowSize
+                  /\ recv_buf[SlotIndex(rt_ns)] = FALSE
           THEN
              /\ recv_buf' = [recv_buf EXCEPT ![SlotIndex(rt_ns)] = TRUE]
              /\ recv_high' =
                   IF ModSub(ModNext(rt_ns), vr) > ModSub(recv_high, vr)
                   THEN ModNext(rt_ns)
                   ELSE recv_high
-             /\ flow_state' =
-                  IF ModSub(
-                      (IF ModSub(ModNext(rt_ns), vr) > ModSub(recv_high, vr)
-                       THEN ModNext(rt_ns) ELSE recv_high),
-                      vr) = WindowSize
-                  THEN SetRxBusy(flow_state)
-                  ELSE flow_state
+             /\ flow_state' = flow_state
              /\ reject_exception' =
                   IF ModSub(rt_ns, vr) > 0 /\ ~reject_exception
                   THEN TRUE

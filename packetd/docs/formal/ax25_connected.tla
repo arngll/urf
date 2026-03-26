@@ -183,6 +183,11 @@ PeerSendsFrame ==
 
 \* Peer sends I-frame when window is full: frame rejected, enter RxBusy.
 \* RNR(vr) tells the peer "I received up to vr-1 but cannot accept more."
+\*
+\* Note: the Rust code also enters RxBusy for above-window frames
+\* (distance >= WindowSize, distance < Modulus/2) even when not full.
+\* This handles adversarial peers.  The model assumes a well-behaved
+\* peer (peer_vs advances by 1), so above-window is unreachable here.
 PeerSendsFrameWhileFull ==
     /\ total_events < MaxFrames
     /\ ~IsRxBusy(flow_state)
