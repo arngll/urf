@@ -2297,11 +2297,14 @@ mod tests {
 
     #[test]
     fn connected_send_window_full() {
+        // Send window is governed by ctx.params.window_size (negotiated),
+        // not the recv_window capacity in Connected.  Override to 2 to
+        // test the send-side limit independently.
         let mut ctx = test_ctx();
         ctx.params.window_size = WindowSize::new(2, Modulus::Mod8).unwrap();
         let mut conn = default_connected();
 
-        // Fill the window (2 frames).
+        // Fill the send window (2 frames per ctx.params.window_size).
         assert!(
             conn.on_data_request(&ctx, Bytes::from_static(b"one"))
                 .is_ok()
