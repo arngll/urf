@@ -503,3 +503,65 @@ proptest! {
         }
     }
 }
+
+// =========================================================================
+// SREJ proptest suites — gap-heavy event mix with selective reject
+// =========================================================================
+
+proptest! {
+    /// SREJ Mod8: random events with gaps exercise selective reject.
+    #[test]
+    fn srej_mod8_random_events(
+        events in prop::collection::vec(
+            prop_oneof![
+                2 => Just(ProtocolEvent::SendData),
+                1 => (0u8..8).prop_map(ProtocolEvent::PeerRr),
+                3 => Just(ProtocolEvent::PeerIFrame),
+                2 => Just(ProtocolEvent::PeerLosesFrame),
+                2 => Just(ProtocolEvent::SessionConsume),
+            ],
+            1..30
+        )
+    ) {
+        let ctx = test_ctx();
+        let mut conn = Connected::initial(
+            Modulus::Mod8,
+            RejectMode::Srej,
+            WindowSize::new(4, Modulus::Mod8).unwrap(),
+        );
+        let mut peer = PeerState::for_modulus(Modulus::Mod8);
+
+        for event in &events {
+            apply_event(&mut conn, &ctx, &mut peer, event);
+            check_all_invariants(&conn, &ctx);
+        }
+    }
+
+    /// SREJ Mod128: selective reject with larger sequence space.
+    #[test]
+    fn srej_mod128_random_events(
+        events in prop::collection::vec(
+            prop_oneof![
+                2 => Just(ProtocolEvent::SendData),
+                1 => (0u8..128).prop_map(ProtocolEvent::PeerRr),
+                3 => Just(ProtocolEvent::PeerIFrame),
+                2 => Just(ProtocolEvent::PeerLosesFrame),
+                2 => Just(ProtocolEvent::SessionConsume),
+            ],
+            1..30
+        )
+    ) {
+        let ctx = ctx_mod128();
+        let mut conn = Connected::initial(
+            Modulus::Mod128,
+            RejectMode::Srej,
+            WindowSize::new(32, Modulus::Mod128).unwrap(),
+        );
+        let mut peer = PeerState::for_modulus(Modulus::Mod128);
+
+        for event in &events {
+            apply_event(&mut conn, &ctx, &mut peer, event);
+            check_all_invariants(&conn, &ctx);
+        }
+    }
+}

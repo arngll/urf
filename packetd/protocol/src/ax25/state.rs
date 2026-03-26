@@ -2824,6 +2824,58 @@ mod tests {
         );
     }
 
+    #[test]
+    fn recv_window_srej_window4_gap_fill() {
+        // SREJ with default window=4 (not 7).
+        let ctx = test_ctx();
+        let mut conn = default_connected();
+        // default_connected is Mod8/Rej — override to SREJ.
+        conn.reject_mode = RejectMode::Srej;
+
+        // Frame 0 in order.
+        let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
+
+        // Frame 2: gap at 1 → SREJ(1).
+        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected SREJ");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::S {
+                kind: SupervisoryKind::Srej,
+                nr: Seq::new(1, Modulus::Mod8).unwrap(),
+                poll_final: PollFinal::Final(Final::NotFinal),
+            }
+        );
+
+        // Fill the gap with frame 1 — silent.
+        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+        assert_eq!(effects.transmit, Transmit::None);
+    }
+
+    #[test]
+    fn recv_window_srej_window4_large_gap_falls_back() {
+        // Window=4, half=2.  Gap of 3 should fall back to REJ.
+        let ctx = test_ctx();
+        let mut conn = default_connected();
+        conn.reject_mode = RejectMode::Srej;
+
+        // Frame 3 arrives with low=0 → gap of 3 (> half of 4) → REJ.
+        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected REJ fallback");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::S {
+                kind: SupervisoryKind::Rej,
+                nr: Seq::zero(Modulus::Mod8),
+                poll_final: PollFinal::Final(Final::NotFinal),
+            }
+        );
+    }
+
     // --- Connected supervisory frame handling ---
 
     fn inbound_s_frame(kind: SupervisoryKind, nr: u8, poll: bool) -> Frame {
