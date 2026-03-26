@@ -3190,6 +3190,81 @@ mod tests {
         assert!(tr.inner.ack_pending);
     }
 
+    #[test]
+    fn timer_recovery_partial_ack_does_not_stop_t1() {
+        // Partial ack: 2 frames outstanding, peer acks only the first.
+        // T1 must NOT be stopped since V(A)≠V(S).
+        let ctx = test_ctx();
+        let mut conn = default_connected();
+
+        let _ = conn.on_data_request(&ctx, Bytes::from_static(b"a"));
+        let _ = conn.on_data_request(&ctx, Bytes::from_static(b"b"));
+        // V(S)=2, V(A)=0.
+
+        let tr = TimerRecovery { inner: conn };
+
+        // RR F=1 N(R)=1 — acks frame 0, frame 1 still outstanding.
+        let rr_partial = Frame {
+            dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), false),
+            src: WireId::new(station::Id::try_from("N7LEM").unwrap(), true),
+            digipeaters: vec![],
+            control: ControlField::S {
+                kind: SupervisoryKind::Rr,
+                nr: Seq::new(1, Modulus::Mod8).unwrap(),
+                poll_final: PollFinal::Final(Final::Final),
+            },
+            pid: None,
+            info: Bytes::new(),
+        };
+
+        let (connected, effects) = tr.on_final_response(&ctx, &rr_partial);
+        assert_eq!(connected.va.value(), 1);
+        assert_eq!(connected.vs.value(), 2);
+        // T1 NOT stopped: V(A)=1 ≠ V(S)=2.  Only T3 started.
+        assert_eq!(
+            effects.timers,
+            Timers::One(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout))
+        );
+    }
+
+    #[test]
+    fn timer_recovery_rnr_final_sets_tx_busy() {
+        // RNR F=1 as the final response: peer is busy, recover to
+        // Connected with tx_busy set.
+        let ctx = test_ctx();
+        let mut conn = default_connected();
+        let _ = conn.on_data_request(&ctx, Bytes::from_static(b"data"));
+        // V(S)=1, V(A)=0.
+
+        let tr = TimerRecovery { inner: conn };
+
+        // RNR F=1 N(R)=1 — acks the frame, but peer says "stop sending."
+        let rnr_final = Frame {
+            dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), false),
+            src: WireId::new(station::Id::try_from("N7LEM").unwrap(), true),
+            digipeaters: vec![],
+            control: ControlField::S {
+                kind: SupervisoryKind::Rnr,
+                nr: Seq::new(1, Modulus::Mod8).unwrap(),
+                poll_final: PollFinal::Final(Final::Final),
+            },
+            pid: None,
+            info: Bytes::new(),
+        };
+
+        let (connected, effects) = tr.on_final_response(&ctx, &rnr_final);
+        assert_eq!(connected.va.value(), 1);
+        assert!(connected.flow.tx_busy(), "tx_busy must be set after RNR");
+        // Fully acked, so T1 stopped + T3 started.
+        assert_eq!(
+            effects.timers,
+            Timers::Two(
+                TimerControl::Stop(TimerId::T1),
+                TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
+            )
+        );
+    }
+
     // --- XID integration ---
 
     #[test]
