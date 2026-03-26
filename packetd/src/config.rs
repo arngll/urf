@@ -241,6 +241,8 @@ pub(crate) struct NodeConfig {
     pub(crate) alias: Option<String>,
     /// Enable OpenTelemetry metrics export.  Default false.
     pub(crate) telemetry: bool,
+    /// Maximum number of concurrent AX.25 links.  Default 1024.
+    pub(crate) max_links: usize,
 }
 
 /// Per-port configuration.
@@ -372,6 +374,16 @@ fn to_u16(value: i128, parent: &str, field: &'static str) -> Result<u16, ConfigE
         field,
         value,
         range: "0..=65535",
+    })
+}
+
+/// Convert an i128 to a bounded usize.
+fn to_usize(value: i128, parent: &str, field: &'static str) -> Result<usize, ConfigError> {
+    usize::try_from(value).map_err(|_| ConfigError::OutOfRange {
+        node: parent.to_owned(),
+        field,
+        value,
+        range: "0..=usize::MAX",
     })
 }
 
@@ -523,11 +535,17 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
 
+    let max_links = match opt_int(children, "max-links") {
+        Some(v) => to_usize(v, "node", "max-links")?,
+        None => 1024,
+    };
+
     Ok(NodeConfig {
         callsign,
         hamaddr,
         alias,
         telemetry,
+        max_links,
     })
 }
 
@@ -1489,6 +1507,33 @@ port "vhf" {
 "#;
         let cfg = Config::parse(input).unwrap();
         assert!(cfg.node.telemetry);
+    }
+
+    // --- max-links config ---
+
+    #[test]
+    fn max_links_defaults_to_1024() {
+        let cfg = Config::parse(MINIMAL_CONFIG).unwrap();
+        assert_eq!(cfg.node.max_links, 1024);
+    }
+
+    #[test]
+    fn max_links_explicit() {
+        let input = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+    max-links 256
+}
+
+port "vhf" {
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+"#;
+        let cfg = Config::parse(input).unwrap();
+        assert_eq!(cfg.node.max_links, 256);
     }
 
     // --- Peer overrides ---

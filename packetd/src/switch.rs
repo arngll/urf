@@ -77,6 +77,10 @@ impl std::fmt::Debug for Command {
     }
 }
 
+/// Default maximum number of concurrent links.
+#[allow(dead_code)] // Used in tests via Handle::new.
+const DEFAULT_MAX_LINKS: usize = 1024;
+
 /// Shared routing table for frame dispatch.
 ///
 /// Held (via `Clone`) by every port thread and link thread.
@@ -93,16 +97,28 @@ pub(crate) struct Handle {
     /// All station IDs across all ports (digipeat check list).
     all_ids: Arc<Vec<station::Id>>,
     mgmt: Sender<Command>,
+    /// Maximum number of concurrent link entries.
+    max_links: usize,
 }
 
 impl Handle {
-    /// Create a new switch handle.
+    /// Create a new switch handle with the default link limit.
     ///
     /// Builds the identity-to-port map from all ports' local IDs and
     /// digipeat aliases.
+    #[allow(dead_code)] // Used in tests; production uses with_max_links.
     pub(crate) fn new(
         ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
         mgmt: Sender<Command>,
+    ) -> Self {
+        Self::with_max_links(ports, mgmt, DEFAULT_MAX_LINKS)
+    }
+
+    /// Create a new switch handle with an explicit link limit.
+    pub(crate) fn with_max_links(
+        ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
+        mgmt: Sender<Command>,
+        max_links: usize,
     ) -> Self {
         let mut id_map = BTreeMap::new();
         for (&pid, mac) in ports.iter() {
@@ -118,6 +134,7 @@ impl Handle {
             id_to_port: Arc::new(id_map),
             all_ids: Arc::new(all_ids),
             mgmt,
+            max_links,
         }
     }
 
@@ -188,6 +205,12 @@ impl Handle {
     pub(crate) fn has_no_links(&self) -> bool {
         let table = self.links.read().unwrap_or_else(|e| e.into_inner());
         table.is_empty()
+    }
+
+    /// Number of active links in the routing table.
+    pub(crate) fn link_count(&self) -> usize {
+        let table = self.links.read().unwrap_or_else(|e| e.into_inner());
+        table.len()
     }
 
     // -- Frame routing ---------------------------------------------------
@@ -286,6 +309,16 @@ impl Handle {
             return;
         }
 
+        // Check link count limit before allocating.
+        if self.link_count() >= self.max_links {
+            warn!(
+                port = %mac.name(), remote = %key.0, local = %key.1,
+                max = self.max_links,
+                "link count at limit — rejecting new connection"
+            );
+            return;
+        }
+
         // Slow path: new link — allocate channel, atomic insert.
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
         let entry = LinkEntry {
@@ -371,6 +404,7 @@ impl Handle {
             ports: self.ports,
             id_to_port: self.id_to_port,
             all_ids: self.all_ids,
+            max_links: self.max_links,
         };
         (mgmt_handle, self.mgmt)
     }
@@ -385,6 +419,7 @@ struct MgmtHandle {
     ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
     id_to_port: Arc<BTreeMap<station::Id, port::Id>>,
     all_ids: Arc<Vec<station::Id>>,
+    max_links: usize,
 }
 
 impl MgmtHandle {
@@ -414,6 +449,7 @@ impl MgmtHandle {
             id_to_port: Arc::clone(&self.id_to_port),
             all_ids: Arc::clone(&self.all_ids),
             mgmt: mgmt.clone(),
+            max_links: self.max_links,
         }
     }
 }
@@ -897,6 +933,44 @@ mod tests {
             "link entry should be removed after LinkDown"
         );
         assert!(table.is_empty());
+    }
+
+    // -- link count limit --
+
+    #[test]
+    fn dispatch_rejects_at_max_links() {
+        // With max_links=1, the first link should succeed and the
+        // second should be rejected.
+        let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+        let (port_tx, _port_rx) = crossbeam_channel::unbounded();
+        let mut ports = BTreeMap::new();
+        ports.insert(VHF, test_mac("vhf", port_tx));
+        let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1);
+
+        // First SABM: should create a link.
+        let _key1: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+        let sabm1 = Frame::command_u(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            protocol::ax25::frame::UnnumberedKind::Sabm,
+            protocol::ax25::Poll::Poll,
+        );
+        handle.route_frame(VHF, &sabm1.encode());
+        assert_eq!(handle.link_count(), 1, "first link should be created");
+
+        // Second SABM from a different source: should be rejected.
+        let sabm2 = Frame::command_u(
+            test_id("NJ7P"),
+            test_id("VK3XX"),
+            protocol::ax25::frame::UnnumberedKind::Sabm,
+            protocol::ax25::Poll::Poll,
+        );
+        handle.route_frame(VHF, &sabm2.encode());
+        assert_eq!(
+            handle.link_count(),
+            1,
+            "second link should be rejected at max"
+        );
     }
 
     // -- shutdown with active links --

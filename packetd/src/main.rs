@@ -100,13 +100,15 @@ fn main() -> anyhow::Result<()> {
     }
 
     // Management channel for switch commands (NewLink, LinkDown).
+    // Bounded to prevent unbounded memory growth under load.
     // Derive the switch's port map from port_state (single source of truth).
-    let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
+    let (mgmt_tx, mgmt_rx) = crossbeam_channel::bounded(1024);
     let switch_ports: BTreeMap<port::Id, Arc<port::Mac>> = port_state
         .values()
         .map(|(id, mac, _)| (*id, Arc::clone(mac)))
         .collect();
-    let switch = switch::Handle::new(Arc::new(switch_ports), mgmt_tx);
+    let switch =
+        switch::Handle::with_max_links(Arc::new(switch_ports), mgmt_tx, config.node.max_links);
 
     // Spawn the switch management thread.
     let mgmt_switch = switch.clone();
