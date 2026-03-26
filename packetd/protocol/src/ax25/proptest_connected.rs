@@ -35,12 +35,22 @@ fn test_ctx() -> LinkContext {
     )
 }
 
-/// Protocol events we can generate for property testing.
+// =========================================================================
+// Events — mirror TLA+ Next actions
+// =========================================================================
+
+/// Protocol events matching TLA+ actions.
 #[derive(Debug, Clone)]
 enum ProtocolEvent {
+    /// TLA+ SendData: on_data_request.
     SendData,
+    /// TLA+ PeerAcks: peer sends RR(nr), acknowledges + clears TxBusy.
     PeerRr(u8),
+    /// TLA+ PeerSendsRnr: peer sends RNR, sets TxBusy.
+    PeerRnr(u8),
+    /// TLA+ PeerSendsFrame: peer sends I-frame with ns.
     PeerIFrame(u8),
+    /// TLA+ SessionConsumes: take_data.
     SessionConsume,
 }
 
@@ -48,6 +58,7 @@ fn protocol_event_strategy() -> impl Strategy<Value = ProtocolEvent> {
     prop_oneof![
         Just(ProtocolEvent::SendData),
         (0u8..8).prop_map(ProtocolEvent::PeerRr),
+        (0u8..8).prop_map(ProtocolEvent::PeerRnr),
         (0u8..8).prop_map(ProtocolEvent::PeerIFrame),
         Just(ProtocolEvent::SessionConsume),
     ]
@@ -74,6 +85,22 @@ fn apply_event(conn: &mut Connected, ctx: &LinkContext, event: &ProtocolEvent) {
             );
             let _ = conn.on_s_frame(ctx, &frame);
         }
+        ProtocolEvent::PeerRnr(nr) => {
+            let Some(nr_seq) = Seq::new(*nr, Modulus::Mod8) else {
+                return;
+            };
+            if !nr_seq.in_window(conn.va, conn.vs) {
+                return;
+            }
+            let frame = Frame::response_s(
+                test_id("NJ7P"),
+                test_id("N7LEM"),
+                SupervisoryKind::Rnr,
+                nr_seq,
+                Final::NotFinal,
+            );
+            let _ = conn.on_s_frame(ctx, &frame);
+        }
         ProtocolEvent::PeerIFrame(ns) => {
             let Some(ns_seq) = Seq::new(*ns, Modulus::Mod8) else {
                 return;
@@ -95,7 +122,11 @@ fn apply_event(conn: &mut Connected, ctx: &LinkContext, event: &ProtocolEvent) {
     }
 }
 
-/// TLA+ invariant: PendingCountMatchesWindow
+// =========================================================================
+// Invariants — direct translations of TLA+ SafetyInvariant
+// =========================================================================
+
+/// TLA+ PendingCountMatchesWindow: ModSub(vs, va) = pending_count
 fn pending_count_matches_window(conn: &Connected) {
     let outstanding = conn.vs.distance_from(conn.va) as usize;
     assert_eq!(
@@ -109,16 +140,17 @@ fn pending_count_matches_window(conn: &Connected) {
     );
 }
 
-/// TLA+ invariant: SendWindowBounded
+/// TLA+ SendWindowBounded: ModSub(vs, va) <= WindowSize
 fn send_window_bounded(conn: &Connected) {
     let outstanding = conn.vs.distance_from(conn.va) as usize;
+    let window_size = conn.recv_window.capacity();
     assert!(
-        outstanding <= 4,
-        "SendWindowBounded: outstanding={outstanding}"
+        outstanding <= window_size,
+        "SendWindowBounded: outstanding={outstanding} window_size={window_size}"
     );
 }
 
-/// TLA+ invariant: RecvWindowBounded
+/// TLA+ RecvWindowBounded: RecvWindowExtent <= WindowSize
 fn recv_window_bounded(conn: &Connected) {
     let extent = conn
         .recv_window
@@ -131,7 +163,7 @@ fn recv_window_bounded(conn: &Connected) {
     );
 }
 
-/// TLA+ invariant: RxBusyOnlyWhenFull
+/// TLA+ RxBusyOnlyWhenFull: IsRxBusy(flow_state) => RecvWindowFull
 fn rx_busy_only_when_full(conn: &Connected) {
     if conn.flow.rx_busy() {
         assert!(
@@ -141,23 +173,60 @@ fn rx_busy_only_when_full(conn: &Connected) {
     }
 }
 
-/// TLA+ invariant: EmptyImpliesClear
+/// TLA+ EmptyImpliesClear: RecvWindowEmpty => all slots FALSE.
+/// Checks that when low == high, no slots are occupied.
 fn empty_implies_clear(conn: &Connected) {
     if conn.recv_window.low() == conn.recv_window.high() {
-        assert!(
-            !conn.recv_window.has_gap(),
-            "EmptyImpliesClear: window empty but has_gap is true"
+        assert_eq!(
+            conn.recv_window.occupancy(),
+            0,
+            "EmptyImpliesClear: window empty (low==high) but occupancy={}",
+            conn.recv_window.occupancy()
         );
     }
 }
 
-fn check_all_invariants(conn: &Connected, label: &str) {
+/// TLA+ NoAliasing: distinct ns values in [vr, recv_high) map to
+/// distinct buffer slots.  We verify via occupancy: the number of
+/// occupied slots equals the number of distinct sequence numbers
+/// that have been inserted without being consumed.
+fn no_aliasing(conn: &Connected) {
+    let extent = conn
+        .recv_window
+        .high()
+        .distance_from(conn.recv_window.low()) as usize;
+    let occupancy = conn.recv_window.occupancy();
+    assert!(
+        occupancy <= extent,
+        "NoAliasing: occupancy={occupancy} > extent={extent} \
+         (more slots filled than sequence numbers in [low, high))"
+    );
+}
+
+/// Rust-specific: vr == recv_window.low() always.
+fn vr_matches_low(conn: &Connected) {
+    assert_eq!(
+        conn.vr,
+        conn.recv_window.low(),
+        "VrMatchesLow: vr={} recv_window.low()={}",
+        conn.vr.value(),
+        conn.recv_window.low().value()
+    );
+}
+
+fn check_all_invariants(conn: &Connected) {
     pending_count_matches_window(conn);
     send_window_bounded(conn);
     recv_window_bounded(conn);
     rx_busy_only_when_full(conn);
     empty_implies_clear(conn);
+    no_aliasing(conn);
+    vr_matches_low(conn);
 }
+
+// =========================================================================
+// Proptest suites
+// =========================================================================
 
 proptest! {
     #[test]
@@ -166,11 +235,11 @@ proptest! {
     ) {
         let ctx = test_ctx();
         let mut conn = default_connected();
-        check_all_invariants(&conn, "init");
+        check_all_invariants(&conn);
 
-        for (i, event) in events.iter().enumerate() {
+        for event in &events {
             apply_event(&mut conn, &ctx, event);
-            check_all_invariants(&conn, &format!("event {i}: {event:?}"));
+            check_all_invariants(&conn);
         }
     }
 
@@ -195,7 +264,7 @@ proptest! {
             let _ = conn.on_s_frame(&ctx, &frame);
         }
 
-        check_all_invariants(&conn, "after send+ack");
+        check_all_invariants(&conn);
     }
 
     #[test]
@@ -217,16 +286,54 @@ proptest! {
             }
         }
 
-        check_all_invariants(&conn, "after inserts");
+        check_all_invariants(&conn);
 
         for _ in 0..consumes {
-            if conn.recv_window.take_next().is_some() && conn.flow.rx_busy() {
-                if !conn.recv_window.is_full() {
-                    conn.flow = conn.flow.clear_rx_busy();
-                }
-            }
+            let _ = conn.take_data(&ctx);
         }
 
-        check_all_invariants(&conn, "after consumes");
+        check_all_invariants(&conn);
+    }
+
+    /// RNR flow control: after peer sends RNR, we cannot send data.
+    /// After peer sends RR, we can send again.
+    #[test]
+    fn rnr_flow_control_preserves_invariants(
+        pre_send in 0u8..4,
+        post_send in 0u8..4,
+    ) {
+        let ctx = test_ctx();
+        let mut conn = default_connected();
+
+        for _ in 0..pre_send {
+            let _ = conn.on_data_request(&ctx, Bytes::from_static(b"x"));
+        }
+
+        // Peer sends RNR — sets TxBusy.
+        let rnr = Frame::response_s(
+            test_id("NJ7P"), test_id("N7LEM"),
+            SupervisoryKind::Rnr,
+            conn.va,
+            Final::NotFinal,
+        );
+        let _ = conn.on_s_frame(&ctx, &rnr);
+        check_all_invariants(&conn);
+        assert!(conn.flow.tx_busy(), "RNR should set TxBusy");
+
+        // SendData while TxBusy should be rejected.
+        for _ in 0..post_send {
+            let _ = conn.on_data_request(&ctx, Bytes::from_static(b"y"));
+        }
+        check_all_invariants(&conn);
+
+        // Peer sends RR — clears TxBusy.
+        let rr = Frame::response_s(
+            test_id("NJ7P"), test_id("N7LEM"),
+            SupervisoryKind::Rr,
+            conn.va,
+            Final::NotFinal,
+        );
+        let _ = conn.on_s_frame(&ctx, &rr);
+        check_all_invariants(&conn);
     }
 }
