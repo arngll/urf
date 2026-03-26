@@ -246,8 +246,7 @@ impl XidParams {
         let max_window = modulus.max_window();
         let raw_window = self.window_size_rx.min(peer.window_size_rx).min(max_window);
         // Clamp to 1 if both peers advertised 0 (defensive).
-        let window_size = WindowSize::new(raw_window, modulus)
-            .unwrap_or_else(|| WindowSize::new(1, modulus).unwrap());
+        let window_size = WindowSize::new(raw_window, modulus).unwrap_or_else(WindowSize::one);
 
         NegotiatedParams {
             modulus,

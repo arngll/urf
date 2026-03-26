@@ -18,6 +18,14 @@ fn test_id(call: &str) -> station::Id {
     station::Id::try_from(call).unwrap()
 }
 
+fn default_connected() -> Connected {
+    Connected::initial(
+        Modulus::Mod8,
+        RejectMode::Rej,
+        WindowSize::new(4, Modulus::Mod8).unwrap(),
+    )
+}
+
 fn test_ctx() -> LinkContext {
     LinkContext::new(
         test_id("NJ7P"),
@@ -157,7 +165,7 @@ proptest! {
         events in prop::collection::vec(protocol_event_strategy(), 1..30)
     ) {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, WindowSize::new(4, Modulus::Mod8).unwrap());
+        let mut conn = default_connected();
         check_all_invariants(&conn, "init");
 
         for (i, event) in events.iter().enumerate() {
@@ -172,7 +180,7 @@ proptest! {
         ack_nr in 0u8..5,
     ) {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, WindowSize::new(4, Modulus::Mod8).unwrap());
+        let mut conn = default_connected();
 
         for _ in 0..send_count {
             let _ = conn.on_data_request(&ctx, Bytes::from_static(b"x"));
@@ -196,7 +204,7 @@ proptest! {
         consumes in 0u8..8,
     ) {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(Modulus::Mod8, RejectMode::Rej, WindowSize::new(4, Modulus::Mod8).unwrap());
+        let mut conn = default_connected();
 
         for &ns in &inserts {
             if let Some(ns_seq) = Seq::new(ns, Modulus::Mod8) {

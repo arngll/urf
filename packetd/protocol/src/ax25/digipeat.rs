@@ -58,7 +58,7 @@ mod tests {
         let mut frame = ui_frame(vec![wire("VK3XX-1", false)]);
         let dst = frame.dst;
         let src = frame.src;
-        let control = frame.control.clone();
+        let control = frame.control;
         let our_ids = [id("VK3XX-1")];
         assert!(digipeat(&mut frame, &our_ids).is_some());
         assert!(frame.digipeaters[0].c_or_h, "H bit must be set");

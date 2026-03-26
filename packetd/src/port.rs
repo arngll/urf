@@ -16,7 +16,8 @@ use std::time::Duration;
 use bytes::Bytes;
 use tracing::{info, warn};
 
-use protocol::ax25::state::NegotiatedParams;
+use protocol::ax25::Modulus;
+use protocol::ax25::state::{NegotiatedParams, WindowSize};
 use protocol::hamaddr::HamAddr;
 use protocol::station;
 
@@ -83,7 +84,8 @@ impl Mac {
             hamaddrs,
             digipeat_ids: config.digipeat_aliases.clone(),
             default_params: NegotiatedParams::from_config(
-                config.ax25.window_size,
+                WindowSize::new(config.ax25.window_size, Modulus::Mod8)
+                    .expect("configured window_size out of range"),
                 config.ax25.max_frame_size,
                 config.ax25.t1,
                 config.ax25.t2,
@@ -405,7 +407,7 @@ mod tests {
             vec![HamAddr::try_from_callsign("VK3XX").unwrap()],
             vec![test_id("RELAY")],
             NegotiatedParams::from_config(
-                7,
+                WindowSize::new(7, Modulus::Mod8).unwrap(),
                 256,
                 Duration::from_millis(3000),
                 Duration::from_millis(500),
@@ -452,7 +454,7 @@ mod tests {
             vec![],
             vec![],
             NegotiatedParams::from_config(
-                7,
+                WindowSize::new(7, Modulus::Mod8).unwrap(),
                 256,
                 Duration::from_millis(3000),
                 Duration::from_millis(500),

@@ -245,6 +245,11 @@ impl WindowSize {
         }
     }
 
+    /// The minimum valid window size (1) for any modulus.
+    pub fn one() -> Self {
+        Self(1)
+    }
+
     /// The raw window size value.
     pub fn get(self) -> u8 {
         self.0
@@ -312,7 +317,7 @@ impl NegotiatedParams {
     /// Starts with modulus=Mod8 (upgraded by version negotiation)
     /// and reject_mode=Rej.
     pub fn from_config(
-        window_size: u8,
+        window_size: WindowSize,
         max_info_len: u16,
         ack_timeout: Duration,
         resp_delay: Duration,
@@ -321,8 +326,7 @@ impl NegotiatedParams {
     ) -> Self {
         Self {
             modulus: Modulus::Mod8,
-            window_size: WindowSize::new(window_size, Modulus::Mod8)
-                .expect("window_size out of range"),
+            window_size,
             max_info_len,
             ack_timeout,
             resp_delay,
@@ -1469,6 +1473,14 @@ mod tests {
     use crate::station::WireId;
     use bytes::Bytes;
 
+    fn default_connected() -> Connected {
+        Connected::initial(
+            Modulus::Mod8,
+            RejectMode::Rej,
+            WindowSize::new(4, Modulus::Mod8).unwrap(),
+        )
+    }
+
     // --- WindowSize ---
 
     #[test]
@@ -1531,11 +1543,7 @@ mod tests {
 
     #[test]
     fn connected_initial_sequences_are_zero() {
-        let conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let conn = default_connected();
         assert_eq!(conn.vs.value(), 0);
         assert_eq!(conn.vr.value(), 0);
         assert_eq!(conn.va.value(), 0);
@@ -1545,11 +1553,7 @@ mod tests {
 
     #[test]
     fn connected_initial_flags_are_clear() {
-        let conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let conn = default_connected();
         assert!(!conn.flow.tx_busy());
         assert!(!conn.flow.rx_busy());
         assert!(!conn.ack_pending);
@@ -1560,11 +1564,7 @@ mod tests {
 
     #[test]
     fn connected_initial_pending_empty() {
-        let conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let conn = default_connected();
         assert!(conn.pending_iframes.is_empty());
     }
 
@@ -1584,11 +1584,7 @@ mod tests {
 
     #[test]
     fn timer_recovery_derefs_to_connected() {
-        let conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let conn = default_connected();
         let tr = TimerRecovery { inner: conn };
         assert_eq!(tr.modulus, Modulus::Mod8);
     }
@@ -2239,11 +2235,7 @@ mod tests {
     #[test]
     fn connected_send_i_frame() {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
         let effects = conn
             .on_data_request(&ctx, Bytes::from_static(b"hello"))
             .unwrap();
@@ -2268,11 +2260,7 @@ mod tests {
     #[test]
     fn connected_send_increments_vs() {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"first"));
         assert_eq!(conn.vs.value(), 1);
 
@@ -2283,11 +2271,7 @@ mod tests {
     #[test]
     fn connected_send_starts_t1() {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
         let effects = conn
             .on_data_request(&ctx, Bytes::from_static(b"data"))
             .unwrap();
@@ -2302,11 +2286,7 @@ mod tests {
     fn connected_send_window_full() {
         let mut ctx = test_ctx();
         ctx.params.window_size = WindowSize::new(2, Modulus::Mod8).unwrap();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
 
         // Fill the window (2 frames).
         assert!(
@@ -2328,11 +2308,7 @@ mod tests {
     #[test]
     fn connected_receive_i_frame() {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"payload"));
 
         // Data in the receive window, NOT in effects.
@@ -2347,11 +2323,7 @@ mod tests {
     #[test]
     fn connected_receive_out_of_sequence() {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
 
         // Expect N(S)=0, receive N(S)=2 — out of sequence.
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"skipped"));
@@ -2379,11 +2351,7 @@ mod tests {
     #[test]
     fn connected_receive_updates_va() {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
 
         // Send two frames so V(S)=2.
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"a"));
@@ -2403,11 +2371,7 @@ mod tests {
     #[test]
     fn connected_rr_drains_pending() {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"a"));
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"b"));
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"c"));
@@ -2425,11 +2389,7 @@ mod tests {
         // After removing ns from PendingIframe, the sequence number
         // is derived from va + index.  Verify this after partial ack.
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
 
         // Send 4 frames: N(S) = 0, 1, 2, 3.
         for msg in [b"a", b"b", b"c", b"d"] {
@@ -2454,11 +2414,7 @@ mod tests {
         // Default: tolerant_nr=true. Invalid N(R) is silently ignored,
         // frame is still inserted (matching Direwolf/ubpq behavior).
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
 
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 5, b"bad_nr"));
 
@@ -2477,11 +2433,7 @@ mod tests {
         // With tolerant_nr=false, invalid N(R) triggers Error J.
         let mut ctx = test_ctx();
         ctx.params.tolerant_nr = false;
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
 
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 5, b"bad_nr"));
 
@@ -2499,11 +2451,7 @@ mod tests {
         // In-order I-frame goes into the receive window, NOT into
         // effects.indication.  Session pulls via take_next().
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
 
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"hello"));
 
@@ -2521,11 +2469,7 @@ mod tests {
     fn recv_window_out_of_order_buffered_rej() {
         // Out-of-order frame is buffered.  REJ sent for the gap.
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
 
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"second"));
 
@@ -2550,11 +2494,7 @@ mod tests {
     fn recv_window_below_low_sends_rr() {
         // N(S) below low (already consumed) → RR(low).
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
 
         // Insert and consume frame 0 to advance low to 1.
         let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"first"));
@@ -2612,11 +2552,7 @@ mod tests {
     #[test]
     fn take_data_delivers_and_syncs_vr() {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
 
         // Insert frame 0.
         let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"hello"));
@@ -2669,11 +2605,7 @@ mod tests {
     #[test]
     fn take_data_returns_none_on_gap() {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
 
         // Insert frame 1 (gap at 0).
         let _ = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
@@ -2804,11 +2736,7 @@ mod tests {
     #[test]
     fn connected_rr_advances_va() {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
 
         // Send 3 frames: V(S)=3, V(A)=0.
         for i in 0..3 {
@@ -2827,11 +2755,7 @@ mod tests {
     #[test]
     fn connected_rr_all_acked_stops_t1() {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
 
         // Send 2 frames.
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"a"));
@@ -2846,11 +2770,7 @@ mod tests {
     #[test]
     fn connected_rnr_sets_tx_busy() {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
 
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"a"));
         let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rnr, 1, false));
@@ -2866,11 +2786,7 @@ mod tests {
     #[test]
     fn connected_rej_retransmits() {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
 
         // Send 3 frames: N(S) = 0, 1, 2.
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"zero"));
@@ -2922,11 +2838,7 @@ mod tests {
     #[test]
     fn connected_disconnect_request() {
         let ctx = test_ctx();
-        let conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let conn = default_connected();
         let (state, effects) = conn.on_disconnect_request(&ctx);
 
         assert_eq!(state, AwaitingRelease { retry_count: 0 });
@@ -2957,11 +2869,7 @@ mod tests {
     #[test]
     fn connected_on_disc() {
         let ctx = test_ctx();
-        let conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let conn = default_connected();
         let (state, effects) = conn.on_disc(&ctx, &inbound_u_frame(UnnumberedKind::Disc, true));
 
         assert_eq!(state, Disconnected);
@@ -3000,11 +2908,7 @@ mod tests {
     #[test]
     fn connected_sabm_while_connected_resets() {
         let mut ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
 
         // Advance sequence state.
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"data"));
@@ -3043,11 +2947,7 @@ mod tests {
     #[test]
     fn timer_recovery_t1_sends_enquiry() {
         let ctx = test_ctx();
-        let conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let conn = default_connected();
         let tr = TimerRecovery { inner: conn };
         let result = tr.on_t1_expired(&ctx);
 
@@ -3080,11 +2980,7 @@ mod tests {
     #[test]
     fn timer_recovery_t1_gives_up() {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
         conn.retry_count = ctx.params.max_retries;
         let tr = TimerRecovery { inner: conn };
         let result = tr.on_t1_expired(&ctx);
@@ -3102,11 +2998,7 @@ mod tests {
     #[test]
     fn timer_recovery_final_response_recovers() {
         let ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
 
         // Send a frame so V(S)=1, V(A)=0.
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"test"));
@@ -3143,11 +3035,7 @@ mod tests {
     #[test]
     fn timer_recovery_delegates_i_frame() {
         let ctx = test_ctx();
-        let conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let conn = default_connected();
         let mut tr = TimerRecovery { inner: conn };
 
         let effects = tr.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"during_recovery"));
@@ -3237,11 +3125,7 @@ mod tests {
     #[test]
     fn frmr_ignored_when_no_xid_pending() {
         let mut ctx = test_ctx();
-        let mut conn = Connected::initial(
-            Modulus::Mod8,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod8).unwrap(),
-        );
+        let mut conn = default_connected();
 
         let effects = conn.on_frmr(&mut ctx);
         assert_eq!(effects, Effects::EMPTY);

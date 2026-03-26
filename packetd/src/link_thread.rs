@@ -405,8 +405,8 @@ mod tests {
 
     use bytes::Bytes;
     use protocol::ax25::frame::UnnumberedKind;
-    use protocol::ax25::state::NegotiatedParams;
-    use protocol::ax25::{Poll, VersionOverride};
+    use protocol::ax25::state::{NegotiatedParams, WindowSize};
+    use protocol::ax25::{Modulus, Poll, VersionOverride};
     use protocol::hamaddr::HamAddr;
     use protocol::station;
 
@@ -426,7 +426,7 @@ mod tests {
             vec![HamAddr::try_from_callsign("NJ7P").unwrap()],
             vec![],
             NegotiatedParams::from_config(
-                4,
+                WindowSize::new(4, Modulus::Mod8).unwrap(),
                 256,
                 Duration::from_millis(3000),
                 Duration::from_millis(500),
@@ -441,9 +441,10 @@ mod tests {
     }
 
     fn test_link_params() -> LinkParams {
+        use protocol::ax25::state::WindowSize;
         LinkParams {
             params: NegotiatedParams::from_config(
-                4,
+                WindowSize::new(4, Modulus::Mod8).unwrap(),
                 256,
                 Duration::from_millis(3000),
                 Duration::from_millis(500),

@@ -529,7 +529,8 @@ mod tests {
     use super::*;
     use crate::port;
     use protocol::ax25::Frame;
-    use protocol::ax25::state::NegotiatedParams;
+    use protocol::ax25::Modulus;
+    use protocol::ax25::state::{NegotiatedParams, WindowSize};
     use protocol::hamaddr::HamAddr;
     use std::time::Duration;
 
@@ -548,7 +549,7 @@ mod tests {
             vec![HamAddr::try_from_callsign("NJ7P").unwrap()],
             vec![],
             NegotiatedParams::from_config(
-                4,
+                WindowSize::new(4, Modulus::Mod8).unwrap(),
                 256,
                 Duration::from_millis(3000),
                 Duration::from_millis(500),
@@ -670,7 +671,7 @@ mod tests {
 
         LinkParams {
             params: NegotiatedParams::from_config(
-                4,
+                WindowSize::new(4, Modulus::Mod8).unwrap(),
                 256,
                 Duration::from_millis(3000),
                 Duration::from_millis(500),
@@ -932,7 +933,7 @@ mod tests {
             vec![HamAddr::try_from_callsign(local).unwrap()],
             aliases.iter().map(|a| test_id(a)).collect(),
             NegotiatedParams::from_config(
-                4,
+                WindowSize::new(4, Modulus::Mod8).unwrap(),
                 256,
                 Duration::from_millis(3000),
                 Duration::from_millis(500),
