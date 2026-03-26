@@ -219,11 +219,15 @@ async fn receive_loop(
     }
 }
 
+/// Maximum attempts to transmit a single frame before dropping it.
+const MAX_TRANSMIT_ATTEMPTS: u32 = 5;
+
 /// Read transmit requests from a port's outbound channel and send via gRPC.
 ///
 /// On consecutive failures, backs off briefly to avoid log spam and
 /// give the connection time to recover.  The tonic Channel handles
-/// underlying reconnection for unary RPCs.
+/// underlying reconnection for unary RPCs.  Each frame is retried up
+/// to `MAX_TRANSMIT_ATTEMPTS` times before being dropped.
 async fn transmit_loop(
     mut client: modem::modem_client::ModemClient<tonic::transport::Channel>,
     channel_name: String,
@@ -232,6 +236,8 @@ async fn transmit_loop(
     let mut backoff = Backoff::new(Duration::from_millis(100), Duration::from_secs(5));
 
     while let Some(req) = rx.recv().await {
+        // Build the gRPC request once; clone on retry to avoid
+        // repeated payload.to_vec() allocations.
         let grpc_req = modem::TransmitRequest {
             channel: channel_name.clone(),
             modulation: req.modulation,
@@ -239,27 +245,47 @@ async fn transmit_loop(
             payload: req.payload.to_vec(),
         };
 
-        match client.transmit(grpc_req).await {
-            Ok(resp) => {
-                backoff.reset();
-                let resp = resp.into_inner();
-                if !resp.accepted {
+        let mut attempts = 0u32;
+        loop {
+            attempts += 1;
+
+            match client.transmit(grpc_req.clone()).await {
+                Ok(resp) => {
+                    backoff.reset();
+                    let resp = resp.into_inner();
+                    if !resp.accepted {
+                        warn!(
+                            channel = %channel_name,
+                            error = resp.error,
+                            "transmit rejected by modem"
+                        );
+                    }
+                    break;
+                }
+                Err(e) => {
+                    crate::metrics::record_grpc_error("transmit");
+                    if attempts >= MAX_TRANSMIT_ATTEMPTS {
+                        error!(
+                            channel = %channel_name,
+                            error = %e,
+                            attempts,
+                            "transmit failed — frame dropped after max retries"
+                        );
+                        crate::metrics::record_frame_dropped("transmit_retries_exhausted");
+                        // Start fresh for the next frame.
+                        backoff.reset();
+                        break;
+                    }
                     warn!(
                         channel = %channel_name,
-                        error = resp.error,
-                        "transmit rejected by modem"
+                        error = %e,
+                        attempts,
+                        max = MAX_TRANSMIT_ATTEMPTS,
+                        "transmit RPC failed — retrying"
                     );
+                    let delay = backoff.next();
+                    tokio::time::sleep(delay).await;
                 }
-            }
-            Err(e) => {
-                crate::metrics::record_grpc_error("transmit");
-                error!(
-                    channel = %channel_name,
-                    error = %e,
-                    "transmit RPC failed"
-                );
-                let delay = backoff.next();
-                tokio::time::sleep(delay).await;
             }
         }
     }
@@ -391,6 +417,19 @@ mod tests {
         assert_eq!(req.modulation, 1);
         assert_eq!(req.framing, 2);
         assert_eq!(&req.payload[..], &[0xDE, 0xAD]);
+    }
+
+    #[test]
+    fn backoff_resets_after_exhausting_retries() {
+        // After MAX_TRANSMIT_ATTEMPTS failures, the code resets backoff
+        // before processing the next frame.  Verify reset works after
+        // the number of backoff steps matching max attempts.
+        let mut b = Backoff::new(Duration::from_millis(100), Duration::from_secs(5));
+        for _ in 0..super::MAX_TRANSMIT_ATTEMPTS {
+            let _ = b.next();
+        }
+        b.reset();
+        assert_eq!(b.next(), Duration::from_millis(100));
     }
 
     #[test]
