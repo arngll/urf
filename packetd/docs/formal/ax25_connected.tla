@@ -37,8 +37,9 @@ ASSUME MaxWindowSize \in 1..(Modulus - 1)
 ASSUME Modulus \in {8, 128}
 ASSUME MaxRetries >= 1
 
-\* Link states.
-LinkStates == {"Connected", "TimerRecovery", "Disconnected"}
+\* Link states (matches Rust Link enum).
+LinkStates == {"Disconnected", "AwaitingConnection", "Connected",
+               "TimerRecovery", "AwaitingRelease"}
 
 \* Flow control states (matches Rust FlowState enum).
 FlowStates == {"Ready", "RxBusy", "TxBusy", "BothBusy"}
@@ -168,7 +169,7 @@ Init ==
     /\ recv_head = 0  /\ recv_high = 0
     /\ flow_state = "Ready"
     /\ reject_exception = FALSE
-    /\ link_state = "Connected"
+    /\ link_state = "Disconnected"
     /\ retry_count = 0
     /\ peer_vs = 0  /\ peer_va = 0
     /\ delivered = 0  /\ total_events = 0
@@ -355,20 +356,157 @@ XidNegotiate ==
                     peer_vs, peer_va, delivered>>
 
 \* ================================================================
+\* Connection lifecycle
+\* ================================================================
+
+\* Helper: reset connected-mode variables to initial state.
+ResetConnectedState(ws) ==
+    /\ vs' = 0  /\ va' = 0  /\ vr' = 0
+    /\ pending_count' = 0
+    /\ window_size' = ws
+    /\ recv_buf' = [i \in 0..(ws - 1) |-> FALSE]
+    /\ recv_head' = 0  /\ recv_high' = 0
+    /\ flow_state' = "Ready"
+    /\ reject_exception' = FALSE
+    /\ retry_count' = 0
+
+\* Disconnected: user requests connection → AwaitingConnection.
+ConnectRequest ==
+    /\ link_state = "Disconnected"
+    /\ total_events < MaxFrames
+    /\ link_state' = "AwaitingConnection"
+    /\ retry_count' = 0
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, pending_count,
+                    vr, recv_buf, recv_head, recv_high,
+                    window_size, flow_state, reject_exception,
+                    peer_vs, peer_va, delivered>>
+
+\* Disconnected: peer sends SABM → accept, enter Connected.
+PeerSabmWhileDisconnected ==
+    /\ link_state = "Disconnected"
+    /\ total_events < MaxFrames
+    /\ \E ws \in 1..MaxWindowSize :
+        ResetConnectedState(ws)
+    /\ link_state' = "Connected"
+    /\ peer_vs' = 0  /\ peer_va' = 0
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED delivered
+
+\* AwaitingConnection: peer responds UA → enter Connected.
+PeerUaWhileAwaiting ==
+    /\ link_state = "AwaitingConnection"
+    /\ total_events < MaxFrames
+    /\ \E ws \in 1..MaxWindowSize :
+        ResetConnectedState(ws)
+    /\ link_state' = "Connected"
+    /\ peer_vs' = 0  /\ peer_va' = 0
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED delivered
+
+\* AwaitingConnection: peer responds DM → back to Disconnected.
+PeerDmWhileAwaiting ==
+    /\ link_state = "AwaitingConnection"
+    /\ total_events < MaxFrames
+    /\ link_state' = "Disconnected"
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, pending_count,
+                    vr, recv_buf, recv_head, recv_high,
+                    window_size, flow_state, reject_exception,
+                    retry_count,
+                    peer_vs, peer_va, delivered>>
+
+\* AwaitingConnection: T1 expires → retry or give up.
+AwaitingT1Expired ==
+    /\ link_state = "AwaitingConnection"
+    /\ total_events < MaxFrames
+    /\ IF retry_count >= MaxRetries
+       THEN /\ link_state' = "Disconnected"
+            /\ UNCHANGED retry_count
+       ELSE /\ retry_count' = retry_count + 1
+            /\ UNCHANGED link_state
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, pending_count,
+                    vr, recv_buf, recv_head, recv_high,
+                    window_size, flow_state, reject_exception,
+                    peer_vs, peer_va, delivered>>
+
+\* Connected: user requests disconnect → AwaitingRelease.
+DisconnectRequest ==
+    /\ link_state = "Connected"
+    /\ total_events < MaxFrames
+    /\ link_state' = "AwaitingRelease"
+    /\ retry_count' = 0
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, pending_count,
+                    vr, recv_buf, recv_head, recv_high,
+                    window_size, flow_state, reject_exception,
+                    peer_vs, peer_va, delivered>>
+
+\* Connected: peer sends DISC → disconnect.
+PeerDiscWhileConnected ==
+    /\ link_state = "Connected"
+    /\ total_events < MaxFrames
+    /\ link_state' = "Disconnected"
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, pending_count,
+                    vr, recv_buf, recv_head, recv_high,
+                    window_size, flow_state, reject_exception,
+                    retry_count,
+                    peer_vs, peer_va, delivered>>
+
+\* Connected: peer sends SABM — link reset (Error F).
+\* Creates a new Connected with fresh state (potentially different modulus/window).
+PeerSabmWhileConnected ==
+    /\ link_state = "Connected"
+    /\ total_events < MaxFrames
+    /\ \E ws \in 1..MaxWindowSize :
+        ResetConnectedState(ws)
+    /\ link_state' = "Connected"
+    /\ peer_vs' = 0  /\ peer_va' = 0
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED delivered
+
+\* AwaitingRelease: peer responds UA or DM → Disconnected.
+PeerResponseWhileRelease ==
+    /\ link_state = "AwaitingRelease"
+    /\ total_events < MaxFrames
+    /\ link_state' = "Disconnected"
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<vs, va, pending_count,
+                    vr, recv_buf, recv_head, recv_high,
+                    window_size, flow_state, reject_exception,
+                    retry_count,
+                    peer_vs, peer_va, delivered>>
+
+\* ================================================================
 \* Next
 \* ================================================================
 
 Next ==
+    \* Connected-mode data transfer
     \/ SendData
     \/ PeerAcks
     \/ PeerSendsRnr
     \/ PeerSendsIFrame
     \/ PeerLosesFrame
     \/ SessionConsumes
+    \* Timer recovery
     \/ T3Expired
     \/ T1Expired
     \/ FinalResponse
+    \* XID
     \/ XidNegotiate
+    \* Connection lifecycle
+    \/ ConnectRequest
+    \/ PeerSabmWhileDisconnected
+    \/ PeerUaWhileAwaiting
+    \/ PeerDmWhileAwaiting
+    \/ AwaitingT1Expired
+    \/ DisconnectRequest
+    \/ PeerDiscWhileConnected
+    \/ PeerSabmWhileConnected
+    \/ PeerResponseWhileRelease
 
 \* ================================================================
 \* Safety invariants
@@ -389,31 +527,30 @@ TypeOK ==
     /\ peer_vs \in 0..(Modulus - 1)
     /\ peer_va \in 0..(Modulus - 1)
 
+\* Connected-mode invariants apply in Connected and TimerRecovery.
+ActiveLink == link_state \in {"Connected", "TimerRecovery"}
+
 PendingCountMatchesWindow ==
-    link_state # "Disconnected" =>
-        ModSub(vs, va) = pending_count
+    ActiveLink => ModSub(vs, va) = pending_count
 
 SendWindowBounded ==
-    link_state # "Disconnected" =>
-        ModSub(vs, va) <= window_size
+    ActiveLink => ModSub(vs, va) <= window_size
 
 RecvWindowBounded ==
-    link_state # "Disconnected" =>
-        RecvWindowExtent <= window_size
+    ActiveLink => RecvWindowExtent <= window_size
 
 EmptyImpliesClear ==
-    link_state # "Disconnected" =>
+    ActiveLink =>
         (RecvWindowEmpty =>
             \A i \in 0..(window_size - 1) : recv_buf[i] = FALSE)
 
 \* RxBusy only when window extent == capacity.
 RxBusyOnlyWhenFull ==
-    link_state # "Disconnected" =>
-        (IsRxBusy(flow_state) => RecvWindowFull)
+    ActiveLink => (IsRxBusy(flow_state) => RecvWindowFull)
 
 \* No slot aliasing.
 NoAliasing ==
-    link_state # "Disconnected" =>
+    ActiveLink =>
         \A ns1, ns2 \in 0..(Modulus - 1) :
             /\ ModInRange(ns1, vr, recv_high)
             /\ ModInRange(ns2, vr, recv_high)
@@ -440,10 +577,11 @@ SafetyInvariant ==
 \* Liveness
 \* ================================================================
 
-\* Data in the window is eventually delivered or the link disconnects.
-EventualDelivery ==
-    [](recv_buf[recv_head] => <>(delivered > 0 \/ link_state = "Disconnected"))
+\* TODO: liveness property needs fairness refinement for full lifecycle.
+\* With connection/disconnection cycles, weak fairness on SessionConsumes
+\* is insufficient — data can be stranded by disconnection.
+\* Separate liveness spec needed.
 
-Spec == Init /\ [][Next]_vars /\ WF_vars(SessionConsumes)
+Spec == Init /\ [][Next]_vars
 
 ====
