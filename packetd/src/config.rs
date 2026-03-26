@@ -565,6 +565,10 @@ fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, PortConfig>, C
         ports.insert(port.name.clone(), port);
     }
 
+    if ports.is_empty() {
+        return Err(ConfigError::MissingNode("port"));
+    }
+
     Ok(ports)
 }
 
@@ -1572,6 +1576,24 @@ peers {
         assert_eq!(
             cfg.peers[&station::Id::try_from("NJ7P").unwrap()],
             VersionOverride::NoXid
+        );
+    }
+
+    // --- Zero-port config ---
+
+    #[test]
+    fn zero_ports_rejected() {
+        let input = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}
+"#;
+        let err = Config::parse(input).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("port"),
+            "error should mention missing port: {msg}"
         );
     }
 
