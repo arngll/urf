@@ -14,3 +14,4 @@ docs/*.pdf
 
 # Serena MCP
 .serena/
+docs/formal/states/
