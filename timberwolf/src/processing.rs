@@ -1195,4 +1195,79 @@ mod tests {
         // Same Arc — zero-copy.
         assert!(Arc::ptr_eq(&received1, &received2));
     }
+
+    #[test]
+    fn dcd_loopback_asserts_on_tone_deasserts_on_silence() {
+        use twaudio::backend::{AudioOutput, loopback_pair};
+
+        let sr = 48000.0;
+        let (mut tx_out, rx_in) = loopback_pair(48000 * 4);
+
+        // 2s silence to settle noise floor, then 0.5s tone, then 0.5s silence.
+        let silence_settle: Vec<f32> = vec![0.0; (sr * 2.0) as usize];
+        let tone: Vec<f32> = (0..(sr * 0.5) as usize)
+            .map(|i| 0.5 * (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / sr).sin())
+            .collect();
+        let silence_after: Vec<f32> = vec![0.0; (sr * 0.5) as usize];
+
+        tx_out.write(&silence_settle);
+        tx_out.write(&tone);
+        tx_out.write(&silence_after);
+
+        let telem = Arc::new(Mutex::new(ChannelTelemetry::new()));
+        let dcd_active = Arc::new(AtomicBool::new(false));
+        let (dcd_tx, mut dcd_rx) = broadcast::channel::<crate::proto::DcdEvent>(64);
+        let shutdown = Arc::new(AtomicBool::new(false));
+
+        // No demod consumers — just testing the reader's DCD output.
+        let audio_outs: Vec<crossbeam_channel::Sender<Arc<[f32]>>> = vec![];
+
+        // Run reader in a thread (it blocks on audio_in.read).
+        let reader_shutdown = shutdown.clone();
+        let reader = std::thread::spawn(move || {
+            run_reader(
+                "test-dcd".into(),
+                48000,
+                Box::new(rx_in),
+                telem,
+                dcd_active,
+                dcd_tx,
+                audio_outs,
+                1, // mono
+                reader_shutdown,
+                50.0, // 50ms hold
+            );
+        });
+
+        // Collect DCD events: poll until the reader finishes
+        // (loopback returns 0 after all data consumed, reader exits).
+        let mut events = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            match dcd_rx.try_recv() {
+                Ok(event) => events.push(event.carrier_detected),
+                Err(broadcast::error::TryRecvError::Empty) => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(broadcast::error::TryRecvError::Closed) => break,
+                Err(broadcast::error::TryRecvError::Lagged(_)) => continue,
+            }
+        }
+
+        shutdown.store(true, Ordering::Relaxed);
+        let _ = reader.join();
+
+        // Should see at least assert (true) then deassert (false).
+        assert!(
+            events.contains(&true),
+            "expected DCD assert edge, got: {events:?}"
+        );
+        assert!(
+            events.contains(&false),
+            "expected DCD deassert edge, got: {events:?}"
+        );
+
+        // First edge should be assert.
+        assert!(events[0], "first DCD edge should be assert");
+    }
 }
