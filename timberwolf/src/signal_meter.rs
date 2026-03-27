@@ -87,6 +87,56 @@ impl SignalMeter {
         }
     }
 
+    /// Process audio and drive a DCD tracker.
+    ///
+    /// Identical to [`process`] but additionally feeds each sample's
+    /// squelch decision to `dcd`.  Returns the first DCD edge in this
+    /// chunk, if any.
+    pub fn process_with_dcd(
+        &mut self,
+        samples: &[f32],
+        dcd: &mut crate::dcd::DcdTracker,
+    ) -> Option<bool> {
+        let mut first_edge: Option<bool> = None;
+
+        for &s in samples {
+            let abs = (s as f64).abs();
+
+            // Envelope follower.
+            let coeff = if abs > self.envelope {
+                self.attack
+            } else {
+                self.release
+            };
+            self.envelope += coeff * (abs - self.envelope);
+
+            // Noise floor.
+            if self.envelope < self.noise_floor {
+                self.noise_floor += self.noise_alpha * (self.envelope - self.noise_floor);
+            } else {
+                self.noise_floor += (self.noise_alpha * 0.01) * (self.envelope - self.noise_floor);
+            }
+
+            // Squelch decision.
+            let effective_noise = self.noise_floor.max(1e-6);
+            let threshold = effective_noise * self.squelch_ratio;
+            let signal_present = self.envelope > threshold;
+
+            // Occupancy EWA.
+            let occ_alpha = self.noise_alpha * 2.0;
+            self.occupancy += occ_alpha * (if signal_present { 1.0 } else { 0.0 } - self.occupancy);
+
+            // DCD tracker.
+            if let Some(edge) = dcd.update(signal_present)
+                && first_edge.is_none()
+            {
+                first_edge = Some(edge);
+            }
+        }
+
+        first_edge
+    }
+
     /// Take a snapshot of current signal conditions.
     pub fn snapshot(&self) -> SignalSnapshot {
         SignalSnapshot {
@@ -178,6 +228,82 @@ mod tests {
             "occupancy should be low for silence, got {}",
             snap.occupancy
         );
+    }
+
+    #[test]
+    fn dcd_asserts_on_tone_onset() {
+        use crate::dcd::DcdTracker;
+
+        let sr = 48000.0;
+        let mut meter = SignalMeter::new(sr);
+        let mut dcd = DcdTracker::new(50.0, sr); // 50ms hold
+
+        // Settle with silence — envelope stays near 0, below the 1e-6
+        // minimum noise floor, so squelch stays closed.
+        let silence = vec![0.0f32; 48000 * 2];
+        meter.process_with_dcd(&silence, &mut dcd);
+
+        assert!(!dcd.is_active(), "DCD should be idle after silence");
+
+        // 100ms tone burst — should assert DCD.
+        let burst = tone(1000.0, 0.5, sr, (sr * 0.1) as usize);
+        let edge = meter.process_with_dcd(&burst, &mut dcd);
+
+        assert_eq!(edge, Some(true), "DCD should assert on tone onset");
+        assert!(dcd.is_active());
+    }
+
+    #[test]
+    fn dcd_deasserts_after_tone_offset() {
+        use crate::dcd::DcdTracker;
+
+        let sr = 48000.0;
+        let mut meter = SignalMeter::new(sr);
+        let mut dcd = DcdTracker::new(50.0, sr); // 2400 samples hold
+
+        // Settle with silence.
+        let silence = vec![0.0f32; 48000 * 2];
+        meter.process_with_dcd(&silence, &mut dcd);
+
+        // 1s sustained tone.
+        let signal = tone(1000.0, 0.5, sr, 48000);
+        meter.process_with_dcd(&signal, &mut dcd);
+        assert!(dcd.is_active());
+
+        // Silence — must feed enough to expire hold.
+        // 50ms hold = 2400 samples. Feed 200ms to be safe.
+        let silence = vec![0.0f32; (sr * 0.2) as usize];
+        let edge = meter.process_with_dcd(&silence, &mut dcd);
+
+        assert_eq!(edge, Some(false), "DCD should deassert after silence");
+        assert!(!dcd.is_active());
+    }
+
+    #[test]
+    fn dcd_holds_through_brief_dropout() {
+        use crate::dcd::DcdTracker;
+
+        let sr = 48000.0;
+        let mut meter = SignalMeter::new(sr);
+        let mut dcd = DcdTracker::new(50.0, sr);
+
+        // Settle with silence.
+        let silence = vec![0.0f32; 48000 * 2];
+        meter.process_with_dcd(&silence, &mut dcd);
+        let signal = tone(1000.0, 0.5, sr, 48000);
+        meter.process_with_dcd(&signal, &mut dcd);
+        assert!(dcd.is_active());
+
+        // 10ms silence gap (< 50ms hold) — DCD should stay active.
+        let gap = vec![0.0f32; (sr * 0.01) as usize];
+        let edge = meter.process_with_dcd(&gap, &mut dcd);
+        assert_eq!(edge, None, "DCD should hold through brief gap");
+        assert!(dcd.is_active());
+
+        // Signal returns.
+        let signal2 = tone(1000.0, 0.5, sr, 48000);
+        meter.process_with_dcd(&signal2, &mut dcd);
+        assert!(dcd.is_active());
     }
 
     #[test]
