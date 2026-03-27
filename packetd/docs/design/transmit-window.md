@@ -1,0 +1,135 @@
+# Unified Transmit Window
+
+## Problem
+
+The transmit side has two separate structures where the receive side
+has one:
+
+| Receive | Transmit (current) |
+|---------|--------------------|
+| `ReceiveWindow` — ring buffer, holds data, tracks low/high | `pending_iframes` — VecDeque, holds data for retransmit |
+| (same) — resequencing, gap detection, take_rx_data | `TransmitWindow` — Vec, output queue with S-frame suppression |
+
+This asymmetry means:
+- Connected has three buffer fields instead of two
+- Send window logic (vs, va, pending count, retransmission) is spread
+  across Connected methods instead of encapsulated
+- `apply_negotiated_params` must remember to reset both structures
+- VecDeque doesn't give O(1) random access for SREJ retransmission
+
+## Decision
+
+Unify `pending_iframes` and `TransmitWindow` into a single
+`TransmitWindow` that mirrors `ReceiveWindow`:
+
+| ReceiveWindow | TransmitWindow |
+|---------------|----------------|
+| `pending: Box<[Option<Bytes>]>` ring buffer | `pending: Box<[Option<PendingIframe>]>` ring buffer |
+| `low: Seq` (V(R) — next expected) | `low: Seq` (V(A) — oldest unacked) |
+| `high: Seq` (highest received + 1) | `high: Seq` (V(S) — next to assign) |
+| `capacity: u8` (window size) | `capacity: u8` (window size) |
+| `insert(ns, data)` — store at slot | `send(ctx, data)` — store at high, advance, queue I-frame |
+| `take_rx_data()` — drain from low | `take_tx_frames()` — drain output queue |
+| — | `acknowledge_up_to(nr)` — clear low..nr |
+| — | `retransmit_from(ctx, nr)` — re-queue pending[nr..high] (REJ) |
+| — | `retransmit_one(ctx, nr)` — re-queue pending[nr] (SREJ) |
+| — | `push(frame)` — S/U frames with suppression |
+| — | `outbox: Vec<Frame>` — output queue (no receive analogue) |
+
+The `outbox` sub-field has no receive analogue because the receive
+side delivers data to the session one frame at a time (take_rx_data),
+while the transmit side batches frames with suppression before
+draining to the wire.
+
+## Ring Buffer Indexing
+
+Same scheme as ReceiveWindow:
+
+```
+slot_index(ns) = (head + distance_from(ns, low)) % capacity
+```
+
+Where `head` tracks the physical buffer position of `low`.  When
+`acknowledge_up_to(nr)` advances `low`, `head` advances by the same
+amount (modulo capacity), and the vacated slots are cleared.
+
+O(1) operations:
+- `send` — insert at `slot_index(high)`, advance high
+- `acknowledge_up_to` — clear slots from head, advance low and head
+- `retransmit_one` — read `slot_index(ns)` (SREJ)
+- `retransmit_from` — iterate slots from `slot_index(nr)` to high (REJ)
+
+## Fields That Move from Connected to TransmitWindow
+
+| Field | Currently | After |
+|-------|-----------|-------|
+| `vs` | `Connected.vs` | `TransmitWindow.high` |
+| `va` | `Connected.va` | `TransmitWindow.low` |
+| `pending_iframes` | `Connected.pending_iframes` | `TransmitWindow.pending` ring buffer |
+| `tx_window` | `Connected.tx_window` | Subsumed — `TransmitWindow` IS this |
+
+Connected retains: `vr`, `flow`, `ack_pending`, `reject_exception`,
+`retry_count`, `xid_pending`, `reject_mode`, `recv_window`.
+
+Connected accessor methods:
+- `vs()` → `self.tx_window.high()`
+- `va()` → `self.tx_window.low()`
+- `modulus()` → derive from `self.vr.modulus()` (vr stays on Connected)
+
+## Suppression Rules (unchanged)
+
+Applied by the `outbox` portion of TransmitWindow when `push()` is
+called:
+
+1. I-frame with N(R) supersedes any queued RR with N(R) ≤ that value
+2. REJ supersedes any queued RR
+3. Later RR supersedes earlier RR
+4. SREJ does not suppress RR (selective retransmit coexists with acks)
+5. RNR is never suppressed
+
+## API
+
+```rust
+impl TransmitWindow {
+    fn new(capacity: u8, modulus: Modulus) -> Self;
+
+    // Send side (mirrors ReceiveWindow insert/take)
+    fn send(&mut self, ctx: &LinkContext, data: Bytes) -> Result<(), Bytes>;
+    fn acknowledge_up_to(&mut self, nr: Seq);
+    fn retransmit_from(&mut self, ctx: &LinkContext, nr: Seq);
+    fn retransmit_one(&mut self, ctx: &LinkContext, ns: Seq);
+
+    // Output queue (S/U frames + drained I-frames)
+    fn push(&mut self, frame: Frame);  // sole public entry, internal dispatch
+    fn take_tx_frames(&mut self) -> Vec<Frame>;
+
+    // Accessors
+    fn vs(&self) -> Seq;       // high watermark
+    fn va(&self) -> Seq;       // low watermark
+    fn is_full(&self) -> bool;
+    fn outstanding(&self) -> u8;  // distance(high, low)
+    fn pending_ns(&self, index: usize) -> Seq;
+}
+```
+
+## Correctness Criteria
+
+Same TLA+ invariants, now checked on TransmitWindow:
+- `SendWindowBounded`: `outstanding() <= capacity`
+- `PendingCountMatchesWindow`: `outstanding() == pending.count(Some)`
+- `NoAliasing`: distinct sequence numbers map to distinct ring slots
+
+Plus the outbox invariants:
+- `AtMostOneRR`: at most one RR in outbox
+- `NoSupersededRR`: no RR preceded by a later I-frame that subsumes it
+
+## Implementation Plan
+
+1. Update TLA+ model: unify outbox + pending variables
+2. Derive property tests from updated model
+3. Implement TransmitWindow with ring buffer + outbox
+4. Migrate Connected: remove vs, va, pending_iframes; add tx_window
+5. Update all callers (on_data_request, acknowledge_up_to, on_s_frame retransmit)
+6. Update link.rs dispatch
+7. Update link_thread.rs process_effects
+8. Review
