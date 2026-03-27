@@ -137,7 +137,8 @@ impl Modem for ModemService {
             .map(|(id, handle)| {
                 let t = handle.telemetry.lock().unwrap_or_else(|e| e.into_inner());
                 let ptt = handle.is_ptt_active();
-                build_channel_stats(id, &t, ptt)
+                let dcd = handle.is_dcd_active();
+                build_channel_stats(id, &t, ptt, dcd)
             })
             .collect();
 
@@ -148,16 +149,46 @@ impl Modem for ModemService {
 
     async fn watch_dcd(
         &self,
-        _req: Request<proto::DcdRequest>,
+        req: Request<proto::DcdRequest>,
     ) -> Result<Response<Self::WatchDcdStream>, Status> {
-        Err(Status::unimplemented("WatchDcd not yet wired"))
+        use tokio_stream::StreamExt;
+
+        let channel = &req.get_ref().channel;
+        let handle = self
+            .channels
+            .get(channel)
+            .ok_or_else(|| Status::not_found(format!("unknown channel: '{channel}'")))?;
+
+        // Snapshot current state as initial event.
+        let initial = current_dcd_event(handle, channel);
+
+        // Subscribe to edge broadcasts.
+        let rx = handle.dcd_tx.subscribe();
+        let edge_stream = BroadcastStream::new(rx).filter_map(|result| match result {
+            Ok(event) => Some(Ok(event)),
+            Err(e) => {
+                tracing::warn!("DCD client lagged: {:?}", e);
+                None
+            }
+        });
+
+        // Initial state first, then live edges.
+        let stream = tokio_stream::once(Ok(initial)).chain(edge_stream);
+
+        Ok(Response::new(Box::pin(stream)))
     }
 
     async fn get_dcd(
         &self,
-        _req: Request<proto::DcdRequest>,
+        req: Request<proto::DcdRequest>,
     ) -> Result<Response<proto::DcdEvent>, Status> {
-        Err(Status::unimplemented("GetDcd not yet wired"))
+        let channel = &req.get_ref().channel;
+        let handle = self
+            .channels
+            .get(channel)
+            .ok_or_else(|| Status::not_found(format!("unknown channel: '{channel}'")))?;
+
+        Ok(Response::new(current_dcd_event(handle, channel)))
     }
 
     async fn list_channels(
@@ -191,11 +222,25 @@ impl Modem for ModemService {
     }
 }
 
+/// Build a DcdEvent from current channel state.
+fn current_dcd_event(handle: &crate::ChannelHandle, channel: &str) -> proto::DcdEvent {
+    let t = handle.telemetry.lock().unwrap_or_else(|e| e.into_inner());
+    proto::DcdEvent {
+        channel: channel.into(),
+        carrier_detected: handle.is_dcd_active(),
+        signal_rms: t.signal_rms,
+        noise_rms: t.noise_rms,
+        snr_db: t.snr_db(),
+        timestamp_ns: t.uptime_ns(),
+    }
+}
+
 /// Convert internal telemetry to proto ChannelStats.
 fn build_channel_stats(
     channel_id: &str,
     t: &crate::telemetry::ChannelTelemetry,
     ptt_active: bool,
+    dcd_active: bool,
 ) -> proto::ChannelStats {
     let frame_counts = t
         .frame_counts
@@ -223,7 +268,7 @@ fn build_channel_stats(
         collisions: t.collisions,
         uptime_ns: t.uptime_ns(),
         ptt_active,
-        dcd_active: false,
+        dcd_active,
     }
 }
 
@@ -242,5 +287,164 @@ fn proto_framing(f: config::Framing) -> proto::Framing {
         config::Framing::Fx25 => proto::Framing::Fx25,
         config::Framing::Il2p => proto::Framing::Il2p,
         config::Framing::Ieee802154 => proto::Framing::Ieee802154,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio_stream::StreamExt;
+
+    /// Build a minimal ModemService with one channel for testing.
+    fn test_service() -> (
+        ModemService,
+        broadcast::Sender<proto::DcdEvent>,
+        Arc<AtomicBool>,
+    ) {
+        let (frame_tx, _) = broadcast::channel(16);
+        let (dcd_tx, _) = broadcast::channel::<proto::DcdEvent>(64);
+        let dcd_active = Arc::new(AtomicBool::new(false));
+
+        let mut channels: crate::ChannelMap = HashMap::new();
+        channels.insert(
+            "test-ch".into(),
+            crate::ChannelHandle {
+                config: config::ChannelConfig {
+                    id: "test-ch".into(),
+                    device: "null".into(),
+                    sample_rate: 48000,
+                    modulations: vec![],
+                    framings: vec![],
+                    ptt: config::PttConfig::NoOp,
+                },
+                telemetry: Arc::new(Mutex::new(crate::telemetry::ChannelTelemetry::new())),
+                ptt_active: Arc::new(AtomicBool::new(false)),
+                dcd_active: dcd_active.clone(),
+                dcd_tx: dcd_tx.clone(),
+                tx_sender: std::sync::mpsc::channel().0,
+            },
+        );
+
+        let svc = ModemService::new(frame_tx, Arc::new(channels));
+        (svc, dcd_tx, dcd_active)
+    }
+
+    #[tokio::test]
+    async fn get_dcd_returns_current_state() {
+        let (svc, _dcd_tx, dcd_active) = test_service();
+
+        // Initially false.
+        let resp = svc
+            .get_dcd(Request::new(proto::DcdRequest {
+                channel: "test-ch".into(),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(!resp.carrier_detected);
+
+        // Set active.
+        dcd_active.store(true, Ordering::Relaxed);
+        let resp = svc
+            .get_dcd(Request::new(proto::DcdRequest {
+                channel: "test-ch".into(),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(resp.carrier_detected);
+    }
+
+    #[tokio::test]
+    async fn get_dcd_unknown_channel() {
+        let (svc, _, _) = test_service();
+        let result = svc
+            .get_dcd(Request::new(proto::DcdRequest {
+                channel: "bogus".into(),
+            }))
+            .await;
+        assert_eq!(result.unwrap_err().code(), tonic::Code::NotFound);
+    }
+
+    #[tokio::test]
+    async fn watch_dcd_initial_state() {
+        let (svc, _dcd_tx, _dcd_active) = test_service();
+
+        let resp = svc
+            .watch_dcd(Request::new(proto::DcdRequest {
+                channel: "test-ch".into(),
+            }))
+            .await
+            .unwrap();
+        let mut stream = resp.into_inner();
+
+        // First message is initial state.
+        let first = stream.next().await.unwrap().unwrap();
+        assert_eq!(first.channel, "test-ch");
+        assert!(!first.carrier_detected);
+    }
+
+    #[tokio::test]
+    async fn watch_dcd_receives_edges() {
+        let (svc, dcd_tx, _dcd_active) = test_service();
+
+        let resp = svc
+            .watch_dcd(Request::new(proto::DcdRequest {
+                channel: "test-ch".into(),
+            }))
+            .await
+            .unwrap();
+        let mut stream = resp.into_inner();
+
+        // Consume initial state.
+        let _ = stream.next().await.unwrap().unwrap();
+
+        // Send an edge.
+        let _ = dcd_tx.send(proto::DcdEvent {
+            channel: "test-ch".into(),
+            carrier_detected: true,
+            signal_rms: 0.5,
+            noise_rms: 0.01,
+            snr_db: 34.0,
+            timestamp_ns: 12345,
+        });
+
+        let event = stream.next().await.unwrap().unwrap();
+        assert!(event.carrier_detected);
+        assert_eq!(event.timestamp_ns, 12345);
+    }
+
+    #[tokio::test]
+    async fn watch_dcd_unknown_channel() {
+        let (svc, _, _) = test_service();
+        let result = svc
+            .watch_dcd(Request::new(proto::DcdRequest {
+                channel: "bogus".into(),
+            }))
+            .await;
+        match result {
+            Err(status) => assert_eq!(status.code(), tonic::Code::NotFound),
+            Ok(_) => panic!("expected NOT_FOUND error"),
+        }
+    }
+
+    #[tokio::test]
+    async fn channel_stats_includes_dcd_active() {
+        let (svc, _, dcd_active) = test_service();
+        dcd_active.store(true, Ordering::Relaxed);
+
+        let resp = svc
+            .get_channel_stats(Request::new(proto::ChannelStatsRequest {
+                channel: "test-ch".into(),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+
+        assert_eq!(resp.channels.len(), 1);
+        assert!(resp.channels[0].dcd_active);
     }
 }

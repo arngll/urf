@@ -38,6 +38,8 @@ pub struct ChannelHandle {
     pub config: config::ChannelConfig,
     pub telemetry: Arc<Mutex<ChannelTelemetry>>,
     pub ptt_active: Arc<AtomicBool>,
+    pub dcd_active: Arc<AtomicBool>,
+    pub dcd_tx: broadcast::Sender<proto::DcdEvent>,
     pub tx_sender: std::sync::mpsc::Sender<tx::TxRequest>,
 }
 
@@ -45,6 +47,11 @@ impl ChannelHandle {
     /// Whether the transmitter is currently keyed.
     pub fn is_ptt_active(&self) -> bool {
         self.ptt_active.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Whether carrier is currently detected.
+    pub fn is_dcd_active(&self) -> bool {
+        self.dcd_active.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -229,12 +236,17 @@ async fn main() -> Result<()> {
             (tx_send, ptt_active)
         };
 
+        let dcd_active = Arc::new(AtomicBool::new(false));
+        let (dcd_tx, _) = broadcast::channel::<proto::DcdEvent>(64);
+
         channels.insert(
             ch.id.clone(),
             ChannelHandle {
                 config: ch.clone(),
                 telemetry: telem.clone(),
                 ptt_active,
+                dcd_active,
+                dcd_tx,
                 tx_sender: tx_send,
             },
         );
