@@ -71,6 +71,15 @@ impl fmt::Display for Event {
 }
 
 impl Link {
+    /// Drain the transmit window, returning all queued frames.
+    pub fn drain_tx_window(&mut self) -> Vec<Frame> {
+        match self {
+            Link::Connected(c) => c.drain_tx_window(),
+            Link::TimerRecovery(tr) => tr.inner.drain_tx_window(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Dispatch an event to the current state, returning the new state
     /// and any effects.
     pub fn handle(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
@@ -382,13 +391,13 @@ mod tests {
         assert!(matches!(link, Link::Connected(_)));
         assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
 
-        // 4. Send data → I-frame transmitted.
-        let (link, effects) =
+        // 4. Send data → I-frame transmitted via tx_window.
+        let (mut link, _effects) =
             link.handle(&mut ctx, Event::DataRequest(Bytes::from_static(b"hello")));
         assert!(matches!(link, Link::Connected(_)));
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected Send");
-        };
+        let frames = link.drain_tx_window();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
         assert!(matches!(
             frame.control,
             ControlField::I {
@@ -558,11 +567,11 @@ mod tests {
         assert!(matches!(link, Link::Connected(_)));
 
         // T2 expired → sends RR with pending ack.
-        let (link, effects) = link.handle(&mut ctx, Event::T2Expired);
+        let (mut link, _effects) = link.handle(&mut ctx, Event::T2Expired);
         assert!(matches!(link, Link::Connected(_)));
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected Send");
-        };
+        let frames = link.drain_tx_window();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
         assert!(matches!(
             frame.control,
             ControlField::S {
@@ -580,11 +589,11 @@ mod tests {
         let link = connected_link(&mut ctx);
 
         // T3 expired → enters TimerRecovery, RR P=1 enquiry sent.
-        let (link, effects) = link.handle(&mut ctx, Event::T3Expired);
+        let (mut link, effects) = link.handle(&mut ctx, Event::T3Expired);
         assert!(matches!(link, Link::TimerRecovery(_)));
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected Send");
-        };
+        let frames = link.drain_tx_window();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
         assert!(matches!(
             frame.control,
             ControlField::S {
@@ -642,7 +651,7 @@ mod tests {
         assert!(matches!(link, Link::Connected(_)));
 
         // SABM received → stays Connected but resets (error F).
-        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
+        let (mut link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
         assert!(matches!(link, Link::Connected(_)));
         // Error F indication.
         assert_eq!(
@@ -651,10 +660,10 @@ mod tests {
                 code: super::super::state::ErrorCode::F,
             })
         );
-        // UA response sent.
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected Send");
-        };
+        // UA response sent via tx_window.
+        let frames = link.drain_tx_window();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
         assert_eq!(
             frame.control,
             ControlField::U {

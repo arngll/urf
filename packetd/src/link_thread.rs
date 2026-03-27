@@ -223,17 +223,18 @@ impl LinkThread {
 impl LinkThread {
     fn process_effects(&mut self, effects: Effects) {
         match effects.transmit {
-            Transmit::Send(frame) => {
-                crate::metrics::record_frame_transmitted(&self.port_name);
-                self.switch
-                    .transmit_on_port(self.port_id, frame.encode().into());
-            }
-            Transmit::SendAll(frames) => {
-                for frame in frames {
+            Transmit::Ready => {
+                for frame in self.link.drain_tx_window() {
                     crate::metrics::record_frame_transmitted(&self.port_name);
                     self.switch
                         .transmit_on_port(self.port_id, frame.encode().into());
                 }
+            }
+            Transmit::Send(frame) => {
+                // Bypass: lifecycle U-frames (no tx_window available).
+                crate::metrics::record_frame_transmitted(&self.port_name);
+                self.switch
+                    .transmit_on_port(self.port_id, frame.encode().into());
             }
             Transmit::None => {}
         }

@@ -1,8 +1,9 @@
-//! Transmit outbox — the output-side analogue of [`recv_window`].
+//! Transmit window — the output-side analogue of [`recv_window`].
 //!
 //! Frames produced by state machine transitions are pushed into the
-//! outbox.  The link thread drains the outbox after processing a batch
-//! of events.  Suppression rules remove redundant S-frames at push time:
+//! transmit window.  The link thread drains it after processing a
+//! batch of events.  Suppression rules remove redundant S-frames at
+//! push time:
 //!
 //! - I-frame with N(R) supersedes any queued RR with N(R) ≤ that value
 //! - REJ supersedes any queued RR
@@ -13,13 +14,13 @@
 
 use super::frame::Frame;
 
-/// Transmit outbox: accumulates frames and suppresses redundant S-frames.
-#[derive(Debug, Clone)]
-pub(crate) struct Outbox {
+/// Transmit window: accumulates frames and suppresses redundant S-frames.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TransmitWindow {
     frames: Vec<Frame>,
 }
 
-impl Outbox {
+impl TransmitWindow {
     /// Create an empty outbox.
     pub(crate) fn new() -> Self {
         Self { frames: Vec::new() }
@@ -62,12 +63,14 @@ impl Outbox {
         std::mem::take(&mut self.frames)
     }
 
-    /// Number of frames in the outbox.
+    /// Number of frames in the transmit window.
+    #[allow(dead_code)] // Used in tests and future callers.
     pub(crate) fn len(&self) -> usize {
         self.frames.len()
     }
 
-    /// True if the outbox is empty.
+    /// True if the transmit window is empty.
+    #[allow(dead_code)]
     pub(crate) fn is_empty(&self) -> bool {
         self.frames.is_empty()
     }
@@ -182,7 +185,7 @@ mod tests {
 
     #[test]
     fn push_rr_replaces_earlier_rr() {
-        let mut ob = Outbox::new();
+        let mut ob = TransmitWindow::new();
         ob.push_rr(make_rr(1));
         ob.push_rr(make_rr(3));
 
@@ -194,7 +197,7 @@ mod tests {
 
     #[test]
     fn push_iframe_removes_subsumed_rr() {
-        let mut ob = Outbox::new();
+        let mut ob = TransmitWindow::new();
         ob.push_rr(make_rr(2));
         ob.push_iframe(make_iframe(0, 3));
 
@@ -204,7 +207,7 @@ mod tests {
 
     #[test]
     fn push_iframe_removes_equal_nr_rr() {
-        let mut ob = Outbox::new();
+        let mut ob = TransmitWindow::new();
         ob.push_rr(make_rr(3));
         ob.push_iframe(make_iframe(0, 3));
 
@@ -213,7 +216,7 @@ mod tests {
 
     #[test]
     fn push_iframe_keeps_rr_with_higher_nr() {
-        let mut ob = Outbox::new();
+        let mut ob = TransmitWindow::new();
         ob.push_rr(make_rr(5));
         ob.push_iframe(make_iframe(0, 3));
 
@@ -225,7 +228,7 @@ mod tests {
 
     #[test]
     fn push_rej_removes_rr() {
-        let mut ob = Outbox::new();
+        let mut ob = TransmitWindow::new();
         ob.push_rr(make_rr(2));
         ob.push_rej(make_rej(0));
 
@@ -237,7 +240,7 @@ mod tests {
 
     #[test]
     fn rnr_not_suppressed_by_rr() {
-        let mut ob = Outbox::new();
+        let mut ob = TransmitWindow::new();
         ob.push_rnr(make_rnr(2));
         ob.push_rr(make_rr(3));
 
@@ -246,7 +249,7 @@ mod tests {
 
     #[test]
     fn rnr_not_suppressed_by_iframe() {
-        let mut ob = Outbox::new();
+        let mut ob = TransmitWindow::new();
         ob.push_rnr(make_rnr(2));
         ob.push_iframe(make_iframe(0, 3));
 
@@ -257,7 +260,7 @@ mod tests {
 
     #[test]
     fn drain_empties_outbox() {
-        let mut ob = Outbox::new();
+        let mut ob = TransmitWindow::new();
         ob.push_rr(make_rr(1));
         ob.push_iframe(make_iframe(0, 2));
 
@@ -268,7 +271,7 @@ mod tests {
 
     #[test]
     fn drain_preserves_order() {
-        let mut ob = Outbox::new();
+        let mut ob = TransmitWindow::new();
         ob.push_rnr(make_rnr(1));
         ob.push_iframe(make_iframe(0, 2));
         ob.push_rej(make_rej(3));
@@ -297,7 +300,7 @@ mod tests {
 
     #[test]
     fn multiple_iframes_all_kept() {
-        let mut ob = Outbox::new();
+        let mut ob = TransmitWindow::new();
         ob.push_iframe(make_iframe(0, 1));
         ob.push_iframe(make_iframe(1, 1));
         ob.push_iframe(make_iframe(2, 1));
@@ -309,7 +312,7 @@ mod tests {
 
     #[test]
     fn empty_outbox_drain_returns_empty() {
-        let mut ob = Outbox::new();
+        let mut ob = TransmitWindow::new();
         assert!(ob.drain().is_empty());
         assert!(ob.is_empty());
     }
@@ -318,9 +321,9 @@ mod tests {
     // Property-based tests — derived from TLA+ ax25_outbox.tla
     // =========================================================================
 
-    /// Outbox events matching TLA+ Next actions.
+    /// TransmitWindow events matching TLA+ Next actions.
     #[derive(Debug, Clone)]
-    enum OutboxEvent {
+    enum TransmitWindowEvent {
         /// TLA+ SendData: push I-frame with piggybacked N(R).
         PushI(u8, u8), // (ns, nr)
         /// TLA+ ProduceRR: push standalone RR.
@@ -329,34 +332,34 @@ mod tests {
         PushREJ(u8), // nr
         /// TLA+ ProduceRNR: push RNR.
         PushRNR(u8), // nr
-        /// TLA+ DrainOutbox: drain all frames.
+        /// TLA+ DrainTransmitWindow: drain all frames.
         Drain,
     }
 
-    fn outbox_event_strategy() -> impl Strategy<Value = OutboxEvent> {
+    fn outbox_event_strategy() -> impl Strategy<Value = TransmitWindowEvent> {
         prop_oneof![
-            3 => (0u8..8, 0u8..8).prop_map(|(ns, nr)| OutboxEvent::PushI(ns, nr)),
-            2 => (0u8..8).prop_map(OutboxEvent::PushRR),
-            1 => (0u8..8).prop_map(OutboxEvent::PushREJ),
-            1 => (0u8..8).prop_map(OutboxEvent::PushRNR),
-            2 => Just(OutboxEvent::Drain),
+            3 => (0u8..8, 0u8..8).prop_map(|(ns, nr)| TransmitWindowEvent::PushI(ns, nr)),
+            2 => (0u8..8).prop_map(TransmitWindowEvent::PushRR),
+            1 => (0u8..8).prop_map(TransmitWindowEvent::PushREJ),
+            1 => (0u8..8).prop_map(TransmitWindowEvent::PushRNR),
+            2 => Just(TransmitWindowEvent::Drain),
         ]
     }
 
-    fn apply_outbox_event(ob: &mut Outbox, event: &OutboxEvent) {
+    fn apply_outbox_event(ob: &mut TransmitWindow, event: &TransmitWindowEvent) {
         match event {
-            OutboxEvent::PushI(ns, nr) => ob.push_iframe(make_iframe(*ns, *nr)),
-            OutboxEvent::PushRR(nr) => ob.push_rr(make_rr(*nr)),
-            OutboxEvent::PushREJ(nr) => ob.push_rej(make_rej(*nr)),
-            OutboxEvent::PushRNR(nr) => ob.push_rnr(make_rnr(*nr)),
-            OutboxEvent::Drain => {
+            TransmitWindowEvent::PushI(ns, nr) => ob.push_iframe(make_iframe(*ns, *nr)),
+            TransmitWindowEvent::PushRR(nr) => ob.push_rr(make_rr(*nr)),
+            TransmitWindowEvent::PushREJ(nr) => ob.push_rej(make_rej(*nr)),
+            TransmitWindowEvent::PushRNR(nr) => ob.push_rnr(make_rnr(*nr)),
+            TransmitWindowEvent::Drain => {
                 ob.drain();
             }
         }
     }
 
     /// TLA+ AtMostOneRR: at most one RR in the outbox at any time.
-    fn assert_at_most_one_rr(ob: &Outbox) {
+    fn assert_at_most_one_rr(ob: &TransmitWindow) {
         assert!(
             ob.rr_count() <= 1,
             "AtMostOneRR: found {} RRs",
@@ -366,7 +369,7 @@ mod tests {
 
     /// TLA+ NoSupersededRR: no RR preceded by a later I-frame that
     /// subsumes its N(R).
-    fn assert_no_superseded_rr(ob: &Outbox) {
+    fn assert_no_superseded_rr(ob: &TransmitWindow) {
         for (i, fi) in ob.frames.iter().enumerate() {
             if !is_rr(fi) {
                 continue;
@@ -382,7 +385,7 @@ mod tests {
         }
     }
 
-    fn check_outbox_invariants(ob: &Outbox) {
+    fn check_outbox_invariants(ob: &TransmitWindow) {
         assert_at_most_one_rr(ob);
         assert_no_superseded_rr(ob);
     }
@@ -393,7 +396,7 @@ mod tests {
         fn outbox_random_events_preserve_invariants(
             events in prop::collection::vec(outbox_event_strategy(), 1..30)
         ) {
-            let mut ob = Outbox::new();
+            let mut ob = TransmitWindow::new();
             check_outbox_invariants(&ob);
 
             for event in &events {
@@ -407,14 +410,14 @@ mod tests {
         fn outbox_rr_iframe_suppression(
             events in prop::collection::vec(
                 prop_oneof![
-                    3 => (0u8..8, 0u8..8).prop_map(|(ns, nr)| OutboxEvent::PushI(ns, nr)),
-                    3 => (0u8..8).prop_map(OutboxEvent::PushRR),
-                    1 => Just(OutboxEvent::Drain),
+                    3 => (0u8..8, 0u8..8).prop_map(|(ns, nr)| TransmitWindowEvent::PushI(ns, nr)),
+                    3 => (0u8..8).prop_map(TransmitWindowEvent::PushRR),
+                    1 => Just(TransmitWindowEvent::Drain),
                 ],
                 1..20
             )
         ) {
-            let mut ob = Outbox::new();
+            let mut ob = TransmitWindow::new();
             for event in &events {
                 apply_outbox_event(&mut ob, event);
                 check_outbox_invariants(&ob);
@@ -427,7 +430,7 @@ mod tests {
             pre_rrs in 1u8..5,
             rej_nr in 0u8..8,
         ) {
-            let mut ob = Outbox::new();
+            let mut ob = TransmitWindow::new();
             // Push multiple RRs (each replaces the last).
             for i in 0..pre_rrs {
                 ob.push_rr(make_rr(i));
@@ -446,13 +449,13 @@ mod tests {
             events in prop::collection::vec(outbox_event_strategy(), 1..20),
             rnr_nr in 0u8..8,
         ) {
-            let mut ob = Outbox::new();
+            let mut ob = TransmitWindow::new();
             ob.push_rnr(make_rnr(rnr_nr));
             let _initial_len = ob.len();
 
             for event in &events {
                 match event {
-                    OutboxEvent::Drain => { ob.drain(); return Ok(()); }
+                    TransmitWindowEvent::Drain => { ob.drain(); return Ok(()); }
                     _ => apply_outbox_event(&mut ob, event),
                 }
                 // RNR should still be present (unless drained).

@@ -179,12 +179,13 @@ impl Indication {
 /// Transmit actions from a state machine transition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Transmit {
-    /// No frame to send.
+    /// No frames to send.
     None,
-    /// Send a single frame.
+    /// The transmit window has frames — caller should drain it.
+    Ready,
+    /// Bypass: send a single frame immediately (U-frames from lifecycle
+    /// states that don't have a transmit window).
     Send(Frame),
-    /// Send multiple frames (REJ recovery retransmissions or SREJ batch).
-    SendAll(Vec<Frame>),
 }
 
 /// Timer actions from a state machine transition.
@@ -200,13 +201,13 @@ pub enum Timers {
 
 /// Structured effects from a state machine transition.
 ///
-/// Each transition produces at most one transmit action, up to two timer
-/// operations, and at most one indication.  Fields are typed to make
-/// effect patterns compiler-checked rather than bag-searched.
+/// Each transition produces up to two timer operations, an optional
+/// indication, and a `tx_ready` flag.  When `tx_ready` is true, the
+/// link thread should drain the transmit window (`drain_tx_window`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "ignoring effects loses transmissions and timer updates"]
 pub struct Effects {
-    /// Frame(s) to transmit on the radio port.
+    /// Transmit readiness — `Ready` means the transmit window has frames.
     pub transmit: Transmit,
     /// Timer start/stop/restart operations.
     pub timers: Timers,
@@ -474,6 +475,9 @@ pub struct Connected {
     /// The session pulls data via `take_next()`; `on_i_frame` inserts
     /// frames and sends protocol responses only.
     pub(crate) recv_window: super::recv_window::ReceiveWindow,
+    /// Transmit window — frames awaiting drain by the link thread.
+    /// The output-side analogue of `recv_window`.
+    pub(crate) tx_window: super::tx_window::TransmitWindow,
 }
 
 // In-state operations use `&mut self` rather than consume-and-produce because
@@ -502,6 +506,27 @@ impl Connected {
                 window_size.get(),
                 Seq::zero(modulus),
             ),
+            tx_window: super::tx_window::TransmitWindow::new(),
+        }
+    }
+
+    /// Drain all frames from the transmit window for transmission.
+    pub(crate) fn drain_tx_window(&mut self) -> Vec<Frame> {
+        self.tx_window.drain()
+    }
+
+    /// Push a frame to the transmit window, routing to the correct suppression
+    /// method based on the frame's control field.
+    fn push_to_tx_window(&mut self, frame: Frame) {
+        match &frame.control {
+            ControlField::I { .. } => self.tx_window.push_iframe(frame),
+            ControlField::S { kind, .. } => match kind {
+                SupervisoryKind::Rr => self.tx_window.push_rr(frame),
+                SupervisoryKind::Rej => self.tx_window.push_rej(frame),
+                SupervisoryKind::Rnr => self.tx_window.push_rnr(frame),
+                SupervisoryKind::Srej => self.tx_window.push_rej(frame),
+            },
+            ControlField::U { .. } => self.tx_window.push_unnumbered(frame),
         }
     }
 
@@ -538,12 +563,13 @@ impl Connected {
     /// Transition to RxBusy: our receiver is full, send RNR.
     fn enter_rx_busy(&mut self, ctx: &LinkContext) -> Effects {
         self.flow = self.flow.set_rx_busy();
+        self.push_to_tx_window(response_s(
+            ctx,
+            SupervisoryKind::Rnr,
+            self.recv_window.low(),
+        ));
         Effects {
-            transmit: Transmit::Send(response_s(
-                ctx,
-                SupervisoryKind::Rnr,
-                self.recv_window.low(),
-            )),
+            transmit: Transmit::Ready,
             ..Effects::EMPTY
         }
     }
@@ -570,8 +596,9 @@ impl Connected {
 
         let effects = if self.flow.rx_busy() && !self.recv_window.is_full() {
             self.flow = self.flow.clear_rx_busy();
+            self.push_to_tx_window(response_s(ctx, SupervisoryKind::Rr, self.vr));
             Effects {
-                transmit: Transmit::Send(response_s(ctx, SupervisoryKind::Rr, self.vr)),
+                transmit: Transmit::Ready,
                 ..Effects::EMPTY
             }
         } else {
@@ -600,27 +627,26 @@ impl Connected {
 
     /// T2 expired — send pending acknowledgment if one is due.
     pub fn on_t2_expired(&mut self, ctx: &LinkContext) -> Effects {
-        let transmit = if self.ack_pending {
+        if self.ack_pending {
             self.ack_pending = false;
-            Transmit::Send(Frame::response_s(
+            self.push_to_tx_window(Frame::response_s(
                 ctx.remote_id,
                 ctx.local_id,
                 SupervisoryKind::Rr,
                 self.vr,
                 Final::NotFinal,
-            ))
-        } else {
-            Transmit::None
-        };
-        Effects {
-            transmit,
-            ..Effects::EMPTY
+            ));
+            return Effects {
+                transmit: Transmit::Ready,
+                ..Effects::EMPTY
+            };
         }
+        Effects::EMPTY
     }
 
     /// T3 expired — idle supervision.  Send enquiry (RR P=1) to check
     /// if the peer is still alive.  Enters timer recovery.
-    pub fn on_t3_expired(self, ctx: &LinkContext) -> (super::state::TimerRecovery, Effects) {
+    pub fn on_t3_expired(mut self, ctx: &LinkContext) -> (super::state::TimerRecovery, Effects) {
         let rr = Frame::command_s(
             ctx.remote_id,
             ctx.local_id,
@@ -628,8 +654,9 @@ impl Connected {
             self.vr,
             Poll::Poll,
         );
+        self.push_to_tx_window(rr);
         let effects = Effects {
-            transmit: Transmit::Send(rr),
+            transmit: Transmit::Ready,
             timers: Timers::Two(
                 TimerControl::Stop(TimerId::T3),
                 TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
@@ -669,8 +696,9 @@ impl Connected {
         } else {
             Timers::None
         };
+        self.push_to_tx_window(iframe);
         Ok(Effects {
-            transmit: Transmit::Send(iframe),
+            transmit: Transmit::Ready,
             timers,
             ..Effects::EMPTY
         })
@@ -735,13 +763,11 @@ impl Connected {
                         )
                     })
                     .collect();
-                let transmit = if frames.is_empty() {
-                    Transmit::None
-                } else {
-                    Transmit::SendAll(frames)
-                };
+                for frame in frames {
+                    self.push_to_tx_window(frame);
+                }
                 Effects {
-                    transmit,
+                    transmit: Transmit::Ready,
                     ..Effects::EMPTY
                 }
             }
@@ -749,8 +775,8 @@ impl Connected {
                 // Retransmit only the specific frame at N(R).
                 // Index directly: nr.distance_from(va).
                 let index = nr.distance_from(self.va) as usize;
-                let transmit = if let Some(pending) = self.pending_iframes.get(index) {
-                    Transmit::Send(Frame::command_i(
+                if let Some(pending) = self.pending_iframes.get(index) {
+                    self.push_to_tx_window(Frame::command_i(
                         ctx.remote_id,
                         ctx.local_id,
                         nr,
@@ -758,14 +784,13 @@ impl Connected {
                         Poll::NoPoll,
                         Pid::NoLayer3,
                         &pending.data,
-                    ))
-                } else {
-                    Transmit::None
-                };
-                Effects {
-                    transmit,
-                    ..Effects::EMPTY
+                    ));
+                    return Effects {
+                        transmit: Transmit::Ready,
+                        ..Effects::EMPTY
+                    };
                 }
+                Effects::EMPTY
             }
         }
     }
@@ -813,8 +838,9 @@ impl Connected {
             let modulus = self.modulus().value() as usize;
             if distance >= modulus / 2 {
                 // Below low — already consumed.  Reaffirm position.
+                self.push_to_tx_window(response_s(ctx, SupervisoryKind::Rr, low));
                 return Effects {
-                    transmit: Transmit::Send(response_s(ctx, SupervisoryKind::Rr, low)),
+                    transmit: Transmit::Ready,
                     ..Effects::EMPTY
                 };
             }
@@ -824,8 +850,9 @@ impl Connected {
             // Frame is discarded (cannot insert outside the buffer).
             if !self.reject_exception {
                 self.reject_exception = true;
+                self.push_to_tx_window(response_s(ctx, SupervisoryKind::Rej, low));
                 return Effects {
-                    transmit: Transmit::Send(response_s(ctx, SupervisoryKind::Rej, low)),
+                    transmit: Transmit::Ready,
                     ..Effects::EMPTY
                 };
             }
@@ -859,8 +886,9 @@ impl Connected {
             RejectMode::Rej => {
                 if !self.reject_exception && self.recv_window.has_gap() {
                     self.reject_exception = true;
+                    self.push_to_tx_window(response_s(ctx, SupervisoryKind::Rej, low));
                     Effects {
-                        transmit: Transmit::Send(response_s(ctx, SupervisoryKind::Rej, low)),
+                        transmit: Transmit::Ready,
                         ..Effects::EMPTY
                     }
                 } else {
@@ -887,32 +915,38 @@ impl Connected {
                 let window_size = self.recv_window.capacity();
                 if gap_len > window_size / 2 || gap_len > 8 {
                     self.reject_exception = true;
+                    self.push_to_tx_window(response_s(ctx, SupervisoryKind::Rej, low));
                     return Effects {
-                        transmit: Transmit::Send(response_s(ctx, SupervisoryKind::Rej, low)),
+                        transmit: Transmit::Ready,
                         ..Effects::EMPTY
                     };
                 }
 
                 // Send SREJ for each sequence in the gap range.
                 if gap_len == 1 {
-                    Effects {
-                        transmit: Transmit::Send(response_s(ctx, SupervisoryKind::Srej, old_high)),
-                        ..Effects::EMPTY
-                    }
+                    self.push_to_tx_window(response_s(ctx, SupervisoryKind::Srej, old_high));
                 } else {
-                    let frames: Vec<Frame> = (0..gap_len)
-                        .map(|i| response_s(ctx, SupervisoryKind::Srej, old_high.advance(i as u8)))
-                        .collect();
-                    Effects {
-                        transmit: Transmit::SendAll(frames),
-                        ..Effects::EMPTY
+                    for i in 0..gap_len {
+                        self.push_to_tx_window(response_s(
+                            ctx,
+                            SupervisoryKind::Srej,
+                            old_high.advance(i as u8),
+                        ));
                     }
+                }
+                Effects {
+                    transmit: Transmit::Ready,
+                    ..Effects::EMPTY
                 }
             }
         }
     }
 
     /// Upper layer requests disconnect.  Send DISC, start T1.
+    ///
+    /// The DISC goes via `Transmit::Send` rather than the tx_window because
+    /// this method consumes `self` — the Connected state (and its tx_window)
+    /// is dropped when we transition to AwaitingRelease.
     pub fn on_disconnect_request(self, ctx: &LinkContext) -> (AwaitingRelease, Effects) {
         let disc = command_u(ctx, UnnumberedKind::Disc);
         let effects = Effects {
@@ -927,6 +961,10 @@ impl Connected {
     }
 
     /// Peer sends DISC — disconnect.
+    ///
+    /// The UA goes via `Transmit::Send` rather than the tx_window because
+    /// this method consumes `self` — the Connected state (and its tx_window)
+    /// is dropped when we transition to Disconnected.
     pub fn on_disc(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
         let effects = Effects {
@@ -957,9 +995,10 @@ impl Connected {
         };
         ctx.params.modulus = modulus;
         let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
-        let connected = Connected::initial(modulus, RejectMode::Rej, ctx.params.window_size);
+        let mut connected = Connected::initial(modulus, RejectMode::Rej, ctx.params.window_size);
+        connected.push_to_tx_window(ua);
         let effects = Effects {
-            transmit: Transmit::Send(ua),
+            transmit: Transmit::Ready,
             timers: Timers::One(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout)),
             indication: Some(Indication::Error { code: ErrorCode::F }),
         };
@@ -2246,14 +2285,14 @@ mod tests {
     fn connected_send_i_frame() {
         let ctx = test_ctx();
         let mut conn = default_connected();
-        let effects = conn
+        let _effects = conn
             .on_data_request(&ctx, Bytes::from_static(b"hello"))
             .unwrap();
 
         // I-frame: N(S)=0, N(R)=0, command, P=0
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected Send");
-        };
+        let frames = conn.drain_tx_window();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
         assert!(frame.dst.c_or_h); // command
         assert!(!frame.src.c_or_h);
         assert_eq!(
@@ -2342,9 +2381,9 @@ mod tests {
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"skipped"));
 
         // REJ sent with N(R)=V(R)=0.
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected Send");
-        };
+        let frames = conn.drain_tx_window();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
         assert_eq!(
             frame.control,
             ControlField::S {
@@ -2489,9 +2528,9 @@ mod tests {
         // Frame buffered, not delivered (gap at 0).
         assert!(conn.recv_window.take_next().is_none());
         // REJ sent.
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected REJ frame");
-        };
+        let frames = conn.drain_tx_window();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
         assert_eq!(
             frame.control,
             ControlField::S {
@@ -2517,9 +2556,9 @@ mod tests {
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"first"));
 
         // RR with our current low (== V(R) == 1).
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected RR frame");
-        };
+        let frames = conn.drain_tx_window();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
         assert_eq!(
             frame.control,
             ControlField::S {
@@ -2546,11 +2585,11 @@ mod tests {
         let _ = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
 
         // Next frame can't fit.
-        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
+        let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
 
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected RNR frame");
-        };
+        let frames = conn.drain_tx_window();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
         assert_eq!(
             frame.control,
             ControlField::S {
@@ -2578,11 +2617,11 @@ mod tests {
 
         // ns=4: distance=4=modulus/2.  Without is_full() guard, this
         // would hit "below low" and produce RR instead of RNR.
-        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(4, 0, b"y"));
+        let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(4, 0, b"y"));
 
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected RNR frame, got {:?}", effects.transmit);
-        };
+        let frames = conn.drain_tx_window();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
         assert!(
             matches!(
                 frame.control,
@@ -2618,9 +2657,9 @@ mod tests {
         // Peer jumped ahead — trigger REJ, not RxBusy.
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"c"));
 
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected REJ frame, got {:?}", effects.transmit);
-        };
+        let frames = conn.drain_tx_window();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
         assert!(
             matches!(
                 frame.control,
@@ -2637,10 +2676,10 @@ mod tests {
 
         // ns=4: distance=4=modulus/2 → "below low" (stale), sends RR.
         // No duplicate REJ because this frame takes a different code path.
-        let effects2 = conn.on_i_frame(&ctx, &inbound_i_frame(4, 0, b"d"));
-        let Transmit::Send(ref frame2) = effects2.transmit else {
-            panic!("expected RR for stale frame");
-        };
+        let _effects2 = conn.on_i_frame(&ctx, &inbound_i_frame(4, 0, b"d"));
+        let frames2 = conn.drain_tx_window();
+        assert_eq!(frames2.len(), 1);
+        let frame2 = &frames2[0];
         assert!(
             matches!(
                 frame2.control,
@@ -2687,16 +2726,19 @@ mod tests {
         let _ = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
         assert!(conn.flow.rx_busy());
 
+        // Drain the RNR pushed by the RxBusy transition.
+        let _ = conn.drain_tx_window();
+
         // Consume one frame — clears RxBusy, produces RR.
         let (data, effects) = conn.take_data(&ctx).expect("data available");
         assert_eq!(&data[..], b"a");
         assert!(!conn.flow.rx_busy());
         assert_eq!(conn.flow, FlowState::Ready);
 
-        // Effects should contain RR with updated V(R).
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected RR frame");
-        };
+        // RR pushed to tx_window.
+        let frames = conn.drain_tx_window();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
         assert_eq!(
             frame.control,
             ControlField::S {
@@ -2734,11 +2776,11 @@ mod tests {
         let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
 
         // Frame 2 arrives — gap at 1.
-        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+        let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
 
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected SREJ frame");
-        };
+        let frames = conn.drain_tx_window();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
         assert_eq!(
             frame.control,
             ControlField::S {
@@ -2760,8 +2802,8 @@ mod tests {
         );
 
         // Frame 1 reveals gap at 0 → SREJ(0).
-        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
-        assert!(matches!(effects.transmit, Transmit::Send(_)));
+        let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(1, 0, b"b"));
+        assert_eq!(conn.drain_tx_window().len(), 1);
 
         // Frame 2 arrives — no NEW gap (0 already SREJ'd, 1 already received).
         let effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
@@ -2806,11 +2848,11 @@ mod tests {
         );
 
         // Frame 5 arrives with low=0 → gap of 5 (> half of 7) → REJ.
-        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(5, 0, b"f"));
+        let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(5, 0, b"f"));
 
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected REJ frame (fallback)");
-        };
+        let frames = conn.drain_tx_window();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
         assert_eq!(
             frame.control,
             ControlField::S {
@@ -2833,10 +2875,10 @@ mod tests {
         let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 0, b"a"));
 
         // Frame 2: gap at 1 → SREJ(1).
-        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected SREJ");
-        };
+        let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(2, 0, b"c"));
+        let frames = conn.drain_tx_window();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
         assert_eq!(
             frame.control,
             ControlField::S {
@@ -2859,10 +2901,10 @@ mod tests {
         conn.reject_mode = RejectMode::Srej;
 
         // Frame 3 arrives with low=0 → gap of 3 (> half of 4) → REJ.
-        let effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected REJ fallback");
-        };
+        let _effects = conn.on_i_frame(&ctx, &inbound_i_frame(3, 0, b"d"));
+        let frames = conn.drain_tx_window();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
         assert_eq!(
             frame.control,
             ControlField::S {
@@ -2984,14 +3026,15 @@ mod tests {
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"two"));
         assert_eq!(conn.vs.value(), 3);
 
+        // Drain the initial I-frames so only retransmits remain.
+        let _ = conn.drain_tx_window();
+
         // REJ N(R)=1 → acks frame 0, retransmit from 1.
-        let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 1, false));
+        let _effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 1, false));
         assert_eq!(conn.va.value(), 1);
 
-        // Should retransmit frames 1 and 2.
-        let Transmit::SendAll(ref frames) = effects.transmit else {
-            panic!("expected Retransmit");
-        };
+        // Should retransmit frames 1 and 2 (now in the tx_window).
+        let frames = conn.drain_tx_window();
         assert_eq!(frames.len(), 2);
 
         // V(S) stays at 3 (retransmits don't change V(S) — they reuse the
@@ -3013,13 +3056,16 @@ mod tests {
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"one"));
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"two"));
 
+        // Drain the initial I-frames so only retransmits remain.
+        let _ = conn.drain_tx_window();
+
         // SREJ N(R)=1 → retransmit only frame 1.
-        let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Srej, 1, false));
+        let _effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Srej, 1, false));
 
         // Verify it's the right frame.
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected Send");
-        };
+        let frames = conn.drain_tx_window();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
         assert_eq!(&frame.info[..], b"one");
     }
 
@@ -3105,7 +3151,7 @@ mod tests {
         assert_eq!(conn.vs.value(), 1);
 
         // SABM received while connected → link reset.
-        let (reset, effects) =
+        let (mut reset, effects) =
             conn.on_sabm_while_connected(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabm, true));
 
         // All sequence numbers reset to zero.
@@ -3113,10 +3159,10 @@ mod tests {
         assert_eq!(reset.vr.value(), 0);
         assert_eq!(reset.va.value(), 0);
 
-        // UA sent.
-        let Transmit::Send(ref ua) = effects.transmit else {
-            panic!("expected Send");
-        };
+        // UA sent (in the new connection's tx_window).
+        let frames = reset.drain_tx_window();
+        assert_eq!(frames.len(), 1);
+        let ua = &frames[0];
         assert_eq!(
             ua.control,
             ControlField::U {

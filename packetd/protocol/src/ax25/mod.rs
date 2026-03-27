@@ -7,11 +7,10 @@
 pub mod digipeat;
 pub mod frame;
 pub mod link;
-#[allow(dead_code)] // Wired into Connected in upcoming commit.
-pub(crate) mod outbox;
 pub(crate) mod recv_window;
 pub mod state;
 pub mod timer;
+pub(crate) mod tx_window;
 #[allow(dead_code)] // Callers arrive with state machine XID integration.
 pub mod xid;
 
