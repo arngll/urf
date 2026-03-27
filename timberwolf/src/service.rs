@@ -4,8 +4,23 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use tokio::sync::broadcast;
-use tokio_stream::Stream;
 use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::{Stream, StreamExt};
+
+/// Wrap a broadcast receiver as a gRPC stream, dropping lagged items.
+fn broadcast_to_stream<T: Clone + Send + 'static>(
+    rx: broadcast::Receiver<T>,
+    label: &'static str,
+) -> impl Stream<Item = Result<T, tonic::Status>> {
+    use tokio_stream::StreamExt;
+    BroadcastStream::new(rx).filter_map(move |result| match result {
+        Ok(item) => Some(Ok(item)),
+        Err(e) => {
+            tracing::warn!("{label} client lagged: {e:?}");
+            None
+        }
+    })
+}
 use tonic::{Request, Response, Status};
 
 use crate::ChannelMap;
@@ -34,17 +49,8 @@ impl Modem for ModemService {
         &self,
         _req: Request<proto::ReceiveRequest>,
     ) -> Result<Response<Self::ReceiveFramesStream>, Status> {
-        use tokio_stream::StreamExt;
-
         let rx = self.frame_tx.subscribe();
-        let stream = BroadcastStream::new(rx).filter_map(|result| match result {
-            Ok(frame) => Some(Ok(frame)),
-            Err(e) => {
-                tracing::warn!("gRPC client lagged, frames dropped: {:?}", e);
-                None
-            }
-        });
-
+        let stream = broadcast_to_stream(rx, "ReceiveFrames");
         Ok(Response::new(Box::pin(stream)))
     }
 
@@ -151,8 +157,6 @@ impl Modem for ModemService {
         &self,
         req: Request<proto::DcdRequest>,
     ) -> Result<Response<Self::WatchDcdStream>, Status> {
-        use tokio_stream::StreamExt;
-
         let channel = &req.get_ref().channel;
         let handle = self
             .channels
@@ -162,17 +166,9 @@ impl Modem for ModemService {
         // Snapshot current state as initial event.
         let initial = current_dcd_event(handle, channel);
 
-        // Subscribe to edge broadcasts.
+        // Subscribe to edge broadcasts, prepend initial state.
         let rx = handle.dcd_tx.subscribe();
-        let edge_stream = BroadcastStream::new(rx).filter_map(|result| match result {
-            Ok(event) => Some(Ok(event)),
-            Err(e) => {
-                tracing::warn!("DCD client lagged: {:?}", e);
-                None
-            }
-        });
-
-        // Initial state first, then live edges.
+        let edge_stream = broadcast_to_stream(rx, "WatchDcd");
         let stream = tokio_stream::once(Ok(initial)).chain(edge_stream);
 
         Ok(Response::new(Box::pin(stream)))

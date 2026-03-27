@@ -38,6 +38,9 @@ pub struct ChannelHandle {
     pub config: config::ChannelConfig,
     pub telemetry: Arc<Mutex<ChannelTelemetry>>,
     pub ptt_active: Arc<AtomicBool>,
+    /// Shadow of `DcdTracker::is_active()` for cross-thread reads.
+    /// The tracker lives on the reader thread; this lets gRPC handlers
+    /// read DCD state without touching the broadcast channel.
     pub dcd_active: Arc<AtomicBool>,
     pub dcd_tx: broadcast::Sender<proto::DcdEvent>,
     pub tx_sender: std::sync::mpsc::Sender<tx::TxRequest>,

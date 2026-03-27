@@ -700,7 +700,7 @@ fn run_psk(
     let mut last_frame_ns: i64 = 0;
     let mut collision_det = CollisionDetector::new(50);
 
-    // I/Q buffer sized for max chunk (reader sends up to CHUNK_SIZE * audio_channels).
+    // I/Q buffer sized for max chunk (reader sends up to CHUNK_SIZE * hw_channels).
     let mut iq_buf = vec![Iq::default(); CHUNK_SIZE * 2];
 
     // 802.15.4 DSSS path: accumulate chips, despread to nibbles, decode frames.
@@ -994,7 +994,7 @@ pub fn run_reader(
     dcd_active: Arc<AtomicBool>,
     dcd_tx: broadcast::Sender<crate::proto::DcdEvent>,
     audio_outs: Vec<crossbeam_channel::Sender<Arc<[f32]>>>,
-    audio_channels: u16,
+    hw_channels: u16,
     shutdown: Arc<AtomicBool>,
     dcd_hold_ms: f64,
 ) {
@@ -1003,11 +1003,11 @@ pub fn run_reader(
     let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
     let mut dcd_tracker = crate::dcd::DcdTracker::new(dcd_hold_ms, sr);
 
-    let buf_size = CHUNK_SIZE * audio_channels as usize;
+    let buf_size = CHUNK_SIZE * hw_channels as usize;
     let mut audio_buf = vec![0.0f32; buf_size];
 
     // Mono extraction buffer for SignalMeter (channel 0 only).
-    let mut mono_buf = if audio_channels > 1 {
+    let mut mono_buf = if hw_channels > 1 {
         Some(vec![0.0f32; CHUNK_SIZE])
     } else {
         None
@@ -1027,15 +1027,15 @@ pub fn run_reader(
 
         // Signal meter + DCD: always feed mono (channel 0).
         let meter_samples = if let Some(ref mut mono) = mono_buf {
-            let mono_len = n / audio_channels as usize;
+            let mono_len = n / hw_channels as usize;
             for i in 0..mono_len {
-                mono[i] = samples[i * audio_channels as usize];
+                mono[i] = samples[i * hw_channels as usize];
             }
             &mono[..mono_len]
         } else {
             samples
         };
-        let dcd_edge = signal_meter.process_with_dcd(meter_samples, &mut dcd_tracker);
+        let dcd_edge = signal_meter.process_with_dcd(meter_samples, Some(&mut dcd_tracker));
 
         // Update telemetry (single writer — no race).
         let snapshot = signal_meter.snapshot();
@@ -1052,11 +1052,8 @@ pub fn run_reader(
         if let Some(carrier_detected) = dcd_edge {
             dcd_active.store(carrier_detected, Ordering::Relaxed);
             let timestamp_ns = start_time.elapsed().as_nanos() as i64;
-            let snr_db = if snapshot.noise_rms > 0.0 {
-                20.0 * (snapshot.signal_rms / snapshot.noise_rms).log10()
-            } else {
-                0.0
-            };
+            // SNR from telemetry (just written with same snapshot values).
+            let snr_db = shared_telemetry.lock().unwrap().snr_db();
             let _ = dcd_tx.send(crate::proto::DcdEvent {
                 channel: channel_id.clone(),
                 carrier_detected,

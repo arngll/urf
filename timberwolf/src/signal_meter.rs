@@ -26,6 +26,10 @@ pub struct SignalMeter {
     noise_alpha: f64,
     /// Threshold above noise floor to declare "signal present" (linear ratio).
     squelch_ratio: f64,
+    /// Precomputed: noise floor rise coefficient (`noise_alpha * 0.01`).
+    noise_rise_alpha: f64,
+    /// Precomputed: occupancy EWA coefficient (`noise_alpha * 2.0`).
+    occ_alpha: f64,
 }
 
 /// Signal meter snapshot for telemetry.
@@ -40,69 +44,39 @@ impl SignalMeter {
     /// Create a signal meter for the given sample rate.
     pub fn new(sample_rate: f32) -> Self {
         let sr = sample_rate as f64;
+        let noise_alpha = 1.0 / (0.5 * sr);
         Self {
             envelope: 0.0,
             noise_floor: 0.0, // start at zero, rises to ambient
             occupancy: 0.0,
-            // Attack: ~1ms, release: ~50ms.
             attack: 1.0 / (0.001 * sr),
             release: 1.0 / (0.05 * sr),
-            // Noise floor: ~500ms time constant.
-            noise_alpha: 1.0 / (0.5 * sr),
-            // Signal present when envelope > 6x noise floor.
+            noise_alpha,
             squelch_ratio: 6.0,
+            // Precomputed constants derived from noise_alpha.
+            noise_rise_alpha: noise_alpha * 0.01,
+            occ_alpha: noise_alpha * 2.0,
         }
     }
 
     /// Process a chunk of audio samples.
     pub fn process(&mut self, samples: &[f32]) {
-        for &s in samples {
-            let abs = (s as f64).abs();
-
-            // Envelope follower.
-            let coeff = if abs > self.envelope {
-                self.attack
-            } else {
-                self.release
-            };
-            self.envelope += coeff * (abs - self.envelope);
-
-            // Noise floor: track minimum of envelope (slow descent only).
-            if self.envelope < self.noise_floor {
-                self.noise_floor += self.noise_alpha * (self.envelope - self.noise_floor);
-            } else {
-                // Very slowly let noise floor rise if envelope stays above it
-                // (prevents noise floor from getting stuck at zero).
-                self.noise_floor += (self.noise_alpha * 0.01) * (self.envelope - self.noise_floor);
-            }
-
-            // Occupancy: is signal present?
-            // Use a minimum noise floor to avoid division-by-zero-ish thresholds.
-            let effective_noise = self.noise_floor.max(1e-6);
-            let threshold = effective_noise * self.squelch_ratio;
-            let signal_present = if self.envelope > threshold { 1.0 } else { 0.0 };
-            // Exponential moving average with ~250ms time constant.
-            let occ_alpha = self.noise_alpha * 2.0;
-            self.occupancy += occ_alpha * (signal_present - self.occupancy);
-        }
+        self.process_with_dcd(samples, None);
     }
 
-    /// Process audio and drive a DCD tracker.
+    /// Process audio and optionally drive a DCD tracker.
     ///
-    /// Identical to [`process`] but additionally feeds each sample's
-    /// squelch decision to `dcd`.  Returns the first DCD edge in this
-    /// chunk, if any.
+    /// Returns the first DCD edge in this chunk, if any.
     pub fn process_with_dcd(
         &mut self,
         samples: &[f32],
-        dcd: &mut crate::dcd::DcdTracker,
+        mut dcd: Option<&mut crate::dcd::DcdTracker>,
     ) -> Option<bool> {
         let mut first_edge: Option<bool> = None;
 
         for &s in samples {
             let abs = (s as f64).abs();
 
-            // Envelope follower.
             let coeff = if abs > self.envelope {
                 self.attack
             } else {
@@ -110,24 +84,23 @@ impl SignalMeter {
             };
             self.envelope += coeff * (abs - self.envelope);
 
-            // Noise floor.
             if self.envelope < self.noise_floor {
                 self.noise_floor += self.noise_alpha * (self.envelope - self.noise_floor);
             } else {
-                self.noise_floor += (self.noise_alpha * 0.01) * (self.envelope - self.noise_floor);
+                // Very slowly let noise floor rise if envelope stays above it
+                // (prevents noise floor from getting stuck at zero).
+                self.noise_floor += self.noise_rise_alpha * (self.envelope - self.noise_floor);
             }
 
-            // Squelch decision.
             let effective_noise = self.noise_floor.max(1e-6);
             let threshold = effective_noise * self.squelch_ratio;
             let signal_present = self.envelope > threshold;
 
-            // Occupancy EWA.
-            let occ_alpha = self.noise_alpha * 2.0;
-            self.occupancy += occ_alpha * (if signal_present { 1.0 } else { 0.0 } - self.occupancy);
+            self.occupancy +=
+                self.occ_alpha * (if signal_present { 1.0 } else { 0.0 } - self.occupancy);
 
-            // DCD tracker.
-            if let Some(edge) = dcd.update(signal_present)
+            if let Some(ref mut tracker) = dcd
+                && let Some(edge) = tracker.update(signal_present)
                 && first_edge.is_none()
             {
                 first_edge = Some(edge);
@@ -241,13 +214,13 @@ mod tests {
         // Settle with silence — envelope stays near 0, below the 1e-6
         // minimum noise floor, so squelch stays closed.
         let silence = vec![0.0f32; 48000 * 2];
-        meter.process_with_dcd(&silence, &mut dcd);
+        meter.process_with_dcd(&silence, Some(&mut dcd));
 
         assert!(!dcd.is_active(), "DCD should be idle after silence");
 
         // 100ms tone burst — should assert DCD.
         let burst = tone(1000.0, 0.5, sr, (sr * 0.1) as usize);
-        let edge = meter.process_with_dcd(&burst, &mut dcd);
+        let edge = meter.process_with_dcd(&burst, Some(&mut dcd));
 
         assert_eq!(edge, Some(true), "DCD should assert on tone onset");
         assert!(dcd.is_active());
@@ -263,17 +236,17 @@ mod tests {
 
         // Settle with silence.
         let silence = vec![0.0f32; 48000 * 2];
-        meter.process_with_dcd(&silence, &mut dcd);
+        meter.process_with_dcd(&silence, Some(&mut dcd));
 
         // 1s sustained tone.
         let signal = tone(1000.0, 0.5, sr, 48000);
-        meter.process_with_dcd(&signal, &mut dcd);
+        meter.process_with_dcd(&signal, Some(&mut dcd));
         assert!(dcd.is_active());
 
         // Silence — must feed enough to expire hold.
         // 50ms hold = 2400 samples. Feed 200ms to be safe.
         let silence = vec![0.0f32; (sr * 0.2) as usize];
-        let edge = meter.process_with_dcd(&silence, &mut dcd);
+        let edge = meter.process_with_dcd(&silence, Some(&mut dcd));
 
         assert_eq!(edge, Some(false), "DCD should deassert after silence");
         assert!(!dcd.is_active());
@@ -289,20 +262,20 @@ mod tests {
 
         // Settle with silence.
         let silence = vec![0.0f32; 48000 * 2];
-        meter.process_with_dcd(&silence, &mut dcd);
+        meter.process_with_dcd(&silence, Some(&mut dcd));
         let signal = tone(1000.0, 0.5, sr, 48000);
-        meter.process_with_dcd(&signal, &mut dcd);
+        meter.process_with_dcd(&signal, Some(&mut dcd));
         assert!(dcd.is_active());
 
         // 10ms silence gap (< 50ms hold) — DCD should stay active.
         let gap = vec![0.0f32; (sr * 0.01) as usize];
-        let edge = meter.process_with_dcd(&gap, &mut dcd);
+        let edge = meter.process_with_dcd(&gap, Some(&mut dcd));
         assert_eq!(edge, None, "DCD should hold through brief gap");
         assert!(dcd.is_active());
 
         // Signal returns.
         let signal2 = tone(1000.0, 0.5, sr, 48000);
-        meter.process_with_dcd(&signal2, &mut dcd);
+        meter.process_with_dcd(&signal2, Some(&mut dcd));
         assert!(dcd.is_active());
     }
 
