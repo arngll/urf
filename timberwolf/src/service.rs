@@ -144,6 +144,22 @@ impl Modem for ModemService {
         Ok(Response::new(proto::ChannelStatsResponse { channels }))
     }
 
+    type WatchDcdStream = Pin<Box<dyn Stream<Item = Result<proto::DcdEvent, Status>> + Send>>;
+
+    async fn watch_dcd(
+        &self,
+        _req: Request<proto::DcdRequest>,
+    ) -> Result<Response<Self::WatchDcdStream>, Status> {
+        Err(Status::unimplemented("WatchDcd not yet wired"))
+    }
+
+    async fn get_dcd(
+        &self,
+        _req: Request<proto::DcdRequest>,
+    ) -> Result<Response<proto::DcdEvent>, Status> {
+        Err(Status::unimplemented("GetDcd not yet wired"))
+    }
+
     async fn list_channels(
         &self,
         _req: Request<proto::ListChannelsRequest>,
@@ -207,6 +223,7 @@ fn build_channel_stats(
         collisions: t.collisions,
         uptime_ns: t.uptime_ns(),
         ptt_active,
+        dcd_active: false,
     }
 }
 
