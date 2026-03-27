@@ -6,6 +6,7 @@
 
 mod collision;
 mod config;
+pub(crate) mod dcd;
 mod metrics;
 mod processing;
 mod ptt;
