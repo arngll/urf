@@ -7,6 +7,8 @@
 pub mod digipeat;
 pub mod frame;
 pub mod link;
+#[allow(dead_code)] // Wired into Connected in upcoming commit.
+pub(crate) mod outbox;
 pub(crate) mod recv_window;
 pub mod state;
 pub mod timer;
