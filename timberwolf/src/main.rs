@@ -33,6 +33,28 @@ pub mod proto {
     tonic::include_proto!("modem");
 }
 
+impl From<config::Modulation> for proto::Modulation {
+    fn from(m: config::Modulation) -> Self {
+        match m {
+            config::Modulation::Afsk1200 => Self::Afsk1200,
+            config::Modulation::G3ruh9600 => Self::G3ruh9600,
+            config::Modulation::Qpsk => Self::Qpsk,
+            config::Modulation::Oqpsk => Self::Oqpsk,
+        }
+    }
+}
+
+impl From<config::Framing> for proto::Framing {
+    fn from(f: config::Framing) -> Self {
+        match f {
+            config::Framing::Hdlc => Self::Hdlc,
+            config::Framing::Fx25 => Self::Fx25,
+            config::Framing::Il2p => Self::Il2p,
+            config::Framing::Ieee802154 => Self::Ieee802154,
+        }
+    }
+}
+
 /// Per-channel shared state accessible by the gRPC service.
 pub struct ChannelHandle {
     pub config: config::ChannelConfig,

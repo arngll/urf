@@ -203,12 +203,12 @@ impl Modem for ModemService {
                     modulations: ch
                         .modulations
                         .iter()
-                        .map(|m| proto_modulation(m.modulation_type()).into())
+                        .map(|m| i32::from(proto::Modulation::from(m.modulation_type())))
                         .collect(),
                     framing: ch
                         .framings
                         .iter()
-                        .map(|&f| proto_framing(f).into())
+                        .map(|&f| i32::from(proto::Framing::from(f)))
                         .collect(),
                 }
             })
@@ -242,8 +242,8 @@ fn build_channel_stats(
         .frame_counts
         .iter()
         .map(|(key, count)| proto::FrameCount {
-            framing: proto_framing(key.framing).into(),
-            modulation: proto_modulation(key.modulation).into(),
+            framing: i32::from(proto::Framing::from(key.framing)),
+            modulation: i32::from(proto::Modulation::from(key.modulation)),
             decoded: count.decoded,
             failed: count.failed,
         })
@@ -265,24 +265,6 @@ fn build_channel_stats(
         uptime_ns: t.uptime_ns(),
         ptt_active,
         dcd_active,
-    }
-}
-
-fn proto_modulation(m: config::Modulation) -> proto::Modulation {
-    match m {
-        config::Modulation::Afsk1200 => proto::Modulation::Afsk1200,
-        config::Modulation::G3ruh9600 => proto::Modulation::G3ruh9600,
-        config::Modulation::Qpsk => proto::Modulation::Qpsk,
-        config::Modulation::Oqpsk => proto::Modulation::Oqpsk,
-    }
-}
-
-fn proto_framing(f: config::Framing) -> proto::Framing {
-    match f {
-        config::Framing::Hdlc => proto::Framing::Hdlc,
-        config::Framing::Fx25 => proto::Framing::Fx25,
-        config::Framing::Il2p => proto::Framing::Il2p,
-        config::Framing::Ieee802154 => proto::Framing::Ieee802154,
     }
 }
 

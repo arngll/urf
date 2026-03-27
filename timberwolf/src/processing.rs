@@ -83,16 +83,6 @@ use crate::telemetry::ChannelTelemetry;
 const CHUNK_SIZE: usize = 1024;
 const HDLC_BUF_SIZE: usize = 4096;
 
-/// Map config modulation to proto modulation.
-fn proto_modulation(m: config::Modulation) -> proto::Modulation {
-    match m {
-        config::Modulation::Afsk1200 => proto::Modulation::Afsk1200,
-        config::Modulation::G3ruh9600 => proto::Modulation::G3ruh9600,
-        config::Modulation::Qpsk => proto::Modulation::Qpsk,
-        config::Modulation::Oqpsk => proto::Modulation::Oqpsk,
-    }
-}
-
 /// Build the standard AFSK diversity path specs for a given sample rate.
 ///
 /// Six paths across two conditioning groups (flat, de-emphasized),
@@ -692,7 +682,7 @@ fn run_psk(
         .rrc_alpha(psk_config.rrc_alpha)
         .build();
 
-    let proto_mod = proto_modulation(mod_type);
+    let proto_mod: proto::Modulation = mod_type.into();
 
     // L2 decoders (single path for PSK).
     let mut pd = PathDecoders::new(&framings);
