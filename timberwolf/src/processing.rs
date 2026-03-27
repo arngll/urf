@@ -310,6 +310,8 @@ fn run_afsk_pipeline(
     let mut recent_frames = RecentFrames::new(1000);
     let mut last_frame_ns: i64 = 0;
     let mut collision_det = CollisionDetector::new(50);
+    let mut pending_frames: Vec<(config::Framing, config::Modulation, usize)> = Vec::new();
+    let mut pending_failures: Vec<(config::Framing, config::Modulation)> = Vec::new();
 
     loop {
         if shutdown.load(Ordering::Relaxed) {
@@ -331,8 +333,8 @@ fn run_afsk_pipeline(
 
         let timestamp_ns = start_time.elapsed().as_nanos() as i64;
 
-        let mut pending_frames: Vec<(config::Framing, config::Modulation, usize)> = Vec::new();
-        let mut pending_failures: Vec<(config::Framing, config::Modulation)> = Vec::new();
+        pending_frames.clear();
+        pending_failures.clear();
 
         for (path_idx, syms) in path_syms.iter().enumerate() {
             let pd = &mut paths[path_idx];
@@ -478,6 +480,8 @@ fn run_g3ruh(
     let mut recent_frames = RecentFrames::new(1000);
     let mut last_frame_ns: i64 = 0;
     let mut collision_det = CollisionDetector::new(50);
+    let mut pending_frames: Vec<(config::Framing, config::Modulation, usize)> = Vec::new();
+    let mut pending_failures: Vec<(config::Framing, config::Modulation)> = Vec::new();
 
     loop {
         if shutdown.load(Ordering::Relaxed) {
@@ -499,8 +503,8 @@ fn run_g3ruh(
 
         let timestamp_ns = start_time.elapsed().as_nanos() as i64;
 
-        let mut pending_frames: Vec<(config::Framing, config::Modulation, usize)> = Vec::new();
-        let mut pending_failures: Vec<(config::Framing, config::Modulation)> = Vec::new();
+        pending_frames.clear();
+        pending_failures.clear();
 
         for sym in symbols {
             let descrambled = descrambler.descramble_bit(sym);
@@ -701,6 +705,8 @@ fn run_psk(
         None
     };
     let mut chip_buf: Vec<f32> = Vec::new(); // soft chips for DSSS
+    let mut pending_frames: Vec<(config::Framing, config::Modulation, usize)> = Vec::new();
+    let mut pending_failures: Vec<(config::Framing, config::Modulation)> = Vec::new();
 
     // FEC decoder (if configured).
     let mut fec_decoder: Option<ViterbiDecoder> = match psk_config.fec {
@@ -764,8 +770,8 @@ fn run_psk(
             }
         };
 
-        let mut pending_frames: Vec<(config::Framing, config::Modulation, usize)> = Vec::new();
-        let mut pending_failures: Vec<(config::Framing, config::Modulation)> = Vec::new();
+        pending_frames.clear();
+        pending_failures.clear();
 
         // Feed decoded bits to L2 decoders.
         for bit in &decoded_bits {
