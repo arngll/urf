@@ -245,34 +245,89 @@ async fn main() -> Result<()> {
                 config: ch.clone(),
                 telemetry: telem.clone(),
                 ptt_active,
-                dcd_active,
-                dcd_tx,
+                dcd_active: dcd_active.clone(),
+                dcd_tx: dcd_tx.clone(),
                 tx_sender: tx_send,
             },
         );
 
-        // Per-modulation RX threads.
-        for modulation in &ch.modulations {
-            // PSK direct baseband needs stereo (I/Q on two channels).
-            let audio_channels = match modulation {
+        // Determine widest audio channel count needed by any modulation.
+        let audio_channels: u16 = ch
+            .modulations
+            .iter()
+            .map(|m| match m {
                 config::ModulationConfig::Qpsk(p) | config::ModulationConfig::Oqpsk(p)
                     if matches!(p.baseband, config::BasebandMode::Direct) =>
                 {
                     2
                 }
                 _ => 1,
-            };
+            })
+            .max()
+            .unwrap_or(1);
 
-            let audio_in = backend
-                .open_input(
-                    &ch.device,
-                    &StreamConfig {
-                        sample_rate: ch.sample_rate,
-                        channels: audio_channels,
-                    },
-                )
-                .map_err(|e| anyhow::anyhow!("channel '{}': {}", ch.id, e))?;
+        // Single audio input per channel.
+        let audio_in = backend
+            .open_input(
+                &ch.device,
+                &StreamConfig {
+                    sample_rate: ch.sample_rate,
+                    channels: audio_channels,
+                },
+            )
+            .map_err(|e| anyhow::anyhow!("channel '{}': {}", ch.id, e))?;
 
+        // Per-modulation fan-out channels.
+        let mut audio_txs = Vec::new();
+        let mut audio_rxs = Vec::new();
+        for _ in &ch.modulations {
+            let (tx, rx) = crossbeam_channel::bounded::<std::sync::Arc<[f32]>>(4);
+            audio_txs.push(tx);
+            audio_rxs.push(rx);
+        }
+
+        // DCD hold time: from config or derived from fastest baud rate.
+        let dcd_hold_ms = ch
+            .modulations
+            .iter()
+            .map(|m| match m {
+                config::ModulationConfig::Afsk1200(_) => 50.0,
+                config::ModulationConfig::G3ruh9600 => 10.0,
+                config::ModulationConfig::Qpsk(_) | config::ModulationConfig::Oqpsk(_) => 20.0,
+            })
+            .fold(f64::INFINITY, f64::min);
+
+        // Spawn reader thread (one per channel).
+        {
+            let channel_id = ch.id.clone();
+            let telem = telem.clone();
+            let dcd_active = dcd_active.clone();
+            let dcd_tx = dcd_tx.clone();
+            let shutdown = shutdown_flag.clone();
+            let sample_rate = ch.sample_rate;
+
+            let handle = std::thread::Builder::new()
+                .name(format!("{}-reader", ch.id))
+                .spawn(move || {
+                    processing::run_reader(
+                        channel_id,
+                        sample_rate,
+                        audio_in,
+                        telem,
+                        dcd_active,
+                        dcd_tx,
+                        audio_txs,
+                        audio_channels,
+                        shutdown,
+                        dcd_hold_ms,
+                    );
+                })
+                .with_context(|| format!("spawning reader for channel '{}'", ch.id))?;
+            thread_handles.push(handle);
+        }
+
+        // Spawn per-modulation demod threads.
+        for (modulation, audio_rx) in ch.modulations.iter().zip(audio_rxs) {
             let channel_id = ch.id.clone();
             let modulation = modulation.clone();
             let framings = ch.framings.clone();
@@ -285,7 +340,7 @@ async fn main() -> Result<()> {
                 channel = %ch.id,
                 modulation = ?modulation,
                 framings = ?framings,
-                "starting processing thread",
+                "starting demod thread",
             );
 
             let handle = std::thread::Builder::new()
@@ -296,13 +351,13 @@ async fn main() -> Result<()> {
                         modulation,
                         framings,
                         sample_rate,
-                        audio_in,
+                        audio_rx,
                         frame_broadcast,
                         telem,
                         shutdown,
                     );
                 })
-                .with_context(|| format!("spawning thread for channel '{}'", ch.id))?;
+                .with_context(|| format!("spawning demod for channel '{}'", ch.id))?;
             thread_handles.push(handle);
         }
     }

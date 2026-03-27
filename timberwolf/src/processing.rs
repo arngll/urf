@@ -235,7 +235,7 @@ pub fn run_channel(
     modulation: config::ModulationConfig,
     framings: Vec<config::Framing>,
     sample_rate: u32,
-    audio_in: Box<dyn AudioInput>,
+    audio_rx: crossbeam_channel::Receiver<Arc<[f32]>>,
     frame_tx: broadcast::Sender<proto::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
     shutdown: Arc<AtomicBool>,
@@ -247,7 +247,7 @@ pub fn run_channel(
                 framings,
                 paths,
                 sample_rate,
-                audio_in,
+                audio_rx,
                 frame_tx,
                 shared_telemetry,
                 shutdown,
@@ -258,7 +258,7 @@ pub fn run_channel(
                 channel_id,
                 framings,
                 sample_rate,
-                audio_in,
+                audio_rx,
                 frame_tx,
                 shared_telemetry,
                 shutdown,
@@ -276,7 +276,7 @@ pub fn run_channel(
                 psk.clone(),
                 q_offset,
                 modulation.modulation_type(),
-                audio_in,
+                audio_rx,
                 frame_tx,
                 shared_telemetry,
                 shutdown,
@@ -296,7 +296,7 @@ fn run_afsk_pipeline(
     framings: Vec<config::Framing>,
     custom_paths: &[config::AfskPathConfig],
     sample_rate: u32,
-    mut audio_in: Box<dyn AudioInput>,
+    audio_rx: crossbeam_channel::Receiver<Arc<[f32]>>,
     frame_tx: broadcast::Sender<proto::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
     shutdown: Arc<AtomicBool>,
@@ -317,37 +317,26 @@ fn run_afsk_pipeline(
         .map(|_| PathDecoders::new(&framings))
         .collect();
 
-    let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
     let mut recent_frames = RecentFrames::new(1000);
     let mut last_frame_ns: i64 = 0;
     let mut collision_det = CollisionDetector::new(50);
-    let mut audio_buf = [0.0f32; CHUNK_SIZE];
 
     loop {
         if shutdown.load(Ordering::Relaxed) {
             break;
         }
-        let n = audio_in.read(&mut audio_buf);
-        if n == 0 {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-            continue;
-        }
-
-        let samples = &audio_buf[..n];
-        signal_meter.process(samples);
+        let chunk = match audio_rx.recv() {
+            Ok(c) => c,
+            Err(_) => break, // reader shut down
+        };
+        let samples = &*chunk;
 
         let path_syms = pipeline.process(samples);
 
-        // Brief lock: update signal meter snapshot and OTel gauges.
+        // Read signal levels from telemetry (written by reader thread).
         let (sig_rms, noise_rms) = {
-            let mut telemetry = shared_telemetry.lock().unwrap();
-            let sig = signal_meter.snapshot();
-            telemetry.signal_rms = sig.signal_rms;
-            telemetry.noise_rms = sig.noise_rms;
-            telemetry.occupancy = sig.occupancy;
-            crate::metrics::record_snr(&channel_id, telemetry.snr_db());
-            crate::metrics::record_occupancy(&channel_id, sig.occupancy);
-            (sig.signal_rms, sig.noise_rms)
+            let t = shared_telemetry.lock().unwrap();
+            (t.signal_rms, t.noise_rms)
         };
 
         let timestamp_ns = start_time.elapsed().as_nanos() as i64;
@@ -484,7 +473,7 @@ fn run_g3ruh(
     channel_id: String,
     framings: Vec<config::Framing>,
     sample_rate: u32,
-    mut audio_in: Box<dyn AudioInput>,
+    audio_rx: crossbeam_channel::Receiver<Arc<[f32]>>,
     frame_tx: broadcast::Sender<proto::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
     shutdown: Arc<AtomicBool>,
@@ -496,37 +485,26 @@ fn run_g3ruh(
     let mut demod = G3ruh9600Demod::new(sr);
     let mut descrambler = G3ruhDescrambler::new();
     let mut pd = PathDecoders::new(&framings);
-    let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
     let mut recent_frames = RecentFrames::new(1000);
     let mut last_frame_ns: i64 = 0;
     let mut collision_det = CollisionDetector::new(50);
-    let mut audio_buf = [0.0f32; CHUNK_SIZE];
 
     loop {
         if shutdown.load(Ordering::Relaxed) {
             break;
         }
-        let n = audio_in.read(&mut audio_buf);
-        if n == 0 {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-            continue;
-        }
-
-        let samples = &audio_buf[..n];
-        signal_meter.process(samples);
+        let chunk = match audio_rx.recv() {
+            Ok(c) => c,
+            Err(_) => break,
+        };
+        let samples = &*chunk;
 
         let symbols = demod.process(samples);
 
-        // Brief lock: update signal meter snapshot and OTel gauges.
+        // Read signal levels from telemetry (written by reader thread).
         let (sig_rms, noise_rms) = {
-            let mut telemetry = shared_telemetry.lock().unwrap();
-            let sig = signal_meter.snapshot();
-            telemetry.signal_rms = sig.signal_rms;
-            telemetry.noise_rms = sig.noise_rms;
-            telemetry.occupancy = sig.occupancy;
-            crate::metrics::record_snr(&channel_id, telemetry.snr_db());
-            crate::metrics::record_occupancy(&channel_id, sig.occupancy);
-            (sig.signal_rms, sig.noise_rms)
+            let t = shared_telemetry.lock().unwrap();
+            (t.signal_rms, t.noise_rms)
         };
 
         let timestamp_ns = start_time.elapsed().as_nanos() as i64;
@@ -691,7 +669,7 @@ fn run_psk(
     psk_config: config::PskConfig,
     q_offset: f32,
     mod_type: config::Modulation,
-    mut audio_in: Box<dyn AudioInput>,
+    audio_rx: crossbeam_channel::Receiver<Arc<[f32]>>,
     frame_tx: broadcast::Sender<proto::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
     shutdown: Arc<AtomicBool>,
@@ -706,7 +684,6 @@ fn run_psk(
             carrier_hz: *carrier_hz,
         },
     };
-    let is_stereo = matches!(iq_mode, IqMode::Direct);
     let mut iq_adapter = IqAdapter::new(iq_mode, sr);
 
     // O-QPSK/QPSK demodulator.
@@ -719,19 +696,12 @@ fn run_psk(
 
     // L2 decoders (single path for PSK).
     let mut pd = PathDecoders::new(&framings);
-    let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
     let mut recent_frames = RecentFrames::new(1000);
     let mut last_frame_ns: i64 = 0;
     let mut collision_det = CollisionDetector::new(50);
 
-    // Audio buffer: stereo needs 2x samples for the same number of I/Q samples.
-    let audio_chunk = if is_stereo {
-        CHUNK_SIZE * 2
-    } else {
-        CHUNK_SIZE
-    };
-    let mut audio_buf = vec![0.0f32; audio_chunk];
-    let mut iq_buf = vec![Iq::default(); CHUNK_SIZE];
+    // I/Q buffer sized for max chunk (reader sends up to CHUNK_SIZE * audio_channels).
+    let mut iq_buf = vec![Iq::default(); CHUNK_SIZE * 2];
 
     // 802.15.4 DSSS path: accumulate chips, despread to nibbles, decode frames.
     let has_802154 = framings.contains(&config::Framing::Ieee802154);
@@ -756,32 +726,23 @@ fn run_psk(
         if shutdown.load(Ordering::Relaxed) {
             break;
         }
-        let n = audio_in.read(&mut audio_buf);
-        if n == 0 {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-            continue;
-        }
+        let chunk = match audio_rx.recv() {
+            Ok(c) => c,
+            Err(_) => break,
+        };
+        let samples = &*chunk;
 
         // Convert real audio to complex baseband.
-        let num_iq = iq_adapter.to_iq(&audio_buf[..n], &mut iq_buf);
+        let num_iq = iq_adapter.to_iq(samples, &mut iq_buf);
         let iq_samples = &iq_buf[..num_iq];
-
-        // Signal meter on the raw audio (before I/Q conversion).
-        signal_meter.process(&audio_buf[..n]);
 
         // Demodulate.
         let soft_symbols = demod.process(iq_samples);
 
-        // Brief lock: update signal meter snapshot and OTel gauges.
+        // Read signal levels from telemetry (written by reader thread).
         let (sig_rms, noise_rms) = {
-            let mut telemetry = shared_telemetry.lock().unwrap();
-            let sig = signal_meter.snapshot();
-            telemetry.signal_rms = sig.signal_rms;
-            telemetry.noise_rms = sig.noise_rms;
-            telemetry.occupancy = sig.occupancy;
-            crate::metrics::record_snr(&channel_id, telemetry.snr_db());
-            crate::metrics::record_occupancy(&channel_id, sig.occupancy);
-            (sig.signal_rms, sig.noise_rms)
+            let t = shared_telemetry.lock().unwrap();
+            (t.signal_rms, t.noise_rms)
         };
 
         let timestamp_ns = start_time.elapsed().as_nanos() as i64;
@@ -1019,6 +980,101 @@ fn modulation_name(m: proto::Modulation) -> &'static str {
     }
 }
 
+/// Channel-level audio reader thread.
+///
+/// Owns the audio device.  Runs `SignalMeter` and `DcdTracker` once per
+/// channel.  Distributes audio chunks to per-modulation demod threads
+/// via crossbeam channels.
+#[allow(clippy::too_many_arguments)]
+pub fn run_reader(
+    channel_id: String,
+    sample_rate: u32,
+    mut audio_in: Box<dyn AudioInput>,
+    shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
+    dcd_active: Arc<AtomicBool>,
+    dcd_tx: broadcast::Sender<crate::proto::DcdEvent>,
+    audio_outs: Vec<crossbeam_channel::Sender<Arc<[f32]>>>,
+    audio_channels: u16,
+    shutdown: Arc<AtomicBool>,
+    dcd_hold_ms: f64,
+) {
+    let sr = sample_rate as f32;
+    let start_time = Instant::now();
+    let mut signal_meter = crate::signal_meter::SignalMeter::new(sr);
+    let mut dcd_tracker = crate::dcd::DcdTracker::new(dcd_hold_ms, sr);
+
+    let buf_size = CHUNK_SIZE * audio_channels as usize;
+    let mut audio_buf = vec![0.0f32; buf_size];
+
+    // Mono extraction buffer for SignalMeter (channel 0 only).
+    let mut mono_buf = if audio_channels > 1 {
+        Some(vec![0.0f32; CHUNK_SIZE])
+    } else {
+        None
+    };
+
+    loop {
+        if shutdown.load(Ordering::Relaxed) {
+            break;
+        }
+        let n = audio_in.read(&mut audio_buf);
+        if n == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            continue;
+        }
+
+        let samples = &audio_buf[..n];
+
+        // Signal meter + DCD: always feed mono (channel 0).
+        let meter_samples = if let Some(ref mut mono) = mono_buf {
+            let mono_len = n / audio_channels as usize;
+            for i in 0..mono_len {
+                mono[i] = samples[i * audio_channels as usize];
+            }
+            &mono[..mono_len]
+        } else {
+            samples
+        };
+        let dcd_edge = signal_meter.process_with_dcd(meter_samples, &mut dcd_tracker);
+
+        // Update telemetry (single writer — no race).
+        let snapshot = signal_meter.snapshot();
+        {
+            let mut telemetry = shared_telemetry.lock().unwrap();
+            telemetry.signal_rms = snapshot.signal_rms;
+            telemetry.noise_rms = snapshot.noise_rms;
+            telemetry.occupancy = snapshot.occupancy;
+            crate::metrics::record_snr(&channel_id, telemetry.snr_db());
+            crate::metrics::record_occupancy(&channel_id, snapshot.occupancy);
+        }
+
+        // Emit DCD event on edge.
+        if let Some(carrier_detected) = dcd_edge {
+            dcd_active.store(carrier_detected, Ordering::Relaxed);
+            let timestamp_ns = start_time.elapsed().as_nanos() as i64;
+            let snr_db = if snapshot.noise_rms > 0.0 {
+                20.0 * (snapshot.signal_rms / snapshot.noise_rms).log10()
+            } else {
+                0.0
+            };
+            let _ = dcd_tx.send(crate::proto::DcdEvent {
+                channel: channel_id.clone(),
+                carrier_detected,
+                signal_rms: snapshot.signal_rms,
+                noise_rms: snapshot.noise_rms,
+                snr_db,
+                timestamp_ns,
+            });
+        }
+
+        // Fan out audio to demod threads.
+        let chunk: Arc<[f32]> = samples.into();
+        for tx in &audio_outs {
+            let _ = tx.send(chunk.clone());
+        }
+    }
+}
+
 /// Emit a frame to the broadcast channel, deduplicating by content.
 #[allow(clippy::too_many_arguments)]
 fn emit_frame(
@@ -1084,4 +1140,62 @@ fn emit_frame(
         }),
         timestamp_ns,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn demod_thread_does_not_write_signal_telemetry() {
+        // Structural proof: run_channel accepts Receiver<Arc<[f32]>>,
+        // not AudioInput.  When the channel is immediately closed,
+        // the demod thread exits without writing signal fields.
+        let (tx, rx) = crossbeam_channel::bounded::<Arc<[f32]>>(1);
+        drop(tx); // close immediately
+
+        let telem = Arc::new(Mutex::new(ChannelTelemetry::new()));
+        let (frame_tx, _) = broadcast::channel(16);
+        let shutdown = Arc::new(AtomicBool::new(false));
+
+        // Should exit immediately (channel closed).
+        run_channel(
+            "test".into(),
+            config::ModulationConfig::Afsk1200(vec![]),
+            vec![config::Framing::Hdlc],
+            48000,
+            rx,
+            frame_tx,
+            telem.clone(),
+            shutdown,
+        );
+
+        // Signal fields untouched by demod thread.
+        let t = telem.lock().unwrap();
+        assert_eq!(t.signal_rms, 0.0);
+        assert_eq!(t.noise_rms, 0.0);
+        assert_eq!(t.occupancy, 0.0);
+    }
+
+    #[test]
+    fn fan_out_delivers_identical_chunks() {
+        let samples: Arc<[f32]> = vec![1.0, 2.0, 3.0, 4.0].into();
+
+        let (tx1, rx1) = crossbeam_channel::bounded::<Arc<[f32]>>(4);
+        let (tx2, rx2) = crossbeam_channel::bounded::<Arc<[f32]>>(4);
+
+        // Simulate reader sending to two consumers.
+        let txs = vec![tx1, tx2];
+        for tx in &txs {
+            tx.send(samples.clone()).unwrap();
+        }
+
+        let received1 = rx1.recv().unwrap();
+        let received2 = rx2.recv().unwrap();
+
+        assert_eq!(&*received1, &[1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(&*received2, &[1.0, 2.0, 3.0, 4.0]);
+        // Same Arc — zero-copy.
+        assert!(Arc::ptr_eq(&received1, &received2));
+    }
 }

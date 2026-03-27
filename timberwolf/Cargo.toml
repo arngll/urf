@@ -27,6 +27,7 @@ linux-embedded-hal = "0.4"
 embedded-hal = "1"
 futures = "0.3"
 bytes = "1"
+crossbeam-channel = "0.5"
 kdl = "6"
 
 [build-dependencies]
