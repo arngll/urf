@@ -319,6 +319,7 @@ mod tests {
                     modulations: vec![],
                     framings: vec![],
                     ptt: config::PttConfig::NoOp,
+                    dcd_hold: None,
                 },
                 telemetry: Arc::new(Mutex::new(crate::telemetry::ChannelTelemetry::new())),
                 ptt_active: Arc::new(AtomicBool::new(false)),

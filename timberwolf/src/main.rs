@@ -287,15 +287,18 @@ async fn main() -> Result<()> {
         }
 
         // DCD hold time: from config or derived from fastest baud rate.
-        let dcd_hold_ms = ch
-            .modulations
-            .iter()
-            .map(|m| match m {
-                config::ModulationConfig::Afsk1200(_) => 50.0,
-                config::ModulationConfig::G3ruh9600 => 10.0,
-                config::ModulationConfig::Qpsk(_) | config::ModulationConfig::Oqpsk(_) => 20.0,
-            })
-            .fold(f64::INFINITY, f64::min);
+        let dcd_hold_ms = match ch.dcd_hold {
+            Some(d) => d.as_secs_f64() * 1000.0,
+            None => ch
+                .modulations
+                .iter()
+                .map(|m| match m {
+                    config::ModulationConfig::Afsk1200(_) => 50.0,
+                    config::ModulationConfig::G3ruh9600 => 10.0,
+                    config::ModulationConfig::Qpsk(_) | config::ModulationConfig::Oqpsk(_) => 20.0,
+                })
+                .fold(f64::INFINITY, f64::min),
+        };
 
         // Spawn reader thread (one per channel).
         {

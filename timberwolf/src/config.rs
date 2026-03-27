@@ -70,6 +70,9 @@ pub struct ChannelConfig {
     pub framings: Vec<Framing>,
     /// PTT control method.  Default is NoOp (receive-only).
     pub ptt: PttConfig,
+    /// DCD deassert hold time.  If `None`, derived from the fastest
+    /// modulation's baud rate at channel startup.
+    pub dcd_hold: Option<std::time::Duration>,
 }
 
 /// PTT configuration.
@@ -356,6 +359,18 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
 
         let ptt = parse_ptt(children)?;
 
+        let dcd_hold = match children.get_arg("dcd-hold") {
+            Some(v) => {
+                let s = v
+                    .as_string()
+                    .with_context(|| format!("channel '{}': dcd-hold must be a string", id))?;
+                let dur = humantime::parse_duration(s)
+                    .with_context(|| format!("channel '{}': invalid dcd-hold '{}'", id, s))?;
+                Some(dur)
+            }
+            None => None,
+        };
+
         channels.push(ChannelConfig {
             id,
             device,
@@ -363,6 +378,7 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
             modulations,
             framings,
             ptt,
+            dcd_hold,
         });
     }
 
@@ -1385,5 +1401,58 @@ channel "vhf" {
         let err = DaemonConfig::parse(input).unwrap_err();
         let msg = format!("{:#}", err);
         assert!(msg.contains("paht"), "should mention typo 'paht': {}", msg);
+    }
+
+    #[test]
+    fn dcd_hold_parsed_from_config() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "vhf" {
+    device "hw:1,0"
+    sample-rate 44100
+    dcd-hold "50ms"
+    modulation { afsk1200 }
+    framing "hdlc"
+}
+"#;
+        let cfg = DaemonConfig::parse(input).unwrap();
+        let ch = &cfg.channels[0];
+        let hold = ch.dcd_hold.unwrap();
+        assert_eq!(hold, std::time::Duration::from_millis(50));
+    }
+
+    #[test]
+    fn dcd_hold_defaults_to_none() {
+        let cfg = DaemonConfig::parse(MINIMAL).unwrap();
+        assert!(cfg.channels[0].dcd_hold.is_none());
+    }
+
+    #[test]
+    fn dcd_hold_rejects_invalid() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "vhf" {
+    device "hw:1,0"
+    sample-rate 44100
+    dcd-hold "banana"
+    modulation { afsk1200 }
+    framing "hdlc"
+}
+"#;
+        let err = DaemonConfig::parse(input).unwrap_err();
+        let msg = format!("{:#}", err);
+        assert!(
+            msg.contains("dcd-hold"),
+            "error should mention dcd-hold: {}",
+            msg
+        );
     }
 }

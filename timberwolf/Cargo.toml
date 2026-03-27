@@ -28,6 +28,7 @@ embedded-hal = "1"
 futures = "0.3"
 bytes = "1"
 crossbeam-channel = "0.5"
+humantime = "2"
 kdl = "6"
 
 [build-dependencies]
