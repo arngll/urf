@@ -307,3 +307,8 @@ snapshot, returns a single `DcdEvent`.
 | `src/processing.rs` | Split into reader thread (audio + meter + DCD) and demod threads (pipeline + L2 only) |
 | `src/service.rs` | Add `WatchDcd` and `GetDcd` handlers; update `build_channel_stats` to populate `dcd_active` |
 | `src/telemetry.rs` | No structural change; signal fields now written by reader only |
+| `Cargo.toml` | Add `crossbeam-channel` dependency |
+
+**Deferred:** Optional `dcd_hold_ms` field in KDL channel config.
+Currently derived from the fastest baud rate on the channel.  Config
+override to be added when an operator needs non-default hold times.
