@@ -224,7 +224,7 @@ impl LinkThread {
     fn process_effects(&mut self, effects: Effects) {
         match effects.transmit {
             Transmit::Ready => {
-                for frame in self.link.drain_tx_window() {
+                for frame in self.link.take_tx_frames() {
                     crate::metrics::record_frame_transmitted(&self.port_name);
                     self.switch
                         .transmit_on_port(self.port_id, frame.encode().into());

@@ -55,7 +55,7 @@ enum ProtocolEvent {
     PeerIFrame,
     /// TLA+ PeerLosesFrame: peer skips a sequence number (gap).
     PeerLosesFrame,
-    /// TLA+ SessionConsumes: take_data.
+    /// TLA+ SessionConsumes: take_rx_data.
     SessionConsume,
 }
 
@@ -168,7 +168,7 @@ fn apply_event(
             peer.peer_vs = peer.peer_vs.next();
         }
         ProtocolEvent::SessionConsume => {
-            let _ = conn.take_data(ctx);
+            let _ = conn.take_rx_data(ctx);
         }
     }
 }
@@ -381,9 +381,9 @@ proptest! {
     }
 
     /// BothBusy: receive window full + peer RNR simultaneously.
-    /// take_data must transition BothBusy → TxBusy, not BothBusy → Ready.
+    /// take_rx_data must transition BothBusy → TxBusy, not BothBusy → Ready.
     #[test]
-    fn both_busy_take_data_preserves_tx_busy(
+    fn both_busy_take_rx_data_preserves_tx_busy(
         drain_count in 1u8..4,
     ) {
         let ctx = test_ctx();
@@ -412,10 +412,10 @@ proptest! {
 
         // Consume frames — BothBusy should transition to TxBusy, not Ready.
         for _ in 0..drain_count {
-            let _ = conn.take_data(&ctx);
+            let _ = conn.take_rx_data(&ctx);
             check_all_invariants(&conn, &ctx);
             assert!(conn.flow.tx_busy(),
-                "TxBusy must persist through take_data — only RR clears it");
+                "TxBusy must persist through take_rx_data — only RR clears it");
         }
     }
 
@@ -672,7 +672,7 @@ fn apply_connected_event(
             peer.peer_vs = peer.peer_vs.next();
         }
         LifecycleEvent::SessionConsume => {
-            let _ = conn.take_data(ctx);
+            let _ = conn.take_rx_data(ctx);
         }
         _ => {} // Lifecycle events handled at LinkTestState level.
     }

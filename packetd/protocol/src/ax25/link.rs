@@ -72,10 +72,10 @@ impl fmt::Display for Event {
 
 impl Link {
     /// Drain the transmit window, returning all queued frames.
-    pub fn drain_tx_window(&mut self) -> Vec<Frame> {
+    pub fn take_tx_frames(&mut self) -> Vec<Frame> {
         match self {
-            Link::Connected(c) => c.drain_tx_window(),
-            Link::TimerRecovery(tr) => tr.inner.drain_tx_window(),
+            Link::Connected(c) => c.take_tx_frames(),
+            Link::TimerRecovery(tr) => tr.inner.take_tx_frames(),
             _ => Vec::new(),
         }
     }
@@ -395,7 +395,7 @@ mod tests {
         let (mut link, _effects) =
             link.handle(&mut ctx, Event::DataRequest(Bytes::from_static(b"hello")));
         assert!(matches!(link, Link::Connected(_)));
-        let frames = link.drain_tx_window();
+        let frames = link.take_tx_frames();
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert!(matches!(
@@ -569,7 +569,7 @@ mod tests {
         // T2 expired → sends RR with pending ack.
         let (mut link, _effects) = link.handle(&mut ctx, Event::T2Expired);
         assert!(matches!(link, Link::Connected(_)));
-        let frames = link.drain_tx_window();
+        let frames = link.take_tx_frames();
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert!(matches!(
@@ -591,7 +591,7 @@ mod tests {
         // T3 expired → enters TimerRecovery, RR P=1 enquiry sent.
         let (mut link, effects) = link.handle(&mut ctx, Event::T3Expired);
         assert!(matches!(link, Link::TimerRecovery(_)));
-        let frames = link.drain_tx_window();
+        let frames = link.take_tx_frames();
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert!(matches!(
@@ -661,7 +661,7 @@ mod tests {
             })
         );
         // UA response sent via tx_window.
-        let frames = link.drain_tx_window();
+        let frames = link.take_tx_frames();
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert_eq!(
@@ -807,12 +807,13 @@ mod tests {
         let mut ctx = test_ctx();
         let link = Link::Disconnected(Disconnected);
 
-        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabme_command()));
+        let (mut link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabme_command()));
         assert!(matches!(link, Link::Connected(_)));
-        // UA sent in response to SABME.
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected Send");
-        };
+        // UA sent via tx_window, signalled by Transmit::Ready.
+        assert_eq!(effects.transmit, Transmit::Ready);
+        let frames = link.take_tx_frames();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
         assert_eq!(
             frame.control,
             ControlField::U {

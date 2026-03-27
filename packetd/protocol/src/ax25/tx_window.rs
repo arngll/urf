@@ -21,14 +21,33 @@ pub(crate) struct TransmitWindow {
 }
 
 impl TransmitWindow {
-    /// Create an empty outbox.
+    /// Create an empty transmit window.
     pub(crate) fn new() -> Self {
         Self { frames: Vec::new() }
     }
 
-    /// Push an I-frame.  Removes any queued RR whose N(R) is subsumed
-    /// by this I-frame's piggybacked N(R).
-    pub(crate) fn push_iframe(&mut self, frame: Frame) {
+    /// Push a frame, applying suppression rules based on its control field.
+    ///
+    /// This is the sole entry point — the dispatch is internal so the
+    /// routing logic lives in one place and can't be called wrong.
+    pub(crate) fn push(&mut self, frame: Frame) {
+        use super::frame::{ControlField, SupervisoryKind};
+        match &frame.control {
+            ControlField::I { .. } => self.push_iframe(frame),
+            ControlField::S { kind, .. } => match kind {
+                SupervisoryKind::Rr => self.push_rr(frame),
+                SupervisoryKind::Rej => self.push_rej(frame),
+                SupervisoryKind::Rnr => self.push_rnr(frame),
+                SupervisoryKind::Srej => self.push_srej(frame),
+            },
+            ControlField::U { .. } => self.push_unnumbered(frame),
+        }
+    }
+
+    // -- Private dispatch targets --
+
+    /// I-frame: removes any queued RR whose N(R) is subsumed.
+    fn push_iframe(&mut self, frame: Frame) {
         let nr = iframe_nr(&frame);
         if let Some(nr) = nr {
             self.frames.retain(|f| !is_rr_subsumed_by(f, nr));
@@ -36,25 +55,31 @@ impl TransmitWindow {
         self.frames.push(frame);
     }
 
-    /// Push an RR.  Removes any earlier RR (later N(R) supersedes).
-    pub(crate) fn push_rr(&mut self, frame: Frame) {
+    /// RR: removes any earlier RR (later N(R) supersedes).
+    fn push_rr(&mut self, frame: Frame) {
         self.frames.retain(|f| !is_rr(f));
         self.frames.push(frame);
     }
 
-    /// Push a REJ.  Removes any queued RR (REJ is more informative).
-    pub(crate) fn push_rej(&mut self, frame: Frame) {
+    /// REJ: removes any queued RR (REJ is more informative).
+    fn push_rej(&mut self, frame: Frame) {
         self.frames.retain(|f| !is_rr(f));
         self.frames.push(frame);
     }
 
-    /// Push an RNR.  Never suppressed, doesn't suppress others.
-    pub(crate) fn push_rnr(&mut self, frame: Frame) {
+    /// SREJ: does not suppress RR — selective retransmit coexists
+    /// with acknowledgments.
+    fn push_srej(&mut self, frame: Frame) {
         self.frames.push(frame);
     }
 
-    /// Push a U-frame (SABM, UA, DISC, DM, etc.).  Never suppressed.
-    pub(crate) fn push_unnumbered(&mut self, frame: Frame) {
+    /// RNR: never suppressed, doesn't suppress others.
+    fn push_rnr(&mut self, frame: Frame) {
+        self.frames.push(frame);
+    }
+
+    /// U-frame: never suppressed.
+    fn push_unnumbered(&mut self, frame: Frame) {
         self.frames.push(frame);
     }
 
@@ -186,8 +211,8 @@ mod tests {
     #[test]
     fn push_rr_replaces_earlier_rr() {
         let mut ob = TransmitWindow::new();
-        ob.push_rr(make_rr(1));
-        ob.push_rr(make_rr(3));
+        ob.push(make_rr(1));
+        ob.push(make_rr(3));
 
         assert_eq!(ob.rr_count(), 1, "AtMostOneRR");
         assert_eq!(ob.len(), 1);
@@ -198,8 +223,8 @@ mod tests {
     #[test]
     fn push_iframe_removes_subsumed_rr() {
         let mut ob = TransmitWindow::new();
-        ob.push_rr(make_rr(2));
-        ob.push_iframe(make_iframe(0, 3));
+        ob.push(make_rr(2));
+        ob.push(make_iframe(0, 3));
 
         assert_eq!(ob.rr_count(), 0, "NoSupersededRR: I(nr=3) removes RR(2)");
         assert_eq!(ob.len(), 1); // only the I-frame
@@ -208,8 +233,8 @@ mod tests {
     #[test]
     fn push_iframe_removes_equal_nr_rr() {
         let mut ob = TransmitWindow::new();
-        ob.push_rr(make_rr(3));
-        ob.push_iframe(make_iframe(0, 3));
+        ob.push(make_rr(3));
+        ob.push(make_iframe(0, 3));
 
         assert_eq!(ob.rr_count(), 0, "I(nr=3) removes RR(3)");
     }
@@ -217,8 +242,8 @@ mod tests {
     #[test]
     fn push_iframe_keeps_rr_with_higher_nr() {
         let mut ob = TransmitWindow::new();
-        ob.push_rr(make_rr(5));
-        ob.push_iframe(make_iframe(0, 3));
+        ob.push(make_rr(5));
+        ob.push(make_iframe(0, 3));
 
         assert_eq!(ob.rr_count(), 1, "I(nr=3) should NOT remove RR(5)");
         assert_eq!(ob.len(), 2);
@@ -229,8 +254,8 @@ mod tests {
     #[test]
     fn push_rej_removes_rr() {
         let mut ob = TransmitWindow::new();
-        ob.push_rr(make_rr(2));
-        ob.push_rej(make_rej(0));
+        ob.push(make_rr(2));
+        ob.push(make_rej(0));
 
         assert_eq!(ob.rr_count(), 0, "REJ removes all RR");
         assert_eq!(ob.len(), 1); // only the REJ
@@ -241,8 +266,8 @@ mod tests {
     #[test]
     fn rnr_not_suppressed_by_rr() {
         let mut ob = TransmitWindow::new();
-        ob.push_rnr(make_rnr(2));
-        ob.push_rr(make_rr(3));
+        ob.push(make_rnr(2));
+        ob.push(make_rr(3));
 
         assert_eq!(ob.len(), 2, "RNR preserved alongside RR");
     }
@@ -250,8 +275,8 @@ mod tests {
     #[test]
     fn rnr_not_suppressed_by_iframe() {
         let mut ob = TransmitWindow::new();
-        ob.push_rnr(make_rnr(2));
-        ob.push_iframe(make_iframe(0, 3));
+        ob.push(make_rnr(2));
+        ob.push(make_iframe(0, 3));
 
         assert_eq!(ob.len(), 2, "RNR preserved alongside I-frame");
     }
@@ -261,8 +286,8 @@ mod tests {
     #[test]
     fn drain_empties_outbox() {
         let mut ob = TransmitWindow::new();
-        ob.push_rr(make_rr(1));
-        ob.push_iframe(make_iframe(0, 2));
+        ob.push(make_rr(1));
+        ob.push(make_iframe(0, 2));
 
         let frames = ob.drain();
         assert!(!frames.is_empty());
@@ -272,9 +297,9 @@ mod tests {
     #[test]
     fn drain_preserves_order() {
         let mut ob = TransmitWindow::new();
-        ob.push_rnr(make_rnr(1));
-        ob.push_iframe(make_iframe(0, 2));
-        ob.push_rej(make_rej(3));
+        ob.push(make_rnr(1));
+        ob.push(make_iframe(0, 2));
+        ob.push(make_rej(3));
 
         let frames = ob.drain();
         assert_eq!(frames.len(), 3);
@@ -301,9 +326,9 @@ mod tests {
     #[test]
     fn multiple_iframes_all_kept() {
         let mut ob = TransmitWindow::new();
-        ob.push_iframe(make_iframe(0, 1));
-        ob.push_iframe(make_iframe(1, 1));
-        ob.push_iframe(make_iframe(2, 1));
+        ob.push(make_iframe(0, 1));
+        ob.push(make_iframe(1, 1));
+        ob.push(make_iframe(2, 1));
 
         assert_eq!(ob.len(), 3, "I-frames are never suppressed");
     }
@@ -348,10 +373,10 @@ mod tests {
 
     fn apply_outbox_event(ob: &mut TransmitWindow, event: &TransmitWindowEvent) {
         match event {
-            TransmitWindowEvent::PushI(ns, nr) => ob.push_iframe(make_iframe(*ns, *nr)),
-            TransmitWindowEvent::PushRR(nr) => ob.push_rr(make_rr(*nr)),
-            TransmitWindowEvent::PushREJ(nr) => ob.push_rej(make_rej(*nr)),
-            TransmitWindowEvent::PushRNR(nr) => ob.push_rnr(make_rnr(*nr)),
+            TransmitWindowEvent::PushI(ns, nr) => ob.push(make_iframe(*ns, *nr)),
+            TransmitWindowEvent::PushRR(nr) => ob.push(make_rr(*nr)),
+            TransmitWindowEvent::PushREJ(nr) => ob.push(make_rej(*nr)),
+            TransmitWindowEvent::PushRNR(nr) => ob.push(make_rnr(*nr)),
             TransmitWindowEvent::Drain => {
                 ob.drain();
             }
@@ -433,12 +458,12 @@ mod tests {
             let mut ob = TransmitWindow::new();
             // Push multiple RRs (each replaces the last).
             for i in 0..pre_rrs {
-                ob.push_rr(make_rr(i));
+                ob.push(make_rr(i));
             }
             assert_eq!(ob.rr_count(), 1, "only last RR survives");
 
             // REJ removes the remaining RR.
-            ob.push_rej(make_rej(rej_nr));
+            ob.push(make_rej(rej_nr));
             assert_eq!(ob.rr_count(), 0, "REJ must remove all RRs");
             check_outbox_invariants(&ob);
         }
@@ -450,7 +475,7 @@ mod tests {
             rnr_nr in 0u8..8,
         ) {
             let mut ob = TransmitWindow::new();
-            ob.push_rnr(make_rnr(rnr_nr));
+            ob.push(make_rnr(rnr_nr));
             let _initial_len = ob.len();
 
             for event in &events {
