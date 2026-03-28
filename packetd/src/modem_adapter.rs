@@ -142,7 +142,12 @@ pub(crate) fn start(addr: &str, ports: &[PortSpec]) -> anyhow::Result<ModemHandl
     let runtime = tokio::runtime::Runtime::new()?;
 
     // Connect the gRPC client on the runtime.
-    let client = runtime.block_on(modem::modem_client::ModemClient::connect(addr.to_owned()))?;
+    // Tighten max_decoding_message_size from tonic's 4 MiB default
+    // to match MAX_RAW_FRAME_SIZE — defense in depth against a
+    // misbehaving modem server allocating oversized messages.
+    let client = runtime
+        .block_on(modem::modem_client::ModemClient::connect(addr.to_owned()))?
+        .max_decoding_message_size(MAX_RAW_FRAME_SIZE + 1024);
 
     // Build per-port channels.
     // inbound: modem → port (receive path)
