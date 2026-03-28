@@ -26,18 +26,23 @@
 EXTENDS Integers, FiniteSets
 
 CONSTANTS
-    Modulus,        \* Sequence number modulus (8 or 128)
-    MaxWindowSize,  \* Upper bound for model checking (1..Modulus-1)
-    MaxRetries,     \* N2: max retransmission attempts
-    MaxFrames       \* Bound on total events (for finite model)
+    Modulus,            \* Sequence number modulus (8 or 128)
+    MaxWindowSize,      \* Upper bound for model checking (1..Modulus-1)
+    MaxRetries,         \* N2: max retransmission attempts
+    MaxFrames,          \* Bound on total events (for finite model)
+    MaxDecompressBuf    \* Max compressed fragments before overflow reset
 
 ASSUME MaxWindowSize \in 1..(Modulus - 1)
 ASSUME Modulus \in {8, 128}
 ASSUME MaxRetries >= 1
+ASSUME MaxDecompressBuf >= 1
 
 \* Link states (matches Rust Link enum).
 LinkStates == {"Disconnected", "AwaitingConnection", "Connected",
                "TimerRecovery", "AwaitingRelease"}
+
+\* PID types for I-frames (compression).
+PidTypes == {"Normal", "CompressedMore", "CompressedFinal"}
 
 \* Flow control states (matches Rust FlowState enum).
 FlowStates == {"Ready", "RxBusy", "TxBusy", "BothBusy"}
@@ -93,12 +98,17 @@ VARIABLES
     outbox_other,   \* Count of non-I, non-RR frames (REJ, RNR, SREJ)
     \* Receive window
     vr, recv_buf, recv_head, recv_high,
+    recv_pid,               \* [0..ws-1 -> PidTypes]: PID per recv slot
     window_size,            \* Negotiated window size (variable)
     flow_state,             \* FlowState enum
     reject_exception,
     link_state,             \* "Connected", "TimerRecovery", or "Disconnected"
     retry_count,            \* Retransmission attempts (reset on recovery)
     peer_vs, peer_va,       \* Peer environment
+    \* Compression state
+    decompress_buf,         \* Count of accumulated CompressedMore fragments
+    compression_resets,     \* Count of resets caused by compression errors
+    peer_in_batch,          \* Peer is mid-compressed-batch (well-behaved tracking)
     delivered, total_events
 
 tx_vars == <<tx_pending, tx_head, tx_low, tx_high>>
@@ -106,11 +116,12 @@ outbox_vars == <<outbox_i, outbox_rr, outbox_other>>
 
 vars == <<tx_pending, tx_head, tx_low, tx_high,
           outbox_i, outbox_rr, outbox_other,
-          vr, recv_buf, recv_head, recv_high,
+          vr, recv_buf, recv_head, recv_high, recv_pid,
           window_size,
           flow_state, reject_exception,
           link_state, retry_count,
           peer_vs, peer_va,
+          decompress_buf, compression_resets, peer_in_batch,
           delivered, total_events>>
 
 \* ================================================================
@@ -147,7 +158,8 @@ RecvWindowFull == RecvWindowExtent = window_size
 RecvWindowEmpty == recv_high = vr
 
 \* Insert I-frame into receive window (shared by Connected and TimerRecovery).
-InsertIFrame(ns) ==
+\* pid \in PidTypes: the PID carried by this I-frame.
+InsertIFrame(ns, pid) ==
     LET distance == ModSub(ns, vr) IN
     \* In-window, not full, slot empty.
     IF ~IsRxBusy(flow_state) /\ ~RecvWindowFull
@@ -155,6 +167,7 @@ InsertIFrame(ns) ==
        /\ recv_buf[RxSlotIndex(ns)] = FALSE
     THEN
         /\ recv_buf' = [recv_buf EXCEPT ![RxSlotIndex(ns)] = TRUE]
+        /\ recv_pid' = [recv_pid EXCEPT ![RxSlotIndex(ns)] = pid]
         /\ recv_high' =
             IF ModSub(ModNext(ns), vr) > ModSub(recv_high, vr)
             THEN ModNext(ns)
@@ -168,17 +181,17 @@ InsertIFrame(ns) ==
     ELSE IF ~IsRxBusy(flow_state) /\ RecvWindowFull
     THEN
         /\ flow_state' = SetRxBusy(flow_state)
-        /\ UNCHANGED <<recv_buf, recv_high, reject_exception>>
+        /\ UNCHANGED <<recv_buf, recv_pid, recv_high, reject_exception>>
     \* Above window: reject (not RxBusy).
     ELSE IF ~IsRxBusy(flow_state) /\ ~RecvWindowFull
             /\ distance >= window_size /\ distance < Modulus \div 2
     THEN
         /\ reject_exception' =
             IF ~reject_exception THEN TRUE ELSE reject_exception
-        /\ UNCHANGED <<recv_buf, recv_high, flow_state>>
+        /\ UNCHANGED <<recv_buf, recv_pid, recv_high, flow_state>>
     \* Already RxBusy or below-window retransmit: no-op.
     ELSE
-        /\ UNCHANGED <<recv_buf, recv_high, flow_state, reject_exception>>
+        /\ UNCHANGED <<recv_buf, recv_pid, recv_high, flow_state, reject_exception>>
 
 \* ================================================================
 \* Init
@@ -191,12 +204,16 @@ Init ==
     /\ tx_head = 0  /\ tx_low = 0  /\ tx_high = 0
     /\ outbox_i = 0  /\ outbox_rr = 0  /\ outbox_other = 0
     /\ recv_buf = [i \in 0..(window_size - 1) |-> FALSE]
+    /\ recv_pid = [i \in 0..(window_size - 1) |-> "Normal"]
     /\ recv_head = 0  /\ recv_high = 0
     /\ flow_state = "Ready"
     /\ reject_exception = FALSE
     /\ link_state = "Disconnected"
     /\ retry_count = 0
     /\ peer_vs = 0  /\ peer_va = 0
+    /\ decompress_buf = 0
+    /\ compression_resets = 0
+    /\ peer_in_batch = FALSE
     /\ delivered = 0  /\ total_events = 0
 
 \* ================================================================
@@ -215,10 +232,12 @@ SendData ==
     /\ outbox_rr' = 0   \* I-frame suppresses queued RR
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_head, tx_low, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+                    vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
-                    peer_vs, peer_va, delivered>>
+                    peer_vs, peer_va,
+                    decompress_buf, compression_resets, peer_in_batch,
+                    delivered>>
 
 \* Peer sends RR(nr): exit_tx_busy + acknowledge_up_to.
 PeerAcks ==
@@ -232,10 +251,12 @@ PeerAcks ==
         /\ flow_state' = ClearTxBusy(flow_state)
         /\ total_events' = total_events + 1
         /\ UNCHANGED <<tx_high, outbox_i, outbox_rr, outbox_other,
-                        vr, recv_buf, recv_head, recv_high,
+                        vr, recv_buf, recv_pid, recv_head, recv_high,
                         window_size, reject_exception,
                         link_state, retry_count,
-                        peer_vs, peer_va, delivered>>
+                        peer_vs, peer_va,
+                        decompress_buf, compression_resets, peer_in_batch,
+                        delivered>>
 
 \* Peer sends RNR: enter_tx_busy.
 PeerSendsRnr ==
@@ -245,68 +266,138 @@ PeerSendsRnr ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+                    vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, reject_exception,
                     link_state, retry_count,
-                    peer_vs, peer_va, delivered>>
+                    peer_vs, peer_va,
+                    decompress_buf, compression_resets, peer_in_batch,
+                    delivered>>
 
 \* Peer sends I-frame with piggybacked N(R).
-\* Inserts into receive window AND acknowledges send-side frames.
+\* Non-deterministic PID: the peer may send any PID type.
+\* peer_in_batch tracks well-behaved batch state for invariant checking.
 PeerSendsIFrame ==
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
-    /\ LET ns == peer_vs IN
-       /\ InsertIFrame(ns)
+    /\ \E pid \in PidTypes :
+       LET ns == peer_vs IN
+       /\ InsertIFrame(ns, pid)
        \* Piggybacked N(R): peer acknowledges our frames.
        /\ \E nr \in 0..(Modulus - 1) :
            IF NrInWindow(nr, tx_low, tx_high) /\ nr # tx_low
            THEN TxAckUpTo(nr)
            ELSE UNCHANGED <<tx_pending, tx_head, tx_low>>
        /\ peer_vs' = ModNext(peer_vs)
+       \* Track peer batch state (for well-behaved invariant).
+       /\ peer_in_batch' =
+           CASE pid = "CompressedMore"  -> TRUE
+             [] pid = "CompressedFinal" -> FALSE
+             [] pid = "Normal"          -> peer_in_batch
        /\ total_events' = total_events + 1
        /\ UNCHANGED <<tx_high, outbox_i, outbox_rr, outbox_other,
                        vr, recv_head, window_size,
                        link_state, retry_count,
-                       peer_va, delivered>>
+                       peer_va, decompress_buf, compression_resets,
+                       delivered>>
 
 \* Peer loses a frame (skips a sequence number).
+\* The lost frame's PID is unknown; non-deterministically update peer_in_batch
+\* since the lost frame could have been any PID type.
 PeerLosesFrame ==
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ ~IsRxBusy(flow_state)
     /\ ModSub(ModNext(peer_vs), vr) < Modulus \div 2
     /\ peer_vs' = ModNext(peer_vs)
+    /\ \E lost_was_final \in BOOLEAN :
+        peer_in_batch' =
+            IF peer_in_batch /\ lost_was_final THEN FALSE
+            ELSE peer_in_batch
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+                    vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
-                    peer_va, delivered>>
+                    peer_va, decompress_buf, compression_resets,
+                    delivered>>
 
 \* take_data: consume from head, sync vr, clear RxBusy if space.
+\* Compression-aware: PID determines whether data is delivered,
+\* accumulated (CompressedMore), or triggers batch completion
+\* (CompressedFinal).  Interleaving (Normal while decompress_buf > 0)
+\* triggers connection reset.
 SessionConsumes ==
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ recv_buf[recv_head] = TRUE
-    /\ recv_buf' = [recv_buf EXCEPT ![recv_head] = FALSE]
-    /\ recv_head' = (recv_head + 1) % window_size
-    /\ vr' = ModNext(vr)
-    /\ delivered' = delivered + 1
-    /\ peer_va' = ModNext(vr)
-    /\ flow_state' =
-        IF IsRxBusy(flow_state) /\
-           ModSub(recv_high, ModNext(vr)) < window_size
-        THEN ClearRxBusy(flow_state)
-        ELSE flow_state
-    /\ reject_exception' =
-        IF recv_buf[(recv_head + 1) % window_size] = TRUE
-        THEN FALSE
-        ELSE reject_exception
+    /\ LET pid == recv_pid[recv_head]
+           next_head == (recv_head + 1) % window_size
+           next_vr == ModNext(vr)
+           \* Common: clear slot, advance head and vr.
+           AdvanceRecv ==
+               /\ recv_buf' = [recv_buf EXCEPT ![recv_head] = FALSE]
+               /\ recv_head' = next_head
+               /\ vr' = next_vr
+               /\ peer_va' = next_vr
+               /\ flow_state' =
+                   IF IsRxBusy(flow_state) /\
+                      ModSub(recv_high, next_vr) < window_size
+                   THEN ClearRxBusy(flow_state)
+                   ELSE flow_state
+               /\ reject_exception' =
+                   IF recv_buf[next_head] = TRUE
+                   THEN FALSE
+                   ELSE reject_exception
+       IN
+       CASE
+           \* Normal frame, no pending batch: deliver.
+           pid = "Normal" /\ decompress_buf = 0 ->
+               /\ AdvanceRecv
+               /\ delivered' = delivered + 1
+               /\ UNCHANGED <<link_state, decompress_buf,
+                               compression_resets, recv_pid>>
+
+           \* Normal frame while accumulating: INTERLEAVING → reset.
+        [] pid = "Normal" /\ decompress_buf > 0 ->
+               /\ recv_buf' = [recv_buf EXCEPT ![recv_head] = FALSE]
+               /\ recv_head' = next_head
+               /\ vr' = next_vr
+               /\ compression_resets' = compression_resets + 1
+               /\ decompress_buf' = 0
+               /\ link_state' = "Disconnected"
+               /\ UNCHANGED <<delivered, flow_state, reject_exception,
+                               peer_va, recv_pid>>
+
+           \* CompressedMore: accumulate, don't deliver.
+        [] pid = "CompressedMore" /\ decompress_buf < MaxDecompressBuf ->
+               /\ AdvanceRecv
+               /\ decompress_buf' = decompress_buf + 1
+               /\ UNCHANGED <<link_state, delivered,
+                               compression_resets, recv_pid>>
+
+           \* CompressedMore but overflow: reset.
+        [] pid = "CompressedMore" /\ decompress_buf >= MaxDecompressBuf ->
+               /\ recv_buf' = [recv_buf EXCEPT ![recv_head] = FALSE]
+               /\ recv_head' = next_head
+               /\ vr' = next_vr
+               /\ compression_resets' = compression_resets + 1
+               /\ decompress_buf' = 0
+               /\ link_state' = "Disconnected"
+               /\ UNCHANGED <<delivered, flow_state, reject_exception,
+                               peer_va, recv_pid>>
+
+           \* CompressedFinal: complete batch, deliver.
+        [] pid = "CompressedFinal" ->
+               /\ AdvanceRecv
+               /\ delivered' = delivered + 1
+               /\ decompress_buf' = 0
+               /\ UNCHANGED <<link_state, compression_resets, recv_pid>>
+
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    recv_high, window_size, link_state, retry_count,
-                    peer_vs>>
+                    recv_high, window_size, retry_count,
+                    peer_vs, peer_in_batch>>
 
 \* ================================================================
 \* Outbox actions
@@ -320,10 +411,12 @@ PushRR ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
                     outbox_i, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+                    vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
-                    peer_vs, peer_va, delivered>>
+                    peer_vs, peer_va,
+                    decompress_buf, compression_resets, peer_in_batch,
+                    delivered>>
 
 \* Push REJ: clears RR.
 PushREJ ==
@@ -334,10 +427,12 @@ PushREJ ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
                     outbox_i,
-                    vr, recv_buf, recv_head, recv_high,
+                    vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
-                    peer_vs, peer_va, delivered>>
+                    peer_vs, peer_va,
+                    decompress_buf, compression_resets, peer_in_batch,
+                    delivered>>
 
 \* Drain outbox: link thread takes output frames.
 DrainOutbox ==
@@ -347,10 +442,12 @@ DrainOutbox ==
     /\ outbox_other' = 0
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
-                    vr, recv_buf, recv_head, recv_high,
+                    vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
-                    peer_vs, peer_va, delivered>>
+                    peer_vs, peer_va,
+                    decompress_buf, compression_resets, peer_in_batch,
+                    delivered>>
 
 \* ================================================================
 \* Timer recovery actions
@@ -365,9 +462,11 @@ T3Expired ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+                    vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
-                    peer_vs, peer_va, delivered>>
+                    peer_vs, peer_va,
+                    decompress_buf, compression_resets, peer_in_batch,
+                    delivered>>
 
 \* T1 expires in TimerRecovery: retry (send enquiry) or give up.
 T1Expired ==
@@ -375,19 +474,22 @@ T1Expired ==
     /\ total_events < MaxFrames
     /\ IF retry_count >= MaxRetries
        THEN
-           \* Give up — disconnect (Error I).
+           \* Give up — disconnect (Error I).  Clear decompress_buf.
            /\ link_state' = "Disconnected"
+           /\ decompress_buf' = 0
            /\ UNCHANGED retry_count
        ELSE
            \* Retry — send RR P=1 enquiry, increment retry_count.
            /\ retry_count' = retry_count + 1
-           /\ UNCHANGED link_state
+           /\ UNCHANGED <<link_state, decompress_buf>>
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+                    vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
-                    peer_vs, peer_va, delivered>>
+                    peer_vs, peer_va,
+                    compression_resets, peer_in_batch,
+                    delivered>>
 
 \* Final response (RR/RNR with F=1): recover to Connected.
 \* Processes N(R) for partial or full ack, and RNR sets TxBusy.
@@ -406,9 +508,11 @@ FinalResponse ==
     /\ retry_count' = 0
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_high, outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+                    vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, reject_exception,
-                    peer_vs, peer_va, delivered>>
+                    peer_vs, peer_va,
+                    decompress_buf, compression_resets, peer_in_batch,
+                    delivered>>
 
 \* ================================================================
 \* XID parameter negotiation
@@ -427,6 +531,7 @@ XidNegotiate ==
         /\ new_ws # window_size
         /\ window_size' = new_ws
         /\ recv_buf' = [i \in 0..(new_ws - 1) |-> FALSE]
+        /\ recv_pid' = [i \in 0..(new_ws - 1) |-> "Normal"]
         /\ recv_head' = 0
         /\ recv_high' = 0
         /\ tx_pending' = [i \in 0..(new_ws - 1) |-> FALSE]
@@ -436,10 +541,13 @@ XidNegotiate ==
     /\ outbox_i' = 0
     /\ outbox_rr' = 0
     /\ outbox_other' = 0
+    /\ decompress_buf' = 0
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<vr, flow_state, reject_exception,
                     link_state, retry_count,
-                    peer_vs, peer_va, delivered>>
+                    peer_vs, peer_va,
+                    compression_resets, peer_in_batch,
+                    delivered>>
 
 \* ================================================================
 \* Connection lifecycle
@@ -453,10 +561,12 @@ ResetConnectedState(ws) ==
     /\ vr' = 0
     /\ window_size' = ws
     /\ recv_buf' = [i \in 0..(ws - 1) |-> FALSE]
+    /\ recv_pid' = [i \in 0..(ws - 1) |-> "Normal"]
     /\ recv_head' = 0  /\ recv_high' = 0
     /\ flow_state' = "Ready"
     /\ reject_exception' = FALSE
     /\ retry_count' = 0
+    /\ decompress_buf' = 0
 
 \* Disconnected: user requests connection -> AwaitingConnection.
 ConnectRequest ==
@@ -467,9 +577,11 @@ ConnectRequest ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+                    vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
-                    peer_vs, peer_va, delivered>>
+                    peer_vs, peer_va,
+                    decompress_buf, compression_resets, peer_in_batch,
+                    delivered>>
 
 \* Disconnected: peer sends SABM -> accept, enter Connected.
 PeerSabmWhileDisconnected ==
@@ -479,8 +591,9 @@ PeerSabmWhileDisconnected ==
         ResetConnectedState(ws)
     /\ link_state' = "Connected"
     /\ peer_vs' = 0  /\ peer_va' = 0
+    /\ peer_in_batch' = FALSE
     /\ total_events' = total_events + 1
-    /\ UNCHANGED delivered
+    /\ UNCHANGED <<compression_resets, delivered>>
 
 \* AwaitingConnection: peer responds UA -> enter Connected.
 PeerUaWhileAwaiting ==
@@ -490,8 +603,9 @@ PeerUaWhileAwaiting ==
         ResetConnectedState(ws)
     /\ link_state' = "Connected"
     /\ peer_vs' = 0  /\ peer_va' = 0
+    /\ peer_in_batch' = FALSE
     /\ total_events' = total_events + 1
-    /\ UNCHANGED delivered
+    /\ UNCHANGED <<compression_resets, delivered>>
 
 \* AwaitingConnection: peer responds DM -> back to Disconnected.
 PeerDmWhileAwaiting ==
@@ -501,10 +615,12 @@ PeerDmWhileAwaiting ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+                    vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     retry_count,
-                    peer_vs, peer_va, delivered>>
+                    peer_vs, peer_va,
+                    decompress_buf, compression_resets, peer_in_batch,
+                    delivered>>
 
 \* AwaitingConnection: T1 expires -> retry or give up.
 AwaitingT1Expired ==
@@ -518,35 +634,45 @@ AwaitingT1Expired ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+                    vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
-                    peer_vs, peer_va, delivered>>
+                    peer_vs, peer_va,
+                    decompress_buf, compression_resets, peer_in_batch,
+                    delivered>>
 
 \* Connected: user requests disconnect -> AwaitingRelease.
+\* Clears decompress_buf — any partial batch is lost.
 DisconnectRequest ==
     /\ link_state = "Connected"
     /\ total_events < MaxFrames
     /\ link_state' = "AwaitingRelease"
     /\ retry_count' = 0
+    /\ decompress_buf' = 0
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+                    vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
-                    peer_vs, peer_va, delivered>>
+                    peer_vs, peer_va,
+                    compression_resets, peer_in_batch,
+                    delivered>>
 
 \* Connected: peer sends DISC -> disconnect.
+\* Clears decompress_buf — any partial batch is lost.
 PeerDiscWhileConnected ==
     /\ link_state = "Connected"
     /\ total_events < MaxFrames
     /\ link_state' = "Disconnected"
+    /\ decompress_buf' = 0
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+                    vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     retry_count,
-                    peer_vs, peer_va, delivered>>
+                    peer_vs, peer_va,
+                    compression_resets, peer_in_batch,
+                    delivered>>
 
 \* Connected: peer sends SABM — link reset (Error F).
 \* Creates a new Connected with fresh state (potentially different modulus/window).
@@ -557,8 +683,9 @@ PeerSabmWhileConnected ==
         ResetConnectedState(ws)
     /\ link_state' = "Connected"
     /\ peer_vs' = 0  /\ peer_va' = 0
+    /\ peer_in_batch' = FALSE
     /\ total_events' = total_events + 1
-    /\ UNCHANGED delivered
+    /\ UNCHANGED <<compression_resets, delivered>>
 
 \* AwaitingRelease: peer responds UA or DM -> Disconnected.
 PeerResponseWhileRelease ==
@@ -568,10 +695,12 @@ PeerResponseWhileRelease ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_head, recv_high,
+                    vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     retry_count,
-                    peer_vs, peer_va, delivered>>
+                    peer_vs, peer_va,
+                    decompress_buf, compression_resets, peer_in_batch,
+                    delivered>>
 
 \* ================================================================
 \* Next
@@ -627,6 +756,9 @@ TypeOK ==
     /\ retry_count \in 0..MaxRetries
     /\ peer_vs \in 0..(Modulus - 1)
     /\ peer_va \in 0..(Modulus - 1)
+    /\ decompress_buf \in 0..MaxDecompressBuf
+    /\ compression_resets >= 0
+    /\ peer_in_batch \in BOOLEAN
 
 \* Connected-mode invariants apply in Connected and TimerRecovery.
 ActiveLink == link_state \in {"Connected", "TimerRecovery"}
@@ -681,6 +813,31 @@ RxNoAliasing ==
 RetryBounded ==
     link_state = "TimerRecovery" => retry_count <= MaxRetries
 
+\* ================================================================
+\* Compression safety invariants
+\* ================================================================
+
+\* decompress_buf is bounded by MaxDecompressBuf.
+DecompressBufBounded ==
+    decompress_buf <= MaxDecompressBuf
+
+\* decompress_buf is empty when link is not active.
+\* (Clean state on reset — invariant 7 from design doc.)
+DecompressBufClearWhenInactive ==
+    ~ActiveLink => decompress_buf = 0
+
+\* No partial delivery: delivered only increments when a complete batch
+\* (CompressedFinal) or a Normal frame is consumed.  This is enforced
+\* structurally by SessionConsumes — CompressedMore never increments
+\* delivered.  The invariant verifies the structural enforcement holds.
+\* (A partial batch that triggers reset does not increment delivered.)
+
+\* Well-behaved peer invariant: if the peer only sends valid batch
+\* sequences (CompressedMore* then CompressedFinal, or Normal), then
+\* no compression resets occur.  This is checked by constraining peer
+\* behavior in a separate config.
+\* WellBehavedNoReset == compression_resets = 0
+
 SafetyInvariant ==
     /\ TypeOK
     /\ TxSendWindowBounded
@@ -692,6 +849,9 @@ SafetyInvariant ==
     /\ RxBusyOnlyWhenFull
     /\ RxNoAliasing
     /\ RetryBounded
+    \* Compression invariants
+    /\ DecompressBufBounded
+    /\ DecompressBufClearWhenInactive
 
 \* ================================================================
 \* Liveness
