@@ -123,13 +123,34 @@ Plus the outbox invariants:
 - `AtMostOneRR`: at most one RR in outbox
 - `NoSupersededRR`: no RR preceded by a later I-frame that subsumes it
 
-## Implementation Plan
+## Implementation Status: COMPLETE
 
-1. Update TLA+ model: unify outbox + pending variables
-2. Derive property tests from updated model
-3. Implement TransmitWindow with ring buffer + outbox
-4. Migrate Connected: remove vs, va, pending_iframes; add tx_window
-5. Update all callers (on_data_request, acknowledge_up_to, on_s_frame retransmit)
-6. Update link.rs dispatch
-7. Update link_thread.rs process_effects
-8. Review
+All steps implemented and verified:
+
+1. TLA+ models updated (ax25_tx_window, ax25_connected, ax25_combined)
+2. Property tests derived from models (17 unit + 2 proptest suites)
+3. TransmitWindow implemented with ring buffer + outbox
+4. Connected migrated: vs, va, pending_iframes removed
+5. Windows extracted from Connected into caller-owned struct
+6. Connected is now pure protocol flags (~6 fields)
+7. All 653 tests pass, 0 clippy
+
+### Windows Extraction
+
+After the TransmitWindow unification, all I/O buffers were extracted
+from Connected into a caller-owned `Windows` struct:
+
+```rust
+pub struct Windows {
+    pub(crate) rx: ReceiveWindow,
+    pub(crate) tx: TransmitWindow,
+}
+```
+
+Connected methods accept `w: &mut Windows` explicitly.  LinkThread
+owns the Windows and passes them through Link::handle.  This means:
+
+- Windows survive typestate transitions (caller owns them)
+- `apply_negotiated_params` uses `Windows::reset` (compiler-checked)
+- Connected is small enough for consume-and-produce
+- No hidden mutation — all state threading is explicit
