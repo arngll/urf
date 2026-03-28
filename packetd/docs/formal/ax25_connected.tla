@@ -2,14 +2,12 @@
 \* AX.25 connected-mode state machine with send/receive sides.
 \*
 \* Models the Connected and TimerRecovery states for a single link
-\* with both the send side (pending count, V(S), V(A),
-\* acknowledge_up_to) and the receive side (ReceiveWindow, V(R),
-\* flow control).
+\* with both the send side (TransmitWindow ring buffer + outbox) and
+\* the receive side (ReceiveWindow, V(R), flow control).
 \*
-\* The pending queue is modeled as a count, not a sequence of N(S)
-\* values.  N(S) for entry i is va + i (mod Modulus).  This matches
-\* the Rust code where PendingIframe has no ns field — contiguity
-\* is structural.
+\* The send side uses a TransmitWindow with a ring buffer (pending
+\* slots, head, low=V(A), high=V(S)) plus an outbox with S-frame
+\* suppression (modeled as counts: outbox_i, outbox_rr, outbox_other).
 \*
 \* Flow control uses a four-state enum matching the Rust FlowState:
 \* Ready, RxBusy, TxBusy, BothBusy.
@@ -85,8 +83,16 @@ NrInWindow(nr, va_val, vs_val) ==
 \* ================================================================
 
 VARIABLES
-    vs, va, pending_count,  \* Send side
-    vr, recv_buf, recv_head, recv_high, \* Receive window
+    \* Send side: TransmitWindow ring buffer + outbox
+    tx_pending,     \* [0..WindowSize-1 -> BOOLEAN]
+    tx_head,        \* Physical index of tx_low in ring
+    tx_low,         \* V(A): oldest unacknowledged
+    tx_high,        \* V(S): next to assign
+    outbox_i,       \* Count of I-frames in outbox
+    outbox_rr,      \* 0 or 1 RR in outbox (at most one)
+    outbox_other,   \* Count of non-I, non-RR frames (REJ, RNR, SREJ)
+    \* Receive window
+    vr, recv_buf, recv_head, recv_high,
     window_size,            \* Negotiated window size (variable)
     flow_state,             \* FlowState enum
     reject_exception,
@@ -95,7 +101,11 @@ VARIABLES
     peer_vs, peer_va,       \* Peer environment
     delivered, total_events
 
-vars == <<vs, va, pending_count,
+tx_vars == <<tx_pending, tx_head, tx_low, tx_high>>
+outbox_vars == <<outbox_i, outbox_rr, outbox_other>>
+
+vars == <<tx_pending, tx_head, tx_low, tx_high,
+          outbox_i, outbox_rr, outbox_other,
           vr, recv_buf, recv_head, recv_high,
           window_size,
           flow_state, reject_exception,
@@ -104,24 +114,37 @@ vars == <<vs, va, pending_count,
           delivered, total_events>>
 
 \* ================================================================
-\* Helpers
+\* Transmit-side helpers
 \* ================================================================
 
-SlotIndex(ns) ==
+TxSlotIndex(ns) ==
+    (tx_head + ModSub(ns, tx_low)) % window_size
+
+TxOutstanding == ModSub(tx_high, tx_low)
+TxWindowFull == TxOutstanding = window_size
+TxSlotCount == Cardinality({i \in 0..(window_size - 1) : tx_pending[i]})
+
+\* Acknowledge up to nr: clear tx_pending slots, advance tx_head and tx_low.
+TxAckUpTo(nr) ==
+    LET count == ModSub(nr, tx_low) IN
+    /\ tx_pending' = [i \in 0..(window_size - 1) |->
+            IF \E k \in 0..(count - 1) :
+                i = (tx_head + k) % window_size
+            THEN FALSE
+            ELSE tx_pending[i]]
+    /\ tx_head' = (tx_head + count) % window_size
+    /\ tx_low' = nr
+
+\* ================================================================
+\* Receive-side helpers
+\* ================================================================
+
+RxSlotIndex(ns) ==
     (recv_head + ModSub(ns, vr)) % window_size
 
 RecvWindowExtent == ModSub(recv_high, vr)
 RecvWindowFull == RecvWindowExtent = window_size
 RecvWindowEmpty == recv_high = vr
-
-\* Acknowledge up to nr: drain pending frames, advance va.
-AckUpTo(nr) ==
-    LET count == ModSub(nr, va)
-        drain == IF count < pending_count THEN count
-                 ELSE pending_count
-    IN
-    /\ pending_count' = pending_count - drain
-    /\ va' = nr
 
 \* Insert I-frame into receive window (shared by Connected and TimerRecovery).
 InsertIFrame(ns) ==
@@ -129,9 +152,9 @@ InsertIFrame(ns) ==
     \* In-window, not full, slot empty.
     IF ~IsRxBusy(flow_state) /\ ~RecvWindowFull
        /\ distance < window_size
-       /\ recv_buf[SlotIndex(ns)] = FALSE
+       /\ recv_buf[RxSlotIndex(ns)] = FALSE
     THEN
-        /\ recv_buf' = [recv_buf EXCEPT ![SlotIndex(ns)] = TRUE]
+        /\ recv_buf' = [recv_buf EXCEPT ![RxSlotIndex(ns)] = TRUE]
         /\ recv_high' =
             IF ModSub(ModNext(ns), vr) > ModSub(recv_high, vr)
             THEN ModNext(ns)
@@ -162,9 +185,11 @@ InsertIFrame(ns) ==
 \* ================================================================
 
 Init ==
-    /\ vs = 0  /\ va = 0  /\ pending_count = 0
     /\ vr = 0
     /\ window_size \in 1..MaxWindowSize
+    /\ tx_pending = [i \in 0..(window_size - 1) |-> FALSE]
+    /\ tx_head = 0  /\ tx_low = 0  /\ tx_high = 0
+    /\ outbox_i = 0  /\ outbox_rr = 0  /\ outbox_other = 0
     /\ recv_buf = [i \in 0..(window_size - 1) |-> FALSE]
     /\ recv_head = 0  /\ recv_high = 0
     /\ flow_state = "Ready"
@@ -183,11 +208,14 @@ SendData ==
     /\ link_state = "Connected"
     /\ total_events < MaxFrames
     /\ ~IsTxBusy(flow_state)
-    /\ ModSub(vs, va) < window_size
-    /\ pending_count' = pending_count + 1
-    /\ vs' = ModNext(vs)
+    /\ ~TxWindowFull
+    /\ tx_pending' = [tx_pending EXCEPT ![TxSlotIndex(tx_high)] = TRUE]
+    /\ tx_high' = ModNext(tx_high)
+    /\ outbox_i' = outbox_i + 1
+    /\ outbox_rr' = 0   \* I-frame suppresses queued RR
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<va, vr, recv_buf, recv_head, recv_high,
+    /\ UNCHANGED <<tx_head, tx_low, outbox_other,
+                    vr, recv_buf, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
                     peer_vs, peer_va, delivered>>
@@ -196,14 +224,15 @@ SendData ==
 PeerAcks ==
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
-    /\ pending_count > 0
+    /\ TxOutstanding > 0
     /\ \E nr \in 0..(Modulus - 1) :
-        /\ NrInWindow(nr, va, vs)
-        /\ nr # va
-        /\ AckUpTo(nr)
+        /\ NrInWindow(nr, tx_low, tx_high)
+        /\ nr # tx_low
+        /\ TxAckUpTo(nr)
         /\ flow_state' = ClearTxBusy(flow_state)
         /\ total_events' = total_events + 1
-        /\ UNCHANGED <<vs, vr, recv_buf, recv_head, recv_high,
+        /\ UNCHANGED <<tx_high, outbox_i, outbox_rr, outbox_other,
+                        vr, recv_buf, recv_head, recv_high,
                         window_size, reject_exception,
                         link_state, retry_count,
                         peer_vs, peer_va, delivered>>
@@ -214,7 +243,8 @@ PeerSendsRnr ==
     /\ total_events < MaxFrames
     /\ flow_state' = SetTxBusy(flow_state)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending_count,
+    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_head, recv_high,
                     window_size, reject_exception,
                     link_state, retry_count,
@@ -229,12 +259,13 @@ PeerSendsIFrame ==
        /\ InsertIFrame(ns)
        \* Piggybacked N(R): peer acknowledges our frames.
        /\ \E nr \in 0..(Modulus - 1) :
-           IF NrInWindow(nr, va, vs) /\ nr # va
-           THEN AckUpTo(nr)
-           ELSE UNCHANGED <<va, pending_count>>
+           IF NrInWindow(nr, tx_low, tx_high) /\ nr # tx_low
+           THEN TxAckUpTo(nr)
+           ELSE UNCHANGED <<tx_pending, tx_head, tx_low>>
        /\ peer_vs' = ModNext(peer_vs)
        /\ total_events' = total_events + 1
-       /\ UNCHANGED <<vs, vr, recv_head, window_size,
+       /\ UNCHANGED <<tx_high, outbox_i, outbox_rr, outbox_other,
+                       vr, recv_head, window_size,
                        link_state, retry_count,
                        peer_va, delivered>>
 
@@ -246,7 +277,8 @@ PeerLosesFrame ==
     /\ ModSub(ModNext(peer_vs), vr) < Modulus \div 2
     /\ peer_vs' = ModNext(peer_vs)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending_count,
+    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
@@ -271,9 +303,54 @@ SessionConsumes ==
         THEN FALSE
         ELSE reject_exception
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending_count, recv_high,
-                    window_size, link_state, retry_count,
+    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
+                    recv_high, window_size, link_state, retry_count,
                     peer_vs>>
+
+\* ================================================================
+\* Outbox actions
+\* ================================================================
+
+\* Push RR: replaces any existing RR.
+PushRR ==
+    /\ link_state \in {"Connected", "TimerRecovery"}
+    /\ total_events < MaxFrames
+    /\ outbox_rr' = 1
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_other,
+                    vr, recv_buf, recv_head, recv_high,
+                    window_size, flow_state, reject_exception,
+                    link_state, retry_count,
+                    peer_vs, peer_va, delivered>>
+
+\* Push REJ: clears RR.
+PushREJ ==
+    /\ link_state \in {"Connected", "TimerRecovery"}
+    /\ total_events < MaxFrames
+    /\ outbox_rr' = 0
+    /\ outbox_other' = outbox_other + 1
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+                    outbox_i,
+                    vr, recv_buf, recv_head, recv_high,
+                    window_size, flow_state, reject_exception,
+                    link_state, retry_count,
+                    peer_vs, peer_va, delivered>>
+
+\* Drain outbox: link thread takes output frames.
+DrainOutbox ==
+    /\ outbox_i + outbox_rr + outbox_other > 0
+    /\ outbox_i' = 0
+    /\ outbox_rr' = 0
+    /\ outbox_other' = 0
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+                    vr, recv_buf, recv_head, recv_high,
+                    window_size, flow_state, reject_exception,
+                    link_state, retry_count,
+                    peer_vs, peer_va, delivered>>
 
 \* ================================================================
 \* Timer recovery actions
@@ -286,7 +363,8 @@ T3Expired ==
     /\ link_state' = "TimerRecovery"
     /\ retry_count' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending_count,
+    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     peer_vs, peer_va, delivered>>
@@ -305,7 +383,8 @@ T1Expired ==
            /\ retry_count' = retry_count + 1
            /\ UNCHANGED link_state
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending_count,
+    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     peer_vs, peer_va, delivered>>
@@ -316,9 +395,9 @@ FinalResponse ==
     /\ link_state = "TimerRecovery"
     /\ total_events < MaxFrames
     /\ \E nr \in 0..(Modulus - 1) :
-        /\ IF NrInWindow(nr, va, vs) /\ nr # va
-           THEN AckUpTo(nr)
-           ELSE UNCHANGED <<va, pending_count>>
+        /\ IF NrInWindow(nr, tx_low, tx_high) /\ nr # tx_low
+           THEN TxAckUpTo(nr)
+           ELSE UNCHANGED <<tx_pending, tx_head, tx_low>>
         \* Non-deterministic: RR (clear TxBusy) or RNR (set TxBusy).
         /\ \E is_rnr \in BOOLEAN :
             flow_state' = IF is_rnr THEN SetTxBusy(flow_state)
@@ -326,7 +405,8 @@ FinalResponse ==
     /\ link_state' = "Connected"
     /\ retry_count' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, vr, recv_buf, recv_head, recv_high,
+    /\ UNCHANGED <<tx_high, outbox_i, outbox_rr, outbox_other,
+                    vr, recv_buf, recv_head, recv_high,
                     window_size, reject_exception,
                     peer_vs, peer_va, delivered>>
 
@@ -335,23 +415,29 @@ FinalResponse ==
 \* ================================================================
 
 \* XID changes window size (and potentially other params).
-\* Precondition: connection just established (vs=vr=va=0, window empty).
+\* Precondition: connection just established (tx_low=vr=tx_high=0, window empty).
 \* This models apply_negotiated_params in the Rust code.
 XidNegotiate ==
     /\ link_state = "Connected"
     /\ total_events < MaxFrames
-    /\ vs = 0  /\ vr = 0  /\ va = 0
+    /\ tx_high = 0  /\ vr = 0  /\ tx_low = 0
     /\ RecvWindowEmpty
-    /\ pending_count = 0
+    /\ TxOutstanding = 0
     /\ \E new_ws \in 1..MaxWindowSize :
         /\ new_ws # window_size
         /\ window_size' = new_ws
         /\ recv_buf' = [i \in 0..(new_ws - 1) |-> FALSE]
         /\ recv_head' = 0
         /\ recv_high' = 0
+        /\ tx_pending' = [i \in 0..(new_ws - 1) |-> FALSE]
+        /\ tx_head' = 0
+    /\ tx_low' = 0
+    /\ tx_high' = 0
+    /\ outbox_i' = 0
+    /\ outbox_rr' = 0
+    /\ outbox_other' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, vr, pending_count,
-                    flow_state, reject_exception,
+    /\ UNCHANGED <<vr, flow_state, reject_exception,
                     link_state, retry_count,
                     peer_vs, peer_va, delivered>>
 
@@ -361,8 +447,10 @@ XidNegotiate ==
 
 \* Helper: reset connected-mode variables to initial state.
 ResetConnectedState(ws) ==
-    /\ vs' = 0  /\ va' = 0  /\ vr' = 0
-    /\ pending_count' = 0
+    /\ tx_pending' = [i \in 0..(ws - 1) |-> FALSE]
+    /\ tx_head' = 0  /\ tx_low' = 0  /\ tx_high' = 0
+    /\ outbox_i' = 0  /\ outbox_rr' = 0  /\ outbox_other' = 0
+    /\ vr' = 0
     /\ window_size' = ws
     /\ recv_buf' = [i \in 0..(ws - 1) |-> FALSE]
     /\ recv_head' = 0  /\ recv_high' = 0
@@ -370,19 +458,20 @@ ResetConnectedState(ws) ==
     /\ reject_exception' = FALSE
     /\ retry_count' = 0
 
-\* Disconnected: user requests connection → AwaitingConnection.
+\* Disconnected: user requests connection -> AwaitingConnection.
 ConnectRequest ==
     /\ link_state = "Disconnected"
     /\ total_events < MaxFrames
     /\ link_state' = "AwaitingConnection"
     /\ retry_count' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending_count,
+    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     peer_vs, peer_va, delivered>>
 
-\* Disconnected: peer sends SABM → accept, enter Connected.
+\* Disconnected: peer sends SABM -> accept, enter Connected.
 PeerSabmWhileDisconnected ==
     /\ link_state = "Disconnected"
     /\ total_events < MaxFrames
@@ -393,7 +482,7 @@ PeerSabmWhileDisconnected ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED delivered
 
-\* AwaitingConnection: peer responds UA → enter Connected.
+\* AwaitingConnection: peer responds UA -> enter Connected.
 PeerUaWhileAwaiting ==
     /\ link_state = "AwaitingConnection"
     /\ total_events < MaxFrames
@@ -404,19 +493,20 @@ PeerUaWhileAwaiting ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED delivered
 
-\* AwaitingConnection: peer responds DM → back to Disconnected.
+\* AwaitingConnection: peer responds DM -> back to Disconnected.
 PeerDmWhileAwaiting ==
     /\ link_state = "AwaitingConnection"
     /\ total_events < MaxFrames
     /\ link_state' = "Disconnected"
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending_count,
+    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     retry_count,
                     peer_vs, peer_va, delivered>>
 
-\* AwaitingConnection: T1 expires → retry or give up.
+\* AwaitingConnection: T1 expires -> retry or give up.
 AwaitingT1Expired ==
     /\ link_state = "AwaitingConnection"
     /\ total_events < MaxFrames
@@ -426,30 +516,33 @@ AwaitingT1Expired ==
        ELSE /\ retry_count' = retry_count + 1
             /\ UNCHANGED link_state
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending_count,
+    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     peer_vs, peer_va, delivered>>
 
-\* Connected: user requests disconnect → AwaitingRelease.
+\* Connected: user requests disconnect -> AwaitingRelease.
 DisconnectRequest ==
     /\ link_state = "Connected"
     /\ total_events < MaxFrames
     /\ link_state' = "AwaitingRelease"
     /\ retry_count' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending_count,
+    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     peer_vs, peer_va, delivered>>
 
-\* Connected: peer sends DISC → disconnect.
+\* Connected: peer sends DISC -> disconnect.
 PeerDiscWhileConnected ==
     /\ link_state = "Connected"
     /\ total_events < MaxFrames
     /\ link_state' = "Disconnected"
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending_count,
+    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     retry_count,
@@ -467,13 +560,14 @@ PeerSabmWhileConnected ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED delivered
 
-\* AwaitingRelease: peer responds UA or DM → Disconnected.
+\* AwaitingRelease: peer responds UA or DM -> Disconnected.
 PeerResponseWhileRelease ==
     /\ link_state = "AwaitingRelease"
     /\ total_events < MaxFrames
     /\ link_state' = "Disconnected"
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vs, va, pending_count,
+    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     retry_count,
@@ -491,6 +585,10 @@ Next ==
     \/ PeerSendsIFrame
     \/ PeerLosesFrame
     \/ SessionConsumes
+    \* Outbox
+    \/ PushRR
+    \/ PushREJ
+    \/ DrainOutbox
     \* Timer recovery
     \/ T3Expired
     \/ T1Expired
@@ -513,9 +611,12 @@ Next ==
 \* ================================================================
 
 TypeOK ==
-    /\ vs \in 0..(Modulus - 1)
-    /\ va \in 0..(Modulus - 1)
-    /\ pending_count \in 0..MaxWindowSize
+    /\ tx_low \in 0..(Modulus - 1)
+    /\ tx_high \in 0..(Modulus - 1)
+    /\ tx_head \in 0..(window_size - 1)
+    /\ outbox_i >= 0
+    /\ outbox_rr \in {0, 1}
+    /\ outbox_other >= 0
     /\ vr \in 0..(Modulus - 1)
     /\ recv_high \in 0..(Modulus - 1)
     /\ recv_head \in 0..(window_size - 1)
@@ -530,11 +631,28 @@ TypeOK ==
 \* Connected-mode invariants apply in Connected and TimerRecovery.
 ActiveLink == link_state \in {"Connected", "TimerRecovery"}
 
-PendingCountMatchesWindow ==
-    ActiveLink => ModSub(vs, va) = pending_count
+\* Send window bounded.
+TxSendWindowBounded ==
+    ActiveLink => TxOutstanding <= window_size
 
-SendWindowBounded ==
-    ActiveLink => ModSub(vs, va) <= window_size
+\* Ring buffer slot count matches outstanding.
+TxPendingMatchesOutstanding ==
+    ActiveLink => TxSlotCount = TxOutstanding
+
+\* At most one RR (by construction: outbox_rr in {0, 1}).
+AtMostOneRR ==
+    outbox_rr <= 1
+
+\* No slot aliasing on transmit side.
+TxNoSlotAliasing ==
+    ActiveLink =>
+        \A ns1, ns2 \in 0..(Modulus - 1) :
+            /\ NrInWindow(ns1, tx_low, tx_high) /\ ns1 # tx_high
+            /\ NrInWindow(ns2, tx_low, tx_high) /\ ns2 # tx_high
+            /\ ns1 # ns2
+            /\ tx_pending[TxSlotIndex(ns1)]
+            /\ tx_pending[TxSlotIndex(ns2)]
+            => TxSlotIndex(ns1) # TxSlotIndex(ns2)
 
 RecvWindowBounded ==
     ActiveLink => RecvWindowExtent <= window_size
@@ -548,16 +666,16 @@ EmptyImpliesClear ==
 RxBusyOnlyWhenFull ==
     ActiveLink => (IsRxBusy(flow_state) => RecvWindowFull)
 
-\* No slot aliasing.
-NoAliasing ==
+\* No slot aliasing on receive side.
+RxNoAliasing ==
     ActiveLink =>
         \A ns1, ns2 \in 0..(Modulus - 1) :
             /\ ModInRange(ns1, vr, recv_high)
             /\ ModInRange(ns2, vr, recv_high)
             /\ ns1 # ns2
-            /\ recv_buf[SlotIndex(ns1)]
-            /\ recv_buf[SlotIndex(ns2)]
-            => SlotIndex(ns1) # SlotIndex(ns2)
+            /\ recv_buf[RxSlotIndex(ns1)]
+            /\ recv_buf[RxSlotIndex(ns2)]
+            => RxSlotIndex(ns1) # RxSlotIndex(ns2)
 
 \* TimerRecovery retry count never exceeds MaxRetries.
 RetryBounded ==
@@ -565,12 +683,14 @@ RetryBounded ==
 
 SafetyInvariant ==
     /\ TypeOK
-    /\ PendingCountMatchesWindow
-    /\ SendWindowBounded
+    /\ TxSendWindowBounded
+    /\ TxPendingMatchesOutstanding
+    /\ AtMostOneRR
+    /\ TxNoSlotAliasing
     /\ RecvWindowBounded
     /\ EmptyImpliesClear
     /\ RxBusyOnlyWhenFull
-    /\ NoAliasing
+    /\ RxNoAliasing
     /\ RetryBounded
 
 \* ================================================================
