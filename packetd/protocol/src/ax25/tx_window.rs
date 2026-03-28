@@ -170,6 +170,7 @@ impl TransmitWindow {
     }
 
     /// N(S) for the pending frame at the given index from V(A).
+    #[allow(dead_code)]
     pub(crate) fn pending_ns(&self, index: usize) -> Seq {
         self.low.advance(index as u8)
     }
@@ -182,11 +183,13 @@ impl TransmitWindow {
     }
 
     /// Window capacity.
+    #[allow(dead_code)]
     pub(crate) fn capacity(&self) -> usize {
         self.pending.len()
     }
 
     /// Operational modulus.
+    #[allow(dead_code)]
     pub(crate) fn modulus(&self) -> Modulus {
         self.low.modulus()
     }
@@ -215,11 +218,6 @@ impl TransmitWindow {
     /// Drain the output queue — returns all frames for transmission.
     pub(crate) fn take_tx_frames(&mut self) -> Vec<Frame> {
         std::mem::take(&mut self.outbox)
-    }
-
-    /// True if the output queue has frames.
-    pub(crate) fn has_pending_output(&self) -> bool {
-        !self.outbox.is_empty()
     }
 
     // -- Private suppression dispatch --

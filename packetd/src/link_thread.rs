@@ -13,6 +13,7 @@ use protocol::ax25::Frame;
 use protocol::ax25::link::{Event, Link};
 use protocol::ax25::state::{
     Disconnected, Effects, Indication, LinkContext, TimerControl, TimerId, Timers, Transmit,
+    Windows,
 };
 
 use crate::switch::{self, LinkKey, LinkParams};
@@ -30,6 +31,9 @@ pub(crate) struct LinkThread {
     port_name: String,
     /// AX.25 link state machine.
     link: Link,
+    /// Protocol I/O windows (receive + transmit), owned here and
+    /// passed by `&mut` reference into state machine methods.
+    windows: Windows,
     /// Link context (params, RTT estimator, version override).
     ctx: LinkContext,
     /// Receive frames from the switch/port dispatcher.
@@ -63,6 +67,7 @@ impl LinkThread {
         link_params: LinkParams,
         switch: switch::Handle,
     ) -> Self {
+        let windows = link_params.params.windows();
         let ctx = LinkContext::new(key.1, key.0, link_params.params, link_params.baud_rate)
             .with_version_override(link_params.version_override);
 
@@ -71,6 +76,7 @@ impl LinkThread {
             port_id,
             port_name,
             link: Link::Disconnected(Disconnected),
+            windows,
             ctx,
             frame_rx,
             switch,
@@ -163,7 +169,7 @@ impl LinkThread {
             state = %link, event = %event, "dispatching link event"
         );
 
-        let (new_link, effects) = link.handle(&mut self.ctx, event);
+        let (new_link, effects) = link.handle(&mut self.ctx, event, &mut self.windows);
 
         if effects == Effects::EMPTY {
             trace!(
@@ -224,7 +230,7 @@ impl LinkThread {
     fn process_effects(&mut self, effects: Effects) {
         match effects.transmit {
             Transmit::Ready => {
-                for frame in self.link.take_tx_frames() {
+                for frame in self.link.take_tx_frames(&mut self.windows) {
                     crate::metrics::record_frame_transmitted(&self.port_name);
                     self.switch
                         .transmit_on_port(self.port_id, frame.encode().into());
