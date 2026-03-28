@@ -211,6 +211,105 @@ impl PathDecoders {
             hdlc_buf: [0u8; HDLC_BUF_SIZE],
         }
     }
+
+    /// Feed a decoded bit through all configured L2 decoders.
+    ///
+    /// `nrzi_bit` is fed to HDLC and FX.25 (post-NRZI decode).
+    /// `raw_bit` is fed to IL2P (pre-NRZI, or the same as nrzi_bit for PSK).
+    fn feed_bit(
+        &mut self,
+        nrzi_bit: bool,
+        raw_bit: bool,
+        modulation: config::Modulation,
+        proto_mod: proto::Modulation,
+        sig_rms: f64,
+        noise_rms: f64,
+        timestamp_ns: i64,
+        channel_id: &str,
+        emitter: &mut FrameEmitter,
+    ) {
+        if let Some(ref mut h) = self.hdlc {
+            match h.push_bit(nrzi_bit, &mut self.hdlc_buf) {
+                Ok(Some(frame)) => {
+                    emitter
+                        .pending_frames
+                        .push((config::Framing::Hdlc, modulation, 0));
+                    emitter.emit(
+                        proto::Framing::Hdlc,
+                        proto_mod,
+                        frame,
+                        0,
+                        sig_rms,
+                        noise_rms,
+                        timestamp_ns,
+                    );
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    emitter
+                        .pending_failures
+                        .push((config::Framing::Hdlc, modulation));
+                    crate::metrics::record_failed(channel_id, "Hdlc", &format!("{:?}", modulation));
+                    *h = HdlcDecoder::new();
+                }
+            }
+        }
+
+        if let Some(ref mut f) = self.fx25 {
+            match f.push_bit(nrzi_bit) {
+                Ok(Some(frame)) => {
+                    let rs = frame.rs_corrections();
+                    emitter
+                        .pending_frames
+                        .push((config::Framing::Fx25, modulation, rs));
+                    emitter.emit(
+                        proto::Framing::Fx25,
+                        proto_mod,
+                        frame.data,
+                        rs,
+                        sig_rms,
+                        noise_rms,
+                        timestamp_ns,
+                    );
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    emitter
+                        .pending_failures
+                        .push((config::Framing::Fx25, modulation));
+                    crate::metrics::record_failed(channel_id, "Fx25", &format!("{:?}", modulation));
+                }
+            }
+        }
+
+        if let Some(ref mut i) = self.il2p {
+            match i.push_bit(raw_bit) {
+                Ok(Some(frame)) => {
+                    emitter.pending_frames.push((
+                        config::Framing::Il2p,
+                        modulation,
+                        frame.rs_corrections,
+                    ));
+                    emitter.emit(
+                        proto::Framing::Il2p,
+                        proto_mod,
+                        frame.data,
+                        frame.rs_corrections,
+                        sig_rms,
+                        noise_rms,
+                        timestamp_ns,
+                    );
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    emitter
+                        .pending_failures
+                        .push((config::Framing::Il2p, modulation));
+                    crate::metrics::record_failed(channel_id, "Il2p", &format!("{:?}", modulation));
+                }
+            }
+        }
+    }
 }
 
 /// Run the RX processing loop for one channel and one modulation.
@@ -335,92 +434,17 @@ fn run_afsk_pipeline(
 
             for &sym in syms {
                 let nrzi_bit = pd.nrzi.decode(sym);
-
-                if let Some(ref mut h) = pd.hdlc {
-                    match h.push_bit(nrzi_bit, &mut pd.hdlc_buf) {
-                        Ok(Some(frame)) => {
-                            emitter.pending_frames.push((
-                                config::Framing::Hdlc,
-                                config::Modulation::Afsk1200,
-                                0,
-                            ));
-                            emitter.emit(
-                                proto::Framing::Hdlc,
-                                proto::Modulation::Afsk1200,
-                                frame,
-                                0,
-                                sig_rms,
-                                noise_rms,
-                                timestamp_ns,
-                            );
-                        }
-                        Ok(None) => {}
-                        Err(_) => {
-                            emitter
-                                .pending_failures
-                                .push((config::Framing::Hdlc, config::Modulation::Afsk1200));
-                            crate::metrics::record_failed(&channel_id, "Hdlc", "Afsk1200");
-                            *h = HdlcDecoder::new();
-                        }
-                    }
-                }
-
-                if let Some(ref mut f) = pd.fx25 {
-                    match f.push_bit(nrzi_bit) {
-                        Ok(Some(frame)) => {
-                            let rs = frame.rs_corrections();
-                            emitter.pending_frames.push((
-                                config::Framing::Fx25,
-                                config::Modulation::Afsk1200,
-                                rs,
-                            ));
-                            emitter.emit(
-                                proto::Framing::Fx25,
-                                proto::Modulation::Afsk1200,
-                                frame.data,
-                                rs,
-                                sig_rms,
-                                noise_rms,
-                                timestamp_ns,
-                            );
-                        }
-                        Ok(None) => {}
-                        Err(_) => {
-                            emitter
-                                .pending_failures
-                                .push((config::Framing::Fx25, config::Modulation::Afsk1200));
-                            crate::metrics::record_failed(&channel_id, "Fx25", "Afsk1200");
-                        }
-                    }
-                }
-
-                if let Some(ref mut i) = pd.il2p {
-                    match i.push_bit(sym) {
-                        Ok(Some(frame)) => {
-                            emitter.pending_frames.push((
-                                config::Framing::Il2p,
-                                config::Modulation::Afsk1200,
-                                frame.rs_corrections,
-                            ));
-                            emitter.emit(
-                                proto::Framing::Il2p,
-                                proto::Modulation::Afsk1200,
-                                frame.data,
-                                frame.rs_corrections,
-                                sig_rms,
-                                noise_rms,
-                                timestamp_ns,
-                            );
-                        }
-                        Ok(None) => {}
-                        Err(_) => {
-                            emitter
-                                .pending_failures
-                                .push((config::Framing::Il2p, config::Modulation::Afsk1200));
-                            crate::metrics::record_failed(&channel_id, "Il2p", "Afsk1200");
-                        }
-                    }
-                }
+                pd.feed_bit(
+                    nrzi_bit,
+                    sym,
+                    config::Modulation::Afsk1200,
+                    proto::Modulation::Afsk1200,
+                    sig_rms,
+                    noise_rms,
+                    timestamp_ns,
+                    &channel_id,
+                    &mut emitter,
+                );
             }
         }
 
@@ -472,100 +496,17 @@ fn run_g3ruh(
         for sym in symbols {
             let descrambled = descrambler.descramble_bit(sym);
             let nrzi_bit = pd.nrzi.decode(descrambled);
-
-            if let Some(ref mut h) = pd.hdlc {
-                match h.push_bit(nrzi_bit, &mut pd.hdlc_buf) {
-                    Ok(Some(frame)) => {
-                        emitter
-                            .pending_frames
-                            .push((config::Framing::Hdlc, modulation, 0));
-                        emitter.emit(
-                            proto::Framing::Hdlc,
-                            proto::Modulation::G3ruh9600,
-                            frame,
-                            0,
-                            sig_rms,
-                            noise_rms,
-                            timestamp_ns,
-                        );
-                    }
-                    Ok(None) => {}
-                    Err(_) => {
-                        emitter
-                            .pending_failures
-                            .push((config::Framing::Hdlc, modulation));
-                        crate::metrics::record_failed(
-                            &channel_id,
-                            "Hdlc",
-                            &format!("{:?}", modulation),
-                        );
-                        *h = HdlcDecoder::new();
-                    }
-                }
-            }
-
-            if let Some(ref mut f) = pd.fx25 {
-                match f.push_bit(nrzi_bit) {
-                    Ok(Some(frame)) => {
-                        let rs = frame.rs_corrections();
-                        emitter
-                            .pending_frames
-                            .push((config::Framing::Fx25, modulation, rs));
-                        emitter.emit(
-                            proto::Framing::Fx25,
-                            proto::Modulation::G3ruh9600,
-                            frame.data,
-                            rs,
-                            sig_rms,
-                            noise_rms,
-                            timestamp_ns,
-                        );
-                    }
-                    Ok(None) => {}
-                    Err(_) => {
-                        emitter
-                            .pending_failures
-                            .push((config::Framing::Fx25, modulation));
-                        crate::metrics::record_failed(
-                            &channel_id,
-                            "Fx25",
-                            &format!("{:?}", modulation),
-                        );
-                    }
-                }
-            }
-
-            if let Some(ref mut i) = pd.il2p {
-                match i.push_bit(sym) {
-                    Ok(Some(frame)) => {
-                        emitter.pending_frames.push((
-                            config::Framing::Il2p,
-                            modulation,
-                            frame.rs_corrections,
-                        ));
-                        emitter.emit(
-                            proto::Framing::Il2p,
-                            proto::Modulation::G3ruh9600,
-                            frame.data,
-                            frame.rs_corrections,
-                            sig_rms,
-                            noise_rms,
-                            timestamp_ns,
-                        );
-                    }
-                    Ok(None) => {}
-                    Err(_) => {
-                        emitter
-                            .pending_failures
-                            .push((config::Framing::Il2p, modulation));
-                        crate::metrics::record_failed(
-                            &channel_id,
-                            "Il2p",
-                            &format!("{:?}", modulation),
-                        );
-                    }
-                }
-            }
+            pd.feed_bit(
+                nrzi_bit,
+                sym,
+                modulation,
+                proto::Modulation::G3ruh9600,
+                sig_rms,
+                noise_rms,
+                timestamp_ns,
+                &channel_id,
+                &mut emitter,
+            );
         }
 
         emitter.flush_telemetry();
@@ -704,102 +645,19 @@ fn run_psk(
         emitter.pending_frames.clear();
         emitter.pending_failures.clear();
 
-        for bit in &decoded_bits {
-            let bit = *bit;
-
-            if let Some(ref mut h) = pd.hdlc {
-                match h.push_bit(bit, &mut pd.hdlc_buf) {
-                    Ok(Some(frame)) => {
-                        emitter
-                            .pending_frames
-                            .push((config::Framing::Hdlc, mod_type, 0));
-                        emitter.emit(
-                            proto::Framing::Hdlc,
-                            proto_mod,
-                            frame,
-                            0,
-                            sig_rms,
-                            noise_rms,
-                            timestamp_ns,
-                        );
-                    }
-                    Ok(None) => {}
-                    Err(_) => {
-                        emitter
-                            .pending_failures
-                            .push((config::Framing::Hdlc, mod_type));
-                        crate::metrics::record_failed(
-                            &channel_id,
-                            "Hdlc",
-                            &format!("{:?}", mod_type),
-                        );
-                        *h = HdlcDecoder::new();
-                    }
-                }
-            }
-
-            if let Some(ref mut f) = pd.fx25 {
-                match f.push_bit(bit) {
-                    Ok(Some(frame)) => {
-                        let rs = frame.rs_corrections();
-                        emitter
-                            .pending_frames
-                            .push((config::Framing::Fx25, mod_type, rs));
-                        emitter.emit(
-                            proto::Framing::Fx25,
-                            proto_mod,
-                            frame.data,
-                            rs,
-                            sig_rms,
-                            noise_rms,
-                            timestamp_ns,
-                        );
-                    }
-                    Ok(None) => {}
-                    Err(_) => {
-                        emitter
-                            .pending_failures
-                            .push((config::Framing::Fx25, mod_type));
-                        crate::metrics::record_failed(
-                            &channel_id,
-                            "Fx25",
-                            &format!("{:?}", mod_type),
-                        );
-                    }
-                }
-            }
-
-            if let Some(ref mut i) = pd.il2p {
-                match i.push_bit(bit) {
-                    Ok(Some(frame)) => {
-                        emitter.pending_frames.push((
-                            config::Framing::Il2p,
-                            mod_type,
-                            frame.rs_corrections,
-                        ));
-                        emitter.emit(
-                            proto::Framing::Il2p,
-                            proto_mod,
-                            frame.data,
-                            frame.rs_corrections,
-                            sig_rms,
-                            noise_rms,
-                            timestamp_ns,
-                        );
-                    }
-                    Ok(None) => {}
-                    Err(_) => {
-                        emitter
-                            .pending_failures
-                            .push((config::Framing::Il2p, mod_type));
-                        crate::metrics::record_failed(
-                            &channel_id,
-                            "Il2p",
-                            &format!("{:?}", mod_type),
-                        );
-                    }
-                }
-            }
+        for &bit in &decoded_bits {
+            // PSK: no NRZI, IL2P gets the same decoded bit.
+            pd.feed_bit(
+                bit,
+                bit,
+                mod_type,
+                proto_mod,
+                sig_rms,
+                noise_rms,
+                timestamp_ns,
+                &channel_id,
+                &mut emitter,
+            );
         }
 
         // 802.15.4 DSSS path.
