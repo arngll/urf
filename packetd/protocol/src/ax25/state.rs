@@ -506,13 +506,13 @@ impl Connected {
                 window_size.get(),
                 Seq::zero(modulus),
             ),
-            tx_window: super::tx_window::TransmitWindow::new(),
+            tx_window: super::tx_window::TransmitWindow::new(window_size.get(), modulus),
         }
     }
 
     /// Drain all frames from the transmit window for transmission.
     pub(crate) fn take_tx_frames(&mut self) -> Vec<Frame> {
-        self.tx_window.drain()
+        self.tx_window.take_tx_frames()
     }
 
     /// Operational modulus.
@@ -532,7 +532,7 @@ impl Connected {
         self.va = Seq::zero(m);
         self.recv_window =
             super::recv_window::ReceiveWindow::new(params.window_size.get(), Seq::zero(m));
-        self.tx_window = super::tx_window::TransmitWindow::new();
+        self.tx_window = super::tx_window::TransmitWindow::new(params.window_size.get(), m);
         self.reject_mode = params.reject_mode;
     }
 

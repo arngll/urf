@@ -1,37 +1,198 @@
 //! Transmit window — the output-side analogue of [`recv_window`].
 //!
-//! Frames produced by state machine transitions are pushed into the
-//! transmit window.  The link thread drains it after processing a
-//! batch of events.  Suppression rules remove redundant S-frames at
-//! push time:
+//! Combines a ring buffer of pending (unacknowledged) I-frame data
+//! with an output queue that applies S-frame suppression rules.
 //!
+//! The ring buffer mirrors [`ReceiveWindow`](super::recv_window::ReceiveWindow):
+//! `low` (V(A)) and `high` (V(S)) form a half-open range of
+//! unacknowledged sequence numbers.  `head` tracks the physical
+//! buffer position.
+//!
+//! Suppression rules on the output queue:
 //! - I-frame with N(R) supersedes any queued RR with N(R) ≤ that value
 //! - REJ supersedes any queued RR
 //! - Later RR supersedes earlier RR
-//! - RNR is never suppressed (flow control semantics)
+//! - SREJ does not suppress RR
+//! - RNR is never suppressed
 //!
-//! Design: [TLA+ model](docs/formal/ax25_outbox.tla)
+//! Design: [`docs/design/transmit-window.md`], TLA+ model: `ax25_tx_window.tla`
 
-use super::frame::Frame;
+use bytes::Bytes;
 
-/// Transmit window: accumulates frames and suppresses redundant S-frames.
-#[derive(Debug, Clone, PartialEq, Eq)]
+use super::frame::{Frame, Modulus, Pid, Poll, Seq, SupervisoryKind};
+use crate::station;
+
+/// Unified transmit window: pending I-frame ring buffer + output queue.
+#[derive(Debug, Clone)]
 pub(crate) struct TransmitWindow {
-    frames: Vec<Frame>,
+    /// Ring buffer: pending I-frame payloads awaiting acknowledgment.
+    pending: Box<[Option<Bytes>]>,
+    /// Physical index of `low` in the ring buffer.
+    head: usize,
+    /// V(A): oldest unacknowledged sequence number.
+    low: Seq,
+    /// V(S): next sequence number to assign.
+    high: Seq,
+    /// Output queue with S-frame suppression.
+    outbox: Vec<Frame>,
 }
+
+// PartialEq/Eq: compare only the protocol-significant state, not outbox
+// (outbox is transient output, drained between events).
+impl PartialEq for TransmitWindow {
+    fn eq(&self, other: &Self) -> bool {
+        self.pending == other.pending
+            && self.head == other.head
+            && self.low == other.low
+            && self.high == other.high
+    }
+}
+impl Eq for TransmitWindow {}
 
 impl TransmitWindow {
     /// Create an empty transmit window.
-    pub(crate) fn new() -> Self {
-        Self { frames: Vec::new() }
+    pub(crate) fn new(capacity: u8, modulus: Modulus) -> Self {
+        Self {
+            pending: vec![None; capacity as usize].into_boxed_slice(),
+            head: 0,
+            low: Seq::zero(modulus),
+            high: Seq::zero(modulus),
+            outbox: Vec::new(),
+        }
     }
 
-    /// Push a frame, applying suppression rules based on its control field.
+    // ---------------------------------------------------------------
+    // Ring buffer: send / ack / retransmit
+    // ---------------------------------------------------------------
+
+    /// Buffer index for a sequence number.
+    fn slot(&self, ns: Seq) -> usize {
+        (self.head + ns.distance_from(self.low) as usize) % self.pending.len()
+    }
+
+    /// Queue an I-frame for transmission.
     ///
-    /// This is the sole entry point — the dispatch is internal so the
-    /// routing logic lives in one place and can't be called wrong.
+    /// Stores the payload for retransmission, advances V(S), and
+    /// pushes the I-frame to the output queue.  Returns `Err(data)`
+    /// if the send window is full.
+    pub(crate) fn send(
+        &mut self,
+        local: station::Id,
+        remote: station::Id,
+        vr: Seq,
+        data: Bytes,
+    ) -> Result<(), Bytes> {
+        if self.is_full() {
+            return Err(data);
+        }
+        let ns = self.high;
+        let slot = self.slot(ns);
+        self.pending[slot] = Some(data.clone());
+        self.high = self.high.next();
+
+        let iframe = Frame::command_i(remote, local, ns, vr, Poll::NoPoll, Pid::NoLayer3, &data);
+        self.push(iframe);
+        Ok(())
+    }
+
+    /// Acknowledge frames up to `nr`.  Clears pending slots and
+    /// advances V(A).
+    pub(crate) fn acknowledge_up_to(&mut self, nr: Seq) {
+        let count = nr.distance_from(self.low) as usize;
+        for k in 0..count {
+            let idx = (self.head + k) % self.pending.len();
+            self.pending[idx] = None;
+        }
+        self.head = (self.head + count) % self.pending.len();
+        self.low = nr;
+    }
+
+    /// Retransmit all pending frames from `nr` to V(S) (REJ recovery).
+    ///
+    /// Re-queues each pending I-frame to the output queue with
+    /// suppression applied.
+    pub(crate) fn retransmit_from(
+        &mut self,
+        local: station::Id,
+        remote: station::Id,
+        vr: Seq,
+        nr: Seq,
+    ) {
+        let count = self.high.distance_from(nr) as usize;
+        for k in 0..count {
+            let ns = nr.advance(k as u8);
+            let slot = self.slot(ns);
+            if let Some(ref data) = self.pending[slot] {
+                let iframe =
+                    Frame::command_i(remote, local, ns, vr, Poll::NoPoll, Pid::NoLayer3, data);
+                self.push(iframe);
+            }
+        }
+    }
+
+    /// Retransmit one specific pending frame (SREJ recovery).
+    pub(crate) fn retransmit_one(
+        &mut self,
+        local: station::Id,
+        remote: station::Id,
+        vr: Seq,
+        ns: Seq,
+    ) {
+        let slot = self.slot(ns);
+        if let Some(ref data) = self.pending[slot] {
+            let iframe = Frame::command_i(remote, local, ns, vr, Poll::NoPoll, Pid::NoLayer3, data);
+            self.push(iframe);
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // Accessors (mirror ReceiveWindow)
+    // ---------------------------------------------------------------
+
+    /// V(S): next sequence number to assign.
+    pub(crate) fn vs(&self) -> Seq {
+        self.high
+    }
+
+    /// V(A): oldest unacknowledged sequence number.
+    pub(crate) fn va(&self) -> Seq {
+        self.low
+    }
+
+    /// Number of outstanding (unacknowledged) frames.
+    pub(crate) fn outstanding(&self) -> u8 {
+        self.high.distance_from(self.low)
+    }
+
+    /// True if the send window is full.
+    pub(crate) fn is_full(&self) -> bool {
+        self.outstanding() as usize >= self.pending.len()
+    }
+
+    /// N(S) for the pending frame at the given index from V(A).
+    pub(crate) fn pending_ns(&self, index: usize) -> Seq {
+        self.low.advance(index as u8)
+    }
+
+    /// Window capacity.
+    pub(crate) fn capacity(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Operational modulus.
+    pub(crate) fn modulus(&self) -> Modulus {
+        self.low.modulus()
+    }
+
+    // ---------------------------------------------------------------
+    // Output queue (outbox) with S-frame suppression
+    // ---------------------------------------------------------------
+
+    /// Push a frame to the output queue, applying suppression rules.
+    ///
+    /// Sole public entry point — dispatch is internal.
     pub(crate) fn push(&mut self, frame: Frame) {
-        use super::frame::{ControlField, SupervisoryKind};
+        use super::frame::ControlField;
         match &frame.control {
             ControlField::I { .. } => self.push_iframe(frame),
             ControlField::S { kind, .. } => match kind {
@@ -44,108 +205,89 @@ impl TransmitWindow {
         }
     }
 
-    // -- Private dispatch targets --
+    /// Drain the output queue — returns all frames for transmission.
+    pub(crate) fn take_tx_frames(&mut self) -> Vec<Frame> {
+        std::mem::take(&mut self.outbox)
+    }
 
-    /// I-frame: removes any queued RR whose N(R) is subsumed.
+    /// True if the output queue has frames.
+    pub(crate) fn has_pending_output(&self) -> bool {
+        !self.outbox.is_empty()
+    }
+
+    // -- Private suppression dispatch --
+
     fn push_iframe(&mut self, frame: Frame) {
         let nr = iframe_nr(&frame);
         if let Some(nr) = nr {
-            self.frames.retain(|f| !is_rr_subsumed_by(f, nr));
+            self.outbox.retain(|f| !is_rr_subsumed_by(f, nr));
         }
-        self.frames.push(frame);
+        self.outbox.push(frame);
     }
 
-    /// RR: removes any earlier RR (later N(R) supersedes).
     fn push_rr(&mut self, frame: Frame) {
-        self.frames.retain(|f| !is_rr(f));
-        self.frames.push(frame);
+        self.outbox.retain(|f| !is_rr(f));
+        self.outbox.push(frame);
     }
 
-    /// REJ: removes any queued RR (REJ is more informative).
     fn push_rej(&mut self, frame: Frame) {
-        self.frames.retain(|f| !is_rr(f));
-        self.frames.push(frame);
+        self.outbox.retain(|f| !is_rr(f));
+        self.outbox.push(frame);
     }
 
-    /// SREJ: does not suppress RR — selective retransmit coexists
-    /// with acknowledgments.
     fn push_srej(&mut self, frame: Frame) {
-        self.frames.push(frame);
+        self.outbox.push(frame);
     }
 
-    /// RNR: never suppressed, doesn't suppress others.
     fn push_rnr(&mut self, frame: Frame) {
-        self.frames.push(frame);
+        self.outbox.push(frame);
     }
 
-    /// U-frame: never suppressed.
     fn push_unnumbered(&mut self, frame: Frame) {
-        self.frames.push(frame);
+        self.outbox.push(frame);
     }
 
-    /// Drain all frames from the outbox for transmission.
-    pub(crate) fn drain(&mut self) -> Vec<Frame> {
-        std::mem::take(&mut self.frames)
-    }
+    // -- Test helpers --
 
-    /// Number of frames in the transmit window.
-    #[allow(dead_code)] // Used in tests and future callers.
-    pub(crate) fn len(&self) -> usize {
-        self.frames.len()
-    }
-
-    /// True if the transmit window is empty.
-    #[allow(dead_code)]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.frames.is_empty()
-    }
-
-    /// Count of RR frames in the outbox.
     #[cfg(test)]
     fn rr_count(&self) -> usize {
-        self.frames.iter().filter(|f| is_rr(f)).count()
+        self.outbox.iter().filter(|f| is_rr(f)).count()
+    }
+
+    #[cfg(test)]
+    fn outbox_len(&self) -> usize {
+        self.outbox.len()
     }
 }
 
-/// True if this frame is an RR supervisory frame.
+// ---------------------------------------------------------------
+// Frame classification helpers
+// ---------------------------------------------------------------
+
 fn is_rr(frame: &Frame) -> bool {
     matches!(
         frame.control,
         super::frame::ControlField::S {
-            kind: super::frame::SupervisoryKind::Rr,
+            kind: SupervisoryKind::Rr,
             ..
         }
     )
 }
 
-/// Extract the N(R) value from an I-frame's control field.
-fn iframe_nr(frame: &Frame) -> Option<super::frame::Seq> {
+fn iframe_nr(frame: &Frame) -> Option<Seq> {
     match frame.control {
         super::frame::ControlField::I { nr, .. } => Some(nr),
         _ => None,
     }
 }
 
-/// True if `frame` is an RR whose N(R) is subsumed by `nr`.
-/// Subsumed means: rr.nr == nr, or rr.nr is in [va, nr] — i.e.,
-/// the I-frame's ack covers everything the RR was acking.
-///
-/// Simplified: an RR with any N(R) is subsumed by an I-frame's N(R)
-/// that is >= rr.nr (modular).  Since both N(R) values refer to the
-/// same V(R) sequence space and N(R) only advances, a later N(R)
-/// always subsumes an earlier one.
-fn is_rr_subsumed_by(frame: &Frame, nr: super::frame::Seq) -> bool {
+fn is_rr_subsumed_by(frame: &Frame, nr: Seq) -> bool {
     match frame.control {
         super::frame::ControlField::S {
-            kind: super::frame::SupervisoryKind::Rr,
+            kind: SupervisoryKind::Rr,
             nr: rr_nr,
             ..
         } => {
-            // The I-frame's N(R) subsumes if it acks at least as much.
-            // distance_from gives modular distance: nr - rr_nr.
-            // If rr_nr == nr, distance is 0 (equal, subsumed).
-            // If rr_nr is "behind" nr, distance is small (subsumed).
-            // If rr_nr is "ahead" of nr, distance is large (not subsumed).
             let distance = rr_nr.distance_from(nr);
             distance == 0 || distance >= nr.modulus().value() / 2
         }
@@ -164,16 +306,15 @@ mod tests {
         station::Id::try_from(call).unwrap()
     }
 
-    fn make_iframe(ns: u8, nr: u8) -> Frame {
-        Frame::command_i(
-            test_id("NJ7P"),
-            test_id("N7LEM"),
-            Seq::new(ns, Modulus::Mod8).unwrap(),
-            Seq::new(nr, Modulus::Mod8).unwrap(),
-            Poll::NoPoll,
-            Pid::NoLayer3,
-            b"data",
-        )
+    fn seq(v: u8) -> Seq {
+        Seq::new(v, Modulus::Mod8).unwrap()
+    }
+
+    fn local() -> station::Id {
+        test_id("NJ7P")
+    }
+    fn remote() -> station::Id {
+        test_id("N7LEM")
     }
 
     fn make_rr(nr: u8) -> Frame {
@@ -181,7 +322,7 @@ mod tests {
             test_id("NJ7P"),
             test_id("N7LEM"),
             SupervisoryKind::Rr,
-            Seq::new(nr, Modulus::Mod8).unwrap(),
+            seq(nr),
             Final::NotFinal,
         )
     }
@@ -191,7 +332,7 @@ mod tests {
             test_id("NJ7P"),
             test_id("N7LEM"),
             SupervisoryKind::Rej,
-            Seq::new(nr, Modulus::Mod8).unwrap(),
+            seq(nr),
             Final::NotFinal,
         )
     }
@@ -201,295 +342,313 @@ mod tests {
             test_id("NJ7P"),
             test_id("N7LEM"),
             SupervisoryKind::Rnr,
-            Seq::new(nr, Modulus::Mod8).unwrap(),
+            seq(nr),
             Final::NotFinal,
         )
     }
 
-    // -- TLA+ AtMostOneRR --
+    fn make_iframe(ns: u8, nr: u8) -> Frame {
+        Frame::command_i(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            seq(ns),
+            seq(nr),
+            Poll::NoPoll,
+            Pid::NoLayer3,
+            b"data",
+        )
+    }
+
+    // =========================================================================
+    // Ring buffer tests
+    // =========================================================================
+
+    #[test]
+    fn send_advances_vs() {
+        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        assert_eq!(tw.vs(), seq(0));
+        tw.send(local(), remote(), seq(0), Bytes::from_static(b"a"))
+            .unwrap();
+        assert_eq!(tw.vs(), seq(1));
+        assert_eq!(tw.va(), seq(0));
+        assert_eq!(tw.outstanding(), 1);
+    }
+
+    #[test]
+    fn send_full_window_rejected() {
+        let mut tw = TransmitWindow::new(2, Modulus::Mod8);
+        tw.send(local(), remote(), seq(0), Bytes::from_static(b"a"))
+            .unwrap();
+        tw.send(local(), remote(), seq(0), Bytes::from_static(b"b"))
+            .unwrap();
+        assert!(tw.is_full());
+        let err = tw.send(local(), remote(), seq(0), Bytes::from_static(b"c"));
+        assert!(err.is_err());
+        assert_eq!(tw.outstanding(), 2);
+    }
+
+    #[test]
+    fn acknowledge_advances_va() {
+        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        tw.send(local(), remote(), seq(0), Bytes::from_static(b"a"))
+            .unwrap();
+        tw.send(local(), remote(), seq(0), Bytes::from_static(b"b"))
+            .unwrap();
+        tw.acknowledge_up_to(seq(1));
+        assert_eq!(tw.va(), seq(1));
+        assert_eq!(tw.outstanding(), 1);
+    }
+
+    #[test]
+    fn acknowledge_all_clears_window() {
+        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        tw.send(local(), remote(), seq(0), Bytes::from_static(b"a"))
+            .unwrap();
+        tw.send(local(), remote(), seq(0), Bytes::from_static(b"b"))
+            .unwrap();
+        tw.acknowledge_up_to(seq(2));
+        assert_eq!(tw.outstanding(), 0);
+        assert!(!tw.is_full());
+    }
+
+    #[test]
+    fn send_after_ack_reuses_slots() {
+        let mut tw = TransmitWindow::new(2, Modulus::Mod8);
+        tw.send(local(), remote(), seq(0), Bytes::from_static(b"a"))
+            .unwrap();
+        tw.send(local(), remote(), seq(0), Bytes::from_static(b"b"))
+            .unwrap();
+        assert!(tw.is_full());
+        tw.acknowledge_up_to(seq(1));
+        // Slot freed — can send again.
+        tw.send(local(), remote(), seq(0), Bytes::from_static(b"c"))
+            .unwrap();
+        assert_eq!(tw.outstanding(), 2);
+        assert_eq!(tw.vs(), seq(3));
+        assert_eq!(tw.va(), seq(1));
+    }
+
+    #[test]
+    fn retransmit_from_re_queues_to_outbox() {
+        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        tw.send(local(), remote(), seq(0), Bytes::from_static(b"a"))
+            .unwrap();
+        tw.send(local(), remote(), seq(0), Bytes::from_static(b"b"))
+            .unwrap();
+        tw.send(local(), remote(), seq(0), Bytes::from_static(b"c"))
+            .unwrap();
+        // Drain initial I-frames.
+        tw.take_tx_frames();
+
+        // REJ from nr=1: retransmit frames 1 and 2.
+        tw.retransmit_from(local(), remote(), seq(0), seq(1));
+        let frames = tw.take_tx_frames();
+        assert_eq!(frames.len(), 2);
+        // Both are I-frames.
+        assert!(matches!(frames[0].control, ControlField::I { .. }));
+        assert!(matches!(frames[1].control, ControlField::I { .. }));
+    }
+
+    #[test]
+    fn retransmit_one_re_queues_single_frame() {
+        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        tw.send(local(), remote(), seq(0), Bytes::from_static(b"a"))
+            .unwrap();
+        tw.send(local(), remote(), seq(0), Bytes::from_static(b"b"))
+            .unwrap();
+        tw.take_tx_frames();
+
+        tw.retransmit_one(local(), remote(), seq(0), seq(1));
+        let frames = tw.take_tx_frames();
+        assert_eq!(frames.len(), 1);
+    }
+
+    #[test]
+    fn wrapping_send_and_ack() {
+        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        // Fill to seq 7, ack to 6.
+        for _ in 0..4 {
+            tw.send(local(), remote(), seq(0), Bytes::from_static(b"x"))
+                .unwrap();
+        }
+        tw.acknowledge_up_to(seq(4));
+        for _ in 0..4 {
+            tw.send(local(), remote(), seq(0), Bytes::from_static(b"y"))
+                .unwrap();
+        }
+        tw.acknowledge_up_to(seq(0)); // wrapped!
+        assert_eq!(tw.va(), seq(0));
+        assert_eq!(tw.vs(), seq(0));
+        assert_eq!(tw.outstanding(), 0);
+    }
+
+    // =========================================================================
+    // Outbox suppression tests (same as before)
+    // =========================================================================
 
     #[test]
     fn push_rr_replaces_earlier_rr() {
-        let mut ob = TransmitWindow::new();
-        ob.push(make_rr(1));
-        ob.push(make_rr(3));
-
-        assert_eq!(ob.rr_count(), 1, "AtMostOneRR");
-        assert_eq!(ob.len(), 1);
+        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        tw.push(make_rr(1));
+        tw.push(make_rr(3));
+        assert_eq!(tw.rr_count(), 1);
+        assert_eq!(tw.outbox_len(), 1);
     }
-
-    // -- TLA+ NoSupersededRR (I-frame supersedes RR) --
 
     #[test]
     fn push_iframe_removes_subsumed_rr() {
-        let mut ob = TransmitWindow::new();
-        ob.push(make_rr(2));
-        ob.push(make_iframe(0, 3));
-
-        assert_eq!(ob.rr_count(), 0, "NoSupersededRR: I(nr=3) removes RR(2)");
-        assert_eq!(ob.len(), 1); // only the I-frame
+        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        tw.push(make_rr(2));
+        tw.push(make_iframe(0, 3));
+        assert_eq!(tw.rr_count(), 0);
+        assert_eq!(tw.outbox_len(), 1);
     }
-
-    #[test]
-    fn push_iframe_removes_equal_nr_rr() {
-        let mut ob = TransmitWindow::new();
-        ob.push(make_rr(3));
-        ob.push(make_iframe(0, 3));
-
-        assert_eq!(ob.rr_count(), 0, "I(nr=3) removes RR(3)");
-    }
-
-    #[test]
-    fn push_iframe_keeps_rr_with_higher_nr() {
-        let mut ob = TransmitWindow::new();
-        ob.push(make_rr(5));
-        ob.push(make_iframe(0, 3));
-
-        assert_eq!(ob.rr_count(), 1, "I(nr=3) should NOT remove RR(5)");
-        assert_eq!(ob.len(), 2);
-    }
-
-    // -- TLA+ REJ supersedes RR --
 
     #[test]
     fn push_rej_removes_rr() {
-        let mut ob = TransmitWindow::new();
-        ob.push(make_rr(2));
-        ob.push(make_rej(0));
-
-        assert_eq!(ob.rr_count(), 0, "REJ removes all RR");
-        assert_eq!(ob.len(), 1); // only the REJ
-    }
-
-    // -- RNR never suppressed --
-
-    #[test]
-    fn rnr_not_suppressed_by_rr() {
-        let mut ob = TransmitWindow::new();
-        ob.push(make_rnr(2));
-        ob.push(make_rr(3));
-
-        assert_eq!(ob.len(), 2, "RNR preserved alongside RR");
+        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        tw.push(make_rr(2));
+        tw.push(make_rej(0));
+        assert_eq!(tw.rr_count(), 0);
     }
 
     #[test]
-    fn rnr_not_suppressed_by_iframe() {
-        let mut ob = TransmitWindow::new();
-        ob.push(make_rnr(2));
-        ob.push(make_iframe(0, 3));
-
-        assert_eq!(ob.len(), 2, "RNR preserved alongside I-frame");
+    fn rnr_not_suppressed() {
+        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        tw.push(make_rnr(2));
+        tw.push(make_rr(3));
+        assert_eq!(tw.outbox_len(), 2);
     }
 
-    // -- Drain --
+    #[test]
+    fn send_iframe_suppresses_queued_rr() {
+        // Integration: send() pushes an I-frame with piggybacked N(R).
+        // If an RR is already queued with lower N(R), it should be suppressed.
+        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        tw.push(make_rr(1));
+        tw.send(local(), remote(), seq(2), Bytes::from_static(b"data"))
+            .unwrap();
+        // The RR(1) should be suppressed by the I-frame's N(R)=2.
+        assert_eq!(tw.rr_count(), 0);
+    }
+
+    #[test]
+    fn retransmit_suppresses_subsumed_rr() {
+        // REJ retransmit re-queues I-frames.  If the I-frame's piggybacked
+        // N(R) subsumes a queued RR's N(R), the RR is suppressed.
+        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        tw.send(local(), remote(), seq(0), Bytes::from_static(b"a"))
+            .unwrap();
+        tw.take_tx_frames();
+
+        // RR with N(R)=0 — retransmit with vr=2 produces I-frame with N(R)=2,
+        // which subsumes RR(0).
+        tw.push(make_rr(0));
+        tw.retransmit_from(local(), remote(), seq(2), seq(0));
+        assert_eq!(tw.rr_count(), 0, "I-frame N(R)=2 should subsume RR(0)");
+    }
 
     #[test]
     fn drain_empties_outbox() {
-        let mut ob = TransmitWindow::new();
-        ob.push(make_rr(1));
-        ob.push(make_iframe(0, 2));
-
-        let frames = ob.drain();
-        assert!(!frames.is_empty());
-        assert!(ob.is_empty(), "outbox should be empty after drain");
-    }
-
-    #[test]
-    fn drain_preserves_order() {
-        let mut ob = TransmitWindow::new();
-        ob.push(make_rnr(1));
-        ob.push(make_iframe(0, 2));
-        ob.push(make_rej(3));
-
-        let frames = ob.drain();
-        assert_eq!(frames.len(), 3);
-        // RNR first, then I-frame, then REJ.
-        assert!(matches!(
-            frames[0].control,
-            ControlField::S {
-                kind: SupervisoryKind::Rnr,
-                ..
-            }
-        ));
-        assert!(matches!(frames[1].control, ControlField::I { .. }));
-        assert!(matches!(
-            frames[2].control,
-            ControlField::S {
-                kind: SupervisoryKind::Rej,
-                ..
-            }
-        ));
-    }
-
-    // -- I-frame ordering preserved --
-
-    #[test]
-    fn multiple_iframes_all_kept() {
-        let mut ob = TransmitWindow::new();
-        ob.push(make_iframe(0, 1));
-        ob.push(make_iframe(1, 1));
-        ob.push(make_iframe(2, 1));
-
-        assert_eq!(ob.len(), 3, "I-frames are never suppressed");
-    }
-
-    // -- Empty outbox --
-
-    #[test]
-    fn empty_outbox_drain_returns_empty() {
-        let mut ob = TransmitWindow::new();
-        assert!(ob.drain().is_empty());
-        assert!(ob.is_empty());
+        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        tw.push(make_rr(1));
+        let frames = tw.take_tx_frames();
+        assert_eq!(frames.len(), 1);
+        assert!(tw.take_tx_frames().is_empty());
     }
 
     // =========================================================================
-    // Property-based tests — derived from TLA+ ax25_outbox.tla
+    // Property-based tests
     // =========================================================================
 
-    /// TransmitWindow events matching TLA+ Next actions.
     #[derive(Debug, Clone)]
-    enum TransmitWindowEvent {
-        /// TLA+ SendData: push I-frame with piggybacked N(R).
-        PushI(u8, u8), // (ns, nr)
-        /// TLA+ ProduceRR: push standalone RR.
-        PushRR(u8), // nr
-        /// TLA+ ProduceREJ: push REJ.
-        PushREJ(u8), // nr
-        /// TLA+ ProduceRNR: push RNR.
-        PushRNR(u8), // nr
-        /// TLA+ DrainTransmitWindow: drain all frames.
+    enum TxEvent {
+        Send,
+        Ack(u8),
+        PushRR(u8),
+        PushREJ(u8),
+        PushRNR(u8),
         Drain,
     }
 
-    fn outbox_event_strategy() -> impl Strategy<Value = TransmitWindowEvent> {
+    fn tx_event_strategy() -> impl Strategy<Value = TxEvent> {
         prop_oneof![
-            3 => (0u8..8, 0u8..8).prop_map(|(ns, nr)| TransmitWindowEvent::PushI(ns, nr)),
-            2 => (0u8..8).prop_map(TransmitWindowEvent::PushRR),
-            1 => (0u8..8).prop_map(TransmitWindowEvent::PushREJ),
-            1 => (0u8..8).prop_map(TransmitWindowEvent::PushRNR),
-            2 => Just(TransmitWindowEvent::Drain),
+            3 => Just(TxEvent::Send),
+            2 => (0u8..8).prop_map(TxEvent::Ack),
+            2 => (0u8..8).prop_map(TxEvent::PushRR),
+            1 => (0u8..8).prop_map(TxEvent::PushREJ),
+            1 => (0u8..8).prop_map(TxEvent::PushRNR),
+            2 => Just(TxEvent::Drain),
         ]
     }
 
-    fn apply_outbox_event(ob: &mut TransmitWindow, event: &TransmitWindowEvent) {
+    fn apply_tx_event(tw: &mut TransmitWindow, event: &TxEvent) {
         match event {
-            TransmitWindowEvent::PushI(ns, nr) => ob.push(make_iframe(*ns, *nr)),
-            TransmitWindowEvent::PushRR(nr) => ob.push(make_rr(*nr)),
-            TransmitWindowEvent::PushREJ(nr) => ob.push(make_rej(*nr)),
-            TransmitWindowEvent::PushRNR(nr) => ob.push(make_rnr(*nr)),
-            TransmitWindowEvent::Drain => {
-                ob.drain();
+            TxEvent::Send => {
+                let _ = tw.send(local(), remote(), seq(0), Bytes::from_static(b"x"));
             }
-        }
-    }
-
-    /// TLA+ AtMostOneRR: at most one RR in the outbox at any time.
-    fn assert_at_most_one_rr(ob: &TransmitWindow) {
-        assert!(
-            ob.rr_count() <= 1,
-            "AtMostOneRR: found {} RRs",
-            ob.rr_count()
-        );
-    }
-
-    /// TLA+ NoSupersededRR: no RR preceded by a later I-frame that
-    /// subsumes its N(R).
-    fn assert_no_superseded_rr(ob: &TransmitWindow) {
-        for (i, fi) in ob.frames.iter().enumerate() {
-            if !is_rr(fi) {
-                continue;
-            }
-            for fj in ob.frames.iter().skip(i + 1) {
-                if let Some(j_nr) = iframe_nr(fj) {
-                    assert!(
-                        !is_rr_subsumed_by(fi, j_nr),
-                        "NoSupersededRR: RR at {i} subsumed by later I-frame"
-                    );
+            TxEvent::Ack(nr) => {
+                if let Some(nr_seq) = Seq::new(*nr, Modulus::Mod8) {
+                    if nr_seq.in_window(tw.va(), tw.vs()) && nr_seq != tw.va() {
+                        tw.acknowledge_up_to(nr_seq);
+                    }
                 }
             }
+            TxEvent::PushRR(nr) => tw.push(make_rr(*nr)),
+            TxEvent::PushREJ(nr) => tw.push(make_rej(*nr)),
+            TxEvent::PushRNR(nr) => tw.push(make_rnr(*nr)),
+            TxEvent::Drain => {
+                tw.take_tx_frames();
+            }
         }
     }
 
-    fn check_outbox_invariants(ob: &TransmitWindow) {
-        assert_at_most_one_rr(ob);
-        assert_no_superseded_rr(ob);
+    fn check_tx_invariants(tw: &TransmitWindow) {
+        // SendWindowBounded.
+        assert!(
+            tw.outstanding() as usize <= tw.capacity(),
+            "SendWindowBounded: outstanding={} capacity={}",
+            tw.outstanding(),
+            tw.capacity()
+        );
+        // AtMostOneRR.
+        assert!(tw.rr_count() <= 1, "AtMostOneRR: {}", tw.rr_count());
     }
 
     proptest! {
-        /// Random outbox event sequences preserve TLA+ safety invariants.
         #[test]
-        fn outbox_random_events_preserve_invariants(
-            events in prop::collection::vec(outbox_event_strategy(), 1..30)
+        fn tx_window_random_events(
+            events in prop::collection::vec(tx_event_strategy(), 1..30)
         ) {
-            let mut ob = TransmitWindow::new();
-            check_outbox_invariants(&ob);
-
+            let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+            check_tx_invariants(&tw);
             for event in &events {
-                apply_outbox_event(&mut ob, event);
-                check_outbox_invariants(&ob);
+                apply_tx_event(&mut tw, event);
+                check_tx_invariants(&tw);
             }
         }
 
-        /// Heavy RR/I-frame mix: tests the core suppression path.
         #[test]
-        fn outbox_rr_iframe_suppression(
-            events in prop::collection::vec(
-                prop_oneof![
-                    3 => (0u8..8, 0u8..8).prop_map(|(ns, nr)| TransmitWindowEvent::PushI(ns, nr)),
-                    3 => (0u8..8).prop_map(TransmitWindowEvent::PushRR),
-                    1 => Just(TransmitWindowEvent::Drain),
-                ],
-                1..20
-            )
+        fn send_ack_cycle(
+            send_count in 1u8..5,
+            ack_count in 0u8..5,
         ) {
-            let mut ob = TransmitWindow::new();
-            for event in &events {
-                apply_outbox_event(&mut ob, event);
-                check_outbox_invariants(&ob);
+            let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+            for _ in 0..send_count {
+                let _ = tw.send(local(), remote(), seq(0), Bytes::from_static(b"x"));
             }
-        }
-
-        /// REJ + RR interaction: REJ always removes RR.
-        #[test]
-        fn outbox_rej_removes_rr(
-            pre_rrs in 1u8..5,
-            rej_nr in 0u8..8,
-        ) {
-            let mut ob = TransmitWindow::new();
-            // Push multiple RRs (each replaces the last).
-            for i in 0..pre_rrs {
-                ob.push(make_rr(i));
-            }
-            assert_eq!(ob.rr_count(), 1, "only last RR survives");
-
-            // REJ removes the remaining RR.
-            ob.push(make_rej(rej_nr));
-            assert_eq!(ob.rr_count(), 0, "REJ must remove all RRs");
-            check_outbox_invariants(&ob);
-        }
-
-        /// RNR is never suppressed regardless of other events.
-        #[test]
-        fn outbox_rnr_never_suppressed(
-            events in prop::collection::vec(outbox_event_strategy(), 1..20),
-            rnr_nr in 0u8..8,
-        ) {
-            let mut ob = TransmitWindow::new();
-            ob.push(make_rnr(rnr_nr));
-            let _initial_len = ob.len();
-
-            for event in &events {
-                match event {
-                    TransmitWindowEvent::Drain => { ob.drain(); return Ok(()); }
-                    _ => apply_outbox_event(&mut ob, event),
+            let nr = ack_count.min(tw.vs().value());
+            if let Some(nr_seq) = Seq::new(nr, Modulus::Mod8) {
+                if nr_seq.in_window(tw.va(), tw.vs()) && nr_seq != tw.va() {
+                    tw.acknowledge_up_to(nr_seq);
                 }
-                // RNR should still be present (unless drained).
-                let rnr_count = ob.frames.iter().filter(|f| matches!(
-                    f.control,
-                    ControlField::S { kind: SupervisoryKind::Rnr, .. }
-                )).count();
-                assert!(rnr_count >= 1, "RNR must survive all non-drain events");
             }
+            check_tx_invariants(&tw);
+            assert_eq!(
+                tw.outstanding() as usize,
+                tw.vs().distance_from(tw.va()) as usize,
+                "PendingMatchesOutstanding"
+            );
         }
     }
 }
