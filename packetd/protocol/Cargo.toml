@@ -9,6 +9,7 @@ bit_field = "0.10"
 bytes = "1.11.1"
 crc = "3"
 bitfield-struct = "0.12"
+flate2 = "1"
 winnow = "0.6"
 
 [dev-dependencies]

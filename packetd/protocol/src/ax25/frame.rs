@@ -609,6 +609,10 @@ pub enum Pid {
     NetRom,
     /// No Layer 3 Protocol (0xF0).
     NoLayer3,
+    /// Last or only fragment of a compressed batch (0xF1).
+    CompressedFinal,
+    /// Intermediate compressed fragment (0xF2).
+    CompressedMore,
     /// Escape — next byte carries further layer-3 info (0xFF).
     Escape,
     /// An unrecognised PID value.
@@ -632,6 +636,8 @@ impl Pid {
             0xCE => Pid::FlexNet,
             0xCF => Pid::NetRom,
             0xF0 => Pid::NoLayer3,
+            0xF1 => Pid::CompressedFinal,
+            0xF2 => Pid::CompressedMore,
             0xFF => Pid::Escape,
             other => Pid::Other(other),
         }
@@ -653,6 +659,8 @@ impl Pid {
             Pid::FlexNet => 0xCE,
             Pid::NetRom => 0xCF,
             Pid::NoLayer3 => 0xF0,
+            Pid::CompressedFinal => 0xF1,
+            Pid::CompressedMore => 0xF2,
             Pid::Escape => 0xFF,
             Pid::Other(b) => b,
         }
@@ -1528,6 +1536,8 @@ mod tests {
             (0xCE, Pid::FlexNet),
             (0xCF, Pid::NetRom),
             (0xF0, Pid::NoLayer3),
+            (0xF1, Pid::CompressedFinal),
+            (0xF2, Pid::CompressedMore),
             (0xFF, Pid::Escape),
         ];
         for (byte, expected) in named {

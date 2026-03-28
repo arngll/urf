@@ -287,6 +287,8 @@ pub struct NegotiatedParams {
     /// matching Direwolf and ubpq behavior.  When false, emit Error J
     /// per strict spec compliance.
     pub(crate) tolerant_nr: bool,
+    /// Whether both sides agreed to use data compression.
+    pub(crate) compression: bool,
 }
 
 #[allow(dead_code)] // Callers arrive in Tasks 15-21 (state transitions).
@@ -307,6 +309,7 @@ impl NegotiatedParams {
             sabme_max_retries: Self::DEFAULT_SABME_MAX_RETRIES,
             reject_mode: RejectMode::Rej,
             tolerant_nr: true,
+            compression: false,
         }
     }
 
@@ -339,6 +342,7 @@ impl NegotiatedParams {
             sabme_max_retries: Self::DEFAULT_SABME_MAX_RETRIES,
             reject_mode: RejectMode::Rej,
             tolerant_nr: true,
+            compression: false,
         }
     }
 }
@@ -666,7 +670,13 @@ impl Connected {
             return Err(data);
         }
         let was_idle = w.tx.outstanding() == 0;
-        w.tx.send(ctx.local_id, ctx.remote_id, w.rx.low(), data)?;
+        w.tx.send(
+            ctx.local_id,
+            ctx.remote_id,
+            w.rx.low(),
+            super::Pid::NoLayer3,
+            data,
+        )?;
         self.ack_pending = false;
 
         // Start T1 if this is the first outstanding frame.
@@ -803,7 +813,8 @@ impl Connected {
 
         // Insert into the window.
         let old_high = w.rx.high();
-        if !w.rx.insert(ns, frame.info.clone()) {
+        let pid = frame.pid.unwrap_or(Pid::NoLayer3);
+        if !w.rx.insert(ns, pid, frame.info.clone()) {
             // Duplicate — slot already occupied.
             return Effects::EMPTY;
         }

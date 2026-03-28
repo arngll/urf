@@ -25,6 +25,8 @@ const PI_I_FIELD_LENGTH_RX: u8 = 0x06;
 const PI_WINDOW_SIZE_RX: u8 = 0x08;
 const PI_ACK_TIMER: u8 = 0x09;
 const PI_RETRIES: u8 = 0x0A;
+const PI_CAN_COMPRESS: u8 = 0x10;
+const PI_COMPRESS_OK: u8 = 0x11;
 
 // Classes of Procedures (PI 0x02) bit masks — 2-byte big-endian.
 const CLASS_ABM: u16 = 1 << 0; // Balanced ABM
@@ -84,6 +86,8 @@ pub struct XidParams {
     pub(crate) ack_timer_ms: u32,
     /// Maximum retries (N2).
     pub(crate) retries: u8,
+    /// Whether this station supports data compression (PI 0x10/0x11).
+    pub(crate) can_compress: bool,
 }
 
 impl XidParams {
@@ -109,6 +113,7 @@ impl XidParams {
             window_size_rx: params.window_size.get(),
             ack_timer_ms: params.ack_timeout.as_millis() as u32,
             retries: params.max_retries,
+            can_compress: params.compression,
         }
     }
 
@@ -120,6 +125,11 @@ impl XidParams {
     /// Whether this station advertises SREJ capability.
     pub(crate) fn supports_srej(&self) -> bool {
         self.hdlc_options & HDLC_SREJ != 0
+    }
+
+    /// Whether this station supports data compression.
+    pub(crate) fn supports_compress(&self) -> bool {
+        self.can_compress
     }
 
     /// Parse XID parameters from the info field of an XID frame.
@@ -145,6 +155,7 @@ impl XidParams {
             window_size_rx: 4,
             ack_timer_ms: 3000,
             retries: 10,
+            can_compress: false,
         };
 
         let mut pos = 4;
@@ -178,6 +189,9 @@ impl XidParams {
                 }
                 PI_RETRIES if pl >= 1 => {
                     params.retries = pv[0];
+                }
+                PI_CAN_COMPRESS | PI_COMPRESS_OK => {
+                    params.can_compress = true;
                 }
                 _ => {} // Unknown parameter — skip.
             }
@@ -213,6 +227,11 @@ impl XidParams {
 
         // PI 0x0A: Retries.
         params_buf.extend_from_slice(&[PI_RETRIES, 1, self.retries]);
+
+        // PI 0x10: Compression capability.
+        if self.can_compress {
+            params_buf.extend_from_slice(&[PI_CAN_COMPRESS, 0x00]);
+        }
 
         // Build complete info field.
         let group_len = params_buf.len() as u16;
@@ -259,6 +278,7 @@ impl XidParams {
             sabme_max_retries: NegotiatedParams::DEFAULT_SABME_MAX_RETRIES,
             reject_mode,
             tolerant_nr: true,
+            compression: self.supports_compress() && peer.supports_compress(),
         }
     }
 }
@@ -279,6 +299,7 @@ mod tests {
             sabme_max_retries: NegotiatedParams::DEFAULT_SABME_MAX_RETRIES,
             reject_mode: RejectMode::Rej,
             tolerant_nr: true,
+            compression: false,
         })
     }
 
@@ -407,5 +428,51 @@ mod tests {
         };
         let result = ours.negotiate(&theirs);
         assert_eq!(result.ack_timeout, Duration::from_millis(5000));
+    }
+
+    #[test]
+    fn roundtrip_with_compression() {
+        let original = XidParams {
+            can_compress: true,
+            ..v22_params()
+        };
+        let encoded = original.encode();
+        let parsed = XidParams::parse(&encoded).unwrap();
+        assert!(parsed.can_compress);
+        assert_eq!(parsed, original);
+    }
+
+    #[test]
+    fn negotiate_compression_requires_both() {
+        let with = XidParams {
+            can_compress: true,
+            ..v22_params()
+        };
+        let without = v22_params();
+        assert!(!without.can_compress);
+
+        // One side only — no compression.
+        assert!(!with.negotiate(&without).compression);
+        assert!(!without.negotiate(&with).compression);
+
+        // Both sides — compression enabled.
+        let both = XidParams {
+            can_compress: true,
+            ..v22_params()
+        };
+        assert!(with.negotiate(&both).compression);
+    }
+
+    #[test]
+    fn parse_linbpq_compression_pi() {
+        // Hand-craft XID with PI 0x10 (can_compress), length 0.
+        let mut data = vec![0x82, 0x80, 0x00, 0x00];
+        data.extend_from_slice(&[PI_CAN_COMPRESS, 0x00]);
+        // Fix group length.
+        let gl = (data.len() - 4) as u16;
+        data[2..4].copy_from_slice(&gl.to_be_bytes());
+
+        let parsed = XidParams::parse(&data).unwrap();
+        assert!(parsed.can_compress);
     }
 }

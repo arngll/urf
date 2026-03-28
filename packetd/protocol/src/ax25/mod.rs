@@ -4,6 +4,7 @@
 //! construction: control field encoding, protocol identifiers, frame
 //! assembly, and digipeating logic.
 
+pub mod compress;
 pub mod digipeat;
 pub mod frame;
 pub mod link;

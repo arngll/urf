@@ -22,7 +22,7 @@ use super::frame::Seq;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReceiveWindow {
     /// Ring buffer slots, sized to window_size.
-    buf: Box<[Option<Bytes>]>,
+    buf: Box<[Option<(super::frame::Pid, Bytes)>]>,
     /// Buffer index of the `low` slot.  Increments modulo capacity
     /// independently of the sequence modulus, avoiding aliasing.
     head: usize,
@@ -55,7 +55,7 @@ impl ReceiveWindow {
     /// Returns `true` if the frame was buffered (new, within window).
     /// Returns `false` if the slot was already occupied (duplicate) or
     /// the sequence number is outside the window.
-    pub(crate) fn insert(&mut self, ns: Seq, data: Bytes) -> bool {
+    pub(crate) fn insert(&mut self, ns: Seq, pid: super::frame::Pid, data: Bytes) -> bool {
         let distance = ns.distance_from(self.low) as usize;
         if distance >= self.buf.len() {
             return false; // outside window
@@ -64,7 +64,7 @@ impl ReceiveWindow {
         if slot.is_some() {
             return false; // duplicate
         }
-        *slot = Some(data);
+        *slot = Some((pid, data));
         // high is one past the highest received.
         let new_high = ns.next();
         if new_high.distance_from(self.low) > self.high.distance_from(self.low) {
@@ -75,14 +75,14 @@ impl ReceiveWindow {
 
     /// Take the next deliverable frame from the low end.
     ///
-    /// Returns `Some(data)` if the slot at `low` is occupied,
+    /// Returns `Some((pid, data))` if the slot at `low` is occupied,
     /// advancing `low` (== V(R)) by one.  The caller loops until
     /// `None` to drain all contiguous frames.
-    pub(crate) fn take_next(&mut self) -> Option<Bytes> {
-        let data = self.buf[self.head].take()?;
+    pub(crate) fn take_next(&mut self) -> Option<(super::frame::Pid, Bytes)> {
+        let pair = self.buf[self.head].take()?;
         self.head = (self.head + 1) % self.buf.len();
         self.low = self.low.next();
-        Some(data)
+        Some(pair)
     }
 
     /// How many slots are occupied.
@@ -120,14 +120,14 @@ impl ReceiveWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ax25::frame::Modulus;
+    use crate::ax25::frame::{Modulus, Pid};
 
     fn seq(v: u8) -> Seq {
         Seq::new(v, Modulus::Mod8).unwrap()
     }
 
     /// Drain all contiguous frames (test helper).
-    fn drain_all(w: &mut ReceiveWindow) -> Vec<Bytes> {
+    fn drain_all(w: &mut ReceiveWindow) -> Vec<(Pid, Bytes)> {
         std::iter::from_fn(|| w.take_next()).collect()
     }
 
@@ -151,10 +151,10 @@ mod tests {
     #[test]
     fn in_order_delivery() {
         let mut w = ReceiveWindow::new(4, seq(0));
-        assert!(w.insert(seq(0), Bytes::from_static(b"a")));
+        assert!(w.insert(seq(0), Pid::NoLayer3, Bytes::from_static(b"a")));
         let delivered = drain_all(&mut w);
         assert_eq!(delivered.len(), 1);
-        assert_eq!(&delivered[0][..], b"a");
+        assert_eq!(&delivered[0].1[..], b"a");
         assert_eq!(w.low(), seq(1));
     }
 
@@ -162,38 +162,38 @@ mod tests {
     fn out_of_order_buffered_then_drained() {
         let mut w = ReceiveWindow::new(4, seq(0));
         // Receive frame 1 before frame 0.
-        assert!(w.insert(seq(1), Bytes::from_static(b"b")));
+        assert!(w.insert(seq(1), Pid::NoLayer3, Bytes::from_static(b"b")));
         assert!(w.take_next().is_none(), "gap at 0, nothing to deliver");
 
         // Now receive frame 0 — fills the gap.
-        assert!(w.insert(seq(0), Bytes::from_static(b"a")));
+        assert!(w.insert(seq(0), Pid::NoLayer3, Bytes::from_static(b"a")));
         let delivered = drain_all(&mut w);
         assert_eq!(delivered.len(), 2);
-        assert_eq!(&delivered[0][..], b"a");
-        assert_eq!(&delivered[1][..], b"b");
+        assert_eq!(&delivered[0].1[..], b"a");
+        assert_eq!(&delivered[1].1[..], b"b");
         assert_eq!(w.low(), seq(2));
     }
 
     #[test]
     fn duplicate_rejected() {
         let mut w = ReceiveWindow::new(4, seq(0));
-        assert!(w.insert(seq(0), Bytes::from_static(b"a")));
-        assert!(!w.insert(seq(0), Bytes::from_static(b"dup")));
+        assert!(w.insert(seq(0), Pid::NoLayer3, Bytes::from_static(b"a")));
+        assert!(!w.insert(seq(0), Pid::NoLayer3, Bytes::from_static(b"dup")));
     }
 
     #[test]
     fn outside_window_rejected() {
         let mut w = ReceiveWindow::new(4, seq(0));
         // Window is [0, 1, 2, 3]. Seq 4 is outside.
-        assert!(!w.insert(seq(4), Bytes::from_static(b"far")));
+        assert!(!w.insert(seq(4), Pid::NoLayer3, Bytes::from_static(b"far")));
     }
 
     #[test]
     fn full_window() {
         let mut w = ReceiveWindow::new(3, seq(0));
-        assert!(w.insert(seq(0), Bytes::from_static(b"a")));
-        assert!(w.insert(seq(1), Bytes::from_static(b"b")));
-        assert!(w.insert(seq(2), Bytes::from_static(b"c")));
+        assert!(w.insert(seq(0), Pid::NoLayer3, Bytes::from_static(b"a")));
+        assert!(w.insert(seq(1), Pid::NoLayer3, Bytes::from_static(b"b")));
+        assert!(w.insert(seq(2), Pid::NoLayer3, Bytes::from_static(b"c")));
         assert!(w.is_full());
         assert_eq!(w.occupancy(), 3);
     }
@@ -201,12 +201,12 @@ mod tests {
     #[test]
     fn drain_partial_run() {
         let mut w = ReceiveWindow::new(4, seq(0));
-        assert!(w.insert(seq(0), Bytes::from_static(b"a")));
-        assert!(w.insert(seq(2), Bytes::from_static(b"c")));
+        assert!(w.insert(seq(0), Pid::NoLayer3, Bytes::from_static(b"a")));
+        assert!(w.insert(seq(2), Pid::NoLayer3, Bytes::from_static(b"c")));
         // Only frame 0 is contiguous.
         let delivered = drain_all(&mut w);
         assert_eq!(delivered.len(), 1);
-        assert_eq!(&delivered[0][..], b"a");
+        assert_eq!(&delivered[0].1[..], b"a");
         assert_eq!(w.low(), seq(1));
         // Frame 2 is still buffered.
         assert_eq!(w.occupancy(), 1);
@@ -216,9 +216,9 @@ mod tests {
     fn wrapping_sequence() {
         // Mod-8: seq wraps at 7 → 0.
         let mut w = ReceiveWindow::new(4, seq(6));
-        assert!(w.insert(seq(6), Bytes::from_static(b"a")));
-        assert!(w.insert(seq(7), Bytes::from_static(b"b")));
-        assert!(w.insert(seq(0), Bytes::from_static(b"c"))); // wrapped
+        assert!(w.insert(seq(6), Pid::NoLayer3, Bytes::from_static(b"a")));
+        assert!(w.insert(seq(7), Pid::NoLayer3, Bytes::from_static(b"b")));
+        assert!(w.insert(seq(0), Pid::NoLayer3, Bytes::from_static(b"c"))); // wrapped
         let delivered = drain_all(&mut w);
         assert_eq!(delivered.len(), 3);
         assert_eq!(w.low(), seq(1));
@@ -227,9 +227,9 @@ mod tests {
     #[test]
     fn gap_for_srej() {
         let mut w = ReceiveWindow::new(4, seq(0));
-        assert!(w.insert(seq(0), Bytes::from_static(b"a")));
-        assert!(w.insert(seq(2), Bytes::from_static(b"c")));
-        assert!(w.insert(seq(3), Bytes::from_static(b"d")));
+        assert!(w.insert(seq(0), Pid::NoLayer3, Bytes::from_static(b"a")));
+        assert!(w.insert(seq(2), Pid::NoLayer3, Bytes::from_static(b"c")));
+        assert!(w.insert(seq(3), Pid::NoLayer3, Bytes::from_static(b"d")));
         // Drain frame 0, leaving gap at 1.
         drain_all(&mut w);
         assert_eq!(gap(&w), Some((seq(1), seq(2))));
@@ -242,10 +242,10 @@ mod tests {
         assert_eq!(w.high(), seq(0));
         assert_eq!(w.low(), seq(0));
 
-        w.insert(seq(0), Bytes::from_static(b"a"));
+        w.insert(seq(0), Pid::NoLayer3, Bytes::from_static(b"a"));
         assert_eq!(w.high(), seq(1)); // one past 0
 
-        w.insert(seq(2), Bytes::from_static(b"c"));
+        w.insert(seq(2), Pid::NoLayer3, Bytes::from_static(b"c"));
         assert_eq!(w.high(), seq(3)); // one past 2
     }
 
@@ -259,16 +259,16 @@ mod tests {
     #[test]
     fn has_gap_in_order_no_gap() {
         let mut w = ReceiveWindow::new(4, seq(0));
-        w.insert(seq(0), Bytes::from_static(b"a"));
+        w.insert(seq(0), Pid::NoLayer3, Bytes::from_static(b"a"));
         assert!(!w.has_gap());
-        w.insert(seq(1), Bytes::from_static(b"b"));
+        w.insert(seq(1), Pid::NoLayer3, Bytes::from_static(b"b"));
         assert!(!w.has_gap());
     }
 
     #[test]
     fn has_gap_out_of_order() {
         let mut w = ReceiveWindow::new(4, seq(0));
-        w.insert(seq(1), Bytes::from_static(b"b"));
+        w.insert(seq(1), Pid::NoLayer3, Bytes::from_static(b"b"));
         assert!(w.has_gap()); // missing seq 0
     }
 
@@ -277,8 +277,8 @@ mod tests {
         // Drain advances low.  Verify has_gap still works
         // with the shifted ring index.
         let mut w = ReceiveWindow::new(4, seq(0));
-        w.insert(seq(0), Bytes::from_static(b"a"));
-        w.insert(seq(2), Bytes::from_static(b"c"));
+        w.insert(seq(0), Pid::NoLayer3, Bytes::from_static(b"a"));
+        w.insert(seq(2), Pid::NoLayer3, Bytes::from_static(b"c"));
         w.take_next(); // drain seq 0, low → 1
         assert!(w.has_gap()); // seq 1 still missing
     }
@@ -287,10 +287,10 @@ mod tests {
     fn has_gap_wrapping() {
         // Window near modulus boundary.
         let mut w = ReceiveWindow::new(4, seq(6));
-        w.insert(seq(6), Bytes::from_static(b"a"));
-        w.insert(seq(0), Bytes::from_static(b"c")); // wraps
+        w.insert(seq(6), Pid::NoLayer3, Bytes::from_static(b"a"));
+        w.insert(seq(0), Pid::NoLayer3, Bytes::from_static(b"c")); // wraps
         assert!(w.has_gap()); // seq 7 missing
-        w.insert(seq(7), Bytes::from_static(b"b"));
+        w.insert(seq(7), Pid::NoLayer3, Bytes::from_static(b"b"));
         assert!(!w.has_gap()); // all filled
     }
 
@@ -298,12 +298,12 @@ mod tests {
     fn gap_before_wrap() {
         // low=5, receive 5 and 7 — gap at 6 (before the wrap).
         let mut w = ReceiveWindow::new(4, seq(5));
-        w.insert(seq(5), Bytes::from_static(b"five"));
-        w.insert(seq(7), Bytes::from_static(b"seven"));
+        w.insert(seq(5), Pid::NoLayer3, Bytes::from_static(b"five"));
+        w.insert(seq(7), Pid::NoLayer3, Bytes::from_static(b"seven"));
         assert!(w.has_gap());
         assert_eq!(gap(&w), Some((seq(6), seq(7))));
         // Drain only seq 5.
-        assert_eq!(&w.take_next().unwrap()[..], b"five");
+        assert_eq!(&w.take_next().unwrap().1[..], b"five");
         assert!(w.take_next().is_none()); // blocked by gap at 6
     }
 
@@ -311,11 +311,11 @@ mod tests {
     fn gap_after_wrap() {
         // low=7, receive 7 and 1 — gap at 0 (just after the wrap).
         let mut w = ReceiveWindow::new(4, seq(7));
-        w.insert(seq(7), Bytes::from_static(b"seven"));
-        w.insert(seq(1), Bytes::from_static(b"one"));
+        w.insert(seq(7), Pid::NoLayer3, Bytes::from_static(b"seven"));
+        w.insert(seq(1), Pid::NoLayer3, Bytes::from_static(b"one"));
         assert!(w.has_gap());
         assert_eq!(gap(&w), Some((seq(0), seq(1))));
-        assert_eq!(&w.take_next().unwrap()[..], b"seven");
+        assert_eq!(&w.take_next().unwrap().1[..], b"seven");
         assert!(w.take_next().is_none()); // blocked by gap at 0
     }
 
@@ -324,22 +324,22 @@ mod tests {
         // low=6, receive seq 6 and seq 1 — gap spans the wrap
         // (seq 7 and seq 0 are both missing).
         let mut w = ReceiveWindow::new(4, seq(6));
-        w.insert(seq(6), Bytes::from_static(b"six"));
-        w.insert(seq(1), Bytes::from_static(b"one"));
+        w.insert(seq(6), Pid::NoLayer3, Bytes::from_static(b"six"));
+        w.insert(seq(1), Pid::NoLayer3, Bytes::from_static(b"one"));
         assert!(w.has_gap());
         assert_eq!(gap(&w), Some((seq(7), seq(1))));
         // Drain seq 6, then blocked by the gap at 7.
-        assert_eq!(&w.take_next().unwrap()[..], b"six");
+        assert_eq!(&w.take_next().unwrap().1[..], b"six");
         assert!(w.take_next().is_none());
         // Fill 7 and 0, drain the whole run.
-        w.insert(seq(7), Bytes::from_static(b"seven"));
-        w.insert(seq(0), Bytes::from_static(b"zero"));
+        w.insert(seq(7), Pid::NoLayer3, Bytes::from_static(b"seven"));
+        w.insert(seq(0), Pid::NoLayer3, Bytes::from_static(b"zero"));
         assert!(!w.has_gap());
         let delivered = drain_all(&mut w);
         assert_eq!(delivered.len(), 3);
-        assert_eq!(&delivered[0][..], b"seven");
-        assert_eq!(&delivered[1][..], b"zero");
-        assert_eq!(&delivered[2][..], b"one");
+        assert_eq!(&delivered[0].1[..], b"seven");
+        assert_eq!(&delivered[1].1[..], b"zero");
+        assert_eq!(&delivered[2].1[..], b"one");
         assert_eq!(w.low(), seq(2));
     }
 
@@ -349,24 +349,24 @@ mod tests {
         // frame 7 is lost.  Verify gap detection, first_gap,
         // and drain all work correctly across the boundary.
         let mut w = ReceiveWindow::new(4, seq(6));
-        w.insert(seq(6), Bytes::from_static(b"six"));
-        w.insert(seq(0), Bytes::from_static(b"zero"));
+        w.insert(seq(6), Pid::NoLayer3, Bytes::from_static(b"six"));
+        w.insert(seq(0), Pid::NoLayer3, Bytes::from_static(b"zero"));
         // Gap at seq 7 — the wrap point.
         assert!(w.has_gap());
         assert_eq!(gap(&w), Some((seq(7), seq(0))));
         // Can only drain seq 6 (gap blocks at 7).
         let delivered = drain_all(&mut w);
         assert_eq!(delivered.len(), 1);
-        assert_eq!(&delivered[0][..], b"six");
+        assert_eq!(&delivered[0].1[..], b"six");
         assert_eq!(w.low(), seq(7));
         // Fill the gap.
-        w.insert(seq(7), Bytes::from_static(b"seven"));
+        w.insert(seq(7), Pid::NoLayer3, Bytes::from_static(b"seven"));
         assert!(!w.has_gap());
         // Now drain 7 and 0.
         let delivered = drain_all(&mut w);
         assert_eq!(delivered.len(), 2);
-        assert_eq!(&delivered[0][..], b"seven");
-        assert_eq!(&delivered[1][..], b"zero");
+        assert_eq!(&delivered[0].1[..], b"seven");
+        assert_eq!(&delivered[1].1[..], b"zero");
         assert_eq!(w.low(), seq(1));
     }
 
@@ -376,17 +376,17 @@ mod tests {
         // Window at low=6 covers [6, 7, 0].  All three must map
         // to distinct buffer slots.
         let mut w = ReceiveWindow::new(3, seq(6));
-        assert!(w.insert(seq(6), Bytes::from_static(b"six")));
-        assert!(w.insert(seq(7), Bytes::from_static(b"seven")));
-        assert!(w.insert(seq(0), Bytes::from_static(b"zero")));
+        assert!(w.insert(seq(6), Pid::NoLayer3, Bytes::from_static(b"six")));
+        assert!(w.insert(seq(7), Pid::NoLayer3, Bytes::from_static(b"seven")));
+        assert!(w.insert(seq(0), Pid::NoLayer3, Bytes::from_static(b"zero")));
         // All three inserted — no aliasing.
         assert_eq!(w.occupancy(), 3);
         assert!(w.is_full());
         // Drain in order.
         let delivered = drain_all(&mut w);
         assert_eq!(delivered.len(), 3);
-        assert_eq!(&delivered[0][..], b"six");
-        assert_eq!(&delivered[1][..], b"seven");
-        assert_eq!(&delivered[2][..], b"zero");
+        assert_eq!(&delivered[0].1[..], b"six");
+        assert_eq!(&delivered[1].1[..], b"seven");
+        assert_eq!(&delivered[2].1[..], b"zero");
     }
 }
