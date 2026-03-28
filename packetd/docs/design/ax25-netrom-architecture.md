@@ -444,6 +444,132 @@ FI (0x82) + GI (0x80) + 2-byte group length + PI/PL/PV tuples.
 - Capabilities: intersection — both must support
 - Timer/retries: max — use the more conservative value
 
+##### Data Compression (`ax25::compress`)
+
+BPQ-compatible zlib compression over AX.25 connected-mode links,
+negotiated via XID extension parameters.  LinBPQ and ubpq support
+this; it is significant at 1200/9600 baud for text traffic.
+
+**Wire protocol:**
+
+Two non-standard XID parameter identifiers gate compression:
+- PI 0x10 (length 0): "I can compress" — sent in XID command
+- PI 0x11 (length 0): "compression accepted" — sent in XID response
+
+When both sides agree, compression is enabled for the link.
+`NegotiatedParams` gains a `compression: bool` field, set by
+`XidParams::negotiate`.
+
+Compressed data uses two PID values:
+- PID 0xF1: last or only fragment of a compressed batch
+- PID 0xF2: intermediate fragment (more to come)
+
+**TX (batching and compression):**
+
+The transmitter gathers multiple queued data frames (PID 0xF0 only —
+NET/ROM and other L3 protocols are not compressed, as they don't
+treat L2 as a byte stream).  The gathered payloads are concatenated
+with the original PID (0xF0) prepended as the first byte, then
+zlib-deflated (Z_BEST_COMPRESSION).
+
+If the compressed output is smaller than the original: fragment into
+I-frames of at most `max_info_len` octets, with PID 0xF2 on all
+fragments except the last, which gets PID 0xF1.  The total batch
+MUST NOT exceed the negotiated window size in frame count — the
+receiver cannot peek ahead without deadlocking V(R).
+
+If the compressed output is not smaller: send uncompressed with
+the original PID (0xF0).
+
+Each compressed batch is independent — no persistent zlib dictionary
+across batches.
+
+**RX (reassembly and decompression):**
+
+The receive window stores `(Pid, Bytes)` pairs so the PID travels
+with the data through resequencing.  Decompression happens at the
+delivery point (`take_rx_data`), after the receive window delivers
+frames in order:
+
+1. PID 0xF2: append info to `decompress_buf`, consume slot (V(R)
+   advances), continue pulling.
+2. PID 0xF1: append to `decompress_buf`, decompress.  First byte
+   of decompressed output is the original PID.  Deliver decompressed
+   data.  Clear `decompress_buf`.
+3. Any other PID with empty `decompress_buf`: deliver normally
+   (current behavior).
+
+**Error handling — connection reset on unrecoverable failures:**
+
+Because consuming compressed fragments advances V(R), those frames
+are acknowledged before the batch is known-complete.  If the batch
+cannot be completed, the byte stream has an unrecoverable gap.  A
+reliable data link with a gap has exactly one correct response:
+connection reset (SABM, Error F).
+
+Cases that trigger reset:
+- **Interleaving**: non-compressed PID while `decompress_buf` is
+  non-empty (no sequence number gap — the frames are contiguous but
+  the batch is interrupted).
+- **Decompression failure**: zlib inflate returns an error (corrupt
+  compressed data).
+- **Accumulation overflow**: `decompress_buf` exceeds a configured
+  maximum size (defense against adversarial peers).
+
+Cases that are NOT errors:
+- **Sequence gap while accumulating**: a compressed fragment was
+  lost.  SREJ/REJ is already in flight.  `decompress_buf` persists
+  across the gap.  When the retransmission fills the gap,
+  `take_rx_data` resumes.  This is normal recovery.
+
+Link reset and disconnect clear `decompress_buf`.
+
+**Why peek-ahead is unsound:**
+
+An alternative design would defer V(R) advancement until the
+complete batch is visible in the receive window.  This deadlocks
+when the batch exceeds the window size: V(R) doesn't advance, the
+sender's window doesn't open, the terminal 0xF1 cannot be sent.
+Well-behaved senders cap batches to the window size, but receivers
+cannot rely on this.
+
+**Invariants (verified by TLA+ model):**
+
+1. **No partial delivery.** A compressed batch is atomic: either the
+   full decompressed result is delivered, or nothing from the batch
+   is delivered and the connection is reset.
+2. **PID contiguity.** Within a batch, every frame between the first
+   0xF2 and the terminal 0xF1 has PID ∈ {0xF2, 0xF1}.
+3. **Interleaving → reset.** A non-compressed PID mid-batch (no gap)
+   triggers connection reset, never silent data loss.
+4. **Gap → wait.** A sequence gap mid-batch triggers SREJ/REJ
+   recovery, not the interleaving error path.  `decompress_buf`
+   persists.
+5. **Bounded accumulation.** `|decompress_buf|` ≤ configured max.
+   Exceeding the bound triggers reset.
+6. **Bounded decompression.** Decompressed output ≤ configured max.
+   Prevents decompression bombs.
+7. **Clean state on reset.** `decompress_buf` is empty whenever the
+   link is not in Connected or TimerRecovery.
+8. **Negotiation gate.** PID 0xF1/0xF2 are only emitted when
+   `params.compression == true`.
+9. **Compression transparency.** Compression does not alter V(S),
+   V(A), V(R) advancement, window bounds, flow control, or timer
+   behavior.  Compressed frames are regular I-frames from the
+   sequencing protocol's perspective.
+10. **Well-behaved peers never trigger reset.** Contiguous batches
+    within window bounds, with valid zlib data, always decompress
+    successfully.
+
+**TLA+ model extensions:**
+
+The model gains:
+- `decompress_buf` state variable (count, not data)
+- PID types per I-frame: `Normal`, `CompressedMore`, `CompressedFinal`
+- `PeerSendsCompressedMore`, `PeerSendsCompressedFinal` actions
+- `PeerSendsInterleavedPid` action (adversarial)
+- Verification of invariants 1–5, 7, 9–10
+
 ##### Adaptive Timer Architecture
 
 **Layer 2 (AX.25 data link):**
