@@ -6,7 +6,6 @@
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
-use std::collections::VecDeque;
 use std::fmt;
 use std::time::Duration;
 
@@ -449,13 +448,9 @@ impl FlowState {
 /// State 3: active data transfer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connected {
-    /// V(S): send state variable — next N(S) to assign.
-    pub(crate) vs: Seq,
     /// V(R): receive state variable — next expected N(S).
     /// Kept in sync with `recv_window.low()`.
     pub(crate) vr: Seq,
-    /// V(A): acknowledge state variable — last acknowledged N(S).
-    pub(crate) va: Seq,
     /// Reject recovery mode.
     pub(crate) reject_mode: RejectMode,
     /// Flow control sub-state.
@@ -468,15 +463,10 @@ pub struct Connected {
     pub(crate) retry_count: u8,
     /// XID exchange pending (v2.2 parameter negotiation in progress).
     pub(crate) xid_pending: bool,
-    /// Transmitted I-frames awaiting acknowledgment.
-    pub(crate) pending_iframes: VecDeque<PendingIframe>,
     /// Receive-side resequencing buffer for I-frames.
-    ///
-    /// The session pulls data via `take_next()`; `on_i_frame` inserts
-    /// frames and sends protocol responses only.
     pub(crate) recv_window: super::recv_window::ReceiveWindow,
-    /// Transmit window — frames awaiting drain by the link thread.
-    /// The output-side analogue of `recv_window`.
+    /// Transmit window — pending I-frame ring buffer + output queue.
+    /// Owns V(S), V(A), and the retransmission buffer.
     pub(crate) tx_window: super::tx_window::TransmitWindow,
 }
 
@@ -492,16 +482,13 @@ impl Connected {
         window_size: WindowSize,
     ) -> Self {
         Self {
-            vs: Seq::zero(modulus),
             vr: Seq::zero(modulus),
-            va: Seq::zero(modulus),
             reject_mode,
             flow: FlowState::Ready,
             ack_pending: false,
             reject_exception: false,
             retry_count: 0,
             xid_pending: false,
-            pending_iframes: VecDeque::new(),
             recv_window: super::recv_window::ReceiveWindow::new(
                 window_size.get(),
                 Seq::zero(modulus),
@@ -517,29 +504,29 @@ impl Connected {
 
     /// Operational modulus.
     pub(crate) fn modulus(&self) -> Modulus {
-        self.vs.modulus()
+        self.vr.modulus()
+    }
+
+    /// V(S): next sequence number to assign (delegates to tx_window).
+    pub(crate) fn vs(&self) -> Seq {
+        self.tx_window.vs()
+    }
+
+    /// V(A): oldest unacknowledged sequence number (delegates to tx_window).
+    pub(crate) fn va(&self) -> Seq {
+        self.tx_window.va()
     }
 
     /// Apply negotiated parameters after XID exchange or FRMR fallback.
     ///
-    /// Rebuilds vs/vr/va and recv_window unconditionally — both modulus
-    /// and window_size may have changed.  Safe because XID happens at
-    /// connection start when sequences are zero and recv_window is empty.
+    /// Rebuilds vr, recv_window, and tx_window unconditionally.
     pub(crate) fn apply_negotiated_params(&mut self, params: &NegotiatedParams) {
         let m = params.modulus;
-        self.vs = Seq::zero(m);
         self.vr = Seq::zero(m);
-        self.va = Seq::zero(m);
         self.recv_window =
             super::recv_window::ReceiveWindow::new(params.window_size.get(), Seq::zero(m));
         self.tx_window = super::tx_window::TransmitWindow::new(params.window_size.get(), m);
         self.reject_mode = params.reject_mode;
-    }
-
-    /// The N(S) for the pending frame at the given index.
-    /// Derived from V(A) + index — not stored in the entry.
-    pub(crate) fn pending_ns(&self, index: usize) -> Seq {
-        self.va.advance(index as u8)
     }
 
     // ---------------------------------------------------------------
@@ -605,10 +592,7 @@ impl Connected {
     /// The pending queue is contiguous by construction — entry `i`
     /// has N(S) = `va.advance(i)`.  The drain count is exact.
     fn acknowledge_up_to(&mut self, nr: Seq) {
-        let count = nr.distance_from(self.va) as usize;
-        let drain = count.min(self.pending_iframes.len());
-        self.pending_iframes.drain(..drain);
-        self.va = nr;
+        self.tx_window.acknowledge_up_to(nr);
         self.retry_count = 0;
     }
 
@@ -659,31 +643,17 @@ impl Connected {
         if self.flow.tx_busy() || self.xid_pending {
             return Err(data);
         }
-        let outstanding = self.vs.distance_from(self.va);
-        if outstanding >= ctx.params.window_size.get() {
-            return Err(data);
-        }
-
-        let iframe = Frame::command_i(
-            ctx.remote_id,
-            ctx.local_id,
-            self.vs,
-            self.vr,
-            Poll::NoPoll,
-            Pid::NoLayer3,
-            &data,
-        );
-        self.pending_iframes.push_back(PendingIframe { data });
-        self.vs = self.vs.next();
+        let was_idle = self.tx_window.outstanding() == 0;
+        self.tx_window
+            .send(ctx.local_id, ctx.remote_id, self.vr, data)?;
         self.ack_pending = false;
 
         // Start T1 if this is the first outstanding frame.
-        let timers = if outstanding == 0 {
+        let timers = if was_idle {
             Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1()))
         } else {
             Timers::None
         };
-        self.tx_window.push(iframe);
         Ok(Effects {
             transmit: Transmit::Ready,
             timers,
@@ -699,7 +669,7 @@ impl Connected {
         };
 
         // Validate and advance V(A), drain acknowledged frames.
-        if !nr.in_window(self.va, self.vs) {
+        if !nr.in_window(self.va(), self.vs()) {
             if ctx.params.tolerant_nr {
                 return Effects::EMPTY;
             }
@@ -713,7 +683,7 @@ impl Connected {
         match kind {
             SupervisoryKind::Rr => {
                 self.exit_tx_busy();
-                let timers = if self.va == self.vs {
+                let timers = if self.va() == self.vs() {
                     Timers::One(TimerControl::Stop(TimerId::T1))
                 } else {
                     Timers::None
@@ -730,54 +700,20 @@ impl Connected {
             SupervisoryKind::Rej => {
                 self.exit_tx_busy();
                 self.reject_exception = false;
-                // Retransmit pending I-frames from N(R) onward.
-                // N(S) for entry i is va.advance(i); skip entries before nr.
-                let skip = nr.distance_from(self.va) as usize;
-                let frames: Vec<Frame> = self
-                    .pending_iframes
-                    .iter()
-                    .enumerate()
-                    .skip(skip)
-                    .map(|(i, p)| {
-                        Frame::command_i(
-                            ctx.remote_id,
-                            ctx.local_id,
-                            self.va.advance(i as u8),
-                            self.vr,
-                            Poll::NoPoll,
-                            Pid::NoLayer3,
-                            &p.data,
-                        )
-                    })
-                    .collect();
-                for frame in frames {
-                    self.tx_window.push(frame);
-                }
+                self.tx_window
+                    .retransmit_from(ctx.local_id, ctx.remote_id, self.vr, nr);
                 Effects {
                     transmit: Transmit::Ready,
                     ..Effects::EMPTY
                 }
             }
             SupervisoryKind::Srej => {
-                // Retransmit only the specific frame at N(R).
-                // Index directly: nr.distance_from(va).
-                let index = nr.distance_from(self.va) as usize;
-                if let Some(pending) = self.pending_iframes.get(index) {
-                    self.tx_window.push(Frame::command_i(
-                        ctx.remote_id,
-                        ctx.local_id,
-                        nr,
-                        self.vr,
-                        Poll::NoPoll,
-                        Pid::NoLayer3,
-                        &pending.data,
-                    ));
-                    return Effects {
-                        transmit: Transmit::Ready,
-                        ..Effects::EMPTY
-                    };
+                self.tx_window
+                    .retransmit_one(ctx.local_id, ctx.remote_id, self.vr, nr);
+                Effects {
+                    transmit: Transmit::Ready,
+                    ..Effects::EMPTY
                 }
-                Effects::EMPTY
             }
         }
     }
@@ -795,7 +731,7 @@ impl Connected {
         };
 
         // Process N(R): acknowledge our frames up to N(R).
-        if nr.in_window(self.va, self.vs) {
+        if nr.in_window(self.va(), self.vs()) {
             self.acknowledge_up_to(nr);
         } else if ctx.params.tolerant_nr {
             // Silently ignore invalid N(R) — matches Direwolf/ubpq behavior.
@@ -1085,7 +1021,7 @@ impl TimerRecovery {
 
         // Process N(R) from the response.
         if let ControlField::S { nr, kind, .. } = frame.control {
-            if nr.in_window(self.inner.va, self.inner.vs) {
+            if nr.in_window(self.inner.va(), self.inner.vs()) {
                 self.inner.acknowledge_up_to(nr);
             }
             if kind == SupervisoryKind::Rnr {
@@ -1093,7 +1029,7 @@ impl TimerRecovery {
             } else {
                 self.inner.exit_tx_busy();
             }
-            stop_t1 = self.inner.va == self.inner.vs;
+            stop_t1 = self.inner.va() == self.inner.vs();
         }
 
         // Restart T3 (idle supervision) now that recovery is complete.
@@ -1595,9 +1531,9 @@ mod tests {
     #[test]
     fn connected_initial_sequences_are_zero() {
         let conn = default_connected();
-        assert_eq!(conn.vs.value(), 0);
+        assert_eq!(conn.vs().value(), 0);
         assert_eq!(conn.vr.value(), 0);
-        assert_eq!(conn.va.value(), 0);
+        assert_eq!(conn.va().value(), 0);
         assert_eq!(conn.modulus(), Modulus::Mod8);
         assert_eq!(conn.reject_mode, RejectMode::Rej);
     }
@@ -1616,7 +1552,7 @@ mod tests {
     #[test]
     fn connected_initial_pending_empty() {
         let conn = default_connected();
-        assert!(conn.pending_iframes.is_empty());
+        assert!(conn.tx_window.outstanding() == 0);
     }
 
     #[test]
@@ -1839,9 +1775,9 @@ mod tests {
             Disconnected.on_sabm(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabm, true));
 
         // Connected in mod-8 mode
-        assert_eq!(state.vs.value(), 0);
+        assert_eq!(state.vs().value(), 0);
         assert_eq!(state.vr.value(), 0);
-        assert_eq!(state.va.value(), 0);
+        assert_eq!(state.va().value(), 0);
         assert_eq!(state.modulus(), Modulus::Mod8);
         assert_eq!(state.reject_mode, RejectMode::Rej);
 
@@ -1879,7 +1815,7 @@ mod tests {
             Disconnected.on_sabme(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabme, true));
 
         assert_eq!(state.modulus(), Modulus::Mod128);
-        assert_eq!(state.vs.value(), 0);
+        assert_eq!(state.vs().value(), 0);
         assert_eq!(ctx.params.modulus, Modulus::Mod128);
 
         let frames = state.take_tx_frames();
@@ -1993,7 +1929,7 @@ mod tests {
         let (connected, effects) = state.on_ua(&mut ctx, &ua_frame());
 
         assert_eq!(connected.modulus(), Modulus::Mod128);
-        assert_eq!(connected.vs.value(), 0);
+        assert_eq!(connected.vs().value(), 0);
         assert_eq!(connected.vr.value(), 0);
         assert_eq!(ctx.params.modulus, Modulus::Mod128);
 
@@ -2306,10 +2242,10 @@ mod tests {
         let ctx = test_ctx();
         let mut conn = default_connected();
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"first"));
-        assert_eq!(conn.vs.value(), 1);
+        assert_eq!(conn.vs().value(), 1);
 
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"second"));
-        assert_eq!(conn.vs.value(), 2);
+        assert_eq!(conn.vs().value(), 2);
     }
 
     #[test]
@@ -2328,12 +2264,14 @@ mod tests {
 
     #[test]
     fn connected_send_window_full() {
-        // Send window is governed by ctx.params.window_size (negotiated),
-        // not the recv_window capacity in Connected.  Override to 2 to
-        // test the send-side limit independently.
+        // Send window capacity = tx_window ring buffer size.
         let mut ctx = test_ctx();
         ctx.params.window_size = WindowSize::new(2, Modulus::Mod8).unwrap();
-        let mut conn = default_connected();
+        let mut conn = Connected::initial(
+            Modulus::Mod8,
+            RejectMode::Rej,
+            WindowSize::new(2, Modulus::Mod8).unwrap(),
+        );
 
         // Fill the send window (2 frames per ctx.params.window_size).
         assert!(
@@ -2403,16 +2341,16 @@ mod tests {
         // Send two frames so V(S)=2.
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"a"));
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"b"));
-        assert_eq!(conn.vs.value(), 2);
-        assert_eq!(conn.va.value(), 0);
+        assert_eq!(conn.vs().value(), 2);
+        assert_eq!(conn.va().value(), 0);
 
-        assert_eq!(conn.pending_iframes.len(), 2);
+        assert_eq!(conn.tx_window.outstanding() as usize, 2);
 
         // Receive I-frame with N(R)=2 — peer acks both our frames.
         let _ = conn.on_i_frame(&ctx, &inbound_i_frame(0, 2, b"reply"));
-        assert_eq!(conn.va.value(), 2);
+        assert_eq!(conn.va().value(), 2);
         // Acknowledged frames drained from pending queue.
-        assert!(conn.pending_iframes.is_empty());
+        assert!(conn.tx_window.outstanding() == 0);
     }
 
     #[test]
@@ -2422,13 +2360,13 @@ mod tests {
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"a"));
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"b"));
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"c"));
-        assert_eq!(conn.pending_iframes.len(), 3);
+        assert_eq!(conn.tx_window.outstanding() as usize, 3);
 
         // RR N(R)=2 — acks frames 0 and 1, frame 2 still pending.
         let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
-        assert_eq!(conn.va.value(), 2);
-        assert_eq!(conn.pending_iframes.len(), 1);
-        assert_eq!(&conn.pending_iframes[0].data[..], b"c");
+        assert_eq!(conn.va().value(), 2);
+        assert_eq!(conn.tx_window.outstanding() as usize, 1);
+        assert_eq!(&conn.tx_window.pending_data(0).unwrap()[..], b"c");
     }
 
     #[test]
@@ -2442,18 +2380,18 @@ mod tests {
         for msg in [b"a", b"b", b"c", b"d"] {
             let _ = conn.on_data_request(&ctx, Bytes::from_static(msg)).unwrap();
         }
-        assert_eq!(conn.pending_iframes.len(), 4);
+        assert_eq!(conn.tx_window.outstanding() as usize, 4);
 
         // Ack first 2: V(A) advances to 2.
         let _ = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
-        assert_eq!(conn.va.value(), 2);
-        assert_eq!(conn.pending_iframes.len(), 2);
+        assert_eq!(conn.va().value(), 2);
+        assert_eq!(conn.tx_window.outstanding() as usize, 2);
 
         // Remaining frames have N(S) = 2 and 3 (derived from va + index).
-        assert_eq!(conn.pending_ns(0).value(), 2);
-        assert_eq!(conn.pending_ns(1).value(), 3);
-        assert_eq!(&conn.pending_iframes[0].data[..], b"c");
-        assert_eq!(&conn.pending_iframes[1].data[..], b"d");
+        assert_eq!(conn.tx_window.pending_ns(0).value(), 2);
+        assert_eq!(conn.tx_window.pending_ns(1).value(), 3);
+        assert_eq!(&conn.tx_window.pending_data(0).unwrap()[..], b"c");
+        assert_eq!(&conn.tx_window.pending_data(1).unwrap()[..], b"d");
     }
 
     #[test]
@@ -2472,7 +2410,7 @@ mod tests {
             Some(Bytes::from_static(b"bad_nr"))
         );
         // V(A) unchanged (invalid N(R) not applied).
-        assert_eq!(conn.va.value(), 0);
+        assert_eq!(conn.va().value(), 0);
     }
 
     #[test]
@@ -2488,7 +2426,7 @@ mod tests {
             effects.indication,
             Some(Indication::Error { code: ErrorCode::J })
         );
-        assert_eq!(conn.va.value(), 0);
+        assert_eq!(conn.va().value(), 0);
     }
 
     // --- Receive window integration ---
@@ -2936,11 +2874,11 @@ mod tests {
         for i in 0..3 {
             let _ = conn.on_data_request(&ctx, Bytes::from(vec![i]));
         }
-        assert_eq!(conn.vs.value(), 3);
+        assert_eq!(conn.vs().value(), 3);
 
         // RR N(R)=2 → V(A) advances to 2.
         let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
-        assert_eq!(conn.va.value(), 2);
+        assert_eq!(conn.va().value(), 2);
 
         // Still have frame 2 outstanding, so T1 not stopped.
         assert_eq!(effects.timers, Timers::None);
@@ -2957,7 +2895,7 @@ mod tests {
 
         // RR N(R)=2 → all acked, T1 stopped.
         let effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rr, 2, false));
-        assert_eq!(conn.va.value(), 2);
+        assert_eq!(conn.va().value(), 2);
         assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
     }
 
@@ -2990,7 +2928,7 @@ mod tests {
         // No indication, no timers — silently dropped.
         assert_eq!(effects, Effects::EMPTY);
         // V(A) unchanged.
-        assert_eq!(conn.va.value(), 0);
+        assert_eq!(conn.va().value(), 0);
     }
 
     #[test]
@@ -3007,7 +2945,7 @@ mod tests {
             effects.indication,
             Some(Indication::Error { code: ErrorCode::J })
         );
-        assert_eq!(conn.va.value(), 0);
+        assert_eq!(conn.va().value(), 0);
     }
 
     #[test]
@@ -3019,14 +2957,14 @@ mod tests {
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"zero"));
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"one"));
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"two"));
-        assert_eq!(conn.vs.value(), 3);
+        assert_eq!(conn.vs().value(), 3);
 
         // Drain the initial I-frames so only retransmits remain.
         let _ = conn.take_tx_frames();
 
         // REJ N(R)=1 → acks frame 0, retransmit from 1.
         let _effects = conn.on_s_frame(&ctx, &inbound_s_frame(SupervisoryKind::Rej, 1, false));
-        assert_eq!(conn.va.value(), 1);
+        assert_eq!(conn.va().value(), 1);
 
         // Should retransmit frames 1 and 2 (now in the tx_window).
         let frames = conn.take_tx_frames();
@@ -3034,7 +2972,7 @@ mod tests {
 
         // V(S) stays at 3 (retransmits don't change V(S) — they reuse the
         // original N(S) values).
-        assert_eq!(conn.vs.value(), 3);
+        assert_eq!(conn.vs().value(), 3);
     }
 
     #[test]
@@ -3143,16 +3081,16 @@ mod tests {
 
         // Advance sequence state.
         let _ = conn.on_data_request(&ctx, Bytes::from_static(b"data"));
-        assert_eq!(conn.vs.value(), 1);
+        assert_eq!(conn.vs().value(), 1);
 
         // SABM received while connected → link reset.
         let (mut reset, effects) =
             conn.on_sabm_while_connected(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabm, true));
 
         // All sequence numbers reset to zero.
-        assert_eq!(reset.vs.value(), 0);
+        assert_eq!(reset.vs().value(), 0);
         assert_eq!(reset.vr.value(), 0);
-        assert_eq!(reset.va.value(), 0);
+        assert_eq!(reset.va().value(), 0);
 
         // UA sent (in the new connection's tx_window).
         let frames = reset.take_tx_frames();
@@ -3251,7 +3189,7 @@ mod tests {
         };
 
         let (connected, effects) = tr.on_final_response(&ctx, &rr_response);
-        assert_eq!(connected.va.value(), 1);
+        assert_eq!(connected.va().value(), 1);
         assert_eq!(connected.retry_count, 0);
         // T1 stopped since all acked, T3 started.
         assert_eq!(
@@ -3308,8 +3246,8 @@ mod tests {
         };
 
         let (connected, effects) = tr.on_final_response(&ctx, &rr_partial);
-        assert_eq!(connected.va.value(), 1);
-        assert_eq!(connected.vs.value(), 2);
+        assert_eq!(connected.va().value(), 1);
+        assert_eq!(connected.vs().value(), 2);
         // T1 NOT stopped: V(A)=1 ≠ V(S)=2.  Only T3 started.
         assert_eq!(
             effects.timers,
@@ -3343,7 +3281,7 @@ mod tests {
         };
 
         let (connected, effects) = tr.on_final_response(&ctx, &rnr_final);
-        assert_eq!(connected.va.value(), 1);
+        assert_eq!(connected.va().value(), 1);
         assert!(connected.flow.tx_busy(), "tx_busy must be set after RNR");
         // Fully acked, so T1 stopped + T3 started.
         assert_eq!(
@@ -3449,7 +3387,7 @@ mod tests {
 
         // Verify starting modulus.
         assert_eq!(conn.modulus(), Modulus::Mod128);
-        assert_eq!(conn.vs.modulus(), Modulus::Mod128);
+        assert_eq!(conn.vs().modulus(), Modulus::Mod128);
 
         // Malformed XID → falls back to v2.0 (Mod8).
         let mut xid_frame = inbound_u_frame(UnnumberedKind::Xid, false);
@@ -3458,9 +3396,9 @@ mod tests {
 
         // All Seq values must carry the new modulus.
         assert_eq!(conn.modulus(), Modulus::Mod8);
-        assert_eq!(conn.vs.modulus(), Modulus::Mod8);
+        assert_eq!(conn.vs().modulus(), Modulus::Mod8);
         assert_eq!(conn.vr.modulus(), Modulus::Mod8);
-        assert_eq!(conn.va.modulus(), Modulus::Mod8);
+        assert_eq!(conn.va().modulus(), Modulus::Mod8);
     }
 
     #[test]
@@ -3479,9 +3417,9 @@ mod tests {
         let _ = conn.on_frmr(&mut ctx);
 
         assert_eq!(conn.modulus(), Modulus::Mod8);
-        assert_eq!(conn.vs.modulus(), Modulus::Mod8);
+        assert_eq!(conn.vs().modulus(), Modulus::Mod8);
         assert_eq!(conn.vr.modulus(), Modulus::Mod8);
-        assert_eq!(conn.va.modulus(), Modulus::Mod8);
+        assert_eq!(conn.va().modulus(), Modulus::Mod8);
     }
 
     #[test]

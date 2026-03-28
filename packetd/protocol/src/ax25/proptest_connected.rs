@@ -123,7 +123,7 @@ fn apply_event(
             let Some(nr_seq) = Seq::new(*nr, modulus) else {
                 return;
             };
-            if !nr_seq.in_window(conn.va, conn.vs) {
+            if !nr_seq.in_window(conn.va(), conn.vs()) {
                 return;
             }
             let frame = Frame::response_s(
@@ -139,7 +139,7 @@ fn apply_event(
             let Some(nr_seq) = Seq::new(*nr, modulus) else {
                 return;
             };
-            if !nr_seq.in_window(conn.va, conn.vs) {
+            if !nr_seq.in_window(conn.va(), conn.vs()) {
                 return;
             }
             let frame = Frame::response_s(
@@ -185,22 +185,22 @@ fn recv_window_extent(conn: &Connected) -> usize {
 
 /// TLA+ PendingCountMatchesWindow: ModSub(vs, va) = pending_count
 fn pending_count_matches_window(conn: &Connected) {
-    let outstanding = conn.vs.distance_from(conn.va) as usize;
+    let outstanding = conn.vs().distance_from(conn.va()) as usize;
     assert_eq!(
         outstanding,
-        conn.pending_iframes.len(),
+        conn.tx_window.outstanding() as usize,
         "PendingCountMatchesWindow: vs={} va={} outstanding={} pending={}",
-        conn.vs.value(),
-        conn.va.value(),
+        conn.vs().value(),
+        conn.va().value(),
         outstanding,
-        conn.pending_iframes.len()
+        conn.tx_window.outstanding() as usize
     );
 }
 
 /// TLA+ SendWindowBounded + AckNeverExceedsSend:
 /// ModSub(vs, va) <= WindowSize.
 fn send_window_bounded(conn: &Connected, ctx: &LinkContext) {
-    let outstanding = conn.vs.distance_from(conn.va) as usize;
+    let outstanding = conn.vs().distance_from(conn.va()) as usize;
     let window_size = ctx.params.window_size.get() as usize;
     assert!(
         outstanding <= window_size,
@@ -306,8 +306,8 @@ proptest! {
             apply_event(&mut conn, &ctx, &mut peer, &ProtocolEvent::SendData);
         }
 
-        let nr = Seq::new(ack_nr.min(conn.vs.value()), Modulus::Mod8).unwrap();
-        if nr.in_window(conn.va, conn.vs) {
+        let nr = Seq::new(ack_nr.min(conn.vs().value()), Modulus::Mod8).unwrap();
+        if nr.in_window(conn.va(), conn.vs()) {
             let frame = Frame::response_s(
                 test_id("NJ7P"), test_id("N7LEM"),
                 SupervisoryKind::Rr, nr, Final::NotFinal,
@@ -358,7 +358,7 @@ proptest! {
         // Peer sends RNR — sets TxBusy.
         let rnr = Frame::response_s(
             test_id("NJ7P"), test_id("N7LEM"),
-            SupervisoryKind::Rnr, conn.va, Final::NotFinal,
+            SupervisoryKind::Rnr, conn.va(), Final::NotFinal,
         );
         let _ = conn.on_s_frame(&ctx, &rnr);
         check_all_invariants(&conn, &ctx);
@@ -373,7 +373,7 @@ proptest! {
         // Peer sends RR — clears TxBusy.
         let rr = Frame::response_s(
             test_id("NJ7P"), test_id("N7LEM"),
-            SupervisoryKind::Rr, conn.va, Final::NotFinal,
+            SupervisoryKind::Rr, conn.va(), Final::NotFinal,
         );
         let _ = conn.on_s_frame(&ctx, &rr);
         check_all_invariants(&conn, &ctx);
@@ -403,7 +403,7 @@ proptest! {
         // Peer sends RNR → BothBusy.
         let rnr = Frame::response_s(
             test_id("NJ7P"), test_id("N7LEM"),
-            SupervisoryKind::Rnr, conn.va, Final::NotFinal,
+            SupervisoryKind::Rnr, conn.va(), Final::NotFinal,
         );
         let _ = conn.on_s_frame(&ctx, &rnr);
         check_all_invariants(&conn, &ctx);
@@ -638,7 +638,7 @@ fn apply_connected_event(
             let Some(nr_seq) = Seq::new(*nr, modulus) else {
                 return;
             };
-            if !nr_seq.in_window(conn.va, conn.vs) {
+            if !nr_seq.in_window(conn.va(), conn.vs()) {
                 return;
             }
             let kind = if matches!(event, LifecycleEvent::PeerRnr(_)) {
@@ -719,7 +719,7 @@ fn apply_lifecycle_event(
             }
             LifecycleEvent::XidNegotiate(new_ws_val) => {
                 // XID only valid at connection start (vs=vr=va=0).
-                if conn.vs.value() != 0 || conn.vr.value() != 0 || conn.va.value() != 0 {
+                if conn.vs().value() != 0 || conn.vr.value() != 0 || conn.va().value() != 0 {
                     return LinkTestState::Connected(conn);
                 }
                 let modulus = conn.modulus();
@@ -747,7 +747,7 @@ fn apply_lifecycle_event(
                 let modulus = tr.inner.modulus();
                 let frame = make_final_response(*nr, modulus, SupervisoryKind::Rr);
                 if let Some(nr_seq) = Seq::new(*nr, modulus) {
-                    if nr_seq.in_window(tr.inner.va, tr.inner.vs) {
+                    if nr_seq.in_window(tr.inner.va(), tr.inner.vs()) {
                         let (conn, _effects) = tr.on_final_response(ctx, &frame);
                         return LinkTestState::Connected(conn);
                     }
@@ -758,7 +758,7 @@ fn apply_lifecycle_event(
                 let modulus = tr.inner.modulus();
                 let frame = make_final_response(*nr, modulus, SupervisoryKind::Rnr);
                 if let Some(nr_seq) = Seq::new(*nr, modulus) {
-                    if nr_seq.in_window(tr.inner.va, tr.inner.vs) {
+                    if nr_seq.in_window(tr.inner.va(), tr.inner.vs()) {
                         let (conn, _effects) = tr.on_final_response(ctx, &frame);
                         return LinkTestState::Connected(conn);
                     }
@@ -868,7 +868,7 @@ proptest! {
         let kind = if is_rnr { SupervisoryKind::Rnr } else { SupervisoryKind::Rr };
         let frame = make_final_response(ack_nr, modulus, kind);
         if let Some(nr) = Seq::new(ack_nr, modulus) {
-            if nr.in_window(tr.inner.va, tr.inner.vs) {
+            if nr.in_window(tr.inner.va(), tr.inner.vs()) {
                 let (recovered, _) = tr.on_final_response(&ctx, &frame);
                 check_all_invariants(&recovered, &ctx);
                 if is_rnr {
@@ -931,10 +931,10 @@ proptest! {
         check_all_invariants(&conn, &ctx);
 
         // Invariants must hold immediately after reset.
-        assert_eq!(conn.vs.value(), 0);
+        assert_eq!(conn.vs().value(), 0);
         assert_eq!(conn.vr.value(), 0);
-        assert_eq!(conn.va.value(), 0);
-        assert_eq!(conn.pending_iframes.len(), 0);
+        assert_eq!(conn.va().value(), 0);
+        assert_eq!(conn.tx_window.outstanding() as usize, 0);
         assert!(!conn.flow.rx_busy());
         assert!(!conn.flow.tx_busy());
 
@@ -958,13 +958,13 @@ proptest! {
         for _ in 0..send_count {
             let _ = conn.on_data_request(&ctx, Bytes::from_static(b"x"));
         }
-        let pre_va = conn.va.value();
-        let vs_val = conn.vs.value();
+        let pre_va = conn.va().value();
+        let vs_val = conn.vs().value();
 
         // Peer sends I-frame with piggybacked N(R).
         let modulus = conn.modulus();
         if let Some(nr_seq) = Seq::new(ack_nr, modulus) {
-            if nr_seq.in_window(conn.va, conn.vs) {
+            if nr_seq.in_window(conn.va(), conn.vs()) {
                 let frame = Frame::command_i(
                     test_id("NJ7P"), test_id("N7LEM"),
                     Seq::zero(modulus), nr_seq,
@@ -974,7 +974,7 @@ proptest! {
 
                 // V(A) must advance to the piggybacked N(R).
                 assert_eq!(
-                    conn.va.value(), ack_nr,
+                    conn.va().value(), ack_nr,
                     "I-frame N(R) should advance V(A): pre={pre_va} nr={ack_nr} vs={vs_val}"
                 );
                 check_all_invariants(&conn, &ctx);

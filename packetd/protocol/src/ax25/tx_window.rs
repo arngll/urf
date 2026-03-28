@@ -174,6 +174,13 @@ impl TransmitWindow {
         self.low.advance(index as u8)
     }
 
+    /// Read the pending data at the given index from V(A).
+    #[cfg(test)]
+    pub(crate) fn pending_data(&self, index: usize) -> Option<&Bytes> {
+        let ns = self.low.advance(index as u8);
+        self.pending[self.slot(ns)].as_ref()
+    }
+
     /// Window capacity.
     pub(crate) fn capacity(&self) -> usize {
         self.pending.len()
