@@ -8,7 +8,8 @@ use flate2::write::{ZlibDecoder, ZlibEncoder};
 use std::io::Write;
 
 /// Maximum decompressed output size (defense against decompression bombs).
-const MAX_DECOMPRESS_OUTPUT: usize = 65536;
+#[allow(dead_code)] // Callers arrive with RX decompression (ukza-96w.7).
+pub(crate) const MAX_DECOMPRESS_OUTPUT: usize = 65536;
 
 /// Compression error.
 #[derive(Debug, Clone, PartialEq, Eq)]

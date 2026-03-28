@@ -583,7 +583,7 @@ impl Connected {
     /// is no longer full, transitions to non-busy and produces an
     /// RR effect to resume flow.
     pub fn take_rx_data(&mut self, ctx: &LinkContext, w: &mut Windows) -> Option<(Bytes, Effects)> {
-        let data = w.rx.take_next()?;
+        let (_pid, data) = w.rx.take_next()?;
 
         let effects = if self.flow.rx_busy() && !w.rx.is_full() {
             self.flow = self.flow.clear_rx_busy();
@@ -813,7 +813,8 @@ impl Connected {
 
         // Insert into the window.
         let old_high = w.rx.high();
-        let pid = frame.pid.unwrap_or(Pid::NoLayer3);
+        // I-frames always carry a PID; default to NoLayer3 defensively.
+        let pid = frame.pid.unwrap_or(super::Pid::NoLayer3);
         if !w.rx.insert(ns, pid, frame.info.clone()) {
             // Duplicate — slot already occupied.
             return Effects::EMPTY;
@@ -2341,7 +2342,8 @@ mod tests {
 
         // Data in the receive window, NOT in effects.
         assert!(!matches!(effects.indication, Some(Indication::Data { .. })));
-        assert_eq!(w.rx.take_next(), Some(Bytes::from_static(b"payload")));
+        let (_pid, data) = w.rx.take_next().expect("frame should be in window");
+        assert_eq!(data, Bytes::from_static(b"payload"));
         assert!(conn.ack_pending);
     }
 
@@ -2455,7 +2457,8 @@ mod tests {
 
         // Frame is in the window despite invalid N(R).
         assert!(!matches!(effects.indication, Some(Indication::Data { .. })));
-        assert_eq!(w.rx.take_next(), Some(Bytes::from_static(b"bad_nr")));
+        let (_pid, data) = w.rx.take_next().expect("frame should be in window");
+        assert_eq!(data, Bytes::from_static(b"bad_nr"));
         // V(A) unchanged (invalid N(R) not applied).
         assert_eq!(conn.va(&w).value(), 0);
     }
@@ -2490,7 +2493,8 @@ mod tests {
         // No Data indication — delivery is via the window.
         assert!(!matches!(effects.indication, Some(Indication::Data { .. })));
         // Frame is in the window.
-        assert_eq!(w.rx.take_next(), Some(Bytes::from_static(b"hello")));
+        let (_pid, data) = w.rx.take_next().expect("frame should be in window");
+        assert_eq!(data, Bytes::from_static(b"hello"));
         assert!(conn.ack_pending);
     }
 
@@ -3285,10 +3289,8 @@ mod tests {
 
         // Data in the receive window, not in effects.
         assert!(!matches!(effects.indication, Some(Indication::Data { .. })));
-        assert_eq!(
-            w.rx.take_next(),
-            Some(Bytes::from_static(b"during_recovery"))
-        );
+        let (_pid, data) = w.rx.take_next().expect("frame should be in window");
+        assert_eq!(data, Bytes::from_static(b"during_recovery"));
         assert!(tr.inner.ack_pending);
     }
 
