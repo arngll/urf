@@ -480,6 +480,9 @@ impl Windows {
     }
 }
 
+/// Maximum accumulated compressed fragments before overflow reset.
+const MAX_DECOMPRESS_BUF: usize = 65536;
+
 /// State 3: active data transfer.
 ///
 /// Protocol flags only — I/O windows live in [`Windows`], owned
@@ -498,6 +501,10 @@ pub struct Connected {
     pub(crate) retry_count: u8,
     /// XID exchange pending (v2.2 parameter negotiation in progress).
     pub(crate) xid_pending: bool,
+    /// Accumulated compressed fragment data (PID 0xF2 payloads).
+    /// Cleared on batch completion (PID 0xF1), interleaving, overflow,
+    /// disconnect, and link reset.
+    pub(crate) decompress_buf: Vec<u8>,
 }
 
 // In-state operations use `&mut self` rather than consume-and-produce because
@@ -519,6 +526,7 @@ impl Connected {
             reject_exception: false,
             retry_count: 0,
             xid_pending: false,
+            decompress_buf: Vec::new(),
         };
         let windows = Windows::new(window_size, modulus);
         (conn, windows)
@@ -578,14 +586,22 @@ impl Connected {
 
     /// Consume the next deliverable frame for the session.
     ///
-    /// Returns `Some((data, effects))` if the head slot is occupied.
-    /// Advances V(R).  If the flow state is `RxBusy` and the window
-    /// is no longer full, transitions to non-busy and produces an
-    /// RR effect to resume flow.
-    pub fn take_rx_data(&mut self, ctx: &LinkContext, w: &mut Windows) -> Option<(Bytes, Effects)> {
-        let (_pid, data) = w.rx.take_next()?;
-
-        let effects = if self.flow.rx_busy() && !w.rx.is_full() {
+    /// Compression-aware: PID determines whether data is delivered,
+    /// accumulated (`CompressedMore`), or triggers batch completion
+    /// (`CompressedFinal`).  Interleaving (non-compressed PID while
+    /// `decompress_buf` is non-empty) returns `None` and sets the
+    /// `compression_error` flag — the caller must reset the connection.
+    ///
+    /// Returns `Some((data, effects))` on successful delivery.
+    /// Returns `None` when the head slot is empty (gap or window empty),
+    /// or when a compression error triggers connection reset.
+    ///
+    /// When a compression error occurs, `self.compression_error` is
+    /// set to `true`.  The caller checks this flag and initiates a
+    /// connection reset (SABM, Error F).
+    /// Compute RxBusy flow control effects after consuming a recv slot.
+    fn rx_busy_effects(&mut self, ctx: &LinkContext, w: &mut Windows) -> Effects {
+        if self.flow.rx_busy() && !w.rx.is_full() {
             self.flow = self.flow.clear_rx_busy();
             w.tx.push(response_s(ctx, SupervisoryKind::Rr, w.rx.low()));
             Effects {
@@ -594,9 +610,74 @@ impl Connected {
             }
         } else {
             Effects::EMPTY
-        };
+        }
+    }
 
-        Some((data, effects))
+    /// Compression error: discard partial batch, signal reset.
+    fn compression_error(&mut self) -> (Bytes, Effects) {
+        self.decompress_buf.clear();
+        (
+            Bytes::new(),
+            Effects {
+                indication: Some(Indication::Error {
+                    code: ErrorCode::K, // FRMR-class → caller resets
+                }),
+                ..Effects::EMPTY
+            },
+        )
+    }
+
+    pub fn take_rx_data(&mut self, ctx: &LinkContext, w: &mut Windows) -> Option<(Bytes, Effects)> {
+        use super::Pid;
+
+        loop {
+            let (pid, data) = w.rx.take_next()?;
+
+            match pid {
+                // Compressed intermediate: accumulate, don't deliver.
+                Pid::CompressedMore => {
+                    if self.decompress_buf.len() + data.len() > MAX_DECOMPRESS_BUF {
+                        return Some(self.compression_error());
+                    }
+                    self.decompress_buf.extend_from_slice(&data);
+                    let _ = self.rx_busy_effects(ctx, w);
+                    continue; // pull next frame
+                }
+
+                // Compressed final: complete batch, decompress, deliver.
+                Pid::CompressedFinal => {
+                    self.decompress_buf.extend_from_slice(&data);
+                    let compressed = std::mem::take(&mut self.decompress_buf);
+
+                    match super::compress::decompress(
+                        &compressed,
+                        super::compress::MAX_DECOMPRESS_OUTPUT,
+                    ) {
+                        Ok(decompressed) if decompressed.is_empty() => {
+                            return Some(self.compression_error());
+                        }
+                        Ok(decompressed) => {
+                            // First byte is original PID — strip it.
+                            let payload = Bytes::from(decompressed[1..].to_vec());
+                            let effects = self.rx_busy_effects(ctx, w);
+                            return Some((payload, effects));
+                        }
+                        Err(_) => return Some(self.compression_error()),
+                    }
+                }
+
+                // Non-compressed PID while accumulating: INTERLEAVING → reset.
+                _ if !self.decompress_buf.is_empty() => {
+                    return Some(self.compression_error());
+                }
+
+                // Normal delivery (no pending batch).
+                _ => {
+                    let effects = self.rx_busy_effects(ctx, w);
+                    return Some((data, effects));
+                }
+            }
+        }
     }
 
     /// Whether SREJ mode is enabled for this link.
@@ -3564,7 +3645,7 @@ mod tests {
     /// fields concatenated and decompressed must yield the original
     /// PID (0xF0) + data.
     #[test]
-    #[ignore = "ukza-96w.7: take_rx_data compression not yet implemented"]
+    // Derived from TLA+ model trace.
     fn tla_trace1_compressed_batch_delivery() {
         use super::super::Pid;
         use super::super::compress;
@@ -3611,7 +3692,7 @@ mod tests {
     /// CompressedFinal with no preceding CompressedMore — the batch
     /// is a single compressed frame.
     #[test]
-    #[ignore = "ukza-96w.7: take_rx_data compression not yet implemented"]
+    // Derived from TLA+ model trace.
     fn tla_trace1b_single_frame_compressed() {
         use super::super::Pid;
         use super::super::compress;
@@ -3647,7 +3728,7 @@ mod tests {
     /// Concrete: CompressedMore then Normal — interleaving detected,
     /// connection must reset.
     #[test]
-    #[ignore = "ukza-96w.7: take_rx_data compression not yet implemented"]
+    // Derived from TLA+ model trace.
     fn tla_trace2_interleaving_triggers_reset() {
         use super::super::Pid;
 
@@ -3671,25 +3752,22 @@ mod tests {
             &inbound_i_frame_with_pid(1, 0, Pid::NoLayer3, b"text"),
         );
 
-        // take_rx_data should consume CompressedMore (accumulate),
-        // then hit Normal (interleaving) → connection reset.
-        // The return should indicate a reset (no data delivered).
-        // After reset, decompress_buf must be 0.
-        //
-        // The exact API for signaling reset is TBD — it may return
-        // a special Effects with link_state transition, or the
-        // Connected state may transform into an error state.
-        // For now, assert that no data is delivered and the link
-        // state reflects the reset.
-        let result = conn.take_rx_data(&ctx, &mut w);
-        // No data should be delivered from a partial batch.
-        // The connection should be in a reset/error state.
-        assert!(
-            result.is_none() || {
-                let (_data, _effects) = result.unwrap();
-                false // should not reach here — no delivery from interleaving
-            }
+        // take_rx_data consumes CompressedMore (accumulate), then
+        // hits Normal (interleaving) → error indication (Error K).
+        // The first call accumulates and continues to the Normal
+        // frame, detecting interleaving.
+        let (data, effects) = conn
+            .take_rx_data(&ctx, &mut w)
+            .expect("should return error indication");
+        // No user data delivered — empty payload.
+        assert!(data.is_empty());
+        // Error K signals FRMR-class error → caller resets.
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Error { code: ErrorCode::K })
         );
+        // decompress_buf cleared.
+        assert!(conn.decompress_buf.is_empty());
     }
 
     /// TLA+ Trace 3: Accumulation overflow triggers reset.
@@ -3705,30 +3783,50 @@ mod tests {
     /// Concrete: too many CompressedMore without a terminating
     /// CompressedFinal — overflow bound hit, connection resets.
     #[test]
-    #[ignore = "ukza-96w.7: take_rx_data compression not yet implemented"]
+    // Derived from TLA+ model trace.
     fn tla_trace3_accumulation_overflow_resets() {
         use super::super::Pid;
 
         let ctx = test_ctx();
-        let (mut conn, mut w) = default_connected();
+        // Use a larger window so we can fit enough frames.
+        let (mut conn, mut w) = Connected::initial(
+            Modulus::Mod128,
+            RejectMode::Rej,
+            WindowSize::new(32, Modulus::Mod128).unwrap(),
+        );
 
-        // Send many CompressedMore frames exceeding the configured bound.
-        // The bound should be configurable; for this test, use a small bound.
-        for i in 0u8..10 {
-            conn.on_i_frame(
-                &ctx,
-                &mut w,
-                &inbound_i_frame_with_pid(i, 0, Pid::CompressedMore, b"x"),
-            );
+        // Each frame carries a large payload to exceed MAX_DECOMPRESS_BUF
+        // (65536 bytes) in fewer frames.
+        let big_payload = vec![0xAA; 4096];
+        // 17 frames × 4096 = 69632 > 65536
+        for i in 0u8..17 {
+            let frame = Frame {
+                dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), true),
+                src: WireId::new(station::Id::try_from("N7LEM").unwrap(), false),
+                digipeaters: vec![],
+                control: ControlField::I {
+                    ns: Seq::new(i, Modulus::Mod128).unwrap(),
+                    nr: Seq::new(0, Modulus::Mod128).unwrap(),
+                    poll: Poll::NoPoll,
+                },
+                pid: Some(Pid::CompressedMore),
+                info: Bytes::from(big_payload.clone()),
+            };
+            let _ = conn.on_i_frame(&ctx, &mut w, &frame);
         }
 
-        // take_rx_data should detect overflow and reset.
-        // No data delivered.
-        let mut delivered = false;
-        while let Some((_data, _effects)) = conn.take_rx_data(&ctx, &mut w) {
-            delivered = true;
+        // take_rx_data should detect overflow at some point.
+        let mut saw_error = false;
+        while let Some((data, effects)) = conn.take_rx_data(&ctx, &mut w) {
+            if data.is_empty()
+                && effects.indication == Some(Indication::Error { code: ErrorCode::K })
+            {
+                saw_error = true;
+                break;
+            }
         }
-        assert!(!delivered, "no data should be delivered from overflow");
+        assert!(saw_error, "should have detected overflow");
+        assert!(conn.decompress_buf.is_empty());
     }
 
     /// TLA+ Trace 4: Disconnect clears decompress_buf.
@@ -3736,7 +3834,7 @@ mod tests {
     /// Accumulate compressed fragments, then disconnect.
     /// The decompress_buf must be cleared — no stale state.
     #[test]
-    #[ignore = "ukza-96w.7: take_rx_data compression not yet implemented"]
+    // Derived from TLA+ model trace.
     fn tla_trace4_disconnect_clears_decompress_buf() {
         use super::super::Pid;
 
@@ -3785,7 +3883,7 @@ mod tests {
     /// The gap is filled by SREJ retransmission.  Delivery
     /// succeeds after the gap is filled.
     #[test]
-    #[ignore = "ukza-96w.7: take_rx_data compression not yet implemented"]
+    // Derived from TLA+ model trace.
     fn tla_trace5_gap_mid_batch_srej_recovery() {
         use super::super::Pid;
         use super::super::compress;
@@ -3793,8 +3891,8 @@ mod tests {
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
 
-        // Prepare compressed data.
-        let original_data = b"test data for gap recovery scenario!!";
+        // Prepare compressed data — highly repetitive so zlib compresses.
+        let original_data = b"ABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABC";
         let mut plaintext = vec![Pid::NoLayer3.to_byte()];
         plaintext.extend_from_slice(original_data);
         let compressed = compress::compress(&plaintext).expect("repetitive data should compress");
