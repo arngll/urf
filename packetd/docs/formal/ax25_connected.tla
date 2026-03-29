@@ -854,6 +854,41 @@ SafetyInvariant ==
     /\ DecompressBufClearWhenInactive
 
 \* ================================================================
+\* Trace-extraction invariants (negated properties)
+\*
+\* Each is deliberately violable — TLC's counterexample trace becomes
+\* a concrete Rust test scenario.  Use ax25_compress_traces.cfg.
+\* ================================================================
+
+\* Trace 1: "No compressed batch was ever delivered."
+\* Counterexample: a path through CompressedMore* → CompressedFinal → deliver.
+Trace1_NoBatchDelivery ==
+    ~(delivered > 0 /\ compression_resets = 0 /\ decompress_buf = 0
+      /\ link_state \in {"Connected", "TimerRecovery"})
+
+\* Trace 2: "No compression reset ever occurred."
+\* Counterexample: interleaving (Normal while accumulating) → reset.
+Trace2_NoInterleavingReset ==
+    compression_resets = 0
+
+\* Trace 3: "Accumulation never hit the overflow bound."
+\* Counterexample: MaxDecompressBuf+1 CompressedMore frames → overflow reset.
+Trace3_NoOverflowReset ==
+    ~(compression_resets > 0 /\ link_state = "Disconnected"
+      /\ delivered = 0)
+
+\* Trace 4: "Disconnect never happened while decompress_buf was populated."
+\* Counterexample: accumulate, then disconnect — buf must be cleared.
+Trace4_DisconnectClearsDecompressBuf ==
+    ~(link_state = "Disconnected" /\ compression_resets = 0
+      /\ delivered = 0 /\ decompress_buf = 0 /\ total_events > 3)
+
+\* Trace 5: "Multi-fragment batch with gap recovery."
+\* Counterexample: CompressedMore, gap (PeerLosesFrame), fill, CompressedFinal → deliver.
+Trace5_GapRecovery ==
+    ~(delivered > 0 /\ compression_resets = 0 /\ total_events >= 6)
+
+\* ================================================================
 \* Liveness
 \* ================================================================
 

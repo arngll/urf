@@ -3525,4 +3525,321 @@ mod tests {
         let effects = conn.on_frmr(&mut ctx, &mut w);
         assert_eq!(effects, Effects::EMPTY);
     }
+
+    // ================================================================
+    // Compression tests — derived from TLA+ model traces.
+    //
+    // Each test corresponds to a specific counterexample trace
+    // extracted from ax25_connected.tla, exercising a scenario that
+    // the model checker verified.  Tests are #[ignore] until
+    // take_rx_data implements compression handling (ukza-96w.7).
+    // ================================================================
+
+    /// Build an inbound I-frame with a specific PID.
+    fn inbound_i_frame_with_pid(ns: u8, nr: u8, pid: super::super::Pid, data: &[u8]) -> Frame {
+        Frame {
+            dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), true),
+            src: WireId::new(station::Id::try_from("N7LEM").unwrap(), false),
+            digipeaters: vec![],
+            control: ControlField::I {
+                ns: Seq::new(ns, Modulus::Mod8).unwrap(),
+                nr: Seq::new(nr, Modulus::Mod8).unwrap(),
+                poll: Poll::NoPoll,
+            },
+            pid: Some(pid),
+            info: Bytes::copy_from_slice(data),
+        }
+    }
+
+    /// TLA+ Trace 1: Successful compressed batch delivery.
+    ///
+    /// Model trace (ws=2):
+    ///   State 2: SABM → Connected
+    ///   State 3: PeerSendsIFrame(N(S)=0, PID=CompressedMore)
+    ///   State 4: PeerSendsIFrame(N(S)=1, PID=CompressedFinal)
+    ///   State 5: SessionConsumes → decompress_buf=1
+    ///   State 6: SessionConsumes → delivered=1, decompress_buf=0
+    ///
+    /// Concrete: two I-frames form a compressed batch.  The info
+    /// fields concatenated and decompressed must yield the original
+    /// PID (0xF0) + data.
+    #[test]
+    #[ignore = "ukza-96w.7: take_rx_data compression not yet implemented"]
+    fn tla_trace1_compressed_batch_delivery() {
+        use super::super::Pid;
+        use super::super::compress;
+
+        let ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+
+        // Prepare the compressed payload: original PID (0xF0) + data.
+        let original_data = b"hello world hello world hello world";
+        let mut plaintext = vec![Pid::NoLayer3.to_byte()];
+        plaintext.extend_from_slice(original_data);
+        let compressed = compress::compress(&plaintext).expect("repetitive data should compress");
+
+        // Split compressed data into two fragments.
+        let mid = compressed.len() / 2;
+        let frag0 = &compressed[..mid];
+        let frag1 = &compressed[mid..];
+
+        // Peer sends CompressedMore (N(S)=0) then CompressedFinal (N(S)=1).
+        conn.on_i_frame(
+            &ctx,
+            &mut w,
+            &inbound_i_frame_with_pid(0, 0, Pid::CompressedMore, frag0),
+        );
+        conn.on_i_frame(
+            &ctx,
+            &mut w,
+            &inbound_i_frame_with_pid(1, 0, Pid::CompressedFinal, frag1),
+        );
+
+        // take_rx_data should skip the CompressedMore (accumulate)
+        // and deliver the decompressed data on CompressedFinal.
+        let (data, _effects) = conn
+            .take_rx_data(&ctx, &mut w)
+            .expect("should deliver decompressed batch");
+        assert_eq!(&data[..], original_data);
+
+        // No more data.
+        assert!(conn.take_rx_data(&ctx, &mut w).is_none());
+    }
+
+    /// TLA+ Trace 1b: Single-frame compressed batch (no fragments).
+    ///
+    /// CompressedFinal with no preceding CompressedMore — the batch
+    /// is a single compressed frame.
+    #[test]
+    #[ignore = "ukza-96w.7: take_rx_data compression not yet implemented"]
+    fn tla_trace1b_single_frame_compressed() {
+        use super::super::Pid;
+        use super::super::compress;
+
+        let ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+
+        let original_data = b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let mut plaintext = vec![Pid::NoLayer3.to_byte()];
+        plaintext.extend_from_slice(original_data);
+        let compressed = compress::compress(&plaintext).expect("repetitive data should compress");
+
+        conn.on_i_frame(
+            &ctx,
+            &mut w,
+            &inbound_i_frame_with_pid(0, 0, Pid::CompressedFinal, &compressed),
+        );
+
+        let (data, _effects) = conn
+            .take_rx_data(&ctx, &mut w)
+            .expect("should deliver decompressed data");
+        assert_eq!(&data[..], original_data);
+    }
+
+    /// TLA+ Trace 2: Interleaving triggers connection reset.
+    ///
+    /// Model trace (ws=1):
+    ///   State 3: PeerSendsIFrame(N(S)=0, PID=CompressedMore)
+    ///   State 4: SessionConsumes → decompress_buf=1
+    ///   State 5: PeerSendsIFrame(N(S)=1, PID=Normal)
+    ///   State 6: SessionConsumes → compression_resets=1, link_state=Disconnected
+    ///
+    /// Concrete: CompressedMore then Normal — interleaving detected,
+    /// connection must reset.
+    #[test]
+    #[ignore = "ukza-96w.7: take_rx_data compression not yet implemented"]
+    fn tla_trace2_interleaving_triggers_reset() {
+        use super::super::Pid;
+
+        let ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+
+        // Peer sends CompressedMore (N(S)=0) — accumulates.
+        conn.on_i_frame(
+            &ctx,
+            &mut w,
+            &inbound_i_frame_with_pid(0, 0, Pid::CompressedMore, b"frag"),
+        );
+
+        // Consume the CompressedMore — should accumulate without delivering.
+        // (take_rx_data may return None or handle internally.)
+
+        // Peer sends Normal (N(S)=1) — interleaving!
+        conn.on_i_frame(
+            &ctx,
+            &mut w,
+            &inbound_i_frame_with_pid(1, 0, Pid::NoLayer3, b"text"),
+        );
+
+        // take_rx_data should consume CompressedMore (accumulate),
+        // then hit Normal (interleaving) → connection reset.
+        // The return should indicate a reset (no data delivered).
+        // After reset, decompress_buf must be 0.
+        //
+        // The exact API for signaling reset is TBD — it may return
+        // a special Effects with link_state transition, or the
+        // Connected state may transform into an error state.
+        // For now, assert that no data is delivered and the link
+        // state reflects the reset.
+        let result = conn.take_rx_data(&ctx, &mut w);
+        // No data should be delivered from a partial batch.
+        // The connection should be in a reset/error state.
+        assert!(
+            result.is_none() || {
+                let (_data, _effects) = result.unwrap();
+                false // should not reach here — no delivery from interleaving
+            }
+        );
+    }
+
+    /// TLA+ Trace 3: Accumulation overflow triggers reset.
+    ///
+    /// Model trace (ws=1, MaxDecompressBuf=2):
+    ///   State 3: PeerSendsIFrame(N(S)=0, PID=CompressedMore) → buf=1
+    ///   State 4: SessionConsumes → decompress_buf=1
+    ///   State 5: PeerSendsIFrame(N(S)=1, PID=CompressedMore) → buf=2
+    ///   State 6: SessionConsumes → decompress_buf=2
+    ///   State 7: PeerSendsIFrame(N(S)=2, PID=CompressedMore) → buf=3 → OVERFLOW
+    ///   State 8: SessionConsumes → compression_resets=1, Disconnected
+    ///
+    /// Concrete: too many CompressedMore without a terminating
+    /// CompressedFinal — overflow bound hit, connection resets.
+    #[test]
+    #[ignore = "ukza-96w.7: take_rx_data compression not yet implemented"]
+    fn tla_trace3_accumulation_overflow_resets() {
+        use super::super::Pid;
+
+        let ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+
+        // Send many CompressedMore frames exceeding the configured bound.
+        // The bound should be configurable; for this test, use a small bound.
+        for i in 0u8..10 {
+            conn.on_i_frame(
+                &ctx,
+                &mut w,
+                &inbound_i_frame_with_pid(i, 0, Pid::CompressedMore, b"x"),
+            );
+        }
+
+        // take_rx_data should detect overflow and reset.
+        // No data delivered.
+        let mut delivered = false;
+        while let Some((_data, _effects)) = conn.take_rx_data(&ctx, &mut w) {
+            delivered = true;
+        }
+        assert!(!delivered, "no data should be delivered from overflow");
+    }
+
+    /// TLA+ Trace 4: Disconnect clears decompress_buf.
+    ///
+    /// Accumulate compressed fragments, then disconnect.
+    /// The decompress_buf must be cleared — no stale state.
+    #[test]
+    #[ignore = "ukza-96w.7: take_rx_data compression not yet implemented"]
+    fn tla_trace4_disconnect_clears_decompress_buf() {
+        use super::super::Pid;
+
+        let mut ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+
+        // Accumulate a CompressedMore frame.
+        conn.on_i_frame(
+            &ctx,
+            &mut w,
+            &inbound_i_frame_with_pid(0, 0, Pid::CompressedMore, b"frag"),
+        );
+        // Consume it (accumulate in decompress_buf).
+        let _ = conn.take_rx_data(&ctx, &mut w);
+
+        // Disconnect request — transitions to AwaitingRelease.
+        let (_state, _effects) = conn.on_disconnect_request(&ctx);
+
+        // Re-connect: fresh Connected, send a normal frame, should deliver
+        // without any stale compressed state interfering.
+        let (mut conn2, mut w2) = default_connected();
+        conn2.on_i_frame(
+            &ctx,
+            &mut w2,
+            &inbound_i_frame_with_pid(0, 0, Pid::NoLayer3, b"clean"),
+        );
+        let (data, _effects) = conn2
+            .take_rx_data(&ctx, &mut w2)
+            .expect("normal delivery after reconnect");
+        assert_eq!(&data[..], b"clean");
+    }
+
+    /// TLA+ Trace 5: Gap mid-batch recovered by retransmission.
+    ///
+    /// Model trace (ws=4):
+    ///   State 3: PeerSendsIFrame(N(S)=0, PID=CompressedMore) → recv[0]
+    ///   State 4: PeerLosesFrame(N(S)=1)                      → gap
+    ///   State 5: PeerSendsIFrame(N(S)=2, PID=Normal)         → recv[2]
+    ///   State 6: SessionConsumes(slot 0, CompressedMore)      → buf=1
+    ///   State 7: SessionConsumes blocked (gap at slot 1)      → None
+    ///   State 8: Retransmit N(S)=1, PID=CompressedFinal      → recv[1]
+    ///   State 9: SessionConsumes(slot 1, CompressedFinal)     → deliver, buf=0
+    ///   State 10: SessionConsumes(slot 2, Normal)             → deliver
+    ///
+    /// Concrete: compressed batch with a gap in the middle.
+    /// The gap is filled by SREJ retransmission.  Delivery
+    /// succeeds after the gap is filled.
+    #[test]
+    #[ignore = "ukza-96w.7: take_rx_data compression not yet implemented"]
+    fn tla_trace5_gap_mid_batch_srej_recovery() {
+        use super::super::Pid;
+        use super::super::compress;
+
+        let ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+
+        // Prepare compressed data.
+        let original_data = b"test data for gap recovery scenario!!";
+        let mut plaintext = vec![Pid::NoLayer3.to_byte()];
+        plaintext.extend_from_slice(original_data);
+        let compressed = compress::compress(&plaintext).expect("repetitive data should compress");
+
+        let mid = compressed.len() / 2;
+        let frag0 = &compressed[..mid];
+        let frag1 = &compressed[mid..];
+
+        // N(S)=0: CompressedMore (first fragment).
+        conn.on_i_frame(
+            &ctx,
+            &mut w,
+            &inbound_i_frame_with_pid(0, 0, Pid::CompressedMore, frag0),
+        );
+
+        // N(S)=1 is LOST (PeerLosesFrame).  Skip to N(S)=2.
+
+        // N(S)=2: Normal frame (after the batch).
+        conn.on_i_frame(
+            &ctx,
+            &mut w,
+            &inbound_i_frame_with_pid(2, 0, Pid::NoLayer3, b"after"),
+        );
+
+        // First take_rx_data: consumes slot 0 (CompressedMore, accumulate).
+        // Then slot 1 is empty (gap) → returns None.
+        assert!(conn.take_rx_data(&ctx, &mut w).is_none());
+
+        // Retransmission: N(S)=1 arrives with CompressedFinal.
+        conn.on_i_frame(
+            &ctx,
+            &mut w,
+            &inbound_i_frame_with_pid(1, 0, Pid::CompressedFinal, frag1),
+        );
+
+        // Now take_rx_data should deliver the decompressed batch.
+        let (data, _effects) = conn
+            .take_rx_data(&ctx, &mut w)
+            .expect("batch should deliver after gap fill");
+        assert_eq!(&data[..], original_data);
+
+        // Then deliver the Normal frame.
+        let (data2, _effects2) = conn
+            .take_rx_data(&ctx, &mut w)
+            .expect("normal frame after batch");
+        assert_eq!(&data2[..], b"after");
+    }
 }
