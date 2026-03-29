@@ -751,13 +751,23 @@ impl Connected {
             return Err(data);
         }
         let was_idle = w.tx.outstanding() == 0;
-        w.tx.send(
-            ctx.local_id,
-            ctx.remote_id,
-            w.rx.low(),
-            super::Pid::NoLayer3,
-            data,
-        )?;
+
+        // Try per-frame compression when negotiated.
+        let (pid, payload) = if ctx.params.compression {
+            // Prepend original PID byte before compressing.
+            let mut plaintext = vec![super::Pid::NoLayer3.to_byte()];
+            plaintext.extend_from_slice(&data);
+            match super::compress::compress(&plaintext) {
+                Some(compressed) if compressed.len() <= ctx.params.max_info_len as usize => {
+                    (super::Pid::CompressedFinal, Bytes::from(compressed))
+                }
+                _ => (super::Pid::NoLayer3, data),
+            }
+        } else {
+            (super::Pid::NoLayer3, data)
+        };
+
+        w.tx.send(ctx.local_id, ctx.remote_id, w.rx.low(), pid, payload)?;
         self.ack_pending = false;
 
         // Start T1 if this is the first outstanding frame.
@@ -3939,5 +3949,106 @@ mod tests {
             .take_rx_data(&ctx, &mut w)
             .expect("normal frame after batch");
         assert_eq!(&data2[..], b"after");
+    }
+
+    /// TX compression: on_data_request compresses when negotiated.
+    ///
+    /// Sends compressible data with compression enabled, verifies the
+    /// I-frame in the outbox uses PID CompressedFinal, and that the
+    /// payload decompresses back to the original.
+    #[test]
+    fn tx_per_frame_compression() {
+        use super::super::Pid;
+        use super::super::compress;
+
+        let mut ctx = test_ctx();
+        ctx.params.compression = true;
+        let (mut conn, mut w) = default_connected();
+
+        let original =
+            Bytes::from_static(b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+        conn.on_data_request(&ctx, &mut w, original.clone())
+            .expect("should accept data");
+
+        // The outbox should contain one I-frame with PID CompressedFinal.
+        let frames = w.tx.take_tx_frames();
+        assert_eq!(frames.len(), 1);
+        let frame = &frames[0];
+        assert_eq!(frame.pid, Some(Pid::CompressedFinal));
+
+        // Decompress: first byte is original PID (0xF0), rest is data.
+        let decompressed =
+            compress::decompress(&frame.info, compress::MAX_DECOMPRESS_OUTPUT).unwrap();
+        assert_eq!(decompressed[0], Pid::NoLayer3.to_byte());
+        assert_eq!(&decompressed[1..], &original[..]);
+    }
+
+    /// TX compression falls back to uncompressed for incompressible data.
+    #[test]
+    fn tx_fallback_incompressible() {
+        use super::super::Pid;
+
+        let mut ctx = test_ctx();
+        ctx.params.compression = true;
+        let (mut conn, mut w) = default_connected();
+
+        // Random-ish bytes that won't compress.
+        let data = Bytes::from((0u8..64).collect::<Vec<_>>());
+        conn.on_data_request(&ctx, &mut w, data.clone())
+            .expect("should accept data");
+
+        let frames = w.tx.take_tx_frames();
+        assert_eq!(frames.len(), 1);
+        // Falls back to uncompressed with original PID.
+        assert_eq!(frames[0].pid, Some(Pid::NoLayer3));
+        assert_eq!(&frames[0].info[..], &data[..]);
+    }
+
+    /// TX compression disabled: always uses original PID.
+    #[test]
+    fn tx_no_compression_when_not_negotiated() {
+        use super::super::Pid;
+
+        let ctx = test_ctx(); // compression = false (default)
+        let (mut conn, mut w) = default_connected();
+
+        let data =
+            Bytes::from_static(b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+        conn.on_data_request(&ctx, &mut w, data.clone())
+            .expect("should accept data");
+
+        let frames = w.tx.take_tx_frames();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].pid, Some(Pid::NoLayer3));
+        assert_eq!(&frames[0].info[..], &data[..]);
+    }
+
+    /// Full TX→RX roundtrip: compress, send, receive, decompress.
+    #[test]
+    fn tx_rx_compression_roundtrip() {
+        use super::super::Pid;
+
+        let mut tx_ctx = test_ctx();
+        tx_ctx.params.compression = true;
+        let (mut tx_conn, mut tx_w) = default_connected();
+
+        let original =
+            Bytes::from_static(b"hello world hello world hello world hello world hello world!!");
+        tx_conn
+            .on_data_request(&tx_ctx, &mut tx_w, original.clone())
+            .unwrap();
+        let frames = tx_w.tx.take_tx_frames();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].pid, Some(Pid::CompressedFinal));
+
+        // Receive side: feed the compressed frame.
+        let rx_ctx = test_ctx();
+        let (mut rx_conn, mut rx_w) = default_connected();
+        let rx_frame = inbound_i_frame_with_pid(0, 0, Pid::CompressedFinal, &frames[0].info);
+        let _ = rx_conn.on_i_frame(&rx_ctx, &mut rx_w, &rx_frame);
+        let (data, _effects) = rx_conn
+            .take_rx_data(&rx_ctx, &mut rx_w)
+            .expect("should deliver decompressed data");
+        assert_eq!(&data[..], &original[..]);
     }
 }
