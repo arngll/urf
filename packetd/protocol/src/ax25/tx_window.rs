@@ -216,7 +216,7 @@ impl TransmitWindow {
     }
 
     /// Drain the output queue — returns all frames for transmission.
-    pub(crate) fn take_tx_frames(&mut self) -> Vec<Frame> {
+    pub(crate) fn take_frames(&mut self) -> Vec<Frame> {
         std::mem::take(&mut self.outbox)
     }
 
@@ -527,11 +527,11 @@ mod tests {
         )
         .unwrap();
         // Drain initial I-frames.
-        tw.take_tx_frames();
+        tw.take_frames();
 
         // REJ from nr=1: retransmit frames 1 and 2.
         tw.retransmit_from(local(), remote(), seq(0), seq(1));
-        let frames = tw.take_tx_frames();
+        let frames = tw.take_frames();
         assert_eq!(frames.len(), 2);
         // Both are I-frames.
         assert!(matches!(frames[0].control, ControlField::I { .. }));
@@ -557,10 +557,10 @@ mod tests {
             Bytes::from_static(b"b"),
         )
         .unwrap();
-        tw.take_tx_frames();
+        tw.take_frames();
 
         tw.retransmit_one(local(), remote(), seq(0), seq(1));
-        let frames = tw.take_tx_frames();
+        let frames = tw.take_frames();
         assert_eq!(frames.len(), 1);
     }
 
@@ -664,7 +664,7 @@ mod tests {
             Bytes::from_static(b"a"),
         )
         .unwrap();
-        tw.take_tx_frames();
+        tw.take_frames();
 
         // RR with N(R)=0 — retransmit with vr=2 produces I-frame with N(R)=2,
         // which subsumes RR(0).
@@ -677,9 +677,9 @@ mod tests {
     fn drain_empties_outbox() {
         let mut tw = TransmitWindow::new(4, Modulus::Mod8);
         tw.push(make_rr(1));
-        let frames = tw.take_tx_frames();
+        let frames = tw.take_frames();
         assert_eq!(frames.len(), 1);
-        assert!(tw.take_tx_frames().is_empty());
+        assert!(tw.take_frames().is_empty());
     }
 
     // =========================================================================
@@ -729,7 +729,7 @@ mod tests {
             TxEvent::PushREJ(nr) => tw.push(make_rej(*nr)),
             TxEvent::PushRNR(nr) => tw.push(make_rnr(*nr)),
             TxEvent::Drain => {
-                tw.take_tx_frames();
+                tw.take_frames();
             }
         }
     }

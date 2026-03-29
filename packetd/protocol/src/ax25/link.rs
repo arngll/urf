@@ -72,9 +72,9 @@ impl fmt::Display for Event {
 
 impl Link {
     /// Drain the transmit window, returning all queued frames.
-    pub fn take_tx_frames(&self, w: &mut Windows) -> Vec<Frame> {
+    pub fn take_frames(&self, w: &mut Windows) -> Vec<Frame> {
         match self {
-            Link::Connected(_) | Link::TimerRecovery(_) => w.tx.take_tx_frames(),
+            Link::Connected(_) | Link::TimerRecovery(_) => w.tx.take_frames(),
             _ => Vec::new(),
         }
     }
@@ -410,7 +410,7 @@ mod tests {
             &mut w,
         );
         assert!(matches!(link, Link::Connected(_)));
-        let frames = link.take_tx_frames(&mut w);
+        let frames = link.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert!(matches!(
@@ -586,7 +586,7 @@ mod tests {
         // T2 expired → sends RR with pending ack.
         let (link, _effects) = link.handle(&mut ctx, Event::T2Expired, &mut w);
         assert!(matches!(link, Link::Connected(_)));
-        let frames = link.take_tx_frames(&mut w);
+        let frames = link.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert!(matches!(
@@ -608,7 +608,7 @@ mod tests {
         // T3 expired → enters TimerRecovery, RR P=1 enquiry sent.
         let (link, effects) = link.handle(&mut ctx, Event::T3Expired, &mut w);
         assert!(matches!(link, Link::TimerRecovery(_)));
-        let frames = link.take_tx_frames(&mut w);
+        let frames = link.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert!(matches!(
@@ -682,7 +682,7 @@ mod tests {
             })
         );
         // UA response sent via tx_window.
-        let frames = link.take_tx_frames(&mut w);
+        let frames = link.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert_eq!(
@@ -840,7 +840,7 @@ mod tests {
         assert!(matches!(link, Link::Connected(_)));
         // UA sent via tx_window, signalled by Transmit::Ready.
         assert_eq!(effects.transmit, Transmit::Ready);
-        let frames = link.take_tx_frames(&mut w);
+        let frames = link.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert_eq!(

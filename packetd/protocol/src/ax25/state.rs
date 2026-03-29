@@ -202,7 +202,7 @@ pub enum Timers {
 ///
 /// Each transition produces up to two timer operations, an optional
 /// indication, and a `tx_ready` flag.  When `tx_ready` is true, the
-/// link thread should drain the transmit window (`take_tx_frames`).
+/// link thread should drain the transmit window (`take_frames`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "ignoring effects loses transmissions and timer updates"]
 pub struct Effects {
@@ -533,8 +533,8 @@ impl Connected {
     }
 
     /// Drain all frames from the transmit window for transmission.
-    pub(crate) fn take_tx_frames(&self, w: &mut Windows) -> Vec<Frame> {
-        w.tx.take_tx_frames()
+    pub(crate) fn take_frames(&self, w: &mut Windows) -> Vec<Frame> {
+        w.tx.take_frames()
     }
 
     /// Operational modulus.
@@ -1920,7 +1920,7 @@ mod tests {
         assert_eq!(ctx.params.modulus, Modulus::Mod8);
 
         // UA F=1 (copies P=1), response (dst C=0, src C=1)
-        let frames = w.tx.take_tx_frames();
+        let frames = w.tx.take_frames();
         assert_eq!(frames.len(), 1);
         let ua = &frames[0];
         let Transmit::Ready = effects.transmit else {
@@ -1953,7 +1953,7 @@ mod tests {
         assert_eq!(state.vs(&w).value(), 0);
         assert_eq!(ctx.params.modulus, Modulus::Mod128);
 
-        let frames = w.tx.take_tx_frames();
+        let frames = w.tx.take_frames();
         assert_eq!(frames.len(), 1);
         assert_eq!(
             frames[0].control,
@@ -2356,7 +2356,7 @@ mod tests {
             .unwrap();
 
         // I-frame: N(S)=0, N(R)=0, command, P=0
-        let frames = conn.take_tx_frames(&mut w);
+        let frames = conn.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert!(frame.dst.c_or_h); // command
@@ -2447,7 +2447,7 @@ mod tests {
         let effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(2, 0, b"skipped"));
 
         // REJ sent with N(R)=V(R)=0.
-        let frames = conn.take_tx_frames(&mut w);
+        let frames = conn.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert_eq!(
@@ -2600,7 +2600,7 @@ mod tests {
         // Frame buffered, not delivered (gap at 0).
         assert!(w.rx.take_next().is_none());
         // REJ sent.
-        let frames = conn.take_tx_frames(&mut w);
+        let frames = conn.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert_eq!(
@@ -2628,7 +2628,7 @@ mod tests {
         let effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 0, b"first"));
 
         // RR with our current low (== V(R) == 1).
-        let frames = conn.take_tx_frames(&mut w);
+        let frames = conn.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert_eq!(
@@ -2659,7 +2659,7 @@ mod tests {
         // Next frame can't fit.
         let _effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(3, 0, b"d"));
 
-        let frames = conn.take_tx_frames(&mut w);
+        let frames = conn.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert_eq!(
@@ -2691,7 +2691,7 @@ mod tests {
         // would hit "below low" and produce RR instead of RNR.
         let _effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(4, 0, b"y"));
 
-        let frames = conn.take_tx_frames(&mut w);
+        let frames = conn.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert!(
@@ -2729,7 +2729,7 @@ mod tests {
         // Peer jumped ahead — trigger REJ, not RxBusy.
         let effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(3, 0, b"c"));
 
-        let frames = conn.take_tx_frames(&mut w);
+        let frames = conn.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert!(
@@ -2749,7 +2749,7 @@ mod tests {
         // ns=4: distance=4=modulus/2 → "below low" (stale), sends RR.
         // No duplicate REJ because this frame takes a different code path.
         let _effects2 = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(4, 0, b"d"));
-        let frames2 = conn.take_tx_frames(&mut w);
+        let frames2 = conn.take_frames(&mut w);
         assert_eq!(frames2.len(), 1);
         let frame2 = &frames2[0];
         assert!(
@@ -2801,7 +2801,7 @@ mod tests {
         assert!(conn.flow.rx_busy());
 
         // Drain the RNR pushed by the RxBusy transition.
-        let _ = conn.take_tx_frames(&mut w);
+        let _ = conn.take_frames(&mut w);
 
         // Consume one frame — clears RxBusy, produces RR.
         let (data, effects) = conn.take_rx_data(&ctx, &mut w).expect("data available");
@@ -2810,7 +2810,7 @@ mod tests {
         assert_eq!(conn.flow, FlowState::Ready);
 
         // RR pushed to tx_window.
-        let frames = conn.take_tx_frames(&mut w);
+        let frames = conn.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert_eq!(
@@ -2852,7 +2852,7 @@ mod tests {
         // Frame 2 arrives — gap at 1.
         let _effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(2, 0, b"c"));
 
-        let frames = conn.take_tx_frames(&mut w);
+        let frames = conn.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert_eq!(
@@ -2877,7 +2877,7 @@ mod tests {
 
         // Frame 1 reveals gap at 0 → SREJ(0).
         let _effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(1, 0, b"b"));
-        assert_eq!(conn.take_tx_frames(&mut w).len(), 1);
+        assert_eq!(conn.take_frames(&mut w).len(), 1);
 
         // Frame 2 arrives — no NEW gap (0 already SREJ'd, 1 already received).
         let effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(2, 0, b"c"));
@@ -2924,7 +2924,7 @@ mod tests {
         // Frame 5 arrives with low=0 → gap of 5 (> half of 7) → REJ.
         let _effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(5, 0, b"f"));
 
-        let frames = conn.take_tx_frames(&mut w);
+        let frames = conn.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert_eq!(
@@ -2950,7 +2950,7 @@ mod tests {
 
         // Frame 2: gap at 1 → SREJ(1).
         let _effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(2, 0, b"c"));
-        let frames = conn.take_tx_frames(&mut w);
+        let frames = conn.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert_eq!(
@@ -2976,7 +2976,7 @@ mod tests {
 
         // Frame 3 arrives with low=0 → gap of 3 (> half of 4) → REJ.
         let _effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(3, 0, b"d"));
-        let frames = conn.take_tx_frames(&mut w);
+        let frames = conn.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert_eq!(
@@ -3121,7 +3121,7 @@ mod tests {
         assert_eq!(conn.vs(&w).value(), 3);
 
         // Drain the initial I-frames so only retransmits remain.
-        let _ = conn.take_tx_frames(&mut w);
+        let _ = conn.take_frames(&mut w);
 
         // REJ N(R)=1 → acks frame 0, retransmit from 1.
         let _effects = conn.on_s_frame(
@@ -3132,7 +3132,7 @@ mod tests {
         assert_eq!(conn.va(&w).value(), 1);
 
         // Should retransmit frames 1 and 2 (now in the tx_window).
-        let frames = conn.take_tx_frames(&mut w);
+        let frames = conn.take_frames(&mut w);
         assert_eq!(frames.len(), 2);
 
         // V(S) stays at 3 (retransmits don't change V(S) — they reuse the
@@ -3155,7 +3155,7 @@ mod tests {
         let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"two"));
 
         // Drain the initial I-frames so only retransmits remain.
-        let _ = conn.take_tx_frames(&mut w);
+        let _ = conn.take_frames(&mut w);
 
         // SREJ N(R)=1 → retransmit only frame 1.
         let _effects = conn.on_s_frame(
@@ -3165,7 +3165,7 @@ mod tests {
         );
 
         // Verify it's the right frame.
-        let frames = conn.take_tx_frames(&mut w);
+        let frames = conn.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert_eq!(&frame.info[..], b"one");
@@ -3262,7 +3262,7 @@ mod tests {
         assert_eq!(reset.va(&new_w).value(), 0);
 
         // UA sent (in the new connection's tx_window).
-        let frames = new_w.tx.take_tx_frames();
+        let frames = new_w.tx.take_frames();
         assert_eq!(frames.len(), 1);
         let ua = &frames[0];
         assert_eq!(
@@ -3971,7 +3971,7 @@ mod tests {
             .expect("should accept data");
 
         // The outbox should contain one I-frame with PID CompressedFinal.
-        let frames = w.tx.take_tx_frames();
+        let frames = w.tx.take_frames();
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
         assert_eq!(frame.pid, Some(Pid::CompressedFinal));
@@ -3997,7 +3997,7 @@ mod tests {
         conn.on_data_request(&ctx, &mut w, data.clone())
             .expect("should accept data");
 
-        let frames = w.tx.take_tx_frames();
+        let frames = w.tx.take_frames();
         assert_eq!(frames.len(), 1);
         // Falls back to uncompressed with original PID.
         assert_eq!(frames[0].pid, Some(Pid::NoLayer3));
@@ -4017,7 +4017,7 @@ mod tests {
         conn.on_data_request(&ctx, &mut w, data.clone())
             .expect("should accept data");
 
-        let frames = w.tx.take_tx_frames();
+        let frames = w.tx.take_frames();
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].pid, Some(Pid::NoLayer3));
         assert_eq!(&frames[0].info[..], &data[..]);
@@ -4037,7 +4037,7 @@ mod tests {
         tx_conn
             .on_data_request(&tx_ctx, &mut tx_w, original.clone())
             .unwrap();
-        let frames = tx_w.tx.take_tx_frames();
+        let frames = tx_w.tx.take_frames();
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].pid, Some(Pid::CompressedFinal));
 
