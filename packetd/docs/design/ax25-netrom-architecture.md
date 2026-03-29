@@ -586,10 +586,17 @@ implicit in the modulation type reported by Timberwolf's
 RTT is measured from sending a frame with P=1 to receiving the
 response with F=1.  EWMA smoothing tracks the running estimate.
 
-**DCD-aware timer pausing:** When the channel is busy (DCD detected
-by Timberwolf), T1 and T3 countdown is paused.  The physical channel
-is occupied, so timeouts are not meaningful.  Timers resume on DCD
-clear.
+**DCD-aware timer pausing (Direwolf model):** When the channel is
+busy (DCD reported by Timberwolf's `WatchDcd` stream), T1 countdown
+is paused — the peer cannot respond while the channel is occupied,
+so T1 expiry is not meaningful.  On DCD clear, the T1 deadline is
+shifted forward by the DCD duration, preserving the remaining
+clear-channel time.  Timer firing is suppressed entirely while DCD
+is active.
+
+T3 is *not* paused — it operates on minutes-scale idle supervision
+where DCD pausing is unnecessary.  Following Direwolf's approach
+(`pause_t1` / `resume_t1` in `ax25_link.c`).
 
 **T2 over-sampling:** T2 fires at 6–8x its nominal resolution for
 tighter RTT measurement and faster delayed-ack response.
