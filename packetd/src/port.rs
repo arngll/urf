@@ -64,6 +64,9 @@ pub(crate) struct Mac {
     peer_overrides: BTreeMap<station::Id, protocol::ax25::VersionOverride>,
     /// Transmit channel (hidden — use [`Mac::transmit`]).
     tx: crossbeam_channel::Sender<Bytes>,
+    /// Current DCD state for this port.  Updated by the modem adapter's
+    /// DCD watch loop.  Read by link threads to pause T1.
+    dcd: std::sync::atomic::AtomicBool,
 }
 
 impl Mac {
@@ -96,6 +99,7 @@ impl Mac {
             kill_timeout: Duration::from_secs(config.ax25.kill_timeout_secs.into()),
             peer_overrides,
             tx,
+            dcd: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -123,6 +127,7 @@ impl Mac {
             kill_timeout,
             peer_overrides,
             tx,
+            dcd: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -131,6 +136,16 @@ impl Mac {
         if let Err(e) = self.tx.try_send(bytes) {
             tracing::warn!(port = %self.name, "port transmit channel full: {e}");
         }
+    }
+
+    /// Whether DCD (carrier detect) is currently active on this port.
+    pub(crate) fn dcd(&self) -> bool {
+        self.dcd.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Set DCD state.  Called by the DCD watch loop.
+    pub(crate) fn set_dcd(&self, active: bool) {
+        self.dcd.store(active, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Human-readable port name.
@@ -284,6 +299,11 @@ impl Port {
                     match result {
                         Ok(bytes) => self.transmit_to_modem(bytes),
                         Err(_) => break, // switch shut down
+                    }
+                }
+                recv(self.handle.dcd_rx) -> result => {
+                    if let Ok(active) = result {
+                        self.mac.set_dcd(active);
                     }
                 }
                 default(SHUTDOWN_CHECK_INTERVAL) => {}

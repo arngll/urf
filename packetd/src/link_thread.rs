@@ -49,6 +49,10 @@ pub(crate) struct LinkThread {
     last_data: Option<Instant>,
     /// Kill timer duration (0 = disabled).
     kill_timeout: Duration,
+    /// DCD state: true when carrier is detected on the channel.
+    dcd_active: bool,
+    /// When DCD became active (for computing pause duration).
+    dcd_since: Option<Instant>,
 }
 
 // ---------------------------------------------------------------------------
@@ -84,6 +88,8 @@ impl LinkThread {
             timer_seq: 0,
             last_data: None,
             kill_timeout: link_params.kill_timeout,
+            dcd_active: false,
+            dcd_since: None,
         }
     }
 
@@ -110,6 +116,16 @@ impl LinkThread {
     /// On exit, notifies the switch via [`switch::Handle::link_down`].
     pub(crate) fn run(&mut self) {
         loop {
+            // Poll DCD state from the port's Mac.
+            let dcd_now = self
+                .switch
+                .mac(self.port_id)
+                .map(|m| m.dcd())
+                .unwrap_or(false);
+            if dcd_now != self.dcd_active {
+                self.on_dcd_change(dcd_now);
+            }
+
             let timeout = self.nearest_timeout().min(SHUTDOWN_CHECK);
             crossbeam_channel::select! {
                 recv(self.frame_rx) -> result => {
@@ -360,12 +376,82 @@ impl LinkThread {
         seq
     }
 
+    /// Handle a DCD state change.
+    ///
+    /// Direwolf model: on DCD active, record the timestamp.  On DCD
+    /// clear, shift T1 deadlines forward by the DCD duration so that
+    /// the peer gets the remaining clear-channel time to respond.
+    /// T3 is not paused (minutes-scale idle supervision).
+    fn on_dcd_change(&mut self, active: bool) {
+        self.on_dcd_change_at(active, Instant::now());
+    }
+
+    /// DCD change with explicit `now` for testability.
+    fn on_dcd_change_at(&mut self, active: bool, now: Instant) {
+        if active == self.dcd_active {
+            return; // no edge
+        }
+        self.dcd_active = active;
+
+        if active {
+            self.dcd_since = Some(now);
+            debug!(
+                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                "DCD active — T1 paused"
+            );
+        } else {
+            // Resume: shift T1 deadlines forward by DCD duration.
+            if let Some(since) = self.dcd_since.take() {
+                let paused_for = now.saturating_duration_since(since);
+                let old = std::mem::take(&mut self.timers);
+                for ((deadline, seq), id) in old {
+                    let new_deadline = if id == TimerId::T1 {
+                        deadline + paused_for
+                    } else {
+                        deadline
+                    };
+                    self.timers.insert((new_deadline, seq), id);
+                }
+                debug!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    paused_ms = paused_for.as_millis() as u64,
+                    "DCD clear — T1 resumed"
+                );
+            }
+        }
+    }
+
     fn fire_expired_timers(&mut self) {
         self.fire_expired_timers_at(Instant::now());
     }
 
     /// Fire timers with explicit `now` for testability.
     fn fire_expired_timers_at(&mut self, now: Instant) {
+        // Suppress T1 firing while DCD is active.
+        if self.dcd_active {
+            // Still fire T2 and T3 (not paused).
+            let expired: Vec<_> = self
+                .timers
+                .range(..=(now, u64::MAX))
+                .filter(|&(_, id)| *id != TimerId::T1)
+                .map(|(&k, &v)| (k, v))
+                .collect();
+            for (comp_key, timer_id) in expired {
+                self.timers.remove(&comp_key);
+                crate::metrics::record_timer_fire(&self.port_name, &timer_id.to_string());
+                debug!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    timer = %timer_id, "timer fired (DCD active, non-T1)"
+                );
+                let event = match timer_id {
+                    TimerId::T1 => unreachable!(),
+                    TimerId::T2 => Event::T2Expired,
+                    TimerId::T3 => Event::T3Expired,
+                };
+                self.handle_event(event);
+            }
+            return;
+        }
         // Collect expired entries to avoid borrow conflict.
         let expired: Vec<_> = self
             .timers
@@ -759,6 +845,158 @@ mod tests {
             ),
             "expected supervisory frame from T1 expiry, got {:?}",
             response.control()
+        );
+    }
+
+    // -- DCD timer pausing --
+
+    #[test]
+    fn dcd_active_suppresses_t1_firing() {
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+        let now = Instant::now();
+
+        // Establish connection.
+        frame_tx.send(sabm_frame()).unwrap();
+        assert!(lt.process_one());
+        let _ = port_rx.try_recv(); // drain UA
+
+        // Set up a T1 timer.
+        lt.timers.clear();
+        lt.apply_timer_at(
+            TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+            now,
+        );
+
+        // DCD goes active before T1 expires.
+        lt.on_dcd_change_at(true, now + Duration::from_millis(50));
+
+        // Fire at T1's original deadline — T1 should NOT fire.
+        lt.fire_expired_timers_at(now + Duration::from_millis(200));
+        assert!(
+            port_rx.try_recv().is_err(),
+            "T1 should not fire while DCD is active"
+        );
+
+        // T1 should still be in the timer store (not consumed).
+        assert!(
+            lt.timers.values().any(|&id| id == TimerId::T1),
+            "T1 should still be pending"
+        );
+    }
+
+    #[test]
+    fn dcd_clear_shifts_t1_deadline() {
+        let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
+        let now = Instant::now();
+
+        // T1 at now+100ms.
+        lt.apply_timer_at(
+            TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+            now,
+        );
+
+        // DCD active at now+50ms (T1 has 50ms remaining).
+        lt.on_dcd_change_at(true, now + Duration::from_millis(50));
+
+        // DCD clear at now+2050ms (2 seconds of DCD).
+        lt.on_dcd_change_at(false, now + Duration::from_millis(2050));
+
+        // T1 deadline should have shifted by 2000ms (DCD duration).
+        // Original: now+100ms → now+100ms+2000ms = now+2100ms.
+        let (&(deadline, _), &id) = lt.timers.iter().next().unwrap();
+        assert_eq!(id, TimerId::T1);
+        assert_eq!(deadline, now + Duration::from_millis(2100));
+    }
+
+    #[test]
+    fn dcd_does_not_shift_t3() {
+        let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
+        let now = Instant::now();
+
+        // T1 at now+100ms, T3 at now+500ms.
+        lt.apply_timer_at(
+            TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+            now,
+        );
+        lt.apply_timer_at(
+            TimerControl::Start(TimerId::T3, Duration::from_millis(500)),
+            now,
+        );
+
+        // DCD active for 1000ms.
+        lt.on_dcd_change_at(true, now + Duration::from_millis(50));
+        lt.on_dcd_change_at(false, now + Duration::from_millis(1050));
+
+        // T1 shifted by 1000ms: now+100ms → now+1100ms.
+        // T3 NOT shifted: still at now+500ms.
+        let t1_deadline = lt
+            .timers
+            .iter()
+            .find(|&(_, id)| *id == TimerId::T1)
+            .map(|(&(d, _), _)| d)
+            .unwrap();
+        let t3_deadline = lt
+            .timers
+            .iter()
+            .find(|&(_, id)| *id == TimerId::T3)
+            .map(|(&(d, _), _)| d)
+            .unwrap();
+
+        assert_eq!(t1_deadline, now + Duration::from_millis(1100));
+        assert_eq!(t3_deadline, now + Duration::from_millis(500));
+    }
+
+    #[test]
+    fn dcd_duplicate_edges_ignored() {
+        let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
+        let now = Instant::now();
+
+        lt.apply_timer_at(
+            TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+            now,
+        );
+
+        // Two active edges — second is a no-op.
+        lt.on_dcd_change_at(true, now + Duration::from_millis(10));
+        lt.on_dcd_change_at(true, now + Duration::from_millis(20));
+
+        // Clear.
+        lt.on_dcd_change_at(false, now + Duration::from_millis(1010));
+
+        // DCD duration should be 1000ms (from first edge), not 990ms.
+        let (&(deadline, _), _) = lt.timers.iter().next().unwrap();
+        assert_eq!(deadline, now + Duration::from_millis(1100));
+    }
+
+    #[test]
+    fn t1_fires_immediately_after_dcd_clear_when_expired() {
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+        let now = Instant::now();
+
+        // Establish connection.
+        frame_tx.send(sabm_frame()).unwrap();
+        assert!(lt.process_one());
+        let _ = port_rx.try_recv(); // drain UA
+        lt.timers.clear();
+
+        // T1 at now+100ms.
+        lt.apply_timer_at(
+            TimerControl::Start(TimerId::T1, Duration::from_millis(100)),
+            now,
+        );
+
+        // DCD active at now+50ms (50ms remaining on T1).
+        lt.on_dcd_change_at(true, now + Duration::from_millis(50));
+
+        // DCD clear at now+5050ms (5 seconds of DCD).
+        // T1 shifts to now+100ms+5000ms = now+5100ms.
+        lt.on_dcd_change_at(false, now + Duration::from_millis(5050));
+
+        // Fire at now+5100ms — T1 should fire now.
+        lt.fire_expired_timers_at(now + Duration::from_millis(5101));
+        assert!(
+            port_rx.try_recv().is_ok(),
+            "T1 should fire after DCD clear + remaining time"
         );
     }
 
