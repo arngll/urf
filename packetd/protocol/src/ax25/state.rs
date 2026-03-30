@@ -666,23 +666,26 @@ impl Connected {
 
     /// Upper layer requests data transmission.  Returns `Err(data)` if
     /// the send window is full or the peer is busy, giving the data back.
+    /// Upper layer requests data transmission.
+    ///
+    /// The `pid` is passed through to the transmit window and preserved
+    /// on retransmission.  Callers above the state machine (compression,
+    /// segmentation) set the PID; the state machine does not interpret it.
+    ///
+    /// Returns `Err(data)` if the send window is full or the peer is busy,
+    /// giving the data back for retry.
     pub fn on_data_request(
         &mut self,
         ctx: &LinkContext,
         w: &mut Windows,
+        pid: super::Pid,
         data: Bytes,
     ) -> Result<Effects, Bytes> {
         if self.flow.tx_busy() || self.xid_pending {
             return Err(data);
         }
         let was_idle = w.tx.outstanding() == 0;
-        w.tx.send(
-            ctx.local_id,
-            ctx.remote_id,
-            w.rx.low(),
-            super::Pid::NoLayer3,
-            data,
-        )?;
+        w.tx.send(ctx.local_id, ctx.remote_id, w.rx.low(), pid, data)?;
         self.ack_pending = false;
 
         // Start T1 if this is the first outstanding frame.
@@ -2267,7 +2270,12 @@ mod tests {
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
         let _effects = conn
-            .on_data_request(&ctx, &mut w, Bytes::from_static(b"hello"))
+            .on_data_request(
+                &ctx,
+                &mut w,
+                super::super::Pid::NoLayer3,
+                Bytes::from_static(b"hello"),
+            )
             .unwrap();
 
         // I-frame: N(S)=0, N(R)=0, command, P=0
@@ -2291,10 +2299,20 @@ mod tests {
     fn connected_send_increments_vs() {
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"first"));
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"first"),
+        );
         assert_eq!(conn.vs(&w).value(), 1);
 
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"second"));
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"second"),
+        );
         assert_eq!(conn.vs(&w).value(), 2);
     }
 
@@ -2303,7 +2321,12 @@ mod tests {
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
         let effects = conn
-            .on_data_request(&ctx, &mut w, Bytes::from_static(b"data"))
+            .on_data_request(
+                &ctx,
+                &mut w,
+                super::super::Pid::NoLayer3,
+                Bytes::from_static(b"data"),
+            )
             .unwrap();
 
         assert!(matches!(
@@ -2325,18 +2348,33 @@ mod tests {
 
         // Fill the send window (2 frames per ctx.params.window_size).
         assert!(
-            conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"one"))
-                .is_ok()
+            conn.on_data_request(
+                &ctx,
+                &mut w,
+                super::super::Pid::NoLayer3,
+                Bytes::from_static(b"one")
+            )
+            .is_ok()
         );
         assert!(
-            conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"two"))
-                .is_ok()
+            conn.on_data_request(
+                &ctx,
+                &mut w,
+                super::super::Pid::NoLayer3,
+                Bytes::from_static(b"two")
+            )
+            .is_ok()
         );
 
         // Window full — third send returns None.
         assert!(
-            conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"three"))
-                .is_err()
+            conn.on_data_request(
+                &ctx,
+                &mut w,
+                super::super::Pid::NoLayer3,
+                Bytes::from_static(b"three")
+            )
+            .is_err()
         );
     }
 
@@ -2387,8 +2425,18 @@ mod tests {
         let (mut conn, mut w) = default_connected();
 
         // Send two frames so V(S)=2.
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"a"));
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"b"));
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"a"),
+        );
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"b"),
+        );
         assert_eq!(conn.vs(&w).value(), 2);
         assert_eq!(conn.va(&w).value(), 0);
 
@@ -2405,9 +2453,24 @@ mod tests {
     fn connected_rr_drains_pending() {
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"a"));
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"b"));
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"c"));
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"a"),
+        );
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"b"),
+        );
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"c"),
+        );
         assert_eq!(w.tx.outstanding() as usize, 3);
 
         // RR N(R)=2 — acks frames 0 and 1, frame 2 still pending.
@@ -2431,7 +2494,12 @@ mod tests {
         // Send 4 frames: N(S) = 0, 1, 2, 3.
         for msg in [b"a", b"b", b"c", b"d"] {
             let _ = conn
-                .on_data_request(&ctx, &mut w, Bytes::from_static(msg))
+                .on_data_request(
+                    &ctx,
+                    &mut w,
+                    super::super::Pid::NoLayer3,
+                    Bytes::from_static(msg),
+                )
                 .unwrap();
         }
         assert_eq!(w.tx.outstanding() as usize, 4);
@@ -2928,7 +2996,12 @@ mod tests {
 
         // Send 3 frames: V(S)=3, V(A)=0.
         for i in 0..3 {
-            let _ = conn.on_data_request(&ctx, &mut w, Bytes::from(vec![i]));
+            let _ = conn.on_data_request(
+                &ctx,
+                &mut w,
+                super::super::Pid::NoLayer3,
+                Bytes::from(vec![i]),
+            );
         }
         assert_eq!(conn.vs(&w).value(), 3);
 
@@ -2950,8 +3023,18 @@ mod tests {
         let (mut conn, mut w) = default_connected();
 
         // Send 2 frames.
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"a"));
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"b"));
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"a"),
+        );
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"b"),
+        );
 
         // RR N(R)=2 → all acked, T1 stopped.
         let effects = conn.on_s_frame(
@@ -2968,7 +3051,12 @@ mod tests {
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
 
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"a"));
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"a"),
+        );
         let _ = conn.on_s_frame(
             &ctx,
             &mut w,
@@ -2978,8 +3066,13 @@ mod tests {
         assert!(conn.flow.tx_busy());
         // Can't send while peer is busy.
         assert!(
-            conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"b"))
-                .is_err()
+            conn.on_data_request(
+                &ctx,
+                &mut w,
+                super::super::Pid::NoLayer3,
+                Bytes::from_static(b"b")
+            )
+            .is_err()
         );
     }
 
@@ -3030,9 +3123,24 @@ mod tests {
         let (mut conn, mut w) = default_connected();
 
         // Send 3 frames: N(S) = 0, 1, 2.
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"zero"));
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"one"));
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"two"));
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"zero"),
+        );
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"one"),
+        );
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"two"),
+        );
         assert_eq!(conn.vs(&w).value(), 3);
 
         // Drain the initial I-frames so only retransmits remain.
@@ -3065,9 +3173,24 @@ mod tests {
         );
 
         // Send 3 frames.
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"zero"));
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"one"));
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"two"));
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"zero"),
+        );
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"one"),
+        );
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"two"),
+        );
 
         // Drain the initial I-frames so only retransmits remain.
         let _ = conn.take_frames(&mut w);
@@ -3164,7 +3287,12 @@ mod tests {
         let (mut conn, mut w) = default_connected();
 
         // Advance sequence state.
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"data"));
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"data"),
+        );
         assert_eq!(conn.vs(&w).value(), 1);
 
         // SABM received while connected → link reset.
@@ -3254,7 +3382,12 @@ mod tests {
         let (mut conn, mut w) = default_connected();
 
         // Send a frame so V(S)=1, V(A)=0.
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"test"));
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"test"),
+        );
 
         let tr = TimerRecovery { inner: conn };
 
@@ -3307,8 +3440,18 @@ mod tests {
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
 
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"a"));
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"b"));
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"a"),
+        );
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"b"),
+        );
         // V(S)=2, V(A)=0.
 
         let tr = TimerRecovery { inner: conn };
@@ -3343,7 +3486,12 @@ mod tests {
         // Connected with tx_busy set.
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
-        let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"data"));
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"data"),
+        );
         // V(S)=1, V(A)=0.
 
         let tr = TimerRecovery { inner: conn };

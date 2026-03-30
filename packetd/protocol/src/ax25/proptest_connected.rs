@@ -118,7 +118,7 @@ fn apply_event(
     let modulus = conn.modulus(w);
     match event {
         ProtocolEvent::SendData => {
-            let _ = conn.on_data_request(ctx, w, Bytes::from_static(b"x"));
+            let _ = conn.on_data_request(ctx, w, Pid::NoLayer3, Bytes::from_static(b"x"));
         }
         ProtocolEvent::PeerRr(nr) => {
             let Some(nr_seq) = Seq::new(*nr, modulus) else {
@@ -620,7 +620,7 @@ fn apply_connected_event(
     let modulus = conn.modulus(w);
     match event {
         LifecycleEvent::SendData => {
-            let _ = conn.on_data_request(ctx, w, Bytes::from_static(b"x"));
+            let _ = conn.on_data_request(ctx, w, Pid::NoLayer3, Bytes::from_static(b"x"));
         }
         LifecycleEvent::PeerRr(nr) | LifecycleEvent::PeerRnr(nr) => {
             let Some(nr_seq) = Seq::new(*nr, modulus) else {
@@ -830,7 +830,7 @@ proptest! {
 
         // Send some frames.
         for _ in 0..send_count {
-            let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"x"));
+            let _ = conn.on_data_request(&ctx, &mut w, Pid::NoLayer3, Bytes::from_static(b"x"));
         }
         check_all_invariants(&conn, &w, &ctx);
 
@@ -946,7 +946,7 @@ proptest! {
 
         // Send some frames so we have pending acks.
         for _ in 0..send_count {
-            let _ = conn.on_data_request(&ctx, &mut w, Bytes::from_static(b"x"));
+            let _ = conn.on_data_request(&ctx, &mut w, Pid::NoLayer3, Bytes::from_static(b"x"));
         }
         let pre_va = conn.va(&w).value();
         let vs_val = conn.vs(&w).value();

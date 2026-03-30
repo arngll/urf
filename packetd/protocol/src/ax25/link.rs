@@ -32,8 +32,8 @@ pub enum Event {
     ConnectRequest,
     /// Upper layer requests disconnect.
     DisconnectRequest,
-    /// Upper layer wants to send data.
-    DataRequest(Bytes),
+    /// Upper layer wants to send data with the given PID.
+    DataRequest(super::Pid, Bytes),
     /// A frame was received from the radio port.
     FrameReceived(Frame),
     /// T1 timer expired.
@@ -61,7 +61,7 @@ impl fmt::Display for Event {
         match self {
             Self::ConnectRequest => f.write_str("ConnectRequest"),
             Self::DisconnectRequest => f.write_str("DisconnectRequest"),
-            Self::DataRequest(_) => f.write_str("DataRequest"),
+            Self::DataRequest(..) => f.write_str("DataRequest"),
             Self::FrameReceived(_) => f.write_str("FrameReceived"),
             Self::T1Expired => f.write_str("T1Expired"),
             Self::T2Expired => f.write_str("T2Expired"),
@@ -220,8 +220,8 @@ impl Link {
                     _ => (Link::Connected(s), Effects::EMPTY),
                 }
             }
-            (Link::Connected(mut s), Event::DataRequest(data)) => {
-                match s.on_data_request(ctx, w, data) {
+            (Link::Connected(mut s), Event::DataRequest(pid, data)) => {
+                match s.on_data_request(ctx, w, pid, data) {
                     Ok(out) => (Link::Connected(s), out),
                     Err(data) => (
                         Link::Connected(s),
@@ -406,7 +406,7 @@ mod tests {
         // 4. Send data → I-frame transmitted via tx_window.
         let (link, _effects) = link.handle(
             &mut ctx,
-            Event::DataRequest(Bytes::from_static(b"hello")),
+            Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"hello")),
             &mut w,
         );
         assert!(matches!(link, Link::Connected(_)));
@@ -666,7 +666,7 @@ mod tests {
         // Send data to advance state.
         let (link, _) = link.handle(
             &mut ctx,
-            Event::DataRequest(Bytes::from_static(b"before")),
+            Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"before")),
             &mut w,
         );
         assert!(matches!(link, Link::Connected(_)));
@@ -725,7 +725,7 @@ mod tests {
         let link = Link::Disconnected(Disconnected);
         let (link, effects) = link.handle(
             &mut ctx,
-            Event::DataRequest(Bytes::from_static(b"ignored")),
+            Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"ignored")),
             &mut w,
         );
         assert!(matches!(link, Link::Disconnected(_)));
@@ -1095,7 +1095,7 @@ mod tests {
         // Send data to have an outstanding I-frame.
         let (link, _) = link.handle(
             &mut ctx,
-            Event::DataRequest(Bytes::from_static(b"test")),
+            Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"test")),
             &mut w,
         );
         assert!(matches!(link, Link::Connected(_)));
@@ -1141,7 +1141,7 @@ mod tests {
         // DataRequest when peer is busy → rejected.
         let (link, effects) = link.handle(
             &mut ctx,
-            Event::DataRequest(Bytes::from_static(b"rejected")),
+            Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"rejected")),
             &mut w,
         );
         assert!(matches!(link, Link::Connected(_)));
@@ -1291,7 +1291,7 @@ mod tests {
         assert_eq!(Event::ConnectRequest.to_string(), "ConnectRequest");
         assert_eq!(Event::T1Expired.to_string(), "T1Expired");
         assert_eq!(
-            Event::DataRequest(Bytes::from_static(b"x")).to_string(),
+            Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"x")).to_string(),
             "DataRequest"
         );
     }
