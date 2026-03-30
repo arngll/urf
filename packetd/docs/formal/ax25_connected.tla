@@ -90,6 +90,7 @@ NrInWindow(nr, va_val, vs_val) ==
 VARIABLES
     \* Send side: TransmitWindow ring buffer + outbox
     tx_pending,     \* [0..WindowSize-1 -> BOOLEAN]
+    tx_pid,         \* [0..WindowSize-1 -> PidTypes]: PID per pending slot
     tx_head,        \* Physical index of tx_low in ring
     tx_low,         \* V(A): oldest unacknowledged
     tx_high,        \* V(S): next to assign
@@ -111,10 +112,10 @@ VARIABLES
     peer_in_batch,          \* Peer is mid-compressed-batch (well-behaved tracking)
     delivered, total_events
 
-tx_vars == <<tx_pending, tx_head, tx_low, tx_high>>
+tx_vars == <<tx_pending, tx_pid, tx_head, tx_low, tx_high>>
 outbox_vars == <<outbox_i, outbox_rr, outbox_other>>
 
-vars == <<tx_pending, tx_head, tx_low, tx_high,
+vars == <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
           outbox_i, outbox_rr, outbox_other,
           vr, recv_buf, recv_head, recv_high, recv_pid,
           window_size,
@@ -143,6 +144,11 @@ TxAckUpTo(nr) ==
                 i = (tx_head + k) % window_size
             THEN FALSE
             ELSE tx_pending[i]]
+    /\ tx_pid' = [i \in 0..(window_size - 1) |->
+            IF \E k \in 0..(count - 1) :
+                i = (tx_head + k) % window_size
+            THEN "Normal"  \* cleared slot, PID irrelevant
+            ELSE tx_pid[i]]
     /\ tx_head' = (tx_head + count) % window_size
     /\ tx_low' = nr
 
@@ -201,6 +207,7 @@ Init ==
     /\ vr = 0
     /\ window_size \in 1..MaxWindowSize
     /\ tx_pending = [i \in 0..(window_size - 1) |-> FALSE]
+    /\ tx_pid = [i \in 0..(window_size - 1) |-> "Normal"]
     /\ tx_head = 0  /\ tx_low = 0  /\ tx_high = 0
     /\ outbox_i = 0  /\ outbox_rr = 0  /\ outbox_other = 0
     /\ recv_buf = [i \in 0..(window_size - 1) |-> FALSE]
@@ -220,13 +227,16 @@ Init ==
 \* Connected state actions
 \* ================================================================
 
-\* on_data_request: rejected when TxBusy or in TimerRecovery.
+\* on_data_request(pid, data): rejected when TxBusy or in TimerRecovery.
+\* PID is chosen non-deterministically — the state machine passes it through.
 SendData ==
     /\ link_state = "Connected"
     /\ total_events < MaxFrames
     /\ ~IsTxBusy(flow_state)
     /\ ~TxWindowFull
-    /\ tx_pending' = [tx_pending EXCEPT ![TxSlotIndex(tx_high)] = TRUE]
+    /\ \E pid \in PidTypes :
+       /\ tx_pending' = [tx_pending EXCEPT ![TxSlotIndex(tx_high)] = TRUE]
+       /\ tx_pid' = [tx_pid EXCEPT ![TxSlotIndex(tx_high)] = pid]
     /\ tx_high' = ModNext(tx_high)
     /\ outbox_i' = outbox_i + 1
     /\ outbox_rr' = 0   \* I-frame suppresses queued RR
@@ -264,7 +274,7 @@ PeerSendsRnr ==
     /\ total_events < MaxFrames
     /\ flow_state' = SetTxBusy(flow_state)
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, reject_exception,
@@ -286,7 +296,7 @@ PeerSendsIFrame ==
        /\ \E nr \in 0..(Modulus - 1) :
            IF NrInWindow(nr, tx_low, tx_high) /\ nr # tx_low
            THEN TxAckUpTo(nr)
-           ELSE UNCHANGED <<tx_pending, tx_head, tx_low>>
+           ELSE UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low>>
        /\ peer_vs' = ModNext(peer_vs)
        \* Track peer batch state (for well-behaved invariant).
        /\ peer_in_batch' =
@@ -314,7 +324,7 @@ PeerLosesFrame ==
             IF peer_in_batch /\ lost_was_final THEN FALSE
             ELSE peer_in_batch
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
@@ -394,7 +404,7 @@ SessionConsumes ==
                /\ UNCHANGED <<link_state, compression_resets, recv_pid>>
 
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
                     recv_high, window_size, retry_count,
                     peer_vs, peer_in_batch>>
@@ -409,7 +419,7 @@ PushRR ==
     /\ total_events < MaxFrames
     /\ outbox_rr' = 1
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_other,
                     vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
@@ -425,7 +435,7 @@ PushREJ ==
     /\ outbox_rr' = 0
     /\ outbox_other' = outbox_other + 1
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i,
                     vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
@@ -441,7 +451,7 @@ DrainOutbox ==
     /\ outbox_rr' = 0
     /\ outbox_other' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
@@ -460,7 +470,7 @@ T3Expired ==
     /\ link_state' = "TimerRecovery"
     /\ retry_count' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
@@ -483,7 +493,7 @@ T1Expired ==
            /\ retry_count' = retry_count + 1
            /\ UNCHANGED <<link_state, decompress_buf>>
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
@@ -499,7 +509,7 @@ FinalResponse ==
     /\ \E nr \in 0..(Modulus - 1) :
         /\ IF NrInWindow(nr, tx_low, tx_high) /\ nr # tx_low
            THEN TxAckUpTo(nr)
-           ELSE UNCHANGED <<tx_pending, tx_head, tx_low>>
+           ELSE UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low>>
         \* Non-deterministic: RR (clear TxBusy) or RNR (set TxBusy).
         /\ \E is_rnr \in BOOLEAN :
             flow_state' = IF is_rnr THEN SetTxBusy(flow_state)
@@ -535,6 +545,7 @@ XidNegotiate ==
         /\ recv_head' = 0
         /\ recv_high' = 0
         /\ tx_pending' = [i \in 0..(new_ws - 1) |-> FALSE]
+        /\ tx_pid' = [i \in 0..(new_ws - 1) |-> "Normal"]
         /\ tx_head' = 0
     /\ tx_low' = 0
     /\ tx_high' = 0
@@ -556,6 +567,7 @@ XidNegotiate ==
 \* Helper: reset connected-mode variables to initial state.
 ResetConnectedState(ws) ==
     /\ tx_pending' = [i \in 0..(ws - 1) |-> FALSE]
+    /\ tx_pid' = [i \in 0..(ws - 1) |-> "Normal"]
     /\ tx_head' = 0  /\ tx_low' = 0  /\ tx_high' = 0
     /\ outbox_i' = 0  /\ outbox_rr' = 0  /\ outbox_other' = 0
     /\ vr' = 0
@@ -575,7 +587,7 @@ ConnectRequest ==
     /\ link_state' = "AwaitingConnection"
     /\ retry_count' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
@@ -613,7 +625,7 @@ PeerDmWhileAwaiting ==
     /\ total_events < MaxFrames
     /\ link_state' = "Disconnected"
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
@@ -632,7 +644,7 @@ AwaitingT1Expired ==
        ELSE /\ retry_count' = retry_count + 1
             /\ UNCHANGED link_state
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
@@ -649,7 +661,7 @@ DisconnectRequest ==
     /\ retry_count' = 0
     /\ decompress_buf' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
@@ -665,7 +677,7 @@ PeerDiscWhileConnected ==
     /\ link_state' = "Disconnected"
     /\ decompress_buf' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
@@ -693,7 +705,7 @@ PeerResponseWhileRelease ==
     /\ total_events < MaxFrames
     /\ link_state' = "Disconnected"
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_pending, tx_head, tx_low, tx_high,
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
                     vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
@@ -838,6 +850,14 @@ DecompressBufClearWhenInactive ==
 \* behavior in a separate config.
 \* WellBehavedNoReset == compression_resets = 0
 
+\* PID preservation: occupied TX slots have a valid PID.
+\* (The PID set at SendData time is preserved through acknowledgment —
+\* TxAckUpTo only clears slots, never changes a live PID.)
+TxPidValid ==
+    ActiveLink =>
+        \A i \in 0..(window_size - 1) :
+            tx_pending[i] => tx_pid[i] \in PidTypes
+
 SafetyInvariant ==
     /\ TypeOK
     /\ TxSendWindowBounded
@@ -852,6 +872,8 @@ SafetyInvariant ==
     \* Compression invariants
     /\ DecompressBufBounded
     /\ DecompressBufClearWhenInactive
+    \* TX PID tracking
+    /\ TxPidValid
 
 \* ================================================================
 \* Trace-extraction invariants (negated properties)
