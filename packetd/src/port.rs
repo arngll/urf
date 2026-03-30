@@ -523,6 +523,7 @@ mod tests {
             PortHandle {
                 rx: in_rx,
                 tx: out_tx,
+                dcd_rx: crossbeam_channel::bounded(1).1,
             },
             Arc::new(AtomicBool::new(false)),
             switch_port,
@@ -600,6 +601,7 @@ mod tests {
             PortHandle {
                 rx: in_rx,
                 tx: out_tx,
+                dcd_rx: crossbeam_channel::bounded(1).1,
             },
             Arc::new(AtomicBool::new(false)),
             switch_port,
@@ -652,6 +654,7 @@ mod tests {
             PortHandle {
                 rx: in_rx,
                 tx: out_tx,
+                dcd_rx: crossbeam_channel::bounded(1).1,
             },
             Arc::new(AtomicBool::new(false)),
             switch_port,

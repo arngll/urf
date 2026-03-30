@@ -64,6 +64,8 @@ pub(crate) struct PortHandle {
     pub(crate) rx: crossbeam_channel::Receiver<modem::Frame>,
     /// Send frames to modem for transmission on this port.
     pub(crate) tx: tokio::sync::mpsc::Sender<TransmitRequest>,
+    /// Receive DCD (carrier detect) state changes for this port.
+    pub(crate) dcd_rx: crossbeam_channel::Receiver<bool>,
 }
 
 /// Request to transmit a frame on a specific port.
@@ -158,6 +160,7 @@ pub(crate) fn start(addr: &str, ports: &[PortSpec]) -> anyhow::Result<ModemHandl
     for spec in ports {
         let (in_tx, in_rx) = crossbeam_channel::bounded(CHANNEL_CAPACITY);
         let (out_tx, out_rx) = tokio::sync::mpsc::channel::<TransmitRequest>(CHANNEL_CAPACITY);
+        let (dcd_tx, dcd_rx) = crossbeam_channel::bounded(16);
 
         demux_senders.insert(spec.channel.clone(), in_tx);
 
@@ -168,11 +171,19 @@ pub(crate) fn start(addr: &str, ports: &[PortSpec]) -> anyhow::Result<ModemHandl
             transmit_loop(tx_client, channel_name, out_rx).await;
         });
 
+        // Spawn a DCD watch task for this port.
+        let dcd_channel = spec.channel.clone();
+        let dcd_client = client.clone();
+        runtime.spawn(async move {
+            dcd_watch_loop(dcd_client, dcd_channel, dcd_tx).await;
+        });
+
         port_handles.insert(
             spec.name.clone(),
             PortHandle {
                 rx: in_rx,
                 tx: out_tx,
+                dcd_rx,
             },
         );
     }
@@ -234,6 +245,75 @@ async fn receive_loop(
         warn!(
             delay_ms = delay.as_millis() as u64,
             "reconnecting receive stream"
+        );
+        tokio::time::sleep(delay).await;
+    }
+}
+
+/// Watch DCD state changes on a channel and forward to a crossbeam sender.
+///
+/// Subscribes to Timberwolf's WatchDcd stream.  First message is the
+/// current state; subsequent messages are edges.  Reconnects with
+/// exponential backoff when the stream dies.
+async fn dcd_watch_loop(
+    mut client: modem::modem_client::ModemClient<tonic::transport::Channel>,
+    channel_name: String,
+    tx: Sender<bool>,
+) {
+    let mut backoff = Backoff::new(Duration::from_millis(100), Duration::from_secs(30));
+
+    loop {
+        let req = modem::DcdRequest {
+            channel: channel_name.clone(),
+        };
+        match client.watch_dcd(req).await {
+            Ok(resp) => {
+                info!(channel = %channel_name, "DCD watch stream connected");
+                backoff.reset();
+                let mut stream = resp.into_inner();
+
+                loop {
+                    match stream.message().await {
+                        Ok(Some(event)) => {
+                            if let Err(e) = tx.try_send(event.carrier_detected) {
+                                warn!(
+                                    channel = %channel_name,
+                                    error = %e,
+                                    "DCD channel full or disconnected"
+                                );
+                            }
+                        }
+                        Ok(None) => {
+                            warn!(channel = %channel_name, "DCD watch stream ended");
+                            break;
+                        }
+                        Err(e) => {
+                            crate::metrics::record_grpc_error("dcd_watch_stream");
+                            error!(
+                                channel = %channel_name,
+                                error = %e,
+                                "DCD watch stream error"
+                            );
+                            break;
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                crate::metrics::record_grpc_error("dcd_watch_stream_open");
+                error!(
+                    channel = %channel_name,
+                    error = %e,
+                    "failed to open DCD watch stream"
+                );
+            }
+        }
+
+        let delay = backoff.next();
+        warn!(
+            channel = %channel_name,
+            delay_ms = delay.as_millis() as u64,
+            "reconnecting DCD watch stream"
         );
         tokio::time::sleep(delay).await;
     }
