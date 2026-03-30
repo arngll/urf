@@ -570,6 +570,72 @@ The model gains:
 - `PeerSendsInterleavedPid` action (adversarial)
 - Verification of invariants 1–5, 7, 9–10
 
+##### Segmenter/Reassembler (`ax25::segment`)
+
+AX.25 v2.2 Section 6.6.  Splits payloads larger than N1
+(`max_info_len`) into multiple I-frames with a 2-byte segment
+header, and reassembles them at the receiver.  Only enabled when
+both sides are v2.2.
+
+**Wire format (Figure 6.2):**
+
+Each segmented I-frame has PID 0x08 (`SegmentationFragment`).  The
+info field starts with a 2-byte segment header:
+
+- Byte 0: PID 0x08 (already in the frame's PID field)
+- Byte 1 (segment control): `F * 128 + segments_remaining`
+  - F=1 on the first segment; F=0 on all others
+  - `segments_remaining`: 7-bit count of segments still to come
+    (0 on the last segment)
+- Byte 2 (first segment only): the original PID of the unsegmented
+  data unit
+
+The first segment carries the original PID as its first data byte
+so the reassembler knows which protocol the payload belongs to.
+
+**Architecture — layered above the state machine:**
+
+`SegmentSession` is a pure data-transformation layer, same pattern
+as `CompressSession`.  The state machine is segmentation-unaware —
+it just passes PIDs through `on_data_request(pid, data)`.
+
+Layering order (TX): upper layer → `CompressSession` → `SegmentSession`
+→ `on_data_request` per segment.  Compression runs first because
+compressed output may exceed N1 and need segmentation.
+
+Layering order (RX): `take_rx_data` → `SegmentSession` →
+`CompressSession` → upper layer.
+
+**TX (segmentation):**
+
+`segment_outbound(pid, data, max_info_len)` returns
+`Vec<(Pid, Bytes)>`:
+- If `data.len() <= max_info_len`: pass through unchanged
+- Otherwise: split into chunks of `max_info_len - 2` bytes (2 bytes
+  reserved for segment header).  First chunk gets F=1 + original PID
+  prepended.  All chunks get PID 0x08.
+
+**RX (reassembly):**
+
+`reassemble_inbound(pid, data)` returns `ReassembleResult`:
+- Non-0x08 PID: pass through (`Data(pid, data)`)
+- PID 0x08 with F=1: start new reassembly (allocate buffer, record
+  segment count, extract original PID from first data byte)
+- PID 0x08 with F=0: append to buffer, decrement remaining
+- When remaining reaches 0: deliver `Reassembled(original_pid, data)`
+- Protocol violations (count mismatch, missing first segment):
+  `Error`
+
+`reset()` clears partial reassembly on disconnect.
+
+**Invariants:**
+- Segment count in header matches actual segment count
+- First segment carries original PID
+- Reassembled payload equals original byte-for-byte
+- Partial reassembly never delivered
+- No TLA+ model changes — segments are regular I-frames from the
+  sequencing perspective
+
 ##### Adaptive Timer Architecture
 
 **Layer 2 (AX.25 data link):**
