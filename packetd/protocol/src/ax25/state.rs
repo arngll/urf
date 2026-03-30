@@ -55,42 +55,81 @@ impl fmt::Display for TimerId {
 // ErrorCode
 // ---------------------------------------------------------------------------
 
-/// AX.25 data-link error codes (spec section 6.4).
+/// AX.25 data-link error codes (Appendix C4, spec p.86).
 ///
-/// Single-letter codes are standard AX.25 nomenclature.
+/// Single-letter codes A–V are standard AX.25 nomenclature.
+/// All codes defined by the spec are represented; not all are
+/// currently raised — see doc comments on each variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorCode {
     /// F=1 received but P=1 not outstanding.
     A,
-    /// Unexpected DM with F=1 in connected states.
+    /// Unexpected DM with F=1 in states 3, 4, or 5.
     B,
-    /// Unexpected UA in connected states.
+    /// Unexpected UA in states 3, 4, or 5.
     C,
-    /// UA received without outstanding P=1.
+    /// UA received without F=1 when SABM or DISC was sent P=1.
     D,
-    /// DM received in connected states.
+    /// DM received in states 3, 4, or 5.
     E,
-    /// SABM(E) received in connected states (data link reset).
+    /// Data link reset: SABM received in states 3, 4, or 5.
     F,
     /// Connection timed out.
     G,
     /// Disconnect timed out.
     H,
-    /// N2 retries exceeded, no response to enquiry.
+    /// N2 timeouts: unacknowledged data.
     I,
     /// N(R) sequence error.
     J,
     /// FRMR received.
     K,
+    /// Control field invalid or not implemented.
+    L,
+    /// Information field in U- or S-type frame.
+    ///
+    /// Not currently raised — lenient for interop (LinBPQ and
+    /// Direwolf also ignore this condition).
+    M,
+    /// Length of frame incorrect for frame type.
+    ///
+    /// Not currently raised — lenient for interop.
+    N,
+    /// I-frame exceeded maximum allowed length (N1).
+    O,
+    /// N(S) out of the window.
+    P,
+    /// UI response received, or UI command with P=1.
+    ///
+    /// Not currently raised — lenient for interop.
+    Q,
+    /// UI frame exceeded maximum allowed length.
+    ///
+    /// Not currently raised — lenient for interop.
+    R,
+    /// I response received (I-frame should be a command).
+    ///
+    /// Not currently raised — lenient for interop.
+    S,
+    /// N2 timeouts: no response to enquiry.
+    T,
+    /// N2 timeouts: extended peer busy condition.
+    U,
+    /// No DL machines available to establish connection.
+    V,
 }
 
 impl ErrorCode {
     /// True if this error means the link is dead and should be torn down.
     ///
-    /// Terminal errors (G, H, I) accompany transitions to Disconnected
-    /// state.  All other errors are recoverable within a connected link.
+    /// Terminal errors (G, H, I, T, U, V) accompany transitions to
+    /// Disconnected state.  All other errors are recoverable within
+    /// a connected link.
     pub fn is_terminal(&self) -> bool {
-        matches!(self, Self::G | Self::H | Self::I)
+        matches!(
+            self,
+            Self::G | Self::H | Self::I | Self::T | Self::U | Self::V
+        )
     }
 }
 
@@ -107,9 +146,20 @@ impl fmt::Display for ErrorCode {
             Self::F => f.write_str("F: data link reset (SABM(E) while connected)"),
             Self::G => f.write_str("G: connection timed out"),
             Self::H => f.write_str("H: disconnect timed out"),
-            Self::I => f.write_str("I: N2 retries exceeded"),
+            Self::I => f.write_str("I: N2 timeouts, unacknowledged data"),
             Self::J => f.write_str("J: N(R) sequence error"),
             Self::K => f.write_str("K: FRMR received"),
+            Self::L => f.write_str("L: control field invalid or not implemented"),
+            Self::M => f.write_str("M: info field in U- or S-frame"),
+            Self::N => f.write_str("N: frame length incorrect for type"),
+            Self::O => f.write_str("O: I-frame exceeded max length"),
+            Self::P => f.write_str("P: N(S) out of the window"),
+            Self::Q => f.write_str("Q: UI response or UI command P=1"),
+            Self::R => f.write_str("R: UI frame exceeded max length"),
+            Self::S => f.write_str("S: I response received"),
+            Self::T => f.write_str("T: N2 timeouts, no response to enquiry"),
+            Self::U => f.write_str("U: N2 timeouts, extended peer busy"),
+            Self::V => f.write_str("V: no DL machines available"),
         }
     }
 }
@@ -768,6 +818,14 @@ impl Connected {
             _ => return Effects::EMPTY,
         };
 
+        // Error O: I-frame exceeds maximum allowed length.
+        if frame.info.len() > ctx.params.max_info_len as usize {
+            return Effects {
+                indication: Some(Indication::Error { code: ErrorCode::O }),
+                ..Effects::EMPTY
+            };
+        }
+
         // Process N(R): acknowledge our frames up to N(R).
         if nr.in_window(self.va(w), self.vs(w)) {
             self.acknowledge_up_to(w, nr);
@@ -805,19 +863,22 @@ impl Connected {
                     ..Effects::EMPTY
                 };
             }
-            // Above window — peer skipped sequence numbers.  This is a
-            // sequencing error, not a flow control condition.  Trigger
-            // reject recovery (REJ per §4.3.2.4), not RxBusy.
-            // Frame is discarded (cannot insert outside the buffer).
+            // Above window — peer skipped sequence numbers (Error P).
+            // Sequencing error, not flow control.  Trigger reject
+            // recovery (REJ per §4.3.2.4), not RxBusy.
             if !self.reject_exception {
                 self.reject_exception = true;
                 w.tx.push(response_s(ctx, SupervisoryKind::Rej, low));
                 return Effects {
                     transmit: Transmit::Ready,
+                    indication: Some(Indication::Error { code: ErrorCode::P }),
                     ..Effects::EMPTY
                 };
             }
-            return Effects::EMPTY;
+            return Effects {
+                indication: Some(Indication::Error { code: ErrorCode::P }),
+                ..Effects::EMPTY
+            };
         }
 
         // Insert into the window.
@@ -1038,10 +1099,20 @@ pub struct TimerRecovery {
 
 impl TimerRecovery {
     /// T1 expired — send enquiry (RR P=1) or give up.
+    ///
+    /// On give-up, distinguishes:
+    /// - Error T: no response to enquiry (peer silent)
+    /// - Error U: extended peer busy (peer sent RNR, never cleared)
     pub fn on_t1_expired(mut self, ctx: &LinkContext, w: &Windows) -> TimerRecoveryT1Result {
         if self.inner.retry_count >= ctx.params.max_retries {
+            // Distinguish T (no response) from U (extended peer busy).
+            let code = if self.inner.flow.tx_busy() {
+                ErrorCode::U
+            } else {
+                ErrorCode::T
+            };
             let effects = Effects {
-                indication: Some(Indication::Error { code: ErrorCode::I }),
+                indication: Some(Indication::Error { code }),
                 ..Effects::EMPTY
             };
             return TimerRecoveryT1Result::GiveUp(Disconnected, effects);
@@ -1633,31 +1704,78 @@ mod tests {
 
     #[test]
     fn error_code_display_includes_letter() {
-        assert!(ErrorCode::A.to_string().starts_with("A:"));
-        assert!(ErrorCode::G.to_string().starts_with("G:"));
-        assert!(ErrorCode::K.to_string().starts_with("K:"));
+        // Verify every variant has a display string starting with its letter.
+        let codes = [
+            (ErrorCode::A, "A:"),
+            (ErrorCode::B, "B:"),
+            (ErrorCode::C, "C:"),
+            (ErrorCode::D, "D:"),
+            (ErrorCode::E, "E:"),
+            (ErrorCode::F, "F:"),
+            (ErrorCode::G, "G:"),
+            (ErrorCode::H, "H:"),
+            (ErrorCode::I, "I:"),
+            (ErrorCode::J, "J:"),
+            (ErrorCode::K, "K:"),
+            (ErrorCode::L, "L:"),
+            (ErrorCode::M, "M:"),
+            (ErrorCode::N, "N:"),
+            (ErrorCode::O, "O:"),
+            (ErrorCode::P, "P:"),
+            (ErrorCode::Q, "Q:"),
+            (ErrorCode::R, "R:"),
+            (ErrorCode::S, "S:"),
+            (ErrorCode::T, "T:"),
+            (ErrorCode::U, "U:"),
+            (ErrorCode::V, "V:"),
+        ];
+        for (code, prefix) in &codes {
+            assert!(
+                code.to_string().starts_with(prefix),
+                "{code:?} display should start with {prefix}"
+            );
+        }
     }
 
     #[test]
     fn terminal_error_codes() {
-        // G (connection timeout), H (disconnect timeout), I (N2 exceeded)
-        // are terminal — they accompany transitions to Disconnected.
-        assert!(ErrorCode::G.is_terminal());
-        assert!(ErrorCode::H.is_terminal());
-        assert!(ErrorCode::I.is_terminal());
+        // G, H, I, T, U, V are terminal — they accompany transitions
+        // to Disconnected.
+        for code in [
+            ErrorCode::G,
+            ErrorCode::H,
+            ErrorCode::I,
+            ErrorCode::T,
+            ErrorCode::U,
+            ErrorCode::V,
+        ] {
+            assert!(code.is_terminal(), "{code:?} should be terminal");
+        }
     }
 
     #[test]
     fn recoverable_error_codes() {
         // All other codes are recoverable — the link stays connected.
-        assert!(!ErrorCode::A.is_terminal());
-        assert!(!ErrorCode::B.is_terminal());
-        assert!(!ErrorCode::C.is_terminal());
-        assert!(!ErrorCode::D.is_terminal());
-        assert!(!ErrorCode::E.is_terminal());
-        assert!(!ErrorCode::F.is_terminal());
-        assert!(!ErrorCode::J.is_terminal());
-        assert!(!ErrorCode::K.is_terminal());
+        for code in [
+            ErrorCode::A,
+            ErrorCode::B,
+            ErrorCode::C,
+            ErrorCode::D,
+            ErrorCode::E,
+            ErrorCode::F,
+            ErrorCode::J,
+            ErrorCode::K,
+            ErrorCode::L,
+            ErrorCode::M,
+            ErrorCode::N,
+            ErrorCode::O,
+            ErrorCode::P,
+            ErrorCode::Q,
+            ErrorCode::R,
+            ErrorCode::S,
+        ] {
+            assert!(!code.is_terminal(), "{code:?} should be recoverable");
+        }
     }
 
     #[test]
@@ -1665,9 +1783,16 @@ mod tests {
         let id = station::Id::try_from("NJ7P").unwrap();
         assert!(Indication::Disconnect { remote: id }.is_terminal());
         assert!(Indication::DisconnectConfirm.is_terminal());
-        assert!(Indication::Error { code: ErrorCode::G }.is_terminal());
-        assert!(Indication::Error { code: ErrorCode::H }.is_terminal());
-        assert!(Indication::Error { code: ErrorCode::I }.is_terminal());
+        for code in [
+            ErrorCode::G,
+            ErrorCode::H,
+            ErrorCode::I,
+            ErrorCode::T,
+            ErrorCode::U,
+            ErrorCode::V,
+        ] {
+            assert!(Indication::Error { code }.is_terminal(), "{code:?}");
+        }
     }
 
     #[test]
@@ -2521,6 +2646,30 @@ mod tests {
     }
 
     #[test]
+    fn i_frame_exceeding_max_info_len_error_o() {
+        let ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+
+        // max_info_len is 256 (v2.0 default). Send I-frame with 257 bytes.
+        let oversized = vec![0xAA; 257];
+        let effects = conn.on_i_frame(
+            &ctx,
+            &mut w,
+            &inbound_i_frame_with_pid(0, 0, super::super::Pid::NoLayer3, &oversized),
+        );
+
+        // Error O: exceeds max length. Frame not inserted.
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Error { code: ErrorCode::O }),
+        );
+        assert!(
+            w.rx.take_next().is_none(),
+            "oversized frame should not be buffered"
+        );
+    }
+
+    #[test]
     fn connected_receive_invalid_nr_tolerant() {
         // Default: tolerant_nr=true. Invalid N(R) is silently ignored,
         // frame is still inserted (matching Direwolf/ubpq behavior).
@@ -2728,6 +2877,11 @@ mod tests {
         );
         assert!(!conn.flow.rx_busy(), "above-window should not enter RxBusy");
         assert!(conn.reject_exception, "reject_exception should be set");
+        // Error P: N(S) out of window.
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Error { code: ErrorCode::P }),
+        );
 
         // ns=4: distance=4=modulus/2 → "below low" (stale), sends RR.
         // No duplicate REJ because this frame takes a different code path.
@@ -3372,7 +3526,27 @@ mod tests {
         assert_eq!(next, Disconnected);
         assert_eq!(
             effects.indication,
-            Some(Indication::Error { code: ErrorCode::I })
+            Some(Indication::Error { code: ErrorCode::T })
+        );
+    }
+
+    #[test]
+    fn timer_recovery_t1_expired_peer_busy_gives_error_u() {
+        let ctx = test_ctx();
+        let (mut conn, w) = default_connected();
+        conn.retry_count = ctx.params.max_retries;
+        // Set TxBusy to simulate extended peer busy.
+        conn.flow = super::FlowState::TxBusy;
+        let tr = TimerRecovery { inner: conn };
+        let result = tr.on_t1_expired(&ctx, &w);
+
+        let TimerRecoveryT1Result::GiveUp(next, effects) = result else {
+            panic!("expected GiveUp");
+        };
+        assert_eq!(next, Disconnected);
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Error { code: ErrorCode::U })
         );
     }
 
@@ -3871,14 +4045,15 @@ mod tests {
         use super::super::Pid;
         use super::super::compress::{CompressSession, DecompressResult, Error as CompressError};
 
-        let ctx = test_ctx();
-        // Use a larger window so we can fit enough frames.
+        let mut ctx = test_ctx();
+        // Allow large I-frames so Error O doesn't reject them first.
+        ctx.params.max_info_len = 8192;
         let (mut conn, mut w) = Connected::initial(
             Modulus::Mod128,
             RejectMode::Rej,
             WindowSize::new(32, Modulus::Mod128).unwrap(),
         );
-        let mut cs = CompressSession::new(true, 256);
+        let mut cs = CompressSession::new(true, 8192);
 
         // Each frame carries a large payload to exceed MAX_ACCUMULATE
         // (65536 bytes) in fewer frames.

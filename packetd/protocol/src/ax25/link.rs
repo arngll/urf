@@ -1315,7 +1315,7 @@ mod tests {
         assert_eq!(
             effects.indication,
             Some(Indication::Error {
-                code: super::super::state::ErrorCode::I,
+                code: super::super::state::ErrorCode::T,
             })
         );
     }
