@@ -816,6 +816,58 @@ Per-circuit state:
 - Choke state
 - Retransmission queue
 
+#### `rose` — X.25 PLP over AX.25 (ROSE)
+
+ROSE implements ITU-T X.25 Packet Layer Protocol adapted for amateur
+radio.  Uses PID 0x01 (`X25Plp`) on AX.25 I-frames and UI frames.
+Reference: Linux kernel `net/rose/`, ITU-T X.25 spec.
+
+##### `rose::address`
+
+- **`RoseAddress`** — 10-digit BCD address (5 bytes).  First 4 digits
+  are the DNIC (Data Network Identification Code), remaining 6 are
+  the node address.  Display as `"1234-567890"`.  `TryFrom<&str>`
+  parses decimal digit strings.
+
+##### `rose::packet`
+
+Every ROSE packet starts with a 3-byte header:
+
+```
+Byte 0: GFI (0x10) | LCI high nibble (bits 3-0)
+Byte 1: LCI low byte
+Byte 2: Packet type identifier
+```
+
+- **`Lci`** — 12-bit Logical Channel Identifier newtype (0–4095).
+  Identifies a virtual circuit between two neighboring nodes.
+- **`Packet`** — `{ lci: Lci, body: PacketBody }`
+- **`PacketBody`** enum:
+  - `CallRequest { dest, src, facilities }` — establish virtual call
+  - `CallAccepted` — accept incoming call
+  - `ClearRequest { cause, diagnostic }` — tear down virtual call
+  - `ClearConfirmation` — acknowledge clear
+  - `ResetRequest { cause, diagnostic }` — reset virtual circuit
+  - `ResetConfirmation`
+  - `Data { ns, nr, q, data }` — user data with sequence numbers
+  - `Rr { nr }` — receiver ready
+  - `Rnr { nr }` — receiver not ready
+
+ROSE uses modulo-8 sequencing (same as AX.25 mod-8).  N(S) and N(R)
+are embedded in the packet type byte for Data frames, and N(R) is
+embedded for RR/RNR.
+
+##### `rose::facility`
+
+X.25 facilities negotiated during call setup.  Amateur ROSE uses a
+subset:
+- AX.25 source/destination callsigns (the X.25 call carries AX.25
+  identities in facilities for end-to-end identification)
+- Packet size, window size
+- Optional: DIGI path
+
+Facilities are TLV-encoded in the Call Request info field.
+
 ### Daemon Crate Design
 
 #### `config`
