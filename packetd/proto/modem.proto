@@ -17,6 +17,13 @@ service Modem {
 
   // List configured channels.
   rpc ListChannels (ListChannelsRequest) returns (ListChannelsResponse);
+
+  // Subscribe to real-time carrier-detect state changes on a channel.
+  // First message is always current state; subsequent messages are edges.
+  rpc WatchDcd (DcdRequest) returns (stream DcdEvent);
+
+  // Query current carrier-detect state (point-in-time snapshot).
+  rpc GetDcd (DcdRequest) returns (DcdEvent);
 }
 
 // ---------------------------------------------------------------------------
@@ -140,6 +147,9 @@ message ChannelStats {
 
   // Whether the transmitter is currently keyed (PTT active).
   bool ptt_active = 14;
+
+  // Whether carrier is currently detected (DCD active).
+  bool dcd_active = 15;
 }
 
 // ---------------------------------------------------------------------------
@@ -162,6 +172,33 @@ message ChannelInfo {
 
   // Which framing types are active on this channel.
   repeated Framing framing = 5;
+}
+
+// ---------------------------------------------------------------------------
+// DCD (Data Carrier Detect)
+// ---------------------------------------------------------------------------
+
+message DcdRequest {
+  // Channel ID. Required — DCD is per-channel.
+  string channel = 1;
+}
+
+// Carrier-detect state with signal conditions at transition time.
+message DcdEvent {
+  // Which channel this event describes.
+  string channel = 1;
+
+  // True when carrier is detected (squelch open).
+  bool carrier_detected = 2;
+
+  // Signal conditions at the moment of the state transition
+  // (or at query time for GetDcd).
+  double signal_rms = 3;
+  double noise_rms = 4;
+  double snr_db = 5;
+
+  // Monotonic nanoseconds since daemon start.
+  int64 timestamp_ns = 6;
 }
 
 // ---------------------------------------------------------------------------
