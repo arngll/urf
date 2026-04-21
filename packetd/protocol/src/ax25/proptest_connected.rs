@@ -6,6 +6,8 @@
 
 #![cfg(test)]
 
+use std::num::NonZeroU32;
+
 use bytes::Bytes;
 use proptest::prelude::*;
 
@@ -34,7 +36,7 @@ fn test_ctx() -> LinkContext {
         test_id("NJ7P"),
         test_id("N7LEM"),
         NegotiatedParams::v2_0_defaults(),
-        1200,
+        NonZeroU32::new(1200).unwrap(),
     )
 }
 
@@ -90,7 +92,12 @@ fn ctx_mod128() -> LinkContext {
     let mut params = NegotiatedParams::v2_0_defaults();
     params.modulus = Modulus::Mod128;
     params.window_size = WindowSize::new(32, Modulus::Mod128).unwrap();
-    LinkContext::new(test_id("NJ7P"), test_id("N7LEM"), params, 1200)
+    LinkContext::new(
+        test_id("NJ7P"),
+        test_id("N7LEM"),
+        params,
+        NonZeroU32::new(1200).unwrap(),
+    )
 }
 
 /// Tracks peer-side state for realistic event generation.

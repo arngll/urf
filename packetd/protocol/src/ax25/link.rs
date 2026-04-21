@@ -293,6 +293,7 @@ fn handle_timer_recovery_t1(tr: TimerRecovery, ctx: &LinkContext, w: &Windows) -
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU32;
 
     use super::super::Modulus;
     use super::super::state::{
@@ -329,7 +330,7 @@ mod tests {
             local_id(),
             remote_id(),
             NegotiatedParams::v2_0_defaults(),
-            1200,
+            NonZeroU32::new(1200).unwrap(),
         )
     }
 

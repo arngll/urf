@@ -7,6 +7,7 @@
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
 use std::fmt;
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use super::{ControlField, Final, Frame, Modulus, Poll, Seq, SupervisoryKind, UnnumberedKind};
@@ -1222,7 +1223,7 @@ impl LinkContext {
         local_id: station::Id,
         remote_id: station::Id,
         params: NegotiatedParams,
-        baud_rate: u32,
+        baud_rate: NonZeroU32,
     ) -> Self {
         // Dest(7) + Src(7) + Control(2) + PID(1) + FCS(2) + Flag(1).
         const AX25_OVERHEAD: u32 = 20;
@@ -1815,7 +1816,7 @@ mod tests {
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
             NegotiatedParams::v2_0_defaults(),
-            1200,
+            NonZeroU32::new(1200).unwrap(),
         )
     }
 
