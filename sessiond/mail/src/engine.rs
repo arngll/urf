@@ -439,7 +439,6 @@ impl ForwardEngine {
     pub fn remote_config(&self, remote: &station::Id) -> Option<&ForwardRemoteConfig> {
         self.find_remote(remote).map(|idx| &self.partners[idx])
     }
-
 }
 
 fn truncate(s: &str, max: usize) -> &str {

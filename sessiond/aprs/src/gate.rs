@@ -78,7 +78,8 @@ pub fn gate_is_to_rf(
     }
 
     // Only gate messages to stations heard on RF
-    if let Some(msg_part) = info.strip_prefix(':') {
+    {
+        let msg_part = info.strip_prefix(':')?;
         // Extract addressee from message
         if let Some(colon_pos) = msg_part.find(':') {
             let addressee = msg_part[..colon_pos].trim().to_uppercase();
@@ -86,9 +87,6 @@ pub fn gate_is_to_rf(
                 return None;
             }
         }
-    } else {
-        // Don't gate non-message packets from IS to RF
-        return None;
     }
 
     // Wrap in third-party format for RF transmission

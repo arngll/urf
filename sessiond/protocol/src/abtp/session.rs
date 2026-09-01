@@ -815,8 +815,7 @@ mod tests {
 
     #[test]
     fn transfer_decode_truncated_filename() {
-        let mut transfer = Transfer::default();
-        transfer.filename = "test.txt".into();
+        let transfer = Transfer { filename: "test.txt".into(), ..Transfer::default() };
         let mut encoded = transfer.encode();
         // Truncate inside the filename.
         encoded.truncate(20);

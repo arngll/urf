@@ -753,5 +753,4 @@ mod tests {
         let dests = store.destinations().unwrap();
         assert_eq!(dests[0].selected_partner, Some(partner("W1AW")));
     }
-
 }

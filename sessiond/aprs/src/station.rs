@@ -174,7 +174,7 @@ impl StationDb {
     /// Return all stations sorted by last_heard (newest first).
     pub fn all_stations(&self) -> Vec<&Station> {
         let mut stations: Vec<_> = self.stations.values().collect();
-        stations.sort_by(|a, b| b.last_heard.cmp(&a.last_heard));
+        stations.sort_by_key(|s| std::cmp::Reverse(s.last_heard));
         stations
     }
 

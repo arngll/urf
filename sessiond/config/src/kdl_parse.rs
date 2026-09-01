@@ -104,10 +104,6 @@ macro_rules! set_station_id {
     };
 }
 
-/// Set an `Option<String>` field from KDL if present.
-
-/// Set an `Option<u16>` field from KDL if present.
-
 /// Set a `Vec<String>` field from KDL dash-children if present.
 macro_rules! set_string_list {
     ($doc:expr, $cfg:expr, $field:ident) => {
@@ -142,8 +138,6 @@ macro_rules! bset_bool {
         }
     };
 }
-
-/// Set a `u8` builder field from KDL if present.
 
 /// Set a `u16` builder field from KDL if present.
 macro_rules! bset_u16 {

@@ -1742,11 +1742,11 @@ mod tests {
         // Should have sent a Join frame for W1AW
         let mut found_join = false;
         while let Ok(msg) = link_rx.try_recv() {
-            if let LinkMessage::Frame(ref f) = msg {
-                if f.frame_type == FrameType::Join {
-                    found_join = true;
-                    break;
-                }
+            if let LinkMessage::Frame(ref f) = msg
+                && f.frame_type == FrameType::Join
+            {
+                found_join = true;
+                break;
             }
         }
         assert!(found_join, "expected Join frame for W1AW");
