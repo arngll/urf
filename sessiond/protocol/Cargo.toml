@@ -1,0 +1,21 @@
+[package]
+name = "usrv-protocol"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+bytes = { workspace = true }
+tokio-util = { workspace = true }
+winnow = { workspace = true }
+log = { workspace = true }
+thiserror = { workspace = true }
+hmac = { workspace = true }
+sha2 = { workspace = true }
+cobs = { workspace = true }
+crc32fast = { workspace = true }
+crc = { workspace = true }
+md5 = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
