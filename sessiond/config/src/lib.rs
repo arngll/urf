@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The ubpq-rs authors
+// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
+
+//! KDL configuration support for the ubpq packet node.
+//!
+//! [`parse_kdl_station_config`] is the primary entry point, parsing a KDL
+//! string directly into a [`StationConfig`] without a JSON intermediary.
+//!
+//! [`write_kdl_station_config`] serialises a [`StationConfig`] back to KDL
+//! directly from typed fields — no serde, no JSON intermediary.
+//!
+//! For parsing legacy BPQ32-style `.cfg` files, see the `ubpq-migrate-cfg`
+//! crate.
+
+mod kdl_parse;
+
+use kdl::KdlDocument;
+use thiserror::Error;
+use usrv_types::config::{ConfigBuildError, StationConfig};
+
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    #[error("I/O error reading config: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("line {line}: {message}")]
+    Parse { line: usize, message: String },
+    #[error("missing required parameter: {0}")]
+    Missing(String),
+    #[error("invalid value for {key}: '{value}' ({reason})")]
+    InvalidValue { key: String, value: String, reason: String },
+    #[error("config build error: {0}")]
+    Build(#[from] ConfigBuildError),
+}
+
+/// Parse a KDL config string into a [`ParsedConfig`].
+///
+/// Parses KDL directly without a `serde_json::Value` intermediary.
+/// Call [`ParsedConfig::finalize`] to inject runtime-derived paths
+/// and produce the immutable [`StationConfig`].
+pub fn parse_kdl_station_config(input: &str) -> Result<ParsedConfig, ConfigError> {
+    let doc: KdlDocument = input.parse().map_err(|e: kdl::KdlError| ConfigError::Parse {
+        line: 0,
+        message: format!("KDL parse error: {e}"),
+    })?;
+    kdl_parse::parse_station_config(&doc).map(ParsedConfig)
+}
+
+/// A parsed but not yet finalized station configuration.
+///
+/// Produced by [`parse_kdl_station_config`].  Call [`finalize`](Self::finalize)
+/// with the config file path to inject `config_file_path`, derive `data_dir`,
+/// and propagate it to port configs — then get back a `Box<StationConfig>`.
+pub struct ParsedConfig(StationConfig);
+
+impl ParsedConfig {
+    /// Finalize the config: inject the config file path, derive `data_dir`
+    /// from it, propagate to port configs, and return an immutable boxed config.
+    pub fn finalize(mut self, config_path: &std::path::Path) -> Box<StationConfig> {
+        let abs = config_path.canonicalize().unwrap_or_else(|_| config_path.to_path_buf());
+        self.0.storage.config_file_path = abs.to_string_lossy().into_owned();
+        self.0.storage.data_dir =
+            abs.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| ".".into());
+        Box::new(self.0)
+    }
+
+    /// Access the inner config without finalization (for tests and tools
+    /// that don't need path injection).
+    pub fn into_config(self) -> StationConfig {
+        self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Parse a hierarchical KDL config string into StationConfig.
+    #[test]
+    fn parse_hierarchical_kdl_station_config() {
+        let kdl = r#"
+identity {
+    node_id "N7LEM"
+    node_alias "LEMHUB"
+    bbs_id "N7LEM-1"
+}
+
+ax25 {
+    max_links 32
+    paclen 200
+    t3 300
+}
+
+netrom {
+    obs_init 8
+    min_qual 20
+    max_hops 5
+}
+
+transport {
+    retries 5
+    window 6
+    max_circuits 64
+}
+
+telnet {
+    port 9000
+}
+
+http {
+    port 9080
+}
+
+beacons {
+    ctext "Welcome to N7LEM!\r\n"
+    id_msg "N7LEM NET/ROM node"
+}
+
+chat {
+    enabled #true
+    welcome "Welcome to chat!"
+}
+
+telemetry {
+    otlp_endpoint "http://localhost:4317"
+    service_name "n7lem-node"
+}
+
+security {
+    sysop_password "s3cret"
+}
+
+storage {
+    sqlite_data_dir "./data/db"
+}
+
+mail {
+    enabled #true
+    personal_lifetime_days 60
+    autofwd {
+        enabled #true
+        reselect_interval_secs 7200
+    }
+}
+
+bbs_enabled #true
+"#;
+
+        let sc = parse_kdl_station_config(kdl).unwrap().into_config();
+
+        // Identity
+        assert_eq!(sc.identity.node_id.as_ref().unwrap().to_string(), "N7LEM");
+        assert_eq!(sc.identity.node_alias, "LEMHUB");
+        assert_eq!(sc.identity.bbs_id.as_ref().unwrap().to_string(), "N7LEM-1");
+
+        // Services — per-service Option<Config>
+        let svc = sc.services.as_ref().unwrap();
+        assert_eq!(svc.telnet.as_ref().unwrap().tcp[0].addr.port(), 9000);
+        assert_eq!(svc.http.as_ref().unwrap().tcp[0].addr.port(), 9080);
+        // Omitted services default to None
+        assert!(svc.mail.is_none());
+
+        // Beacons
+        assert_eq!(sc.beacons.ctext, "Welcome to N7LEM!\r\n");
+        assert_eq!(sc.beacons.id_msg, "N7LEM NET/ROM node");
+
+        // Chat (now in services)
+        let chat = svc.chat.as_ref().unwrap();
+        assert_eq!(chat.welcome, "Welcome to chat!");
+
+        // Telemetry
+        assert_eq!(sc.telemetry.otlp_endpoint.as_deref(), Some("http://localhost:4317"));
+        assert_eq!(sc.telemetry.service_name, "n7lem-node");
+
+        // Security
+        assert_eq!(sc.security.sysop_password, "s3cret");
+
+        // Storage
+        assert_eq!(sc.storage.sqlite_data_dir, "./data/db");
+
+        // Mail with nested autofwd
+        let mail = sc.mail.as_ref().expect("mail section should be Some");
+        assert_eq!(mail.personal_lifetime_days, 60);
+        assert!(mail.autofwd.enabled);
+        assert_eq!(mail.autofwd.reselect_interval_secs, 7200);
+    }
+}

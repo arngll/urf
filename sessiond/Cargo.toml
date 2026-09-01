@@ -8,6 +8,7 @@ members = [
     "chat",
     "aprs",
     "mail",
+    "config",
 ]
 
 [workspace.package]

@@ -1,0 +1,10 @@
+[package]
+name = "usrv-config"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+usrv-types = { workspace = true }
+thiserror = { workspace = true }
+kdl = { workspace = true }
+jiff = { workspace = true }
