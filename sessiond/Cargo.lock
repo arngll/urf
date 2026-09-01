@@ -1399,6 +1399,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "usrv-test-util"
+version = "0.1.0"
+dependencies = [
+ "usrv-types",
+]
+
+[[package]]
 name = "usrv-types"
 version = "0.1.0"
 dependencies = [

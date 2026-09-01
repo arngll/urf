@@ -9,6 +9,7 @@ members = [
     "aprs",
     "mail",
     "config",
+    "test-util",
 ]
 
 [workspace.package]
