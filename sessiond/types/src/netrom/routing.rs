@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The ubpq-rs authors
+// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
+
+//! NET/ROM routing data types surviving in the session server.
+//!
+//! [`Quality`] is the route-quality newtype used for display and
+//! configuration.  NODES broadcast parsing/encoding lives in the
+//! protocol engine (ukza), not here.
+
+/// NET/ROM route quality (1–255).
+///
+/// Wraps [`NonZeroU8`](std::num::NonZeroU8): zero is not a valid
+/// quality — it is a route withdrawal signal.  Use `Option<Quality>`
+/// where withdrawal is possible.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(transparent)]
+pub struct Quality(std::num::NonZeroU8);
+
+impl Quality {
+    /// Maximum route quality.
+    pub const MAX: Self = Self(std::num::NonZeroU8::new(255).unwrap());
+
+    /// Create a quality value.  Returns `None` for zero (withdrawal).
+    pub const fn new(value: u8) -> Option<Self> {
+        match std::num::NonZeroU8::new(value) {
+            Some(nz) => Some(Self(nz)),
+            None => None,
+        }
+    }
+
+    /// Get the raw `u8` value (always 1–255).
+    pub const fn get(self) -> u8 {
+        self.0.get()
+    }
+}
+
+impl From<Quality> for u8 {
+    fn from(q: Quality) -> Self {
+        q.0.get()
+    }
+}
+
+impl std::fmt::Display for Quality {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quality_new_zero_returns_none() {
+        assert!(Quality::new(0).is_none());
+    }
+
+    #[test]
+    fn quality_new_nonzero_returns_some() {
+        let q = Quality::new(200).unwrap();
+        assert_eq!(q.get(), 200);
+    }
+
+    #[test]
+    fn quality_max_is_255() {
+        assert_eq!(Quality::MAX.get(), 255);
+    }
+}

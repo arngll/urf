@@ -1,0 +1,24 @@
+[package]
+name = "usrv-types"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+slotmap = { workspace = true }
+thiserror = { workspace = true }
+bitflags = { workspace = true }
+serde = { workspace = true }
+strum = { workspace = true }
+num_enum = { workspace = true }
+bytes = { workspace = true }
+log = { workspace = true }
+srp = { workspace = true }
+sha2 = { workspace = true }
+rand = { workspace = true }
+hex = { workspace = true }
+jiff = { workspace = true }
+derive_builder.workspace = true
+
+[dev-dependencies]
+proptest = { workspace = true }
+serde_json = { workspace = true }
