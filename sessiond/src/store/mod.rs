@@ -24,8 +24,8 @@ pub mod wp;
 
 pub use error::StoreError;
 
-use jiff::Timestamp;
 use crate::types::config::StationConfig;
+use jiff::Timestamp;
 
 /// Open all station-level data stores.
 ///

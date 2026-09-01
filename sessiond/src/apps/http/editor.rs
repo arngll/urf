@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The ubpq-rs authors
+// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
+
+//! Config file editor — web-based text editor for the node configuration file.
+//!
+//! Provides a simple textarea-based editor for the raw configuration file.
+//! Uses maud compile-time templates with automatic escaping.
+//! Requires sysop authentication.
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use maud::{Markup, html};
+
+use super::HttpState;
+use super::auth::SysopAuth;
+use super::layout;
+
+// ---------------------------------------------------------------------------
+// Page generators
+// ---------------------------------------------------------------------------
+
+/// Extra CSS for the editor page (beyond shared base).
+const EXTRA_CSS: &str = r#"
+textarea { width: 95%; font-family: monospace; font-size: 13px; padding: 8px; border: 1px solid #999; }
+input[type="submit"] { margin-top: 10px; padding: 6px 20px; font-family: monospace; font-size: 14px; cursor: pointer; }
+.msg { padding: 8px; margin: 8px 0; border: 1px solid #090; background: #dfd; }
+.err { padding: 8px; margin: 8px 0; border: 1px solid #900; background: #fdd; }
+"#;
+
+/// Navigation bar for the editor page.
+fn editor_nav(node_id: &str) -> Markup {
+    html! {
+        div.nav {
+            strong { (node_id) " Config" }
+            " | "
+            a href="/" { "Home" }
+            a href="/config/" { "Config Index" }
+            a href="/config/editor" { "Editor" }
+        }
+    }
+}
+
+/// Generate the editor page markup.
+pub fn page_editor(
+    node_id: &str,
+    config_path: &str,
+    content: &str,
+    message: Option<&str>,
+    is_error: bool,
+) -> Markup {
+    let rows = content.lines().count().clamp(20, 50);
+
+    let body = html! {
+        h2 { "Config File Editor" }
+        p { "File: " code { (config_path) } }
+        @if let Some(msg) = message {
+            @if is_error {
+                div.err { (msg) }
+            } @else {
+                div.msg { (msg) }
+            }
+        }
+        form method="post" action="/config/editor" {
+            textarea name="content" rows=(rows) cols="100" { (content) }
+            br;
+            input type="submit" value="Save Configuration";
+        }
+    };
+
+    layout::base_page("Config Editor", node_id, editor_nav(node_id), EXTRA_CSS, body)
+}
+
+// ---------------------------------------------------------------------------
+// Handlers
+// ---------------------------------------------------------------------------
+
+/// GET /config/editor — show the config file in a textarea.
+pub async fn handle_editor_get(
+    auth: SysopAuth,
+    State(state): State<HttpState>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let node_id = auth.node_id;
+
+    let config_path = state.station.config.storage.config_file_path.clone();
+
+    if config_path.is_empty() {
+        return Ok(page_editor(
+            &node_id,
+            "(not set)",
+            "",
+            Some("Config file path is not configured."),
+            true,
+        )
+        .into_response());
+    }
+
+    let content = match std::fs::read_to_string(&config_path) {
+        Ok(c) => c,
+        Err(e) => {
+            return Ok(page_editor(
+                &node_id,
+                &config_path,
+                "",
+                Some(&format!("Error reading config: {e}")),
+                true,
+            )
+            .into_response());
+        }
+    };
+
+    Ok(page_editor(&node_id, &config_path, &content, None, false).into_response())
+}
+
+/// Form data for the config editor POST.
+#[derive(serde::Deserialize)]
+pub struct EditorForm {
+    pub content: String,
+}
+
+/// POST /config/editor — save the edited config file.
+pub async fn handle_editor_post(
+    auth: SysopAuth,
+    State(state): State<HttpState>,
+    axum::Form(form): axum::Form<EditorForm>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let node_id = auth.node_id;
+
+    let config_path = state.station.config.storage.config_file_path.clone();
+
+    if config_path.is_empty() {
+        return Ok(page_editor(
+            &node_id,
+            "(not set)",
+            &form.content,
+            Some("Config file path is not configured -- cannot save."),
+            true,
+        )
+        .into_response());
+    }
+
+    match std::fs::write(&config_path, &form.content) {
+        Ok(()) => Ok(page_editor(
+            &node_id,
+            &config_path,
+            &form.content,
+            Some("Configuration saved successfully. Restart the node for changes to take effect."),
+            false,
+        )
+        .into_response()),
+        Err(e) => Ok(page_editor(
+            &node_id,
+            &config_path,
+            &form.content,
+            Some(&format!("Error writing config: {e}")),
+            true,
+        )
+        .into_response()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editor_page_contains_textarea() {
+        let html =
+            page_editor("N7LEM", "/etc/ubpq.kdl", "NODECALL=N7LEM", None, false).into_string();
+        assert!(html.contains("<textarea"));
+        assert!(html.contains("NODECALL=N7LEM"));
+        assert!(html.contains("/etc/ubpq.kdl"));
+        assert!(html.contains("Save Configuration"));
+    }
+
+    #[test]
+    fn editor_page_with_success_message() {
+        let html =
+            page_editor("N7LEM", "/etc/ubpq.kdl", "content", Some("Saved OK"), false).into_string();
+        assert!(html.contains("Saved OK"));
+        assert!(html.contains("class=\"msg\""));
+    }
+
+    #[test]
+    fn editor_page_with_error_message() {
+        let html = page_editor("N7LEM", "/etc/ubpq.kdl", "content", Some("File not found"), true)
+            .into_string();
+        assert!(html.contains("File not found"));
+        assert!(html.contains("class=\"err\""));
+    }
+
+    #[test]
+    fn editor_page_escapes_html() {
+        let html =
+            page_editor("N7LEM", "/path", "<script>alert(1)</script>", None, false).into_string();
+        assert!(!html.contains("<script>alert(1)</script>"));
+        assert!(html.contains("&lt;script&gt;"));
+    }
+
+    #[test]
+    fn editor_page_empty_content() {
+        let html = page_editor("N7LEM", "/path", "", None, false).into_string();
+        assert!(html.contains("<textarea"));
+        assert!(html.contains("rows=\"20\""));
+    }
+}

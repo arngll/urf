@@ -7,9 +7,9 @@
 //! Pure logic: no I/O. The caller (ForwardEngine or tick loop) owns the
 //! message store and forward state store and passes them in.
 
-use jiff::{SignedDuration, Timestamp};
 use crate::types::config::LifetimeOverride;
 use crate::types::message;
+use jiff::{SignedDuration, Timestamp};
 
 /// Configuration for housekeeping lifetimes.
 ///

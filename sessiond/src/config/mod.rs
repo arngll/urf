@@ -15,9 +15,9 @@
 
 mod kdl_parse;
 
+use crate::types::config::{ConfigBuildError, StationConfig};
 use kdl::KdlDocument;
 use thiserror::Error;
-use crate::types::config::{ConfigBuildError, StationConfig};
 
 #[derive(Debug, Error)]
 pub enum ConfigError {

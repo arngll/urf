@@ -8,8 +8,8 @@
 
 use std::time::Duration;
 
-use tokio_util::sync::CancellationToken;
 use crate::store::wp;
+use tokio_util::sync::CancellationToken;
 
 /// Run the mail maintenance timer task.
 pub async fn run_mail_timer(mail_enabled: bool, wp: wp::Handle, cancel: CancellationToken) {

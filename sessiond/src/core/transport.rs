@@ -20,9 +20,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use bytes::Bytes;
 use crate::protocol::transport::Adapter;
 use crate::types::{port, station};
+use bytes::Bytes;
 
 /// Why a connection attempt failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,7 +54,8 @@ pub trait Connector: Send + Sync {
     /// Open an outbound connection to `remote`.
     ///
     /// `port` selects the engine channel for the connect; `None`
-    /// lets the engine route (e.g. NET/ROM).  Resolves once the
+    /// lets the engine route (e.g. NET/ROM).  `via` is the
+    /// digipeater path for direct links.  Resolves once the
     /// connection is established — backpressure and retries live
     /// below the seam.
     async fn connect(
@@ -62,6 +63,7 @@ pub trait Connector: Send + Sync {
         local: station::Id,
         remote: station::Id,
         port: Option<port::Num>,
+        via: &[station::Id],
     ) -> Result<Arc<dyn Adapter>, ConnectError>;
 
     /// Send an unnumbered (UI) text frame — beacons, CQ, APRS RF.
@@ -97,6 +99,7 @@ impl Connector for Unattached {
         _local: station::Id,
         remote: station::Id,
         _port: Option<port::Num>,
+        _via: &[station::Id],
     ) -> Result<Arc<dyn Adapter>, ConnectError> {
         log::debug!("connect to {remote} refused: no protocol backend attached");
         Err(ConnectError::NoBackend)
@@ -119,6 +122,37 @@ impl Connector for Unattached {
     }
 }
 
+/// Bridge an adapter's inbound data into a [`SessionEvent`] channel.
+///
+/// Emits `Connected` once, then `Data` per chunk, then
+/// `Disconnected` when the conversation ends.  A transitional shim
+/// for consumers still structured around event polling; the
+/// select-driven rework is tracked in extraction.md phase 6.
+pub fn spawn_event_shim(
+    adapter: Arc<dyn Adapter>,
+) -> tokio::sync::mpsc::Receiver<crate::core::sessions::SessionEvent> {
+    use crate::core::sessions::SessionEvent;
+    let (event_tx, event_rx) = tokio::sync::mpsc::channel(64);
+    tokio::spawn(async move {
+        let key = crate::types::keys::SessionKey::default();
+        let _ = event_tx.send(SessionEvent::Connected { session_key: key }).await;
+        loop {
+            match adapter.recv().await {
+                Ok(Some(data)) => {
+                    if event_tx.send(SessionEvent::Data(data)).await.is_err() {
+                        break;
+                    }
+                }
+                Ok(None) | Err(_) => {
+                    let _ = event_tx.send(SessionEvent::Disconnected).await;
+                    break;
+                }
+            }
+        }
+    });
+    event_rx
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,7 +162,7 @@ mod tests {
         let c = Unattached;
         let local = station::Id::parse("N0CALL").unwrap();
         let remote = station::Id::parse("W1AW").unwrap();
-        match c.connect(local, remote, None).await {
+        match c.connect(local, remote, None, &[]).await {
             Err(err) => assert_eq!(err, ConnectError::NoBackend),
             Ok(_) => panic!("unattached connect should fail"),
         }

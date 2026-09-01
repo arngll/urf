@@ -14,11 +14,11 @@
 use std::path::Path;
 use std::time::Duration;
 
+use crate::types::fwd_history::{DestinationHistory, PartnerStats};
+use crate::types::station;
 use jiff::{SignedDuration, Timestamp};
 use log::error;
 use rusqlite::{Connection, OptionalExtension, params};
-use crate::types::fwd_history::{DestinationHistory, PartnerStats};
-use crate::types::station;
 
 use crate::store::error::StoreError;
 

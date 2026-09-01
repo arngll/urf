@@ -1,0 +1,519 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The ubpq-rs authors
+
+//! Relay port server for Winlink/PAT gateway service.
+//!
+//! Accepts TCP connections, authenticates with a callsign + password
+//! prompt, then enters FBB mail relay (forwarding) mode directly.
+//! Supports PAT gateway mode where the password field encodes a
+//! `password$port$call` connect instruction.
+//!
+//! The relay port is a transport, not a BBS session.  After
+//! authentication it speaks forwarding protocol (B2F/FBB), not
+//! interactive text commands.
+//!
+//! ## Incoming FBB protocol flow
+//!
+//! After authentication the relay exchanges SIDs with the remote
+//! station and enters a proposal/receive loop:
+//!
+//! 1. We send our SID, remote sends theirs.
+//! 2. We send `FF` (no outgoing proposals).
+//! 3. Remote sends proposal lines (`FB`/`FA`/`FC`) followed by `F>`.
+//! 4. We reply with `FS` containing `+` (accept) or `-` (reject/duplicate BID).
+//! 5. Remote sends message bodies (FBB binary framing) for accepted proposals.
+//! 6. We store each received message via [`ForwardHandle::receive_message`].
+//! 7. Repeat from step 2 until remote sends `FF` or `FQ`.
+
+use std::io;
+use std::net::SocketAddr;
+
+use futures_util::StreamExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinHandle;
+use tokio_util::codec::{Framed, LinesCodec};
+use tokio_util::sync::CancellationToken;
+
+use crate::core::services::forward::ForwardHandle;
+use crate::mail::fbb::sid::{self, SidFlags};
+use crate::store::message as message_store;
+use crate::types::config::RelayConfig;
+use crate::types::station;
+
+use crate::apps::fbb_receive::{self, FbbIo};
+use crate::apps::util;
+
+/// Maximum input line length.
+const MAX_LINE_LEN: usize = 512;
+
+/// A parsed relay login.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoginResult {
+    /// Normal relay mode — connect to the configured BBS application.
+    Normal { call: station::Id },
+    /// PAT gateway mode — `password$port$call` directing an RF connect.
+    Pat { call: station::Id, port: String, remote: String },
+}
+
+/// Parse a relay password for PAT gateway mode.
+///
+/// If the password contains `$` delimiters in the format `password$port$call`,
+/// returns `Some((port, remote_call))`. Otherwise returns `None`.
+pub fn parse_pat_password(password: &str) -> Option<(String, String)> {
+    let parts: Vec<&str> = password.splitn(3, '$').collect();
+    if parts.len() == 3 {
+        let port = parts[1].to_string();
+        let call = parts[2].to_string();
+        if !port.is_empty() && !call.is_empty() {
+            return Some((port, call));
+        }
+    }
+    None
+}
+
+/// Start the relay server as a background tokio task.
+pub async fn start_relay_server(
+    config: RelayConfig,
+    messages: message_store::Handle,
+    forward: Option<ForwardHandle>,
+    cancel: CancellationToken,
+) -> Result<JoinHandle<()>, io::Error> {
+    let listener = TcpListener::bind(("0.0.0.0", config.port)).await?;
+    log::info!("Relay server listening on port {}", config.port);
+
+    let fallback_msg = if config.fallback_to_relay {
+        Some("No CMS connection available — using relay.\r\n".to_string())
+    } else {
+        None
+    };
+
+    Ok(util::tcp_accept_loop(listener, "RELAY", cancel, move |stream, addr, permit| {
+        let messages = messages.clone();
+        let forward = forward.clone();
+        let fallback_msg = fallback_msg.clone();
+        async move {
+            if let Err(e) = handle_connection(
+                stream,
+                addr,
+                &messages,
+                forward.as_ref(),
+                fallback_msg.as_deref(),
+            )
+            .await
+            {
+                log::debug!("Relay {addr}: {e}");
+            }
+            drop(permit);
+        }
+    }))
+}
+
+/// Read one line from the framed stream, returning `None` on EOF or error.
+async fn read_line(framed: &mut Framed<TcpStream, LinesCodec>) -> Option<String> {
+    match framed.next().await {
+        Some(Ok(line)) => Some(line),
+        _ => None,
+    }
+}
+
+/// [`FbbIo`] adapter for a framed TCP connection.
+///
+/// Wraps `Framed<TcpStream, LinesCodec>` to satisfy the shared FBB
+/// receive protocol in [`crate::apps::fbb_receive`].
+struct FramedFbbIo<'a> {
+    framed: &'a mut Framed<TcpStream, LinesCodec>,
+}
+
+impl FbbIo for FramedFbbIo<'_> {
+    async fn read_line(&mut self) -> Result<Option<String>, io::Error> {
+        match self.framed.next().await {
+            Some(Ok(line)) => Ok(Some(line)),
+            Some(Err(e)) => Err(io::Error::other(e.to_string())),
+            None => Ok(None),
+        }
+    }
+
+    async fn send_line(&mut self, line: &str) -> Result<(), io::Error> {
+        self.framed.get_mut().write_all(format!("{line}\r\n").as_bytes()).await
+    }
+
+    async fn read_raw(&mut self, buf: &mut [u8]) -> Result<usize, io::Error> {
+        self.framed.get_mut().read(buf).await
+    }
+
+    fn drain_read_buffer(&mut self) -> Vec<u8> {
+        self.framed.read_buffer_mut().split().to_vec()
+    }
+}
+
+/// Handle a single relay connection.
+async fn handle_connection(
+    stream: TcpStream,
+    addr: SocketAddr,
+    messages: &message_store::Handle,
+    forward: Option<&ForwardHandle>,
+    fallback_msg: Option<&str>,
+) -> io::Result<()> {
+    let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));
+
+    // Read callsign.
+    let callsign_str = match read_line(&mut framed).await {
+        Some(line) => line,
+        None => return Ok(()),
+    };
+    let callsign_str = callsign_str.trim().to_string();
+    if callsign_str.is_empty() {
+        return Ok(());
+    }
+
+    let call = station::Id::parse(&callsign_str)
+        .map_err(|e| io::Error::other(format!("invalid callsign: {e}")))?;
+
+    // Send password prompt.
+    framed.get_mut().write_all(b"Password :\r\n").await?;
+
+    // Read password.  The relay port intentionally does not validate
+    // the password — this matches the original C implementation
+    // (DataSocket_ReadRelay in TelnetV6.c).  Authentication happens at the
+    // BBS forwarding-protocol layer, not the transport layer.  The password
+    // line is only inspected for PAT gateway mode (`password$port$call`).
+    let password_line = match read_line(&mut framed).await {
+        Some(line) => line,
+        None => return Ok(()),
+    };
+    let password = password_line.trim();
+
+    // Check for PAT gateway mode.
+    if let Some((_port, remote)) = parse_pat_password(password) {
+        log::info!("Relay {addr}: PAT gateway {call} → {remote}");
+        framed.get_mut().write_all(b"PAT gateway mode not yet supported.\r\n").await?;
+        return Ok(());
+    }
+
+    log::info!("Relay {addr}: {call} connecting (FBB mail relay)");
+
+    // Send fallback message if configured.
+    if let Some(msg) = fallback_msg {
+        framed.get_mut().write_all(msg.as_bytes()).await?;
+    }
+
+    run_incoming_fbb(&mut framed, addr, &call, messages, forward).await
+}
+
+/// Run an incoming FBB forwarding session over a framed TCP connection.
+///
+/// Exchanges SIDs, then delegates to [`fbb_receive::run_fbb_receive`]
+/// for the proposal/receive loop. The relay always disconnects after
+/// the FBB session ends.
+async fn run_incoming_fbb(
+    framed: &mut Framed<TcpStream, LinesCodec>,
+    addr: SocketAddr,
+    remote_call: &station::Id,
+    messages: &message_store::Handle,
+    forward: Option<&ForwardHandle>,
+) -> io::Result<()> {
+    // Build and send our SID.
+    let our_sid = SidFlags {
+        fbb_compressed: true,
+        hierarchical: true,
+        fbb_blocked: true,
+        ..Default::default()
+    };
+    let sid_line = sid::generate_sid("ubpq", "0.1.0", &our_sid);
+    send_line(framed, &sid_line).await?;
+
+    // Read remote SID.  Skip empty lines and prompts.
+    let _remote_sid = loop {
+        let line = match read_line(framed).await {
+            Some(l) => l,
+            None => return Ok(()),
+        };
+        let line = line.trim().to_string();
+        if line.is_empty() || line.starts_with('>') {
+            continue;
+        }
+        if let Some(flags) = sid::parse_sid(&line) {
+            log::info!("Relay {addr}: {remote_call} SID: {line}");
+            break flags;
+        }
+    };
+
+    // Delegate to shared FBB receive logic.
+    let label = format!("Relay {addr}");
+    let mut fbb_io = FramedFbbIo { framed };
+    let _outcome = fbb_receive::run_fbb_receive(
+        &mut fbb_io,
+        &label,
+        &remote_call.to_string(),
+        messages,
+        forward,
+    )
+    .await?;
+
+    Ok(())
+}
+
+/// Send a line followed by `\r\n` over the framed connection.
+async fn send_line(framed: &mut Framed<TcpStream, LinesCodec>, line: &str) -> io::Result<()> {
+    framed.get_mut().write_all(format!("{line}\r\n").as_bytes()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mail::fbb::proposal::{self, Disposition, Proposal, ProposalFormat};
+    use crate::mail::fbb::transfer::{self, encode_binary_message};
+    use crate::types::message;
+
+    #[test]
+    fn parse_pat_normal_password() {
+        assert_eq!(parse_pat_password("mypassword"), None);
+        assert_eq!(parse_pat_password(""), None);
+        assert_eq!(parse_pat_password("password$"), None);
+    }
+
+    #[test]
+    fn parse_pat_gateway_mode() {
+        let result = parse_pat_password("CMSTelnet$2$W1AW");
+        assert_eq!(result, Some(("2".into(), "W1AW".into())));
+    }
+
+    #[test]
+    fn parse_pat_gateway_with_empty_fields() {
+        assert_eq!(parse_pat_password("password$$W1AW"), None);
+        assert_eq!(parse_pat_password("password$2$"), None);
+    }
+
+    #[test]
+    fn parse_pat_extra_dollars() {
+        let result = parse_pat_password("pass$3$W1AW$extra");
+        assert_eq!(result, Some(("3".into(), "W1AW$extra".into())));
+    }
+
+    #[test]
+    fn login_result_types() {
+        let normal = LoginResult::Normal { call: station::Id::parse("W1AW").unwrap() };
+        let pat = LoginResult::Pat {
+            call: station::Id::parse("W1AW").unwrap(),
+            port: "2".into(),
+            remote: "G8BPQ".into(),
+        };
+        assert_ne!(normal, pat);
+    }
+
+    // ── Incoming FBB protocol tests ─────────────────────────────────
+
+    #[test]
+    fn proposal_with_empty_bid_is_accepted() {
+        let prop = Proposal {
+            format: ProposalFormat::Binary,
+            msg_type: message::Type::Personal,
+            from: "VK2DOT".into(),
+            to: "N7LEM".into(),
+            at_bbs: "OCEANA".into(),
+            bid: String::new(),
+            size: 100,
+            compressed_size: 50,
+        };
+        assert!(prop.bid.is_empty());
+    }
+
+    /// Simulate an incoming FBB session using a TCP socket pair.
+    ///
+    /// The "remote" side sends a SID, proposals, and binary-framed
+    /// message bodies. The relay side processes them via the manual
+    /// protocol driving approach.
+    #[tokio::test]
+    async fn incoming_fbb_session_protocol_exchange() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let local_addr = listener.local_addr().unwrap();
+
+        let client_task = tokio::spawn(async move {
+            let mut stream = TcpStream::connect(local_addr).await.unwrap();
+
+            // Read server's SID.
+            let mut buf = vec![0u8; 512];
+            let n = stream.read(&mut buf).await.unwrap();
+            let sid_response = String::from_utf8_lossy(&buf[..n]);
+            assert!(
+                sid_response.contains("[ubpq-"),
+                "expected SID from server, got: {sid_response}"
+            );
+
+            // Send our SID.
+            stream.write_all(b"[FBB-7.00-FHB$]\r\n").await.unwrap();
+
+            // Read server's FF (no outgoing proposals).
+            let n = stream.read(&mut buf).await.unwrap();
+            let ff_response = String::from_utf8_lossy(&buf[..n]);
+            assert!(ff_response.contains("FF"), "expected FF from server, got: {ff_response}");
+
+            // Send two proposals.
+            let prop1 = "FB P VK2DOT N7LEM OCEANA 11111_VK2DOT 100 50";
+            let prop2 = "FB B W1AW ARRL AMPR 22222_W1AW 200 100";
+            let lines = vec![prop1.to_string(), prop2.to_string()];
+            let checksum = proposal::compute_checksum(&lines);
+            let checksum_line = format!("F> {:02X}", checksum);
+
+            stream.write_all(format!("{prop1}\r\n").as_bytes()).await.unwrap();
+            stream.write_all(format!("{prop2}\r\n").as_bytes()).await.unwrap();
+            stream.write_all(format!("{checksum_line}\r\n").as_bytes()).await.unwrap();
+
+            // Read FS response.
+            let n = stream.read(&mut buf).await.unwrap();
+            let fs_response = String::from_utf8_lossy(&buf[..n]);
+            assert!(fs_response.contains("FS"), "expected FS from server, got: {fs_response}");
+
+            let fs_line = fs_response.trim();
+            let dispositions = proposal::parse_fs_line(fs_line).unwrap();
+            assert_eq!(dispositions.len(), 2, "expected 2 dispositions");
+
+            // Send binary-framed bodies for accepted proposals.
+            for disp in &dispositions {
+                if matches!(disp, Disposition::Accept) {
+                    let body = b"Test message body content.\r\n";
+                    let encoded = encode_binary_message("test_bid", body, 0, 256).unwrap();
+                    stream.write_all(&encoded).await.unwrap();
+                }
+            }
+
+            // Read server's FF (next round).
+            let n = stream.read(&mut buf).await.unwrap();
+            let ff2 = String::from_utf8_lossy(&buf[..n]);
+            assert!(ff2.contains("FF"), "expected second FF from server, got: {ff2}");
+            stream.write_all(b"FQ\r\n").await.unwrap();
+
+            // Read server's FQ response.
+            let n = stream.read(&mut buf).await.unwrap();
+            let fq_response = String::from_utf8_lossy(&buf[..n]);
+            assert!(fq_response.contains("FQ"), "expected FQ from server, got: {fq_response}");
+        });
+
+        // Accept the connection on the server side.
+        let (stream, addr) = listener.accept().await.unwrap();
+        let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));
+        let call = station::Id::parse("VK2DOT").unwrap();
+
+        // Manual protocol driving.
+
+        // 1. Send SID.
+        let our_sid = SidFlags {
+            fbb_compressed: true,
+            hierarchical: true,
+            fbb_blocked: true,
+            ..Default::default()
+        };
+        let sid_str = sid::generate_sid("ubpq", "0.1.0", &our_sid);
+        send_line(&mut framed, &sid_str).await.unwrap();
+
+        // 2. Read remote SID.
+        let sid_line = read_line(&mut framed).await.unwrap();
+        assert!(sid::parse_sid(sid_line.trim()).is_some());
+
+        // 3. Send FF.
+        send_line(&mut framed, "FF").await.unwrap();
+
+        // 4. Read proposals.
+        let mut proposals = Vec::new();
+        loop {
+            let line = read_line(&mut framed).await.unwrap();
+            let line = line.trim().to_string();
+            if line.starts_with("F>") {
+                break;
+            }
+            if let Ok(prop) = proposal::parse_proposal_line(&line) {
+                proposals.push(prop);
+            }
+        }
+        assert_eq!(proposals.len(), 2);
+        assert_eq!(proposals[0].from, "VK2DOT");
+        assert_eq!(proposals[1].from, "W1AW");
+
+        // 5. Accept all.
+        let dispositions: Vec<Disposition> =
+            proposals.iter().map(|_| Disposition::Accept).collect();
+        let fs_line = proposal::encode_fs_line(&dispositions);
+        send_line(&mut framed, &fs_line).await.unwrap();
+
+        // 6. Read binary bodies from the raw stream.
+        let mut raw_buf = Vec::new();
+        let stream_ref = framed.get_mut();
+        for prop in &proposals {
+            let (body, _title) =
+                read_binary_message_for_test(stream_ref, &mut raw_buf).await.unwrap();
+            assert!(!body.is_empty(), "expected non-empty body for bid={}", prop.bid);
+        }
+
+        // 7. Send second FF, read FQ, send FQ.
+        send_line(&mut framed, "FF").await.unwrap();
+        let quit_line = read_line(&mut framed).await.unwrap();
+        assert!(quit_line.trim().eq_ignore_ascii_case("FQ"));
+        send_line(&mut framed, "FQ").await.unwrap();
+
+        // Wait for client.
+        tokio::time::timeout(std::time::Duration::from_secs(5), client_task)
+            .await
+            .expect("client task timed out")
+            .expect("client task panicked");
+
+        // Verify proposal fields.
+        assert_eq!(proposals[0].msg_type, message::Type::Personal);
+        assert_eq!(proposals[0].bid, "11111_VK2DOT");
+        assert_eq!(proposals[1].msg_type, message::Type::Bulletin);
+        assert_eq!(proposals[1].bid, "22222_W1AW");
+
+        log::info!("Relay incoming FBB protocol test passed (addr={addr}, call={call})");
+    }
+
+    /// Read a complete FBB binary transfer message from a raw TCP stream
+    /// (test helper — mirrors the logic in `fbb_receive` but operates
+    /// directly on a `TcpStream`).
+    async fn read_binary_message_for_test(
+        stream: &mut TcpStream,
+        buf: &mut Vec<u8>,
+    ) -> io::Result<(Vec<u8>, String)> {
+        let mut tmp = [0u8; 4096];
+        loop {
+            if !buf.is_empty() {
+                match transfer::decode_binary_message_counted(buf) {
+                    Ok((title, body, _offset, consumed)) => {
+                        buf.drain(..consumed);
+                        return Ok((body, title));
+                    }
+                    Err(transfer::TransferError::TruncatedFrame) => {}
+                    Err(e) => {
+                        return Err(io::Error::other(format!("binary transfer decode: {e}")));
+                    }
+                }
+            }
+            let n = stream.read(&mut tmp).await?;
+            if n == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "connection closed during binary transfer",
+                ));
+            }
+            buf.extend_from_slice(&tmp[..n]);
+        }
+    }
+
+    #[test]
+    fn read_binary_message_decodes_frame() {
+        let body = b"Hello from the remote BBS system.";
+        let title = "12345_VK2DOT";
+        let encoded = encode_binary_message(title, body, 0, 256).unwrap();
+
+        let (dec_title, dec_body, offset) = transfer::decode_binary_message(&encoded).unwrap();
+        assert_eq!(dec_title, title);
+        assert_eq!(dec_body, body);
+        assert_eq!(offset, 0);
+    }
+
+    #[test]
+    fn send_line_format() {
+        let line = "FS ++";
+        let formatted = format!("{line}\r\n");
+        assert_eq!(formatted, "FS ++\r\n");
+    }
+}

@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The ubpq-rs authors
+
+//! Port and monitoring command parser.
+//!
+//! Design: [composable-commands](/docs/design/composable-commands.md)
+//!
+//! Handles port information queries and MHEARD variants: PORTS,
+//! MHEARD, MU/ML/MV/MUV/MLV.  Radio operations (CQ, UNPROTO,
+//! ATTACH) return with the protocol engine.
+
+use async_trait::async_trait;
+use winnow::combinator::opt;
+use winnow::prelude::*;
+
+use std::sync::Arc;
+
+use crate::apps::command;
+use crate::apps::commands;
+use crate::core::transport::Connector;
+use crate::types::port;
+
+use super::command::{CommandParser, HelpEntry};
+use super::lex::Token;
+use super::text_ui::{ParseError, Response, port_num};
+use crate::apps::format::ResponseFormat;
+use crate::apps::session::State;
+
+/// Resolve the system's local IANA timezone, falling back to UTC.
+fn local_tz() -> jiff::tz::TimeZone {
+    jiff::tz::TimeZone::system()
+}
+
+/// Convert a winnow parse error to response vec.
+fn parse_error_responses(err: winnow::error::ErrMode<ParseError>) -> Vec<Response> {
+    let msg = match err {
+        winnow::error::ErrMode::Backtrack(e) | winnow::error::ErrMode::Cut(e) => e.to_string(),
+        winnow::error::ErrMode::Incomplete(_) => unreachable!("not a streaming parser"),
+    };
+    vec![Response::Output(format!("{msg}\n")), Response::Prompt]
+}
+
+/// Try to parse; on error, return `Some(error_responses)` for early exit.
+macro_rules! try_parse {
+    ($expr:expr) => {
+        match $expr {
+            Ok(v) => v,
+            Err(e) => return Some(parse_error_responses(e)),
+        }
+    };
+}
+
+/// Port and monitoring command parser.
+///
+/// PORTS renders the protocol engine's port set (empty while no
+/// backend is attached); the MHEARD family reads the heard-stations
+/// store.
+pub(crate) struct PortParser {
+    connector: Arc<dyn Connector>,
+    mheard: crate::store::mheard::Handle,
+}
+
+impl PortParser {
+    /// Create a new port parser.
+    pub(crate) fn new(connector: Arc<dyn Connector>, mheard: crate::store::mheard::Handle) -> Self {
+        Self { connector, mheard }
+    }
+
+    /// Format MHEARD extended entries with display options.
+    fn mheard_ext(
+        &self,
+        tz: jiff::tz::TimeZone,
+        verbose: bool,
+        port: Option<port::Num>,
+    ) -> Vec<Response> {
+        let entries = commands::cmd_mheard_ext(&self.mheard, port);
+        let display = command::MheardExtDisplay { entries, tz, verbose };
+        vec![Response::Output(display.format()), Response::Prompt]
+    }
+}
+
+#[async_trait]
+impl CommandParser for PortParser {
+    async fn dispatch(
+        &mut self,
+        tokens: &[Token],
+        _line: &str,
+        _state: &mut State,
+    ) -> Option<Vec<Response>> {
+        let input = &mut &tokens[1..];
+        match &tokens[0] {
+            Token::Ports => {
+                let ports = self.connector.ports();
+                let out = if ports.is_empty() {
+                    "No ports — protocol engine not attached\n".to_string()
+                } else {
+                    let mut out = String::from("Ports:\n");
+                    for p in ports {
+                        out.push_str(&format!("  {p}\n"));
+                    }
+                    out
+                };
+                Some(vec![Response::Output(out), Response::Prompt])
+            }
+            Token::Mheard => {
+                let data = commands::cmd_mheard(&self.mheard);
+                Some(vec![Response::Output(data.format()), Response::Prompt])
+            }
+            Token::MheardUid => {
+                let port = try_parse!(opt(port_num).parse_next(input));
+                Some(self.mheard_ext(jiff::tz::TimeZone::UTC, false, port))
+            }
+            Token::MheardLocal => {
+                let port = try_parse!(opt(port_num).parse_next(input));
+                Some(self.mheard_ext(local_tz(), false, port))
+            }
+            Token::MheardVerbose => {
+                let port = try_parse!(opt(port_num).parse_next(input));
+                Some(self.mheard_ext(local_tz(), true, port))
+            }
+            Token::MheardUidVerbose => {
+                let port = try_parse!(opt(port_num).parse_next(input));
+                Some(self.mheard_ext(jiff::tz::TimeZone::UTC, true, port))
+            }
+            Token::MheardLocalVerbose => {
+                let port = try_parse!(opt(port_num).parse_next(input));
+                Some(self.mheard_ext(local_tz(), true, port))
+            }
+            _ => None,
+        }
+    }
+
+    fn help_entries(&self) -> Vec<HelpEntry> {
+        vec![
+            HelpEntry::new("MHEARD", "Heard stations list", "Ports"),
+            HelpEntry::new("ML", "Heard stations (local time)", "Ports"),
+            HelpEntry::new("MU", "Heard stations (UTC)", "Ports"),
+            HelpEntry::new("MV", "Heard stations (verbose)", "Ports"),
+            HelpEntry::new("PORTS", "Configured ports", "Ports"),
+        ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::station;
+
+    fn test_state() -> State {
+        let id = station::Id::parse("N7LEM").unwrap();
+        State::new(id.clone(), false, id)
+    }
+
+    fn make_port_parser() -> PortParser {
+        let (shared, _cancel) = crate::apps::test_helpers::spawn_station();
+        let mheard = crate::apps::test_helpers::make_mheard();
+        PortParser::new(shared.connector.clone(), mheard)
+    }
+
+    #[tokio::test]
+    async fn ports_dispatches() {
+        let mut parser = make_port_parser();
+        let mut state = test_state();
+        let tokens = super::super::lex::lex("PORTS");
+        let result = parser.dispatch(&tokens, "PORTS", &mut state).await;
+        assert!(result.is_some());
+    }
+
+    #[tokio::test]
+    async fn mheard_dispatches() {
+        let mut parser = make_port_parser();
+        let mut state = test_state();
+        let tokens = super::super::lex::lex("MHEARD");
+        let result = parser.dispatch(&tokens, "MHEARD", &mut state).await;
+        assert!(result.is_some());
+    }
+
+    #[tokio::test]
+    async fn unknown_returns_none() {
+        let mut parser = make_port_parser();
+        let mut state = test_state();
+        let tokens = vec![Token::Ident("XYZZY".into())];
+        assert!(parser.dispatch(&tokens, "XYZZY", &mut state).await.is_none());
+    }
+
+    #[test]
+    fn help_entries_correct() {
+        let parser = make_port_parser();
+        let entries = parser.help_entries();
+        assert!(entries.iter().all(|e| e.category == "Ports"));
+        assert_eq!(entries.len(), 5);
+    }
+}

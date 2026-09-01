@@ -502,8 +502,8 @@ fn lat_lon_to_grid(lat: f64, lon: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio_util::sync::CancellationToken;
     use crate::aprs::config::Config;
+    use tokio_util::sync::CancellationToken;
 
     fn test_config() -> Config {
         Config {
@@ -519,7 +519,8 @@ mod tests {
     async fn handle_query_overview_empty() {
         let engine = Engine::new(test_config());
         let cancel = CancellationToken::new();
-        let handle = spawn(engine, Arc::new(crate::core::transport::Unattached), None, cancel.clone());
+        let handle =
+            spawn(engine, Arc::new(crate::core::transport::Unattached), None, cancel.clone());
 
         let overview = handle.query_overview().await.unwrap();
         assert!(overview.is_empty());
@@ -531,7 +532,8 @@ mod tests {
     async fn handle_query_command_data() {
         let engine = Engine::new(test_config());
         let cancel = CancellationToken::new();
-        let handle = spawn(engine, Arc::new(crate::core::transport::Unattached), None, cancel.clone());
+        let handle =
+            spawn(engine, Arc::new(crate::core::transport::Unattached), None, cancel.clone());
 
         let data = handle.query_command_data().await.unwrap();
         assert_eq!(data.station_count, 0);
@@ -545,7 +547,8 @@ mod tests {
     async fn handle_query_station_detail_not_found() {
         let engine = Engine::new(test_config());
         let cancel = CancellationToken::new();
-        let handle = spawn(engine, Arc::new(crate::core::transport::Unattached), None, cancel.clone());
+        let handle =
+            spawn(engine, Arc::new(crate::core::transport::Unattached), None, cancel.clone());
 
         let detail = handle.query_station_detail("W1AW".to_string()).await.unwrap();
         assert!(detail.is_none());
@@ -557,7 +560,8 @@ mod tests {
     async fn handle_query_data_export_empty() {
         let engine = Engine::new(test_config());
         let cancel = CancellationToken::new();
-        let handle = spawn(engine, Arc::new(crate::core::transport::Unattached), None, cancel.clone());
+        let handle =
+            spawn(engine, Arc::new(crate::core::transport::Unattached), None, cancel.clone());
 
         let data = handle.query_data_export().await.unwrap();
         assert!(data.is_empty());

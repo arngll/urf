@@ -448,10 +448,10 @@ fn truncate(s: &str, max: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jiff::SignedDuration;
-    use tempfile::TempDir;
     use crate::store::message as message_store;
     use crate::types::station;
+    use jiff::SignedDuration;
+    use tempfile::TempDir;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()

@@ -9,8 +9,8 @@
 
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, params};
 use crate::types::wp;
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::store::error::StoreError;
 

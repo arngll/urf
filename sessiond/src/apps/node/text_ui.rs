@@ -1,0 +1,827 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The ubpq-rs authors
+
+//! Node text UI: sans-IO command dispatch layer.
+//!
+//! Design: [node-mvc](/docs/design/node-mvc.md)
+//!
+//! [`TextUi`] holds decomposed handles (for sysop authentication)
+//! and a [`CommandStack`](super::command::CommandStack) of composable
+//! parsers.  The [`process_line`](TextUi::process_line) entry point
+//! parses each input line and returns `Vec<Response>` — the mode's
+//! IO loop sends each response to the user without the TextUi knowing
+//! how IO works.
+//!
+//! The winnow parser does **direct dispatch**: when it recognizes a
+//! command token it immediately calls the controller method, formats
+//! the result, and pushes responses.  No intermediate `Command` enum.
+//!
+//! This is the same pattern as [`bbs::TextUi`](crate::apps::bbs::TextUi).
+
+use winnow::combinator::opt;
+use winnow::error::{ErrMode, ParserError};
+use winnow::prelude::*;
+use winnow::token::{any, one_of};
+
+use crate::apps::command;
+use crate::types::{port, station};
+
+use tokio::sync::broadcast;
+
+use crate::core::monitor::MonitorFrame;
+use crate::core::services::forward::ForwardHandle;
+use crate::types::config::StationConfig;
+
+use super::lex::{self, Token};
+use crate::apps::session::State;
+use crate::apps::session::mode::Next;
+
+// ── ConnectTarget ───────────────────────────────────────────────────────
+
+/// Parsed target for the CONNECT command.
+///
+/// Discriminates between L2 (port-based AX.25) and NET/ROM (L4 circuit)
+/// connections at parse time, so downstream code receives typed data
+/// rather than raw strings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ConnectTarget {
+    /// NET/ROM L4 circuit connect: `C <callsign> [VIA ...]`
+    Netrom { dst: station::Id, via: Vec<station::Id> },
+    /// L2 AX.25 connect on a specific port: `C <port> <callsign> [VIA ...]`
+    L2 { port: port::Num, dst: station::Id, via: Vec<station::Id> },
+}
+
+// ── Response ─────────────────────────────────────────────────────────
+
+/// Responses produced by the node text UI for the caller to handle.
+#[derive(Debug, PartialEq)]
+pub enum Response {
+    /// Text to send to the user.
+    Output(String),
+    /// Re-display the node command prompt.
+    Prompt,
+    /// End the session (BYE / QUIT).
+    Disconnect,
+    /// Switch to another session mode.
+    Transition(Next),
+}
+
+// ── Parse infrastructure ─────────────────────────────────────────────
+
+/// Inline argument-parse error.
+#[derive(Debug, Clone)]
+pub(crate) struct ParseError {
+    message: String,
+}
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+/// Token stream type alias for winnow parsers.
+pub(crate) type Stream<'a> = &'a [Token];
+
+impl<'a> ParserError<Stream<'a>> for ParseError {
+    type Inner = Self;
+
+    fn from_input(_input: &Stream<'a>) -> Self {
+        ParseError { message: "unexpected token".into() }
+    }
+
+    fn into_inner(self) -> Result<Self::Inner, Self> {
+        Ok(self)
+    }
+}
+
+/// Creates a committed (Cut) error with the given message.
+pub(crate) fn usage(msg: impl Into<String>) -> ErrMode<ParseError> {
+    ErrMode::Cut(ParseError { message: msg.into() })
+}
+
+/// Promotes a `Backtrack` error to a `Cut` error with a custom message.
+///
+/// Existing `Cut` errors pass through unchanged, preserving their
+/// more specific context (e.g. "invalid port number: 999").
+pub(crate) fn require<T>(
+    result: ModalResult<T, ParseError>,
+    msg: &str,
+) -> ModalResult<T, ParseError> {
+    result.map_err(|e| match e {
+        ErrMode::Backtrack(_) => usage(msg),
+        cut => cut,
+    })
+}
+
+// ── Winnow primitives ───────────────────────────────────────────────
+
+/// Consumes a [`Token::Number`] and returns its `u32` value.
+pub(crate) fn number(input: &mut Stream<'_>) -> ModalResult<u32, ParseError> {
+    any.verify_map(|t: Token| match t {
+        Token::Number(n) => Some(n),
+        _ => None,
+    })
+    .parse_next(input)
+}
+
+/// Consumes a number token and validates it as a [`port::Num`].
+pub(crate) fn port_num(input: &mut Stream<'_>) -> ModalResult<port::Num, ParseError> {
+    let n = number.parse_next(input)?;
+    port::Num::try_from(n).map_err(|_| usage(format!("invalid port number: {n}")))
+}
+
+/// Consumes a number token and validates it as a `u16`.
+pub(crate) fn u16_value(input: &mut Stream<'_>) -> ModalResult<u16, ParseError> {
+    let n = number.parse_next(input)?;
+    u16::try_from(n).map_err(|_| usage(format!("value too large: {n}")))
+}
+
+/// Consumes any token that has a string representation and returns it
+/// uppercased.
+pub(crate) fn ident(input: &mut Stream<'_>) -> ModalResult<String, ParseError> {
+    any.verify_map(|t: Token| t.to_ident().map(|s| s.to_ascii_uppercase())).parse_next(input)
+}
+
+// ── Token matchers ───────────────────────────────────────────────────
+
+pub(crate) fn is_via(t: Token) -> bool {
+    t == Token::Via
+}
+pub(crate) fn is_off(t: Token) -> bool {
+    t == Token::Off
+}
+pub(crate) fn is_comma(t: Token) -> bool {
+    t == Token::Comma
+}
+
+// ── Text extraction ──────────────────────────────────────────────────
+
+/// Extract text after the first whitespace-delimited word.
+///
+/// Used for commands that take free-form text (WP, APRS, RADIO) to
+/// preserve the original casing and spacing.
+pub(crate) fn freeform_text(original: &str) -> String {
+    original
+        .split_once(|c: char| c.is_ascii_whitespace())
+        .map_or(String::new(), |(_, rest)| rest.trim().to_string())
+}
+
+// ── Inline argument parsers ──────────────────────────────────────────
+
+/// Parse a callsign token as a [`station::Id`].
+fn parse_station_id(input: &mut Stream<'_>, ctx: &str) -> ModalResult<station::Id, ParseError> {
+    let raw = ident(input).map_err(|e| match e {
+        ErrMode::Backtrack(_) => usage(format!("{ctx}: expected callsign")),
+        other => other,
+    })?;
+    station::Id::parse(&raw).map_err(|e| usage(format!("{ctx}: bad callsign '{raw}': {e}")))
+}
+
+/// Parse an optional `VIA <digi>,...` path into parsed [`station::Id`]s.
+fn parse_via(input: &mut Stream<'_>) -> ModalResult<Vec<station::Id>, ParseError> {
+    if opt(one_of(is_via)).parse_next(input)?.is_none() {
+        return Ok(vec![]);
+    }
+    let mut digis = Vec::new();
+    while !input.is_empty() {
+        if opt(one_of(is_comma)).parse_next(input)?.is_some() {
+            continue;
+        }
+        digis.push(parse_station_id(input, "CONNECT VIA")?);
+    }
+    Ok(digis)
+}
+
+/// Parse CONNECT arguments into a typed [`ConnectTarget`].
+///
+/// Syntax:
+/// - `<callsign> [VIA <digi>,...]` — NET/ROM L4 connect
+/// - `<port> <callsign> [VIA <digi>,...]` — L2 AX.25 connect
+///
+/// Discriminates by checking whether the first token is a valid port
+/// number (1–128).  If so, the second token is the destination callsign.
+pub(crate) fn parse_connect(input: &mut Stream<'_>) -> ModalResult<ConnectTarget, ParseError> {
+    // Try L2 syntax: first token is a port number.
+    if let Some(port) = opt(port_num).parse_next(input)? {
+        let dst = parse_station_id(input, "CONNECT")?;
+        let via = parse_via(input)?;
+        return Ok(ConnectTarget::L2 { port, dst, via });
+    }
+
+    // NET/ROM syntax: first token is a callsign.
+    let dst_raw = require(
+        ident(input),
+        "Usage: CONNECT <callsign> [VIA ...]\n\
+                                          Usage: CONNECT <port> <callsign> [VIA ...]\n",
+    )?;
+    let dst = station::Id::parse(&dst_raw)
+        .map_err(|e| usage(format!("CONNECT: bad callsign '{dst_raw}': {e}")))?;
+    let via = parse_via(input)?;
+    Ok(ConnectTarget::Netrom { dst, via })
+}
+
+/// Parse LISTEN arguments: `[OFF | 0 | <port>,...]`.
+pub(crate) fn parse_listen(input: &mut Stream<'_>) -> ModalResult<command::ListenArgs, ParseError> {
+    if input.is_empty() {
+        return Ok(command::ListenArgs::Show);
+    }
+
+    if opt(one_of(is_off)).parse_next(input)?.is_some() {
+        return Ok(command::ListenArgs::Off);
+    }
+
+    // LISTEN 0 (single zero means off).
+    if input.len() == 1 && *input == [Token::Number(0)] {
+        *input = &[];
+        return Ok(command::ListenArgs::Off);
+    }
+
+    let mut ports = Vec::new();
+    while !input.is_empty() {
+        if opt(one_of(is_comma)).parse_next(input)?.is_some() {
+            continue;
+        }
+        let p = port_num(input).map_err(|e| match e {
+            ErrMode::Backtrack(_) => usage("LISTEN: expected port number"),
+            other => other,
+        })?;
+        ports.push(p);
+    }
+
+    if ports.is_empty() {
+        return Ok(command::ListenArgs::Show);
+    }
+
+    Ok(command::ListenArgs::Ports(ports))
+}
+
+/// Parse PACLEN arguments: `[<value>]`.
+pub(crate) fn parse_paclen(input: &mut Stream<'_>) -> ModalResult<command::PaclenArgs, ParseError> {
+    match opt(u16_value).parse_next(input)? {
+        Some(n) => Ok(command::PaclenArgs::Set(n)),
+        None => Ok(command::PaclenArgs::Show),
+    }
+}
+
+/// Parse IDLETIME arguments: `[<value>]`.
+pub(crate) fn parse_idletime(
+    input: &mut Stream<'_>,
+) -> ModalResult<command::IdleTimeArgs, ParseError> {
+    match opt(u16_value).parse_next(input)? {
+        Some(n) => Ok(command::IdleTimeArgs::Set(n)),
+        None => Ok(command::IdleTimeArgs::Show),
+    }
+}
+
+// ── TextUi ───────────────────────────────────────────────────────
+
+/// Internal state for multi-step interactions.
+enum UiState {
+    /// Normal command dispatch.
+    Normal,
+    /// Waiting for sysop password response.
+    AwaitingSysopPassword(Vec<usize>),
+}
+
+/// Node command text UI.
+///
+/// Design: [composable-commands](/docs/design/composable-commands.md)
+///
+/// Wraps a [`CommandStack`](super::command::CommandStack) of composable
+/// parsers with decomposed handles for sysop authentication.  Each
+/// call to [`process_line`](Self::process_line) parses one line through
+/// the stack and returns `Vec<Response>` for the mode to send to IO.
+///
+/// PASSWORD is handled directly (it modifies `UiState`).  All other
+/// commands dispatch through the stack.
+pub struct TextUi {
+    /// Decomposed handles for sysop challenge/password and parser construction.
+    config: &'static StationConfig,
+    hadr: crate::store::hadr::Handle,
+    monitor_tx: broadcast::Sender<MonitorFrame>,
+    forward: Option<ForwardHandle>,
+    monitor_file_cancel:
+        std::sync::Arc<std::sync::Mutex<Option<tokio_util::sync::CancellationToken>>>,
+    stack: super::command::CommandStack,
+    ui_state: UiState,
+}
+
+impl TextUi {
+    /// Create a new text UI with decomposed handles and a command stack.
+    pub(crate) fn new(
+        config: &'static StationConfig,
+        hadr: crate::store::hadr::Handle,
+        monitor_tx: broadcast::Sender<MonitorFrame>,
+        forward: Option<ForwardHandle>,
+        stack: super::command::CommandStack,
+    ) -> Self {
+        Self {
+            config,
+            hadr,
+            monitor_tx,
+            forward,
+            monitor_file_cancel: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            stack,
+            ui_state: UiState::Normal,
+        }
+    }
+
+    /// Parse and dispatch a single command line.
+    ///
+    /// Returns a vec of responses for the mode to send to IO.
+    /// Session-local commands (LISTEN, PACLEN, IDLETIME) modify
+    /// `session` state directly.
+    pub async fn process_line(&mut self, line: &str, session: &mut State) -> Vec<Response> {
+        match &self.ui_state {
+            UiState::Normal => self.dispatch_normal(line, session).await,
+            UiState::AwaitingSysopPassword(_) => {
+                // Take the indices out of the state.
+                let UiState::AwaitingSysopPassword(indices) =
+                    std::mem::replace(&mut self.ui_state, UiState::Normal)
+                else {
+                    unreachable!()
+                };
+                self.verify_sysop(line, session, &indices)
+            }
+        }
+    }
+
+    /// Dispatch a line in normal mode.
+    async fn dispatch_normal(&mut self, line: &str, session: &mut State) -> Vec<Response> {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return vec![Response::Prompt];
+        }
+
+        let tokens = lex::lex(trimmed);
+        if tokens.is_empty() {
+            return vec![
+                Response::Output(format!("Unknown command: {trimmed}\n")),
+                Response::Prompt,
+            ];
+        }
+
+        // PASSWORD is handled directly — it modifies TextUi state
+        // (multi-step challenge/response flow).
+        if tokens[0] == Token::Password {
+            return self.handle_password();
+        }
+
+        // HELP is handled directly — it needs the full stack to
+        // collect help entries from all active parsers.
+        if matches!(tokens[0], Token::Help | Token::Question) {
+            return self.format_help();
+        }
+
+        // Dispatch through the composable command stack.
+        self.stack.dispatch(&tokens, trimmed, session).await
+    }
+
+    /// Format dynamic categorized help from all parsers in the stack.
+    fn format_help(&self) -> Vec<Response> {
+        let text = super::command::format_help(&self.stack.help_entries());
+        vec![Response::Output(text), Response::Prompt]
+    }
+
+    /// Handle the PASSWORD command (sysop challenge flow).
+    fn handle_password(&mut self) -> Vec<Response> {
+        match crate::apps::commands::sysop_challenge(&self.config.security.sysop_password) {
+            Ok(indices) => {
+                let positions: Vec<String> = indices.iter().map(|i| i.to_string()).collect();
+                let challenge = format!("{}\n", positions.join(" "));
+                self.ui_state = UiState::AwaitingSysopPassword(indices);
+                vec![Response::Output(challenge)]
+            }
+            Err(e) => vec![Response::Output(format!("{e}\n")), Response::Prompt],
+        }
+    }
+
+    // ── Sysop password ──────────────────────────────────────────
+
+    /// Verify a sysop password response.
+    ///
+    /// On success, creates the [`SysopParser`](super::sysop_parser::SysopParser)
+    /// and pushes it to the front of the command stack — this is the
+    /// structural guarantee that sysop commands are only available
+    /// after authentication.
+    fn verify_sysop(
+        &mut self,
+        line: &str,
+        session: &mut State,
+        indices: &[usize],
+    ) -> Vec<Response> {
+        let response = line.trim();
+        let verified = crate::apps::commands::verify_challenge_response(
+            &self.config.security.sysop_password,
+            indices,
+            response,
+        );
+        if verified {
+            session.set_sysop(true);
+            let sysop = super::sysop_parser::SysopParser::new(
+                self.config,
+                self.hadr.clone(),
+                self.monitor_tx.clone(),
+                self.forward.clone(),
+                self.monitor_file_cancel.clone(),
+            );
+            self.stack.push_front(Box::new(sysop));
+            vec![Response::Output("Ok\n".into()), Response::Prompt]
+        } else {
+            vec![Response::Prompt]
+        }
+    }
+}
+
+// ── Tests ────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::types::station;
+
+    fn make_ui() -> TextUi {
+        let (shared, _cancel) = crate::apps::test_helpers::spawn_station();
+        let mheard = crate::apps::test_helpers::make_mheard();
+        let sessions_view = shared.sessions.view();
+        let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
+
+        let base = super::super::base_parser::BaseParser::new(
+            shared.my_id.clone(),
+            shared.my_alias.clone(),
+            shared.config,
+            shared.monitor_log.clone(),
+            jiff::Timestamp::now(),
+            sessions_view.clone(),
+            mheard.clone(),
+        );
+
+        // Build full command stack with subsystem parsers.
+        use super::super::command::CommandStack;
+        let parsers: Vec<Box<dyn super::super::command::CommandParser>> = vec![
+            Box::new(super::super::port_parser::PortParser::new(
+                shared.connector.clone(),
+                mheard.clone(),
+            )),
+            Box::new(super::super::service_parsers::WpParser::new(
+                shared.my_id.clone(),
+                shared.wp.clone(),
+            )),
+            Box::new(super::super::service_parsers::CmsParser),
+            Box::new(base),
+        ];
+        let stack = CommandStack::new(parsers);
+
+        TextUi::new(shared.config, shared.hadr.clone(), monitor_tx, None, stack)
+    }
+
+    fn test_state() -> State {
+        State::new(
+            station::Id::parse("N7LEM").unwrap(),
+            false,
+            station::Id::parse("N7LEM").unwrap(),
+        )
+    }
+
+    #[tokio::test]
+    async fn empty_input_gives_prompt() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        let responses = ui.process_line("", &mut state).await;
+        assert_eq!(responses, vec![Response::Prompt]);
+    }
+
+    #[tokio::test]
+    async fn whitespace_input_gives_prompt() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        let responses = ui.process_line("   ", &mut state).await;
+        assert_eq!(responses, vec![Response::Prompt]);
+    }
+
+    #[tokio::test]
+    async fn bye_disconnects() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        let responses = ui.process_line("BYE", &mut state).await;
+        assert_eq!(responses, vec![Response::Disconnect]);
+    }
+
+    #[tokio::test]
+    async fn quit_disconnects() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        let responses = ui.process_line("QUIT", &mut state).await;
+        assert_eq!(responses, vec![Response::Disconnect]);
+    }
+
+    #[tokio::test]
+    async fn help_returns_categorized_output() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        let responses = ui.process_line("HELP", &mut state).await;
+        assert_eq!(responses.len(), 2);
+        let text = match &responses[0] {
+            Response::Output(s) => s.clone(),
+            other => panic!("expected Output, got {other:?}"),
+        };
+        // Categorized help should have category headers.
+        assert!(text.contains("Session:\n"), "should have Session category");
+        assert!(text.contains("Info:\n"), "should have Info category");
+        assert!(text.contains("Ports:\n"), "should have Ports category");
+        // Commands should appear under their categories.
+        assert!(text.contains("BYE"), "should list BYE");
+        assert!(text.contains("HELP"), "should list HELP");
+        assert!(text.contains("PORTS"), "should list PORTS");
+        assert_eq!(responses[1], Response::Prompt);
+    }
+
+    #[tokio::test]
+    async fn version_returns_output_and_prompt() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        let responses = ui.process_line("VERSION", &mut state).await;
+        assert_eq!(responses, vec![Response::Output("ubpq 1.0\n".into()), Response::Prompt,]);
+    }
+
+    #[tokio::test]
+    async fn unknown_command_shows_error() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        let responses = ui.process_line("XYZZY", &mut state).await;
+        assert_eq!(responses.len(), 2);
+        assert!(matches!(&responses[0], Response::Output(s) if s.contains("Unknown command")));
+        assert_eq!(responses[1], Response::Prompt);
+    }
+
+    #[tokio::test]
+    async fn chat_unknown_when_not_configured() {
+        // When chat is not configured, the ChatParser is not in the
+        // stack, so CHAT is an unknown command.
+        let mut ui = make_ui();
+        let mut state = test_state();
+        let responses = ui.process_line("CHAT", &mut state).await;
+        assert_eq!(responses.len(), 2);
+        assert!(matches!(&responses[0], Response::Output(s) if s.contains("Unknown")));
+        assert_eq!(responses[1], Response::Prompt);
+    }
+
+    #[tokio::test]
+    async fn bbs_unknown_when_not_configured() {
+        // When mail/BBS is not configured, the MailParser is not in
+        // the stack, so BBS is an unknown command.
+        let mut ui = make_ui();
+        let mut state = test_state();
+        let responses = ui.process_line("BBS", &mut state).await;
+        assert_eq!(responses.len(), 2);
+        assert!(matches!(&responses[0], Response::Output(s) if s.contains("Unknown")));
+        assert_eq!(responses[1], Response::Prompt);
+    }
+
+    #[tokio::test]
+    async fn connect_returns_transition() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        let responses = ui.process_line("C N0CALL", &mut state).await;
+        // Should have output message then transition.
+        assert_eq!(responses.len(), 2);
+        assert!(matches!(&responses[0], Response::Output(s) if s.contains("Connecting")));
+        assert!(matches!(&responses[1], Response::Transition(Next::Gateway(_))));
+    }
+
+    #[tokio::test]
+    async fn sysop_challenge_flow() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+
+        // First: PASSWORD command triggers challenge.
+        let responses = ui.process_line("PASSWORD", &mut state).await;
+        // Should return challenge output (no prompt — waiting for response).
+        assert_eq!(responses.len(), 1);
+        assert!(matches!(&responses[0], Response::Output(s) if !s.is_empty()));
+
+        // Second: send wrong password.
+        let responses = ui.process_line("WRONG", &mut state).await;
+        // Should fail silently (just prompt).
+        assert_eq!(responses, vec![Response::Prompt]);
+        assert!(!state.sysop);
+    }
+
+    #[tokio::test]
+    async fn ports_returns_output() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        let responses = ui.process_line("PORTS", &mut state).await;
+        assert_eq!(responses.len(), 2);
+        assert!(matches!(&responses[0], Response::Output(_)));
+        assert_eq!(responses[1], Response::Prompt);
+    }
+
+    #[tokio::test]
+    async fn paclen_show() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        let responses = ui.process_line("PACLEN", &mut state).await;
+        assert_eq!(responses.len(), 2);
+        assert!(matches!(&responses[0], Response::Output(s) if s.contains("Paclen")));
+        assert_eq!(responses[1], Response::Prompt);
+    }
+
+    #[tokio::test]
+    async fn paclen_set() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        let responses = ui.process_line("PACLEN 128", &mut state).await;
+        assert_eq!(responses.len(), 2);
+        assert!(matches!(&responses[0], Response::Output(_)));
+        assert_eq!(responses[1], Response::Prompt);
+        assert_eq!(state.paclen, 128);
+    }
+
+    // ── Argument parser unit tests ───────────────────────────────
+
+    fn id(s: &str) -> station::Id {
+        station::Id::parse(s).unwrap()
+    }
+
+    // ── NET/ROM connect ──────────────────────────────────────
+
+    #[test]
+    fn connect_netrom_basic() {
+        let tokens = lex::lex("C N0CALL");
+        let target = parse_connect(&mut &tokens[1..]).unwrap();
+        assert_eq!(target, ConnectTarget::Netrom { dst: id("N0CALL"), via: vec![] });
+    }
+
+    #[test]
+    fn connect_netrom_with_via() {
+        let tokens = lex::lex("C N0CALL VIA N1CALL,N2CALL");
+        let target = parse_connect(&mut &tokens[1..]).unwrap();
+        assert_eq!(
+            target,
+            ConnectTarget::Netrom { dst: id("N0CALL"), via: vec![id("N1CALL"), id("N2CALL")] }
+        );
+    }
+
+    #[test]
+    fn connect_nc_alias() {
+        let tokens = lex::lex("NC N0CALL VIA N1CALL");
+        let target = parse_connect(&mut &tokens[1..]).unwrap();
+        assert_eq!(target, ConnectTarget::Netrom { dst: id("N0CALL"), via: vec![id("N1CALL")] });
+    }
+
+    #[test]
+    fn connect_missing_callsign() {
+        let tokens = lex::lex("C");
+        assert!(parse_connect(&mut &tokens[1..]).is_err());
+    }
+
+    // ── L2 connect ───────────────────────────────────────────
+
+    #[test]
+    fn connect_l2_basic() {
+        let tokens = lex::lex("C 1 N0CALL");
+        let target = parse_connect(&mut &tokens[1..]).unwrap();
+        assert_eq!(
+            target,
+            ConnectTarget::L2 {
+                port: port::Num::try_from(1u32).unwrap(),
+                dst: id("N0CALL"),
+                via: vec![],
+            }
+        );
+    }
+
+    #[test]
+    fn connect_l2_with_via() {
+        let tokens = lex::lex("C 3 N0CALL VIA N1CALL,N2CALL");
+        let target = parse_connect(&mut &tokens[1..]).unwrap();
+        assert_eq!(
+            target,
+            ConnectTarget::L2 {
+                port: port::Num::try_from(3u32).unwrap(),
+                dst: id("N0CALL"),
+                via: vec![id("N1CALL"), id("N2CALL")],
+            }
+        );
+    }
+
+    #[test]
+    fn connect_l2_max_port() {
+        let tokens = lex::lex("C 128 N0CALL");
+        let target = parse_connect(&mut &tokens[1..]).unwrap();
+        assert_eq!(
+            target,
+            ConnectTarget::L2 {
+                port: port::Num::try_from(128u32).unwrap(),
+                dst: id("N0CALL"),
+                via: vec![],
+            }
+        );
+    }
+
+    #[test]
+    fn connect_l2_invalid_port_falls_through() {
+        // Port 200 is out of range (1-128), so port_num() fails and
+        // the parser falls through to the callsign path, which also
+        // fails because "200" is a number token, not a valid ident.
+        let tokens = lex::lex("C 200 N0CALL");
+        assert!(parse_connect(&mut &tokens[1..]).is_err());
+    }
+
+    #[test]
+    fn connect_l2_port_zero_is_error() {
+        // Port 0 is not valid — port::Num requires 1-128.
+        let tokens = lex::lex("C 0 N0CALL");
+        assert!(parse_connect(&mut &tokens[1..]).is_err());
+    }
+
+    #[test]
+    fn listen_show() {
+        let tokens = lex::lex("LISTEN");
+        assert_eq!(parse_listen(&mut &tokens[1..]).unwrap(), command::ListenArgs::Show);
+    }
+
+    #[test]
+    fn listen_off() {
+        let tokens = lex::lex("LISTEN OFF");
+        assert_eq!(parse_listen(&mut &tokens[1..]).unwrap(), command::ListenArgs::Off);
+    }
+
+    #[test]
+    fn listen_zero_is_off() {
+        let tokens = lex::lex("LISTEN 0");
+        assert_eq!(parse_listen(&mut &tokens[1..]).unwrap(), command::ListenArgs::Off);
+    }
+
+    #[test]
+    fn listen_ports() {
+        let tokens = lex::lex("LISTEN 1,3");
+        let p1 = port::Num::new(1).unwrap();
+        let p3 = port::Num::new(3).unwrap();
+        assert_eq!(
+            parse_listen(&mut &tokens[1..]).unwrap(),
+            command::ListenArgs::Ports(vec![p1, p3]),
+        );
+    }
+
+    #[test]
+    fn paclen_parse_show() {
+        let tokens = lex::lex("PACLEN");
+        assert_eq!(parse_paclen(&mut &tokens[1..]).unwrap(), command::PaclenArgs::Show);
+    }
+
+    #[test]
+    fn paclen_parse_set() {
+        let tokens = lex::lex("PACLEN 236");
+        assert_eq!(parse_paclen(&mut &tokens[1..]).unwrap(), command::PaclenArgs::Set(236));
+    }
+
+    #[test]
+    fn idletime_parse_show() {
+        let tokens = lex::lex("IDLETIME");
+        assert_eq!(parse_idletime(&mut &tokens[1..]).unwrap(), command::IdleTimeArgs::Show);
+    }
+
+    #[test]
+    fn idletime_parse_set() {
+        let tokens = lex::lex("IDLETIME 300");
+        assert_eq!(parse_idletime(&mut &tokens[1..]).unwrap(), command::IdleTimeArgs::Set(300));
+    }
+
+    #[test]
+    fn number_parses_token() {
+        let tokens = [Token::Number(42)];
+        assert_eq!(number(&mut &tokens[..]).unwrap(), 42);
+    }
+
+    #[test]
+    fn port_num_validates_range() {
+        let tokens = [Token::Number(1)];
+        assert_eq!(port_num(&mut &tokens[..]).unwrap(), port::Num::new(1).unwrap());
+
+        let bad = [Token::Number(0)];
+        assert!(port_num(&mut &bad[..]).is_err());
+    }
+
+    #[test]
+    fn ident_uppercases() {
+        let tokens = lex::lex("n0call");
+        assert_eq!(ident(&mut &tokens[..]).unwrap(), "N0CALL");
+    }
+
+    #[test]
+    fn ident_converts_keyword() {
+        let tokens = [Token::Via];
+        assert_eq!(ident(&mut &tokens[..]).unwrap(), "VIA");
+    }
+
+    #[test]
+    fn freeform_text_extracts_after_command() {
+        assert_eq!(freeform_text("WP N0CALL"), "N0CALL");
+        assert_eq!(freeform_text("RADIO FA014250000"), "FA014250000");
+        assert_eq!(freeform_text("WP"), "");
+    }
+}

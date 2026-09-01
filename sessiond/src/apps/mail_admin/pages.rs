@@ -1,0 +1,816 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The ubpq-rs authors
+// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
+
+//! HTML page generators for the mail admin interface.
+//!
+//! Each function takes a View struct with just the fields needed for display,
+//! and returns a `Markup` value rendered by maud's compile-time templates
+//! with automatic escaping.
+
+use maud::{Markup, html};
+
+use crate::apps::http::layout;
+
+/// Module-specific CSS rules for mail admin pages.
+const EXTRA_CSS: &str = r#"
+form label { display: inline-block; width: 220px; font-weight: bold; }
+form input[type="text"], form input[type="number"], form input[type="password"] {
+    width: 300px; padding: 2px 4px; font-family: monospace;
+}
+form textarea { width: 600px; font-family: monospace; padding: 4px; }
+form input[type="submit"] {
+    margin-top: 10px; padding: 4px 16px; font-family: monospace; cursor: pointer;
+}
+.field { margin: 4px 0; }
+.section { margin: 16px 0; padding: 10px; background: #e8e8e8; border: 1px solid #ccc; }
+.section h3 { margin: 0 0 8px 0; color: #444; }
+.msg-killed { color: #999; text-decoration: line-through; }
+.msg-held { color: #cc6600; }
+.btn-danger { background: #cc3333; color: white; border: none; padding: 4px 12px; cursor: pointer; }
+.btn-danger:hover { background: #aa2222; }
+"#;
+
+/// Navigation bar for mail admin pages.
+fn mail_nav(bbs_id: &str) -> Markup {
+    html! {
+        div.nav {
+            strong { (bbs_id) " Mail Admin" }
+            " | "
+            a href="/" { "Node Home" }
+            a href="/mail-admin/" { "Mail Index" }
+            a href="/mail-admin/status" { "Status" }
+            a href="/mail-admin/msgs" { "Messages" }
+            a href="/mail-admin/users" { "Users" }
+            a href="/mail-admin/fwd" { "Forwarding" }
+            a href="/mail-admin/wp" { "White Pages" }
+            a href="/mail-admin/hk" { "Housekeeping" }
+            a href="/mail-admin/welcome" { "Welcome Msg" }
+        }
+    }
+}
+
+/// Wrap body content in a mail admin HTML page.
+fn mail_page(title: &str, bbs_id: &str, body: Markup) -> Markup {
+    layout::base_page(&format!("Mail Admin: {title}"), bbs_id, mail_nav(bbs_id), EXTRA_CSS, body)
+}
+
+/// Mail admin index page.
+pub fn page_index(bbs_id: &str, msg_count: usize, user_count: usize) -> Markup {
+    let body = html! {
+        h2 { "Mail Administration" }
+        table {
+            tr { td { "BBS station::Id" } td { (bbs_id) } }
+            tr { td { "Messages" } td { (msg_count) } }
+            tr { td { "User Profiles" } td { (user_count) } }
+        }
+        h3 { "Administration" }
+        ul {
+            li { a href="/mail-admin/status" { "Status" } " — Active sessions, queue lengths" }
+            li { a href="/mail-admin/msgs" { "Messages" } " — Browse, edit, kill messages" }
+            li { a href="/mail-admin/users" { "Users" } " — User profile management" }
+            li { a href="/mail-admin/fwd" { "Forwarding" } " — Forward partner configuration" }
+            li { a href="/mail-admin/wp" { "White Pages" } " — WP record management" }
+            li { a href="/mail-admin/hk" { "Housekeeping" } " — Message lifetime settings" }
+            li { a href="/mail-admin/welcome" { "Welcome Message" } " — Edit BBS welcome text" }
+        }
+    };
+    mail_page("Index", bbs_id, body)
+}
+
+/// Status page.
+pub fn page_status(
+    bbs_id: &str,
+    msg_count: usize,
+    fwd_partner_count: usize,
+    fwd_queue_html: &str,
+) -> Markup {
+    let body = html! {
+        h2 { "Mail Status" }
+        table {
+            tr { td { "Total Messages" } td { (msg_count) } }
+            tr { td { "Forwarding Partners" } td { (fwd_partner_count) } }
+        }
+        div.section {
+            h3 { "Forwarding Queues" }
+            (maud::PreEscaped(fwd_queue_html))
+        }
+    };
+    mail_page("Status", bbs_id, body)
+}
+
+/// Message list entry.
+pub struct MsgListEntry {
+    pub id: u32,
+    pub msg_type: String,
+    pub status: String,
+    pub from: String,
+    pub to: String,
+    pub subject: String,
+    pub size: usize,
+    pub created: String,
+    pub is_killed: bool,
+    pub is_held: bool,
+}
+
+/// Message list page.
+pub fn page_msg_list(
+    bbs_id: &str,
+    messages: &[MsgListEntry],
+    total: usize,
+    page_num: usize,
+    page_size: usize,
+    filter: &str,
+) -> Markup {
+    let total_pages = total.div_ceil(page_size);
+    let body = html! {
+        h2 { "Messages (" (total) ")" }
+        form method="get" action="/mail-admin/msgs" {
+            label { "Filter (FROM/TO/BID):" }
+            input type="text" name="filter" value=(filter);
+            input type="submit" value="Filter";
+            " " a href="/mail-admin/msgs" { "Clear" }
+        }
+        @if total_pages > 1 {
+            p {
+                @if page_num > 1 {
+                    a href=(format!("/mail-admin/msgs?page={}&filter={}", page_num - 1, filter)) { "Prev" }
+                    " "
+                }
+                "Page " (page_num) " of " (total_pages) " "
+                @if page_num < total_pages {
+                    a href=(format!("/mail-admin/msgs?page={}&filter={}", page_num + 1, filter)) { "Next" }
+                }
+            }
+        }
+        table {
+            tr { th { "ID" } th { "Type" } th { "Status" } th { "From" } th { "To" } th { "Subject" } th { "Size" } th { "Created" } }
+            @if messages.is_empty() {
+                tr { td colspan="8" { "(no messages)" } }
+            } @else {
+                @for m in messages {
+                    @let class = if m.is_killed { "msg-killed" } else if m.is_held { "msg-held" } else { "" };
+                    tr class=(class) {
+                        td { a href=(format!("/mail-admin/msg/{}", m.id)) { (m.id) } }
+                        td { (m.msg_type) }
+                        td { (m.status) }
+                        td { (m.from) }
+                        td { (m.to) }
+                        td { (m.subject) }
+                        td { (m.size) }
+                        td { (m.created) }
+                    }
+                }
+            }
+        }
+        @if total_pages > 1 {
+            p {
+                @if page_num > 1 {
+                    a href=(format!("/mail-admin/msgs?page={}&filter={}", page_num - 1, filter)) { "Prev" }
+                    " "
+                }
+                "Page " (page_num) " of " (total_pages) " "
+                @if page_num < total_pages {
+                    a href=(format!("/mail-admin/msgs?page={}&filter={}", page_num + 1, filter)) { "Next" }
+                }
+            }
+        }
+    };
+    mail_page("Messages", bbs_id, body)
+}
+
+/// Message detail.
+pub struct MsgDetail {
+    pub id: u32,
+    pub msg_type: String,
+    pub status: String,
+    pub from: String,
+    pub to: String,
+    pub at: String,
+    pub bid: String,
+    pub subject: String,
+    pub size: usize,
+    pub created: String,
+    pub body: String,
+    pub attachments: Vec<(usize, String, usize)>,
+}
+
+/// Message detail page.
+pub fn page_msg_detail(bbs_id: &str, msg: &MsgDetail) -> Markup {
+    let body = html! {
+        h2 { "Message " (msg.id) }
+        table {
+            tr { td { "ID" } td { (msg.id) } }
+            tr { td { "Type" } td { (msg.msg_type) } }
+            tr { td { "Status" } td { (msg.status) } }
+            tr { td { "From" } td { (msg.from) } }
+            tr { td { "To" } td { (msg.to) } }
+            tr { td { "@" } td { (msg.at) } }
+            tr { td { "BID" } td { (msg.bid) } }
+            tr { td { "Subject" } td { (msg.subject) } }
+            tr { td { "Size" } td { (msg.size) } }
+            tr { td { "Created" } td { (msg.created) } }
+        }
+        div.section {
+            h3 { "Body" }
+            pre { (msg.body) }
+        }
+        @if !msg.attachments.is_empty() {
+            h3 { "Attachments" }
+            ul {
+                @for (idx, name, size) in &msg.attachments {
+                    li {
+                        a href=(format!("/mail-admin/msg/{}/attachment/{}", msg.id, idx)) { (name) }
+                        " (" (size) " bytes)"
+                    }
+                }
+            }
+        }
+        form method="post" action=(format!("/mail-admin/msg/{}/action", msg.id)) style="display:inline" {
+            input type="hidden" name="action" value="kill";
+            input type="submit" class="btn-danger" value="Kill Message";
+        }
+        " "
+        form method="post" action=(format!("/mail-admin/msg/{}/action", msg.id)) style="display:inline" {
+            input type="hidden" name="action" value="hold";
+            input type="submit" value="Hold";
+        }
+        " "
+        form method="post" action=(format!("/mail-admin/msg/{}/action", msg.id)) style="display:inline" {
+            input type="hidden" name="action" value="unhold";
+            input type="submit" value="Unhold";
+        }
+        " "
+        a href=(format!("/mail-admin/msg/{}/download", msg.id)) { "Download as Text" }
+        p { a href="/mail-admin/msgs" { "Back to Messages" } }
+    };
+    mail_page("Message Detail", bbs_id, body)
+}
+
+/// User list entry.
+pub struct UserListEntry {
+    pub call: String,
+    pub name: String,
+    pub homebbs: String,
+    pub flags: String,
+    pub last_connected: String,
+}
+
+/// User list page.
+pub fn page_user_list(bbs_id: &str, users: &[UserListEntry]) -> Markup {
+    let body = html! {
+        h2 { "Users (" (users.len()) ")" }
+        table {
+            tr { th { "station::Id" } th { "Name" } th { "HomeBBS" } th { "Flags" } th { "Last Connected" } }
+            @if users.is_empty() {
+                tr { td colspan="5" { "(no users)" } }
+            } @else {
+                @for u in users {
+                    tr {
+                        td { a href=(format!("/mail-admin/user/{}", u.call)) { (u.call) } }
+                        td { (u.name) }
+                        td { (u.homebbs) }
+                        td { (u.flags) }
+                        td { (u.last_connected) }
+                    }
+                }
+            }
+        }
+    };
+    mail_page("Users", bbs_id, body)
+}
+
+/// User detail.
+pub struct UserDetail {
+    pub call: String,
+    pub name: String,
+    pub homebbs: String,
+    pub qth: String,
+    pub zip: String,
+    pub page_len: u16,
+    pub flags: String,
+    pub is_sysop: bool,
+    pub is_bbs: bool,
+    pub is_expert: bool,
+    pub is_excluded: bool,
+    pub is_hold_mail: bool,
+    pub is_rms_poll: bool,
+    pub last_connected: String,
+    pub last_listed: u32,
+}
+
+/// User detail/edit page.
+pub fn page_user_detail(bbs_id: &str, user: &UserDetail) -> Markup {
+    let body = html! {
+        h2 { "User: " (user.call) }
+        form method="post" action=(format!("/mail-admin/user/{}", user.call)) {
+            div.section {
+                h3 { "Profile" }
+                div.field { label { "station::Id:" } (user.call) " (read only)" }
+                div.field { label { "Name:" } input type="text" name="name" value=(user.name); }
+                div.field { label { "Home BBS:" } input type="text" name="homebbs" value=(user.homebbs); }
+                div.field { label { "QTH:" } input type="text" name="qth" value=(user.qth); }
+                div.field { label { "ZIP:" } input type="text" name="zip" value=(user.zip); }
+                div.field { label { "Page Length:" } input type="number" name="page_len" value=(user.page_len); }
+                div.field { label { "Last Listed:" } input type="number" name="last_listed" value=(user.last_listed); }
+            }
+            div.section {
+                h3 { "Flags" }
+                div.field { label { "Sysop:" } input type="checkbox" name="sysop" value="1" checked[user.is_sysop]; }
+                div.field { label { "BBS:" } input type="checkbox" name="bbs" value="1" checked[user.is_bbs]; }
+                div.field { label { "Expert:" } input type="checkbox" name="expert" value="1" checked[user.is_expert]; }
+                div.field { label { "Excluded:" } input type="checkbox" name="excluded" value="1" checked[user.is_excluded]; }
+                div.field { label { "Hold Mail:" } input type="checkbox" name="hold_mail" value="1" checked[user.is_hold_mail]; }
+                div.field { label { "RMS Poll:" } input type="checkbox" name="rms_poll" value="1" checked[user.is_rms_poll]; }
+            }
+            div.section {
+                h3 { "Password" }
+                div.field { label { "New Password:" } input type="password" name="password"; }
+                p { "(Leave blank to keep current password)" }
+            }
+            input type="submit" value="Save User";
+        }
+        p { "Last Connected: " (user.last_connected) }
+        p { a href="/mail-admin/users" { "Back to Users" } }
+    };
+    mail_page("User Detail", bbs_id, body)
+}
+
+/// Forwarding partner list entry.
+pub struct FwdPartnerEntry {
+    pub call: String,
+    pub queue_len: usize,
+    pub interval: u32,
+    pub enabled: bool,
+}
+
+/// Forwarding overview page.
+pub fn page_fwd_list(bbs_id: &str, partners: &[FwdPartnerEntry]) -> Markup {
+    let body = html! {
+        h2 { "Forwarding Partners (" (partners.len()) ")" }
+        table {
+            tr { th { "station::Id" } th { "Queue" } th { "Interval" } th { "Enabled" } }
+            @if partners.is_empty() {
+                tr { td colspan="4" { "(no forwarding partners)" } }
+            } @else {
+                @for p in partners {
+                    tr {
+                        td { a href=(format!("/mail-admin/fwd/{}", p.call)) { (p.call) } }
+                        td { (p.queue_len) }
+                        td { (p.interval) "s" }
+                        td { @if p.enabled { "Yes" } @else { "No" } }
+                    }
+                }
+            }
+        }
+    };
+    mail_page("Forwarding", bbs_id, body)
+}
+
+/// Forwarding partner detail.
+pub struct FwdPartnerDetail {
+    pub call: String,
+    pub to_calls: String,
+    pub at_calls: String,
+    pub ha_patterns: String,
+    pub fwd_interval: u32,
+    pub max_block_size: usize,
+    pub allow_b1: bool,
+    pub reverse: bool,
+    pub personal_only: bool,
+    pub connect_script: String,
+    pub queue_len: usize,
+}
+
+/// Forwarding partner detail page.
+pub fn page_fwd_detail(bbs_id: &str, p: &FwdPartnerDetail) -> Markup {
+    let body = html! {
+        h2 { "Forward Partner: " (p.call) }
+        form method="post" action=(format!("/mail-admin/fwd/{}", p.call)) {
+            div.section {
+                h3 { "Routing" }
+                div.field { label { "TO Calls:" } input type="text" name="to_calls" value=(p.to_calls); }
+                div.field { label { "AT Calls:" } input type="text" name="at_calls" value=(p.at_calls); }
+                div.field { label { "HA Patterns:" } input type="text" name="ha_patterns" value=(p.ha_patterns); }
+            }
+            div.section {
+                h3 { "Settings" }
+                div.field { label { "Interval (seconds):" } input type="number" name="fwd_interval" value=(p.fwd_interval); }
+                div.field { label { "Max Block Size:" } input type="number" name="max_block_size" value=(p.max_block_size); }
+                div.field { label { "Allow B1 (LZH):" } input type="checkbox" name="allow_b1" value="1" checked[p.allow_b1]; }
+                div.field { label { "Reverse Forward:" } input type="checkbox" name="reverse" value="1" checked[p.reverse]; }
+                div.field { label { "Personal Only:" } input type="checkbox" name="personal_only" value="1" checked[p.personal_only]; }
+            }
+            div.section {
+                h3 { "Connect Script" }
+                textarea name="connect_script" rows="6" cols="60" { (p.connect_script) }
+            }
+            input type="submit" value="Save Forward Config";
+        }
+        p { "Queue Length: " (p.queue_len) }
+        p { a href="/mail-admin/fwd" { "Back to Forwarding" } }
+    };
+    mail_page("Forward Detail", bbs_id, body)
+}
+
+/// White Pages list entry.
+pub struct WpListEntry {
+    pub call: String,
+    pub wp_type: String,
+    pub homebbs: String,
+    pub name: String,
+    pub qth: String,
+    pub seen_count: u16,
+}
+
+/// White Pages management page.
+pub fn page_wp_list(bbs_id: &str, records: &[WpListEntry]) -> Markup {
+    let body = html! {
+        h2 { "White Pages (" (records.len()) ")" }
+        table {
+            tr { th { "station::Id" } th { "Type" } th { "HomeBBS" } th { "Name" } th { "QTH" } th { "Seen" } }
+            @if records.is_empty() {
+                tr { td colspan="6" { "(no records)" } }
+            } @else {
+                @for r in records {
+                    tr {
+                        td { a href=(format!("/mail-admin/wp/{}", r.call)) { (r.call) } }
+                        td { (r.wp_type) }
+                        td { (r.homebbs) }
+                        td { (r.name) }
+                        td { (r.qth) }
+                        td { (r.seen_count) }
+                    }
+                }
+            }
+        }
+    };
+    mail_page("White Pages", bbs_id, body)
+}
+
+/// WP detail.
+pub struct WpDetail {
+    pub call: String,
+    pub wp_type: String,
+    pub first_homebbs: String,
+    pub second_homebbs: String,
+    pub name: String,
+    pub first_qth: String,
+    pub second_qth: String,
+    pub first_zip: String,
+    pub second_zip: String,
+    pub seen_count: u16,
+    pub last_modified: String,
+    pub last_seen: String,
+}
+
+/// WP detail page.
+pub fn page_wp_detail(bbs_id: &str, wp: &WpDetail) -> Markup {
+    let body = html! {
+        h2 { "WP: " (wp.call) }
+        table {
+            tr { td { "station::Id" } td { (wp.call) } }
+            tr { td { "Type" } td { (wp.wp_type) } }
+            tr { td { "Name" } td { (wp.name) } }
+            tr { td { "Primary HomeBBS" } td { (wp.first_homebbs) } }
+            tr { td { "Secondary HomeBBS" } td { (wp.second_homebbs) } }
+            tr { td { "Primary QTH" } td { (wp.first_qth) } }
+            tr { td { "Secondary QTH" } td { (wp.second_qth) } }
+            tr { td { "Primary ZIP" } td { (wp.first_zip) } }
+            tr { td { "Secondary ZIP" } td { (wp.second_zip) } }
+            tr { td { "Seen Count" } td { (wp.seen_count) } }
+            tr { td { "Last Modified" } td { (wp.last_modified) } }
+            tr { td { "Last Seen" } td { (wp.last_seen) } }
+        }
+        p { a href="/mail-admin/wp" { "Back to White Pages" } }
+    };
+    mail_page("WP Detail", bbs_id, body)
+}
+
+/// Housekeeping config.
+pub struct HkConfig {
+    pub personal_read: u64,
+    pub personal_unread: u64,
+    pub personal_fwd: u64,
+    pub personal_not_fwd: u64,
+    pub bulletin_fwd: u64,
+    pub bulletin_not_fwd: u64,
+    pub traffic_delivered: u64,
+    pub traffic_fwd: u64,
+    pub traffic_unfwd: u64,
+    pub bid_lifetime: u64,
+    pub maint_interval: Option<std::time::Duration>,
+}
+
+/// Housekeeping config page.
+pub fn page_housekeeping(bbs_id: &str, hk: &HkConfig) -> Markup {
+    let body = html! {
+        h2 { "Housekeeping Configuration" }
+        form method="post" action="/mail-admin/hk" {
+            div.section {
+                h3 { "Personal Message Lifetimes (days)" }
+                div.field { label { "Read:" } input type="number" name="pr" value=(hk.personal_read); }
+                div.field { label { "Unread:" } input type="number" name="pur" value=(hk.personal_unread); }
+                div.field { label { "Forwarded:" } input type="number" name="pf" value=(hk.personal_fwd); }
+                div.field { label { "Not Forwarded:" } input type="number" name="pnf" value=(hk.personal_not_fwd); }
+            }
+            div.section {
+                h3 { "Bulletin Lifetimes (days)" }
+                div.field { label { "Forwarded:" } input type="number" name="bf" value=(hk.bulletin_fwd); }
+                div.field { label { "Not Forwarded:" } input type="number" name="bnf" value=(hk.bulletin_not_fwd); }
+            }
+            div.section {
+                h3 { "NTS Traffic Lifetimes (days)" }
+                div.field { label { "Delivered:" } input type="number" name="td" value=(hk.traffic_delivered); }
+                div.field { label { "Forwarded:" } input type="number" name="tf" value=(hk.traffic_fwd); }
+                div.field { label { "Unforwarded:" } input type="number" name="tu" value=(hk.traffic_unfwd); }
+            }
+            div.section {
+                h3 { "Other" }
+                div.field { label { "BID Lifetime (days):" } input type="number" name="bid" value=(hk.bid_lifetime); }
+                div.field { label { "Maint Interval:" }
+                    @if let Some(d) = hk.maint_interval {
+                        span { (crate::apps::format::format_duration(d)) }
+                    } @else {
+                        span { "(disabled)" }
+                    }
+                }
+            }
+            input type="submit" value="Save Housekeeping";
+        }
+    };
+    mail_page("Housekeeping", bbs_id, body)
+}
+
+/// Welcome message editor page.
+pub fn page_welcome(bbs_id: &str, welcome_text: &str) -> Markup {
+    let body = html! {
+        h2 { "Welcome Message" }
+        form method="post" action="/mail-admin/welcome" {
+            textarea name="welcome" rows="12" cols="80" { (welcome_text) }
+            br;
+            input type="submit" value="Save Welcome Message";
+        }
+    };
+    mail_page("Welcome", bbs_id, body)
+}
+
+/// Confirmation page after saving.
+pub fn page_saved(section: &str, bbs_id: &str) -> Markup {
+    let body = html! {
+        h2 { "Saved" }
+        p { (section) " has been saved." }
+        p { a href="/mail-admin/" { "Back to Mail Admin" } }
+    };
+    mail_page("Saved", bbs_id, body)
+}
+
+/// 403 Forbidden page.
+pub fn page_forbidden(bbs_id: &str) -> Markup {
+    let body = html! {
+        h2 { "403 Forbidden" }
+        p { "Sysop authentication is required to access mail administration." }
+        p { "Use HTTP Basic auth with the sysop password." }
+    };
+    mail_page("Forbidden", bbs_id, body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_page_contains_counts() {
+        let html = page_index("N7LEM-1", 42, 10).into_string();
+        assert!(html.contains("42"));
+        assert!(html.contains("10"));
+        assert!(html.contains("N7LEM-1"));
+    }
+
+    #[test]
+    fn msg_list_page_empty() {
+        let html = page_msg_list("N7LEM", &[], 0, 1, 50, "").into_string();
+        assert!(html.contains("(no messages)"));
+    }
+
+    #[test]
+    fn msg_list_page_with_entries() {
+        let entries = vec![MsgListEntry {
+            id: 123,
+            msg_type: "P".into(),
+            status: "N".into(),
+            from: "N7LEM".into(),
+            to: "W1AW".into(),
+            subject: "Test subject".into(),
+            size: 256,
+            created: "2024-01-01".into(),
+            is_killed: false,
+            is_held: false,
+        }];
+        let html = page_msg_list("N7LEM", &entries, 1, 1, 50, "").into_string();
+        assert!(html.contains("123"));
+        assert!(html.contains("Test subject"));
+        assert!(html.contains("/mail-admin/msg/123"));
+    }
+
+    #[test]
+    fn msg_detail_page_has_actions() {
+        let msg = MsgDetail {
+            id: 42,
+            msg_type: "P".into(),
+            status: "N".into(),
+            from: "N7LEM".into(),
+            to: "W1AW".into(),
+            at: "NOAM".into(),
+            bid: "".into(),
+            subject: "Hello".into(),
+            size: 100,
+            created: "2024-01-01".into(),
+            body: "Message body here".into(),
+            attachments: vec![],
+        };
+        let html = page_msg_detail("N7LEM", &msg).into_string();
+        assert!(html.contains("Kill Message"));
+        assert!(html.contains("Hold"));
+        assert!(html.contains("Unhold"));
+        assert!(html.contains("Message body here"));
+    }
+
+    #[test]
+    fn user_list_page() {
+        let users = vec![UserListEntry {
+            call: "W1AW".into(),
+            name: "ARRL HQ".into(),
+            homebbs: "W1AW.CT.USA.NOAM".into(),
+            flags: "BBS".into(),
+            last_connected: "2024-01-01".into(),
+        }];
+        let html = page_user_list("N7LEM", &users).into_string();
+        assert!(html.contains("W1AW"));
+        assert!(html.contains("ARRL HQ"));
+        assert!(html.contains("/mail-admin/user/W1AW"));
+    }
+
+    #[test]
+    fn user_detail_page_has_flags() {
+        let user = UserDetail {
+            call: "N7LEM".into(),
+            name: "John".into(),
+            homebbs: "N7LEM.OR.USA.NOAM".into(),
+            qth: "Portland".into(),
+            zip: "97201".into(),
+            page_len: 20,
+            flags: "SYSOP".into(),
+            is_sysop: true,
+            is_bbs: false,
+            is_expert: true,
+            is_excluded: false,
+            is_hold_mail: false,
+            is_rms_poll: false,
+            last_connected: "2024-01-15".into(),
+            last_listed: 100,
+        };
+        let html = page_user_detail("N7LEM", &user).into_string();
+        assert!(html.contains("checked")); // sysop checked
+        assert!(html.contains("Portland"));
+        assert!(html.contains("97201"));
+    }
+
+    #[test]
+    fn fwd_list_page() {
+        let partners = vec![FwdPartnerEntry {
+            call: "W1AW".into(),
+            queue_len: 5,
+            interval: 3600,
+            enabled: true,
+        }];
+        let html = page_fwd_list("N7LEM", &partners).into_string();
+        assert!(html.contains("W1AW"));
+        assert!(html.contains("3600s"));
+        assert!(html.contains("5"));
+    }
+
+    #[test]
+    fn housekeeping_page_has_all_fields() {
+        let hk = HkConfig {
+            personal_read: 30,
+            personal_unread: 30,
+            personal_fwd: 30,
+            personal_not_fwd: 30,
+            bulletin_fwd: 7,
+            bulletin_not_fwd: 14,
+            traffic_delivered: 3,
+            traffic_fwd: 7,
+            traffic_unfwd: 14,
+            bid_lifetime: 60,
+            maint_interval: Some(std::time::Duration::from_secs(24 * 3600)),
+        };
+        let html = page_housekeeping("N7LEM", &hk).into_string();
+        assert!(html.contains("30")); // personal
+        assert!(html.contains("60")); // bid
+        assert!(html.contains("1d")); // maint: 24h = 1d
+        assert!(html.contains("Housekeeping"));
+    }
+
+    #[test]
+    fn housekeeping_page_maint_enabled() {
+        let hk = HkConfig {
+            personal_read: 0,
+            personal_unread: 0,
+            personal_fwd: 0,
+            personal_not_fwd: 0,
+            bulletin_fwd: 0,
+            bulletin_not_fwd: 0,
+            traffic_delivered: 0,
+            traffic_fwd: 0,
+            traffic_unfwd: 0,
+            bid_lifetime: 0,
+            maint_interval: Some(std::time::Duration::from_secs(5400)),
+        };
+        let html = page_housekeeping("N7LEM", &hk).into_string();
+        assert!(html.contains("1h 30m"));
+    }
+
+    #[test]
+    fn housekeeping_page_maint_disabled() {
+        let hk = HkConfig {
+            personal_read: 0,
+            personal_unread: 0,
+            personal_fwd: 0,
+            personal_not_fwd: 0,
+            bulletin_fwd: 0,
+            bulletin_not_fwd: 0,
+            traffic_delivered: 0,
+            traffic_fwd: 0,
+            traffic_unfwd: 0,
+            bid_lifetime: 0,
+            maint_interval: None,
+        };
+        let html = page_housekeeping("N7LEM", &hk).into_string();
+        assert!(html.contains("(disabled)"));
+    }
+
+    #[test]
+    fn welcome_page() {
+        let html = page_welcome("N7LEM", "Hello & welcome!").into_string();
+        assert!(html.contains("Hello &amp; welcome!"));
+        assert!(html.contains("Save Welcome Message"));
+    }
+
+    #[test]
+    fn wp_list_page() {
+        let records = vec![WpListEntry {
+            call: "VK2DOT".into(),
+            wp_type: "User".into(),
+            homebbs: "VK2RZA.NSW.AUS.OC".into(),
+            name: "Dave".into(),
+            qth: "Sydney".into(),
+            seen_count: 3,
+        }];
+        let html = page_wp_list("N7LEM", &records).into_string();
+        assert!(html.contains("VK2DOT"));
+        assert!(html.contains("Sydney"));
+        assert!(html.contains("/mail-admin/wp/VK2DOT"));
+    }
+
+    #[test]
+    fn msg_detail_with_attachments() {
+        let msg = MsgDetail {
+            id: 10,
+            msg_type: "P".into(),
+            status: "N".into(),
+            from: "N7LEM".into(),
+            to: "W1AW".into(),
+            at: "".into(),
+            bid: "".into(),
+            subject: "File".into(),
+            size: 500,
+            created: "2024-01-01".into(),
+            body: "See attached".into(),
+            attachments: vec![(0, "doc.txt".into(), 1024)],
+        };
+        let html = page_msg_detail("N7LEM", &msg).into_string();
+        assert!(html.contains("doc.txt"));
+        assert!(html.contains("1024 bytes"));
+        assert!(html.contains("/mail-admin/msg/10/attachment/0"));
+    }
+
+    #[test]
+    fn nav_bar_has_all_links() {
+        let html = page_index("N7LEM", 0, 0).into_string();
+        assert!(html.contains("/mail-admin/status"));
+        assert!(html.contains("/mail-admin/msgs"));
+        assert!(html.contains("/mail-admin/users"));
+        assert!(html.contains("/mail-admin/fwd"));
+        assert!(html.contains("/mail-admin/wp"));
+        assert!(html.contains("/mail-admin/hk"));
+        assert!(html.contains("/mail-admin/welcome"));
+    }
+
+    #[test]
+    fn xss_protection() {
+        let html = page_welcome("N7LEM<script>", "alert(1)").into_string();
+        assert!(html.contains("N7LEM&lt;script&gt;"));
+        assert!(!html.contains("<script>"));
+    }
+}

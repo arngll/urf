@@ -229,11 +229,11 @@ fn route_bulletin(msg: &message::Header, partners: &[ForwardRemoteConfig]) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jiff::Timestamp;
     use crate::store::profile::Store as _;
     use crate::store::wp::Store as _;
     use crate::types::message;
     use crate::types::station;
+    use jiff::Timestamp;
 
     fn make_header(msg_type: message::Type, from: &str, to: &str, at: &str) -> message::Header {
         message::Header {
@@ -475,8 +475,8 @@ mod tests {
 
     #[test]
     fn wp_lookup_fills_empty_at() {
-        use tempfile::TempDir;
         use crate::types::wp;
+        use tempfile::TempDir;
 
         let dir = TempDir::new().unwrap();
         let wp = make_wp_store(&dir, true);
@@ -502,8 +502,8 @@ mod tests {
 
     #[test]
     fn wp_lookup_not_used_when_at_present() {
-        use tempfile::TempDir;
         use crate::types::wp;
+        use tempfile::TempDir;
 
         let dir = TempDir::new().unwrap();
         let wp = make_wp_store(&dir, true);
@@ -542,8 +542,8 @@ mod tests {
 
     #[test]
     fn wp_lookup_with_ha_patterns() {
-        use tempfile::TempDir;
         use crate::types::wp;
+        use tempfile::TempDir;
 
         let dir = TempDir::new().unwrap();
         let wp = make_wp_store(&dir, true);
@@ -566,8 +566,8 @@ mod tests {
 
     #[test]
     fn wp_lookup_traffic_routes_like_personal() {
-        use tempfile::TempDir;
         use crate::types::wp;
+        use tempfile::TempDir;
 
         let dir = TempDir::new().unwrap();
         let wp = make_wp_store(&dir, true);
@@ -624,8 +624,8 @@ mod tests {
 
     #[test]
     fn profile_homebbs_takes_priority_over_wp() {
-        use tempfile::TempDir;
         use crate::types::wp;
+        use tempfile::TempDir;
 
         let dir = TempDir::new().unwrap();
 
@@ -657,8 +657,8 @@ mod tests {
 
     #[test]
     fn profile_homebbs_falls_back_to_wp() {
-        use tempfile::TempDir;
         use crate::types::wp;
+        use tempfile::TempDir;
 
         let dir = TempDir::new().unwrap();
 

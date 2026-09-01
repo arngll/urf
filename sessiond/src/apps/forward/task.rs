@@ -1,0 +1,510 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The ubpq-rs authors
+
+//! Forward engine task — owns the ForwardEngine and runs its timer loop.
+//!
+//! The forward task is a long-lived service that:
+//! - Periodically ticks the forward engine timer, initiating outgoing
+//!   forward sessions when remotes are ready.
+//! - Receives forwarded messages from remote stations (via
+//!   [`ForwardCommand::ReceiveMessage`]).
+//! - Runs housekeeping (message expiry, BID cleanup).
+//! - Answers queries from the web admin and BBS commands.
+//!
+//! All interaction goes through [`ForwardHandle`], which wraps the
+//! command channel.
+//!
+//! This module lives in the apps crate so that [`spawn_outgoing_session`]
+//! can directly spawn [`super::run_forward_session`] without callback
+//! indirection — apps can see both core (L4 mux, station handle) and
+//! mail (ForwardEngine, ForwardSession).
+
+use jiff::Timestamp;
+use tokio::sync::mpsc;
+use tokio::time::Duration;
+use tokio_util::sync::CancellationToken;
+
+use std::sync::Arc;
+
+use crate::core::services::forward::{FORWARD_CMD_CAPACITY, ForwardCommand, ForwardHandle};
+use crate::core::transport::Connector;
+use crate::mail::{ForwardEngine, HousekeepingConfig};
+use crate::store::wp::Store as _;
+use crate::store::{message as message_store, profile, wp};
+use crate::types::{message, station};
+
+/// Spawn the forward engine task.  Returns a handle for sending commands.
+///
+/// The task owns the `ForwardEngine`, runs a 60-second timer tick
+/// internally, and processes commands from the handle.  Forward
+/// sessions are spawned as sub-tasks when remotes become ready.
+/// Housekeeping (message expiry, BID cleanup) runs periodically at
+/// `maint_interval` (zero disables periodic housekeeping; it can
+/// still be triggered via [`ForwardCommand::RunHousekeeping`]).
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_forward_task(
+    engine: ForwardEngine,
+    hk_config: HousekeepingConfig,
+    messages: message_store::Handle,
+    profiles: profile::Handle,
+    wp: wp::Handle,
+    maint_interval: Option<Duration>,
+    connector: Arc<dyn Connector>,
+    my_id: station::Id,
+    cancel: CancellationToken,
+) -> ForwardHandle {
+    let (tx, rx) = mpsc::channel(FORWARD_CMD_CAPACITY);
+    let fwd_handle = ForwardHandle::new(tx);
+    tokio::spawn(run_forward_task(
+        engine,
+        hk_config,
+        messages,
+        profiles,
+        wp,
+        maint_interval,
+        connector,
+        my_id,
+        fwd_handle.clone(),
+        rx,
+        cancel,
+    ));
+    fwd_handle
+}
+
+/// The forward task main loop.
+#[allow(clippy::too_many_arguments)]
+async fn run_forward_task(
+    mut engine: ForwardEngine,
+    hk_config: HousekeepingConfig,
+    messages: message_store::Handle,
+    profiles: profile::Handle,
+    wp: wp::Handle,
+    maint_interval: Option<Duration>,
+    connector: Arc<dyn Connector>,
+    my_id: station::Id,
+    fwd_handle: ForwardHandle,
+    mut rx: mpsc::Receiver<ForwardCommand>,
+    cancel: CancellationToken,
+) {
+    let mut tick = tokio::time::interval(Duration::from_secs(60));
+    tick.tick().await; // consume initial immediate tick
+
+    // Housekeeping timer: periodic maintenance, disabled when `None`.
+    let mut maint_tick = maint_interval.map(tokio::time::interval);
+    if let Some(ref mut iv) = maint_tick {
+        iv.tick().await; // consume initial immediate tick
+    }
+
+    loop {
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => break,
+            Some(cmd) = rx.recv() => {
+                process_command(&mut engine, &hk_config, &messages, &profiles, &wp, cmd);
+            }
+            _ = async { maint_tick.as_mut().unwrap().tick().await },
+                if maint_tick.is_some() => {
+                let result = engine.run_housekeeping(
+                    &messages,
+                    &hk_config,
+                    Timestamp::now(),
+                );
+                if result.expired > 0 || result.purged > 0 || result.bids_removed > 0 {
+                    log::info!("Housekeeping: {result}");
+                }
+            }
+            _ = tick.tick() => {
+                if engine.remote_count() > 0 {
+                    let ready = engine.timer_tick(60);
+                    for remote in ready {
+                        spawn_outgoing_session(
+                            &engine,
+                            &messages,
+                            &connector,
+                            &my_id,
+                            &fwd_handle,
+                            &remote,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    log::info!("Forward task shutting down");
+}
+
+/// Process a single forward command.
+fn process_command(
+    engine: &mut ForwardEngine,
+    hk_config: &HousekeepingConfig,
+    messages: &message_store::Handle,
+    profiles: &profile::Handle,
+    wp: &wp::Handle,
+    cmd: ForwardCommand,
+) {
+    match cmd {
+        ForwardCommand::ReceiveMessage {
+            msg_type,
+            from,
+            to,
+            at_bbs,
+            bid,
+            subject,
+            body,
+            attachments,
+            reply,
+        } => {
+            let result = engine.receive_message(
+                msg_type,
+                &from,
+                &to,
+                &at_bbs,
+                &bid,
+                &subject,
+                &body,
+                &attachments,
+                messages,
+            );
+            if let Ok(msg_id) = &result {
+                update_wp_from_message(wp, &from, &to, &body);
+                route_new_message(engine, messages, profiles, wp, *msg_id);
+            }
+            let _ = reply.send(result);
+        }
+        ForwardCommand::ConfirmSent { msg_id, remote } => {
+            if let Err(e) = messages.confirm_sent(msg_id, &remote) {
+                log::error!("confirm_sent({msg_id}, {remote}): {e}");
+            }
+        }
+        ForwardCommand::RunHousekeeping { reply } => {
+            let now = Timestamp::now();
+            let result = engine.run_housekeeping(messages, hk_config, now);
+            let _ = reply.send(result.to_string());
+        }
+        ForwardCommand::QueryRemoteCount { reply } => {
+            let _ = reply.send(engine.remote_count());
+        }
+        ForwardCommand::QueryRemotes { reply } => {
+            let remotes: Vec<_> = engine
+                .remote_ids()
+                .filter_map(|id| engine.remote_config(id).map(|cfg| (id.clone(), cfg.clone())))
+                .collect();
+            let _ = reply.send(remotes);
+        }
+        ForwardCommand::QueryFwdQueue { reply } => {
+            let result = engine.fwd_queue(None, messages);
+            let _ = reply.send(result);
+        }
+        ForwardCommand::QueryFwdQueueDetail { bbs, reply } => {
+            let result = engine.fwd_queue(Some(&bbs), messages);
+            let _ = reply.send(result);
+        }
+        ForwardCommand::FwdShow { bbs, reply } => {
+            let result = engine.fwd_show(&bbs);
+            let _ = reply.send(result);
+        }
+        ForwardCommand::QueryFwdQueueCounts { reply } => {
+            let counts = engine.fwd_queue_counts(messages);
+            let _ = reply.send(counts);
+        }
+    }
+}
+
+/// Spawn an outgoing forward session for a ready remote.
+fn spawn_outgoing_session(
+    engine: &ForwardEngine,
+    messages: &message_store::Handle,
+    connector: &Arc<dyn Connector>,
+    my_id: &station::Id,
+    fwd_handle: &ForwardHandle,
+    remote: &station::Id,
+) {
+    // Verify the remote is still configured.
+    if engine.remote_id(remote).is_none() {
+        log::warn!("Forward: unknown remote {remote}");
+        return;
+    }
+
+    let mut dst = remote.to_string();
+
+    // Build the TX queue for this remote.
+    let tx_queue = match engine.build_tx_queue(remote, messages) {
+        Ok(q) => q,
+        Err(e) => {
+            log::error!("Forward[{remote}]: store error building TX queue: {e}");
+            return;
+        }
+    };
+    if tx_queue.is_empty() {
+        log::debug!("Forward[{remote}]: no messages for {dst}, skipping");
+        return;
+    }
+
+    // Get connect script.
+    let connect_script = engine.remote_script(remote);
+    if !connect_script.is_empty() {
+        let commands = crate::mail::script::parse_script(&connect_script);
+        let executor = crate::mail::script::ScriptExecutor::new(commands);
+        if let Some(first_call) = executor.first_connect_call() {
+            log::info!("Forward[{remote}]: script overrides L4 target: {dst} → {first_call}");
+            dst = first_call.to_string();
+        }
+    }
+
+    log::info!("Forward[{}]: initiating session to {} ({} messages)", remote, dst, tx_queue.len());
+
+    let connector = connector.clone();
+    let my_id = my_id.clone();
+    let fwd_handle = fwd_handle.clone();
+    let remote = remote.clone();
+    tokio::spawn(super::run_forward_session(
+        connector,
+        my_id,
+        fwd_handle,
+        remote,
+        dst,
+        tx_queue,
+        connect_script,
+    ));
+}
+
+/// Update WhitePages from a received message's sender and, if addressed
+/// to "WP", parse the body as a WP update message.
+fn update_wp_from_message(wp: &wp::Handle, from: &str, to: &str, body: &[u8]) {
+    if !wp.enabled().unwrap_or_else(|e| {
+        log::error!("WP store error: {e}");
+        false
+    }) {
+        return;
+    }
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    if let Err(e) = wp.update(
+        from,
+        crate::types::wp::Type::Guessed,
+        &crate::types::wp::UpdateInfo::default(),
+        now,
+    ) {
+        log::warn!("WP update for sender {from}: {e}");
+    }
+
+    if !crate::mail::wp::message::is_wp_message(to) {
+        return;
+    }
+    let body_str = String::from_utf8_lossy(body);
+    for entry in &crate::mail::wp::message::parse_wp_message(&body_str) {
+        if let Err(e) = wp.update(
+            &entry.callsign,
+            entry.wp_type,
+            &crate::types::wp::UpdateInfo {
+                name: (!entry.name.is_empty()).then(|| entry.name.clone()),
+                homebbs: (!entry.homebbs.is_empty()).then(|| entry.homebbs.clone()),
+                qth: (!entry.qth.is_empty()).then(|| entry.qth.clone()),
+                zip: (!entry.zip.is_empty()).then(|| entry.zip.clone()),
+            },
+            entry.timestamp,
+        ) {
+            log::warn!("WP update for {}: {e}", entry.callsign);
+        }
+    }
+}
+
+/// Route a newly received message to forward partners.
+fn route_new_message(
+    engine: &mut ForwardEngine,
+    messages: &message_store::Handle,
+    profiles: &profile::Handle,
+    wp_handle: &wp::Handle,
+    msg_id: message::Id,
+) {
+    let hdr = match messages.get_header(msg_id) {
+        Ok(Some(hdr)) => hdr,
+        Ok(None) => return,
+        Err(e) => {
+            log::error!("route_new_message store error: {e}");
+            return;
+        }
+    };
+    let wp_ref: Option<&dyn crate::store::wp::Store> = if wp_handle.enabled().unwrap_or_else(|e| {
+        log::error!("WP store error: {e}");
+        false
+    }) {
+        Some(wp_handle)
+    } else {
+        None
+    };
+    if let Err(e) = engine.route_new_message_with_profiles(&hdr, wp_ref, Some(profiles), messages) {
+        log::error!("route_new_message: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::test_config;
+    use crate::types::message;
+    use tokio_util::sync::CancellationToken;
+
+    /// Spawn a forward task for tests.
+    fn spawn_test_fwd(
+        engine: crate::mail::ForwardEngine,
+        hk_config: crate::mail::HousekeepingConfig,
+        messages: crate::store::message::Handle,
+        profiles: crate::store::profile::Handle,
+        wp: crate::store::wp::Handle,
+        cancel: CancellationToken,
+    ) -> crate::core::services::forward::ForwardHandle {
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+        let connector = ts.connector.clone();
+        let my_id = ts.my_id.clone();
+        spawn_forward_task(
+            engine, hk_config, messages, profiles, wp, None, connector, my_id, cancel,
+        )
+    }
+
+    #[tokio::test]
+    async fn fwd_receive_message_via_forward_handle() {
+        let (profiles, wp, _hadr, _mheard, messages) =
+            crate::store::open_stores(&test_config()).expect("open test stores");
+        let engine = crate::mail::ForwardEngine::new(vec![], String::new());
+        let cancel = CancellationToken::new();
+        let fwd_handle =
+            spawn_test_fwd(engine, Default::default(), messages, profiles, wp, cancel.clone());
+
+        let result = fwd_handle
+            .receive_message(
+                message::Type::Personal,
+                "VK2DOT".into(),
+                "N7LEM".into(),
+                "NOAM".into(),
+                "BID999".into(),
+                "Test".into(),
+                b"Hello from forward".to_vec(),
+                Vec::new(),
+            )
+            .await;
+        assert!(result.is_ok());
+
+        cancel.cancel();
+    }
+
+    #[tokio::test]
+    async fn fwd_confirm_sent_via_forward_handle() {
+        use crate::types::config::ForwardRemoteConfig;
+        use crate::types::station;
+
+        let (profiles, wp, _hadr, _mheard, messages) =
+            crate::store::open_stores(&test_config()).expect("open test stores");
+        let engine = crate::mail::ForwardEngine::new(
+            vec![ForwardRemoteConfig {
+                id: Some(station::Id::parse("W1AW").unwrap()),
+                fwd_interval: 60,
+                ..Default::default()
+            }],
+            "N7LEM".into(),
+        );
+        let cancel = CancellationToken::new();
+        let fwd_handle = spawn_test_fwd(
+            engine,
+            Default::default(),
+            messages.clone(),
+            profiles,
+            wp,
+            cancel.clone(),
+        );
+
+        // Create a message and enqueue it for W1AW.
+        let hdr = message::Header {
+            id: message::Id(0),
+            msg_type: message::Type::Bulletin,
+            from: "N7LEM".into(),
+            to: "WX".into(),
+            at: "WW".into(),
+            bid: String::new(),
+            subject: "Test".into(),
+            body_length: 4,
+            created: Timestamp::UNIX_EPOCH,
+            read_at: None,
+            forwarded_at: None,
+            attachments: Vec::new(),
+            read: false,
+            killed: false,
+            held: false,
+            delivered: false,
+        };
+        let msg_id = messages.create_message(hdr, "test").unwrap();
+        let w1aw = station::Id::parse("W1AW").unwrap();
+        messages.enqueue_for_remotes(msg_id, vec![w1aw.clone()]).unwrap();
+        assert!(!messages.pending_for_remote(&w1aw).unwrap().is_empty());
+
+        fwd_handle.confirm_sent(msg_id, w1aw.clone()).await.unwrap();
+        // Send a round-trip query to ensure the fire-and-forget has been processed.
+        let _ = fwd_handle.remote_count().await;
+
+        assert!(messages.pending_for_remote(&w1aw).unwrap().is_empty());
+        cancel.cancel();
+    }
+
+    #[tokio::test]
+    async fn fwd_receive_duplicate_bid_rejected() {
+        let (profiles, wp, _hadr, _mheard, messages) =
+            crate::store::open_stores(&test_config()).expect("open test stores");
+        let engine = crate::mail::ForwardEngine::new(vec![], String::new());
+        let cancel = CancellationToken::new();
+        let fwd_handle =
+            spawn_test_fwd(engine, Default::default(), messages, profiles, wp, cancel.clone());
+
+        let result1 = fwd_handle
+            .receive_message(
+                message::Type::Bulletin,
+                "VK2DOT".into(),
+                "WX".into(),
+                "WW".into(),
+                "DUPBID".into(),
+                "Weather".into(),
+                b"data".to_vec(),
+                Vec::new(),
+            )
+            .await;
+        assert!(result1.is_ok());
+
+        let result2 = fwd_handle
+            .receive_message(
+                message::Type::Bulletin,
+                "VK2DOT".into(),
+                "WX".into(),
+                "WW".into(),
+                "DUPBID".into(),
+                "Weather2".into(),
+                b"data2".to_vec(),
+                Vec::new(),
+            )
+            .await;
+        assert!(result2.is_err());
+        let err = result2.unwrap_err();
+        assert!(
+            err.to_string().contains("duplicate BID"),
+            "expected duplicate BID error, got: {err}"
+        );
+
+        cancel.cancel();
+    }
+
+    #[tokio::test]
+    async fn forward_handle_run_housekeeping() {
+        let (profiles, wp, _hadr, _mheard, messages) =
+            crate::store::open_stores(&test_config()).expect("open test stores");
+        let engine = crate::mail::ForwardEngine::new(vec![], String::new());
+        let hk_config = crate::mail::HousekeepingConfig::default();
+        let cancel = CancellationToken::new();
+        let handle = spawn_test_fwd(engine, hk_config, messages, profiles, wp, cancel.clone());
+
+        let result = handle.run_housekeeping().await.unwrap();
+        assert!(result.contains("expired="), "expected stats, got: {result}");
+
+        cancel.cancel();
+    }
+}

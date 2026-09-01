@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The ubpq-rs authors
+// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
+
+//! HTTP web server for node management and status.
+//!
+//! Provides a web interface via axum for monitoring and managing
+//! the ubpq node. Generates HTML status pages from live node state.
+//! Communicates with the node thread via decomposed handles.
+
+pub mod aprs_pages;
+pub(crate) mod auth;
+pub mod editor;
+pub(crate) mod layout;
+pub mod logviewer;
+pub mod metrics;
+pub mod pages;
+pub mod routes;
+pub(crate) mod style;
+pub(crate) mod terminal;
+pub(crate) mod ws_io;
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use jiff::{SignedDuration, Timestamp};
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+use tokio::time::Duration;
+use tokio_rustls::server::TlsStream;
+use tokio_util::sync::CancellationToken;
+
+use crate::apps::session;
+use crate::apps::tls::TlsState;
+
+/// HTTP server configuration.
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// TCP port to listen on.
+    pub port: u16,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self { port: 8080 }
+    }
+}
+
+/// Decomposed HTTP application state.
+///
+/// Design: [maker-decomposition](/docs/design/maker-decomposition.md)
+///
+/// Holds domain-grouped sub-structs shared with [`Maker`](session::mode::Maker),
+/// plus the Maker itself (for terminal WebSocket) and auth.
+#[derive(Clone)]
+pub struct HttpState {
+    /// Station identity and infrastructure.
+    pub station: session::mode::StationView,
+    /// Engine seam and shared session state.
+    pub engine: session::mode::EngineHandles,
+    /// Data store handles.
+    pub stores: session::mode::StoreHandles,
+    /// Optional service handles.
+    pub services: session::mode::ServiceHandles,
+    /// Cached node ID string for auth extractors and page rendering.
+    pub node_id_str: String,
+    /// Session mode factory (terminal WebSocket).
+    pub maker: session::mode::Maker,
+    /// Authentication service for webmail login.
+    pub auth: crate::apps::auth::AuthService,
+}
+
+impl HttpState {
+    /// Station uptime, derived from wall-clock time.
+    pub fn uptime(&self) -> SignedDuration {
+        let secs = Timestamp::now().as_second() - self.station.started_at.as_second();
+        SignedDuration::from_secs(secs.max(0))
+    }
+}
+
+/// Start the HTTP server as a background tokio task.
+///
+/// Binds to the configured port and serves status pages via axum.
+/// When TLS is configured, connections are wrapped in TLS transparently
+/// via [`TlsListener`]. Returns the server [`JoinHandle`] that completes
+/// on cancellation.
+pub async fn start_http_server(
+    config: Config,
+    state: HttpState,
+    metrics: Arc<metrics::Metrics>,
+    cancel: CancellationToken,
+    tls: Option<TlsState>,
+) -> Result<JoinHandle<()>, std::io::Error> {
+    let listener = TcpListener::bind(("0.0.0.0", config.port)).await?;
+    let scheme = if tls.is_some() { "HTTPS" } else { "HTTP" };
+    log::info!("{scheme} server listening on port {}", config.port);
+
+    let router = routes::build_router(state, metrics);
+
+    let join = if let Some(tls) = tls {
+        let tls_listener = TlsListener { inner: listener, tls };
+        tokio::spawn(async move {
+            if let Err(e) = axum::serve(tls_listener, router)
+                .with_graceful_shutdown(cancel.cancelled_owned())
+                .await
+            {
+                log::error!("HTTPS server error: {e}");
+            }
+        })
+    } else {
+        tokio::spawn(async move {
+            if let Err(e) =
+                axum::serve(listener, router).with_graceful_shutdown(cancel.cancelled_owned()).await
+            {
+                log::error!("HTTP server error: {e}");
+            }
+        })
+    };
+
+    Ok(join)
+}
+
+/// A TCP listener that performs a TLS handshake on each accepted connection.
+///
+/// Implements [`axum::serve::Listener`] so it can be passed directly to
+/// `axum::serve()`, making HTTPS transparent to all route handlers.
+struct TlsListener {
+    inner: TcpListener,
+    tls: TlsState,
+}
+
+impl axum::serve::Listener for TlsListener {
+    type Io = TlsStream<tokio::net::TcpStream>;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            let (stream, addr) = match self.inner.accept().await {
+                Ok(conn) => conn,
+                Err(e) => {
+                    log::warn!("HTTPS: accept error: {e}");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+            };
+
+            match tokio::time::timeout(Duration::from_secs(10), self.tls.acceptor().accept(stream))
+                .await
+            {
+                Ok(Ok(tls_stream)) => return (tls_stream, addr),
+                Ok(Err(e)) => {
+                    log::debug!("HTTPS: TLS handshake failed for {addr}: {e}");
+                    continue;
+                }
+                Err(_) => {
+                    log::debug!("HTTPS: TLS handshake timeout for {addr}");
+                    continue;
+                }
+            }
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        self.inner.local_addr()
+    }
+}

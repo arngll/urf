@@ -24,8 +24,8 @@
 //! - [`apps`] — the applications: session modes, TTY, node
 //!   commands, BBS, and every server front end.
 
+pub mod apps;
 pub mod aprs;
-// pub mod apps; // plugged back in by the apps extraction commit
 pub mod chat;
 pub mod config;
 pub mod core;

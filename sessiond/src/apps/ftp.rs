@@ -1,0 +1,645 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The ubpq-rs authors
+
+//! FTP server providing read-only access to the BBS message store.
+//!
+//! Uses [libunftp](https://crates.io/crates/libunftp) for protocol
+//! handling, implementing a custom [`StorageBackend`] that presents
+//! messages as a virtual filesystem:
+//!
+//! ```text
+//! /                           root
+//! /bulletins/                 bulletin categories
+//! /bulletins/<CATEGORY>/      bulletins in category
+//! /bulletins/<CATEGORY>/<id>_<subject>.txt
+//! /personal/                  personal messages for logged-in user
+//! /personal/<id>_<subject>.txt
+//! ```
+
+use std::fmt::{self, Debug, Display, Formatter};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use async_trait::async_trait;
+use libunftp::ServerBuilder;
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+use unftp_core::auth::{
+    AuthenticationError, Authenticator, Credentials, Principal, UserDetail, UserDetailError,
+    UserDetailProvider,
+};
+use unftp_core::storage::{self, Fileinfo, Metadata, Permissions, StorageBackend};
+
+use crate::store::message;
+
+use crate::types::station;
+
+use crate::apps::auth;
+
+// ── User ─────────────────────────────────────────────────────────
+
+/// Authenticated FTP user.  Holds the callsign for personal mail access.
+#[derive(Debug, Clone)]
+pub struct BbsUser {
+    callsign: String,
+}
+
+impl Display for BbsUser {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.callsign)
+    }
+}
+
+impl UserDetail for BbsUser {}
+
+// ── Authenticator ────────────────────────────────────────────────
+
+/// Authenticates FTP users against the station's auth service.
+pub struct BbsAuth {
+    auth: auth::AuthService,
+}
+
+impl Debug for BbsAuth {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BbsAuth").finish_non_exhaustive()
+    }
+}
+
+#[async_trait]
+impl Authenticator for BbsAuth {
+    async fn authenticate(
+        &self,
+        username: &str,
+        creds: &Credentials,
+    ) -> Result<Principal, AuthenticationError> {
+        let password = creds.password.as_deref().unwrap_or("");
+        if matches!(
+            self.auth.verify_password(username, password),
+            auth::AuthResult::Authenticated { .. }
+        ) {
+            log::info!("FTP: auth success for {username}");
+            Ok(Principal { username: username.to_ascii_uppercase() })
+        } else {
+            log::info!("FTP: auth failed for {username}");
+            Err(AuthenticationError::BadPassword)
+        }
+    }
+}
+
+/// Converts a [`Principal`] into a [`BbsUser`].
+#[derive(Debug)]
+struct BbsUserProvider;
+
+#[async_trait]
+impl UserDetailProvider for BbsUserProvider {
+    type User = BbsUser;
+
+    async fn provide_user_detail(&self, principal: &Principal) -> Result<BbsUser, UserDetailError> {
+        Ok(BbsUser { callsign: principal.username.clone() })
+    }
+}
+
+// ── Virtual filesystem metadata ──────────────────────────────────
+
+/// Metadata for a virtual file or directory in the BBS store.
+#[derive(Debug, Clone)]
+pub struct BbsMeta {
+    is_dir: bool,
+    size: u64,
+    modified: SystemTime,
+}
+
+impl BbsMeta {
+    fn dir() -> Self {
+        Self { is_dir: true, size: 0, modified: SystemTime::now() }
+    }
+
+    fn file(size: u64, created: jiff::Timestamp) -> Self {
+        let secs = created.as_second();
+        let nanos = created.subsec_nanosecond();
+        let duration = std::time::Duration::new(secs as u64, nanos as u32);
+        Self { is_dir: false, size, modified: std::time::UNIX_EPOCH + duration }
+    }
+}
+
+impl Metadata for BbsMeta {
+    fn len(&self) -> u64 {
+        self.size
+    }
+
+    fn is_dir(&self) -> bool {
+        self.is_dir
+    }
+
+    fn is_file(&self) -> bool {
+        !self.is_dir
+    }
+
+    fn is_symlink(&self) -> bool {
+        false
+    }
+
+    fn modified(&self) -> storage::Result<SystemTime> {
+        Ok(self.modified)
+    }
+
+    fn gid(&self) -> u32 {
+        0
+    }
+
+    fn uid(&self) -> u32 {
+        0
+    }
+
+    fn permissions(&self) -> Permissions {
+        if self.is_dir { Permissions(0o755) } else { Permissions(0o444) }
+    }
+}
+
+// ── Storage backend ──────────────────────────────────────────────
+
+/// Virtual filesystem backed by the BBS message store.
+#[derive(Clone)]
+pub struct BbsStorage {
+    messages: message::Handle,
+    node_id: String,
+    /// Set after `enter()` — the authenticated user's callsign.
+    user_call: Option<String>,
+}
+
+impl Debug for BbsStorage {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BbsStorage")
+            .field("node_id", &self.node_id)
+            .field("user_call", &self.user_call)
+            .finish_non_exhaustive()
+    }
+}
+
+impl BbsStorage {
+    fn new(messages: message::Handle, node_id: String) -> Self {
+        Self { messages, node_id, user_call: None }
+    }
+}
+
+/// Sanitize a subject line for use as a filename component.
+pub(crate) fn sanitize_subject(s: &str) -> String {
+    s.chars()
+        .map(
+            |c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' },
+        )
+        .take(60)
+        .collect()
+}
+
+/// Build a virtual filename from a message header.
+pub(crate) fn msg_filename(hdr: &crate::types::message::Header) -> String {
+    let subj = sanitize_subject(&hdr.subject);
+    format!("{}_{}.txt", hdr.id, if subj.is_empty() { "untitled" } else { &subj })
+}
+
+/// Render a message as text (RFC 822-ish headers + body).
+pub(crate) fn render_message(
+    hdr: &crate::types::message::Header,
+    body: &str,
+    node_id: &str,
+) -> String {
+    let date = crate::apps::nntp::article::format_date(hdr.created);
+    format!(
+        "From: {from}@{node}\r\n\
+         To: {to}\r\n\
+         Subject: {subject}\r\n\
+         Date: {date}\r\n\
+         Message-ID: {mid}\r\n\
+         \r\n\
+         {body}",
+        from = hdr.from,
+        node = node_id.to_ascii_lowercase(),
+        to = hdr.to,
+        subject = hdr.subject,
+        date = date,
+        mid = crate::apps::nntp::article::format_message_id(hdr.id, node_id),
+        body = body,
+    )
+}
+
+/// Parse a message ID from a virtual filename like "42_subject.txt".
+pub(crate) fn parse_msg_id(filename: &str) -> Option<crate::types::message::Id> {
+    let id_str = filename.split('_').next()?;
+    id_str.parse::<u32>().ok().map(crate::types::message::Id)
+}
+
+/// Decompose a virtual path into its logical parts.
+#[derive(Debug)]
+#[allow(dead_code)] // Category field used for structural matching.
+pub(crate) enum VPath<'a> {
+    Root,
+    Bulletins,
+    BulletinCategory(&'a str),
+    BulletinMessage(&'a str, &'a str),
+    Personal,
+    PersonalMessage(&'a str),
+    NotFound,
+}
+
+pub(crate) fn classify_path(path: &Path) -> VPath<'_> {
+    let mut components: Vec<&str> = path
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(s) => s.to_str(),
+            std::path::Component::RootDir => None,
+            _ => None,
+        })
+        .collect();
+
+    // Remove trailing empty component from paths like "/bulletins/"
+    if components.last() == Some(&"") {
+        components.pop();
+    }
+
+    match components.as_slice() {
+        [] => VPath::Root,
+        ["bulletins"] => VPath::Bulletins,
+        ["bulletins", cat] => VPath::BulletinCategory(cat),
+        ["bulletins", cat, file] => VPath::BulletinMessage(cat, file),
+        ["personal"] => VPath::Personal,
+        ["personal", file] => VPath::PersonalMessage(file),
+        _ => VPath::NotFound,
+    }
+}
+
+/// Extract unique bulletin categories from message headers.
+pub(crate) fn bulletin_categories(headers: &[crate::types::message::Header]) -> Vec<String> {
+    let mut cats: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for hdr in headers {
+        if hdr.msg_type == crate::types::message::Type::Bulletin && !hdr.to.is_empty() {
+            cats.insert(hdr.to.to_ascii_uppercase());
+        }
+    }
+    cats.into_iter().collect()
+}
+
+/// List known bulletin categories by scanning message headers.
+fn list_categories(messages: &message::Handle) -> Result<Vec<String>, storage::Error> {
+    let headers = messages
+        .list_all(crate::types::message::Id(0), 10000)
+        .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?;
+    Ok(bulletin_categories(&headers))
+}
+
+#[async_trait]
+impl<U: UserDetail + 'static> StorageBackend<U> for BbsStorage {
+    type Metadata = BbsMeta;
+
+    fn enter(&mut self, user: &U) -> io::Result<()> {
+        self.user_call = Some(user.to_string());
+        Ok(())
+    }
+
+    fn name(&self) -> &str {
+        "BBS message store"
+    }
+
+    async fn metadata<P: AsRef<Path> + Send + Debug>(
+        &self,
+        _user: &U,
+        path: P,
+    ) -> storage::Result<Self::Metadata> {
+        match classify_path(path.as_ref()) {
+            VPath::Root | VPath::Bulletins | VPath::BulletinCategory(_) | VPath::Personal => {
+                Ok(BbsMeta::dir())
+            }
+            VPath::BulletinMessage(_, file) | VPath::PersonalMessage(file) => {
+                let id = parse_msg_id(file).ok_or_else(|| {
+                    storage::Error::new(
+                        storage::ErrorKind::PermanentFileNotAvailable,
+                        "invalid message ID",
+                    )
+                })?;
+                let hdr = self
+                    .messages
+                    .get_header(id)
+                    .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?
+                    .ok_or_else(|| {
+                        storage::Error::new(
+                            storage::ErrorKind::PermanentFileNotAvailable,
+                            "message not found",
+                        )
+                    })?;
+                Ok(BbsMeta::file(hdr.body_length as u64, hdr.created))
+            }
+            VPath::NotFound => {
+                Err(storage::Error::new(storage::ErrorKind::PermanentFileNotAvailable, "not found"))
+            }
+        }
+    }
+
+    async fn list<P: AsRef<Path> + Send + Debug>(
+        &self,
+        _user: &U,
+        path: P,
+    ) -> storage::Result<Vec<Fileinfo<PathBuf, Self::Metadata>>> {
+        match classify_path(path.as_ref()) {
+            VPath::Root => {
+                let mut entries =
+                    vec![Fileinfo { path: PathBuf::from("bulletins"), metadata: BbsMeta::dir() }];
+                if self.user_call.is_some() {
+                    entries.push(Fileinfo {
+                        path: PathBuf::from("personal"),
+                        metadata: BbsMeta::dir(),
+                    });
+                }
+                Ok(entries)
+            }
+            VPath::Bulletins => {
+                let cats = list_categories(&self.messages)?;
+                Ok(cats
+                    .into_iter()
+                    .map(|cat| Fileinfo { path: PathBuf::from(cat), metadata: BbsMeta::dir() })
+                    .collect())
+            }
+            VPath::BulletinCategory(cat) => {
+                let headers = self
+                    .messages
+                    .list_bulletins(cat, crate::types::message::Id(0), 1000)
+                    .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?;
+                Ok(headers
+                    .iter()
+                    .map(|hdr| Fileinfo {
+                        path: PathBuf::from(msg_filename(hdr)),
+                        metadata: BbsMeta::file(hdr.body_length as u64, hdr.created),
+                    })
+                    .collect())
+            }
+            VPath::Personal => {
+                let call = self.user_call.as_deref().unwrap_or("");
+                if call.is_empty() {
+                    return Err(storage::Error::new(
+                        storage::ErrorKind::PermissionDenied,
+                        "not authenticated",
+                    ));
+                }
+                let headers = self
+                    .messages
+                    .list_for_user(call, crate::types::message::Id(0), 1000)
+                    .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?;
+                Ok(headers
+                    .iter()
+                    .map(|hdr| Fileinfo {
+                        path: PathBuf::from(msg_filename(hdr)),
+                        metadata: BbsMeta::file(hdr.body_length as u64, hdr.created),
+                    })
+                    .collect())
+            }
+            _ => Err(storage::Error::new(
+                storage::ErrorKind::PermanentDirectoryNotAvailable,
+                "not a directory",
+            )),
+        }
+    }
+
+    async fn get<P: AsRef<Path> + Send + Debug>(
+        &self,
+        _user: &U,
+        path: P,
+        start_pos: u64,
+    ) -> storage::Result<Box<dyn tokio::io::AsyncRead + Send + Sync + Unpin>> {
+        let file = match classify_path(path.as_ref()) {
+            VPath::BulletinMessage(_, f) | VPath::PersonalMessage(f) => f.to_string(),
+            _ => {
+                return Err(storage::Error::new(
+                    storage::ErrorKind::PermanentFileNotAvailable,
+                    "not a file",
+                ));
+            }
+        };
+        let id = parse_msg_id(&file).ok_or_else(|| {
+            storage::Error::new(storage::ErrorKind::PermanentFileNotAvailable, "invalid message ID")
+        })?;
+        let hdr = self
+            .messages
+            .get_header(id)
+            .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?
+            .ok_or_else(|| {
+                storage::Error::new(
+                    storage::ErrorKind::PermanentFileNotAvailable,
+                    "message not found",
+                )
+            })?;
+        let body = self
+            .messages
+            .read_body(id)
+            .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?;
+
+        let rendered = render_message(&hdr, &body, &self.node_id);
+        let bytes = rendered.into_bytes();
+        let start = start_pos as usize;
+        let slice = if start < bytes.len() { &bytes[start..] } else { &[] };
+        Ok(Box::new(io::Cursor::new(slice.to_vec())))
+    }
+
+    async fn put<
+        P: AsRef<Path> + Send + Debug,
+        R: tokio::io::AsyncRead + Send + Sync + Unpin + 'static,
+    >(
+        &self,
+        _user: &U,
+        _input: R,
+        _path: P,
+        _start_pos: u64,
+    ) -> storage::Result<u64> {
+        Err(storage::Error::new(storage::ErrorKind::PermissionDenied, "read-only store"))
+    }
+
+    async fn del<P: AsRef<Path> + Send + Debug>(&self, _user: &U, _path: P) -> storage::Result<()> {
+        Err(storage::Error::new(storage::ErrorKind::PermissionDenied, "read-only store"))
+    }
+
+    async fn mkd<P: AsRef<Path> + Send + Debug>(&self, _user: &U, _path: P) -> storage::Result<()> {
+        Err(storage::Error::new(storage::ErrorKind::PermissionDenied, "read-only store"))
+    }
+
+    async fn rename<P: AsRef<Path> + Send + Debug>(
+        &self,
+        _user: &U,
+        _from: P,
+        _to: P,
+    ) -> storage::Result<()> {
+        Err(storage::Error::new(storage::ErrorKind::PermissionDenied, "read-only store"))
+    }
+
+    async fn rmd<P: AsRef<Path> + Send + Debug>(&self, _user: &U, _path: P) -> storage::Result<()> {
+        Err(storage::Error::new(storage::ErrorKind::PermissionDenied, "read-only store"))
+    }
+
+    async fn cwd<P: AsRef<Path> + Send + Debug>(&self, _user: &U, path: P) -> storage::Result<()> {
+        match classify_path(path.as_ref()) {
+            VPath::Root | VPath::Bulletins | VPath::BulletinCategory(_) | VPath::Personal => Ok(()),
+            _ => Err(storage::Error::new(
+                storage::ErrorKind::PermanentDirectoryNotAvailable,
+                "not a directory",
+            )),
+        }
+    }
+}
+
+// ── Server spawn ─────────────────────────────────────────────────
+
+/// Start the FTP server, returning a handle to the spawned task.
+pub fn start_ftp_server(
+    addr: std::net::SocketAddr,
+    passive_ports: (u16, u16),
+    auth: auth::AuthService,
+    node_id: station::Id,
+    messages: message::Handle,
+    cancel: CancellationToken,
+) -> Result<JoinHandle<()>, io::Error> {
+    let node_str = node_id.to_string();
+    let messages_clone = messages.clone();
+
+    let authenticator = Arc::new(BbsAuth { auth });
+
+    let server = ServerBuilder::with_authenticator(
+        Box::new(move || BbsStorage::new(messages_clone.clone(), node_str.clone())),
+        authenticator,
+    )
+    .user_detail_provider(Arc::new(BbsUserProvider))
+    .passive_ports(passive_ports.0..=passive_ports.1)
+    .greeting("220 ubpq BBS FTP server ready")
+    .build()
+    .map_err(|e| io::Error::other(e.to_string()))?;
+
+    let addr_str = addr.to_string();
+    let handle = tokio::spawn(async move {
+        tokio::select! {
+            result = server.listen(addr_str) => {
+                if let Err(e) = result {
+                    log::error!("FTP server error: {e}");
+                }
+            }
+            _ = cancel.cancelled() => {
+                log::info!("FTP server shutting down");
+            }
+        }
+    });
+
+    log::info!("FTP server listening on {addr}");
+    Ok(handle)
+}
+
+// ── Tests ────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_root() {
+        assert!(matches!(classify_path(Path::new("/")), VPath::Root));
+        assert!(matches!(classify_path(Path::new("")), VPath::Root));
+    }
+
+    #[test]
+    fn classify_bulletins() {
+        assert!(matches!(classify_path(Path::new("/bulletins")), VPath::Bulletins));
+        assert!(matches!(classify_path(Path::new("/bulletins/")), VPath::Bulletins));
+    }
+
+    #[test]
+    fn classify_bulletin_category() {
+        assert!(matches!(classify_path(Path::new("/bulletins/WX")), VPath::BulletinCategory("WX")));
+    }
+
+    #[test]
+    fn classify_bulletin_message() {
+        assert!(matches!(
+            classify_path(Path::new("/bulletins/WX/42_weather.txt")),
+            VPath::BulletinMessage("WX", "42_weather.txt")
+        ));
+    }
+
+    #[test]
+    fn classify_personal() {
+        assert!(matches!(classify_path(Path::new("/personal")), VPath::Personal));
+    }
+
+    #[test]
+    fn classify_personal_message() {
+        assert!(matches!(
+            classify_path(Path::new("/personal/7_hello.txt")),
+            VPath::PersonalMessage("7_hello.txt")
+        ));
+    }
+
+    #[test]
+    fn classify_not_found() {
+        assert!(matches!(classify_path(Path::new("/nonexistent")), VPath::NotFound));
+        assert!(matches!(classify_path(Path::new("/bulletins/WX/42/extra")), VPath::NotFound));
+    }
+
+    #[test]
+    fn parse_msg_id_valid() {
+        let id = parse_msg_id("42_hello_world.txt");
+        assert_eq!(id.unwrap().0, 42);
+    }
+
+    #[test]
+    fn parse_msg_id_no_underscore() {
+        assert!(parse_msg_id("nodigits.txt").is_none());
+    }
+
+    #[test]
+    fn parse_msg_id_zero() {
+        let id = parse_msg_id("0_zero.txt");
+        assert_eq!(id.unwrap().0, 0);
+    }
+
+    #[test]
+    fn sanitize_strips_special() {
+        assert_eq!(sanitize_subject("Hello World!"), "Hello_World_");
+        assert_eq!(sanitize_subject("test/path"), "test_path");
+    }
+
+    #[test]
+    fn msg_filename_format() {
+        let hdr = crate::types::message::Header {
+            id: crate::types::message::Id(42),
+            subject: "Weather Report".into(),
+            ..test_header()
+        };
+        assert_eq!(msg_filename(&hdr), "42_Weather_Report.txt");
+    }
+
+    #[test]
+    fn msg_filename_empty_subject() {
+        let hdr = crate::types::message::Header {
+            id: crate::types::message::Id(1),
+            subject: String::new(),
+            ..test_header()
+        };
+        assert_eq!(msg_filename(&hdr), "1_untitled.txt");
+    }
+
+    fn test_header() -> crate::types::message::Header {
+        crate::types::message::Header {
+            id: crate::types::message::Id(1),
+            msg_type: crate::types::message::Type::Personal,
+            from: "N7LEM".into(),
+            to: "VK2DOT".into(),
+            at: String::new(),
+            bid: String::new(),
+            subject: "Test".into(),
+            body_length: 100,
+            created: jiff::Timestamp::now(),
+            read_at: None,
+            forwarded_at: None,
+            attachments: vec![],
+            read: false,
+            killed: false,
+            held: false,
+            delivered: false,
+        }
+    }
+}

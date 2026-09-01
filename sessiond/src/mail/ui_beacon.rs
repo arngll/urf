@@ -79,8 +79,8 @@ pub struct UiBeaconState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jiff::Timestamp;
     use crate::types::message::{Header, Id, Type};
+    use jiff::Timestamp;
 
     fn make_header(id: u32, msg_type: Type, from: &str, to: &str, subject: &str) -> Header {
         Header {

@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The ubpq-rs authors
+
+//! Spawn mode: run an external command as a session mode.
+//!
+//! Spawns a child process with piped stdin/stdout, bridging IO
+//! through the session's [`Io`](super::Io) interface.  The child
+//! receives caller identity via environment variables.
+//!
+//! The session remains in cooked mode: the TTY handles line editing
+//! and echo on the transport side.  The child reads complete lines
+//! from stdin and writes output to stdout.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::process::Stdio;
+
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::Command;
+
+use super::{Mode, Next, SpawnCommand};
+use crate::apps::session::{Io, State};
+
+/// Session mode that runs an external command.
+///
+/// Ephemeral: created fresh for each invocation, never cached.
+pub struct SpawnMode {
+    cmd: SpawnCommand,
+}
+
+impl SpawnMode {
+    /// Create a new spawn mode for the given command.
+    pub fn new(cmd: SpawnCommand) -> Self {
+        Self { cmd }
+    }
+}
+
+impl<I: Io> Mode<I> for SpawnMode {
+    fn run<'a>(
+        &'a mut self,
+        io: &'a mut I,
+        state: &'a mut State,
+    ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
+        Box::pin(async move {
+            let mut child = match Command::new(&self.cmd.program)
+                .args(&self.cmd.args)
+                .env("AXCALL", state.id.to_string())
+                .env("NODE_ID", state.prompt().trim())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+            {
+                Ok(child) => child,
+                Err(e) => {
+                    let _ = io
+                        .send(&format!("Failed to spawn {}: {e}\n", self.cmd.program.display()))
+                        .await;
+                    return Some(Next::Node);
+                }
+            };
+
+            // Option so we can drop stdin to signal EOF to the child
+            // while continuing to drain its stdout.
+            let mut child_stdin = child.stdin.take();
+            let child_stdout = child.stdout.take().expect("piped");
+            let mut stdout_lines = BufReader::new(child_stdout).lines();
+
+            loop {
+                tokio::select! {
+                    biased;
+
+                    // Child stdout → session output.
+                    line = stdout_lines.next_line() => {
+                        match line {
+                            Ok(Some(line)) => {
+                                if io.send(&format!("{line}\n")).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Ok(None) | Err(_) => break,
+                        }
+                    }
+
+                    // Session input → child stdin.
+                    // Guard: only poll when stdin is open.
+                    line = io.read_line(), if child_stdin.is_some() => {
+                        match line {
+                            Ok(line) => {
+                                let data = format!("{line}\n");
+                                let stdin = child_stdin.as_mut().unwrap();
+                                if stdin.write_all(data.as_bytes()).await.is_err() {
+                                    child_stdin = None;
+                                }
+                            }
+                            Err(_) => {
+                                // Session disconnected or no more input.
+                                // Drop stdin to signal EOF to the child.
+                                child_stdin = None;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Collect exit status (non-blocking if child already exited).
+            if let Ok(status) = child.wait().await
+                && !status.success()
+            {
+                let code = status.code().map_or("signal".into(), |c| c.to_string());
+                let _ = io.send(&format!("Process exited: {code}\n")).await;
+            }
+
+            Some(Next::Node)
+        })
+    }
+
+    fn suspend(&mut self, _io: &mut I) {
+        // kill_on_drop handles cleanup when the child is dropped.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::apps::session::mock_io::MockIo;
+    use crate::types::station;
+
+    fn test_state() -> State {
+        State::new(station::Id::parse("KZ2X").unwrap(), false, station::Id::parse("N7LEM").unwrap())
+    }
+
+    #[tokio::test]
+    async fn spawn_echo_returns_output() {
+        let cmd = SpawnCommand {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), "echo hello".into()],
+        };
+        let mut mode = SpawnMode::new(cmd);
+        let mut io = MockIo::new();
+        let mut state = test_state();
+
+        let result = mode.run(&mut io, &mut state).await;
+
+        assert_eq!(result, Some(Next::Node));
+        let output = io.take_output();
+        assert_eq!(output, vec!["hello\n"]);
+    }
+
+    #[tokio::test]
+    async fn spawn_echoes_axcall_env() {
+        let cmd = SpawnCommand {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), "echo $AXCALL".into()],
+        };
+        let mut mode = SpawnMode::new(cmd);
+        let mut io = MockIo::new();
+        let mut state = test_state();
+
+        let result = mode.run(&mut io, &mut state).await;
+
+        assert_eq!(result, Some(Next::Node));
+        let output = io.take_output();
+        assert_eq!(output, vec!["KZ2X\n"]);
+    }
+
+    #[tokio::test]
+    async fn spawn_bad_command_returns_error() {
+        let cmd = SpawnCommand { program: "/nonexistent/program".into(), args: vec![] };
+        let mut mode = SpawnMode::new(cmd);
+        let mut io = MockIo::new();
+        let mut state = test_state();
+
+        let result = mode.run(&mut io, &mut state).await;
+
+        assert_eq!(result, Some(Next::Node));
+        let output = io.take_output();
+        assert!(output[0].contains("Failed to spawn"), "expected spawn error, got: {output:?}");
+    }
+
+    #[tokio::test]
+    async fn spawn_nonzero_exit_reports_status() {
+        let cmd =
+            SpawnCommand { program: "/bin/sh".into(), args: vec!["-c".into(), "exit 42".into()] };
+        let mut mode = SpawnMode::new(cmd);
+        let mut io = MockIo::new();
+        let mut state = test_state();
+
+        let result = mode.run(&mut io, &mut state).await;
+
+        assert_eq!(result, Some(Next::Node));
+        let output = io.take_output();
+        assert_eq!(output, vec!["Process exited: 42\n"]);
+    }
+
+    #[tokio::test]
+    async fn spawn_reads_input_line() {
+        // Shell script that reads a line and echoes it back.
+        let cmd = SpawnCommand {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), "read LINE && echo \"GOT: $LINE\"".into()],
+        };
+        let mut mode = SpawnMode::new(cmd);
+        let mut io = MockIo::with_input(vec!["test input"]);
+        let mut state = test_state();
+
+        let result = mode.run(&mut io, &mut state).await;
+
+        assert_eq!(result, Some(Next::Node));
+        let output = io.take_output();
+        assert_eq!(output, vec!["GOT: test input\n"]);
+    }
+}

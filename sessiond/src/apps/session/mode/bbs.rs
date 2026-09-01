@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The ubpq-rs authors
+
+//! BBS session mode.
+//!
+//! Design: [session-modes](/docs/design/session-modes.md)
+//!
+//! [`BbsMode`] wraps a [`TextUi`](crate::apps::bbs::TextUi) and implements
+//! [`Mode`] for BBS sessions.  The first `run` sends a welcome
+//! (including our SID) and checks whether the remote responds with
+//! a SID (triggering FBB relay mode).  Subsequent runs (after resume)
+//! skip the welcome and go straight to the command loop.
+
+use std::future::Future;
+use std::pin::Pin;
+
+use crate::apps::bbs::{self, TextUi};
+use crate::apps::session::{Io, State};
+
+use super::{Mode, Next};
+
+/// BBS session mode.
+///
+/// Owns a [`TextUi`] (which owns the [`Bbs`](crate::apps::bbs::Bbs)
+/// controller with store handles and config).  Cached by the session
+/// across mode transitions — re-entering BBS resumes with all state
+/// intact (last listed, last read, compose-in-progress, etc.).
+pub struct BbsMode {
+    /// The text UI wrapping the BBS controller.
+    ui: TextUi,
+    /// Whether this is the first run (welcome not yet sent).
+    first_entry: bool,
+}
+
+impl BbsMode {
+    /// Create a new BBS mode wrapping the given text UI.
+    pub fn new(ui: TextUi) -> Self {
+        Self { ui, first_entry: true }
+    }
+
+    /// Read a line with idle timeout from session state.
+    ///
+    /// Returns `Ok(line)` on success, or a mode transition:
+    /// `None` for disconnect/timeout (end session).
+    async fn read_line<I: Io>(io: &mut I, state: &mut State) -> Result<String, Option<Next>> {
+        let deadline = state.remaining_idle_time();
+        match tokio::time::timeout(deadline, io.read_line()).await {
+            Ok(Ok(line)) => Ok(line),
+            Ok(Err(_)) => Err(None), // IO error → disconnect
+            Err(_elapsed) => {
+                let _ = io.send("Timeout\n").await;
+                Err(None) // idle timeout → disconnect
+            }
+        }
+    }
+
+    /// Process one line of BBS input through the text UI.
+    ///
+    /// Sends all responses to the user.  Returns `Some(next)` if
+    /// the mode should transition, or `None` to continue the loop.
+    async fn dispatch_line<I: Io>(
+        ui: &mut TextUi,
+        io: &mut I,
+        line: &str,
+    ) -> Result<(), Option<Next>> {
+        let prompt = ui.prompt();
+        let responses = ui.process_line(line);
+        for resp in responses {
+            match resp {
+                bbs::Response::Output(text) => {
+                    if io.send(&text).await.is_err() {
+                        return Err(None);
+                    }
+                }
+                bbs::Response::Prompt => {
+                    if io.send(&prompt).await.is_err() {
+                        return Err(None);
+                    }
+                }
+                bbs::Response::Disconnect => return Err(None),
+                bbs::Response::ReturnToNode => return Err(Some(Next::Node)),
+                bbs::Response::DidaditTransfer { filename } => {
+                    let msg = match filename {
+                        Some(f) => {
+                            format!("DIDADIT download '{f}' not yet implemented.\n")
+                        }
+                        None => "DIDADIT upload not yet implemented.\n".into(),
+                    };
+                    let _ = io.send(&msg).await;
+                    let _ = io.send(&prompt).await;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Send welcome and process the first line (SID detection).
+    ///
+    /// Returns `Ok(())` to continue into the command loop, or
+    /// `Err(transition)` to leave the mode.
+    async fn first_entry<I: Io>(
+        &mut self,
+        io: &mut I,
+        state: &mut State,
+    ) -> Result<(), Option<Next>> {
+        let welcome = self.ui.welcome();
+        let prompt = self.ui.prompt();
+
+        if io.send(&welcome).await.is_err() {
+            return Err(None);
+        }
+        if io.send(&prompt).await.is_err() {
+            return Err(None);
+        }
+
+        let first_line = Self::read_line(io, state).await?;
+        state.touch();
+
+        // SID detection: if the remote sends a SID, transition to FBB.
+        if bbs::is_sid_line(first_line.trim()) {
+            log::info!(
+                "BBS {}: remote sent SID, entering FBB relay: {}",
+                state.id,
+                first_line.trim()
+            );
+            return Err(Some(Next::FbbRelay));
+        }
+
+        // Normal command — dispatch it before entering the loop.
+        Self::dispatch_line(&mut self.ui, io, first_line.trim()).await
+    }
+
+    /// Interactive BBS command loop.
+    ///
+    /// Reads lines and dispatches them until the user exits.
+    async fn command_loop<I: Io>(&mut self, io: &mut I, state: &mut State) -> Option<Next> {
+        loop {
+            let line = match Self::read_line(io, state).await {
+                Ok(l) => l,
+                Err(transition) => return transition,
+            };
+            state.touch();
+
+            if let Err(transition) = Self::dispatch_line(&mut self.ui, io, line.trim()).await {
+                return transition;
+            }
+        }
+    }
+}
+
+impl<I: Io> Mode<I> for BbsMode {
+    fn run<'a>(
+        &'a mut self,
+        io: &'a mut I,
+        state: &'a mut State,
+    ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
+        Box::pin(async move {
+            if self.first_entry {
+                self.first_entry = false;
+                if let Err(transition) = self.first_entry(io, state).await {
+                    return transition;
+                }
+            }
+
+            self.command_loop(io, state).await
+        })
+    }
+
+    fn suspend(&mut self, _io: &mut I) {
+        // BBS is line-oriented — no unconsumed bytes to push back.
+    }
+}
+
+// ── Tests ────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use crate::mail::BbsConfig;
+    use crate::store::{message as message_store, profile, wp};
+    use crate::types::station;
+
+    use super::*;
+    use crate::apps::bbs::Bbs;
+    use crate::apps::session::mock_io::MockIo;
+    use crate::apps::session::mode::Mode;
+
+    fn id(s: &str) -> station::Id {
+        station::Id::parse(s).unwrap()
+    }
+
+    fn test_state() -> State {
+        State::new(id("N7LEM"), false, id("N7LEM"))
+    }
+
+    fn make_bbs_config() -> BbsConfig {
+        BbsConfig {
+            data_dir: std::path::PathBuf::from(":memory:"),
+            sysop_calls: vec!["SYSOP".into()],
+            otp_keyphrase: None,
+            filter_config: Default::default(),
+            session_timeout: std::time::Duration::from_secs(1800),
+        }
+    }
+
+    fn make_text_ui() -> TextUi {
+        let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
+        let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
+        let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
+        let bbs = Bbs::new("N7LEM", messages, profiles, wp, make_bbs_config());
+        TextUi::new(bbs)
+    }
+
+    fn make_bbs_mode() -> BbsMode {
+        BbsMode::new(make_text_ui())
+    }
+
+    // ── First-entry tests ───────────────────────────────────────
+
+    #[tokio::test]
+    async fn first_run_sends_welcome_and_prompt() {
+        let mut mode = make_bbs_mode();
+        // User types /B to return to node immediately.
+        let mut io = MockIo::with_input(vec!["/B"]);
+        let mut state = test_state();
+
+        let result = mode.run(&mut io, &mut state).await;
+
+        assert_eq!(result, Some(Next::Node));
+        let output = io.take_output();
+        // First output should be the welcome (contains SID).
+        assert!(output[0].contains("[ubpq-"), "expected SID in welcome, got: {}", output[0]);
+        assert!(
+            output[0].contains("Welcome to the BBS"),
+            "expected welcome text, got: {}",
+            output[0]
+        );
+        // Second output should be the prompt.
+        assert_eq!(output[1], "N7LEM BBS > ");
+    }
+
+    #[tokio::test]
+    async fn resume_skips_welcome() {
+        let mut mode = make_bbs_mode();
+        let mut state = test_state();
+
+        // First run: /B returns to node.
+        let mut io = MockIo::with_input(vec!["/B"]);
+        let result = mode.run(&mut io, &mut state).await;
+        assert_eq!(result, Some(Next::Node));
+
+        // Second run (resume): no welcome, straight to command loop.
+        let mut io = MockIo::with_input(vec!["/B"]);
+        let result = mode.run(&mut io, &mut state).await;
+        assert_eq!(result, Some(Next::Node));
+        let output = io.take_output();
+        // On resume, no welcome — should NOT contain SID.
+        for line in &output {
+            assert!(!line.contains("[ubpq-"), "resume should not re-send welcome, got: {line}");
+        }
+    }
+
+    // ── Mode transition tests ───────────────────────────────────
+
+    #[tokio::test]
+    async fn return_to_node_on_slash_b() {
+        let mut mode = make_bbs_mode();
+        let mut io = MockIo::with_input(vec!["/B"]);
+        let mut state = test_state();
+
+        let result = mode.run(&mut io, &mut state).await;
+        assert_eq!(result, Some(Next::Node));
+    }
+
+    #[tokio::test]
+    async fn disconnect_on_bye() {
+        let mut mode = make_bbs_mode();
+        let mut io = MockIo::with_input(vec!["BYE"]);
+        let mut state = test_state();
+
+        let result = mode.run(&mut io, &mut state).await;
+        assert_eq!(result, None);
+    }
+
+    #[tokio::test]
+    async fn disconnect_on_quit() {
+        let mut mode = make_bbs_mode();
+        let mut io = MockIo::with_input(vec!["QUIT"]);
+        let mut state = test_state();
+
+        let result = mode.run(&mut io, &mut state).await;
+        assert_eq!(result, None);
+    }
+
+    #[tokio::test]
+    async fn sid_triggers_fbb_relay() {
+        let mut mode = make_bbs_mode();
+        let mut io = MockIo::with_input(vec!["[FBB-7.00-FHB$]"]);
+        let mut state = test_state();
+
+        let result = mode.run(&mut io, &mut state).await;
+        assert_eq!(result, Some(Next::FbbRelay));
+    }
+
+    // ── Command processing tests ────────────────────────────────
+
+    #[tokio::test]
+    async fn empty_input_re_prompts() {
+        let mut mode = make_bbs_mode();
+        // Empty line, then /B to exit.
+        let mut io = MockIo::with_input(vec!["", "/B"]);
+        let mut state = test_state();
+
+        let result = mode.run(&mut io, &mut state).await;
+        assert_eq!(result, Some(Next::Node));
+
+        let output = io.take_output();
+        // After welcome + initial prompt, empty line produces another prompt.
+        // welcome, prompt, prompt (from empty line), then exit.
+        let prompt_count = output.iter().filter(|s| *s == "N7LEM BBS > ").count();
+        assert!(prompt_count >= 2, "expected at least 2 prompts, got {prompt_count}");
+    }
+
+    #[tokio::test]
+    async fn disconnect_on_io_exhaustion() {
+        let mut mode = make_bbs_mode();
+        // No input at all — read_line returns Disconnected.
+        let mut io = MockIo::new();
+        let mut state = test_state();
+
+        let result = mode.run(&mut io, &mut state).await;
+        assert_eq!(result, None);
+    }
+
+    // ── Suspend test ────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn suspend_is_no_op() {
+        let mut mode = make_bbs_mode();
+        let mut io = MockIo::new();
+
+        // suspend should not panic or modify IO.
+        mode.suspend(&mut io);
+    }
+
+    // ── State preservation across resume ────────────────────────
+
+    #[tokio::test]
+    async fn state_preserved_across_resume() {
+        let mut mode = make_bbs_mode();
+        let mut state = test_state();
+
+        // First run: list messages (sets last_listed), then /B.
+        let mut io = MockIo::with_input(vec!["LM", "/B"]);
+        let result = mode.run(&mut io, &mut state).await;
+        assert_eq!(result, Some(Next::Node));
+
+        // Second run (resume): list again — should not crash and
+        // should reflect the same BBS session state.
+        let mut io = MockIo::with_input(vec!["LM", "/B"]);
+        let result = mode.run(&mut io, &mut state).await;
+        assert_eq!(result, Some(Next::Node));
+    }
+}

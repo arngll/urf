@@ -1,0 +1,1217 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The ubpq-rs authors
+// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
+
+//! Axum route handlers for the WebMail interface.
+//!
+//! All handlers query or mutate node state via decomposed handles.
+//! Session authentication is cookie-based via `SessionStore`.
+
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{Multipart, Path, Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Redirect};
+use axum::routing::get;
+use maud::{Markup, PreEscaped};
+
+use crate::store::StoreError;
+use crate::types::message;
+
+use super::pages::{self, MailHeader};
+use super::session::SessionStore;
+
+/// Check whether the request was made by htmx (partial content expected).
+fn is_htmx(headers: &HeaderMap) -> bool {
+    headers.get("hx-request").is_some()
+}
+
+/// Map a store result to an HTTP status code, logging errors.
+fn unwrap_store_result<T>(result: Result<T, StoreError>) -> Result<T, StatusCode> {
+    result.map_err(|e| {
+        log::error!("store error: {e}");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })
+}
+
+/// Shared application state for webmail routes.
+#[derive(Clone)]
+struct WebMailState {
+    node_id: String,
+    data_dir: String,
+    messages: crate::store::message::Handle,
+    auth: crate::apps::auth::AuthService,
+    forward: Option<crate::core::services::forward::ForwardHandle>,
+    sessions: Arc<Mutex<SessionStore>>,
+}
+
+/// Messages per page in the list view.
+const PAGE_SIZE: usize = 35;
+
+/// Build the webmail sub-router.
+///
+/// Returns a `Router` with all WebMail routes. The caller should mount this
+/// at the appropriate path prefix.
+pub fn router(http_state: crate::apps::http::HttpState) -> Router {
+    let state = WebMailState {
+        node_id: http_state.node_id_str,
+        data_dir: http_state.station.config.storage.data_dir.clone(),
+        messages: http_state.stores.messages,
+        auth: http_state.auth,
+        forward: http_state.services.forward,
+        sessions: Arc::new(Mutex::new(SessionStore::new())),
+    };
+
+    Router::new()
+        .route("/", get(handle_root))
+        .route("/login", get(handle_login_page).post(handle_login_submit))
+        .route("/list", get(handle_list))
+        .route("/read/{id}", get(handle_read))
+        .route("/compose", get(handle_compose_page).post(handle_compose_submit))
+        .route("/reply/{id}", get(handle_reply))
+        .route("/forward/{id}", get(handle_forward))
+        .route("/display-text/{id}", get(handle_display_text))
+        .route("/delete/{id}", axum::routing::post(handle_delete))
+        .route("/logout", axum::routing::post(handle_logout).get(handle_logout))
+        .route("/attachment/{id}/{idx}", get(handle_attachment))
+        .route("/webscript.js", get(handle_webscript_js))
+        .route("/WMFile/{*path}", get(handle_template_file))
+        .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024))
+        .with_state(state)
+}
+
+/// Extract the session key from the Cookie header.
+fn get_session_key(headers: &HeaderMap) -> Option<String> {
+    let cookie_header = headers.get("cookie")?.to_str().ok()?;
+    for part in cookie_header.split(';') {
+        let trimmed = part.trim();
+        if let Some(value) = trimmed.strip_prefix("webmail_session=")
+            && !value.is_empty()
+        {
+            return Some(value.to_string());
+        }
+    }
+    None
+}
+
+/// Check that the request has a valid session. Returns the caller's callsign
+/// and sysop status, or None if not authenticated.
+fn check_session(
+    sessions: &Arc<Mutex<SessionStore>>,
+    headers: &HeaderMap,
+) -> Option<(String, bool)> {
+    let key = get_session_key(headers)?;
+    let store = sessions.lock().ok()?;
+    let session = store.find(&key)?;
+    let result = (session.call.clone(), session.sysop);
+    drop(store);
+    // Touch the session to extend its lifetime
+    if let Ok(mut store) = sessions.lock() {
+        store.touch(&key);
+    }
+    Some(result)
+}
+
+/// Convert a `message::Header` (from the store) to a `MailHeader` (for display).
+fn to_mail_header(h: &message::Header) -> MailHeader {
+    MailHeader {
+        id: h.id.into(),
+        msg_type: h.msg_type.to_string(),
+        from: h.from.clone(),
+        to: h.to.clone(),
+        subject: h.subject.clone(),
+        status: h.status().to_string(),
+        date: format_timestamp(h.created),
+    }
+}
+
+/// Format a `Timestamp` as a human-readable date string.
+fn format_timestamp(dt: jiff::Timestamp) -> String {
+    if dt == jiff::Timestamp::UNIX_EPOCH {
+        return "---".to_string();
+    }
+    dt.to_zoned(jiff::tz::TimeZone::UTC).strftime("%Y-%m-%d %H:%M").to_string()
+}
+
+/// Parse the `@bbs` part from a "CALL@BBS" To field.
+/// Returns (call, at_bbs).
+fn parse_to_at(to: &str) -> (String, String) {
+    if let Some(at_pos) = to.find('@') {
+        let call = to[..at_pos].trim().to_ascii_uppercase();
+        let at = to[at_pos + 1..].trim().to_ascii_uppercase();
+        (call, at)
+    } else {
+        (to.trim().to_ascii_uppercase(), String::new())
+    }
+}
+
+// -- Route handlers --
+
+async fn handle_root() -> Redirect {
+    Redirect::to("/webmail/login")
+}
+
+async fn handle_login_page(State(state): State<WebMailState>) -> Markup {
+    let call = state.node_id.clone();
+    pages::page_login(&call, None)
+}
+
+/// Query parameters for the login form.
+#[derive(serde::Deserialize)]
+struct LoginForm {
+    call: String,
+    password: String,
+}
+
+async fn handle_login_submit(
+    State(state): State<WebMailState>,
+    axum::Form(form): axum::Form<LoginForm>,
+) -> impl IntoResponse {
+    let node_id = state.node_id.clone();
+    let call = form.call.trim().to_ascii_uppercase();
+    let password = form.password.clone();
+
+    if call.is_empty() {
+        return pages::page_login(&node_id, Some("station::Id is required")).into_response();
+    }
+
+    // Verify credentials via the unified auth service.
+    match state.auth.verify_password(&call, &password) {
+        crate::apps::auth::AuthResult::Authenticated { sysop } => {
+            let session_key = if let Ok(mut store) = state.sessions.lock() {
+                store.expire();
+                store.create(&call, sysop)
+            } else {
+                return pages::page_login(&node_id, Some("Internal server error")).into_response();
+            };
+            let cookie = format!(
+                "webmail_session={session_key}; Path=/webmail; HttpOnly; SameSite=Strict; Secure",
+            );
+            let mut headers = HeaderMap::new();
+            headers.insert("set-cookie", cookie.parse().unwrap());
+            (headers, Redirect::to("/webmail/list")).into_response()
+        }
+        crate::apps::auth::AuthResult::AccountDisabled => {
+            pages::page_login(&node_id, Some("Account is disabled")).into_response()
+        }
+        crate::apps::auth::AuthResult::Failed => {
+            pages::page_login(&node_id, Some("Invalid callsign or password")).into_response()
+        }
+    }
+}
+
+/// Query parameters for the message list.
+#[derive(serde::Deserialize, Default)]
+struct ListParams {
+    #[serde(default = "default_page")]
+    page: u32,
+    #[serde(default)]
+    filter: String,
+    /// Type filter: B=bulletins, P=personal, T=traffic, Mine=my msgs, toMe, fromMe
+    #[serde(default)]
+    r#type: String,
+}
+
+fn default_page() -> u32 {
+    1
+}
+
+async fn handle_list(
+    State(state): State<WebMailState>,
+    headers: HeaderMap,
+    Query(params): Query<ListParams>,
+) -> Result<Markup, StatusCode> {
+    let (caller, _sysop) = match check_session(&state.sessions, &headers) {
+        Some(s) => s,
+        None => {
+            return Ok(pages::page_login(&state.node_id, Some("Session expired")));
+        }
+    };
+
+    let page = if params.page == 0 { 1 } else { params.page };
+    let filter = params.filter.clone();
+    let type_filter = params.r#type.clone();
+
+    let htmx = is_htmx(&headers);
+
+    let result: Result<String, StoreError> = (|| {
+        let all = state.messages.all_headers()?;
+        let caller_upper = caller.to_ascii_uppercase();
+
+        // Filter: show messages visible to the caller, optionally filtered
+        let visible: Vec<&message::Header> = all
+            .iter()
+            .rev()
+            .filter(|h| !h.killed)
+            .filter(|h| {
+                // Type filter
+                match type_filter.as_str() {
+                    "B" => h.msg_type == message::Type::Bulletin,
+                    "P" => h.msg_type == message::Type::Personal,
+                    "T" => h.msg_type == message::Type::Traffic,
+                    "Mine" => {
+                        h.from.to_ascii_uppercase() == caller_upper
+                            || h.to.to_ascii_uppercase() == caller_upper
+                    }
+                    "toMe" => h.to.to_ascii_uppercase() == caller_upper,
+                    "fromMe" => h.from.to_ascii_uppercase() == caller_upper,
+                    _ => true, // "All" or empty
+                }
+            })
+            .filter(|h| {
+                // Text filter (search from/to)
+                if filter.is_empty() {
+                    true
+                } else {
+                    let f = filter.to_ascii_uppercase();
+                    h.from.to_ascii_uppercase().contains(&f)
+                        || h.to.to_ascii_uppercase().contains(&f)
+                }
+            })
+            .collect();
+
+        let total_count = visible.len();
+        let total_pages = if total_count == 0 { 1 } else { total_count.div_ceil(PAGE_SIZE) as u32 };
+        let page = page.min(total_pages);
+        let skip = ((page - 1) as usize) * PAGE_SIZE;
+
+        let page_headers: Vec<MailHeader> =
+            visible.iter().skip(skip).take(PAGE_SIZE).map(|h| to_mail_header(h)).collect();
+
+        if htmx {
+            // htmx partial: just the list content fragment.
+            Ok(pages::list_content(
+                &page_headers,
+                page,
+                total_pages,
+                &params.filter,
+                &params.r#type,
+            )
+            .into_string())
+        } else {
+            let call = state.node_id.clone();
+            Ok(pages::page_list(
+                &call,
+                &page_headers,
+                page,
+                total_pages,
+                &params.filter,
+                &params.r#type,
+            )
+            .into_string())
+        }
+    })();
+
+    Ok(PreEscaped(unwrap_store_result(result)?))
+}
+
+async fn handle_read(
+    State(state): State<WebMailState>,
+    headers: HeaderMap,
+    Path(id): Path<message::Id>,
+) -> Result<Markup, StatusCode> {
+    let (caller, _sysop) = match check_session(&state.sessions, &headers) {
+        Some(s) => s,
+        None => {
+            return Ok(pages::page_login(&state.node_id, Some("Session expired")));
+        }
+    };
+
+    let call = state.node_id.clone();
+    let result: Result<String, StoreError> = (|| {
+        let header = match state.messages.get_header(id)? {
+            Some(h) => h.clone(),
+            None => return Ok(pages::page_error(&call, "Message not found").into_string()),
+        };
+
+        let body = state.messages.read_body(id)?;
+
+        let att_names: Vec<String> = header.attachments.iter().map(|a| a.name.clone()).collect();
+
+        // Find prev/next message IDs for navigation
+        let all = state.messages.all_headers()?;
+        let caller_upper = caller.to_ascii_uppercase();
+        let visible_ids: Vec<message::Id> = all
+            .iter()
+            .rev()
+            .filter(|h| !h.killed)
+            .filter(|h| {
+                h.msg_type == message::Type::Bulletin
+                    || h.from.to_ascii_uppercase() == caller_upper
+                    || h.to.to_ascii_uppercase() == caller_upper
+            })
+            .map(|h| h.id)
+            .collect();
+
+        let pos = visible_ids.iter().position(|&mid| mid == id);
+        let prev_id = pos.and_then(|p| if p > 0 { Some(visible_ids[p - 1].into()) } else { None });
+        let next_id = pos.and_then(|p| visible_ids.get(p + 1).map(|&id| id.into()));
+
+        let mh = to_mail_header(&header);
+        Ok(pages::page_read_with_nav(&call, &mh, &body, &att_names, prev_id, next_id).into_string())
+    })();
+
+    // Mark message as read (fire-and-forget)
+    if let Err(e) = state.messages.mark_read(id) {
+        log::error!("webmail mark_read({id}): {e}");
+    }
+
+    Ok(PreEscaped(unwrap_store_result(result)?))
+}
+
+/// Serve attachment file downloads.
+async fn handle_attachment(
+    State(state): State<WebMailState>,
+    headers: HeaderMap,
+    Path((id, idx)): Path<(message::Id, usize)>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if check_session(&state.sessions, &headers).is_none() {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
+    let header = match unwrap_store_result(state.messages.get_header(id))? {
+        Some(h) => h,
+        None => return Err(StatusCode::NOT_FOUND),
+    };
+    if idx >= header.attachments.len() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let att = &header.attachments[idx];
+    let content_type = att.content_type.clone();
+    let name = att.name.clone();
+
+    let data = unwrap_store_result(state.messages.read_attachment(id, idx))?;
+
+    let mut resp_headers = HeaderMap::new();
+    resp_headers.insert(
+        header::CONTENT_TYPE,
+        content_type.parse().unwrap_or_else(|_| "application/octet-stream".parse().unwrap()),
+    );
+    resp_headers.insert(
+        header::CONTENT_DISPOSITION,
+        format!("attachment; filename=\"{name}\"")
+            .parse()
+            .unwrap_or_else(|_| "attachment".parse().unwrap()),
+    );
+
+    Ok((resp_headers, Body::from(data)).into_response())
+}
+
+async fn handle_compose_page(
+    State(state): State<WebMailState>,
+    headers: HeaderMap,
+) -> Result<Markup, StatusCode> {
+    let (_caller, _sysop) = match check_session(&state.sessions, &headers) {
+        Some(s) => s,
+        None => {
+            return Ok(pages::page_login(&state.node_id, Some("Session expired")));
+        }
+    };
+
+    let call = state.node_id.clone();
+    Ok(pages::page_compose_with_type(&call, "", "", "", None, "P", ""))
+}
+
+/// Maximum size of a single attachment in bytes (2 MiB).
+const MAX_ATTACHMENT_SIZE: usize = 2 * 1024 * 1024;
+
+/// Maximum total size of all attachments combined in bytes (10 MiB).
+const MAX_TOTAL_ATTACHMENT_SIZE: usize = 10 * 1024 * 1024;
+
+/// Maximum number of file attachments per message.
+const MAX_ATTACHMENT_COUNT: usize = 10;
+
+/// Parsed multipart compose form fields.
+#[derive(Debug)]
+struct ComposeFields {
+    to: String,
+    subject: String,
+    body: String,
+    msg_type: String,
+    bid: String,
+    /// Multiple file attachments: (filename, content_type, data).
+    attachments: Vec<(String, String, Vec<u8>)>,
+}
+
+/// Parse a multipart form submission into [`ComposeFields`].
+///
+/// Returns an error if any field cannot be read, if the multipart stream
+/// is corrupt, or if attachment limits are exceeded.
+async fn parse_compose_multipart(mut multipart: Multipart) -> Result<ComposeFields, String> {
+    let mut fields = ComposeFields {
+        to: String::new(),
+        subject: String::new(),
+        body: String::new(),
+        msg_type: String::new(),
+        bid: String::new(),
+        attachments: Vec::new(),
+    };
+
+    let mut total_attachment_bytes: usize = 0;
+
+    loop {
+        let field = match multipart.next_field().await {
+            Ok(Some(f)) => f,
+            Ok(None) => break,
+            Err(e) => {
+                log::error!("multipart form read error: {e}");
+                return Err(format!("Failed to read form data: {e}"));
+            }
+        };
+
+        let name = field.name().unwrap_or("").to_string();
+        match name.as_str() {
+            "to" => {
+                fields.to =
+                    field.text().await.map_err(|e| format!("Failed to read 'to' field: {e}"))?;
+            }
+            "subject" => {
+                fields.subject = field
+                    .text()
+                    .await
+                    .map_err(|e| format!("Failed to read 'subject' field: {e}"))?;
+            }
+            "body" => {
+                fields.body =
+                    field.text().await.map_err(|e| format!("Failed to read 'body' field: {e}"))?;
+            }
+            "msg_type" => {
+                fields.msg_type = field
+                    .text()
+                    .await
+                    .map_err(|e| format!("Failed to read 'msg_type' field: {e}"))?;
+            }
+            "bid" => {
+                fields.bid =
+                    field.text().await.map_err(|e| format!("Failed to read 'bid' field: {e}"))?;
+            }
+            "reply_id" => {
+                // Consumed but not used for compose logic.
+                let _ = field.text().await;
+            }
+            // C uses myFile[] for multiple; we accept both "attachment" and "attachment[]"
+            "attachment" | "attachment[]" => {
+                if fields.attachments.len() >= MAX_ATTACHMENT_COUNT {
+                    return Err(format!("Too many attachments (maximum {MAX_ATTACHMENT_COUNT})"));
+                }
+
+                let file_name = field.file_name().unwrap_or("").to_string();
+                let content_type =
+                    field.content_type().unwrap_or("application/octet-stream").to_string();
+
+                let data =
+                    field.bytes().await.map_err(|e| format!("Failed to read attachment: {e}"))?;
+
+                // Skip empty attachments or those with no filename.
+                if data.is_empty() || file_name.is_empty() {
+                    continue;
+                }
+
+                if data.len() > MAX_ATTACHMENT_SIZE {
+                    return Err(format!(
+                        "Attachment '{file_name}' exceeds maximum size of {} bytes",
+                        MAX_ATTACHMENT_SIZE,
+                    ));
+                }
+
+                total_attachment_bytes = total_attachment_bytes
+                    .checked_add(data.len())
+                    .ok_or_else(|| "Total attachment size overflow".to_string())?;
+
+                if total_attachment_bytes > MAX_TOTAL_ATTACHMENT_SIZE {
+                    return Err(format!(
+                        "Total attachment size exceeds maximum of {} bytes",
+                        MAX_TOTAL_ATTACHMENT_SIZE,
+                    ));
+                }
+
+                fields.attachments.push((file_name, content_type, data.to_vec()));
+            }
+            _ => {
+                // Drain unknown fields to advance the multipart stream.
+                let _ = field.bytes().await;
+            }
+        }
+    }
+
+    Ok(fields)
+}
+
+async fn handle_compose_submit(
+    State(state): State<WebMailState>,
+    headers: HeaderMap,
+    multipart: Multipart,
+) -> Result<impl IntoResponse, StatusCode> {
+    let (caller, _sysop) = match check_session(&state.sessions, &headers) {
+        Some(s) => s,
+        None => return Ok(Redirect::to("/webmail/login").into_response()),
+    };
+
+    let fields = match parse_compose_multipart(multipart).await {
+        Ok(f) => f,
+        Err(e) => {
+            let call = state.node_id.clone();
+            return Ok(pages::page_error(&call, &e).into_response());
+        }
+    };
+
+    let (to, at_bbs) = parse_to_at(&fields.to);
+    let subject = fields.subject;
+    let body = fields.body;
+    let bid = fields.bid.trim().to_string();
+
+    if to.is_empty() {
+        let call = state.node_id.clone();
+        return Ok(pages::page_error(&call, "Recipient (To) is required").into_response());
+    }
+
+    // Use the msg_type from the form, falling back to heuristic
+    let msg_type = match fields.msg_type.as_str() {
+        "B" => message::Type::Bulletin,
+        "T" => message::Type::Traffic,
+        "P" => message::Type::Personal,
+        _ => {
+            // Heuristic fallback: short all-alpha → bulletin
+            if to.len() <= 6
+                && to.chars().all(|c| c.is_ascii_uppercase())
+                && !to.contains(|c: char| c.is_ascii_digit() || c == '-')
+            {
+                message::Type::Bulletin
+            } else {
+                message::Type::Personal
+            }
+        }
+    };
+
+    // Attachment list for fwd_receive_message: (name, content_type, data)
+    let attachments = fields.attachments;
+
+    let Some(ref fwd) = state.forward else {
+        let call = state.node_id.clone();
+        return Ok(pages::page_error(&call, "forwarding disabled").into_response());
+    };
+
+    let store_result = fwd
+        .receive_message(msg_type, caller, to, at_bbs, bid, subject, body.into_bytes(), attachments)
+        .await;
+
+    match store_result {
+        Ok(_id) => Ok(Redirect::to("/webmail/list").into_response()),
+        Err(e) => {
+            let call = state.node_id.clone();
+            Ok(pages::page_error(&call, &e.to_string()).into_response())
+        }
+    }
+}
+
+async fn handle_reply(
+    State(state): State<WebMailState>,
+    headers: HeaderMap,
+    Path(id): Path<message::Id>,
+) -> Result<Markup, StatusCode> {
+    let (caller, _sysop) = match check_session(&state.sessions, &headers) {
+        Some(s) => s,
+        None => {
+            return Ok(pages::page_login(&state.node_id, Some("Session expired")));
+        }
+    };
+
+    let call = state.node_id.clone();
+    let result: Result<String, StoreError> = (|| {
+        let header = match state.messages.get_header(id)? {
+            Some(h) => h.clone(),
+            None => return Ok(pages::page_error(&call, "Message not found").into_string()),
+        };
+
+        let body = state.messages.read_body(id)?;
+
+        // Quote the original body
+        let quoted: String =
+            body.lines().map(|line| format!("> {line}")).collect::<Vec<_>>().join("\n");
+
+        let reply_to = if header.from.eq_ignore_ascii_case(&caller) {
+            header.to.clone()
+        } else {
+            header.from.clone()
+        };
+
+        let subject = if header.subject.to_ascii_uppercase().starts_with("RE:") {
+            header.subject.clone()
+        } else {
+            format!("Re: {}", header.subject)
+        };
+
+        // Reply is always personal
+        Ok(pages::page_compose_with_type(
+            &call,
+            &reply_to,
+            &subject,
+            &quoted,
+            Some(id.into()),
+            "P",
+            "",
+        )
+        .into_string())
+    })();
+
+    Ok(PreEscaped(unwrap_store_result(result)?))
+}
+
+/// Forward a message — pre-fills compose with original body and "FW:" subject.
+async fn handle_forward(
+    State(state): State<WebMailState>,
+    headers: HeaderMap,
+    Path(id): Path<message::Id>,
+) -> Result<Markup, StatusCode> {
+    let (_caller, _sysop) = match check_session(&state.sessions, &headers) {
+        Some(s) => s,
+        None => {
+            return Ok(pages::page_login(&state.node_id, Some("Session expired")));
+        }
+    };
+
+    let call = state.node_id.clone();
+    let result: Result<String, StoreError> = (|| {
+        let header = match state.messages.get_header(id)? {
+            Some(h) => h.clone(),
+            None => return Ok(pages::page_error(&call, "Message not found").into_string()),
+        };
+
+        let body = state.messages.read_body(id)?;
+
+        let fwd_body = format!(
+            "---- Forwarded message from {} ----\n{}\n---- End forwarded message ----",
+            header.from, body,
+        );
+
+        let subject = if header.subject.to_ascii_uppercase().starts_with("FW:") {
+            header.subject.clone()
+        } else {
+            format!("FW: {}", header.subject)
+        };
+
+        let msg_type = header.msg_type.to_string();
+        Ok(pages::page_compose_with_type(&call, "", &subject, &fwd_body, None, &msg_type, "")
+            .into_string())
+    })();
+
+    Ok(PreEscaped(unwrap_store_result(result)?))
+}
+
+/// Display a message as raw text (no HTML formatting).
+async fn handle_display_text(
+    State(state): State<WebMailState>,
+    headers: HeaderMap,
+    Path(id): Path<message::Id>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let (_caller, _sysop) = match check_session(&state.sessions, &headers) {
+        Some(s) => s,
+        None => return Err(StatusCode::UNAUTHORIZED),
+    };
+
+    let result: Result<String, StoreError> = (|| {
+        let header = match state.messages.get_header(id)? {
+            Some(h) => h.clone(),
+            None => return Ok("Message not found".to_string()),
+        };
+        let body = state.messages.read_body(id)?;
+
+        Ok(format!(
+            "From: {}\r\nTo: {}\r\nSubject: {}\r\nType: {}\r\nDate: {}\r\n\r\n{}",
+            header.from,
+            header.to,
+            header.subject,
+            header.msg_type,
+            format_timestamp(header.created),
+            body,
+        ))
+    })();
+
+    let result = unwrap_store_result(result)?;
+    let mut resp_headers = HeaderMap::new();
+    resp_headers.insert(header::CONTENT_TYPE, "text/plain; charset=utf-8".parse().unwrap());
+    Ok((resp_headers, result))
+}
+
+async fn handle_delete(
+    State(state): State<WebMailState>,
+    headers: HeaderMap,
+    Path(id): Path<message::Id>,
+) -> Result<impl IntoResponse, StatusCode> {
+    let (caller, sysop) = match check_session(&state.sessions, &headers) {
+        Some(s) => s,
+        None => return Ok(Redirect::to("/webmail/login").into_response()),
+    };
+
+    let htmx = is_htmx(&headers);
+
+    // Check authorization: sender, recipient, or sysop
+    let header = unwrap_store_result(state.messages.get_header(id))?;
+    match header {
+        Some(h) => {
+            let caller_upper = caller.to_ascii_uppercase();
+            if sysop
+                || h.from.to_ascii_uppercase() == caller_upper
+                || h.to.to_ascii_uppercase() == caller_upper
+            {
+                if let Err(e) = state.messages.kill_by_ids(&[id]) {
+                    log::error!("webmail kill_by_ids: {e}");
+                }
+                if htmx {
+                    // htmx: return empty body — row is removed via outerHTML swap.
+                    Ok("".into_response())
+                } else {
+                    Ok(Redirect::to("/webmail/list").into_response())
+                }
+            } else {
+                let call = state.node_id.clone();
+                Ok(pages::page_error(&call, "Not authorized to delete this message")
+                    .into_response())
+            }
+        }
+        None => {
+            let call = state.node_id.clone();
+            Ok(pages::page_error(&call, "Message not found").into_response())
+        }
+    }
+}
+
+async fn handle_logout(State(state): State<WebMailState>, headers: HeaderMap) -> impl IntoResponse {
+    if let Some(key) = get_session_key(&headers)
+        && let Ok(mut store) = state.sessions.lock()
+    {
+        store.remove(&key);
+    }
+    // Clear the cookie
+    let cookie = "webmail_session=; Path=/webmail; HttpOnly; SameSite=Strict; Secure; Max-Age=0";
+    let mut resp_headers = HeaderMap::new();
+    resp_headers.insert("set-cookie", cookie.parse().unwrap());
+    (resp_headers, Redirect::to("/webmail/login"))
+}
+
+/// Serve the WebMail JavaScript file (auto-refresh, window helpers).
+async fn handle_webscript_js() -> impl IntoResponse {
+    let js = r#"// WebMail client-side helpers
+// Auto-refresh the message list every 300 seconds.
+(function() {
+    if (window.location.pathname.indexOf('/webmail/list') >= 0) {
+        setTimeout(function() { window.location.reload(); }, 300000);
+    }
+})();
+
+// Navigate to compose page.
+function newmsg() {
+    window.location.href = '/webmail/compose';
+}
+
+// Navigate to reply page for a given message.
+function replyMsg(id) {
+    window.location.href = '/webmail/reply/' + id;
+}
+"#;
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, "application/javascript".parse().unwrap());
+    headers.insert(header::CACHE_CONTROL, "public, max-age=60".parse().unwrap());
+    (headers, js)
+}
+
+/// Serve template resource files from the data directory.
+///
+/// URL pattern: `/webmail/WMFile/{FormSet}/{DirName}/{filename}`
+async fn handle_template_file(
+    State(state): State<WebMailState>,
+    headers: HeaderMap,
+    Path(path): Path<String>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if check_session(&state.sessions, &headers).is_none() {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
+    // Sanitize path: reject obvious traversal attempts.
+    if path.contains("..") || path.starts_with('/') {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    // Look up the data directory from the node config.
+    let data_dir = state.data_dir.clone();
+
+    let base_dir = std::path::Path::new(&data_dir).join("HTML");
+    let file_path = base_dir.join(&path);
+
+    // Defense-in-depth: canonicalize and verify the resolved path is
+    // still within the base directory.  Catches symlink traversal and
+    // encoding tricks that bypass the string-based check above.
+    let canonical = file_path.canonicalize().map_err(|_| StatusCode::NOT_FOUND)?;
+    let canonical_base = base_dir.canonicalize().map_err(|_| StatusCode::NOT_FOUND)?;
+    if !canonical.starts_with(&canonical_base) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let data = tokio::fs::read(&canonical).await.map_err(|_| StatusCode::NOT_FOUND)?;
+
+    // Determine content type from extension
+    let content_type = match file_path.extension().and_then(|e| e.to_str()) {
+        Some("html") | Some("htm") => "text/html; charset=utf-8",
+        Some("css") => "text/css",
+        Some("js") => "application/javascript",
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("svg") => "image/svg+xml",
+        Some("txt") => "text/plain; charset=utf-8",
+        Some("xml") => "application/xml",
+        _ => "application/octet-stream",
+    };
+
+    let mut resp_headers = HeaderMap::new();
+    resp_headers.insert(header::CONTENT_TYPE, content_type.parse().unwrap());
+    resp_headers.insert(header::CACHE_CONTROL, "public, max-age=60".parse().unwrap());
+    Ok((resp_headers, Body::from(data)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ts(secs: i64) -> jiff::Timestamp {
+        jiff::Timestamp::from_second(secs).unwrap()
+    }
+
+    #[test]
+    fn format_timestamp_epoch() {
+        assert_eq!(format_timestamp(jiff::Timestamp::UNIX_EPOCH), "---");
+    }
+
+    #[test]
+    fn format_timestamp_known() {
+        // 2024-01-15 00:00:00 UTC = 1705276800
+        let s = format_timestamp(ts(1_705_276_800));
+        assert!(s.starts_with("2024-01-15"));
+    }
+
+    #[test]
+    fn format_timestamp_next_day() {
+        let s = format_timestamp(ts(86400));
+        assert!(s.starts_with("1970-01-02"));
+    }
+
+    #[test]
+    fn to_mail_header_conversion() {
+        let h = message::Header {
+            id: message::Id(42),
+            msg_type: message::Type::Personal,
+            from: "N7LEM".into(),
+            to: "VK2DOT".into(),
+            at: "".into(),
+            bid: "".into(),
+            subject: "Test".into(),
+            body_length: 5,
+            created: jiff::Timestamp::UNIX_EPOCH,
+            read_at: None,
+            forwarded_at: None,
+            attachments: Vec::new(),
+            read: false,
+            killed: false,
+            held: false,
+            delivered: false,
+        };
+        let mh = to_mail_header(&h);
+        assert_eq!(mh.id, 42);
+        assert_eq!(mh.msg_type, "P");
+        assert_eq!(mh.status, "N");
+        assert_eq!(mh.from, "N7LEM");
+        assert_eq!(mh.to, "VK2DOT");
+        assert_eq!(mh.subject, "Test");
+    }
+
+    #[test]
+    fn get_session_key_from_cookie() {
+        let mut headers = HeaderMap::new();
+        headers.insert("cookie", "webmail_session=abc123; other=val".parse().unwrap());
+        assert_eq!(get_session_key(&headers), Some("abc123".to_string()));
+    }
+
+    #[test]
+    fn get_session_key_missing() {
+        let headers = HeaderMap::new();
+        assert!(get_session_key(&headers).is_none());
+    }
+
+    #[test]
+    fn get_session_key_empty_value() {
+        let mut headers = HeaderMap::new();
+        headers.insert("cookie", "webmail_session=".parse().unwrap());
+        assert!(get_session_key(&headers).is_none());
+    }
+
+    #[test]
+    fn get_session_key_no_match() {
+        let mut headers = HeaderMap::new();
+        headers.insert("cookie", "other_cookie=val".parse().unwrap());
+        assert!(get_session_key(&headers).is_none());
+    }
+
+    #[test]
+    fn parse_to_at_simple_call() {
+        let (call, at) = parse_to_at("VK2DOT");
+        assert_eq!(call, "VK2DOT");
+        assert_eq!(at, "");
+    }
+
+    #[test]
+    fn parse_to_at_with_bbs() {
+        let (call, at) = parse_to_at("VK2DOT@VK2RZA.#SYD.NSW.AUS.OC");
+        assert_eq!(call, "VK2DOT");
+        assert_eq!(at, "VK2RZA.#SYD.NSW.AUS.OC");
+    }
+
+    #[test]
+    fn parse_to_at_lowercase() {
+        let (call, at) = parse_to_at("n7lem@w1aw");
+        assert_eq!(call, "N7LEM");
+        assert_eq!(at, "W1AW");
+    }
+
+    #[test]
+    fn parse_to_at_empty() {
+        let (call, at) = parse_to_at("");
+        assert_eq!(call, "");
+        assert_eq!(at, "");
+    }
+
+    #[test]
+    fn parse_to_at_at_only() {
+        let (call, at) = parse_to_at("@BBS");
+        assert_eq!(call, "");
+        assert_eq!(at, "BBS");
+    }
+
+    /// Build a raw multipart/form-data body from a list of parts.
+    ///
+    /// Each part is `(field_name, optional_filename, data)`.
+    fn build_multipart_body(parts: &[(&str, Option<&str>, &[u8])]) -> (String, Vec<u8>) {
+        let boundary = "----TestBoundary12345";
+        let mut body = Vec::new();
+        for (name, filename, data) in parts {
+            body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+            if let Some(fname) = filename {
+                body.extend_from_slice(
+                    format!(
+                        "Content-Disposition: form-data; name=\"{name}\"; filename=\"{fname}\"\r\n\
+                         Content-Type: application/octet-stream\r\n\r\n"
+                    )
+                    .as_bytes(),
+                );
+            } else {
+                body.extend_from_slice(
+                    format!("Content-Disposition: form-data; name=\"{name}\"\r\n\r\n").as_bytes(),
+                );
+            }
+            body.extend_from_slice(data);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+        let content_type = format!("multipart/form-data; boundary={boundary}");
+        (content_type, body)
+    }
+
+    /// Parse a multipart form body through a real axum router with a generous
+    /// body limit, so application-level size checks are exercised.
+    async fn test_parse(parts: &[(&str, Option<&str>, &[u8])]) -> Result<ComposeFields, String> {
+        use axum::response::IntoResponse;
+        use tower::ServiceExt;
+
+        // Handler that exercises parse_compose_multipart and returns the
+        // result as a simple text protocol: "OK" or "ERR:<message>".
+        async fn handler(multipart: Multipart) -> impl IntoResponse {
+            match parse_compose_multipart(multipart).await {
+                Ok(f) => {
+                    // Encode fields as simple text lines for assertions.
+                    let mut out = format!(
+                        "OK\nto={}\nsubject={}\nbody={}\nmsg_type={}\nbid={}\n",
+                        f.to, f.subject, f.body, f.msg_type, f.bid,
+                    );
+                    for (name, ct, data) in &f.attachments {
+                        out.push_str(&format!("att={}|{}|{}\n", name, ct, data.len(),));
+                    }
+                    (StatusCode::OK, out)
+                }
+                Err(e) => (StatusCode::BAD_REQUEST, format!("ERR:{e}")),
+            }
+        }
+
+        let app = axum::Router::new()
+            .route("/test", axum::routing::post(handler))
+            .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024));
+
+        let (content_type, body) = build_multipart_body(parts);
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/test")
+            .header("content-type", content_type)
+            .body(Body::from(body))
+            .unwrap();
+
+        let response = app.oneshot(request).await.unwrap();
+        let status = response.status();
+        let body_bytes =
+            axum::body::to_bytes(response.into_body(), 64 * 1024 * 1024).await.unwrap();
+        let text = String::from_utf8_lossy(&body_bytes);
+
+        if status == StatusCode::OK {
+            // Parse the text protocol back into ComposeFields.
+            let mut fields = ComposeFields {
+                to: String::new(),
+                subject: String::new(),
+                body: String::new(),
+                msg_type: String::new(),
+                bid: String::new(),
+                attachments: Vec::new(),
+            };
+            for line in text.lines().skip(1) {
+                if let Some(val) = line.strip_prefix("to=") {
+                    fields.to = val.to_string();
+                } else if let Some(val) = line.strip_prefix("subject=") {
+                    fields.subject = val.to_string();
+                } else if let Some(val) = line.strip_prefix("body=") {
+                    fields.body = val.to_string();
+                } else if let Some(val) = line.strip_prefix("msg_type=") {
+                    fields.msg_type = val.to_string();
+                } else if let Some(val) = line.strip_prefix("bid=") {
+                    fields.bid = val.to_string();
+                } else if let Some(val) = line.strip_prefix("att=") {
+                    let parts: Vec<&str> = val.splitn(3, '|').collect();
+                    if parts.len() == 3 {
+                        let size: usize = parts[2].parse().unwrap_or(0);
+                        fields.attachments.push((
+                            parts[0].to_string(),
+                            parts[1].to_string(),
+                            vec![0u8; size],
+                        ));
+                    }
+                }
+            }
+            Ok(fields)
+        } else {
+            let msg = text.strip_prefix("ERR:").unwrap_or(&text);
+            Err(msg.to_string())
+        }
+    }
+
+    #[tokio::test]
+    async fn compose_parse_all_fields() {
+        let fields = test_parse(&[
+            ("to", None, b"W1AW@BBS"),
+            ("subject", None, b"Hello"),
+            ("body", None, b"Message body"),
+            ("msg_type", None, b"P"),
+            ("bid", None, b"12345_N7LEM"),
+        ])
+        .await
+        .unwrap();
+
+        assert_eq!(fields.to, "W1AW@BBS");
+        assert_eq!(fields.subject, "Hello");
+        assert_eq!(fields.body, "Message body");
+        assert_eq!(fields.msg_type, "P");
+        assert_eq!(fields.bid, "12345_N7LEM");
+        assert!(fields.attachments.is_empty());
+    }
+
+    #[tokio::test]
+    async fn compose_parse_with_attachment() {
+        let fields = test_parse(&[
+            ("to", None, b"W1AW"),
+            ("subject", None, b"Test"),
+            ("body", None, b"Body"),
+            ("attachment", Some("test.txt"), b"file contents"),
+        ])
+        .await
+        .unwrap();
+
+        assert_eq!(fields.attachments.len(), 1);
+        assert_eq!(fields.attachments[0].0, "test.txt");
+        assert_eq!(fields.attachments[0].1, "application/octet-stream");
+        assert_eq!(fields.attachments[0].2.len(), b"file contents".len());
+    }
+
+    #[tokio::test]
+    async fn compose_parse_empty_attachment_skipped() {
+        let fields = test_parse(&[
+            ("to", None, b"W1AW"),
+            ("subject", None, b"Test"),
+            ("body", None, b"Body"),
+            ("attachment", Some("empty.txt"), b""),
+        ])
+        .await
+        .unwrap();
+
+        assert!(fields.attachments.is_empty());
+    }
+
+    #[tokio::test]
+    async fn compose_parse_attachment_no_filename_skipped() {
+        let fields = test_parse(&[
+            ("to", None, b"W1AW"),
+            ("subject", None, b"Test"),
+            ("body", None, b"Body"),
+            ("attachment", Some(""), b"data"),
+        ])
+        .await
+        .unwrap();
+
+        assert!(fields.attachments.is_empty());
+    }
+
+    #[tokio::test]
+    async fn compose_parse_too_many_attachments() {
+        let mut parts: Vec<(&str, Option<&str>, &[u8])> =
+            vec![("to", None, b"W1AW"), ("subject", None, b"Test"), ("body", None, b"Body")];
+        // Add MAX_ATTACHMENT_COUNT + 1 attachments
+        let filenames: Vec<String> =
+            (0..=MAX_ATTACHMENT_COUNT).map(|i| format!("file{i}.txt")).collect();
+        for fname in &filenames {
+            parts.push(("attachment", Some(fname.as_str()), b"data"));
+        }
+
+        let result = test_parse(&parts).await;
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("Too many attachments"));
+    }
+
+    #[tokio::test]
+    async fn compose_parse_attachment_too_large() {
+        let big = vec![0u8; MAX_ATTACHMENT_SIZE + 1];
+        let parts: Vec<(&str, Option<&str>, &[u8])> = vec![
+            ("to", None, b"W1AW"),
+            ("subject", None, b"Test"),
+            ("body", None, b"Body"),
+            ("attachment", Some("big.bin"), &big),
+        ];
+
+        let result = test_parse(&parts).await;
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("exceeds maximum size"));
+    }
+
+    #[tokio::test]
+    async fn compose_parse_total_attachment_size_exceeded() {
+        // Use attachments just under the per-file limit but exceeding total
+        let chunk_size = MAX_ATTACHMENT_SIZE;
+        let count = (MAX_TOTAL_ATTACHMENT_SIZE / chunk_size) + 1;
+        let chunk = vec![0u8; chunk_size];
+
+        let mut parts: Vec<(&str, Option<&str>, &[u8])> =
+            vec![("to", None, b"W1AW"), ("subject", None, b"Test"), ("body", None, b"Body")];
+        let filenames: Vec<String> = (0..count).map(|i| format!("chunk{i}.bin")).collect();
+        for fname in &filenames {
+            parts.push(("attachment", Some(fname.as_str()), &chunk));
+        }
+
+        let result = test_parse(&parts).await;
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("Total attachment size exceeds"));
+    }
+}

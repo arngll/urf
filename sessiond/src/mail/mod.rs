@@ -19,12 +19,12 @@ pub mod session;
 pub mod ui_beacon;
 pub mod wp;
 
+pub use crate::types::config::LifetimeOverride;
 pub use bbs_config::BbsConfig;
 pub use engine::ForwardEngine;
 pub use filters::{FilterConfig, FilterResult};
 pub use housekeeping::{HousekeepingConfig, HousekeepingResult};
 pub use session::AwaitingSid;
-pub use crate::types::config::LifetimeOverride;
 
 // Re-export store types for convenience.
 pub use crate::store::StoreError;

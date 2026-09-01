@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The ubpq-rs authors
+
+//! Shared test helpers for the apps modules.
+#![allow(dead_code)] // Not all helpers are used by every test module.
+
+use std::sync::Arc;
+
+use jiff::Timestamp;
+use tokio_util::sync::CancellationToken;
+
+use crate::core::monitor::MonitorLog;
+use crate::core::sessions::Sessions;
+use crate::core::transport::{Connector, Unattached};
+use crate::test_util::test_config;
+use crate::types::config::StationConfig;
+use crate::types::station;
+
+/// Create an in-memory MHeard store handle for tests.
+pub fn make_mheard() -> crate::store::mheard::Handle {
+    crate::store::mheard::Handle::open(std::path::Path::new(":memory:")).expect("open test mheard")
+}
+
+/// Leak a `StationConfig` for test use (`&'static`).
+fn leak_config(config: StationConfig) -> &'static StationConfig {
+    Box::leak(Box::new(config))
+}
+
+/// Decomposed test station state.
+///
+/// Plain public fields for direct access in tests.  The connector is
+/// [`Unattached`] — engine-backed operations fail honestly, exactly
+/// as a backendless server behaves in production.
+pub struct TestStation {
+    /// Node's own callsign.
+    pub my_id: station::Id,
+    /// Node alias.
+    pub my_alias: String,
+    /// Node configuration.
+    pub config: &'static StationConfig,
+    /// Monitor log ring buffer.
+    pub monitor_log: MonitorLog,
+    /// Timestamp when the station was started.
+    pub started_at: Timestamp,
+    /// Control-plane seam to the (absent) protocol engine.
+    pub connector: Arc<dyn Connector>,
+    /// Session registry.
+    pub sessions: Sessions,
+    pub profiles: crate::store::profile::Handle,
+    pub wp: crate::store::wp::Handle,
+    pub hadr: crate::store::hadr::Handle,
+    pub mheard: crate::store::mheard::Handle,
+    pub messages: crate::store::message::Handle,
+    pub monitor_tx: tokio::sync::broadcast::Sender<crate::core::monitor::MonitorFrame>,
+}
+
+/// Create a [`TestStation`] with default test configuration.
+///
+/// The returned [`CancellationToken`] is for symmetry with service
+/// tasks tests spawn themselves; no background tasks are started
+/// here.
+pub fn spawn_station() -> (TestStation, CancellationToken) {
+    spawn_station_with_config(test_config())
+}
+
+/// Create a [`TestStation`] from a custom configuration.
+pub fn spawn_station_with_config(config: StationConfig) -> (TestStation, CancellationToken) {
+    let config = leak_config(config);
+    let (profiles, wp, hadr, mheard, messages) =
+        crate::store::open_stores(config).expect("open test stores");
+    let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
+    let monitor_log: MonitorLog =
+        Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+
+    let my_id =
+        config.identity.node_id.clone().unwrap_or_else(|| {
+            station::Id::parse("N0CALL").expect("fallback test callsign is valid")
+        });
+    let my_alias = config.identity.node_alias.trim().to_string();
+
+    let bundle = TestStation {
+        my_id,
+        my_alias,
+        config,
+        monitor_log,
+        started_at: Timestamp::now(),
+        connector: Arc::new(Unattached),
+        sessions: Sessions::new(),
+        profiles,
+        wp,
+        hadr,
+        mheard,
+        messages,
+        monitor_tx,
+    };
+
+    (bundle, CancellationToken::new())
+}
+
+impl TestStation {
+    /// Build a [`Maker`](crate::apps::session::mode::Maker) from this test station.
+    pub fn maker(&self) -> crate::apps::session::mode::Maker {
+        use crate::apps::session::mode::{
+            EngineHandles, ServiceHandles, StationView, StoreHandles,
+        };
+        let station = StationView {
+            my_id: self.my_id.clone(),
+            my_alias: self.my_alias.clone(),
+            config: self.config,
+            monitor_log: self.monitor_log.clone(),
+            started_at: self.started_at,
+        };
+        let engine = EngineHandles {
+            connector: self.connector.clone(),
+            sessions: self.sessions.clone(),
+            monitor_tx: self.monitor_tx.clone(),
+        };
+        let stores = StoreHandles {
+            messages: self.messages.clone(),
+            profiles: self.profiles.clone(),
+            wp: self.wp.clone(),
+            hadr: self.hadr.clone(),
+            mheard: self.mheard.clone(),
+        };
+        let services = ServiceHandles { forward: None, chat: None, aprs: None, bbs_config: None };
+        crate::apps::session::mode::Maker::new(station, engine, stores, services)
+    }
+}

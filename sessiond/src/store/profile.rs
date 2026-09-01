@@ -9,9 +9,9 @@
 
 use std::path::Path;
 
+use crate::types::user;
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, params};
-use crate::types::user;
 
 use crate::store::error::StoreError;
 use crate::store::parse_db_timestamp;

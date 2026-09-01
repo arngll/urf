@@ -414,7 +414,7 @@ async fn connect_link(
     dst: &station::Id,
     local: &station::Id,
 ) -> Option<Arc<dyn Adapter>> {
-    match connector.connect(local.clone(), dst.clone(), None).await {
+    match connector.connect(local.clone(), dst.clone(), None, &[]).await {
         Ok(adapter) => {
             log::info!("Chat link {link_id:?}: connected to {dst}");
             Some(adapter)
@@ -639,6 +639,7 @@ mod tests {
             _local: station::Id,
             remote: station::Id,
             _port: Option<crate::types::port::Num>,
+            _via: &[station::Id],
         ) -> Result<Arc<dyn Adapter>, ConnectError> {
             let (near, far) = crate::protocol::transport::pair(16);
             self.accept_tx
@@ -676,6 +677,7 @@ mod tests {
             _local: station::Id,
             remote: station::Id,
             _port: Option<crate::types::port::Num>,
+            _via: &[station::Id],
         ) -> Result<Arc<dyn Adapter>, ConnectError> {
             let _ = self.attempt_tx.send(remote.clone()).await;
             Err(ConnectError::Failed(format!("destination not found: {remote}")))

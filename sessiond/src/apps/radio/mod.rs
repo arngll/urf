@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The ubpq-rs authors
+// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
+
+//! Radio session handler — serves over-the-air users via AX.25 or NETROM.
+//!
+//! Each incoming radio session gets a spawned task that runs a
+//! [`session::Session`](crate::apps::session::Session) backed by a TTY.
+//! The TTY handles line editing, echo, and mode switching; the radio
+//! transport provides a [`RadioNetworkHandle`](io::RadioNetworkHandle)
+//! for output and a bridging task for input.
+
+pub mod io;
+
+use std::sync::Arc;
+
+use crate::core::policy::SessionKind;
+use crate::core::sessions::Sessions;
+use crate::protocol::transport::Adapter;
+use crate::types::keys::SessionKey;
+use crate::types::station;
+
+use crate::apps::session;
+use crate::apps::tty;
+
+/// Handle an incoming radio session (L2 uplink or L4 NETROM).
+///
+/// For L4 circuits, sends CTEXT then enters the command loop.
+/// For L2 links, CTEXT was already sent at L2 level — only the
+/// prompt is sent here.
+#[allow(clippy::too_many_arguments)]
+pub async fn handle_radio_session(
+    maker: session::mode::Maker,
+    sessions: Sessions,
+    session_key: SessionKey,
+    remote: station::Id,
+    adapter: Arc<dyn Adapter>,
+    ctext: String,
+    node_id: station::Id,
+    kind: SessionKind,
+) -> Result<(), session::Error> {
+    let state = session::State::from_key(remote, false, node_id, session_key);
+
+    // Spawn TTY with radio network handle.
+    let network = io::RadioNetworkHandle::new(adapter.clone());
+    let echo = Some(tty::EchoPolicy::Character);
+    let tty_config =
+        tty::Config { echo, line_ending: tty::LineEnding::Cr, mode: tty::Mode::Cooked };
+    let (tty_reader, tty_writer, feed_tx) = tty::spawn(tty_config, network);
+
+    // Bridging task: SessionEvent → TTY feed channel.
+    tokio::spawn(io::radio_bridge(adapter.clone(), feed_tx));
+
+    let mut io = tty::TtyIo::new(tty_reader, tty_writer, echo);
+
+    // L2 links: CTEXT already sent at L2 on SABM acceptance.
+    // L4 circuits: send CTEXT here (no L2 link to queue it on).
+    if kind == SessionKind::Circuit && !ctext.is_empty() {
+        session::Io::send(&mut io, &ctext).await?;
+    }
+
+    let prompt = state.prompt();
+    session::Io::send(&mut io, &prompt).await?;
+
+    let mut session = session::Session::new(io, state, maker, session::mode::Next::Node);
+
+    // Run the unified command/mode loop.
+    let _ = session.run().await;
+
+    // Tear down the link and deregister from the session registry.
+    adapter.disconnect();
+    session.state.close(&sessions);
+
+    Ok(())
+}

@@ -382,8 +382,10 @@ impl DidaditSession {
                     if self.bytes_received >= file_size {
                         let fin_ack = block::encode_fin_ack();
                         self.send_block(&fin_ack);
-                        let md5_digest =
-                            format!("{:x}", <md5::Md5 as md5::Digest>::finalize(self.md5_ctx.clone()));
+                        let md5_digest = format!(
+                            "{:x}",
+                            <md5::Md5 as md5::Digest>::finalize(self.md5_ctx.clone())
+                        );
                         self.state = State::Complete;
                         if md5_digest != expected_md5 {
                             self.actions.push(Action::Error(format!(

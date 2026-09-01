@@ -9,9 +9,9 @@
 
 use std::fmt::Write;
 
+use crate::types::station;
 use bytes::Bytes;
 use jiff::Timestamp;
-use crate::types::station;
 
 use crate::core::events::Direction;
 

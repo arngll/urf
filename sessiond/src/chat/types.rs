@@ -6,8 +6,8 @@
 
 use std::time::Instant;
 
-use bitflags::bitflags;
 use crate::types::station;
+use bitflags::bitflags;
 
 use crate::chat::message::Topic;
 
