@@ -5,6 +5,8 @@ members = [
     "types",
     "protocol",
     "store",
+    "chat",
+    "aprs",
 ]
 
 [workspace.package]

@@ -1,0 +1,13 @@
+[package]
+name = "usrv-aprs"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+usrv-types = { workspace = true }
+log = { workspace = true }
+maidenhead = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

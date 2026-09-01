@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The ubpq-rs authors
+// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
+
+//! APRS object and item parsing.
+//!
+//! Object format: `;name_____*ddmm.mmN/dddmm.mmE...` (live) or `_` (killed)
+//! Item format:   `)name!ddmm.mmN/dddmm.mmE...` (live) or `_` (killed)
+
+use crate::error::Error;
+use crate::parse::position::parse_uncompressed_position;
+use crate::types::{ObjState, Payload};
+
+/// Parse an object report (after the `;` data type byte).
+///
+/// Object name is 9 characters, padded with spaces.
+/// Followed by `*` (live) or `_` (killed), then position data.
+pub fn parse_object(data: &[u8]) -> Result<Payload, Error> {
+    if data.len() < 31 {
+        // 9 name + 1 state + at least 19 position + 2 min
+        return Err(Error::TooShort("object"));
+    }
+
+    let name = String::from_utf8_lossy(&data[..9]).trim().to_string();
+    let state = match data[9] {
+        b'*' => ObjState::Live,
+        b'_' => ObjState::Killed,
+        _ => return Err(Error::InvalidObject("invalid state char")),
+    };
+
+    let pos_data = &data[10..];
+    let (pos, symbol, rest) = parse_uncompressed_position(pos_data)?;
+
+    let comment = String::from_utf8_lossy(rest).to_string();
+
+    Ok(Payload::Object { name, state, pos, symbol, comment })
+}
+
+/// Parse an item report (after the `)` data type byte).
+///
+/// Item name is 3–9 characters, terminated by `!` (live) or `_` (killed).
+pub fn parse_item(data: &[u8]) -> Result<Payload, Error> {
+    if data.len() < 22 {
+        return Err(Error::TooShort("item"));
+    }
+
+    // Find the state delimiter (! or _) within first 9 chars
+    let mut name_end = None;
+    let mut state = ObjState::Live;
+    for (i, &byte) in data.iter().enumerate().take(10) {
+        match byte {
+            b'!' => {
+                name_end = Some(i);
+                state = ObjState::Live;
+                break;
+            }
+            b'_' => {
+                name_end = Some(i);
+                state = ObjState::Killed;
+                break;
+            }
+            _ => {}
+        }
+    }
+
+    let name_end = name_end.ok_or(Error::InvalidObject("no item state delimiter"))?;
+    if name_end < 1 {
+        return Err(Error::InvalidObject("empty item name"));
+    }
+
+    let name = String::from_utf8_lossy(&data[..name_end]).trim().to_string();
+    let pos_data = &data[name_end + 1..];
+    let (pos, symbol, rest) = parse_uncompressed_position(pos_data)?;
+
+    let comment = String::from_utf8_lossy(rest).to_string();
+
+    Ok(Payload::Item { name, state, pos, symbol, comment })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_object_live() {
+        let data = b"TestObj  *4903.50N/07201.75W-Test comment";
+        let result = parse_object(data).unwrap();
+        match result {
+            Payload::Object { name, state, pos, comment, .. } => {
+                assert_eq!(name, "TestObj");
+                assert_eq!(state, ObjState::Live);
+                assert!((pos.lat - 49.05833).abs() < 0.001);
+                assert_eq!(comment, "Test comment");
+            }
+            _ => panic!("Expected Object"),
+        }
+    }
+
+    #[test]
+    fn test_parse_object_killed() {
+        let data = b"TestObj  _4903.50N/07201.75W-Gone";
+        let result = parse_object(data).unwrap();
+        match result {
+            Payload::Object { state, .. } => {
+                assert_eq!(state, ObjState::Killed);
+            }
+            _ => panic!("Expected Object"),
+        }
+    }
+
+    #[test]
+    fn test_parse_item_live() {
+        let data = b"Aid#5!4903.50N/07201.75W-Aid station";
+        let result = parse_item(data).unwrap();
+        match result {
+            Payload::Item { name, state, comment, .. } => {
+                assert_eq!(name, "Aid#5");
+                assert_eq!(state, ObjState::Live);
+                assert_eq!(comment, "Aid station");
+            }
+            _ => panic!("Expected Item"),
+        }
+    }
+
+    #[test]
+    fn test_parse_item_killed() {
+        let data = b"Aid#5_4903.50N/07201.75W-";
+        let result = parse_item(data).unwrap();
+        match result {
+            Payload::Item { state, .. } => {
+                assert_eq!(state, ObjState::Killed);
+            }
+            _ => panic!("Expected Item"),
+        }
+    }
+
+    #[test]
+    fn test_parse_object_too_short() {
+        assert!(parse_object(b"short").is_err());
+    }
+
+    #[test]
+    fn test_parse_item_too_short() {
+        assert!(parse_item(b"x!y").is_err());
+    }
+}
