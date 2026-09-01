@@ -1,0 +1,1535 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The ubpq-rs authors
+
+//! Direct KDL → [`StationConfig`] parser.
+//!
+//! Parses a [`KdlDocument`] into a [`StationConfig`] without an intermediate
+//! `serde_json::Value` stage. Each config section has a dedicated parse
+//! function that starts from [`Default`] and overrides fields found in the
+//! KDL document.
+//!
+//! The module also handles the singularized-node convention (e.g. repeated
+//! `port { … }` nodes collected into `Vec<PortConfig>`).
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use kdl::{KdlDocument, KdlNode, KdlValue};
+
+use crate::types::config;
+use crate::types::config::{
+    AprsPathAlias, ChatLinkConfig, FbbFilterConfig, ForwardRemoteConfig, GpsSourceConfig,
+    IspConfig, LifetimeOverride, MailConfig, MqttConfig, Passcode, RelayConfig, StationConfig,
+    TncEmuPortConfig, UpnpMapping,
+};
+use crate::types::station;
+
+use crate::types::config::ConfigBuildError;
+
+use crate::config::ConfigError;
+
+// ---------------------------------------------------------------------------
+// Field-setting macros
+// ---------------------------------------------------------------------------
+
+/// Set a `String` field from KDL if present.
+macro_rules! set_str {
+    ($doc:expr, $cfg:expr, $field:ident) => {
+        if let Some(v) = kdl_str($doc, stringify!($field)) {
+            $cfg.$field = v;
+        }
+    };
+}
+
+/// Set a `bool` field from KDL if present.
+macro_rules! set_bool {
+    ($doc:expr, $cfg:expr, $field:ident) => {
+        if let Some(v) = kdl_bool($doc, stringify!($field)) {
+            $cfg.$field = v;
+        }
+    };
+}
+
+/// Set a `u8` field from KDL if present.
+macro_rules! set_u8 {
+    ($doc:expr, $cfg:expr, $field:ident) => {
+        if let Some(v) = kdl_u8($doc, stringify!($field)) {
+            $cfg.$field = v;
+        }
+    };
+}
+
+/// Set a `u16` field from KDL if present.
+macro_rules! set_u16 {
+    ($doc:expr, $cfg:expr, $field:ident) => {
+        if let Some(v) = kdl_u16($doc, stringify!($field)) {
+            $cfg.$field = v;
+        }
+    };
+}
+
+/// Set a `u32` field from KDL if present.
+macro_rules! set_u32 {
+    ($doc:expr, $cfg:expr, $field:ident) => {
+        if let Some(v) = kdl_u32($doc, stringify!($field)) {
+            $cfg.$field = v;
+        }
+    };
+}
+
+/// Set a `u64` field from KDL if present.
+macro_rules! set_u64 {
+    ($doc:expr, $cfg:expr, $field:ident) => {
+        if let Some(v) = kdl_u64($doc, stringify!($field)) {
+            $cfg.$field = v;
+        }
+    };
+}
+
+/// Set a `usize` field from KDL if present.
+macro_rules! set_usize {
+    ($doc:expr, $cfg:expr, $field:ident) => {
+        if let Some(v) = kdl_usize($doc, stringify!($field)) {
+            $cfg.$field = v;
+        }
+    };
+}
+
+/// Set an `Option<station::Id>` field from KDL if present.
+macro_rules! set_station_id {
+    ($doc:expr, $cfg:expr, $field:ident) => {
+        if let Some(id) = kdl_station_id($doc, stringify!($field)) {
+            $cfg.$field = Some(id);
+        }
+    };
+}
+
+/// Set a `Vec<String>` field from KDL dash-children if present.
+macro_rules! set_string_list {
+    ($doc:expr, $cfg:expr, $field:ident) => {
+        let v = kdl_string_list($doc, stringify!($field));
+        if !v.is_empty() {
+            $cfg.$field = v;
+        }
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Builder field-setting macros
+// ---------------------------------------------------------------------------
+//
+// Parallel to the `set_*` macros above, these populate a `derive_builder`
+// builder via its setter methods instead of assigning struct fields directly.
+
+/// Set a `String` builder field from KDL if present.
+macro_rules! bset_str {
+    ($doc:expr, $b:expr, $field:ident) => {
+        if let Some(v) = kdl_str($doc, stringify!($field)) {
+            $b.$field(v);
+        }
+    };
+}
+
+/// Set a `bool` builder field from KDL if present.
+macro_rules! bset_bool {
+    ($doc:expr, $b:expr, $field:ident) => {
+        if let Some(v) = kdl_bool($doc, stringify!($field)) {
+            $b.$field(v);
+        }
+    };
+}
+
+/// Set a `u16` builder field from KDL if present.
+macro_rules! bset_u16 {
+    ($doc:expr, $b:expr, $field:ident) => {
+        if let Some(v) = kdl_u16($doc, stringify!($field)) {
+            $b.$field(v);
+        }
+    };
+}
+
+/// Set a `u32` builder field from KDL if present.
+macro_rules! bset_u32 {
+    ($doc:expr, $b:expr, $field:ident) => {
+        if let Some(v) = kdl_u32($doc, stringify!($field)) {
+            $b.$field(v);
+        }
+    };
+}
+
+/// Set a `usize` builder field from KDL if present.
+macro_rules! bset_usize {
+    ($doc:expr, $b:expr, $field:ident) => {
+        if let Some(v) = kdl_usize($doc, stringify!($field)) {
+            $b.$field(v);
+        }
+    };
+}
+
+/// Set an `f64` builder field from KDL if present.
+macro_rules! bset_f64 {
+    ($doc:expr, $b:expr, $field:ident) => {
+        if let Some(v) = kdl_f64($doc, stringify!($field)) {
+            $b.$field(v);
+        }
+    };
+}
+
+/// Set an `Option<station::Id>` builder field from KDL if present.
+macro_rules! bset_station_id {
+    ($doc:expr, $b:expr, $field:ident) => {
+        if let Some(id) = kdl_station_id($doc, stringify!($field)) {
+            $b.$field(Some(id));
+        }
+    };
+}
+
+/// Set an `Option<String>` builder field from KDL if present.
+macro_rules! bset_opt_str {
+    ($doc:expr, $b:expr, $field:ident) => {
+        if let Some(v) = kdl_str($doc, stringify!($field)) {
+            $b.$field(Some(v));
+        }
+    };
+}
+
+/// Set a `Vec<String>` builder field from KDL dash-children if present.
+macro_rules! bset_string_list {
+    ($doc:expr, $b:expr, $field:ident) => {
+        let v = kdl_string_list($doc, stringify!($field));
+        if !v.is_empty() {
+            $b.$field(v);
+        }
+    };
+}
+
+// ---------------------------------------------------------------------------
+// KDL value extraction helpers
+// ---------------------------------------------------------------------------
+
+/// Find a node by name in a KDL document.
+fn kdl_node<'a>(doc: &'a KdlDocument, key: &str) -> Option<&'a KdlNode> {
+    doc.nodes().iter().find(|n| n.name().to_string() == key)
+}
+
+/// Extract the first positional argument from a named node as a string.
+fn kdl_str(doc: &KdlDocument, key: &str) -> Option<String> {
+    let node = kdl_node(doc, key)?;
+    let entry = node.entries().iter().find(|e| e.name().is_none())?;
+    match entry.value() {
+        KdlValue::String(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+/// Extract a boolean value from a named node.
+fn kdl_bool(doc: &KdlDocument, key: &str) -> Option<bool> {
+    let node = kdl_node(doc, key)?;
+    let entry = node.entries().iter().find(|e| e.name().is_none())?;
+    match entry.value() {
+        KdlValue::Bool(b) => Some(*b),
+        _ => None,
+    }
+}
+
+/// Extract the first positional argument as an i128 integer.
+fn kdl_integer(doc: &KdlDocument, key: &str) -> Option<i128> {
+    let node = kdl_node(doc, key)?;
+    let entry = node.entries().iter().find(|e| e.name().is_none())?;
+    match entry.value() {
+        KdlValue::Integer(n) => Some(*n),
+        _ => None,
+    }
+}
+
+fn kdl_u8(doc: &KdlDocument, key: &str) -> Option<u8> {
+    kdl_integer(doc, key).and_then(|n| u8::try_from(n).ok())
+}
+
+fn kdl_u16(doc: &KdlDocument, key: &str) -> Option<u16> {
+    kdl_integer(doc, key).and_then(|n| u16::try_from(n).ok())
+}
+
+fn kdl_u32(doc: &KdlDocument, key: &str) -> Option<u32> {
+    kdl_integer(doc, key).and_then(|n| u32::try_from(n).ok())
+}
+
+fn kdl_u64(doc: &KdlDocument, key: &str) -> Option<u64> {
+    kdl_integer(doc, key).and_then(|n| u64::try_from(n).ok())
+}
+
+fn kdl_usize(doc: &KdlDocument, key: &str) -> Option<usize> {
+    kdl_integer(doc, key).and_then(|n| usize::try_from(n).ok())
+}
+
+fn kdl_f64(doc: &KdlDocument, key: &str) -> Option<f64> {
+    let node = kdl_node(doc, key)?;
+    let entry = node.entries().iter().find(|e| e.name().is_none())?;
+    match entry.value() {
+        KdlValue::Float(f) => Some(*f),
+        KdlValue::Integer(n) => Some(*n as f64),
+        _ => None,
+    }
+}
+
+/// Extract a `char` from a named node (first character of the string value).
+fn kdl_char(doc: &KdlDocument, key: &str) -> Option<char> {
+    kdl_str(doc, key).and_then(|s| s.chars().next())
+}
+
+/// Get the children document of a named node.
+fn kdl_children<'a>(doc: &'a KdlDocument, key: &str) -> Option<&'a KdlDocument> {
+    kdl_node(doc, key)?.children()
+}
+
+/// Parse a `station::Id` from a string-valued node.
+fn kdl_station_id(doc: &KdlDocument, key: &str) -> Option<station::Id> {
+    let s = kdl_str(doc, key)?;
+    station::Id::parse(&s).ok()
+}
+
+/// Extract a list of strings from dash-children of a named node.
+///
+/// Handles the KDL pattern: `field { - "a"; - "b" }`.
+fn kdl_string_list(doc: &KdlDocument, key: &str) -> Vec<String> {
+    let children = match kdl_children(doc, key) {
+        Some(c) => c,
+        None => return Vec::new(),
+    };
+    children
+        .nodes()
+        .iter()
+        .filter(|n| n.name().to_string() == "-")
+        .filter_map(|n| {
+            n.entries().iter().find(|e| e.name().is_none()).and_then(|e| match e.value() {
+                KdlValue::String(s) => Some(s.clone()),
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+/// Parse TCP bindings from a service block.
+///
+/// Supports two formats:
+/// - Old: `port <n>` → single binding on all interfaces
+/// - Serde-generated: `tcp { - { addr "0.0.0.0:9000" } }` → parsed TcpBindings
+///
+/// Returns `None` if neither format is present.
+fn parse_tcp_bindings(doc: &KdlDocument) -> Option<Vec<config::services::TcpBinding>> {
+    // Legacy BPQ format: `port <n>`
+    if let Some(port) = kdl_u16(doc, "port") {
+        return Some(vec![config::services::TcpBinding::any(port)]);
+    }
+    // Proper format: repeated `tcp <host> <port>` nodes with optional tls child.
+    let bindings: Vec<config::services::TcpBinding> = doc
+        .nodes()
+        .iter()
+        .filter(|n| n.name().to_string() == "tcp")
+        .filter_map(|n| {
+            let entries: Vec<_> = n.entries().iter().filter(|e| e.name().is_none()).collect();
+            if entries.len() >= 2 {
+                // `tcp "host" port` — positional arguments.
+                let host = entries[0].value().as_string()?;
+                let port = u16::try_from(entries[1].value().as_integer()?).ok()?;
+                let addr_str =
+                    if host == "*" { format!("[::]:{port}") } else { format!("{host}:{port}") };
+                let addr: std::net::SocketAddr = addr_str.parse().ok()?;
+                let tls = n.children().and_then(|children| {
+                    let tls_doc = kdl_children(children, "tls")?;
+                    Some(config::services::TlsConfig {
+                        cert: kdl_str(tls_doc, "cert")?.into(),
+                        key: kdl_str(tls_doc, "key")?.into(),
+                    })
+                });
+                Some(config::services::TcpBinding { addr, tls })
+            } else {
+                None
+            }
+        })
+        .collect();
+    if bindings.is_empty() { None } else { Some(bindings) }
+}
+
+/// Extract a list of `station::Id` from dash-children of a named node.
+fn kdl_station_id_list(doc: &KdlDocument, key: &str) -> Vec<station::Id> {
+    let children = match kdl_children(doc, key) {
+        Some(c) => c,
+        None => return Vec::new(),
+    };
+    children
+        .nodes()
+        .iter()
+        .filter(|n| n.name().to_string() == "-")
+        .filter_map(|n| {
+            n.entries().iter().find(|e| e.name().is_none()).and_then(|e| match e.value() {
+                KdlValue::String(s) => station::Id::parse(s).ok(),
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+/// Collect repeated singular-named nodes into a `Vec<T>`.
+///
+/// For example, `port { … }` `port { … }` → `Vec<PortConfig>`.
+fn kdl_collect_singular<T, F>(doc: &KdlDocument, singular_name: &str, parser: F) -> Vec<T>
+where
+    F: Fn(&KdlDocument) -> T,
+{
+    doc.nodes()
+        .iter()
+        .filter(|n| n.name().to_string() == singular_name)
+        .filter_map(|n| n.children().map(&parser))
+        .collect()
+}
+
+/// Parse a `Duration` from a KDL node.
+///
+/// Accepts three formats:
+/// - Human-readable string: `field "2h30m"` → `Duration::from_secs(9000)`
+///   Supports days (`d`), hours (`h`), minutes (`m`), seconds (`s`), and ISO 8601 (`PT...`).
+/// - Integer seconds: `field 10` → `Duration::from_secs(10)`
+/// - Serde struct: `field { secs 10 nanos 0 }` → `Duration::new(10, 0)`
+fn kdl_duration(doc: &KdlDocument, key: &str) -> Option<Duration> {
+    let node = kdl_node(doc, key)?;
+    if let Some(children) = node.children() {
+        let secs = kdl_u64(children, "secs").unwrap_or(0);
+        let nanos = kdl_u32(children, "nanos").unwrap_or(0);
+        return Some(Duration::new(secs, nanos));
+    }
+    let entry = node.entries().iter().find(|e| e.name().is_none())?;
+    match entry.value() {
+        KdlValue::String(s) => {
+            let span = s.parse::<jiff::Span>().ok()?;
+            let signed = span.to_duration(jiff::SpanRelativeTo::days_are_24_hours()).ok()?;
+            signed.try_into().ok()
+        }
+        KdlValue::Integer(n) => u64::try_from(*n).ok().map(Duration::from_secs),
+        _ => None,
+    }
+}
+
+/// Parse an `Option<Duration>` field, distinguishing absent from present.
+///
+/// Returns `Some(Some(d))` if the node is present with a parseable value,
+/// `Some(None)` if present but null/false (explicitly disabled),
+/// `None` if the node is absent (caller should use default).
+fn kdl_opt_duration(doc: &KdlDocument, key: &str) -> Option<Option<Duration>> {
+    let node = kdl_node(doc, key)?;
+
+    // Check for explicit null/false → disabled.
+    if let Some(entry) = node.entries().iter().find(|e| e.name().is_none()) {
+        match entry.value() {
+            KdlValue::Null | KdlValue::Bool(false) => return Some(None),
+            _ => {}
+        }
+    }
+
+    // Try normal duration parsing.  Return None (use default) on parse
+    // failure rather than Some(None) (disabled).
+    kdl_duration(doc, key).map(Some)
+}
+
+/// Extract all positional arguments from a node as integers.
+fn node_integer_args(node: &KdlNode) -> Vec<i128> {
+    node.entries()
+        .iter()
+        .filter(|e| e.name().is_none())
+        .filter_map(|e| match e.value() {
+            KdlValue::Integer(n) => Some(*n),
+            _ => None,
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Complex type parsers
+// ---------------------------------------------------------------------------
+
+/// Parse a `GpsSourceConfig` from a KDL children document.
+///
+/// Expected format: `gps_source { Gpsd { host "…" port N } }` (tagged enum).
+fn parse_gps_source(doc: &KdlDocument) -> Option<GpsSourceConfig> {
+    if let Some(children) = kdl_children(doc, "Gpsd") {
+        let host = kdl_str(children, "host").unwrap_or_default();
+        let port = kdl_u16(children, "port").unwrap_or(2947);
+        return Some(GpsSourceConfig::Gpsd { host, port });
+    }
+    if let Some(children) = kdl_children(doc, "BlueNmea") {
+        let host = kdl_str(children, "host").unwrap_or_default();
+        let port = kdl_u16(children, "port").unwrap_or(4352);
+        return Some(GpsSourceConfig::BlueNmea { host, port });
+    }
+    if let Some(children) = kdl_children(doc, "Serial") {
+        let device = kdl_str(children, "device").unwrap_or_default();
+        let baud = kdl_u32(children, "baud").unwrap_or(9600);
+        return Some(GpsSourceConfig::Serial { device, baud });
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
+// Per-struct parsers
+// ---------------------------------------------------------------------------
+
+fn parse_identity_config(doc: &KdlDocument) -> Result<config::IdentityConfig, ConfigError> {
+    let mut b = config::IdentityConfigBuilder::default();
+    bset_station_id!(doc, b, node_id);
+    bset_str!(doc, b, node_alias);
+    bset_station_id!(doc, b, bbs_id);
+    bset_str!(doc, b, bbs_alias);
+    bset_u16!(doc, b, bbs_qual);
+    bset_station_id!(doc, b, bbs_l2_alias);
+    bset_station_id!(doc, b, chat_id);
+    bset_str!(doc, b, chat_alias);
+    bset_u16!(doc, b, chat_qual);
+    bset_station_id!(doc, b, chat_l2_alias);
+    bset_station_id!(doc, b, netrom_id);
+    Ok(b.build()?)
+}
+
+fn parse_beacon_config(doc: &KdlDocument) -> Result<config::BeaconConfig, ConfigError> {
+    let mut b = config::BeaconConfigBuilder::default();
+    if let Some(opt) = kdl_opt_duration(doc, "id_interval") {
+        b.id_interval(opt);
+    }
+    if let Some(opt) = kdl_opt_duration(doc, "bt_interval") {
+        b.bt_interval(opt);
+    }
+    bset_str!(doc, b, id_msg);
+    bset_str!(doc, b, ctext);
+    bset_str!(doc, b, info_msg);
+    bset_str!(doc, b, btext);
+    bset_str!(doc, b, hf_ctext);
+    bset_bool!(doc, b, full_ctext);
+    Ok(b.build()?)
+}
+
+fn parse_chat_config(doc: &KdlDocument) -> Result<config::ChatConfig, ConfigError> {
+    let mut b = config::ChatConfigBuilder::default();
+    bset_str!(doc, b, welcome);
+    // Legacy format: `chat_link { ... }`.
+    let mut links: Vec<_> = kdl_collect_singular(doc, "chat_link", parse_chat_link_config)
+        .into_iter()
+        .flatten()
+        .collect();
+    // Target format: `link { remote "..."; alias "..." }`.
+    links.extend(kdl_collect_singular(doc, "link", parse_chat_link_config).into_iter().flatten());
+    if !links.is_empty() {
+        b.links(links);
+    }
+    Ok(b.build()?)
+}
+
+fn parse_telemetry_config(doc: &KdlDocument) -> Result<config::TelemetryConfig, ConfigError> {
+    let mut b = config::TelemetryConfigBuilder::default();
+    bset_opt_str!(doc, b, otlp_endpoint);
+    bset_str!(doc, b, service_name);
+    bset_str!(doc, b, log_filter);
+    Ok(b.build()?)
+}
+
+fn parse_security_config(doc: &KdlDocument) -> Result<config::SecurityConfig, ConfigError> {
+    let mut b = config::SecurityConfigBuilder::default();
+    bset_str!(doc, b, sysop_password);
+    bset_bool!(doc, b, srp_enable_bbs);
+    bset_bool!(doc, b, srp_enable_internode);
+    Ok(b.build()?)
+}
+
+fn parse_tls_config(doc: &KdlDocument) -> Result<config::TlsConfig, ConfigError> {
+    let mut b = config::TlsConfigBuilder::default();
+    bset_opt_str!(doc, b, cert_path);
+    bset_opt_str!(doc, b, key_path);
+    bset_bool!(doc, b, auto_cert);
+    Ok(b.build()?)
+}
+
+fn parse_storage_config(doc: &KdlDocument) -> Result<config::StorageConfig, ConfigError> {
+    let mut b = config::StorageConfigBuilder::default();
+    bset_str!(doc, b, config_file_path);
+    bset_str!(doc, b, data_dir);
+    bset_str!(doc, b, sqlite_data_dir);
+    Ok(b.build()?)
+}
+
+fn parse_aprs_config(doc: &KdlDocument) -> Result<config::AprsStationConfig, ConfigError> {
+    let mut b = config::AprsStationConfigBuilder::default();
+    bset_station_id!(doc, b, id);
+    bset_str!(doc, b, dest);
+    bset_str!(doc, b, is_host);
+    bset_u16!(doc, b, is_port);
+    if let Some(v) = kdl_u16(doc, "is_passcode") {
+        b.is_passcode(Some(Passcode::new(v)));
+    }
+    bset_str!(doc, b, is_filter);
+    bset_u32!(doc, b, beacon_interval);
+    bset_string_list!(doc, b, beacon_path);
+    bset_string_list!(doc, b, gated_path);
+    if let Some(v) = kdl_u8(doc, "symbol_table") {
+        b.symbol_table(v);
+    }
+    if let Some(v) = kdl_u8(doc, "symbol_code") {
+        b.symbol_code(v);
+    }
+    bset_f64!(doc, b, lat);
+    bset_f64!(doc, b, lon);
+    bset_str!(doc, b, phg);
+    bset_str!(doc, b, status_msg);
+    bset_u32!(doc, b, port_mask);
+    bset_bool!(doc, b, rx_only);
+    // trace_calls: try singular nodes first, then dash-children format.
+    let mut trace = kdl_collect_singular(doc, "trace_call", parse_aprs_path_alias);
+    if trace.is_empty() || kdl_node(doc, "trace_calls").is_some() {
+        let tc = parse_aprs_path_alias_list(doc, "trace_calls");
+        if !tc.is_empty() {
+            trace = tc;
+        }
+    }
+    if !trace.is_empty() {
+        b.trace_calls(trace);
+    }
+    // flood_calls: same pattern.
+    let mut flood = kdl_collect_singular(doc, "flood_call", parse_aprs_path_alias);
+    if flood.is_empty() || kdl_node(doc, "flood_calls").is_some() {
+        let fc = parse_aprs_path_alias_list(doc, "flood_calls");
+        if !fc.is_empty() {
+            flood = fc;
+        }
+    }
+    if !flood.is_empty() {
+        b.flood_calls(flood);
+    }
+    bset_usize!(doc, b, max_stations);
+    bset_opt_str!(doc, b, icon_file);
+    if let Some(gps_doc) = kdl_children(doc, "gps_source") {
+        b.gps_source(parse_gps_source(gps_doc));
+    }
+    bset_bool!(doc, b, save_msgs);
+    Ok(b.build()?)
+}
+
+fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
+    let mut b = config::MailConfigBuilder::default();
+    bset_str!(doc, b, data_dir);
+    let calls = kdl_station_id_list(doc, "sysop_calls");
+    if !calls.is_empty() {
+        b.sysop_calls(calls);
+    }
+    bset_opt_str!(doc, b, otp_keyphrase);
+    bset_bool!(doc, b, wp_enabled);
+    bset_u32!(doc, b, personal_lifetime_days);
+    bset_u32!(doc, b, bulletin_lifetime_days);
+    bset_u32!(doc, b, traffic_lifetime_days);
+    bset_u32!(doc, b, bid_lifetime_days);
+    if let Some(d) = kdl_duration(doc, "maint_interval") {
+        b.maint_interval(if d.is_zero() { None } else { Some(d) });
+    }
+    // Lifetime overrides: try singular nodes, fall back to dash-children.
+    let mut ltfrom = kdl_collect_singular(doc, "ltfrom_entry", parse_lifetime_override);
+    if ltfrom.is_empty() {
+        ltfrom = parse_lifetime_override_list(doc, "ltfrom");
+    }
+    if !ltfrom.is_empty() {
+        b.ltfrom(ltfrom);
+    }
+    let mut ltto = kdl_collect_singular(doc, "ltto_entry", parse_lifetime_override);
+    if ltto.is_empty() {
+        ltto = parse_lifetime_override_list(doc, "ltto");
+    }
+    if !ltto.is_empty() {
+        b.ltto(ltto);
+    }
+    let mut ltat = kdl_collect_singular(doc, "ltat_entry", parse_lifetime_override);
+    if ltat.is_empty() {
+        ltat = parse_lifetime_override_list(doc, "ltat");
+    }
+    if !ltat.is_empty() {
+        b.ltat(ltat);
+    }
+    bset_bool!(doc, b, four_char_cont);
+    bset_bool!(doc, b, readdress_local);
+    bset_bool!(doc, b, readdress_received);
+    bset_bool!(doc, b, warn_no_route);
+    bset_bool!(doc, b, send_p_to_multiple);
+    bset_u32!(doc, b, max_tx_size);
+    bset_u32!(doc, b, max_rx_size);
+    bset_bool!(doc, b, dont_hold_new_users);
+    bset_bool!(doc, b, send_sys_to_sysop_call);
+    bset_bool!(doc, b, send_bbs_to_sysop_call);
+    bset_bool!(doc, b, send_non_delivery_msgs);
+    bset_bool!(doc, b, localtime);
+    bset_u32!(doc, b, max_age_days);
+    bset_u32!(doc, b, user_lifetime_days);
+    bset_string_list!(doc, b, fwd_aliases);
+    bset_bool!(doc, b, override_unsent);
+    bset_bool!(doc, b, suppress_maint_email);
+    bset_bool!(doc, b, generate_traffic_report);
+    let fwds = kdl_collect_singular(doc, "forward_remote", parse_forward_remote_config);
+    if !fwds.is_empty() {
+        b.forward_remotes(fwds);
+    }
+    if let Some(filters_doc) = kdl_children(doc, "filters") {
+        b.filters(parse_mail_filter_config(filters_doc)?);
+    }
+    if let Some(autofwd_doc) = kdl_children(doc, "autofwd") {
+        b.autofwd(parse_autofwd_config(autofwd_doc)?);
+    }
+    Ok(b.build()?)
+}
+
+fn parse_mail_filter_config(doc: &KdlDocument) -> Result<config::MailFilterConfig, ConfigError> {
+    let mut b = config::MailFilterConfigBuilder::default();
+    bset_string_list!(doc, b, rej_from);
+    bset_string_list!(doc, b, rej_to);
+    bset_string_list!(doc, b, rej_at);
+    bset_string_list!(doc, b, rej_bid);
+    bset_string_list!(doc, b, hold_from);
+    bset_string_list!(doc, b, hold_to);
+    bset_string_list!(doc, b, hold_at);
+    bset_string_list!(doc, b, hold_bid);
+    bset_string_list!(doc, b, bad_words);
+    bset_bool!(doc, b, filter_wp_bulls);
+    bset_bool!(doc, b, dont_check_from_call);
+    bset_bool!(doc, b, refuse_bulls);
+    let fbb = kdl_collect_singular(doc, "fbb_filter", parse_fbb_filter_config);
+    if !fbb.is_empty() {
+        b.fbb_filters(fbb);
+    }
+    Ok(b.build()?)
+}
+
+fn parse_autofwd_config(doc: &KdlDocument) -> Result<config::AutofwdConfig, ConfigError> {
+    let mut b = config::AutofwdConfigBuilder::default();
+    bset_bool!(doc, b, enabled);
+    bset_u32!(doc, b, reselect_interval_secs);
+    bset_bool!(doc, b, persist);
+    bset_str!(doc, b, file);
+    Ok(b.build()?)
+}
+
+fn parse_location_config(doc: &KdlDocument) -> Result<config::LocationConfig, ConfigError> {
+    let mut b = config::LocationConfigBuilder::default();
+    bset_str!(doc, b, locator);
+    bset_str!(doc, b, map_comment);
+    bset_str!(doc, b, node_map_server);
+    bset_str!(doc, b, chat_map_server);
+    bset_bool!(doc, b, enable_m0lte_map);
+    bset_bool!(doc, b, enable_oarc_api);
+    Ok(b.build()?)
+}
+
+fn parse_wl2k_config(doc: &KdlDocument) -> Result<config::Wl2kConfig, ConfigError> {
+    let mut b = config::Wl2kConfigBuilder::default();
+    bset_bool!(doc, b, enabled);
+    bset_station_id!(doc, b, id);
+    bset_str!(doc, b, grid);
+    Ok(b.build()?)
+}
+
+fn parse_upnp_config(doc: &KdlDocument) -> Result<config::UpnpConfig, ConfigError> {
+    let mut b = config::UpnpConfigBuilder::default();
+    bset_bool!(doc, b, enabled);
+    let mappings = kdl_collect_singular(doc, "upnp_mapping", parse_upnp_mapping);
+    if !mappings.is_empty() {
+        b.mappings(mappings);
+    }
+    Ok(b.build()?)
+}
+
+fn parse_logging_config(doc: &KdlDocument) -> Result<config::LoggingConfig, ConfigError> {
+    let mut b = config::LoggingConfigBuilder::default();
+    bset_bool!(doc, b, log_all_connects);
+    bset_bool!(doc, b, log_l4_connects);
+    bset_bool!(doc, b, mon_to_file);
+    bset_bool!(doc, b, adif_enabled);
+    bset_bool!(doc, b, save_mh);
+    Ok(b.build()?)
+}
+
+// ---------------------------------------------------------------------------
+// Array-element parsers
+// ---------------------------------------------------------------------------
+
+/// Decompose a legacy `application { ... }` block into identity or spawn
+/// service fields.  BBS/CHAT applications set identity; others create spawn
+/// services.
+fn decompose_application(
+    doc: &KdlDocument,
+    identity: &mut config::IdentityConfig,
+    svc: &mut config::services::ServicesConfig,
+) -> Result<(), ConfigError> {
+    let command = kdl_str(doc, "command").unwrap_or_default().to_string();
+    let appl_id = kdl_str(doc, "appl_id").and_then(|s| station::Id::parse(&s).ok());
+    let appl_alias = kdl_str(doc, "appl_alias").unwrap_or_default().to_string();
+    let appl_qual = kdl_u16(doc, "appl_qual").unwrap_or(0);
+
+    let cmd = command.to_ascii_uppercase();
+    match cmd.as_str() {
+        "BBS" | "MAIL" => {
+            if let Some(id) = appl_id {
+                identity.bbs_id = Some(id);
+            }
+            if !appl_alias.is_empty() {
+                identity.bbs_alias = appl_alias;
+            }
+            if appl_qual > 0 {
+                identity.bbs_qual = appl_qual;
+            }
+        }
+        "CHAT" => {
+            if let Some(id) = appl_id {
+                identity.chat_id = Some(id);
+            }
+            if !appl_alias.is_empty() {
+                identity.chat_alias = appl_alias;
+            }
+            if appl_qual > 0 {
+                identity.chat_qual = appl_qual;
+            }
+        }
+        _ if !command.is_empty() => {
+            let mut address = Vec::new();
+            if let Some(id) = appl_id {
+                address.push(config::services::Address::Ax25(id));
+            }
+            if !appl_alias.is_empty() && appl_qual > 0 {
+                address.push(config::services::Address::Netrom {
+                    alias: appl_alias,
+                    quality: appl_qual.min(255) as u8,
+                });
+            }
+            svc.spawn.push(
+                config::services::SpawnServiceConfigBuilder::default()
+                    .name(&command)
+                    .program(&command)
+                    .address(address)
+                    .build()
+                    .map_err(|e: ConfigBuildError| ConfigError::InvalidValue {
+                        key: format!("APPLICATION \"{}\"", command),
+                        value: String::new(),
+                        reason: e.to_string(),
+                    })?,
+            );
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Parse a `spawn "NAME" { command "prog" "arg"; timeout N; address { ... } }` node.
+fn parse_spawn_service(
+    name: &str,
+    doc: &KdlDocument,
+) -> Result<config::services::SpawnServiceConfig, ConfigError> {
+    let (program, args) = parse_command_node(doc);
+    let timeout = kdl_u64(doc, "timeout").map(std::time::Duration::from_secs);
+    let address = parse_address_block(doc);
+    config::services::SpawnServiceConfigBuilder::default()
+        .name(name)
+        .program(program)
+        .args(args)
+        .timeout(timeout)
+        .address(address)
+        .build()
+        .map_err(|e: ConfigBuildError| ConfigError::InvalidValue {
+            key: format!("spawn \"{}\"", name),
+            value: String::new(),
+            reason: e.to_string(),
+        })
+}
+
+/// Parse `command "program" "arg1" "arg2"` — first positional arg is the
+/// program, the rest are arguments.
+fn parse_command_node(doc: &KdlDocument) -> (std::path::PathBuf, Vec<std::ffi::OsString>) {
+    let node = match kdl_node(doc, "command") {
+        Some(n) => n,
+        None => return (std::path::PathBuf::new(), Vec::new()),
+    };
+    let args: Vec<String> = node
+        .entries()
+        .iter()
+        .filter(|e| e.name().is_none())
+        .filter_map(|e| match e.value() {
+            KdlValue::String(s) => Some(s.clone()),
+            _ => None,
+        })
+        .collect();
+    let program = args.first().map(|s| s.into()).unwrap_or_default();
+    let rest = args.into_iter().skip(1).map(std::ffi::OsString::from).collect();
+    (program, rest)
+}
+
+/// Parse an `address { tcp ... ; ax25 ... ; netrom ... }` block.
+fn parse_address_block(doc: &KdlDocument) -> Vec<config::services::Address> {
+    let children = match kdl_children(doc, "address") {
+        Some(c) => c,
+        None => return Vec::new(),
+    };
+    let mut addrs = Vec::new();
+    for node in children.nodes() {
+        let name = node.name().to_string();
+        match name.as_str() {
+            "tcp" => {
+                if let Some(binding) = parse_tcp_binding_node(node) {
+                    addrs.push(config::services::Address::Tcp(binding));
+                }
+            }
+            "ax25" => {
+                if let Some(entry) = node.entries().iter().find(|e| e.name().is_none())
+                    && let KdlValue::String(s) = entry.value()
+                    && let Ok(id) = station::Id::parse(s)
+                {
+                    addrs.push(config::services::Address::Ax25(id));
+                }
+            }
+            "netrom" => {
+                let alias = node
+                    .entries()
+                    .iter()
+                    .find(|e| e.name().is_none())
+                    .and_then(|e| match e.value() {
+                        KdlValue::String(s) => Some(s.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                let quality = node
+                    .entries()
+                    .iter()
+                    .find(|e| e.name().is_some_and(|n| n.value() == "quality"))
+                    .and_then(|e| match e.value() {
+                        KdlValue::Integer(n) => u8::try_from(*n).ok(),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                addrs.push(config::services::Address::Netrom { alias, quality });
+            }
+            _ => {}
+        }
+    }
+    addrs
+}
+
+/// Parse a single `tcp "host" port` node into a [`TcpBinding`].
+fn parse_tcp_binding_node(node: &KdlNode) -> Option<config::services::TcpBinding> {
+    let entries: Vec<_> = node.entries().iter().filter(|e| e.name().is_none()).collect();
+    let host = match entries.first()?.value() {
+        KdlValue::String(s) => s.as_str(),
+        _ => return None,
+    };
+    let port = match entries.get(1)?.value() {
+        KdlValue::Integer(n) => u16::try_from(*n).ok()?,
+        _ => return None,
+    };
+    let ip: std::net::IpAddr =
+        if host == "*" { std::net::Ipv6Addr::UNSPECIFIED.into() } else { host.parse().ok()? };
+    let addr = std::net::SocketAddr::new(ip, port);
+    let tls = node.children().and_then(|c| {
+        let tls_doc = kdl_children(c, "tls")?;
+        let cert = kdl_str(tls_doc, "cert")?;
+        let key = kdl_str(tls_doc, "key")?;
+        Some(config::services::TlsConfig { cert: cert.into(), key: key.into() })
+    });
+    Some(config::services::TcpBinding { addr, tls })
+}
+
+fn parse_relay_config(doc: &KdlDocument) -> RelayConfig {
+    let mut cfg = RelayConfig::default();
+    set_u16!(doc, cfg, port);
+    set_str!(doc, cfg, appl);
+    set_bool!(doc, cfg, fallback_to_relay);
+    cfg
+}
+
+fn parse_chat_link_config(doc: &KdlDocument) -> Option<ChatLinkConfig> {
+    let remote = kdl_station_id(doc, "remote")?;
+    let alias = kdl_str(doc, "alias").unwrap_or_default();
+    Some(ChatLinkConfig { remote, alias })
+}
+
+fn parse_upnp_mapping(doc: &KdlDocument) -> UpnpMapping {
+    let mut cfg = UpnpMapping::default();
+    set_str!(doc, cfg, protocol);
+    set_u16!(doc, cfg, lan_port);
+    set_u16!(doc, cfg, wan_port);
+    cfg
+}
+
+fn parse_forward_remote_config(doc: &KdlDocument) -> ForwardRemoteConfig {
+    let mut cfg = ForwardRemoteConfig::default();
+    set_station_id!(doc, cfg, id);
+    set_bool!(doc, cfg, enabled);
+    set_string_list!(doc, cfg, to_calls);
+    set_string_list!(doc, cfg, at_calls);
+    set_string_list!(doc, cfg, ha_patterns);
+    set_string_list!(doc, cfg, ha_patterns_personal);
+    set_u32!(doc, cfg, fwd_interval);
+    set_u32!(doc, cfg, rev_fwd_interval);
+    set_bool!(doc, cfg, reverse_flag);
+    set_usize!(doc, cfg, max_fbb_block_size);
+    set_bool!(doc, cfg, allow_blocked);
+    set_bool!(doc, cfg, allow_compressed);
+    set_bool!(doc, cfg, allow_b1);
+    set_bool!(doc, cfg, allow_b2);
+    set_bool!(doc, cfg, send_ctrl_z);
+    set_bool!(doc, cfg, personal_only);
+    set_bool!(doc, cfg, send_new);
+    set_u32!(doc, cfg, con_timeout);
+    set_str!(doc, cfg, bbsha);
+    set_string_list!(doc, cfg, fwd_times);
+    set_string_list!(doc, cfg, connect_script);
+    cfg
+}
+
+fn parse_fbb_filter_config(doc: &KdlDocument) -> FbbFilterConfig {
+    let mut cfg = FbbFilterConfig::default();
+    if let Some(c) = kdl_char(doc, "action") {
+        cfg.action = c;
+    }
+    if let Some(c) = kdl_char(doc, "msg_type") {
+        cfg.msg_type = c;
+    }
+    set_str!(doc, cfg, from);
+    set_str!(doc, cfg, at);
+    set_str!(doc, cfg, to);
+    set_str!(doc, cfg, bid);
+    set_usize!(doc, cfg, max_len);
+    cfg
+}
+
+fn parse_tnc_emu_port_config(doc: &KdlDocument) -> TncEmuPortConfig {
+    let mut cfg = TncEmuPortConfig::default();
+    set_bool!(doc, cfg, enabled);
+    set_str!(doc, cfg, mode);
+    set_str!(doc, cfg, pty_path);
+    set_u8!(doc, cfg, streams);
+    set_station_id!(doc, cfg, callsign);
+    set_u32!(doc, cfg, appl_mask);
+    cfg
+}
+
+fn parse_lifetime_override(doc: &KdlDocument) -> LifetimeOverride {
+    let mut cfg = LifetimeOverride::default();
+    set_str!(doc, cfg, call);
+    set_u32!(doc, cfg, days);
+    cfg
+}
+
+/// Parse a list of `LifetimeOverride` from dash-children.
+fn parse_lifetime_override_list(doc: &KdlDocument, key: &str) -> Vec<LifetimeOverride> {
+    let children = match kdl_children(doc, key) {
+        Some(c) => c,
+        None => return Vec::new(),
+    };
+    children
+        .nodes()
+        .iter()
+        .filter(|n| n.name().to_string() == "-")
+        .filter_map(|n| n.children().map(parse_lifetime_override))
+        .collect()
+}
+
+fn parse_aprs_path_alias(doc: &KdlDocument) -> AprsPathAlias {
+    let mut cfg = AprsPathAlias::default();
+    set_str!(doc, cfg, call);
+    set_u8!(doc, cfg, max_hops);
+    cfg
+}
+
+/// Parse a list of `AprsPathAlias` from dash-children.
+fn parse_aprs_path_alias_list(doc: &KdlDocument, key: &str) -> Vec<AprsPathAlias> {
+    let children = match kdl_children(doc, key) {
+        Some(c) => c,
+        None => return Vec::new(),
+    };
+    children
+        .nodes()
+        .iter()
+        .filter(|n| n.name().to_string() == "-")
+        .filter_map(|n| n.children().map(parse_aprs_path_alias))
+        .collect()
+}
+
+fn parse_mqtt_config(doc: &KdlDocument) -> MqttConfig {
+    let mut cfg = MqttConfig::default();
+    set_str!(doc, cfg, host);
+    set_u16!(doc, cfg, port);
+    set_str!(doc, cfg, user);
+    set_str!(doc, cfg, password);
+    cfg
+}
+
+fn parse_isp_config(doc: &KdlDocument) -> IspConfig {
+    let mut cfg = IspConfig::default();
+    set_bool!(doc, cfg, enabled);
+    set_str!(doc, cfg, smtp_host);
+    set_u16!(doc, cfg, smtp_port);
+    set_str!(doc, cfg, pop3_host);
+    set_u16!(doc, cfg, pop3_port);
+    set_str!(doc, cfg, account_name);
+    set_str!(doc, cfg, account_pass);
+    set_bool!(doc, cfg, auth_needed);
+    set_bool!(doc, cfg, gmail_mode);
+    set_str!(doc, cfg, ehlo_name);
+    set_str!(doc, cfg, my_domain);
+    set_u64!(doc, cfg, poll_interval_secs);
+    set_bool!(doc, cfg, ampr_direct);
+    set_str!(doc, cfg, remote_email);
+    cfg
+}
+
+/// Parse a `HashMap<String, String>` from KDL children.
+///
+/// Each child node's name is the key and its first string argument is the value.
+fn parse_string_map(doc: &KdlDocument) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for node in doc.nodes() {
+        let key = node.name().to_string();
+        if let Some(entry) = node.entries().iter().find(|e| e.name().is_none())
+            && let KdlValue::String(s) = entry.value()
+        {
+            map.insert(key, s.clone());
+        }
+    }
+    map
+}
+
+// ---------------------------------------------------------------------------
+// Top-level StationConfig parser
+// ---------------------------------------------------------------------------
+
+/// Parse a [`KdlDocument`] directly into a [`StationConfig`].
+///
+/// This is the main entry point for the direct KDL parser, eliminating the
+/// `serde_json::Value` intermediary used by the legacy parser.
+pub fn parse_station_config(doc: &KdlDocument) -> Result<StationConfig, ConfigError> {
+    let mut b = config::StationConfigBuilder::default();
+
+    // Identity is built separately so APPLICATION blocks can augment it.
+    let mut identity = if let Some(d) = kdl_children(doc, "identity") {
+        parse_identity_config(d)?
+    } else {
+        config::IdentityConfig::default()
+    };
+    if let Some(d) = kdl_children(doc, "beacons") {
+        b.beacons(parse_beacon_config(d)?);
+    }
+    // Per-service blocks → build a ServicesConfig.
+    // Service blocks can appear at the top level (legacy) or inside a
+    // `services { ... }` wrapper (target format from the design doc).
+    let svc_doc = kdl_children(doc, "services").unwrap_or(doc);
+    let mut svc = config::services::ServicesConfig::default();
+    let mut has_services = kdl_children(doc, "services").is_some();
+    if let Some(d) = kdl_children(svc_doc, "telnet")
+        && let Some(tcp) = parse_tcp_bindings(d)
+    {
+        svc.telnet = Some(config::TelnetConfig { tcp });
+        has_services = true;
+    }
+    if let Some(d) = kdl_children(svc_doc, "ssh")
+        && let Some(tcp) = parse_tcp_bindings(d)
+    {
+        svc.ssh = Some(config::SshConfig { tcp });
+        has_services = true;
+    }
+    if let Some(d) = kdl_children(svc_doc, "http")
+        && let Some(tcp) = parse_tcp_bindings(d)
+    {
+        let rhp_enabled = kdl_bool(d, "rhp_enabled").unwrap_or(true);
+        svc.http = Some(config::HttpConfig { tcp, rhp_enabled });
+        has_services = true;
+    }
+    // Mail protocols: nested under `mail { smtp { ... }; pop3 { ... }; nntp { ... } }`
+    // or flat at svc_doc level for backwards compatibility.
+    {
+        let mail_doc = kdl_children(svc_doc, "mail").unwrap_or(svc_doc);
+        let smtp = kdl_children(mail_doc, "smtp")
+            .and_then(parse_tcp_bindings)
+            .map(|tcp| config::SmtpConfig { tcp });
+        let pop3 = kdl_children(mail_doc, "pop3")
+            .and_then(parse_tcp_bindings)
+            .map(|tcp| config::Pop3Config { tcp });
+        let nntp = kdl_children(mail_doc, "nntp")
+            .and_then(parse_tcp_bindings)
+            .map(|tcp| config::NntpConfig { tcp });
+        let imap = kdl_children(mail_doc, "imap")
+            .and_then(parse_tcp_bindings)
+            .map(|tcp| config::ImapConfig { tcp });
+        let ftp = kdl_children(mail_doc, "ftp").map(|ftp_doc| {
+            let tcp = parse_tcp_bindings(ftp_doc).unwrap_or_default();
+            let passive_ports = kdl_node(ftp_doc, "passive_ports")
+                .and_then(|n| {
+                    let args = node_integer_args(n);
+                    let lo = u16::try_from(*args.first()?).ok()?;
+                    let hi = u16::try_from(*args.get(1)?).ok()?;
+                    Some((lo, hi))
+                })
+                .unwrap_or_else(config::FtpConfig::default_passive_ports);
+            config::FtpConfig { tcp, passive_ports }
+        });
+        if smtp.is_some() || pop3.is_some() || nntp.is_some() || imap.is_some() || ftp.is_some() {
+            svc.mail = Some(config::services::MailProtocols { smtp, pop3, nntp, imap, ftp });
+            has_services = true;
+        }
+    }
+    if let Some(d) = kdl_children(svc_doc, "finger")
+        && let Some(tcp) = parse_tcp_bindings(d)
+    {
+        svc.finger = Some(config::FingerConfig { tcp });
+        has_services = true;
+    }
+    // Decompose legacy application blocks into identity (BBS/CHAT)
+    // and spawn services (everything else).
+    let spawn_before = svc.spawn.len();
+    for node in svc_doc.nodes().iter().filter(|n| n.name().to_string() == "application") {
+        if let Some(children) = node.children() {
+            decompose_application(children, &mut identity, &mut svc)?;
+        }
+    }
+    if svc.spawn.len() > spawn_before {
+        has_services = true;
+    }
+    // Parse `spawn "NAME" { ... }` nodes (target format from design doc).
+    for node in svc_doc.nodes().iter().filter(|n| n.name().to_string() == "spawn") {
+        if let Some(children) = node.children() {
+            let name = node
+                .entries()
+                .iter()
+                .find(|e| e.name().is_none())
+                .and_then(|e| match e.value() {
+                    KdlValue::String(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            svc.spawn.push(parse_spawn_service(&name, children)?);
+            has_services = true;
+        }
+    }
+    // Parse `chat { ... }` inside services (or top-level for backwards compat).
+    if let Some(d) = kdl_children(svc_doc, "chat").or_else(|| kdl_children(doc, "chat")) {
+        let chat_cfg = parse_chat_config(d)?;
+        svc.chat = Some(chat_cfg);
+        has_services = true;
+    }
+    b.identity(identity);
+    if has_services {
+        b.services(Some(svc));
+    }
+    if let Some(children) = kdl_children(doc, "relay") {
+        b.relay(Some(parse_relay_config(children)));
+    }
+    if let Some(d) = kdl_children(doc, "telemetry") {
+        b.telemetry(parse_telemetry_config(d)?);
+    }
+    if let Some(d) = kdl_children(doc, "security") {
+        b.security(parse_security_config(d)?);
+    }
+    if let Some(d) = kdl_children(doc, "tls") {
+        b.tls(parse_tls_config(d)?);
+    }
+    if let Some(d) = kdl_children(doc, "storage") {
+        b.storage(parse_storage_config(d)?);
+    }
+    if let Some(d) = kdl_children(doc, "aprs") {
+        b.aprs(parse_aprs_config(d)?);
+    }
+    if kdl_node(doc, "mail").is_some()
+        && let Some(d) = kdl_children(doc, "mail")
+    {
+        b.mail(Some(parse_mail_config(d)?));
+    }
+    if let Some(d) = kdl_children(doc, "location") {
+        b.location(parse_location_config(d)?);
+    }
+    if let Some(d) = kdl_children(doc, "wl2k") {
+        b.wl2k(parse_wl2k_config(d)?);
+    }
+    if let Some(d) = kdl_children(doc, "upnp") {
+        b.upnp(parse_upnp_config(d)?);
+    }
+    if let Some(d) = kdl_children(doc, "logging") {
+        b.logging(parse_logging_config(d)?);
+    }
+
+    // Top-level flags.
+    bset_bool!(doc, b, node_enabled);
+    bset_bool!(doc, b, host_cmd_enabled);
+    bset_bool!(doc, b, autosave);
+    bset_bool!(doc, b, simple);
+    bset_u16!(doc, b, buffers);
+
+    // MQTT.
+    if let Some(d) = kdl_children(doc, "mqtt") {
+        b.mqtt(Some(parse_mqtt_config(d)));
+    }
+
+    // ISP.
+    if let Some(d) = kdl_children(doc, "isp") {
+        b.isp(parse_isp_config(d));
+    }
+
+    // TNC emulator ports (singularized).
+    let tnc = kdl_collect_singular(doc, "tnc_emu_port", parse_tnc_emu_port_config);
+    if !tnc.is_empty() {
+        b.tnc_emu(tnc);
+    }
+
+    // Embedded configs.
+    if let Some(d) = kdl_children(doc, "embedded_configs") {
+        b.embedded_configs(parse_string_map(d));
+    }
+
+    Ok(b.build()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_empty_document() {
+        let doc: KdlDocument = "".parse().unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        assert!(cfg.identity.node_id.is_none());
+        assert!(cfg.mail.is_none());
+    }
+
+    #[test]
+    fn parse_identity_section() {
+        let doc: KdlDocument = r#"
+identity {
+    node_id "VK2DOT"
+    node_alias "VKDOT"
+    bbs_id "VK2DOT-1"
+}
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        assert_eq!(cfg.identity.node_id.as_ref().unwrap().to_string(), "VK2DOT");
+        assert_eq!(cfg.identity.node_alias, "VKDOT");
+        assert_eq!(cfg.identity.bbs_id.as_ref().unwrap().to_string(), "VK2DOT-1");
+    }
+
+    #[test]
+    fn parse_services_with_ports() {
+        let doc: KdlDocument = r#"
+telnet {
+    port 9000
+}
+http {
+    port 9080
+}
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        assert_eq!(
+            cfg.services.as_ref().unwrap().telnet.as_ref().unwrap().tcp[0].addr.port(),
+            9000
+        );
+        assert_eq!(cfg.services.as_ref().unwrap().http.as_ref().unwrap().tcp[0].addr.port(), 9080);
+    }
+
+    #[test]
+    fn parse_mail_section() {
+        let doc: KdlDocument = r#"
+mail {
+    personal_lifetime_days 60
+    maint_interval "12h"
+    autofwd {
+        enabled #true
+        reselect_interval_secs 7200
+    }
+}
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        let mail = cfg.mail.as_ref().expect("mail should be Some");
+        assert_eq!(mail.personal_lifetime_days, 60);
+        assert_eq!(mail.maint_interval, Some(std::time::Duration::from_secs(12 * 3600)));
+        assert!(mail.autofwd.enabled);
+        assert_eq!(mail.autofwd.reselect_interval_secs, 7200);
+    }
+
+    #[test]
+    fn parse_mail_maint_interval_zero_disables() {
+        let doc: KdlDocument = r#"
+mail {
+    maint_interval 0
+}
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        let mail = cfg.mail.as_ref().expect("mail should be Some");
+        assert_eq!(mail.maint_interval, None);
+    }
+
+    #[test]
+    fn parse_mail_maint_interval_compound_duration() {
+        let doc: KdlDocument = r#"
+mail {
+    maint_interval "1d12h"
+}
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        let mail = cfg.mail.as_ref().expect("mail should be Some");
+        assert_eq!(mail.maint_interval, Some(std::time::Duration::from_secs(36 * 3600)));
+    }
+
+    #[test]
+    fn parse_forward_remotes() {
+        let doc: KdlDocument = r#"
+mail {
+    forward_remote {
+        id "W1AW"
+        to_calls {
+            - "N7LEM"
+            - "VK2DOT"
+        }
+        fwd_interval 1800
+        allow_b1 #true
+    }
+}
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        let mail = cfg.mail.as_ref().unwrap();
+        assert_eq!(mail.forward_remotes.len(), 1);
+        assert_eq!(mail.forward_remotes[0].id.as_ref().unwrap().to_string(), "W1AW");
+        assert_eq!(mail.forward_remotes[0].to_calls, vec!["N7LEM", "VK2DOT"]);
+        assert_eq!(mail.forward_remotes[0].fwd_interval, 1800);
+        assert!(mail.forward_remotes[0].allow_b1);
+    }
+
+    #[test]
+    fn parse_duration_integer_format() {
+        let doc: KdlDocument = r#"
+beacons {
+    id_interval 30
+    ctext "Hello"
+}
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        assert_eq!(cfg.beacons.id_interval, Some(Duration::from_secs(30)));
+        assert_eq!(cfg.beacons.ctext, "Hello");
+    }
+
+    #[test]
+    fn parse_duration_serde_format() {
+        let doc: KdlDocument = r#"
+beacons {
+    id_interval {
+        secs 10
+        nanos 0
+    }
+}
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        assert_eq!(cfg.beacons.id_interval, Some(Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn parse_top_level_flags() {
+        let doc: KdlDocument = r#"
+node_enabled #true
+buffers 500
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        assert!(cfg.node_enabled);
+        assert_eq!(cfg.buffers, 500);
+    }
+
+    #[test]
+    fn parse_comprehensive_config() {
+        let doc: KdlDocument = r#"
+identity {
+    node_id "N7LEM"
+    node_alias "LEMHUB"
+    bbs_id "N7LEM-1"
+}
+ax25 {
+    max_links 32
+    paclen 200
+    t3 300
+}
+netrom {
+    obs_init 8
+    min_qual 20
+    max_hops 5
+}
+transport {
+    retries 5
+    window 6
+    max_circuits 64
+}
+telnet {
+    port 9000
+}
+http {
+    port 9080
+}
+beacons {
+    ctext "Welcome to N7LEM!\r\n"
+    id_msg "N7LEM NET/ROM node"
+}
+chat {
+    enabled #true
+    welcome "Welcome to chat!"
+}
+telemetry {
+    otlp_endpoint "http://localhost:4317"
+    service_name "n7lem-node"
+    log_filter "ubpq=debug,tower=warn"
+}
+security {
+    sysop_password "s3cret"
+}
+storage {
+    sqlite_data_dir "./data/db"
+}
+mail {
+    personal_lifetime_days 60
+    autofwd {
+        enabled #true
+        reselect_interval_secs 7200
+    }
+}
+"#
+        .parse()
+        .unwrap();
+
+        let sc = parse_station_config(&doc).unwrap();
+
+        assert_eq!(sc.identity.node_id.as_ref().unwrap().to_string(), "N7LEM");
+        assert_eq!(sc.identity.node_alias, "LEMHUB");
+        assert_eq!(sc.identity.bbs_id.as_ref().unwrap().to_string(), "N7LEM-1");
+        assert_eq!(sc.services.as_ref().unwrap().telnet.as_ref().unwrap().tcp[0].addr.port(), 9000);
+        assert_eq!(sc.services.as_ref().unwrap().http.as_ref().unwrap().tcp[0].addr.port(), 9080);
+        assert_eq!(sc.beacons.ctext, "Welcome to N7LEM!\r\n");
+        assert_eq!(sc.beacons.id_msg, "N7LEM NET/ROM node");
+        let chat = sc.services.as_ref().unwrap().chat.as_ref().unwrap();
+        assert_eq!(chat.welcome, "Welcome to chat!");
+        assert_eq!(sc.telemetry.otlp_endpoint.as_deref(), Some("http://localhost:4317"));
+        assert_eq!(sc.telemetry.service_name, "n7lem-node");
+        assert_eq!(sc.telemetry.log_filter, "ubpq=debug,tower=warn");
+        assert_eq!(sc.security.sysop_password, "s3cret");
+        assert_eq!(sc.storage.sqlite_data_dir, "./data/db");
+        let mail = sc.mail.as_ref().expect("mail should be Some");
+        assert_eq!(mail.personal_lifetime_days, 60);
+        assert!(mail.autofwd.enabled);
+        assert_eq!(mail.autofwd.reselect_interval_secs, 7200);
+    }
+}

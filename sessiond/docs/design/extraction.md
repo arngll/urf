@@ -40,21 +40,28 @@ beside stays in ubpq.  The eventual gRPC client is a second
 `Adapter` implementation — nothing above the seam changes when it
 lands.
 
-## Crate map
+## Module map
 
-| usrv crate | Seeded from | Notes |
+Owner decision (2026-09-01): usrv is a **single crate** — paths read
+`usrv::core::sessions`, `usrv::apps::telnet` (internally
+`crate::core::…`), matching the `ubpq::core` naming intent without
+facade re-exports.  Former crate boundaries survive as top-level
+modules; `pub(crate)` now does the visibility work the crate DAG
+used to do.
+
+| usrv module | Seeded from | Notes |
 |---|---|---|
-| usrv-types | ubpq types/ (trimmed) | keep station, message, user, wp, bid, fwd_history, mheard, crypto, keys::SessionKey, port::Num, netrom Quality, config (split — see below); drop ax25/arngll wire codecs, netrom frame/circuit, driver, i2c, error's parser variants |
-| usrv-protocol | protocol/{transport,didadit,abtp} | plus the new `transport::Unattached` stub |
-| usrv-store | store/ | minus dead bid store + no-op lifecycle API |
-| usrv-mail | mail/ | minus the dead halo (mbl/adif/yapp/rms/hadr/otp/cms_auth/forward_state/profile) |
-| usrv-chat | chat/ | complete, extras included (owner decision) |
-| usrv-aprs | aprs/ | complete, RF half included (owner decision); RF frames arrive via the seam later |
-| usrv-config | config/ (trimmed) | KDL parse for the surviving config; protocol sections stay behind |
-| usrv-core | core/{sessions,monitor,events,l4_session,tasks/services/*,tasks/l4/policy} | no tasks/{ax25,l2,l3,l4,port}, no port_manager; service tasks' transport touchpoints re-cut to the seam |
-| usrv-apps | apps/ (large subset) | tty, session+modes, node parsers, bbs, telnet, ssh(+sftp), http(+terminal), webmail, mail_admin, nntp, imap, pop3, smtp, ftp, finger, isp, rhp, tnc_emu, mqtt, relay, fbb_receive, auth, format, tls, util, aprs_is, radio, session_policy, commands, test_helpers |
-| usrv (bin) | src/ (rewritten) | config → telemetry → stores → seam stub → services + servers; no port drivers, no protocol task spawns |
-| test-util, tools/ | verbatim | |
+| usrv::types | ubpq types/ (trimmed) | keep station, message, user, wp, bid, fwd_history, mheard, crypto, keys::SessionKey, port::Num, netrom Quality, config (split — see below); drop ax25/arngll wire codecs, netrom frame/circuit, driver, i2c, error's parser variants |
+| usrv::protocol | protocol/{transport,didadit,abtp} | plus the new `transport::Unattached` stub |
+| usrv::store | store/ | minus dead bid store + no-op lifecycle API |
+| usrv::mail | mail/ | minus the dead halo (mbl/adif/yapp/rms/hadr/otp/cms_auth/forward_state/profile) |
+| usrv::chat | chat/ | complete, extras included (owner decision) |
+| usrv::aprs | aprs/ | complete, RF half included (owner decision); RF frames arrive via the seam later |
+| usrv::config | config/ (trimmed) | KDL parse for the surviving config; protocol sections stay behind |
+| usrv::core | core/{sessions,monitor,events,l4_session,tasks/services/*,tasks/l4/policy} | no tasks/{ax25,l2,l3,l4,port}, no port_manager; service tasks' transport touchpoints re-cut to the seam |
+| usrv::apps | apps/ (large subset) | tty, session+modes, node parsers, bbs, telnet, ssh(+sftp), http(+terminal), webmail, mail_admin, nntp, imap, pop3, smtp, ftp, finger, isp, rhp, tnc_emu, mqtt, relay, fbb_receive, auth, format, tls, util, aprs_is, radio, session_policy, commands, test_helpers |
+| `main.rs` (bin target) | src/ (rewritten) | config → telemetry → stores → seam stub → services + servers; no port drivers, no protocol task spawns |
+| `test_util` (cfg(test)), tools/ | verbatim | |
 
 Left behind in ubpq (with why): agw (needs raw L2; owner deferred),
 ip/rig/ext drivers (protocol-plane, ukza-side), ais/multicast/drats/

@@ -1,0 +1,514 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The ubpq-rs authors
+// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
+
+//! Message data types.
+//!
+//! Provides the fundamental message types shared across the workspace:
+//!
+//! - [`Id`] — unique message identifier.
+//! - [`Type`] — message classification (Personal, Bulletin, Traffic).
+//! - [`Status`] — display status computed from boolean attributes.
+//! - [`Header`] — full message metadata (without body).
+//! - [`Attachment`] — file attachment descriptor.
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// Unique identifier for a message in the store.
+///
+/// An opaque, ordered identifier assigned sequentially by the message
+/// store.  Provides ordering for pagination and equality for lookup,
+/// but no arithmetic — IDs are identifiers, not numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Id(pub u32);
+
+impl From<u32> for Id {
+    fn from(v: u32) -> Self {
+        Self(v)
+    }
+}
+
+impl From<Id> for u32 {
+    fn from(id: Id) -> Self {
+        id.0
+    }
+}
+
+impl fmt::Display for Id {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::str::FromStr for Id {
+    type Err = std::num::ParseIntError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        s.parse::<u32>().map(Self)
+    }
+}
+
+/// Message type: Personal, Bulletin, or Traffic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Type {
+    Personal,
+    Bulletin,
+    Traffic,
+}
+
+impl Type {
+    /// Single-character representation for protocol use.
+    pub fn as_char(&self) -> char {
+        match self {
+            Type::Personal => 'P',
+            Type::Bulletin => 'B',
+            Type::Traffic => 'T',
+        }
+    }
+
+    /// Parse from a single character.
+    pub fn from_char(c: char) -> Option<Self> {
+        match c.to_ascii_uppercase() {
+            'P' => Some(Type::Personal),
+            'B' => Some(Type::Bulletin),
+            'T' => Some(Type::Traffic),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for Type {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.as_char())
+    }
+}
+
+impl Serialize for Type {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_char(self.as_char())
+    }
+}
+
+impl<'de> Deserialize<'de> for Type {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let c = char::deserialize(deserializer)?;
+        Type::from_char(c).ok_or_else(|| serde::de::Error::custom("invalid message type"))
+    }
+}
+
+/// Message status (computed from boolean attributes, not stored).
+///
+/// Used for BBS protocol display and compatibility.  Priority order
+/// (highest to lowest): K > H > D > F > Y > N.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// N — unread
+    New,
+    /// Y — read by recipient
+    Read,
+    /// F — forwarded to all destinations
+    Forwarded,
+    /// K — marked for deletion
+    Killed,
+    /// H — held by sysop
+    Held,
+    /// D — NTS traffic confirmed delivered to final recipient.
+    Delivered,
+}
+
+impl Status {
+    pub fn as_char(&self) -> char {
+        match self {
+            Status::New => 'N',
+            Status::Read => 'Y',
+            Status::Forwarded => 'F',
+            Status::Killed => 'K',
+            Status::Held => 'H',
+            Status::Delivered => 'D',
+        }
+    }
+
+    pub fn from_char(c: char) -> Option<Self> {
+        match c.to_ascii_uppercase() {
+            'N' => Some(Status::New),
+            'Y' => Some(Status::Read),
+            'F' => Some(Status::Forwarded),
+            'K' => Some(Status::Killed),
+            'H' => Some(Status::Held),
+            'D' => Some(Status::Delivered),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for Status {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.as_char())
+    }
+}
+
+impl Serialize for Status {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_char(self.as_char())
+    }
+}
+
+impl<'de> Deserialize<'de> for Status {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let c = char::deserialize(deserializer)?;
+        Status::from_char(c).ok_or_else(|| serde::de::Error::custom("invalid message status"))
+    }
+}
+
+/// A file attachment descriptor stored in the message header.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Attachment {
+    /// File name.
+    pub name: String,
+    /// MIME content type (e.g. "application/octet-stream").
+    pub content_type: String,
+    /// File size in bytes.
+    pub size: usize,
+}
+
+/// A message header (metadata without body).
+///
+/// Message status is represented as independent boolean attributes rather
+/// than a single overloaded character.  The display status (for BBS protocol
+/// compatibility) is computed by [`Header::status()`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Header {
+    pub id: Id,
+    pub msg_type: Type,
+    /// Sender callsign.
+    pub from: String,
+    /// Recipient callsign or bulletin category.
+    pub to: String,
+    /// Destination BBS (hierarchical, e.g. "NOAM").
+    pub at: String,
+    /// Bulletin ID for dup detection (empty for personal).
+    pub bid: String,
+    pub subject: String,
+    pub body_length: usize,
+    /// When the message was created.
+    pub created: Timestamp,
+    /// When the addressee read this message.
+    pub read_at: Option<Timestamp>,
+    /// When all forward queue entries were cleared.
+    pub forwarded_at: Option<Timestamp>,
+    /// File attachments (empty for plain messages).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+
+    // -- Independent boolean attributes --
+    /// Addressee has read this message.
+    #[serde(default)]
+    pub read: bool,
+    /// Marked for deletion (reversible via unkill).
+    #[serde(default)]
+    pub killed: bool,
+    /// Sysop hold (reversible via unhold).
+    #[serde(default)]
+    pub held: bool,
+    /// NTS traffic confirmed delivered to final recipient.
+    #[serde(default)]
+    pub delivered: bool,
+}
+
+impl Header {
+    /// Compute the display status from the independent boolean attributes.
+    ///
+    /// Priority order (highest to lowest): K > H > D > F > Y > N.
+    pub fn status(&self) -> Status {
+        if self.killed {
+            Status::Killed
+        } else if self.held {
+            Status::Held
+        } else if self.delivered {
+            Status::Delivered
+        } else if self.forwarded_at.is_some() {
+            Status::Forwarded
+        } else if self.read {
+            Status::Read
+        } else {
+            Status::New
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ts(secs: i64) -> Timestamp {
+        Timestamp::from_second(secs).unwrap()
+    }
+
+    #[test]
+    fn id_from_u32() {
+        let id: Id = 42.into();
+        assert_eq!(id.0, 42);
+        assert_eq!(u32::from(id), 42);
+    }
+
+    #[test]
+    fn id_display() {
+        assert_eq!(Id(123).to_string(), "123");
+    }
+
+    #[test]
+    fn id_parse() {
+        let id: Id = "456".parse().unwrap();
+        assert_eq!(id.0, 456);
+        assert!("abc".parse::<Id>().is_err());
+    }
+
+    #[test]
+    fn id_ordering() {
+        assert!(Id(1) < Id(2));
+        assert_eq!(Id(5), Id(5));
+    }
+
+    #[test]
+    fn type_char_roundtrip() {
+        for ty in [Type::Personal, Type::Bulletin, Type::Traffic] {
+            assert_eq!(Type::from_char(ty.as_char()), Some(ty));
+        }
+    }
+
+    #[test]
+    fn type_from_char_case_insensitive() {
+        assert_eq!(Type::from_char('p'), Some(Type::Personal));
+        assert_eq!(Type::from_char('b'), Some(Type::Bulletin));
+        assert_eq!(Type::from_char('t'), Some(Type::Traffic));
+        assert_eq!(Type::from_char('x'), None);
+    }
+
+    #[test]
+    fn type_display() {
+        assert_eq!(Type::Personal.to_string(), "P");
+        assert_eq!(Type::Bulletin.to_string(), "B");
+        assert_eq!(Type::Traffic.to_string(), "T");
+    }
+
+    #[test]
+    fn type_serde_roundtrip() {
+        for ty in [Type::Personal, Type::Bulletin, Type::Traffic] {
+            let json = serde_json::to_string(&ty).unwrap();
+            let parsed: Type = serde_json::from_str(&json).unwrap();
+            assert_eq!(parsed, ty);
+        }
+    }
+
+    #[test]
+    fn status_char_roundtrip() {
+        for s in [
+            Status::New,
+            Status::Read,
+            Status::Forwarded,
+            Status::Killed,
+            Status::Held,
+            Status::Delivered,
+        ] {
+            assert_eq!(Status::from_char(s.as_char()), Some(s));
+        }
+    }
+
+    #[test]
+    fn status_from_lowercase() {
+        assert_eq!(Status::from_char('n'), Some(Status::New));
+        assert_eq!(Status::from_char('k'), Some(Status::Killed));
+    }
+
+    #[test]
+    fn status_invalid() {
+        assert_eq!(Status::from_char('Z'), None);
+    }
+
+    #[test]
+    fn status_display() {
+        assert_eq!(Status::New.to_string(), "N");
+        assert_eq!(Status::Killed.to_string(), "K");
+    }
+
+    #[test]
+    fn status_serde_roundtrip() {
+        let s = Status::Forwarded;
+        let json = serde_json::to_string(&s).unwrap();
+        assert_eq!(json, "\"F\"");
+        let back: Status = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, s);
+    }
+
+    #[test]
+    fn header_serde_roundtrip() {
+        let hdr = Header {
+            id: Id(42),
+            msg_type: Type::Personal,
+            from: "N7LEM".into(),
+            to: "VK2DOT".into(),
+            at: "".into(),
+            bid: "".into(),
+            subject: "Hello".into(),
+            body_length: 12,
+            created: ts(1_700_000_000),
+            read_at: None,
+            forwarded_at: None,
+            attachments: Vec::new(),
+            read: false,
+            killed: false,
+            held: false,
+            delivered: false,
+        };
+        let json = serde_json::to_string(&hdr).unwrap();
+        let back: Header = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.id, Id(42));
+        assert_eq!(back.msg_type, Type::Personal);
+        assert_eq!(back.status(), Status::New);
+        assert_eq!(back.from, "N7LEM");
+        assert_eq!(back.to, "VK2DOT");
+        assert_eq!(back.subject, "Hello");
+        assert!(back.attachments.is_empty());
+        assert!(!back.read);
+        assert!(!back.killed);
+    }
+
+    #[test]
+    fn status_priority_order() {
+        let mut hdr = Header {
+            id: Id(1),
+            msg_type: Type::Personal,
+            from: "A".into(),
+            to: "B".into(),
+            at: "".into(),
+            bid: "".into(),
+            subject: "".into(),
+            body_length: 0,
+            created: Timestamp::UNIX_EPOCH,
+            read_at: None,
+            forwarded_at: None,
+            attachments: Vec::new(),
+            read: false,
+            killed: false,
+            held: false,
+            delivered: false,
+        };
+        assert_eq!(hdr.status(), Status::New);
+        hdr.read = true;
+        assert_eq!(hdr.status(), Status::Read);
+        hdr.forwarded_at = Some(ts(1_767_225_600));
+        assert_eq!(hdr.status(), Status::Forwarded);
+        hdr.delivered = true;
+        assert_eq!(hdr.status(), Status::Delivered);
+        hdr.held = true;
+        assert_eq!(hdr.status(), Status::Held);
+        hdr.killed = true;
+        assert_eq!(hdr.status(), Status::Killed);
+    }
+
+    #[test]
+    fn attachment_serde_roundtrip() {
+        let att =
+            Attachment { name: "photo.jpg".into(), content_type: "image/jpeg".into(), size: 1024 };
+        let json = serde_json::to_string(&att).unwrap();
+        let back: Attachment = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.name, "photo.jpg");
+        assert_eq!(back.content_type, "image/jpeg");
+        assert_eq!(back.size, 1024);
+    }
+
+    #[test]
+    fn header_with_attachments() {
+        let hdr = Header {
+            id: Id(10),
+            msg_type: Type::Personal,
+            from: "N7LEM".into(),
+            to: "VK2DOT".into(),
+            at: "".into(),
+            bid: "".into(),
+            subject: "With files".into(),
+            body_length: 50,
+            created: ts(1_700_000_000),
+            read_at: None,
+            forwarded_at: None,
+            attachments: vec![
+                Attachment { name: "doc.txt".into(), content_type: "text/plain".into(), size: 100 },
+                Attachment { name: "pic.png".into(), content_type: "image/png".into(), size: 2048 },
+            ],
+            read: false,
+            killed: false,
+            held: false,
+            delivered: false,
+        };
+        let json = serde_json::to_string(&hdr).unwrap();
+        let back: Header = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.attachments.len(), 2);
+        assert_eq!(back.attachments[0].name, "doc.txt");
+        assert_eq!(back.attachments[1].size, 2048);
+    }
+
+    #[test]
+    fn header_read_and_forwarded() {
+        let hdr = Header {
+            id: Id(1),
+            msg_type: Type::Personal,
+            from: "A".into(),
+            to: "B".into(),
+            at: "".into(),
+            bid: "".into(),
+            subject: "".into(),
+            body_length: 0,
+            created: Timestamp::UNIX_EPOCH,
+            read_at: None,
+            forwarded_at: Some(ts(1_735_689_600)),
+            attachments: Vec::new(),
+            read: true,
+            killed: false,
+            held: false,
+            delivered: false,
+        };
+        assert!(hdr.read);
+        assert!(hdr.forwarded_at.is_some());
+        assert_eq!(hdr.status(), Status::Forwarded);
+    }
+
+    #[test]
+    fn header_boolean_defaults() {
+        let json = r#"{"id":1,"msg_type":"P","from":"N7LEM","to":"VK2DOT","at":"","bid":"","subject":"Old","body_length":5,"created":"1970-01-01T00:00:00Z","read_at":null,"forwarded_at":null}"#;
+        let hdr: Header = serde_json::from_str(json).unwrap();
+        assert!(hdr.attachments.is_empty());
+        assert!(!hdr.read);
+        assert!(!hdr.killed);
+        assert!(!hdr.held);
+        assert!(!hdr.delivered);
+        assert_eq!(hdr.id, Id(1));
+        assert_eq!(hdr.status(), Status::New);
+    }
+
+    #[test]
+    fn empty_attachments_omitted() {
+        let hdr = Header {
+            id: Id(1),
+            msg_type: Type::Personal,
+            from: "A".into(),
+            to: "B".into(),
+            at: "".into(),
+            bid: "".into(),
+            subject: "".into(),
+            body_length: 0,
+            created: Timestamp::UNIX_EPOCH,
+            read_at: None,
+            forwarded_at: None,
+            attachments: Vec::new(),
+            read: false,
+            killed: false,
+            held: false,
+            delivered: false,
+        };
+        let json = serde_json::to_string(&hdr).unwrap();
+        assert!(!json.contains("attachments"));
+    }
+}
