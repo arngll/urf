@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
+tokio = { workspace = true }
 bytes = { workspace = true }
 tokio-util = { workspace = true }
 winnow = { workspace = true }

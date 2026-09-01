@@ -69,3 +69,80 @@ pub trait Adapter: Send + Sync {
     /// Tear down the connection.
     fn disconnect(&self);
 }
+
+/// Create a connected pair of in-memory adapters.
+///
+/// Bytes sent on one endpoint arrive at the other.  `disconnect()`
+/// on either endpoint (or dropping it) ends the conversation: the
+/// peer's `recv` returns `Ok(None)` and further `send`s fail with
+/// [`Error::Disconnected`].  Used by tests and in-process loopback.
+pub fn pair(capacity: usize) -> (ChannelAdapter, ChannelAdapter) {
+    let (a_tx, b_rx) = tokio::sync::mpsc::channel(capacity);
+    let (b_tx, a_rx) = tokio::sync::mpsc::channel(capacity);
+    let closed = std::sync::Arc::new(tokio_util::sync::CancellationToken::new());
+    (
+        ChannelAdapter { tx: a_tx, rx: tokio::sync::Mutex::new(a_rx), closed: closed.clone() },
+        ChannelAdapter { tx: b_tx, rx: tokio::sync::Mutex::new(b_rx), closed },
+    )
+}
+
+/// An in-memory [`Adapter`] endpoint; see [`pair`].
+pub struct ChannelAdapter {
+    tx: tokio::sync::mpsc::Sender<Bytes>,
+    rx: tokio::sync::Mutex<tokio::sync::mpsc::Receiver<Bytes>>,
+    closed: std::sync::Arc<tokio_util::sync::CancellationToken>,
+}
+
+#[async_trait::async_trait]
+impl Adapter for ChannelAdapter {
+    async fn send(&self, data: Bytes) -> Result<(), Error> {
+        if self.closed.is_cancelled() {
+            return Err(Error::Disconnected);
+        }
+        tokio::select! {
+            _ = self.closed.cancelled() => Err(Error::Disconnected),
+            sent = self.tx.send(data) => sent.map_err(|_| Error::Disconnected),
+        }
+    }
+
+    async fn recv(&self) -> Result<Option<Bytes>, Error> {
+        let mut rx = self.rx.lock().await;
+        tokio::select! {
+            _ = self.closed.cancelled() => Ok(None),
+            data = rx.recv() => Ok(data),
+        }
+    }
+
+    fn disconnect(&self) {
+        self.closed.cancel();
+    }
+}
+
+#[cfg(test)]
+mod channel_adapter_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn pair_delivers_both_directions() {
+        let (a, b) = pair(4);
+        a.send(Bytes::from_static(b"ping")).await.unwrap();
+        assert_eq!(b.recv().await.unwrap(), Some(Bytes::from_static(b"ping")));
+        b.send(Bytes::from_static(b"pong")).await.unwrap();
+        assert_eq!(a.recv().await.unwrap(), Some(Bytes::from_static(b"pong")));
+    }
+
+    #[tokio::test]
+    async fn disconnect_ends_conversation() {
+        let (a, b) = pair(4);
+        a.disconnect();
+        assert_eq!(b.recv().await.unwrap(), None);
+        assert_eq!(a.send(Bytes::from_static(b"x")).await, Err(Error::Disconnected));
+    }
+
+    #[tokio::test]
+    async fn dropped_peer_reads_as_clean_disconnect() {
+        let (a, b) = pair(4);
+        drop(a);
+        assert_eq!(b.recv().await.unwrap(), None);
+    }
+}

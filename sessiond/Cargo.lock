@@ -1346,6 +1346,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "usrv-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "jiff",
+ "log",
+ "serde",
+ "slotmap",
+ "strum",
+ "tokio",
+ "tokio-util",
+ "usrv-aprs",
+ "usrv-chat",
+ "usrv-protocol",
+ "usrv-store",
+ "usrv-test-util",
+ "usrv-types",
+]
+
+[[package]]
 name = "usrv-mail"
 version = "0.1.0"
 dependencies = [
@@ -1378,6 +1399,7 @@ dependencies = [
  "proptest",
  "sha2",
  "thiserror",
+ "tokio",
  "tokio-util",
  "winnow 0.7.15",
 ]
