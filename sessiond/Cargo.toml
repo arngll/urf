@@ -1,0 +1,96 @@
+[workspace]
+resolver = "2"
+
+members = [
+    "types",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+# Internal crates
+usrv-types = { path = "types" }
+usrv-protocol = { path = "protocol" }
+usrv-config = { path = "config" }
+usrv-core = { path = "core" }
+usrv-apps = { path = "apps" }
+usrv-mail = { path = "mail" }
+usrv-store = { path = "store" }
+usrv-chat = { path = "chat" }
+usrv-aprs = { path = "aprs" }
+usrv-test-util = { path = "test-util" }
+
+# External dependencies
+argon2 = { version = "0.5", features = ["std"] }
+slotmap = "1"
+tokio = { version = "1", features = ["full", "test-util"] }
+async-trait = "0.1"
+bitflags = { version = "2", features = ["serde"] }
+thiserror = "2"
+anyhow = "1"
+log = "0.4"
+env_logger = "0.11"
+proptest = "1"
+axum = { version = "0.8", features = ["ws", "multipart"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["compression-gzip", "compression-deflate", "trace"] }
+http-body-util = "0.1"
+base64 = "0.22"
+russh = "0.57"
+russh-keys = "0.49"
+russh-sftp = "2.1"
+rand = "0.8"
+flate2 = "1"
+nix = { version = "0.31", features = ["fs", "term", "ioctl", "net"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+strum = { version = "0.28", features = ["derive"] }
+num_enum = "0.7"
+igd-next = { version = "0.16", features = ["aio_tokio"] }
+kdl = "6"
+bit_field = "0.10"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+jiff = { version = "0.2", features = ["serde"] }
+tokio-util = { version = "0.7", features = ["rt", "codec"] }
+futures-util = "0.3"
+nectar = "0.4"
+smtp-proto = "0.2"
+maud = { version = "0.27", features = ["axum"] }
+srp = "0.6"
+sha2 = "0.10"
+num-bigint = "0.4"
+hex = "0.4"
+hmac = "0.12"
+cobs = "0.5"
+crossbeam-channel = "0.5"
+crc32fast = "1"
+crc = "3"
+md5 = "0.8"
+rustls = "0.23"
+tokio-rustls = "0.26"
+rustls-pki-types = { version = "1", features = ["std"] }
+rcgen = "0.14"
+logos = "0.16"
+libunftp = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
+unftp-core = "0.1"
+unicode-width = "0.2"
+winnow = "0.7"
+imap-next = { version = "0.3", features = ["stream"] }
+derive_builder = "0.20"
+maidenhead = "0.2"
+tempfile = "3"
+
+# Observability — OpenTelemetry stack
+opentelemetry = "0.31"
+opentelemetry_sdk = { version = "0.31", features = ["rt-tokio", "metrics", "logs"] }
+opentelemetry-otlp = { version = "0.31", features = ["grpc-tonic", "trace", "metrics", "logs"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "registry", "fmt"] }
+tracing-opentelemetry = "0.32"
+tracing-log = "0.2"
+opentelemetry-appender-tracing = "0.31"
+prometheus-client = "0.24"

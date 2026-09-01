@@ -1,0 +1,355 @@
+# Services Config: Unified Service Hierarchy
+
+Epic: ubpq-hq1 (Services config)
+
+## Northstar
+
+Every service the station offers — whether it listens on TCP, responds
+to an AX.25 callsign, or advertises a NET/ROM alias — is configured
+under a single `services` block.  Each service declares *what it does*
+(its type and settings) and *where it's reachable* (its addresses).
+Presence means enabled.
+
+## Current state
+
+Service config is scattered across `StationConfig`:
+
+- TCP services (`telnet`, `ssh`, `http`, `smtp`, `pop3`, `nntp`,
+  `finger`, `agw`) are top-level `Option<XxxConfig>` fields, each
+  holding a port number.
+- `mail` and `chat` are top-level fields alongside the TCP services,
+  even though SMTP/POP3/NNTP exist only because mail does.
+- External commands are `applications: Vec<ApplConfig>` — a flat list
+  with stringly-typed command names, where `"BBS"` and `"CHAT"` are
+  magic strings that route to built-in modes, and everything else
+  falls through to BBS.
+- `ApplConfig` mixes callsign aliases (`appl_id`, `l2_alias`),
+  NET/ROM advertising (`appl_qual`), command names, and program
+  identity into a single struct with no type safety.
+- `AliasResolution` has only `Bbs` and `Chat` variants; generic
+  applications fall through to BBS.  `resolve_alias()` on
+  `StationHandle` is defined but never called from the apps layer.
+- TLS is a single global `TlsConfig` — one cert for everything,
+  no per-service control.
+
+The KDL file reflects this: `telnet {}` and `ax25 {}` sit at the same
+level despite being fundamentally different things.
+
+## Problems
+
+1. **No hierarchy**.  A `telnet` port and the `ax25` link-layer config
+   are peers in the struct.  There's no way to ask "what services does
+   this station offer?" without enumerating every `Option` field.
+2. **Internet protocols orphaned from their parent**.  SMTP, POP3, and
+   NNTP exist because the mail service exists, but they're top-level
+   siblings of it.  Disabling mail should disable its internet
+   protocols; currently nothing enforces this.
+3. **No spawn routing**.  `SpawnMode` exists but there's no config-level
+   way to declare an external command service or route sessions to it.
+4. **Address conflation**.  A TCP port, an AX.25 callsign-SSID, and a
+   NET/ROM alias are all "addresses where a service is reachable," but
+   each service type handles its own address differently (or not at
+   all).
+5. **ApplConfig is a dead end**.  It can't express anything beyond BBS
+   and chat routing, and its mechanism (`check_appl_alias`) isn't
+   wired into session routing.
+
+## Target KDL structure
+
+```kdl
+services {
+    // ── Internet services ──────────────────────────────────────
+    // These listen on TCP sockets.  Each "tcp" entry takes a host
+    // (name, address, or "*" for any) and a port (number or
+    // service name from /etc/services).  Resolved at parse time
+    // via getaddrinfo.
+
+    telnet {
+        tcp "*" 8010
+    }
+
+    ssh {
+        tcp "*" "ssh"
+    }
+
+    http {
+        tcp "*" 8080
+        tcp "*" 8443 {
+            tls { cert "/path/to/cert.pem"; key "/path/to/key.pem" }
+        }
+        rhp true
+    }
+
+    finger {
+        tcp "localhost" "finger"
+    }
+
+    // ── Built-in services ──────────────────────────────────────
+    // No address block — routing is via station identity and
+    // session policy.
+
+    mail {
+        // Mail-specific config (forwarding, retention, etc.)
+
+        // Internet-facing protocols nested under mail.
+        smtp {
+            tcp "localhost" "smtp"
+        }
+        pop3 {
+            tcp "localhost" "pop3"
+        }
+        nntp {
+            tcp "localhost" "nntp"
+        }
+    }
+
+    chat {
+        link { remote "GB7CIP"; alias "CIP" }
+        link { remote "VK2RZA"; alias "RZA" }
+    }
+
+    // ── Radio-reachable services ───────────────────────────────
+    // These can be reached via AX.25, NET/ROM, and/or TCP.
+    // An "address" block lists all the ways to reach the service.
+    // Protocol names are the node names: tcp, ax25, netrom.
+
+    agw {
+        sessions 10
+        address {
+            tcp "localhost" 8000
+            ax25 "N7LEM-7"
+        }
+    }
+
+    spawn "TIP" {
+        command "/usr/local/bin/tip" "--raw"
+        address {
+            ax25 "N7LEM-3"
+            tcp "localhost" 8023
+        }
+    }
+
+    spawn "WLNK" {
+        command "/usr/local/bin/pat" "http"
+        timeout 300
+        address {
+            ax25 "N7LEM-10"
+            netrom "WLNK" quality=200
+        }
+    }
+}
+```
+
+### Design decisions
+
+- **Presence means enabled.**  No `services` block = no services.
+  No `mail` block within services = no mail.  `Option<T>` is the
+  enable flag, same principle as config-isomorphism.md.  A station
+  configured purely as a digipeater/NET/ROM router with no
+  interactive access has no `services` block at all — this is valid.
+
+- **Address types match service categories.**  Not every service
+  makes sense on every transport.
+
+  - **Internet services** (telnet, ssh, http, finger, smtp, pop3,
+    nntp) carry `tcp: Vec<TcpBinding>`.  These are TCP protocols
+    that listen on sockets.  Multiple bindings are supported
+    (different interfaces, ports, TLS settings).
+  - **Radio-reachable services** (spawn, agw) carry
+    `address: Vec<Address>` — which includes `tcp`, `ax25`, and
+    `netrom` entries.  A spawn service reachable via both radio
+    and TCP is a legitimate configuration.
+  - **Built-in services** (mail, chat) have no address block.
+    Their session routing is handled by station identity and
+    session policy, not per-service address bindings.
+
+- **Protocol names are KDL node names.**  `tcp`, `ax25`, `netrom`
+  are the node names everywhere — whether as direct children of an
+  Internet service or inside an `address` block.  This is uniform
+  and extensible: when UDP services arrive (AXUDP is already a
+  port-level transport), `udp` follows the same pattern.
+
+  - `tcp <host> <port>` — host is a name, address, or `"*"` for
+    any interface.  Port is a number or `/etc/services` name.
+    Resolved via `getaddrinfo` at parse time.  Optionally carries
+    a `tls { ... }` child block.
+  - `ax25 <callsign>` — AX.25 callsign-SSID.
+  - `netrom <alias>` with `quality=N` — NET/ROM alias and quality.
+
+- **TLS is per TCP binding, not global.**  Each `tcp` entry can
+  carry its own TLS configuration.  This replaces the global
+  `TlsConfig`.  A service can have both a plaintext and TLS
+  binding simultaneously (e.g., HTTP on 8080 and HTTPS on 8443).
+
+- **Nesting follows ownership.**  SMTP, POP3, and NNTP are children
+  of `mail` because they serve the mail store.  Chat links are
+  children of `chat`.  This is not arbitrary grouping — disabling
+  the parent disables the children.
+
+- **`spawn` names go on the KDL node.**  `spawn "TIP" { ... }`
+  declares a service named TIP.  The name is what appears at the
+  node prompt and in the `APPLICATIONS` listing.  Multiple spawn
+  blocks declare multiple services.
+
+- **`command` is a single node with repeated arguments.**
+  `command "/usr/local/bin/pat" "http"` — the first argument is
+  the program, the rest are argv.  This mirrors `execvp` semantics
+  and avoids an artificial split between program and arguments.
+
+- **Address and name uniqueness is enforced at build time.**  The
+  config builder rejects duplicate addresses: two services binding
+  the same TCP port, or two services claiming the same AX.25
+  callsign.  Duplicate spawn service names are also rejected — the
+  name is the command typed at the node prompt, so two services
+  with the same name would be ambiguous.  Conflicting addresses or
+  names are a configuration error — the station does not start.
+
+## Target Rust types
+
+```rust
+/// All services offered by this station.
+pub struct ServicesConfig {
+    pub telnet: Option<TelnetConfig>,
+    pub ssh: Option<SshConfig>,
+    pub http: Option<HttpConfig>,
+    pub finger: Option<FingerConfig>,
+    pub agw: Option<AgwServiceConfig>,
+    pub mail: Option<MailProtocols>,
+    pub chat: Option<ChatConfig>,
+    pub spawn: Vec<SpawnServiceConfig>,
+}
+
+/// A resolved TCP binding, optionally with TLS.
+/// Host and port are resolved from names at parse time.
+#[derive(Debug, Clone)]
+pub struct TcpBinding {
+    pub addr: SocketAddr,
+    pub tls: Option<TlsConfig>,
+}
+
+/// Per-binding TLS configuration.
+#[derive(Debug, Clone)]
+pub struct TlsConfig {
+    pub cert: PathBuf,
+    pub key: PathBuf,
+}
+
+/// A multi-transport address binding.
+/// Used by services reachable via AX.25, NET/ROM, and/or TCP.
+#[derive(Debug, Clone)]
+pub enum Address {
+    Tcp(TcpBinding),
+    Ax25(station::Id),
+    Netrom {
+        alias: netrom::Alias,
+        quality: u8,
+    },
+}
+
+// ── Internet services ──────────────────────────────────────────
+
+pub struct TelnetConfig {
+    pub tcp: Vec<TcpBinding>,
+}
+pub struct SshConfig {
+    pub tcp: Vec<TcpBinding>,
+}
+pub struct HttpConfig {
+    pub tcp: Vec<TcpBinding>,
+    pub rhp_enabled: bool,
+}
+pub struct FingerConfig {
+    pub tcp: Vec<TcpBinding>,
+}
+pub struct SmtpConfig {
+    pub tcp: Vec<TcpBinding>,
+}
+pub struct Pop3Config {
+    pub tcp: Vec<TcpBinding>,
+}
+pub struct NntpConfig {
+    pub tcp: Vec<TcpBinding>,
+}
+
+// ── Built-in services (no address block) ───────────────────────
+
+/// Mail internet protocols wrapper.
+pub struct MailProtocols {
+    pub smtp: Option<SmtpConfig>,
+    pub pop3: Option<Pop3Config>,
+    pub nntp: Option<NntpConfig>,
+}
+
+/// Chat service with optional remote links.
+pub struct ChatConfig {
+    pub welcome: String,
+    pub links: Vec<ChatLinkConfig>,
+}
+
+/// A remote chat link to another station.
+pub struct ChatLinkConfig {
+    pub remote: Option<station::Id>,
+    pub alias: String,
+}
+
+// ── Radio-reachable services ───────────────────────────────────
+
+/// External command service.
+pub struct SpawnServiceConfig {
+    /// Command name (typed at node prompt, shown in APPLICATIONS).
+    pub name: String,
+    /// Program path.
+    pub program: PathBuf,
+    /// Arguments (not including argv[0]).
+    pub args: Vec<OsString>,
+    /// Kill the child after this duration of inactivity.
+    pub timeout: Option<Duration>,
+    /// Where this service is reachable.
+    pub address: Vec<Address>,
+}
+
+/// AGW protocol emulator.
+pub struct AgwServiceConfig {
+    pub sessions: u16,
+    pub address: Vec<Address>,
+}
+```
+
+## Routing
+
+`SessionPolicy::route_session` receives `IncomingSessionInfo` which
+carries the destination address (callsign, NET/ROM alias, etc.).
+
+For built-in services (mail, chat), routing is determined by
+station identity — which callsign SSIDs map to BBS, which to chat.
+This is a station-level concern, not a per-service config.
+
+For spawn services, the policy resolves the incoming destination
+against the `address` lists of configured spawn services.  A match
+routes to `Next::Spawn(SpawnCommand)`.  No match falls through to
+`Next::Node` (default node command interface).
+
+This eliminates `ApplConfig`, `check_appl_alias`, and
+`AliasResolution` entirely.  Spawn routing is data-driven from
+config; built-in routing uses station identity.
+
+The node command interface also checks service names: typing "TIP"
+at the node prompt matches the spawn service named "TIP" and
+transitions to `Next::Spawn`.
+
+Address uniqueness is validated at config build time.  Two services
+claiming the same address is a fatal configuration error — the
+station refuses to start.
+
+## Relation to other work
+
+- **config-isomorphism.md**: This extends the isomorphism principle
+  to a deeper level — the config hierarchy mirrors the service
+  hierarchy, not just "presence means enabled."
+- **ubpq-6pe** (session architecture): `SessionPolicy` gains
+  config-driven routing, subsuming the current hard-coded
+  AGW-or-radio dispatch.
+- **ubpq-49s** (internet services): FTP, SFTP, IMAP4 would be
+  additional children of `mail`, same as SMTP/POP3/NNTP.
+- **ubpq-paf.44** (per-subsystem callsign): Subsumed by the
+  `address` block — each service declares its own callsign.

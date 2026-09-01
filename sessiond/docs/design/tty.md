@@ -1,0 +1,476 @@
+# TTY — Transport-Agnostic Line Discipline
+
+## Problem
+
+Every transport (SSH, telnet, radio, WebSocket) independently
+implements line editing, echo, mode switching, buffer management,
+and the cooked-to-raw handoff.  The logic is duplicated across four
+`session::Io` implementations, each with its own `line_buf`,
+`pending`, and drain ordering.  The `session::Io` trait conflates
+two responsibilities: transport-specific network IO and
+transport-agnostic terminal discipline.
+
+## Model
+
+The design follows the Unix TTY model:
+
+- A **physical device** (serial port, TCP socket, SSH channel,
+  WebSocket) delivers and accepts raw bytes.
+- A **TTY device driver** sits between the device and the
+  application.  It handles line editing, echo, mode switching,
+  and buffering.  The application reads logical lines (cooked mode)
+  or raw bytes (raw mode) without knowing or caring which transport
+  is underneath.
+- A **pseudoterminal** lets a network-facing process (telnetd, sshd)
+  feed one end of a TTY; the application on the other end doesn't
+  know the difference.
+
+In our architecture:
+
+```
+Network ──[mpsc channel]──→ TTY task ──[NetworkHandle.write()]──→ Network
+                                ↑
+Session ──[TtyReader/TtyWriter]→
+```
+
+Three actors, three handles:
+
+1. **Network** (transport) holds the sending half of an mpsc
+   channel.  It pushes received bytes into the channel; the TTY
+   pulls from it when processing reads.  Backpressure is natural:
+   the channel is bounded, so the sender awaits if the TTY is slow
+   to consume.
+2. **TTY task** owns all line discipline state: the line buffer,
+   mode, echo policy.  It holds a `NetworkHandle` to send echo and
+   output to the transport.  It pulls input bytes from the network
+   channel on demand.
+3. **Session** (application) holds a split handle pair:
+   - `TtyReader` — unique owner, provides `read(&mut self)`.
+     Only one read may be outstanding at a time.
+   - `TtyWriter` — cloneable, provides `write_str`, `write`,
+     `set_mode`, `set_echo`, `flush`.  The session can write
+     (prompts, mode changes) while a read is pending.
+
+The split mirrors Unix's separation of read/write on file
+descriptors and Tokio's `io::split()`.  The reader and writer
+share the same underlying command channel but enforce different
+borrowing constraints at compile time.
+
+The TTY is the line editor.  There is no separate `LineEditor`
+struct — line editing (backspace, ^U, ^W, tab expansion, CR
+detection) is the TTY's cooked-mode behavior, implemented directly
+in the task.
+
+## TTY State
+
+The TTY task owns:
+
+- **`line_buf: Vec<u8>`** — accumulated line content in cooked
+  mode.  Persists across mode transitions.  On cooked → raw
+  transition, residual bytes are drained as raw data.
+- **`raw_pending: Vec<u8>`** — unconsumed bytes from raw-mode
+  overflow (when a channel message contained more bytes than
+  `max_size`).  Separate from `line_buf` to prevent binary data
+  from being processed through line editing on a mode switch.
+- **`mode: Mode`** — cooked or raw.
+- **`echo: Option<EchoPolicy>`** — character, line, or none.
+- **`line_ending: LineEnding`** — output line ending convention
+  (fixed per transport, set at construction).
+- **`feed_rx: mpsc::Receiver<Bytes>`** — input from the network.
+  The TTY pulls from this when it needs more data.
+- **`cmd_rx: mpsc::Receiver<Cmd>`** — commands from the session.
+- **`network: impl NetworkHandle`** — output to the transport.
+
+No ring buffer.  The mpsc channel IS the input buffer.  The
+channel's bounded capacity provides backpressure: if the session is
+slow to read, the transport's sends will await.
+
+## Terminal Mode
+
+```rust
+pub enum Mode {
+    /// Line editing active.  `read` returns `Read::Line(Bytes)`
+    /// when CR completes a line.  Output via `write_str` has
+    /// line-ending conversion applied.
+    Cooked,
+    /// Pass-through.  `read` returns `Read::Raw(Bytes)` with
+    /// whatever bytes are available.  No echo, no line editing,
+    /// no output conversion.
+    Raw,
+}
+```
+
+Mode determines everything: what `read` returns, whether echo is
+generated, whether output is converted.  The caller doesn't choose
+which kind of read — the TTY decides.
+
+When the session switches to raw mode, the TTY also notifies the
+`NetworkHandle` via `set_raw(true)`.  This allows transports to
+adjust their behavior (e.g., telnet option renegotiation, SSH
+handler-side echo suppression).
+
+### Mode transitions
+
+The TTY is persistent across mode transitions.  Its buffers
+survive:
+
+- **Cooked → raw**: the next raw read drains `line_buf` first
+  (as uninterpreted bytes), then pulls new data from the channel.
+- **Raw → cooked**: incoming bytes from the channel start going
+  through line editing.  Any bytes already in `line_buf` (from a
+  previous cooked session) are checked for a complete line first.
+- **Raw overflow**: when a raw read receives more bytes than
+  `max_size`, excess bytes are stored in `raw_pending` (not
+  `line_buf`).  This prevents binary data from being misinterpreted
+  as line-editing input on a subsequent mode switch.
+
+No flushing, no parking, no special handoff.
+
+## Echo Policy
+
+```rust
+pub enum EchoPolicy {
+    /// Echo each character as processed (SSH, telnet in character
+    /// mode).
+    Character,
+    /// Echo the complete line when CR is received (radio — reduces
+    /// packet overhead by avoiding per-keystroke echo packets).
+    Line,
+}
+```
+
+`None` (no echo) is used for WebSocket (browser handles echo) and
+password input.  The session can change the echo policy at runtime
+(e.g., suppress echo for password prompts, restore afterward).
+
+### Character echo
+
+As the TTY processes each byte from the channel through line
+editing, echo bytes are accumulated and sent to the network in a
+single batch after processing all bytes from the current chunk.
+
+CR echo uses the configured `LineEnding`, not a hardcoded `\r\n`.
+This ensures symmetry: character echo on a radio transport (bare
+CR) doesn't inject an unexpected LF.
+
+### Line echo
+
+Per-character echo is suppressed.  When CR completes a line, the
+TTY sends a `Bytes::clone` of the line content (refcount bump, no
+copy) plus the configured line ending to the network *before*
+returning the line to the session.
+
+## Session Interface
+
+The TTY returns `Bytes`, not `String`.  The TTY parses line
+boundaries — it does not validate character encoding.  Packet radio
+can carry arbitrary byte sequences; assuming UTF-8 at the TTY layer
+would be wrong.  Session parsers should be written in terms of
+`&[u8]`, not `&str`.
+
+```rust
+pub enum Read {
+    /// Complete line, extracted in cooked mode (without terminator).
+    Line(Bytes),
+    /// Raw bytes, returned in raw mode.
+    Raw(Bytes),
+}
+
+pub enum ReadError {
+    Disconnected,
+    LineTooLong,
+}
+
+impl TtyReader {
+    /// Read from the TTY.
+    ///
+    /// In cooked mode, pends until CR completes a line; returns
+    /// `Read::Line` with the line content (without terminator).
+    /// The `max_size` parameter caps the maximum line length; if
+    /// exceeded, returns `ReadError::LineTooLong`.
+    ///
+    /// In raw mode, pends until at least one byte is available;
+    /// returns `Read::Raw` with up to `max_size` bytes.
+    ///
+    /// Takes `&mut self` — only one read may be outstanding.
+    async fn read(&mut self, max_size: usize)
+        -> Result<Read, ReadError>;
+
+    /// Push bytes back for the next read.
+    ///
+    /// Used for protocol detection and mode transitions where
+    /// the session reads bytes, then decides they belong to a
+    /// different handler.
+    async fn unread(&mut self, bytes: Bytes)
+        -> Result<(), ReadError>;
+}
+
+impl TtyWriter {
+    /// Write text.  In cooked mode, line-ending conversion is
+    /// applied (LF → transport convention).  In raw mode, sent
+    /// as-is.
+    async fn write_str(&self, text: &str)
+        -> Result<(), WriteError>;
+
+    /// Write raw bytes.  No conversion regardless of mode.
+    async fn write(&self, data: Bytes)
+        -> Result<(), WriteError>;
+
+    /// Switch terminal mode.  Also calls `NetworkHandle::set_raw`.
+    async fn set_mode(&self, mode: Mode)
+        -> Result<(), WriteError>;
+
+    /// Change echo policy.
+    async fn set_echo(&self, echo: Option<EchoPolicy>)
+        -> Result<(), WriteError>;
+
+    /// Flush buffered output.
+    async fn flush(&self) -> Result<(), WriteError>;
+}
+```
+
+The `TtyReader` / `TtyWriter` split is the key API decision.
+Because the writer is cloneable and the reader is unique, the
+session can concurrently:
+
+- Hold a `&mut` reader borrow (awaiting `read`)
+- Send writes, mode changes, echo changes through the writer
+
+This makes the inline command handling path (§ Inline Command
+Handling below) reachable — without the split, `&mut self` on
+`read` would prevent all other method calls.
+
+## Network Interface
+
+```rust
+pub trait NetworkHandle: Send + 'static {
+    /// Write bytes to the network (echo, output).
+    async fn write(&mut self, data: &[u8]);
+
+    /// Flush buffered output.
+    async fn flush(&mut self);
+
+    /// Notify the transport of a raw/cooked mode change.
+    fn set_raw(&mut self, raw: bool);
+}
+```
+
+The `NetworkHandle` is async — SSH and telnet writes are
+asynchronous operations.  The trait is transport-specific: each
+transport provides its own implementation.
+
+## Processing Flow
+
+### Read (cooked mode)
+
+1. Session calls `reader.read(max_size)`.
+2. TTY task receives the read command.
+3. Enter read loop:
+   a. Check `line_buf` for a complete line (`\n` marker from
+      CR processing).  If found, extract and return it.
+   b. If `line_buf` exceeds `max_size`, discard and return
+      `ReadError::LineTooLong`.
+   c. `select!` on the command channel (biased first) and the
+      network channel:
+      - **Session command** (checked first — rare and
+        time-sensitive): handle inline (write, set_mode,
+        set_echo, flush).  If mode changed to raw, break out
+        and re-dispatch as a raw read.  Loop back to (a).
+      - **Network data**: process each byte through line editing
+        (backspace, ^U, ^W, tab, CR, NUL/LF stripping).
+        Accumulate echo bytes.  After processing the chunk, send
+        echo to the network (character mode) or save for line
+        completion (line mode).  Loop back to (a).
+      - **Channel closed**: return `ReadError::Disconnected`.
+
+### Read (raw mode)
+
+1. Session calls `reader.read(max_size)`.
+2. TTY task receives the read command.
+3. If `raw_pending` has bytes (overflow from a previous raw read):
+   drain up to `max_size` bytes, return as `Read::Raw(bytes)`.
+4. If `line_buf` has residual bytes (from a previous cooked
+   session): drain up to `max_size` bytes, return as
+   `Read::Raw(bytes)`.
+5. `select!` on the command channel (biased first) and the
+   network channel:
+   - **Session command**: same inline handling as cooked mode.
+     If mode switches to cooked, re-dispatch as cooked read.
+   - **Network data**: return up to `max_size` bytes.  Excess
+     bytes go to `raw_pending`.  No echo, no processing.
+   - **Channel closed**: return `ReadError::Disconnected`.
+
+### Write
+
+1. Session calls `writer.write_str(text)`.
+2. TTY applies output conversion based on mode:
+   - Cooked: convert LF → transport line ending (CRLF, CR, etc.)
+     using `Cow` — borrows when no conversion is needed,
+     allocates only when substituting.
+   - Raw: no conversion (borrows the original data).
+3. Send converted bytes via `NetworkHandle::write()`.
+4. The `NetworkHandle` may buffer (radio) or send immediately
+   (SSH/telnet).
+
+### Inline Command Handling
+
+During a pending read (cooked or raw mode), the TTY remains
+responsive to session commands via `select!`.  The command branch
+is biased (checked first) because commands are rare and
+time-sensitive:
+
+- **`write` / `write_str`**: forwarded to the network immediately.
+  (The session might write a prompt while waiting for input.)
+- **`set_mode`**: mode changes take effect on the next loop
+  iteration.  If switching modes, the read loop breaks and
+  re-dispatches to the appropriate read function.
+- **`set_echo`**: takes effect immediately.
+- **`flush`**: forwarded to `NetworkHandle::flush()`.
+
+## Output Buffering and Traffic Shaping
+
+The `NetworkHandle` for radio transports implements buffered output
+with adaptive traffic shaping:
+
+- `write()` appends to an internal buffer.
+- `flush()` sends the buffer contents as one or more AX.25 data
+  packets, segmented by paclen.
+- A timer auto-flushes after a configurable delay if no explicit
+  flush occurs.
+
+The radio `NetworkHandle` has access to channel state (DCD,
+interlock) via the port task's watch channels, enabling adaptive
+behavior:
+
+- **Channel clear, large queue**: batch into larger packets
+  (up to paclen), send at higher cadence.
+- **Channel contended**: throttle — smaller packets, longer
+  inter-packet delays.
+- **Idle after output**: hold briefly (a few ms) to let the
+  session generate more data before committing to a packet.
+
+This means a typical BBS interaction produces minimal packets:
+
+1. User types "NODES\r" across two radio packets → channel buffers
+   both.
+2. Session calls `read` → TTY pulls from channel, processes all
+   bytes, echoes the complete line (line echo mode), returns
+   `Read::Line`.
+3. Session generates multi-line output, calls `write_str()` several
+   times → `NetworkHandle` buffers.
+4. Session calls `flush()` (or timer fires) → `NetworkHandle`
+   segments by paclen, paces by channel conditions.
+
+For SSH/telnet, `flush()` is a no-op and `write()` sends
+immediately (TCP Nagle handles coalescing at the transport layer).
+
+## Line Ending Configuration
+
+The TTY is configured at construction with the transport's output
+line ending convention:
+
+| Transport | Output line ending | Rationale                    |
+|-----------|--------------------|------------------------------|
+| SSH       | CRLF               | RFC 4254 terminal semantics  |
+| Telnet    | CRLF               | RFC 854                      |
+| Radio     | CR                 | AX.25 convention (bare CR)   |
+| WebSocket | LF                 | Browser convention           |
+
+This applies only in cooked mode.  Raw mode sends bytes unmodified.
+
+## Line Editing (Cooked Mode)
+
+When in cooked mode, the TTY processes input bytes one at a time:
+
+| Byte         | Action                                        |
+|--------------|-----------------------------------------------|
+| Printable    | Append to `line_buf`.                         |
+| BS (0x08)    | Erase last byte from `line_buf`.              |
+| DEL (0x7F)   | Erase last byte from `line_buf`.              |
+| ^U (0x15)    | Clear `line_buf`.                             |
+| ^W (0x17)    | Erase last word from `line_buf`.              |
+| Tab (0x09)   | Append tab to `line_buf`.                     |
+| CR (0x0D)    | Append `\n` to `line_buf` (line complete).    |
+| LF (0x0A)    | Ignored.                                      |
+| NUL (0x00)   | Ignored.                                      |
+
+The TTY does not trim trailing whitespace from extracted lines.
+Trailing spaces or tabs are content — the session may strip them
+if its protocol requires it, but the TTY preserves what was typed.
+
+Echo is generated per-byte:
+
+| Byte         | Character echo               | Line echo |
+|--------------|------------------------------|-----------|
+| Printable    | The byte itself.             | None.     |
+| BS / DEL     | Backspace-space-backspace ×N | None.     |
+|              | (N = visual columns erased). |           |
+| ^U           | BSP-SP-BSP × visual width.   | None.     |
+| ^W           | BSP-SP-BSP × visual width.   | None.     |
+| Tab          | Spaces to next 8-col stop.   | None.     |
+| CR           | Configured line ending.      | Line + ending. |
+
+Tab stops are at 8-column boundaries.  Backspace over a tab erases
+the correct number of visual columns, not just one.
+
+## What This Replaces
+
+The TTY subsumes:
+
+- **`session::Io` trait** — replaced by `TtyReader` + `TtyWriter`.
+- **`line_edit::LineEditor`** — the line editing logic moves
+  directly into the TTY's cooked-mode processing.  No separate
+  struct.
+- **Per-transport buffers** (`line_buf`, `pending`, `raw_pending`)
+  — unified into the TTY's `line_buf`, `raw_pending`, and the
+  mpsc channel.
+- **Per-transport mode switching, drain logic, echo handling** —
+  centralized in the TTY task.
+
+Each transport reduces to a thin network adapter:
+
+- **SSH**: handler callback → channel send; `NetworkHandle` wraps
+  `SshHandle::data()`.
+- **Telnet**: `TelnetEvent::Character` bytes → channel send;
+  `NetworkHandle` wraps telnet framed writer.  IAC negotiation
+  stays in the telnet transport (the protocol handles binary
+  transparency via IAC escaping).
+- **Radio**: `SessionEvent::Data` → channel send; `NetworkHandle`
+  wraps `CircuitMuxHandle::session_data()` with buffering and
+  traffic shaping.
+- **WebSocket**: `Message::Text` bytes (browser `\n` converted to
+  `\r` for the TTY's CR-based line discipline) → channel send;
+  `NetworkHandle` relays TTY output as `Message::Text` via a write
+  channel.  Output uses LF line endings (no conversion needed).
+
+## Telnet Considerations
+
+The telnet byte stream is interleaved with IAC negotiation.  The
+telnet transport strips IAC sequences before sending user data bytes
+to the TTY channel.  The telnet protocol handles binary
+transparency natively (IAC IAC escapes literal 0xFF), so IAC
+processing remains active regardless of TTY mode.  Telnet option
+negotiation (WILL/DO ECHO, SGA) is handled by the transport and
+translated into `set_echo` calls on the `TtyWriter`.
+
+## Password Input
+
+Password prompts are a mode within the echo policy, not the
+terminal mode.  The session calls `writer.set_echo(None)` before
+the prompt and restores the previous echo policy afterward.  The
+TTY remains in cooked mode (line editing still works) — only echo
+is suppressed.
+
+## Encoding
+
+The TTY operates on bytes, not characters.  It does not assume or
+validate UTF-8 (or any other encoding).  Packet radio can carry
+arbitrary byte sequences; encoding validation is the session's
+responsibility, if it needs it at all.  Session parsers should be
+written in terms of `&[u8]`, not `&str`.
+
+Visual column tracking (for tab echo, backspace erase, ^U/^W) assumes
+single-byte-per-column (ASCII/Latin-1).  Multi-byte UTF-8 sequences
+and wide characters (CJK, emoji) will not track columns correctly.
+This is acceptable for packet radio, where input is overwhelmingly
+7-bit ASCII.

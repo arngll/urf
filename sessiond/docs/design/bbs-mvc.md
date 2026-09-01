@@ -1,0 +1,40 @@
+# BBS MVC Architecture
+
+## Three System Categories
+
+1. **Network protocols** — framing, routing, transport (L2/L3/L4)
+2. **Bulk data exchange** — forwarding, SMTP relay, etc. (category 2 tasks)
+3. **User-facing services** — interactive sessions + web interfaces
+
+## BBS Is a Session Mode, Not a Service
+
+- No `BbsEngine`, no central BBS task, no `BbsSessionId` registry.
+- A session is "in BBS mode" because it holds a `bbs::Bbs` instance.
+- The mode is a function of the session (what it holds), not of the BBS.
+- Typestate pattern: other modes = chat, node commands, external subprocess.
+
+## MVC Separation
+
+- **Model**: stores (`message_store::Handle`, `profile::Handle`, etc.)
+- **Controller**: `bbs::Bbs` in apps crate — orchestrates operations on stores.
+  - Methods take parsed, validated arguments; return structured data.
+  - Unaware of UI medium (text vs HTML).
+  - No `handle_line()`, no `EngineCommand` enum.
+- **View**: `bbs::Ui` trait — medium-specific parse + render.
+  - `bbs::TextUi`: interactive REPL, winnow-based command parser, text rendering.
+  - `bbs::WebUi`: HTTP request parsing, Bbs method calls, HTML rendering.
+  - All BBS operations go through Bbs controller — no direct store bypass.
+
+## Parse, Don't Validate — Applied to Arguments
+
+- No intermediate command enum for dispatch; method calls ARE the dispatch.
+- The Ui recognizes the command and calls the corresponding Bbs method directly.
+- Arguments must be fully parsed/validated before the call (e.g., `message::Id`).
+- Parse errors handled by the Ui implementation in context.
+- The controller never sees invalid data.
+
+## Code Locations
+
+- Controller: `apps/src/bbs/mod.rs` for `bbs::Bbs`
+- Views: `bbs::TextUi`, `bbs::WebUi`
+- `mail` crate retains only domain logic: forwarding, routing, filters, WP parsing
