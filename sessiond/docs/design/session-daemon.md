@@ -116,18 +116,18 @@ attachment kind lives in the service's configuration alongside
 ## Naming and placement
 
 **The session daemon is `usrv`** (owner, review round 1).  The
-programs that plug into it get their own names: the node/BBS/mail
-application takes a descriptive name — DECISION (owner): pick it —
-and e.g. convers is convers.  The usrv repository hosts the daemon;
-the application lives as a second workspace member under its new
-name (extraction to its own repository stays cheap if the seam
-holds).
+programs that plug into it get their own names: **the node/BBS/mail
+application is `noded`** (owner, 2026-09-02) — and e.g. convers is
+convers.  The usrv repository hosts the daemon; `noded` lives as a
+second workspace member (extraction to its own repository stays
+cheap if the seam holds).
 
 ## Migration phases
 
 Every phase lands gate-green with the station fully functional.
 
-0. **This document approved**; the application's name decided.
+0. **This document approved**; the application's name decided:
+   `noded` (owner, 2026-09-02).
 1. **In-tree seam.**  Application mode factories move out of
    `mode/mod.rs` behind a registration surface the binary assembles;
    session machinery stops importing `apps::{node, bbs}`.  The
@@ -136,7 +136,7 @@ Every phase lands gate-green with the station fully functional.
 2. **Two binaries, one repo.**  The `usrv` binary becomes the
    daemon: entry servers, registry, auth login, TTY, and —
    temporarily — the in-process application modes, still linked.
-   The application binary (new name) keeps mail/web/services.  The
+   The application binary, `noded`, keeps mail/web/services.  The
    station runs as two processes; config splits (daemon file,
    application file) along the services-config seam.
 3. **The application becomes a child.**  Per-service attachment
