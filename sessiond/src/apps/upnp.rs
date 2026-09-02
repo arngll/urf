@@ -16,8 +16,9 @@ use igd_next::aio::tokio as igd_aio;
 use igd_next::{PortMappingProtocol, SearchOptions};
 
 /// Default lease duration in seconds (1 hour). An infinite lease (0) would
-/// be rejected by many consumer gateways, so 3600 is safer.
-const DEFAULT_LEASE_SECS: u32 = 3600;
+/// be rejected by many consumer gateways, so 3600 is safer.  Callers
+/// must re-add mappings via [`upnp_renew`] before this elapses.
+pub const DEFAULT_LEASE_SECS: u32 = 3600;
 
 /// Discovery timeout for SSDP search.
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(5);

@@ -256,7 +256,7 @@ impl ServicesConfig {
     pub fn station_defaults() -> Self {
         Self {
             telnet: Some(TelnetConfig { tcp: vec![TcpBinding::any(8010)] }),
-            ssh: Some(SshConfig { tcp: vec![TcpBinding::any(8022)] }),
+            ssh: Some(SshConfig { tcp: vec![TcpBinding::any(8022)], host_key: None }),
             http: Some(HttpConfig { tcp: vec![TcpBinding::any(8080)], rhp_enabled: true }),
             ..Self::default()
         }
@@ -308,7 +308,7 @@ mod tests {
         let tcp = || TcpBinding { addr: "127.0.0.1:8010".parse().unwrap(), tls: None };
         let cfg = ServicesConfig {
             telnet: Some(TelnetConfig { tcp: vec![tcp()] }),
-            ssh: Some(SshConfig { tcp: vec![tcp()] }),
+            ssh: Some(SshConfig { tcp: vec![tcp()], host_key: None }),
             http: Some(HttpConfig { tcp: vec![tcp()], rhp_enabled: true }),
             finger: Some(FingerConfig { tcp: vec![tcp()] }),
             mail: Some(MailProtocols {

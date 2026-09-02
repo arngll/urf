@@ -184,4 +184,34 @@ bbs_enabled #true
         assert!(mail.autofwd.enabled);
         assert_eq!(mail.autofwd.reselect_interval_secs, 7200);
     }
+
+    /// The explicit `tcp "<addr>" <port>` binding form yields the
+    /// exact socket address, not just a port on a default address.
+    #[test]
+    fn parse_explicit_tcp_bindings() {
+        let kdl = r#"
+identity {
+    node_id "N0CALL-1"
+    node_alias "USRV"
+}
+services {
+    telnet {
+        tcp "127.0.0.1" 18010
+    }
+    http {
+        tcp "127.0.0.1" 18080
+    }
+}
+storage {
+    sqlite_data_dir ":memory:"
+}
+security {
+    sysop_password "testpass123"
+}
+"#;
+        let sc = parse_kdl_station_config(kdl).unwrap().into_config();
+        let svc = sc.services.as_ref().expect("services should parse");
+        assert_eq!(svc.telnet.as_ref().unwrap().tcp[0].addr, "127.0.0.1:18010".parse().unwrap());
+        assert_eq!(svc.http.as_ref().unwrap().tcp[0].addr, "127.0.0.1:18080".parse().unwrap());
+    }
 }

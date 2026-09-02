@@ -404,16 +404,16 @@ use crate::apps::util;
 
 /// Start the SMTP server as a background tokio task.
 pub async fn start_smtp_server(
-    port: u16,
+    addr: std::net::SocketAddr,
     auth: auth::AuthService,
     node_id: station::Id,
     forward: Option<ForwardHandle>,
     cancel: CancellationToken,
     tls: Option<TlsState>,
 ) -> Result<JoinHandle<()>, std::io::Error> {
-    let listener = TcpListener::bind(("0.0.0.0", port)).await?;
+    let listener = TcpListener::bind(addr).await?;
     let scheme = if tls.is_some() { "SMTPS" } else { "SMTP" };
-    log::info!("{scheme} server listening on port {port}");
+    log::info!("{scheme} server listening on {addr}");
 
     let join = if let Some(tls) = tls {
         util::tls_accept_loop(listener, "SMTPS", cancel, tls, move |stream, addr, permit| {

@@ -26,7 +26,7 @@ use super::session::{ArticleParts, Response, Session};
 /// Start the NNTP server as a background tokio task.
 #[allow(clippy::too_many_arguments)]
 pub async fn start_nntp_server(
-    port: u16,
+    addr: std::net::SocketAddr,
     auth: auth::AuthService,
     node_id: station::Id,
     messages: crate::store::message::Handle,
@@ -34,9 +34,9 @@ pub async fn start_nntp_server(
     cancel: CancellationToken,
     tls: Option<TlsState>,
 ) -> Result<JoinHandle<()>, std::io::Error> {
-    let listener = TcpListener::bind(("0.0.0.0", port)).await?;
+    let listener = TcpListener::bind(addr).await?;
     let scheme = if tls.is_some() { "NNTPS" } else { "NNTP" };
-    log::info!("{scheme} server listening on port {port}");
+    log::info!("{scheme} server listening on {addr}");
 
     let join = if let Some(tls) = tls {
         util::tls_accept_loop(listener, "NNTPS", cancel, tls, move |stream, addr, permit| {

@@ -31,8 +31,8 @@ use crate::apps::{auth, session, tty};
 /// SSH server configuration.
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// TCP port to listen on.
-    pub port: u16,
+    /// Socket address to listen on.
+    pub addr: std::net::SocketAddr,
     /// Path to host key file (Ed25519). Generated if missing.
     pub host_key_path: Option<String>,
     /// Authentication service.
@@ -45,7 +45,7 @@ impl Config {
     /// Create an SSH config with the given auth service.
     pub fn new(auth: auth::AuthService) -> Self {
         Self {
-            port: 8022,
+            addr: std::net::SocketAddr::from(([0, 0, 0, 0], 8022)),
             host_key_path: None,
             auth,
             session_policy: crate::apps::session::mode::SessionPolicy::default(),
@@ -75,9 +75,9 @@ pub async fn start_ssh_server(
     };
 
     let russh_config = Arc::new(russh_config);
-    let addr = format!("0.0.0.0:{}", config.port);
+    let addr = config.addr.to_string();
 
-    log::info!("SSH server listening on port {}", config.port);
+    log::info!("SSH server listening on {}", config.addr);
 
     let node_id_str = node_id.to_string();
     let mut server = SshServer {
@@ -122,9 +122,36 @@ async fn load_or_generate_key(
     let key =
         russh::keys::PrivateKey::random(&mut rand::thread_rng(), russh::keys::Algorithm::Ed25519)
             .map_err(|e| format!("failed to generate SSH host key: {e}"))?;
-    log::info!("SSH: generated ephemeral Ed25519 host key");
+
+    if let Some(path) = path {
+        persist_host_key(path, &key)?;
+        log::info!("SSH: generated Ed25519 host key, saved to {path}");
+    } else {
+        log::info!("SSH: generated ephemeral Ed25519 host key");
+    }
 
     Ok(key)
+}
+
+/// Write a freshly generated host key, owner-readable only.
+fn persist_host_key(
+    path: &str,
+    key: &russh::keys::PrivateKey,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use std::io::Write as _;
+
+    if let Some(parent) = std::path::Path::new(path).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    let pem = key.to_openssh(russh::keys::ssh_key::LineEnding::LF)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?.write_all(pem.as_bytes())?;
+    Ok(())
 }
 
 /// The SSH server factory — creates a new handler per client.
@@ -408,7 +435,7 @@ mod tests {
             crate::store::profile::Handle::open(std::path::Path::new(":memory:")).unwrap(),
         );
         let config = Config::new(auth_svc);
-        assert_eq!(config.port, 8022);
+        assert_eq!(config.addr, std::net::SocketAddr::from(([0, 0, 0, 0], 8022)));
         assert!(config.host_key_path.is_none());
     }
 
@@ -444,6 +471,18 @@ mod tests {
             channels: HashMap::new(),
         };
         (session, profiles)
+    }
+
+    /// A configured host key path yields the same key on every boot:
+    /// the first call writes the file, later calls load it.
+    #[tokio::test]
+    async fn host_key_persists_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ssh_host_key").to_string_lossy().into_owned();
+        let first = load_or_generate_key(&Some(path.clone())).await.unwrap();
+        assert!(std::path::Path::new(&path).exists(), "host key file must be written");
+        let second = load_or_generate_key(&Some(path)).await.unwrap();
+        assert_eq!(first.public_key(), second.public_key());
     }
 
     #[tokio::test]

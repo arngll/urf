@@ -34,16 +34,16 @@ use super::session::{self, MailboxMessage, Session};
 
 /// Start the IMAP server as a background tokio task.
 pub async fn start_imap_server(
-    port: u16,
+    addr: std::net::SocketAddr,
     auth: auth::AuthService,
     node_id: station::Id,
     messages: crate::store::message::Handle,
     cancel: CancellationToken,
     tls: Option<TlsState>,
 ) -> Result<JoinHandle<()>, std::io::Error> {
-    let listener = TcpListener::bind(("0.0.0.0", port)).await?;
+    let listener = TcpListener::bind(addr).await?;
     let scheme = if tls.is_some() { "IMAPS" } else { "IMAP" };
-    log::info!("{scheme} server listening on port {port}");
+    log::info!("{scheme} server listening on {addr}");
 
     let join = if let Some(tls) = tls {
         util::tls_accept_loop(listener, "IMAPS", cancel, tls, move |stream, addr, permit| {

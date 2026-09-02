@@ -302,16 +302,16 @@ use crate::apps::util;
 
 /// Start the POP3 server as a background tokio task.
 pub async fn start_pop3_server(
-    port: u16,
+    addr: std::net::SocketAddr,
     auth: auth::AuthService,
     node_id: station::Id,
     messages: crate::store::message::Handle,
     cancel: CancellationToken,
     tls: Option<TlsState>,
 ) -> Result<JoinHandle<()>, std::io::Error> {
-    let listener = TcpListener::bind(("0.0.0.0", port)).await?;
+    let listener = TcpListener::bind(addr).await?;
     let scheme = if tls.is_some() { "POP3S" } else { "POP3" };
-    log::info!("{scheme} server listening on port {port}");
+    log::info!("{scheme} server listening on {addr}");
 
     let join = if let Some(tls) = tls {
         util::tls_accept_loop(listener, "POP3S", cancel, tls, move |stream, addr, permit| {

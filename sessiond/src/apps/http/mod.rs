@@ -36,13 +36,13 @@ use crate::apps::tls::TlsState;
 /// HTTP server configuration.
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// TCP port to listen on.
-    pub port: u16,
+    /// Socket address to listen on.
+    pub addr: std::net::SocketAddr,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { port: 8080 }
+        Self { addr: std::net::SocketAddr::from(([0, 0, 0, 0], 8080)) }
     }
 }
 
@@ -80,7 +80,7 @@ impl HttpState {
 
 /// Start the HTTP server as a background tokio task.
 ///
-/// Binds to the configured port and serves status pages via axum.
+/// Binds the configured address and serves status pages via axum.
 /// When TLS is configured, connections are wrapped in TLS transparently
 /// via [`TlsListener`]. Returns the server [`JoinHandle`] that completes
 /// on cancellation.
@@ -91,9 +91,9 @@ pub async fn start_http_server(
     cancel: CancellationToken,
     tls: Option<TlsState>,
 ) -> Result<JoinHandle<()>, std::io::Error> {
-    let listener = TcpListener::bind(("0.0.0.0", config.port)).await?;
+    let listener = TcpListener::bind(config.addr).await?;
     let scheme = if tls.is_some() { "HTTPS" } else { "HTTP" };
-    log::info!("{scheme} server listening on port {}", config.port);
+    log::info!("{scheme} server listening on {}", config.addr);
 
     let router = routes::build_router(state, metrics);
 

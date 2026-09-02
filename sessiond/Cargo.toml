@@ -60,6 +60,15 @@ unftp-core = "0.1"
 unicode-width = "0.2"
 winnow = "0.7"
 
+anyhow = "1"
+opentelemetry = "0.31"
+opentelemetry_sdk = { version = "0.31", features = ["rt-tokio", "metrics", "logs"] }
+opentelemetry-otlp = { version = "0.31", features = ["grpc-tonic", "trace", "metrics", "logs"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "registry", "fmt"] }
+tracing-opentelemetry = "0.32"
+tracing-log = "0.2"
+opentelemetry-appender-tracing = "0.31"
+
 [dev-dependencies]
 http-body-util = "0.1"
 proptest = "1"

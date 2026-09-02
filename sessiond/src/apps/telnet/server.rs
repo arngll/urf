@@ -33,8 +33,8 @@ use super::codec::TelnetStream;
 /// Telnet server configuration.
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// TCP port to listen on.
-    pub port: u16,
+    /// Socket address to listen on.
+    pub addr: std::net::SocketAddr,
     /// Authentication service.
     pub auth: auth::AuthService,
     /// TLS state for encrypted connections.
@@ -47,7 +47,7 @@ impl Config {
     /// Create a telnet config with the given auth service.
     pub fn new(auth: auth::AuthService) -> Self {
         Self {
-            port: 8010,
+            addr: std::net::SocketAddr::from(([0, 0, 0, 0], 8010)),
             auth,
             tls: None,
             session_policy: session::mode::SessionPolicy::default(),
@@ -57,8 +57,9 @@ impl Config {
 
 /// Start the telnet server as a background tokio task.
 ///
-/// Binds to the configured port and spawns per-connection handler tasks.
-/// Returns the accept-loop [`JoinHandle`] that completes on cancellation.
+/// Binds the configured address and spawns per-connection handler
+/// tasks.  Returns the accept-loop [`JoinHandle`] that completes on
+/// cancellation.
 pub async fn start_telnet_server(
     config: Config,
     sessions: Sessions,
@@ -66,17 +67,9 @@ pub async fn start_telnet_server(
     maker: session::mode::Maker,
     cancel: CancellationToken,
 ) -> Result<JoinHandle<()>, std::io::Error> {
-    // Bind to IPv6 `[::]` for dual-stack support (accepts both IPv4 and IPv6).
-    // Falls back to IPv4-only if the system does not support IPv6 dual-stack.
-    let listener = match TcpListener::bind(format!("[::]:{}", config.port)).await {
-        Ok(l) => l,
-        Err(_) => {
-            log::info!("Telnet: IPv6 dual-stack unavailable, binding IPv4-only");
-            TcpListener::bind(("0.0.0.0", config.port)).await?
-        }
-    };
+    let listener = TcpListener::bind(config.addr).await?;
     let scheme = if config.tls.is_some() { "Telnet/TLS" } else { "Telnet" };
-    log::info!("{scheme} server listening on port {}", config.port);
+    log::info!("{scheme} server listening on {}", config.addr);
 
     let next_id = Arc::new(AtomicUsize::new(1));
 

@@ -132,12 +132,12 @@ pub struct FingerState {
 
 /// Start the Finger server as a background tokio task.
 pub async fn start_finger_server(
-    port: u16,
+    addr: std::net::SocketAddr,
     state: FingerState,
     cancel: CancellationToken,
 ) -> Result<JoinHandle<()>, io::Error> {
-    let listener = TcpListener::bind(("0.0.0.0", port)).await?;
-    log::info!("Finger server listening on port {port}");
+    let listener = TcpListener::bind(addr).await?;
+    log::info!("Finger server listening on {addr}");
 
     Ok(util::tcp_accept_loop(listener, "FINGER", cancel, move |stream, addr, permit| {
         let state = state.clone();

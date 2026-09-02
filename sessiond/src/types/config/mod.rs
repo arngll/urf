@@ -945,6 +945,9 @@ pub struct TelnetConfig {
 pub struct SshConfig {
     /// TCP bindings.
     pub tcp: Vec<services::TcpBinding>,
+    /// Host key file path.  `None` defers to the server's default
+    /// (a key persisted under the storage directory).
+    pub host_key: Option<String>,
 }
 
 /// HTTP server configuration.

@@ -1130,7 +1130,8 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<StationConfig, ConfigEr
     if let Some(d) = kdl_children(svc_doc, "ssh")
         && let Some(tcp) = parse_tcp_bindings(d)
     {
-        svc.ssh = Some(config::SshConfig { tcp });
+        let host_key = kdl_str(d, "host_key");
+        svc.ssh = Some(config::SshConfig { tcp, host_key });
         has_services = true;
     }
     if let Some(d) = kdl_children(svc_doc, "http")
@@ -1156,8 +1157,8 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<StationConfig, ConfigEr
         let imap = kdl_children(mail_doc, "imap")
             .and_then(parse_tcp_bindings)
             .map(|tcp| config::ImapConfig { tcp });
-        let ftp = kdl_children(mail_doc, "ftp").map(|ftp_doc| {
-            let tcp = parse_tcp_bindings(ftp_doc).unwrap_or_default();
+        let ftp = kdl_children(mail_doc, "ftp").and_then(|ftp_doc| {
+            let tcp = parse_tcp_bindings(ftp_doc)?;
             let passive_ports = kdl_node(ftp_doc, "passive_ports")
                 .and_then(|n| {
                     let args = node_integer_args(n);
@@ -1166,7 +1167,7 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<StationConfig, ConfigEr
                     Some((lo, hi))
                 })
                 .unwrap_or_else(config::FtpConfig::default_passive_ports);
-            config::FtpConfig { tcp, passive_ports }
+            Some(config::FtpConfig { tcp, passive_ports })
         });
         if smtp.is_some() || pop3.is_some() || nntp.is_some() || imap.is_some() || ftp.is_some() {
             svc.mail = Some(config::services::MailProtocols { smtp, pop3, nntp, imap, ftp });
@@ -1293,6 +1294,66 @@ mod tests {
         let cfg = parse_station_config(&doc).unwrap();
         assert!(cfg.identity.node_id.is_none());
         assert!(cfg.mail.is_none());
+    }
+
+    /// An `ftp` block with no `port` or `tcp` node yields no FTP
+    /// service — the parser proves every service has a binding, so
+    /// interior code may index `tcp[0]`.
+    #[test]
+    fn ftp_block_without_binding_is_rejected() {
+        let doc: KdlDocument = r#"
+services {
+    mail {
+        ftp {
+            passive_ports 60000 60100
+        }
+    }
+}
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        assert_eq!(cfg.services.as_ref().and_then(|s| s.mail.as_ref()), None);
+    }
+
+    /// A well-formed `ftp` block parses to the exact address and
+    /// passive range.
+    #[test]
+    fn ftp_block_with_binding_parses() {
+        let doc: KdlDocument = r#"
+services {
+    mail {
+        ftp {
+            tcp "127.0.0.1" 8021
+            passive_ports 60000 60100
+        }
+    }
+}
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        let ftp = cfg.services.unwrap().mail.unwrap().ftp.unwrap();
+        assert_eq!(ftp.tcp[0].addr, "127.0.0.1:8021".parse().unwrap());
+        assert_eq!(ftp.passive_ports, (60000, 60100));
+    }
+
+    /// `host_key` under `ssh` names the persistent host key file.
+    #[test]
+    fn ssh_host_key_parses() {
+        let doc: KdlDocument = r#"
+services {
+    ssh {
+        tcp "127.0.0.1" 8022
+        host_key "/etc/usrv/ssh_host_key"
+    }
+}
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        let ssh = cfg.services.unwrap().ssh.unwrap();
+        assert_eq!(ssh.host_key.as_deref(), Some("/etc/usrv/ssh_host_key"));
     }
 
     #[test]
