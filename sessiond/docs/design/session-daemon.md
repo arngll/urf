@@ -1,45 +1,89 @@
-# Session Daemon — Carving the Session Layer out of usrv
+# The Session Daemon
 
 DRAFT for owner review.  Design for usrv-h6i, governed by
 [scope.md](scope.md).  Names the owner-decision points inline;
 annotate them.
 
+## Definitions
+
+Three daemons, and the programs they run:
+
+* **timberwolf** — an RF modem.  It communicates with ukza.
+* **ukza** — implements the RF protocols (AX.25, NET/ROM, ROSE,
+  INP3, ARNGLL) and manages connections at the circuit level, both
+  incoming and outgoing.
+* **usrv** — handles logical sessions for both RF and Internet
+  protocols: it implements telnet and SSH, and it handles incoming
+  RF sessions from ukza.  usrv is configured per service.  Sessions
+  are implemented by programs that usrv simply spawns as user
+  processes.
+* **noded** — the node/BBS/mail application, the first such
+  program.  convers and foreign programs follow the same path.
+
+Supporting terms:
+
+* **service** — one configured entry in usrv: an Internet listener
+  (telnet, SSH) or an RF destination callsign, with the program to
+  run and its attachment parameters.
+* **attachment** — how a spawned program receives its session's
+  input and output: a PTY (with or without signal handling), or a
+  Unix domain socket carrying standard input, output, and error;
+  in either case with or without usrv's TTY layer.
+* **TTY layer** — the line discipline implemented inside usrv
+  (`apps/tty.rs`): echo, line editing, cooked/raw switching.
+* **session** — usrv's object for one user connection, whatever
+  its origin: telnet, SSH, an AX.25 link, a NET/ROM circuit.
+* **link / circuit** — a connected-mode AX.25 connection / a
+  NET/ROM connection.  Both are ukza's business; usrv treats
+  either as the origin of a session.
+* **router** — the component in usrv that selects the service for
+  an incoming RF session by its destination callsign (the ax25d
+  model).
+* **identity store** — the credential data (SRP salt and verifier,
+  SSH keys, auth flags, password hash), owned by usrv from phase 3
+  on.  The **profile store** is the remaining per-user application
+  data, owned by noded.
+* **session machinery** — the code in `apps/session/`: `Session`,
+  `State`, `Cache`, the `Mode` trait, and the `Maker`.  Built into
+  the daemon.  The application's mode implementations reach it only
+  through the `AppModes` registry (phase 1).
+
 ## Problem
 
-scope.md decides the topology: one session daemon owns every session
-regardless of source — radio sessions arriving from ukza over gRPC,
-and IP-side entries (telnet, SSH, web terminal).  It owns session
-semantics (endpoints, registry, auth) and invokes programs for
-incoming sessions; usrv's node/BBS/mail becomes a spawned
-application.  This document says how usrv splits, in what order, and
-which seams carry the cut.
+scope.md decides the topology; the definitions above name its
+parts.  Today one binary does everything.  This document says what
+is built into the daemon, what is built into the application, in
+what order the split happens, and which interfaces connect the two.
 
 ## What the exploration established
 
-* Telnet crosses the boundary clean: its only application reach is
-  the opaque `mode::Maker` it forwards to `Session::new`.
+* Telnet can be built into the daemon as-is: the only application
+  type it touches is the opaque `mode::Maker` it forwards to
+  `Session::new`.
 * `src/apps/tty.rs` (1791 lines) moves wholesale — its only in-crate
   dependency is the `session::Io` bridge, which moves with it.  All
-  four `NetworkHandle` impls (telnet, ssh, websocket, radio) are
-  session-machinery.
-* `src/apps/session/mode/spawn.rs` is already a machinery-only
-  fork/exec mode with piped stdio and env metadata (`AXCALL`,
-  `NODE_ID`).
+  four `NetworkHandle` impls (telnet, ssh, websocket, radio) belong
+  to the session machinery.
+* `src/apps/session/mode/spawn.rs` is already a fork/exec mode with
+  piped stdio and env metadata (`AXCALL`, `NODE_ID`), touching no
+  application code.
 * A daemon-side `Maker` needs only `EngineHandles` (connector,
   sessions, monitor_tx).  `Next::{Node, Bbs, Chat}` collapse into
   `Next::Spawn`; `StoreHandles`, `ServiceHandles`, and
   `StationView.config` belong to the application child.
 * `session::State` depends only on `core::sessions` and
-  `types::{keys, station}` — already daemon-side.
+  `types::{keys, station}` — the daemon can use it unchanged.
 * SSH drags SFTP: `ssh/sftp.rs` (420 lines) is pure application (a
   BBS-mailbox view over `ftp.rs`'s path classifier); the SSH server
   takes `message::Handle` only to feed it.
 * HTTP is separable: `http/terminal.rs` + `ws_io.rs` use 3 of
   `HttpState`'s 7 fields; the other ~20 routes are pure application.
-* `util.rs` accept loops: telnet is the only entry-side user; six
-  mail/info servers keep it in usrv.
-* No entry server touches the monitor; `monitor_log`/`monitor_tx`
-  coupling is application-side (node commands, HTTP pages, MQTT).
+* `util.rs` accept loops: telnet is the only listener among its
+  users that goes to the daemon; six mail/info servers keep it in
+  the application.
+* Neither the telnet nor the SSH server touches the monitor;
+  `monitor_log`/`monitor_tx` consumers are all in the application
+  (node commands, HTTP pages, MQTT).
 * Auth splits bimodally: the mail-protocol servers (SMTP, POP3,
   IMAP, NNTP, FTP) call exactly `AuthService::verify_password` and
   nothing else; everything else on `AuthService` is login/identity.
@@ -50,22 +94,39 @@ which seams carry the cut.
 
 ## What moves, what stays
 
-| Moves to the daemon | Stays in usrv (the application) |
+| Moves to the daemon | Stays in `noded` (the application) |
 |---|---|
 | `core/sessions.rs` (registry) | node, bbs, chat UIs and parsers |
-| `core/policy.rs` (destination routing) | mail engine, stores, forward, housekeeping |
+| `core/session.rs` (`Router` — destination routing; naming rulings below) | mail engine, stores, forward, housekeeping |
 | `core/transport.rs` (`Connector` → gRPC client to ukza) | SMTP/POP3/IMAP/NNTP/FTP/finger/relay servers |
 | `protocol/transport.rs` (`Adapter`) | webmail, mail_admin, webconfig, HTTP pages |
 | `apps/tty.rs` wholesale (incl. `TtyIo`) | `util.rs` accept loops, `TlsState` for mail servers |
 | `apps/telnet/` (server, login flow, codec, IAC) | monitor distribution (node commands, HTTP, MQTT) |
-| `apps/ssh/` server (SFTP forwards to the app) | APRS, ISP gateway, TNC emulators |
+| `apps/ssh/` server (SFTP forwards to the app) | APRS, ISP gateway |
 | local session-creation interface (new) | chat engine (service task) |
-| `apps/radio/`, `apps/session_policy.rs` | `apps/http/terminal.rs` + `ws_io.rs` (connect to the daemon) |
-| `apps/session/` lifecycle, `State`, `Cache`, `mode` machinery, `gateway.rs`, `spawn.rs` | `mode/node.rs`, `mode/bbs.rs` adapters (with their apps) |
+| `apps/radio/`, `apps/session_router.rs` | `apps/http/terminal.rs` + `ws_io.rs` (connect to the daemon) |
+| TNC emulators (connector-facing; revised 2026-09-02 with phase 2) | |
+| `apps/session/` lifecycle, `State`, `Cache`, `mode` machinery, `gateway.rs`, `spawn.rs` | `apps/node/mode.rs`, `apps/bbs/mode.rs` adapters (moved in phase 1) |
 | auth: login flows, SRP exchange, identity store (below) | auth: password verification via daemon call |
 | `SpawnServiceConfig` consumption | `SpawnServiceConfig` parsing (config crate is shared) |
 
-## Boundary decisions
+## Decisions
+
+**Naming rulings** (owner, 2026-09-03).  The incoming-session
+routing hook is a **router**, not a policy: the
+`core::policy::SessionPolicy` trait becomes `core::session::Router`
+(file `core/session.rs`; `core/policy.rs` retires), its argument
+struct sheds the `IncomingSessionInfo` name for
+`core::session::Info`, and that struct's endpoints are `local` and
+`remote` (logical endpoints — no mixing with src/dst).
+`SessionKind` becomes `core::session::Kind`.  The router is
+config-driven: destinations map to services from configuration
+(`SpawnServiceConfig` addresses populate the table when phase 4
+consumes them); the current route-everything-to-the-node impl
+(`apps/session_router.rs`, né `session_policy.rs`) is the
+placeholder it replaces.  Separately, `session::mode::SessionPolicy`
+is not a policy but an initial mode: it becomes
+`session::mode::Initial`.  The renames land with phase 2.
 
 **Maker collapses.**  The daemon's mode factory keeps `Gateway`,
 `L2Connect`, `Spawn`, and (eventually) nothing else; `Node`, `Bbs`,
@@ -105,13 +166,14 @@ daemon becomes the source and the application subscribes like any
 consumer.
 
 **TTY discipline is per-service attachment configuration** (owner,
-review round 1).  Session creation for a service is parameterized:
-the invoked or connected service gets a Unix domain socket with the
-daemon's built-in TTY discipline, a Unix domain socket raw, or a
-fresh PTY.  `tty.rs` is the daemon-side discipline implementation;
-a PTY master or a socket is just another `NetworkHandle`.  The
-attachment kind lives in the service's configuration alongside
-`SpawnServiceConfig`'s program and addresses.
+review rounds 1 and 3).  Session creation for a service is
+parameterized on two axes: the transport — a PTY (with or without
+signal handling) or a Unix domain socket carrying standard input,
+output, and error — and whether usrv's TTY layer sits in front of
+it.  `tty.rs` implements that layer; a PTY master or a socket is
+just another `NetworkHandle`.  The attachment parameters live in
+the service's configuration alongside `SpawnServiceConfig`'s
+program and addresses.
 
 ## Naming and placement
 
@@ -119,45 +181,97 @@ attachment kind lives in the service's configuration alongside
 programs that plug into it get their own names: **the node/BBS/mail
 application is `noded`** (owner, 2026-09-02) — and e.g. convers is
 convers.  The usrv repository hosts the daemon; `noded` lives as a
-second workspace member (extraction to its own repository stays
-cheap if the seam holds).
+second workspace member, so extraction to its own repository stays
+cheap.
 
 ## Migration phases
 
 Every phase lands gate-green with the station fully functional.
 
 0. **This document approved**; the application's name decided:
-   `noded` (owner, 2026-09-02).
-1. **In-tree seam.**  Application mode factories move out of
-   `mode/mod.rs` behind a registration surface the binary assembles;
-   session machinery stops importing `apps::{node, bbs}`.  The
-   compiler enforces the cut (the test for "the coupling is gone" is
-   that the machinery modules compile without the applications).
-2. **Two binaries, one repo.**  The `usrv` binary becomes the
-   daemon: entry servers, registry, auth login, TTY, and —
-   temporarily — the in-process application modes, still linked.
-   The application binary, `noded`, keeps mail/web/services.  The
-   station runs as two processes; config splits (daemon file,
-   application file) along the services-config seam.
-3. **The application becomes a child.**  Per-service attachment
-   lands (UDS cooked/raw, PTY); the daemon drops its linked modes
-   and spawns the application for Node/Bbs/Chat destinations;
-   foreign programs work via the same path (`SpawnServiceConfig`
-   consumed at last); the local session-creation interface serves
-   the application's web terminal and `call(1)`-style use.
-4. **Identity store split** + verification call for mail-protocol
-   servers (can land any time after phase 2; fixes usrv-y21,
-   usrv-1dn).
+   `noded` (owner, 2026-09-02).  DONE.
+1. **Module split.**  Application mode factories move out of
+   `mode/mod.rs` behind the `AppModes` registry the binary
+   assembles; the session machinery no longer imports
+   `apps::{node, bbs}`, and the compiler enforces that.  DONE
+   (landed @ e72e91a8).
+2. **Two binaries, one repo** (REVISED 2026-09-02, see the
+   store-layer findings below; DECISION (owner): approve the
+   revision).  `noded` takes over today's full application
+   assembly: every store-backed server and service, including —
+   temporarily — the telnet, SSH, and web-terminal listeners and
+   their login flows.  The `usrv` binary becomes the daemon
+   skeleton: its own config file, telemetry, the protocol-engine
+   interface (`Connector`, still `Unattached`), the TNC emulators,
+   and signal handling — it opens **no stores**.  The station runs
+   as two processes; the config splits into `usrv.kdl` and
+   `noded.kdl`; each binary rejects sections belonging to the other
+   at parse time.  No user-visible behavior changes.  The naming
+   rulings above land here.
+   The original phase 2 (listeners plus still-linked modes in the
+   daemon) required both processes to open the same SQLite files,
+   which the store layer does not support.  The listeners cannot
+   leave the store-owning process until the daemon can spawn modes
+   in another process (phase 4) and check credentials itself
+   (phase 3) — hence the reorder.
+3. **Identity store split** (was phase 4).  The daemon owns the
+   identity store (callsign → SRP salt/verifier, SSH keys, auth
+   flags, password hash) and serves verification as its first
+   interface; `noded`'s telnet/SSH/web login and mail-protocol
+   password checks become daemon calls.  Verifiers become
+   unreachable from application code — usrv-y21's clobber hazard
+   disappears structurally; sysop authorization unifies in the
+   daemon (usrv-1dn).  DECISION (owner) unchanged: does
+   `password_hash` live daemon-side only, or is a cached verifier
+   acceptable?
+4. **The application becomes a child; the listeners move** (was
+   phase 3).  Per-service attachment lands (PTY or Unix domain
+   socket, with or without the TTY layer); telnet and SSH move to
+   the daemon, which by now can both check credentials (phase 3)
+   and spawn `noded` for Node/Bbs/Chat destinations.  Foreign
+   programs work via the same path (`SpawnServiceConfig` consumed
+   at last); the local session-creation interface serves the
+   application's web terminal and `call(1)`-style use.
 5. **ukza attaches.**  The daemon's `Connector` becomes the gRPC
    client (gated on ukza-7fy); `Unattached` retires; radio sessions
-   flow through `session_policy` → destination routing for real.
+   flow through the session router (`core::session::Router`) —
+   destination routing for real.
+
+## Store-layer findings (2026-09-02)
+
+Why the phase reorder: the store layer is single-process by
+construction, and making it multi-process-safe would be a redesign
+in service of a configuration phase 4 abolishes.
+
+* Every store is one `rusqlite::Connection` on a dedicated actor
+  thread (`store/actor.rs`); WAL and `busy_timeout` are set, but
+  the message store's transactions are `BEGIN DEFERRED` with
+  read-then-write bodies — cross-process, the snapshot upgrade
+  fails with `SQLITE_BUSY_SNAPSHOT`, which the busy handler does
+  not cover, and no retry exists anywhere (`StoreError::Database`
+  flattens the error code to a string).
+* profile/wp/hadr/mheard use no transactions at all: get-or-create,
+  WP update, HADR EWMA, and MHeard eviction are bare
+  read-modify-write sequences — silent lost updates or constraint
+  errors under a second writer process.
+* `seed_sysop_credentials` regenerates the SRP salt every boot and
+  writes flags via a three-call RMW; two seeding processes corrupt
+  each other (filed usrv-g9s).  The BID dedup check is TOCTOU even
+  single-process (filed usrv-79p).  `profiles.put()` already wipes
+  identity columns (usrv-y21) — cross-process sharing would extend
+  that blast radius to the login path.
+
+Single-process bugs surfaced by this audit are filed regardless:
+usrv-79p, usrv-g9s, usrv-9be.
 
 ## Testing
 
-Phase 1 is compiler-enforced.  Phases 2–3 extend the boot test:
-both binaries boot, telnet/SSH probes pass against the daemon,
-HTTP and mail-protocol probes against the application, and a scripted
-telnet session reaches the spawned application and runs a node
-command end-to-end (the dke.5 user-flow harness, usrv-9lw, is the
-natural vehicle).  Phase 5 reuses the interop harness against a live
-ukza.
+Phase 1 is compiler-enforced.  Phase 2 lands the two-process boot
+test: an integration test spawns both compiled binaries with split
+configs and in-temp-dir storage, probes telnet/SSH/HTTP and one
+mail protocol against `noded`, and asserts the `usrv` daemon boots
+and shuts down cleanly.  Phase 4 extends it: telnet/SSH probes move
+to the daemon, and a scripted telnet session reaches the spawned
+application and runs a node command end-to-end (the dke.5 user-flow
+harness, usrv-9lw, is the natural vehicle).  Phase 5 reuses the
+interop harness against a live ukza.

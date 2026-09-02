@@ -16,9 +16,9 @@ explicitly not a goal.
 | Layer | Component | Role |
 |---|---|---|
 | Device | timberwolf | Softmodem; gRPC frame source/sink.  The device model — no legacy hardware TNCs. |
-| Device | AXUDP daemon (possible) | Same shape as timberwolf: a gRPC frame source/sink tunneling AX.25 over UDP.  ukza's downward boundary generalizes to "frame transports," RF and IP alike. |
+| Device | AXUDP daemon (possible) | Same shape as timberwolf: a gRPC frame source/sink tunneling AX.25 over UDP.  ukza attaches to any frame transport, RF and IP alike. |
 | Protocol | ukza | Solely the protocols: AX.25, NET/ROM, ROSE, ARNGLL, INP3.  State restricted to the protocol state machines. |
-| Session | usrv (the session daemon) | Keeps the name and the repository.  Muxes radio sessions from ukza and IP-side entries (SSH, telnet); owns the actual session and its semantics — endpoints, registry, auth; invokes programs for incoming sessions and accepts local session-creation connections. |
+| Session | usrv (the session daemon) | Keeps the name and the repository.  Handles logical sessions for both RF and Internet protocols: implements telnet and SSH, handles incoming RF sessions from ukza; owns the session and its semantics — endpoints, registry, auth; spawns programs for incoming sessions and accepts local session-creation connections. |
 | Application | noded | The node/BBS/mail program, split out of today's usrv; spawned by the daemon like any other program.  Serves the station's HTTP/HTTPS (web app + terminal), creating sessions via the daemon's local interface. |
 
 ## The session interface
