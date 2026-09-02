@@ -18,8 +18,8 @@ explicitly not a goal.
 | Device | timberwolf | Softmodem; gRPC frame source/sink.  The device model — no legacy hardware TNCs. |
 | Device | AXUDP daemon (possible) | Same shape as timberwolf: a gRPC frame source/sink tunneling AX.25 over UDP.  ukza's downward boundary generalizes to "frame transports," RF and IP alike. |
 | Protocol | ukza | Solely the protocols: AX.25, NET/ROM, ROSE, ARNGLL, INP3.  State restricted to the protocol state machines. |
-| Session | session daemon | Split out of usrv's session-management code.  Muxes radio sessions from ukza and IP-side entries (SSH, telnet, web terminal); owns the actual session and its semantics — endpoints, registry, auth; invokes programs for incoming sessions. |
-| Application | usrv | The node/BBS/mail application, spawned by the session daemon like any other program. |
+| Session | usrv (the session daemon) | Keeps the name and the repository.  Muxes radio sessions from ukza and IP-side entries (SSH, telnet); owns the actual session and its semantics — endpoints, registry, auth; invokes programs for incoming sessions and accepts local session-creation connections. |
+| Application | node/BBS/mail program (name TBD) | Split out of today's usrv; spawned by the daemon like any other program.  Serves the station's HTTP/HTTPS (web app + terminal), creating sessions via the daemon's local interface. |
 
 ## The session interface
 
@@ -84,21 +84,16 @@ familiarity and ham convention, track back toward LinBPQ's on-air
 behavior.  Method: audit the command surface, diff each divergence
 against LinBPQ, and rule per command with a bias toward convention.
 
-## Open questions (owner, undecided)
+## Resolved questions
 
-* **TTY discipline placement.**  A session that spawns a program
-  must get terminal discipline from somewhere, and mode changes
-  (echo, raw/cooked for binary transfer) must stay ordered with the
-  data.  Live sub-options: (a) discipline in the session daemon,
-  mode changes as in-band control messages; (b) a TTY crate linked
-  by native applications — they negotiate raw and own their
-  discipline, so mode changes stay process-local; (c) a kernel PTY
-  pair for spawned programs — cooked mode from the line discipline,
-  `ISIG` cleared so `^C` is a byte rather than a signal, binary mode
-  toggled by the child via `tcsetattr` (kernel-serialized with the
-  data flow).  (b) and (c) likely compose: PTY-with-discipline for
-  foreign programs, raw-plus-crate for native ones — the sshd
-  pty-req precedent.
+* **TTY discipline** (owner, 2026-09-02): per-service attachment
+  configuration.  Session creation for a service is parameterized —
+  a Unix domain socket with the daemon's built-in TTY discipline, a
+  Unix domain socket raw, or a fresh PTY.  Details in
+  [session-daemon.md](session-daemon.md).
+* **Naming** (owner, 2026-09-02): the session daemon is `usrv`; the
+  programs that plug into it carry their own names (the node/BBS/
+  mail application's name is still to pick; convers is convers).
 
 ## Porting caution
 
