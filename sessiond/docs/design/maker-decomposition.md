@@ -153,3 +153,25 @@ continue to pass unchanged.
 - Making sub-struct fields private with getters (the types themselves
   provide safety; getters add ceremony without architectural benefit
   within the crate).
+
+## Update: session-daemon phase 1 (2026-09-02)
+
+The session-daemon split ([session-daemon](session-daemon.md),
+usrv-h6i phase 1) cut this decomposition along the daemon/application
+boundary:
+
+- `Maker` keeps the daemon-side groups only: `station: StationView`
+  and `engine: EngineHandles` (né `ProtocolHandles`; the protocol
+  task handles collapsed to the `Connector` seam during extraction).
+  Constructor: `Maker::new(station, engine)`.
+- `StoreHandles` and `ServiceHandles` are application-side and moved
+  to the application root, `src/apps/mod.rs`.
+- The application factory methods (`node()`, `bbs()`, `chat()`) left
+  `Maker` entirely.  Each application owns its factory
+  (`apps/node/mode.rs`, `apps/bbs/mode.rs`, the chat closure in
+  `apps/mod.rs`); `apps::app_modes()` assembles them into the
+  `AppModes` registry that `Session` consults for resumable modes.
+  The session machinery constructs only ephemeral modes (gateway,
+  L2 connect, FBB stub, spawn, ABTP) via `Maker`.
+- `HttpState` still reuses all four groups, plus the `Maker` and the
+  `AppModes` registry for the web terminal.

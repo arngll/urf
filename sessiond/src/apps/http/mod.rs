@@ -50,8 +50,9 @@ impl Default for Config {
 ///
 /// Design: [maker-decomposition](/docs/design/maker-decomposition.md)
 ///
-/// Holds domain-grouped sub-structs shared with [`Maker`](session::mode::Maker),
-/// plus the Maker itself (for terminal WebSocket) and auth.
+/// Holds the domain-grouped sub-structs, the machinery
+/// [`Maker`](session::mode::Maker) and application mode registry
+/// (both for the terminal WebSocket), and auth.
 #[derive(Clone)]
 pub struct HttpState {
     /// Station identity and infrastructure.
@@ -59,13 +60,15 @@ pub struct HttpState {
     /// Engine seam and shared session state.
     pub engine: session::mode::EngineHandles,
     /// Data store handles.
-    pub stores: session::mode::StoreHandles,
+    pub stores: crate::apps::StoreHandles,
     /// Optional service handles.
-    pub services: session::mode::ServiceHandles,
+    pub services: crate::apps::ServiceHandles,
     /// Cached node ID string for auth extractors and page rendering.
     pub node_id_str: String,
-    /// Session mode factory (terminal WebSocket).
+    /// Machinery mode factory (terminal WebSocket).
     pub maker: session::mode::Maker,
+    /// Application mode registry (terminal WebSocket).
+    pub app_modes: Arc<session::mode::AppModes<crate::apps::tty::TtyIo>>,
     /// Authentication service for webmail login.
     pub auth: crate::apps::auth::AuthService,
 }

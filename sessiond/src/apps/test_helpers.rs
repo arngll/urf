@@ -98,31 +98,59 @@ pub fn spawn_station_with_config(config: StationConfig) -> (TestStation, Cancell
 }
 
 impl TestStation {
-    /// Build a [`Maker`](crate::apps::session::mode::Maker) from this test station.
-    pub fn maker(&self) -> crate::apps::session::mode::Maker {
-        use crate::apps::session::mode::{
-            EngineHandles, ServiceHandles, StationView, StoreHandles,
-        };
-        let station = StationView {
+    /// Build a [`StationView`](crate::apps::session::mode::StationView)
+    /// from this test station.
+    pub fn station_view(&self) -> crate::apps::session::mode::StationView {
+        crate::apps::session::mode::StationView {
             my_id: self.my_id.clone(),
             my_alias: self.my_alias.clone(),
             config: self.config,
             monitor_log: self.monitor_log.clone(),
             started_at: self.started_at,
-        };
-        let engine = EngineHandles {
+        }
+    }
+
+    /// Build [`EngineHandles`](crate::apps::session::mode::EngineHandles)
+    /// from this test station.
+    pub fn engine_handles(&self) -> crate::apps::session::mode::EngineHandles {
+        crate::apps::session::mode::EngineHandles {
             connector: self.connector.clone(),
             sessions: self.sessions.clone(),
             monitor_tx: self.monitor_tx.clone(),
-        };
-        let stores = StoreHandles {
+        }
+    }
+
+    /// Build [`StoreHandles`](crate::apps::StoreHandles) from this
+    /// test station.
+    pub fn store_handles(&self) -> crate::apps::StoreHandles {
+        crate::apps::StoreHandles {
             messages: self.messages.clone(),
             profiles: self.profiles.clone(),
             wp: self.wp.clone(),
             hadr: self.hadr.clone(),
             mheard: self.mheard.clone(),
-        };
-        let services = ServiceHandles { forward: None, chat: None, aprs: None, bbs_config: None };
-        crate::apps::session::mode::Maker::new(station, engine, stores, services)
+        }
+    }
+
+    /// Build a [`Maker`](crate::apps::session::mode::Maker) from this
+    /// test station.
+    pub fn maker(&self) -> crate::apps::session::mode::Maker {
+        crate::apps::session::mode::Maker::new(self.station_view(), self.engine_handles())
+    }
+
+    /// Assemble an [`AppModes`](crate::apps::session::mode::AppModes)
+    /// registry with no optional services configured — Node only,
+    /// with no forward/chat/APRS handles and no BBS.
+    pub fn app_modes<I: crate::apps::session::Io>(
+        &self,
+    ) -> Arc<crate::apps::session::mode::AppModes<I>> {
+        let services =
+            crate::apps::ServiceHandles { forward: None, chat: None, aprs: None, bbs_config: None };
+        Arc::new(crate::apps::app_modes(
+            &self.station_view(),
+            &self.engine_handles(),
+            &self.store_handles(),
+            &services,
+        ))
     }
 }

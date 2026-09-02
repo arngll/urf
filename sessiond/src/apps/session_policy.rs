@@ -12,7 +12,8 @@
 use std::sync::Arc;
 
 use crate::apps::radio;
-use crate::apps::session::mode::Maker;
+use crate::apps::session::mode::{AppModes, Maker};
+use crate::apps::tty::TtyIo;
 use crate::core::policy::{IncomingSessionInfo, SessionKind, SessionPolicy};
 use crate::core::sessions::{Origin, SessionRecord, Sessions};
 use crate::protocol::transport::Adapter;
@@ -21,6 +22,7 @@ use crate::types::station;
 /// Default session policy: spawn the radio session handler.
 pub struct DefaultSessionPolicy {
     maker: Maker,
+    app_modes: Arc<AppModes<TtyIo>>,
     sessions: Sessions,
     ctext: String,
     node_id: station::Id,
@@ -28,8 +30,14 @@ pub struct DefaultSessionPolicy {
 
 impl DefaultSessionPolicy {
     /// Create a new default session policy.
-    pub fn new(maker: Maker, sessions: Sessions, ctext: String, node_id: station::Id) -> Self {
-        Self { maker, sessions, ctext, node_id }
+    pub fn new(
+        maker: Maker,
+        app_modes: Arc<AppModes<TtyIo>>,
+        sessions: Sessions,
+        ctext: String,
+        node_id: station::Id,
+    ) -> Self {
+        Self { maker, app_modes, sessions, ctext, node_id }
     }
 }
 
@@ -46,12 +54,14 @@ impl SessionPolicy for DefaultSessionPolicy {
         let session_key = self.sessions.inner().write().unwrap().insert(record);
 
         let maker = self.maker.clone();
+        let app_modes = self.app_modes.clone();
         let sessions = self.sessions.clone();
         let ctext = self.ctext.clone();
         let node_id = self.node_id.clone();
         tokio::spawn(async move {
             let _ = radio::handle_radio_session(
                 maker,
+                app_modes,
                 sessions,
                 session_key,
                 info.remote,
@@ -84,6 +94,7 @@ mod tests {
         let (ts, _cancel) = spawn_station();
         let policy = DefaultSessionPolicy::new(
             ts.maker(),
+            ts.app_modes(),
             ts.sessions.clone(),
             String::new(),
             ts.my_id.clone(),
@@ -103,6 +114,7 @@ mod tests {
         let (ts, _cancel) = spawn_station();
         let policy = DefaultSessionPolicy::new(
             ts.maker(),
+            ts.app_modes(),
             ts.sessions.clone(),
             "Welcome\r".into(),
             ts.my_id.clone(),

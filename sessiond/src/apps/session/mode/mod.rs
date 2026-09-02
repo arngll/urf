@@ -14,16 +14,19 @@
 //! all state intact.  Ephemeral modes (Gateway, FBB, Spawn) are
 //! created fresh each time.
 //!
-//! Mode transitions are infallible: if a [`Maker`] factory method
-//! returns `None` (e.g., BBS not configured), [`Cache::get_or_create`]
-//! produces an [`ErrorStub`] that emits an error message and returns
-//! a context-appropriate fallback.
+//! Resumable modes are application-owned: the binary assembles an
+//! [`AppModes`] registry of factories and hands it to each session.
+//! The machinery constructs ephemeral modes itself via [`Maker`].
+//!
+//! Mode transitions are infallible: if no factory is registered for a
+//! kind, or the factory returns `None` (e.g., a chat login rejected
+//! by the engine), [`Cache::get_or_create`] produces an [`ErrorStub`]
+//! that emits an error message and returns a context-appropriate
+//! fallback.
 
 mod abtp;
-mod bbs;
-mod chat;
+pub(crate) mod chat;
 pub mod gateway;
-mod node;
 mod spawn;
 
 use std::collections::HashMap;
@@ -33,13 +36,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use crate::core::monitor::{MonitorFrame, MonitorLog};
-use crate::core::services::aprs::AprsHandle;
-use crate::core::services::chat as chat_service;
-use crate::core::services::forward::ForwardHandle;
 use crate::core::sessions::{Origin, SessionEvent, SessionRecord, Sessions};
 use crate::core::transport::{ConnectError, Connector};
-use crate::mail::BbsConfig;
-use crate::store::{message as message_store, mheard as mheard_store};
 use crate::types::config::StationConfig;
 use crate::types::station;
 use bytes::Bytes;
@@ -202,9 +200,9 @@ pub trait Mode<I: Io>: Send {
 
 /// A trivial mode that emits an error message and returns a fallback.
 ///
-/// Produced by [`Cache::get_or_create`] when a [`Maker`]
-/// factory method returns `None` (e.g., BBS not configured).  Error
-/// stubs are never cached.
+/// Produced by [`Cache::get_or_create`] when no [`AppModes`] factory
+/// is registered for a kind, or the factory declines, or a machinery
+/// mode fails to construct (e.g., a refused connect).
 pub struct ErrorStub {
     /// The error message to send to the user.
     message: String,
@@ -234,6 +232,59 @@ impl<I: Io> Mode<I> for ErrorStub {
     }
 
     fn suspend(&mut self, _io: &mut I) {}
+}
+
+// ── Application mode registry ────────────────────────────────────
+
+/// The boxed future returned by an [`AppModeFactory`].
+pub type AppModeFuture<I> = Pin<Box<dyn Future<Output = Option<Box<dyn Mode<I>>>> + Send>>;
+
+/// A factory for an application-owned resumable mode.
+///
+/// Receives the per-connection [`State`] and returns the constructed
+/// mode, or `None` when the application declines (e.g. a chat login
+/// rejected by the engine).  Construction may be async (channel
+/// setup, engine login).
+pub type AppModeFactory<I> = Box<dyn Fn(&State) -> AppModeFuture<I> + Send + Sync>;
+
+/// Registry of application mode factories, keyed by [`Kind`].
+///
+/// Design: [session-daemon](/docs/design/session-daemon.md)
+///
+/// The binary assembles the registry at startup and hands it to each
+/// [`Session`](super::Session); the machinery consults it for
+/// resumable modes without knowing which applications exist.
+/// Registration is the proof of availability: a kind with no factory
+/// yields an [`ErrorStub`] at transition time, exactly like a factory
+/// that returns `None`.
+pub struct AppModes<I: Io> {
+    factories: HashMap<Kind, AppModeFactory<I>>,
+}
+
+impl<I: Io> Default for AppModes<I> {
+    fn default() -> Self {
+        Self { factories: HashMap::new() }
+    }
+}
+
+impl<I: Io> AppModes<I> {
+    /// Create an empty registry.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Register the factory for `kind`, replacing any previous one.
+    pub fn register(&mut self, kind: Kind, factory: AppModeFactory<I>) {
+        self.factories.insert(kind, factory);
+    }
+
+    /// Construct the mode for `kind`.
+    ///
+    /// Returns `None` when no factory is registered or the factory
+    /// declines; both surface as an [`ErrorStub`] in the session.
+    pub async fn create(&self, kind: Kind, state: &State) -> Option<Box<dyn Mode<I>>> {
+        self.factories.get(&kind)?(state).await
+    }
 }
 
 // ── Maker sub-structs ────────────────────────────────────────
@@ -266,164 +317,32 @@ pub struct EngineHandles {
     pub monitor_tx: broadcast::Sender<MonitorFrame>,
 }
 
-/// Data store handles.
-#[derive(Clone)]
-pub struct StoreHandles {
-    pub messages: message_store::Handle,
-    pub profiles: crate::store::profile::Handle,
-    pub wp: crate::store::wp::Handle,
-    pub hadr: crate::store::hadr::Handle,
-    pub mheard: mheard_store::Handle,
-}
-
-/// Optional service handles — present when the service is configured.
-#[derive(Clone)]
-pub struct ServiceHandles {
-    pub forward: Option<ForwardHandle>,
-    pub chat: Option<chat_service::Handle>,
-    pub aprs: Option<AprsHandle>,
-    pub bbs_config: Option<BbsConfig>,
-}
-
 // ── Maker ────────────────────────────────────────────────────
 
-/// Constructs session modes from decomposed station sub-handles.
+/// Constructs machinery session modes from station sub-handles.
 ///
 /// Design: [maker-decomposition](/docs/design/maker-decomposition.md)
 ///
-/// Holds domain-grouped sub-structs rather than flat fields.
-/// Factory methods construct mode controllers and spawn bridge tasks
-/// as needed.  `Clone` is cheap (all fields are `Arc`-wrapped or
+/// Holds the daemon-side sub-structs only: station identity and the
+/// protocol-engine handles.  Application modes (Node, BBS, Chat) are
+/// constructed through [`AppModes`], never the `Maker`.  Factory
+/// methods construct mode controllers and spawn bridge tasks as
+/// needed.  `Clone` is cheap (all fields are `Arc`-wrapped or
 /// small).  Contains no mutable state; purely a factory.
 /// Modes never hold or see the `Maker`.
 #[derive(Clone)]
 pub struct Maker {
     pub station: StationView,
     pub engine: EngineHandles,
-    pub stores: StoreHandles,
-    pub services: ServiceHandles,
 }
 
 /// Channel capacity for session event streams created during connect.
 const SESSION_EVENT_CHANNEL_CAPACITY: usize = 64;
 
 impl Maker {
-    /// Create a `Maker` from domain-grouped sub-structs.
-    pub fn new(
-        station: StationView,
-        engine: EngineHandles,
-        stores: StoreHandles,
-        services: ServiceHandles,
-    ) -> Self {
-        Self { station, engine, stores, services }
-    }
-
-    /// Construct a Node mode.  Always succeeds — Node is the
-    /// mandatory baseline mode.
-    ///
-    /// Builds a [`TextUi`](crate::apps::node::TextUi) from decomposed
-    /// handles and wraps it in a [`NodeMode`](node::NodeMode).
-    pub fn node<I: Io>(&self) -> Box<dyn Mode<I>> {
-        let base = crate::apps::node::base_parser::BaseParser::new(
-            self.station.my_id.clone(),
-            self.station.my_alias.clone(),
-            self.station.config,
-            self.station.monitor_log.clone(),
-            self.station.started_at,
-            self.engine.sessions.view(),
-            self.stores.mheard.clone(),
-        );
-
-        // Build command stack with subsystem parsers based on config.
-        // Engine-backed command families (NODES, ROUTES, LINKS, IP,
-        // AGW, AXIP) return with the protocol engine — their parsers
-        // are simply not on the stack until a backend is attached.
-        let mut parsers: Vec<Box<dyn crate::apps::node::CommandParser>> = vec![
-            // Port/heard-stations — PORTS renders the engine's port
-            // set (empty while unattached); MHEARD reads the store.
-            Box::new(crate::apps::node::port_parser::PortParser::new(
-                self.engine.connector.clone(),
-                self.stores.mheard.clone(),
-            )),
-            // WP — always present (WP store is always available).
-            Box::new(crate::apps::node::service_parsers::WpParser::new(
-                self.station.my_id.clone(),
-                self.stores.wp.clone(),
-            )),
-            // CMS/FLMSG stubs — always present.
-            Box::new(crate::apps::node::service_parsers::CmsParser),
-        ];
-
-        // Config-gated parsers: only added when their subsystem
-        // is configured.
-        if self.services.bbs_config.is_some() {
-            parsers.push(Box::new(crate::apps::node::service_parsers::MailParser));
-        }
-        if self.services.chat.is_some() {
-            parsers.push(Box::new(crate::apps::node::service_parsers::ChatParser));
-        }
-        if let Some(ref aprs) = self.services.aprs {
-            parsers
-                .push(Box::new(crate::apps::node::service_parsers::AprsParser::new(aprs.clone())));
-        }
-
-        // Base parser — always last (handles unknown commands).
-        parsers.push(Box::new(base));
-
-        let stack = crate::apps::node::CommandStack::new(parsers);
-
-        let ui = crate::apps::node::TextUi::new(
-            self.station.config,
-            self.stores.hadr.clone(),
-            self.engine.monitor_tx.clone(),
-            self.services.forward.clone(),
-            stack,
-        );
-        Box::new(node::NodeMode::new(ui))
-    }
-
-    /// Construct a BBS mode, or `None` if BBS is not configured.
-    ///
-    /// Creates a [`TextUi`](crate::apps::bbs::TextUi) wrapping a
-    /// [`Bbs`](crate::apps::bbs::Bbs) controller with store handles
-    /// and config.
-    pub fn bbs<I: Io>(&self, state: &State) -> Option<Box<dyn Mode<I>>> {
-        let config = self.services.bbs_config.as_ref()?.clone();
-        let bbs = crate::apps::bbs::Bbs::new(
-            &state.id.to_string(),
-            self.stores.messages.clone(),
-            self.stores.profiles.clone(),
-            self.stores.wp.clone(),
-            config,
-        );
-        Some(Box::new(bbs::BbsMode::new(crate::apps::bbs::TextUi::new(bbs))))
-    }
-
-    /// Construct a Chat mode, or `None` if Chat is not configured.
-    ///
-    /// Performs the async chat join, spawns a bridge task that
-    /// forwards user input via [`chat_service::Handle::user_input`] and
-    /// handles [`user_logout`](chat_service::Handle::user_logout) on channel
-    /// close.
-    pub async fn chat<I: Io>(&self, state: &State) -> Option<Box<dyn Mode<I>>> {
-        let chat_handle = self.services.chat.as_ref()?;
-        let (chat_tx, chat_rx) = mpsc::channel(SESSION_EVENT_CHANNEL_CAPACITY);
-        let (user_id, welcome) =
-            chat_handle.user_login(state.id.clone(), state.id.to_string(), chat_tx).await.ok()?;
-
-        let chat = chat_handle.clone();
-        let (input_tx, mut input_rx) = mpsc::channel::<String>(32);
-
-        // Bridge task: forwards user input to the chat engine and
-        // performs user_logout when the channel closes (ChatMode dropped).
-        tokio::spawn(async move {
-            while let Some(line) = input_rx.recv().await {
-                let _ = chat.user_input(user_id, line).await;
-            }
-            chat.user_logout(user_id).await;
-        });
-
-        Some(Box::new(chat::ChatMode::new(chat_rx, input_tx, welcome)))
+    /// Create a `Maker` from daemon-side sub-structs.
+    pub fn new(station: StationView, engine: EngineHandles) -> Self {
+        Self { station, engine }
     }
 
     /// Construct a Gateway mode for an outbound connect.
@@ -582,22 +501,24 @@ impl<I: Io> Cache<I> {
     /// Get an existing cached mode or create a new one.
     ///
     /// For resumable modes (those with a [`Kind`]), looks up the
-    /// cache first.  On cache miss, calls the appropriate [`Maker`]
-    /// factory method.
+    /// cache first.  On cache miss, asks the [`AppModes`] registry.
     ///
-    /// For ephemeral modes (Gateway, FBB), always creates fresh.
+    /// For ephemeral modes (Gateway, FBB), always creates fresh via
+    /// the [`Maker`].
     ///
-    /// Mode transitions are **infallible**: if the factory returns
-    /// `None` (e.g., BBS not configured), returns an [`ErrorStub`]
-    /// that emits an error message and transitions to `fallback`.
-    /// Error stubs are never cached.
+    /// Mode transitions are **infallible**: if no factory is
+    /// registered or the factory returns `None`, returns an
+    /// [`ErrorStub`] that emits an error message and transitions to
+    /// `fallback`.  A stub created for a resumable kind is cached
+    /// like any resumable mode, so the factory is not retried.
     ///
-    /// Async because some factory methods (chat, gateway) perform
-    /// async setup (channel creation, L4 connect).
+    /// Async because some factories (chat, gateway) perform async
+    /// setup (channel creation, L4 connect).
     pub async fn get_or_create(
         &mut self,
         next: &Next,
         maker: &Maker,
+        app_modes: &AppModes<I>,
         state: &State,
         fallback: Option<Next>,
     ) -> &mut dyn Mode<I> {
@@ -606,12 +527,7 @@ impl<I: Io> Cache<I> {
                 // Resumable mode: check cache, create on miss.
                 // Can't use or_insert_with because the factory is async.
                 if let std::collections::hash_map::Entry::Vacant(e) = self.cached.entry(kind) {
-                    let mode = match kind {
-                        Kind::Node => Some(maker.node()),
-                        Kind::Bbs => maker.bbs(state),
-                        Kind::Chat => maker.chat(state).await,
-                    };
-                    let mode = mode.unwrap_or_else(|| {
+                    let mode = app_modes.create(kind, state).await.unwrap_or_else(|| {
                         let name = format!("{kind:?}");
                         Box::new(ErrorStub::new(format!("{name} is not available.\n"), fallback))
                     });
@@ -655,9 +571,9 @@ mod tests {
         State::new(id("N7LEM"), false, id("N7LEM"))
     }
 
-    fn make_maker() -> Maker {
+    fn make_station() -> (Maker, Arc<AppModes<MockIo>>) {
         let (ts, _cancel) = spawn_station();
-        ts.maker()
+        (ts.maker(), ts.app_modes())
     }
 
     // ── ErrorStub tests ──────────────────────────────────────────
@@ -734,80 +650,45 @@ mod tests {
         assert_eq!(SessionPolicy::Abtp.initial_mode(), Next::Abtp);
     }
 
+    // ── AppModes tests ──────────────────────────────────────────
+
+    #[tokio::test]
+    async fn app_modes_unregistered_kind_returns_none() {
+        let modes = AppModes::<MockIo>::new();
+        let state = test_state();
+        assert!(modes.create(Kind::Bbs, &state).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn app_modes_registered_factory_constructs_mode() {
+        let mut modes = AppModes::<MockIo>::new();
+        modes.register(
+            Kind::Node,
+            Box::new(|_state| {
+                Box::pin(async {
+                    Some(Box::new(ErrorStub::new("stub\n".into(), None)) as Box<dyn Mode<MockIo>>)
+                })
+            }),
+        );
+        let state = test_state();
+        assert!(modes.create(Kind::Node, &state).await.is_some());
+        // Other kinds remain unregistered.
+        assert!(modes.create(Kind::Chat, &state).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn app_modes_declining_factory_returns_none() {
+        let mut modes = AppModes::<MockIo>::new();
+        modes.register(Kind::Chat, Box::new(|_state| Box::pin(async { None })));
+        let state = test_state();
+        assert!(modes.create(Kind::Chat, &state).await.is_none());
+    }
+
     // ── Maker tests ─────────────────────────────────────────
 
     #[tokio::test]
-    async fn maker_node_creates_working_mode() {
-        let maker = make_maker();
-        let mut mode: Box<dyn Mode<MockIo>> = maker.node();
-        let mut io = MockIo::with_input(vec![""]);
-        let mut state = test_state();
-
-        // NodeMode should process empty input and return None
-        // when IO is exhausted.
-        let result = mode.run(&mut io, &mut state).await;
-        assert_eq!(result, None);
-        // Should have printed the prompt.
-        let output = io.take_output();
-        assert!(output.iter().any(|s| s.contains("N7LEM > ")), "expected prompt, got: {output:?}");
-    }
-
-    #[tokio::test]
-    async fn maker_bbs_returns_none_when_unconfigured() {
-        let maker = make_maker(); // default config has no BBS
-        let state = test_state();
-        let result: Option<Box<dyn Mode<MockIo>>> = maker.bbs(&state);
-        assert!(result.is_none());
-    }
-
-    #[tokio::test]
-    async fn maker_bbs_returns_mode_when_configured() {
-        let config = crate::test_util::test_config_with_bbs();
-        let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
-        let bbs_config = Some(crate::mail::BbsConfig {
-            data_dir: std::path::PathBuf::from(":memory:"),
-            sysop_calls: vec![],
-            otp_keyphrase: None,
-            filter_config: Default::default(),
-            session_timeout: std::time::Duration::from_secs(1800),
-        });
-        let station = StationView {
-            my_id: ts.my_id.clone(),
-            my_alias: ts.my_alias.clone(),
-            config: ts.config,
-            monitor_log: ts.monitor_log.clone(),
-            started_at: ts.started_at,
-        };
-        let engine = EngineHandles {
-            connector: ts.connector.clone(),
-            sessions: ts.sessions.clone(),
-            monitor_tx: ts.monitor_tx.clone(),
-        };
-        let stores = StoreHandles {
-            messages: ts.messages.clone(),
-            profiles: ts.profiles.clone(),
-            wp: ts.wp.clone(),
-            hadr: ts.hadr.clone(),
-            mheard: ts.mheard.clone(),
-        };
-        let services = ServiceHandles { forward: None, chat: None, aprs: None, bbs_config };
-        let maker = Maker::new(station, engine, stores, services);
-        let state = test_state();
-        let mode: Option<Box<dyn Mode<MockIo>>> = maker.bbs(&state);
-        assert!(mode.is_some(), "expected BBS mode when BBS is configured");
-    }
-
-    #[tokio::test]
-    async fn maker_chat_returns_none_when_unconfigured() {
-        let maker = make_maker(); // default config has no chat
-        let state = test_state();
-        let result: Option<Box<dyn Mode<MockIo>>> = maker.chat(&state).await;
-        assert!(result.is_none());
-    }
-
-    #[tokio::test]
     async fn maker_fbb_relay_returns_error_stub() {
-        let maker = make_maker();
+        let (maker, _modes) = make_station();
         let mut mode: Box<dyn Mode<MockIo>> = maker.fbb_relay();
         let mut io = MockIo::new();
         let mut state = test_state();
@@ -823,16 +704,16 @@ mod tests {
     #[tokio::test]
     async fn cache_returns_same_mode_on_reentry() {
         let mut cache = Cache::<MockIo>::new();
-        let maker = make_maker();
+        let (maker, modes) = make_station();
         let mut io = MockIo::new();
         let mut state = test_state();
 
         // First access creates the mode.
-        let mode = cache.get_or_create(&Next::Node, &maker, &state, None).await;
+        let mode = cache.get_or_create(&Next::Node, &maker, &modes, &state, None).await;
         mode.run(&mut io, &mut state).await;
 
         // Second access returns the same cached object.
-        let mode = cache.get_or_create(&Next::Node, &maker, &state, None).await;
+        let mode = cache.get_or_create(&Next::Node, &maker, &modes, &state, None).await;
         mode.run(&mut io, &mut state).await;
 
         // The mode was created once — verify through cache size.
@@ -843,11 +724,11 @@ mod tests {
     #[tokio::test]
     async fn cache_produces_error_stub_for_unavailable_bbs() {
         let mut cache = Cache::<MockIo>::new();
-        let maker = make_maker(); // default has no BBS
+        let (maker, modes) = make_station(); // default has no BBS
         let mut io = MockIo::new();
         let mut state = test_state();
 
-        let mode = cache.get_or_create(&Next::Bbs, &maker, &state, Some(Next::Node)).await;
+        let mode = cache.get_or_create(&Next::Bbs, &maker, &modes, &state, Some(Next::Node)).await;
         let result = mode.run(&mut io, &mut state).await;
 
         // Error stub writes message and returns the fallback.
@@ -859,11 +740,11 @@ mod tests {
     #[tokio::test]
     async fn cache_produces_error_stub_with_none_fallback() {
         let mut cache = Cache::<MockIo>::new();
-        let maker = make_maker();
+        let (maker, modes) = make_station();
         let mut io = MockIo::new();
         let mut state = test_state();
 
-        let mode = cache.get_or_create(&Next::Chat, &maker, &state, None).await;
+        let mode = cache.get_or_create(&Next::Chat, &maker, &modes, &state, None).await;
         let result = mode.run(&mut io, &mut state).await;
 
         assert_eq!(result, None);
@@ -872,10 +753,10 @@ mod tests {
     #[tokio::test]
     async fn ephemeral_fbb_not_cached() {
         let mut cache = Cache::<MockIo>::new();
-        let maker = make_maker();
+        let (maker, modes) = make_station();
         let state = test_state();
 
-        let _mode = cache.get_or_create(&Next::FbbRelay, &maker, &state, None).await;
+        let _mode = cache.get_or_create(&Next::FbbRelay, &maker, &modes, &state, None).await;
 
         // FBB should not appear in the cached map.
         assert!(cache.cached.is_empty());
@@ -885,7 +766,7 @@ mod tests {
     #[tokio::test]
     async fn spawn_runs_command_via_cache() {
         let mut cache = Cache::<MockIo>::new();
-        let maker = make_maker();
+        let (maker, modes) = make_station();
         let mut io = MockIo::new();
         let mut state = test_state();
 
@@ -893,7 +774,7 @@ mod tests {
             program: "/bin/sh".into(),
             args: vec!["-c".into(), "echo hello".into()],
         };
-        let mode = cache.get_or_create(&Next::Spawn(cmd), &maker, &state, None).await;
+        let mode = cache.get_or_create(&Next::Spawn(cmd), &maker, &modes, &state, None).await;
         let result = mode.run(&mut io, &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
@@ -907,15 +788,15 @@ mod tests {
     #[tokio::test]
     async fn error_stub_cached_on_subsequent_access() {
         let mut cache = Cache::<MockIo>::new();
-        let maker = make_maker();
+        let (maker, modes) = make_station();
         let state = test_state();
 
         // First access: BBS unconfigured → error stub cached.
-        let _mode = cache.get_or_create(&Next::Bbs, &maker, &state, Some(Next::Node)).await;
+        let _mode = cache.get_or_create(&Next::Bbs, &maker, &modes, &state, Some(Next::Node)).await;
         assert_eq!(cache.cached.len(), 1);
 
         // Re-entry returns the same cached stub.
-        let _mode = cache.get_or_create(&Next::Bbs, &maker, &state, Some(Next::Node)).await;
+        let _mode = cache.get_or_create(&Next::Bbs, &maker, &modes, &state, Some(Next::Node)).await;
         assert_eq!(cache.cached.len(), 1);
     }
 
@@ -923,7 +804,7 @@ mod tests {
 
     #[tokio::test]
     async fn maker_abtp_creates_working_mode() {
-        let maker = make_maker();
+        let (maker, _modes) = make_station();
         let mut mode: Box<dyn Mode<MockIo>> = maker.abtp();
         let mut io = MockIo::new(); // no input → immediate EOF
         let mut state = test_state();
@@ -935,10 +816,10 @@ mod tests {
     #[tokio::test]
     async fn abtp_ephemeral_not_cached() {
         let mut cache = Cache::<MockIo>::new();
-        let maker = make_maker();
+        let (maker, modes) = make_station();
         let state = test_state();
 
-        let _mode = cache.get_or_create(&Next::Abtp, &maker, &state, None).await;
+        let _mode = cache.get_or_create(&Next::Abtp, &maker, &modes, &state, None).await;
 
         // ABTP is ephemeral — stored in ephemeral slot, not cached.
         assert!(cache.cached.is_empty());
@@ -978,7 +859,7 @@ mod tests {
         }
 
         // Feed to AbtpMode via MockIo.
-        let maker = make_maker();
+        let (maker, _modes) = make_station();
         let mut mode: Box<dyn Mode<MockIo>> = maker.abtp();
         let mut io = MockIo::new();
         // Push raw wire bytes via unread buffer.

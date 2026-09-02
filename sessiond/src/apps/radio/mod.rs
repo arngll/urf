@@ -31,6 +31,7 @@ use crate::apps::tty;
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_radio_session(
     maker: session::mode::Maker,
+    app_modes: Arc<session::mode::AppModes<tty::TtyIo>>,
     sessions: Sessions,
     session_key: SessionKey,
     remote: station::Id,
@@ -62,7 +63,7 @@ pub async fn handle_radio_session(
     let prompt = state.prompt();
     session::Io::send(&mut io, &prompt).await?;
 
-    let mut session = session::Session::new(io, state, maker, session::mode::Next::Node);
+    let mut session = session::Session::new(io, state, maker, app_modes, session::mode::Next::Node);
 
     // Run the unified command/mode loop.
     let _ = session.run().await;

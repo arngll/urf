@@ -187,8 +187,11 @@ returns a `Box<dyn Mode>`, even when construction would fail
 `ModeMaker` factory method returns `None`, `get_or_create`
 produces an **error stub** — a trivial mode whose `run` method
 writes an error message to `io` (e.g., "BBS is not available")
-and returns a context-appropriate fallback.  Error stubs are
-never cached.
+and returns a context-appropriate fallback.  A stub produced for
+a resumable kind is cached like any resumable mode, so the
+failed factory is not retried; an ephemeral stub lives only in
+the ephemeral slot and is overwritten by the next ephemeral
+creation.
 
 The fallback depends on the transition context:
 
@@ -456,3 +459,19 @@ through the `mock_io` adapter that already exists.
 ## Relationship to other design docs
 
 - [architecture.md](architecture.md) — overall system architecture.
+
+## Update: application factories behind AppModes (2026-09-02)
+
+Session-daemon phase 1 ([session-daemon](session-daemon.md),
+usrv-h6i) split mode construction in two.  `ModeMaker` (implemented
+as `Maker`) retains only the machinery modes — gateway, L2 connect,
+FBB stub, spawn, ABTP — and holds only daemon-side state
+(`StationView`, `EngineHandles`).  Resumable application modes
+(Node, BBS, Chat) are constructed through an `AppModes` registry: a
+`Kind → factory` map the binary assembles via `apps::app_modes()`
+and hands to every `Session`.  The mode adapters live with their
+applications (`apps/node/mode.rs`, `apps/bbs/mode.rs`); the
+machinery compiles without them.  Infallible transitions are
+unchanged: an unregistered kind yields the same error stub as a
+declining factory, and a stub created for a resumable kind is cached
+like any resumable mode.

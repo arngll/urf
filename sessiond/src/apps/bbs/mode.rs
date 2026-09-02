@@ -3,29 +3,63 @@
 
 //! BBS session mode.
 //!
-//! Design: [session-modes](/docs/design/session-modes.md)
+//! Design: [session-modes](/docs/design/session-modes.md),
+//! [session-daemon](/docs/design/session-daemon.md)
 //!
-//! [`BbsMode`] wraps a [`TextUi`](crate::apps::bbs::TextUi) and implements
-//! [`Mode`] for BBS sessions.  The first `run` sends a welcome
-//! (including our SID) and checks whether the remote responds with
-//! a SID (triggering FBB relay mode).  Subsequent runs (after resume)
-//! skip the welcome and go straight to the command loop.
+//! [`BbsMode`] wraps a [`TextUi`] and implements [`Mode`] for BBS
+//! sessions.  The first `run` sends a welcome (including our SID) and
+//! checks whether the remote responds with a SID (triggering FBB
+//! relay mode).  Subsequent runs (after resume) skip the welcome and
+//! go straight to the command loop.
+//!
+//! The adapter and its [`factory`] live with the BBS application;
+//! the session machinery reaches them only through the
+//! [`AppModes`](crate::apps::session::mode::AppModes) registry.
 
 use std::future::Future;
 use std::pin::Pin;
 
-use crate::apps::bbs::{self, TextUi};
+use crate::apps::StoreHandles;
+use crate::apps::session::mode::{AppModeFactory, AppModeFuture, Mode, Next};
 use crate::apps::session::{Io, State};
+use crate::mail::BbsConfig;
 
-use super::{Mode, Next};
+use super::{Bbs, Response, TextUi, is_sid_line};
+
+// ── Factory ─────────────────────────────────────────────────────────
+
+/// Build the BBS-mode factory for the
+/// [`AppModes`](crate::apps::session::mode::AppModes) registry.
+///
+/// Registered only when the BBS is configured — the `config` argument
+/// is the proof.  Each session gets its own [`Bbs`] controller opened
+/// for the authenticated callsign.
+pub(crate) fn factory<I: Io>(stores: &StoreHandles, config: BbsConfig) -> AppModeFactory<I> {
+    let messages = stores.messages.clone();
+    let profiles = stores.profiles.clone();
+    let wp = stores.wp.clone();
+    Box::new(move |state| -> AppModeFuture<I> {
+        let bbs = Bbs::new(
+            &state.id.to_string(),
+            messages.clone(),
+            profiles.clone(),
+            wp.clone(),
+            config.clone(),
+        );
+        let mode = BbsMode::new(TextUi::new(bbs));
+        Box::pin(async move { Some(Box::new(mode) as Box<dyn Mode<I>>) })
+    })
+}
+
+// ── BbsMode ─────────────────────────────────────────────────────────
 
 /// BBS session mode.
 ///
-/// Owns a [`TextUi`] (which owns the [`Bbs`](crate::apps::bbs::Bbs)
-/// controller with store handles and config).  Cached by the session
-/// across mode transitions — re-entering BBS resumes with all state
-/// intact (last listed, last read, compose-in-progress, etc.).
-pub struct BbsMode {
+/// Owns a [`TextUi`] (which owns the [`Bbs`] controller with store
+/// handles and config).  Cached by the session across mode
+/// transitions — re-entering BBS resumes with all state intact (last
+/// listed, last read, compose-in-progress, etc.).
+struct BbsMode {
     /// The text UI wrapping the BBS controller.
     ui: TextUi,
     /// Whether this is the first run (welcome not yet sent).
@@ -34,7 +68,7 @@ pub struct BbsMode {
 
 impl BbsMode {
     /// Create a new BBS mode wrapping the given text UI.
-    pub fn new(ui: TextUi) -> Self {
+    fn new(ui: TextUi) -> Self {
         Self { ui, first_entry: true }
     }
 
@@ -67,19 +101,19 @@ impl BbsMode {
         let responses = ui.process_line(line);
         for resp in responses {
             match resp {
-                bbs::Response::Output(text) => {
+                Response::Output(text) => {
                     if io.send(&text).await.is_err() {
                         return Err(None);
                     }
                 }
-                bbs::Response::Prompt => {
+                Response::Prompt => {
                     if io.send(&prompt).await.is_err() {
                         return Err(None);
                     }
                 }
-                bbs::Response::Disconnect => return Err(None),
-                bbs::Response::ReturnToNode => return Err(Some(Next::Node)),
-                bbs::Response::DidaditTransfer { filename } => {
+                Response::Disconnect => return Err(None),
+                Response::ReturnToNode => return Err(Some(Next::Node)),
+                Response::DidaditTransfer { filename } => {
                     let msg = match filename {
                         Some(f) => {
                             format!("DIDADIT download '{f}' not yet implemented.\n")
@@ -117,7 +151,7 @@ impl BbsMode {
         state.touch();
 
         // SID detection: if the remote sends a SID, transition to FBB.
-        if bbs::is_sid_line(first_line.trim()) {
+        if is_sid_line(first_line.trim()) {
             log::info!(
                 "BBS {}: remote sent SID, entering FBB relay: {}",
                 state.id,
@@ -177,14 +211,11 @@ impl<I: Io> Mode<I> for BbsMode {
 mod tests {
     use std::path::Path;
 
-    use crate::mail::BbsConfig;
     use crate::store::{message as message_store, profile, wp};
     use crate::types::station;
 
     use super::*;
-    use crate::apps::bbs::Bbs;
     use crate::apps::session::mock_io::MockIo;
-    use crate::apps::session::mode::Mode;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -214,6 +245,24 @@ mod tests {
 
     fn make_bbs_mode() -> BbsMode {
         BbsMode::new(make_text_ui())
+    }
+
+    // ── Factory test ────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn factory_creates_mode_when_configured() {
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+        let make = factory::<MockIo>(&ts.store_handles(), make_bbs_config());
+        let mut state = test_state();
+
+        let mode = make(&state).await;
+        assert!(mode.is_some(), "expected BBS mode from configured factory");
+
+        // The constructed mode runs: /B returns to node.
+        let mut mode = mode.unwrap();
+        let mut io = MockIo::with_input(vec!["/B"]);
+        let result = mode.run(&mut io, &mut state).await;
+        assert_eq!(result, Some(Next::Node));
     }
 
     // ── First-entry tests ───────────────────────────────────────

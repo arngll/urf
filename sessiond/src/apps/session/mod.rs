@@ -13,10 +13,11 @@
 //!   that manage their own IO.
 //!
 //! - [`Session`] — a unified command/mode state machine generic over
-//!   [`Io`]. Owns a [`State`] and a [`Maker`](mode::Maker), implementing the full
-//!   command → chat → BBS → connected mode lifecycle. Telnet and radio
-//!   transports provide [`Io`] adapters and delegate all mode logic to
-//!   `Session::run()`.
+//!   [`Io`]. Owns a [`State`], a [`Maker`](mode::Maker) for machinery
+//!   modes, and an [`AppModes`](mode::AppModes) registry for
+//!   application modes, implementing the full command → chat → BBS →
+//!   connected mode lifecycle. Telnet and radio transports provide
+//!   [`Io`] adapters and delegate all mode logic to `Session::run()`.
 //!
 //! Sessions created with [`State::open`] register in the node's session
 //! table (visible in `USERS` output) and must be closed with
@@ -26,6 +27,7 @@ pub mod mode;
 
 use std::fmt;
 use std::future::Future;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::core::sessions::{Origin, SessionRecord, Sessions};
@@ -151,9 +153,10 @@ impl From<Box<dyn std::error::Error + Send + Sync>> for Error {
 /// Transport-agnostic session lifecycle wrapper.
 ///
 /// Generic over [`Io`], this struct implements the mode-switching loop.
-/// It owns IO, per-session state, a [`Maker`](mode::Maker)
-/// factory, and a mode cache.  Individual modes (Node, BBS, Chat,
-/// Gateway) own their own command loops, parsing, and state.
+/// It owns IO, per-session state, a [`Maker`](mode::Maker) for
+/// machinery modes, an [`AppModes`](mode::AppModes) registry for
+/// application modes, and a mode cache.  Individual modes (Node, BBS,
+/// Chat, Gateway) own their own command loops, parsing, and state.
 ///
 /// Transports provide an [`Io`] adapter and call [`Session::run`] to
 /// enter the lifecycle loop.
@@ -162,8 +165,10 @@ pub struct Session<T: Io> {
     pub io: T,
     /// Per-connection session state.
     pub state: State,
-    /// Factory for constructing session modes.
+    /// Factory for constructing machinery modes (gateway, spawn, …).
     maker: mode::Maker,
+    /// Registry of application mode factories (Node, BBS, Chat).
+    app_modes: Arc<mode::AppModes<T>>,
     /// Which mode to start in.
     initial: mode::Next,
 }
@@ -171,11 +176,18 @@ pub struct Session<T: Io> {
 impl<T: Io> Session<T> {
     /// Create a new session.
     ///
-    /// `maker` provides mode construction; `initial` selects the
-    /// starting mode (typically [`Next::Node`](mode::Next::Node) for
-    /// interactive sessions).
-    pub fn new(io: T, state: State, maker: mode::Maker, initial: mode::Next) -> Self {
-        Self { io, state, maker, initial }
+    /// `maker` constructs machinery modes; `app_modes` is the
+    /// binary-assembled registry of application modes; `initial`
+    /// selects the starting mode (typically
+    /// [`Next::Node`](mode::Next::Node) for interactive sessions).
+    pub fn new(
+        io: T,
+        state: State,
+        maker: mode::Maker,
+        app_modes: Arc<mode::AppModes<T>>,
+        initial: mode::Next,
+    ) -> Self {
+        Self { io, state, maker, app_modes, initial }
     }
 
     /// Run the session until it ends.
@@ -183,15 +195,17 @@ impl<T: Io> Session<T> {
     /// Enters the initial mode, then loops: each mode runs until it
     /// returns a transition ([`Some(Next)`](mode::Next)) or disconnect
     /// (`None`).  On transition, the current mode is suspended and the
-    /// next mode is fetched from the cache (or created via
-    /// [`Maker`](mode::Maker)).
+    /// next mode is fetched from the cache (or created via the
+    /// [`AppModes`](mode::AppModes) registry or [`Maker`](mode::Maker)).
     pub async fn run(&mut self) -> Result<(), Error> {
         let mut cache = mode::Cache::new();
         let mut next = self.initial.clone();
         loop {
             log::debug!("session loop: entering mode {:?}", next);
             let fallback = next.kind().map(|_| mode::Next::Node);
-            let mode = cache.get_or_create(&next, &self.maker, &self.state, fallback).await;
+            let mode = cache
+                .get_or_create(&next, &self.maker, &self.app_modes, &self.state, fallback)
+                .await;
             match mode.run(&mut self.io, &mut self.state).await {
                 Some(n) => {
                     log::debug!("session loop: mode returned Some({n:?})");
@@ -582,8 +596,7 @@ mod tests {
     fn make_session_parts(io: MockIo) -> Session<MockIo> {
         let (ts, _cancel) = spawn_station();
         let state = State::new(id("VK2DOT"), false, id("N7LEM"));
-        let maker = ts.maker();
-        Session::new(io, state, maker, mode::Next::Node)
+        Session::new(io, state, ts.maker(), ts.app_modes(), mode::Next::Node)
     }
 
     #[tokio::test]
@@ -692,33 +705,19 @@ mod tests {
         let config = crate::test_util::test_config_with_bbs();
         let (ts, _cancel) = spawn_station_with_config(config);
         let state = State::new(id("VK2DOT"), false, id("N7LEM"));
-        let station = mode::StationView {
-            my_id: ts.my_id.clone(),
-            my_alias: ts.my_alias.clone(),
-            config: ts.config,
-            monitor_log: ts.monitor_log.clone(),
-            started_at: ts.started_at,
-        };
-        let engine = mode::EngineHandles {
-            connector: ts.connector.clone(),
-            sessions: ts.sessions.clone(),
-            monitor_tx: ts.monitor_tx.clone(),
-        };
-        let stores = mode::StoreHandles {
-            messages: ts.messages.clone(),
-            profiles: ts.profiles.clone(),
-            wp: ts.wp.clone(),
-            hadr: ts.hadr.clone(),
-            mheard: ts.mheard.clone(),
-        };
-        let services = mode::ServiceHandles {
+        let services = crate::apps::ServiceHandles {
             forward: None,
             chat: None,
             aprs: None,
             bbs_config: Some(make_bbs_config()),
         };
-        let maker = mode::Maker::new(station, engine, stores, services);
-        Session::new(io, state, maker, mode::Next::Node)
+        let app_modes = Arc::new(crate::apps::app_modes(
+            &ts.station_view(),
+            &ts.engine_handles(),
+            &ts.store_handles(),
+            &services,
+        ));
+        Session::new(io, state, ts.maker(), app_modes, mode::Next::Node)
     }
 
     #[tokio::test]

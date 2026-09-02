@@ -95,8 +95,9 @@ async fn run_terminal_session(socket: axum::extract::ws::WebSocket, state: HttpS
     }
 
     let maker = state.maker.clone();
+    let app_modes = state.app_modes.clone();
     let initial = session::mode::Next::Node;
-    let mut sess = session::Session::new(io, sess_state, maker, initial);
+    let mut sess = session::Session::new(io, sess_state, maker, app_modes, initial);
 
     // Run the mode-switching loop until disconnect.
     let _ = sess.run().await;

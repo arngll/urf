@@ -154,36 +154,38 @@ async fn main() -> anyhow::Result<()> {
         handle
     });
 
-    // The one Maker — every server and the session policy share it.
+    // The shared session wiring: the Maker (machinery modes) and the
+    // application mode registry — every server and the session policy
+    // share them.
     let started_at = jiff::Timestamp::now();
-    let maker = {
-        let station = usrv::apps::session::mode::StationView {
-            my_id: my_id.clone(),
-            my_alias: my_alias.clone(),
-            config: sc,
-            monitor_log: monitor_log.clone(),
-            started_at,
-        };
-        let engine = usrv::apps::session::mode::EngineHandles {
-            connector: connector.clone(),
-            sessions: sessions.clone(),
-            monitor_tx: monitor_tx.clone(),
-        };
-        let stores = usrv::apps::session::mode::StoreHandles {
-            messages: messages.clone(),
-            profiles: profiles.clone(),
-            wp: wp.clone(),
-            hadr: hadr.clone(),
-            mheard: mheard.clone(),
-        };
-        let services = usrv::apps::session::mode::ServiceHandles {
-            forward: Some(forward_handle.clone()),
-            chat: chat_handle.clone(),
-            aprs: aprs_handle.clone(),
-            bbs_config: usrv::mail::BbsConfig::from_station_config(sc),
-        };
-        usrv::apps::session::mode::Maker::new(station, engine, stores, services)
+    let station = usrv::apps::session::mode::StationView {
+        my_id: my_id.clone(),
+        my_alias: my_alias.clone(),
+        config: sc,
+        monitor_log: monitor_log.clone(),
+        started_at,
     };
+    let engine = usrv::apps::session::mode::EngineHandles {
+        connector: connector.clone(),
+        sessions: sessions.clone(),
+        monitor_tx: monitor_tx.clone(),
+    };
+    let stores = usrv::apps::StoreHandles {
+        messages: messages.clone(),
+        profiles: profiles.clone(),
+        wp: wp.clone(),
+        hadr: hadr.clone(),
+        mheard: mheard.clone(),
+    };
+    let services = usrv::apps::ServiceHandles {
+        forward: Some(forward_handle.clone()),
+        chat: chat_handle.clone(),
+        aprs: aprs_handle.clone(),
+        bbs_config: usrv::mail::BbsConfig::from_station_config(sc),
+    };
+    let maker = usrv::apps::session::mode::Maker::new(station.clone(), engine.clone());
+    let app_modes: Arc<usrv::apps::session::mode::AppModes<usrv::apps::tty::TtyIo>> =
+        Arc::new(usrv::apps::app_modes(&station, &engine, &stores, &services));
 
     // ---- Servers ----
 
@@ -214,12 +216,13 @@ async fn main() -> anyhow::Result<()> {
             http::start_http_server(
                 cfg,
                 http::HttpState {
-                    station: maker.station.clone(),
-                    engine: maker.engine.clone(),
-                    stores: maker.stores.clone(),
-                    services: maker.services.clone(),
+                    station: station.clone(),
+                    engine: engine.clone(),
+                    stores: stores.clone(),
+                    services: services.clone(),
                     node_id_str: node_id_str.clone(),
                     maker: maker.clone(),
+                    app_modes: app_modes.clone(),
                     auth: auth.clone(),
                 },
                 metrics,
@@ -243,6 +246,7 @@ async fn main() -> anyhow::Result<()> {
                 sessions.clone(),
                 my_id.clone(),
                 maker.clone(),
+                app_modes.clone(),
                 cancel.clone()
             )
         );
@@ -265,6 +269,7 @@ async fn main() -> anyhow::Result<()> {
                 sessions.clone(),
                 my_id.clone(),
                 maker.clone(),
+                app_modes.clone(),
                 messages.clone(),
                 cancel.clone()
             )

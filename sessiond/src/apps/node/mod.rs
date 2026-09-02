@@ -13,6 +13,7 @@
 pub(crate) mod base_parser;
 pub mod command;
 pub(crate) mod lex;
+pub(crate) mod mode;
 pub(crate) mod port_parser;
 pub(crate) mod service_parsers;
 pub(crate) mod sysop_parser;

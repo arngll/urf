@@ -17,6 +17,7 @@
 mod controller;
 mod format;
 mod lex;
+pub(crate) mod mode;
 
 pub use controller::{Bbs, KillResult, MessageContent, SendResult};
 

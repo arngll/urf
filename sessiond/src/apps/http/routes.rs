@@ -677,41 +677,20 @@ mod tests {
     /// that background tasks (node handler, mock netrom) remain alive.
     async fn get(path: &str) -> (StatusCode, String) {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
-        let maker = ts.maker();
         let auth_svc = crate::apps::auth::AuthService::new(
             crate::apps::auth::Config::default(),
             ts.profiles.clone(),
         );
-        use crate::apps::session::mode::{
-            EngineHandles, ServiceHandles, StationView, StoreHandles,
-        };
-        let station = StationView {
-            my_id: ts.my_id.clone(),
-            my_alias: ts.my_alias.clone(),
-            config: ts.config,
-            monitor_log: ts.monitor_log.clone(),
-            started_at: ts.started_at,
-        };
-        let engine = EngineHandles {
-            connector: ts.connector.clone(),
-            sessions: ts.sessions.clone(),
-            monitor_tx: ts.monitor_tx.clone(),
-        };
-        let stores = StoreHandles {
-            messages: ts.messages.clone(),
-            profiles: ts.profiles.clone(),
-            wp: ts.wp.clone(),
-            hadr: ts.hadr.clone(),
-            mheard: ts.mheard.clone(),
-        };
-        let services = ServiceHandles { forward: None, chat: None, aprs: None, bbs_config: None };
+        let services =
+            crate::apps::ServiceHandles { forward: None, chat: None, aprs: None, bbs_config: None };
         let state = HttpState {
             node_id_str: ts.my_id.to_string(),
-            station,
-            engine,
-            stores,
+            station: ts.station_view(),
+            engine: ts.engine_handles(),
+            stores: ts.store_handles(),
             services,
-            maker,
+            maker: ts.maker(),
+            app_modes: ts.app_modes(),
             auth: auth_svc,
         };
         let metrics = std::sync::Arc::new(super::metrics::Metrics::new());

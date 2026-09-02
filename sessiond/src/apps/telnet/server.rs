@@ -65,6 +65,7 @@ pub async fn start_telnet_server(
     sessions: Sessions,
     node_id: station::Id,
     maker: session::mode::Maker,
+    app_modes: Arc<session::mode::AppModes<tty::TtyIo>>,
     cancel: CancellationToken,
 ) -> Result<JoinHandle<()>, std::io::Error> {
     let listener = TcpListener::bind(config.addr).await?;
@@ -82,6 +83,7 @@ pub async fn start_telnet_server(
             let sessions = sessions.clone();
             let node_id = node_id.clone();
             let maker = maker.clone();
+            let app_modes = app_modes.clone();
             let auth_config = config.auth.clone();
             async move {
                 if let Err(e) = handle_telnet_connection(
@@ -90,6 +92,7 @@ pub async fn start_telnet_server(
                     sessions,
                     node_id,
                     maker,
+                    app_modes,
                     auth_config,
                     policy,
                 )
@@ -107,6 +110,7 @@ pub async fn start_telnet_server(
             let sessions = sessions.clone();
             let node_id = node_id.clone();
             let maker = maker.clone();
+            let app_modes = app_modes.clone();
             let auth_config = config.auth.clone();
             async move {
                 if let Err(e) = handle_telnet_connection(
@@ -115,6 +119,7 @@ pub async fn start_telnet_server(
                     sessions,
                     node_id,
                     maker,
+                    app_modes,
                     auth_config,
                     policy,
                 )
@@ -131,12 +136,18 @@ pub async fn start_telnet_server(
 }
 
 /// Handle a single telnet connection from accept to close.
+///
+/// The argument bundle mirrors what every session-carrying transport
+/// threads through; phases 2–3 of the session-daemon split dissolve
+/// it (usrv-h6i).
+#[allow(clippy::too_many_arguments)]
 async fn handle_telnet_connection<S>(
     stream: S,
     conn_id: usize,
     sessions: Sessions,
     node_id: station::Id,
     maker: session::mode::Maker,
+    app_modes: Arc<session::mode::AppModes<tty::TtyIo>>,
     auth: auth::AuthService,
     policy: session::mode::SessionPolicy,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
@@ -196,7 +207,7 @@ where
     session::Io::send(&mut io, &prompt).await?;
 
     let initial = policy.initial_mode();
-    let mut session = session::Session::new(io, state, maker, initial);
+    let mut session = session::Session::new(io, state, maker, app_modes, initial);
 
     // Run the unified command/mode loop.
     let _ = session.run().await;
@@ -366,14 +377,22 @@ mod tests {
 
     /// Spawn a test node, returning decomposed handles for the connection
     /// handler and a `SessionsView` for query-only assertions.
-    fn spawn_test_node()
-    -> (Sessions, station::Id, session::mode::Maker, SessionsView, CancellationToken) {
+    #[allow(clippy::type_complexity)]
+    fn spawn_test_node() -> (
+        Sessions,
+        station::Id,
+        session::mode::Maker,
+        Arc<session::mode::AppModes<tty::TtyIo>>,
+        SessionsView,
+        CancellationToken,
+    ) {
         let (ts, cancel) = spawn_station();
         let sessions = ts.sessions.clone();
         let node_id = ts.my_id.clone();
         let view = ts.sessions.view();
         let maker = ts.maker();
-        (sessions, node_id, maker, view, cancel)
+        let app_modes = ts.app_modes();
+        (sessions, node_id, maker, app_modes, view, cancel)
     }
 
     /// Build an auth service with one known sysop user.
@@ -501,7 +520,7 @@ mod tests {
 
     #[tokio::test]
     async fn negotiate_sends_iac_sequences() {
-        let (sessions, node_id, maker, _view, cancel) = spawn_test_node();
+        let (sessions, node_id, maker, app_modes, _view, cancel) = spawn_test_node();
         let auth_cfg = test_auth();
         let (client_stream, server_stream) = tokio::io::duplex(4096);
 
@@ -512,6 +531,7 @@ mod tests {
                 sessions,
                 node_id,
                 maker,
+                app_modes,
                 auth_cfg,
                 Default::default(),
             )
@@ -537,7 +557,7 @@ mod tests {
 
     #[tokio::test]
     async fn login_prompt_sent() {
-        let (sessions, node_id, maker, _view, cancel) = spawn_test_node();
+        let (sessions, node_id, maker, app_modes, _view, cancel) = spawn_test_node();
         let auth_cfg = test_auth();
         let (client_stream, server_stream) = tokio::io::duplex(4096);
 
@@ -548,6 +568,7 @@ mod tests {
                 sessions,
                 node_id,
                 maker,
+                app_modes,
                 auth_cfg,
                 Default::default(),
             )
@@ -568,7 +589,7 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_user_admitted_without_password() {
-        let (sessions, node_id, maker, _view, cancel) = spawn_test_node();
+        let (sessions, node_id, maker, app_modes, _view, cancel) = spawn_test_node();
         let auth_cfg = test_auth();
         let (client_stream, server_stream) = tokio::io::duplex(4096);
 
@@ -579,6 +600,7 @@ mod tests {
                 sessions,
                 node_id,
                 maker,
+                app_modes,
                 auth_cfg,
                 Default::default(),
             )
@@ -610,7 +632,7 @@ mod tests {
 
     #[tokio::test]
     async fn known_user_password_flow() {
-        let (sessions, node_id, maker, _view, cancel) = spawn_test_node();
+        let (sessions, node_id, maker, app_modes, _view, cancel) = spawn_test_node();
         let auth_cfg = test_auth();
         let (client_stream, server_stream) = tokio::io::duplex(4096);
 
@@ -621,6 +643,7 @@ mod tests {
                 sessions,
                 node_id,
                 maker,
+                app_modes,
                 auth_cfg,
                 Default::default(),
             )
@@ -637,7 +660,7 @@ mod tests {
 
     #[tokio::test]
     async fn known_user_bad_password() {
-        let (sessions, node_id, maker, _view, cancel) = spawn_test_node();
+        let (sessions, node_id, maker, app_modes, _view, cancel) = spawn_test_node();
         let auth_cfg = test_auth();
         let (client_stream, server_stream) = tokio::io::duplex(4096);
 
@@ -648,6 +671,7 @@ mod tests {
                 sessions,
                 node_id,
                 maker,
+                app_modes,
                 auth_cfg,
                 Default::default(),
             )
@@ -676,7 +700,7 @@ mod tests {
 
     #[tokio::test]
     async fn echo_characters_back() {
-        let (sessions, node_id, maker, _view, cancel) = spawn_test_node();
+        let (sessions, node_id, maker, app_modes, _view, cancel) = spawn_test_node();
         let auth_cfg = test_auth();
         let (client_stream, server_stream) = tokio::io::duplex(4096);
 
@@ -687,6 +711,7 @@ mod tests {
                 sessions,
                 node_id,
                 maker,
+                app_modes,
                 auth_cfg,
                 Default::default(),
             )
@@ -712,7 +737,7 @@ mod tests {
 
     #[tokio::test]
     async fn echo_crlf_on_enter() {
-        let (sessions, node_id, maker, _view, cancel) = spawn_test_node();
+        let (sessions, node_id, maker, app_modes, _view, cancel) = spawn_test_node();
         let auth_cfg = test_auth();
         let (client_stream, server_stream) = tokio::io::duplex(4096);
 
@@ -723,6 +748,7 @@ mod tests {
                 sessions,
                 node_id,
                 maker,
+                app_modes,
                 auth_cfg,
                 Default::default(),
             )
@@ -748,7 +774,7 @@ mod tests {
 
     #[tokio::test]
     async fn echo_backspace_destructive() {
-        let (sessions, node_id, maker, _view, cancel) = spawn_test_node();
+        let (sessions, node_id, maker, app_modes, _view, cancel) = spawn_test_node();
         let auth_cfg = test_auth();
         let (client_stream, server_stream) = tokio::io::duplex(4096);
 
@@ -759,6 +785,7 @@ mod tests {
                 sessions,
                 node_id,
                 maker,
+                app_modes,
                 auth_cfg,
                 Default::default(),
             )
@@ -784,7 +811,7 @@ mod tests {
 
     #[tokio::test]
     async fn command_response() {
-        let (sessions, node_id, maker, _view, cancel) = spawn_test_node();
+        let (sessions, node_id, maker, app_modes, _view, cancel) = spawn_test_node();
         let auth_cfg = test_auth();
         let (client_stream, server_stream) = tokio::io::duplex(4096);
 
@@ -795,6 +822,7 @@ mod tests {
                 sessions,
                 node_id,
                 maker,
+                app_modes,
                 auth_cfg,
                 Default::default(),
             )
@@ -819,7 +847,7 @@ mod tests {
 
     #[tokio::test]
     async fn bye_disconnects() {
-        let (sessions, node_id, maker, _view, cancel) = spawn_test_node();
+        let (sessions, node_id, maker, app_modes, _view, cancel) = spawn_test_node();
         let auth_cfg = test_auth();
         let (client_stream, server_stream) = tokio::io::duplex(4096);
 
@@ -830,6 +858,7 @@ mod tests {
                 sessions,
                 node_id,
                 maker,
+                app_modes,
                 auth_cfg,
                 Default::default(),
             )
@@ -857,7 +886,7 @@ mod tests {
 
     #[tokio::test]
     async fn empty_line_shows_prompt() {
-        let (sessions, node_id, maker, _view, cancel) = spawn_test_node();
+        let (sessions, node_id, maker, app_modes, _view, cancel) = spawn_test_node();
         let auth_cfg = test_auth();
         let (client_stream, server_stream) = tokio::io::duplex(4096);
 
@@ -868,6 +897,7 @@ mod tests {
                 sessions,
                 node_id,
                 maker,
+                app_modes,
                 auth_cfg,
                 Default::default(),
             )
@@ -891,7 +921,7 @@ mod tests {
 
     #[tokio::test]
     async fn users_command() {
-        let (sessions, node_id, maker, _view, cancel) = spawn_test_node();
+        let (sessions, node_id, maker, app_modes, _view, cancel) = spawn_test_node();
         let auth_cfg = test_auth();
         let (client_stream, server_stream) = tokio::io::duplex(4096);
 
@@ -902,6 +932,7 @@ mod tests {
                 sessions,
                 node_id,
                 maker,
+                app_modes,
                 auth_cfg,
                 Default::default(),
             )
@@ -929,7 +960,7 @@ mod tests {
 
     #[tokio::test]
     async fn bye_deregisters_session() {
-        let (sessions, node_id, maker, query_handle, cancel) = spawn_test_node();
+        let (sessions, node_id, maker, app_modes, query_handle, cancel) = spawn_test_node();
         let auth_cfg = test_auth();
         let (client_stream, server_stream) = tokio::io::duplex(4096);
 
@@ -940,6 +971,7 @@ mod tests {
                 sessions,
                 node_id,
                 maker,
+                app_modes,
                 auth_cfg,
                 Default::default(),
             )

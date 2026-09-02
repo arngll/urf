@@ -9,6 +9,12 @@
 //! - Telnet server: Async TCP access with login/auth and command processing
 //! - SSH server: Secure shell access via russh
 //! - AGW API: (future)
+//!
+//! The application-side store/service groupings and the
+//! [`app_modes`] registry assembly live here at the application
+//! root — the embryonic composition root of the application binary
+//! the session daemon will eventually spawn.
+//! Design: [session-daemon](/docs/design/session-daemon.md)
 
 pub mod aprs_is;
 pub mod auth;
@@ -46,3 +52,102 @@ pub mod webmail;
 
 #[cfg(test)]
 pub(crate) mod test_helpers;
+
+use crate::core::services::aprs::AprsHandle;
+use crate::core::services::chat as chat_service;
+use crate::core::services::forward::ForwardHandle;
+use crate::mail::BbsConfig;
+use crate::store::{message as message_store, mheard as mheard_store};
+
+use session::mode::{AppModeFactory, AppModeFuture, AppModes, EngineHandles, Kind, StationView};
+
+// ── Application sub-structs ──────────────────────────────────────
+//
+// Design: [maker-decomposition](/docs/design/maker-decomposition.md)
+
+/// Data store handles.
+///
+/// Application-side grouping shared by the mode factories and
+/// [`HttpState`](http::HttpState).
+#[derive(Clone)]
+pub struct StoreHandles {
+    pub messages: message_store::Handle,
+    pub profiles: crate::store::profile::Handle,
+    pub wp: crate::store::wp::Handle,
+    pub hadr: crate::store::hadr::Handle,
+    pub mheard: mheard_store::Handle,
+}
+
+/// Optional service handles — present when the service is configured.
+#[derive(Clone)]
+pub struct ServiceHandles {
+    pub forward: Option<ForwardHandle>,
+    pub chat: Option<chat_service::Handle>,
+    pub aprs: Option<AprsHandle>,
+    pub bbs_config: Option<BbsConfig>,
+}
+
+// ── Application mode registry assembly ───────────────────────────
+
+/// Chat message channel capacity for one user's chat session.
+const CHAT_MESSAGE_CHANNEL_CAPACITY: usize = 64;
+
+/// Chat input channel capacity (user → engine bridge).
+const CHAT_INPUT_CHANNEL_CAPACITY: usize = 32;
+
+/// Assemble the application mode registry.
+///
+/// Registers one factory per configured application: Node always
+/// (the mandatory baseline), BBS when `bbs_config` is present, Chat
+/// when the chat engine is running.  The binary hands the result to
+/// every session-carrying transport.
+pub fn app_modes<I: session::Io>(
+    station: &StationView,
+    engine: &EngineHandles,
+    stores: &StoreHandles,
+    services: &ServiceHandles,
+) -> AppModes<I> {
+    let mut modes = AppModes::new();
+    modes.register(Kind::Node, node::mode::factory(station, engine, stores, services));
+    if let Some(config) = services.bbs_config.clone() {
+        modes.register(Kind::Bbs, bbs::mode::factory(stores, config));
+    }
+    if let Some(chat) = services.chat.clone() {
+        modes.register(Kind::Chat, chat_mode_factory(chat));
+    }
+    modes
+}
+
+/// Build the chat-mode factory.
+///
+/// The factory performs the async chat join for the session's
+/// callsign and spawns a bridge task that forwards user input via
+/// [`chat_service::Handle::user_input`] and performs
+/// [`user_logout`](chat_service::Handle::user_logout) when the input
+/// channel closes (the `ChatMode` was dropped).  Returns `None` when
+/// the engine rejects the login.
+fn chat_mode_factory<I: session::Io>(chat: chat_service::Handle) -> AppModeFactory<I> {
+    use session::mode::chat::ChatMode;
+    use tokio::sync::mpsc;
+
+    Box::new(move |state| -> AppModeFuture<I> {
+        let chat = chat.clone();
+        let id = state.id.clone();
+        Box::pin(async move {
+            let (chat_tx, chat_rx) = mpsc::channel(CHAT_MESSAGE_CHANNEL_CAPACITY);
+            let (user_id, welcome) =
+                chat.user_login(id.clone(), id.to_string(), chat_tx).await.ok()?;
+
+            let (input_tx, mut input_rx) = mpsc::channel::<String>(CHAT_INPUT_CHANNEL_CAPACITY);
+            tokio::spawn(async move {
+                while let Some(line) = input_rx.recv().await {
+                    let _ = chat.user_input(user_id, line).await;
+                }
+                chat.user_logout(user_id).await;
+            });
+
+            Some(Box::new(ChatMode::new(chat_rx, input_tx, welcome))
+                as Box<dyn session::mode::Mode<I>>)
+        })
+    })
+}

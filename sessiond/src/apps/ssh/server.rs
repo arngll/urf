@@ -62,6 +62,7 @@ pub async fn start_ssh_server(
     sessions: Sessions,
     node_id: station::Id,
     maker: session::mode::Maker,
+    app_modes: Arc<session::mode::AppModes<tty::TtyIo>>,
     messages: message::Handle,
     cancel: CancellationToken,
 ) -> Result<JoinHandle<()>, Box<dyn std::error::Error + Send + Sync>> {
@@ -84,6 +85,7 @@ pub async fn start_ssh_server(
         sessions,
         node_id,
         maker,
+        app_modes,
         auth: config.auth,
         session_policy: config.session_policy,
         messages,
@@ -159,6 +161,7 @@ struct SshServer {
     sessions: Sessions,
     node_id: station::Id,
     maker: session::mode::Maker,
+    app_modes: Arc<session::mode::AppModes<tty::TtyIo>>,
     auth: auth::AuthService,
     session_policy: crate::apps::session::mode::SessionPolicy,
     messages: message::Handle,
@@ -174,6 +177,7 @@ impl Server for SshServer {
             sessions: self.sessions.clone(),
             node_id: self.node_id.clone(),
             maker: self.maker.clone(),
+            app_modes: self.app_modes.clone(),
             auth: self.auth.clone(),
             session_policy: self.session_policy,
             messages: self.messages.clone(),
@@ -198,6 +202,7 @@ struct SshSession {
     sessions: Sessions,
     node_id: station::Id,
     maker: session::mode::Maker,
+    app_modes: Arc<session::mode::AppModes<tty::TtyIo>>,
     auth: auth::AuthService,
     session_policy: crate::apps::session::mode::SessionPolicy,
     messages: message::Handle,
@@ -336,6 +341,7 @@ impl russh::server::Handler for SshSession {
 
         let sessions_for_close = self.sessions.clone();
         let maker = self.maker.clone();
+        let app_modes = self.app_modes.clone();
         let ctext = self.auth.ctext().to_owned();
         let policy = self.session_policy;
 
@@ -354,7 +360,7 @@ impl russh::server::Handler for SshSession {
             }
 
             let initial = policy.initial_mode();
-            let mut sess = session::Session::new(io, state, maker, initial);
+            let mut sess = session::Session::new(io, state, maker, app_modes, initial);
             let _ = sess.run().await;
             sess.state.close(&sessions_for_close);
 
@@ -461,6 +467,7 @@ mod tests {
             sessions: ts.sessions.clone(),
             node_id: ts.my_id.clone(),
             maker: ts.maker(),
+            app_modes: ts.app_modes(),
             auth: auth_svc,
             session_policy: crate::apps::session::mode::SessionPolicy::default(),
             messages: ts.messages.clone(),
