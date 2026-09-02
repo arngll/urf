@@ -15,3 +15,8 @@ docs/*.pdf
 # Serena MCP
 .serena/
 docs/formal/states/
+
+# Beads / Dolt files (added by bd init)
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*

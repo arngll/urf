@@ -1,7 +1,7 @@
 {
   "database": "dolt",
   "backend": "dolt",
-  "dolt_mode": "server",
+  "dolt_mode": "embedded",
   "dolt_database": "ukza",
-  "project_id": "61290826-686e-4931-b604-afa125621d3f"
+  "project_id": "6b041828-6500-4f70-b713-2433438f0a2d"
 }
