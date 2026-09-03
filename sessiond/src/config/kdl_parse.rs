@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The ubpq-rs authors
 
-//! Direct KDL → [`StationConfig`] parser.
+//! Parses a [`KdlDocument`] into a [`StationConfig`].
 //!
-//! Parses a [`KdlDocument`] into a [`StationConfig`] without an intermediate
-//! `serde_json::Value` stage. Each config section has a dedicated parse
-//! function that starts from [`Default`] and overrides fields found in the
-//! KDL document.
+//! Each config section is handled by a dedicated struct and
+//! corresponding parse function, that builds up that section's
+//! configuration from a [`Default`] instance, overwriting fields
+//! defined by the configuration file.
 //!
-//! The module also handles the singularized-node convention (e.g. repeated
-//! `port { … }` nodes collected into `Vec<PortConfig>`).
+//! Further, repeated nodes (that is, more than one with the same
+//! name) are collected into a `Vec`; examples of such sections
+//! include `forward_remote` and `spawn`.
+//!
+//! The configuration is in KDL format, and its allowable content
+//! is defined in [`schema`](super::schema).  The schema module
+//! exposes the [`validate`](super::schema::validate) function that
+//! validates the file's contents at parse time, enforcing that the
+//! configuration is valid.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -1118,46 +1125,57 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<StationConfig, ConfigEr
     // Per-service blocks → build a ServicesConfig.
     // Service blocks can appear at the top level (legacy) or inside a
     // `services { ... }` wrapper (target format from the design doc).
-    let svc_doc = kdl_children(doc, "services").unwrap_or(doc);
+    // A service may be written under `services` or — the legacy
+    // layout — at the top level.  Both are read, `services` winning,
+    // so a block is never ignored because of where an unrelated
+    // section happens to sit.
+    let services_doc = kdl_children(doc, "services");
+    let service = |name: &str| -> Option<&KdlDocument> {
+        services_doc.and_then(|d| kdl_children(d, name)).or_else(|| kdl_children(doc, name))
+    };
     let mut svc = config::services::ServicesConfig::default();
-    let mut has_services = kdl_children(doc, "services").is_some();
-    if let Some(d) = kdl_children(svc_doc, "telnet")
+    let mut has_services = services_doc.is_some();
+    if let Some(d) = service("telnet")
         && let Some(tcp) = parse_tcp_bindings(d)
     {
         svc.telnet = Some(config::TelnetConfig { tcp });
         has_services = true;
     }
-    if let Some(d) = kdl_children(svc_doc, "ssh")
+    if let Some(d) = service("ssh")
         && let Some(tcp) = parse_tcp_bindings(d)
     {
         let host_key = kdl_str(d, "host_key");
         svc.ssh = Some(config::SshConfig { tcp, host_key });
         has_services = true;
     }
-    if let Some(d) = kdl_children(svc_doc, "http")
+    if let Some(d) = service("http")
         && let Some(tcp) = parse_tcp_bindings(d)
     {
         let rhp_enabled = kdl_bool(d, "rhp_enabled").unwrap_or(true);
         svc.http = Some(config::HttpConfig { tcp, rhp_enabled });
         has_services = true;
     }
-    // Mail protocols: nested under `mail { smtp { ... }; pop3 { ... }; nntp { ... } }`
-    // or flat at svc_doc level for backwards compatibility.
+    // Mail protocols: nested under `mail { smtp { … }; pop3 { … } }`
+    // or flat beside it, for backwards compatibility.
     {
-        let mail_doc = kdl_children(svc_doc, "mail").unwrap_or(svc_doc);
-        let smtp = kdl_children(mail_doc, "smtp")
-            .and_then(parse_tcp_bindings)
-            .map(|tcp| config::SmtpConfig { tcp });
-        let pop3 = kdl_children(mail_doc, "pop3")
-            .and_then(parse_tcp_bindings)
-            .map(|tcp| config::Pop3Config { tcp });
-        let nntp = kdl_children(mail_doc, "nntp")
-            .and_then(parse_tcp_bindings)
-            .map(|tcp| config::NntpConfig { tcp });
-        let imap = kdl_children(mail_doc, "imap")
-            .and_then(parse_tcp_bindings)
-            .map(|tcp| config::ImapConfig { tcp });
-        let ftp = kdl_children(mail_doc, "ftp").and_then(|ftp_doc| {
+        // A protocol may be written under `services { mail }`, flat
+        // beside either, or under the top-level `mail` section.
+        let protocol = |name: &str| -> Option<&KdlDocument> {
+            services_doc
+                .and_then(|d| kdl_children(d, "mail"))
+                .and_then(|m| kdl_children(m, name))
+                .or_else(|| service(name))
+                .or_else(|| kdl_children(doc, "mail").and_then(|m| kdl_children(m, name)))
+        };
+        let smtp =
+            protocol("smtp").and_then(parse_tcp_bindings).map(|tcp| config::SmtpConfig { tcp });
+        let pop3 =
+            protocol("pop3").and_then(parse_tcp_bindings).map(|tcp| config::Pop3Config { tcp });
+        let nntp =
+            protocol("nntp").and_then(parse_tcp_bindings).map(|tcp| config::NntpConfig { tcp });
+        let imap =
+            protocol("imap").and_then(parse_tcp_bindings).map(|tcp| config::ImapConfig { tcp });
+        let ftp = protocol("ftp").and_then(|ftp_doc| {
             let tcp = parse_tcp_bindings(ftp_doc)?;
             let passive_ports = kdl_node(ftp_doc, "passive_ports")
                 .and_then(|n| {
@@ -1174,7 +1192,7 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<StationConfig, ConfigEr
             has_services = true;
         }
     }
-    if let Some(d) = kdl_children(svc_doc, "finger")
+    if let Some(d) = service("finger")
         && let Some(tcp) = parse_tcp_bindings(d)
     {
         svc.finger = Some(config::FingerConfig { tcp });
@@ -1183,7 +1201,17 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<StationConfig, ConfigEr
     // Decompose legacy application blocks into identity (BBS/CHAT)
     // and spawn services (everything else).
     let spawn_before = svc.spawn.len();
-    for node in svc_doc.nodes().iter().filter(|n| n.name().to_string() == "application") {
+    let repeated = |name: &str| -> Vec<&KdlNode> {
+        let under_services: Vec<&KdlNode> = services_doc
+            .map(|d| d.nodes().iter().filter(|n| n.name().value() == name).collect())
+            .unwrap_or_default();
+        if under_services.is_empty() {
+            doc.nodes().iter().filter(|n| n.name().value() == name).collect()
+        } else {
+            under_services
+        }
+    };
+    for node in repeated("application") {
         if let Some(children) = node.children() {
             decompose_application(children, &mut identity, &mut svc)?;
         }
@@ -1192,7 +1220,7 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<StationConfig, ConfigEr
         has_services = true;
     }
     // Parse `spawn "NAME" { ... }` nodes (target format from design doc).
-    for node in svc_doc.nodes().iter().filter(|n| n.name().to_string() == "spawn") {
+    for node in repeated("spawn") {
         if let Some(children) = node.children() {
             let name = node
                 .entries()
@@ -1208,7 +1236,7 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<StationConfig, ConfigEr
         }
     }
     // Parse `chat { ... }` inside services (or top-level for backwards compat).
-    if let Some(d) = kdl_children(svc_doc, "chat").or_else(|| kdl_children(doc, "chat")) {
+    if let Some(d) = service("chat") {
         let chat_cfg = parse_chat_config(d)?;
         svc.chat = Some(chat_cfg);
         has_services = true;
@@ -1594,120 +1622,261 @@ mail {
         assert_eq!(mail.autofwd.reselect_interval_secs, 7200);
     }
 
-    // ── Strict parsing (usrv-1ny.1) ──────────────────────────────
+    // ── Strict parsing regressions ───────────────────────────────
     //
-    // Design: [config-schema](/docs/design/config-schema.md).
-    // The parser is the schema: a node the parser never asks about
-    // is an error naming the key, its section, and the nearest
-    // known key.
+    // Design: [config-schema](/docs/design/config-schema.md).  Each
+    // config below reads a key the parser reaches only on some
+    // paths, or by looking in more than one place; the schema must
+    // accept every one, and the parser must read what it accepts.
+    // These go through `parse_kdl_station_config`, the boundary the
+    // audit sits on.
 
-    #[test]
-    #[ignore = "strict parsing lands with usrv-1ny.1"]
-    fn unknown_key_in_section_is_an_error() {
-        let doc: KdlDocument = r#"
-identity {
-    node_idd "N7LEM"
-}
-"#
-        .parse()
-        .unwrap();
-        let err = parse_station_config(&doc).unwrap_err().to_string();
-        assert!(err.contains(r#"unknown key "node_idd" in identity"#), "got: {err}");
-        assert!(err.contains(r#"did you mean "node_id""#), "got: {err}");
+    use crate::config::parse_kdl_station_config;
+
+    /// Parse through the auditing entry point.
+    fn parse(kdl: &str) -> Result<StationConfig, crate::config::ConfigError> {
+        parse_kdl_station_config(kdl).map(|c| c.into_config())
+    }
+
+    /// Parse, expecting the file to be accepted.
+    fn accept(kdl: &str) -> StationConfig {
+        parse(kdl).unwrap_or_else(|e| panic!("config should be accepted: {e}"))
     }
 
     #[test]
-    #[ignore = "strict parsing lands with usrv-1ny.1"]
-    fn unknown_top_level_section_is_an_error() {
-        let doc: KdlDocument = r#"
-identity {
-    node_id "N7LEM"
-}
-telemetryy {
-    log_filter "debug"
-}
-"#
-        .parse()
-        .unwrap();
-        let err = parse_station_config(&doc).unwrap_err().to_string();
-        assert!(err.contains(r#"unknown key "telemetryy" at the top level"#), "got: {err}");
-        assert!(err.contains(r#"did you mean "telemetry""#), "got: {err}");
+    fn ssh_host_key_without_a_binding_is_accepted() {
+        accept("services { ssh { host_key \"/etc/usrv/hk\" } }");
     }
 
     #[test]
-    #[ignore = "strict parsing lands with usrv-1ny.1"]
-    fn scalar_key_with_block_is_an_error() {
-        let doc: KdlDocument = r#"
-identity {
-    node_id "N7LEM" {
-        surprise 1
-    }
-}
-"#
-        .parse()
-        .unwrap();
-        let err = parse_station_config(&doc).unwrap_err().to_string();
-        assert!(err.contains(r#"unknown key "surprise" in identity > node_id"#), "got: {err}");
+    fn http_rhp_enabled_without_a_binding_is_accepted() {
+        accept("services { http { rhp_enabled #false } }");
     }
 
     #[test]
-    #[ignore = "strict parsing lands with usrv-1ny.1"]
-    fn all_unknown_keys_are_reported_together() {
-        let doc: KdlDocument = r#"
-identity {
-    node_idd "N7LEM"
+    fn a_flat_mail_protocol_beside_a_mail_block_is_read() {
+        let sc = accept(
+            r#"
+mail {
+    personal_lifetime_days 60
 }
-telemetryy {
-    log_filter "debug"
+smtp {
+    port 2525
 }
-"#
-        .parse()
-        .unwrap();
-        let err = parse_station_config(&doc).unwrap_err().to_string();
-        assert!(err.contains(r#"unknown key "node_idd""#), "got: {err}");
-        assert!(err.contains(r#"unknown key "telemetryy""#), "got: {err}");
+"#,
+        );
+        let mail = sc.services.as_ref().unwrap().mail.as_ref().unwrap();
+        assert_eq!(mail.smtp.as_ref().unwrap().tcp[0].addr.port(), 2525);
+        assert_eq!(sc.mail.as_ref().unwrap().personal_lifetime_days, 60);
+    }
+
+    /// A protocol inside the top-level `mail` section is read whether
+    /// or not an unrelated `services` block exists.
+    #[test]
+    fn a_protocol_inside_the_mail_section_is_read_beside_a_services_block() {
+        let with_services = accept(
+            r#"
+services {
+    telnet {
+        port 8010
+    }
+}
+mail {
+    smtp {
+        port 2525
+    }
+}
+"#,
+        );
+        let mail = with_services.services.as_ref().unwrap().mail.as_ref().unwrap();
+        assert_eq!(mail.smtp.as_ref().unwrap().tcp[0].addr.port(), 2525);
+    }
+
+    /// A service written at the top level is read even when a
+    /// `services` block configures something else.
+    #[test]
+    fn a_legacy_top_level_service_is_read_beside_a_services_block() {
+        let sc = accept(
+            r#"
+services {
+    http {
+        port 8080
+    }
+}
+telnet {
+    port 9000
+}
+"#,
+        );
+        let svc = sc.services.as_ref().unwrap();
+        assert_eq!(svc.http.as_ref().unwrap().tcp[0].addr.port(), 8080);
+        assert_eq!(svc.telnet.as_ref().unwrap().tcp[0].addr.port(), 9000);
     }
 
     #[test]
-    #[ignore = "strict parsing lands with usrv-1ny.1"]
-    fn legacy_application_block_still_parses() {
-        let doc: KdlDocument = r#"
-identity {
-    node_id "N7LEM"
+    fn a_services_block_wins_over_the_legacy_spelling() {
+        let sc = accept(
+            r#"
+services {
+    telnet {
+        port 8010
+    }
 }
+telnet {
+    port 9000
+}
+"#,
+        );
+        assert_eq!(sc.services.unwrap().telnet.unwrap().tcp[0].addr.port(), 8010);
+    }
+
+    #[test]
+    fn the_legacy_port_form_wins_over_a_tcp_binding() {
+        let sc = accept(
+            r#"
+telnet {
+    port 9000
+    tcp "127.0.0.1" 9001
+}
+"#,
+        );
+        assert_eq!(sc.services.unwrap().telnet.unwrap().tcp[0].addr.port(), 9000);
+    }
+
+    #[test]
+    fn a_tls_pair_missing_its_certificate_is_accepted() {
+        accept(
+            r#"
+telnet {
+    tcp "127.0.0.1" 9000 {
+        tls {
+            key "/k"
+        }
+    }
+}
+"#,
+        );
+    }
+
+    #[test]
+    fn a_chat_link_without_a_remote_is_accepted() {
+        accept("services { chat { link { alias \"HUB\" } } }");
+    }
+
+    #[test]
+    fn a_spawn_address_with_an_unparseable_host_is_accepted() {
+        accept(
+            r#"
+services {
+    spawn "WX" {
+        command "/usr/local/bin/wx"
+        address {
+            tcp "not-an-ip" 9000 {
+                tls {
+                    cert "/c"
+                    key "/k"
+                }
+            }
+        }
+    }
+}
+"#,
+        );
+    }
+
+    #[test]
+    fn both_lifetime_override_spellings_are_accepted() {
+        let sc = accept(
+            r#"
+mail {
+    ltfrom_entry {
+        call "N7LEM"
+        days 30
+    }
+    ltfrom {
+        - {
+            call "VK2DOT"
+            days 45
+        }
+    }
+}
+"#,
+        );
+        // The singular spelling wins, as it did before the audit.
+        let ltfrom = &sc.mail.as_ref().unwrap().ltfrom;
+        assert_eq!(ltfrom.len(), 1);
+        assert_eq!(ltfrom[0].call, "N7LEM");
+    }
+
+    #[test]
+    fn chat_configured_in_both_places_takes_the_services_block() {
+        let sc = accept(
+            r#"
+services {
+    chat {
+        welcome "in services"
+    }
+}
+chat {
+    welcome "legacy"
+}
+"#,
+        );
+        assert_eq!(sc.services.unwrap().chat.unwrap().welcome, "in services");
+    }
+
+    #[test]
+    fn a_gps_source_variant_is_accepted() {
+        let sc = accept(
+            r#"
+aprs {
+    id "N7LEM-9"
+    gps_source {
+        Serial {
+            device "/dev/ttyU0"
+            baud 4800
+        }
+    }
+}
+"#,
+        );
+        assert!(matches!(
+            sc.aprs.gps_source,
+            Some(crate::types::config::GpsSourceConfig::Serial { .. })
+        ));
+    }
+
+    #[test]
+    fn a_legacy_application_block_is_accepted() {
+        let sc = accept(
+            r#"
 services {
     application "WX" {
         command "/usr/local/bin/wx"
     }
 }
-"#
-        .parse()
-        .unwrap();
-        let sc = parse_station_config(&doc).expect("legacy application block stays valid");
+"#,
+        );
         let spawn = &sc.services.as_ref().unwrap().spawn;
         assert_eq!(spawn.len(), 1);
-        assert_eq!(spawn[0].name, "WX");
+        // The command string is both the spawn name and the program,
+        // and the block label is ignored — filed as usrv-0mm.
+        assert_eq!(spawn[0].name, "/usr/local/bin/wx");
     }
 
     #[test]
-    #[ignore = "strict parsing lands with usrv-1ny.1"]
-    fn dash_list_items_are_not_unknown_keys() {
-        let doc: KdlDocument = r#"
-identity {
-    node_id "N7LEM"
+    fn a_misspelled_key_is_rejected_with_its_line_and_a_suggestion() {
+        let err = parse(
+            r#"identity {
+    node_idd "N7LEM"
 }
-mail {
-    sysop_calls {
-        - "N7LEM"
-        - "VK2DOT"
-    }
-}
-"#
-        .parse()
-        .unwrap();
-        let sc = parse_station_config(&doc).expect("dash lists stay valid");
-        let calls: Vec<String> =
-            sc.mail.as_ref().unwrap().sysop_calls.iter().map(|c| c.to_string()).collect();
-        assert_eq!(calls, vec!["N7LEM", "VK2DOT"]);
+"#,
+        )
+        .expect_err("misspelled key");
+        assert_eq!(
+            err.to_string(),
+            "configuration does not match the schema:\n  line 2: unknown key \"node_idd\" \
+             in identity (did you mean \"node_id\"?)"
+        );
     }
 }

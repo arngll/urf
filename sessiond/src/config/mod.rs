@@ -14,6 +14,7 @@
 //! crate.
 
 mod kdl_parse;
+pub mod schema;
 
 use crate::types::config::{ConfigBuildError, StationConfig};
 use kdl::KdlDocument;
@@ -31,6 +32,8 @@ pub enum ConfigError {
     InvalidValue { key: String, value: String, reason: String },
     #[error("config build error: {0}")]
     Build(#[from] ConfigBuildError),
+    #[error("configuration does not match the schema:\n  {}", .0.join("\n  "))]
+    Schema(Vec<String>),
 }
 
 /// Parse a KDL config string into a [`ParsedConfig`].
@@ -43,6 +46,9 @@ pub fn parse_kdl_station_config(input: &str) -> Result<ParsedConfig, ConfigError
         line: 0,
         message: format!("KDL parse error: {e}"),
     })?;
+    // The schema is the boundary: a file that does not match it is
+    // rejected before anything is built from it.
+    schema::validate(input, &doc)?;
     kdl_parse::parse_station_config(&doc).map(ParsedConfig)
 }
 
@@ -85,24 +91,6 @@ identity {
     bbs_id "N7LEM-1"
 }
 
-ax25 {
-    max_links 32
-    paclen 200
-    t3 300
-}
-
-netrom {
-    obs_init 8
-    min_qual 20
-    max_hops 5
-}
-
-transport {
-    retries 5
-    window 6
-    max_circuits 64
-}
-
 telnet {
     port 9000
 }
@@ -117,7 +105,6 @@ beacons {
 }
 
 chat {
-    enabled #true
     welcome "Welcome to chat!"
 }
 
@@ -135,15 +122,12 @@ storage {
 }
 
 mail {
-    enabled #true
     personal_lifetime_days 60
     autofwd {
         enabled #true
         reselect_interval_secs 7200
     }
 }
-
-bbs_enabled #true
 "#;
 
         let sc = parse_kdl_station_config(kdl).unwrap().into_config();

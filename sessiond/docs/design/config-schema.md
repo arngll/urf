@@ -90,3 +90,86 @@ buffers, `upnp.mappings`, `relay.appl`, `tnc_emu.appl_mask`, and
 the unread identity aliases) — gets its own audit task: each is
 either wired up, or deleted from the type and the parser so strict
 parsing rejects it honestly.
+
+## What shipped (2026-09-03, usrv-1ny.1)
+
+**The schema is data.**  `src/config/schema.rs` declares every
+section and, for each key, what it carries: a value, a value with an
+optional block, a block, repeated blocks, dash items carrying values,
+dash items carrying blocks, or free-form keys.  `schema::validate` walks
+a parsed document against that declaration at the
+`parse_kdl_station_config` boundary, before the parser builds
+anything.
+
+This replaces the mechanism proposed above.  Recording keys as a
+side effect of *lookup* makes the accepted key set depend on the
+parser's control flow: a lookup skipped by an early return, a `?`, an
+`&&` guard, or a fallback leaves a valid key undeclared, and the
+audit then rejects a correct config.  Two review rounds found
+nineteen and then five such defects — `ssh.host_key` behind its
+binding guard, `tcp` behind the legacy `port` return, the flat mail
+protocols behind a nested `mail` block, an empty winning block
+hiding the real one, and so on.  Each fix made the inference rules
+more baroque and the next round found more.  With the schema as
+data, that entire class is gone by construction: no branch the
+parser takes can change what a file may contain.
+
+What the audit reports, each line naming the offending line number:
+
+* a key no section accepts, with the key most plausibly intended —
+  a completion when the operator truncated or extended a real key,
+  otherwise the nearest spelling by optimal-string-alignment
+  distance, which counts a transposition as one slip;
+* a service written where services are not read, pointed at the
+  top level or `services` rather than called unknown;
+* a block after a key that takes a value, and a key that takes a
+  block written without one;
+* a section configured twice where one is allowed, without blaming
+  the keys inside it;
+* a dash list given named keys, stating the item form it takes.
+
+Every problem in the file is reported together, in document order.
+
+**Parser changes that came with it.**  A service is now read from
+`services` and from the top level, `services` winning, and a mail
+protocol from `services { mail }`, either flat place, or the
+top-level `mail` section.  Before, which spellings worked depended
+on whether an unrelated `services` block existed anywhere in the
+file, and a flat `smtp` block beside a `mail` section was parsed and
+silently discarded — it now starts SMTP.
+
+**Drift.**  A key the parser reads but the schema omits is rejected;
+the parser's own tests, which set real keys and assert the values
+that come back, are what catch it.  A key the schema accepts but no
+code reads is dead config, which usrv-1ny.4 audits.  `docs/config.md`
+(usrv-1ny.3) is generated from the schema rather than checked
+against it.
+
+Out of scope, filed separately: values are not validated, so an
+unusable value is still ignored silently — including a bad binding
+that drops a whole service (usrv-1ny.5); node arguments and
+properties are not audited (usrv-1ny.6); duplicate keys within a
+section pass silently (usrv-1ny.7); and the parser does not match a
+quoted node identifier against its bare spelling, though the audit
+now reports it under the bare name (usrv-1ny.8).
+
+## Open questions from review (2026-09-03)
+
+Raised against the schema once it made the whole config surface
+visible in one place.  Each is a change to the configuration model
+rather than to validation, so each is filed rather than folded in:
+
+* The `identity` section carries the BBS and chat callsigns,
+  aliases and qualities.  They belong to those services
+  (usrv-18m).
+* `beacons` is a flat set of `*_msg`/`*_interval` pairs where KDL
+  offers hierarchy: a section per beacon, each with `text` and
+  `interval` (usrv-3jg).  Connect text is not a beacon and wants
+  its own home.
+* `security.sysop_password` puts a secret in the configuration
+  file.  It should be able to name a file holding an SRP verifier
+  or a password hash instead (usrv-dps), which is also how the
+  phase-3 identity store gets seeded.
+* Whether TNC emulation is in scope at all (usrv-6ta): scope.md
+  rules out legacy hardware TNCs but is silent on presenting a
+  TNC2/WA8DED interface over a PTY.
