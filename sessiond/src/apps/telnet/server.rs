@@ -40,7 +40,7 @@ pub struct Config {
     /// TLS state for encrypted connections.
     pub tls: Option<TlsState>,
     /// Which mode sessions start in (Node, BBS, or FBB relay).
-    pub session_policy: session::mode::SessionPolicy,
+    pub initial: session::mode::Initial,
 }
 
 impl Config {
@@ -50,7 +50,7 @@ impl Config {
             addr: std::net::SocketAddr::from(([0, 0, 0, 0], 8010)),
             auth,
             tls: None,
-            session_policy: session::mode::SessionPolicy::default(),
+            initial: session::mode::Initial::default(),
         }
     }
 }
@@ -74,7 +74,7 @@ pub async fn start_telnet_server(
 
     let next_id = Arc::new(AtomicUsize::new(1));
 
-    let policy = config.session_policy;
+    let initial = config.initial;
 
     let join_handle = if let Some(tls) = config.tls {
         util::tls_accept_loop(listener, "Telnet/TLS", cancel, tls, move |stream, _addr, permit| {
@@ -94,7 +94,7 @@ pub async fn start_telnet_server(
                     maker,
                     app_modes,
                     auth_config,
-                    policy,
+                    initial,
                 )
                 .await
                 {
@@ -121,7 +121,7 @@ pub async fn start_telnet_server(
                     maker,
                     app_modes,
                     auth_config,
-                    policy,
+                    initial,
                 )
                 .await
                 {
@@ -149,7 +149,7 @@ async fn handle_telnet_connection<S>(
     maker: session::mode::Maker,
     app_modes: Arc<session::mode::AppModes<tty::TtyIo>>,
     auth: auth::AuthService,
-    policy: session::mode::SessionPolicy,
+    initial: session::mode::Initial,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -206,8 +206,8 @@ where
     let prompt = state.prompt();
     session::Io::send(&mut io, &prompt).await?;
 
-    let initial = policy.initial_mode();
-    let mut session = session::Session::new(io, state, maker, app_modes, initial);
+    let mut session =
+        session::Session::new(io, state, maker, app_modes, session::mode::Next::from(initial));
 
     // Run the unified command/mode loop.
     let _ = session.run().await;

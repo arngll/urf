@@ -475,3 +475,14 @@ machinery compiles without them.  Infallible transitions are
 unchanged: an unregistered kind yields the same error stub as a
 declining factory, and a stub created for a resumable kind is cached
 like any resumable mode.
+
+## Update: naming (2026-09-03)
+
+Owner rulings.  `SessionPolicy` — the configuration-level initial
+mode selector — is not a policy but an initial mode: it is now
+`session::mode::Initial`, converted with `Next::from`.  The
+unrelated engine-session routing hook, formerly also named
+`SessionPolicy` (in `core/policy.rs`), is `core::session::Router`
+with `core::session::Info` (`local`/`remote` endpoints) and
+`core::session::Kind`; its placeholder implementation is
+`apps::session_router::InteractiveRouter`.

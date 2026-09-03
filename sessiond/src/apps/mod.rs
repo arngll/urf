@@ -38,7 +38,7 @@ pub mod radio;
 pub mod relay;
 pub mod rhp;
 pub mod session;
-pub mod session_policy;
+pub mod session_router;
 pub mod smtp;
 pub mod ssh;
 pub mod telnet;

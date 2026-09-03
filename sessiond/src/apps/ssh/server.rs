@@ -38,7 +38,7 @@ pub struct Config {
     /// Authentication service.
     pub auth: auth::AuthService,
     /// Which mode sessions start in (Node, BBS, or FBB relay).
-    pub session_policy: crate::apps::session::mode::SessionPolicy,
+    pub initial: crate::apps::session::mode::Initial,
 }
 
 impl Config {
@@ -48,7 +48,7 @@ impl Config {
             addr: std::net::SocketAddr::from(([0, 0, 0, 0], 8022)),
             host_key_path: None,
             auth,
-            session_policy: crate::apps::session::mode::SessionPolicy::default(),
+            initial: crate::apps::session::mode::Initial::default(),
         }
     }
 }
@@ -87,7 +87,7 @@ pub async fn start_ssh_server(
         maker,
         app_modes,
         auth: config.auth,
-        session_policy: config.session_policy,
+        initial: config.initial,
         messages,
         node_id_str,
     };
@@ -163,7 +163,7 @@ struct SshServer {
     maker: session::mode::Maker,
     app_modes: Arc<session::mode::AppModes<tty::TtyIo>>,
     auth: auth::AuthService,
-    session_policy: crate::apps::session::mode::SessionPolicy,
+    initial: session::mode::Initial,
     messages: message::Handle,
     node_id_str: String,
 }
@@ -179,7 +179,7 @@ impl Server for SshServer {
             maker: self.maker.clone(),
             app_modes: self.app_modes.clone(),
             auth: self.auth.clone(),
-            session_policy: self.session_policy,
+            initial: self.initial,
             messages: self.messages.clone(),
             node_id_str: self.node_id_str.clone(),
             state: None,
@@ -204,7 +204,7 @@ struct SshSession {
     maker: session::mode::Maker,
     app_modes: Arc<session::mode::AppModes<tty::TtyIo>>,
     auth: auth::AuthService,
-    session_policy: crate::apps::session::mode::SessionPolicy,
+    initial: session::mode::Initial,
     messages: message::Handle,
     node_id_str: String,
     /// Session state, created on authentication. Moved into the
@@ -343,7 +343,7 @@ impl russh::server::Handler for SshSession {
         let maker = self.maker.clone();
         let app_modes = self.app_modes.clone();
         let ctext = self.auth.ctext().to_owned();
-        let policy = self.session_policy;
+        let initial = self.initial;
 
         // Spawn the unified session state machine.
         let ssh_handle_close = session.handle();
@@ -359,8 +359,13 @@ impl russh::server::Handler for SshSession {
                 return;
             }
 
-            let initial = policy.initial_mode();
-            let mut sess = session::Session::new(io, state, maker, app_modes, initial);
+            let mut sess = session::Session::new(
+                io,
+                state,
+                maker,
+                app_modes,
+                session::mode::Next::from(initial),
+            );
             let _ = sess.run().await;
             sess.state.close(&sessions_for_close);
 
@@ -469,7 +474,7 @@ mod tests {
             maker: ts.maker(),
             app_modes: ts.app_modes(),
             auth: auth_svc,
-            session_policy: crate::apps::session::mode::SessionPolicy::default(),
+            initial: crate::apps::session::mode::Initial::default(),
             messages: ts.messages.clone(),
             node_id_str: "N7LEM".to_string(),
             state: None,

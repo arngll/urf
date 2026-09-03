@@ -237,7 +237,7 @@ async fn main() -> anyhow::Result<()> {
             addr,
             auth: auth.clone(),
             tls: tls_state.clone(),
-            session_policy: Default::default(),
+            initial: Default::default(),
         };
         spawn_server!(
             format!("Telnet server on {addr}"),

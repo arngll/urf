@@ -92,19 +92,19 @@ pub struct SpawnCommand {
     pub args: Vec<String>,
 }
 
-// ── SessionPolicy ────────────────────────────────────────────────
+// ── Initial ──────────────────────────────────────────────────────
 
 /// Configuration-level initial mode selection.
 ///
 /// Determines which mode a session starts in based on port or server
 /// configuration.  Unlike [`Next`], which captures all runtime mode
 /// transitions including ephemeral modes like [`Gateway`](Next::Gateway),
-/// `SessionPolicy` is restricted to the static choices available at
-/// the configuration level.
+/// `Initial` is restricted to the static choices available at the
+/// configuration level.
 ///
 /// Defaults to [`Interactive`](Self::Interactive) (Node mode).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum SessionPolicy {
+pub enum Initial {
     /// Interactive command session — starts in Node mode.
     #[default]
     Interactive,
@@ -116,14 +116,13 @@ pub enum SessionPolicy {
     Abtp,
 }
 
-impl SessionPolicy {
-    /// Convert this policy to the corresponding initial [`Next`] variant.
-    pub fn initial_mode(self) -> Next {
-        match self {
-            Self::Interactive => Next::Node,
-            Self::Bbs => Next::Bbs,
-            Self::FbbRelay => Next::FbbRelay,
-            Self::Abtp => Next::Abtp,
+impl From<Initial> for Next {
+    fn from(initial: Initial) -> Self {
+        match initial {
+            Initial::Interactive => Self::Node,
+            Initial::Bbs => Self::Bbs,
+            Initial::FbbRelay => Self::FbbRelay,
+            Initial::Abtp => Self::Abtp,
         }
     }
 }
@@ -623,31 +622,31 @@ mod tests {
         assert_eq!(Next::Abtp.kind(), None);
     }
 
-    // ── SessionPolicy tests ──────────────────────────────────────
+    // ── Initial tests ────────────────────────────────────────────
 
     #[test]
-    fn session_policy_default_is_interactive() {
-        assert_eq!(SessionPolicy::default(), SessionPolicy::Interactive);
+    fn initial_default_is_interactive() {
+        assert_eq!(Initial::default(), Initial::Interactive);
     }
 
     #[test]
-    fn session_policy_interactive_maps_to_node() {
-        assert_eq!(SessionPolicy::Interactive.initial_mode(), Next::Node);
+    fn initial_interactive_maps_to_node() {
+        assert_eq!(Next::from(Initial::Interactive), Next::Node);
     }
 
     #[test]
-    fn session_policy_bbs_maps_to_bbs() {
-        assert_eq!(SessionPolicy::Bbs.initial_mode(), Next::Bbs);
+    fn initial_bbs_maps_to_bbs() {
+        assert_eq!(Next::from(Initial::Bbs), Next::Bbs);
     }
 
     #[test]
-    fn session_policy_fbb_relay_maps_to_fbb_relay() {
-        assert_eq!(SessionPolicy::FbbRelay.initial_mode(), Next::FbbRelay);
+    fn initial_fbb_relay_maps_to_fbb_relay() {
+        assert_eq!(Next::from(Initial::FbbRelay), Next::FbbRelay);
     }
 
     #[test]
-    fn session_policy_abtp_maps_to_abtp() {
-        assert_eq!(SessionPolicy::Abtp.initial_mode(), Next::Abtp);
+    fn initial_abtp_maps_to_abtp() {
+        assert_eq!(Next::from(Initial::Abtp), Next::Abtp);
     }
 
     // ── AppModes tests ──────────────────────────────────────────
