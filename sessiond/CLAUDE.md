@@ -98,8 +98,10 @@ before committing.  If the change touches behavior governed by a
 
 ## Project identity
 
-`usrv`, the standalone session server extracted from `ubpq-rs`
-(itself descended from `linbpq`, G8BPQ).  Reference trees:
+`usrv`, the packet-radio session daemon, and `noded`, the
+node/BBS/mail application — two binaries over one library, extracted
+from `ubpq-rs` (itself descended from `linbpq`, G8BPQ) and split per
+`docs/design/session-daemon.md`.  Reference trees:
 `/home/cross/projects/ubpq` (read-only archive of the source code),
 `/home/cross/projects/ukza` (the protocol engine usrv will speak
 gRPC to).  Reference C source:

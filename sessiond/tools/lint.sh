@@ -3,9 +3,9 @@
 # Lighter than verify-build.sh (no tests). Use for lint-only iteration.
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
-cargo fmt
-cargo clippy --fix --allow-dirty --all-targets >/dev/null 2>&1
-cargo clippy -q --all-targets --message-format=json 2>/dev/null | jq -s '
+cargo fmt --all
+cargo clippy --fix --allow-dirty --workspace --all-targets >/dev/null 2>&1
+cargo clippy -q --workspace --all-targets --message-format=json 2>/dev/null | jq -s '
   [.[] | select(.reason == "compiler-message") | .message
       | select(.level == "warning" or .level == "error")
       | (.spans[] | select(.is_primary)) as $primary

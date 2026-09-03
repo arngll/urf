@@ -6,11 +6,11 @@ cd "$(git rev-parse --show-toplevel)" || exit 1
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 
-cargo fmt
-cargo clippy --fix --allow-dirty --all-targets >/dev/null 2>&1
+cargo fmt --all
+cargo clippy --fix --allow-dirty --workspace --all-targets >/dev/null 2>&1
 
 {
-  cargo clippy -q --all-targets --message-format=json 2>/dev/null
+  cargo clippy -q --workspace --all-targets --message-format=json 2>/dev/null
   cargo nextest run --workspace --message-format libtest-json-plus 2>/dev/null
 } | jq -s '
   { clippy: ([.[] | select(.reason == "compiler-message") | .message
@@ -29,5 +29,6 @@ cargo clippy --fix --allow-dirty --all-targets >/dev/null 2>&1
       ignored:  [.[] | select(.type == "test" and .event == "ignored")] | length,
       failures: [.[] | select(.type == "test" and .event == "failed")
                       | {name, exec_time, stdout}]}
-  } | .blocked = ((.clippy | length) > 0 or .tests.failed > 0)
+  } | .blocked = ((.clippy | length) > 0 or .tests.failed > 0
+      or (.tests.passed + .tests.failed) == 0)
     | ., if .blocked then "" | halt_error(2) else empty end'

@@ -317,7 +317,7 @@ pub struct AgwServiceConfig {
 
 ## Routing
 
-`SessionPolicy::route_session` receives `IncomingSessionInfo` which
+`core::session::Router::route` receives `core::session::Info` which
 carries the destination address (callsign, NET/ROM alias, etc.).
 
 For built-in services (mail, chat), routing is determined by
@@ -346,7 +346,7 @@ station refuses to start.
 - **config-isomorphism.md**: This extends the isomorphism principle
   to a deeper level — the config hierarchy mirrors the service
   hierarchy, not just "presence means enabled."
-- **ubpq-6pe** (session architecture): `SessionPolicy` gains
+- **ubpq-6pe** (session architecture): the session router gains
   config-driven routing, subsuming the current hard-coded
   AGW-or-radio dispatch.
 - **ubpq-49s** (internet services): FTP, SFTP, IMAP4 would be

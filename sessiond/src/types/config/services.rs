@@ -234,24 +234,7 @@ pub struct ServicesConfig {
     pub spawn: Vec<SpawnServiceConfig>,
 }
 
-/// Sentinel value for code that needs a `ServicesConfig` reference but
-/// no services are configured.  All fields are `None`/empty.
-static EMPTY_SERVICES: ServicesConfig = ServicesConfig {
-    telnet: None,
-    ssh: None,
-    http: None,
-    finger: None,
-    mail: None,
-    chat: None,
-    spawn: Vec::new(),
-};
-
 impl ServicesConfig {
-    /// Return a reference to the empty sentinel (no services configured).
-    pub fn empty() -> &'static Self {
-        &EMPTY_SERVICES
-    }
-
     /// Default services for a new station: telnet, SSH, and HTTP enabled.
     pub fn station_defaults() -> Self {
         Self {

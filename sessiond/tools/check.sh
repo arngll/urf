@@ -3,7 +3,7 @@
 # Exit 0 = clean, exit 2 = errors/warnings.
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
-cargo check -q --all-targets --message-format=json 2>/dev/null | jq -s '
+cargo check -q --workspace --all-targets --message-format=json 2>/dev/null | jq -s '
   [.[] | select(.reason == "compiler-message") | .message
       | select(.level == "warning" or .level == "error")
       | (.spans[] | select(.is_primary)) as $primary

@@ -31,7 +31,7 @@ Like FBB forwarding, ABTP has two entry paths:
 - **SID detection** — BBS mode detects an ABTP handshake token in the
   first line from a connecting station, transitions via
   `Next::Abtp`.
-- **Dedicated TCP port** — `SessionPolicy::Abtp` starts directly in
+- **Dedicated TCP port** — `mode::Initial::Abtp` starts directly in
   ABTP mode.
 - **Node command** — `ABTP` command from node mode.
 
@@ -81,7 +81,7 @@ key) is used for development.
 
 ## Implementation Order
 
-1. Add `Next::Abtp` variant, `SessionPolicy::Abtp`, maker factory.
+1. Add `Next::Abtp` variant, `mode::Initial::Abtp`, maker factory.
 2. Create `AbtpMode` skeleton (raw mode, PSK, basic send/receive loop).
 3. Wire inbound message delivery (receive transfer → ForwardHandle).
 4. Wire outbound message sending (build TX queue → send transfers).

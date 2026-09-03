@@ -10,9 +10,56 @@
 //! sections — those belong in noded.kdl.  The application half of
 //! the boot test lives in the noded package.
 
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+
+/// A spawned child that is killed on drop, so a failing assertion
+/// never leaks a live process.
+struct ChildGuard(Option<Child>);
+
+impl ChildGuard {
+    fn id(&self) -> u32 {
+        self.0.as_ref().expect("child present").id()
+    }
+
+    fn try_wait(&mut self) -> Option<std::process::ExitStatus> {
+        self.0.as_mut().expect("child present").try_wait().expect("try_wait")
+    }
+
+    fn take_stdout(&mut self) -> std::process::ChildStdout {
+        self.0.as_mut().expect("child present").stdout.take().expect("stdout piped")
+    }
+
+    /// Wait for exit, collecting output; kills the child on timeout.
+    fn wait_exit(mut self, timeout: Duration) -> std::process::Output {
+        let mut child = self.0.take().expect("child present");
+        let deadline = Instant::now() + timeout;
+        loop {
+            match child.try_wait().expect("try_wait") {
+                Some(_) => return child.wait_with_output().expect("collect output"),
+                None if Instant::now() >= deadline => {
+                    child.kill().ok();
+                    let out = child.wait_with_output().expect("collect output");
+                    panic!(
+                        "process did not exit within {timeout:?}; stderr: {}",
+                        String::from_utf8_lossy(&out.stderr)
+                    );
+                }
+                None => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            child.kill().ok();
+            child.wait().ok();
+        }
+    }
+}
 
 fn write_config(dir: &std::path::Path, contents: &str) -> std::path::PathBuf {
     let path = dir.join("usrv.kdl");
@@ -20,43 +67,60 @@ fn write_config(dir: &std::path::Path, contents: &str) -> std::path::PathBuf {
     path
 }
 
-fn spawn_usrv(config: &std::path::Path) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_usrv"))
-        .arg(config)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn usrv")
+fn spawn_usrv(config: &std::path::Path) -> ChildGuard {
+    ChildGuard(Some(
+        Command::new(env!("CARGO_BIN_EXE_usrv"))
+            .arg(config)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn usrv"),
+    ))
 }
 
-fn sigterm(child: &Child) {
+fn sigterm(child: &ChildGuard) {
     let status =
         Command::new("kill").args(["-TERM", &child.id().to_string()]).status().expect("run kill");
     assert!(status.success(), "kill -TERM failed");
 }
 
-fn wait_exit(mut child: Child, timeout: Duration) -> std::process::Output {
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait().expect("try_wait") {
-            Some(_) => return child.wait_with_output().expect("collect output"),
-            None if Instant::now() >= deadline => {
-                child.kill().ok();
-                let out = child.wait_with_output().expect("collect output");
-                panic!(
-                    "process did not exit within {timeout:?}; stderr: {}",
-                    String::from_utf8_lossy(&out.stderr)
-                );
+/// Read the child's stdout until a line containing `needle` appears.
+///
+/// The reader runs on its own thread so the wait carries a timeout.
+fn wait_for_line(stdout: std::process::ChildStdout, needle: &'static str, timeout: Duration) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            match line {
+                Ok(line) => {
+                    let found = line.contains(needle);
+                    if tx.send(line).is_err() || found {
+                        return;
+                    }
+                }
+                Err(_) => return,
             }
-            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    });
+    let deadline = Instant::now() + timeout;
+    let mut seen = Vec::new();
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(remaining) {
+            Ok(line) => {
+                if line.contains(needle) {
+                    return;
+                }
+                seen.push(line);
+            }
+            Err(_) => panic!("'{needle}' not seen within {timeout:?}; stdout so far: {seen:#?}"),
         }
     }
 }
 
-/// The daemon boots from a daemon-only config, stays up, and exits
-/// cleanly on SIGTERM.
+/// The daemon boots from a daemon-only config, reports readiness,
+/// and exits cleanly on SIGTERM.
 #[test]
-#[ignore = "phase 2: usrv becomes the daemon (usrv-h6i.3)"]
 fn daemon_boots_and_shuts_down_cleanly() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
@@ -69,11 +133,11 @@ identity {
     );
 
     let mut child = spawn_usrv(&config);
-    std::thread::sleep(Duration::from_millis(800));
-    assert!(child.try_wait().unwrap().is_none(), "daemon exited prematurely");
+    wait_for_line(child.take_stdout(), "usrv daemon up", Duration::from_secs(10));
+    assert!(child.try_wait().is_none(), "daemon exited after reporting up");
 
     sigterm(&child);
-    let output = wait_exit(child, Duration::from_secs(5));
+    let output = child.wait_exit(Duration::from_secs(5));
     assert!(
         output.status.success(),
         "daemon exit status: {:?}; stderr: {}",
@@ -82,9 +146,9 @@ identity {
     );
 }
 
-/// The daemon rejects a config carrying application sections.
+/// The daemon rejects a config carrying application sections, naming
+/// them.
 #[test]
-#[ignore = "phase 2: usrv becomes the daemon (usrv-h6i.3)"]
 fn daemon_rejects_application_config() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
@@ -102,8 +166,37 @@ services {
     );
 
     let child = spawn_usrv(&config);
-    let output = wait_exit(child, Duration::from_secs(5));
+    let output = child.wait_exit(Duration::from_secs(5));
     assert!(!output.status.success(), "daemon must reject application sections");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("telnet"), "error names the offending section, got: {stderr}");
+    assert!(
+        stderr.contains("configures application sections") && stderr.contains("telnet"),
+        "error names the offending section, got: {stderr}"
+    );
+}
+
+/// The daemon rejects spawn services: nothing consumes them until
+/// phase 4.
+#[test]
+fn daemon_rejects_spawn_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(
+        dir.path(),
+        r#"
+identity {
+    node_id "N7LEM"
+}
+services {
+    spawn "ECHO" {
+        command "/bin/true"
+    }
+}
+"#,
+    );
+
+    let child = spawn_usrv(&config);
+    let output = child.wait_exit(Duration::from_secs(5));
+    assert!(!output.status.success(), "daemon must reject spawn services");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("spawn services"), "error names spawn services, got: {stderr}");
 }

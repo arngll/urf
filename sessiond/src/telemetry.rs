@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The ubpq-rs authors
 // Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
-//! Telemetry initialization for the usrv session server.
+//! Telemetry initialization, shared by the usrv and noded binaries.
 //!
 //! Sets up a [`tracing`] subscriber pipeline that replaces `env_logger`.
 //! A [`tracing_log::LogTracer`] bridges existing `log` macro call sites
@@ -25,6 +25,7 @@
 //! The returned [`TelemetryGuard`] performs RAII shutdown of the
 //! OpenTelemetry providers when dropped.
 
+use crate::types::config::TelemetryConfig;
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry_otlp::WithExportConfig as _;
 use opentelemetry_sdk::logs::SdkLoggerProvider;
@@ -32,7 +33,6 @@ use opentelemetry_sdk::trace::SdkTracerProvider;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
-use usrv::types::config::TelemetryConfig;
 
 /// RAII guard that shuts down OpenTelemetry providers on drop.
 ///

@@ -101,3 +101,14 @@ configuration belongs to ukza's own KDL.
 Every stage lands as jj commits with the workspace compiling and its
 tests passing.  Renames are mechanical: `ubpq-*` → `usrv-*` crate
 names, `ubpq_*` → `usrv_*` in code.
+
+## Update: two binaries (2026-09-03)
+
+Session-daemon phase 2 ([session-daemon](session-daemon.md))
+superseded the single-binary shape: the repository is now a
+workspace whose library backs two binaries — `usrv`, the session
+daemon, and `noded`, the application.  The single-crate module map
+above still describes the library.  "the seam" in the diagram
+caption is the `Connector`/`Adapter` interface in
+`usrv::core::transport` and `usrv::protocol::transport`;
+`apps/session_policy` is now `apps/session_router`.

@@ -434,7 +434,7 @@ impl Default for IdentityConfig {
 // ---------------------------------------------------------------------------
 
 /// Beacon and identification message configuration.
-#[derive(Debug, Clone, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
 #[serde(default)]
 pub struct BeaconConfig {
@@ -539,7 +539,7 @@ impl Default for TelemetryConfig {
 // ---------------------------------------------------------------------------
 
 /// Security and authentication configuration.
-#[derive(Debug, Clone, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
 #[serde(default)]
 pub struct SecurityConfig {
@@ -896,7 +896,7 @@ impl Default for AutofwdConfig {
 // ---------------------------------------------------------------------------
 
 /// Station location and map configuration.
-#[derive(Debug, Clone, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
 #[serde(default)]
 pub struct LocationConfig {
@@ -1120,8 +1120,13 @@ pub struct StationConfig {
     /// Beacon and identification messages.
     #[builder(default)]
     pub beacons: BeaconConfig,
-    /// All services offered by this station (`None` = no services).
-    #[builder(default = "Some(services::ServicesConfig::station_defaults())")]
+    /// All services offered by this station.
+    ///
+    /// `None` means the configuration named no services; the binary
+    /// decides what that means (noded applies
+    /// [`services::ServicesConfig::station_defaults`]; the usrv
+    /// daemon rejects configured services).
+    #[builder(default)]
     pub services: Option<services::ServicesConfig>,
     /// Relay port configuration (`None` = disabled).
     #[builder(default)]
@@ -1202,13 +1207,25 @@ mod tests {
     fn default_station_config_has_sensible_values() {
         let sc = StationConfig::default();
         assert!(sc.identity.node_id.is_none());
-        assert_eq!(sc.services.as_ref().unwrap().telnet.as_ref().unwrap().tcp[0].addr.port(), 8010);
-        assert!(sc.services.as_ref().unwrap().chat.is_none());
+        // A config that names no services stays honest: the binary
+        // decides what "no services" means (noded applies the
+        // station defaults; the daemon requires the absence).
+        assert!(sc.services.is_none());
         assert!(sc.telemetry.otlp_endpoint.is_none());
         assert!(sc.security.sysop_password.is_empty(), "default sysop_password should be empty");
         assert_eq!(sc.storage.sqlite_data_dir, "./data");
         assert_eq!(sc.aprs.dest, "APBPQR");
         assert!(sc.mail.is_none());
+    }
+
+    #[test]
+    fn station_defaults_serve_telnet_ssh_http() {
+        let svc = services::ServicesConfig::station_defaults();
+        assert_eq!(svc.telnet.as_ref().unwrap().tcp[0].addr.port(), 8010);
+        assert_eq!(svc.ssh.as_ref().unwrap().tcp[0].addr.port(), 8022);
+        assert_eq!(svc.http.as_ref().unwrap().tcp[0].addr.port(), 8080);
+        assert!(svc.chat.is_none());
+        assert!(svc.mail.is_none());
     }
 
     #[test]
