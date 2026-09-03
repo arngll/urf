@@ -1593,4 +1593,121 @@ mail {
         assert!(mail.autofwd.enabled);
         assert_eq!(mail.autofwd.reselect_interval_secs, 7200);
     }
+
+    // ── Strict parsing (usrv-1ny.1) ──────────────────────────────
+    //
+    // Design: [config-schema](/docs/design/config-schema.md).
+    // The parser is the schema: a node the parser never asks about
+    // is an error naming the key, its section, and the nearest
+    // known key.
+
+    #[test]
+    #[ignore = "strict parsing lands with usrv-1ny.1"]
+    fn unknown_key_in_section_is_an_error() {
+        let doc: KdlDocument = r#"
+identity {
+    node_idd "N7LEM"
+}
+"#
+        .parse()
+        .unwrap();
+        let err = parse_station_config(&doc).unwrap_err().to_string();
+        assert!(err.contains(r#"unknown key "node_idd" in identity"#), "got: {err}");
+        assert!(err.contains(r#"did you mean "node_id""#), "got: {err}");
+    }
+
+    #[test]
+    #[ignore = "strict parsing lands with usrv-1ny.1"]
+    fn unknown_top_level_section_is_an_error() {
+        let doc: KdlDocument = r#"
+identity {
+    node_id "N7LEM"
+}
+telemetryy {
+    log_filter "debug"
+}
+"#
+        .parse()
+        .unwrap();
+        let err = parse_station_config(&doc).unwrap_err().to_string();
+        assert!(err.contains(r#"unknown key "telemetryy" at the top level"#), "got: {err}");
+        assert!(err.contains(r#"did you mean "telemetry""#), "got: {err}");
+    }
+
+    #[test]
+    #[ignore = "strict parsing lands with usrv-1ny.1"]
+    fn scalar_key_with_block_is_an_error() {
+        let doc: KdlDocument = r#"
+identity {
+    node_id "N7LEM" {
+        surprise 1
+    }
+}
+"#
+        .parse()
+        .unwrap();
+        let err = parse_station_config(&doc).unwrap_err().to_string();
+        assert!(err.contains(r#"unknown key "surprise" in identity > node_id"#), "got: {err}");
+    }
+
+    #[test]
+    #[ignore = "strict parsing lands with usrv-1ny.1"]
+    fn all_unknown_keys_are_reported_together() {
+        let doc: KdlDocument = r#"
+identity {
+    node_idd "N7LEM"
+}
+telemetryy {
+    log_filter "debug"
+}
+"#
+        .parse()
+        .unwrap();
+        let err = parse_station_config(&doc).unwrap_err().to_string();
+        assert!(err.contains(r#"unknown key "node_idd""#), "got: {err}");
+        assert!(err.contains(r#"unknown key "telemetryy""#), "got: {err}");
+    }
+
+    #[test]
+    #[ignore = "strict parsing lands with usrv-1ny.1"]
+    fn legacy_application_block_still_parses() {
+        let doc: KdlDocument = r#"
+identity {
+    node_id "N7LEM"
+}
+services {
+    application "WX" {
+        command "/usr/local/bin/wx"
+    }
+}
+"#
+        .parse()
+        .unwrap();
+        let sc = parse_station_config(&doc).expect("legacy application block stays valid");
+        let spawn = &sc.services.as_ref().unwrap().spawn;
+        assert_eq!(spawn.len(), 1);
+        assert_eq!(spawn[0].name, "WX");
+    }
+
+    #[test]
+    #[ignore = "strict parsing lands with usrv-1ny.1"]
+    fn dash_list_items_are_not_unknown_keys() {
+        let doc: KdlDocument = r#"
+identity {
+    node_id "N7LEM"
+}
+mail {
+    sysop_calls {
+        - "N7LEM"
+        - "VK2DOT"
+    }
+}
+"#
+        .parse()
+        .unwrap();
+        let sc = parse_station_config(&doc).expect("dash lists stay valid");
+        let calls: Vec<String> =
+            sc.mail.as_ref().unwrap().sysop_calls.iter().map(|c| c.to_string()).collect();
+        assert_eq!(calls, vec!["N7LEM", "VK2DOT"]);
+    }
 }
