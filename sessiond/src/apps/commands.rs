@@ -9,7 +9,6 @@
 //! invoke these directly; the transport layer handles presentation
 //! (text formatting, HTML rendering).
 
-use crate::types::config::StationConfig;
 use crate::types::port;
 use crate::types::station;
 use jiff::SignedDuration;
@@ -380,13 +379,13 @@ pub fn cmd_linked(sessions: &SessionsView) -> Vec<LinkedEntry> {
 }
 
 /// Returns the node-global CTEXT.
-pub fn cmd_ctext(cfg: &StationConfig) -> NodeCtext {
+pub fn cmd_ctext(cfg: &station::Config) -> NodeCtext {
     let ctext = if cfg.beacons.ctext.is_empty() { None } else { Some(cfg.beacons.ctext.clone()) };
     NodeCtext { ctext }
 }
 
 /// FWDSTAT command — returns HADR forwarding statistics.
-pub fn cmd_fwdstat(cfg: &StationConfig, hadr: &crate::store::hadr::Handle) -> FwdStatData {
+pub fn cmd_fwdstat(cfg: &station::Config, hadr: &crate::store::hadr::Handle) -> FwdStatData {
     let mut destinations = hadr.destinations().unwrap_or_else(|e| {
         log::error!("HADR destinations error: {e}");
         Vec::new()

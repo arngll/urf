@@ -8,7 +8,7 @@
 //!
 //! - [`station`] — Station identifiers: [`station::Callsign`], [`station::Ssid`],
 //!   [`station::Id`] (identity).
-//! - [`config`] — Configuration data types (`StationConfig` and sub-configs).
+//! - [`config`] — Configuration data types (`station::Config` and sub-configs).
 //! - [`netrom`] — Surviving NET/ROM types (route [`netrom::routing::Quality`]).
 //! - [`port`] — Validated port numbers ([`port::Num`]).
 //! - [`keys`] — SlotMap arena keys ([`keys::SessionKey`]).

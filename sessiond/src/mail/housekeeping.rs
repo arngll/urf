@@ -101,7 +101,7 @@ impl HousekeepingConfig {
     /// Build housekeeping configuration from station config.
     ///
     /// Returns `None` if `mail` is `None` (BBS disabled).
-    pub fn from_station_config(config: &crate::types::config::StationConfig) -> Option<Self> {
+    pub fn from_station_config(config: &crate::types::station::Config) -> Option<Self> {
         let m = config.mail.as_ref()?;
         let mut hk = Self::simple(
             SignedDuration::from_hours(24 * m.personal_lifetime_days as i64),

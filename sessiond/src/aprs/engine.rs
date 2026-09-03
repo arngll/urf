@@ -95,7 +95,7 @@ impl Engine {
     /// Initialize the APRS engine from station config.
     ///
     /// Returns `None` if APRS is not configured (no APRS identity set).
-    pub fn from_station_config(config: &crate::types::config::StationConfig) -> Option<Self> {
+    pub fn from_station_config(config: &crate::types::station::Config) -> Option<Self> {
         let a = &config.aprs;
         let aprs_id = a.id.as_ref()?;
         let aprs_call = aprs_id.to_string();

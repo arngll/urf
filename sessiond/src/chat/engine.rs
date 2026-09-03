@@ -18,12 +18,12 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
-use crate::types::station;
 use tokio::sync::mpsc;
 
 use crate::chat::message::{Message, MessageBody, Topic};
 use crate::chat::protocol::{self, Frame, FrameType, LinkMessage};
 use crate::chat::types::*;
+use crate::types::station;
 
 /// Version string sent in keepalives and link handshakes.
 const VERSION: &str = "ubpq";
@@ -66,7 +66,7 @@ pub struct Config {
 impl Config {
     /// Build from station config and node identity.
     pub fn from_station_config(
-        config: &crate::types::config::StationConfig,
+        config: &crate::types::station::Config,
         my_id: &station::Id,
     ) -> Self {
         let chat_cfg = config.services.as_ref().and_then(|s| s.chat.as_ref());

@@ -38,7 +38,6 @@ use std::sync::Arc;
 use crate::core::monitor::{MonitorFrame, MonitorLog};
 use crate::core::sessions::{Origin, SessionEvent, SessionRecord, Sessions};
 use crate::core::transport::{ConnectError, Connector};
-use crate::types::config::StationConfig;
 use crate::types::station;
 use bytes::Bytes;
 use jiff::Timestamp;
@@ -299,7 +298,7 @@ impl<I: Io> AppModes<I> {
 pub struct StationView {
     pub my_id: station::Id,
     pub my_alias: String,
-    pub config: &'static StationConfig,
+    pub config: &'static station::Config,
     pub monitor_log: MonitorLog,
     pub started_at: Timestamp,
 }

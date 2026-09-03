@@ -24,7 +24,7 @@ pub mod wp;
 
 pub use error::StoreError;
 
-use crate::types::config::StationConfig;
+use crate::types::station;
 use jiff::Timestamp;
 
 /// Open all station-level data stores.
@@ -33,7 +33,7 @@ use jiff::Timestamp;
 /// consumers directly.  Each handle wraps a channel sender to a
 /// [`actor::DbActor`] thread.
 pub fn open_stores(
-    config: &StationConfig,
+    config: &station::Config,
 ) -> Result<(profile::Handle, wp::Handle, hadr::Handle, mheard::Handle, message::Handle), StoreError>
 {
     let sqlite_dir = std::path::PathBuf::from(&config.storage.sqlite_data_dir);

@@ -5,9 +5,9 @@
 //! KDL configuration support for the ubpq packet node.
 //!
 //! [`parse_kdl_station_config`] is the primary entry point, parsing a KDL
-//! string directly into a [`StationConfig`] without a JSON intermediary.
+//! string directly into a [`station::Config`] without a JSON intermediary.
 //!
-//! [`write_kdl_station_config`] serialises a [`StationConfig`] back to KDL
+//! [`write_kdl_station_config`] serialises a [`station::Config`] back to KDL
 //! directly from typed fields — no serde, no JSON intermediary.
 //!
 //! For parsing legacy BPQ32-style `.cfg` files, see the `ubpq-migrate-cfg`
@@ -16,7 +16,8 @@
 mod kdl_parse;
 pub mod schema;
 
-use crate::types::config::{ConfigBuildError, StationConfig};
+use crate::types::config::ConfigBuildError;
+use crate::types::station;
 use kdl::KdlDocument;
 use thiserror::Error;
 
@@ -40,7 +41,7 @@ pub enum ConfigError {
 ///
 /// Parses KDL directly without a `serde_json::Value` intermediary.
 /// Call [`ParsedConfig::finalize`] to inject runtime-derived paths
-/// and produce the immutable [`StationConfig`].
+/// and produce the immutable [`station::Config`].
 pub fn parse_kdl_station_config(input: &str) -> Result<ParsedConfig, ConfigError> {
     let doc: KdlDocument = input.parse().map_err(|e: kdl::KdlError| ConfigError::Parse {
         line: 0,
@@ -56,13 +57,13 @@ pub fn parse_kdl_station_config(input: &str) -> Result<ParsedConfig, ConfigError
 ///
 /// Produced by [`parse_kdl_station_config`].  Call [`finalize`](Self::finalize)
 /// with the config file path to inject `config_file_path`, derive `data_dir`,
-/// and propagate it to port configs — then get back a `Box<StationConfig>`.
-pub struct ParsedConfig(StationConfig);
+/// and propagate it to port configs — then get back a `Box<station::Config>`.
+pub struct ParsedConfig(station::Config);
 
 impl ParsedConfig {
     /// Finalize the config: inject the config file path, derive `data_dir`
     /// from it, propagate to port configs, and return an immutable boxed config.
-    pub fn finalize(mut self, config_path: &std::path::Path) -> Box<StationConfig> {
+    pub fn finalize(mut self, config_path: &std::path::Path) -> Box<station::Config> {
         let abs = config_path.canonicalize().unwrap_or_else(|_| config_path.to_path_buf());
         self.0.storage.config_file_path = abs.to_string_lossy().into_owned();
         self.0.storage.data_dir =
@@ -72,7 +73,7 @@ impl ParsedConfig {
 
     /// Access the inner config without finalization (for tests and tools
     /// that don't need path injection).
-    pub fn into_config(self) -> StationConfig {
+    pub fn into_config(self) -> station::Config {
         self.0
     }
 }
@@ -81,7 +82,7 @@ impl ParsedConfig {
 mod tests {
     use super::*;
 
-    /// Parse a hierarchical KDL config string into StationConfig.
+    /// Parse a hierarchical KDL config string into station::Config.
     #[test]
     fn parse_hierarchical_kdl_station_config() {
         let kdl = r#"

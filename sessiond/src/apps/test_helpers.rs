@@ -13,7 +13,6 @@ use crate::core::monitor::MonitorLog;
 use crate::core::sessions::Sessions;
 use crate::core::transport::{Connector, Unattached};
 use crate::test_util::test_config;
-use crate::types::config::StationConfig;
 use crate::types::station;
 
 /// Create an in-memory MHeard store handle for tests.
@@ -21,8 +20,8 @@ pub fn make_mheard() -> crate::store::mheard::Handle {
     crate::store::mheard::Handle::open(std::path::Path::new(":memory:")).expect("open test mheard")
 }
 
-/// Leak a `StationConfig` for test use (`&'static`).
-fn leak_config(config: StationConfig) -> &'static StationConfig {
+/// Leak a `station::Config` for test use (`&'static`).
+fn leak_config(config: station::Config) -> &'static station::Config {
     Box::leak(Box::new(config))
 }
 
@@ -37,7 +36,7 @@ pub struct TestStation {
     /// Node alias.
     pub my_alias: String,
     /// Node configuration.
-    pub config: &'static StationConfig,
+    pub config: &'static station::Config,
     /// Monitor log ring buffer.
     pub monitor_log: MonitorLog,
     /// Timestamp when the station was started.
@@ -64,7 +63,7 @@ pub fn spawn_station() -> (TestStation, CancellationToken) {
 }
 
 /// Create a [`TestStation`] from a custom configuration.
-pub fn spawn_station_with_config(config: StationConfig) -> (TestStation, CancellationToken) {
+pub fn spawn_station_with_config(config: station::Config) -> (TestStation, CancellationToken) {
     let config = leak_config(config);
     let (profiles, wp, hadr, mheard, messages) =
         crate::store::open_stores(config).expect("open test stores");

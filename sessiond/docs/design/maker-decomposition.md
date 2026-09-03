@@ -30,7 +30,7 @@ HttpState reuses the same sub-structs.
 pub struct StationView {
     pub my_id: station::Id,
     pub my_alias: String,
-    pub config: &'static StationConfig,
+    pub config: &'static station::Config,
     pub ports: Ports,
     pub port_counters: Arc<PortCounterTable>,
     pub ip_stats: Arc<Mutex<IpStats>>,

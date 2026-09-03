@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The ubpq-rs authors
 
-//! Parses a [`KdlDocument`] into a [`StationConfig`].
+//! Parses a [`KdlDocument`] into a [`station::Config`].
 //!
 //! Each config section is handled by a dedicated struct and
 //! corresponding parse function, that builds up that section's
@@ -26,8 +26,8 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 use crate::types::config;
 use crate::types::config::{
     AprsPathAlias, ChatLinkConfig, FbbFilterConfig, ForwardRemoteConfig, GpsSourceConfig,
-    IspConfig, LifetimeOverride, MailConfig, MqttConfig, Passcode, RelayConfig, StationConfig,
-    TncEmuPortConfig, UpnpMapping,
+    IspConfig, LifetimeOverride, MailConfig, MqttConfig, Passcode, RelayConfig, TncEmuPortConfig,
+    UpnpMapping,
 };
 use crate::types::station;
 
@@ -1103,15 +1103,15 @@ fn parse_string_map(doc: &KdlDocument) -> HashMap<String, String> {
 }
 
 // ---------------------------------------------------------------------------
-// Top-level StationConfig parser
+// Top-level station::Config parser
 // ---------------------------------------------------------------------------
 
-/// Parse a [`KdlDocument`] directly into a [`StationConfig`].
+/// Parse a [`KdlDocument`] directly into a [`station::Config`].
 ///
 /// This is the main entry point for the direct KDL parser, eliminating the
 /// `serde_json::Value` intermediary used by the legacy parser.
-pub fn parse_station_config(doc: &KdlDocument) -> Result<StationConfig, ConfigError> {
-    let mut b = config::StationConfigBuilder::default();
+pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, ConfigError> {
+    let mut b = station::ConfigBuilder::default();
 
     // Identity is built separately so APPLICATION blocks can augment it.
     let mut identity = if let Some(d) = kdl_children(doc, "identity") {
@@ -1634,12 +1634,12 @@ mail {
     use crate::config::parse_kdl_station_config;
 
     /// Parse through the auditing entry point.
-    fn parse(kdl: &str) -> Result<StationConfig, crate::config::ConfigError> {
+    fn parse(kdl: &str) -> Result<station::Config, crate::config::ConfigError> {
         parse_kdl_station_config(kdl).map(|c| c.into_config())
     }
 
     /// Parse, expecting the file to be accepted.
-    fn accept(kdl: &str) -> StationConfig {
+    fn accept(kdl: &str) -> station::Config {
         parse(kdl).unwrap_or_else(|e| panic!("config should be accepted: {e}"))
     }
 

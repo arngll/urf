@@ -17,7 +17,6 @@ use winnow::prelude::*;
 use crate::apps::command;
 use crate::apps::commands;
 use crate::core::sessions::SessionsView;
-use crate::types::config::StationConfig;
 use crate::types::station;
 use jiff::Timestamp;
 
@@ -38,7 +37,7 @@ use crate::apps::session::mode::Next;
 pub(crate) struct BaseParser {
     my_id: station::Id,
     my_alias: String,
-    config: &'static StationConfig,
+    config: &'static station::Config,
     monitor_log: crate::core::monitor::MonitorLog,
     started_at: Timestamp,
     sessions: SessionsView,
@@ -51,7 +50,7 @@ impl BaseParser {
     pub(crate) fn new(
         my_id: station::Id,
         my_alias: String,
-        config: &'static StationConfig,
+        config: &'static station::Config,
         monitor_log: crate::core::monitor::MonitorLog,
         started_at: Timestamp,
         sessions: SessionsView,

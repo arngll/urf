@@ -34,7 +34,7 @@ use usrv::apps::tls;
 use usrv::config::parse_kdl_station_config;
 use usrv::core::services::{chat, mail_timer};
 use usrv::core::transport::Unattached;
-use usrv::types::config::StationConfig;
+use usrv::types::station;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -43,7 +43,7 @@ async fn main() -> anyhow::Result<()> {
     let config_path = std::env::args().nth(1).unwrap_or_else(|| "noded.kdl".to_string());
     let config_content = std::fs::read_to_string(&config_path)
         .map_err(|e| anyhow::anyhow!("Failed to read config file '{config_path}': {e}"))?;
-    let sc: &'static StationConfig = Box::leak(
+    let sc: &'static station::Config = Box::leak(
         parse_kdl_station_config(&config_content)
             .map_err(|e| anyhow::anyhow!("Failed to parse config: {e}"))?
             .finalize(std::path::Path::new(&config_path)),

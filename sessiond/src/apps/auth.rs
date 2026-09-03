@@ -180,8 +180,8 @@ pub fn begin_srp_auth(user: &AppUser) -> Option<(crate::types::crypto::srp::Serv
     Some((session, &reg.salt))
 }
 
-impl From<&crate::types::config::StationConfig> for Config {
-    fn from(sc: &crate::types::config::StationConfig) -> Self {
+impl From<&crate::types::station::Config> for Config {
+    fn from(sc: &crate::types::station::Config) -> Self {
         use crate::types::crypto::srp;
 
         let node_id = sc.identity.node_id.as_ref().map_or(String::new(), |id| id.to_string());
@@ -496,6 +496,7 @@ impl AuthService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::station;
 
     fn make_config() -> Config {
         Config {
@@ -622,10 +623,9 @@ mod tests {
 
     #[test]
     fn config_from_station_config() {
-        use crate::types::config::StationConfig;
         use crate::types::station;
 
-        let mut sc = StationConfig::default();
+        let mut sc = station::Config::default();
         sc.identity.node_id = Some(station::Id::parse("N7LEM").unwrap());
         sc.security.sysop_password = "s3cret".into();
         sc.security.srp_enable_bbs = true;
@@ -649,9 +649,7 @@ mod tests {
 
     #[test]
     fn config_from_station_config_no_password() {
-        use crate::types::config::StationConfig;
-
-        let mut sc = StationConfig::default();
+        let mut sc = station::Config::default();
         sc.security.sysop_password = String::new();
 
         let auth = Config::from(&sc);
@@ -792,10 +790,9 @@ mod tests {
     #[test]
     fn seed_sysop_credentials_writes_to_store() {
         use crate::store::profile::Store as _;
-        use crate::types::config::StationConfig;
         use crate::types::station;
 
-        let mut sc = StationConfig::default();
+        let mut sc = station::Config::default();
         sc.identity.node_id = Some(station::Id::parse("N7LEM").unwrap());
         sc.security.sysop_password = "s3cret".into();
 

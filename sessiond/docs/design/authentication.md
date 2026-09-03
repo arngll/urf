@@ -115,7 +115,7 @@ Parse flow:
 3. Store `SrpRegistration { salt, verifier }` in the auth config
 4. The plaintext is dropped after parsing
 
-The `From<&StationConfig> for auth::Config` impl changes to produce
+The `From<&station::Config> for auth::Config` impl changes to produce
 `Credential::Srp(...)` instead of `Credential::Password(...)`.  On
 first startup, the sysop's SRP credentials are also written to the
 profile store.
@@ -194,7 +194,7 @@ pub enum AuthResult {
 - Tests: round-trip SRP credentials through store
 
 ### Phase 2: Config-time SRP registration
-- `From<&StationConfig>` produces `Credential::Srp` instead of
+- `From<&station::Config>` produces `Credential::Srp` instead of
   `Credential::Password`
 - On startup, write sysop SRP credentials to profile store
 - `authenticate()` function handles SRP verification

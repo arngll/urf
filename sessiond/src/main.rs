@@ -18,14 +18,15 @@ use std::sync::Arc;
 
 use usrv::config::parse_kdl_station_config;
 use usrv::core::transport::Unattached;
-use usrv::types::config::{BeaconConfig, LocationConfig, SecurityConfig, StationConfig};
+use usrv::types::config::{BeaconConfig, LocationConfig, SecurityConfig};
+use usrv::types::station;
 
 /// Error when the daemon's config carries application sections.
 ///
 /// Every section a binary does not consume is a configuration error,
 /// not a warning: silently ignoring it would leave the operator
 /// believing a service is running.
-fn reject_application_sections(sc: &StationConfig, config_path: &str) -> anyhow::Result<()> {
+fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyhow::Result<()> {
     // Spawn services (including legacy `application` blocks that
     // decompose into them) are consumed by nobody in phase 2; they
     // attach to the daemon in phase 4.
@@ -108,7 +109,7 @@ async fn main() -> anyhow::Result<()> {
     let config_path = std::env::args().nth(1).unwrap_or_else(|| "usrv.kdl".to_string());
     let config_content = std::fs::read_to_string(&config_path)
         .map_err(|e| anyhow::anyhow!("Failed to read config file '{config_path}': {e}"))?;
-    let sc: &'static StationConfig = Box::leak(
+    let sc: &'static station::Config = Box::leak(
         parse_kdl_station_config(&config_content)
             .map_err(|e| anyhow::anyhow!("Failed to parse config: {e}"))?
             .finalize(std::path::Path::new(&config_path)),

@@ -73,7 +73,7 @@ tools; revisit against usrv's config later).
 
 ## Config split
 
-`StationConfig` survives minus its protocol half: keep identity,
+`station::Config` survives minus its protocol half: keep identity,
 services (telnet/ssh/http/mail/chat/spawn), mail/autofwd/filters,
 security/tls, storage, logging/telemetry, isp, location, aprs, mqtt,
 tnc_emu.  Dropped: ports, ax25, netrom, transport(L4), routes,

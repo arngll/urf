@@ -11,7 +11,6 @@
 //! wrappers for node creation (`Station::new`, test stores, etc.) that
 //! live in crate-local `#[cfg(test)]` modules.
 
-use crate::types::config::StationConfig;
 use crate::types::station;
 
 /// Default test callsign.
@@ -22,15 +21,15 @@ pub fn test_call() -> station::Id {
     station::Id::parse(TEST_CALL).unwrap()
 }
 
-/// Build a minimal [`StationConfig`] with in-memory SQLite databases.
+/// Build a minimal [`station::Config`] with in-memory SQLite databases.
 ///
 /// SQLite stores use `:memory:` for speed and to avoid stray WAL
 /// files.  `mail_data_dir` retains its default (`./mail`) but nothing
 /// writes there when mail is disabled (the default).  Tests that
 /// exercise mail file I/O should set `mail_data_dir` to a
 /// `TempDir`-backed path.
-pub fn test_config() -> StationConfig {
-    let mut sc = StationConfig::default();
+pub fn test_config() -> station::Config {
+    let mut sc = station::Config::default();
     sc.identity.node_id = Some(test_call());
     sc.identity.node_alias = "TEST".to_string();
     sc.security.sysop_password = "testpass".to_string();
@@ -38,8 +37,8 @@ pub fn test_config() -> StationConfig {
     sc
 }
 
-/// Build a [`StationConfig`] with mail (BBS) enabled.
-pub fn test_config_with_bbs() -> StationConfig {
+/// Build a [`station::Config`] with mail (BBS) enabled.
+pub fn test_config_with_bbs() -> station::Config {
     let mut config = test_config();
     config.mail = Some(crate::types::config::MailConfig::default());
     config

@@ -30,7 +30,6 @@ use tokio::sync::broadcast;
 
 use crate::core::monitor::MonitorFrame;
 use crate::core::services::forward::ForwardHandle;
-use crate::types::config::StationConfig;
 
 use super::lex::{self, Token};
 use crate::apps::session::State;
@@ -297,7 +296,7 @@ enum UiState {
 /// commands dispatch through the stack.
 pub struct TextUi {
     /// Decomposed handles for sysop challenge/password and parser construction.
-    config: &'static StationConfig,
+    config: &'static station::Config,
     hadr: crate::store::hadr::Handle,
     monitor_tx: broadcast::Sender<MonitorFrame>,
     forward: Option<ForwardHandle>,
@@ -310,7 +309,7 @@ pub struct TextUi {
 impl TextUi {
     /// Create a new text UI with decomposed handles and a command stack.
     pub(crate) fn new(
-        config: &'static StationConfig,
+        config: &'static station::Config,
         hadr: crate::store::hadr::Handle,
         monitor_tx: broadcast::Sender<MonitorFrame>,
         forward: Option<ForwardHandle>,

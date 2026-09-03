@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The ubpq-rs authors
 // Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
+//! A station: its addressing, and its configuration.
 //!
 //! Two principal types model station addressing:
 //!
@@ -16,7 +17,15 @@
 use std::fmt;
 use std::ops::Deref;
 
+use derive_builder::Builder;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::types::config::{
+    self, AprsStationConfig, BeaconConfig, ConfigBuildError, IdentityConfig, IspConfig,
+    LocationConfig, LoggingConfig, MailConfig, MqttConfig, RelayConfig, SecurityConfig,
+    StorageConfig, TelemetryConfig, TlsConfig, TncEmuPortConfig, UpnpConfig, Wl2kConfig,
+};
 
 // ── Error ───────────────────────────────────────────────────────────
 
@@ -486,5 +495,158 @@ mod tests {
             }
 
         }
+    }
+}
+
+// ── Station configuration ────────────────────────────────────────
+
+/// Hierarchical station configuration.
+///
+/// The canonical configuration type for the ubpq node.  Parsed from KDL
+/// by the `ubpq-config` crate; the migration tool in `ubpq-migrate-cfg`
+/// converts legacy BPQ32 `.cfg` files into this structure.
+#[derive(Debug, Clone, Serialize, Deserialize, Builder)]
+#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
+#[serde(default)]
+pub struct Config {
+    /// Station identity.
+    #[builder(default)]
+    pub identity: IdentityConfig,
+    /// Beacon and identification messages.
+    #[builder(default)]
+    pub beacons: BeaconConfig,
+    /// All services offered by this station.
+    ///
+    /// `None` means the configuration named no services; the binary
+    /// decides what that means (noded applies
+    /// [`services::ServicesConfig::station_defaults`]; the usrv
+    /// daemon rejects configured services).
+    #[builder(default)]
+    pub services: Option<config::services::ServicesConfig>,
+    /// Relay port configuration (`None` = disabled).
+    #[builder(default)]
+    pub relay: Option<RelayConfig>,
+    /// OpenTelemetry and logging.
+    #[builder(default)]
+    pub telemetry: TelemetryConfig,
+    /// Security and authentication.
+    #[builder(default)]
+    pub security: SecurityConfig,
+    /// TLS certificate configuration.
+    #[builder(default)]
+    pub tls: TlsConfig,
+    /// Storage paths.
+    #[builder(default)]
+    pub storage: StorageConfig,
+    /// APRS configuration.
+    #[builder(default)]
+    pub aprs: AprsStationConfig,
+    /// Mail/BBS subsystem (`None` = BBS disabled).
+    #[builder(default)]
+    pub mail: Option<MailConfig>,
+    /// Station location and map.
+    #[builder(default)]
+    pub location: LocationConfig,
+    /// Winlink reporting.
+    #[builder(default)]
+    pub wl2k: Wl2kConfig,
+    /// UPnP port forwarding.
+    #[builder(default)]
+    pub upnp: UpnpConfig,
+    /// Logging and diagnostics.
+    #[builder(default)]
+    pub logging: LoggingConfig,
+
+    // --- Fields that don't fit neatly into a sub-config ---
+    /// Enable the node service (command interface).
+    #[builder(default = "true")]
+    pub node_enabled: bool,
+    /// Enable the HOST command.
+    #[builder(default)]
+    pub host_cmd_enabled: bool,
+    /// Auto-save configuration on shutdown.
+    #[builder(default)]
+    pub autosave: bool,
+    /// Simple mode (reduced command set).
+    #[builder(default)]
+    pub simple: bool,
+    /// Internal buffer limit.
+    #[builder(default = "999")]
+    pub buffers: u16,
+    /// MQTT integration.
+    #[builder(default)]
+    pub mqtt: Option<MqttConfig>,
+    /// ISP gateway configuration.
+    #[builder(default)]
+    pub isp: IspConfig,
+
+    /// TNC emulator port configurations.
+    #[builder(default)]
+    pub tnc_emu: Vec<TncEmuPortConfig>,
+    /// Embedded config blocks for sub-applications.
+    #[builder(default)]
+    pub embedded_configs: std::collections::HashMap<String, String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        ConfigBuilder::default().build().expect("default Config is valid")
+    }
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+
+    #[test]
+    fn default_station_config_has_sensible_values() {
+        let sc = Config::default();
+        assert!(sc.identity.node_id.is_none());
+        // A config that names no services stays honest: the binary
+        // decides what "no services" means (noded applies the
+        // station defaults; the daemon requires the absence).
+        assert!(sc.services.is_none());
+        assert!(sc.telemetry.otlp_endpoint.is_none());
+        assert!(sc.security.sysop_password.is_empty(), "default sysop_password should be empty");
+        assert_eq!(sc.storage.sqlite_data_dir, "./data");
+        assert_eq!(sc.aprs.dest, "APBPQR");
+        assert!(sc.mail.is_none());
+    }
+
+    #[test]
+    fn station_config_serde_roundtrip() {
+        let mut sc = Config::default();
+        sc.identity.node_id = Some(Id::parse("VK2DOT").unwrap());
+        let svc = sc.services.get_or_insert_with(Default::default);
+        svc.chat =
+            Some(config::ChatConfig { welcome: "Hi".into(), ..config::ChatConfig::default() });
+
+        let json = serde_json::to_string(&sc).unwrap();
+        let back: Config = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.identity.node_id.as_ref().unwrap().to_string(), "VK2DOT");
+        assert!(back.services.as_ref().unwrap().chat.is_some());
+    }
+
+    #[test]
+    fn builder_with_defaults_matches_default_impl() {
+        let from_default = Config::default();
+        let from_builder = ConfigBuilder::default().build().unwrap();
+        // Spot-check key fields.
+        assert_eq!(
+            from_default
+                .services
+                .as_ref()
+                .and_then(|s| s.telnet.as_ref())
+                .map(|t| t.tcp[0].addr.port()),
+            from_builder
+                .services
+                .as_ref()
+                .and_then(|s| s.telnet.as_ref())
+                .map(|t| t.tcp[0].addr.port())
+        );
+        assert_eq!(from_default.security.sysop_password, from_builder.security.sysop_password);
+        assert_eq!(from_default.buffers, from_builder.buffers);
+        assert!(from_default.node_enabled);
+        assert!(from_builder.node_enabled);
     }
 }

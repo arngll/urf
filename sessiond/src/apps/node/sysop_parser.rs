@@ -22,7 +22,7 @@ use tokio::sync::broadcast;
 
 use crate::core::monitor::MonitorFrame;
 use crate::core::services::forward::ForwardHandle;
-use crate::types::config::StationConfig;
+use crate::types::station;
 
 use super::command::{CommandParser, HelpEntry};
 use super::lex::Token;
@@ -32,7 +32,7 @@ use crate::apps::session::State;
 
 /// Sysop command parser — only present after PASSWORD authentication.
 pub(crate) struct SysopParser {
-    config: &'static StationConfig,
+    config: &'static station::Config,
     hadr: crate::store::hadr::Handle,
     monitor_tx: broadcast::Sender<MonitorFrame>,
     forward: Option<ForwardHandle>,
@@ -42,7 +42,7 @@ pub(crate) struct SysopParser {
 impl SysopParser {
     /// Create a sysop parser with injected handles.
     pub(crate) fn new(
-        config: &'static StationConfig,
+        config: &'static station::Config,
         hadr: crate::store::hadr::Handle,
         monitor_tx: broadcast::Sender<MonitorFrame>,
         forward: Option<ForwardHandle>,

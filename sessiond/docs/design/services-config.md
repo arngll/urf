@@ -12,7 +12,7 @@ Presence means enabled.
 
 ## Current state
 
-Service config is scattered across `StationConfig`:
+Service config is scattered across `station::Config`:
 
 - TCP services (`telnet`, `ssh`, `http`, `smtp`, `pop3`, `nntp`,
   `finger`, `agw`) are top-level `Option<XxxConfig>` fields, each

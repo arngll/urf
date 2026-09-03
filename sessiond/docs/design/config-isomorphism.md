@@ -1,10 +1,10 @@
-# Config Isomorphism: KDL ≅ StationConfig
+# Config Isomorphism: KDL ≅ station::Config
 
 Epic: ubpq-g9t, Feature: ubpq-g9t.1
 
 ## Northstar
 
-The KDL config file and `StationConfig` are isomorphic.  The config
+The KDL config file and `station::Config` are isomorphic.  The config
 file _is_ the type, serialized.
 
 - Station-wide data lives at the top level of both the file and
@@ -42,8 +42,8 @@ pub struct ServicesConfig {
 
 Per-server config structs (`telnet::Config`, `ssh::Config`, etc.)
 are assembled ad-hoc in main.rs by copying fields from scattered
-`StationConfig` sub-objects.  The _decision_ (is it enabled?) is
-in `StationConfig`, but the _data_ (what does it need to run?) is
+`station::Config` sub-objects.  The _decision_ (is it enabled?) is
+in `station::Config`, but the _data_ (what does it need to run?) is
 assembled at the call site.  This is parse-don't-validate in
 reverse.
 
@@ -112,10 +112,10 @@ port { /* ... */ }
 port { /* ... */ }
 ```
 
-## Target StationConfig structure
+## Target station::Config structure
 
 ```rust
-pub struct StationConfig {
+pub struct station::Config {
     // Station-wide
     pub identity: IdentityConfig,
     pub ax25: Ax25Config,
@@ -178,30 +178,30 @@ it only _resolves_ it (IO that can't happen at parse time).
 The parser emits a **builder**, not a finished config.  The builder
 does the gluing: resolves `data_dir` from the config path,
 propagates it to port configs, validates cross-field constraints,
-and produces the finalized `StationConfig`.
+and produces the finalized `station::Config`.
 
 ```
-KDL text → parse → StationConfigBuilder → build(config_path) → Box<StationConfig>
+KDL text → parse → station::ConfigBuilder → build(config_path) → Box<station::Config>
 ```
 
-`main()` holds the `Box<StationConfig>` and hands out
-`&StationConfig` references.  The box lives until main returns —
+`main()` holds the `Box<station::Config>` and hands out
+`&station::Config` references.  The box lives until main returns —
 no `Box::leak`, no `Arc`, no `'static`.  Just owned data with
-borrows.  Tests construct their own `Box<StationConfig>` with test
+borrows.  Tests construct their own `Box<station::Config>` with test
 values and the borrow is scoped to the test.
 
 This eliminates the mutation window: there is no point at which a
-half-initialized `StationConfig` exists.  The builder either
+half-initialized `station::Config` exists.  The builder either
 succeeds (producing a fully valid config) or fails (returning an
 error).
 
 ## Subsystem configs
 
 Several subsystem config structs are currently assembled in
-main.rs by manually copying fields from `StationConfig`:
+main.rs by manually copying fields from `station::Config`:
 `BeaconConfig` (25 lines), `NetromConfig` (10 lines), etc.
 
-These should be producible via `From<&StationConfig>` impls or
+These should be producible via `From<&station::Config>` impls or
 constructor methods, so main.rs contains no multi-line config
 struct assembly.
 
