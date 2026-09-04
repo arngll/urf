@@ -44,10 +44,10 @@ use crate::apps::session::mode::Next;
 /// rather than raw strings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ConnectTarget {
-    /// NET/ROM L4 circuit connect: `C <callsign> [VIA ...]`
-    Netrom { dst: station::Id, via: Vec<station::Id> },
-    /// L2 AX.25 connect on a specific port: `C <port> <callsign> [VIA ...]`
-    L2 { port: port::Num, dst: station::Id, via: Vec<station::Id> },
+    /// `C <callsign>` — a NET/ROM circuit; the engine routes it.
+    Netrom { dst: station::Id },
+    /// `C <port> <callsign> [VIA ...]` — an AX.25 link on one port.
+    Ax25 { port: port::Num, dst: station::Id, via: Vec<station::Id> },
 }
 
 // ── Response ─────────────────────────────────────────────────────────
@@ -195,17 +195,19 @@ fn parse_via(input: &mut Stream<'_>) -> ModalResult<Vec<station::Id>, ParseError
 /// Parse CONNECT arguments into a typed [`ConnectTarget`].
 ///
 /// Syntax:
-/// - `<callsign> [VIA <digi>,...]` — NET/ROM L4 connect
-/// - `<port> <callsign> [VIA <digi>,...]` — L2 AX.25 connect
+/// - `<callsign>` — a NET/ROM circuit; the engine routes it
+/// - `<port> <callsign> [VIA <digi>,...]` — an AX.25 link
 ///
 /// Discriminates by checking whether the first token is a valid port
-/// number (1–128).  If so, the second token is the destination callsign.
+/// number (1–128).  If so, the second token is the destination
+/// callsign.  Digipeaters route AX.25 frames, so naming them without
+/// a port is a usage error rather than a silently ignored path.
 pub(crate) fn parse_connect(input: &mut Stream<'_>) -> ModalResult<ConnectTarget, ParseError> {
     // Try L2 syntax: first token is a port number.
     if let Some(port) = opt(port_num).parse_next(input)? {
         let dst = parse_station_id(input, "CONNECT")?;
         let via = parse_via(input)?;
-        return Ok(ConnectTarget::L2 { port, dst, via });
+        return Ok(ConnectTarget::Ax25 { port, dst, via });
     }
 
     // NET/ROM syntax: first token is a callsign.
@@ -216,8 +218,13 @@ pub(crate) fn parse_connect(input: &mut Stream<'_>) -> ModalResult<ConnectTarget
     )?;
     let dst = station::Id::parse(&dst_raw)
         .map_err(|e| usage(format!("CONNECT: bad callsign '{dst_raw}': {e}")))?;
-    let via = parse_via(input)?;
-    Ok(ConnectTarget::Netrom { dst, via })
+    if !parse_via(input)?.is_empty() {
+        return Err(usage(
+            "CONNECT: digipeaters need a port: CONNECT <port> <callsign> VIA <digi>,...\n"
+                .to_string(),
+        ));
+    }
+    Ok(ConnectTarget::Netrom { dst })
 }
 
 /// Parse LISTEN arguments: `[OFF | 0 | <port>,...]`.
@@ -587,7 +594,10 @@ mod tests {
         // Should have output message then transition.
         assert_eq!(responses.len(), 2);
         assert!(matches!(&responses[0], Response::Output(s) if s.contains("Connecting")));
-        assert!(matches!(&responses[1], Response::Transition(Next::Gateway(_))));
+        assert!(matches!(
+            &responses[1],
+            Response::Transition(Next::Call(crate::core::transport::Route::Netrom { .. }))
+        ));
     }
 
     #[tokio::test]
@@ -651,24 +661,24 @@ mod tests {
     fn connect_netrom_basic() {
         let tokens = lex::lex("C N0CALL");
         let target = parse_connect(&mut &tokens[1..]).unwrap();
-        assert_eq!(target, ConnectTarget::Netrom { dst: id("N0CALL"), via: vec![] });
+        assert_eq!(target, ConnectTarget::Netrom { dst: id("N0CALL") });
     }
 
+    /// Digipeaters route AX.25 frames, so a circuit connect cannot
+    /// take them: naming them without a port is a usage error, not
+    /// a path that is parsed and then dropped.
     #[test]
-    fn connect_netrom_with_via() {
+    fn connect_netrom_rejects_digipeaters() {
         let tokens = lex::lex("C N0CALL VIA N1CALL,N2CALL");
-        let target = parse_connect(&mut &tokens[1..]).unwrap();
-        assert_eq!(
-            target,
-            ConnectTarget::Netrom { dst: id("N0CALL"), via: vec![id("N1CALL"), id("N2CALL")] }
-        );
+        let err = parse_connect(&mut &tokens[1..]).unwrap_err();
+        assert!(err.to_string().contains("digipeaters need a port"), "got: {err}");
     }
 
     #[test]
     fn connect_nc_alias() {
-        let tokens = lex::lex("NC N0CALL VIA N1CALL");
+        let tokens = lex::lex("NC N0CALL");
         let target = parse_connect(&mut &tokens[1..]).unwrap();
-        assert_eq!(target, ConnectTarget::Netrom { dst: id("N0CALL"), via: vec![id("N1CALL")] });
+        assert_eq!(target, ConnectTarget::Netrom { dst: id("N0CALL") });
     }
 
     #[test]
@@ -685,7 +695,7 @@ mod tests {
         let target = parse_connect(&mut &tokens[1..]).unwrap();
         assert_eq!(
             target,
-            ConnectTarget::L2 {
+            ConnectTarget::Ax25 {
                 port: port::Num::try_from(1u32).unwrap(),
                 dst: id("N0CALL"),
                 via: vec![],
@@ -699,7 +709,7 @@ mod tests {
         let target = parse_connect(&mut &tokens[1..]).unwrap();
         assert_eq!(
             target,
-            ConnectTarget::L2 {
+            ConnectTarget::Ax25 {
                 port: port::Num::try_from(3u32).unwrap(),
                 dst: id("N0CALL"),
                 via: vec![id("N1CALL"), id("N2CALL")],
@@ -713,7 +723,7 @@ mod tests {
         let target = parse_connect(&mut &tokens[1..]).unwrap();
         assert_eq!(
             target,
-            ConnectTarget::L2 {
+            ConnectTarget::Ax25 {
                 port: port::Num::try_from(128u32).unwrap(),
                 dst: id("N0CALL"),
                 via: vec![],

@@ -29,6 +29,7 @@ pub mod message;
 pub mod mheard;
 pub mod netrom;
 pub mod port;
+pub mod rose;
 pub mod station;
 pub mod user;
 pub mod wp;

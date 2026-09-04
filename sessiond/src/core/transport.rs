@@ -21,8 +21,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::core::session;
+use crate::core::sessions::Origin;
 use crate::protocol::transport::Adapter;
-use crate::types::{port, station};
+use crate::types::{port, rose, station};
 use bytes::Bytes;
 
 /// Why a connection attempt failed.
@@ -50,22 +51,78 @@ impl std::error::Error for ConnectError {}
 /// The gRPC client to ukza implements this.  Test doubles implement
 /// it over in-memory channels (see
 /// [`crate::protocol::transport::pair`]).
+/// An outbound call: where it goes, and over which protocol.
+///
+/// Each protocol needs different things and names the caller
+/// differently, so each says so itself rather than sharing one
+/// argument list where a `None` means "some other protocol".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Route {
+    /// A connected-mode AX.25 link on one port, optionally
+    /// digipeated.  `src` is the address the frames carry as their
+    /// source — the node's callsign, or a service's own.
+    Ax25 {
+        /// The engine channel to transmit on.
+        port: port::Num,
+        /// The station being called.
+        dst: station::Id,
+        /// Digipeaters to route through, in order.
+        via: Vec<station::Id>,
+        /// The address the call is placed from.
+        src: station::Id,
+    },
+    /// A NET/ROM circuit.  The engine routes it, by NET/ROM or
+    /// INP3, so no port is named.  `user` is the operator the
+    /// circuit is opened for, which NET/ROM carries to the far end
+    /// so the answering node knows who is calling.
+    Netrom {
+        /// The node being called.
+        dst: station::Id,
+        /// The operator the circuit is opened for.
+        user: station::Id,
+    },
+    /// A ROSE virtual call, addressed by X.121 number.
+    Rose {
+        /// The number being called.
+        dst: rose::Address,
+        /// The operator the call is placed for.
+        user: station::Id,
+    },
+}
+
+impl Route {
+    /// How the session that results should be recorded.
+    pub fn origin(&self) -> Origin {
+        match self {
+            Self::Ax25 { .. } => Origin::Link,
+            Self::Netrom { .. } | Self::Rose { .. } => Origin::Circuit,
+        }
+    }
+}
+
+impl std::fmt::Display for Route {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Ax25 { port, dst, via, .. } if via.is_empty() => {
+                write!(f, "{dst} on port {port}")
+            }
+            Self::Ax25 { port, dst, via, .. } => {
+                let path: Vec<String> = via.iter().map(ToString::to_string).collect();
+                write!(f, "{dst} on port {port} via {}", path.join(", "))
+            }
+            Self::Netrom { dst, .. } => write!(f, "{dst}"),
+            Self::Rose { dst, .. } => write!(f, "{dst}"),
+        }
+    }
+}
+
 #[async_trait::async_trait]
 pub trait Connector: Send + Sync {
-    /// Open an outbound connection to `remote`.
+    /// Place an outbound call.
     ///
-    /// `port` selects the engine channel for the connect; `None`
-    /// lets the engine route (e.g. NET/ROM).  `via` is the
-    /// digipeater path for direct links.  Resolves once the
-    /// connection is established — backpressure and retries live
-    /// below the seam.
-    async fn connect(
-        &self,
-        local: station::Id,
-        remote: station::Id,
-        port: Option<port::Num>,
-        via: &[station::Id],
-    ) -> Result<Arc<dyn Adapter>, ConnectError>;
+    /// Resolves once the connection is established — backpressure
+    /// and retries live inside the engine.
+    async fn connect(&self, route: Route) -> Result<Arc<dyn Adapter>, ConnectError>;
 
     /// Send an unnumbered (UI) text frame — beacons, CQ, APRS RF.
     ///
@@ -103,14 +160,8 @@ pub struct Unattached;
 
 #[async_trait::async_trait]
 impl Connector for Unattached {
-    async fn connect(
-        &self,
-        _local: station::Id,
-        remote: station::Id,
-        _port: Option<port::Num>,
-        _via: &[station::Id],
-    ) -> Result<Arc<dyn Adapter>, ConnectError> {
-        log::debug!("connect to {remote} refused: no protocol backend attached");
+    async fn connect(&self, route: Route) -> Result<Arc<dyn Adapter>, ConnectError> {
+        log::debug!("call to {route} refused: no protocol backend attached");
         Err(ConnectError::NoBackend)
     }
 
@@ -173,9 +224,9 @@ mod tests {
     #[tokio::test]
     async fn unattached_connect_fails_with_no_backend() {
         let c = Unattached;
-        let local = station::Id::parse("N0CALL").unwrap();
-        let remote = station::Id::parse("W1AW").unwrap();
-        match c.connect(local, remote, None, &[]).await {
+        let user = station::Id::parse("N0CALL").unwrap();
+        let dst = station::Id::parse("W1AW").unwrap();
+        match c.connect(Route::Netrom { dst, user }).await {
             Err(err) => assert_eq!(err, ConnectError::NoBackend),
             Ok(_) => panic!("unattached connect should fail"),
         }
@@ -196,5 +247,52 @@ mod tests {
     #[test]
     fn unattached_offers_no_ports() {
         assert!(Unattached.ports().is_empty());
+    }
+
+    fn id(s: &str) -> station::Id {
+        station::Id::parse(s).unwrap()
+    }
+
+    fn port(n: u32) -> port::Num {
+        port::Num::try_from(n).unwrap()
+    }
+
+    #[test]
+    fn a_link_is_recorded_as_a_link_and_a_circuit_as_a_circuit() {
+        let link =
+            Route::Ax25 { port: port(1), dst: id("VK2DOT"), via: Vec::new(), src: id("N7LEM") };
+        assert_eq!(link.origin(), Origin::Link);
+        assert_eq!(
+            Route::Netrom { dst: id("VK2DOT"), user: id("N7LEM") }.origin(),
+            Origin::Circuit
+        );
+        let rose =
+            Route::Rose { dst: rose::Address::parse("2043651001").unwrap(), user: id("N7LEM") };
+        assert_eq!(rose.origin(), Origin::Circuit);
+    }
+
+    #[test]
+    fn a_call_reads_back_as_the_operator_dialled_it() {
+        assert_eq!(
+            Route::Ax25 { port: port(3), dst: id("VK2DOT"), via: Vec::new(), src: id("N7LEM") }
+                .to_string(),
+            "VK2DOT on port 3"
+        );
+        assert_eq!(
+            Route::Ax25 {
+                port: port(3),
+                dst: id("VK2DOT"),
+                via: vec![id("N1CALL"), id("N2CALL")],
+                src: id("N7LEM"),
+            }
+            .to_string(),
+            "VK2DOT on port 3 via N1CALL, N2CALL"
+        );
+        assert_eq!(Route::Netrom { dst: id("VK2DOT"), user: id("N7LEM") }.to_string(), "VK2DOT");
+        assert_eq!(
+            Route::Rose { dst: rose::Address::parse("2043651001").unwrap(), user: id("N7LEM") }
+                .to_string(),
+            "2043651001"
+        );
     }
 }

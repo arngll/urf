@@ -217,8 +217,11 @@ async fn dispatch_tnc_actions(
                         continue;
                     }
                 };
+                // A TNC2 `C <call>` names no port, so the engine
+                // routes it as a circuit; `user` is the TNC's MYCALL.
                 let _ = node_id;
-                match connector.connect(user, dst, None, &[]).await {
+                let route = crate::core::transport::Route::Netrom { dst, user };
+                match connector.connect(route).await {
                     Ok(adapter) => {
                         let event_rx = spawn_event_shim(adapter.clone());
                         sessions.insert(stream, (adapter, event_rx));

@@ -54,7 +54,10 @@ pub async fn run_forward_session(
     };
 
     // Open the connection through the protocol engine.
-    let adapter = match connector.connect(my_id.clone(), dst_id, None, &[]).await {
+    let adapter = match connector
+        .connect(crate::core::transport::Route::Netrom { dst: dst_id, user: my_id })
+        .await
+    {
         Ok(a) => {
             log::info!("Forward[{remote}]: connected to {dst}");
             a

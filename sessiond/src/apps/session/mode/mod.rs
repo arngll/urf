@@ -36,8 +36,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use crate::core::monitor::{MonitorFrame, MonitorLog};
-use crate::core::sessions::{Origin, SessionEvent, SessionRecord, Sessions};
-use crate::core::transport::{ConnectError, Connector};
+use crate::core::sessions::{SessionEvent, SessionRecord, Sessions};
+use crate::core::transport::{ConnectError, Connector, Route};
 use crate::types::station;
 use bytes::Bytes;
 use jiff::Timestamp;
@@ -56,17 +56,8 @@ pub enum Next {
     Bbs,
     /// Chat (converse) mode.
     Chat,
-    /// Outbound L4 connect to a remote station via NET/ROM.
-    Gateway(station::Id),
-    /// Outbound L2 connect to a station on a specific port.
-    L2Connect {
-        /// Port to connect on.
-        port: crate::types::port::Num,
-        /// Destination station.
-        dst: station::Id,
-        /// Digipeater path (may be empty).
-        via: Vec<station::Id>,
-    },
+    /// An outbound call, over whichever protocol the route names.
+    Call(Route),
     /// FBB B2F mail relay protocol.
     FbbRelay,
     /// Spawn an external command as a child process with piped stdio.
@@ -151,11 +142,7 @@ impl Next {
             Self::Node => Some(Kind::Node),
             Self::Bbs => Some(Kind::Bbs),
             Self::Chat => Some(Kind::Chat),
-            Self::Gateway(_)
-            | Self::L2Connect { .. }
-            | Self::FbbRelay
-            | Self::Spawn(_)
-            | Self::Abtp => None,
+            Self::Call(_) | Self::FbbRelay | Self::Spawn(_) | Self::Abtp => None,
         }
     }
 }
@@ -345,56 +332,45 @@ impl Maker {
 
     /// Construct a Gateway mode for an outbound connect.
     ///
-    /// Asks the protocol engine to open the connection (network
-    /// circuit when `port` is `None`, direct link otherwise),
-    /// registers the session, and spawns a bridge task between the
-    /// adapter and the mode's event/command channels.  Returns an
-    /// [`ErrorStub`] if the connect fails.
-    pub async fn gateway<I: Io>(&self, state: &State, dst: station::Id) -> Box<dyn Mode<I>> {
-        self.connect_gateway(state.id.clone(), dst, None, Vec::new()).await
+    /// Asks the protocol engine to place the call, registers the
+    /// session, and spawns a bridge task between the adapter and
+    /// the mode's event/command channels.  Returns an [`ErrorStub`]
+    /// if the call fails.
+    pub async fn gateway<I: Io>(&self, route: Route) -> Box<dyn Mode<I>> {
+        self.place_call(route).await
     }
 
-    /// Construct a Gateway mode for an outbound connect on a
-    /// specific engine port with an optional digipeater path.
-    pub async fn l2_connect<I: Io>(
-        &self,
-        port: crate::types::port::Num,
-        dst: station::Id,
-        via: Vec<station::Id>,
-    ) -> Box<dyn Mode<I>> {
-        self.connect_gateway(self.station.my_id.clone(), dst, Some(port), via).await
-    }
-
-    async fn connect_gateway<I: Io>(
-        &self,
-        local: station::Id,
-        dst: station::Id,
-        port: Option<crate::types::port::Num>,
-        via: Vec<station::Id>,
-    ) -> Box<dyn Mode<I>> {
+    async fn place_call<I: Io>(&self, route: Route) -> Box<dyn Mode<I>> {
         use self::gateway::{GatewayCmd, GatewayMode};
 
-        let adapter =
-            match self.engine.connector.connect(local.clone(), dst.clone(), port, &via).await {
-                Ok(adapter) => adapter,
-                Err(ConnectError::NoBackend) => {
-                    return Box::new(ErrorStub::new(
-                        "No protocol engine attached\n".into(),
-                        Some(Next::Node),
-                    ));
-                }
-                Err(ConnectError::Failed(reason)) => {
-                    return Box::new(ErrorStub::new(
-                        format!("Connect failed: {reason}\n"),
-                        Some(Next::Node),
-                    ));
-                }
-            };
+        let origin = route.origin();
+        let (local, dst) = match &route {
+            Route::Ax25 { src, dst, .. } => (src.clone(), dst.clone()),
+            Route::Netrom { user, dst } => (user.clone(), dst.clone()),
+            // A ROSE call names its far end by number, so the
+            // session table records the node placing it.
+            Route::Rose { user, .. } => (user.clone(), self.station.my_id.clone()),
+        };
+        let adapter = match self.engine.connector.connect(route).await {
+            Ok(adapter) => adapter,
+            Err(ConnectError::NoBackend) => {
+                return Box::new(ErrorStub::new(
+                    "No protocol engine attached\n".into(),
+                    Some(Next::Node),
+                ));
+            }
+            Err(ConnectError::Failed(reason)) => {
+                return Box::new(ErrorStub::new(
+                    format!("Connect failed: {reason}\n"),
+                    Some(Next::Node),
+                ));
+            }
+        };
 
         // Register the session so USERS and display pages see it.
         let record = SessionRecord {
             remote_id: Some(dst),
-            ..SessionRecord::new(local, self.station.my_id.clone(), Origin::Circuit)
+            ..SessionRecord::new(local, self.station.my_id.clone(), origin)
         };
         let session_key = self.engine.sessions.inner().write().unwrap().insert(record);
         let sessions = self.engine.sessions.clone();
@@ -537,10 +513,7 @@ impl<I: Io> Cache<I> {
                 // Ephemeral mode: always create fresh, stored in the
                 // ephemeral slot (overwrites any previous ephemeral).
                 let mode = match next {
-                    Next::Gateway(dst) => maker.gateway(state, dst.clone()).await,
-                    Next::L2Connect { port, dst, via } => {
-                        maker.l2_connect(*port, dst.clone(), via.clone()).await
-                    }
+                    Next::Call(route) => maker.gateway(route.clone()).await,
                     Next::FbbRelay => maker.fbb_relay(),
                     Next::Spawn(cmd) => maker.spawn(cmd),
                     Next::Abtp => maker.abtp(),
@@ -611,7 +584,7 @@ mod tests {
 
     #[test]
     fn next_kind_ephemeral() {
-        assert_eq!(Next::Gateway(id("N7LEM")).kind(), None);
+        assert_eq!(Next::Call(Route::Netrom { dst: id("N7LEM"), user: id("VK2DOT") }).kind(), None);
         assert_eq!(Next::FbbRelay.kind(), None);
         assert_eq!(
             Next::Spawn(SpawnCommand { program: "/bin/echo".into(), args: vec!["hello".into()] })

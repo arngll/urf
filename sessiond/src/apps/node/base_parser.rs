@@ -25,9 +25,10 @@ use super::lex::Token;
 use super::text_ui::{
     ConnectTarget, ParseError, Response, parse_connect, parse_idletime, parse_listen, parse_paclen,
 };
-use crate::apps::format::{self, ResponseFormat};
+use crate::apps::format::ResponseFormat;
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
+use crate::core::transport::Route;
 
 /// Base command parser — always present at the bottom of the stack.
 ///
@@ -168,21 +169,16 @@ impl CommandParser for BaseParser {
                     Ok(v) => v,
                     Err(r) => return Some(r),
                 };
-                match target {
-                    ConnectTarget::Netrom { dst, via } => {
-                        let via_str = format::format_via(&via);
-                        let msg = format!("Connecting to {dst}{via_str}...\n");
-                        Some(vec![Response::Output(msg), Response::Transition(Next::Gateway(dst))])
+                // A circuit carries the operator who placed it; a
+                // link's frames carry the node as their source.
+                let route = match target {
+                    ConnectTarget::Netrom { dst } => Route::Netrom { dst, user: state.id.clone() },
+                    ConnectTarget::Ax25 { port, dst, via } => {
+                        Route::Ax25 { port, dst, via, src: self.my_id.clone() }
                     }
-                    ConnectTarget::L2 { port, dst, via } => {
-                        let via_str = format::format_via(&via);
-                        let msg = format!("Connecting to {dst}{via_str} on port {port}...\n");
-                        Some(vec![
-                            Response::Output(msg),
-                            Response::Transition(Next::L2Connect { port, dst, via }),
-                        ])
-                    }
-                }
+                };
+                let msg = format!("Connecting to {route}...\n");
+                Some(vec![Response::Output(msg), Response::Transition(Next::Call(route))])
             }
 
             // ── Not ours ────────────────────────────────────────
@@ -343,7 +339,7 @@ mod tests {
         let tokens = vec![Token::Connect, Token::Ident("VK2DOT".into())];
         let result = parser.dispatch(&tokens, "connect VK2DOT", &mut state).await.unwrap();
         assert!(matches!(&result[0], Response::Output(s) if s.contains("Connecting")));
-        assert!(matches!(&result[1], Response::Transition(Next::Gateway(_))));
+        assert!(matches!(&result[1], Response::Transition(Next::Call(Route::Netrom { .. }))));
     }
 
     #[tokio::test]
@@ -355,7 +351,7 @@ mod tests {
         assert!(matches!(&result[0], Response::Output(s) if s.contains("port 1")));
         assert!(matches!(
             &result[1],
-            Response::Transition(Next::L2Connect { port, dst, via })
+            Response::Transition(Next::Call(Route::Ax25 { port, dst, via, .. }))
                 if port == &crate::types::port::Num::try_from(1u32).unwrap()
                     && dst == &crate::types::station::Id::parse("VK2DOT").unwrap()
                     && via.is_empty()

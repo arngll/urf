@@ -160,7 +160,13 @@ async fn process_ws_message(
                 }
             };
 
-            match connector.connect(local.clone(), remote_id.clone(), None, &[]).await {
+            match connector
+                .connect(crate::core::transport::Route::Netrom {
+                    dst: remote_id.clone(),
+                    user: local.clone(),
+                })
+                .await
+            {
                 Ok(adapter) => {
                     let event_rx = crate::core::transport::spawn_event_shim(adapter.clone());
                     let h = conn.open_session(adapter, event_rx, local, remote_id);
