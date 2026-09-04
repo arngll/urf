@@ -1,0 +1,496 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 The ubpq-rs authors
+//
+// The interface between usrv (sessions) and ukza (protocols).
+// Design: docs/design/session-interface.md
+//
+// ukza is the server; usrv the client.  Listen creates a listener,
+// accept takes connections from one, and connect opens a circuit
+// outbound.  This proto is its own crate, which both depend on.
+
+syntax = "proto3";
+package session;
+
+// ---------------------------------------------------------------------------
+// Service
+// ---------------------------------------------------------------------------
+
+service Sessions {
+  // Create a listener, and return a reference to it.
+  rpc Listen (ListenRequest) returns (ListenReply);
+
+  // Destroy a listener.  Losing the connection destroys all of the
+  // client's listeners.
+  rpc CloseListener (CloseListenerRequest) returns (CloseListenerReply);
+
+  // Take a listener and return connections: block while none is
+  // pending, then yield the circuit and its addresses, after which
+  // the stream is the circuit.
+  rpc Accept (stream Inbound) returns (stream FromEngine);
+
+  // Open an outbound circuit to an address.  The client's first
+  // message is the address; from then the stream is the circuit.
+  //
+  // Each circuit's stream carries its own flow-control window: a
+  // client that stops reading stops the far end.  Do not drain a
+  // stream into a queue of your own.
+  rpc Connect (stream Outbound) returns (stream FromEngine);
+
+  // Send one datagram: an AX.25 UI frame, an ARNGLL message.
+  rpc SendMsg (SendMsgRequest) returns (SendMsgReply);
+
+  // Receive datagrams as they arrive.
+  rpc RecvMsg (RecvMsgRequest) returns (stream Message);
+
+  // The radio ports the engine offers.
+  rpc Ports (PortsRequest) returns (PortsReply);
+
+  // What the station hears: stations heard, and frames passing.
+  rpc Monitor (MonitorRequest) returns (stream Event);
+
+  // Read the engine's routing tables, for the node's NODES and
+  // ROUTES commands.  Read-only.
+  rpc Routes (RoutesRequest) returns (RoutesReply);
+
+  // What the engine is doing: its listeners and its live circuits.
+  // Netstat for the station.  Read-only.
+  rpc Status (StatusRequest) returns (StatusReply);
+}
+
+// ---------------------------------------------------------------------------
+// Addressing
+// ---------------------------------------------------------------------------
+
+// An AX.25 station: a callsign and an SSID.
+message Station {
+  string callsign = 1;  // 1-6 characters, uppercase alphanumeric
+  uint32 ssid = 2;      // 0-15
+}
+
+// A NET/ROM node alias: 1-6 characters, uppercase alphanumeric.
+message Alias {
+  string alias = 1;
+}
+
+// An X.121 address: a 4-digit DNIC, then the station within that
+// network.  Digits only, at most 14.
+message X121 {
+  string address = 1;
+}
+
+// An ARNGLL HAM-64 address: up to 12 characters, which may include
+// '/' and '-'.
+message HamAddress {
+  string address = 1;
+}
+
+// A NET/ROM alias to advertise, and the quality to advertise it at.
+message Advertisement {
+  Alias alias = 1;
+  uint32 quality = 2;  // 1-255.  Do not send one you do not want advertised.
+}
+
+// ---------------------------------------------------------------------------
+// Listening
+// ---------------------------------------------------------------------------
+
+// Listen on a callsign over AX.25.
+message Ax25Listen {
+  // The callsign to listen on.  Unset is a wildcard: listen for
+  // whatever is dialled.
+  optional Station station = 1;
+  // Ports to listen on.  Empty listens on every port.
+  repeated uint32 ports = 2;
+}
+
+// Listen on a callsign over NET/ROM, and advertise these aliases as
+// reaching it.
+message NetromListen {
+  // Unset is a wildcard: listen for whatever is dialled.
+  optional Station station = 1;
+  repeated Advertisement advertise = 2;
+}
+
+// The same, where routing is INP3's.
+message Inp3Listen {
+  optional Station station = 1;
+  repeated Advertisement advertise = 2;
+}
+
+// Listen on an X.121 address.
+message RoseListen {
+  // Unset is a wildcard: listen for whatever is dialled.
+  optional X121 address = 1;
+}
+
+// Listen on a HAM-64 address over ARNGLL.
+message ArngllListen {
+  // Unset is a wildcard: listen for whatever is dialled.
+  optional HamAddress address = 1;
+  repeated uint32 ports = 2;
+}
+
+// A listen may name a particular address or leave it unset, which
+// listens for whatever is dialled on that protocol.
+message ListenRequest {
+  oneof listen {
+    Ax25Listen ax25 = 1;
+    NetromListen netrom = 2;
+    Inp3Listen inp3 = 3;
+    RoseListen rose = 4;
+    ArngllListen arngll = 5;
+  }
+  // How many connections the listener holds pending before refusing
+  // further ones.  Unset takes the engine's default.
+  optional uint32 backlog = 6;
+}
+
+// A reference to a listener.
+message ListenReply {
+  uint64 listener = 1;
+}
+
+message CloseListenerRequest {
+  uint64 listener = 1;
+}
+
+message CloseListenerReply {}
+
+// ---------------------------------------------------------------------------
+// Addresses
+// ---------------------------------------------------------------------------
+//
+// What a circuit is opened to.  These name addresses, not routes:
+// how to reach an address is the engine's, and changes as the
+// network does.  Where a port may be named and is not, the engine
+// chooses the best way to reach the distant end.
+
+// A connected-mode AX.25 link.
+message Ax25Endpoint {
+  Station dst = 1;            // the station called
+  Station src = 2;            // the address its frames carry
+  // Digipeaters, in order.  Part of the address, not a route: the
+  // operator chose them.
+  repeated Station via = 3;
+  // The port to transmit on, as reported by Ports.  Unset lets the
+  // engine choose.
+  optional uint32 port = 4;
+}
+
+// A NET/ROM circuit.
+message NetromEndpoint {
+  Station dst = 1;   // the node called
+  Station user = 2;  // the operator the circuit is opened for
+}
+
+// The same, where routing is INP3's.
+message Inp3Endpoint {
+  Station dst = 1;
+  Station user = 2;
+}
+
+// A ROSE virtual call.
+message RoseEndpoint {
+  X121 dst = 1;
+  Station user = 2;  // the operator the call is placed for
+}
+
+// An ARNGLL link.
+message ArngllEndpoint {
+  HamAddress dst = 1;
+  HamAddress src = 2;
+  optional uint32 port = 3;  // unset lets the engine choose
+}
+
+// Where a circuit is opened to.
+message Endpoint {
+  oneof endpoint {
+    Ax25Endpoint ax25 = 1;
+    NetromEndpoint netrom = 2;
+    Inp3Endpoint inp3 = 3;
+    RoseEndpoint rose = 4;
+    ArngllEndpoint arngll = 5;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Circuits
+// ---------------------------------------------------------------------------
+
+// Take a connection from this listener.
+message Take {
+  uint64 listener = 1;
+}
+
+// Why a circuit ended.
+enum CloseReason {
+  CLOSE_REASON_UNSPECIFIED = 0;
+  CLOSE_REASON_NORMAL = 1;         // either end disconnected cleanly
+  CLOSE_REASON_REMOTE_BUSY = 2;    // far end refused to continue
+  CLOSE_REASON_TIMEOUT = 3;        // retries exhausted
+  CLOSE_REASON_LINK_FAILURE = 4;   // the link beneath it failed
+  CLOSE_REASON_ENGINE_SHUTDOWN = 5;
+}
+
+// The engine ending the circuit, and why.
+message Close {
+  CloseReason reason = 1;
+  string detail = 2;  // human-readable, for the operator; may be empty
+}
+
+// The client ending the circuit.  It says only that it is done: why
+// a circuit ended is the engine's to report, and a client has no
+// link to fail and no engine to shut down.
+message Disconnect {}
+
+// Why a circuit could not be opened.
+enum FailureReason {
+  FAILURE_REASON_UNSPECIFIED = 0;
+  FAILURE_REASON_NO_ROUTE = 1;      // nowhere to send it
+  FAILURE_REASON_REFUSED = 2;       // the far end said no
+  FAILURE_REASON_TIMEOUT = 3;       // no answer
+  FAILURE_REASON_BUSY = 4;          // the far end is full
+  FAILURE_REASON_NO_SUCH_PORT = 5;  // named a port that is not offered
+  FAILURE_REASON_NOT_SUPPORTED = 6; // the engine does not carry that protocol yet
+  FAILURE_REASON_NO_SUCH_LISTENER = 7; // accept named a listener that is gone
+}
+
+// What the client sends when accepting.  The first message must be a
+// Take; the rest are data or a disconnect.
+message Inbound {
+  oneof message {
+    Take take = 1;
+    bytes data = 2;
+    Disconnect disconnect = 3;
+  }
+}
+
+// What the client sends when connecting out.  The first message must
+// be an Endpoint; the rest are data or a disconnect.
+message Outbound {
+  oneof message {
+    Endpoint endpoint = 1;
+    bytes data = 2;
+    Disconnect disconnect = 3;
+  }
+}
+
+// The protocol a circuit is carried over.
+enum Protocol {
+  PROTOCOL_UNSPECIFIED = 0;
+  PROTOCOL_AX25 = 1;    // a connected-mode AX.25 link
+  PROTOCOL_NETROM = 2;  // a NET/ROM circuit
+  PROTOCOL_INP3 = 3;    // a circuit routed by INP3
+  PROTOCOL_ROSE = 4;    // a ROSE virtual call
+  PROTOCOL_ARNGLL = 5;  // an ARNGLL link
+}
+
+// One end of a circuit.
+message Address {
+  oneof address {
+    Station station = 1;
+    X121 x121 = 2;
+    HamAddress ham = 3;
+  }
+}
+
+// The circuit is up and carrying data.
+message Established {
+  // Names this circuit in Status, in logs, and in the client's
+  // session table.
+  uint64 circuit_id = 1;
+  Protocol protocol = 2;
+  // The port it settled on.  Unset on a circuit that is not bound to
+  // one: a NET/ROM or ROSE circuit rides whatever link its next hop
+  // is on today, and that is the engine's business, not usrv's.
+  optional uint32 port = 3;
+  // The distant end.
+  Address remote = 4;
+  // This end: on an accept, what the caller called, which may be an
+  // alias the listener advertises rather than the address it named.
+  Address local = 5;
+}
+
+// The circuit could not be opened.
+message Failed {
+  FailureReason reason = 1;
+  string detail = 2;
+}
+
+// What the engine sends on a circuit stream.  The first message is
+// Established or Failed; the rest are data or a close.
+message FromEngine {
+  oneof message {
+    Established established = 1;
+    Failed failed = 2;
+    bytes data = 3;
+    Close close = 4;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Datagrams
+// ---------------------------------------------------------------------------
+
+// The protocols that carry frames outside a circuit.
+enum Datagram {
+  DATAGRAM_UNSPECIFIED = 0;
+  DATAGRAM_AX25_UI = 1;  // an AX.25 unnumbered information frame
+  DATAGRAM_ARNGLL = 2;   // an ARNGLL message
+}
+
+// An AX.25 unnumbered information frame's addresses.
+message Ax25Datagram {
+  Station src = 1;
+  Station dst = 2;
+  repeated Station via = 3;
+}
+
+// An ARNGLL message's addresses.
+message ArngllDatagram {
+  HamAddress src = 1;
+  HamAddress dst = 2;
+}
+
+message SendMsgRequest {
+  uint32 port = 1;
+  // The protocol is the addressing: each carries what it addresses
+  // with, and no datagram carries both.
+  oneof addressing {
+    Ax25Datagram ax25 = 2;
+    ArngllDatagram arngll = 3;
+  }
+  bytes payload = 4;
+}
+
+message SendMsgReply {}
+
+message RecvMsgRequest {
+  // Which protocols to receive.  Empty receives all of them.
+  repeated Datagram protocols = 1;
+  // Which ports to receive on.  Empty receives on all of them.
+  repeated uint32 ports = 2;
+}
+
+// A datagram that arrived.
+message Message {
+  uint32 port = 1;
+  oneof addressing {
+    Ax25Datagram ax25 = 2;
+    ArngllDatagram arngll = 3;
+  }
+  bytes payload = 4;
+  int64 at_unix_ms = 5;
+}
+
+// ---------------------------------------------------------------------------
+// Watching
+// ---------------------------------------------------------------------------
+
+message MonitorRequest {
+  bool heard = 1;   // report stations heard
+  bool frames = 2;  // report frames passing
+  // Ports to report.  Empty reports all of them.
+  repeated uint32 ports = 3;
+  // Protocols to report.  Empty reports all of them.
+  repeated Protocol protocols = 4;
+  // Stations to report, as either end of a frame.  Empty reports
+  // every station.
+  repeated Station stations = 5;
+}
+
+// A station was heard.
+message Heard {
+  Station station = 1;
+  uint32 port = 2;
+  int64 at_unix_ms = 3;
+  bool digipeated = 4;  // whether it reached us through a digipeater
+}
+
+// A frame passed, for the monitor.
+message MonitoredFrame {
+  uint32 port = 1;
+  Station src = 2;
+  Station dst = 3;
+  repeated Station via = 4;
+  bytes frame = 5;       // the frame as it appeared
+  int64 at_unix_ms = 6;
+  bool transmitted = 7;  // true if we sent it
+}
+
+message Event {
+  oneof event {
+    Heard heard = 1;
+    MonitoredFrame frame = 2;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Ports, routing tables, and status
+// ---------------------------------------------------------------------------
+
+message PortsRequest {}
+
+// One radio port the engine offers.
+message Port {
+  uint32 port = 1;
+  string name = 2;      // the operator's name for it
+  Station station = 3;  // the callsign it answers on
+}
+
+message PortsReply {
+  repeated Port ports = 1;
+}
+
+message RoutesRequest {}
+
+// A node the engine knows how to reach.
+message Destination {
+  Station station = 1;
+  Alias alias = 2;
+  Station neighbour = 3;  // the next hop
+  uint32 quality = 4;
+  uint32 obsolescence = 5;
+  uint32 port = 6;
+}
+
+// A neighbour the engine can reach directly.
+message Neighbour {
+  Station station = 1;
+  uint32 port = 2;
+  uint32 quality = 3;
+  bool locked = 4;  // configured rather than learned
+}
+
+message RoutesReply {
+  repeated Destination destinations = 1;
+  repeated Neighbour neighbours = 2;
+}
+
+message StatusRequest {}
+
+// One listener the engine holds for this client.
+message ListenerStatus {
+  uint64 listener = 1;
+  Protocol protocol = 2;
+  Address address = 3;
+  repeated uint32 ports = 4;
+  uint32 backlog = 5;
+  uint32 pending = 6;  // connections waiting to be accepted
+}
+
+// One circuit the engine is carrying.
+message CircuitStatus {
+  uint64 circuit_id = 1;
+  Protocol protocol = 2;
+  Address remote = 3;
+  Address local = 4;
+  optional uint32 port = 5;
+  int64 opened_unix_ms = 6;
+  bool inbound = 7;  // whether it was accepted rather than connected
+}
+
+message StatusReply {
+  repeated ListenerStatus listeners = 1;
+  repeated CircuitStatus circuits = 2;
+}

@@ -1,0 +1,242 @@
+# The Session Interface
+
+DRAFT for owner review.  The interface between usrv and ukza:
+`session.proto` and the rules that govern it.  Governed by
+[scope.md](scope.md) and [session-daemon.md](session-daemon.md);
+the semantics it must preserve are in
+[session-wiring.md](session-wiring.md).
+
+## Problem
+
+usrv and ukza are each half-built against an interface that does not
+exist.  usrv has a `Connector` whose only implementation refuses
+everything, and a `Router` nothing calls.  ukza implements protocols
+including AX.25 and others; it can accept an incoming connection but
+has no way to be told to establish one, it never drains the data it
+receives, and nothing listens for usrv to reach it on — ukza's only
+interface today is the modem service, where ukza is the client and
+timberwolf the server.
+
+Here ukza is the server and usrv the client.
+
+Both halves are waiting on the same thing, and it has to be designed
+once, for both.
+
+## Terms
+
+* **circuit** — one connection ukza handles: an AX.25 link, a
+  NET/ROM circuit, an INP3-routed circuit, an ARNGLL link, or a ROSE
+  virtual call.
+* **session** — what usrv runs over a circuit: a node command
+  interpreter, the BBS, chat, a spawned program.  ukza drives the
+  circuits; usrv decides what each one means.
+* **listener** — what ukza holds on usrv's behalf to answer inbound
+  circuits.  It names a protocol and whatever that protocol needs to
+  recognise a caller.  Creating one registers; it does not wait.
+* **accept** — usrv taking a waiting circuit.  It establishes a
+  circuit that is already pending, and blocks if none is.
+* **connect** — usrv opening an outbound circuit to an address.
+* **route** — how ukza reaches an address.  Routes are ukza's: it
+  learns them, ages them, and chooses among them, and they change
+  under it.  usrv names an address, never a route.
+* **datagram** — a frame carried outside any circuit: an AX.25 UI
+  frame, an ARNGLL message.  APRS and beacons are datagrams.
+* **port** — one of ukza's radio channels.  ukza owns port identity;
+  usrv names ports only as ukza reports them.
+
+## Shape
+
+usrv registers listeners with ukza, accepts connections for those
+listeners, and creates outbound circuits by calling ukza.  It holds
+the service configuration, so it is the half that says what to
+listen for.
+
+Each circuit is a stream of its own, carrying that circuit's data
+and nothing else.
+
+Each circuit needs its own flow-control window: a reader that stops
+reading must stop the writer, which is what
+[session-wiring.md](session-wiring.md) requires of `Adapter::send`,
+and what ukza turns into RNR on a link or a choke on a circuit.
+gRPC does this natively.
+
+## Service
+
+```
+service Sessions {
+  rpc Listen  (ListenRequest)   returns (ListenReply);
+  rpc CloseListener (CloseListenerRequest) returns (CloseListenerReply);
+  rpc Accept  (stream Inbound)  returns (stream FromEngine);
+  rpc Connect (stream Outbound) returns (stream FromEngine);
+  rpc SendMsg (SendMsgRequest)  returns (SendMsgReply);
+  rpc RecvMsg (RecvMsgRequest)  returns (stream Message);
+  rpc Ports   (PortsRequest)    returns (PortsReply);
+  rpc Monitor (MonitorRequest)  returns (stream Event);
+  rpc Routes  (RoutesRequest)   returns (RoutesReply);
+  rpc Status  (StatusRequest)   returns (StatusReply);
+}
+```
+
+**`Listen`** creates a listener in ukza and returns a reference to
+it.  **`CloseListener`** destroys one; losing the connection to usrv
+destroys all of them.
+
+**`Accept`** takes a listener and returns connections: it blocks
+while none is pending, then yields the circuit's identifier and its
+addresses, and from then the stream is the circuit.  Several accepts
+may be outstanding on one listener.
+
+**`Connect`** opens an outbound circuit to an address.  ukza answers
+`Established` or `Failed`, and from then the stream is the circuit.
+
+Accept and Connect are separate calls because one is inbound and the
+other outbound.  What they yield is the same.
+
+**`SendMsg`** and **`RecvMsg`** carry datagrams.  Both name a
+protocol, because more than one has them: AX.25 UI frames and ARNGLL
+messages at least.
+
+**`Ports`** reports the radio channels ukza offers.
+
+**`Monitor`** reports what the station hears rather than what it
+converses with — stations heard and frames passing — filtered by
+port, by protocol, and by station, so a monitor of one frequency
+does not carry every frame the station sees.
+
+**`Routes`** reads ukza's routing tables for the node's NODES and
+ROUTES commands.
+
+**`Status`** reports what ukza is doing: its listeners and its live
+circuits, with their addresses, ports, and age.  This is netstat for
+the station.
+
+`Ports`, `Monitor`, `Routes`, and `Status` only read: nothing usrv
+asks of them changes what the station does.
+
+## Listening
+
+A listener names a protocol and what that protocol needs to
+recognise a caller:
+
+* **AX.25** — the callsign to listen on, and optionally the ports.
+  Naming no port listens on all of them.
+* **NET/ROM** and **INP3** — the callsign to listen on, and the
+  aliases to advertise as reaching it, each with its quality.
+* **ROSE** — the X.121 address to listen on.
+* **ARNGLL** — the HAM-64 address to listen on, and optionally the
+  ports.
+
+Any of them may name a wildcard address instead of a particular one,
+which listens for whatever is dialled on that protocol.  A station
+that answers everything says so once rather than enumerating what it
+answers.
+
+## Accepting
+
+An accepted circuit arrives with its identifier and its addresses:
+who called, and **what they called** — which may be an alias the
+listener advertises rather than the address it named.  The dialled
+address is what usrv uses to resolve to a service.
+
+A caller waits in the listener's backlog until an accept establishes
+it, or until ukza gives up.  A full backlog refuses further callers
+rather than queueing without bound.
+
+A circuit reports the port it settled on only when it is bound to
+one.  An AX.25 link and an ARNGLL link are on a port.  A NET/ROM or
+ROSE circuit rides whatever link its next hop is on, which is ukza's
+business and can change without the circuit changing, so it reports
+no port at all rather than one that means nothing.
+
+## Connecting
+
+Connect names a protocol and whatever that protocol needs to
+establish the connection.  It does not name a route: ukza chooses
+how to reach the address, and its choice changes as the network
+does.
+
+* **AX.25** — the station called, the source address its frames
+  carry, optionally a digipeater path, and optionally a port.
+* **NET/ROM** — the node called, and the operator the circuit is
+  opened for, which the protocol carries to the far end so the
+  answering node knows who is calling.
+* **INP3** — the same, where routing is INP3's.
+* **ROSE** — an X.121 address, and the operator the call is for.
+* **ARNGLL** — a HAM-64 address, the source address, and optionally
+  a port.
+
+Where a port may be named and is not, ukza chooses the best way to
+reach the distant end.  A digipeater path is not a route: it is part
+of the address, chosen by the operator who typed it.
+
+`Failed` names why: no route, refused, timed out, busy, or no such
+port.  A caller that cannot tell "no route" from "refused" cannot
+report it, and the operator acts on the difference.
+
+## Data
+
+Circuit data is opaque bytes.  ukza demultiplexes by PID before it
+reaches usrv: a NET/ROM frame on a link belongs to a circuit, and
+that circuit is its own stream.  One AX.25 link therefore carries a
+text circuit and any number of NET/ROM circuits, each separately —
+which is how a text frame arriving on a link that also carries
+circuits reaches the right place, the behaviour
+[session-wiring.md](session-wiring.md) requires be preserved.
+
+usrv ends a circuit with `Disconnect`, which says only that it is
+done.  ukza ends one with `Close{ reason }`, and then the stream
+ends, so a clean disconnect is distinguishable from a failure.  The
+asymmetry is deliberate: why a circuit ended is the engine's to
+report, and usrv has no link to fail and no engine to shut down.
+
+## Alternatives considered
+
+**One multiplexed stream for every circuit.**  Rejected: it
+reintroduces head-of-line blocking between unrelated circuits.
+AX.25 already imposes that, since RNR stops a link and everything on
+it; NET/ROM's choke flag — bit 7 of the opcode byte — exists so one
+busy circuit need not stop the rest.  Multiplexing would reimpose
+what the protocol works to avoid.
+
+**usrv as the server, ukza connecting to it.**  Rejected: ukza would
+have to know where usrv is, and every station would configure the
+relationship twice.
+
+**Reporting every inbound circuit and letting usrv filter.**
+Rejected: usrv holds the service configuration, so it can say what
+to listen for, and a filter on the wrong side means ukza answers
+callers nobody serves.
+
+## What this does not do
+
+* **No circuit resumption.**  If the connection between usrv and
+  ukza drops, every circuit on it is gone, and so is every listener.
+  Resuming a link whose application state vanished would present the
+  far end with a circuit that has forgotten the conversation.
+* **No PID selection within a circuit.**  Datagrams name their
+  protocol; circuit data does not.
+* **No writing to the routing tables.**  usrv reads them for the
+  node's display commands.  What routes exist is what ukza is
+  configured with and what it learns on the air.
+
+## Where the interface lives
+
+The proto is its own crate, and both usrv and ukza depend on it.
+Neither owns it and neither vendors a copy, so there is no snapshot
+to drift and no question of which side is authoritative.
+
+## Order
+
+1. This document approved, and the proto with it.
+2. ukza's prerequisites (ukza-7fy.1): the session-facing half of its
+   link machinery — session requests reaching the link thread,
+   constructing connect and data requests, draining received data,
+   routing indications instead of logging them.  None of it depends
+   on gRPC.
+3. ukza serves `Sessions`, AX.25 first.
+4. usrv's `Connector` becomes the client; `Unattached` retires.
+   Telnet, the node, and the BBS reach the air.
+5. NET/ROM, then INP3, then ROSE and ARNGLL as ukza supports them.
+
+usrv's `core::transport::Route` is misnamed under this design — it
+names an address, not a route — and is renamed with step 4.
