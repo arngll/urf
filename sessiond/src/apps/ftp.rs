@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 The ubpq-rs authors
 
 //! FTP server providing read-only access to the BBS message store.

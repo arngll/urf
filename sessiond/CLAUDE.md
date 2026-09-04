@@ -117,7 +117,7 @@ from `ubpq-rs` (itself descended from `linbpq`, G8BPQ) and split per
 `/home/cross/projects/ubpq` (read-only archive of the source code),
 `/home/cross/projects/ukza` (the protocol engine usrv will speak
 gRPC to).  Reference C source:
-`/home/cross/reference/linbpq`.  License: GPL v3.0 (no AGPL).
+`/home/cross/reference/linbpq`.  License: MIT.
 Each source file: SPDX identifier + minimal copyright boilerplate.
 
 ## Design principles

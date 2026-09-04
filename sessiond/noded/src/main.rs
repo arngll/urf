@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 The ubpq-rs authors
 
 //! Entry point for noded, the node/BBS/mail application.
