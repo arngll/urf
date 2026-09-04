@@ -27,19 +27,6 @@ use usrv::types::station;
 /// not a warning: silently ignoring it would leave the operator
 /// believing a service is running.
 fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyhow::Result<()> {
-    // Spawn services (including legacy `application` blocks that
-    // decompose into them) are consumed by nobody in phase 2; they
-    // attach to the daemon in phase 4.
-    if let Some(svc) = &sc.services
-        && !svc.spawn.is_empty()
-    {
-        anyhow::bail!(
-            "'{config_path}' configures spawn services; nothing consumes \
-             them in phase 2 of the session-daemon split (they attach to \
-             the daemon in phase 4)"
-        );
-    }
-
     let mut foreign: Vec<&str> = Vec::new();
     if let Some(svc) = &sc.services {
         if svc.telnet.is_some() {
@@ -59,6 +46,9 @@ fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyho
         }
         if svc.mail.is_some() {
             foreign.push("mail services");
+        }
+        if !svc.spawn.is_empty() {
+            foreign.push("spawn services");
         }
     }
     if sc.mail.is_some() {

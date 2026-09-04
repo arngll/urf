@@ -57,19 +57,6 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
-    // Spawn services (including legacy `application` blocks that
-    // decompose into them) are consumed by nobody in phase 2; they
-    // attach to the usrv daemon in phase 4.
-    if let Some(svc) = &sc.services
-        && !svc.spawn.is_empty()
-    {
-        anyhow::bail!(
-            "'{config_path}' configures spawn services; nothing consumes \
-             them in phase 2 of the session-daemon split (they attach to \
-             the usrv daemon in phase 4)"
-        );
-    }
-
     let _telemetry = usrv::telemetry::init(&sc.telemetry)?;
 
     let my_id = sc
@@ -212,6 +199,23 @@ async fn main() -> anyhow::Result<()> {
     let maker = usrv::apps::session::mode::Maker::new(station.clone(), engine.clone());
     let app_modes: Arc<usrv::apps::session::mode::AppModes<usrv::apps::tty::TtyIo>> =
         Arc::new(usrv::apps::app_modes(&station, &engine, &stores, &services));
+
+    // Which service answers at which callsign, and the router that
+    // hands each incoming session to it.  A conflict here is a
+    // configuration error: the station cannot know who was called.
+    let destinations =
+        usrv::core::session::Destinations::from_config(sc).map_err(|e| anyhow::anyhow!("{e}"))?;
+    for (alias, quality) in destinations.advertised() {
+        log::info!("Advertising {alias} at quality {quality}");
+    }
+    connector.listen(Arc::new(usrv::apps::session_router::ServiceRouter::new(
+        destinations,
+        maker.clone(),
+        app_modes.clone(),
+        sessions.clone(),
+        auth.ctext().to_owned(),
+        my_id.clone(),
+    )));
 
     // ---- Servers ----
 

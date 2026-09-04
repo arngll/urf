@@ -159,9 +159,11 @@ services {
     `address: Vec<Address>` — which includes `tcp`, `ax25`, and
     `netrom` entries.  A spawn service reachable via both radio
     and TCP is a legitimate configuration.
-  - **Built-in services** (mail, chat) have no address block.
-    Their session routing is handled by station identity and
-    session policy, not per-service address bindings.
+  - **Built-in services** (mail, chat) carry `address` blocks too.
+    An earlier draft gave them none, routing them "by station
+    identity" instead; that left the BBS and chat callsigns and
+    aliases sitting in `identity` where nothing read them.  A
+    service declares where it answers, whoever implements it.
 
 - **Protocol names are KDL node names.**  `tcp`, `ax25`, `netrom`
   are the node names everywhere — whether as direct children of an
@@ -317,17 +319,30 @@ pub struct AgwServiceConfig {
 
 ## Routing
 
-`core::session::Router::route` receives `core::session::Info` which
-carries the destination address (callsign, NET/ROM alias, etc.).
+`core::session::Router::route` receives `core::session::Info`, which
+carries the callsign the remote called.
 
-For built-in services (mail, chat), routing is determined by
-station identity — which callsign SSIDs map to BBS, which to chat.
-This is a station-level concern, not a per-service config.
+`core::session::Destinations` is built from the services a station
+configures: every `address` entry claims a callsign or an alias for
+its service.  `Destinations::service_for` answers with the service
+the caller reached — the BBS, chat, a spawn service, or the node for
+a callsign no service claimed, so a caller always reaches something.
+`apps::session_router::ServiceRouter` turns that into the mode the
+session starts in.
 
-For spawn services, the policy resolves the incoming destination
-against the `address` lists of configured spawn services.  A match
-routes to `Next::Spawn(SpawnCommand)`.  No match falls through to
-`Next::Node` (default node command interface).
+Matching follows LinBPQ: a service's own callsign matches exactly,
+SSID included; failing that, a service's NET/ROM alias matches the
+callsign regardless of SSID, so `C LEMBBS` reaches the BBS over
+AX.25 as well as through NET/ROM resolution.
+
+Two services claiming one callsign is a configuration error — the
+station cannot know which the caller wanted, so it does not start.
+
+A NET/ROM address also says what the engine should advertise:
+`Destinations::advertised` yields each alias with its quality.
+LinBPQ's `APPLQUAL` of zero, meaning "do not advertise", is spelled
+here as having no `netrom` address at all — quality is a
+[`netrom::routing::Quality`], which cannot be zero.
 
 This eliminates `ApplConfig`, `check_appl_alias`, and
 `AliasResolution` entirely.  Spawn routing is data-driven from

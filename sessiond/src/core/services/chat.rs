@@ -663,6 +663,8 @@ mod tests {
         fn ports(&self) -> std::collections::BTreeSet<crate::types::port::Num> {
             std::collections::BTreeSet::new()
         }
+
+        fn listen(&self, _router: Arc<dyn crate::core::session::Router>) {}
     }
 
     /// Test connector that refuses every connect, reporting attempts.
@@ -697,6 +699,8 @@ mod tests {
         fn ports(&self) -> std::collections::BTreeSet<crate::types::port::Num> {
             std::collections::BTreeSet::new()
         }
+
+        fn listen(&self, _router: Arc<dyn crate::core::session::Router>) {}
     }
 
     fn test_connector() -> (Arc<dyn Connector>, mpsc::Receiver<(station::Id, ChannelAdapter)>) {

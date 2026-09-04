@@ -29,6 +29,7 @@ use crate::types::config::{
     IspConfig, LifetimeOverride, MailConfig, MqttConfig, Passcode, RelayConfig, TncEmuPortConfig,
     UpnpMapping,
 };
+use crate::types::netrom;
 use crate::types::station;
 
 use crate::types::config::ConfigBuildError;
@@ -484,14 +485,6 @@ fn parse_identity_config(doc: &KdlDocument) -> Result<config::IdentityConfig, Co
     let mut b = config::IdentityConfigBuilder::default();
     bset_station_id!(doc, b, node_id);
     bset_str!(doc, b, node_alias);
-    bset_station_id!(doc, b, bbs_id);
-    bset_str!(doc, b, bbs_alias);
-    bset_u16!(doc, b, bbs_qual);
-    bset_station_id!(doc, b, bbs_l2_alias);
-    bset_station_id!(doc, b, chat_id);
-    bset_str!(doc, b, chat_alias);
-    bset_u16!(doc, b, chat_qual);
-    bset_station_id!(doc, b, chat_l2_alias);
     bset_station_id!(doc, b, netrom_id);
     Ok(b.build()?)
 }
@@ -516,6 +509,7 @@ fn parse_beacon_config(doc: &KdlDocument) -> Result<config::BeaconConfig, Config
 fn parse_chat_config(doc: &KdlDocument) -> Result<config::ChatConfig, ConfigError> {
     let mut b = config::ChatConfigBuilder::default();
     bset_str!(doc, b, welcome);
+    b.address(parse_address_block(doc)?);
     // Legacy format: `chat_link { ... }`.
     let mut links: Vec<_> = kdl_collect_singular(doc, "chat_link", parse_chat_link_config)
         .into_iter()
@@ -759,72 +753,6 @@ fn parse_logging_config(doc: &KdlDocument) -> Result<config::LoggingConfig, Conf
 // Array-element parsers
 // ---------------------------------------------------------------------------
 
-/// Decompose a legacy `application { ... }` block into identity or spawn
-/// service fields.  BBS/CHAT applications set identity; others create spawn
-/// services.
-fn decompose_application(
-    doc: &KdlDocument,
-    identity: &mut config::IdentityConfig,
-    svc: &mut config::services::ServicesConfig,
-) -> Result<(), ConfigError> {
-    let command = kdl_str(doc, "command").unwrap_or_default().to_string();
-    let appl_id = kdl_str(doc, "appl_id").and_then(|s| station::Id::parse(&s).ok());
-    let appl_alias = kdl_str(doc, "appl_alias").unwrap_or_default().to_string();
-    let appl_qual = kdl_u16(doc, "appl_qual").unwrap_or(0);
-
-    let cmd = command.to_ascii_uppercase();
-    match cmd.as_str() {
-        "BBS" | "MAIL" => {
-            if let Some(id) = appl_id {
-                identity.bbs_id = Some(id);
-            }
-            if !appl_alias.is_empty() {
-                identity.bbs_alias = appl_alias;
-            }
-            if appl_qual > 0 {
-                identity.bbs_qual = appl_qual;
-            }
-        }
-        "CHAT" => {
-            if let Some(id) = appl_id {
-                identity.chat_id = Some(id);
-            }
-            if !appl_alias.is_empty() {
-                identity.chat_alias = appl_alias;
-            }
-            if appl_qual > 0 {
-                identity.chat_qual = appl_qual;
-            }
-        }
-        _ if !command.is_empty() => {
-            let mut address = Vec::new();
-            if let Some(id) = appl_id {
-                address.push(config::services::Address::Ax25(id));
-            }
-            if !appl_alias.is_empty() && appl_qual > 0 {
-                address.push(config::services::Address::Netrom {
-                    alias: appl_alias,
-                    quality: appl_qual.min(255) as u8,
-                });
-            }
-            svc.spawn.push(
-                config::services::SpawnServiceConfigBuilder::default()
-                    .name(&command)
-                    .program(&command)
-                    .address(address)
-                    .build()
-                    .map_err(|e: ConfigBuildError| ConfigError::InvalidValue {
-                        key: format!("APPLICATION \"{}\"", command),
-                        value: String::new(),
-                        reason: e.to_string(),
-                    })?,
-            );
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
 /// Parse a `spawn "NAME" { command "prog" "arg"; timeout N; address { ... } }` node.
 fn parse_spawn_service(
     name: &str,
@@ -832,7 +760,7 @@ fn parse_spawn_service(
 ) -> Result<config::services::SpawnServiceConfig, ConfigError> {
     let (program, args) = parse_command_node(doc);
     let timeout = kdl_u64(doc, "timeout").map(std::time::Duration::from_secs);
-    let address = parse_address_block(doc);
+    let address = parse_address_block(doc)?;
     config::services::SpawnServiceConfigBuilder::default()
         .name(name)
         .program(program)
@@ -868,54 +796,60 @@ fn parse_command_node(doc: &KdlDocument) -> (std::path::PathBuf, Vec<std::ffi::O
     (program, rest)
 }
 
-/// Parse an `address { tcp ... ; ax25 ... ; netrom ... }` block.
-fn parse_address_block(doc: &KdlDocument) -> Vec<config::services::Address> {
+fn parse_address_block(doc: &KdlDocument) -> Result<Vec<config::services::Address>, ConfigError> {
     let children = match kdl_children(doc, "address") {
         Some(c) => c,
-        None => return Vec::new(),
+        None => return Ok(Vec::new()),
+    };
+    let invalid = |key: &str, value: String, reason: &str| ConfigError::InvalidValue {
+        key: key.to_string(),
+        value,
+        reason: reason.to_string(),
     };
     let mut addrs = Vec::new();
     for node in children.nodes() {
-        let name = node.name().to_string();
-        match name.as_str() {
+        let name = node.name().value();
+        let first = node
+            .entries()
+            .iter()
+            .find(|e| e.name().is_none())
+            .and_then(|e| e.value().as_string())
+            .unwrap_or_default();
+        match name {
             "tcp" => {
-                if let Some(binding) = parse_tcp_binding_node(node) {
-                    addrs.push(config::services::Address::Tcp(binding));
-                }
+                let binding = parse_tcp_binding_node(node).ok_or_else(|| {
+                    invalid("address > tcp", first.to_string(), "expected a host and a port")
+                })?;
+                addrs.push(config::services::Address::Tcp(binding));
             }
             "ax25" => {
-                if let Some(entry) = node.entries().iter().find(|e| e.name().is_none())
-                    && let KdlValue::String(s) = entry.value()
-                    && let Ok(id) = station::Id::parse(s)
-                {
-                    addrs.push(config::services::Address::Ax25(id));
-                }
+                let id = station::Id::parse(first)
+                    .map_err(|e| invalid("address > ax25", first.to_string(), &e.to_string()))?;
+                addrs.push(config::services::Address::Ax25(id));
             }
             "netrom" => {
-                let alias = node
-                    .entries()
-                    .iter()
-                    .find(|e| e.name().is_none())
-                    .and_then(|e| match e.value() {
-                        KdlValue::String(s) => Some(s.clone()),
-                        _ => None,
-                    })
-                    .unwrap_or_default();
+                let alias = netrom::Alias::parse(first)
+                    .map_err(|e| invalid("address > netrom", first.to_string(), &e.to_string()))?;
                 let quality = node
                     .entries()
                     .iter()
                     .find(|e| e.name().is_some_and(|n| n.value() == "quality"))
-                    .and_then(|e| match e.value() {
-                        KdlValue::Integer(n) => u8::try_from(*n).ok(),
-                        _ => None,
-                    })
-                    .unwrap_or(0);
+                    .and_then(|e| e.value().as_integer())
+                    .ok_or_else(|| {
+                        invalid("address > netrom", alias.to_string(), "needs quality=N (1-255)")
+                    })?;
+                let quality = u8::try_from(quality)
+                    .ok()
+                    .and_then(netrom::routing::Quality::new)
+                    .ok_or_else(|| {
+                        invalid("address > netrom quality", quality.to_string(), "must be 1-255")
+                    })?;
                 addrs.push(config::services::Address::Netrom { alias, quality });
             }
             _ => {}
         }
     }
-    addrs
+    Ok(addrs)
 }
 
 /// Parse a single `tcp "host" port` node into a [`TcpBinding`].
@@ -1113,8 +1047,7 @@ fn parse_string_map(doc: &KdlDocument) -> HashMap<String, String> {
 pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, ConfigError> {
     let mut b = station::ConfigBuilder::default();
 
-    // Identity is built separately so APPLICATION blocks can augment it.
-    let mut identity = if let Some(d) = kdl_children(doc, "identity") {
+    let identity = if let Some(d) = kdl_children(doc, "identity") {
         parse_identity_config(d)?
     } else {
         config::IdentityConfig::default()
@@ -1187,8 +1120,23 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
                 .unwrap_or_else(config::FtpConfig::default_passive_ports);
             Some(config::FtpConfig { tcp, passive_ports })
         });
-        if smtp.is_some() || pop3.is_some() || nntp.is_some() || imap.is_some() || ftp.is_some() {
-            svc.mail = Some(config::services::MailProtocols { smtp, pop3, nntp, imap, ftp });
+        // Where the BBS answers callers, written beside its protocols.
+        let mail_doc = services_doc
+            .and_then(|d| kdl_children(d, "mail"))
+            .or_else(|| kdl_children(doc, "mail"));
+        let address = match mail_doc {
+            Some(d) => parse_address_block(d)?,
+            None => Vec::new(),
+        };
+        if !address.is_empty()
+            || smtp.is_some()
+            || pop3.is_some()
+            || nntp.is_some()
+            || imap.is_some()
+            || ftp.is_some()
+        {
+            svc.mail =
+                Some(config::services::MailProtocols { address, smtp, pop3, nntp, imap, ftp });
             has_services = true;
         }
     }
@@ -1200,7 +1148,6 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     }
     // Decompose legacy application blocks into identity (BBS/CHAT)
     // and spawn services (everything else).
-    let spawn_before = svc.spawn.len();
     let repeated = |name: &str| -> Vec<&KdlNode> {
         let under_services: Vec<&KdlNode> = services_doc
             .map(|d| d.nodes().iter().filter(|n| n.name().value() == name).collect())
@@ -1211,14 +1158,6 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
             under_services
         }
     };
-    for node in repeated("application") {
-        if let Some(children) = node.children() {
-            decompose_application(children, &mut identity, &mut svc)?;
-        }
-    }
-    if svc.spawn.len() > spawn_before {
-        has_services = true;
-    }
     // Parse `spawn "NAME" { ... }` nodes (target format from design doc).
     for node in repeated("spawn") {
         if let Some(children) = node.children() {
@@ -1390,7 +1329,6 @@ services {
 identity {
     node_id "VK2DOT"
     node_alias "VKDOT"
-    bbs_id "VK2DOT-1"
 }
 "#
         .parse()
@@ -1398,7 +1336,6 @@ identity {
         let cfg = parse_station_config(&doc).unwrap();
         assert_eq!(cfg.identity.node_id.as_ref().unwrap().to_string(), "VK2DOT");
         assert_eq!(cfg.identity.node_alias, "VKDOT");
-        assert_eq!(cfg.identity.bbs_id.as_ref().unwrap().to_string(), "VK2DOT-1");
     }
 
     #[test]
@@ -1547,7 +1484,6 @@ buffers 500
 identity {
     node_id "N7LEM"
     node_alias "LEMHUB"
-    bbs_id "N7LEM-1"
 }
 ax25 {
     max_links 32
@@ -1604,7 +1540,6 @@ mail {
 
         assert_eq!(sc.identity.node_id.as_ref().unwrap().to_string(), "N7LEM");
         assert_eq!(sc.identity.node_alias, "LEMHUB");
-        assert_eq!(sc.identity.bbs_id.as_ref().unwrap().to_string(), "N7LEM-1");
         assert_eq!(sc.services.as_ref().unwrap().telnet.as_ref().unwrap().tcp[0].addr.port(), 9000);
         assert_eq!(sc.services.as_ref().unwrap().http.as_ref().unwrap().tcp[0].addr.port(), 9080);
         assert_eq!(sc.beacons.ctext, "Welcome to N7LEM!\r\n");
@@ -1764,24 +1699,63 @@ telnet {
     }
 
     #[test]
-    fn a_spawn_address_with_an_unparseable_host_is_accepted() {
-        accept(
+    fn an_address_that_cannot_be_parsed_is_reported() {
+        let err = parse(
             r#"
 services {
     spawn "WX" {
         command "/usr/local/bin/wx"
         address {
-            tcp "not-an-ip" 9000 {
-                tls {
-                    cert "/c"
-                    key "/k"
-                }
-            }
+            ax25 "not a callsign"
+        }
+    }
+}
+"#,
+        )
+        .expect_err("an unparseable callsign is an error");
+        assert!(err.to_string().contains("address > ax25"), "got: {err}");
+    }
+
+    #[test]
+    fn a_netrom_address_needs_a_quality() {
+        let err = parse(
+            r#"
+services {
+    spawn "WX" {
+        command "/usr/local/bin/wx"
+        address {
+            netrom "WX"
+        }
+    }
+}
+"#,
+        )
+        .expect_err("an alias with no quality is an error");
+        assert!(err.to_string().contains("quality=N"), "got: {err}");
+    }
+
+    #[test]
+    fn the_bbs_and_chat_declare_where_they_answer() {
+        let sc = accept(
+            r#"
+services {
+    mail {
+        address {
+            ax25 "N7LEM-1"
+            netrom "LEMBBS" quality=200
+        }
+    }
+    chat {
+        address {
+            ax25 "N7LEM-4"
         }
     }
 }
 "#,
         );
+        let svc = sc.services.as_ref().unwrap();
+        assert_eq!(svc.mail.as_ref().unwrap().address.len(), 2);
+        assert_eq!(svc.chat.as_ref().unwrap().address.len(), 1);
     }
 
     #[test]
@@ -1847,21 +1821,32 @@ aprs {
     }
 
     #[test]
-    fn a_legacy_application_block_is_accepted() {
+    fn a_spawn_service_declares_where_it_answers() {
         let sc = accept(
             r#"
 services {
-    application "WX" {
-        command "/usr/local/bin/wx"
+    spawn "WX" {
+        command "/usr/local/bin/wx" "--raw"
+        address {
+            ax25 "N7LEM-3"
+            netrom "WX" quality=200
+        }
     }
 }
 "#,
         );
         let spawn = &sc.services.as_ref().unwrap().spawn;
         assert_eq!(spawn.len(), 1);
-        // The command string is both the spawn name and the program,
-        // and the block label is ignored — filed as usrv-0mm.
-        assert_eq!(spawn[0].name, "/usr/local/bin/wx");
+        assert_eq!(spawn[0].name, "WX");
+        assert_eq!(spawn[0].program, std::path::PathBuf::from("/usr/local/bin/wx"));
+        assert_eq!(spawn[0].address.len(), 2);
+    }
+
+    #[test]
+    fn a_legacy_application_block_is_no_longer_a_service() {
+        let err = parse("services { application \"WX\" { command \"/usr/local/bin/wx\" } }")
+            .expect_err("application blocks are gone");
+        assert!(err.to_string().contains(r#"unknown key "application" in services"#), "got: {err}");
     }
 
     #[test]

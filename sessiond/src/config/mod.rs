@@ -89,7 +89,6 @@ mod tests {
 identity {
     node_id "N7LEM"
     node_alias "LEMHUB"
-    bbs_id "N7LEM-1"
 }
 
 telnet {
@@ -136,7 +135,6 @@ mail {
         // Identity
         assert_eq!(sc.identity.node_id.as_ref().unwrap().to_string(), "N7LEM");
         assert_eq!(sc.identity.node_alias, "LEMHUB");
-        assert_eq!(sc.identity.bbs_id.as_ref().unwrap().to_string(), "N7LEM-1");
 
         // Services — per-service Option<Config>
         let svc = sc.services.as_ref().unwrap();

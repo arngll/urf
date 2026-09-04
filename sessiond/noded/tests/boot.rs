@@ -210,9 +210,59 @@ tnc_emu_port {
     assert!(stderr.contains("tnc_emu"), "error names the offending section, got: {stderr}");
 }
 
-/// noded rejects spawn services: nothing consumes them until phase 4.
+/// noded accepts a spawn service: a caller reaching its callsign
+/// runs the program.
 #[test]
-fn noded_rejects_spawn_config() {
+fn noded_accepts_a_spawn_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    let [telnet_port] = free_ports::<1>();
+    let config = write_config(
+        dir.path(),
+        &format!(
+            r#"
+identity {{
+    node_id "N7LEM"
+}}
+storage {{
+    sqlite_data_dir "{}"
+}}
+services {{
+    telnet {{
+        tcp "127.0.0.1" {telnet_port}
+    }}
+    spawn "WX" {{
+        command "/bin/cat"
+        address {{
+            ax25 "N7LEM-3"
+        }}
+    }}
+}}
+"#,
+            data_dir.display()
+        ),
+    );
+
+    let child = spawn_noded(&config);
+    // Reaching the telnet listener proves the config was accepted
+    // and the station is up.
+    let mut telnet = connect(telnet_port, Duration::from_secs(10));
+    let greeting = read_greeting(&mut telnet, Duration::from_secs(5));
+    assert_eq!(greeting.first(), Some(&0xFF), "expected telnet IAC, got: {greeting:02x?}");
+
+    sigterm(&child);
+    let output = child.wait_exit(Duration::from_secs(10));
+    assert!(
+        output.status.success(),
+        "noded exit status: {:?}; stderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Two services cannot answer at one callsign.
+#[test]
+fn noded_rejects_two_services_at_one_callsign() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
@@ -221,8 +271,15 @@ identity {
     node_id "N7LEM"
 }
 services {
-    spawn "ECHO" {
-        command "/bin/true"
+    mail {
+        address {
+            ax25 "N7LEM-1"
+        }
+    }
+    chat {
+        address {
+            ax25 "N7LEM-1"
+        }
     }
 }
 "#,
@@ -230,7 +287,10 @@ services {
 
     let child = spawn_noded(&config);
     let output = child.wait_exit(Duration::from_secs(5));
-    assert!(!output.status.success(), "noded must reject spawn services");
+    assert!(!output.status.success(), "noded must reject a conflicting callsign");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("spawn services"), "error names spawn services, got: {stderr}");
+    assert!(
+        stderr.contains("N7LEM-1") && stderr.contains("both configured"),
+        "error names the conflict, got: {stderr}"
+    );
 }

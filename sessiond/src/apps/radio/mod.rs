@@ -27,7 +27,9 @@ use crate::apps::tty;
 ///
 /// For L4 circuits, sends CTEXT then enters the command loop.
 /// For L2 links, CTEXT was already sent at L2 level — only the
-/// prompt is sent here.
+/// prompt is sent here.  `initial` is the mode the caller reached:
+/// the node, the BBS, chat, or an external program, as the
+/// destination callsign decided.
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_radio_session(
     maker: session::mode::Maker,
@@ -39,6 +41,7 @@ pub async fn handle_radio_session(
     ctext: String,
     node_id: station::Id,
     kind: Kind,
+    initial: session::mode::Next,
 ) -> Result<(), session::Error> {
     let state = session::State::from_key(remote, false, node_id, session_key);
 
@@ -63,7 +66,7 @@ pub async fn handle_radio_session(
     let prompt = state.prompt();
     session::Io::send(&mut io, &prompt).await?;
 
-    let mut session = session::Session::new(io, state, maker, app_modes, session::mode::Next::Node);
+    let mut session = session::Session::new(io, state, maker, app_modes, initial);
 
     // Run the unified command/mode loop.
     let _ = session.run().await;

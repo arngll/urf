@@ -376,36 +376,6 @@ pub struct IdentityConfig {
     /// Node alias (up to 6 characters, for NET/ROM NODES broadcasts).
     #[builder(default)]
     pub node_alias: String,
-    /// BBS callsign-SSID (if the BBS is active).
-    #[builder(default)]
-    pub bbs_id: Option<station::Id>,
-    /// BBS NET/ROM alias (up to 6 characters).
-    #[builder(default)]
-    pub bbs_alias: String,
-    /// BBS NET/ROM quality for NODES broadcasts.
-    #[builder(default)]
-    pub bbs_qual: u16,
-    /// Additional AX.25 callsign-SSID for L2 connections to the BBS.
-    ///
-    /// LinBPQ checks L2ALIAS for all applications (including BBS and CHAT)
-    /// when matching incoming L2 connections.  This is distinct from `bbs_id`
-    /// (the primary callsign) and `bbs_alias` (the NET/ROM alias).
-    #[builder(default)]
-    pub bbs_l2_alias: Option<station::Id>,
-    /// Chat callsign-SSID (if the chat service is active).
-    #[builder(default)]
-    pub chat_id: Option<station::Id>,
-    /// Chat NET/ROM alias (up to 6 characters).
-    #[builder(default)]
-    pub chat_alias: String,
-    /// Chat NET/ROM quality for NODES broadcasts.
-    #[builder(default)]
-    pub chat_qual: u16,
-    /// Additional AX.25 callsign-SSID for L2 connections to chat.
-    ///
-    /// Same as `bbs_l2_alias` but for the chat service.
-    #[builder(default)]
-    pub chat_l2_alias: Option<station::Id>,
     /// NET/ROM routing callsign (defaults to `node_id` if not set).
     #[builder(default)]
     pub netrom_id: Option<station::Id>,
@@ -482,6 +452,12 @@ impl Default for BeaconConfig {
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
 #[serde(default)]
 pub struct ChatConfig {
+    /// Where chat answers callers: its own AX.25 callsign, its
+    /// NET/ROM alias, or both.  Empty means chat is reachable only
+    /// by command from the node.
+    #[serde(default)]
+    #[builder(default)]
+    pub address: Vec<services::Address>,
     /// Welcome message shown when a user joins chat.
     #[builder(default)]
     pub welcome: String,

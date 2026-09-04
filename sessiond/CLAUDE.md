@@ -15,9 +15,20 @@ every context compaction — don't rely on summaries.
 "decide" not to do something unless the user approves.  Large
 refactorings are expected — favor correctness over pragmatism.
 
+Do not invent terminology.  Do not be flowery.  Be concise, accurate,
+and use normal technical prose.
+
+### Comments
+
+* **Do not author comments unless explicitly approved by the user.**
+  Moving existing comments is ok.  Mechanical edits to keep an
+  existing comment true (renaming a referenced variable and the like)
+  are ok.  Writing new comment text yourself is not.
+* License comments at the top of a file are ok.
+
 ### Self-review
 
-Two gates, both mandatory:
+The following are mandatory:
 
 1. **Before implementation** — state where the data/responsibility
    belongs and why.  Check against the design principles below.
@@ -25,6 +36,7 @@ Two gates, both mandatory:
    architecture," reject it and redesign.
 2. **Before committing** — read the diff.  Check every changed line
    against this document.  The user should not be your quality filter.
+   Be adversarial in your self-review.
 
 ### Analyze what you touch
 

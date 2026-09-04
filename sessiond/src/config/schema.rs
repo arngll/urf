@@ -121,19 +121,7 @@ static FTP: Section = Section {
 
 static IDENTITY: Section = Section {
     name: "identity",
-    keys: &[
-        ("node_id", Type::Value),
-        ("node_alias", Type::Value),
-        ("bbs_id", Type::Value),
-        ("bbs_alias", Type::Value),
-        ("bbs_qual", Type::Value),
-        ("bbs_l2_alias", Type::Value),
-        ("chat_id", Type::Value),
-        ("chat_alias", Type::Value),
-        ("chat_qual", Type::Value),
-        ("chat_l2_alias", Type::Value),
-        ("netrom_id", Type::Value),
-    ],
+    keys: &[("node_id", Type::Value), ("node_alias", Type::Value), ("netrom_id", Type::Value)],
 };
 
 static BEACONS: Section = Section {
@@ -391,17 +379,19 @@ static FORWARD_REMOTE: Section = Section {
     ],
 };
 
-/// The mail-protocol services, wherever they are written.
-const MAIL_PROTOCOL_KEYS: [(&str, Type); 5] = [
-    ("smtp", Type::Block(&LISTENER)),
-    ("pop3", Type::Block(&LISTENER)),
-    ("nntp", Type::Block(&LISTENER)),
-    ("imap", Type::Block(&LISTENER)),
-    ("ftp", Type::Block(&FTP)),
-];
-
-/// `services { mail { … } }` — the protocol services only.
-static SERVICES_MAIL: Section = Section { name: "mail", keys: &MAIL_PROTOCOL_KEYS };
+/// `services { mail { … } }` — where the BBS answers, and its
+/// protocol services.
+static SERVICES_MAIL: Section = Section {
+    name: "mail",
+    keys: &[
+        ("address", Type::Block(&ADDRESS)),
+        ("smtp", Type::Block(&LISTENER)),
+        ("pop3", Type::Block(&LISTENER)),
+        ("nntp", Type::Block(&LISTENER)),
+        ("imap", Type::Block(&LISTENER)),
+        ("ftp", Type::Block(&FTP)),
+    ],
+};
 
 static MAIL: Section = Section {
     name: "mail",
@@ -443,6 +433,8 @@ static MAIL: Section = Section {
         ("forward_remote", Type::Blocks(&FORWARD_REMOTE)),
         ("filters", Type::Block(&MAIL_FILTERS)),
         ("autofwd", Type::Block(&AUTOFWD)),
+        // Where the BBS answers callers.
+        ("address", Type::Block(&ADDRESS)),
         // The protocol services may also be written here.
         ("smtp", Type::Block(&LISTENER)),
         ("pop3", Type::Block(&LISTENER)),
@@ -458,6 +450,7 @@ static CHAT_LINK: Section =
 static CHAT: Section = Section {
     name: "chat",
     keys: &[
+        ("address", Type::Block(&ADDRESS)),
         ("welcome", Type::Value),
         ("link", Type::Blocks(&CHAT_LINK)),
         ("chat_link", Type::Blocks(&CHAT_LINK)),
@@ -478,21 +471,11 @@ static SPAWN: Section = Section {
     keys: &[("command", Type::Value), ("timeout", Type::Value), ("address", Type::Block(&ADDRESS))],
 };
 
-static APPLICATION: Section = Section {
-    name: "application",
-    keys: &[
-        ("command", Type::Value),
-        ("appl_id", Type::Value),
-        ("appl_alias", Type::Value),
-        ("appl_qual", Type::Value),
-    ],
-};
-
 static FREE_FORM: Section = Section { name: "embedded_configs", keys: &[("", Type::FreeForm)] };
 
 /// The services a station may offer, written under `services` or —
 /// the legacy layout — at the top level.
-const SERVICE_KEYS: [(&str, Type); 11] = [
+const SERVICE_KEYS: [(&str, Type); 10] = [
     ("telnet", Type::Block(&LISTENER)),
     ("ssh", Type::Block(&SSH)),
     ("http", Type::Block(&HTTP)),
@@ -503,7 +486,6 @@ const SERVICE_KEYS: [(&str, Type); 11] = [
     ("nntp", Type::Block(&LISTENER)),
     ("imap", Type::Block(&LISTENER)),
     ("ftp", Type::Block(&FTP)),
-    ("application", Type::Blocks(&APPLICATION)),
 ];
 
 static SERVICES: Section = Section {
@@ -520,7 +502,6 @@ static SERVICES: Section = Section {
         ("nntp", Type::Block(&LISTENER)),
         ("imap", Type::Block(&LISTENER)),
         ("ftp", Type::Block(&FTP)),
-        ("application", Type::Blocks(&APPLICATION)),
         ("spawn", Type::Blocks(&SPAWN)),
     ],
 };
@@ -563,7 +544,6 @@ pub static STATION: Section = Section {
         ("nntp", Type::Block(&LISTENER)),
         ("imap", Type::Block(&LISTENER)),
         ("ftp", Type::Block(&FTP)),
-        ("application", Type::Blocks(&APPLICATION)),
         ("spawn", Type::Blocks(&SPAWN)),
     ],
 };

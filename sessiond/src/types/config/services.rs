@@ -19,6 +19,7 @@ use derive_builder::Builder;
 use serde::{Deserialize, Serialize};
 
 use crate::types::config::ConfigBuildError;
+use crate::types::netrom;
 use crate::types::station;
 
 // Re-export parent module types used in ServicesConfig.
@@ -86,7 +87,7 @@ pub struct TlsConfig {
 ///
 /// ```
 /// use usrv::types::config::services::{Address, TcpBinding};
-/// use usrv::types::station;
+/// use usrv::types::{netrom, station};
 ///
 /// let addrs = vec![
 ///     Address::Ax25(station::Id::parse("N7LEM-3").unwrap()),
@@ -95,8 +96,8 @@ pub struct TlsConfig {
 ///         tls: None,
 ///     }),
 ///     Address::Netrom {
-///         alias: "WLNK".into(),
-///         quality: 200,
+///         alias: netrom::Alias::parse("WLNK").unwrap(),
+///         quality: netrom::routing::Quality::new(200).unwrap(),
 ///     },
 /// ];
 /// assert_eq!(addrs.len(), 3);
@@ -107,12 +108,12 @@ pub enum Address {
     Tcp(TcpBinding),
     /// Reachable via an AX.25 callsign-SSID.
     Ax25(station::Id),
-    /// Reachable via a NET/ROM alias.
+    /// Reachable via a NET/ROM alias, advertised at this quality.
     Netrom {
-        /// NET/ROM node alias (6-character padded).
-        alias: String,
-        /// NET/ROM quality (0–255).
-        quality: u8,
+        /// NET/ROM node alias.
+        alias: netrom::Alias,
+        /// The quality to advertise the alias at.
+        quality: netrom::routing::Quality,
     },
 }
 
@@ -172,6 +173,7 @@ impl SpawnServiceConfigBuilder {
 /// use usrv::types::config::SmtpConfig;
 ///
 /// let cfg = MailProtocols {
+///     address: Vec::new(),
 ///     smtp: Some(SmtpConfig {
 ///         tcp: vec![TcpBinding {
 ///             addr: "127.0.0.1:25".parse().unwrap(),
@@ -188,6 +190,11 @@ impl SpawnServiceConfigBuilder {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MailProtocols {
+    /// Where the BBS answers callers: its own AX.25 callsign, its
+    /// NET/ROM alias, or both.  Empty means the BBS is reachable
+    /// only by command from the node.
+    #[serde(default)]
+    pub address: Vec<Address>,
     /// SMTP server, if enabled.
     pub smtp: Option<SmtpConfig>,
     /// POP3 server, if enabled.
@@ -267,11 +274,14 @@ mod tests {
     fn address_enum_variants() {
         let tcp = Address::Tcp(TcpBinding { addr: "127.0.0.1:8010".parse().unwrap(), tls: None });
         let ax25 = Address::Ax25(station::Id::parse("N7LEM-3").unwrap());
-        let netrom = Address::Netrom { alias: "WLNK".into(), quality: 200 };
+        let nr = Address::Netrom {
+            alias: netrom::Alias::parse("WLNK").unwrap(),
+            quality: netrom::routing::Quality::new(200).unwrap(),
+        };
 
         assert!(matches!(tcp, Address::Tcp(_)));
         assert!(matches!(ax25, Address::Ax25(_)));
-        assert!(matches!(netrom, Address::Netrom { quality: 200, .. }));
+        assert!(matches!(nr, Address::Netrom { .. }));
     }
 
     #[test]
@@ -295,13 +305,14 @@ mod tests {
             http: Some(HttpConfig { tcp: vec![tcp()], rhp_enabled: true }),
             finger: Some(FingerConfig { tcp: vec![tcp()] }),
             mail: Some(MailProtocols {
+                address: Vec::new(),
                 smtp: Some(SmtpConfig { tcp: vec![tcp()] }),
                 pop3: None,
                 nntp: None,
                 imap: None,
                 ftp: None,
             }),
-            chat: Some(ChatConfig { welcome: "Hello".into(), links: vec![] }),
+            chat: Some(ChatConfig { address: Vec::new(), welcome: "Hello".into(), links: vec![] }),
             spawn: vec![
                 SpawnServiceConfigBuilder::default()
                     .name("TIP")
@@ -321,6 +332,7 @@ mod tests {
     #[test]
     fn mail_protocols_nesting() {
         let cfg = MailProtocols {
+            address: Vec::new(),
             smtp: Some(SmtpConfig {
                 tcp: vec![TcpBinding { addr: "127.0.0.1:25".parse().unwrap(), tls: None }],
             }),
@@ -367,7 +379,10 @@ mod tests {
             .timeout(Some(Duration::from_secs(300)))
             .address(vec![
                 Address::Ax25(station::Id::parse("N7LEM-10").unwrap()),
-                Address::Netrom { alias: "WLNK".into(), quality: 200 },
+                Address::Netrom {
+                    alias: netrom::Alias::parse("WLNK").unwrap(),
+                    quality: netrom::routing::Quality::new(200).unwrap(),
+                },
             ])
             .build()
             .unwrap();

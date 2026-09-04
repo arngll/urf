@@ -5,24 +5,27 @@
 //!
 //! Design: [session-daemon](/docs/design/session-daemon.md)
 //!
-//! [`InteractiveRouter`] routes every incoming session to the
-//! interactive radio handler: it registers the session, then spawns
-//! [`radio::handle_radio_session`] over the connection's [`Adapter`].
-//! The config-driven destination table (callsign → service) replaces
-//! it in phase 4 of the session-daemon split.
+//! [`ServiceRouter`] answers an incoming session as the service the
+//! caller asked for: it resolves the called callsign against
+//! [`Destinations`], registers the session, and spawns
+//! [`radio::handle_radio_session`] over the connection's [`Adapter`]
+//! in that service's mode.  A callsign no service claims reaches the
+//! node, as it always did.
 
 use std::sync::Arc;
 
 use crate::apps::radio;
 use crate::apps::session::mode::{AppModes, Maker};
+use crate::apps::session::mode::{Next, SpawnCommand};
 use crate::apps::tty::TtyIo;
-use crate::core::session::{Info, Kind, Router};
+use crate::core::session::{Destinations, Info, Kind, Router, Service};
 use crate::core::sessions::{Origin, SessionRecord, Sessions};
 use crate::protocol::transport::Adapter;
 use crate::types::station;
 
-/// Routes every incoming session to the interactive radio handler.
-pub struct InteractiveRouter {
+/// Answers incoming sessions as the service the caller asked for.
+pub struct ServiceRouter {
+    destinations: Destinations,
     maker: Maker,
     app_modes: Arc<AppModes<TtyIo>>,
     sessions: Sessions,
@@ -30,20 +33,21 @@ pub struct InteractiveRouter {
     node_id: station::Id,
 }
 
-impl InteractiveRouter {
-    /// Create the router.
+impl ServiceRouter {
+    /// Create the router over a station's destination table.
     pub fn new(
+        destinations: Destinations,
         maker: Maker,
         app_modes: Arc<AppModes<TtyIo>>,
         sessions: Sessions,
         ctext: String,
         node_id: station::Id,
     ) -> Self {
-        Self { maker, app_modes, sessions, ctext, node_id }
+        Self { destinations, maker, app_modes, sessions, ctext, node_id }
     }
 }
 
-impl Router for InteractiveRouter {
+impl Router for ServiceRouter {
     fn route(&self, info: Info, adapter: Arc<dyn Adapter>) {
         let origin = match info.kind {
             Kind::Circuit => Origin::Circuit,
@@ -55,6 +59,7 @@ impl Router for InteractiveRouter {
         };
         let session_key = self.sessions.inner().write().unwrap().insert(record);
 
+        let initial = mode_for(self.destinations.service_for(&info.local));
         let maker = self.maker.clone();
         let app_modes = self.app_modes.clone();
         let sessions = self.sessions.clone();
@@ -71,9 +76,23 @@ impl Router for InteractiveRouter {
                 ctext,
                 node_id,
                 info.kind,
+                initial,
             )
             .await;
         });
+    }
+}
+
+/// The mode a session answered by `service` starts in.
+fn mode_for(service: Service) -> Next {
+    match service {
+        Service::Node => Next::Node,
+        Service::Bbs => Next::Bbs,
+        Service::Chat => Next::Chat,
+        Service::Spawn(cfg) => Next::Spawn(SpawnCommand {
+            program: cfg.program.clone(),
+            args: cfg.args.iter().map(|a| a.to_string_lossy().into_owned()).collect(),
+        }),
     }
 }
 
@@ -94,7 +113,8 @@ mod tests {
     #[tokio::test]
     async fn incoming_session_is_registered() {
         let (ts, _cancel) = spawn_station();
-        let router = InteractiveRouter::new(
+        let router = ServiceRouter::new(
+            Destinations::default(),
             ts.maker(),
             ts.app_modes(),
             ts.sessions.clone(),
@@ -114,7 +134,8 @@ mod tests {
     #[tokio::test]
     async fn circuit_kind_registers_circuit_origin() {
         let (ts, _cancel) = spawn_station();
-        let router = InteractiveRouter::new(
+        let router = ServiceRouter::new(
+            Destinations::default(),
             ts.maker(),
             ts.app_modes(),
             ts.sessions.clone(),

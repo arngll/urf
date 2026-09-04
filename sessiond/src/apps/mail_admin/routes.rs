@@ -37,9 +37,25 @@ fn store_query_response(result: Result<String, StoreError>) -> Response {
     }
 }
 
-/// Extract the BBS station identifier from the config.
+/// The callsign the BBS answers to, for page headings.
+///
+/// A BBS with no callsign of its own is reached through the node, so
+/// the node's callsign names it.
 fn bbs_id(state: &HttpState) -> String {
-    state.station.config.identity.bbs_id.as_ref().map(|id| id.to_string()).unwrap_or_default()
+    use crate::types::config::services::Address;
+    state
+        .station
+        .config
+        .services
+        .as_ref()
+        .and_then(|s| s.mail.as_ref())
+        .and_then(|mail| {
+            mail.address.iter().find_map(|a| match a {
+                Address::Ax25(id) => Some(id.to_string()),
+                _ => None,
+            })
+        })
+        .unwrap_or_else(|| state.station.my_id.to_string())
 }
 
 /// Build the mail admin sub-router. Mounted at `/mail-admin`.

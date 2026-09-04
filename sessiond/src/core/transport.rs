@@ -20,6 +20,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use crate::core::session;
 use crate::protocol::transport::Adapter;
 use crate::types::{port, station};
 use bytes::Bytes;
@@ -82,6 +83,14 @@ pub trait Connector: Send + Sync {
 
     /// Ports currently offered by the engine (empty when unattached).
     fn ports(&self) -> BTreeSet<port::Num>;
+
+    /// Hand incoming sessions to `router` for as long as the engine
+    /// runs.
+    ///
+    /// The engine pushes a session as it is accepted; the router
+    /// decides which service answers it.  Called once at startup,
+    /// before any session can arrive.
+    fn listen(&self, router: Arc<dyn session::Router>);
 }
 
 /// The null backend: no engine attached.
@@ -119,6 +128,10 @@ impl Connector for Unattached {
 
     fn ports(&self) -> BTreeSet<port::Num> {
         BTreeSet::new()
+    }
+
+    fn listen(&self, _router: Arc<dyn session::Router>) {
+        // No engine, so no session ever arrives.
     }
 }
 

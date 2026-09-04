@@ -198,5 +198,8 @@ services {
     let output = child.wait_exit(Duration::from_secs(5));
     assert!(!output.status.success(), "daemon must reject spawn services");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("spawn services"), "error names spawn services, got: {stderr}");
+    assert!(
+        stderr.contains("configures application sections") && stderr.contains("spawn services"),
+        "error names spawn services, got: {stderr}"
+    );
 }

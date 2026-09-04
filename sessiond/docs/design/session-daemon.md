@@ -108,7 +108,7 @@ what order the split happens, and which interfaces connect the two.
 | TNC emulators (connector-facing; revised 2026-09-02 with phase 2) | |
 | `apps/session/` lifecycle, `State`, `Cache`, `mode` machinery, `gateway.rs`, `spawn.rs` | `apps/node/mode.rs`, `apps/bbs/mode.rs` adapters (moved in phase 1) |
 | auth: login flows, SRP exchange, identity store (below) | auth: password verification via daemon call |
-| `SpawnServiceConfig` consumption | `SpawnServiceConfig` parsing (config crate is shared) |
+| `SpawnServiceConfig` consumption (done: the router) | `SpawnServiceConfig` parsing (config crate is shared) |
 
 ## Decisions
 
@@ -120,11 +120,9 @@ struct sheds the `IncomingSessionInfo` name for
 `core::session::Info`, and that struct's endpoints are `local` and
 `remote` (logical endpoints — no mixing with src/dst).
 `SessionKind` becomes `core::session::Kind`.  The router is
-config-driven: destinations map to services from configuration
-(`SpawnServiceConfig` addresses populate the table when phase 4
-consumes them); the current route-everything-to-the-node impl
-(`apps/session_router.rs`, né `session_policy.rs`) is the
-placeholder it replaces.  Separately, `session::mode::SessionPolicy`
+config-driven: each service's `address` entries claim the callsigns
+it answers to (implemented 2026-09-04 — see below).  Separately,
+`session::mode::SessionPolicy`
 is not a policy but an initial mode: it becomes
 `session::mode::Initial`.  The renames land with phase 2.
 
@@ -228,10 +226,10 @@ Every phase lands gate-green with the station fully functional.
    phase 3).  Per-service attachment lands (PTY or Unix domain
    socket, with or without the TTY layer); telnet and SSH move to
    the daemon, which by now can both check credentials (phase 3)
-   and spawn `noded` for Node/Bbs/Chat destinations.  Foreign
-   programs work via the same path (`SpawnServiceConfig` consumed
-   at last); the local session-creation interface serves the
-   application's web terminal and `call(1)`-style use.
+   and spawn `noded`.  The local session-creation interface serves
+   the application's web terminal and `call(1)`-style use.
+   Destination routing itself is already done — see below — so what
+   remains here is where the program runs, not which one.
 5. **ukza attaches.**  The daemon's `Connector` becomes the gRPC
    client (gated on ukza-7fy); `Unattached` retires; radio sessions
    flow through the session router (`core::session::Router`) —
@@ -275,3 +273,26 @@ to the daemon, and a scripted telnet session reaches the spawned
 application and runs a node command end-to-end (the dke.5 user-flow
 harness, usrv-9lw, is the natural vehicle).  Phase 5 reuses the
 interop harness against a live ukza.
+
+## Destination routing (done, 2026-09-04)
+
+A caller reaching a service's callsign lands in that service.  This
+was the unfinished half of the config: the BBS and chat callsigns,
+aliases and qualities sat in `identity` where nothing read them, and
+`SpawnServiceConfig.address` was parsed and never consumed, so every
+incoming session went to the node prompt.
+
+Every service now declares where it answers, uniformly — `mail`,
+`chat` and `spawn` all carry `address` blocks.  The eight
+`identity.bbs_*`/`chat_*` fields are gone, as is the legacy
+`application` block that wrote them.  `core::session::Destinations`
+reads the services into a table of who answers where, and
+`ServiceRouter` starts each incoming session in that service's mode.
+See [services-config](services-config.md) for the matching rules and
+the advertisement data.
+
+`Connector` gained the missing half of that path: `listen`, by which
+the engine hands incoming sessions to a router.  `Unattached`
+implements it as a no-op, since no session can arrive without an
+engine — but `noded` wires the router at startup, so sessions flow
+the moment ukza attaches, with nothing left to remember to connect.
