@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use protocol::Callsign;
@@ -130,14 +131,25 @@ impl std::str::FromStr for Modulation {
     }
 }
 
+/// 1200 baud, as a rate rather than a number that might be zero.
+const BAUD_1200: NonZeroU32 = NonZeroU32::new(1200).unwrap();
+
+/// 9600 baud, likewise.
+const BAUD_9600: NonZeroU32 = NonZeroU32::new(9600).unwrap();
+
 impl Modulation {
     /// Physical baud rate for this modulation type.
-    pub(crate) fn baud_rate(self) -> u32 {
+    ///
+    /// Never zero, and the type says so: the adaptive T1 estimator
+    /// divides by this rate to derive the physical floor on a frame's
+    /// transit time, and a rate of zero would be a modulation that
+    /// never sends anything.
+    pub(crate) const fn baud_rate(self) -> NonZeroU32 {
         match self {
-            Self::Afsk1200 => 1200,
-            Self::G3ruh9600 => 9600,
-            Self::Qpsk => 9600,
-            Self::Oqpsk => 9600,
+            Self::Afsk1200 => BAUD_1200,
+            Self::G3ruh9600 => BAUD_9600,
+            Self::Qpsk => BAUD_9600,
+            Self::Oqpsk => BAUD_9600,
         }
     }
 }

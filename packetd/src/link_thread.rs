@@ -492,6 +492,7 @@ impl LinkThread {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::num::NonZeroU32;
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -525,7 +526,7 @@ mod tests {
                 Duration::from_secs(180),
                 10,
             ),
-            1200,
+            NonZeroU32::new(1200).unwrap(),
             Duration::from_secs(600),
             BTreeMap::new(),
             tx,
@@ -543,7 +544,7 @@ mod tests {
                 Duration::from_secs(180),
                 10,
             ),
-            baud_rate: 1200,
+            baud_rate: NonZeroU32::new(1200).unwrap(),
             kill_timeout: Duration::from_secs(600),
             version_override: VersionOverride::Auto,
         }

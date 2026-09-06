@@ -9,6 +9,7 @@
 //! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -57,7 +58,7 @@ pub(crate) struct Mac {
     /// Default negotiated params for new links.
     default_params: NegotiatedParams,
     /// Physical link baud rate.
-    baud_rate: u32,
+    baud_rate: NonZeroU32,
     /// Kill timer duration for new links.
     kill_timeout: Duration,
     /// Per-peer version overrides.
@@ -112,7 +113,7 @@ impl Mac {
         hamaddrs: Vec<HamAddr>,
         digipeat_ids: Vec<station::Id>,
         default_params: NegotiatedParams,
-        baud_rate: u32,
+        baud_rate: NonZeroU32,
         kill_timeout: Duration,
         peer_overrides: BTreeMap<station::Id, protocol::ax25::VersionOverride>,
         tx: crossbeam_channel::Sender<Bytes>,
@@ -175,7 +176,7 @@ impl Mac {
     }
 
     /// Physical link baud rate.
-    pub(crate) fn baud_rate(&self) -> u32 {
+    pub(crate) fn baud_rate(&self) -> NonZeroU32 {
         self.baud_rate
     }
 
@@ -406,7 +407,7 @@ mod tests {
         // Port callsign overrides node_id.
         assert_eq!(mac.local_id(), test_id("VK3XX-1"));
         assert_eq!(mac.digipeat_ids(), &[test_id("RELAY")]);
-        assert_eq!(mac.baud_rate(), 1200);
+        assert_eq!(mac.baud_rate().get(), 1200);
     }
 
     #[test]
@@ -434,7 +435,7 @@ mod tests {
                 Duration::from_secs(180),
                 10,
             ),
-            1200,
+            NonZeroU32::new(1200).unwrap(),
             Duration::from_secs(600),
             BTreeMap::new(),
             tx,
@@ -452,7 +453,7 @@ mod tests {
             &[HamAddr::try_from_callsign("VK3XX").unwrap()]
         );
         assert_eq!(mac.digipeat_ids(), &[test_id("RELAY")]);
-        assert_eq!(mac.baud_rate(), 1200);
+        assert_eq!(mac.baud_rate().get(), 1200);
         assert_eq!(mac.kill_timeout(), Duration::from_secs(600));
         assert!(mac.peer_overrides().is_empty());
     }
@@ -481,7 +482,7 @@ mod tests {
                 Duration::from_secs(180),
                 10,
             ),
-            1200,
+            NonZeroU32::new(1200).unwrap(),
             Duration::ZERO,
             BTreeMap::new(),
             tx,

@@ -12,6 +12,10 @@ mod modem_adapter;
 mod port;
 mod switch;
 
+// tonic returns Result<Response<T>, Status>, and Status is large.
+// That is tonic's shape, not ours, and the code is generated, so the
+// lint cannot be answered where it fires.
+#[allow(clippy::result_large_err)]
 pub mod modem {
     tonic::include_proto!("modem");
 }

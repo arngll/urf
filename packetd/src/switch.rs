@@ -8,6 +8,7 @@
 //! callers interact through typed methods on [`Handle`].
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::sync::{Arc, RwLock};
 
 use bytes::Bytes;
@@ -33,7 +34,7 @@ pub(crate) struct LinkEntry {
 /// Parameters carried by [`Command::NewLink`] for link thread construction.
 pub(crate) struct LinkParams {
     pub(crate) params: protocol::ax25::state::NegotiatedParams,
-    pub(crate) baud_rate: u32,
+    pub(crate) baud_rate: NonZeroU32,
     pub(crate) kill_timeout: std::time::Duration,
     pub(crate) version_override: protocol::ax25::VersionOverride,
 }
@@ -642,7 +643,7 @@ mod tests {
                 Duration::from_secs(180),
                 10,
             ),
-            1200,
+            NonZeroU32::new(1200).unwrap(),
             Duration::from_secs(600),
             BTreeMap::new(),
             tx,
@@ -764,7 +765,7 @@ mod tests {
                 Duration::from_secs(180),
                 10,
             ),
-            baud_rate: 1200,
+            baud_rate: NonZeroU32::new(1200).unwrap(),
             kill_timeout: Duration::from_secs(600),
             version_override: VersionOverride::Auto,
         }
@@ -1207,7 +1208,7 @@ mod tests {
                 Duration::from_secs(180),
                 10,
             ),
-            1200,
+            NonZeroU32::new(1200).unwrap(),
             Duration::from_secs(600),
             BTreeMap::new(),
             tx,

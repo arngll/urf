@@ -224,7 +224,7 @@ impl RoutingTable {
             }
 
             // Keep sorted by quality (best first).
-            dest.routes.sort_by(|a, b| b.quality.cmp(&a.quality));
+            dest.routes.sort_by_key(|r| std::cmp::Reverse(r.quality));
         }
 
         // Enforce max destinations.

@@ -88,7 +88,7 @@ impl HamAddr {
     /// Encode a NUL-padded array of 12 HamChars into a HamAddr.
     fn from_ham_chars(chars: &[HamChar; 12]) -> Self {
         let mut chunks = [0u16; 4];
-        for (i, group) in chars.chunks_exact(3).enumerate() {
+        for (i, group) in chars.as_chunks::<3>().0.iter().enumerate() {
             chunks[i] = u16::from(Chunk([group[0], group[1], group[2]]));
         }
         Self::from_chunks(chunks)
