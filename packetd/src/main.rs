@@ -10,6 +10,7 @@ mod link_thread;
 mod metrics;
 mod modem_adapter;
 mod port;
+mod session;
 mod switch;
 
 // tonic returns Result<Response<T>, Status>, and Status is large.

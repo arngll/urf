@@ -4,18 +4,20 @@
 //! The thread receives frames from the switch dispatcher and
 //! drives the link state machine, timer store, and transmit path.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use tracing::{debug, info, trace, warn};
 
-use protocol::ax25::Frame;
+use bytes::Bytes;
 use protocol::ax25::link::{Event, Link};
 use protocol::ax25::state::{
     Disconnected, Effects, Indication, LinkContext, TimerControl, TimerId, Timers, Transmit,
     Windows,
 };
+use protocol::ax25::{Frame, Pid};
 
+use crate::session;
 use crate::switch::{self, LinkKey, LinkParams};
 
 /// How often to check for channel disconnect when no timers are pending.
@@ -53,6 +55,14 @@ pub(crate) struct LinkThread {
     dcd_active: bool,
     /// When DCD became active (for computing pause duration).
     dcd_since: Option<Instant>,
+    /// The session using this link, once one is attached.
+    #[allow(dead_code)] // Read by the receive drain (ukza-7fy.1).
+    session: Option<session::Attachment>,
+    /// Data the session gave us that the transmit window would not
+    /// take yet.  Held, not dropped: the session was told it was
+    /// accepted.
+    #[allow(dead_code)] // Read by the transmit retry (ukza-7fy.1).
+    held: VecDeque<(Pid, Bytes)>,
 }
 
 // ---------------------------------------------------------------------------
@@ -90,8 +100,27 @@ impl LinkThread {
             kill_timeout: link_params.kill_timeout,
             dcd_active: false,
             dcd_since: None,
+            session: None,
+            held: VecDeque::new(),
         }
     }
+
+    /// Give this link a session to carry.
+    #[allow(dead_code)] // Called by the switch once links carry sessions.
+    pub(crate) fn attach(&mut self, session: session::Attachment) {
+        self.session = Some(session);
+    }
+
+    /// How much the session has handed us that the transmit window has
+    /// not taken yet.
+    #[allow(dead_code)] // Used by tests and by the transmit retry.
+    pub(crate) fn held_for_transmit(&self) -> usize {
+        self.held.len()
+    }
+
+    /// Take everything the session has asked for.
+    #[allow(dead_code)] // Called from the event loop once implemented.
+    pub(crate) fn process_requests(&mut self) {}
 
     /// The port this link is associated with.
     #[allow(dead_code)] // Used in tests.
@@ -1099,6 +1128,202 @@ mod tests {
         assert!(
             lt.timers.is_empty(),
             "timers should be cleared after disconnect"
+        );
+    }
+    // -----------------------------------------------------------------
+    // A link and its session
+    //
+    // These say what a link owes the session using it: deliver what
+    // arrives, carry what it is given, and tell the peer to wait when
+    // the session stops reading rather than buffering without bound.
+    // -----------------------------------------------------------------
+
+    use crate::session::{self, Closed, Received};
+    use protocol::ax25::Pid;
+    use protocol::ax25::frame::{Seq, SupervisoryKind};
+
+    /// A link with a session attached, connected and its UA drained.
+    fn connected_with_session() -> (
+        LinkThread,
+        crossbeam_channel::Sender<Frame>,
+        crossbeam_channel::Receiver<Bytes>,
+        session::Session,
+    ) {
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+        let (attachment, session) = session::attach();
+        lt.attach(attachment);
+        frame_tx.send(sabm_frame()).unwrap();
+        assert!(lt.process_one());
+        port_rx.try_recv().expect("UA for the SABM");
+        (lt, frame_tx, port_rx, session)
+    }
+
+    /// An I-frame from N7LEM carrying `info` as sequence `ns`.
+    fn i_frame(ns: u8, info: &[u8]) -> Frame {
+        Frame::command_i(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            Seq::new(ns, Modulus::Mod8).unwrap(),
+            Seq::zero(Modulus::Mod8),
+            Poll::NoPoll,
+            Pid::NoLayer3,
+            info,
+        )
+    }
+
+    /// The supervisory kind of the next frame on the wire, if it is one.
+    fn next_supervisory(port_rx: &crossbeam_channel::Receiver<Bytes>) -> Option<SupervisoryKind> {
+        while let Ok(raw) = port_rx.try_recv() {
+            let frame = Frame::parse(&raw).expect("valid AX.25 frame");
+            if let protocol::ax25::frame::ControlField::S { kind, .. } = frame.control() {
+                return Some(*kind);
+            }
+        }
+        None
+    }
+
+    #[test]
+    #[ignore = "specification: the link thread does not carry a session yet"]
+    fn a_link_that_comes_up_tells_its_session() {
+        let (_lt, _frame_tx, _port_rx, mut session) = connected_with_session();
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+    }
+
+    #[test]
+    #[ignore = "specification: the link thread does not carry a session yet"]
+    fn data_off_the_wire_reaches_the_session() {
+        let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+
+        frame_tx.send(i_frame(0, b"HELLO")).unwrap();
+        assert!(lt.process_one());
+
+        assert_eq!(
+            session.try_recv(),
+            Some(Received::Data {
+                pid: Pid::NoLayer3,
+                data: Bytes::from_static(b"HELLO")
+            })
+        );
+    }
+
+    #[test]
+    #[ignore = "specification: the link thread does not carry a session yet"]
+    fn a_session_that_stops_reading_tells_the_peer_to_wait() {
+        let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+
+        // The session reads nothing from here on.  Send a full window
+        // and then one more, so the receive window has to hold what
+        // the session cannot take.
+        for ns in 0..8u8 {
+            frame_tx.send(i_frame(ns % 8, b"x")).unwrap();
+            assert!(lt.process_one());
+        }
+
+        assert_eq!(
+            next_supervisory(&port_rx),
+            Some(SupervisoryKind::Rnr),
+            "a session that stops reading must become RNR to the peer"
+        );
+    }
+
+    #[test]
+    #[ignore = "specification: the link thread does not carry a session yet"]
+    fn data_from_a_session_goes_out_as_an_i_frame() {
+        let (mut lt, _frame_tx, port_rx, session) = connected_with_session();
+
+        session
+            .send(Pid::NoLayer3, Bytes::from_static(b"HI THERE"))
+            .unwrap();
+        lt.process_requests();
+
+        let raw = port_rx.try_recv().expect("an I-frame carrying the data");
+        let frame = Frame::parse(&raw).expect("valid AX.25 frame");
+        assert!(
+            matches!(
+                frame.control(),
+                protocol::ax25::frame::ControlField::I { .. }
+            ),
+            "expected an I-frame, got {:?}",
+            frame.control()
+        );
+        assert_eq!(frame.info().as_ref(), b"HI THERE");
+    }
+
+    #[test]
+    #[ignore = "specification: the link thread does not carry a session yet"]
+    fn a_session_disconnect_takes_the_link_down() {
+        let (mut lt, _frame_tx, port_rx, session) = connected_with_session();
+
+        session.disconnect().unwrap();
+        lt.process_requests();
+
+        let raw = port_rx
+            .try_recv()
+            .expect("DISC after the session disconnected");
+        let frame = Frame::parse(&raw).expect("valid AX.25 frame");
+        assert!(
+            matches!(
+                frame.control(),
+                protocol::ax25::frame::ControlField::U {
+                    kind: UnnumberedKind::Disc,
+                    ..
+                }
+            ),
+            "expected DISC, got {:?}",
+            frame.control()
+        );
+    }
+
+    #[test]
+    #[ignore = "specification: the link thread does not carry a session yet"]
+    fn a_link_that_goes_down_tells_its_session() {
+        let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+
+        frame_tx
+            .send(Frame::command_u(
+                test_id("NJ7P"),
+                test_id("N7LEM"),
+                UnnumberedKind::Disc,
+                Poll::Poll,
+            ))
+            .unwrap();
+        assert!(lt.process_one());
+
+        assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
+    }
+
+    #[test]
+    #[ignore = "specification: the link thread does not carry a session yet"]
+    fn data_the_link_cannot_take_yet_is_held_rather_than_dropped() {
+        let (mut lt, _frame_tx, port_rx, session) = connected_with_session();
+
+        // The transmit window is 4.  Offer more than it can hold; the
+        // surplus must wait for an ack, not vanish.
+        for n in 0..6u8 {
+            session
+                .send(Pid::NoLayer3, Bytes::copy_from_slice(&[b'0' + n]))
+                .unwrap();
+        }
+        lt.process_requests();
+
+        let mut sent: Vec<u8> = Vec::new();
+        while let Ok(raw) = port_rx.try_recv() {
+            let frame = Frame::parse(&raw).expect("valid AX.25 frame");
+            if matches!(
+                frame.control(),
+                protocol::ax25::frame::ControlField::I { .. }
+            ) {
+                sent.extend_from_slice(frame.info().as_ref());
+            }
+        }
+        assert_eq!(sent, b"0123", "only a window's worth may go out at once");
+        assert_eq!(
+            lt.held_for_transmit(),
+            2,
+            "the rest must be held until the window opens, not dropped"
         );
     }
 }
