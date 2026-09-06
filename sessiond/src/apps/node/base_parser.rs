@@ -361,6 +361,25 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore]
+    async fn connect_rose_returns_transition() {
+        let mut parser = make_base_parser();
+        let mut state = test_state();
+        let tokens = crate::apps::node::lex::lex("C 2043651001");
+        let result = parser.dispatch(&tokens, "C 2043651001", &mut state).await.unwrap();
+        assert_eq!(
+            result,
+            vec![
+                Response::Output("Connecting to 2043651001...\n".into()),
+                Response::Transition(Next::Call(Endpoint::Rose {
+                    dst: crate::types::rose::Address::parse("2043651001").unwrap(),
+                    user: station::Id::parse("N7LEM").unwrap(),
+                })),
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn connect_missing_callsign() {
         let mut parser = make_base_parser();
         let mut state = test_state();
@@ -394,6 +413,23 @@ mod tests {
         let tokens = vec![Token::Nodes];
         let result = parser.dispatch(&tokens, "nodes", &mut state).await;
         assert_eq!(result, None);
+    }
+
+    #[test]
+    #[ignore]
+    fn help_names_the_x121_address() {
+        let parser = make_base_parser();
+        let entries = parser.help_entries();
+        assert!(entries.contains(&HelpEntry::new(
+            "CONNECT",
+            "Connect to a station or X.121 address",
+            "Session"
+        )));
+        assert!(entries.contains(&HelpEntry::new(
+            "NC",
+            "Connect to a station or X.121 address",
+            "Session"
+        )));
     }
 
     #[test]

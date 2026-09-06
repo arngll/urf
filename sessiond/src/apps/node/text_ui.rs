@@ -446,7 +446,8 @@ impl TextUi {
 mod tests {
     use super::*;
 
-    use crate::types::station;
+    use crate::core::transport::Endpoint;
+    use crate::types::{rose, station};
 
     fn make_ui() -> TextUi {
         let (shared, _cancel) = crate::apps::test_helpers::spawn_station();
@@ -649,6 +650,106 @@ mod tests {
         assert_eq!(state.paclen, 128);
     }
 
+    #[tokio::test]
+    #[ignore]
+    async fn connect_rose_returns_transition() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        let responses = ui.process_line("C 2043651001", &mut state).await;
+        assert_eq!(
+            responses,
+            vec![
+                Response::Output("Connecting to 2043651001...\n".into()),
+                Response::Transition(Next::Call(Endpoint::Rose {
+                    dst: rose::Address::parse("2043651001").unwrap(),
+                    user: id("N7LEM"),
+                })),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn connect_rose_keeps_leading_zeros_through_the_stack() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        let responses = ui.process_line("C 0000000001", &mut state).await;
+        assert_eq!(
+            responses,
+            vec![
+                Response::Output("Connecting to 0000000001...\n".into()),
+                Response::Transition(Next::Call(Endpoint::Rose {
+                    dst: rose::Address::parse("0000000001").unwrap(),
+                    user: id("N7LEM"),
+                })),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn connect_rose_takes_nothing_after_the_number() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        let usage = vec![
+            Response::Output(
+                "Usage: CONNECT <callsign>\n\
+                 Usage: CONNECT <port> <callsign> [VIA <digi>,...]\n\
+                 Usage: CONNECT <x121>\n"
+                    .into(),
+            ),
+            Response::Prompt,
+        ];
+        assert_eq!(ui.process_line("C 2043651001 N0CALL", &mut state).await, usage);
+        assert_eq!(ui.process_line("C 2043651001 VIA N1CALL", &mut state).await, usage);
+        assert_eq!(ui.process_line("C 0000000001 N0CALL", &mut state).await, usage);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn connect_digits_that_are_neither_port_nor_address() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        assert_eq!(
+            ui.process_line("C 200 N0CALL", &mut state).await,
+            vec![
+                Response::Output(
+                    "CONNECT: 200 is not a port (1-128) or an X.121 address (10 digits)\n".into()
+                ),
+                Response::Prompt,
+            ]
+        );
+        assert_eq!(
+            ui.process_line("C 20436510011", &mut state).await,
+            vec![
+                Response::Output(
+                    "CONNECT: 20436510011 is not a port (1-128) or an X.121 address (10 digits)\n"
+                        .into()
+                ),
+                Response::Prompt,
+            ]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn connect_usage_lists_the_three_forms() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        assert_eq!(
+            ui.process_line("C", &mut state).await,
+            vec![
+                Response::Output(
+                    "Usage: CONNECT <callsign>\n\
+                     Usage: CONNECT <port> <callsign> [VIA <digi>,...]\n\
+                     Usage: CONNECT <x121>\n"
+                        .into(),
+                ),
+                Response::Prompt,
+            ]
+        );
+    }
+
     // ── Argument parser unit tests ───────────────────────────────
 
     fn id(s: &str) -> station::Id {
@@ -786,6 +887,21 @@ mod tests {
     fn paclen_parse_set() {
         let tokens = lex::lex("PACLEN 236");
         assert_eq!(parse_paclen(&mut &tokens[1..]).unwrap(), command::PaclenArgs::Set(236));
+    }
+
+    #[test]
+    #[ignore]
+    fn paclen_rejects_a_value_above_u32() {
+        let tokens = lex::lex("PACLEN 99999999999");
+        let ErrMode::Cut(e) = parse_paclen(&mut &tokens[1..]).unwrap_err() else {
+            panic!("expected a Cut");
+        };
+        assert_eq!(e.to_string(), "value too large: 99999999999");
+        let tokens = lex::lex("PACLEN 70000");
+        let ErrMode::Cut(e) = parse_paclen(&mut &tokens[1..]).unwrap_err() else {
+            panic!("expected a Cut");
+        };
+        assert_eq!(e.to_string(), "value too large: 70000");
     }
 
     #[test]

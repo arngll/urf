@@ -792,4 +792,20 @@ mod tests {
     fn portval_shortcut_frack() {
         assert_eq!(lex("FRACK 2 5000"), vec![Token::Frack, Token::Number(2), Token::Number(5000)]);
     }
+
+    #[test]
+    #[ignore]
+    fn digits_are_kept_as_typed() {
+        assert_eq!(lex("C 0000000001")[1].to_ident(), Some("0000000001".to_owned()));
+        assert_eq!(lex("C 2043651001")[1].to_ident(), Some("2043651001".to_owned()));
+    }
+
+    #[test]
+    #[ignore]
+    fn digits_above_u32_are_a_token() {
+        assert_eq!(lex("C 9999999999").len(), 2);
+        let tokens = lex("C 99999999999 N0CALL");
+        assert_eq!(tokens.len(), 3);
+        assert_eq!(tokens[1].to_ident(), Some("99999999999".to_owned()));
+    }
 }
