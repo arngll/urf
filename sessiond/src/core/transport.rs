@@ -122,6 +122,27 @@ pub struct Established {
     pub adapter: Arc<dyn Adapter>,
 }
 
+pub const DATAGRAM_BROADCAST_CAPACITY: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Datagram {
+    Ui {
+        port: port::Num,
+        src: station::Id,
+        dst: station::Id,
+        via: Vec<station::Id>,
+        payload: Bytes,
+        at: jiff::Timestamp,
+    },
+    Arngll {
+        port: port::Num,
+        src: arngll::Address,
+        dst: arngll::Address,
+        payload: Bytes,
+        at: jiff::Timestamp,
+    },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Protocol {
     Ax25,

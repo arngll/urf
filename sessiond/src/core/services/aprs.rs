@@ -13,13 +13,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::aprs::engine::{Action, Engine};
 use crate::types::{port, station};
 
-use crate::core::transport::Connector;
+use crate::core::transport::{Connector, Datagram};
 
 /// Channel capacity for the APRS command mailbox.
 const APRS_CHANNEL_CAPACITY: usize = 64;
@@ -218,11 +218,21 @@ pub fn spawn(
     engine: Engine,
     connector: Arc<dyn Connector>,
     aprs_is_tx: Option<mpsc::Sender<String>>,
+    datagrams: broadcast::Receiver<Datagram>,
     cancel: CancellationToken,
 ) -> AprsHandle {
     let (tx, rx) = mpsc::channel(APRS_CHANNEL_CAPACITY);
-    tokio::spawn(run_aprs_task(engine, connector, aprs_is_tx, rx, cancel));
+    tokio::spawn(run_aprs_task(engine, connector, aprs_is_tx, rx, Some(datagrams), cancel));
     AprsHandle { tx }
+}
+
+async fn overheard(
+    datagrams: &mut Option<broadcast::Receiver<Datagram>>,
+) -> Result<Datagram, broadcast::error::RecvError> {
+    match datagrams {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
 }
 
 /// Format the elapsed time since `last_heard` as a human-readable string.
@@ -429,6 +439,7 @@ async fn run_aprs_task(
     connector: Arc<dyn Connector>,
     aprs_is_tx: Option<mpsc::Sender<String>>,
     mut cmd_rx: mpsc::Receiver<AprsCommand>,
+    mut datagrams: Option<broadcast::Receiver<Datagram>>,
     cancel: CancellationToken,
 ) {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
@@ -479,6 +490,24 @@ async fn run_aprs_task(
                 let actions = engine.tick_second(now);
                 dispatch_actions(actions, &src, &dst, connector.as_ref(), &aprs_is_tx).await;
             }
+
+            heard = overheard(&mut datagrams) => match heard {
+                Ok(Datagram::Ui { port, src, dst, via, payload, at }) => {
+                    let path: Vec<String> = via.iter().map(ToString::to_string).collect();
+                    let when = u64::try_from(at.as_second()).unwrap_or_default();
+                    let actions = engine.process_rf_frame(
+                        &src.to_string(), &dst.to_string(), &path, &payload, port.get(), when,
+                    );
+                    let cfg = engine.config();
+                    let (own, to) = (cfg.call.clone(), cfg.dst.clone());
+                    dispatch_actions(actions, &own, &to, connector.as_ref(), &aprs_is_tx).await;
+                }
+                Ok(Datagram::Arngll { .. }) => {}
+                Err(broadcast::error::RecvError::Lagged(n)) => {
+                    log::warn!("APRS fell behind the engine's datagrams, dropped {n}");
+                }
+                Err(broadcast::error::RecvError::Closed) => datagrams = None,
+            }
         }
     }
 }
@@ -515,12 +544,50 @@ mod tests {
         }
     }
 
+    fn unattached() -> Arc<dyn Connector> {
+        Arc::new(crate::core::transport::Unattached)
+    }
+
+    #[tokio::test]
+    async fn a_datagram_heard_on_rf_reaches_the_station_database() {
+        let engine = Engine::new(test_config());
+        let cancel = CancellationToken::new();
+        let (datagrams, rx) = broadcast::channel(4);
+        let handle = spawn(engine, unattached(), None, rx, cancel.clone());
+
+        datagrams
+            .send(Datagram::Ui {
+                port: port::Num::new(1).unwrap(),
+                src: station::Id::parse("W1AW").unwrap(),
+                dst: station::Id::parse("APRS").unwrap(),
+                via: Vec::new(),
+                payload: Bytes::from_static(b"!4200.00N/07200.00W#"),
+                at: jiff::Timestamp::from_second(1_800_000_000).unwrap(),
+            })
+            .unwrap();
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let overview = loop {
+            let overview = handle.query_overview().await.unwrap();
+            if !overview.is_empty() || tokio::time::Instant::now() > deadline {
+                break overview;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        assert_eq!(overview.len(), 1);
+        assert_eq!(overview[0].call, "W1AW");
+        assert_eq!(overview[0].last_port, 1);
+        assert_eq!(overview[0].packet_count, 1);
+        assert_eq!(overview[0].position, "42.0000, -72.0000");
+
+        cancel.cancel();
+    }
+
     #[tokio::test]
     async fn handle_query_overview_empty() {
         let engine = Engine::new(test_config());
         let cancel = CancellationToken::new();
-        let handle =
-            spawn(engine, Arc::new(crate::core::transport::Unattached), None, cancel.clone());
+        let handle = spawn(engine, unattached(), None, broadcast::channel(1).1, cancel.clone());
 
         let overview = handle.query_overview().await.unwrap();
         assert!(overview.is_empty());
@@ -532,8 +599,7 @@ mod tests {
     async fn handle_query_command_data() {
         let engine = Engine::new(test_config());
         let cancel = CancellationToken::new();
-        let handle =
-            spawn(engine, Arc::new(crate::core::transport::Unattached), None, cancel.clone());
+        let handle = spawn(engine, unattached(), None, broadcast::channel(1).1, cancel.clone());
 
         let data = handle.query_command_data().await.unwrap();
         assert_eq!(data.station_count, 0);
@@ -547,8 +613,7 @@ mod tests {
     async fn handle_query_station_detail_not_found() {
         let engine = Engine::new(test_config());
         let cancel = CancellationToken::new();
-        let handle =
-            spawn(engine, Arc::new(crate::core::transport::Unattached), None, cancel.clone());
+        let handle = spawn(engine, unattached(), None, broadcast::channel(1).1, cancel.clone());
 
         let detail = handle.query_station_detail("W1AW".to_string()).await.unwrap();
         assert!(detail.is_none());
@@ -560,8 +625,7 @@ mod tests {
     async fn handle_query_data_export_empty() {
         let engine = Engine::new(test_config());
         let cancel = CancellationToken::new();
-        let handle =
-            spawn(engine, Arc::new(crate::core::transport::Unattached), None, cancel.clone());
+        let handle = spawn(engine, unattached(), None, broadcast::channel(1).1, cancel.clone());
 
         let data = handle.query_data_export().await.unwrap();
         assert!(data.is_empty());

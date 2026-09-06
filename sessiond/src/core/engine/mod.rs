@@ -36,14 +36,16 @@ use tokio_util::sync::CancellationToken;
 use usession::sessions_client::SessionsClient;
 use usession::{
     Advertisement, Alias, Ax25Datagram, Ax25Listen, CloseListenerRequest, Established, Inbound,
-    Inp3Listen, ListenRequest, MonitorRequest, NetromListen, Outbound, PortsRequest, RoutesRequest,
-    SendMsgRequest, StatusRequest, Take, event, inbound, listen_request, outbound,
-    send_msg_request,
+    Inp3Listen, ListenRequest, MonitorRequest, NetromListen, Outbound, PortsRequest,
+    RecvMsgRequest, RoutesRequest, SendMsgRequest, StatusRequest, Take, event, inbound,
+    listen_request, outbound, send_msg_request,
 };
 
 use crate::core::monitor::MonitorFrame;
 use crate::core::session::{self, Destinations};
-use crate::core::transport::{self, CircuitId, ConnectError, Connector, Endpoint, ReadError};
+use crate::core::transport::{
+    self, CircuitId, ConnectError, Connector, Datagram, Endpoint, ReadError,
+};
 use crate::protocol::transport::Adapter;
 use crate::types::{netrom, port, station};
 
@@ -214,6 +216,7 @@ impl Attached {
         address: &str,
         listeners: Listeners,
         monitor: broadcast::Sender<MonitorFrame>,
+        datagrams: broadcast::Sender<Datagram>,
     ) -> Result<Self, tonic::transport::Error> {
         let channel = tonic::transport::Endpoint::from_shared(address.to_owned())?
             .connect_timeout(CONNECT_TIMEOUT)
@@ -223,7 +226,7 @@ impl Attached {
         let ports = Arc::new(RwLock::new(BTreeSet::new()));
         let (router, waiting) = watch::channel(None);
         let detached = CancellationToken::new();
-        let feeds = Feeds { monitor };
+        let feeds = Feeds { monitor, datagrams };
         tokio::spawn(run(
             sessions.clone(),
             listeners,
@@ -334,6 +337,7 @@ impl Connector for Attached {
 
 struct Feeds {
     monitor: broadcast::Sender<MonitorFrame>,
+    datagrams: broadcast::Sender<Datagram>,
 }
 
 /// Hold the attachment to the engine for as long as usrv runs.
@@ -386,6 +390,7 @@ async fn attach(
 
     let mut watching = JoinSet::new();
     watching.spawn(monitor(sessions.clone(), feeds.monitor.clone()));
+    watching.spawn(datagrams(sessions.clone(), feeds.datagrams.clone()));
 
     // Nothing may be accepted before there is somewhere to send it.
     let router = tokio::select! {
@@ -543,6 +548,30 @@ async fn monitor(
                 }
                 Err(e) => log::warn!("a frame the engine monitored cannot be named: {e}"),
             }
+        }
+    }
+    Ok(Watch::Ended)
+}
+
+async fn datagrams(
+    mut sessions: Interface,
+    datagrams: broadcast::Sender<Datagram>,
+) -> Result<Watch, Box<tonic::Status>> {
+    let request = RecvMsgRequest { protocols: Vec::new(), ports: Vec::new() };
+    let mut messages = match sessions.recv_msg(request).await {
+        Ok(reply) => reply.into_inner(),
+        Err(status) if status.code() == tonic::Code::Unimplemented => {
+            log::warn!("the protocol engine will not hand over datagrams: {}", status.message());
+            return Ok(Watch::Declined);
+        }
+        Err(status) => return Err(Box::new(status)),
+    };
+    while let Some(received) = messages.message().await.map_err(Box::new)? {
+        match Datagram::try_from(&received) {
+            Ok(datagram) => {
+                let _ = datagrams.send(datagram);
+            }
+            Err(e) => log::warn!("a datagram the engine received cannot be named: {e}"),
         }
     }
     Ok(Watch::Ended)

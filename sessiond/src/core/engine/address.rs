@@ -21,14 +21,15 @@ use std::collections::BTreeSet;
 use thiserror::Error;
 use usession::{
     Address, Ax25Endpoint, CircuitStatus, Destination, Endpoint, Established, Failed,
-    FailureReason, ListenerStatus, MonitoredFrame, Neighbour, NetromEndpoint, PortsReply, Protocol,
-    RoseEndpoint, RoutesReply, Station, StatusReply, X121, address, endpoint,
+    FailureReason, HamAddress, ListenerStatus, MonitoredFrame, Neighbour, NetromEndpoint,
+    PortsReply, Protocol, RoseEndpoint, RoutesReply, Station, StatusReply, X121, address, endpoint,
+    message,
 };
 
 use crate::core::events::Direction;
 use crate::core::monitor::MonitorFrame;
 use crate::core::session::{Info, Kind};
-use crate::core::transport::{self, CircuitId, ConnectError};
+use crate::core::transport::{self, CircuitId, ConnectError, Datagram};
 use crate::types::netrom::{self, routing};
 use crate::types::{arngll, port, rose, station};
 
@@ -140,6 +141,40 @@ impl TryFrom<&CircuitStatus> for transport::CircuitStatus {
 
 fn at_unix_ms(ms: i64) -> Result<jiff::Timestamp, Error> {
     jiff::Timestamp::from_millisecond(ms).map_err(|_| Error::Time(ms))
+}
+
+fn ham(address: Option<&HamAddress>, what: &'static str) -> Result<arngll::Address, Error> {
+    let address = &address.ok_or(Error::Absent(what))?.address;
+    arngll::Address::parse(address)
+        .map_err(|source| Error::NotAHam { address: address.clone(), source })
+}
+
+impl TryFrom<&usession::Message> for Datagram {
+    type Error = Error;
+
+    fn try_from(received: &usession::Message) -> Result<Self, Error> {
+        let port = port_named(received.port)?;
+        let at = at_unix_ms(received.at_unix_ms)?;
+        let payload = bytes::Bytes::from(received.payload.clone());
+        match received.addressing.as_ref() {
+            Some(message::Addressing::Ax25(ax25)) => Ok(Self::Ui {
+                port,
+                src: ax25.src.as_ref().ok_or(Error::Absent("source"))?.try_into()?,
+                dst: ax25.dst.as_ref().ok_or(Error::Absent("destination"))?.try_into()?,
+                via: ax25.via.iter().map(station::Id::try_from).collect::<Result<_, _>>()?,
+                payload,
+                at,
+            }),
+            Some(message::Addressing::Arngll(arngll)) => Ok(Self::Arngll {
+                port,
+                src: ham(arngll.src.as_ref(), "source")?,
+                dst: ham(arngll.dst.as_ref(), "destination")?,
+                payload,
+                at,
+            }),
+            None => Err(Error::Absent("addressing")),
+        }
+    }
 }
 
 impl TryFrom<&MonitoredFrame> for MonitorFrame {
@@ -733,6 +768,52 @@ mod tests {
                 }],
             }
         );
+    }
+
+    #[test]
+    fn a_received_datagram_carries_its_addressing_port_payload_and_time() {
+        let ui = usession::Message {
+            port: 1,
+            addressing: Some(message::Addressing::Ax25(usession::Ax25Datagram {
+                src: Some(station("W1AW", 0)),
+                dst: Some(station("APRS", 0)),
+                via: vec![station("WIDE1", 1)],
+            })),
+            payload: b"!4200.00N/07200.00W#".to_vec(),
+            at_unix_ms: 1_800_000_000_000,
+        };
+        assert_eq!(
+            Datagram::try_from(&ui).unwrap(),
+            Datagram::Ui {
+                port: port(1),
+                src: id("W1AW"),
+                dst: id("APRS"),
+                via: vec![id("WIDE1-1")],
+                payload: bytes::Bytes::from_static(b"!4200.00N/07200.00W#"),
+                at: jiff::Timestamp::from_millisecond(1_800_000_000_000).unwrap(),
+            }
+        );
+        let arngll = usession::Message {
+            port: 2,
+            addressing: Some(message::Addressing::Arngll(usession::ArngllDatagram {
+                src: Some(HamAddress { address: "N7LEM/1".into() }),
+                dst: Some(HamAddress { address: "VK2DOT".into() }),
+            })),
+            payload: b"hi".to_vec(),
+            at_unix_ms: 1_800_000_000_000,
+        };
+        assert_eq!(
+            Datagram::try_from(&arngll).unwrap(),
+            Datagram::Arngll {
+                port: port(2),
+                src: arngll::Address::parse("N7LEM/1").unwrap(),
+                dst: arngll::Address::parse("VK2DOT").unwrap(),
+                payload: bytes::Bytes::from_static(b"hi"),
+                at: jiff::Timestamp::from_millisecond(1_800_000_000_000).unwrap(),
+            }
+        );
+        let unaddressed = usession::Message { addressing: None, ..ui };
+        assert_eq!(Datagram::try_from(&unaddressed).unwrap_err(), Error::Absent("addressing"));
     }
 
     #[test]

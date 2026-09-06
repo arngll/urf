@@ -94,6 +94,7 @@ struct Double {
     routes: Mutex<RoutesReply>,
     status: Mutex<StatusReply>,
     monitored: Mutex<Vec<Event>>,
+    received: Mutex<Vec<usession::Message>>,
 }
 
 /// The engine's half of a circuit stream.
@@ -118,6 +119,7 @@ impl Double {
             routes: Mutex::new(RoutesReply::default()),
             status: Mutex::new(StatusReply::default()),
             monitored: Mutex::new(Vec::new()),
+            received: Mutex::new(Vec::new()),
         };
         (Arc::new(double), overheard)
     }
@@ -146,6 +148,11 @@ impl Double {
 
     fn monitoring(self: &Arc<Self>, events: Vec<Event>) -> &Arc<Self> {
         *self.monitored.lock().unwrap() = events;
+        self
+    }
+
+    fn receiving(self: &Arc<Self>, messages: Vec<usession::Message>) -> &Arc<Self> {
+        *self.received.lock().unwrap() = messages;
         self
     }
 }
@@ -297,7 +304,11 @@ impl Sessions for Double {
         &self,
         _: Request<RecvMsgRequest>,
     ) -> Result<Response<Self::RecvMsgStream>, Status> {
-        Err(Status::unimplemented("the tests do not receive datagrams"))
+        let messages: Vec<Result<usession::Message, Status>> =
+            self.received.lock().unwrap().iter().cloned().map(Ok).collect();
+        Ok(Response::new(Box::pin(
+            futures_util::stream::iter(messages).chain(futures_util::stream::pending()),
+        )))
     }
 
     async fn monitor(
@@ -405,7 +416,9 @@ fn replies(rx: mpsc::Receiver<Result<FromEngine, Status>>) -> Replies {
 /// Attach to `double` with nobody listening to what it reports.
 async fn attach(double: Arc<Double>) -> Attached {
     let (monitor, _) = broadcast::channel(16);
-    Attached::attach(&serve(double).await, listeners(), monitor).expect("a well-formed address")
+    let (datagrams, _) = broadcast::channel(16);
+    Attached::attach(&serve(double).await, listeners(), monitor, datagrams)
+        .expect("a well-formed address")
 }
 
 /// Serve `double` on a loopback port, and give back what to dial.
@@ -880,7 +893,8 @@ async fn a_frame_the_engine_monitors_reaches_the_monitor() {
         })),
     }]);
     let (monitor, mut heard_by_usrv) = broadcast::channel(16);
-    let _engine = Attached::attach(&serve(double).await, listeners(), monitor)
+    let (datagrams, _) = broadcast::channel(16);
+    let _engine = Attached::attach(&serve(double).await, listeners(), monitor, datagrams)
         .expect("a well-formed address");
 
     let frame = tokio::time::timeout(Duration::from_secs(10), heard_by_usrv.recv())
@@ -894,6 +908,42 @@ async fn a_frame_the_engine_monitors_reaches_the_monitor() {
             direction: crate::core::events::Direction::Rx,
             raw: Bytes::from_static(&[0x9c, 0x6e, 0x98, 0x8a, 0x9a, 0x40, 0x60]),
             timestamp: jiff::Timestamp::from_millisecond(1_800_000_000_500).expect("a time"),
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_datagram_the_engine_receives_reaches_a_subscriber() {
+    let (double, _overheard) =
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
+    double.receiving(vec![usession::Message {
+        port: 1,
+        addressing: Some(usession::message::Addressing::Ax25(Ax25Datagram {
+            src: Some(wire("W1AW", 0)),
+            dst: Some(wire("APRS", 0)),
+            via: vec![wire("WIDE1", 1)],
+        })),
+        payload: b"!4200.00N/07200.00W#".to_vec(),
+        at_unix_ms: 1_800_000_000_000,
+    }]);
+    let (monitor, _) = broadcast::channel(16);
+    let (datagrams, mut received_by_usrv) = broadcast::channel(16);
+    let _engine = Attached::attach(&serve(double).await, listeners(), monitor, datagrams)
+        .expect("a well-formed address");
+
+    let datagram = tokio::time::timeout(Duration::from_secs(10), received_by_usrv.recv())
+        .await
+        .expect("the datagram reached a subscriber")
+        .expect("the subscriber is still there");
+    assert_eq!(
+        datagram,
+        Datagram::Ui {
+            port: port::Num::new(1).expect("port 1"),
+            src: id("W1AW"),
+            dst: id("APRS"),
+            via: vec![id("WIDE1-1")],
+            payload: Bytes::from_static(b"!4200.00N/07200.00W#"),
+            at: jiff::Timestamp::from_millisecond(1_800_000_000_000).expect("a time"),
         }
     );
 }

@@ -90,6 +90,8 @@ async fn main() -> anyhow::Result<()> {
     // Monitor broadcast channel — created here, cloned to all consumers.
     let (monitor_tx, _) =
         tokio::sync::broadcast::channel(usrv::core::monitor::MONITOR_BROADCAST_CAPACITY);
+    let (datagram_tx, _) =
+        tokio::sync::broadcast::channel(usrv::core::transport::DATAGRAM_BROADCAST_CAPACITY);
 
     // The protocol-engine interface: attached where the operator says
     // the engine is, and honestly unattached when they name none.
@@ -104,6 +106,7 @@ async fn main() -> anyhow::Result<()> {
                 &engine.address,
                 listeners,
                 monitor_tx.clone(),
+                datagram_tx.clone(),
             )
             .map_err(|e| {
                 anyhow::anyhow!("engine.address '{}' is not a gRPC endpoint: {e}", engine.address)
@@ -190,6 +193,7 @@ async fn main() -> anyhow::Result<()> {
             engine,
             connector.clone(),
             aprs_is_tx,
+            datagram_tx.subscribe(),
             cancel.child_token(),
         );
         if let (Some(cfg), Some(rx)) = (is_config, is_rx) {
