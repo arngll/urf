@@ -36,8 +36,8 @@ use tokio_util::sync::CancellationToken;
 use usession::sessions_client::SessionsClient;
 use usession::{
     Advertisement, Alias, Ax25Datagram, Ax25Listen, CloseListenerRequest, Established, Inbound,
-    ListenRequest, NetromListen, Outbound, PortsRequest, SendMsgRequest, Take, inbound,
-    listen_request, outbound, send_msg_request,
+    ListenRequest, NetromListen, Outbound, PortsRequest, SendMsgRequest, StatusRequest, Take,
+    inbound, listen_request, outbound, send_msg_request,
 };
 
 use crate::core::session::{self, Destinations};
@@ -65,6 +65,13 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// pointless when it is not, and there is no telling which from here,
 /// so it is bounded rather than skipped.
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How often to ask an engine that answers nothing whether it is
+/// still there.
+///
+/// Only used when no listener registered: with listeners there are
+/// accepts outstanding, and losing the connection ends them.
+const HEARTBEAT: Duration = Duration::from_secs(30);
 
 /// How many accepts to keep outstanding on each listener.
 ///
@@ -345,13 +352,44 @@ async fn answer(
 ) -> Result<(), Box<tonic::Status>> {
     let mut accepts = JoinSet::new();
     for request in listeners.requests() {
-        let listener = sessions.listen(request).await.map_err(Box::new)?.into_inner().listener;
-        registered.push(listener);
-        for _ in 0..OUTSTANDING_ACCEPTS {
-            accepts.spawn(take(sessions.clone(), listener));
+        let what = describe(&request);
+        match sessions.listen(request).await {
+            Ok(reply) => {
+                let listener = reply.into_inner().listener;
+                registered.push(listener);
+                for _ in 0..OUTSTANDING_ACCEPTS {
+                    accepts.spawn(take(sessions.clone(), listener));
+                }
+            }
+            // The engine declining one listener is not the attachment
+            // failing.  It carries what it carries; the station
+            // registers the rest and says plainly what went
+            // unanswered, rather than abandoning the engine over a
+            // protocol it never claimed to have.
+            Err(status)
+                if matches!(
+                    status.code(),
+                    tonic::Code::Unimplemented | tonic::Code::InvalidArgument
+                ) =>
+            {
+                log::warn!("the protocol engine will not listen for {what}: {}", status.message());
+            }
+            Err(status) => return Err(Box::new(status)),
         }
     }
     log::info!("the protocol engine holds {} listener(s) for this station", registered.len());
+
+    if registered.is_empty() {
+        // Nothing to answer, but the attachment is still worth
+        // holding: outbound calls go through it, and the ports it
+        // reported are still the ports.  Watch for it going away so
+        // the listeners are offered again to whatever comes back.
+        log::warn!("the protocol engine answers none of this station's callsigns");
+        loop {
+            tokio::time::sleep(HEARTBEAT).await;
+            sessions.status(StatusRequest {}).await.map_err(Box::new)?;
+        }
+    }
 
     while let Some(joined) = accepts.join_next().await {
         match joined {
@@ -374,6 +412,33 @@ async fn answer(
     // least the NET/ROM listener, so the set only empties if that
     // stopped being true.
     Err(Box::new(tonic::Status::internal("the attachment ran out of accepts")))
+}
+
+/// Name a listener as an operator would recognise it.
+fn describe(request: &ListenRequest) -> String {
+    match &request.listen {
+        Some(listen_request::Listen::Ax25(ax25)) => match &ax25.station {
+            Some(station) => format!("AX.25 on {}", called(station)),
+            None => "AX.25 on anything".to_owned(),
+        },
+        Some(listen_request::Listen::Netrom(netrom)) => match &netrom.station {
+            Some(station) => format!("NET/ROM on {}", called(station)),
+            None => "NET/ROM on anything".to_owned(),
+        },
+        Some(listen_request::Listen::Inp3(_)) => "INP3".to_owned(),
+        Some(listen_request::Listen::Rose(_)) => "ROSE".to_owned(),
+        Some(listen_request::Listen::Arngll(_)) => "ARNGLL".to_owned(),
+        None => "nothing".to_owned(),
+    }
+}
+
+/// A station as it would be written down.
+fn called(station: &usession::Station) -> String {
+    if station.ssid == 0 {
+        station.callsign.clone()
+    } else {
+        format!("{}-{}", station.callsign, station.ssid)
+    }
 }
 
 /// Take the next circuit a listener answers.
