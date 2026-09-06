@@ -19,9 +19,9 @@ use tonic::{Request, Response, Status};
 use usession::sessions_server::{Sessions, SessionsServer};
 use usession::{
     Address, Ax25Endpoint, Close, CloseListenerReply, CloseReason, Event, Failed, FailureReason,
-    FromEngine, ListenReply, MonitorRequest, Port, PortsReply, Protocol, RecvMsgRequest,
-    RoutesReply, RoutesRequest, SendMsgReply, Station, StatusReply, StatusRequest, endpoint,
-    from_engine,
+    FromEngine, Inp3Listen, ListenReply, MonitorRequest, Port, PortsReply, Protocol,
+    RecvMsgRequest, RoutesReply, RoutesRequest, SendMsgReply, Station, StatusReply, StatusRequest,
+    endpoint, from_engine,
 };
 
 use super::*;
@@ -477,6 +477,19 @@ fn on_netrom() -> Heard {
     }))
 }
 
+fn on_inp3() -> Heard {
+    Heard::Registered(Box::new(ListenRequest {
+        listen: Some(listen_request::Listen::Inp3(Inp3Listen {
+            station: Some(wire("N7LEM", 0)),
+            advertise: vec![Advertisement {
+                alias: Some(Alias { alias: "LEMBBS".to_owned() }),
+                quality: 200,
+            }],
+        })),
+        backlog: None,
+    }))
+}
+
 /// Wait for the engine to say it heard `expected`, ignoring whatever
 /// it heard first.
 async fn heard(overheard: &mut mpsc::UnboundedReceiver<Heard>, expected: &Heard) {
@@ -655,10 +668,16 @@ async fn the_station_listens_wherever_it_answers() {
     // The attachment reads the ports, then asks for one AX.25
     // listener on the node's own callsign and one on each a service
     // claims, then the NET/ROM listener carrying what the station
-    // advertises as reaching it.
+    // advertises as reaching it, then the same again for INP3.
     assert_eq!(
-        attachments(&mut overheard, 4).await,
-        vec![Heard::AskedForPorts, on_ax25("N7LEM", 0), on_ax25("N7LEM", 1), on_netrom()]
+        attachments(&mut overheard, 5).await,
+        vec![
+            Heard::AskedForPorts,
+            on_ax25("N7LEM", 0),
+            on_ax25("N7LEM", 1),
+            on_netrom(),
+            on_inp3()
+        ]
     );
 }
 
@@ -709,9 +728,14 @@ async fn listeners_lost_with_the_connection_are_registered_again() {
     // The attachment starts over rather than retrying the one accept:
     // it reads the ports again and asks for every listener again,
     // because losing the connection loses them all.
-    let expected =
-        vec![Heard::AskedForPorts, on_ax25("N7LEM", 0), on_ax25("N7LEM", 1), on_netrom()];
-    assert_eq!(attachments(&mut overheard, 8).await, [expected.clone(), expected].concat());
+    let expected = vec![
+        Heard::AskedForPorts,
+        on_ax25("N7LEM", 0),
+        on_ax25("N7LEM", 1),
+        on_netrom(),
+        on_inp3(),
+    ];
+    assert_eq!(attachments(&mut overheard, 10).await, [expected.clone(), expected].concat());
 }
 
 #[tokio::test]

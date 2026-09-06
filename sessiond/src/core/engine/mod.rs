@@ -36,8 +36,8 @@ use tokio_util::sync::CancellationToken;
 use usession::sessions_client::SessionsClient;
 use usession::{
     Advertisement, Alias, Ax25Datagram, Ax25Listen, CloseListenerRequest, Established, Inbound,
-    ListenRequest, NetromListen, Outbound, PortsRequest, SendMsgRequest, StatusRequest, Take,
-    inbound, listen_request, outbound, send_msg_request,
+    Inp3Listen, ListenRequest, NetromListen, Outbound, PortsRequest, SendMsgRequest, StatusRequest,
+    Take, inbound, listen_request, outbound, send_msg_request,
 };
 
 use crate::core::session::{self, Destinations};
@@ -96,14 +96,26 @@ pub struct Listeners {
     netrom: Netrom,
 }
 
-/// The NET/ROM listener: what it answers on, and what it advertises
-/// as reaching it.
+/// The NET/ROM listener, and the INP3 listener with it: what it
+/// answers on, and what it advertises as reaching it.
 #[derive(Debug, Clone)]
 struct Netrom {
     /// The callsign NET/ROM circuits are addressed to.
     station: station::Id,
     /// The aliases advertised as reaching it, each with its quality.
     advertise: Vec<(netrom::Alias, netrom::routing::Quality)>,
+}
+
+impl Netrom {
+    fn advertisements(&self) -> Vec<Advertisement> {
+        self.advertise
+            .iter()
+            .map(|(alias, quality)| Advertisement {
+                alias: Some(Alias { alias: alias.as_str().to_owned() }),
+                quality: u32::from(quality.get()),
+            })
+            .collect()
+    }
 }
 
 impl Listeners {
@@ -149,18 +161,18 @@ impl Listeners {
                 backlog: None,
             })
             .collect();
+        let station = Some((&self.netrom.station).into());
         requests.push(ListenRequest {
             listen: Some(listen_request::Listen::Netrom(NetromListen {
-                station: Some((&self.netrom.station).into()),
-                advertise: self
-                    .netrom
-                    .advertise
-                    .iter()
-                    .map(|(alias, quality)| Advertisement {
-                        alias: Some(Alias { alias: alias.as_str().to_owned() }),
-                        quality: u32::from(quality.get()),
-                    })
-                    .collect(),
+                station: station.clone(),
+                advertise: self.netrom.advertisements(),
+            })),
+            backlog: None,
+        });
+        requests.push(ListenRequest {
+            listen: Some(listen_request::Listen::Inp3(Inp3Listen {
+                station,
+                advertise: self.netrom.advertisements(),
             })),
             backlog: None,
         });
@@ -424,7 +436,10 @@ fn describe(request: &ListenRequest) -> String {
             Some(station) => format!("NET/ROM on {}", called(station)),
             None => "NET/ROM on anything".to_owned(),
         },
-        Some(listen_request::Listen::Inp3(_)) => "INP3".to_owned(),
+        Some(listen_request::Listen::Inp3(inp3)) => match &inp3.station {
+            Some(station) => format!("INP3 on {}", called(station)),
+            None => "INP3 on anything".to_owned(),
+        },
         Some(listen_request::Listen::Rose(_)) => "ROSE".to_owned(),
         Some(listen_request::Listen::Arngll(_)) => "ARNGLL".to_owned(),
         None => "nothing".to_owned(),
