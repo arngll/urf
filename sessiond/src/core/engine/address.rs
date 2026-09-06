@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 The ubpq-rs authors
+
+//! The session interface's addresses, in usrv's terms.
+//!
+//! Design: [session-interface](/docs/design/session-interface.md)
+//!
+//! The interface addresses a station as a callsign string and an
+//! SSID integer, which is the widest thing a proto3 message can say.
+//! usrv addresses one as a [`station::Id`], which is proof that the
+//! callsign is a callsign and the SSID is in range.  Every conversion
+//! between the two lives here, so the rest of the client works in
+//! parsed types and the rest of usrv never sees a wire message.
+//!
+//! The conversions into usrv's types are fallible because the engine
+//! can say things usrv cannot name: an SSID above fifteen, an X.121
+//! number where a session vocabulary has only callsigns.
+
+use std::collections::BTreeSet;
+
+use thiserror::Error;
+use usession::{Address, Endpoint, Established, Failed, PortsReply, Protocol, Station};
+
+use crate::core::session::{Info, Kind};
+use crate::core::transport::{ConnectError, Route};
+use crate::types::{port, station};
+
+/// Why something the engine said cannot be named in usrv's terms.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum Error {
+    /// A field the interface requires the engine to set was not set.
+    #[error("the engine named no {0}")]
+    Absent(&'static str),
+    /// A callsign the engine sent is not one.
+    #[error("\"{callsign}\" is not a station: {source}")]
+    NotAStation {
+        /// The callsign as the engine spelled it.
+        callsign: String,
+        /// Why it is not a callsign.
+        source: station::Error,
+    },
+    /// An SSID outside the four bits AX.25 gives it.
+    #[error("SSID {0} is out of range (0-15)")]
+    Ssid(u32),
+    /// A session is between stations, and this address is not one.
+    #[error("a session cannot be named by {0}")]
+    Unnameable(&'static str),
+    /// A port outside the range usrv numbers ports in.
+    #[error("the engine named port {0}, which usrv cannot name")]
+    Port(u32),
+    /// The engine did not say what carries the circuit.
+    #[error("the engine did not say which protocol carries the circuit")]
+    NoProtocol,
+}
+
+impl From<&station::Id> for Station {
+    fn from(_id: &station::Id) -> Self {
+        todo!("usrv-h6i.6.2")
+    }
+}
+
+impl TryFrom<&Station> for station::Id {
+    type Error = Error;
+
+    fn try_from(_station: &Station) -> Result<Self, Error> {
+        todo!("usrv-h6i.6.2")
+    }
+}
+
+impl TryFrom<&Address> for station::Id {
+    type Error = Error;
+
+    fn try_from(_address: &Address) -> Result<Self, Error> {
+        todo!("usrv-h6i.6.2")
+    }
+}
+
+impl From<&Route> for Endpoint {
+    fn from(_route: &Route) -> Self {
+        todo!("usrv-h6i.6.2")
+    }
+}
+
+impl From<&Failed> for ConnectError {
+    fn from(_failed: &Failed) -> Self {
+        todo!("usrv-h6i.6.2")
+    }
+}
+
+impl TryFrom<Protocol> for Kind {
+    type Error = Error;
+
+    fn try_from(_protocol: Protocol) -> Result<Self, Error> {
+        todo!("usrv-h6i.6.2")
+    }
+}
+
+impl TryFrom<&Established> for Info {
+    type Error = Error;
+
+    fn try_from(_established: &Established) -> Result<Self, Error> {
+        todo!("usrv-h6i.6.2")
+    }
+}
+
+/// The ports the engine offers, as usrv numbers them.
+///
+/// A port the engine numbers outside usrv's range is dropped with a
+/// warning rather than failing the whole reply: the operator can
+/// still use the ports usrv can name.
+pub fn offered(_reply: &PortsReply) -> BTreeSet<port::Num> {
+    todo!("usrv-h6i.6.2")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::rose;
+    use usession::{
+        Ax25Endpoint, FailureReason, HamAddress, NetromEndpoint, RoseEndpoint, X121, address,
+        endpoint,
+    };
+
+    fn id(s: &str) -> station::Id {
+        station::Id::parse(s).unwrap()
+    }
+
+    fn port(n: u8) -> port::Num {
+        port::Num::new(n).unwrap()
+    }
+
+    fn station(callsign: &str, ssid: u32) -> Station {
+        Station { callsign: callsign.to_owned(), ssid }
+    }
+
+    fn at(callsign: &str, ssid: u32) -> Address {
+        Address { address: Some(address::Address::Station(station(callsign, ssid))) }
+    }
+
+    #[test]
+    #[ignore = "usrv-h6i.6.2"]
+    fn a_station_id_carries_its_callsign_and_ssid_onto_the_wire() {
+        assert_eq!(Station::from(&id("VK2DOT-5")), station("VK2DOT", 5));
+        assert_eq!(Station::from(&id("N7LEM")), station("N7LEM", 0));
+    }
+
+    #[test]
+    #[ignore = "usrv-h6i.6.2"]
+    fn a_station_the_engine_names_reads_back_as_a_station_id() {
+        assert_eq!(station::Id::try_from(&station("VK2DOT", 5)).unwrap(), id("VK2DOT-5"));
+        assert_eq!(station::Id::try_from(&station("N7LEM", 0)).unwrap(), id("N7LEM"));
+    }
+
+    #[test]
+    #[ignore = "usrv-h6i.6.2"]
+    fn an_ssid_out_of_range_is_reported_rather_than_truncated() {
+        assert_eq!(station::Id::try_from(&station("N7LEM", 16)).unwrap_err(), Error::Ssid(16));
+        assert_eq!(
+            station::Id::try_from(&station("N7LEM", 16)).unwrap_err().to_string(),
+            "SSID 16 is out of range (0-15)"
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-h6i.6.2"]
+    fn a_callsign_that_is_not_one_is_reported_with_what_the_engine_said() {
+        assert_eq!(
+            station::Id::try_from(&station("TOOLONGCALL", 0)).unwrap_err(),
+            Error::NotAStation {
+                callsign: "TOOLONGCALL".to_owned(),
+                source: station::Error::TooLong("TOOLONGCALL".to_owned()),
+            }
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-h6i.6.2"]
+    fn a_session_cannot_be_named_by_a_number_or_a_ham_address() {
+        let x121 =
+            Address { address: Some(address::Address::X121(X121 { address: "2043".into() })) };
+        assert_eq!(
+            station::Id::try_from(&x121).unwrap_err().to_string(),
+            "a session cannot be named by an X.121 number"
+        );
+        let ham = Address {
+            address: Some(address::Address::Ham(HamAddress { address: "N7LEM/1".into() })),
+        };
+        assert_eq!(
+            station::Id::try_from(&ham).unwrap_err().to_string(),
+            "a session cannot be named by a HAM-64 address"
+        );
+        assert_eq!(
+            station::Id::try_from(&Address { address: None }).unwrap_err(),
+            Error::Absent("address")
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-h6i.6.2"]
+    fn an_ax25_call_names_its_port_its_digipeaters_and_where_it_is_placed_from() {
+        let route = Route::Ax25 {
+            port: port(3),
+            dst: id("VK2DOT"),
+            via: vec![id("N1CALL"), id("N2CALL-2")],
+            src: id("N7LEM-1"),
+        };
+        assert_eq!(
+            Endpoint::from(&route),
+            Endpoint {
+                endpoint: Some(endpoint::Endpoint::Ax25(Ax25Endpoint {
+                    dst: Some(station("VK2DOT", 0)),
+                    src: Some(station("N7LEM", 1)),
+                    via: vec![station("N1CALL", 0), station("N2CALL", 2)],
+                    port: Some(3),
+                })),
+            }
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-h6i.6.2"]
+    fn a_netrom_call_names_the_node_and_the_operator_it_is_opened_for() {
+        let route = Route::Netrom { dst: id("VK2DOT"), user: id("N7LEM") };
+        assert_eq!(
+            Endpoint::from(&route),
+            Endpoint {
+                endpoint: Some(endpoint::Endpoint::Netrom(NetromEndpoint {
+                    dst: Some(station("VK2DOT", 0)),
+                    user: Some(station("N7LEM", 0)),
+                })),
+            }
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-h6i.6.2"]
+    fn a_rose_call_names_the_number_and_the_operator_it_is_placed_for() {
+        let route =
+            Route::Rose { dst: rose::Address::parse("2043651001").unwrap(), user: id("N7LEM") };
+        assert_eq!(
+            Endpoint::from(&route),
+            Endpoint {
+                endpoint: Some(endpoint::Endpoint::Rose(RoseEndpoint {
+                    dst: Some(X121 { address: "2043651001".to_owned() }),
+                    user: Some(station("N7LEM", 0)),
+                })),
+            }
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-h6i.6.2"]
+    fn a_failure_says_why_and_keeps_what_the_engine_added() {
+        let failed = Failed {
+            reason: FailureReason::NoRoute as i32,
+            detail: "nothing heard from VK2DOT".to_owned(),
+        };
+        assert_eq!(
+            ConnectError::from(&failed),
+            ConnectError::Failed("no route: nothing heard from VK2DOT".to_owned())
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-h6i.6.2"]
+    fn every_failure_reason_reads_as_something_an_operator_can_act_on() {
+        let text = |reason: FailureReason| match ConnectError::from(&Failed {
+            reason: reason as i32,
+            detail: String::new(),
+        }) {
+            ConnectError::Failed(text) => text,
+            other => panic!("expected a failure, got {other:?}"),
+        };
+        assert_eq!(text(FailureReason::NoRoute), "no route");
+        assert_eq!(text(FailureReason::Refused), "refused");
+        assert_eq!(text(FailureReason::Timeout), "timed out");
+        assert_eq!(text(FailureReason::Busy), "busy");
+        assert_eq!(text(FailureReason::NoSuchPort), "no such port");
+        assert_eq!(text(FailureReason::NotSupported), "the engine does not carry that protocol");
+        assert_eq!(text(FailureReason::NoSuchListener), "the listener is gone");
+        assert_eq!(text(FailureReason::Unspecified), "refused without a reason");
+    }
+
+    #[test]
+    #[ignore = "usrv-h6i.6.2"]
+    fn a_link_is_a_link_and_a_routed_circuit_is_a_circuit() {
+        assert_eq!(Kind::try_from(Protocol::Ax25).unwrap(), Kind::Link);
+        assert_eq!(Kind::try_from(Protocol::Arngll).unwrap(), Kind::Link);
+        assert_eq!(Kind::try_from(Protocol::Netrom).unwrap(), Kind::Circuit);
+        assert_eq!(Kind::try_from(Protocol::Inp3).unwrap(), Kind::Circuit);
+        assert_eq!(Kind::try_from(Protocol::Rose).unwrap(), Kind::Circuit);
+        assert_eq!(Kind::try_from(Protocol::Unspecified).unwrap_err(), Error::NoProtocol);
+    }
+
+    #[test]
+    #[ignore = "usrv-h6i.6.2"]
+    fn an_established_circuit_reports_what_the_caller_dialled() {
+        let established = Established {
+            circuit_id: 7,
+            protocol: Protocol::Ax25 as i32,
+            port: Some(2),
+            remote: Some(at("VK2DOT", 0)),
+            local: Some(at("LEMBBS", 0)),
+        };
+        let info = Info::try_from(&established).unwrap();
+        assert_eq!(info.remote, id("VK2DOT"));
+        assert_eq!(info.local, id("LEMBBS"));
+        assert_eq!(info.kind, Kind::Link);
+        assert_eq!(info.port, Some(port(2)));
+    }
+
+    #[test]
+    #[ignore = "usrv-h6i.6.2"]
+    fn a_circuit_bound_to_no_port_reports_none() {
+        let established = Established {
+            circuit_id: 7,
+            protocol: Protocol::Netrom as i32,
+            port: None,
+            remote: Some(at("VK2DOT", 0)),
+            local: Some(at("N7LEM", 0)),
+        };
+        let info = Info::try_from(&established).unwrap();
+        assert_eq!(info.port, None);
+        assert_eq!(info.kind, Kind::Circuit);
+    }
+
+    #[test]
+    #[ignore = "usrv-h6i.6.2"]
+    fn a_circuit_that_names_no_caller_is_an_error() {
+        let established = Established {
+            circuit_id: 7,
+            protocol: Protocol::Ax25 as i32,
+            port: None,
+            remote: None,
+            local: Some(at("N7LEM", 0)),
+        };
+        assert_eq!(Info::try_from(&established).unwrap_err(), Error::Absent("caller"));
+    }
+
+    #[test]
+    #[ignore = "usrv-h6i.6.2"]
+    fn the_ports_the_engine_offers_are_the_ports_usrv_reports() {
+        let reply = PortsReply {
+            ports: vec![
+                usession::Port { port: 2, name: "70cm".into(), station: None },
+                usession::Port { port: 1, name: "2m".into(), station: None },
+                usession::Port { port: 400, name: "unnameable".into(), station: None },
+            ],
+        };
+        assert_eq!(offered(&reply), BTreeSet::from([port(1), port(2)]));
+        assert_eq!(offered(&PortsReply { ports: Vec::new() }), BTreeSet::new());
+    }
+}

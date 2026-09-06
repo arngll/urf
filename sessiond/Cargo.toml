@@ -54,7 +54,9 @@ thiserror = "2"
 tokio = { version = "1", features = ["full", "test-util"] }
 tokio-rustls = "0.26"
 tokio-util = { version = "0.7", features = ["rt", "codec"] }
+tonic = "0.12"
 tower-http = { version = "0.6", features = ["compression-gzip", "compression-deflate", "trace"] }
+usession = { path = "../usession" }
 tracing = "0.1"
 unftp-core = "0.1"
 unicode-width = "0.2"
