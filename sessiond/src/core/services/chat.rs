@@ -672,6 +672,13 @@ mod tests {
             std::collections::BTreeSet::new()
         }
 
+        async fn routes(
+            &self,
+        ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::ReadError>
+        {
+            Err(crate::core::transport::ReadError::NoBackend)
+        }
+
         fn listen(&self, _router: Arc<dyn crate::core::session::Router>) {}
     }
 
@@ -707,6 +714,13 @@ mod tests {
 
         fn ports(&self) -> std::collections::BTreeSet<crate::types::port::Num> {
             std::collections::BTreeSet::new()
+        }
+
+        async fn routes(
+            &self,
+        ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::ReadError>
+        {
+            Err(crate::core::transport::ReadError::NoBackend)
         }
 
         fn listen(&self, _router: Arc<dyn crate::core::session::Router>) {}

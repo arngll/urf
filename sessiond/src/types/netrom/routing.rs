@@ -8,6 +8,8 @@
 //! configuration.  NODES broadcast parsing/encoding lives in the
 //! protocol engine (ukza), not here.
 
+use crate::types::{netrom::Alias, port, station};
+
 /// NET/ROM route quality (1–255).
 ///
 /// Wraps [`NonZeroU8`](std::num::NonZeroU8): zero is not a valid
@@ -47,6 +49,30 @@ impl std::fmt::Display for Quality {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.0)
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Destination {
+    pub station: station::Id,
+    pub alias: Option<Alias>,
+    pub neighbour: station::Id,
+    pub quality: Quality,
+    pub obsolescence: u8,
+    pub port: port::Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Neighbour {
+    pub station: station::Id,
+    pub port: port::Num,
+    pub quality: Quality,
+    pub locked: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tables {
+    pub destinations: Vec<Destination>,
+    pub neighbours: Vec<Neighbour>,
 }
 
 #[cfg(test)]

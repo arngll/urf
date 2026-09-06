@@ -264,6 +264,54 @@ impl ResponseFormat for command::DumpData {
     }
 }
 
+impl ResponseFormat for command::NodesData {
+    fn format(&self) -> String {
+        let mut out = String::from("Nodes:\n");
+        if self.nodes.is_empty() {
+            out.push_str("  (none)\n");
+        }
+        for row in self.nodes.chunks(4) {
+            let line: Vec<String> =
+                row.iter().map(|node| format!("{:<16}", node.to_string())).collect();
+            out.push_str(line.concat().trim_end());
+            out.push('\n');
+        }
+        out
+    }
+}
+
+impl ResponseFormat for command::NodeRoutes {
+    fn format(&self) -> String {
+        let mut out = format!("Routes to {}\n", self.node);
+        for (i, route) in self.routes.iter().enumerate() {
+            let mark = if i == 0 { '>' } else { ' ' };
+            out.push_str(&format!(
+                "{mark} {} {} {} {}\n",
+                route.quality, route.obsolescence, route.port, route.neighbour
+            ));
+        }
+        out
+    }
+}
+
+impl ResponseFormat for command::RoutesData {
+    fn format(&self) -> String {
+        let mut out = String::from("Routes:\n");
+        if self.neighbours.is_empty() {
+            out.push_str("  (none)\n");
+        }
+        for entry in &self.neighbours {
+            let n = &entry.neighbour;
+            let locked = if n.locked { "!" } else { "" };
+            out.push_str(&format!(
+                "{} {} {} {}{locked}\n",
+                n.port, n.station, n.quality, entry.nodes
+            ));
+        }
+        out
+    }
+}
+
 impl ResponseFormat for command::NodeCtext {
     fn format(&self) -> String {
         match &self.ctext {

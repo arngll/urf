@@ -14,8 +14,9 @@ use crate::types::station;
 use jiff::SignedDuration;
 
 use crate::apps::command::{
-    DumpData, DumpSessionEntry, FwdStatData, InfoData, LinkedEntry, MheardEntry, NodeCtext,
-    StatsData, SystemStats, WpRecord, WpResult,
+    DumpData, DumpSessionEntry, FwdStatData, InfoData, LinkedEntry, MheardEntry, NeighbourEntry,
+    NodeCtext, NodeName, NodeRoutes, NodesData, RoutesData, StatsData, SystemStats, WpRecord,
+    WpResult,
 };
 use crate::core::sessions::{Origin, SessionRecord, SessionsView};
 
@@ -376,6 +377,50 @@ pub fn cmd_linked(sessions: &SessionsView) -> Vec<LinkedEntry> {
             my_id: entry.record.my_id.clone(),
         })
         .collect()
+}
+
+fn node_name(dest: &crate::types::netrom::routing::Destination) -> NodeName {
+    NodeName { alias: dest.alias.clone(), station: dest.station.clone() }
+}
+
+pub fn cmd_nodes(tables: &crate::types::netrom::routing::Tables) -> NodesData {
+    let mut nodes: Vec<NodeName> = tables.destinations.iter().map(node_name).collect();
+    nodes.sort_by_key(ToString::to_string);
+    nodes.dedup();
+    NodesData { nodes }
+}
+
+pub fn cmd_node(tables: &crate::types::netrom::routing::Tables, name: &str) -> Option<NodeRoutes> {
+    let named = |dest: &crate::types::netrom::routing::Destination| {
+        dest.station.to_string() == name
+            || dest.alias.as_ref().is_some_and(|alias| alias.as_str().eq_ignore_ascii_case(name))
+    };
+    let mut routes: Vec<_> = tables.destinations.iter().filter(|d| named(d)).cloned().collect();
+    let node = node_name(routes.first()?);
+    routes.sort_by_key(|route| std::cmp::Reverse(route.quality));
+    Some(NodeRoutes { node, routes })
+}
+
+pub fn cmd_routes(tables: &crate::types::netrom::routing::Tables) -> RoutesData {
+    let mut neighbours: Vec<NeighbourEntry> = tables
+        .neighbours
+        .iter()
+        .map(|neighbour| {
+            let mut via: Vec<&station::Id> = tables
+                .destinations
+                .iter()
+                .filter(|d| d.neighbour == neighbour.station && d.port == neighbour.port)
+                .map(|d| &d.station)
+                .collect();
+            via.sort();
+            via.dedup();
+            NeighbourEntry { neighbour: neighbour.clone(), nodes: via.len() }
+        })
+        .collect();
+    neighbours.sort_by(|a, b| {
+        (a.neighbour.port, &a.neighbour.station).cmp(&(b.neighbour.port, &b.neighbour.station))
+    });
+    RoutesData { neighbours }
 }
 
 /// Returns the node-global CTEXT.

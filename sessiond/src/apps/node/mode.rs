@@ -25,7 +25,8 @@ use crate::apps::session::{Error, Io, State};
 use crate::apps::{ServiceHandles, StoreHandles};
 
 use super::{
-    CommandParser, CommandStack, Response, TextUi, base_parser, port_parser, service_parsers,
+    CommandParser, CommandStack, Response, TextUi, base_parser, engine_parser, port_parser,
+    service_parsers,
 };
 
 // ── Factory ─────────────────────────────────────────────────────────
@@ -35,7 +36,7 @@ use super::{
 ///
 /// Node is the mandatory baseline mode; the factory always succeeds.
 /// The parser stack is assembled per session.  Engine-backed command
-/// families (NODES, ROUTES, LINKS, IP, AGW, AXIP) return with the
+/// families (LINKS, IP, AGW, AXIP) return with the
 /// protocol engine — their parsers are simply not on the stack until
 /// a backend is attached.  Config-gated parsers (mail, chat, APRS)
 /// are added only when their subsystem is configured.
@@ -70,6 +71,7 @@ pub(crate) fn factory<I: Io>(
             // Port/heard-stations — PORTS renders the engine's port
             // set (empty while unattached); MHEARD reads the store.
             Box::new(port_parser::PortParser::new(engine.connector.clone(), mheard.clone())),
+            Box::new(engine_parser::EngineParser::new(engine.connector.clone())),
             // WP — always present (WP store is always available).
             Box::new(service_parsers::WpParser::new(station.my_id.clone(), wp.clone())),
             // CMS/FLMSG stubs — always present.

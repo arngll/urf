@@ -90,6 +90,7 @@ struct Double {
     /// the client's listeners would.
     refusing: AtomicU64,
     talked: Arc<AtomicU64>,
+    routes: Mutex<RoutesReply>,
 }
 
 /// The engine's half of a circuit stream.
@@ -111,6 +112,7 @@ impl Double {
             next_listener: AtomicU64::new(1),
             refusing: AtomicU64::new(0),
             talked: Arc::new(AtomicU64::new(0)),
+            routes: Mutex::new(RoutesReply::default()),
         };
         (Arc::new(double), overheard)
     }
@@ -124,6 +126,11 @@ impl Double {
     /// Refuse the next `count` accepts.
     fn refusing_accepts(self: &Arc<Self>, count: u64) -> &Arc<Self> {
         self.refusing.store(count, Ordering::Relaxed);
+        self
+    }
+
+    fn knowing(self: &Arc<Self>, reply: RoutesReply) -> &Arc<Self> {
+        *self.routes.lock().unwrap() = reply;
         self
     }
 }
@@ -286,7 +293,7 @@ impl Sessions for Double {
     }
 
     async fn routes(&self, _: Request<RoutesRequest>) -> Result<Response<RoutesReply>, Status> {
-        Err(Status::unimplemented("the tests do not read the routing tables"))
+        Ok(Response::new(self.routes.lock().unwrap().clone()))
     }
 
     async fn status(&self, _: Request<StatusRequest>) -> Result<Response<StatusReply>, Status> {
@@ -724,6 +731,50 @@ async fn a_datagram_goes_out_as_an_unnumbered_frame() {
         })),
     )
     .await;
+}
+
+#[tokio::test]
+async fn the_routing_tables_are_read_from_the_engine() {
+    let (double, _overheard) =
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
+    double.knowing(RoutesReply {
+        destinations: vec![usession::Destination {
+            station: Some(wire("VK3XYZ", 0)),
+            alias: Some(Alias { alias: "MELB".to_owned() }),
+            neighbour: Some(wire("VK2DOT", 2)),
+            quality: 192,
+            obsolescence: 6,
+            port: 1,
+        }],
+        neighbours: vec![usession::Neighbour {
+            station: Some(wire("VK2DOT", 2)),
+            port: 1,
+            quality: 192,
+            locked: false,
+        }],
+    });
+    let engine =
+        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+
+    assert_eq!(
+        engine.routes().await,
+        Ok(netrom::routing::Tables {
+            destinations: vec![netrom::routing::Destination {
+                station: id("VK3XYZ"),
+                alias: Some(netrom::Alias::parse("MELB").expect("an alias")),
+                neighbour: id("VK2DOT-2"),
+                quality: netrom::routing::Quality::new(192).expect("a quality"),
+                obsolescence: 6,
+                port: port::Num::new(1).expect("port 1"),
+            }],
+            neighbours: vec![netrom::routing::Neighbour {
+                station: id("VK2DOT-2"),
+                port: port::Num::new(1).expect("port 1"),
+                quality: netrom::routing::Quality::new(192).expect("a quality"),
+                locked: false,
+            }],
+        })
+    );
 }
 
 #[tokio::test]

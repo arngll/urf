@@ -14,6 +14,7 @@
 
 pub mod error;
 
+use crate::types::netrom::{self, routing};
 use crate::types::{fwd_history, port, station};
 use jiff::Timestamp;
 
@@ -202,6 +203,43 @@ pub struct DumpSessionEntry {
     pub user: station::Id,
     /// Local identity.
     pub my_id: station::Id,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeName {
+    pub alias: Option<netrom::Alias>,
+    pub station: station::Id,
+}
+
+impl std::fmt::Display for NodeName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.alias {
+            Some(alias) => write!(f, "{alias}:{}", self.station),
+            None => write!(f, "{}", self.station),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodesData {
+    pub nodes: Vec<NodeName>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeRoutes {
+    pub node: NodeName,
+    pub routes: Vec<routing::Destination>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NeighbourEntry {
+    pub neighbour: routing::Neighbour,
+    pub nodes: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoutesData {
+    pub neighbours: Vec<NeighbourEntry>,
 }
 
 /// Node-global CTEXT.

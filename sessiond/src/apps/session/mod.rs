@@ -623,9 +623,7 @@ mod tests {
         let mut session = make_session_parts(io);
         let _ = session.run().await;
         let output = session.io.take_output();
-        // NODES is engine-backed; with no engine attached the parser
-        // is not on the stack and the command is unknown.
-        assert!(output.iter().any(|s| s.to_lowercase().contains("unknown")));
+        assert!(output.contains(&"No nodes \u{2014} protocol engine not attached\n".to_owned()));
         assert!(output.iter().any(|s| s.contains("N7LEM > ")));
     }
 
@@ -678,10 +676,8 @@ mod tests {
         let mut session = make_session_parts(io);
         let result = session.run().await;
         let output = session.io.take_output();
-        assert!(output.iter().any(|s| s.contains("protocol engine not attached")));
-        // NODES is engine-backed; with no engine attached the parser
-        // is not on the stack and the command is unknown.
-        assert!(output.iter().any(|s| s.to_lowercase().contains("unknown")));
+        assert!(output.contains(&"No ports \u{2014} protocol engine not attached\n".to_owned()));
+        assert!(output.contains(&"No nodes \u{2014} protocol engine not attached\n".to_owned()));
         assert!(output.iter().any(|s| s.contains("73 de ubpq")));
         assert!(matches!(result, Err(Error::Disconnected)));
     }

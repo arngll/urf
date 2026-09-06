@@ -36,12 +36,12 @@ use tokio_util::sync::CancellationToken;
 use usession::sessions_client::SessionsClient;
 use usession::{
     Advertisement, Alias, Ax25Datagram, Ax25Listen, CloseListenerRequest, Established, Inbound,
-    Inp3Listen, ListenRequest, NetromListen, Outbound, PortsRequest, SendMsgRequest, StatusRequest,
-    Take, inbound, listen_request, outbound, send_msg_request,
+    Inp3Listen, ListenRequest, NetromListen, Outbound, PortsRequest, RoutesRequest, SendMsgRequest,
+    StatusRequest, Take, inbound, listen_request, outbound, send_msg_request,
 };
 
 use crate::core::session::{self, Destinations};
-use crate::core::transport::{self, CircuitId, ConnectError, Connector, Endpoint};
+use crate::core::transport::{self, CircuitId, ConnectError, Connector, Endpoint, ReadError};
 use crate::protocol::transport::Adapter;
 use crate::types::{netrom, port, station};
 
@@ -289,6 +289,15 @@ impl Connector for Attached {
         // A poisoned lock means a writer panicked mid-update; the set
         // is still a set, and reporting no ports would be worse.
         self.ports.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    async fn routes(&self) -> Result<netrom::routing::Tables, ReadError> {
+        self.sessions
+            .clone()
+            .routes(RoutesRequest {})
+            .await
+            .map(|reply| address::tables(reply.get_ref()))
+            .map_err(|status| ReadError::Failed(status.message().to_owned()))
     }
 
     fn listen(&self, router: Arc<dyn session::Router>) {

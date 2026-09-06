@@ -23,7 +23,7 @@ use std::sync::Arc;
 use crate::core::session;
 use crate::core::sessions::Origin;
 use crate::protocol::transport::Adapter;
-use crate::types::{port, rose, station};
+use crate::types::{netrom, port, rose, station};
 use bytes::Bytes;
 
 /// Why a connection attempt failed.
@@ -45,6 +45,23 @@ impl std::fmt::Display for ConnectError {
 }
 
 impl std::error::Error for ConnectError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadError {
+    NoBackend,
+    Failed(String),
+}
+
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoBackend => write!(f, "no protocol backend attached"),
+            Self::Failed(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl std::error::Error for ReadError {}
 
 /// Control-plane interface to the protocol engine.
 ///
@@ -156,6 +173,8 @@ pub trait Connector: Send + Sync {
     /// Ports currently offered by the engine (empty when unattached).
     fn ports(&self) -> BTreeSet<port::Num>;
 
+    async fn routes(&self) -> Result<netrom::routing::Tables, ReadError>;
+
     /// Hand incoming sessions to `router` for as long as the engine
     /// runs.
     ///
@@ -194,6 +213,10 @@ impl Connector for Unattached {
 
     fn ports(&self) -> BTreeSet<port::Num> {
         BTreeSet::new()
+    }
+
+    async fn routes(&self) -> Result<netrom::routing::Tables, ReadError> {
+        Err(ReadError::NoBackend)
     }
 
     fn listen(&self, _router: Arc<dyn session::Router>) {

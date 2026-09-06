@@ -20,12 +20,14 @@ use std::collections::BTreeSet;
 
 use thiserror::Error;
 use usession::{
-    Address, Ax25Endpoint, Endpoint, Established, Failed, FailureReason, NetromEndpoint,
-    PortsReply, Protocol, RoseEndpoint, Station, X121, address, endpoint,
+    Address, Ax25Endpoint, Destination, Endpoint, Established, Failed, FailureReason, Neighbour,
+    NetromEndpoint, PortsReply, Protocol, RoseEndpoint, RoutesReply, Station, X121, address,
+    endpoint,
 };
 
 use crate::core::session::{Info, Kind};
 use crate::core::transport::{self, CircuitId, ConnectError};
+use crate::types::netrom::{self, routing};
 use crate::types::{port, station};
 
 /// Why something the engine said cannot be named in usrv's terms.
@@ -54,6 +56,75 @@ pub enum Error {
     /// The engine did not say what carries the circuit.
     #[error("the engine did not say which protocol carries the circuit")]
     NoProtocol,
+    #[error("\"{alias}\" is not an alias: {source}")]
+    NotAnAlias { alias: String, source: netrom::alias::Error },
+    #[error("quality {0} is out of range (1-255)")]
+    Quality(u32),
+    #[error("obsolescence count {0} is out of range (0-255)")]
+    Obsolescence(u32),
+}
+
+fn quality(q: u32) -> Result<routing::Quality, Error> {
+    u8::try_from(q).ok().and_then(routing::Quality::new).ok_or(Error::Quality(q))
+}
+
+fn port_named(p: u32) -> Result<port::Num, Error> {
+    port::Num::try_from(p).map_err(|_| Error::Port(p))
+}
+
+impl TryFrom<&Destination> for routing::Destination {
+    type Error = Error;
+
+    fn try_from(dest: &Destination) -> Result<Self, Error> {
+        let alias = match dest.alias.as_ref().map(|a| a.alias.as_str()).filter(|a| !a.is_empty()) {
+            Some(text) => Some(
+                netrom::Alias::parse(text)
+                    .map_err(|source| Error::NotAnAlias { alias: text.to_owned(), source })?,
+            ),
+            None => None,
+        };
+        Ok(Self {
+            station: dest.station.as_ref().ok_or(Error::Absent("destination"))?.try_into()?,
+            alias,
+            neighbour: dest.neighbour.as_ref().ok_or(Error::Absent("neighbour"))?.try_into()?,
+            quality: quality(dest.quality)?,
+            obsolescence: u8::try_from(dest.obsolescence)
+                .map_err(|_| Error::Obsolescence(dest.obsolescence))?,
+            port: port_named(dest.port)?,
+        })
+    }
+}
+
+impl TryFrom<&Neighbour> for routing::Neighbour {
+    type Error = Error;
+
+    fn try_from(neighbour: &Neighbour) -> Result<Self, Error> {
+        Ok(Self {
+            station: neighbour.station.as_ref().ok_or(Error::Absent("neighbour"))?.try_into()?,
+            port: port_named(neighbour.port)?,
+            quality: quality(neighbour.quality)?,
+            locked: neighbour.locked,
+        })
+    }
+}
+
+/// The engine's routing tables, as usrv reads them.
+///
+/// An entry usrv cannot name is dropped with a warning rather than
+/// failing the whole reply, as a port is in [`offered`].
+pub fn tables(reply: &RoutesReply) -> routing::Tables {
+    fn kept<'a, W, T: TryFrom<&'a W, Error = Error>>(wire: &'a [W]) -> Vec<T> {
+        wire.iter()
+            .filter_map(|entry| match T::try_from(entry) {
+                Ok(parsed) => Some(parsed),
+                Err(e) => {
+                    log::warn!("the engine reported a route usrv cannot name: {e}");
+                    None
+                }
+            })
+            .collect()
+    }
+    routing::Tables { destinations: kept(&reply.destinations), neighbours: kept(&reply.neighbours) }
 }
 
 impl From<&station::Id> for Station {
@@ -400,6 +471,58 @@ mod tests {
             local: Some(at("N7LEM", 0)),
         };
         assert_eq!(Info::try_from(&established).unwrap_err(), Error::Absent("caller"));
+    }
+
+    #[test]
+    fn the_routing_tables_read_back_in_usrvs_terms_and_drop_what_they_cannot_name() {
+        let reply = RoutesReply {
+            destinations: vec![
+                usession::Destination {
+                    station: Some(station("VK3XYZ", 0)),
+                    alias: Some(usession::Alias { alias: "MELB".into() }),
+                    neighbour: Some(station("VK2DOT", 2)),
+                    quality: 192,
+                    obsolescence: 6,
+                    port: 1,
+                },
+                usession::Destination {
+                    station: Some(station("VK2ABC", 0)),
+                    alias: Some(usession::Alias { alias: String::new() }),
+                    neighbour: Some(station("VK2DOT", 2)),
+                    quality: 0,
+                    obsolescence: 6,
+                    port: 1,
+                },
+            ],
+            neighbours: vec![
+                usession::Neighbour {
+                    station: Some(station("VK2DOT", 2)),
+                    port: 1,
+                    quality: 192,
+                    locked: true,
+                },
+                usession::Neighbour { station: None, port: 1, quality: 192, locked: false },
+            ],
+        };
+        assert_eq!(
+            tables(&reply),
+            routing::Tables {
+                destinations: vec![routing::Destination {
+                    station: id("VK3XYZ"),
+                    alias: Some(netrom::Alias::parse("MELB").unwrap()),
+                    neighbour: id("VK2DOT-2"),
+                    quality: routing::Quality::new(192).unwrap(),
+                    obsolescence: 6,
+                    port: port(1),
+                }],
+                neighbours: vec![routing::Neighbour {
+                    station: id("VK2DOT-2"),
+                    port: port(1),
+                    quality: routing::Quality::new(192).unwrap(),
+                    locked: true,
+                }],
+            }
+        );
     }
 
     #[test]
