@@ -1,0 +1,1043 @@
+// SPDX-License-Identifier: MIT
+
+//! Serving sessions to the session daemon.
+//!
+//! ukza is the server and the session daemon the client.  `Listen`
+//! creates a listener, `Accept` takes one and returns connections, and
+//! `Connect` places a call.  Each circuit is a stream of its own, so
+//! one busy circuit does not stop the rest.
+//!
+//! Design: usrv's `docs/design/session-interface.md`.
+//!
+//! # Backpressure
+//!
+//! Every hop between the radio and the application is a bounded buffer
+//! that is waited on rather than dropped, so a reader that stops
+//! reading stops the writer:
+//!
+//! - the response stream pulls straight from the session, so gRPC's
+//!   own flow control decides how fast it is drained;
+//! - the session's channel is small, so a stream that is not being
+//!   read stops the link thread draining the receive window;
+//! - the receive window then fills and the link sends RNR.
+//!
+//! Nothing here may buffer circuit data on the side.  A queue of our
+//! own between those two would break the chain by absorbing everything
+//! the peer sends, and the peer would never be told to wait.
+
+// Every handler returns Result<_, Status>, and tonic's Status is
+// large.  That is the shape of the interface we are implementing, not
+// a choice available here.
+#![allow(clippy::result_large_err)]
+
+use std::collections::BTreeMap;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use bytes::Bytes;
+use tokio_stream::{Stream, StreamExt};
+use tonic::{Request, Response, Status, Streaming};
+use tracing::{debug, info, warn};
+
+use protocol::ax25::Pid;
+use protocol::station;
+
+use crate::listener;
+use crate::port;
+use crate::session::{self, Received};
+use crate::switch;
+
+use usession::sessions_server::Sessions;
+use usession::{
+    CircuitStatus, CloseListenerReply, CloseListenerRequest, Established, Failed, FailureReason,
+    FromEngine, Inbound, ListenReply, ListenRequest, ListenerStatus, Message, Outbound, Port,
+    PortsReply, PortsRequest, RecvMsgRequest, RoutesReply, RoutesRequest, SendMsgReply,
+    SendMsgRequest, StatusReply, StatusRequest,
+};
+
+/// The stream every circuit RPC returns.
+type CircuitStream = Pin<Box<dyn Stream<Item = Result<FromEngine, Status>> + Send>>;
+
+/// A circuit the engine is carrying, for `Status`.
+#[derive(Clone)]
+struct Live {
+    protocol: i32,
+    remote: station::Id,
+    local: station::Id,
+    port: port::Id,
+    opened_unix_ms: i64,
+    inbound: bool,
+}
+
+/// The session interface, as ukza serves it.
+///
+/// Cloned per connection by tonic, so the state is behind one `Arc`
+/// rather than the whole service being wrapped in one -- the service
+/// trait and `Arc` are both foreign, so it cannot be implemented for
+/// `Arc<Service>`.
+#[derive(Clone)]
+pub(crate) struct Service {
+    inner: Arc<Inner>,
+}
+
+pub(crate) struct Inner {
+    switch: switch::Handle,
+    /// Listener ids handed out, so `CloseListener` and `Status` can
+    /// name them.  The queue each one delivers to lives here because
+    /// `Accept` needs it and the switch does not.
+    listeners: std::sync::Mutex<BTreeMap<u64, ListenerEntry>>,
+    circuits: std::sync::Mutex<BTreeMap<u64, Live>>,
+    next_circuit: AtomicU64,
+}
+
+struct ListenerEntry {
+    id: listener::Id,
+    address: Option<station::Id>,
+    ports: Vec<port::Id>,
+    backlog: u32,
+    calls: crossbeam_channel::Receiver<listener::Incoming>,
+}
+
+/// How many calls a listener holds when the client does not say.
+const DEFAULT_BACKLOG: usize = 8;
+
+impl Service {
+    pub(crate) fn new(switch: switch::Handle) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                switch,
+                listeners: std::sync::Mutex::new(BTreeMap::new()),
+                circuits: std::sync::Mutex::new(BTreeMap::new()),
+                next_circuit: AtomicU64::new(1),
+            }),
+        }
+    }
+}
+
+impl std::ops::Deref for Service {
+    type Target = Inner;
+
+    fn deref(&self) -> &Inner {
+        &self.inner
+    }
+}
+
+impl Inner {
+    fn lock_listeners(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, ListenerEntry>> {
+        self.listeners.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn lock_circuits(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, Live>> {
+        self.circuits.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Wire types in, parsed types out
+// ---------------------------------------------------------------------------
+
+/// Parse a station from the wire, saying which field was wrong.
+fn station_of(s: &usession::Station, field: &str) -> Result<station::Id, Status> {
+    let text = if s.ssid == 0 {
+        s.callsign.clone()
+    } else {
+        format!("{}-{}", s.callsign, s.ssid)
+    };
+    station::Id::try_from(text.as_str())
+        .map_err(|e| Status::invalid_argument(format!("{field}: {e:?}")))
+}
+
+fn wire_station(id: &station::Id) -> usession::Station {
+    // station::Id has no accessors for its parts, so its Display form
+    // is the only way to recover them; it omits an SSID of zero.
+    let text = id.to_string();
+    match text.rsplit_once('-') {
+        Some((call, ssid)) => match ssid.parse::<u32>() {
+            Ok(n) => usession::Station {
+                callsign: call.to_owned(),
+                ssid: n,
+            },
+            Err(_) => usession::Station {
+                callsign: text,
+                ssid: 0,
+            },
+        },
+        None => usession::Station {
+            callsign: text,
+            ssid: 0,
+        },
+    }
+}
+
+fn wire_address(id: &station::Id) -> usession::Address {
+    usession::Address {
+        address: Some(usession::address::Address::Station(wire_station(id))),
+    }
+}
+
+fn failed(reason: FailureReason, detail: impl Into<String>) -> FromEngine {
+    FromEngine {
+        message: Some(usession::from_engine::Message::Failed(Failed {
+            reason: reason as i32,
+            detail: detail.into(),
+        })),
+    }
+}
+
+/// One message from a circuit, as the far end should see it.
+fn from_engine(received: Received) -> FromEngine {
+    match received {
+        // Connected is answered with Established by the handler, which
+        // knows the addresses; it never reaches here.
+        Received::Connected => FromEngine { message: None },
+        Received::Data { data, .. } => FromEngine {
+            message: Some(usession::from_engine::Message::Data(data.to_vec())),
+        },
+        Received::Closed(why) => FromEngine {
+            message: Some(usession::from_engine::Message::Close(usession::Close {
+                reason: match why {
+                    session::Closed::Normal => usession::CloseReason::Normal,
+                    session::Closed::Timeout => usession::CloseReason::Timeout,
+                    session::Closed::LinkFailure => usession::CloseReason::LinkFailure,
+                } as i32,
+                detail: String::new(),
+            })),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Carrying a circuit
+// ---------------------------------------------------------------------------
+
+/// Pump a client's request stream into the link until either ends.
+///
+/// Writes block while the link's transmit window is full.  That wait
+/// is the point: it is felt by the client as its stream not being
+/// read, and by the peer as us not sending.  It happens on a blocking
+/// thread because the wait is a real one and the runtime must not
+/// serve it.
+fn pump_into_link<S>(mut requests: S, writer: session::Writer) -> tokio::task::JoinHandle<()>
+where
+    S: Stream<Item = Result<Bytes, Status>> + Send + Unpin + 'static,
+{
+    tokio::spawn(async move {
+        while let Some(item) = requests.next().await {
+            let Ok(data) = item else { break };
+            let writer = writer.clone();
+            let sent = tokio::task::spawn_blocking(move || writer.send(Pid::NoLayer3, data)).await;
+            match sent {
+                Ok(Ok(())) => {}
+                // The link is gone, or the blocking thread was taken
+                // down with the runtime.  Either way there is nowhere
+                // left to put the data.
+                Ok(Err(_)) | Err(_) => break,
+            }
+        }
+        // The client stopped sending: it is done with the circuit.
+        let _ = tokio::task::spawn_blocking(move || writer.disconnect()).await;
+    })
+}
+
+/// The response stream for a circuit that is already up.
+///
+/// Pulls straight from the session, with nothing buffered in between,
+/// so that a client which stops reading stops the radio.
+fn circuit_stream(
+    established: FromEngine,
+    mut reader: session::Reader,
+    pump: tokio::task::JoinHandle<()>,
+    circuits: Arc<Inner>,
+    circuit_id: u64,
+) -> CircuitStream {
+    Box::pin(async_stream::stream! {
+        yield Ok(established);
+        while let Some(message) = reader.recv().await {
+            let out = from_engine(message);
+            let ends = matches!(
+                out.message,
+                Some(usession::from_engine::Message::Close(_))
+            );
+            if out.message.is_some() {
+                yield Ok(out);
+            }
+            if ends {
+                break;
+            }
+        }
+        pump.abort();
+        circuits.lock_circuits().remove(&circuit_id);
+    })
+}
+
+// ---------------------------------------------------------------------------
+// The service
+// ---------------------------------------------------------------------------
+
+#[tonic::async_trait]
+impl Sessions for Service {
+    async fn listen(
+        &self,
+        request: Request<ListenRequest>,
+    ) -> Result<Response<ListenReply>, Status> {
+        let request = request.into_inner();
+        let backlog = match request.backlog {
+            Some(0) | None => DEFAULT_BACKLOG,
+            Some(n) => n as usize,
+        };
+        let Some(what) = request.listen else {
+            return Err(Status::invalid_argument("listen names no protocol"));
+        };
+
+        let (address, ports) = match what {
+            usession::listen_request::Listen::Ax25(ax25) => {
+                let address = ax25
+                    .station
+                    .as_ref()
+                    .map(|s| station_of(s, "station"))
+                    .transpose()?;
+                let ports = ax25
+                    .ports
+                    .iter()
+                    .map(|p| port::Id(*p as u16))
+                    .collect::<Vec<_>>();
+                (address, ports)
+            }
+            other => {
+                return Err(Status::unimplemented(format!(
+                    "this engine carries AX.25 only; {} is not wired yet",
+                    protocol_name(&other)
+                )));
+            }
+        };
+
+        let (id, calls) = self
+            .switch
+            .listeners()
+            .register(address, ports.clone(), backlog);
+        let key = id.0;
+        self.lock_listeners().insert(
+            key,
+            ListenerEntry {
+                id,
+                address,
+                ports,
+                backlog: backlog as u32,
+                calls,
+            },
+        );
+        info!(
+            listener = key,
+            address = ?address.map(|a| a.to_string()),
+            "listening"
+        );
+        Ok(Response::new(ListenReply { listener: key }))
+    }
+
+    async fn close_listener(
+        &self,
+        request: Request<CloseListenerRequest>,
+    ) -> Result<Response<CloseListenerReply>, Status> {
+        let key = request.into_inner().listener;
+        let entry = self.lock_listeners().remove(&key);
+        match entry {
+            Some(entry) => {
+                self.switch.listeners().remove(entry.id);
+                info!(listener = key, "listener closed");
+                Ok(Response::new(CloseListenerReply {}))
+            }
+            None => Err(Status::not_found(format!("no such listener: {key}"))),
+        }
+    }
+
+    type AcceptStream = CircuitStream;
+
+    async fn accept(
+        &self,
+        request: Request<Streaming<Inbound>>,
+    ) -> Result<Response<Self::AcceptStream>, Status> {
+        let mut requests = request.into_inner();
+
+        // The first message names the listener to take a call from.
+        let first = requests
+            .next()
+            .await
+            .transpose()?
+            .and_then(|m| m.message)
+            .ok_or_else(|| Status::invalid_argument("accept sent no Take"))?;
+        let usession::inbound::Message::Take(take) = first else {
+            return Err(Status::invalid_argument("accept must begin with a Take"));
+        };
+
+        let calls = {
+            let table = self.lock_listeners();
+            let entry = table
+                .get(&take.listener)
+                .ok_or_else(|| Status::not_found(format!("no such listener: {}", take.listener)))?;
+            entry.calls.clone()
+        };
+
+        // Wait for a caller.  Blocking, because the queue the switch
+        // fills is a sync one -- the link machinery is threads, not
+        // tasks.
+        let call = tokio::task::spawn_blocking(move || calls.recv())
+            .await
+            .map_err(|e| Status::internal(format!("accept interrupted: {e}")))?
+            .map_err(|_| Status::unavailable("listener closed"))?;
+
+        let circuit_id = self.next_circuit.fetch_add(1, Ordering::Relaxed);
+        let (mut reader, writer) = call.session.split();
+
+        // The link is already up -- the switch only offers a call it
+        // has answered -- so consume the Connected it sent us and
+        // report the addresses the client needs.
+        match reader.recv().await {
+            Some(Received::Connected) => {}
+            Some(other) => {
+                warn!(?other, "accepted a call that was already over");
+                return Err(Status::unavailable("the caller is already gone"));
+            }
+            None => return Err(Status::unavailable("the caller is already gone")),
+        }
+
+        let established = FromEngine {
+            message: Some(usession::from_engine::Message::Established(Established {
+                circuit_id,
+                protocol: usession::Protocol::Ax25 as i32,
+                port: Some(u32::from(call.port.0)),
+                remote: Some(wire_address(&call.key.0)),
+                // What they called, which is what the daemon resolves
+                // the service from.
+                local: Some(wire_address(&call.dialled)),
+            })),
+        };
+
+        self.lock_circuits().insert(
+            circuit_id,
+            Live {
+                protocol: usession::Protocol::Ax25 as i32,
+                remote: call.key.0,
+                local: call.dialled,
+                port: call.port,
+                opened_unix_ms: now_unix_ms(),
+                inbound: true,
+            },
+        );
+        info!(circuit = circuit_id, remote = %call.key.0, local = %call.dialled, "call accepted");
+
+        let pump = pump_into_link(inbound_data(requests), writer);
+        Ok(Response::new(circuit_stream(
+            established,
+            reader,
+            pump,
+            Arc::clone(&self.inner),
+            circuit_id,
+        )))
+    }
+
+    type ConnectStream = CircuitStream;
+
+    async fn connect(
+        &self,
+        request: Request<Streaming<Outbound>>,
+    ) -> Result<Response<Self::ConnectStream>, Status> {
+        let mut requests = request.into_inner();
+
+        let first = requests
+            .next()
+            .await
+            .transpose()?
+            .and_then(|m| m.message)
+            .ok_or_else(|| Status::invalid_argument("connect sent no address"))?;
+        let usession::outbound::Message::Endpoint(endpoint) = first else {
+            return Err(Status::invalid_argument(
+                "connect must begin with an address",
+            ));
+        };
+        let ax25 = match endpoint.endpoint {
+            Some(usession::endpoint::Endpoint::Ax25(ax25)) => ax25,
+            Some(other) => {
+                return Err(Status::unimplemented(format!(
+                    "this engine carries AX.25 only; {} is not wired yet",
+                    endpoint_name(&other)
+                )));
+            }
+            None => return Err(Status::invalid_argument("address names no protocol")),
+        };
+
+        let dst = station_of(
+            ax25.dst
+                .as_ref()
+                .ok_or_else(|| Status::invalid_argument("no station called"))?,
+            "dst",
+        )?;
+        let src = station_of(
+            ax25.src
+                .as_ref()
+                .ok_or_else(|| Status::invalid_argument("no source address"))?,
+            "src",
+        )?;
+        if !ax25.via.is_empty() {
+            return Err(Status::unimplemented("digipeated calls are not wired yet"));
+        }
+        let Some(port_id) = self.port_for(&src, ax25.port) else {
+            return Ok(Response::new(Box::pin(tokio_stream::once(Ok(failed(
+                FailureReason::NoSuchPort,
+                format!("no port answers to {src}"),
+            )))) as CircuitStream));
+        };
+
+        let key = (dst, src);
+        let Some(session) = self.switch.call(key, port_id) else {
+            return Ok(Response::new(Box::pin(tokio_stream::once(Ok(failed(
+                FailureReason::Busy,
+                format!("already linked to {dst}, or no room for another link"),
+            )))) as CircuitStream));
+        };
+
+        let (mut reader, writer) = session.split();
+        // The link thread sends SABM as it starts; wait for the answer.
+        match reader.recv().await {
+            Some(Received::Connected) => {}
+            Some(Received::Closed(why)) => {
+                let (reason, detail) = match why {
+                    session::Closed::Timeout => (FailureReason::Timeout, "no answer"),
+                    session::Closed::Normal => (FailureReason::Refused, "refused"),
+                    session::Closed::LinkFailure => (FailureReason::NoRoute, "link failed"),
+                };
+                return Ok(Response::new(
+                    Box::pin(tokio_stream::once(Ok(failed(reason, detail)))) as CircuitStream,
+                ));
+            }
+            Some(Received::Data { .. }) | None => {
+                // The link went away before answering.  FailureReason
+                // has no word for that -- see ukza-7fy -- and guessing
+                // between "refused" and "timed out" would tell the
+                // operator something we do not know.
+                return Ok(Response::new(Box::pin(tokio_stream::once(Ok(failed(
+                    FailureReason::Unspecified,
+                    "the link ended before it came up",
+                )))) as CircuitStream));
+            }
+        }
+
+        let circuit_id = self.next_circuit.fetch_add(1, Ordering::Relaxed);
+        let established = FromEngine {
+            message: Some(usession::from_engine::Message::Established(Established {
+                circuit_id,
+                protocol: usession::Protocol::Ax25 as i32,
+                port: Some(u32::from(port_id.0)),
+                remote: Some(wire_address(&dst)),
+                local: Some(wire_address(&src)),
+            })),
+        };
+        self.lock_circuits().insert(
+            circuit_id,
+            Live {
+                protocol: usession::Protocol::Ax25 as i32,
+                remote: dst,
+                local: src,
+                port: port_id,
+                opened_unix_ms: now_unix_ms(),
+                inbound: false,
+            },
+        );
+        info!(circuit = circuit_id, remote = %dst, local = %src, "call placed");
+
+        let pump = pump_into_link(outbound_data(requests), writer);
+        Ok(Response::new(circuit_stream(
+            established,
+            reader,
+            pump,
+            Arc::clone(&self.inner),
+            circuit_id,
+        )))
+    }
+
+    async fn ports(&self, _: Request<PortsRequest>) -> Result<Response<PortsReply>, Status> {
+        Ok(Response::new(PortsReply {
+            ports: self
+                .switch
+                .port_list()
+                .into_iter()
+                .map(|(id, name, station)| Port {
+                    port: u32::from(id.0),
+                    name,
+                    station: Some(wire_station(&station)),
+                })
+                .collect(),
+        }))
+    }
+
+    async fn status(&self, _: Request<StatusRequest>) -> Result<Response<StatusReply>, Status> {
+        let listeners = self
+            .lock_listeners()
+            .values()
+            .map(|e| ListenerStatus {
+                listener: e.id.0,
+                protocol: usession::Protocol::Ax25 as i32,
+                address: e.address.as_ref().map(wire_address),
+                ports: e.ports.iter().map(|p| u32::from(p.0)).collect(),
+                backlog: e.backlog,
+                pending: e.calls.len() as u32,
+            })
+            .collect();
+        let circuits = self
+            .lock_circuits()
+            .iter()
+            .map(|(id, live)| CircuitStatus {
+                circuit_id: *id,
+                protocol: live.protocol,
+                remote: Some(wire_address(&live.remote)),
+                local: Some(wire_address(&live.local)),
+                port: Some(u32::from(live.port.0)),
+                opened_unix_ms: live.opened_unix_ms,
+                inbound: live.inbound,
+            })
+            .collect();
+        Ok(Response::new(StatusReply {
+            listeners,
+            circuits,
+        }))
+    }
+
+    // The rest of the interface is declared but not carried yet.  An
+    // honest Unimplemented is worth more to the caller than an empty
+    // reply that reads as "nothing heard" or "no routes".
+
+    async fn send_msg(&self, _: Request<SendMsgRequest>) -> Result<Response<SendMsgReply>, Status> {
+        Err(Status::unimplemented("datagrams are not wired yet"))
+    }
+
+    type RecvMsgStream = Pin<Box<dyn Stream<Item = Result<Message, Status>> + Send>>;
+
+    async fn recv_msg(
+        &self,
+        _: Request<RecvMsgRequest>,
+    ) -> Result<Response<Self::RecvMsgStream>, Status> {
+        Err(Status::unimplemented("datagrams are not wired yet"))
+    }
+
+    type MonitorStream = Pin<Box<dyn Stream<Item = Result<usession::Event, Status>> + Send>>;
+
+    async fn monitor(
+        &self,
+        _: Request<usession::MonitorRequest>,
+    ) -> Result<Response<Self::MonitorStream>, Status> {
+        Err(Status::unimplemented(
+            "this engine keeps no heard-station table yet",
+        ))
+    }
+
+    async fn routes(&self, _: Request<RoutesRequest>) -> Result<Response<RoutesReply>, Status> {
+        Err(Status::unimplemented(
+            "this engine runs no NET/ROM routing yet",
+        ))
+    }
+}
+
+impl Inner {
+    /// The port that answers to `src`, or the one named.
+    fn port_for(&self, src: &station::Id, named: Option<u32>) -> Option<port::Id> {
+        match named {
+            Some(n) => {
+                let id = port::Id(n as u16);
+                self.switch.mac(id).map(|_| id)
+            }
+            // Unnamed: the engine chooses, and the only sensible choice
+            // is the port that owns the address the frames will carry.
+            None => self.switch.port_of(src),
+        }
+    }
+}
+
+fn now_unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// The data messages of an accept stream, with everything else ending it.
+fn inbound_data(
+    requests: Streaming<Inbound>,
+) -> impl Stream<Item = Result<Bytes, Status>> + Send + Unpin {
+    Box::pin(requests.filter_map(|item| match item {
+        Ok(Inbound {
+            message: Some(usession::inbound::Message::Data(data)),
+        }) => Some(Ok(Bytes::from(data))),
+        Ok(_) => None,
+        Err(e) => Some(Err(e)),
+    }))
+}
+
+/// The data messages of a connect stream.
+fn outbound_data(
+    requests: Streaming<Outbound>,
+) -> impl Stream<Item = Result<Bytes, Status>> + Send + Unpin {
+    Box::pin(requests.filter_map(|item| match item {
+        Ok(Outbound {
+            message: Some(usession::outbound::Message::Data(data)),
+        }) => Some(Ok(Bytes::from(data))),
+        Ok(_) => None,
+        Err(e) => Some(Err(e)),
+    }))
+}
+
+fn protocol_name(listen: &usession::listen_request::Listen) -> &'static str {
+    match listen {
+        usession::listen_request::Listen::Ax25(_) => "AX.25",
+        usession::listen_request::Listen::Netrom(_) => "NET/ROM",
+        usession::listen_request::Listen::Inp3(_) => "INP3",
+        usession::listen_request::Listen::Rose(_) => "ROSE",
+        usession::listen_request::Listen::Arngll(_) => "ARNGLL",
+    }
+}
+
+fn endpoint_name(endpoint: &usession::endpoint::Endpoint) -> &'static str {
+    match endpoint {
+        usession::endpoint::Endpoint::Ax25(_) => "AX.25",
+        usession::endpoint::Endpoint::Netrom(_) => "NET/ROM",
+        usession::endpoint::Endpoint::Inp3(_) => "INP3",
+        usession::endpoint::Endpoint::Rose(_) => "ROSE",
+        usession::endpoint::Endpoint::Arngll(_) => "ARNGLL",
+    }
+}
+
+/// Serve the session interface on `addr` until the runtime stops.
+pub(crate) fn serve(
+    runtime: &tokio::runtime::Handle,
+    addr: std::net::SocketAddr,
+    switch: switch::Handle,
+) {
+    let service = Service::new(switch);
+    runtime.spawn(async move {
+        info!(%addr, "serving sessions");
+        let server = tonic::transport::Server::builder()
+            .add_service(usession::sessions_server::SessionsServer::new(service))
+            .serve(addr);
+        if let Err(e) = server.await {
+            warn!(error = %e, "session server stopped");
+        }
+    });
+    debug!("session server spawned");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap as Map;
+    use std::time::Duration;
+
+    use protocol::ax25::frame::{ControlField, Modulus, Poll, Seq, UnnumberedKind};
+    use protocol::ax25::state::{NegotiatedParams, WindowSize};
+    use protocol::hamaddr::HamAddr;
+
+    use usession::sessions_client::SessionsClient;
+
+    const VHF: port::Id = port::Id(0);
+
+    fn id(call: &str) -> station::Id {
+        station::Id::try_from(call).unwrap()
+    }
+
+    fn test_mac(tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
+        Arc::new(port::Mac::new(
+            "vhf".into(),
+            id("NJ7P"),
+            vec![HamAddr::try_from_callsign("NJ7P").unwrap()],
+            vec![],
+            NegotiatedParams::from_config(
+                WindowSize::new(4, Modulus::Mod8).unwrap(),
+                256,
+                Duration::from_millis(3000),
+                Duration::from_millis(500),
+                Duration::from_secs(180),
+                10,
+            ),
+            std::num::NonZeroU32::new(1200).unwrap(),
+            Duration::from_secs(600),
+            Map::new(),
+            tx,
+        ))
+    }
+
+    /// A running engine: a switch with one port, its management thread,
+    /// and the session interface served on a port the OS chose.
+    struct Engine {
+        switch: switch::Handle,
+        wire: crossbeam_channel::Receiver<Bytes>,
+        address: String,
+    }
+
+    async fn engine() -> Engine {
+        let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
+        let (wire_tx, wire) = crossbeam_channel::unbounded();
+        let mut ports = Map::new();
+        ports.insert(VHF, test_mac(wire_tx));
+        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
+
+        let mgmt = switch.clone();
+        std::thread::spawn(move || switch::run_management(mgmt_rx, mgmt));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let service = Service::new(switch.clone());
+        tokio::spawn(async move {
+            tonic::transport::Server::builder()
+                .add_service(usession::sessions_server::SessionsServer::new(service))
+                .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
+                .await
+        });
+
+        Engine {
+            switch,
+            wire,
+            address,
+        }
+    }
+
+    async fn client(engine: &Engine) -> SessionsClient<tonic::transport::Channel> {
+        // The server is coming up on another task; give it a moment.
+        for _ in 0..50 {
+            if let Ok(channel) = tonic::transport::Endpoint::from_shared(engine.address.clone())
+                .unwrap()
+                .connect()
+                .await
+            {
+                return SessionsClient::new(channel);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("session server never came up");
+    }
+
+    fn ax25_listen(call: &str) -> ListenRequest {
+        ListenRequest {
+            listen: Some(usession::listen_request::Listen::Ax25(
+                usession::Ax25Listen {
+                    station: Some(usession::Station {
+                        callsign: call.into(),
+                        ssid: 0,
+                    }),
+                    ports: vec![],
+                },
+            )),
+            backlog: None,
+        }
+    }
+
+    fn sabm() -> Vec<u8> {
+        protocol::ax25::Frame::command_u(id("NJ7P"), id("N7LEM"), UnnumberedKind::Sabm, Poll::Poll)
+            .encode()
+    }
+
+    /// Wait for a frame of the given control shape, discarding others.
+    fn wait_for(
+        wire: &crossbeam_channel::Receiver<Bytes>,
+        want: impl Fn(&protocol::ax25::Frame) -> bool,
+    ) -> protocol::ax25::Frame {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            match wire.recv_timeout(Duration::from_millis(200)) {
+                Ok(raw) => {
+                    let frame = protocol::ax25::Frame::parse(&raw).expect("valid AX.25");
+                    if want(&frame) {
+                        return frame;
+                    }
+                }
+                Err(_) => continue,
+            }
+        }
+        panic!("the frame never came");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_listener_is_registered_and_can_be_closed() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+
+        let reply = client
+            .listen(ax25_listen("NJ7P"))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(engine.switch.listeners().len(), 1);
+
+        let status = client.status(StatusRequest {}).await.unwrap().into_inner();
+        assert_eq!(status.listeners.len(), 1);
+        assert_eq!(status.listeners[0].listener, reply.listener);
+
+        client
+            .close_listener(CloseListenerRequest {
+                listener: reply.listener,
+            })
+            .await
+            .unwrap();
+        assert_eq!(engine.switch.listeners().len(), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_call_to_a_registered_callsign_is_accepted_and_carries_data() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+
+        let listener = client
+            .listen(ax25_listen("NJ7P"))
+            .await
+            .unwrap()
+            .into_inner()
+            .listener;
+
+        // A station calls us.  Accept does not return until there is a
+        // call to return, so the call has to be placed first; it waits
+        // in the listener's backlog until someone takes it.
+        engine.switch.route_frame(VHF, &sabm());
+
+        let ua = wait_for(&engine.wire, |f| {
+            matches!(
+                f.control(),
+                ControlField::U {
+                    kind: UnnumberedKind::Ua,
+                    ..
+                }
+            )
+        });
+        assert_eq!(ua.dst_id(), &id("N7LEM"), "the UA answers the caller");
+
+        let (to_engine, from_client) = tokio::sync::mpsc::channel(4);
+        to_engine
+            .send(Inbound {
+                message: Some(usession::inbound::Message::Take(usession::Take {
+                    listener,
+                })),
+            })
+            .await
+            .unwrap();
+        let mut circuit = tokio::time::timeout(
+            Duration::from_secs(5),
+            client.accept(tokio_stream::wrappers::ReceiverStream::new(from_client)),
+        )
+        .await
+        .expect("accept should return the waiting call")
+        .unwrap()
+        .into_inner();
+
+        // The accept yields the circuit and who is on it.
+        let first = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("Established should arrive")
+            .unwrap()
+            .expect("Established");
+        let Some(usession::from_engine::Message::Established(established)) = first.message else {
+            panic!("expected Established, got {:?}", first.message);
+        };
+        assert_eq!(
+            established.remote,
+            Some(wire_address(&id("N7LEM"))),
+            "the caller"
+        );
+        assert_eq!(
+            established.local,
+            Some(wire_address(&id("NJ7P"))),
+            "what they called"
+        );
+        assert_eq!(established.port, Some(0));
+
+        // The application answers, and it reaches the wire.
+        to_engine
+            .send(Inbound {
+                message: Some(usession::inbound::Message::Data(b"HELLO OM".to_vec())),
+            })
+            .await
+            .unwrap();
+        let i = wait_for(&engine.wire, |f| {
+            matches!(f.control(), ControlField::I { .. })
+        });
+        assert_eq!(i.info().as_ref(), b"HELLO OM");
+
+        // The caller answers, and it reaches the application.
+        let reply = protocol::ax25::Frame::command_i(
+            id("NJ7P"),
+            id("N7LEM"),
+            Seq::zero(Modulus::Mod8),
+            Seq::zero(Modulus::Mod8),
+            Poll::NoPoll,
+            Pid::NoLayer3,
+            b"HI THERE",
+        );
+        engine.switch.route_frame(VHF, &reply.encode());
+
+        let next = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("the data should arrive")
+            .unwrap()
+            .expect("data");
+        assert_eq!(
+            next.message,
+            Some(usession::from_engine::Message::Data(b"HI THERE".to_vec()))
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn accepting_on_a_listener_that_does_not_exist_says_so() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+
+        let (to_engine, from_client) = tokio::sync::mpsc::channel(4);
+        to_engine
+            .send(Inbound {
+                message: Some(usession::inbound::Message::Take(usession::Take {
+                    listener: 999,
+                })),
+            })
+            .await
+            .unwrap();
+        let status = tokio::time::timeout(
+            Duration::from_secs(5),
+            client.accept(tokio_stream::wrappers::ReceiverStream::new(from_client)),
+        )
+        .await
+        .expect("an unknown listener must be refused, not waited on")
+        .expect_err("no such listener");
+        assert_eq!(status.code(), tonic::Code::NotFound);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_ports_the_engine_offers_are_reported() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+
+        let ports = client.ports(PortsRequest {}).await.unwrap().into_inner();
+        assert_eq!(ports.ports.len(), 1);
+        assert_eq!(ports.ports[0].port, 0);
+        assert_eq!(ports.ports[0].name, "vhf");
+        assert_eq!(ports.ports[0].station, Some(wire_station(&id("NJ7P"))));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_protocol_the_engine_does_not_carry_is_refused_plainly() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+
+        let status = client
+            .listen(ListenRequest {
+                listen: Some(usession::listen_request::Listen::Netrom(
+                    usession::NetromListen {
+                        station: None,
+                        advertise: vec![],
+                    },
+                )),
+                backlog: None,
+            })
+            .await
+            .expect_err("NET/ROM is not wired");
+        assert_eq!(status.code(), tonic::Code::Unimplemented);
+        assert!(
+            status.message().contains("NET/ROM"),
+            "the message should name the protocol: {}",
+            status.message()
+        );
+    }
+}

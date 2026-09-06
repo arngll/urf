@@ -12,6 +12,7 @@ mod metrics;
 mod modem_adapter;
 mod port;
 mod session;
+mod sessions;
 mod switch;
 
 // tonic returns Result<Response<T>, Status>, and Status is large.
@@ -40,6 +41,15 @@ struct Args {
     /// Timberwolf modem gRPC address.
     #[arg(long, default_value = "http://localhost:50051")]
     address: String,
+
+    /// Address to serve the session interface on.
+    ///
+    /// The session daemon connects here to register listeners and
+    /// place calls.  Without it the node carries the protocols but
+    /// answers nobody, since whether a callsign is served is the
+    /// daemon's to say.
+    #[arg(long, default_value = "127.0.0.1:50052")]
+    sessions: std::net::SocketAddr,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -48,6 +58,10 @@ fn main() -> anyhow::Result<()> {
         .init();
 
     let args = Args::parse();
+
+    // One runtime for the process.  The modem client and the session
+    // server both run on it; neither owns it.
+    let runtime = tokio::runtime::Runtime::new()?;
 
     // Load and parse configuration.
     let config_text = std::fs::read_to_string(&args.config)?;
@@ -77,7 +91,7 @@ fn main() -> anyhow::Result<()> {
     signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&shutdown))?;
 
     info!("connecting to timberwolf at {}", args.address);
-    let mut modem = modem_adapter::start(&args.address, &port_specs)?;
+    let mut modem = modem_adapter::start(runtime.handle(), &args.address, &port_specs)?;
 
     let node_id = protocol::station::Id::from(config.node.callsign);
     let hamaddrs = vec![config.node.hamaddr];
@@ -116,6 +130,11 @@ fn main() -> anyhow::Result<()> {
         .collect();
     let switch =
         switch::Handle::with_max_links(Arc::new(switch_ports), mgmt_tx, config.node.max_links);
+
+    // Serve the session interface.  Started before the ports, so a
+    // daemon that is already waiting can register its listeners before
+    // the first frame arrives.
+    sessions::serve(runtime.handle(), args.sessions, switch.clone());
 
     // Spawn the switch management thread.
     let mgmt_switch = switch.clone();

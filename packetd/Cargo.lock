@@ -2133,6 +2133,7 @@ name = "ukza"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-stream",
  "bytes",
  "clap",
  "crossbeam-channel",
@@ -2144,10 +2145,12 @@ dependencies = [
  "protocol",
  "signal-hook",
  "tokio",
+ "tokio-stream",
  "tonic 0.12.3",
  "tonic-build",
  "tracing",
  "tracing-subscriber",
+ "usession",
 ]
 
 [[package]]
@@ -2190,6 +2193,15 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+]
+
+[[package]]
+name = "usession"
+version = "0.1.0"
+dependencies = [
+ "prost 0.13.5",
+ "tonic 0.12.3",
+ "tonic-build",
 ]
 
 [[package]]

@@ -95,6 +95,17 @@ pub(crate) struct Session {
     down: crossbeam_channel::Sender<Request>,
 }
 
+/// The reading half of a session.
+pub(crate) struct Reader(tokio::sync::mpsc::Receiver<Received>);
+
+/// The writing half of a session.
+///
+/// Separate from the reader because the two ends up in different
+/// places: the reader is the response stream, the writer is the task
+/// draining the request stream.
+#[derive(Clone)]
+pub(crate) struct Writer(crossbeam_channel::Sender<Request>);
+
 /// Connect a session to a link, returning an end for each.
 pub(crate) fn attach() -> (Attachment, Session) {
     let (up_tx, up_rx) = tokio::sync::mpsc::channel(UP_CAPACITY);
@@ -179,6 +190,37 @@ impl Session {
     /// Ask the link to come down.
     pub(crate) fn disconnect(&self) -> Result<(), Gone> {
         self.down.send(Request::Disconnect).map_err(|_| Gone)
+    }
+
+    /// Split into the halves that read and write.
+    pub(crate) fn split(self) -> (Reader, Writer) {
+        (Reader(self.up), Writer(self.down))
+    }
+}
+
+impl Reader {
+    /// Wait for the next thing the link has to say.
+    ///
+    /// `None` once the link is gone.
+    pub(crate) async fn recv(&mut self) -> Option<Received> {
+        self.0.recv().await
+    }
+}
+
+impl Writer {
+    /// Ask the link to put `data` on the wire.
+    ///
+    /// Blocks while the link is not ready for it -- that wait is the
+    /// backpressure a writer should feel, and swallowing it would mean
+    /// accepting data the radio cannot carry.  Call it off the async
+    /// runtime.
+    pub(crate) fn send(&self, pid: Pid, data: Bytes) -> Result<(), Gone> {
+        self.0.send(Request::Data { pid, data }).map_err(|_| Gone)
+    }
+
+    /// Ask the link to come down.
+    pub(crate) fn disconnect(&self) -> Result<(), Gone> {
+        self.0.send(Request::Disconnect).map_err(|_| Gone)
     }
 }
 

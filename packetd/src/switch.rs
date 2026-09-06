@@ -255,6 +255,26 @@ impl Handle {
         self.ports.get(&id)
     }
 
+    /// Every port the engine offers: its id, its operator-facing
+    /// name, and the callsign it answers on.
+    #[allow(dead_code)] // Read by the session server (ukza-7fy).
+    pub(crate) fn port_list(&self) -> Vec<(port::Id, String, station::Id)> {
+        self.ports
+            .iter()
+            .map(|(&id, mac)| (id, mac.name().to_owned(), mac.local_id()))
+            .collect()
+    }
+
+    /// The port that answers to `id`, if any does.
+    ///
+    /// This is the same map inbound routing uses to decide a frame is
+    /// for us, so a call placed from one of our addresses goes out the
+    /// port that owns it.
+    #[allow(dead_code)] // Read by the session server (ukza-7fy).
+    pub(crate) fn port_of(&self, id: &station::Id) -> Option<port::Id> {
+        self.id_to_port.get(id).copied()
+    }
+
     /// Number of active links in the routing table.
     pub(crate) fn link_count(&self) -> usize {
         let table = self.links.read().unwrap_or_else(|e| e.into_inner());

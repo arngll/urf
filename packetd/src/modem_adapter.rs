@@ -1,9 +1,8 @@
 //! Async/sync bridge for the timberwolf modem gRPC service.
 //!
-//! Owns a tokio runtime internally. No async types leak outside.
 //! The `start` function connects to the modem, creates per-port
-//! crossbeam channel pairs, and spawns background receive/transmit
-//! tasks. Dropping the `ModemHandle` cancels all tasks.
+//! channel pairs, and spawns background receive/transmit tasks on the
+//! runtime the process owns.  Dropping that runtime cancels them.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -86,8 +85,6 @@ pub(crate) struct TransmitRequest {
 pub(crate) struct ModemHandle {
     /// Per-port communication handles, keyed by port name.
     pub(crate) ports: HashMap<String, PortHandle>,
-    /// The tokio runtime (kept alive while the handle exists).
-    _runtime: tokio::runtime::Runtime,
 }
 
 /// Port specification for the modem adapter.
@@ -138,11 +135,14 @@ pub(crate) fn demux_frame(senders: &HashMap<String, Sender<modem::Frame>>, frame
 
 /// Connect to timberwolf and start the receive/transmit bridge.
 ///
-/// Returns a handle with per-port channel pairs. The adapter runs
-/// background tasks on its own tokio runtime.
-pub(crate) fn start(addr: &str, ports: &[PortSpec]) -> anyhow::Result<ModemHandle> {
-    let runtime = tokio::runtime::Runtime::new()?;
-
+/// Returns a handle with per-port channel pairs.  Background tasks run
+/// on `runtime`, which the process owns: the session server needs the
+/// same one, and a process wants one runtime, not one per subsystem.
+pub(crate) fn start(
+    runtime: &tokio::runtime::Handle,
+    addr: &str,
+    ports: &[PortSpec],
+) -> anyhow::Result<ModemHandle> {
     // Connect the gRPC client on the runtime.
     // Tighten max_decoding_message_size from tonic's 4 MiB default
     // to match MAX_RAW_FRAME_SIZE — defense in depth against a
@@ -195,7 +195,6 @@ pub(crate) fn start(addr: &str, ports: &[PortSpec]) -> anyhow::Result<ModemHandl
 
     Ok(ModemHandle {
         ports: port_handles,
-        _runtime: runtime,
     })
 }
 
