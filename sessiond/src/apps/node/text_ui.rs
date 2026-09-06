@@ -258,8 +258,8 @@ pub(crate) fn parse_listen(input: &mut Stream<'_>) -> ModalResult<command::Liste
         return Ok(command::ListenArgs::Off);
     }
 
-    // LISTEN 0 (single zero means off).
-    if matches!(*input, [Token::Digits(d)] if d == "0") {
+    // LISTEN 0 (zero means off).
+    if matches!(*input, [Token::Digits(d)] if d.bytes().all(|b| b == b'0')) {
         *input = &[];
         return Ok(command::ListenArgs::Off);
     }
@@ -979,7 +979,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn listen_zero_with_leading_zeros_is_off() {
         let tokens = lex::lex("LISTEN 00");
         assert_eq!(parse_listen(&mut &tokens[1..]).unwrap(), command::ListenArgs::Off);
