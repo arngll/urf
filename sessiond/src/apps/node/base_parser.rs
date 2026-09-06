@@ -418,17 +418,18 @@ mod tests {
     #[test]
     fn help_names_the_x121_address() {
         let parser = make_base_parser();
-        let entries = parser.help_entries();
-        assert!(entries.contains(&HelpEntry::new(
-            "CONNECT",
-            "Connect to a station or X.121 address",
-            "Session"
-        )));
-        assert!(entries.contains(&HelpEntry::new(
-            "NC",
-            "Connect to a station or X.121 address",
-            "Session"
-        )));
+        let connect: Vec<HelpEntry> = parser
+            .help_entries()
+            .into_iter()
+            .filter(|e| e.command == "CONNECT" || e.command == "NC")
+            .collect();
+        assert_eq!(
+            connect,
+            vec![
+                HelpEntry::new("CONNECT", "Connect to a station or X.121 address", "Session"),
+                HelpEntry::new("NC", "Connect to a station or X.121 address", "Session"),
+            ]
+        );
     }
 
     #[test]
