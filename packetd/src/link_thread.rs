@@ -214,7 +214,27 @@ impl LinkThread {
             // the transmit window, or a session that read.
             self.drain_to_session();
             self.offer_held();
+
+            if self.finished() {
+                debug!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    "link finished"
+                );
+                break;
+            }
         }
+    }
+
+    /// Whether this link has nothing left to do.
+    ///
+    /// A link thread carries one connection.  Once that connection is
+    /// down and the session that was using it has gone, the thread has
+    /// no reason to exist -- and every reason not to: while it lives,
+    /// its entry stays in the switch's link table, and the next caller
+    /// from the same station is routed into it instead of being
+    /// offered to a listener.  That caller would connect to nobody.
+    fn finished(&self) -> bool {
+        self.session.is_none() && matches!(self.link, Link::Disconnected(_))
     }
 
     /// Process one event (non-blocking).  Returns `false` if the
@@ -774,14 +794,14 @@ mod tests {
         let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
         let mut ports = BTreeMap::new();
-        ports.insert(port::Id(0), test_mac(port_tx));
+        ports.insert(port::num(1), test_mac(port_tx));
         let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
         let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
         let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
 
         let lt = LinkThread::new(
             key,
-            port::Id(0),
+            port::num(1),
             "vhf".into(),
             frame_rx,
             test_link_params(),
@@ -810,7 +830,7 @@ mod tests {
 
         let lt = LinkThread::new(
             key,
-            port::Id(0),
+            port::num(1),
             "vhf".into(),
             frame_rx,
             test_link_params(),
@@ -1326,6 +1346,19 @@ mod tests {
     use protocol::ax25::Pid;
     use protocol::ax25::frame::{Seq, SupervisoryKind};
 
+    /// A link with a session attached, not yet connected.
+    fn test_link_thread_with_session() -> (
+        LinkThread,
+        crossbeam_channel::Sender<Frame>,
+        crossbeam_channel::Receiver<Bytes>,
+        session::Session,
+    ) {
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+        let (attachment, session) = session::attach();
+        lt.attach(attachment);
+        (lt, frame_tx, port_rx, session)
+    }
+
     /// A link with a session attached, connected and its UA drained.
     fn connected_with_session() -> (
         LinkThread,
@@ -1483,6 +1516,45 @@ mod tests {
             "expected DISC, got {:?}",
             frame.control()
         );
+    }
+
+    #[test]
+    fn a_link_whose_session_has_gone_does_not_linger() {
+        let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+        assert!(!lt.finished(), "a live link has work to do");
+
+        // The peer hangs up.  The session is told and released.
+        frame_tx
+            .send(Frame::command_u(
+                test_id("NJ7P"),
+                test_id("N7LEM"),
+                UnnumberedKind::Disc,
+                Poll::Poll,
+            ))
+            .unwrap();
+        assert!(lt.process_one());
+
+        // The thread must end, so the switch drops the link entry.  A
+        // thread that lingered would take the next call from this
+        // station itself, and that caller would reach nobody: it is
+        // the listener that has a session to offer, not a link that
+        // has already had one.
+        assert!(
+            lt.finished(),
+            "a link with no session and no connection has nothing left to do"
+        );
+    }
+
+    #[test]
+    fn a_link_still_being_set_up_is_not_finished() {
+        let (mut lt, _frame_tx, _port_rx, _session) = test_link_thread_with_session();
+        assert!(
+            !lt.finished(),
+            "a link that has not been given its chance to connect must not exit"
+        );
+        lt.call();
+        assert!(!lt.finished(), "nor one that is calling out");
     }
 
     #[test]

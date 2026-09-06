@@ -300,7 +300,7 @@ impl Sessions for Service {
                 let ports = ax25
                     .ports
                     .iter()
-                    .map(|p| port::Id(*p as u16))
+                    .filter_map(|p| port::Id::new(*p as u16))
                     .collect::<Vec<_>>();
                 (address, ports)
             }
@@ -378,6 +378,7 @@ impl Sessions for Service {
             entry.calls.clone()
         };
 
+        debug!(listener = take.listener, "waiting for a caller");
         // Wait for a caller.  Blocking, because the queue the switch
         // fills is a sync one -- the link machinery is threads, not
         // tasks.
@@ -405,7 +406,7 @@ impl Sessions for Service {
             message: Some(usession::from_engine::Message::Established(Established {
                 circuit_id,
                 protocol: usession::Protocol::Ax25 as i32,
-                port: Some(u32::from(call.port.0)),
+                port: Some(u32::from(call.port.get())),
                 remote: Some(wire_address(&call.key.0)),
                 // What they called, which is what the daemon resolves
                 // the service from.
@@ -527,7 +528,7 @@ impl Sessions for Service {
             message: Some(usession::from_engine::Message::Established(Established {
                 circuit_id,
                 protocol: usession::Protocol::Ax25 as i32,
-                port: Some(u32::from(port_id.0)),
+                port: Some(u32::from(port_id.get())),
                 remote: Some(wire_address(&dst)),
                 local: Some(wire_address(&src)),
             })),
@@ -562,7 +563,7 @@ impl Sessions for Service {
                 .port_list()
                 .into_iter()
                 .map(|(id, name, station)| Port {
-                    port: u32::from(id.0),
+                    port: u32::from(id.get()),
                     name,
                     station: Some(wire_station(&station)),
                 })
@@ -578,7 +579,7 @@ impl Sessions for Service {
                 listener: e.id.0,
                 protocol: usession::Protocol::Ax25 as i32,
                 address: e.address.as_ref().map(wire_address),
-                ports: e.ports.iter().map(|p| u32::from(p.0)).collect(),
+                ports: e.ports.iter().map(|p| u32::from(p.get())).collect(),
                 backlog: e.backlog,
                 pending: e.calls.len() as u32,
             })
@@ -591,7 +592,7 @@ impl Sessions for Service {
                 protocol: live.protocol,
                 remote: Some(wire_address(&live.remote)),
                 local: Some(wire_address(&live.local)),
-                port: Some(u32::from(live.port.0)),
+                port: Some(u32::from(live.port.get())),
                 opened_unix_ms: live.opened_unix_ms,
                 inbound: live.inbound,
             })
@@ -642,7 +643,7 @@ impl Inner {
     fn port_for(&self, src: &station::Id, named: Option<u32>) -> Option<port::Id> {
         match named {
             Some(n) => {
-                let id = port::Id(n as u16);
+                let id = port::Id::new(n as u16)?;
                 self.switch.mac(id).map(|_| id)
             }
             // Unnamed: the engine chooses, and the only sensible choice
@@ -736,7 +737,7 @@ mod tests {
 
     use usession::sessions_client::SessionsClient;
 
-    const VHF: port::Id = port::Id(0);
+    const VHF: port::Id = port::num(1);
 
     fn id(call: &str) -> station::Id {
         station::Id::try_from(call).unwrap()
@@ -943,7 +944,7 @@ mod tests {
             Some(wire_address(&id("NJ7P"))),
             "what they called"
         );
-        assert_eq!(established.port, Some(0));
+        assert_eq!(established.port, Some(1));
 
         // The application answers, and it reaches the wire.
         to_engine
@@ -1011,7 +1012,7 @@ mod tests {
 
         let ports = client.ports(PortsRequest {}).await.unwrap().into_inner();
         assert_eq!(ports.ports.len(), 1);
-        assert_eq!(ports.ports[0].port, 0);
+        assert_eq!(ports.ports[0].port, 1);
         assert_eq!(ports.ports[0].name, "vhf");
         assert_eq!(ports.ports[0].station, Some(wire_station(&id("NJ7P"))));
     }

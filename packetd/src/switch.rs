@@ -474,11 +474,21 @@ impl Handle {
             params: *mac.default_params(),
             baud_rate: mac.baud_rate(),
             kill_timeout: mac.kill_timeout(),
+            // v2.0 unless the operator says otherwise for this peer.
+            //
+            // Not a preference: this daemon cannot receive v2.2.  It
+            // parses frames before it knows which link they belong
+            // to, and a mod-128 control field is two bytes wide, so
+            // every frame on a v2.2 link is misparsed (ukza-06m).
+            // Initiating a version we cannot read, or accepting a
+            // SABME we cannot answer, would leave the peer believing
+            // it had a link that works.  Raise this to Auto in the
+            // same change that moves the parse boundary.
             version_override: mac
                 .peer_overrides()
                 .get(&key.0)
                 .copied()
-                .unwrap_or(protocol::ax25::VersionOverride::Auto),
+                .unwrap_or(protocol::ax25::VersionOverride::ForceV20),
         }
     }
 
@@ -796,8 +806,8 @@ mod tests {
         station::Id::try_from(call).unwrap()
     }
 
-    const VHF: port::Id = port::Id(0);
-    const UHF: port::Id = port::Id(1);
+    const VHF: port::Id = port::num(1);
+    const UHF: port::Id = port::num(2);
 
     /// Build a Mac for test use with a port name and its transmit channel.
     fn test_mac(name: &str, tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
@@ -835,7 +845,7 @@ mod tests {
         let mut ports = BTreeMap::new();
         let mut port_rxs = BTreeMap::new();
         for (i, &name) in port_names.iter().enumerate() {
-            let id = port::Id(i as u16);
+            let id = port::num(i as u16 + 1);
             let (tx, rx) = crossbeam_channel::unbounded();
             ports.insert(id, test_mac(name, tx));
             port_rxs.insert(id, rx);

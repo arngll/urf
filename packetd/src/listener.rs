@@ -187,16 +187,16 @@ mod tests {
     fn nobody_answers_a_call_to_a_callsign_no_one_registered() {
         let listeners = Listeners::new();
         listeners.register(Some(id("NJ7P")), vec![], 4);
-        assert!(!listeners.answers(&id("W1AW"), port::Id(0)));
-        assert!(listeners.offer(call_to("W1AW", port::Id(0))).is_err());
+        assert!(!listeners.answers(&id("W1AW"), port::num(1)));
+        assert!(listeners.offer(call_to("W1AW", port::num(1))).is_err());
     }
 
     #[test]
     fn a_listener_answers_the_callsign_it_registered() {
         let listeners = Listeners::new();
         let (_id, calls) = listeners.register(Some(id("NJ7P")), vec![], 4);
-        assert!(listeners.answers(&id("NJ7P"), port::Id(0)));
-        assert!(listeners.offer(call_to("NJ7P", port::Id(0))).is_ok());
+        assert!(listeners.answers(&id("NJ7P"), port::num(1)));
+        assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
         assert_eq!(calls.try_recv().map(|c| c.dialled), Ok(id("NJ7P")));
     }
 
@@ -204,35 +204,35 @@ mod tests {
     fn a_wildcard_listener_answers_whatever_is_dialled() {
         let listeners = Listeners::new();
         let (_id, calls) = listeners.register(None, vec![], 4);
-        assert!(listeners.answers(&id("W1AW"), port::Id(3)));
-        assert!(listeners.offer(call_to("W1AW", port::Id(3))).is_ok());
+        assert!(listeners.answers(&id("W1AW"), port::num(4)));
+        assert!(listeners.offer(call_to("W1AW", port::num(4))).is_ok());
         assert_eq!(calls.try_recv().map(|c| c.dialled), Ok(id("W1AW")));
     }
 
     #[test]
     fn a_listener_bound_to_a_port_ignores_the_others() {
         let listeners = Listeners::new();
-        listeners.register(Some(id("NJ7P")), vec![port::Id(1)], 4);
-        assert!(listeners.answers(&id("NJ7P"), port::Id(1)));
-        assert!(!listeners.answers(&id("NJ7P"), port::Id(0)));
+        listeners.register(Some(id("NJ7P")), vec![port::num(2)], 4);
+        assert!(listeners.answers(&id("NJ7P"), port::num(2)));
+        assert!(!listeners.answers(&id("NJ7P"), port::num(1)));
     }
 
     #[test]
     fn a_full_backlog_refuses_rather_than_queueing_without_bound() {
         let listeners = Listeners::new();
         let (_id, _calls) = listeners.register(Some(id("NJ7P")), vec![], 1);
-        assert!(listeners.offer(call_to("NJ7P", port::Id(0))).is_ok());
+        assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
         // The one slot is taken and nobody has accepted it yet.
-        assert!(listeners.offer(call_to("NJ7P", port::Id(0))).is_err());
+        assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_err());
     }
 
     #[test]
     fn a_removed_listener_stops_answering() {
         let listeners = Listeners::new();
         let (listener, _calls) = listeners.register(Some(id("NJ7P")), vec![], 4);
-        assert!(listeners.answers(&id("NJ7P"), port::Id(0)));
+        assert!(listeners.answers(&id("NJ7P"), port::num(1)));
         assert!(listeners.remove(listener));
-        assert!(!listeners.answers(&id("NJ7P"), port::Id(0)));
+        assert!(!listeners.answers(&id("NJ7P"), port::num(1)));
         assert_eq!(listeners.len(), 0);
         // Removing it twice is not an error the caller can act on.
         assert!(!listeners.remove(listener));

@@ -9,7 +9,7 @@
 //! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
 
 use std::collections::BTreeMap;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -26,13 +26,44 @@ use crate::config::{Framing, Modulation, PortConfig};
 use crate::modem_adapter::{PortHandle, TransmitRequest};
 use crate::switch;
 
-/// Opaque port identifier for internal routing.
+/// A port number.
 ///
-/// Ports have human-readable names (from config) but internal routing
-/// uses `Id` for lightweight hot-path lookup.  Assigned sequentially
-/// at startup.
+/// This is the number an operator types and a node's PORTS command
+/// lists, not an index: ports are numbered from one, and there is no
+/// port zero.  Saying that in the type keeps the session interface's
+/// conversion total -- the daemon on the other side of it also refuses
+/// a port zero, and the two disagreeing about that is exactly the bug
+/// this type prevents.
+///
+/// Ports also have human-readable names from config; routing uses the
+/// number for a lightweight hot-path lookup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct Id(pub(crate) u16);
+pub(crate) struct Id(pub(crate) NonZeroU16);
+
+impl Id {
+    /// The port numbered `n`, or `None` if `n` is zero.
+    pub(crate) const fn new(n: u16) -> Option<Self> {
+        match NonZeroU16::new(n) {
+            Some(n) => Some(Self(n)),
+            None => None,
+        }
+    }
+
+    /// The number, as it appears to an operator and on the wire.
+    pub(crate) const fn get(self) -> u16 {
+        self.0.get()
+    }
+}
+
+/// The port numbered `n`, for a number known not to be zero.
+///
+/// A literal zero here is a compile error, which is the point.
+pub(crate) const fn num(n: u16) -> Id {
+    match Id::new(n) {
+        Some(id) => id,
+        None => panic!("ports are numbered from one"),
+    }
+}
 
 impl std::fmt::Display for Id {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -349,14 +380,14 @@ mod tests {
 
     #[test]
     fn port_id_display() {
-        let id = super::Id(42);
+        let id = super::num(42);
         assert_eq!(format!("{id}"), "42");
     }
 
     #[test]
     fn port_id_copy_eq_ord() {
-        let a = super::Id(1);
-        let b = super::Id(2);
+        let a = super::num(1);
+        let b = super::num(2);
         let a2 = a; // Copy
         assert_eq!(a, a2);
         assert_ne!(a, b);
@@ -366,10 +397,10 @@ mod tests {
     #[test]
     fn port_id_btree_key() {
         let mut map = BTreeMap::new();
-        map.insert(super::Id(0), "vhf");
-        map.insert(super::Id(1), "uhf");
-        assert_eq!(map[&super::Id(0)], "vhf");
-        assert_eq!(map[&super::Id(1)], "uhf");
+        map.insert(super::num(1), "vhf");
+        map.insert(super::num(2), "uhf");
+        assert_eq!(map[&super::num(1)], "vhf");
+        assert_eq!(map[&super::num(2)], "uhf");
     }
 
     fn test_id(s: &str) -> station::Id {
@@ -530,7 +561,7 @@ mod tests {
         ));
 
         let mut ports = BTreeMap::new();
-        ports.insert(Id(0), Arc::clone(&mac));
+        ports.insert(num(1), Arc::clone(&mac));
         let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
 
         let switch_port = SwitchPort {
@@ -538,7 +569,7 @@ mod tests {
             port_rx,
         };
         let port = Port::new(
-            Id(0),
+            num(1),
             mac,
             &config,
             PortHandle {
@@ -616,7 +647,7 @@ mod tests {
 
         let switch_port = SwitchPort { switch, port_rx };
         let port = Port::new(
-            Id(0),
+            num(1),
             mac,
             &config,
             PortHandle {
@@ -661,7 +692,7 @@ mod tests {
 
         // Register the Mac in the switch so route_frame can find it.
         let mut ports = BTreeMap::new();
-        ports.insert(Id(0), Arc::clone(&mac));
+        ports.insert(num(1), Arc::clone(&mac));
         let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
         // The node answers only calls a listener registered for.
         let (_listener, _calls) = switch
@@ -673,7 +704,7 @@ mod tests {
             port_rx,
         };
         let mut port = Port::new(
-            Id(0),
+            num(1),
             mac,
             &config,
             PortHandle {
