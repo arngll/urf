@@ -7,13 +7,229 @@
 //!
 //! [`crate::core::transport::Connector`] declares what usrv asks of
 //! the protocol engine; [`crate::core::transport::Unattached`] is the
-//! answer when there is no engine.  This module is the other answer:
-//! a client of ukza's `Sessions` service, which registers listeners,
-//! accepts the circuits they answer, opens circuits outbound, and
-//! sends datagrams.
+//! answer when there is no engine.  [`Attached`] is the other answer:
+//! a client of ukza's `Sessions` service, which opens circuits
+//! outbound, sends datagrams, reports the engine's ports, and — once
+//! [`Connector::listen`] hands it a router — registers listeners and
+//! answers the circuits they accept.
 //!
-//! The wire messages stay at this boundary.  [`address`] converts
-//! them to and from usrv's parsed types, and nothing outside this
-//! module names a `usession` message.
+//! One task holds the attachment and [`Attached`] is its handle.  The
+//! task exists because losing the connection to the engine destroys
+//! the listeners it was holding, so recovery is not a retry of one
+//! call but starting the whole attachment again.
+//!
+//! The wire messages stay at this boundary: [`address`] converts them
+//! to and from usrv's parsed types, [`circuit`] carries one circuit's
+//! bytes, and nothing outside this module names a `usession` message.
 
 pub mod address;
+mod circuit;
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use bytes::Bytes;
+use tokio::sync::{mpsc, watch};
+use tokio_util::sync::CancellationToken;
+use usession::sessions_client::SessionsClient;
+use usession::{Ax25Datagram, Outbound, PortsRequest, SendMsgRequest, outbound, send_msg_request};
+
+use crate::core::session;
+use crate::core::transport::{ConnectError, Connector, Route};
+use crate::protocol::transport::Adapter;
+use crate::types::{port, station};
+
+/// How long to wait before the first attempt to attach again.
+const FIRST_RETRY: Duration = Duration::from_millis(100);
+
+/// The longest wait between attempts to attach.
+const LONGEST_RETRY: Duration = Duration::from_secs(30);
+
+/// The protocol engine, reached over the session interface.
+///
+/// Build one with [`Attached::attach`]; it is the handle to the task
+/// that holds the attachment.
+pub struct Attached {
+    /// The engine's session interface.
+    sessions: SessionsClient<tonic::transport::Channel>,
+    /// What the last `Ports` call returned.
+    ports: Arc<RwLock<BTreeSet<port::Num>>>,
+    /// Where [`Connector::listen`] hands the router to the task.
+    router: watch::Sender<Option<Arc<dyn session::Router>>>,
+}
+
+impl Attached {
+    /// Attach to the engine serving the session interface at `address`.
+    ///
+    /// `address` is a gRPC endpoint URI, `http://host:port`.  The
+    /// channel is lazy and the attachment is a task, so this succeeds
+    /// while the engine is still starting and keeps trying if it goes
+    /// away.
+    pub fn attach(address: &str) -> Result<Self, tonic::transport::Error> {
+        let channel = tonic::transport::Endpoint::from_shared(address.to_owned())?.connect_lazy();
+        let sessions = SessionsClient::new(channel);
+        let ports = Arc::new(RwLock::new(BTreeSet::new()));
+        let (router, waiting) = watch::channel(None);
+        tokio::spawn(run(sessions.clone(), ports.clone(), waiting));
+        Ok(Self { sessions, ports, router })
+    }
+
+    /// Open a circuit and hand back the stream that carries it.
+    async fn open(&self, first: Outbound) -> Result<Arc<dyn Adapter>, ConnectError> {
+        let (tx, rx) = mpsc::channel(circuit::QUEUE);
+        let closed = CancellationToken::new();
+        let requests = circuit::requests(first, rx, closed.clone());
+        let mut sessions = self.sessions.clone();
+        let mut stream = sessions
+            .connect(requests)
+            .await
+            .map_err(|status| ConnectError::Failed(status.message().to_owned()))?
+            .into_inner();
+        circuit::opened(&mut stream).await?;
+        Ok(Arc::new(circuit::Circuit::new(tx, stream, closed)))
+    }
+}
+
+#[async_trait::async_trait]
+impl Connector for Attached {
+    async fn connect(&self, route: Route) -> Result<Arc<dyn Adapter>, ConnectError> {
+        let endpoint = usession::Endpoint::from(&route);
+        let first = Outbound { message: Some(outbound::Message::Endpoint(endpoint)) };
+        match self.open(first).await {
+            Ok(adapter) => Ok(adapter),
+            Err(e) => {
+                log::info!("call to {route} failed: {e}");
+                Err(e)
+            }
+        }
+    }
+
+    async fn send_ui(
+        &self,
+        port: port::Num,
+        src: station::Id,
+        dst: station::Id,
+        path: &[station::Id],
+        payload: Bytes,
+    ) -> Result<(), ConnectError> {
+        let request = SendMsgRequest {
+            port: u32::from(port.get()),
+            addressing: Some(send_msg_request::Addressing::Ax25(Ax25Datagram {
+                src: Some((&src).into()),
+                dst: Some((&dst).into()),
+                via: path.iter().map(usession::Station::from).collect(),
+            })),
+            payload: payload.into(),
+        };
+        self.sessions
+            .clone()
+            .send_msg(request)
+            .await
+            .map(|_| ())
+            .map_err(|status| ConnectError::Failed(status.message().to_owned()))
+    }
+
+    fn ports(&self) -> BTreeSet<port::Num> {
+        // A poisoned lock means a writer panicked mid-update; the set
+        // is still a set, and reporting no ports would be worse.
+        self.ports.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    fn listen(&self, router: Arc<dyn session::Router>) {
+        // The task outlives every caller, so it is always there to
+        // receive this.
+        let _ = self.router.send(Some(router));
+    }
+}
+
+/// Hold the attachment to the engine for as long as usrv runs.
+///
+/// Losing the connection loses the engine's listeners with it, so
+/// each attachment starts over rather than resuming: read the ports,
+/// then register the listeners and answer them.
+async fn run(
+    sessions: SessionsClient<tonic::transport::Channel>,
+    ports: Arc<RwLock<BTreeSet<port::Num>>>,
+    mut router: watch::Receiver<Option<Arc<dyn session::Router>>>,
+) {
+    let mut backoff = Backoff::new(FIRST_RETRY, LONGEST_RETRY);
+    loop {
+        match attach(sessions.clone(), &ports, &mut router).await {
+            Ok(()) => backoff.reset(),
+            Err(status) => log::warn!("the protocol engine is out of reach: {}", status.message()),
+        }
+        tokio::time::sleep(backoff.next()).await;
+    }
+}
+
+/// One attachment: what usrv does with the engine while it is there.
+async fn attach(
+    mut sessions: SessionsClient<tonic::transport::Channel>,
+    ports: &RwLock<BTreeSet<port::Num>>,
+    router: &mut watch::Receiver<Option<Arc<dyn session::Router>>>,
+) -> Result<(), Box<tonic::Status>> {
+    let reply = sessions.ports(PortsRequest {}).await.map_err(Box::new)?;
+    let offered = address::offered(reply.get_ref());
+    log::info!("the protocol engine offers {} port(s)", offered.len());
+    *ports.write().unwrap_or_else(std::sync::PoisonError::into_inner) = offered;
+
+    // Nothing else to hold until there is somewhere to send an
+    // incoming circuit; usrv-h6i.6.4 registers the listeners here.
+    let _ = router.changed().await;
+    Ok(())
+}
+
+/// The wait before attaching again, doubling until it is long enough.
+struct Backoff {
+    /// The wait the next attempt takes.
+    current: Duration,
+    /// The wait a fresh attachment starts from.
+    first: Duration,
+    /// The longest wait, however many attempts have failed.
+    longest: Duration,
+}
+
+impl Backoff {
+    fn new(first: Duration, longest: Duration) -> Self {
+        Self { current: first, first, longest }
+    }
+
+    /// The wait to take now, doubling it for next time.
+    fn next(&mut self) -> Duration {
+        let wait = self.current;
+        self.current = self.current.saturating_mul(2).min(self.longest);
+        wait
+    }
+
+    /// Start over, an attachment having succeeded.
+    fn reset(&mut self) {
+        self.current = self.first;
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod backoff_tests {
+    use super::*;
+
+    #[test]
+    fn the_wait_doubles_until_it_reaches_its_longest() {
+        let mut backoff = Backoff::new(Duration::from_millis(100), Duration::from_millis(400));
+        assert_eq!(backoff.next(), Duration::from_millis(100));
+        assert_eq!(backoff.next(), Duration::from_millis(200));
+        assert_eq!(backoff.next(), Duration::from_millis(400));
+        assert_eq!(backoff.next(), Duration::from_millis(400));
+    }
+
+    #[test]
+    fn an_attachment_that_succeeded_starts_the_wait_over() {
+        let mut backoff = Backoff::new(Duration::from_millis(100), Duration::from_millis(400));
+        backoff.next();
+        backoff.next();
+        backoff.reset();
+        assert_eq!(backoff.next(), Duration::from_millis(100));
+    }
+}
