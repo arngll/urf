@@ -23,7 +23,7 @@ const DNIC_DIGITS: usize = 4;
 
 const STATION_DIGITS: usize = 6;
 
-const DIGITS: usize = DNIC_DIGITS + STATION_DIGITS;
+pub(crate) const DIGITS: usize = DNIC_DIGITS + STATION_DIGITS;
 
 /// Why a string is not a ROSE address.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]

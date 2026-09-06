@@ -224,7 +224,8 @@ pub(crate) fn parse_connect(input: &mut Stream<'_>) -> ModalResult<ConnectTarget
                 Ok(ConnectTarget::Rose { dst })
             }
             Err(_) => {
-                let port = d.parse::<port::Num>().map_err(|_| {
+                let port = if d.len() < rose::DIGITS { d.parse::<port::Num>().ok() } else { None };
+                let port = port.ok_or_else(|| {
                     usage(format!(
                         "CONNECT: {d} is not a port (1-128) or an X.121 address (10 digits)"
                     ))
@@ -893,7 +894,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn parse_connect_a_run_longer_than_an_address_is_neither() {
         for line in ["C 00000000001", "C 00000000001 N0CALL", "C 00000000000128 N0CALL"] {
             let tokens = lex::lex(line);

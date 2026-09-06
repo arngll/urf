@@ -200,10 +200,11 @@ of the address, chosen by the operator who typed it.
 At the node prompt an X.121 address is dialled as the bare number,
 `C 2043651001`, beside `C <callsign>` and
 `C <port> <callsign> [VIA ...]`.  A port is 1-128 and an address is
-ten digits, so the two never collide; the address is tried first, so
-a number with leading zeros is never mistaken for a port.  The lexer
-keeps the digits as typed, so no marker before the address is
-needed.
+ten digits, so the two never collide: a run of ten digits is the
+address, a shorter run is a port, and a longer run is neither, so an
+address typed with a digit too many is reported as such rather than
+read as a port with leading zeros.  The lexer keeps the digits as
+typed, so no marker before the address is needed.
 
 `Failed` names why: no route, refused, timed out, busy, or no such
 port.  A caller that cannot tell "no route" from "refused" cannot
