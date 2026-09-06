@@ -197,6 +197,14 @@ Where a port may be named and is not, ukza chooses the best way to
 reach the distant end.  A digipeater path is not a route: it is part
 of the address, chosen by the operator who typed it.
 
+At the node prompt an X.121 address is dialled as the bare number,
+`C 2043651001`, beside `C <callsign>` and
+`C <port> <callsign> [VIA ...]`.  A port is 1-128 and an address is
+ten digits, so the two never collide; the address is tried first, so
+a number with leading zeros is never mistaken for a port.  The lexer
+keeps the digits as typed, so no marker before the address is
+needed.
+
 `Failed` names why: no route, refused, timed out, busy, or no such
 port.  A caller that cannot tell "no route" from "refused" cannot
 report it, and the operator acts on the difference.
@@ -282,8 +290,8 @@ This document governs the proto.  Change them together.
    LINKS; `Monitor` is the source of the monitor and of MHEARD.
    `noded/tests/ukza.rs` proves a call through a live ukza.
 5. NET/ROM, then INP3, then ROSE and ARNGLL as ukza supports them.
-   The client listens for all of them and dials ROSE; what a ROSE
-   caller still lacks is below.
+   The client listens for all of them and dials ROSE, from the node
+   prompt too; what a ROSE caller still lacks is below.
 
 usrv's outbound call was `core::transport::Route`, misnamed under
 this design — it names an address, not a route.  It is

@@ -24,7 +24,7 @@ use winnow::prelude::*;
 use winnow::token::{any, one_of};
 
 use crate::apps::command;
-use crate::types::{port, station};
+use crate::types::{port, rose, station};
 
 use tokio::sync::broadcast;
 
@@ -45,10 +45,23 @@ use crate::apps::session::mode::Next;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ConnectTarget {
     /// `C <callsign>` — a NET/ROM circuit; the engine routes it.
-    Netrom { dst: station::Id },
+    Netrom {
+        dst: station::Id,
+    },
     /// `C <port> <callsign> [VIA ...]` — an AX.25 link on one port.
-    Ax25 { port: port::Num, dst: station::Id, via: Vec<station::Id> },
+    Ax25 {
+        port: port::Num,
+        dst: station::Id,
+        via: Vec<station::Id>,
+    },
+    Rose {
+        dst: rose::Address,
+    },
 }
+
+const CONNECT_USAGE: &str = "Usage: CONNECT <callsign>\n\
+                             Usage: CONNECT <port> <callsign> [VIA <digi>,...]\n\
+                             Usage: CONNECT <x121>";
 
 // ── Response ─────────────────────────────────────────────────────────
 
@@ -202,25 +215,34 @@ fn parse_via(input: &mut Stream<'_>) -> ModalResult<Vec<station::Id>, ParseError
 /// callsign.  Digipeaters route AX.25 frames, so naming them without
 /// a port is a usage error rather than a silently ignored path.
 pub(crate) fn parse_connect(input: &mut Stream<'_>) -> ModalResult<ConnectTarget, ParseError> {
-    // Try L2 syntax: first token is a port number.
-    if let Some(port) = opt(port_num).parse_next(input)? {
-        let dst = parse_station_id(input, "CONNECT")?;
-        let via = parse_via(input)?;
-        return Ok(ConnectTarget::Ax25 { port, dst, via });
+    if let Some(d) = opt(digits).parse_next(input)? {
+        return match rose::Address::parse(&d) {
+            Ok(dst) => {
+                if !input.is_empty() {
+                    return Err(usage(CONNECT_USAGE));
+                }
+                Ok(ConnectTarget::Rose { dst })
+            }
+            Err(_) => {
+                let port = d.parse::<port::Num>().map_err(|_| {
+                    usage(format!(
+                        "CONNECT: {d} is not a port (1-128) or an X.121 address (10 digits)"
+                    ))
+                })?;
+                let dst = parse_station_id(input, "CONNECT")?;
+                let via = parse_via(input)?;
+                Ok(ConnectTarget::Ax25 { port, dst, via })
+            }
+        };
     }
 
     // NET/ROM syntax: first token is a callsign.
-    let dst_raw = require(
-        ident(input),
-        "Usage: CONNECT <callsign> [VIA ...]\n\
-                                          Usage: CONNECT <port> <callsign> [VIA ...]\n",
-    )?;
+    let dst_raw = require(ident(input), CONNECT_USAGE)?;
     let dst = station::Id::parse(&dst_raw)
         .map_err(|e| usage(format!("CONNECT: bad callsign '{dst_raw}': {e}")))?;
     if !parse_via(input)?.is_empty() {
         return Err(usage(
-            "CONNECT: digipeaters need a port: CONNECT <port> <callsign> VIA <digi>,...\n"
-                .to_string(),
+            "CONNECT: digipeaters need a port: CONNECT <port> <callsign> VIA <digi>,...",
         ));
     }
     Ok(ConnectTarget::Netrom { dst })
@@ -650,7 +672,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn connect_rose_returns_transition() {
         let mut ui = make_ui();
         let mut state = test_state();
@@ -668,7 +689,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn connect_rose_keeps_leading_zeros_through_the_stack() {
         let mut ui = make_ui();
         let mut state = test_state();
@@ -686,7 +706,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn connect_rose_takes_nothing_after_the_number() {
         let mut ui = make_ui();
         let mut state = test_state();
@@ -705,7 +724,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn connect_digits_that_are_neither_port_nor_address() {
         let mut ui = make_ui();
         let mut state = test_state();
@@ -731,7 +749,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn connect_usage_lists_the_three_forms() {
         let mut ui = make_ui();
         let mut state = test_state();
@@ -770,8 +787,13 @@ mod tests {
     #[test]
     fn connect_netrom_rejects_digipeaters() {
         let tokens = lex::lex("C N0CALL VIA N1CALL,N2CALL");
-        let err = parse_connect(&mut &tokens[1..]).unwrap_err();
-        assert!(err.to_string().contains("digipeaters need a port"), "got: {err}");
+        let ErrMode::Cut(e) = parse_connect(&mut &tokens[1..]).unwrap_err() else {
+            panic!("expected a Cut");
+        };
+        assert_eq!(
+            e.to_string(),
+            "CONNECT: digipeaters need a port: CONNECT <port> <callsign> VIA <digi>,..."
+        );
     }
 
     #[test]
@@ -784,7 +806,15 @@ mod tests {
     #[test]
     fn connect_missing_callsign() {
         let tokens = lex::lex("C");
-        assert!(parse_connect(&mut &tokens[1..]).is_err());
+        let ErrMode::Cut(e) = parse_connect(&mut &tokens[1..]).unwrap_err() else {
+            panic!("expected a Cut");
+        };
+        assert_eq!(
+            e.to_string(),
+            "Usage: CONNECT <callsign>\n\
+             Usage: CONNECT <port> <callsign> [VIA <digi>,...]\n\
+             Usage: CONNECT <x121>"
+        );
     }
 
     // ── L2 connect ───────────────────────────────────────────
@@ -832,19 +862,71 @@ mod tests {
     }
 
     #[test]
-    fn connect_l2_invalid_port_falls_through() {
-        // Port 200 is out of range (1-128), so port_num() fails and
-        // the parser falls through to the callsign path, which also
-        // fails because "200" is a number token, not a valid ident.
-        let tokens = lex::lex("C 200 N0CALL");
-        assert!(parse_connect(&mut &tokens[1..]).is_err());
+    fn parse_connect_digits_that_are_neither_port_nor_address() {
+        for (line, message) in [
+            (
+                "C 204365100",
+                "CONNECT: 204365100 is not a port (1-128) or an X.121 address (10 digits)",
+            ),
+            ("C 0 N0CALL", "CONNECT: 0 is not a port (1-128) or an X.121 address (10 digits)"),
+            ("C 200 N0CALL", "CONNECT: 200 is not a port (1-128) or an X.121 address (10 digits)"),
+        ] {
+            let tokens = lex::lex(line);
+            let ErrMode::Cut(e) = parse_connect(&mut &tokens[1..]).unwrap_err() else {
+                panic!("expected a Cut for {line}");
+            };
+            assert_eq!(e.to_string(), message);
+        }
+    }
+
+    // ── ROSE connect ─────────────────────────────────────────
+
+    #[test]
+    fn connect_rose_basic() {
+        let tokens = lex::lex("C 2043651001");
+        assert_eq!(
+            parse_connect(&mut &tokens[1..]).unwrap(),
+            ConnectTarget::Rose { dst: rose::Address::parse("2043651001").unwrap() }
+        );
     }
 
     #[test]
-    fn connect_l2_port_zero_is_error() {
-        // Port 0 is not valid — port::Num requires 1-128.
-        let tokens = lex::lex("C 0 N0CALL");
-        assert!(parse_connect(&mut &tokens[1..]).is_err());
+    fn connect_rose_keeps_leading_zeros() {
+        let tokens = lex::lex("C 0000000001");
+        assert_eq!(
+            parse_connect(&mut &tokens[1..]).unwrap(),
+            ConnectTarget::Rose { dst: rose::Address::parse("0000000001").unwrap() }
+        );
+        let tokens = lex::lex("C 0000000128");
+        assert_eq!(
+            parse_connect(&mut &tokens[1..]).unwrap(),
+            ConnectTarget::Rose { dst: rose::Address::parse("0000000128").unwrap() }
+        );
+    }
+
+    #[test]
+    fn connect_rose_above_u32() {
+        let tokens = lex::lex("C 9999999999");
+        assert_eq!(
+            parse_connect(&mut &tokens[1..]).unwrap(),
+            ConnectTarget::Rose { dst: rose::Address::parse("9999999999").unwrap() }
+        );
+    }
+
+    #[test]
+    fn parse_connect_rose_takes_nothing_after_the_number() {
+        for line in ["C 2043651001 N0CALL", "C 2043651001 VIA N1CALL", "C 0000000001 N0CALL"] {
+            let tokens = lex::lex(line);
+            let ErrMode::Cut(e) = parse_connect(&mut &tokens[1..]).unwrap_err() else {
+                panic!("expected a Cut for {line}");
+            };
+            assert_eq!(
+                e.to_string(),
+                "Usage: CONNECT <callsign>\n\
+                 Usage: CONNECT <port> <callsign> [VIA <digi>,...]\n\
+                 Usage: CONNECT <x121>"
+            );
+        }
     }
 
     #[test]

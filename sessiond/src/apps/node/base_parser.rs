@@ -178,6 +178,7 @@ impl CommandParser for BaseParser {
                     ConnectTarget::Ax25 { port, dst, via } => {
                         Endpoint::Ax25 { port, dst, via, src: self.my_id.clone() }
                     }
+                    ConnectTarget::Rose { dst } => Endpoint::Rose { dst, user: state.id.clone() },
                 };
                 let msg = format!("Connecting to {endpoint}...\n");
                 Some(vec![Response::Output(msg), Response::Transition(Next::Call(endpoint))])
@@ -192,7 +193,7 @@ impl CommandParser for BaseParser {
         vec![
             HelpEntry::new("BYE", "Disconnect from node", "Session"),
             HelpEntry::new("CAL", "Current date/time", "Info"),
-            HelpEntry::new("CONNECT", "Connect to a station", "Session"),
+            HelpEntry::new("CONNECT", "Connect to a station or X.121 address", "Session"),
             HelpEntry::new("DUMP", "Diagnostic dump", "Info"),
             HelpEntry::new("FINDBUFFS", "Buffer statistics", "Info"),
             HelpEntry::new("HELP", "Display available commands", "Info"),
@@ -200,7 +201,7 @@ impl CommandParser for BaseParser {
             HelpEntry::new("INFO", "Node information", "Info"),
             HelpEntry::new("LINKED", "Gateway sessions", "Info"),
             HelpEntry::new("LISTEN", "Set listen ports", "Session"),
-            HelpEntry::new("NC", "Connect to a station", "Session"),
+            HelpEntry::new("NC", "Connect to a station or X.121 address", "Session"),
             HelpEntry::new("PACLEN", "Set packet length", "Session"),
             HelpEntry::new("QUIT", "Disconnect from node", "Session"),
             HelpEntry::new("STATS", "Port statistics", "Info"),
@@ -361,7 +362,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn connect_rose_returns_transition() {
         let mut parser = make_base_parser();
         let mut state = test_state();
@@ -416,7 +416,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn help_names_the_x121_address() {
         let parser = make_base_parser();
         let entries = parser.help_entries();
