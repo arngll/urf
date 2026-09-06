@@ -277,9 +277,17 @@ them:
   HAM-64 address — cannot be reported inbound.  The client refuses
   such a circuit rather than inventing a callsign for it.  Step 5
   has to widen `Info` before it can widen the listeners.
-* **The node's own alias is nobody's yet.**  A NET/ROM listener
-  advertises the aliases the services configure, each with its
-  configured quality.  usrv configures no quality for
-  `identity.node_alias`, so it does not advertise it; whether that
-  alias belongs to this listener or to ukza's own identity is
-  undecided.
+* **The node's own alias is ukza's.**  A NET/ROM listener advertises
+  the aliases the services configure, each with its configured
+  quality, and not `identity.node_alias`.  The node's alias is the
+  NET/ROM node's own name — the one in the header of every NODES
+  broadcast it sends — and the NET/ROM node is ukza, which configures
+  it in its `node { alias }`.  usrv's `identity.node_alias` names the
+  station at the prompt and in INFO, and nothing else; a caller who
+  types `C LEMHUB` at a neighbouring node reaches the station because
+  ukza advertised it.  A service's alias is a different matter: a
+  NET/ROM connect request carries a callsign, not an alias, so an
+  alias advertised as reaching the node's own callsign arrives as a
+  circuit to that callsign and the engine cannot report the alias as
+  what was called.  LinBPQ pairs each application alias with the
+  application's own callsign; how usrv does is usrv-h6i.6.22.
