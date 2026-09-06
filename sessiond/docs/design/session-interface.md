@@ -141,6 +141,13 @@ accepts:
   reserved escape, not characters of an address, and the empty
   string names nothing.
 
+ukza does not yet parse by these rules in full.  Its ROSE parser
+tolerates a hyphen after the DNIC and its Display writes one, so an
+X.121 address ukza formats today is one usrv refuses; ukza-5nd.2
+removes the hyphen.  Its HamAddr accepts `^` and the empty string;
+ukza-7j1.2 refuses them.  usrv's parsers hold to the rules above
+rather than to what ukza sends today.
+
 ## Listening
 
 A listener names a protocol and what that protocol needs to
