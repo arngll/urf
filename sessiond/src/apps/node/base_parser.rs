@@ -348,7 +348,7 @@ mod tests {
     async fn connect_l2_returns_transition() {
         let mut parser = make_base_parser();
         let mut state = test_state();
-        let tokens = vec![Token::Connect, Token::Number(1), Token::Ident("VK2DOT".into())];
+        let tokens = vec![Token::Connect, Token::Digits("1".into()), Token::Ident("VK2DOT".into())];
         let result = parser.dispatch(&tokens, "connect 1 VK2DOT", &mut state).await.unwrap();
         assert!(matches!(&result[0], Response::Output(s) if s.contains("port 1")));
         assert!(matches!(

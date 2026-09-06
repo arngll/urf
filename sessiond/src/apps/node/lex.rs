@@ -7,7 +7,7 @@
 //! Resolves case-insensitive abbreviated command keywords into unambiguous
 //! [`Token`] variants.  Priority attributes ensure that overlapping prefixes
 //! (e.g. PORTS vs PORTVAL, MH* family) are disambiguated at lex time rather
-//! than in the parser.  Value tokens (`Ident`, `Number`, `Comma`) pass
+//! than in the parser.  Value tokens (`Ident`, `Digits`, `Comma`) pass
 //! through to the parser for argument extraction.
 //!
 //! The single entry point is [`lex`], which tokenises a full command line.
@@ -29,8 +29,8 @@ pub enum Token {
     Ident(String),
 
     /// An unsigned decimal number.
-    #[regex(r"[0-9]+", |lex| lex.slice().parse::<u32>().ok(), priority = 2)]
-    Number(u32),
+    #[regex(r"[0-9]+", |lex| lex.slice().to_owned(), priority = 2)]
+    Digits(String),
 
     /// Comma separator (used in LISTEN port lists, digi paths, etc.).
     #[token(",")]
@@ -425,13 +425,13 @@ impl Token {
     /// Converts this token to its canonical string representation.
     ///
     /// Keyword tokens return their uppercase name, [`Ident`](Token::Ident)
-    /// returns the stored value, and [`Number`](Token::Number) returns a
+    /// returns the stored value, and [`Digits`](Token::Digits) returns a
     /// decimal string.  Returns `None` for punctuation tokens
     /// ([`Comma`](Token::Comma), [`Question`](Token::Question)).
     pub fn to_ident(&self) -> Option<String> {
         match self {
             Token::Ident(s) => Some(s.clone()),
-            Token::Number(n) => Some(n.to_string()),
+            Token::Digits(d) => Some(d.clone()),
             Token::Set => Some("SET".into()),
             Token::Lock => Some("LOCK".into()),
             Token::Clear => Some("CLEAR".into()),
@@ -640,7 +640,7 @@ mod tests {
 
     #[test]
     fn number_token() {
-        assert_eq!(lex("STOPPORT 5"), vec![Token::StopPort, Token::Number(5)]);
+        assert_eq!(lex("STOPPORT 5"), vec![Token::StopPort, Token::Digits("5".into())]);
     }
 
     #[test]
@@ -649,11 +649,11 @@ mod tests {
             lex("LISTEN 1,2,3"),
             vec![
                 Token::Listen,
-                Token::Number(1),
+                Token::Digits("1".into()),
                 Token::Comma,
-                Token::Number(2),
+                Token::Digits("2".into()),
                 Token::Comma,
-                Token::Number(3),
+                Token::Digits("3".into()),
             ]
         );
     }
@@ -680,11 +680,11 @@ mod tests {
             lex("KISS 1 TXDELAY 200 PERSIST 63"),
             vec![
                 Token::Kiss,
-                Token::Number(1),
+                Token::Digits("1".into()),
                 Token::TxDelay,
-                Token::Number(200),
+                Token::Digits("200".into()),
                 Token::KissPersist,
-                Token::Number(63),
+                Token::Digits("63".into()),
             ]
         );
     }
@@ -696,8 +696,8 @@ mod tests {
             vec![
                 Token::Routes,
                 Token::Set,
-                Token::Number(200),
-                Token::Number(1),
+                Token::Digits("200".into()),
+                Token::Digits("1".into()),
                 Token::Ident("N0CALL".into()),
                 Token::Ident("N1CALL".into()),
             ]
@@ -759,7 +759,7 @@ mod tests {
             lex("UNPROTO 1 CQ VIA N0CALL,N1CALL"),
             vec![
                 Token::Unproto,
-                Token::Number(1),
+                Token::Digits("1".into()),
                 Token::Cq,
                 Token::Via,
                 Token::Ident("N0CALL".into()),
@@ -779,33 +779,49 @@ mod tests {
     fn portval_shortcut_txdelay() {
         assert_eq!(
             lex("TXDELAY 1 200"),
-            vec![Token::TxDelay, Token::Number(1), Token::Number(200)]
+            vec![Token::TxDelay, Token::Digits("1".into()), Token::Digits("200".into())]
         );
     }
 
     #[test]
     fn portval_shortcut_maxframe() {
-        assert_eq!(lex("MAXFRAME 1"), vec![Token::MaxFrame, Token::Number(1)]);
+        assert_eq!(lex("MAXFRAME 1"), vec![Token::MaxFrame, Token::Digits("1".into())]);
     }
 
     #[test]
     fn portval_shortcut_frack() {
-        assert_eq!(lex("FRACK 2 5000"), vec![Token::Frack, Token::Number(2), Token::Number(5000)]);
+        assert_eq!(
+            lex("FRACK 2 5000"),
+            vec![Token::Frack, Token::Digits("2".into()), Token::Digits("5000".into())]
+        );
     }
 
     #[test]
-    #[ignore]
     fn digits_are_kept_as_typed() {
+        assert_eq!(lex("C 0000000001"), vec![Token::Connect, Token::Digits("0000000001".into())]);
         assert_eq!(lex("C 0000000001")[1].to_ident(), Some("0000000001".to_owned()));
         assert_eq!(lex("C 2043651001")[1].to_ident(), Some("2043651001".to_owned()));
+        assert_eq!(Token::Digits("0001".into()).to_ident(), Some("0001".to_owned()));
     }
 
     #[test]
-    #[ignore]
     fn digits_above_u32_are_a_token() {
+        assert_eq!(lex("C 9999999999"), vec![Token::Connect, Token::Digits("9999999999".into())]);
         assert_eq!(lex("C 9999999999").len(), 2);
         let tokens = lex("C 99999999999 N0CALL");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Connect,
+                Token::Digits("99999999999".into()),
+                Token::Ident("N0CALL".into())
+            ]
+        );
         assert_eq!(tokens.len(), 3);
         assert_eq!(tokens[1].to_ident(), Some("99999999999".to_owned()));
+        assert_eq!(
+            lex("PACLEN 99999999999999999999"),
+            vec![Token::Paclen, Token::Digits("99999999999999999999".into())]
+        );
     }
 }

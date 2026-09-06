@@ -115,10 +115,9 @@ pub(crate) fn require<T>(
 
 // ── Winnow primitives ───────────────────────────────────────────────
 
-/// Consumes a [`Token::Number`] and returns its `u32` value.
-pub(crate) fn number(input: &mut Stream<'_>) -> ModalResult<u32, ParseError> {
+pub(crate) fn digits(input: &mut Stream<'_>) -> ModalResult<String, ParseError> {
     any.verify_map(|t: Token| match t {
-        Token::Number(n) => Some(n),
+        Token::Digits(d) => Some(d),
         _ => None,
     })
     .parse_next(input)
@@ -126,14 +125,14 @@ pub(crate) fn number(input: &mut Stream<'_>) -> ModalResult<u32, ParseError> {
 
 /// Consumes a number token and validates it as a [`port::Num`].
 pub(crate) fn port_num(input: &mut Stream<'_>) -> ModalResult<port::Num, ParseError> {
-    let n = number.parse_next(input)?;
-    port::Num::try_from(n).map_err(|_| usage(format!("invalid port number: {n}")))
+    let s = digits.parse_next(input)?;
+    s.parse::<port::Num>().map_err(|_| usage(format!("invalid port number: {s}")))
 }
 
 /// Consumes a number token and validates it as a `u16`.
 pub(crate) fn u16_value(input: &mut Stream<'_>) -> ModalResult<u16, ParseError> {
-    let n = number.parse_next(input)?;
-    u16::try_from(n).map_err(|_| usage(format!("value too large: {n}")))
+    let s = digits.parse_next(input)?;
+    s.parse::<u16>().map_err(|_| usage(format!("value too large: {s}")))
 }
 
 /// Consumes any token that has a string representation and returns it
@@ -238,7 +237,7 @@ pub(crate) fn parse_listen(input: &mut Stream<'_>) -> ModalResult<command::Liste
     }
 
     // LISTEN 0 (single zero means off).
-    if input.len() == 1 && *input == [Token::Number(0)] {
+    if matches!(*input, [Token::Digits(d)] if d == "0") {
         *input = &[];
         return Ok(command::ListenArgs::Off);
     }
@@ -890,7 +889,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn paclen_rejects_a_value_above_u32() {
         let tokens = lex::lex("PACLEN 99999999999");
         let ErrMode::Cut(e) = parse_paclen(&mut &tokens[1..]).unwrap_err() else {
@@ -917,18 +915,31 @@ mod tests {
     }
 
     #[test]
-    fn number_parses_token() {
-        let tokens = [Token::Number(42)];
-        assert_eq!(number(&mut &tokens[..]).unwrap(), 42);
+    fn digits_parses_token() {
+        let tokens = [Token::Digits("0042".into())];
+        assert_eq!(digits(&mut &tokens[..]).unwrap(), "0042");
+        let not_digits = [Token::Via];
+        assert!(matches!(digits(&mut &not_digits[..]), Err(ErrMode::Backtrack(_))));
     }
 
     #[test]
     fn port_num_validates_range() {
-        let tokens = [Token::Number(1)];
+        let tokens = [Token::Digits("1".into())];
+        assert_eq!(port_num(&mut &tokens[..]).unwrap(), port::Num::new(1).unwrap());
+        let tokens = [Token::Digits("01".into())];
         assert_eq!(port_num(&mut &tokens[..]).unwrap(), port::Num::new(1).unwrap());
 
-        let bad = [Token::Number(0)];
-        assert!(port_num(&mut &bad[..]).is_err());
+        for (text, message) in [
+            ("0", "invalid port number: 0"),
+            ("129", "invalid port number: 129"),
+            ("99999999999", "invalid port number: 99999999999"),
+        ] {
+            let bad = [Token::Digits(text.into())];
+            let ErrMode::Cut(e) = port_num(&mut &bad[..]).unwrap_err() else {
+                panic!("expected a Cut for {text}");
+            };
+            assert_eq!(e.to_string(), message);
+        }
     }
 
     #[test]
