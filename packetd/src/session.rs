@@ -26,8 +26,8 @@
 //! the link's timers.  It checks for room and declines to take what it
 //! cannot pass on.
 
-// The link thread reads these in the commit that implements the drain
-// (ukza-7fy.1); this commit is the specification it will satisfy.
+// The link thread is the only user until the session server lands
+// (ukza-7fy); the Session half is exercised by tests meanwhile.
 #![allow(dead_code)]
 
 use bytes::Bytes;
@@ -133,6 +133,17 @@ impl Attachment {
             self.up.try_send(message),
             Err(tokio::sync::mpsc::error::TrySendError::Closed(_))
         )
+    }
+
+    /// Tell the session the link is gone, waiting for it to be heard.
+    ///
+    /// Blocking is right here and nowhere else: this is the last thing
+    /// a link says, so there are no timers left to service, and losing
+    /// it would leave the session unable to tell a clean disconnect
+    /// from a failure.  The caller is a plain thread, never the async
+    /// runtime.
+    pub(crate) fn send_closed(&self, why: Closed) {
+        let _ = self.up.blocking_send(Received::Closed(why));
     }
 
     /// The channel to select on for requests from the session.

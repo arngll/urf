@@ -12,8 +12,8 @@ use tracing::{debug, info, trace, warn};
 use bytes::Bytes;
 use protocol::ax25::link::{Event, Link};
 use protocol::ax25::state::{
-    Disconnected, Effects, Indication, LinkContext, TimerControl, TimerId, Timers, Transmit,
-    Windows,
+    Disconnected, Effects, ErrorCode, Indication, LinkContext, TimerControl, TimerId, Timers,
+    Transmit, Windows,
 };
 use protocol::ax25::{Frame, Pid};
 
@@ -56,13 +56,14 @@ pub(crate) struct LinkThread {
     /// When DCD became active (for computing pause duration).
     dcd_since: Option<Instant>,
     /// The session using this link, once one is attached.
-    #[allow(dead_code)] // Read by the receive drain (ukza-7fy.1).
     session: Option<session::Attachment>,
     /// Data the session gave us that the transmit window would not
     /// take yet.  Held, not dropped: the session was told it was
     /// accepted.
-    #[allow(dead_code)] // Read by the transmit retry (ukza-7fy.1).
     held: VecDeque<(Pid, Bytes)>,
+    /// Set when the state machine hands back the data we just offered
+    /// it, which means the transmit window is full or the peer is busy.
+    offer_refused: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -102,25 +103,30 @@ impl LinkThread {
             dcd_since: None,
             session: None,
             held: VecDeque::new(),
+            offer_refused: false,
         }
     }
 
     /// Give this link a session to carry.
-    #[allow(dead_code)] // Called by the switch once links carry sessions.
+    ///
+    /// If the link is already up, the session is told so at once: it
+    /// must never have to infer the connection from the first byte.
+    #[allow(dead_code)] // Called by the session server (ukza-7fy).
     pub(crate) fn attach(&mut self, session: session::Attachment) {
+        let up = !matches!(self.link, Link::Disconnected(_));
         self.session = Some(session);
+        if up {
+            self.tell_session(session::Received::Connected);
+        }
+        self.drain_to_session();
     }
 
     /// How much the session has handed us that the transmit window has
     /// not taken yet.
-    #[allow(dead_code)] // Used by tests and by the transmit retry.
+    #[cfg(test)]
     pub(crate) fn held_for_transmit(&self) -> usize {
         self.held.len()
     }
-
-    /// Take everything the session has asked for.
-    #[allow(dead_code)] // Called from the event loop once implemented.
-    pub(crate) fn process_requests(&mut self) {}
 
     /// The port this link is associated with.
     #[allow(dead_code)] // Used in tests.
@@ -156,12 +162,32 @@ impl LinkThread {
             }
 
             let timeout = self.nearest_timeout().min(SHUTDOWN_CHECK);
+            // A link with no session has nothing to hear from one, so
+            // that arm simply never fires.
+            let frame_rx = self.frame_rx.clone();
+            let session_rx = match &self.session {
+                Some(attached) => attached.requests().clone(),
+                None => crossbeam_channel::never(),
+            };
             crossbeam_channel::select! {
-                recv(self.frame_rx) -> result => {
+                recv(frame_rx) -> result => {
                     match result {
                         Ok(frame) => self.handle_frame(frame),
                         Err(_) => {
                             // Channel disconnected — graceful shutdown.
+                            self.graceful_shutdown();
+                            break;
+                        }
+                    }
+                }
+                recv(session_rx) -> result => {
+                    match result {
+                        Ok(request) => self.handle_request(request),
+                        Err(_) => {
+                            // The session let go of the link.  Take it
+                            // down rather than leave the peer talking
+                            // to nobody.
+                            self.session = None;
                             self.graceful_shutdown();
                             break;
                         }
@@ -172,6 +198,11 @@ impl LinkThread {
                     self.reap_if_idle();
                 }
             }
+
+            // Anything at all may have made room: an ack that opened
+            // the transmit window, or a session that read.
+            self.drain_to_session();
+            self.offer_held();
         }
     }
 
@@ -182,6 +213,8 @@ impl LinkThread {
         match self.frame_rx.try_recv() {
             Ok(frame) => {
                 self.handle_frame(frame);
+                self.drain_to_session();
+                self.offer_held();
                 true
             }
             Err(crossbeam_channel::TryRecvError::Empty) => true,
@@ -230,6 +263,114 @@ impl LinkThread {
 
         self.link = new_link;
         self.process_effects(effects);
+    }
+
+    /// Take everything the session has asked for.
+    ///
+    /// Test entry point for the `session_rx` arm of [`run`].
+    ///
+    /// [`run`]: LinkThread::run
+    #[cfg(test)]
+    pub(crate) fn process_requests(&mut self) {
+        let Some(rx) = self.session.as_ref().map(|a| a.requests().clone()) else {
+            return;
+        };
+        while let Ok(request) = rx.try_recv() {
+            self.handle_request(request);
+        }
+        self.drain_to_session();
+        self.offer_held();
+    }
+
+    /// Do what the session asked.
+    fn handle_request(&mut self, request: session::Request) {
+        match request {
+            session::Request::Data { pid, data } => {
+                // Accepted here and answered for later: the session is
+                // entitled to assume we keep what we take.
+                self.held.push_back((pid, data));
+            }
+            session::Request::Disconnect => {
+                debug!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    "session asked to disconnect"
+                );
+                self.handle_event(Event::DisconnectRequest);
+            }
+        }
+    }
+
+    /// Offer held data to the transmit window until it refuses.
+    ///
+    /// The state machine hands data back when its window is full or
+    /// the peer is busy.  What comes back stays at the front of the
+    /// queue and is offered again when the window next opens, because
+    /// the session was told we had it.
+    fn offer_held(&mut self) {
+        while let Some((pid, data)) = self.held.front().cloned() {
+            if !matches!(self.link, Link::Connected(_)) {
+                return;
+            }
+            self.offer_refused = false;
+            self.handle_event(Event::DataRequest(pid, data));
+            if self.offer_refused {
+                return;
+            }
+            self.held.pop_front();
+        }
+    }
+
+    /// Move what the peer sent up to the session.
+    ///
+    /// Only while the session has room for it.  What is left behind
+    /// stays in the receive window, which is what fills it, sets
+    /// `own_busy`, and puts RNR on the wire -- the peer stops talking
+    /// because the application stopped listening, which is the whole
+    /// point of the flow control AX.25 already has.
+    fn drain_to_session(&mut self) {
+        loop {
+            match &self.session {
+                Some(attached) if attached.has_room() => {}
+                _ => return,
+            }
+            let taken = match self.link {
+                Link::Connected(ref mut connected) => {
+                    connected.take_rx_data(&self.ctx, &mut self.windows)
+                }
+                // TimerRecovery has no way to hand data out; what
+                // arrives there waits in the window until the link
+                // settles back to Connected.
+                _ => return,
+            };
+            let Some((pid, data, effects)) = taken else {
+                return;
+            };
+            trace!(
+                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                ?pid, len = data.len(), "delivering to session"
+            );
+            self.last_data = Some(Instant::now());
+            self.tell_session(session::Received::Data { pid, data });
+            // The drain may have cleared the busy condition, in which
+            // case these effects carry the RR that says so.
+            self.process_effects(effects);
+        }
+    }
+
+    /// Pass something up to the session, ending the link if it is gone.
+    fn tell_session(&mut self, message: session::Received) {
+        let gone = match &self.session {
+            Some(attached) => !attached.send(message),
+            None => false,
+        };
+        if gone {
+            info!(
+                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                "session gone — disconnecting"
+            );
+            self.session = None;
+            self.handle_event(Event::DisconnectRequest);
+        }
     }
 
     /// Send a DisconnectRequest through the state machine so DISC
@@ -321,23 +462,30 @@ impl LinkThread {
             Indication::Connect { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "link connected");
                 self.last_data = Some(Instant::now());
+                self.tell_session(session::Received::Connected);
             }
             Indication::ConnectConfirm => {
                 info!(port = %self.port_name, %remote, %local, "connection confirmed");
                 self.last_data = Some(Instant::now());
+                self.tell_session(session::Received::Connected);
             }
             Indication::Disconnect { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "link disconnected");
+                self.close_session(session::Closed::Normal);
             }
             Indication::DisconnectConfirm => {
                 info!(port = %self.port_name, %remote, %local, "disconnect confirmed");
+                self.close_session(session::Closed::Normal);
             }
+            // Never produced by the AX.25 machine: received data goes
+            // into the receive window and leaves through take_rx_data,
+            // so that a session which stops reading becomes RNR rather
+            // than an unbounded queue.  See drain_to_session.
             Indication::Data { ref data } => {
-                info!(
+                warn!(
                     port = %self.port_name, %remote, %local,
-                    len = data.len(), "received data"
+                    len = data.len(), "data arrived as an indication"
                 );
-                self.last_data = Some(Instant::now());
             }
             Indication::UnitData { ref data } => {
                 info!(
@@ -347,11 +495,36 @@ impl LinkThread {
             }
             Indication::Error { code } => {
                 warn!(port = %self.port_name, %remote, %local, %code, "link error");
+                if code.is_terminal() {
+                    // G, H, I, T and U are all N2 expiries; V is having
+                    // no machine to give.
+                    let why = match code {
+                        ErrorCode::V => session::Closed::LinkFailure,
+                        _ => session::Closed::Timeout,
+                    };
+                    self.close_session(why);
+                }
             }
-            Indication::DataRequestRejected { .. } => {
-                warn!(port = %self.port_name, %remote, %local, "data request rejected");
+            Indication::DataRequestRejected { data } => {
+                // The window is full or the peer is busy.  We keep the
+                // bytes and offer them again when the window opens;
+                // offer_held left them at the front of the queue.
+                debug!(
+                    port = %self.port_name, %remote, %local,
+                    len = data.len(), "transmit window would not take it yet"
+                );
+                self.offer_refused = true;
             }
         }
+    }
+
+    /// Tell the session the link is down, once.
+    fn close_session(&mut self, why: session::Closed) {
+        if let Some(attached) = self.session.take() {
+            attached.send_closed(why);
+        }
+        // Nothing left to send it to.
+        self.held.clear();
     }
 }
 
@@ -1171,26 +1344,25 @@ mod tests {
         )
     }
 
-    /// The supervisory kind of the next frame on the wire, if it is one.
-    fn next_supervisory(port_rx: &crossbeam_channel::Receiver<Bytes>) -> Option<SupervisoryKind> {
+    /// Every supervisory frame waiting on the wire.
+    fn supervisories(port_rx: &crossbeam_channel::Receiver<Bytes>) -> Vec<SupervisoryKind> {
+        let mut kinds = Vec::new();
         while let Ok(raw) = port_rx.try_recv() {
             let frame = Frame::parse(&raw).expect("valid AX.25 frame");
             if let protocol::ax25::frame::ControlField::S { kind, .. } = frame.control() {
-                return Some(*kind);
+                kinds.push(*kind);
             }
         }
-        None
+        kinds
     }
 
     #[test]
-    #[ignore = "specification: the link thread does not carry a session yet"]
     fn a_link_that_comes_up_tells_its_session() {
         let (_lt, _frame_tx, _port_rx, mut session) = connected_with_session();
         assert_eq!(session.try_recv(), Some(Received::Connected));
     }
 
     #[test]
-    #[ignore = "specification: the link thread does not carry a session yet"]
     fn data_off_the_wire_reaches_the_session() {
         let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
         assert_eq!(session.try_recv(), Some(Received::Connected));
@@ -1208,28 +1380,55 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "specification: the link thread does not carry a session yet"]
     fn a_session_that_stops_reading_tells_the_peer_to_wait() {
         let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
         assert_eq!(session.try_recv(), Some(Received::Connected));
 
-        // The session reads nothing from here on.  Send a full window
-        // and then one more, so the receive window has to hold what
-        // the session cannot take.
-        for ns in 0..8u8 {
-            frame_tx.send(i_frame(ns % 8, b"x")).unwrap();
+        // The session reads nothing from here on.  Keep the peer
+        // talking.  The session's channel fills first; after that the
+        // link stops draining and the receive window fills, which is
+        // what puts RNR on the wire.  Both have to fill, so this takes
+        // more frames than either holds.
+        let mut saw_rnr = false;
+        for n in 0..24u8 {
+            frame_tx.send(i_frame(n % 8, b"x")).unwrap();
             assert!(lt.process_one());
+            if supervisories(&port_rx).contains(&SupervisoryKind::Rnr) {
+                saw_rnr = true;
+                break;
+            }
         }
-
-        assert_eq!(
-            next_supervisory(&port_rx),
-            Some(SupervisoryKind::Rnr),
+        assert!(
+            saw_rnr,
             "a session that stops reading must become RNR to the peer"
         );
     }
 
     #[test]
-    #[ignore = "specification: the link thread does not carry a session yet"]
+    fn a_session_that_starts_reading_again_lets_the_peer_continue() {
+        let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+
+        for n in 0..24u8 {
+            frame_tx.send(i_frame(n % 8, b"x")).unwrap();
+            assert!(lt.process_one());
+            if supervisories(&port_rx).contains(&SupervisoryKind::Rnr) {
+                break;
+            }
+        }
+
+        // The session reads what piled up.  Draining frees the receive
+        // window, and the link owes the peer word that it may go on.
+        while session.try_recv().is_some() {}
+        lt.drain_to_session();
+
+        assert!(
+            supervisories(&port_rx).contains(&SupervisoryKind::Rr),
+            "a session that resumes reading must let the peer continue"
+        );
+    }
+
+    #[test]
     fn data_from_a_session_goes_out_as_an_i_frame() {
         let (mut lt, _frame_tx, port_rx, session) = connected_with_session();
 
@@ -1252,7 +1451,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "specification: the link thread does not carry a session yet"]
     fn a_session_disconnect_takes_the_link_down() {
         let (mut lt, _frame_tx, port_rx, session) = connected_with_session();
 
@@ -1277,7 +1475,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "specification: the link thread does not carry a session yet"]
     fn a_link_that_goes_down_tells_its_session() {
         let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
         assert_eq!(session.try_recv(), Some(Received::Connected));
@@ -1296,7 +1493,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "specification: the link thread does not carry a session yet"]
     fn data_the_link_cannot_take_yet_is_held_rather_than_dropped() {
         let (mut lt, _frame_tx, port_rx, session) = connected_with_session();
 

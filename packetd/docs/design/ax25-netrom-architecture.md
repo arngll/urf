@@ -1165,21 +1165,43 @@ After processing N(R) to acknowledge outgoing frames:
 
 #### Session consumption
 
-The session (via the daemon's per-link thread) calls `take_next()` to
-pull deliverable frames:
+The link thread calls `take_rx_data()` to pull deliverable frames:
 
-- Returns `Some(data)` if `buf[0]` is occupied, advancing `low` and
-  freeing a slot.
+- Returns `Some((pid, data, effects))` if `buf[0]` is occupied,
+  advancing `low` and freeing a slot.  The `effects` may carry the RR
+  that reopens a busy condition this drain cleared, so the caller must
+  process them.
 - Returns `None` if the head slot is empty (gap or window empty).
-- The daemon handles blocking: if no data is available and a session
-  read is pending, the link thread holds the request until a frame
-  arrives and fills the head slot.
+
+**The link thread pushes; the session does not pull.**  This is a
+change from an earlier draft of this document, which had the session
+issue a read that the link thread held on a oneshot until data
+arrived.  Pushing is what `src/session.rs` does, and the reason is
+that a session lives in another process across a streaming interface
+(see usrv's `docs/design/session-interface.md`): a request per frame
+would cost a round trip per frame, and the link thread would still
+have to hold the pending read, so the oneshot bought nothing that the
+channel's capacity does not already provide.
+
+The link thread drains **only while the session's channel has room**,
+which is what makes the flow control below work.  It never blocks on
+that channel — it also runs the link's timers — so it asks for room
+first and leaves the rest in the receive window.
 
 #### Flow control
 
 - **Window full** → `own_busy = true`, send RNR to peer.
 - **Session drains, space opens** → `own_busy = false`, send RR to
   resume flow.
+
+The chain from a slow application to a quiet peer is therefore:
+session stops reading → its channel fills → the link thread stops
+draining → the receive window fills → `own_busy` → RNR → the peer
+stops.  Every link in that chain is a bounded buffer, and the
+smallest one decides.  Note that the session channel's capacity must
+be crossed *before* the receive window's for RNR to fire at all: a
+generous channel would absorb everything the window could hold and
+the busy condition would never arise.
 - The peer's T1 timer provides retransmission as a backstop; SREJ
   accelerates gap recovery but is not required for correctness.
 
@@ -1191,7 +1213,14 @@ per-link thread.
 
 **Future**: delivered data will be discriminated by protocol, making
 the PID implicit in the type rather than a raw value.  Not yet
-implemented — currently `Indication::Data` carries raw `Bytes`.
+implemented.
+
+Note that `Indication::Data` does not carry it either: the AX.25
+state machine never produces that variant.  Received data leaves
+through `take_rx_data`, which returns the `Pid` alongside the bytes,
+and `src/session.rs` carries that pair to the session.  Demultiplexing
+by protocol is a matter of routing on that `Pid`, and today there is
+one consumer per link to route to.
 
 ```rust
 pub enum DataPayload {
