@@ -25,7 +25,7 @@
 pub(crate) mod address;
 mod circuit;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -100,30 +100,19 @@ const OUTSTANDING_ACCEPTS: usize = 4;
 pub struct Listeners {
     /// The callsigns to answer on over AX.25.
     ax25: BTreeSet<station::Id>,
-    /// Where to answer NET/ROM circuits.
-    netrom: Option<Netrom>,
+    /// Where to answer NET/ROM circuits: each callsign with the
+    /// aliases advertised as reaching it.
+    netrom: BTreeMap<station::Id, Vec<(netrom::Alias, netrom::routing::Quality)>>,
 }
 
-/// The NET/ROM listener, and the INP3 listener with it: what it
-/// answers on, and what it advertises as reaching it.
-#[derive(Debug, Clone)]
-struct Netrom {
-    /// The callsign NET/ROM circuits are addressed to.
-    station: station::Id,
-    /// The aliases advertised as reaching it, each with its quality.
-    advertise: Vec<(netrom::Alias, netrom::routing::Quality)>,
-}
-
-impl Netrom {
-    fn advertisements(&self) -> Vec<Advertisement> {
-        self.advertise
-            .iter()
-            .map(|(alias, quality)| Advertisement {
-                alias: Some(Alias { alias: alias.as_str().to_owned() }),
-                quality: u32::from(quality.get()),
-            })
-            .collect()
-    }
+fn advertisements(advertise: &[(netrom::Alias, netrom::routing::Quality)]) -> Vec<Advertisement> {
+    advertise
+        .iter()
+        .map(|(alias, quality)| Advertisement {
+            alias: Some(Alias { alias: alias.as_str().to_owned() }),
+            quality: u32::from(quality.get()),
+        })
+        .collect()
 }
 
 impl Listeners {
@@ -142,18 +131,16 @@ impl Listeners {
     ) -> Self {
         let mut ax25: BTreeSet<station::Id> = destinations.callsigns().cloned().collect();
         ax25.insert(node_id.clone());
-        let netrom = Netrom {
-            station: netrom_id.unwrap_or(node_id).clone(),
-            advertise: destinations
-                .advertised()
-                .map(|(alias, quality)| (alias.clone(), quality))
-                .collect(),
-        };
-        Self { ax25, netrom: Some(netrom) }
+        let mut netrom: BTreeMap<station::Id, Vec<_>> = BTreeMap::new();
+        netrom.entry(netrom_id.unwrap_or(node_id).clone()).or_default();
+        for (reaching, alias, quality) in destinations.advertised() {
+            netrom.entry(reaching.clone()).or_default().push((alias.clone(), quality));
+        }
+        Self { ax25, netrom }
     }
 
     pub fn none() -> Self {
-        Self { ax25: BTreeSet::new(), netrom: None }
+        Self { ax25: BTreeSet::new(), netrom: BTreeMap::new() }
     }
 
     /// The listeners to ask the engine for, in a settled order.
@@ -173,19 +160,19 @@ impl Listeners {
                 backlog: None,
             })
             .collect();
-        if let Some(netrom) = &self.netrom {
-            let station = Some((&netrom.station).into());
+        for (station, advertise) in &self.netrom {
+            let station = Some(station.into());
             requests.push(ListenRequest {
                 listen: Some(listen_request::Listen::Netrom(NetromListen {
                     station: station.clone(),
-                    advertise: netrom.advertisements(),
+                    advertise: advertisements(advertise),
                 })),
                 backlog: None,
             });
             requests.push(ListenRequest {
                 listen: Some(listen_request::Listen::Inp3(Inp3Listen {
                     station,
-                    advertise: netrom.advertisements(),
+                    advertise: advertisements(advertise),
                 })),
                 backlog: None,
             });

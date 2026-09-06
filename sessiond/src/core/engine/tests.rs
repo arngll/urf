@@ -538,31 +538,50 @@ fn on_ax25(callsign: &str, ssid: u32) -> Heard {
     }))
 }
 
-/// The NET/ROM listener N7LEM's configured services ask for.
-fn on_netrom() -> Heard {
+fn advertising(aliases: &[(&str, u32)]) -> Vec<Advertisement> {
+    aliases
+        .iter()
+        .map(|(alias, quality)| Advertisement {
+            alias: Some(Alias { alias: (*alias).to_owned() }),
+            quality: *quality,
+        })
+        .collect()
+}
+
+fn on_netrom(callsign: &str, ssid: u32, aliases: &[(&str, u32)]) -> Heard {
     Heard::Registered(Box::new(ListenRequest {
         listen: Some(listen_request::Listen::Netrom(NetromListen {
-            station: Some(wire("N7LEM", 0)),
-            advertise: vec![Advertisement {
-                alias: Some(Alias { alias: "LEMBBS".to_owned() }),
-                quality: 200,
-            }],
+            station: Some(wire(callsign, ssid)),
+            advertise: advertising(aliases),
         })),
         backlog: None,
     }))
 }
 
-fn on_inp3() -> Heard {
+fn on_inp3(callsign: &str, ssid: u32, aliases: &[(&str, u32)]) -> Heard {
     Heard::Registered(Box::new(ListenRequest {
         listen: Some(listen_request::Listen::Inp3(Inp3Listen {
-            station: Some(wire("N7LEM", 0)),
-            advertise: vec![Advertisement {
-                alias: Some(Alias { alias: "LEMBBS".to_owned() }),
-                quality: 200,
-            }],
+            station: Some(wire(callsign, ssid)),
+            advertise: advertising(aliases),
         })),
         backlog: None,
     }))
+}
+
+/// What N7LEM asks the engine to hold: AX.25 on its own callsign and
+/// on the BBS's, NET/ROM and INP3 on its own advertising nothing --
+/// the node's alias is the engine's -- and NET/ROM and INP3 on the
+/// BBS's callsign advertising LEMBBS as reaching it.
+fn asked_for() -> Vec<Heard> {
+    vec![
+        Heard::AskedForPorts,
+        on_ax25("N7LEM", 0),
+        on_ax25("N7LEM", 1),
+        on_netrom("N7LEM", 0, &[]),
+        on_inp3("N7LEM", 0, &[]),
+        on_netrom("N7LEM", 1, &[("LEMBBS", 200)]),
+        on_inp3("N7LEM", 1, &[("LEMBBS", 200)]),
+    ]
 }
 
 /// Wait for the engine to say it heard `expected`, ignoring whatever
@@ -978,20 +997,7 @@ async fn the_station_listens_wherever_it_answers() {
     let (arrived, _arrivals) = mpsc::unbounded_channel();
     engine.listen(Arc::new(Recorder(arrived)));
 
-    // The attachment reads the ports, then asks for one AX.25
-    // listener on the node's own callsign and one on each a service
-    // claims, then the NET/ROM listener carrying what the station
-    // advertises as reaching it, then the same again for INP3.
-    assert_eq!(
-        attachments(&mut overheard, 5).await,
-        vec![
-            Heard::AskedForPorts,
-            on_ax25("N7LEM", 0),
-            on_ax25("N7LEM", 1),
-            on_netrom(),
-            on_inp3()
-        ]
-    );
+    assert_eq!(attachments(&mut overheard, 7).await, asked_for());
 }
 
 #[tokio::test]
@@ -1039,14 +1045,8 @@ async fn listeners_lost_with_the_connection_are_registered_again() {
     // The attachment starts over rather than retrying the one accept:
     // it reads the ports again and asks for every listener again,
     // because losing the connection loses them all.
-    let expected = vec![
-        Heard::AskedForPorts,
-        on_ax25("N7LEM", 0),
-        on_ax25("N7LEM", 1),
-        on_netrom(),
-        on_inp3(),
-    ];
-    assert_eq!(attachments(&mut overheard, 10).await, [expected.clone(), expected].concat());
+    let expected = asked_for();
+    assert_eq!(attachments(&mut overheard, 14).await, [expected.clone(), expected].concat());
 }
 
 #[tokio::test]

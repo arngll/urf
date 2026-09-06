@@ -332,16 +332,26 @@ session starts in.
 
 Matching follows LinBPQ: a service's own callsign matches exactly,
 SSID included; failing that, a service's NET/ROM alias matches the
-callsign regardless of SSID, so `C LEMBBS` reaches the BBS over
-AX.25 as well as through NET/ROM resolution.
+callsign regardless of SSID, for an engine that reports the alias a
+caller dialled rather than the callsign it resolved to.
 
 Two services claiming one callsign is a configuration error — the
 station cannot know which the caller wanted, so it does not start.
 
-A NET/ROM address also says what the engine should advertise:
-`Destinations::advertised` yields each alias with its quality.
-LinBPQ's `APPLQUAL` of zero, meaning "do not advertise", is spelled
-here as having no `netrom` address at all — quality is a
+A NET/ROM address also says what the engine should advertise, and
+LinBPQ says how: an application's alias is advertised with the
+application's own callsign (`APPLCALL`), because a NET/ROM connect
+request carries a callsign, not an alias — the calling node resolves
+the alias, and what arrives is a circuit to the callsign.  So
+`Destinations::advertised` yields each alias with its quality and
+the callsign it reaches, which is the service's first `ax25`
+address, and the engine holds a NET/ROM listener on that callsign
+advertising the alias.  A service with a `netrom` address and no
+`ax25` address has nowhere for the alias to reach; that is a
+configuration error, and the station does not start.  The node's own
+alias is the engine's, advertised from its identity.  LinBPQ's
+`APPLQUAL` of zero, meaning "do not advertise", is spelled here as
+having no `netrom` address at all — quality is a
 [`netrom::routing::Quality`], which cannot be zero.
 
 This eliminates `ApplConfig`, `check_appl_alias`, and

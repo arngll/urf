@@ -298,4 +298,8 @@ them:
   alias advertised as reaching the node's own callsign arrives as a
   circuit to that callsign and the engine cannot report the alias as
   what was called.  LinBPQ pairs each application alias with the
-  application's own callsign; how usrv does is usrv-h6i.6.22.
+  application's own callsign, and so does usrv: a service's aliases
+  are advertised as reaching the service's own callsign, by a NET/ROM
+  listener on that callsign, and a service that advertises an alias
+  without answering on a callsign is a configuration error
+  ([services-config.md](services-config.md)).

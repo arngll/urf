@@ -74,16 +74,30 @@ pub enum Service {
     Spawn(Box<config::services::SpawnServiceConfig>),
 }
 
-/// Two services cannot answer to the same callsign.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
-#[error("{first} and {second} are both configured at {callsign}")]
-pub struct Conflict {
-    /// The callsign claimed twice.
-    pub callsign: station::Id,
-    /// The service that claimed it first.
-    pub first: String,
-    /// The service that claimed it second.
-    pub second: String,
+pub enum Error {
+    /// Two services cannot answer to the same callsign.
+    #[error("{first} and {second} are both configured at {callsign}")]
+    Conflict {
+        /// The callsign claimed twice.
+        callsign: station::Id,
+        /// The service that claimed it first.
+        first: String,
+        /// The service that claimed it second.
+        second: String,
+    },
+    #[error(
+        "{service} advertises {alias} but answers on no callsign: a NET/ROM alias reaches a callsign of its own"
+    )]
+    Unreachable { service: String, alias: netrom::Alias },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Advertised {
+    alias: netrom::Alias,
+    quality: netrom::routing::Quality,
+    reaching: station::Id,
+    service: Service,
 }
 
 /// Which service answers at each callsign the station listens on.
@@ -95,7 +109,7 @@ pub struct Conflict {
 #[derive(Debug, Clone, Default)]
 pub struct Destinations {
     by_callsign: HashMap<station::Id, Service>,
-    advertised: Vec<(netrom::Alias, netrom::routing::Quality, Service)>,
+    advertised: Vec<Advertised>,
 }
 
 impl Destinations {
@@ -103,7 +117,7 @@ impl Destinations {
     ///
     /// Two services claiming one callsign is a configuration error:
     /// the station cannot know which the caller wanted.
-    pub fn from_config(config: &station::Config) -> Result<Self, Conflict> {
+    pub fn from_config(config: &station::Config) -> Result<Self, Error> {
         let mut table = Self::default();
         let Some(services) = &config.services else { return Ok(table) };
 
@@ -125,24 +139,40 @@ impl Destinations {
         name: &str,
         addresses: &[config::services::Address],
         service: Service,
-    ) -> Result<(), Conflict> {
+    ) -> Result<(), Error> {
+        let mut reaching = None;
         for address in addresses {
             match address {
                 config::services::Address::Ax25(id) => {
                     if let Some(existing) = self.by_callsign.get(id) {
-                        return Err(Conflict {
+                        return Err(Error::Conflict {
                             callsign: id.clone(),
                             first: describe(existing),
                             second: name.to_string(),
                         });
                     }
                     self.by_callsign.insert(id.clone(), service.clone());
+                    reaching.get_or_insert_with(|| id.clone());
                 }
-                config::services::Address::Netrom { alias, quality } => {
-                    self.advertised.push((alias.clone(), *quality, service.clone()));
-                }
+                config::services::Address::Netrom { .. } => {}
                 // A TCP address is a listening socket, not a callsign.
                 config::services::Address::Tcp(_) => {}
+            }
+        }
+        for address in addresses {
+            if let config::services::Address::Netrom { alias, quality } = address {
+                let Some(reaching) = &reaching else {
+                    return Err(Error::Unreachable {
+                        service: name.to_string(),
+                        alias: alias.clone(),
+                    });
+                };
+                self.advertised.push(Advertised {
+                    alias: alias.clone(),
+                    quality: *quality,
+                    reaching: reaching.clone(),
+                    service: service.clone(),
+                });
             }
         }
         Ok(())
@@ -153,8 +183,7 @@ impl Destinations {
     /// A service's own callsign is matched first, SSID and all.
     /// Failing that, a caller who dialled a service's NET/ROM alias
     /// reaches it too — an alias names the service whatever SSID is
-    /// attached, which is how a caller reaches the BBS by typing
-    /// `C LEMBBS` rather than its callsign.
+    /// attached.
     ///
     /// The node answers for any callsign no service claimed, so a
     /// caller always reaches something.
@@ -164,17 +193,19 @@ impl Destinations {
         }
         self.advertised
             .iter()
-            .find(|(alias, _, _)| alias.as_str().eq_ignore_ascii_case(callsign.callsign()))
-            .map(|(_, _, service)| service.clone())
+            .find(|a| a.alias.as_str().eq_ignore_ascii_case(callsign.callsign()))
+            .map(|a| a.service.clone())
             .unwrap_or(Service::Node)
     }
 
-    /// The NET/ROM aliases this station advertises, with the quality
-    /// to advertise each at.
+    /// The NET/ROM aliases this station advertises: each with the
+    /// callsign it reaches and the quality to advertise it at.
     ///
     /// The protocol engine broadcasts these; nothing else reads them.
-    pub fn advertised(&self) -> impl Iterator<Item = (&netrom::Alias, netrom::routing::Quality)> {
-        self.advertised.iter().map(|(alias, quality, _)| (alias, *quality))
+    pub fn advertised(
+        &self,
+    ) -> impl Iterator<Item = (&station::Id, &netrom::Alias, netrom::routing::Quality)> {
+        self.advertised.iter().map(|a| (&a.reaching, &a.alias, a.quality))
     }
 
     /// The callsigns a service claims.
@@ -288,17 +319,40 @@ mod tests {
         services.chat.as_mut().unwrap().address = vec![Address::Ax25(id("N7LEM-1"))];
 
         let err = Destinations::from_config(&config).unwrap_err();
-        assert_eq!(err.callsign, id("N7LEM-1"));
-        assert_eq!(err.first, "the BBS");
-        assert_eq!(err.second, "chat");
+        assert_eq!(
+            err,
+            Error::Conflict {
+                callsign: id("N7LEM-1"),
+                first: "the BBS".to_owned(),
+                second: "chat".to_owned()
+            }
+        );
         assert_eq!(err.to_string(), "the BBS and chat are both configured at N7LEM-1");
     }
 
     #[test]
-    fn the_aliases_a_station_advertises_carry_their_quality() {
+    fn an_alias_is_advertised_as_reaching_the_services_own_callsign() {
         let table = Destinations::from_config(&configured()).unwrap();
         let advertised: Vec<_> =
-            table.advertised().map(|(a, q)| (a.to_string(), q.get())).collect();
-        assert_eq!(advertised, vec![("LEMBBS".to_string(), 200)]);
+            table.advertised().map(|(at, a, q)| (at.clone(), a.to_string(), q.get())).collect();
+        assert_eq!(advertised, vec![(id("N7LEM-1"), "LEMBBS".to_string(), 200)]);
+    }
+
+    #[test]
+    fn an_alias_with_no_callsign_to_reach_is_a_configuration_error() {
+        let mut config = configured();
+        let services = config.services.as_mut().unwrap();
+        services.mail.as_mut().unwrap().address =
+            vec![Address::Netrom { alias: alias("LEMBBS"), quality: quality(200) }];
+
+        let err = Destinations::from_config(&config).unwrap_err();
+        assert_eq!(
+            err,
+            Error::Unreachable { service: "the BBS".to_owned(), alias: alias("LEMBBS") }
+        );
+        assert_eq!(
+            err.to_string(),
+            "the BBS advertises LEMBBS but answers on no callsign: a NET/ROM alias reaches a callsign of its own"
+        );
     }
 }

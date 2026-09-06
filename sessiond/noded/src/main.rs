@@ -83,8 +83,8 @@ async fn main() -> anyhow::Result<()> {
     // where the station answers.
     let destinations =
         usrv::core::session::Destinations::from_config(sc).map_err(|e| anyhow::anyhow!("{e}"))?;
-    for (alias, quality) in destinations.advertised() {
-        log::info!("Advertising {alias} at quality {quality}");
+    for (reaching, alias, quality) in destinations.advertised() {
+        log::info!("Advertising {alias} as reaching {reaching} at quality {quality}");
     }
 
     // Monitor broadcast channel — created here, cloned to all consumers.
