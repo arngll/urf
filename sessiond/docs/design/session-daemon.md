@@ -286,7 +286,12 @@ and shuts down cleanly.  Phase 4 extends it: telnet/SSH probes move
 to the daemon, and a scripted telnet session reaches the spawned
 application and runs a node command end-to-end (the dke.5 user-flow
 harness, usrv-9lw, is the natural vehicle).  Phase 5 reuses the
-interop harness against a live ukza.
+interop harness against a live ukza: `noded/tests/ukza.rs` puts two
+ukza instances on one `ether` channel, attaches noded to one, and
+places a call from the other with ukza's `call`, asserting the node
+prompt and a refused command.  It runs when `UKZA_BIN` names the
+directory holding `ukza`, `ether` and `call`, and says it is
+skipping otherwise.
 
 ## Destination routing (done, 2026-09-04)
 
