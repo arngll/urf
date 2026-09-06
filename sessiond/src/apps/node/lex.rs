@@ -28,7 +28,7 @@ pub enum Token {
     #[regex(r"[A-Za-z][A-Za-z0-9/\-]*", |lex| lex.slice().to_owned(), priority = 1)]
     Ident(String),
 
-    /// An unsigned decimal number.
+    /// A run of decimal digits, kept as typed.
     #[regex(r"[0-9]+", |lex| lex.slice().to_owned(), priority = 2)]
     Digits(String),
 

@@ -39,24 +39,17 @@ use crate::apps::session::mode::Next;
 
 /// Parsed target for the CONNECT command.
 ///
-/// Discriminates between L2 (port-based AX.25) and NET/ROM (L4 circuit)
-/// connections at parse time, so downstream code receives typed data
-/// rather than raw strings.
+/// Discriminates between L2 (port-based AX.25), NET/ROM (L4 circuit)
+/// and ROSE (X.121) connections at parse time, so downstream code
+/// receives typed data rather than raw strings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ConnectTarget {
     /// `C <callsign>` — a NET/ROM circuit; the engine routes it.
-    Netrom {
-        dst: station::Id,
-    },
+    Netrom { dst: station::Id },
     /// `C <port> <callsign> [VIA ...]` — an AX.25 link on one port.
-    Ax25 {
-        port: port::Num,
-        dst: station::Id,
-        via: Vec<station::Id>,
-    },
-    Rose {
-        dst: rose::Address,
-    },
+    Ax25 { port: port::Num, dst: station::Id, via: Vec<station::Id> },
+    /// `C <x121>` — a ROSE circuit; the engine routes it.
+    Rose { dst: rose::Address },
 }
 
 const CONNECT_USAGE: &str = "Usage: CONNECT <callsign>\n\
@@ -209,11 +202,14 @@ fn parse_via(input: &mut Stream<'_>) -> ModalResult<Vec<station::Id>, ParseError
 /// Syntax:
 /// - `<callsign>` — a NET/ROM circuit; the engine routes it
 /// - `<port> <callsign> [VIA <digi>,...]` — an AX.25 link
+/// - `<x121>` — a ROSE circuit; the engine routes it
 ///
-/// Discriminates by checking whether the first token is a valid port
-/// number (1–128).  If so, the second token is the destination
-/// callsign.  Digipeaters route AX.25 frames, so naming them without
-/// a port is a usage error rather than a silently ignored path.
+/// Discriminates on the first token: a run of ten digits is an X.121
+/// address and takes nothing after it; a shorter run is a port
+/// number (1–128) and the second token is the destination callsign;
+/// a longer run is neither.  Digipeaters route AX.25 frames, so
+/// naming them without a port is a usage error rather than a
+/// silently ignored path.
 pub(crate) fn parse_connect(input: &mut Stream<'_>) -> ModalResult<ConnectTarget, ParseError> {
     if let Some(d) = opt(digits).parse_next(input)? {
         return match rose::Address::parse(&d) {
