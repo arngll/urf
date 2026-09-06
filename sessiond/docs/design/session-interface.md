@@ -221,13 +221,19 @@ callers nobody serves.
 
 ## Where the interface lives
 
-The proto is its own crate, and both usrv and ukza depend on it.
-Neither owns it and neither vendors a copy, so there is no snapshot
-to drift and no question of which side is authoritative.
+The proto is the `usession` crate, a sibling of usrv and ukza, and
+both depend on it by path.  Neither owns it and neither vendors a
+copy, so there is no snapshot to drift and no question of which side
+is authoritative.  `modem.proto` shows what the alternative costs:
+it exists twice, once in ukza and once in timberwolf, and stays
+identical only by hand.
+
+This document governs the proto.  Change them together.
 
 ## Order
 
-1. This document approved, and the proto with it.
+1. This document approved, and the proto with it.  **Done:** the
+   contract is agreed and `usession` carries it.
 2. ukza's prerequisites (ukza-7fy.1): the session-facing half of its
    link machinery — session requests reaching the link thread,
    constructing connect and data requests, draining received data,
