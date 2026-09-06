@@ -1325,6 +1325,24 @@ impl Disconnected {
         accept_connection(ctx, frame, Modulus::Mod128, RejectMode::Rej)
     }
 
+    /// Peer sends SABME but this link does not do v2.2 — respond DM.
+    ///
+    /// DM is how a station says it cannot take the connection as
+    /// offered, and the caller's [`AwaitingConnection::on_dm`] falls
+    /// back to SABM for it.  Accepting a SABME and then failing to
+    /// speak mod-128 would be worse than refusing it: the peer would
+    /// believe it had a v2.2 link.
+    pub fn refuse_sabme(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+        let dm = response_u_echoing(ctx, UnnumberedKind::Dm, frame);
+        (
+            Disconnected,
+            Effects {
+                transmit: Transmit::Send(dm),
+                ..Effects::EMPTY
+            },
+        )
+    }
+
     /// Peer sends DISC while disconnected — respond with DM.
     pub fn on_disc(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         let dm = response_u_echoing(ctx, UnnumberedKind::Dm, frame);

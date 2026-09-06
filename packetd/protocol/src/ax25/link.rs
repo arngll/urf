@@ -13,7 +13,7 @@ use bytes::Bytes;
 use super::state::{
     AwaitingConnection, AwaitingConnectionDmResult, AwaitingConnectionT1Result, AwaitingRelease,
     AwaitingReleaseT1Result, Connected, Disconnected, Effects, Indication, LinkContext,
-    TimerRecovery, TimerRecoveryT1Result, Windows,
+    TimerRecovery, TimerRecoveryT1Result, VersionOverride, Windows,
 };
 use super::{ControlField, Frame, UnnumberedKind};
 
@@ -96,6 +96,13 @@ impl Link {
                     let (next, new_w, out) = s.on_sabm(ctx, &frame);
                     *w = new_w;
                     (Link::Connected(next), out)
+                }
+                ControlField::U {
+                    kind: UnnumberedKind::Sabme,
+                    ..
+                } if ctx.version_override == VersionOverride::ForceV20 => {
+                    let (next, out) = s.refuse_sabme(ctx, &frame);
+                    (Link::Disconnected(next), out)
                 }
                 ControlField::U {
                     kind: UnnumberedKind::Sabme,
