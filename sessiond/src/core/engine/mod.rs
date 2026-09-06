@@ -31,20 +31,122 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use tokio::sync::{mpsc, watch};
+use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use usession::sessions_client::SessionsClient;
-use usession::{Ax25Datagram, Outbound, PortsRequest, SendMsgRequest, outbound, send_msg_request};
+use usession::{
+    Advertisement, Alias, Ax25Datagram, Ax25Listen, CloseListenerRequest, Established, Inbound,
+    ListenRequest, NetromListen, Outbound, PortsRequest, SendMsgRequest, Take, inbound,
+    listen_request, outbound, send_msg_request,
+};
 
-use crate::core::session;
+use crate::core::session::{self, Destinations};
 use crate::core::transport::{ConnectError, Connector, Route};
 use crate::protocol::transport::Adapter;
-use crate::types::{port, station};
+use crate::types::{netrom, port, station};
 
 /// How long to wait before the first attempt to attach again.
 const FIRST_RETRY: Duration = Duration::from_millis(100);
 
 /// The longest wait between attempts to attach.
 const LONGEST_RETRY: Duration = Duration::from_secs(30);
+
+/// How many accepts to keep outstanding on each listener.
+///
+/// More than one, so a caller does not wait for usrv to notice that
+/// the last accept was taken; few, because the engine's own backlog
+/// is what holds callers and each of these is a stream of its own.
+const OUTSTANDING_ACCEPTS: usize = 4;
+
+// ── Where the station answers ────────────────────────────────────
+
+/// Where the station answers callers.
+///
+/// The engine holds a listener for each of these on usrv's behalf.
+/// Built from the station's identity and the services it configures,
+/// because usrv holds the service configuration and so is the half
+/// that says what to listen for.
+#[derive(Debug, Clone)]
+pub struct Listeners {
+    /// The callsigns to answer on over AX.25.
+    ax25: BTreeSet<station::Id>,
+    /// Where to answer NET/ROM circuits.
+    netrom: Netrom,
+}
+
+/// The NET/ROM listener: what it answers on, and what it advertises
+/// as reaching it.
+#[derive(Debug, Clone)]
+struct Netrom {
+    /// The callsign NET/ROM circuits are addressed to.
+    station: station::Id,
+    /// The aliases advertised as reaching it, each with its quality.
+    advertise: Vec<(netrom::Alias, netrom::routing::Quality)>,
+}
+
+impl Listeners {
+    /// Where a station with this identity and these destinations
+    /// answers callers.
+    ///
+    /// The node's own callsign is always among them: a callsign no
+    /// service claims reaches the node, so the station must answer
+    /// its own.  `netrom_id` is the callsign NET/ROM circuits are
+    /// addressed to, which is the node's own unless configured
+    /// otherwise.
+    pub fn new(
+        node_id: &station::Id,
+        netrom_id: Option<&station::Id>,
+        destinations: &Destinations,
+    ) -> Self {
+        let mut ax25: BTreeSet<station::Id> = destinations.callsigns().cloned().collect();
+        ax25.insert(node_id.clone());
+        let netrom = Netrom {
+            station: netrom_id.unwrap_or(node_id).clone(),
+            advertise: destinations
+                .advertised()
+                .map(|(alias, quality)| (alias.clone(), quality))
+                .collect(),
+        };
+        Self { ax25, netrom }
+    }
+
+    /// The listeners to ask the engine for, in a settled order.
+    ///
+    /// No listener names a port: the station answers a caller on
+    /// whichever of the engine's ports it arrives on.  Neither names
+    /// a backlog, so the engine's own is what holds callers.
+    fn requests(&self) -> Vec<ListenRequest> {
+        let mut requests: Vec<ListenRequest> = self
+            .ax25
+            .iter()
+            .map(|id| ListenRequest {
+                listen: Some(listen_request::Listen::Ax25(Ax25Listen {
+                    station: Some(id.into()),
+                    ports: Vec::new(),
+                })),
+                backlog: None,
+            })
+            .collect();
+        requests.push(ListenRequest {
+            listen: Some(listen_request::Listen::Netrom(NetromListen {
+                station: Some((&self.netrom.station).into()),
+                advertise: self
+                    .netrom
+                    .advertise
+                    .iter()
+                    .map(|(alias, quality)| Advertisement {
+                        alias: Some(Alias { alias: alias.as_str().to_owned() }),
+                        quality: u32::from(quality.get()),
+                    })
+                    .collect(),
+            })),
+            backlog: None,
+        });
+        requests
+    }
+}
+
+// ── The attachment ───────────────────────────────────────────────
 
 /// The protocol engine, reached over the session interface.
 ///
@@ -66,12 +168,12 @@ impl Attached {
     /// channel is lazy and the attachment is a task, so this succeeds
     /// while the engine is still starting and keeps trying if it goes
     /// away.
-    pub fn attach(address: &str) -> Result<Self, tonic::transport::Error> {
+    pub fn attach(address: &str, listeners: Listeners) -> Result<Self, tonic::transport::Error> {
         let channel = tonic::transport::Endpoint::from_shared(address.to_owned())?.connect_lazy();
         let sessions = SessionsClient::new(channel);
         let ports = Arc::new(RwLock::new(BTreeSet::new()));
         let (router, waiting) = watch::channel(None);
-        tokio::spawn(run(sessions.clone(), ports.clone(), waiting));
+        tokio::spawn(run(sessions.clone(), listeners, ports.clone(), waiting));
         Ok(Self { sessions, ports, router })
     }
 
@@ -147,15 +249,16 @@ impl Connector for Attached {
 ///
 /// Losing the connection loses the engine's listeners with it, so
 /// each attachment starts over rather than resuming: read the ports,
-/// then register the listeners and answer them.
+/// then register the listeners and answer what they accept.
 async fn run(
     sessions: SessionsClient<tonic::transport::Channel>,
+    listeners: Listeners,
     ports: Arc<RwLock<BTreeSet<port::Num>>>,
     mut router: watch::Receiver<Option<Arc<dyn session::Router>>>,
 ) {
     let mut backoff = Backoff::new(FIRST_RETRY, LONGEST_RETRY);
     loop {
-        match attach(sessions.clone(), &ports, &mut router).await {
+        match attach(sessions.clone(), &listeners, &ports, &mut router).await {
             Ok(()) => backoff.reset(),
             Err(status) => log::warn!("the protocol engine is out of reach: {}", status.message()),
         }
@@ -164,8 +267,14 @@ async fn run(
 }
 
 /// One attachment: what usrv does with the engine while it is there.
+///
+/// Returns when the attachment is over, having closed whatever
+/// listeners it opened.  Closing them is what keeps a failure that
+/// was only one stream's from leaving listeners behind in an engine
+/// that is still there.
 async fn attach(
     mut sessions: SessionsClient<tonic::transport::Channel>,
+    listeners: &Listeners,
     ports: &RwLock<BTreeSet<port::Num>>,
     router: &mut watch::Receiver<Option<Arc<dyn session::Router>>>,
 ) -> Result<(), Box<tonic::Status>> {
@@ -174,10 +283,105 @@ async fn attach(
     log::info!("the protocol engine offers {} port(s)", offered.len());
     *ports.write().unwrap_or_else(std::sync::PoisonError::into_inner) = offered;
 
-    // Nothing else to hold until there is somewhere to send an
-    // incoming circuit; usrv-h6i.6.4 registers the listeners here.
-    let _ = router.changed().await;
-    Ok(())
+    // Nothing may be accepted before there is somewhere to send it.
+    let router = loop {
+        if let Some(router) = router.borrow_and_update().clone() {
+            break router;
+        }
+        if router.changed().await.is_err() {
+            return Ok(());
+        }
+    };
+
+    let mut registered = Vec::new();
+    let outcome = answer(&mut sessions, listeners, &router, &mut registered).await;
+    for listener in registered {
+        let _ = sessions.close_listener(CloseListenerRequest { listener }).await;
+    }
+    outcome
+}
+
+/// Register every listener and answer the circuits they accept.
+///
+/// Each listener keeps [`OUTSTANDING_ACCEPTS`] accepts waiting on it,
+/// and each is replaced as it is taken, so a caller never waits for
+/// usrv to come back round.
+async fn answer(
+    sessions: &mut SessionsClient<tonic::transport::Channel>,
+    listeners: &Listeners,
+    router: &Arc<dyn session::Router>,
+    registered: &mut Vec<u64>,
+) -> Result<(), Box<tonic::Status>> {
+    let mut accepts = JoinSet::new();
+    for request in listeners.requests() {
+        let listener = sessions.listen(request).await.map_err(Box::new)?.into_inner().listener;
+        registered.push(listener);
+        for _ in 0..OUTSTANDING_ACCEPTS {
+            accepts.spawn(take(sessions.clone(), listener));
+        }
+    }
+    log::info!("the protocol engine holds {} listener(s) for this station", registered.len());
+
+    while let Some(joined) = accepts.join_next().await {
+        match joined {
+            Ok(Ok((listener, established, circuit))) => {
+                accepts.spawn(take(sessions.clone(), listener));
+                arrived(router, &established, circuit);
+            }
+            Ok(Err(refused)) => {
+                return Err(Box::new(tonic::Status::unavailable(refused.to_string())));
+            }
+            // A panic in an accept is a bug, not a lost engine, but
+            // the attachment cannot go on a listener short either.
+            Err(panicked) => {
+                return Err(Box::new(tonic::Status::internal(panicked.to_string())));
+            }
+        }
+    }
+
+    // Every accept is replaced as it is taken and there is always at
+    // least the NET/ROM listener, so the set only empties if that
+    // stopped being true.
+    Err(Box::new(tonic::Status::internal("the attachment ran out of accepts")))
+}
+
+/// Take the next circuit a listener answers.
+async fn take(
+    mut sessions: SessionsClient<tonic::transport::Channel>,
+    listener: u64,
+) -> Result<(u64, Established, circuit::Circuit), ConnectError> {
+    let (tx, rx) = mpsc::channel(circuit::QUEUE);
+    let closed = CancellationToken::new();
+    let first = Inbound { message: Some(inbound::Message::Take(Take { listener })) };
+    let mut stream = sessions
+        .accept(circuit::requests(first, rx, closed.clone()))
+        .await
+        .map_err(|status| ConnectError::Failed(status.message().to_owned()))?
+        .into_inner();
+    let established = circuit::opened(&mut stream).await?;
+    Ok((listener, established, circuit::Circuit::new(tx, stream, closed)))
+}
+
+/// Hand an accepted circuit to the router.
+///
+/// A circuit usrv cannot name is ended rather than answered: the
+/// caller gets a disconnect instead of a session that has nobody to
+/// address.
+fn arrived(
+    router: &Arc<dyn session::Router>,
+    established: &Established,
+    circuit: circuit::Circuit,
+) {
+    match session::Info::try_from(established) {
+        Ok(info) => {
+            log::info!("{} called {}", info.remote, info.local);
+            router.route(info, Arc::new(circuit));
+        }
+        Err(e) => {
+            log::warn!("a circuit the engine accepted cannot be answered: {e}");
+            circuit.disconnect();
+        }
+    }
 }
 
 /// The wait before attaching again, doubling until it is long enough.

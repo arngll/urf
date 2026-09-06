@@ -8,7 +8,9 @@
 //! everything it heard, so these tests say what the client puts on
 //! the wire and what it does with the answers, without needing ukza.
 
+use std::collections::VecDeque;
 use std::pin::Pin;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures_util::Stream;
@@ -16,13 +18,15 @@ use tokio::sync::Notify;
 use tonic::{Request, Response, Status};
 use usession::sessions_server::{Sessions, SessionsServer};
 use usession::{
-    Address, Ax25Endpoint, Close, CloseListenerReply, CloseListenerRequest, CloseReason,
-    Established, Event, Failed, FailureReason, FromEngine, Inbound, ListenReply, ListenRequest,
-    MonitorRequest, Port, PortsReply, Protocol, RecvMsgRequest, RoutesReply, RoutesRequest,
-    SendMsgReply, Station, StatusReply, StatusRequest, endpoint, from_engine, inbound,
+    Address, Ax25Endpoint, Close, CloseListenerReply, CloseReason, Event, Failed, FailureReason,
+    FromEngine, ListenReply, MonitorRequest, Port, PortsReply, Protocol, RecvMsgRequest,
+    RoutesReply, RoutesRequest, SendMsgReply, Station, StatusReply, StatusRequest, endpoint,
+    from_engine,
 };
 
 use super::*;
+use crate::core::session::{Info, Kind, Router};
+use crate::types::config::services::{Address as ServiceAddress, MailProtocols, ServicesConfig};
 
 /// What the engine greets a caller with, so a test can tell the
 /// engine's bytes from its own.
@@ -43,7 +47,7 @@ enum Answer {
 }
 
 /// What the engine heard from the client.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Heard {
     /// It asked which ports the engine offers.
     AskedForPorts,
@@ -65,6 +69,8 @@ enum Heard {
 struct Double {
     /// What a `Connect` gets.
     answer: Answer,
+    /// The circuits waiting for an `Accept`, in the order given.
+    waiting: Mutex<VecDeque<Established>>,
     /// The ports the engine offers.
     ports: Vec<Port>,
     /// Everything the engine heard, for the test to assert on.
@@ -73,6 +79,9 @@ struct Double {
     listening: Arc<Notify>,
     /// The reference the next `Listen` gets.
     next_listener: AtomicU64,
+    /// How many more accepts to refuse, as an engine that has lost
+    /// the client's listeners would.
+    refusing: AtomicU64,
 }
 
 /// The engine's half of a circuit stream.
@@ -84,6 +93,7 @@ impl Double {
         let (heard, overheard) = mpsc::unbounded_channel();
         let double = Self {
             answer,
+            waiting: Mutex::new(VecDeque::new()),
             ports: ports
                 .iter()
                 .map(|p| Port { port: *p, name: format!("port{p}"), station: None })
@@ -91,8 +101,21 @@ impl Double {
             heard,
             listening: Arc::new(Notify::new()),
             next_listener: AtomicU64::new(1),
+            refusing: AtomicU64::new(0),
         };
         (Arc::new(double), overheard)
+    }
+
+    /// Queue a circuit for the next `Accept` to take.
+    fn waiting_on(self: &Arc<Self>, established: Established) -> &Arc<Self> {
+        self.waiting.lock().unwrap().push_back(established);
+        self
+    }
+
+    /// Refuse the next `count` accepts.
+    fn refusing_accepts(self: &Arc<Self>, count: u64) -> &Arc<Self> {
+        self.refusing.store(count, Ordering::Relaxed);
+        self
     }
 }
 
@@ -169,14 +192,32 @@ impl Sessions for Double {
             return Err(Status::invalid_argument("the first message must be a take"));
         };
         let _ = self.heard.send(Heard::Took(take.listener));
+        if self
+            .refusing
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            return Err(Status::unavailable("this engine has forgotten that listener"));
+        }
 
-        // Nothing is pending, so the accept waits: hold the stream
-        // open and answer nothing, which is what blocking looks like.
-        let (tx, rx) = mpsc::channel(1);
-        tokio::spawn(async move {
-            let _held = (from_client, tx);
-            std::future::pending::<()>().await;
-        });
+        let (tx, rx) = mpsc::channel(16);
+        let waiting = self.waiting.lock().unwrap().pop_front();
+        match waiting {
+            Some(established) => {
+                let _ =
+                    tx.send(Ok(engine_says(from_engine::Message::Established(established)))).await;
+                tokio::spawn(converse_inbound(from_client, tx, self.heard.clone()));
+            }
+            // Nothing is pending, so the accept waits: hold the
+            // stream open and answer nothing, which is what blocking
+            // looks like.
+            None => {
+                tokio::spawn(async move {
+                    let _held = (from_client, tx);
+                    std::future::pending::<()>().await;
+                });
+            }
+        }
         Ok(Response::new(replies(rx)))
     }
 
@@ -249,6 +290,32 @@ async fn converse(
     }
 }
 
+/// The same, for a circuit the engine accepted rather than dialled.
+async fn converse_inbound(
+    mut from_client: tonic::Streaming<Inbound>,
+    tx: mpsc::Sender<Result<FromEngine, Status>>,
+    heard: mpsc::UnboundedSender<Heard>,
+) {
+    let _ = tx.send(Ok(engine_says(from_engine::Message::Data(GREETING.to_vec())))).await;
+    while let Ok(Some(Inbound { message: Some(message) })) = from_client.message().await {
+        match message {
+            inbound::Message::Data(bytes) => {
+                let _ = heard.send(Heard::Data(Bytes::from(bytes.clone())));
+                if tx.send(Ok(engine_says(from_engine::Message::Data(bytes)))).await.is_err() {
+                    return;
+                }
+            }
+            inbound::Message::Disconnect(_) => {
+                let _ = heard.send(Heard::Disconnected);
+                let close = Close { reason: CloseReason::Normal as i32, detail: String::new() };
+                let _ = tx.send(Ok(engine_says(from_engine::Message::Close(close)))).await;
+                return;
+            }
+            inbound::Message::Take(_) => return,
+        }
+    }
+}
+
 /// Read a circuit and report what came, answering nothing.
 ///
 /// A deaf engine must not echo: the test is already holding a window
@@ -307,8 +374,9 @@ fn wire(callsign: &str, ssid: u32) -> Station {
     Station { callsign: callsign.to_owned(), ssid }
 }
 
-fn at(callsign: &str, ssid: u32) -> Address {
-    Address { address: Some(usession::address::Address::Station(wire(callsign, ssid))) }
+/// The engine's spelling of a station, SSID and all.
+fn at(callsign: &str) -> Address {
+    Address { address: Some(usession::address::Address::Station((&id(callsign)).into())) }
 }
 
 fn established(local: &str, remote: &str, on: Option<u32>) -> Established {
@@ -316,8 +384,8 @@ fn established(local: &str, remote: &str, on: Option<u32>) -> Established {
         circuit_id: 1,
         protocol: Protocol::Ax25 as i32,
         port: on,
-        remote: Some(at(remote, 0)),
-        local: Some(at(local, 0)),
+        remote: Some(at(remote)),
+        local: Some(at(local)),
     }
 }
 
@@ -328,6 +396,85 @@ fn a_call_to(dst: &str) -> Route {
         via: Vec::new(),
         src: id("N7LEM"),
     }
+}
+
+/// N7LEM, whose BBS answers at N7LEM-1 and advertises LEMBBS.
+fn destinations() -> Destinations {
+    let mut config = station::Config::default();
+    config.identity.node_id = Some(id("N7LEM"));
+    config.services = Some(ServicesConfig {
+        mail: Some(MailProtocols {
+            address: vec![
+                ServiceAddress::Ax25(id("N7LEM-1")),
+                ServiceAddress::Netrom {
+                    alias: netrom::Alias::parse("LEMBBS").expect("an alias"),
+                    quality: netrom::routing::Quality::new(200).expect("a quality"),
+                },
+            ],
+            smtp: None,
+            pop3: None,
+            nntp: None,
+            imap: None,
+            ftp: None,
+        }),
+        ..ServicesConfig::default()
+    });
+    Destinations::from_config(&config).expect("no two services at one callsign")
+}
+
+fn listeners() -> Listeners {
+    Listeners::new(&id("N7LEM"), None, &destinations())
+}
+
+/// A router that records the circuits that reached it.
+struct Recorder(mpsc::UnboundedSender<(Info, Arc<dyn Adapter>)>);
+
+impl Router for Recorder {
+    fn route(&self, info: Info, adapter: Arc<dyn Adapter>) {
+        let _ = self.0.send((info, adapter));
+    }
+}
+
+/// What the engine was asked as each attachment started: its ports,
+/// then the listeners to hold.  What happens on the circuits is
+/// ignored, so this reads as the attachments themselves.
+async fn attachments(overheard: &mut mpsc::UnboundedReceiver<Heard>, count: usize) -> Vec<Heard> {
+    let mut seen = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while seen.len() < count {
+        match tokio::time::timeout_at(deadline, overheard.recv()).await {
+            Ok(Some(heard @ (Heard::AskedForPorts | Heard::Registered(_)))) => seen.push(heard),
+            Ok(Some(_)) => continue,
+            Ok(None) | Err(_) => {
+                panic!("the engine was asked {} thing(s), not {count}", seen.len())
+            }
+        }
+    }
+    seen
+}
+
+fn on_ax25(callsign: &str, ssid: u32) -> Heard {
+    Heard::Registered(Box::new(ListenRequest {
+        listen: Some(listen_request::Listen::Ax25(Ax25Listen {
+            station: Some(wire(callsign, ssid)),
+            ports: Vec::new(),
+        })),
+        backlog: None,
+    }))
+}
+
+/// The NET/ROM listener N7LEM's configured services ask for.
+fn on_netrom() -> Heard {
+    Heard::Registered(Box::new(ListenRequest {
+        listen: Some(listen_request::Listen::Netrom(NetromListen {
+            station: Some(wire("N7LEM", 0)),
+            advertise: vec![Advertisement {
+                alias: Some(Alias { alias: "LEMBBS".to_owned() }),
+                quality: 200,
+            }],
+        })),
+        backlog: None,
+    }))
 }
 
 /// Wait for the engine to say it heard `expected`, ignoring whatever
@@ -352,7 +499,8 @@ async fn heard(overheard: &mut mpsc::UnboundedReceiver<Heard>, expected: &Heard)
 async fn a_call_that_is_answered_carries_bytes_both_ways() {
     let (double, mut overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some(1))), &[1]);
-    let engine = Attached::attach(&serve(double).await).expect("a well-formed address");
+    let engine =
+        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
 
     let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered");
 
@@ -390,7 +538,8 @@ async fn a_call_the_engine_refuses_says_why() {
         detail: "nothing heard from VK2DOT".to_owned(),
     };
     let (double, _overheard) = Double::new(Answer::Refuse(failed), &[1]);
-    let engine = Attached::attach(&serve(double).await).expect("a well-formed address");
+    let engine =
+        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
 
     assert_eq!(
         engine.connect(a_call_to("VK2DOT")).await.err(),
@@ -403,7 +552,8 @@ async fn a_reader_that_stops_reading_stops_the_writer() {
     let (double, mut overheard) =
         Double::new(Answer::Deaf(established("N7LEM", "VK2DOT", Some(1))), &[1]);
     let listening = double.listening.clone();
-    let engine = Attached::attach(&serve(double).await).expect("a well-formed address");
+    let engine =
+        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
 
     let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered");
 
@@ -440,7 +590,8 @@ async fn a_reader_that_stops_reading_stops_the_writer() {
 async fn a_datagram_goes_out_as_an_unnumbered_frame() {
     let (double, mut overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some(1))), &[1]);
-    let engine = Attached::attach(&serve(double).await).expect("a well-formed address");
+    let engine =
+        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
 
     engine
         .send_ui(
@@ -472,7 +623,8 @@ async fn a_datagram_goes_out_as_an_unnumbered_frame() {
 async fn the_ports_the_engine_offers_are_read_as_the_attachment_starts() {
     let (double, mut overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1, 3]);
-    let engine = Attached::attach(&serve(double).await).expect("a well-formed address");
+    let engine =
+        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
 
     heard(&mut overheard, &Heard::AskedForPorts).await;
 
@@ -486,4 +638,78 @@ async fn the_ports_the_engine_offers_are_read_as_the_attachment_starts() {
         engine.ports(),
         BTreeSet::from([port::Num::new(1).unwrap(), port::Num::new(3).unwrap()])
     );
+}
+
+// ── Inbound ──────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn the_station_listens_wherever_it_answers() {
+    let (double, mut overheard) =
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
+    let engine =
+        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+
+    let (arrived, _arrivals) = mpsc::unbounded_channel();
+    engine.listen(Arc::new(Recorder(arrived)));
+
+    // The attachment reads the ports, then asks for one AX.25
+    // listener on the node's own callsign and one on each a service
+    // claims, then the NET/ROM listener carrying what the station
+    // advertises as reaching it.
+    assert_eq!(
+        attachments(&mut overheard, 4).await,
+        vec![Heard::AskedForPorts, on_ax25("N7LEM", 0), on_ax25("N7LEM", 1), on_netrom()]
+    );
+}
+
+#[tokio::test]
+async fn a_caller_reaches_the_router_at_the_address_it_dialled() {
+    let (double, mut overheard) =
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1, 2]);
+    double.waiting_on(established("LEMBBS", "VK2DOT-7", Some(2)));
+    let engine =
+        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+
+    let (arrived, mut arrivals) = mpsc::unbounded_channel();
+    engine.listen(Arc::new(Recorder(arrived)));
+
+    let (info, circuit) = tokio::time::timeout(Duration::from_secs(10), arrivals.recv())
+        .await
+        .expect("a circuit reached the router")
+        .expect("the recorder is still there");
+
+    // What the caller dialled is what the router resolves a service
+    // from, and it may be an alias rather than a callsign.
+    assert_eq!(info.local, id("LEMBBS"));
+    assert_eq!(info.remote, id("VK2DOT-7"));
+    assert_eq!(info.kind, Kind::Link);
+    assert_eq!(info.port, Some(port::Num::new(2).expect("port 2")));
+
+    // The router is handed the circuit's own stream, not a copy of it.
+    assert_eq!(circuit.recv().await.unwrap(), Some(Bytes::from_static(GREETING)));
+    circuit.send(Bytes::from_static(b"B\r")).await.expect("the circuit took it");
+    heard(&mut overheard, &Heard::Data(Bytes::from_static(b"B\r"))).await;
+    assert_eq!(circuit.recv().await.unwrap(), Some(Bytes::from_static(b"B\r")));
+}
+
+#[tokio::test]
+async fn listeners_lost_with_the_connection_are_registered_again() {
+    let (double, mut overheard) =
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
+    // One refused accept is what losing the connection looks like
+    // from here: the listeners are gone and nothing usrv holds says
+    // so until it asks.
+    double.refusing_accepts(1);
+    let engine =
+        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+
+    let (arrived, _arrivals) = mpsc::unbounded_channel();
+    engine.listen(Arc::new(Recorder(arrived)));
+
+    // The attachment starts over rather than retrying the one accept:
+    // it reads the ports again and asks for every listener again,
+    // because losing the connection loses them all.
+    let expected =
+        vec![Heard::AskedForPorts, on_ax25("N7LEM", 0), on_ax25("N7LEM", 1), on_netrom()];
+    assert_eq!(attachments(&mut overheard, 8).await, [expected.clone(), expected].concat());
 }

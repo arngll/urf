@@ -174,6 +174,17 @@ impl Destinations {
     pub fn advertised(&self) -> impl Iterator<Item = (&netrom::Alias, netrom::routing::Quality)> {
         self.advertised.iter().map(|(alias, quality, _)| (alias, *quality))
     }
+
+    /// The callsigns a service claims.
+    ///
+    /// The engine is told to listen on each of them, since a caller
+    /// reaching one is a session this station runs.  The node's own
+    /// callsign is not among them: no service claims it, and
+    /// [`service_for`](Self::service_for) answers the node for
+    /// anything unclaimed.
+    pub fn callsigns(&self) -> impl Iterator<Item = &station::Id> {
+        self.by_callsign.keys()
+    }
 }
 
 /// How a service is named in a conflict report.

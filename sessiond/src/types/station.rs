@@ -169,7 +169,7 @@ impl fmt::Display for Ssid {
 /// assert_eq!(id.ssid(), Ssid::S5);
 /// assert_eq!(id.to_string(), "VK2DOT-5");
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Id {
     call: Callsign,
     ssid: Ssid,
