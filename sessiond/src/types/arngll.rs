@@ -60,15 +60,60 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_address_is_the_callsign_alphabet_with_slash_and_dash() {
+    fn the_alphabet_is_arnce_less_its_padding_and_escape() {
+        for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/-".chars() {
+            assert_eq!(Address::parse(&c.to_string()).unwrap().as_str(), c.to_string());
+        }
+        assert_eq!(Address::parse("^"), Err(Error::BadChar('^')));
+        assert_eq!(Address::parse("N7LEM^"), Err(Error::BadChar('^')));
+        assert_eq!(Address::parse("N7LEM\0"), Err(Error::BadChar('\0')));
+        assert_eq!(Address::parse("N7LEM.1"), Err(Error::BadChar('.')));
+        assert_eq!(Address::parse("N7 LEM"), Err(Error::BadChar(' ')));
+    }
+
+    #[test]
+    fn lowercase_folds_to_uppercase() {
         assert_eq!(Address::parse("n7lem/1").unwrap().as_str(), "N7LEM/1");
         assert_eq!(Address::parse(" VK2DOT-7 ").unwrap().to_string(), "VK2DOT-7");
-        assert_eq!(Address::parse("").unwrap_err(), Error::Empty);
-        assert_eq!(Address::parse("N7LEM.1").unwrap_err(), Error::BadChar('.'));
-        assert_eq!(
-            Address::parse("ABCDEFGHIJKLM").unwrap_err(),
-            Error::TooLong("ABCDEFGHIJKLM".to_owned())
-        );
+        assert_eq!(Address::parse("0123456789/-").unwrap().as_str(), "0123456789/-");
+    }
+
+    #[test]
+    fn an_empty_address_is_refused() {
+        assert_eq!(Address::parse(""), Err(Error::Empty));
+        assert_eq!(Address::parse("   "), Err(Error::Empty));
+    }
+
+    #[test]
+    fn twelve_characters_fit_and_thirteen_do_not() {
         assert_eq!(Address::parse("ABCDEFGHIJKL").unwrap().as_str(), "ABCDEFGHIJKL");
+        assert_eq!(
+            Address::parse("ABCDEFGHIJKLM"),
+            Err(Error::TooLong("ABCDEFGHIJKLM".to_owned()))
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn a_character_outside_the_alphabet_is_reported_whatever_the_length() {
+        assert_eq!(Address::parse("ABCDEFGHIJK\u{e9}"), Err(Error::BadChar('\u{e9}')));
+        assert_eq!(Address::parse("ABCDEFGHIJKLM^"), Err(Error::BadChar('^')));
+    }
+
+    mod proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn every_string_of_the_alphabet_up_to_twelve_is_an_address(
+                short in "[A-Za-z0-9/-]{1,12}",
+                long in "[A-Za-z0-9/-]{13,24}",
+            ) {
+                let address = Address::parse(&short).unwrap();
+                prop_assert_eq!(address.as_str(), short.to_ascii_uppercase());
+                prop_assert_eq!(Address::parse(&long), Err(Error::TooLong(long.to_ascii_uppercase())));
+            }
+        }
     }
 }
