@@ -7,7 +7,7 @@
 //! Resolves case-insensitive abbreviated command keywords into unambiguous
 //! [`Token`] variants.  Priority attributes ensure that overlapping prefixes
 //! (e.g. PORTS vs PORTVAL, MH* family) are disambiguated at lex time rather
-//! than in the parser.  Value tokens (`Ident`, `Number`, `Comma`) carry
+//! than in the parser.  Value tokens (`Ident`, `Number`, `Comma`) pass
 //! through to the parser for argument extraction.
 //!
 //! The single entry point is [`lex`], which tokenises a full command line.

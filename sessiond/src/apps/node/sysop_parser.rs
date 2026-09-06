@@ -8,7 +8,7 @@
 //! Only pushed onto the command stack after PASSWORD authentication
 //! succeeds — sysop privilege is structural, not a flag check.
 //!
-//! Carries only commands that act on session-server state: monitor
+//! Has only the commands that act on session-server state: monitor
 //! capture, mail housekeeping, forwarding statistics, and connect
 //! text.  Engine administration (ports, routes, links, TNC
 //! parameters) returns with the protocol engine's gRPC surface;

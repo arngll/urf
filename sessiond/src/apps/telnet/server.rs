@@ -137,7 +137,7 @@ pub async fn start_telnet_server(
 
 /// Handle a single telnet connection from accept to close.
 ///
-/// The argument bundle mirrors what every session-carrying transport
+/// The argument bundle mirrors what every transport that runs sessions
 /// threads through; phases 2–3 of the session-daemon split dissolve
 /// it (usrv-h6i).
 #[allow(clippy::too_many_arguments)]

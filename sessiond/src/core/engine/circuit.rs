@@ -5,8 +5,8 @@
 //!
 //! Design: [session-interface](/docs/design/session-interface.md)
 //!
-//! A circuit is a stream of its own, carrying that circuit's data and
-//! nothing else, and each stream carries its own flow-control window.
+//! A circuit is a stream of its own, for that circuit's data and
+//! nothing else, and each stream has its own flow-control window.
 //! [`Circuit`] holds that stream directly: `recv` reads the
 //! `tonic::Streaming` where the session reads, and `send` puts bytes
 //! on a bounded channel that *is* the request stream.  No task drains
@@ -41,7 +41,7 @@ pub(crate) const QUEUE: usize = 4;
 
 /// What the client sends on a circuit stream once it is open.
 ///
-/// `Connect` and `Accept` carry different first messages — an
+/// `Connect` and `Accept` open with different first messages — an
 /// endpoint and a take — but from then they are the same circuit, so
 /// the data and the disconnect are the same shape in each.
 pub(crate) trait FromClient: Send + 'static {
@@ -75,8 +75,8 @@ impl FromClient for Inbound {
 enum Phase<M> {
     /// The message that asks for the circuit has not been sent.
     Opening(M),
-    /// The circuit is carrying data.
-    Carrying,
+    /// The circuit is open for data.
+    Open,
     /// The disconnect has been sent; nothing follows it.
     Done,
 }
@@ -96,15 +96,15 @@ pub(crate) fn requests<M: FromClient>(
         (Phase::Opening(first), rx, closed),
         |(phase, mut rx, closed)| async move {
             match phase {
-                Phase::Opening(first) => Some((first, (Phase::Carrying, rx, closed))),
-                Phase::Carrying => {
+                Phase::Opening(first) => Some((first, (Phase::Open, rx, closed))),
+                Phase::Open => {
                     // Both arms are cancel-safe, so nothing sent is lost.
                     let next = tokio::select! {
                         () = closed.cancelled() => None,
                         data = rx.recv() => data,
                     };
                     match next {
-                        Some(data) => Some((M::data(data), (Phase::Carrying, rx, closed))),
+                        Some(data) => Some((M::data(data), (Phase::Open, rx, closed))),
                         None => Some((M::disconnect(), (Phase::Done, rx, closed))),
                     }
                 }
@@ -137,7 +137,7 @@ pub(crate) async fn opened(
     }
 }
 
-/// One circuit the engine carries, as the session sees it.
+/// One circuit in the engine, as the session sees it.
 pub(crate) struct Circuit {
     /// Bytes on their way to the engine, ahead of its window.
     tx: mpsc::Sender<Bytes>,

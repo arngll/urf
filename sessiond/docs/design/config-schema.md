@@ -58,7 +58,7 @@ drift-guarded by tests:
 
 DECISION (owner): hand-written-with-drift-tests as above, or
 generated?  Generation would require restructuring the parser
-macros to carry descriptions; the drift tests give the same
+macros to hold descriptions; the drift tests give the same
 no-rot guarantee for much less machinery, so hand-written is the
 recommendation.
 
@@ -94,9 +94,9 @@ parsing rejects it honestly.
 ## What shipped (2026-09-03, usrv-1ny.1)
 
 **The schema is data.**  `src/config/schema.rs` declares every
-section and, for each key, what it carries: a value, a value with an
-optional block, a block, repeated blocks, dash items carrying values,
-dash items carrying blocks, or free-form keys.  `schema::validate` walks
+section and, for each key, what it takes: a value, a value with an
+optional block, a block, repeated blocks, dash items with values,
+dash items with blocks, or free-form keys.  `schema::validate` walks
 a parsed document against that declaration at the
 `parse_kdl_station_config` boundary, before the parser builds
 anything.
@@ -159,7 +159,7 @@ Raised against the schema once it made the whole config surface
 visible in one place.  Each is a change to the configuration model
 rather than to validation, so each is filed rather than folded in:
 
-* The `identity` section carries the BBS and chat callsigns,
+* The `identity` section holds the BBS and chat callsigns,
   aliases and qualities.  They belong to those services
   (usrv-18m).
 * `beacons` is a flat set of `*_msg`/`*_interval` pairs where KDL

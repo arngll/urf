@@ -6,8 +6,8 @@
 //! Design: [services-config](/docs/design/services-config.md)
 //!
 //! Every service declares where it is reachable.  Internet services
-//! (telnet, ssh, http, etc.) carry [`TcpBinding`] entries directly.
-//! Radio-reachable services (spawn, agw) carry [`Address`] entries
+//! (telnet, ssh, http, etc.) hold [`TcpBinding`] entries directly.
+//! Radio-reachable services (spawn, agw) hold [`Address`] entries
 //! which can be TCP, AX.25, or NET/ROM.
 
 use std::ffi::OsString;
@@ -60,7 +60,7 @@ impl TcpBinding {
 
 /// Per-binding TLS configuration.
 ///
-/// Each TCP binding can carry its own certificate and key, replacing
+/// Each TCP binding can have its own certificate and key, replacing
 /// the global `TlsConfig`.
 ///
 /// ```

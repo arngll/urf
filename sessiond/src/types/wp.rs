@@ -106,7 +106,7 @@ impl Record {
     }
 }
 
-/// Information carried in a WP update (partial — only non-None fields applied).
+/// Information in a WP update (partial — only non-None fields applied).
 #[derive(Debug, Clone, Default)]
 pub struct UpdateInfo {
     pub name: Option<String>,

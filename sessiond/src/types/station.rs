@@ -159,7 +159,7 @@ impl fmt::Display for Ssid {
 
 /// A station's logical identity: a validated callsign paired with an SSID.
 ///
-/// Unlike the wire encoding, this type carries no wire-level metadata (extension
+/// Unlike the wire encoding, this type holds no wire-level metadata (extension
 /// bit, command/response bit, H-bit).  `PartialEq` compares identity only.
 ///
 /// ```

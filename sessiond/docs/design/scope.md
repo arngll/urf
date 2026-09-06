@@ -31,7 +31,7 @@ ordered with the data — an out-of-band control channel has buffering
 and ordering hazards this avoids.
 
 Both connected-mode AX.25 links (numbered I-frames) and NET/ROM
-circuits present as peer sessions carrying the same primitives.  The
+circuits present as peer sessions with the same primitives.  The
 mixed-mode session semantics worked out in ubpq's connected-loop
 rewrite — what happens when a user sends a text frame to an existing
 NET/ROM session, L2-RNR and head-of-line behavior, the queue-free
@@ -92,7 +92,7 @@ against LinBPQ, and rule per command with a bias toward convention.
   Unix domain socket raw, or a fresh PTY.  Details in
   [session-daemon.md](session-daemon.md).
 * **Naming** (owner, 2026-09-02): the session daemon is `usrv`; the
-  programs that plug into it carry their own names (the node/BBS/
+  programs that plug into it have their own names (the node/BBS/
   mail application is `noded`; convers is convers).
 
 ## Porting caution

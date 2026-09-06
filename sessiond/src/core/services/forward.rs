@@ -180,7 +180,7 @@ impl ForwardHandle {
 /// Returned when the command channel to the forward task is closed,
 /// either because the task panicked or was shut down. For
 /// [`ForwardHandle::receive_message`], the [`Rejected`](ForwardError::Rejected)
-/// variant carries the application-level reason from the task.
+/// variant holds the application-level reason from the task.
 #[derive(Debug, Clone)]
 pub enum ForwardError {
     /// The forward task has shut down and is unreachable.

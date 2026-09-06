@@ -76,7 +76,7 @@ impl std::error::Error for ReadError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Endpoint {
     /// A connected-mode AX.25 link on one port, optionally
-    /// digipeated.  `src` is the address the frames carry as their
+    /// digipeated.  `src` is the address the frames name as their
     /// source — the node's callsign, or a service's own.
     Ax25 {
         /// The engine channel to transmit on.
@@ -90,7 +90,7 @@ pub enum Endpoint {
     },
     /// A NET/ROM circuit.  The engine routes it, by NET/ROM or
     /// INP3, so no port is named.  `user` is the operator the
-    /// circuit is opened for, which NET/ROM carries to the far end
+    /// circuit is opened for, which NET/ROM delivers to the far end
     /// so the answering node knows who is calling.
     Netrom {
         /// The node being called.

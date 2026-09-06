@@ -27,7 +27,7 @@ Supporting terms:
   run and its attachment parameters.
 * **attachment** — how a spawned program receives its session's
   input and output: a PTY (with or without signal handling), or a
-  Unix domain socket carrying standard input, output, and error;
+  Unix domain socket for standard input, output, and error;
   in either case with or without usrv's TTY layer.
 * **TTY layer** — the line discipline implemented inside usrv
   (`apps/tty.rs`): echo, line editing, cooked/raw switching.
@@ -159,7 +159,7 @@ same door the web terminal uses.
 **Monitor stays put, then moves source** (owner: right, lower
 priority).  Distribution (`monitor_tx`, ring buffer, node MONITOR
 command, HTTP page, MQTT) stays application-side now.  When ukza's
-interface carries heard-station/monitor events (ukza-7fy), the
+interface reports heard-station/monitor events (ukza-7fy), the
 daemon becomes the source and the application subscribes like any
 consumer.  Done 2026-09-06: the attachment
 (`core::engine::Attached`) subscribes to the interface's `Monitor`
@@ -171,7 +171,7 @@ from the monitor rather than from a link layer usrv no longer has.
 **TTY discipline is per-service attachment configuration** (owner,
 review rounds 1 and 3).  Session creation for a service is
 parameterized on two axes: the transport — a PTY (with or without
-signal handling) or a Unix domain socket carrying standard input,
+signal handling) or a Unix domain socket for standard input,
 output, and error — and whether usrv's TTY layer sits in front of
 it.  `tty.rs` implements that layer; a PTY master or a socket is
 just another `NetworkHandle`.  The attachment parameters live in
@@ -302,7 +302,7 @@ aliases and qualities sat in `identity` where nothing read them, and
 incoming session went to the node prompt.
 
 Every service now declares where it answers, uniformly — `mail`,
-`chat` and `spawn` all carry `address` blocks.  The eight
+`chat` and `spawn` all have `address` blocks.  The eight
 `identity.bbs_*`/`chat_*` fields are gone, as is the legacy
 `application` block that wrote them.  `core::session::Destinations`
 reads the services into a table of who answers where, and

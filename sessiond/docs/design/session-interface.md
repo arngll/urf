@@ -39,7 +39,7 @@ once, for both.
 * **route** — how ukza reaches an address.  Routes are ukza's: it
   learns them, ages them, and chooses among them, and they change
   under it.  usrv names an address, never a route.
-* **datagram** — a frame carried outside any circuit: an AX.25 UI
+* **datagram** — a frame sent outside any circuit: an AX.25 UI
   frame, an ARNGLL message.  APRS and beacons are datagrams.
 * **port** — one of ukza's radio channels.  ukza owns port identity;
   usrv names ports only as ukza reports them.
@@ -51,8 +51,8 @@ listeners, and creates outbound circuits by calling ukza.  It holds
 the service configuration, so it is the half that says what to
 listen for.
 
-Each circuit is a stream of its own, carrying that circuit's data
-and nothing else.
+Each circuit is a stream of its own, for that circuit's data and
+nothing else.
 
 Each circuit needs its own flow-control window: a reader that stops
 reading must stop the writer, which is what
@@ -102,7 +102,7 @@ may be outstanding on one listener.
 Accept and Connect are separate calls because one is inbound and the
 other outbound.  What they yield is the same.
 
-**`SendMsg`** and **`RecvMsg`** carry datagrams.  Both name a
+**`SendMsg`** and **`RecvMsg`** move datagrams.  Both name a
 protocol, because more than one has them: AX.25 UI frames and ARNGLL
 messages at least.
 
@@ -111,7 +111,7 @@ messages at least.
 **`Monitor`** reports what the station hears rather than what it
 converses with — stations heard and frames passing — filtered by
 port, by protocol, and by station, so a monitor of one frequency
-does not carry every frame the station sees.
+does not report every frame the station sees.
 
 **`Routes`** reads ukza's routing tables for the node's NODES and
 ROUTES commands.
@@ -166,9 +166,9 @@ how to reach the address, and its choice changes as the network
 does.
 
 * **AX.25** — the station called, the source address its frames
-  carry, optionally a digipeater path, and optionally a port.
+  name, optionally a digipeater path, and optionally a port.
 * **NET/ROM** — the node called, and the operator the circuit is
-  opened for, which the protocol carries to the far end so the
+  opened for, which the protocol delivers to the far end so the
   answering node knows who is calling.
 * **INP3** — the same, where routing is INP3's.
 * **ROSE** — an X.121 address, and the operator the call is for.
@@ -187,10 +187,10 @@ report it, and the operator acts on the difference.
 
 Circuit data is opaque bytes.  ukza demultiplexes by PID before it
 reaches usrv: a NET/ROM frame on a link belongs to a circuit, and
-that circuit is its own stream.  One AX.25 link therefore carries a
+that circuit is its own stream.  One AX.25 link therefore has on it a
 text circuit and any number of NET/ROM circuits, each separately —
-which is how a text frame arriving on a link that also carries
-circuits reaches the right place, the behaviour
+which is how a text frame arriving on a link that also has
+circuits on it reaches the right place, the behaviour
 [session-wiring.md](session-wiring.md) requires be preserved.
 
 usrv ends a circuit with `Disconnect`, which says only that it is
@@ -246,7 +246,7 @@ This document governs the proto.  Change them together.
 ## Order
 
 1. This document approved, and the proto with it.  **Done:** the
-   contract is agreed and `usession` carries it.
+   contract is agreed and `usession` holds it.
 2. ukza's prerequisites (ukza-7fy.1): the session-facing half of its
    link machinery — session requests reaching the link thread,
    constructing connect and data requests, draining received data,
@@ -259,7 +259,7 @@ This document governs the proto.  Change them together.
    `Unattached` does not retire: it is what a station with no engine
    configured runs on, and the local services work there.  Every
    call the interface offers has a consumer: `Listen`, `Accept` and
-   `Connect` carry the sessions; `SendMsg` and `RecvMsg` carry APRS;
+   `Connect` are the sessions; `SendMsg` and `RecvMsg` move APRS;
    `Ports`, `Routes` and `Status` answer PORTS, NODES, ROUTES and
    LINKS; `Monitor` is the source of the monitor and of MHEARD.
    `noded/tests/ukza.rs` proves a call through a live ukza.
@@ -273,7 +273,7 @@ this design — it names an address, not a route.  It is
 circuit is opened to, and converts to the wire `Endpoint` the way
 `station::Id` converts to `Station`.
 
-## What the client does not carry
+## What the client does not do
 
 Written down from building it, so the next reader does not rediscover
 them:
@@ -284,8 +284,8 @@ them:
   over ROSE and ARNGLL, since no service addresses either.  An ARNGLL
   caller whose HAM-64 address is a callsign gets a session as that
   callsign.  A ROSE caller is an X.121 number, and `Established` does
-  not carry the operator behind the call the way `RoseEndpoint`
-  carries it on the way out, so the router declines the circuit
+  not report the operator behind the call the way `RoseEndpoint`
+  names it on the way out, so the router declines the circuit
   rather than run a session under a name that is not theirs.  Giving
   it one needs the interface to report the calling operator on an
   accepted ROSE circuit, which is a change to the proto and to this
@@ -299,7 +299,7 @@ them:
   station at the prompt and in INFO, and nothing else; a caller who
   types `C LEMHUB` at a neighbouring node reaches the station because
   ukza advertised it.  A service's alias is a different matter: a
-  NET/ROM connect request carries a callsign, not an alias, so an
+  NET/ROM connect request names a callsign, not an alias, so an
   alias advertised as reaching the node's own callsign arrives as a
   circuit to that callsign and the engine cannot report the alias as
   what was called.  LinBPQ pairs each application alias with the

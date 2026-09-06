@@ -6,7 +6,7 @@
 //! Design: [config-schema](/docs/design/config-schema.md)
 //!
 //! Every section of the configuration file declares the keys it
-//! accepts and what each one carries — a value, a block, repeated
+//! accepts and what each one takes — a value, a block, repeated
 //! blocks, or dash-separated items.  [`validate`] walks a parsed
 //! document against that declaration and reports what does not fit:
 //! a key no section accepts, a block after a key that takes a value,
@@ -28,7 +28,7 @@ use crate::config::ConfigError;
 
 // ── Key types ────────────────────────────────────────────────────
 
-/// What a key carries.
+/// What a key takes.
 ///
 /// This is the key's structure — a value, a block, a list — not the
 /// type of the value itself, which nothing yet checks (usrv-1ny.5).
@@ -45,11 +45,11 @@ pub enum Type {
     Block(&'static Section),
     /// A block that may repeat: `spawn "A" { … }` `spawn "B" { … }`.
     Blocks(&'static Section),
-    /// Dash items carrying values: `sysop_calls { - "N7LEM" }`.
+    /// Dash items with values: `sysop_calls { - "N7LEM" }`.
     ValueItems,
-    /// Dash items carrying blocks: `ltfrom { - { call "N7LEM"; days 30 } }`.
+    /// Dash items with blocks: `ltfrom { - { call "N7LEM"; days 30 } }`.
     BlockItems(&'static Section),
-    /// Any key, each carrying a value.
+    /// Any key, each with a value.
     FreeForm,
 }
 
@@ -81,11 +81,11 @@ static DURATION: Section =
 static TLS_INLINE: Section =
     Section { name: "tls", keys: &[("cert", Type::Value), ("key", Type::Value)] };
 
-/// One `tcp "host" port` binding, which may carry a TLS pair.
+/// One `tcp "host" port` binding, which may have a TLS pair.
 static TCP_BINDING: Section = Section { name: "tcp", keys: &[("tls", Type::Block(&TLS_INLINE))] };
 
 /// The keys every listening service accepts.  A `tcp` binding
-/// carries its host and port as arguments; its block is optional.
+/// takes its host and port as arguments; its block is optional.
 const BINDING_KEYS: [(&str, Type); 2] =
     [("port", Type::Value), ("tcp", Type::ValueOrBlock(&TCP_BINDING))];
 

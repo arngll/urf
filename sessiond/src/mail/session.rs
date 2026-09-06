@@ -76,7 +76,7 @@ pub struct TxEntry {
 
 /// Protocol parameters negotiated during SID exchange.
 ///
-/// Created when both SIDs have been parsed, carried through
+/// Created when both SIDs have been parsed, kept through
 /// subsequent line-input phases that need the negotiated mode.
 #[derive(Debug)]
 struct SessionCtx {

@@ -275,7 +275,7 @@ pub struct FwdStatData {
     pub destinations: Vec<fwd_history::DestinationHistory>,
 }
 
-/// Wrapper for extended MHeard display, carrying display options.
+/// Wrapper for extended MHeard display, with display options.
 #[derive(Debug, Clone)]
 pub struct MheardExtDisplay {
     /// The MHeard entries to format.

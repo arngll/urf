@@ -164,7 +164,7 @@ returning the line to the session.
 
 The TTY returns `Bytes`, not `String`.  The TTY parses line
 boundaries — it does not validate character encoding.  Packet radio
-can carry arbitrary byte sequences; assuming UTF-8 at the TTY layer
+can contain arbitrary byte sequences; assuming UTF-8 at the TTY layer
 would be wrong.  Session parsers should be written in terms of
 `&[u8]`, not `&str`.
 
@@ -464,7 +464,7 @@ is suppressed.
 ## Encoding
 
 The TTY operates on bytes, not characters.  It does not assume or
-validate UTF-8 (or any other encoding).  Packet radio can carry
+validate UTF-8 (or any other encoding).  Packet radio can move
 arbitrary byte sequences; encoding validation is the session's
 responsibility, if it needs it at all.  Session parsers should be
 written in terms of `&[u8]`, not `&str`.

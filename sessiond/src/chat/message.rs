@@ -5,7 +5,7 @@
 //! Semantic chat message types for the pub/sub interface.
 //!
 //! A [`Message`] is the fundamental unit of the chat pub/sub system.
-//! It carries a [`Topic`], the originating station, and a [`MessageBody`]
+//! It has a [`Topic`], the originating station, and a [`MessageBody`]
 //! describing what happened.  The engine produces `Message` values for
 //! local delivery and history; the bridge task converts between
 //! `Message` and wire [`Frame`](crate::chat::protocol::Frame) at the IO boundary.

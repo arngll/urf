@@ -141,7 +141,7 @@ impl Double {
         self
     }
 
-    fn carrying(self: &Arc<Self>, reply: StatusReply) -> &Arc<Self> {
+    fn reporting(self: &Arc<Self>, reply: StatusReply) -> &Arc<Self> {
         *self.status.lock().unwrap() = reply;
         self
     }
@@ -840,7 +840,7 @@ async fn the_routing_tables_are_read_from_the_engine() {
 async fn the_engines_status_is_read_from_the_engine() {
     let (double, _overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
-    double.carrying(StatusReply {
+    double.reporting(StatusReply {
         listeners: vec![usession::ListenerStatus {
             listener: 1,
             protocol: Protocol::Ax25 as i32,

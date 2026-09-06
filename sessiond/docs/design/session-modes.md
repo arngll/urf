@@ -238,7 +238,7 @@ controller:
 
 ### Session State
 
-`State` remains on the session, not on modes.  It carries
+`State` remains on the session, not on modes.  It holds
 per-session metadata that persists across mode transitions:
 
 ```rust

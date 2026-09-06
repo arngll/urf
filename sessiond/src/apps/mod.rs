@@ -100,7 +100,7 @@ const CHAT_INPUT_CHANNEL_CAPACITY: usize = 32;
 /// Registers one factory per configured application: Node always
 /// (the mandatory baseline), BBS when `bbs_config` is present, Chat
 /// when the chat engine is running.  The binary hands the result to
-/// every session-carrying transport.
+/// every transport that runs sessions.
 pub fn app_modes<I: session::Io>(
     station: &StationView,
     engine: &EngineHandles,

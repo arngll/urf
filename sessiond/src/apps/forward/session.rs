@@ -284,7 +284,7 @@ async fn run_script_phase(
 ///
 /// Port/link state lives in the protocol engine; until the engine's
 /// gRPC surface exposes it, no port is ever reported busy.  ubpq's
-/// any-link-anywhere approximation was deliberately not carried over.
+/// any-link-anywhere approximation was deliberately not brought over.
 async fn check_port_interlock(_port_num: u16) -> bool {
     false
 }

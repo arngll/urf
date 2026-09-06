@@ -187,7 +187,7 @@ services {{
     );
 }
 
-/// noded rejects a config carrying daemon sections.
+/// noded rejects a config with daemon sections.
 #[test]
 fn noded_rejects_daemon_config() {
     let dir = tempfile::tempdir().unwrap();

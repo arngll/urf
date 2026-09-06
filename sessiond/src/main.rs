@@ -27,7 +27,7 @@ fn engine_state(sc: &station::Config) -> String {
     }
 }
 
-/// Error when the daemon's config carries application sections.
+/// Error when the daemon's config has application sections.
 ///
 /// Every section a binary does not consume is a configuration error,
 /// not a warning: silently ignoring it would leave the operator

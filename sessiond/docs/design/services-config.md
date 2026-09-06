@@ -152,14 +152,14 @@ services {
   makes sense on every transport.
 
   - **Internet services** (telnet, ssh, http, finger, smtp, pop3,
-    nntp) carry `tcp: Vec<TcpBinding>`.  These are TCP protocols
+    nntp) hold `tcp: Vec<TcpBinding>`.  These are TCP protocols
     that listen on sockets.  Multiple bindings are supported
     (different interfaces, ports, TLS settings).
-  - **Radio-reachable services** (spawn, agw) carry
+  - **Radio-reachable services** (spawn, agw) hold
     `address: Vec<Address>` — which includes `tcp`, `ax25`, and
     `netrom` entries.  A spawn service reachable via both radio
     and TCP is a legitimate configuration.
-  - **Built-in services** (mail, chat) carry `address` blocks too.
+  - **Built-in services** (mail, chat) have `address` blocks too.
     An earlier draft gave them none, routing them "by station
     identity" instead; that left the BBS and chat callsigns and
     aliases sitting in `identity` where nothing read them.  A
@@ -173,13 +173,13 @@ services {
 
   - `tcp <host> <port>` — host is a name, address, or `"*"` for
     any interface.  Port is a number or `/etc/services` name.
-    Resolved via `getaddrinfo` at parse time.  Optionally carries
+    Resolved via `getaddrinfo` at parse time.  Optionally has
     a `tls { ... }` child block.
   - `ax25 <callsign>` — AX.25 callsign-SSID.
   - `netrom <alias>` with `quality=N` — NET/ROM alias and quality.
 
 - **TLS is per TCP binding, not global.**  Each `tcp` entry can
-  carry its own TLS configuration.  This replaces the global
+  have its own TLS configuration.  This replaces the global
   `TlsConfig`.  A service can have both a plaintext and TLS
   binding simultaneously (e.g., HTTP on 8080 and HTTPS on 8443).
 
@@ -320,7 +320,7 @@ pub struct AgwServiceConfig {
 ## Routing
 
 `core::session::Router::route` receives `core::session::Info`, which
-carries the callsign the remote called.
+names the callsign the remote called.
 
 `core::session::Destinations` is built from the services a station
 configures: every `address` entry claims a callsign or an alias for
@@ -341,7 +341,7 @@ station cannot know which the caller wanted, so it does not start.
 A NET/ROM address also says what the engine should advertise, and
 LinBPQ says how: an application's alias is advertised with the
 application's own callsign (`APPLCALL`), because a NET/ROM connect
-request carries a callsign, not an alias — the calling node resolves
+request names a callsign, not an alias — the calling node resolves
 the alias, and what arrives is a circuit to the callsign.  So
 `Destinations::advertised` yields each alias with its quality and
 the callsign it reaches, which is the service's first `ax25`

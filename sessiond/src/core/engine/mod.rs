@@ -19,7 +19,7 @@
 //! call but starting the whole attachment again.
 //!
 //! The wire messages stay at this boundary: `address` converts them
-//! to and from usrv's parsed types, `circuit` carries one circuit's
+//! to and from usrv's parsed types, `circuit` moves one circuit's
 //! bytes, and nothing outside this module names a `usession` message.
 
 pub(crate) mod address;
@@ -247,7 +247,7 @@ impl Attached {
         Self { sessions, ports, router, _detached: detached.drop_guard() }
     }
 
-    /// Open a circuit and hand back the stream that carries it.
+    /// Open a circuit and hand back its stream.
     async fn open(&self, first: Outbound) -> Result<transport::Established, ConnectError> {
         let (tx, rx) = mpsc::channel(circuit::QUEUE);
         let closed = CancellationToken::new();
@@ -451,7 +451,7 @@ async fn answer(
                 }
             }
             // The engine declining one listener is not the attachment
-            // failing.  It carries what it carries; the station
+            // failing.  It speaks what it speaks; the station
             // registers the rest and says plainly what went
             // unanswered, rather than abandoning the engine over a
             // protocol it never claimed to have.

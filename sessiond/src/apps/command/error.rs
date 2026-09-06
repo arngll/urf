@@ -6,7 +6,7 @@
 //!
 //! Each fallible command declares a specific error type encoding exactly
 //! the failure modes that command can produce.  Infallible commands use
-//! no error type at all (their reply channel carries `T` directly).
+//! no error type at all (their reply channel returns `T` directly).
 
 use std::fmt;
 

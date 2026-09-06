@@ -201,7 +201,7 @@ async fn main() -> anyhow::Result<()> {
     });
 
     // The shared session wiring: the Maker (machinery modes) and the
-    // application mode registry — every session-carrying server
+    // application mode registry — every server that runs sessions
     // shares them.
     let started_at = jiff::Timestamp::now();
     let station = usrv::apps::session::mode::StationView {

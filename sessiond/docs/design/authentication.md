@@ -30,7 +30,7 @@ Two independent, composable axes:
    - SSH public key (Ed25519, ECDSA)
    - Future: certificates, HMAC challenge-response for radio
 
-2. **Transports** — how the auth exchange is carried
+2. **Transports** — how the auth exchange travels
    - SSH: native pubkey auth + password-channel SRP
    - Telnet: SRP challenge-response (already implemented)
    - HTTP/WebSocket: session cookie backed by SRP or password login

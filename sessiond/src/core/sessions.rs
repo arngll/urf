@@ -94,7 +94,7 @@ pub enum SessionEvent {
 /// An incoming L2/L4 connection event for AGW clients.
 ///
 /// When a remote station connects to a callsign registered by an AGW client,
-/// this struct carries the connection details so the AGW server can route
+/// this struct holds the connection details so the AGW server can route
 /// the session data to the client.
 pub struct IncomingConnect {
     pub port: u8,
@@ -138,7 +138,7 @@ pub enum Origin {
 ///
 /// Every active session has one entry, keyed by [`SessionKey`].
 /// Transport internals (windows, circuits, timers) live in the
-/// protocol engine; this record carries only what the session
+/// protocol engine; this record holds only what the session
 /// server itself knows.
 #[derive(Debug, Clone)]
 pub struct SessionRecord {

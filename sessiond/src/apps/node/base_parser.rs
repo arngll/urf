@@ -169,8 +169,8 @@ impl CommandParser for BaseParser {
                     Ok(v) => v,
                     Err(r) => return Some(r),
                 };
-                // A circuit carries the operator who placed it; a
-                // link's frames carry the node as their source.
+                // A circuit names the operator who placed it; a
+                // link's frames name the node as their source.
                 let endpoint = match target {
                     ConnectTarget::Netrom { dst } => {
                         Endpoint::Netrom { dst, user: state.id.clone() }

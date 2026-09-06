@@ -52,7 +52,7 @@ impl ServiceRouter {
 /// one.
 ///
 /// A HAM-64 address is often a plain callsign; an X.121 number never
-/// is, and the interface does not carry the operator behind a ROSE
+/// is, and the interface does not report the operator behind a ROSE
 /// call, so such a caller is declined rather than given a session
 /// under a name that is not theirs.
 fn caller(remote: &Address) -> Option<station::Id> {

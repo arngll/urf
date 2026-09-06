@@ -8,7 +8,7 @@
 //! (ukza) across the gRPC boundary:
 //!
 //! - [`transport`] — the [`transport::Adapter`] seam between session
-//!   modes and whatever carries their bytes.  The eventual gRPC
+//!   modes and whatever moves their bytes.  The eventual gRPC
 //!   client to ukza implements this trait; so do test doubles.
 //! - [`didadit`] — DIDADIT file-transfer protocol (OpenBCM/LinKT
 //!   interop), sans-IO.

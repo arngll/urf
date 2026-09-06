@@ -53,8 +53,8 @@ pub enum Error {
     /// A port outside the range usrv numbers ports in.
     #[error("the engine named port {0}, which usrv cannot name")]
     Port(u32),
-    /// The engine did not say what carries the circuit.
-    #[error("the engine did not say which protocol carries the circuit")]
+    /// The engine did not say which protocol the circuit is on.
+    #[error("the engine did not say which protocol the circuit is on")]
     NoProtocol,
     #[error("\"{alias}\" is not an alias: {source}")]
     NotAnAlias { alias: String, source: netrom::alias::Error },
@@ -312,7 +312,7 @@ impl From<&Failed> for ConnectError {
             Ok(FailureReason::Timeout) => "timed out",
             Ok(FailureReason::Busy) => "busy",
             Ok(FailureReason::NoSuchPort) => "no such port",
-            Ok(FailureReason::NotSupported) => "the engine does not carry that protocol",
+            Ok(FailureReason::NotSupported) => "the engine does not speak that protocol",
             Ok(FailureReason::NoSuchListener) => "the listener is gone",
             // An engine that names no reason, or one this build does
             // not know, still refused the call.
@@ -522,7 +522,7 @@ mod tests {
         assert_eq!(text(FailureReason::Timeout), "timed out");
         assert_eq!(text(FailureReason::Busy), "busy");
         assert_eq!(text(FailureReason::NoSuchPort), "no such port");
-        assert_eq!(text(FailureReason::NotSupported), "the engine does not carry that protocol");
+        assert_eq!(text(FailureReason::NotSupported), "the engine does not speak that protocol");
         assert_eq!(text(FailureReason::NoSuchListener), "the listener is gone");
         assert_eq!(text(FailureReason::Unspecified), "refused without a reason");
     }

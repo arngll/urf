@@ -86,7 +86,7 @@ fn sigterm(child: &ChildGuard) {
 
 /// Read the child's stdout until a line containing `needle` appears.
 ///
-/// The reader runs on its own thread so the wait carries a timeout.
+/// The reader runs on its own thread so the wait has a timeout.
 fn wait_for_line(stdout: std::process::ChildStdout, needle: &'static str, timeout: Duration) {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -186,7 +186,7 @@ engine {{
     );
 }
 
-/// The daemon rejects a config carrying application sections, naming
+/// The daemon rejects a config with application sections, naming
 /// them.
 #[test]
 fn daemon_rejects_application_config() {

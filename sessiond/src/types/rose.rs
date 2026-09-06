@@ -3,7 +3,7 @@
 
 //! ROSE addressing.
 //!
-//! ROSE carries X.25 across packet radio, and addresses stations by
+//! ROSE runs X.25 across packet radio, and addresses stations by
 //! X.121 number rather than by callsign: four digits of DNIC
 //! identifying the network, then up to ten digits naming the station
 //! within it.  In amateur use the DNIC is the country's and the
@@ -21,7 +21,7 @@ use thiserror::Error;
 /// The digits of a DNIC, which prefixes every X.121 address.
 const DNIC_DIGITS: usize = 4;
 
-/// The most digits an X.121 address may carry.
+/// The most digits an X.121 address may have.
 const MAX_DIGITS: usize = 14;
 
 /// Why a string is not a ROSE address.

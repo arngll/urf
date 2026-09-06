@@ -141,7 +141,7 @@ mod tests {
         State::new(id("N7LEM"), false, id("N7LEM"))
     }
 
-    /// An engine that knows these tables and carries these circuits.
+    /// An engine that knows these tables and has these circuits up.
     struct Knowing(routing::Tables, Status);
 
     #[async_trait]
@@ -226,7 +226,7 @@ mod tests {
         }
     }
 
-    fn carrying() -> Status {
+    fn circuits_up() -> Status {
         use crate::core::transport::{Address, CircuitId, CircuitStatus, Protocol};
         let opened = jiff::Timestamp::from_second(1_800_000_000).unwrap();
         Status {
@@ -259,7 +259,7 @@ mod tests {
         let opened = jiff::Timestamp::from_second(1_800_000_000).unwrap();
         let now = opened + jiff::SignedDuration::from_secs(5 * 60 + 12);
         assert_eq!(
-            commands::cmd_links(&carrying(), now).format(),
+            commands::cmd_links(&circuits_up(), now).format(),
             "Links:\n\
              7 VK2DOT-2 N7LEM AX.25 P=1 Uplink 00:05:12\n\
              9 VK3XYZ N7LEM NET/ROM Downlink 00:04:42\n"
@@ -269,7 +269,7 @@ mod tests {
 
     #[tokio::test]
     async fn links_reads_the_engines_status() {
-        let text = ask(Arc::new(Knowing(routing::Tables::default(), carrying())), "LINKS").await;
+        let text = ask(Arc::new(Knowing(routing::Tables::default(), circuits_up())), "LINKS").await;
         assert!(text.starts_with("Links:\n7 VK2DOT-2 N7LEM AX.25 P=1 Uplink "), "{text}");
         assert_eq!(
             ask(Arc::new(Unattached), "LINKS").await,

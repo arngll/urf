@@ -223,7 +223,7 @@ fn parse_fa_fb_proposal(parts: &[&str]) -> Result<Proposal, ProposalError> {
 ///
 /// Format: `FC EM <bid> <uncompressed_size> <compressed_size> 0`
 ///
-/// FC proposals don't carry from/to/at_bbs/msg_type in the proposal line —
+/// FC proposals don't include from/to/at_bbs/msg_type in the proposal line —
 /// those fields are inside the encapsulated message (EM) container. The
 /// Proposal struct stores empty strings and defaults to Personal type.
 fn parse_fc_proposal(parts: &[&str]) -> Result<Proposal, ProposalError> {
