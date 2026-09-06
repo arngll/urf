@@ -51,6 +51,21 @@ const FIRST_RETRY: Duration = Duration::from_millis(100);
 /// The longest wait between attempts to attach.
 const LONGEST_RETRY: Duration = Duration::from_secs(30);
 
+/// How long to wait for the engine to answer a new connection.
+///
+/// An engine whose host drops packets rather than refusing them
+/// otherwise stalls the attachment for as long as the kernel takes to
+/// give up, which is minutes: exactly the case the backoff exists
+/// for.  This bounds only the connection, never a circuit.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long to spend closing the listeners an attachment opened.
+///
+/// Closing them is worth doing when the engine is still there and
+/// pointless when it is not, and there is no telling which from here,
+/// so it is bounded rather than skipped.
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// How many accepts to keep outstanding on each listener.
 ///
 /// More than one, so a caller does not wait for usrv to notice that
@@ -171,7 +186,9 @@ impl Attached {
     /// while the engine is still starting and keeps trying if it goes
     /// away.  Dropping the handle ends the attachment.
     pub fn attach(address: &str, listeners: Listeners) -> Result<Self, tonic::transport::Error> {
-        let channel = tonic::transport::Endpoint::from_shared(address.to_owned())?.connect_lazy();
+        let channel = tonic::transport::Endpoint::from_shared(address.to_owned())?
+            .connect_timeout(CONNECT_TIMEOUT)
+            .connect_lazy();
         let sessions = SessionsClient::new(channel);
         let ports = Arc::new(RwLock::new(BTreeSet::new()));
         let (router, waiting) = watch::channel(None);
@@ -306,9 +323,12 @@ async fn attach(
 
     let mut registered = Vec::new();
     let outcome = answer(&mut sessions, listeners, &router, &mut registered).await;
-    for listener in registered {
-        let _ = sessions.close_listener(CloseListenerRequest { listener }).await;
-    }
+    let _ = tokio::time::timeout(CLEANUP_TIMEOUT, async {
+        for listener in registered {
+            let _ = sessions.close_listener(CloseListenerRequest { listener }).await;
+        }
+    })
+    .await;
     outcome
 }
 
