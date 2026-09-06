@@ -8,3 +8,6 @@
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Serena MCP working files
+.serena/
