@@ -679,6 +679,12 @@ mod tests {
             Err(crate::core::transport::ReadError::NoBackend)
         }
 
+        async fn status(
+            &self,
+        ) -> Result<crate::core::transport::Status, crate::core::transport::ReadError> {
+            Err(crate::core::transport::ReadError::NoBackend)
+        }
+
         fn listen(&self, _router: Arc<dyn crate::core::session::Router>) {}
     }
 
@@ -720,6 +726,12 @@ mod tests {
             &self,
         ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::ReadError>
         {
+            Err(crate::core::transport::ReadError::NoBackend)
+        }
+
+        async fn status(
+            &self,
+        ) -> Result<crate::core::transport::Status, crate::core::transport::ReadError> {
             Err(crate::core::transport::ReadError::NoBackend)
         }
 

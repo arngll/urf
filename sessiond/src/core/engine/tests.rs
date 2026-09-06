@@ -26,6 +26,7 @@ use usession::{
 
 use super::*;
 use crate::core::session::{Info, Kind, Router};
+use crate::core::transport as engine_seam;
 use crate::protocol::transport;
 use crate::types::config::services::{Address as ServiceAddress, MailProtocols, ServicesConfig};
 
@@ -91,6 +92,7 @@ struct Double {
     refusing: AtomicU64,
     talked: Arc<AtomicU64>,
     routes: Mutex<RoutesReply>,
+    status: Mutex<StatusReply>,
 }
 
 /// The engine's half of a circuit stream.
@@ -113,6 +115,7 @@ impl Double {
             refusing: AtomicU64::new(0),
             talked: Arc::new(AtomicU64::new(0)),
             routes: Mutex::new(RoutesReply::default()),
+            status: Mutex::new(StatusReply::default()),
         };
         (Arc::new(double), overheard)
     }
@@ -131,6 +134,11 @@ impl Double {
 
     fn knowing(self: &Arc<Self>, reply: RoutesReply) -> &Arc<Self> {
         *self.routes.lock().unwrap() = reply;
+        self
+    }
+
+    fn carrying(self: &Arc<Self>, reply: StatusReply) -> &Arc<Self> {
+        *self.status.lock().unwrap() = reply;
         self
     }
 }
@@ -297,7 +305,7 @@ impl Sessions for Double {
     }
 
     async fn status(&self, _: Request<StatusRequest>) -> Result<Response<StatusReply>, Status> {
-        Err(Status::unimplemented("the tests do not read the status"))
+        Ok(Response::new(self.status.lock().unwrap().clone()))
     }
 }
 
@@ -772,6 +780,55 @@ async fn the_routing_tables_are_read_from_the_engine() {
                 port: port::Num::new(1).expect("port 1"),
                 quality: netrom::routing::Quality::new(192).expect("a quality"),
                 locked: false,
+            }],
+        })
+    );
+}
+
+#[tokio::test]
+async fn the_engines_status_is_read_from_the_engine() {
+    let (double, _overheard) =
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
+    double.carrying(StatusReply {
+        listeners: vec![usession::ListenerStatus {
+            listener: 1,
+            protocol: Protocol::Ax25 as i32,
+            address: Some(at("N7LEM")),
+            ports: Vec::new(),
+            backlog: 4,
+            pending: 0,
+        }],
+        circuits: vec![usession::CircuitStatus {
+            circuit_id: 7,
+            protocol: Protocol::Ax25 as i32,
+            remote: Some(at("VK2DOT-2")),
+            local: Some(at("N7LEM")),
+            port: Some(1),
+            opened_unix_ms: 1_800_000_000_000,
+            inbound: true,
+        }],
+    });
+    let engine =
+        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+
+    assert_eq!(
+        engine.status().await,
+        Ok(engine_seam::Status {
+            listeners: vec![engine_seam::ListenerStatus {
+                protocol: engine_seam::Protocol::Ax25,
+                address: Some(engine_seam::Address::Station(id("N7LEM"))),
+                ports: Vec::new(),
+                backlog: 4,
+                pending: 0,
+            }],
+            circuits: vec![engine_seam::CircuitStatus {
+                circuit: CircuitId(7),
+                protocol: engine_seam::Protocol::Ax25,
+                remote: engine_seam::Address::Station(id("VK2DOT-2")),
+                local: engine_seam::Address::Station(id("N7LEM")),
+                port: Some(port::Num::new(1).expect("port 1")),
+                opened: jiff::Timestamp::from_millisecond(1_800_000_000_000).expect("a time"),
+                inbound: true,
             }],
         })
     );

@@ -23,7 +23,7 @@ use std::sync::Arc;
 use crate::core::session;
 use crate::core::sessions::Origin;
 use crate::protocol::transport::Adapter;
-use crate::types::{netrom, port, rose, station};
+use crate::types::{arngll, netrom, port, rose, station};
 use bytes::Bytes;
 
 /// Why a connection attempt failed.
@@ -122,6 +122,70 @@ pub struct Established {
     pub adapter: Arc<dyn Adapter>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Protocol {
+    Ax25,
+    Netrom,
+    Inp3,
+    Rose,
+    Arngll,
+}
+
+impl std::fmt::Display for Protocol {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Ax25 => "AX.25",
+            Self::Netrom => "NET/ROM",
+            Self::Inp3 => "INP3",
+            Self::Rose => "ROSE",
+            Self::Arngll => "ARNGLL",
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Address {
+    Station(station::Id),
+    X121(rose::Address),
+    Ham(arngll::Address),
+}
+
+impl std::fmt::Display for Address {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Station(id) => write!(f, "{id}"),
+            Self::X121(number) => write!(f, "{number}"),
+            Self::Ham(address) => write!(f, "{address}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListenerStatus {
+    pub protocol: Protocol,
+    pub address: Option<Address>,
+    pub ports: Vec<port::Num>,
+    pub backlog: u32,
+    pub pending: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CircuitStatus {
+    pub circuit: CircuitId,
+    pub protocol: Protocol,
+    pub remote: Address,
+    pub local: Address,
+    pub port: Option<port::Num>,
+    pub opened: jiff::Timestamp,
+    pub inbound: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Status {
+    pub listeners: Vec<ListenerStatus>,
+    pub circuits: Vec<CircuitStatus>,
+}
+
 impl Endpoint {
     /// How the session that results should be recorded.
     pub fn origin(&self) -> Origin {
@@ -175,6 +239,8 @@ pub trait Connector: Send + Sync {
 
     async fn routes(&self) -> Result<netrom::routing::Tables, ReadError>;
 
+    async fn status(&self) -> Result<Status, ReadError>;
+
     /// Hand incoming sessions to `router` for as long as the engine
     /// runs.
     ///
@@ -216,6 +282,10 @@ impl Connector for Unattached {
     }
 
     async fn routes(&self) -> Result<netrom::routing::Tables, ReadError> {
+        Err(ReadError::NoBackend)
+    }
+
+    async fn status(&self) -> Result<Status, ReadError> {
         Err(ReadError::NoBackend)
     }
 

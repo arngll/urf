@@ -294,6 +294,25 @@ impl ResponseFormat for command::NodeRoutes {
     }
 }
 
+impl ResponseFormat for command::LinksData {
+    fn format(&self) -> String {
+        let mut out = String::from("Links:\n");
+        if self.circuits.is_empty() {
+            out.push_str("  (none)\n");
+        }
+        for c in &self.circuits {
+            let port = c.port.map(|p| format!(" P={p}")).unwrap_or_default();
+            let way = if c.inbound { "Uplink" } else { "Downlink" };
+            let age = format_elapsed(self.now.duration_since(c.opened));
+            out.push_str(&format!(
+                "{} {} {} {}{port} {way} {age}\n",
+                c.circuit, c.remote, c.local, c.protocol
+            ));
+        }
+        out
+    }
+}
+
 impl ResponseFormat for command::RoutesData {
     fn format(&self) -> String {
         let mut out = String::from("Routes:\n");

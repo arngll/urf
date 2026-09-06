@@ -20,6 +20,7 @@
 //! - [`user`] — User profile and permission flags.
 //! - [`wp`] — White Pages record types.
 
+pub mod arngll;
 pub mod bid;
 pub mod config;
 pub mod crypto;

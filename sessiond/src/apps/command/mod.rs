@@ -242,6 +242,12 @@ pub struct RoutesData {
     pub neighbours: Vec<NeighbourEntry>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinksData {
+    pub now: Timestamp,
+    pub circuits: Vec<crate::core::transport::CircuitStatus>,
+}
+
 /// Node-global CTEXT.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodeCtext {

@@ -20,15 +20,15 @@ use std::collections::BTreeSet;
 
 use thiserror::Error;
 use usession::{
-    Address, Ax25Endpoint, Destination, Endpoint, Established, Failed, FailureReason, Neighbour,
-    NetromEndpoint, PortsReply, Protocol, RoseEndpoint, RoutesReply, Station, X121, address,
-    endpoint,
+    Address, Ax25Endpoint, CircuitStatus, Destination, Endpoint, Established, Failed,
+    FailureReason, ListenerStatus, Neighbour, NetromEndpoint, PortsReply, Protocol, RoseEndpoint,
+    RoutesReply, Station, StatusReply, X121, address, endpoint,
 };
 
 use crate::core::session::{Info, Kind};
 use crate::core::transport::{self, CircuitId, ConnectError};
 use crate::types::netrom::{self, routing};
-use crate::types::{port, station};
+use crate::types::{arngll, port, rose, station};
 
 /// Why something the engine said cannot be named in usrv's terms.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -62,6 +62,99 @@ pub enum Error {
     Quality(u32),
     #[error("obsolescence count {0} is out of range (0-255)")]
     Obsolescence(u32),
+    #[error("\"{address}\" is not an X.121 address: {source}")]
+    NotAnX121 { address: String, source: rose::Error },
+    #[error("\"{address}\" is not a HAM-64 address: {source}")]
+    NotAHam { address: String, source: arngll::Error },
+    #[error("the engine named a time usrv cannot represent: {0}")]
+    Time(i64),
+}
+
+impl TryFrom<&Address> for transport::Address {
+    type Error = Error;
+
+    fn try_from(addr: &Address) -> Result<Self, Error> {
+        match addr.address.as_ref() {
+            Some(address::Address::Station(station)) => Ok(Self::Station(station.try_into()?)),
+            Some(address::Address::X121(x121)) => rose::Address::parse(&x121.address)
+                .map(Self::X121)
+                .map_err(|source| Error::NotAnX121 { address: x121.address.clone(), source }),
+            Some(address::Address::Ham(ham)) => arngll::Address::parse(&ham.address)
+                .map(Self::Ham)
+                .map_err(|source| Error::NotAHam { address: ham.address.clone(), source }),
+            None => Err(Error::Absent("address")),
+        }
+    }
+}
+
+impl TryFrom<Protocol> for transport::Protocol {
+    type Error = Error;
+
+    fn try_from(protocol: Protocol) -> Result<Self, Error> {
+        match protocol {
+            Protocol::Ax25 => Ok(Self::Ax25),
+            Protocol::Netrom => Ok(Self::Netrom),
+            Protocol::Inp3 => Ok(Self::Inp3),
+            Protocol::Rose => Ok(Self::Rose),
+            Protocol::Arngll => Ok(Self::Arngll),
+            Protocol::Unspecified => Err(Error::NoProtocol),
+        }
+    }
+}
+
+fn protocol(wire: i32) -> Result<transport::Protocol, Error> {
+    Protocol::try_from(wire).map_err(|_| Error::NoProtocol)?.try_into()
+}
+
+impl TryFrom<&ListenerStatus> for transport::ListenerStatus {
+    type Error = Error;
+
+    fn try_from(listener: &ListenerStatus) -> Result<Self, Error> {
+        Ok(Self {
+            protocol: protocol(listener.protocol)?,
+            address: listener.address.as_ref().map(TryInto::try_into).transpose()?,
+            ports: listener.ports.iter().map(|p| port_named(*p)).collect::<Result<_, _>>()?,
+            backlog: listener.backlog,
+            pending: listener.pending,
+        })
+    }
+}
+
+impl TryFrom<&CircuitStatus> for transport::CircuitStatus {
+    type Error = Error;
+
+    fn try_from(circuit: &CircuitStatus) -> Result<Self, Error> {
+        Ok(Self {
+            circuit: CircuitId(circuit.circuit_id),
+            protocol: protocol(circuit.protocol)?,
+            remote: circuit.remote.as_ref().ok_or(Error::Absent("remote"))?.try_into()?,
+            local: circuit.local.as_ref().ok_or(Error::Absent("local"))?.try_into()?,
+            port: circuit.port.map(port_named).transpose()?,
+            opened: jiff::Timestamp::from_millisecond(circuit.opened_unix_ms)
+                .map_err(|_| Error::Time(circuit.opened_unix_ms))?,
+            inbound: circuit.inbound,
+        })
+    }
+}
+
+/// The engine's status, as usrv reads it.
+///
+/// An entry usrv cannot name is dropped with a warning, as in
+/// [`tables`].
+pub fn status(reply: &StatusReply) -> transport::Status {
+    transport::Status { listeners: kept(&reply.listeners), circuits: kept(&reply.circuits) }
+}
+
+fn kept<'a, W, T: TryFrom<&'a W, Error = Error>>(wire: &'a [W]) -> Vec<T> {
+    wire.iter()
+        .filter_map(|entry| match T::try_from(entry) {
+            Ok(parsed) => Some(parsed),
+            Err(e) => {
+                log::warn!("the engine reported something usrv cannot name: {e}");
+                None
+            }
+        })
+        .collect()
 }
 
 fn quality(q: u32) -> Result<routing::Quality, Error> {
@@ -113,17 +206,6 @@ impl TryFrom<&Neighbour> for routing::Neighbour {
 /// An entry usrv cannot name is dropped with a warning rather than
 /// failing the whole reply, as a port is in [`offered`].
 pub fn tables(reply: &RoutesReply) -> routing::Tables {
-    fn kept<'a, W, T: TryFrom<&'a W, Error = Error>>(wire: &'a [W]) -> Vec<T> {
-        wire.iter()
-            .filter_map(|entry| match T::try_from(entry) {
-                Ok(parsed) => Some(parsed),
-                Err(e) => {
-                    log::warn!("the engine reported a route usrv cannot name: {e}");
-                    None
-                }
-            })
-            .collect()
-    }
     routing::Tables { destinations: kept(&reply.destinations), neighbours: kept(&reply.neighbours) }
 }
 
@@ -211,11 +293,12 @@ impl TryFrom<Protocol> for Kind {
     type Error = Error;
 
     fn try_from(protocol: Protocol) -> Result<Self, Error> {
-        match protocol {
-            Protocol::Ax25 | Protocol::Arngll => Ok(Self::Link),
-            Protocol::Netrom | Protocol::Inp3 | Protocol::Rose => Ok(Self::Circuit),
-            Protocol::Unspecified => Err(Error::NoProtocol),
-        }
+        Ok(match transport::Protocol::try_from(protocol)? {
+            transport::Protocol::Ax25 | transport::Protocol::Arngll => Self::Link,
+            transport::Protocol::Netrom | transport::Protocol::Inp3 | transport::Protocol::Rose => {
+                Self::Circuit
+            }
+        })
     }
 }
 
@@ -520,6 +603,115 @@ mod tests {
                     port: port(1),
                     quality: routing::Quality::new(192).unwrap(),
                     locked: true,
+                }],
+            }
+        );
+    }
+
+    #[test]
+    fn every_address_family_the_engine_names_has_a_parsed_form() {
+        let x121 = Address {
+            address: Some(address::Address::X121(X121 { address: "2043651001".into() })),
+        };
+        assert_eq!(
+            transport::Address::try_from(&x121).unwrap(),
+            transport::Address::X121(rose::Address::parse("2043651001").unwrap())
+        );
+        let ham = Address {
+            address: Some(address::Address::Ham(HamAddress { address: "N7LEM/1".into() })),
+        };
+        assert_eq!(
+            transport::Address::try_from(&ham).unwrap(),
+            transport::Address::Ham(arngll::Address::parse("N7LEM/1").unwrap())
+        );
+        assert_eq!(
+            transport::Address::try_from(&at("VK2DOT", 7)).unwrap(),
+            transport::Address::Station(id("VK2DOT-7"))
+        );
+        let bad = Address { address: Some(address::Address::X121(X121 { address: "12".into() })) };
+        assert_eq!(
+            transport::Address::try_from(&bad).unwrap_err().to_string(),
+            "\"12\" is not an X.121 address: ROSE address is shorter than its 4-digit DNIC: 12"
+        );
+    }
+
+    #[test]
+    fn the_engines_status_reads_back_in_usrvs_terms_and_drops_what_it_cannot_name() {
+        let reply = StatusReply {
+            listeners: vec![
+                usession::ListenerStatus {
+                    listener: 1,
+                    protocol: Protocol::Ax25 as i32,
+                    address: Some(at("N7LEM", 0)),
+                    ports: vec![1, 2],
+                    backlog: 4,
+                    pending: 1,
+                },
+                usession::ListenerStatus {
+                    listener: 2,
+                    protocol: Protocol::Rose as i32,
+                    address: None,
+                    ports: Vec::new(),
+                    backlog: 4,
+                    pending: 0,
+                },
+                usession::ListenerStatus {
+                    listener: 3,
+                    protocol: Protocol::Unspecified as i32,
+                    address: None,
+                    ports: Vec::new(),
+                    backlog: 4,
+                    pending: 0,
+                },
+            ],
+            circuits: vec![
+                usession::CircuitStatus {
+                    circuit_id: 7,
+                    protocol: Protocol::Ax25 as i32,
+                    remote: Some(at("VK2DOT", 2)),
+                    local: Some(at("N7LEM", 0)),
+                    port: Some(1),
+                    opened_unix_ms: 1_800_000_000_000,
+                    inbound: true,
+                },
+                usession::CircuitStatus {
+                    circuit_id: 8,
+                    protocol: Protocol::Netrom as i32,
+                    remote: None,
+                    local: Some(at("N7LEM", 0)),
+                    port: None,
+                    opened_unix_ms: 1_800_000_000_000,
+                    inbound: false,
+                },
+            ],
+        };
+        assert_eq!(
+            status(&reply),
+            transport::Status {
+                listeners: vec![
+                    transport::ListenerStatus {
+                        protocol: transport::Protocol::Ax25,
+                        address: Some(transport::Address::Station(id("N7LEM"))),
+                        ports: vec![port(1), port(2)],
+                        backlog: 4,
+                        pending: 1,
+                    },
+                    transport::ListenerStatus {
+                        protocol: transport::Protocol::Rose,
+                        address: None,
+                        ports: Vec::new(),
+                        backlog: 4,
+                        pending: 0,
+                    },
+                ],
+                circuits: vec![transport::CircuitStatus {
+                    circuit: CircuitId(7),
+                    protocol: transport::Protocol::Ax25,
+                    remote: transport::Address::Station(id("VK2DOT-2")),
+                    local: transport::Address::Station(id("N7LEM")),
+                    port: Some(port(1)),
+                    opened: jiff::Timestamp::from_millisecond(1_800_000_000_000).unwrap(),
+                    inbound: true,
                 }],
             }
         );

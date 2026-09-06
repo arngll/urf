@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 The ubpq-rs authors
 
-//! The commands that read the protocol engine: NODES and ROUTES.
+//! The commands that read the protocol engine: NODES, ROUTES and
+//! LINKS.
 //!
 //! Design: [session-interface](/docs/design/session-interface.md)
 //!
-//! The routing tables are the engine's.  usrv reads them for the
-//! node's display commands and writes nothing back, so the sysop's
-//! ROUTES SET, LOCK and CLEAR have no home here.
+//! The routing tables and the live circuits are the engine's.  usrv
+//! reads them for the node's display commands and writes nothing
+//! back, so the sysop's ROUTES SET, LOCK and CLEAR have no home here.
 
 use std::sync::Arc;
 
@@ -18,7 +19,7 @@ use winnow::prelude::*;
 use crate::apps::commands;
 use crate::apps::format::ResponseFormat;
 use crate::apps::session::State;
-use crate::core::transport::{Connector, ReadError};
+use crate::core::transport::{Connector, ReadError, Status};
 use crate::types::netrom::routing;
 
 use super::command::{CommandParser, HelpEntry};
@@ -35,13 +36,18 @@ impl EngineParser {
     }
 
     async fn tables(&self, what: &str) -> Result<routing::Tables, String> {
-        match self.connector.routes().await {
-            Ok(tables) => Ok(tables),
-            Err(ReadError::NoBackend) => {
-                Err(format!("No {what} \u{2014} protocol engine not attached\n"))
-            }
-            Err(e) => Err(format!("No {what}: {e}\n")),
-        }
+        self.connector.routes().await.map_err(|e| absent(what, &e))
+    }
+
+    async fn status(&self) -> Result<Status, String> {
+        self.connector.status().await.map_err(|e| absent("links", &e))
+    }
+}
+
+fn absent(what: &str, why: &ReadError) -> String {
+    match why {
+        ReadError::NoBackend => format!("No {what} \u{2014} protocol engine not attached\n"),
+        ReadError::Failed(reason) => format!("No {what}: {reason}\n"),
     }
 }
 
@@ -74,6 +80,17 @@ impl CommandParser for EngineParser {
                         .map_or_else(|| "Not found\n".to_owned(), |routes| routes.format()),
                 })
             }
+            Token::Links => {
+                if !input.is_empty() {
+                    return said("Usage: LINKS\n".to_owned());
+                }
+                match self.status().await {
+                    Ok(status) => {
+                        said(commands::cmd_links(&status, jiff::Timestamp::now()).format())
+                    }
+                    Err(text) => said(text),
+                }
+            }
             Token::Routes => {
                 if !input.is_empty() {
                     return said(
@@ -92,6 +109,7 @@ impl CommandParser for EngineParser {
 
     fn help_entries(&self) -> Vec<HelpEntry> {
         vec![
+            HelpEntry::new("LINKS", "Live links and circuits", "NET/ROM"),
             HelpEntry::new("NODES", "NET/ROM nodes", "NET/ROM"),
             HelpEntry::new("ROUTES", "NET/ROM neighbours", "NET/ROM"),
         ]
@@ -123,8 +141,8 @@ mod tests {
         State::new(id("N7LEM"), false, id("N7LEM"))
     }
 
-    /// An engine that knows these tables and nothing else.
-    struct Knowing(routing::Tables);
+    /// An engine that knows these tables and carries these circuits.
+    struct Knowing(routing::Tables, Status);
 
     #[async_trait]
     impl Connector for Knowing {
@@ -149,6 +167,10 @@ mod tests {
 
         async fn routes(&self) -> Result<routing::Tables, ReadError> {
             Ok(self.0.clone())
+        }
+
+        async fn status(&self) -> Result<Status, ReadError> {
+            Ok(self.1.clone())
         }
 
         fn listen(&self, _: Arc<dyn crate::core::session::Router>) {}
@@ -204,10 +226,61 @@ mod tests {
         }
     }
 
+    fn carrying() -> Status {
+        use crate::core::transport::{Address, CircuitId, CircuitStatus, Protocol};
+        let opened = jiff::Timestamp::from_second(1_800_000_000).unwrap();
+        Status {
+            listeners: Vec::new(),
+            circuits: vec![
+                CircuitStatus {
+                    circuit: CircuitId(9),
+                    protocol: Protocol::Netrom,
+                    remote: Address::Station(id("VK3XYZ")),
+                    local: Address::Station(id("N7LEM")),
+                    port: None,
+                    opened: opened + jiff::SignedDuration::from_secs(30),
+                    inbound: false,
+                },
+                CircuitStatus {
+                    circuit: CircuitId(7),
+                    protocol: Protocol::Ax25,
+                    remote: Address::Station(id("VK2DOT-2")),
+                    local: Address::Station(id("N7LEM")),
+                    port: Some(port(1)),
+                    opened,
+                    inbound: true,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn links_lists_the_engines_circuits_in_order_with_their_age() {
+        let opened = jiff::Timestamp::from_second(1_800_000_000).unwrap();
+        let now = opened + jiff::SignedDuration::from_secs(5 * 60 + 12);
+        assert_eq!(
+            commands::cmd_links(&carrying(), now).format(),
+            "Links:\n\
+             7 VK2DOT-2 N7LEM AX.25 P=1 Uplink 00:05:12\n\
+             9 VK3XYZ N7LEM NET/ROM Downlink 00:04:42\n"
+        );
+        assert_eq!(commands::cmd_links(&Status::default(), now).format(), "Links:\n  (none)\n");
+    }
+
+    #[tokio::test]
+    async fn links_reads_the_engines_status() {
+        let text = ask(Arc::new(Knowing(routing::Tables::default(), carrying())), "LINKS").await;
+        assert!(text.starts_with("Links:\n7 VK2DOT-2 N7LEM AX.25 P=1 Uplink "), "{text}");
+        assert_eq!(
+            ask(Arc::new(Unattached), "LINKS").await,
+            "No links \u{2014} protocol engine not attached\n"
+        );
+    }
+
     #[tokio::test]
     async fn nodes_lists_every_node_the_engine_knows_once_in_columns() {
         assert_eq!(
-            ask(Arc::new(Knowing(tables())), "NODES").await,
+            ask(Arc::new(Knowing(tables(), Status::default())), "NODES").await,
             "Nodes:\nLEMBBS:N7LEM-1  MELB:VK3XYZ     VK4QQQ\n"
         );
     }
@@ -215,22 +288,31 @@ mod tests {
     #[tokio::test]
     async fn nodes_names_the_routes_to_one_node_best_first() {
         let expected = "Routes to MELB:VK3XYZ\n> 192 6 1 VK2DOT-2\n  100 6 2 VK2ABC\n";
-        assert_eq!(ask(Arc::new(Knowing(tables())), "NODES MELB").await, expected);
-        assert_eq!(ask(Arc::new(Knowing(tables())), "NODES vk3xyz").await, expected);
-        assert_eq!(ask(Arc::new(Knowing(tables())), "NODES VK9NON").await, "Not found\n");
+        assert_eq!(
+            ask(Arc::new(Knowing(tables(), Status::default())), "NODES MELB").await,
+            expected
+        );
+        assert_eq!(
+            ask(Arc::new(Knowing(tables(), Status::default())), "NODES vk3xyz").await,
+            expected
+        );
+        assert_eq!(
+            ask(Arc::new(Knowing(tables(), Status::default())), "NODES VK9NON").await,
+            "Not found\n"
+        );
     }
 
     #[tokio::test]
     async fn routes_lists_the_neighbours_with_how_many_nodes_each_reaches() {
         assert_eq!(
-            ask(Arc::new(Knowing(tables())), "ROUTES").await,
+            ask(Arc::new(Knowing(tables(), Status::default())), "ROUTES").await,
             "Routes:\n1 VK2DOT-2 192 3!\n2 VK2ABC 100 1\n"
         );
     }
 
     #[tokio::test]
     async fn an_engine_that_knows_nothing_says_so() {
-        let empty = Arc::new(Knowing(routing::Tables::default()));
+        let empty = Arc::new(Knowing(routing::Tables::default(), Status::default()));
         assert_eq!(ask(empty.clone(), "NODES").await, "Nodes:\n  (none)\n");
         assert_eq!(ask(empty, "ROUTES").await, "Routes:\n  (none)\n");
     }
@@ -250,7 +332,7 @@ mod tests {
     #[tokio::test]
     async fn the_tables_are_read_only_here() {
         assert_eq!(
-            ask(Arc::new(Knowing(tables())), "ROUTES VK2DOT-2 1 100").await,
+            ask(Arc::new(Knowing(tables(), Status::default())), "ROUTES VK2DOT-2 1 100").await,
             "The routing tables are the protocol engine's; ROUTES only reads them\n"
         );
     }

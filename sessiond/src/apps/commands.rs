@@ -14,9 +14,9 @@ use crate::types::station;
 use jiff::SignedDuration;
 
 use crate::apps::command::{
-    DumpData, DumpSessionEntry, FwdStatData, InfoData, LinkedEntry, MheardEntry, NeighbourEntry,
-    NodeCtext, NodeName, NodeRoutes, NodesData, RoutesData, StatsData, SystemStats, WpRecord,
-    WpResult,
+    DumpData, DumpSessionEntry, FwdStatData, InfoData, LinkedEntry, LinksData, MheardEntry,
+    NeighbourEntry, NodeCtext, NodeName, NodeRoutes, NodesData, RoutesData, StatsData, SystemStats,
+    WpRecord, WpResult,
 };
 use crate::core::sessions::{Origin, SessionRecord, SessionsView};
 
@@ -421,6 +421,12 @@ pub fn cmd_routes(tables: &crate::types::netrom::routing::Tables) -> RoutesData 
         (a.neighbour.port, &a.neighbour.station).cmp(&(b.neighbour.port, &b.neighbour.station))
     });
     RoutesData { neighbours }
+}
+
+pub fn cmd_links(status: &crate::core::transport::Status, now: jiff::Timestamp) -> LinksData {
+    let mut circuits = status.circuits.clone();
+    circuits.sort_by_key(|c| c.circuit);
+    LinksData { now, circuits }
 }
 
 /// Returns the node-global CTEXT.

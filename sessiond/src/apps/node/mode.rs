@@ -36,7 +36,7 @@ use super::{
 ///
 /// Node is the mandatory baseline mode; the factory always succeeds.
 /// The parser stack is assembled per session.  Engine-backed command
-/// families (LINKS, IP, AGW, AXIP) return with the
+/// families (IP, AGW, AXIP) return with the
 /// protocol engine — their parsers are simply not on the stack until
 /// a backend is attached.  Config-gated parsers (mail, chat, APRS)
 /// are added only when their subsystem is configured.

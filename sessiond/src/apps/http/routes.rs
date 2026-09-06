@@ -82,7 +82,9 @@ async fn handle_index(State(state): State<HttpState>) -> Result<impl IntoRespons
     let session_count = state.engine.sessions.view().len();
     let alias = state.station.my_alias.clone();
     let call = state.station.my_id.to_string();
-    Ok(PreEscaped(pages::page_index(&alias, &call, session_count).into_string()).into_response())
+    let engine = state.engine.connector.status().await;
+    let page = pages::page_index(&alias, &call, session_count, engine.as_ref());
+    Ok(PreEscaped(page.into_string()).into_response())
 }
 
 async fn handle_users(State(state): State<HttpState>) -> Result<impl IntoResponse, StatusCode> {

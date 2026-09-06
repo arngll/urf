@@ -300,6 +300,15 @@ impl Connector for Attached {
             .map_err(|status| ReadError::Failed(status.message().to_owned()))
     }
 
+    async fn status(&self) -> Result<transport::Status, ReadError> {
+        self.sessions
+            .clone()
+            .status(StatusRequest {})
+            .await
+            .map(|reply| address::status(reply.get_ref()))
+            .map_err(|status| ReadError::Failed(status.message().to_owned()))
+    }
+
     fn listen(&self, router: Arc<dyn session::Router>) {
         // The task outlives every caller, so it is always there to
         // receive this.
