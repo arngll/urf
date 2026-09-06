@@ -33,13 +33,13 @@ impl Address {
         if trimmed.is_empty() {
             return Err(Error::Empty);
         }
-        if trimmed.len() > MAX_CHARS {
-            return Err(Error::TooLong(trimmed));
-        }
         if let Some(bad) =
             trimmed.chars().find(|c| !(c.is_ascii_alphanumeric() || *c == '/' || *c == '-'))
         {
             return Err(Error::BadChar(bad));
+        }
+        if trimmed.len() > MAX_CHARS {
+            return Err(Error::TooLong(trimmed));
         }
         Ok(Self(trimmed))
     }
@@ -94,7 +94,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_character_outside_the_alphabet_is_reported_whatever_the_length() {
         assert_eq!(Address::parse("ABCDEFGHIJK\u{e9}"), Err(Error::BadChar('\u{e9}')));
         assert_eq!(Address::parse("ABCDEFGHIJKLM^"), Err(Error::BadChar('^')));

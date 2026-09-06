@@ -680,7 +680,7 @@ mod tests {
         let bad = Address { address: Some(address::Address::X121(X121 { address: "12".into() })) };
         assert_eq!(
             transport::Address::try_from(&bad).unwrap_err().to_string(),
-            "\"12\" is not an X.121 address: ROSE address is shorter than its 4-digit DNIC: 12"
+            "\"12\" is not an X.121 address: ROSE address must be 10 digits, got 2"
         );
     }
 

@@ -123,6 +123,24 @@ the station.
 `Ports`, `Monitor`, `Routes`, and `Status` only read: nothing usrv
 asks of them changes what the station does.
 
+## Addresses
+
+Each protocol names a station in its own form, and both halves parse
+that form by the same rule, so a string one accepts the other
+accepts:
+
+* A **station** is a callsign of one to six uppercase alphanumerics
+  and an SSID of 0 to 15.
+* An **X.121 address** is exactly ten decimal digits: four of DNIC,
+  then six naming the station within that network.  This is the form
+  ROSE over AX.25 uses (Linux net/rose, FPAC).  There is no hyphen or
+  other separator: `2043651001`, never `2043-651001`.
+* A **HAM-64 address** is one to twelve characters from the ARNCE
+  address alphabet — A-Z, 0-9, `/` and `-` — with lower case folded
+  to upper.  The base-40 set's NUL and `^` are padding and the
+  reserved escape, not characters of an address, and the empty
+  string names nothing.
+
 ## Listening
 
 A listener names a protocol and what that protocol needs to

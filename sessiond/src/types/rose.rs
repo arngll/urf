@@ -5,7 +5,7 @@
 //!
 //! ROSE runs X.25 across packet radio, and addresses stations by
 //! X.121 number rather than by callsign: four digits of DNIC
-//! identifying the network, then up to ten digits naming the station
+//! identifying the network, then six digits naming the station
 //! within it.  In amateur use the DNIC is the country's and the
 //! remaining digits are derived from the callsign, so `2043651001`
 //! is a station reachable through the network whose DNIC is 2043.
@@ -21,22 +21,17 @@ use thiserror::Error;
 /// The digits of a DNIC, which prefixes every X.121 address.
 const DNIC_DIGITS: usize = 4;
 
-/// The most digits an X.121 address may have.
-const MAX_DIGITS: usize = 14;
+const STATION_DIGITS: usize = 6;
+
+const DIGITS: usize = DNIC_DIGITS + STATION_DIGITS;
 
 /// Why a string is not a ROSE address.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// An address must at least name a network.
-    #[error("ROSE address is shorter than its {DNIC_DIGITS}-digit DNIC: {0}")]
-    TooShort(String),
-    /// X.121 addresses are at most fourteen digits.
-    #[error("ROSE address too long (max {MAX_DIGITS} digits): {0}")]
-    TooLong(String),
     /// X.121 addresses are decimal digits and nothing else.
     #[error("ROSE address is not all digits: {0}")]
     NotNumeric(char),
-    #[error("ROSE address must be 10 digits, got {0}")]
+    #[error("ROSE address must be {DIGITS} digits, got {0}")]
     Length(usize),
 }
 
@@ -52,20 +47,10 @@ impl Address {
         if let Some(bad) = trimmed.chars().find(|c| !c.is_ascii_digit()) {
             return Err(Error::NotNumeric(bad));
         }
-        if trimmed.len() < DNIC_DIGITS {
-            return Err(Error::TooShort(trimmed.to_string()));
-        }
-        if trimmed.len() > MAX_DIGITS {
-            return Err(Error::TooLong(trimmed.to_string()));
+        if trimmed.len() != DIGITS {
+            return Err(Error::Length(trimmed.len()));
         }
         Ok(Self(trimmed.to_string()))
-    }
-
-    /// Whether `s` could be an address, for telling a dialled
-    /// number from a dialled callsign.
-    pub fn looks_like(s: &str) -> bool {
-        let s = s.trim();
-        s.len() >= DNIC_DIGITS && s.chars().all(|c| c.is_ascii_digit())
     }
 
     /// The network this address belongs to.
@@ -117,32 +102,6 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_dnic_is_an_address() {
-        assert_eq!(Address::parse("2043").unwrap().station(), "");
-    }
-
-    #[test]
-    fn rejects_what_cannot_be_an_address() {
-        assert_eq!(Address::parse("204"), Err(Error::TooShort("204".into())));
-        assert_eq!(
-            Address::parse("204365100112345"),
-            Err(Error::TooLong("204365100112345".into()))
-        );
-        assert_eq!(Address::parse("N7LEM"), Err(Error::NotNumeric('N')));
-        assert_eq!(Address::parse("2043-6510"), Err(Error::NotNumeric('-')));
-    }
-
-    #[test]
-    fn a_dialled_number_is_told_from_a_dialled_callsign() {
-        assert!(Address::looks_like("2043651001"));
-        assert!(!Address::looks_like("N7LEM"));
-        assert!(!Address::looks_like("N7LEM-1"));
-        // Too short to be a DNIC, so it is not a number we would dial.
-        assert!(!Address::looks_like("204"));
-    }
-
-    #[test]
-    #[ignore]
     fn an_address_is_exactly_ten_digits() {
         assert_eq!(Address::parse("2043"), Err(Error::Length(4)));
         assert_eq!(Address::parse("204"), Err(Error::Length(3)));
@@ -174,7 +133,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_wrong_length_says_how_many_digits_it_got() {
         assert_eq!(Error::Length(4).to_string(), "ROSE address must be 10 digits, got 4");
         assert_eq!(
@@ -189,7 +147,6 @@ mod tests {
 
         proptest! {
             #[test]
-            #[ignore]
             fn every_ten_digit_string_is_an_address_and_no_other_digit_string_is(
                 ten in "[0-9]{10}",
                 other in "[0-9]{0,9}|[0-9]{11,24}",
