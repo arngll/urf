@@ -111,7 +111,6 @@ impl LinkThread {
     ///
     /// If the link is already up, the session is told so at once: it
     /// must never have to infer the connection from the first byte.
-    #[allow(dead_code)] // Called by the session server (ukza-7fy).
     pub(crate) fn attach(&mut self, session: session::Attachment) {
         let up = !matches!(self.link, Link::Disconnected(_));
         self.session = Some(session);
@@ -119,6 +118,18 @@ impl LinkThread {
             self.tell_session(session::Received::Connected);
         }
         self.drain_to_session();
+    }
+
+    /// Call the station at the far end.
+    ///
+    /// Only for a link we are placing: an inbound link answers the
+    /// SABM already waiting in its frame queue.
+    pub(crate) fn call(&mut self) {
+        debug!(
+            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            "calling"
+        );
+        self.handle_event(Event::ConnectRequest);
     }
 
     /// How much the session has handed us that the transmit window has

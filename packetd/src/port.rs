@@ -663,6 +663,10 @@ mod tests {
         let mut ports = BTreeMap::new();
         ports.insert(Id(0), Arc::clone(&mac));
         let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
+        // The node answers only calls a listener registered for.
+        let (_listener, _calls) = switch
+            .listeners()
+            .register(Some(test_id("VK3XX-1")), vec![], 4);
 
         let switch_port = SwitchPort {
             switch: switch.clone(),
