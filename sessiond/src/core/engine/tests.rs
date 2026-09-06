@@ -713,3 +713,27 @@ async fn listeners_lost_with_the_connection_are_registered_again() {
         vec![Heard::AskedForPorts, on_ax25("N7LEM", 0), on_ax25("N7LEM", 1), on_netrom()];
     assert_eq!(attachments(&mut overheard, 8).await, [expected.clone(), expected].concat());
 }
+
+#[tokio::test]
+async fn dropping_the_handle_ends_the_attachment() {
+    let (double, mut overheard) =
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
+    // Refuse every accept, so the attachment keeps starting over and
+    // says so to the engine each time it does.
+    double.refusing_accepts(u64::MAX);
+    let engine =
+        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+
+    let (arrived, _arrivals) = mpsc::unbounded_channel();
+    engine.listen(Arc::new(Recorder(arrived)));
+    attachments(&mut overheard, 12).await;
+
+    drop(engine);
+
+    // Let whatever was in flight land, then take nothing more: the
+    // task is the handle's, and the handle is gone.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    while overheard.try_recv().is_ok() {}
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(overheard.try_recv().ok(), None);
+}

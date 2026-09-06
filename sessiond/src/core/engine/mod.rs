@@ -18,11 +18,11 @@
 //! the listeners it was holding, so recovery is not a retry of one
 //! call but starting the whole attachment again.
 //!
-//! The wire messages stay at this boundary: [`address`] converts them
-//! to and from usrv's parsed types, [`circuit`] carries one circuit's
+//! The wire messages stay at this boundary: `address` converts them
+//! to and from usrv's parsed types, `circuit` carries one circuit's
 //! bytes, and nothing outside this module names a `usession` message.
 
-pub mod address;
+pub(crate) mod address;
 mod circuit;
 
 use std::collections::BTreeSet;
@@ -159,6 +159,8 @@ pub struct Attached {
     ports: Arc<RwLock<BTreeSet<port::Num>>>,
     /// Where [`Connector::listen`] hands the router to the task.
     router: watch::Sender<Option<Arc<dyn session::Router>>>,
+    /// Ends the task when this handle is dropped.
+    _detached: tokio_util::sync::DropGuard,
 }
 
 impl Attached {
@@ -167,14 +169,15 @@ impl Attached {
     /// `address` is a gRPC endpoint URI, `http://host:port`.  The
     /// channel is lazy and the attachment is a task, so this succeeds
     /// while the engine is still starting and keeps trying if it goes
-    /// away.
+    /// away.  Dropping the handle ends the attachment.
     pub fn attach(address: &str, listeners: Listeners) -> Result<Self, tonic::transport::Error> {
         let channel = tonic::transport::Endpoint::from_shared(address.to_owned())?.connect_lazy();
         let sessions = SessionsClient::new(channel);
         let ports = Arc::new(RwLock::new(BTreeSet::new()));
         let (router, waiting) = watch::channel(None);
-        tokio::spawn(run(sessions.clone(), listeners, ports.clone(), waiting));
-        Ok(Self { sessions, ports, router })
+        let detached = CancellationToken::new();
+        tokio::spawn(run(sessions.clone(), listeners, ports.clone(), waiting, detached.clone()));
+        Ok(Self { sessions, ports, router, _detached: detached.drop_guard() })
     }
 
     /// Open a circuit and hand back the stream that carries it.
@@ -255,14 +258,22 @@ async fn run(
     listeners: Listeners,
     ports: Arc<RwLock<BTreeSet<port::Num>>>,
     mut router: watch::Receiver<Option<Arc<dyn session::Router>>>,
+    detached: CancellationToken,
 ) {
     let mut backoff = Backoff::new(FIRST_RETRY, LONGEST_RETRY);
     loop {
-        match attach(sessions.clone(), &listeners, &ports, &mut router).await {
+        let outcome = tokio::select! {
+            () = detached.cancelled() => return,
+            outcome = attach(sessions.clone(), &listeners, &ports, &mut router) => outcome,
+        };
+        match outcome {
             Ok(()) => backoff.reset(),
             Err(status) => log::warn!("the protocol engine is out of reach: {}", status.message()),
         }
-        tokio::time::sleep(backoff.next()).await;
+        tokio::select! {
+            () = detached.cancelled() => return,
+            () = tokio::time::sleep(backoff.next()) => {}
+        }
     }
 }
 
