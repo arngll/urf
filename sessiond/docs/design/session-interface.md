@@ -60,6 +60,16 @@ reading must stop the writer, which is what
 and what ukza turns into RNR on a link or a choke on a circuit.
 gRPC does this natively.
 
+The window is the slack between a session and its link, and each
+half sizes the window it receives into.  usrv gives a circuit 16 KiB:
+past that, a session that stops reading stops the engine, and the
+far station sees RNR.  The engine's window bounds the other direction
+the same way, and a tonic server's default is 1 MiB, which is over
+two hours at 1200 baud queued where no session can see it; the engine
+sizes it, because only the receiver can.  Neither half queues beyond
+the window on the other's behalf: usrv holds four messages ahead of
+it and nothing more, which its tests assert to the kilobyte.
+
 ## Service
 
 ```

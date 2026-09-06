@@ -73,6 +73,8 @@ const CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
 /// accepts outstanding, and losing the connection ends them.
 const HEARTBEAT: Duration = Duration::from_secs(30);
 
+const WINDOW: u32 = 16 * 1024;
+
 /// How many accepts to keep outstanding on each listener.
 ///
 /// More than one, so a caller does not wait for usrv to notice that
@@ -207,6 +209,7 @@ impl Attached {
     pub fn attach(address: &str, listeners: Listeners) -> Result<Self, tonic::transport::Error> {
         let channel = tonic::transport::Endpoint::from_shared(address.to_owned())?
             .connect_timeout(CONNECT_TIMEOUT)
+            .initial_stream_window_size(WINDOW)
             .connect_lazy();
         let sessions = SessionsClient::new(channel);
         let ports = Arc::new(RwLock::new(BTreeSet::new()));

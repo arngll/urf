@@ -32,6 +32,10 @@ use crate::types::config::services::{Address as ServiceAddress, MailProtocols, S
 /// engine's bytes from its own.
 const GREETING: &[u8] = b"N7LEM:LEMHUB} ";
 
+const ENGINE_WINDOW: u32 = 64 * 1024;
+
+const ENGINE_QUEUE: usize = 16;
+
 // ── The engine under test ────────────────────────────────────────
 
 /// What the engine does with a `Connect`.
@@ -44,6 +48,7 @@ enum Answer {
     /// Establish it and read nothing until told to, so the caller
     /// feels the circuit's window rather than a queue of its own.
     Deaf(Established),
+    Talkative(Established),
 }
 
 /// What the engine heard from the client.
@@ -82,6 +87,7 @@ struct Double {
     /// How many more accepts to refuse, as an engine that has lost
     /// the client's listeners would.
     refusing: AtomicU64,
+    talked: Arc<AtomicU64>,
 }
 
 /// The engine's half of a circuit stream.
@@ -102,6 +108,7 @@ impl Double {
             listening: Arc::new(Notify::new()),
             next_listener: AtomicU64::new(1),
             refusing: AtomicU64::new(0),
+            talked: Arc::new(AtomicU64::new(0)),
         };
         (Arc::new(double), overheard)
     }
@@ -151,7 +158,7 @@ impl Sessions for Double {
         };
         let _ = self.heard.send(Heard::Dialled(Box::new(endpoint)));
 
-        let (tx, rx) = mpsc::channel(16);
+        let (tx, rx) = mpsc::channel(ENGINE_QUEUE);
         match self.answer.clone() {
             Answer::Refuse(failed) => {
                 let _ = tx.send(Ok(engine_says(from_engine::Message::Failed(failed)))).await;
@@ -172,6 +179,22 @@ impl Sessions for Double {
                     listening.notified().await;
                     drain(from_client, heard).await;
                     drop(tx);
+                });
+            }
+            Answer::Talkative(established) => {
+                let _ =
+                    tx.send(Ok(engine_says(from_engine::Message::Established(established)))).await;
+                let talked = self.talked.clone();
+                tokio::spawn(async move {
+                    let _held = from_client;
+                    let chunk = vec![0x42; 1024];
+                    while tx
+                        .send(Ok(engine_says(from_engine::Message::Data(chunk.clone()))))
+                        .await
+                        .is_ok()
+                    {
+                        talked.fetch_add(1, Ordering::Relaxed);
+                    }
                 });
             }
         }
@@ -200,7 +223,7 @@ impl Sessions for Double {
             return Err(Status::unavailable("this engine has forgotten that listener"));
         }
 
-        let (tx, rx) = mpsc::channel(16);
+        let (tx, rx) = mpsc::channel(ENGINE_QUEUE);
         let waiting = self.waiting.lock().unwrap().pop_front();
         match waiting {
             Some(established) => {
@@ -357,6 +380,7 @@ async fn serve(double: Arc<Double>) -> String {
     });
     tokio::spawn(async move {
         let _ = tonic::transport::Server::builder()
+            .initial_stream_window_size(ENGINE_WINDOW)
             .add_service(SessionsServer::from_arc(double))
             .serve_with_incoming(incoming)
             .await;
@@ -572,9 +596,7 @@ async fn a_reader_that_stops_reading_stops_the_writer() {
 
     // The engine is not reading, so the circuit's window closes and
     // the writer stops.  Nothing takes bytes on the engine's behalf
-    // without bound: what stops the writer is the circuit's window
-    // plus hyper's one-megabyte HTTP/2 send buffer (usrv-h6i.6.6), so
-    // two megabytes is past everything that can hold a byte.
+    // without bound: what stops the writer is the circuit's window.
     let chunk = Bytes::from(vec![0x42; 1024]);
     let mut accepted = 0usize;
     while let Ok(result) =
@@ -584,7 +606,13 @@ async fn a_reader_that_stops_reading_stops_the_writer() {
         accepted += 1;
         assert!(accepted < 2048, "the writer never stopped: {accepted} KiB went out");
     }
-    assert!(accepted > 0, "the writer stopped before it wrote anything");
+    let window = ENGINE_WINDOW as usize / 1024;
+    assert_eq!(
+        accepted,
+        window + circuit::QUEUE,
+        "the engine's window is {window} KiB and the client queues {} more",
+        circuit::QUEUE
+    );
 
     // It is backpressure, not a hang: the writer runs again once the
     // engine reads, and everything it wrote arrives in order.
@@ -597,6 +625,32 @@ async fn a_reader_that_stops_reading_stops_the_writer() {
     .expect("the writer resumed")
     .expect("the circuit is still open");
     heard(&mut overheard, &Heard::Data(Bytes::from_static(b"the last word"))).await;
+}
+
+#[tokio::test]
+async fn a_session_that_stops_reading_stops_the_engine() {
+    let (double, _overheard) =
+        Double::new(Answer::Talkative(established("N7LEM", "VK2DOT", Some(1))), &[1]);
+    let talked = double.talked.clone();
+    let engine =
+        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+
+    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered");
+
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let absorbed = talked.load(Ordering::Relaxed) as usize;
+    let window = WINDOW as usize / 1024;
+    assert_eq!(
+        absorbed,
+        window + ENGINE_QUEUE,
+        "usrv's window is {window} KiB and the engine's stream holds {ENGINE_QUEUE} more"
+    );
+
+    for _ in 0..absorbed {
+        assert_eq!(circuit.recv().await.unwrap(), Some(Bytes::from(vec![0x42; 1024])));
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(talked.load(Ordering::Relaxed) as usize > absorbed, "the engine never resumed");
 }
 
 #[tokio::test]
