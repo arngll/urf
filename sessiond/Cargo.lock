@@ -4877,6 +4877,7 @@ dependencies = [
  "futures-util",
  "hex",
  "hmac",
+ "http",
  "http-body-util",
  "igd-next",
  "imap-next",

@@ -13,6 +13,7 @@
 //! unified service hierarchy.
 //! Design: [services-config](/docs/design/services-config.md)
 
+pub mod engine;
 pub mod services;
 
 use std::time::Duration;
@@ -400,7 +401,7 @@ impl Default for IdentityConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EngineConfig {
     /// The gRPC endpoint the engine listens on, `http://host:port`.
-    pub address: String,
+    pub address: engine::Address,
 }
 
 // ---------------------------------------------------------------------------

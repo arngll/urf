@@ -19,6 +19,7 @@ crossbeam-channel = "0.5"
 derive_builder = "0.20"
 futures-util = "0.3"
 hex = "0.4"
+http = "1"
 hmac = "0.12"
 igd-next = { version = "0.16", features = ["aio_tokio"] }
 imap-next = { version = "0.3", features = ["stream"] }

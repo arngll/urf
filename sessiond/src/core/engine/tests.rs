@@ -418,11 +418,10 @@ async fn attach(double: Arc<Double>) -> Attached {
     let (monitor, _) = broadcast::channel(16);
     let (datagrams, _) = broadcast::channel(16);
     Attached::attach(&serve(double).await, listeners(), monitor, datagrams)
-        .expect("a well-formed address")
 }
 
 /// Serve `double` on a loopback port, and give back what to dial.
-async fn serve(double: Arc<Double>) -> String {
+async fn serve(double: Arc<Double>) -> config::engine::Address {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
     let address = listener.local_addr().expect("the port just bound");
     listener.set_nonblocking(true).expect("a non-blocking listener");
@@ -437,7 +436,7 @@ async fn serve(double: Arc<Double>) -> String {
             .serve_with_incoming(incoming)
             .await;
     });
-    format!("http://{address}")
+    config::engine::Address::parse(&format!("http://{address}")).expect("a well-formed address")
 }
 
 // ── Fixtures ─────────────────────────────────────────────────────
@@ -894,8 +893,7 @@ async fn a_frame_the_engine_monitors_reaches_the_monitor() {
     }]);
     let (monitor, mut heard_by_usrv) = broadcast::channel(16);
     let (datagrams, _) = broadcast::channel(16);
-    let _engine = Attached::attach(&serve(double).await, listeners(), monitor, datagrams)
-        .expect("a well-formed address");
+    let _engine = Attached::attach(&serve(double).await, listeners(), monitor, datagrams);
 
     let frame = tokio::time::timeout(Duration::from_secs(10), heard_by_usrv.recv())
         .await
@@ -928,8 +926,7 @@ async fn a_datagram_the_engine_receives_reaches_a_subscriber() {
     }]);
     let (monitor, _) = broadcast::channel(16);
     let (datagrams, mut received_by_usrv) = broadcast::channel(16);
-    let _engine = Attached::attach(&serve(double).await, listeners(), monitor, datagrams)
-        .expect("a well-formed address");
+    let _engine = Attached::attach(&serve(double).await, listeners(), monitor, datagrams);
 
     let datagram = tokio::time::timeout(Duration::from_secs(10), received_by_usrv.recv())
         .await
@@ -956,8 +953,7 @@ async fn an_attachment_that_listens_for_nothing_still_dials_out() {
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some(1))), &[1]);
     let (monitor, _) = broadcast::channel(16);
     let (datagrams, _) = broadcast::channel(16);
-    let engine = Attached::attach(&serve(double).await, Listeners::none(), monitor, datagrams)
-        .expect("a well-formed address");
+    let engine = Attached::attach(&serve(double).await, Listeners::none(), monitor, datagrams);
 
     let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
     assert_eq!(circuit.recv().await.unwrap(), Some(Bytes::from_static(GREETING)));

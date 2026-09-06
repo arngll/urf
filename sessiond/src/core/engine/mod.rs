@@ -47,7 +47,7 @@ use crate::core::transport::{
     self, CircuitId, ConnectError, Connector, Datagram, Endpoint, ReadError,
 };
 use crate::protocol::transport::Adapter;
-use crate::types::{netrom, port, station};
+use crate::types::{config, netrom, port, station};
 
 /// How long to wait before the first attempt to attach again.
 const FIRST_RETRY: Duration = Duration::from_millis(100);
@@ -219,12 +219,12 @@ impl Attached {
     /// while the engine is still starting and keeps trying if it goes
     /// away.  Dropping the handle ends the attachment.
     pub fn attach(
-        address: &str,
+        address: &config::engine::Address,
         listeners: Listeners,
         monitor: broadcast::Sender<MonitorFrame>,
         datagrams: broadcast::Sender<Datagram>,
-    ) -> Result<Self, tonic::transport::Error> {
-        let channel = tonic::transport::Endpoint::from_shared(address.to_owned())?
+    ) -> Self {
+        let channel = tonic::transport::Endpoint::from(address.uri().clone())
             .connect_timeout(CONNECT_TIMEOUT)
             .initial_stream_window_size(WINDOW)
             .connect_lazy();
@@ -241,7 +241,7 @@ impl Attached {
             waiting,
             detached.clone(),
         ));
-        Ok(Self { sessions, ports, router, _detached: detached.drop_guard() })
+        Self { sessions, ports, router, _detached: detached.drop_guard() }
     }
 
     /// Open a circuit and hand back the stream that carries it.

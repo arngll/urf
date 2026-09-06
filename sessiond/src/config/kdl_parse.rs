@@ -1190,6 +1190,12 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     if let Some(d) = kdl_children(doc, "engine") {
         let address = kdl_str(d, "address")
             .ok_or_else(|| ConfigError::Missing("engine.address".to_string()))?;
+        let address =
+            config::engine::Address::parse(&address).map_err(|e| ConfigError::InvalidValue {
+                key: "engine.address".to_string(),
+                value: address.clone(),
+                reason: format!("not a gRPC endpoint: {e}"),
+            })?;
         b.engine(Some(config::EngineConfig { address }));
     }
     if let Some(children) = kdl_children(doc, "relay") {
@@ -1279,7 +1285,18 @@ mod tests {
         let cfg = parse_station_config(&doc).unwrap();
         assert_eq!(
             cfg.engine,
-            Some(config::EngineConfig { address: "http://127.0.0.1:9100".to_string() })
+            Some(config::EngineConfig {
+                address: config::engine::Address::parse("http://127.0.0.1:9100").unwrap()
+            })
+        );
+    }
+
+    #[test]
+    fn an_engine_address_that_is_not_an_endpoint_is_a_configuration_error() {
+        let doc: KdlDocument = "engine {\n    address \"not an endpoint\"\n}\n".parse().unwrap();
+        assert_eq!(
+            parse_station_config(&doc).unwrap_err().to_string(),
+            "invalid value for engine.address: 'not an endpoint' (not a gRPC endpoint: invalid uri character)"
         );
     }
 

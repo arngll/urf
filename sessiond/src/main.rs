@@ -139,10 +139,7 @@ async fn main() -> anyhow::Result<()> {
                 usrv::core::engine::Listeners::none(),
                 monitor_tx,
                 datagram_tx,
-            )
-            .map_err(|e| {
-                anyhow::anyhow!("engine.address '{}' is not a gRPC endpoint: {e}", engine.address)
-            })?;
+            );
             log::info!("Protocol engine: {}", engine.address);
             Arc::new(attached)
         }

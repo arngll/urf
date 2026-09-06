@@ -364,7 +364,7 @@ engine {
     assert!(!output.status.success(), "noded must reject an unusable engine address");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("engine.address 'not an endpoint' is not a gRPC endpoint"),
+        stderr.contains("engine.address: 'not an endpoint' (not a gRPC endpoint"),
         "error names what the operator wrote, got: {stderr}"
     );
 }
