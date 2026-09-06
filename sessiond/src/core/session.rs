@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
-use crate::core::transport::CircuitId;
+use crate::core::transport::{Address, CircuitId};
 use crate::protocol::transport::Adapter;
 use crate::types::{config, netrom, port, station};
 
@@ -25,10 +25,10 @@ use crate::types::{config, netrom, port, station};
 #[derive(Debug)]
 pub struct Info {
     /// The remote station (who is calling).
-    pub remote: station::Id,
+    pub remote: Address,
     /// The local callsign the remote called (node call, BBS call,
     /// chat call, …).  The router selects the service by this.
-    pub local: station::Id,
+    pub local: Address,
     /// Whether this is a network circuit or a direct link.
     pub kind: Kind,
     /// The port the session arrived on (`None` for circuits).
@@ -186,8 +186,10 @@ impl Destinations {
     /// attached.
     ///
     /// The node answers for any callsign no service claimed, so a
-    /// caller always reaches something.
-    pub fn service_for(&self, callsign: &station::Id) -> Service {
+    /// caller always reaches something, and for every X.121 number
+    /// and HAM-64 address, since no service claims those.
+    pub fn service_for(&self, dialled: &Address) -> Service {
+        let Address::Station(callsign) = dialled else { return Service::Node };
         if let Some(service) = self.by_callsign.get(callsign) {
             return service.clone();
         }
@@ -282,34 +284,51 @@ mod tests {
         config
     }
 
+    fn at(s: &str) -> crate::core::transport::Address {
+        crate::core::transport::Address::Station(id(s))
+    }
+
     #[test]
     fn a_caller_reaches_the_service_at_the_callsign_it_dialled() {
         let table = Destinations::from_config(&configured()).unwrap();
-        assert_eq!(table.service_for(&id("N7LEM-1")), Service::Bbs);
-        assert_eq!(table.service_for(&id("N7LEM-4")), Service::Chat);
+        assert_eq!(table.service_for(&at("N7LEM-1")), Service::Bbs);
+        assert_eq!(table.service_for(&at("N7LEM-4")), Service::Chat);
         assert!(
-            matches!(table.service_for(&id("N7LEM-3")), Service::Spawn(cfg) if cfg.name == "WX")
+            matches!(table.service_for(&at("N7LEM-3")), Service::Spawn(cfg) if cfg.name == "WX")
         );
     }
 
     #[test]
     fn a_callsign_no_service_claims_reaches_the_node() {
         let table = Destinations::from_config(&configured()).unwrap();
-        assert_eq!(table.service_for(&id("N7LEM")), Service::Node);
-        assert_eq!(table.service_for(&id("N7LEM-9")), Service::Node);
+        assert_eq!(table.service_for(&at("N7LEM")), Service::Node);
+        assert_eq!(table.service_for(&at("N7LEM-9")), Service::Node);
+    }
+
+    #[test]
+    fn a_number_or_a_ham_address_reaches_the_node() {
+        let table = Destinations::from_config(&configured()).unwrap();
+        let number = crate::core::transport::Address::X121(
+            crate::types::rose::Address::parse("2043651001").unwrap(),
+        );
+        assert_eq!(table.service_for(&number), Service::Node);
+        let ham = crate::core::transport::Address::Ham(
+            crate::types::arngll::Address::parse("N7LEM-1").unwrap(),
+        );
+        assert_eq!(table.service_for(&ham), Service::Node);
     }
 
     #[test]
     fn a_caller_reaches_a_service_by_its_alias_whatever_the_ssid() {
         let table = Destinations::from_config(&configured()).unwrap();
-        assert_eq!(table.service_for(&id("LEMBBS")), Service::Bbs);
-        assert_eq!(table.service_for(&id("LEMBBS-7")), Service::Bbs);
+        assert_eq!(table.service_for(&at("LEMBBS")), Service::Bbs);
+        assert_eq!(table.service_for(&at("LEMBBS-7")), Service::Bbs);
     }
 
     #[test]
     fn a_station_with_no_services_sends_every_caller_to_the_node() {
         let table = Destinations::from_config(&station::Config::default()).unwrap();
-        assert_eq!(table.service_for(&id("N7LEM-1")), Service::Node);
+        assert_eq!(table.service_for(&at("N7LEM-1")), Service::Node);
     }
 
     #[test]

@@ -20,6 +20,7 @@ use crate::apps::session::mode::{Next, SpawnCommand};
 use crate::apps::tty::TtyIo;
 use crate::core::session::{Destinations, Info, Kind, Router, Service};
 use crate::core::sessions::{Origin, SessionRecord, Sessions};
+use crate::core::transport::Address;
 use crate::protocol::transport::Adapter;
 use crate::types::station;
 
@@ -47,17 +48,41 @@ impl ServiceRouter {
     }
 }
 
+/// The callsign a session runs for, if the caller's address names
+/// one.
+///
+/// A HAM-64 address is often a plain callsign; an X.121 number never
+/// is, and the interface does not carry the operator behind a ROSE
+/// call, so such a caller is declined rather than given a session
+/// under a name that is not theirs.
+fn caller(remote: &Address) -> Option<station::Id> {
+    match remote {
+        Address::Station(id) => Some(id.clone()),
+        Address::Ham(ham) => station::Id::parse(ham.as_str()).ok(),
+        Address::X121(_) => None,
+    }
+}
+
 impl Router for ServiceRouter {
     fn route(&self, info: Info, adapter: Arc<dyn Adapter>) {
+        let Some(user) = caller(&info.remote) else {
+            log::warn!("{} called {}: no callsign to run a session for", info.remote, info.local);
+            adapter.disconnect();
+            return;
+        };
+        let my_id = match &info.local {
+            Address::Station(id) => id.clone(),
+            Address::X121(_) | Address::Ham(_) => self.node_id.clone(),
+        };
         let origin = match info.kind {
             Kind::Circuit => Origin::Circuit,
             Kind::Link => Origin::Link,
         };
         let record = SessionRecord {
-            remote_id: Some(info.remote.clone()),
+            remote_id: Some(user.clone()),
             circuit: Some(info.circuit),
             port: info.port,
-            ..SessionRecord::new(info.remote.clone(), info.local.clone(), origin)
+            ..SessionRecord::new(user.clone(), my_id, origin)
         };
         let session_key = self.sessions.inner().write().unwrap().insert(record);
 
@@ -73,7 +98,7 @@ impl Router for ServiceRouter {
                 app_modes,
                 sessions,
                 session_key,
-                info.remote,
+                user,
                 adapter,
                 ctext,
                 node_id,
@@ -106,12 +131,56 @@ mod tests {
 
     fn incoming(kind: Kind) -> Info {
         Info {
-            remote: station::Id::parse("VK2DOT").unwrap(),
-            local: station::Id::parse("N7LEM").unwrap(),
+            remote: Address::Station(station::Id::parse("VK2DOT").unwrap()),
+            local: Address::Station(station::Id::parse("N7LEM").unwrap()),
             kind,
             port: None,
             circuit: CircuitId(7),
         }
+    }
+
+    fn router(ts: &crate::apps::test_helpers::TestStation) -> ServiceRouter {
+        ServiceRouter::new(
+            Destinations::default(),
+            ts.maker(),
+            ts.app_modes(),
+            ts.sessions.clone(),
+            String::new(),
+            ts.my_id.clone(),
+        )
+    }
+
+    #[tokio::test]
+    async fn an_arngll_caller_whose_address_is_a_callsign_gets_a_session_as_it() {
+        let (ts, _cancel) = spawn_station();
+        let info = Info {
+            remote: Address::Ham(crate::types::arngll::Address::parse("VK2DOT-7").unwrap()),
+            local: Address::Ham(crate::types::arngll::Address::parse("N7LEM").unwrap()),
+            ..incoming(Kind::Link)
+        };
+        let (near, _far) = crate::protocol::transport::pair(4);
+        router(&ts).route(info, Arc::new(near));
+
+        let snapshot = ts.sessions.view().snapshot();
+        assert_eq!(snapshot.len(), 1);
+        assert_eq!(snapshot[0].record.user, station::Id::parse("VK2DOT-7").unwrap());
+        assert_eq!(snapshot[0].record.my_id, ts.my_id);
+        assert_eq!(snapshot[0].record.origin, Origin::Link);
+    }
+
+    #[tokio::test]
+    async fn a_caller_with_no_callsign_is_declined_rather_than_answered() {
+        let (ts, _cancel) = spawn_station();
+        let info = Info {
+            remote: Address::X121(crate::types::rose::Address::parse("2080110001").unwrap()),
+            local: Address::X121(crate::types::rose::Address::parse("2043651001").unwrap()),
+            ..incoming(Kind::Circuit)
+        };
+        let (near, far) = crate::protocol::transport::pair(4);
+        router(&ts).route(info, Arc::new(near));
+
+        assert_eq!(ts.sessions.view().len(), 0);
+        assert_eq!(far.recv().await, Ok(None));
     }
 
     #[tokio::test]

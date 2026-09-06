@@ -50,9 +50,6 @@ pub enum Error {
     /// An SSID outside the four bits AX.25 gives it.
     #[error("SSID {0} is out of range (0-15)")]
     Ssid(u32),
-    /// A session is between stations, and this address is not one.
-    #[error("a session cannot be named by {0}")]
-    Unnameable(&'static str),
     /// A port outside the range usrv numbers ports in.
     #[error("the engine named port {0}, which usrv cannot name")]
     Port(u32),
@@ -281,19 +278,6 @@ impl TryFrom<&Station> for station::Id {
     }
 }
 
-impl TryFrom<&Address> for station::Id {
-    type Error = Error;
-
-    fn try_from(addr: &Address) -> Result<Self, Error> {
-        match addr.address.as_ref() {
-            Some(address::Address::Station(station)) => Self::try_from(station),
-            Some(address::Address::X121(_)) => Err(Error::Unnameable("an X.121 number")),
-            Some(address::Address::Ham(_)) => Err(Error::Unnameable("a HAM-64 address")),
-            None => Err(Error::Absent("address")),
-        }
-    }
-}
-
 impl From<&transport::Endpoint> for Endpoint {
     fn from(endpoint: &transport::Endpoint) -> Self {
         let endpoint = match endpoint {
@@ -453,22 +437,9 @@ mod tests {
     }
 
     #[test]
-    fn a_session_cannot_be_named_by_a_number_or_a_ham_address() {
-        let x121 =
-            Address { address: Some(address::Address::X121(X121 { address: "2043".into() })) };
+    fn an_address_the_engine_leaves_unset_is_reported_absent() {
         assert_eq!(
-            station::Id::try_from(&x121).unwrap_err().to_string(),
-            "a session cannot be named by an X.121 number"
-        );
-        let ham = Address {
-            address: Some(address::Address::Ham(HamAddress { address: "N7LEM/1".into() })),
-        };
-        assert_eq!(
-            station::Id::try_from(&ham).unwrap_err().to_string(),
-            "a session cannot be named by a HAM-64 address"
-        );
-        assert_eq!(
-            station::Id::try_from(&Address { address: None }).unwrap_err(),
+            transport::Address::try_from(&Address { address: None }).unwrap_err(),
             Error::Absent("address")
         );
     }
@@ -576,11 +547,36 @@ mod tests {
             local: Some(at("LEMBBS", 0)),
         };
         let info = Info::try_from(&established).unwrap();
-        assert_eq!(info.remote, id("VK2DOT"));
-        assert_eq!(info.local, id("LEMBBS"));
+        assert_eq!(info.remote, transport::Address::Station(id("VK2DOT")));
+        assert_eq!(info.local, transport::Address::Station(id("LEMBBS")));
         assert_eq!(info.kind, Kind::Link);
         assert_eq!(info.port, Some(port(2)));
         assert_eq!(info.circuit, CircuitId(7));
+    }
+
+    #[test]
+    fn a_rose_call_arrives_with_the_numbers_at_each_end() {
+        let number = |digits: &str| Address {
+            address: Some(address::Address::X121(X121 { address: digits.to_owned() })),
+        };
+        let established = Established {
+            circuit_id: 9,
+            protocol: Protocol::Rose as i32,
+            port: None,
+            remote: Some(number("2080110001")),
+            local: Some(number("2043651001")),
+        };
+        let info = Info::try_from(&established).unwrap();
+        assert_eq!(
+            info.remote,
+            transport::Address::X121(rose::Address::parse("2080110001").unwrap())
+        );
+        assert_eq!(
+            info.local,
+            transport::Address::X121(rose::Address::parse("2043651001").unwrap())
+        );
+        assert_eq!(info.kind, Kind::Circuit);
+        assert_eq!(info.port, None);
     }
 
     #[test]

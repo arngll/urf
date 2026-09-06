@@ -264,9 +264,8 @@ This document governs the proto.  Change them together.
    LINKS; `Monitor` is the source of the monitor and of MHEARD.
    `noded/tests/ukza.rs` proves a call through a live ukza.
 5. NET/ROM, then INP3, then ROSE and ARNGLL as ukza supports them.
-   The client already listens for NET/ROM and INP3 and dials ROSE;
-   ROSE and ARNGLL inbound wait on the session vocabulary
-   (usrv-h6i.6.20).
+   The client listens for all of them and dials ROSE; what a ROSE
+   caller still lacks is below.
 
 usrv's outbound call was `core::transport::Route`, misnamed under
 this design — it names an address, not a route.  It is
@@ -279,12 +278,18 @@ circuit is opened to, and converts to the wire `Endpoint` the way
 Written down from building it, so the next reader does not rediscover
 them:
 
-* **usrv's session vocabulary names only stations.**
-  `core::session::Info` carries a `station::Id` for each end, so a
-  ROSE or ARNGLL circuit — whose `Address` is an X.121 number or a
-  HAM-64 address — cannot be reported inbound.  The client refuses
-  such a circuit rather than inventing a callsign for it.  Step 5
-  has to widen `Info` before it can widen the listeners.
+* **A ROSE caller has no callsign.**  `core::session::Info` names
+  each end as the interface does — a station, an X.121 number or a
+  HAM-64 address — and the station listens for whatever is dialled
+  over ROSE and ARNGLL, since no service addresses either.  An ARNGLL
+  caller whose HAM-64 address is a callsign gets a session as that
+  callsign.  A ROSE caller is an X.121 number, and `Established` does
+  not carry the operator behind the call the way `RoseEndpoint`
+  carries it on the way out, so the router declines the circuit
+  rather than run a session under a name that is not theirs.  Giving
+  it one needs the interface to report the calling operator on an
+  accepted ROSE circuit, which is a change to the proto and to this
+  document together.
 * **The node's own alias is ukza's.**  A NET/ROM listener advertises
   the aliases the services configure, each with its configured
   quality, and not `identity.node_alias`.  The node's alias is the

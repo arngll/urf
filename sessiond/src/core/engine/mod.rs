@@ -35,10 +35,10 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use usession::sessions_client::SessionsClient;
 use usession::{
-    Advertisement, Alias, Ax25Datagram, Ax25Listen, CloseListenerRequest, Established, Inbound,
-    Inp3Listen, ListenRequest, MonitorRequest, NetromListen, Outbound, PortsRequest,
-    RecvMsgRequest, RoutesRequest, SendMsgRequest, StatusRequest, Take, event, inbound,
-    listen_request, outbound, send_msg_request,
+    Advertisement, Alias, ArngllListen, Ax25Datagram, Ax25Listen, CloseListenerRequest,
+    Established, Inbound, Inp3Listen, ListenRequest, MonitorRequest, NetromListen, Outbound,
+    PortsRequest, RecvMsgRequest, RoseListen, RoutesRequest, SendMsgRequest, StatusRequest, Take,
+    event, inbound, listen_request, outbound, send_msg_request,
 };
 
 use crate::core::monitor::MonitorFrame;
@@ -103,6 +103,9 @@ pub struct Listeners {
     /// Where to answer NET/ROM circuits: each callsign with the
     /// aliases advertised as reaching it.
     netrom: BTreeMap<station::Id, Vec<(netrom::Alias, netrom::routing::Quality)>>,
+    /// Whether to answer whatever is dialled over ROSE and ARNGLL,
+    /// which no service addresses.
+    whatever_else: bool,
 }
 
 fn advertisements(advertise: &[(netrom::Alias, netrom::routing::Quality)]) -> Vec<Advertisement> {
@@ -136,11 +139,11 @@ impl Listeners {
         for (reaching, alias, quality) in destinations.advertised() {
             netrom.entry(reaching.clone()).or_default().push((alias.clone(), quality));
         }
-        Self { ax25, netrom }
+        Self { ax25, netrom, whatever_else: true }
     }
 
     pub fn none() -> Self {
-        Self { ax25: BTreeSet::new(), netrom: BTreeMap::new() }
+        Self { ax25: BTreeSet::new(), netrom: BTreeMap::new(), whatever_else: false }
     }
 
     /// The listeners to ask the engine for, in a settled order.
@@ -173,6 +176,19 @@ impl Listeners {
                 listen: Some(listen_request::Listen::Inp3(Inp3Listen {
                     station,
                     advertise: advertisements(advertise),
+                })),
+                backlog: None,
+            });
+        }
+        if self.whatever_else {
+            requests.push(ListenRequest {
+                listen: Some(listen_request::Listen::Rose(RoseListen { address: None })),
+                backlog: None,
+            });
+            requests.push(ListenRequest {
+                listen: Some(listen_request::Listen::Arngll(ArngllListen {
+                    address: None,
+                    ports: Vec::new(),
                 })),
                 backlog: None,
             });
@@ -590,8 +606,14 @@ fn describe(request: &ListenRequest) -> String {
             Some(station) => format!("INP3 on {}", called(station)),
             None => "INP3 on anything".to_owned(),
         },
-        Some(listen_request::Listen::Rose(_)) => "ROSE".to_owned(),
-        Some(listen_request::Listen::Arngll(_)) => "ARNGLL".to_owned(),
+        Some(listen_request::Listen::Rose(rose)) => match &rose.address {
+            Some(number) => format!("ROSE on {}", number.address),
+            None => "ROSE on anything".to_owned(),
+        },
+        Some(listen_request::Listen::Arngll(arngll)) => match &arngll.address {
+            Some(ham) => format!("ARNGLL on {}", ham.address),
+            None => "ARNGLL on anything".to_owned(),
+        },
         None => "nothing".to_owned(),
     }
 }

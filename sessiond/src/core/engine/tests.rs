@@ -581,6 +581,17 @@ fn asked_for() -> Vec<Heard> {
         on_inp3("N7LEM", 0, &[]),
         on_netrom("N7LEM", 1, &[("LEMBBS", 200)]),
         on_inp3("N7LEM", 1, &[("LEMBBS", 200)]),
+        Heard::Registered(Box::new(ListenRequest {
+            listen: Some(listen_request::Listen::Rose(RoseListen { address: None })),
+            backlog: None,
+        })),
+        Heard::Registered(Box::new(ListenRequest {
+            listen: Some(listen_request::Listen::Arngll(ArngllListen {
+                address: None,
+                ports: Vec::new(),
+            })),
+            backlog: None,
+        })),
     ]
 }
 
@@ -997,7 +1008,7 @@ async fn the_station_listens_wherever_it_answers() {
     let (arrived, _arrivals) = mpsc::unbounded_channel();
     engine.listen(Arc::new(Recorder(arrived)));
 
-    assert_eq!(attachments(&mut overheard, 7).await, asked_for());
+    assert_eq!(attachments(&mut overheard, 9).await, asked_for());
 }
 
 #[tokio::test]
@@ -1017,8 +1028,8 @@ async fn a_caller_reaches_the_router_at_the_address_it_dialled() {
 
     // What the caller dialled is what the router resolves a service
     // from, and it may be an alias rather than a callsign.
-    assert_eq!(info.local, id("LEMBBS"));
-    assert_eq!(info.remote, id("VK2DOT-7"));
+    assert_eq!(info.local, engine_seam::Address::Station(id("LEMBBS")));
+    assert_eq!(info.remote, engine_seam::Address::Station(id("VK2DOT-7")));
     assert_eq!(info.kind, Kind::Link);
     assert_eq!(info.port, Some(port::Num::new(2).expect("port 2")));
 
@@ -1046,7 +1057,7 @@ async fn listeners_lost_with_the_connection_are_registered_again() {
     // it reads the ports again and asks for every listener again,
     // because losing the connection loses them all.
     let expected = asked_for();
-    assert_eq!(attachments(&mut overheard, 14).await, [expected.clone(), expected].concat());
+    assert_eq!(attachments(&mut overheard, 18).await, [expected.clone(), expected].concat());
 }
 
 #[tokio::test]
