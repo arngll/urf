@@ -43,14 +43,13 @@ pub struct Address(String);
 impl Address {
     /// Parse an X.121 address.
     pub fn parse(s: &str) -> Result<Self, Error> {
-        let trimmed = s.trim();
-        if let Some(bad) = trimmed.chars().find(|c| !c.is_ascii_digit()) {
+        if let Some(bad) = s.chars().find(|c| !c.is_ascii_digit()) {
             return Err(Error::NotNumeric(bad));
         }
-        if trimmed.len() != DIGITS {
-            return Err(Error::Length(trimmed.len()));
+        if s.len() != DIGITS {
+            return Err(Error::Length(s.len()));
         }
-        Ok(Self(trimmed.to_string()))
+        Ok(Self(s.to_string()))
     }
 
     /// The network this address belongs to.
@@ -128,7 +127,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn surrounding_whitespace_is_refused() {
         assert_eq!(Address::parse(" 2043651001\n"), Err(Error::NotNumeric(' ')));
         assert_eq!(Address::parse("2043651001 "), Err(Error::NotNumeric(' ')));

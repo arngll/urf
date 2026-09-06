@@ -29,19 +29,19 @@ pub struct Address(String);
 
 impl Address {
     pub fn parse(s: &str) -> Result<Self, Error> {
-        let trimmed = s.trim().to_ascii_uppercase();
-        if trimmed.is_empty() {
+        let folded = s.to_ascii_uppercase();
+        if folded.is_empty() {
             return Err(Error::Empty);
         }
         if let Some(bad) =
-            trimmed.chars().find(|c| !(c.is_ascii_alphanumeric() || *c == '/' || *c == '-'))
+            folded.chars().find(|c| !(c.is_ascii_alphanumeric() || *c == '/' || *c == '-'))
         {
             return Err(Error::BadChar(bad));
         }
-        if trimmed.len() > MAX_CHARS {
-            return Err(Error::TooLong(trimmed));
+        if folded.len() > MAX_CHARS {
+            return Err(Error::TooLong(folded));
         }
-        Ok(Self(trimmed))
+        Ok(Self(folded))
     }
 
     pub fn as_str(&self) -> &str {
@@ -84,7 +84,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn surrounding_whitespace_is_refused() {
         assert_eq!(Address::parse(" VK2DOT-7 "), Err(Error::BadChar(' ')));
         assert_eq!(Address::parse("N7LEM\n"), Err(Error::BadChar('\n')));
