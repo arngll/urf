@@ -161,7 +161,12 @@ priority).  Distribution (`monitor_tx`, ring buffer, node MONITOR
 command, HTTP page, MQTT) stays application-side now.  When ukza's
 interface carries heard-station/monitor events (ukza-7fy), the
 daemon becomes the source and the application subscribes like any
-consumer.
+consumer.  Done 2026-09-06: the attachment
+(`core::engine::Attached`) subscribes to the interface's `Monitor`
+for as long as the engine is there and broadcasts every frame on the
+sender it is handed; the heard-stations store is fed from those
+frames (`core::monitor::spawn_mheard_updater`), so MHEARD follows
+from the monitor rather than from a link layer usrv no longer has.
 
 **TTY discipline is per-service attachment configuration** (owner,
 review rounds 1 and 3).  Session creation for a service is

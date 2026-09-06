@@ -30,16 +30,18 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use bytes::Bytes;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use usession::sessions_client::SessionsClient;
 use usession::{
     Advertisement, Alias, Ax25Datagram, Ax25Listen, CloseListenerRequest, Established, Inbound,
-    Inp3Listen, ListenRequest, NetromListen, Outbound, PortsRequest, RoutesRequest, SendMsgRequest,
-    StatusRequest, Take, inbound, listen_request, outbound, send_msg_request,
+    Inp3Listen, ListenRequest, MonitorRequest, NetromListen, Outbound, PortsRequest, RoutesRequest,
+    SendMsgRequest, StatusRequest, Take, event, inbound, listen_request, outbound,
+    send_msg_request,
 };
 
+use crate::core::monitor::MonitorFrame;
 use crate::core::session::{self, Destinations};
 use crate::core::transport::{self, CircuitId, ConnectError, Connector, Endpoint, ReadError};
 use crate::protocol::transport::Adapter;
@@ -74,6 +76,8 @@ const CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
 const HEARTBEAT: Duration = Duration::from_secs(30);
 
 const WINDOW: u32 = 16 * 1024;
+
+type Interface = SessionsClient<tonic::transport::Channel>;
 
 /// How many accepts to keep outstanding on each listener.
 ///
@@ -190,7 +194,7 @@ impl Listeners {
 /// that holds the attachment.
 pub struct Attached {
     /// The engine's session interface.
-    sessions: SessionsClient<tonic::transport::Channel>,
+    sessions: Interface,
     /// What the last `Ports` call returned.
     ports: Arc<RwLock<BTreeSet<port::Num>>>,
     /// Where [`Connector::listen`] hands the router to the task.
@@ -206,7 +210,11 @@ impl Attached {
     /// channel is lazy and the attachment is a task, so this succeeds
     /// while the engine is still starting and keeps trying if it goes
     /// away.  Dropping the handle ends the attachment.
-    pub fn attach(address: &str, listeners: Listeners) -> Result<Self, tonic::transport::Error> {
+    pub fn attach(
+        address: &str,
+        listeners: Listeners,
+        monitor: broadcast::Sender<MonitorFrame>,
+    ) -> Result<Self, tonic::transport::Error> {
         let channel = tonic::transport::Endpoint::from_shared(address.to_owned())?
             .connect_timeout(CONNECT_TIMEOUT)
             .initial_stream_window_size(WINDOW)
@@ -215,7 +223,15 @@ impl Attached {
         let ports = Arc::new(RwLock::new(BTreeSet::new()));
         let (router, waiting) = watch::channel(None);
         let detached = CancellationToken::new();
-        tokio::spawn(run(sessions.clone(), listeners, ports.clone(), waiting, detached.clone()));
+        let feeds = Feeds { monitor };
+        tokio::spawn(run(
+            sessions.clone(),
+            listeners,
+            feeds,
+            ports.clone(),
+            waiting,
+            detached.clone(),
+        ));
         Ok(Self { sessions, ports, router, _detached: detached.drop_guard() })
     }
 
@@ -316,14 +332,19 @@ impl Connector for Attached {
     }
 }
 
+struct Feeds {
+    monitor: broadcast::Sender<MonitorFrame>,
+}
+
 /// Hold the attachment to the engine for as long as usrv runs.
 ///
 /// Losing the connection loses the engine's listeners with it, so
 /// each attachment starts over rather than resuming: read the ports,
 /// then register the listeners and answer what they accept.
 async fn run(
-    sessions: SessionsClient<tonic::transport::Channel>,
+    sessions: Interface,
     listeners: Listeners,
+    feeds: Feeds,
     ports: Arc<RwLock<BTreeSet<port::Num>>>,
     mut router: watch::Receiver<Option<Arc<dyn session::Router>>>,
     detached: CancellationToken,
@@ -332,7 +353,7 @@ async fn run(
     loop {
         let outcome = tokio::select! {
             () = detached.cancelled() => return,
-            outcome = attach(sessions.clone(), &listeners, &ports, &mut router) => outcome,
+            outcome = attach(sessions.clone(), &listeners, &feeds, &ports, &mut router) => outcome,
         };
         match outcome {
             Ok(()) => backoff.reset(),
@@ -352,8 +373,9 @@ async fn run(
 /// was only one stream's from leaving listeners behind in an engine
 /// that is still there.
 async fn attach(
-    mut sessions: SessionsClient<tonic::transport::Channel>,
+    mut sessions: Interface,
     listeners: &Listeners,
+    feeds: &Feeds,
     ports: &RwLock<BTreeSet<port::Num>>,
     router: &mut watch::Receiver<Option<Arc<dyn session::Router>>>,
 ) -> Result<(), Box<tonic::Status>> {
@@ -362,18 +384,20 @@ async fn attach(
     log::info!("the protocol engine offers {} port(s)", offered.len());
     *ports.write().unwrap_or_else(std::sync::PoisonError::into_inner) = offered;
 
+    let mut watching = JoinSet::new();
+    watching.spawn(monitor(sessions.clone(), feeds.monitor.clone()));
+
     // Nothing may be accepted before there is somewhere to send it.
-    let router = loop {
-        if let Some(router) = router.borrow_and_update().clone() {
-            break router;
-        }
-        if router.changed().await.is_err() {
-            return Ok(());
-        }
+    let router = tokio::select! {
+        router = wanted(router) => match router {
+            Some(router) => router,
+            None => return Ok(()),
+        },
+        over = watched(&mut watching) => return Err(over),
     };
 
     let mut registered = Vec::new();
-    let outcome = answer(&mut sessions, listeners, &router, &mut registered).await;
+    let outcome = answer(&mut sessions, listeners, &mut watching, &router, &mut registered).await;
     let _ = tokio::time::timeout(CLEANUP_TIMEOUT, async {
         for listener in registered {
             let _ = sessions.close_listener(CloseListenerRequest { listener }).await;
@@ -389,8 +413,9 @@ async fn attach(
 /// and each is replaced as it is taken, so a caller never waits for
 /// usrv to come back round.
 async fn answer(
-    sessions: &mut SessionsClient<tonic::transport::Channel>,
+    sessions: &mut Interface,
     listeners: &Listeners,
+    watching: &mut JoinSet<Result<Watch, Box<tonic::Status>>>,
     router: &Arc<dyn session::Router>,
     registered: &mut Vec<u64>,
 ) -> Result<(), Box<tonic::Status>> {
@@ -429,33 +454,105 @@ async fn answer(
         // reported are still the ports.  Watch for it going away so
         // the listeners are offered again to whatever comes back.
         log::warn!("the protocol engine answers none of this station's callsigns");
-        loop {
-            tokio::time::sleep(HEARTBEAT).await;
-            sessions.status(StatusRequest {}).await.map_err(Box::new)?;
-        }
+        watching.spawn(heartbeat(sessions.clone()));
     }
 
-    while let Some(joined) = accepts.join_next().await {
-        match joined {
-            Ok(Ok((listener, established, circuit))) => {
-                accepts.spawn(take(sessions.clone(), listener));
-                arrived(router, &established, circuit);
+    loop {
+        // Every accept is replaced as it is taken and there is always
+        // at least the NET/ROM listener, so the set only empties if
+        // that stopped being true.
+        if accepts.is_empty() && watching.is_empty() {
+            return Err(Box::new(tonic::Status::internal("the attachment ran out of accepts")));
+        }
+        tokio::select! {
+            Some(joined) = accepts.join_next(), if !accepts.is_empty() => match joined {
+                Ok(Ok((listener, established, circuit))) => {
+                    accepts.spawn(take(sessions.clone(), listener));
+                    arrived(router, &established, circuit);
+                }
+                Ok(Err(refused)) => {
+                    return Err(Box::new(tonic::Status::unavailable(refused.to_string())));
+                }
+                // A panic in an accept is a bug, not a lost engine, but
+                // the attachment cannot go on a listener short either.
+                Err(panicked) => {
+                    return Err(Box::new(tonic::Status::internal(panicked.to_string())));
+                }
+            },
+            over = watched(watching) => return Err(over),
+        }
+    }
+}
+
+enum Watch {
+    Declined,
+    Ended,
+}
+
+async fn wanted(
+    router: &mut watch::Receiver<Option<Arc<dyn session::Router>>>,
+) -> Option<Arc<dyn session::Router>> {
+    loop {
+        if let Some(router) = router.borrow_and_update().clone() {
+            return Some(router);
+        }
+        router.changed().await.ok()?;
+    }
+}
+
+async fn watched(watching: &mut JoinSet<Result<Watch, Box<tonic::Status>>>) -> Box<tonic::Status> {
+    loop {
+        match watching.join_next().await {
+            Some(Ok(Ok(Watch::Declined))) => {}
+            Some(Ok(Ok(Watch::Ended))) => {
+                return Box::new(tonic::Status::unavailable(
+                    "the protocol engine stopped reporting",
+                ));
             }
-            Ok(Err(refused)) => {
-                return Err(Box::new(tonic::Status::unavailable(refused.to_string())));
-            }
-            // A panic in an accept is a bug, not a lost engine, but
-            // the attachment cannot go on a listener short either.
-            Err(panicked) => {
-                return Err(Box::new(tonic::Status::internal(panicked.to_string())));
+            Some(Ok(Err(status))) => return status,
+            Some(Err(panicked)) => return Box::new(tonic::Status::internal(panicked.to_string())),
+            None => std::future::pending().await,
+        }
+    }
+}
+
+async fn monitor(
+    mut sessions: Interface,
+    monitor: broadcast::Sender<MonitorFrame>,
+) -> Result<Watch, Box<tonic::Status>> {
+    let request = MonitorRequest {
+        heard: false,
+        frames: true,
+        ports: Vec::new(),
+        protocols: Vec::new(),
+        stations: Vec::new(),
+    };
+    let mut events = match sessions.monitor(request).await {
+        Ok(reply) => reply.into_inner(),
+        Err(status) if status.code() == tonic::Code::Unimplemented => {
+            log::warn!("the protocol engine will not be monitored: {}", status.message());
+            return Ok(Watch::Declined);
+        }
+        Err(status) => return Err(Box::new(status)),
+    };
+    while let Some(event) = events.message().await.map_err(Box::new)? {
+        if let Some(event::Event::Frame(frame)) = event.event {
+            match MonitorFrame::try_from(&frame) {
+                Ok(frame) => {
+                    let _ = monitor.send(frame);
+                }
+                Err(e) => log::warn!("a frame the engine monitored cannot be named: {e}"),
             }
         }
     }
+    Ok(Watch::Ended)
+}
 
-    // Every accept is replaced as it is taken and there is always at
-    // least the NET/ROM listener, so the set only empties if that
-    // stopped being true.
-    Err(Box::new(tonic::Status::internal("the attachment ran out of accepts")))
+async fn heartbeat(mut sessions: Interface) -> Result<Watch, Box<tonic::Status>> {
+    loop {
+        tokio::time::sleep(HEARTBEAT).await;
+        sessions.status(StatusRequest {}).await.map_err(Box::new)?;
+    }
 }
 
 /// Name a listener as an operator would recognise it.
@@ -490,7 +587,7 @@ fn called(station: &usession::Station) -> String {
 
 /// Take the next circuit a listener answers.
 async fn take(
-    mut sessions: SessionsClient<tonic::transport::Channel>,
+    mut sessions: Interface,
     listener: u64,
 ) -> Result<(u64, Established, circuit::Circuit), ConnectError> {
     let (tx, rx) = mpsc::channel(circuit::QUEUE);

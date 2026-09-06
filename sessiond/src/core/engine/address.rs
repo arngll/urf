@@ -21,10 +21,12 @@ use std::collections::BTreeSet;
 use thiserror::Error;
 use usession::{
     Address, Ax25Endpoint, CircuitStatus, Destination, Endpoint, Established, Failed,
-    FailureReason, ListenerStatus, Neighbour, NetromEndpoint, PortsReply, Protocol, RoseEndpoint,
-    RoutesReply, Station, StatusReply, X121, address, endpoint,
+    FailureReason, ListenerStatus, MonitoredFrame, Neighbour, NetromEndpoint, PortsReply, Protocol,
+    RoseEndpoint, RoutesReply, Station, StatusReply, X121, address, endpoint,
 };
 
+use crate::core::events::Direction;
+use crate::core::monitor::MonitorFrame;
 use crate::core::session::{Info, Kind};
 use crate::core::transport::{self, CircuitId, ConnectError};
 use crate::types::netrom::{self, routing};
@@ -130,9 +132,25 @@ impl TryFrom<&CircuitStatus> for transport::CircuitStatus {
             remote: circuit.remote.as_ref().ok_or(Error::Absent("remote"))?.try_into()?,
             local: circuit.local.as_ref().ok_or(Error::Absent("local"))?.try_into()?,
             port: circuit.port.map(port_named).transpose()?,
-            opened: jiff::Timestamp::from_millisecond(circuit.opened_unix_ms)
-                .map_err(|_| Error::Time(circuit.opened_unix_ms))?,
+            opened: at_unix_ms(circuit.opened_unix_ms)?,
             inbound: circuit.inbound,
+        })
+    }
+}
+
+fn at_unix_ms(ms: i64) -> Result<jiff::Timestamp, Error> {
+    jiff::Timestamp::from_millisecond(ms).map_err(|_| Error::Time(ms))
+}
+
+impl TryFrom<&MonitoredFrame> for MonitorFrame {
+    type Error = Error;
+
+    fn try_from(frame: &MonitoredFrame) -> Result<Self, Error> {
+        Ok(Self {
+            port: port_named(frame.port)?.get(),
+            direction: if frame.transmitted { Direction::Tx } else { Direction::Rx },
+            raw: bytes::Bytes::from(frame.frame.clone()),
+            timestamp: at_unix_ms(frame.at_unix_ms)?,
         })
     }
 }
@@ -715,6 +733,30 @@ mod tests {
                 }],
             }
         );
+    }
+
+    #[test]
+    fn a_monitored_frame_is_the_bytes_the_port_the_direction_and_the_time() {
+        let heard = MonitoredFrame {
+            port: 2,
+            src: Some(station("VK2DOT", 0)),
+            dst: Some(station("N7LEM", 0)),
+            via: Vec::new(),
+            frame: vec![0x9c, 0x6e, 0x98, 0x8a, 0x9a, 0x40, 0x60],
+            at_unix_ms: 1_800_000_000_500,
+            transmitted: false,
+        };
+        assert_eq!(
+            MonitorFrame::try_from(&heard).unwrap(),
+            MonitorFrame {
+                port: 2,
+                direction: Direction::Rx,
+                raw: bytes::Bytes::from_static(&[0x9c, 0x6e, 0x98, 0x8a, 0x9a, 0x40, 0x60]),
+                timestamp: jiff::Timestamp::from_millisecond(1_800_000_000_500).unwrap(),
+            }
+        );
+        let sent = MonitoredFrame { transmitted: true, port: 300, ..heard };
+        assert_eq!(MonitorFrame::try_from(&sent).unwrap_err(), Error::Port(300));
     }
 
     #[test]

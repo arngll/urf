@@ -87,6 +87,10 @@ async fn main() -> anyhow::Result<()> {
         log::info!("Advertising {alias} at quality {quality}");
     }
 
+    // Monitor broadcast channel — created here, cloned to all consumers.
+    let (monitor_tx, _) =
+        tokio::sync::broadcast::channel(usrv::core::monitor::MONITOR_BROADCAST_CAPACITY);
+
     // The protocol-engine interface: attached where the operator says
     // the engine is, and honestly unattached when they name none.
     let connector: Arc<dyn usrv::core::transport::Connector> = match &sc.engine {
@@ -96,22 +100,19 @@ async fn main() -> anyhow::Result<()> {
                 sc.identity.netrom_id.as_ref(),
                 &destinations,
             );
-            let attached = usrv::core::engine::Attached::attach(&engine.address, listeners)
-                .map_err(|e| {
-                    anyhow::anyhow!(
-                        "engine.address '{}' is not a gRPC endpoint: {e}",
-                        engine.address
-                    )
-                })?;
+            let attached = usrv::core::engine::Attached::attach(
+                &engine.address,
+                listeners,
+                monitor_tx.clone(),
+            )
+            .map_err(|e| {
+                anyhow::anyhow!("engine.address '{}' is not a gRPC endpoint: {e}", engine.address)
+            })?;
             log::info!("Protocol engine: {}", engine.address);
             Arc::new(attached)
         }
         None => Arc::new(Unattached),
     };
-
-    // Monitor broadcast channel — created here, cloned to all consumers.
-    let (monitor_tx, _) =
-        tokio::sync::broadcast::channel(usrv::core::monitor::MONITOR_BROADCAST_CAPACITY);
 
     // Monitor log ring buffer + subscriber task.
     let monitor_log: usrv::core::monitor::MonitorLog =
@@ -122,6 +123,7 @@ async fn main() -> anyhow::Result<()> {
         usrv::core::monitor::MONITOR_LOG_CAPACITY,
         cancel.child_token(),
     );
+    usrv::core::monitor::spawn_mheard_updater(&monitor_tx, mheard.clone(), cancel.child_token());
 
     // Authentication: seed sysop SRP credentials, then build the service.
     let auth_config = auth::Config::from(sc);

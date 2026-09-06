@@ -16,7 +16,7 @@ use jiff::Timestamp;
 use crate::core::events::Direction;
 
 /// A raw frame captured for monitoring (AGW raw/decoded monitor, MQTT bridge).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MonitorFrame {
     /// Port number the frame was sent/received on.
     pub port: u8,
@@ -809,6 +809,57 @@ pub fn spawn_monitor_log(
     });
 }
 
+// ── Heard stations ───────────────────────────────────────────────
+
+pub fn spawn_mheard_updater(
+    monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
+    mheard: crate::store::mheard::Handle,
+    cancel: tokio_util::sync::CancellationToken,
+) {
+    let mut rx = monitor_tx.subscribe();
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => break,
+                result = rx.recv() => match result {
+                    Ok(frame) => {
+                        if let Some(heard) = heard(&frame)
+                            && let Err(e) = mheard.update(&heard) {
+                                log::warn!("heard-stations store: {e}");
+                            }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                        log::warn!("heard-stations subscriber lagged, dropped {n} frames");
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                },
+            }
+        }
+    });
+}
+
+fn heard(frame: &MonitorFrame) -> Option<crate::types::mheard::Heard> {
+    if frame.direction != Direction::Rx {
+        return None;
+    }
+    let decoded = decode_frame(&frame.raw, frame.port, frame.direction, frame.timestamp)?;
+    let digis = decoded
+        .digis
+        .iter()
+        .filter_map(|digi| station::Id::parse(digi.trim_end_matches('*')).ok())
+        .collect();
+    Some(crate::types::mheard::Heard {
+        id: decoded.src,
+        port: frame.port,
+        mode: crate::types::mheard::Mode::Packet,
+        timestamp: frame.timestamp,
+        digis,
+        frequency: String::new(),
+        locator: String::new(),
+    })
+}
+
 // ── Monitor-to-file subscriber ──────────────────────────────────────
 
 /// Spawn a monitor-to-file subscriber task.
@@ -1339,6 +1390,47 @@ mod tests {
         let decoded = decode_frame(&frame, 1, Direction::Rx, Timestamp::UNIX_EPOCH).unwrap();
         // V1 frames should have no C/R annotation
         assert_eq!(decoded.frame_type, "<UI>");
+    }
+
+    #[tokio::test]
+    async fn a_station_heard_on_the_monitor_lands_in_the_heard_stations_store() {
+        use bytes::Bytes;
+        use tokio::sync::broadcast;
+
+        let mheard = crate::apps::test_helpers::make_mheard();
+        let (tx, _rx) = broadcast::channel::<MonitorFrame>(16);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        spawn_mheard_updater(&tx, mheard.clone(), cancel.clone());
+
+        let ts = Timestamp::from_second(1_800_000_000).unwrap();
+        tx.send(MonitorFrame {
+            port: 2,
+            direction: Direction::Rx,
+            raw: Bytes::from(build_ui_frame("VK2DOT", "CQ", PID_TEXT, b"hello")),
+            timestamp: ts,
+        })
+        .unwrap();
+        tx.send(MonitorFrame {
+            port: 2,
+            direction: Direction::Tx,
+            raw: Bytes::from(build_ui_frame("N7LEM", "CQ", PID_TEXT, b"hello")),
+            timestamp: ts,
+        })
+        .unwrap();
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while mheard.count().unwrap() == 0 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        cancel.cancel();
+
+        let entries = mheard.entries_for_port(2).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, station::Id::parse("VK2DOT").unwrap());
+        assert_eq!(entries[0].count, 1);
+        assert_eq!(entries[0].last_heard, ts);
+        assert_eq!(entries[0].mode, crate::types::mheard::Mode::Packet);
+        assert_eq!(entries[0].digis, Vec::<station::Id>::new());
     }
 
     #[tokio::test]

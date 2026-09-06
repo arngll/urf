@@ -13,7 +13,7 @@ use std::pin::Pin;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use futures_util::Stream;
+use futures_util::{Stream, StreamExt};
 use tokio::sync::Notify;
 use tonic::{Request, Response, Status};
 use usession::sessions_server::{Sessions, SessionsServer};
@@ -93,6 +93,7 @@ struct Double {
     talked: Arc<AtomicU64>,
     routes: Mutex<RoutesReply>,
     status: Mutex<StatusReply>,
+    monitored: Mutex<Vec<Event>>,
 }
 
 /// The engine's half of a circuit stream.
@@ -116,6 +117,7 @@ impl Double {
             talked: Arc::new(AtomicU64::new(0)),
             routes: Mutex::new(RoutesReply::default()),
             status: Mutex::new(StatusReply::default()),
+            monitored: Mutex::new(Vec::new()),
         };
         (Arc::new(double), overheard)
     }
@@ -139,6 +141,11 @@ impl Double {
 
     fn carrying(self: &Arc<Self>, reply: StatusReply) -> &Arc<Self> {
         *self.status.lock().unwrap() = reply;
+        self
+    }
+
+    fn monitoring(self: &Arc<Self>, events: Vec<Event>) -> &Arc<Self> {
+        *self.monitored.lock().unwrap() = events;
         self
     }
 }
@@ -297,7 +304,11 @@ impl Sessions for Double {
         &self,
         _: Request<MonitorRequest>,
     ) -> Result<Response<Self::MonitorStream>, Status> {
-        Err(Status::unimplemented("the tests do not monitor"))
+        let events: Vec<Result<Event, Status>> =
+            self.monitored.lock().unwrap().iter().cloned().map(Ok).collect();
+        Ok(Response::new(Box::pin(
+            futures_util::stream::iter(events).chain(futures_util::stream::pending()),
+        )))
     }
 
     async fn routes(&self, _: Request<RoutesRequest>) -> Result<Response<RoutesReply>, Status> {
@@ -389,6 +400,12 @@ fn replies(rx: mpsc::Receiver<Result<FromEngine, Status>>) -> Replies {
     Box::pin(futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|message| (message, rx))
     }))
+}
+
+/// Attach to `double` with nobody listening to what it reports.
+async fn attach(double: Arc<Double>) -> Attached {
+    let (monitor, _) = broadcast::channel(16);
+    Attached::attach(&serve(double).await, listeners(), monitor).expect("a well-formed address")
 }
 
 /// Serve `double` on a loopback port, and give back what to dial.
@@ -558,8 +575,7 @@ async fn heard(overheard: &mut mpsc::UnboundedReceiver<Heard>, expected: &Heard)
 async fn a_call_that_is_answered_carries_bytes_both_ways() {
     let (double, mut overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some(1))), &[1]);
-    let engine =
-        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+    let engine = attach(double).await;
 
     let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
 
@@ -594,8 +610,7 @@ async fn a_call_that_is_answered_carries_bytes_both_ways() {
 async fn an_answered_call_reports_the_engines_circuit_and_the_port_it_settled_on() {
     let answered = Established { circuit_id: 7, ..established("N7LEM", "VK2DOT", Some(2)) };
     let (double, _overheard) = Double::new(Answer::Converse(answered), &[1, 2]);
-    let engine =
-        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+    let engine = attach(double).await;
 
     let opened = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered");
     assert_eq!(opened.circuit, CircuitId(7));
@@ -609,8 +624,7 @@ async fn a_call_the_engine_refuses_says_why() {
         detail: "nothing heard from VK2DOT".to_owned(),
     };
     let (double, _overheard) = Double::new(Answer::Refuse(failed), &[1]);
-    let engine =
-        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+    let engine = attach(double).await;
 
     assert_eq!(
         engine.connect(a_call_to("VK2DOT")).await.err(),
@@ -626,8 +640,7 @@ async fn a_circuit_the_engine_closes_says_why() {
     };
     let (double, _overheard) =
         Double::new(Answer::Hangup(established("N7LEM", "VK2DOT", Some(1)), close), &[1]);
-    let engine =
-        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+    let engine = attach(double).await;
 
     let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
     assert_eq!(
@@ -644,8 +657,7 @@ async fn a_reader_that_stops_reading_stops_the_writer() {
     let (double, mut overheard) =
         Double::new(Answer::Deaf(established("N7LEM", "VK2DOT", Some(1))), &[1]);
     let listening = double.listening.clone();
-    let engine =
-        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+    let engine = attach(double).await;
 
     let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
 
@@ -687,8 +699,7 @@ async fn a_session_that_stops_reading_stops_the_engine() {
     let (double, _overheard) =
         Double::new(Answer::Talkative(established("N7LEM", "VK2DOT", Some(1))), &[1]);
     let talked = double.talked.clone();
-    let engine =
-        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+    let engine = attach(double).await;
 
     let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
 
@@ -712,8 +723,7 @@ async fn a_session_that_stops_reading_stops_the_engine() {
 async fn a_datagram_goes_out_as_an_unnumbered_frame() {
     let (double, mut overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some(1))), &[1]);
-    let engine =
-        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+    let engine = attach(double).await;
 
     engine
         .send_ui(
@@ -761,8 +771,7 @@ async fn the_routing_tables_are_read_from_the_engine() {
             locked: false,
         }],
     });
-    let engine =
-        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+    let engine = attach(double).await;
 
     assert_eq!(
         engine.routes().await,
@@ -808,8 +817,7 @@ async fn the_engines_status_is_read_from_the_engine() {
             inbound: true,
         }],
     });
-    let engine =
-        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+    let engine = attach(double).await;
 
     assert_eq!(
         engine.status().await,
@@ -838,8 +846,7 @@ async fn the_engines_status_is_read_from_the_engine() {
 async fn the_ports_the_engine_offers_are_read_as_the_attachment_starts() {
     let (double, mut overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1, 3]);
-    let engine =
-        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+    let engine = attach(double).await;
 
     heard(&mut overheard, &Heard::AskedForPorts).await;
 
@@ -855,14 +862,49 @@ async fn the_ports_the_engine_offers_are_read_as_the_attachment_starts() {
     );
 }
 
+// ── What the station hears ───────────────────────────────────────
+
+#[tokio::test]
+async fn a_frame_the_engine_monitors_reaches_the_monitor() {
+    let (double, _overheard) =
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
+    double.monitoring(vec![Event {
+        event: Some(event::Event::Frame(usession::MonitoredFrame {
+            port: 1,
+            src: Some(wire("VK2DOT", 0)),
+            dst: Some(wire("N7LEM", 0)),
+            via: Vec::new(),
+            frame: vec![0x9c, 0x6e, 0x98, 0x8a, 0x9a, 0x40, 0x60],
+            at_unix_ms: 1_800_000_000_500,
+            transmitted: false,
+        })),
+    }]);
+    let (monitor, mut heard_by_usrv) = broadcast::channel(16);
+    let _engine = Attached::attach(&serve(double).await, listeners(), monitor)
+        .expect("a well-formed address");
+
+    let frame = tokio::time::timeout(Duration::from_secs(10), heard_by_usrv.recv())
+        .await
+        .expect("the frame reached the monitor")
+        .expect("the monitor is still there");
+    assert_eq!(
+        frame,
+        MonitorFrame {
+            port: 1,
+            direction: crate::core::events::Direction::Rx,
+            raw: Bytes::from_static(&[0x9c, 0x6e, 0x98, 0x8a, 0x9a, 0x40, 0x60]),
+            timestamp: jiff::Timestamp::from_millisecond(1_800_000_000_500).expect("a time"),
+        }
+    );
+}
+
 // ── Inbound ──────────────────────────────────────────────────────
 
 #[tokio::test]
 async fn the_station_listens_wherever_it_answers() {
     let (double, mut overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
-    let engine =
-        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+    let engine = attach(double).await;
 
     let (arrived, _arrivals) = mpsc::unbounded_channel();
     engine.listen(Arc::new(Recorder(arrived)));
@@ -888,8 +930,7 @@ async fn a_caller_reaches_the_router_at_the_address_it_dialled() {
     let (double, mut overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1, 2]);
     double.waiting_on(established("LEMBBS", "VK2DOT-7", Some(2)));
-    let engine =
-        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+    let engine = attach(double).await;
 
     let (arrived, mut arrivals) = mpsc::unbounded_channel();
     engine.listen(Arc::new(Recorder(arrived)));
@@ -921,8 +962,7 @@ async fn listeners_lost_with_the_connection_are_registered_again() {
     // from here: the listeners are gone and nothing usrv holds says
     // so until it asks.
     double.refusing_accepts(1);
-    let engine =
-        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+    let engine = attach(double).await;
 
     let (arrived, _arrivals) = mpsc::unbounded_channel();
     engine.listen(Arc::new(Recorder(arrived)));
@@ -947,8 +987,7 @@ async fn dropping_the_handle_ends_the_attachment() {
     // Refuse every accept, so the attachment keeps starting over and
     // says so to the engine each time it does.
     double.refusing_accepts(u64::MAX);
-    let engine =
-        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+    let engine = attach(double).await;
 
     let (arrived, _arrivals) = mpsc::unbounded_channel();
     engine.listen(Arc::new(Recorder(arrived)));
