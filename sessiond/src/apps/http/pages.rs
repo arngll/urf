@@ -105,9 +105,9 @@ pub fn page_users(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
     let body = html! {
         h2 { "Users (" (session_count) " sessions)" }
         table {
-            tr { th { "Left" } th { "Q" } th {} th { "Q" } th { "Right" } }
+            tr { th { "Left" } th { "Circuit" } th { "Port" } th { "Q" } th {} th { "Q" } th { "Right" } }
             @if session_count == 0 {
-                tr { td colspan="5" { "(none)" } }
+                tr { td colspan="7" { "(none)" } }
             } @else {
                 @for entry in sessions {
                     @let session = &entry.record;
@@ -121,6 +121,8 @@ pub fn page_users(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
                                 @let rhs = format_circuit_html(partner);
                                 tr {
                                     td { (lhs) }
+                                    td { (engine_circuit(session)) }
+                                    td { (engine_port(session)) }
                                     td { (session.stats.tx_pending()) }
                                     td { (arrow) }
                                     td { (partner.stats.tx_pending()) }
@@ -129,6 +131,8 @@ pub fn page_users(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
                             } @else {
                                 tr {
                                     td { (lhs) }
+                                    td { (engine_circuit(session)) }
+                                    td { (engine_port(session)) }
                                     td { (session.stats.tx_pending()) }
                                     td {}
                                     td {}
@@ -138,6 +142,8 @@ pub fn page_users(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
                         } @else {
                             tr {
                                 td { (lhs) }
+                                td { (engine_circuit(session)) }
+                                td { (engine_port(session)) }
                                 td { (session.stats.tx_pending()) }
                                 td {}
                                 td {}
@@ -150,6 +156,14 @@ pub fn page_users(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
         }
     };
     layout::page("Users", call, body)
+}
+
+fn engine_circuit(session: &SessionRecord) -> String {
+    session.circuit.map(|c| c.to_string()).unwrap_or_default()
+}
+
+fn engine_port(session: &SessionRecord) -> String {
+    session.port.map(|p| p.to_string()).unwrap_or_default()
 }
 
 /// Format a session description for the web UI USERS page.

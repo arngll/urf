@@ -351,8 +351,8 @@ impl Maker {
             // session table records the node placing it.
             Endpoint::Rose { user, .. } => (user.clone(), self.station.my_id.clone()),
         };
-        let adapter = match self.engine.connector.connect(endpoint).await {
-            Ok(adapter) => adapter,
+        let established = match self.engine.connector.connect(endpoint).await {
+            Ok(established) => established,
             Err(ConnectError::NoBackend) => {
                 return Box::new(ErrorStub::new(
                     "No protocol engine attached\n".into(),
@@ -370,8 +370,11 @@ impl Maker {
         // Register the session so USERS and display pages see it.
         let record = SessionRecord {
             remote_id: Some(dst),
+            circuit: Some(established.circuit),
+            port: established.port,
             ..SessionRecord::new(local, self.station.my_id.clone(), origin)
         };
+        let adapter = established.adapter;
         let session_key = self.engine.sessions.inner().write().unwrap().insert(record);
         let sessions = self.engine.sessions.clone();
 

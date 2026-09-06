@@ -25,7 +25,7 @@ use usession::{
 };
 
 use crate::core::session::{Info, Kind};
-use crate::core::transport::{self, ConnectError};
+use crate::core::transport::{self, CircuitId, ConnectError};
 use crate::types::{port, station};
 
 /// Why something the engine said cannot be named in usrv's terms.
@@ -148,16 +148,16 @@ impl TryFrom<Protocol> for Kind {
     }
 }
 
+pub(super) fn settled_on(established: &Established) -> Result<Option<port::Num>, Error> {
+    established.port.map(|p| port::Num::try_from(p).map_err(|_| Error::Port(p))).transpose()
+}
+
 impl TryFrom<&Established> for Info {
     type Error = Error;
 
     fn try_from(established: &Established) -> Result<Self, Error> {
         let protocol =
             Protocol::try_from(established.protocol).map_err(|_| Error::NoProtocol)?.try_into()?;
-        let port = established
-            .port
-            .map(|p| port::Num::try_from(p).map_err(|_| Error::Port(p)))
-            .transpose()?;
         Ok(Self {
             remote: established.remote.as_ref().ok_or(Error::Absent("caller"))?.try_into()?,
             local: established
@@ -166,7 +166,8 @@ impl TryFrom<&Established> for Info {
                 .ok_or(Error::Absent("address dialled"))?
                 .try_into()?,
             kind: protocol,
-            port,
+            port: settled_on(established)?,
+            circuit: CircuitId(established.circuit_id),
         })
     }
 }
@@ -372,6 +373,7 @@ mod tests {
         assert_eq!(info.local, id("LEMBBS"));
         assert_eq!(info.kind, Kind::Link);
         assert_eq!(info.port, Some(port(2)));
+        assert_eq!(info.circuit, CircuitId(7));
     }
 
     #[test]

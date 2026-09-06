@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
+use crate::core::transport::CircuitId;
 use crate::protocol::transport::Adapter;
 use crate::types::{config, netrom, port, station};
 
@@ -32,6 +33,7 @@ pub struct Info {
     pub kind: Kind,
     /// The port the session arrived on (`None` for circuits).
     pub port: Option<port::Num>,
+    pub circuit: CircuitId,
 }
 
 /// The kind of incoming session.

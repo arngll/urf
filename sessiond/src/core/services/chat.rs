@@ -418,9 +418,9 @@ async fn connect_link(
         .connect(crate::core::transport::Endpoint::Netrom { dst: dst.clone(), user: local.clone() })
         .await
     {
-        Ok(adapter) => {
+        Ok(established) => {
             log::info!("Chat link {link_id:?}: connected to {dst}");
-            Some(adapter)
+            Some(established.adapter)
         }
         Err(ConnectError::NoBackend) => {
             log::debug!("Chat link {link_id:?}: no protocol backend attached");
@@ -640,7 +640,7 @@ mod tests {
         async fn connect(
             &self,
             endpoint: crate::core::transport::Endpoint,
-        ) -> Result<Arc<dyn Adapter>, ConnectError> {
+        ) -> Result<crate::core::transport::Established, ConnectError> {
             let remote = match endpoint {
                 crate::core::transport::Endpoint::Netrom { dst, .. } => dst,
                 other => panic!("chat dials NET/ROM circuits, got {other}"),
@@ -650,7 +650,11 @@ mod tests {
                 .send((remote, far))
                 .await
                 .map_err(|_| ConnectError::Failed("test accept channel closed".into()))?;
-            Ok(Arc::new(near))
+            Ok(crate::core::transport::Established {
+                circuit: crate::core::transport::CircuitId(1),
+                port: None,
+                adapter: Arc::new(near),
+            })
         }
 
         async fn send_ui(
@@ -681,7 +685,7 @@ mod tests {
         async fn connect(
             &self,
             endpoint: crate::core::transport::Endpoint,
-        ) -> Result<Arc<dyn Adapter>, ConnectError> {
+        ) -> Result<crate::core::transport::Established, ConnectError> {
             let remote = match endpoint {
                 crate::core::transport::Endpoint::Netrom { dst, .. } => dst,
                 other => panic!("chat dials NET/ROM circuits, got {other}"),

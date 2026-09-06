@@ -167,7 +167,8 @@ async fn process_ws_message(
                 })
                 .await
             {
-                Ok(adapter) => {
+                Ok(established) => {
+                    let adapter = established.adapter;
                     let event_rx = crate::core::transport::spawn_event_shim(adapter.clone());
                     let h = conn.open_session(adapter, event_rx, local, remote_id);
                     vec![RhpResponse::open_ok(id, h)]

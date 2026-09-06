@@ -41,7 +41,7 @@ use usession::{
 };
 
 use crate::core::session::{self, Destinations};
-use crate::core::transport::{ConnectError, Connector, Endpoint};
+use crate::core::transport::{self, CircuitId, ConnectError, Connector, Endpoint};
 use crate::protocol::transport::Adapter;
 use crate::types::{netrom, port, station};
 
@@ -220,7 +220,7 @@ impl Attached {
     }
 
     /// Open a circuit and hand back the stream that carries it.
-    async fn open(&self, first: Outbound) -> Result<Arc<dyn Adapter>, ConnectError> {
+    async fn open(&self, first: Outbound) -> Result<transport::Established, ConnectError> {
         let (tx, rx) = mpsc::channel(circuit::QUEUE);
         let closed = CancellationToken::new();
         let requests = circuit::requests(first, rx, closed.clone());
@@ -230,17 +230,29 @@ impl Attached {
             .await
             .map_err(|status| ConnectError::Failed(status.message().to_owned()))?
             .into_inner();
-        circuit::opened(&mut stream).await?;
-        Ok(Arc::new(circuit::Circuit::new(tx, stream, closed)))
+        let established = circuit::opened(&mut stream).await?;
+        let circuit = circuit::Circuit::new(tx, stream, closed);
+        let port = match address::settled_on(&established) {
+            Ok(port) => port,
+            Err(e) => {
+                circuit.disconnect();
+                return Err(ConnectError::Failed(e.to_string()));
+            }
+        };
+        Ok(transport::Established {
+            circuit: CircuitId(established.circuit_id),
+            port,
+            adapter: Arc::new(circuit),
+        })
     }
 }
 
 #[async_trait::async_trait]
 impl Connector for Attached {
-    async fn connect(&self, endpoint: Endpoint) -> Result<Arc<dyn Adapter>, ConnectError> {
+    async fn connect(&self, endpoint: Endpoint) -> Result<transport::Established, ConnectError> {
         let first = Outbound { message: Some(outbound::Message::Endpoint((&endpoint).into())) };
         match self.open(first).await {
-            Ok(adapter) => Ok(adapter),
+            Ok(established) => Ok(established),
             Err(e) => {
                 log::info!("call to {endpoint} failed: {e}");
                 Err(e)

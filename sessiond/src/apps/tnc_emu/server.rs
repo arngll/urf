@@ -222,7 +222,8 @@ async fn dispatch_tnc_actions(
                 let _ = node_id;
                 let endpoint = crate::core::transport::Endpoint::Netrom { dst, user };
                 match connector.connect(endpoint).await {
-                    Ok(adapter) => {
+                    Ok(established) => {
+                        let adapter = established.adapter;
                         let event_rx = spawn_event_shim(adapter.clone());
                         sessions.insert(stream, (adapter, event_rx));
                         log::debug!("TNC emu: stream {stream} connecting to {call}");

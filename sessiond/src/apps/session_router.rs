@@ -55,6 +55,8 @@ impl Router for ServiceRouter {
         };
         let record = SessionRecord {
             remote_id: Some(info.remote.clone()),
+            circuit: Some(info.circuit),
+            port: info.port,
             ..SessionRecord::new(info.remote.clone(), info.local.clone(), origin)
         };
         let session_key = self.sessions.inner().write().unwrap().insert(record);
@@ -100,6 +102,7 @@ fn mode_for(service: Service) -> Next {
 mod tests {
     use super::*;
     use crate::apps::test_helpers::spawn_station;
+    use crate::core::transport::CircuitId;
 
     fn incoming(kind: Kind) -> Info {
         Info {
@@ -107,6 +110,7 @@ mod tests {
             local: station::Id::parse("N7LEM").unwrap(),
             kind,
             port: None,
+            circuit: CircuitId(7),
         }
     }
 
@@ -129,6 +133,8 @@ mod tests {
         let snapshot = ts.sessions.view().snapshot();
         assert_eq!(snapshot[0].record.origin, Origin::Link);
         assert_eq!(snapshot[0].record.user.to_string(), "VK2DOT");
+        assert_eq!(snapshot[0].record.circuit, Some(CircuitId(7)));
+        assert_eq!(snapshot[0].record.port, None);
     }
 
     #[tokio::test]

@@ -90,6 +90,21 @@ pub enum Endpoint {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CircuitId(pub u64);
+
+impl std::fmt::Display for CircuitId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+pub struct Established {
+    pub circuit: CircuitId,
+    pub port: Option<port::Num>,
+    pub adapter: Arc<dyn Adapter>,
+}
+
 impl Endpoint {
     /// How the session that results should be recorded.
     pub fn origin(&self) -> Origin {
@@ -122,7 +137,7 @@ pub trait Connector: Send + Sync {
     ///
     /// Resolves once the connection is established — backpressure
     /// and retries live inside the engine.
-    async fn connect(&self, endpoint: Endpoint) -> Result<Arc<dyn Adapter>, ConnectError>;
+    async fn connect(&self, endpoint: Endpoint) -> Result<Established, ConnectError>;
 
     /// Send an unnumbered (UI) text frame — beacons, CQ, APRS RF.
     ///
@@ -160,7 +175,7 @@ pub struct Unattached;
 
 #[async_trait::async_trait]
 impl Connector for Unattached {
-    async fn connect(&self, endpoint: Endpoint) -> Result<Arc<dyn Adapter>, ConnectError> {
+    async fn connect(&self, endpoint: Endpoint) -> Result<Established, ConnectError> {
         log::debug!("call to {endpoint} refused: no protocol backend attached");
         Err(ConnectError::NoBackend)
     }

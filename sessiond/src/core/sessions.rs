@@ -158,6 +158,8 @@ pub struct SessionRecord {
     pub crosslink: Option<SessionKey>,
     /// Live segment counters (shared with the owning task).
     pub stats: SessionStats,
+    pub circuit: Option<crate::core::transport::CircuitId>,
+    pub port: Option<crate::types::port::Num>,
 }
 
 impl SessionRecord {
@@ -172,6 +174,8 @@ impl SessionRecord {
             connect_time: Some(std::time::Instant::now()),
             crosslink: None,
             stats: SessionStats::default(),
+            circuit: None,
+            port: None,
         }
     }
 

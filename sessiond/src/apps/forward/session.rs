@@ -58,9 +58,9 @@ pub async fn run_forward_session(
         .connect(crate::core::transport::Endpoint::Netrom { dst: dst_id, user: my_id })
         .await
     {
-        Ok(a) => {
+        Ok(established) => {
             log::info!("Forward[{remote}]: connected to {dst}");
-            a
+            established.adapter
         }
         Err(e) => {
             log::warn!("Forward[{remote}]: connect to {dst} failed: {e}");

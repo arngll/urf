@@ -546,7 +546,7 @@ async fn a_call_that_is_answered_carries_bytes_both_ways() {
     let engine =
         Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
 
-    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered");
+    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
 
     // The endpoint is the first thing on the wire, and it says
     // everything the operator dialled.
@@ -576,6 +576,18 @@ async fn a_call_that_is_answered_carries_bytes_both_ways() {
 }
 
 #[tokio::test]
+async fn an_answered_call_reports_the_engines_circuit_and_the_port_it_settled_on() {
+    let answered = Established { circuit_id: 7, ..established("N7LEM", "VK2DOT", Some(2)) };
+    let (double, _overheard) = Double::new(Answer::Converse(answered), &[1, 2]);
+    let engine =
+        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+
+    let opened = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered");
+    assert_eq!(opened.circuit, CircuitId(7));
+    assert_eq!(opened.port, Some(port::Num::new(2).expect("port 2")));
+}
+
+#[tokio::test]
 async fn a_call_the_engine_refuses_says_why() {
     let failed = Failed {
         reason: FailureReason::NoRoute as i32,
@@ -602,7 +614,7 @@ async fn a_circuit_the_engine_closes_says_why() {
     let engine =
         Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
 
-    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered");
+    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
     assert_eq!(
         circuit.recv().await,
         Err(transport::Error::Closed(transport::Close {
@@ -620,7 +632,7 @@ async fn a_reader_that_stops_reading_stops_the_writer() {
     let engine =
         Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
 
-    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered");
+    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
 
     // The engine is not reading, so the circuit's window closes and
     // the writer stops.  Nothing takes bytes on the engine's behalf
@@ -663,7 +675,7 @@ async fn a_session_that_stops_reading_stops_the_engine() {
     let engine =
         Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
 
-    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered");
+    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
 
     tokio::time::sleep(Duration::from_millis(500)).await;
     let absorbed = talked.load(Ordering::Relaxed) as usize;
