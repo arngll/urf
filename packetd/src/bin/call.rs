@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: MIT
+
+//! Place a call through a node's session interface.
+//!
+//! The counterpart to a station answering one: this dials, then
+//! carries the terminal to whatever answers.  It is what an operator
+//! reaches for to find out whether a node is reachable and what it
+//! says, and what an interop test uses to make a call from a known
+//! starting point.
+//!
+//! It is a client of the same interface a session daemon uses, so it
+//! also serves as a check that the interface works without one.
+
+use std::io::Write;
+
+use clap::Parser;
+use tokio_stream::StreamExt;
+
+use usession::sessions_client::SessionsClient;
+use usession::{Ax25Endpoint, Endpoint, Outbound, Station, endpoint, from_engine, outbound};
+
+#[derive(Parser)]
+#[command(
+    name = "call",
+    about = "Place a call through a node's session interface"
+)]
+struct Args {
+    /// The station to call.
+    station: String,
+
+    /// The address its frames carry: our own callsign.
+    #[arg(long)]
+    from: String,
+
+    /// The node to place the call through.
+    #[arg(long, default_value = "http://127.0.0.1:50052")]
+    sessions: String,
+
+    /// The port to transmit on.  Unset lets the node choose.
+    #[arg(long)]
+    port: Option<u32>,
+
+    /// Send this line once connected, then read until the far end
+    /// stops or the timeout expires.
+    #[arg(long)]
+    send: Option<String>,
+
+    /// Give up this many seconds after the call is answered.
+    #[arg(long, default_value_t = 10)]
+    seconds: u64,
+}
+
+/// Split "CALL-N" into the two things the wire wants.
+fn station(text: &str) -> Station {
+    match text.rsplit_once('-') {
+        Some((call, ssid)) => match ssid.parse::<u32>() {
+            Ok(n) => Station {
+                callsign: call.to_owned(),
+                ssid: n,
+            },
+            Err(_) => Station {
+                callsign: text.to_owned(),
+                ssid: 0,
+            },
+        },
+        None => Station {
+            callsign: text.to_owned(),
+            ssid: 0,
+        },
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args = Args::parse();
+
+    let channel = tonic::transport::Endpoint::from_shared(args.sessions.clone())?
+        .connect()
+        .await?;
+    let mut sessions = SessionsClient::new(channel);
+
+    let (to_engine, from_us) = tokio::sync::mpsc::channel(8);
+    to_engine
+        .send(Outbound {
+            message: Some(outbound::Message::Endpoint(Endpoint {
+                endpoint: Some(endpoint::Endpoint::Ax25(Ax25Endpoint {
+                    dst: Some(station(&args.station)),
+                    src: Some(station(&args.from)),
+                    via: vec![],
+                    port: args.port,
+                })),
+            })),
+        })
+        .await?;
+
+    let mut circuit = sessions
+        .connect(tokio_stream::wrappers::ReceiverStream::new(from_us))
+        .await?
+        .into_inner();
+
+    // The first message says whether there is a call at all.
+    match circuit.message().await? {
+        Some(msg) => match msg.message {
+            Some(from_engine::Message::Established(e)) => {
+                eprintln!(
+                    "connected to {} on circuit {} (port {:?})",
+                    args.station, e.circuit_id, e.port
+                );
+            }
+            Some(from_engine::Message::Failed(f)) => {
+                eprintln!("call failed: {} ({})", f.detail, f.reason);
+                std::process::exit(1);
+            }
+            other => {
+                eprintln!("the node said something unexpected: {other:?}");
+                std::process::exit(2);
+            }
+        },
+        None => {
+            eprintln!("the node closed the call without answering");
+            std::process::exit(1);
+        }
+    }
+
+    if let Some(line) = args.send {
+        let mut data = line.into_bytes();
+        data.push(b'\r');
+        to_engine
+            .send(Outbound {
+                message: Some(outbound::Message::Data(data)),
+            })
+            .await?;
+    }
+
+    // Carry what comes back until the far end stops or we give up.
+    let deadline = tokio::time::sleep(std::time::Duration::from_secs(args.seconds));
+    tokio::pin!(deadline);
+    let mut out = std::io::stdout();
+    loop {
+        tokio::select! {
+            () = &mut deadline => {
+                eprintln!("giving up after {}s", args.seconds);
+                break;
+            }
+            message = circuit.next() => match message {
+                Some(Ok(msg)) => match msg.message {
+                    Some(from_engine::Message::Data(data)) => {
+                        out.write_all(&data)?;
+                        out.flush()?;
+                    }
+                    Some(from_engine::Message::Close(c)) => {
+                        eprintln!("\nthe call ended: {} {}", c.reason, c.detail);
+                        break;
+                    }
+                    _ => {}
+                },
+                Some(Err(e)) => {
+                    eprintln!("\nthe call broke: {e}");
+                    break;
+                }
+                None => {
+                    eprintln!("\nthe far end hung up");
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}

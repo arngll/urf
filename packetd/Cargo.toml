@@ -12,7 +12,7 @@ license = "MIT"
 protocol = { path = "protocol" }
 usession = { path = "../usession" }
 async-stream = "0.3"
-tokio-stream = "0.1"
+tokio-stream = { version = "0.1", features = ["sync"] }
 tonic = { version = "0.12", features = ["tls"] }
 prost = "0.13"
 tokio = { version = "1", features = ["full"] }
