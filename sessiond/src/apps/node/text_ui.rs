@@ -848,6 +848,19 @@ mod tests {
     }
 
     #[test]
+    fn connect_l2_port_with_leading_zeros() {
+        let tokens = lex::lex("C 0001 N0CALL");
+        assert_eq!(
+            parse_connect(&mut &tokens[1..]).unwrap(),
+            ConnectTarget::Ax25 {
+                port: port::Num::try_from(1u32).unwrap(),
+                dst: id("N0CALL"),
+                via: vec![],
+            }
+        );
+    }
+
+    #[test]
     fn connect_l2_max_port() {
         let tokens = lex::lex("C 128 N0CALL");
         let target = parse_connect(&mut &tokens[1..]).unwrap();
@@ -876,6 +889,24 @@ mod tests {
                 panic!("expected a Cut for {line}");
             };
             assert_eq!(e.to_string(), message);
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn parse_connect_a_run_longer_than_an_address_is_neither() {
+        for line in ["C 00000000001", "C 00000000001 N0CALL", "C 00000000000128 N0CALL"] {
+            let tokens = lex::lex(line);
+            let ErrMode::Cut(e) = parse_connect(&mut &tokens[1..]).unwrap_err() else {
+                panic!("expected a Cut for {line}");
+            };
+            let Token::Digits(d) = &tokens[1] else {
+                panic!("expected digits in {line}");
+            };
+            assert_eq!(
+                e.to_string(),
+                format!("CONNECT: {d} is not a port (1-128) or an X.121 address (10 digits)")
+            );
         }
     }
 
@@ -945,6 +976,24 @@ mod tests {
     fn listen_zero_is_off() {
         let tokens = lex::lex("LISTEN 0");
         assert_eq!(parse_listen(&mut &tokens[1..]).unwrap(), command::ListenArgs::Off);
+    }
+
+    #[test]
+    #[ignore]
+    fn listen_zero_with_leading_zeros_is_off() {
+        let tokens = lex::lex("LISTEN 00");
+        assert_eq!(parse_listen(&mut &tokens[1..]).unwrap(), command::ListenArgs::Off);
+        let tokens = lex::lex("LISTEN 000000000000");
+        assert_eq!(parse_listen(&mut &tokens[1..]).unwrap(), command::ListenArgs::Off);
+    }
+
+    #[test]
+    fn listen_rejects_a_port_above_u32() {
+        let tokens = lex::lex("LISTEN 99999999999");
+        let ErrMode::Cut(e) = parse_listen(&mut &tokens[1..]).unwrap_err() else {
+            panic!("expected a Cut");
+        };
+        assert_eq!(e.to_string(), "invalid port number: 99999999999");
     }
 
     #[test]

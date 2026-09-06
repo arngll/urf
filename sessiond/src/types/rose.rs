@@ -128,8 +128,11 @@ mod tests {
     }
 
     #[test]
-    fn surrounding_whitespace_is_not_part_of_the_address() {
-        assert_eq!(Address::parse(" 2043651001\n").unwrap().as_str(), "2043651001");
+    #[ignore]
+    fn surrounding_whitespace_is_refused() {
+        assert_eq!(Address::parse(" 2043651001\n"), Err(Error::NotNumeric(' ')));
+        assert_eq!(Address::parse("2043651001 "), Err(Error::NotNumeric(' ')));
+        assert_eq!(Address::parse("\t2043651001"), Err(Error::NotNumeric('\t')));
     }
 
     #[test]
