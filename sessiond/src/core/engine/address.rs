@@ -25,7 +25,7 @@ use usession::{
 };
 
 use crate::core::session::{Info, Kind};
-use crate::core::transport::{ConnectError, Route};
+use crate::core::transport::{self, ConnectError};
 use crate::types::{port, station};
 
 /// Why something the engine said cannot be named in usrv's terms.
@@ -88,20 +88,24 @@ impl TryFrom<&Address> for station::Id {
     }
 }
 
-impl From<&Route> for Endpoint {
-    fn from(route: &Route) -> Self {
-        let endpoint = match route {
-            Route::Ax25 { port, dst, via, src } => endpoint::Endpoint::Ax25(Ax25Endpoint {
-                dst: Some(dst.into()),
-                src: Some(src.into()),
-                via: via.iter().map(Station::from).collect(),
-                port: Some(u32::from(port.get())),
-            }),
-            Route::Netrom { dst, user } => endpoint::Endpoint::Netrom(NetromEndpoint {
-                dst: Some(dst.into()),
-                user: Some(user.into()),
-            }),
-            Route::Rose { dst, user } => endpoint::Endpoint::Rose(RoseEndpoint {
+impl From<&transport::Endpoint> for Endpoint {
+    fn from(endpoint: &transport::Endpoint) -> Self {
+        let endpoint = match endpoint {
+            transport::Endpoint::Ax25 { port, dst, via, src } => {
+                endpoint::Endpoint::Ax25(Ax25Endpoint {
+                    dst: Some(dst.into()),
+                    src: Some(src.into()),
+                    via: via.iter().map(Station::from).collect(),
+                    port: Some(u32::from(port.get())),
+                })
+            }
+            transport::Endpoint::Netrom { dst, user } => {
+                endpoint::Endpoint::Netrom(NetromEndpoint {
+                    dst: Some(dst.into()),
+                    user: Some(user.into()),
+                })
+            }
+            transport::Endpoint::Rose { dst, user } => endpoint::Endpoint::Rose(RoseEndpoint {
                 dst: Some(X121 { address: dst.as_str().to_owned() }),
                 user: Some(user.into()),
             }),
@@ -263,14 +267,14 @@ mod tests {
 
     #[test]
     fn an_ax25_call_names_its_port_its_digipeaters_and_where_it_is_placed_from() {
-        let route = Route::Ax25 {
+        let endpoint = transport::Endpoint::Ax25 {
             port: port(3),
             dst: id("VK2DOT"),
             via: vec![id("N1CALL"), id("N2CALL-2")],
             src: id("N7LEM-1"),
         };
         assert_eq!(
-            Endpoint::from(&route),
+            Endpoint::from(&endpoint),
             Endpoint {
                 endpoint: Some(endpoint::Endpoint::Ax25(Ax25Endpoint {
                     dst: Some(station("VK2DOT", 0)),
@@ -284,9 +288,9 @@ mod tests {
 
     #[test]
     fn a_netrom_call_names_the_node_and_the_operator_it_is_opened_for() {
-        let route = Route::Netrom { dst: id("VK2DOT"), user: id("N7LEM") };
+        let endpoint = transport::Endpoint::Netrom { dst: id("VK2DOT"), user: id("N7LEM") };
         assert_eq!(
-            Endpoint::from(&route),
+            Endpoint::from(&endpoint),
             Endpoint {
                 endpoint: Some(endpoint::Endpoint::Netrom(NetromEndpoint {
                     dst: Some(station("VK2DOT", 0)),
@@ -298,10 +302,12 @@ mod tests {
 
     #[test]
     fn a_rose_call_names_the_number_and_the_operator_it_is_placed_for() {
-        let route =
-            Route::Rose { dst: rose::Address::parse("2043651001").unwrap(), user: id("N7LEM") };
+        let endpoint = transport::Endpoint::Rose {
+            dst: rose::Address::parse("2043651001").unwrap(),
+            user: id("N7LEM"),
+        };
         assert_eq!(
-            Endpoint::from(&route),
+            Endpoint::from(&endpoint),
             Endpoint {
                 endpoint: Some(endpoint::Endpoint::Rose(RoseEndpoint {
                     dst: Some(X121 { address: "2043651001".to_owned() }),

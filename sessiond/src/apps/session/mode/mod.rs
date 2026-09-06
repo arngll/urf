@@ -37,7 +37,7 @@ use std::sync::Arc;
 
 use crate::core::monitor::{MonitorFrame, MonitorLog};
 use crate::core::sessions::{SessionEvent, SessionRecord, Sessions};
-use crate::core::transport::{ConnectError, Connector, Route};
+use crate::core::transport::{ConnectError, Connector, Endpoint};
 use crate::types::station;
 use bytes::Bytes;
 use jiff::Timestamp;
@@ -56,8 +56,8 @@ pub enum Next {
     Bbs,
     /// Chat (converse) mode.
     Chat,
-    /// An outbound call, over whichever protocol the route names.
-    Call(Route),
+    /// An outbound call, over whichever protocol the endpoint names.
+    Call(Endpoint),
     /// FBB B2F mail relay protocol.
     FbbRelay,
     /// Spawn an external command as a child process with piped stdio.
@@ -336,22 +336,22 @@ impl Maker {
     /// session, and spawns a bridge task between the adapter and
     /// the mode's event/command channels.  Returns an [`ErrorStub`]
     /// if the call fails.
-    pub async fn gateway<I: Io>(&self, route: Route) -> Box<dyn Mode<I>> {
-        self.place_call(route).await
+    pub async fn gateway<I: Io>(&self, endpoint: Endpoint) -> Box<dyn Mode<I>> {
+        self.place_call(endpoint).await
     }
 
-    async fn place_call<I: Io>(&self, route: Route) -> Box<dyn Mode<I>> {
+    async fn place_call<I: Io>(&self, endpoint: Endpoint) -> Box<dyn Mode<I>> {
         use self::gateway::{GatewayCmd, GatewayMode};
 
-        let origin = route.origin();
-        let (local, dst) = match &route {
-            Route::Ax25 { src, dst, .. } => (src.clone(), dst.clone()),
-            Route::Netrom { user, dst } => (user.clone(), dst.clone()),
+        let origin = endpoint.origin();
+        let (local, dst) = match &endpoint {
+            Endpoint::Ax25 { src, dst, .. } => (src.clone(), dst.clone()),
+            Endpoint::Netrom { user, dst } => (user.clone(), dst.clone()),
             // A ROSE call names its far end by number, so the
             // session table records the node placing it.
-            Route::Rose { user, .. } => (user.clone(), self.station.my_id.clone()),
+            Endpoint::Rose { user, .. } => (user.clone(), self.station.my_id.clone()),
         };
-        let adapter = match self.engine.connector.connect(route).await {
+        let adapter = match self.engine.connector.connect(endpoint).await {
             Ok(adapter) => adapter,
             Err(ConnectError::NoBackend) => {
                 return Box::new(ErrorStub::new(
@@ -513,7 +513,7 @@ impl<I: Io> Cache<I> {
                 // Ephemeral mode: always create fresh, stored in the
                 // ephemeral slot (overwrites any previous ephemeral).
                 let mode = match next {
-                    Next::Call(route) => maker.gateway(route.clone()).await,
+                    Next::Call(endpoint) => maker.gateway(endpoint.clone()).await,
                     Next::FbbRelay => maker.fbb_relay(),
                     Next::Spawn(cmd) => maker.spawn(cmd),
                     Next::Abtp => maker.abtp(),
@@ -584,7 +584,10 @@ mod tests {
 
     #[test]
     fn next_kind_ephemeral() {
-        assert_eq!(Next::Call(Route::Netrom { dst: id("N7LEM"), user: id("VK2DOT") }).kind(), None);
+        assert_eq!(
+            Next::Call(Endpoint::Netrom { dst: id("N7LEM"), user: id("VK2DOT") }).kind(),
+            None
+        );
         assert_eq!(Next::FbbRelay.kind(), None);
         assert_eq!(
             Next::Spawn(SpawnCommand { program: "/bin/echo".into(), args: vec!["hello".into()] })

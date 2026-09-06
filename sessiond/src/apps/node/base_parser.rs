@@ -28,7 +28,7 @@ use super::text_ui::{
 use crate::apps::format::ResponseFormat;
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
-use crate::core::transport::Route;
+use crate::core::transport::Endpoint;
 
 /// Base command parser — always present at the bottom of the stack.
 ///
@@ -171,14 +171,16 @@ impl CommandParser for BaseParser {
                 };
                 // A circuit carries the operator who placed it; a
                 // link's frames carry the node as their source.
-                let route = match target {
-                    ConnectTarget::Netrom { dst } => Route::Netrom { dst, user: state.id.clone() },
+                let endpoint = match target {
+                    ConnectTarget::Netrom { dst } => {
+                        Endpoint::Netrom { dst, user: state.id.clone() }
+                    }
                     ConnectTarget::Ax25 { port, dst, via } => {
-                        Route::Ax25 { port, dst, via, src: self.my_id.clone() }
+                        Endpoint::Ax25 { port, dst, via, src: self.my_id.clone() }
                     }
                 };
-                let msg = format!("Connecting to {route}...\n");
-                Some(vec![Response::Output(msg), Response::Transition(Next::Call(route))])
+                let msg = format!("Connecting to {endpoint}...\n");
+                Some(vec![Response::Output(msg), Response::Transition(Next::Call(endpoint))])
             }
 
             // ── Not ours ────────────────────────────────────────
@@ -339,7 +341,7 @@ mod tests {
         let tokens = vec![Token::Connect, Token::Ident("VK2DOT".into())];
         let result = parser.dispatch(&tokens, "connect VK2DOT", &mut state).await.unwrap();
         assert!(matches!(&result[0], Response::Output(s) if s.contains("Connecting")));
-        assert!(matches!(&result[1], Response::Transition(Next::Call(Route::Netrom { .. }))));
+        assert!(matches!(&result[1], Response::Transition(Next::Call(Endpoint::Netrom { .. }))));
     }
 
     #[tokio::test]
@@ -351,7 +353,7 @@ mod tests {
         assert!(matches!(&result[0], Response::Output(s) if s.contains("port 1")));
         assert!(matches!(
             &result[1],
-            Response::Transition(Next::Call(Route::Ax25 { port, dst, via, .. }))
+            Response::Transition(Next::Call(Endpoint::Ax25 { port, dst, via, .. }))
                 if port == &crate::types::port::Num::try_from(1u32).unwrap()
                     && dst == &crate::types::station::Id::parse("VK2DOT").unwrap()
                     && via.is_empty()

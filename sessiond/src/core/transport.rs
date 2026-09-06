@@ -57,7 +57,7 @@ impl std::error::Error for ConnectError {}
 /// differently, so each says so itself rather than sharing one
 /// argument list where a `None` means "some other protocol".
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Route {
+pub enum Endpoint {
     /// A connected-mode AX.25 link on one port, optionally
     /// digipeated.  `src` is the address the frames carry as their
     /// source — the node's callsign, or a service's own.
@@ -90,7 +90,7 @@ pub enum Route {
     },
 }
 
-impl Route {
+impl Endpoint {
     /// How the session that results should be recorded.
     pub fn origin(&self) -> Origin {
         match self {
@@ -100,7 +100,7 @@ impl Route {
     }
 }
 
-impl std::fmt::Display for Route {
+impl std::fmt::Display for Endpoint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Ax25 { port, dst, via, .. } if via.is_empty() => {
@@ -122,7 +122,7 @@ pub trait Connector: Send + Sync {
     ///
     /// Resolves once the connection is established — backpressure
     /// and retries live inside the engine.
-    async fn connect(&self, route: Route) -> Result<Arc<dyn Adapter>, ConnectError>;
+    async fn connect(&self, endpoint: Endpoint) -> Result<Arc<dyn Adapter>, ConnectError>;
 
     /// Send an unnumbered (UI) text frame — beacons, CQ, APRS RF.
     ///
@@ -160,8 +160,8 @@ pub struct Unattached;
 
 #[async_trait::async_trait]
 impl Connector for Unattached {
-    async fn connect(&self, route: Route) -> Result<Arc<dyn Adapter>, ConnectError> {
-        log::debug!("call to {route} refused: no protocol backend attached");
+    async fn connect(&self, endpoint: Endpoint) -> Result<Arc<dyn Adapter>, ConnectError> {
+        log::debug!("call to {endpoint} refused: no protocol backend attached");
         Err(ConnectError::NoBackend)
     }
 
@@ -226,7 +226,7 @@ mod tests {
         let c = Unattached;
         let user = station::Id::parse("N0CALL").unwrap();
         let dst = station::Id::parse("W1AW").unwrap();
-        match c.connect(Route::Netrom { dst, user }).await {
+        match c.connect(Endpoint::Netrom { dst, user }).await {
             Err(err) => assert_eq!(err, ConnectError::NoBackend),
             Ok(_) => panic!("unattached connect should fail"),
         }
@@ -260,26 +260,26 @@ mod tests {
     #[test]
     fn a_link_is_recorded_as_a_link_and_a_circuit_as_a_circuit() {
         let link =
-            Route::Ax25 { port: port(1), dst: id("VK2DOT"), via: Vec::new(), src: id("N7LEM") };
+            Endpoint::Ax25 { port: port(1), dst: id("VK2DOT"), via: Vec::new(), src: id("N7LEM") };
         assert_eq!(link.origin(), Origin::Link);
         assert_eq!(
-            Route::Netrom { dst: id("VK2DOT"), user: id("N7LEM") }.origin(),
+            Endpoint::Netrom { dst: id("VK2DOT"), user: id("N7LEM") }.origin(),
             Origin::Circuit
         );
         let rose =
-            Route::Rose { dst: rose::Address::parse("2043651001").unwrap(), user: id("N7LEM") };
+            Endpoint::Rose { dst: rose::Address::parse("2043651001").unwrap(), user: id("N7LEM") };
         assert_eq!(rose.origin(), Origin::Circuit);
     }
 
     #[test]
     fn a_call_reads_back_as_the_operator_dialled_it() {
         assert_eq!(
-            Route::Ax25 { port: port(3), dst: id("VK2DOT"), via: Vec::new(), src: id("N7LEM") }
+            Endpoint::Ax25 { port: port(3), dst: id("VK2DOT"), via: Vec::new(), src: id("N7LEM") }
                 .to_string(),
             "VK2DOT on port 3"
         );
         assert_eq!(
-            Route::Ax25 {
+            Endpoint::Ax25 {
                 port: port(3),
                 dst: id("VK2DOT"),
                 via: vec![id("N1CALL"), id("N2CALL")],
@@ -288,9 +288,9 @@ mod tests {
             .to_string(),
             "VK2DOT on port 3 via N1CALL, N2CALL"
         );
-        assert_eq!(Route::Netrom { dst: id("VK2DOT"), user: id("N7LEM") }.to_string(), "VK2DOT");
+        assert_eq!(Endpoint::Netrom { dst: id("VK2DOT"), user: id("N7LEM") }.to_string(), "VK2DOT");
         assert_eq!(
-            Route::Rose { dst: rose::Address::parse("2043651001").unwrap(), user: id("N7LEM") }
+            Endpoint::Rose { dst: rose::Address::parse("2043651001").unwrap(), user: id("N7LEM") }
                 .to_string(),
             "2043651001"
         );

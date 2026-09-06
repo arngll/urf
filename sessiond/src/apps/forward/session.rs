@@ -55,7 +55,7 @@ pub async fn run_forward_session(
 
     // Open the connection through the protocol engine.
     let adapter = match connector
-        .connect(crate::core::transport::Route::Netrom { dst: dst_id, user: my_id })
+        .connect(crate::core::transport::Endpoint::Netrom { dst: dst_id, user: my_id })
         .await
     {
         Ok(a) => {

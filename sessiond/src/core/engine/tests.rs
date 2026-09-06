@@ -389,8 +389,8 @@ fn established(local: &str, remote: &str, on: Option<u32>) -> Established {
     }
 }
 
-fn a_call_to(dst: &str) -> Route {
-    Route::Ax25 {
+fn a_call_to(dst: &str) -> Endpoint {
+    Endpoint::Ax25 {
         port: port::Num::new(1).expect("port 1"),
         dst: id(dst),
         via: Vec::new(),

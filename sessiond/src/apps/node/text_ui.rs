@@ -596,7 +596,7 @@ mod tests {
         assert!(matches!(&responses[0], Response::Output(s) if s.contains("Connecting")));
         assert!(matches!(
             &responses[1],
-            Response::Transition(Next::Call(crate::core::transport::Route::Netrom { .. }))
+            Response::Transition(Next::Call(crate::core::transport::Endpoint::Netrom { .. }))
         ));
     }
 

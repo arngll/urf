@@ -161,7 +161,7 @@ async fn process_ws_message(
             };
 
             match connector
-                .connect(crate::core::transport::Route::Netrom {
+                .connect(crate::core::transport::Endpoint::Netrom {
                     dst: remote_id.clone(),
                     user: local.clone(),
                 })

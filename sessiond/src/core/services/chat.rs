@@ -415,7 +415,7 @@ async fn connect_link(
     local: &station::Id,
 ) -> Option<Arc<dyn Adapter>> {
     match connector
-        .connect(crate::core::transport::Route::Netrom { dst: dst.clone(), user: local.clone() })
+        .connect(crate::core::transport::Endpoint::Netrom { dst: dst.clone(), user: local.clone() })
         .await
     {
         Ok(adapter) => {
@@ -639,10 +639,10 @@ mod tests {
     impl Connector for TestConnector {
         async fn connect(
             &self,
-            route: crate::core::transport::Route,
+            endpoint: crate::core::transport::Endpoint,
         ) -> Result<Arc<dyn Adapter>, ConnectError> {
-            let remote = match route {
-                crate::core::transport::Route::Netrom { dst, .. } => dst,
+            let remote = match endpoint {
+                crate::core::transport::Endpoint::Netrom { dst, .. } => dst,
                 other => panic!("chat dials NET/ROM circuits, got {other}"),
             };
             let (near, far) = crate::protocol::transport::pair(16);
@@ -680,10 +680,10 @@ mod tests {
     impl Connector for RefusingConnector {
         async fn connect(
             &self,
-            route: crate::core::transport::Route,
+            endpoint: crate::core::transport::Endpoint,
         ) -> Result<Arc<dyn Adapter>, ConnectError> {
-            let remote = match route {
-                crate::core::transport::Route::Netrom { dst, .. } => dst,
+            let remote = match endpoint {
+                crate::core::transport::Endpoint::Netrom { dst, .. } => dst,
                 other => panic!("chat dials NET/ROM circuits, got {other}"),
             };
             let _ = self.attempt_tx.send(remote.clone()).await;

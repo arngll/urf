@@ -247,8 +247,11 @@ This document governs the proto.  Change them together.
    configured runs on, and the local services work there.
 5. NET/ROM, then INP3, then ROSE and ARNGLL as ukza supports them.
 
-usrv's `core::transport::Route` is misnamed under this design — it
-names an address, not a route — and is renamed with step 4.
+usrv's outbound call was `core::transport::Route`, misnamed under
+this design — it names an address, not a route.  It is
+`core::transport::Endpoint` now, the interface's own name for what a
+circuit is opened to, and converts to the wire `Endpoint` the way
+`station::Id` converts to `Station`.
 
 ## What the client does not carry
 

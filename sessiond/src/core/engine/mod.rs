@@ -41,7 +41,7 @@ use usession::{
 };
 
 use crate::core::session::{self, Destinations};
-use crate::core::transport::{ConnectError, Connector, Route};
+use crate::core::transport::{ConnectError, Connector, Endpoint};
 use crate::protocol::transport::Adapter;
 use crate::types::{netrom, port, station};
 
@@ -222,13 +222,12 @@ impl Attached {
 
 #[async_trait::async_trait]
 impl Connector for Attached {
-    async fn connect(&self, route: Route) -> Result<Arc<dyn Adapter>, ConnectError> {
-        let endpoint = usession::Endpoint::from(&route);
-        let first = Outbound { message: Some(outbound::Message::Endpoint(endpoint)) };
+    async fn connect(&self, endpoint: Endpoint) -> Result<Arc<dyn Adapter>, ConnectError> {
+        let first = Outbound { message: Some(outbound::Message::Endpoint((&endpoint).into())) };
         match self.open(first).await {
             Ok(adapter) => Ok(adapter),
             Err(e) => {
-                log::info!("call to {route} failed: {e}");
+                log::info!("call to {endpoint} failed: {e}");
                 Err(e)
             }
         }
