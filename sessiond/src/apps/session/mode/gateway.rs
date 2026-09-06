@@ -130,8 +130,8 @@ impl GatewayMode {
                                 return Err(None);
                             }
                         }
-                        Some(SessionEvent::Disconnected) => {
-                            let _ = io.send("Disconnected by remote\n").await;
+                        Some(SessionEvent::Disconnected(why)) => {
+                            let _ = io.send(&disconnected(why)).await;
                             return Err(Some(Next::Node));
                         }
                         None => {
@@ -195,8 +195,8 @@ impl GatewayMode {
                                 return None;
                             }
                         }
-                        Some(SessionEvent::Disconnected) => {
-                            let _ = io.send("Disconnected by remote\n").await;
+                        Some(SessionEvent::Disconnected(why)) => {
+                            let _ = io.send(&disconnected(why)).await;
                             log::debug!("gateway relay: Disconnected → Node");
                             return Some(Next::Node);
                         }
@@ -216,6 +216,13 @@ impl GatewayMode {
                 }
             }
         }
+    }
+}
+
+fn disconnected(why: Option<crate::protocol::transport::Error>) -> String {
+    match why {
+        None => "Disconnected by remote\n".to_owned(),
+        Some(why) => format!("Disconnected: {why}\n"),
     }
 }
 
@@ -420,7 +427,7 @@ mod tests {
         let mut io = ChannelIo::new(user_rx);
         let mut state = test_state();
 
-        event_tx.send(SessionEvent::Disconnected).await.unwrap();
+        event_tx.send(SessionEvent::Disconnected(None)).await.unwrap();
 
         // Keep user_tx alive so read_line pends (not immediately ready).
         tokio::spawn(async move {
@@ -433,6 +440,33 @@ mod tests {
         assert_eq!(result, Some(Next::Node));
         let output = io.take_output();
         assert_eq!(output[0], "Disconnected by remote\n");
+    }
+
+    #[tokio::test]
+    async fn a_circuit_the_engine_closed_tells_the_operator_why() {
+        use crate::protocol::transport::{Close, Error, Reason};
+        let (event_tx, event_rx) = mpsc::channel(16);
+        let (cmd_tx, _cmd_rx) = mpsc::channel(16);
+        let (user_tx, user_rx) = mpsc::channel(16);
+
+        let mut mode = GatewayMode::new(event_rx, cmd_tx);
+        let mut io = ChannelIo::new(user_rx);
+        let mut state = test_state();
+
+        let close =
+            Close { reason: Reason::LinkFailure, detail: "T1 retries exhausted".to_owned() };
+        event_tx.send(SessionEvent::Disconnected(Some(Error::Closed(close)))).await.unwrap();
+
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            drop(user_tx);
+        });
+
+        let result = mode.run(&mut io, &mut state).await;
+
+        assert_eq!(result, Some(Next::Node));
+        let output = io.take_output();
+        assert_eq!(output[0], "Disconnected: link failure: T1 retries exhausted\n");
     }
 
     #[tokio::test]
@@ -627,7 +661,7 @@ mod tests {
 
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            event_tx.send(SessionEvent::Disconnected).await.unwrap();
+            event_tx.send(SessionEvent::Disconnected(None)).await.unwrap();
             // Keep user_tx alive so IO doesn't error.
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             drop(user_tx);

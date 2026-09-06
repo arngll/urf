@@ -207,8 +207,12 @@ pub fn spawn_event_shim(
                         break;
                     }
                 }
-                Ok(None) | Err(_) => {
-                    let _ = event_tx.send(SessionEvent::Disconnected).await;
+                Ok(None) => {
+                    let _ = event_tx.send(SessionEvent::Disconnected(None)).await;
+                    break;
+                }
+                Err(why) => {
+                    let _ = event_tx.send(SessionEvent::Disconnected(Some(why))).await;
                     break;
                 }
             }

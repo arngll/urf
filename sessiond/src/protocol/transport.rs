@@ -26,8 +26,7 @@ use bytes::Bytes;
 pub enum Error {
     /// Remote sent DISC or equivalent — clean shutdown.
     Disconnected,
-    /// Retransmit timeout with retries exhausted.
-    Timeout,
+    Closed(Close),
     /// Unrecoverable protocol error (FRMR, etc.).
     ProtocolError,
 }
@@ -36,13 +35,48 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Disconnected => write!(f, "disconnected"),
-            Self::Timeout => write!(f, "timeout"),
+            Self::Closed(close) => write!(f, "{close}"),
             Self::ProtocolError => write!(f, "protocol error"),
         }
     }
 }
 
 impl std::error::Error for Error {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Close {
+    pub reason: Reason,
+    pub detail: String,
+}
+
+impl std::fmt::Display for Close {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.detail.is_empty() {
+            write!(f, "{}", self.reason)
+        } else {
+            write!(f, "{}: {}", self.reason, self.detail)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    RemoteBusy,
+    Timeout,
+    LinkFailure,
+    EngineShutdown,
+}
+
+impl std::fmt::Display for Reason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::RemoteBusy => "remote busy",
+            Self::Timeout => "timeout",
+            Self::LinkFailure => "link failure",
+            Self::EngineShutdown => "engine shutdown",
+        })
+    }
+}
 
 /// Bridge between transport and session.
 ///
@@ -144,5 +178,16 @@ mod channel_adapter_tests {
         let (a, b) = pair(4);
         drop(a);
         assert_eq!(b.recv().await.unwrap(), None);
+    }
+
+    #[test]
+    fn a_close_reads_as_its_reason_and_what_the_engine_added() {
+        let bare = Close { reason: Reason::LinkFailure, detail: String::new() };
+        assert_eq!(bare.to_string(), "link failure");
+        assert_eq!(Error::Closed(bare).to_string(), "link failure");
+        let told = Close { reason: Reason::Timeout, detail: "T1 retries exhausted".to_owned() };
+        assert_eq!(told.to_string(), "timeout: T1 retries exhausted");
+        assert_eq!(Reason::RemoteBusy.to_string(), "remote busy");
+        assert_eq!(Reason::EngineShutdown.to_string(), "engine shutdown");
     }
 }

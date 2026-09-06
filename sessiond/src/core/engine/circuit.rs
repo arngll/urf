@@ -30,7 +30,7 @@ use usession::{
 };
 
 use crate::core::transport::ConnectError;
-use crate::protocol::transport::{Adapter, Error};
+use crate::protocol::transport::{self, Adapter, Error};
 
 /// Bytes a circuit holds ahead of the engine's window.
 ///
@@ -203,11 +203,6 @@ impl Adapter for Circuit {
 }
 
 /// What a `Close` means to the session that was reading.
-///
-/// The engine says why in more detail than
-/// [`crate::protocol::transport::Error`] can carry, so the reason is
-/// logged where an operator sees it and the session is told only
-/// whether the conversation ended cleanly (usrv-h6i.6.7).
 fn ended(close: &Close) -> Result<Option<Bytes>, Error> {
     let reason = CloseReason::try_from(close.reason).unwrap_or(CloseReason::Unspecified);
     if close.detail.is_empty() {
@@ -215,11 +210,12 @@ fn ended(close: &Close) -> Result<Option<Bytes>, Error> {
     } else {
         log::info!("the engine closed a circuit: {} ({})", reason.as_str_name(), close.detail);
     }
-    match reason {
-        CloseReason::Normal | CloseReason::Unspecified => Ok(None),
-        CloseReason::Timeout => Err(Error::Timeout),
-        CloseReason::RemoteBusy | CloseReason::LinkFailure | CloseReason::EngineShutdown => {
-            Err(Error::ProtocolError)
-        }
-    }
+    let reason = match reason {
+        CloseReason::Normal | CloseReason::Unspecified => return Ok(None),
+        CloseReason::RemoteBusy => transport::Reason::RemoteBusy,
+        CloseReason::Timeout => transport::Reason::Timeout,
+        CloseReason::LinkFailure => transport::Reason::LinkFailure,
+        CloseReason::EngineShutdown => transport::Reason::EngineShutdown,
+    };
+    Err(Error::Closed(transport::Close { reason, detail: close.detail.clone() }))
 }

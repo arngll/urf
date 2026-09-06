@@ -198,6 +198,9 @@ done.  ukza ends one with `Close{ reason }`, and then the stream
 ends, so a clean disconnect is distinguishable from a failure.  The
 asymmetry is deliberate: why a circuit ended is the engine's to
 report, and usrv has no link to fail and no engine to shut down.
+The reason and its detail reach the session as
+`protocol::transport::Error::Closed`, and an operator who dialled out
+reads them at the node prompt when the far end drops.
 
 ## Alternatives considered
 
@@ -274,10 +277,6 @@ them:
   HAM-64 address — cannot be reported inbound.  The client refuses
   such a circuit rather than inventing a callsign for it.  Step 5
   has to widen `Info` before it can widen the listeners.
-* **Why a circuit ended does not reach the session.**  `Close`
-  carries a reason and detail; `protocol::transport::Error` carries
-  neither, so the client logs them and tells the session only whether
-  the conversation ended cleanly.
 * **The node's own alias is nobody's yet.**  A NET/ROM listener
   advertises the aliases the services configure, each with its
   configured quality.  usrv configures no quality for

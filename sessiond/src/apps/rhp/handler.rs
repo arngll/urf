@@ -91,7 +91,7 @@ pub async fn handle_rhp_connection(
                                         data: text,
                                     });
                                 }
-                                Ok(SessionEvent::Disconnected) | Ok(SessionEvent::ConnectFailed { .. }) => {
+                                Ok(SessionEvent::Disconnected(_)) | Ok(SessionEvent::ConnectFailed { .. }) => {
                                     session.seqno += 1;
                                     responses.push(RhpResponse::Close {
                                         seqno: session.seqno,

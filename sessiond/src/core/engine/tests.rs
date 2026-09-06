@@ -26,6 +26,7 @@ use usession::{
 
 use super::*;
 use crate::core::session::{Info, Kind, Router};
+use crate::protocol::transport;
 use crate::types::config::services::{Address as ServiceAddress, MailProtocols, ServicesConfig};
 
 /// What the engine greets a caller with, so a test can tell the
@@ -49,6 +50,7 @@ enum Answer {
     /// feels the circuit's window rather than a queue of its own.
     Deaf(Established),
     Talkative(Established),
+    Hangup(Established, Close),
 }
 
 /// What the engine heard from the client.
@@ -180,6 +182,11 @@ impl Sessions for Double {
                     drain(from_client, heard).await;
                     drop(tx);
                 });
+            }
+            Answer::Hangup(established, close) => {
+                let _ =
+                    tx.send(Ok(engine_says(from_engine::Message::Established(established)))).await;
+                let _ = tx.send(Ok(engine_says(from_engine::Message::Close(close)))).await;
             }
             Answer::Talkative(established) => {
                 let _ =
@@ -581,6 +588,27 @@ async fn a_call_the_engine_refuses_says_why() {
     assert_eq!(
         engine.connect(a_call_to("VK2DOT")).await.err(),
         Some(ConnectError::Failed("no route: nothing heard from VK2DOT".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn a_circuit_the_engine_closes_says_why() {
+    let close = Close {
+        reason: CloseReason::LinkFailure as i32,
+        detail: "T1 retries exhausted".to_owned(),
+    };
+    let (double, _overheard) =
+        Double::new(Answer::Hangup(established("N7LEM", "VK2DOT", Some(1)), close), &[1]);
+    let engine =
+        Attached::attach(&serve(double).await, listeners()).expect("a well-formed address");
+
+    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered");
+    assert_eq!(
+        circuit.recv().await,
+        Err(transport::Error::Closed(transport::Close {
+            reason: transport::Reason::LinkFailure,
+            detail: "T1 retries exhausted".to_owned(),
+        }))
     );
 }
 

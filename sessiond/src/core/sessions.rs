@@ -88,7 +88,7 @@ pub enum SessionEvent {
     /// Data received from the remote end.
     Data(Bytes),
     /// The session has been disconnected.
-    Disconnected,
+    Disconnected(Option<crate::protocol::transport::Error>),
 }
 
 /// An incoming L2/L4 connection event for AGW clients.
