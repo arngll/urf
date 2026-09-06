@@ -807,7 +807,6 @@ mod tests {
     #[test]
     fn digits_above_u32_are_a_token() {
         assert_eq!(lex("C 9999999999"), vec![Token::Connect, Token::Digits("9999999999".into())]);
-        assert_eq!(lex("C 9999999999").len(), 2);
         let tokens = lex("C 99999999999 N0CALL");
         assert_eq!(
             tokens,
@@ -817,7 +816,6 @@ mod tests {
                 Token::Ident("N0CALL".into())
             ]
         );
-        assert_eq!(tokens.len(), 3);
         assert_eq!(tokens[1].to_ident(), Some("99999999999".to_owned()));
         assert_eq!(
             lex("PACLEN 99999999999999999999"),
