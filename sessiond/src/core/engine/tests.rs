@@ -951,6 +951,29 @@ async fn a_datagram_the_engine_receives_reaches_a_subscriber() {
 // ── Inbound ──────────────────────────────────────────────────────
 
 #[tokio::test]
+async fn an_attachment_that_listens_for_nothing_still_dials_out() {
+    let (double, mut overheard) =
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some(1))), &[1]);
+    let (monitor, _) = broadcast::channel(16);
+    let (datagrams, _) = broadcast::channel(16);
+    let engine = Attached::attach(&serve(double).await, Listeners::none(), monitor, datagrams)
+        .expect("a well-formed address");
+
+    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
+    assert_eq!(circuit.recv().await.unwrap(), Some(Bytes::from_static(GREETING)));
+
+    // The engine was asked for its ports and dialled, and for no
+    // listener at all.
+    let mut asked = Vec::new();
+    while let Ok(heard) = overheard.try_recv() {
+        if matches!(heard, Heard::AskedForPorts | Heard::Registered(_)) {
+            asked.push(heard);
+        }
+    }
+    assert_eq!(asked, vec![Heard::AskedForPorts]);
+}
+
+#[tokio::test]
 async fn the_station_listens_wherever_it_answers() {
     let (double, mut overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);

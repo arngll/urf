@@ -236,9 +236,18 @@ Every phase lands gate-green with the station fully functional.
    Destination routing itself is already done — see below — so what
    remains here is where the program runs, not which one.
 5. **ukza attaches.**  The daemon's `Connector` becomes the gRPC
-   client (gated on ukza-7fy); `Unattached` retires; radio sessions
-   flow through the session router (`core::session::Router`) —
-   destination routing for real.
+   client (gated on ukza-7fy); radio sessions flow through the
+   session router (`core::session::Router`) — destination routing
+   for real.  DONE 2026-09-06, ahead of phases 3 and 4:
+   `core::engine::Attached` is the client (see
+   [session-interface.md](session-interface.md)), and `Unattached`
+   stays as what a station with no engine configured runs on.  Until
+   phase 4 moves the listeners, **noded holds the listening
+   attachment** and the daemon's attachment only dials out
+   (`Listeners::none()`): two attachments listening would answer the
+   same callers twice, and the TNC emulators only dial.  Phase 4
+   makes the daemon's attachment the listening one and noded's goes
+   away.
 
 ## Store-layer findings (2026-09-02)
 

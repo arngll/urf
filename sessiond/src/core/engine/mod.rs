@@ -101,7 +101,7 @@ pub struct Listeners {
     /// The callsigns to answer on over AX.25.
     ax25: BTreeSet<station::Id>,
     /// Where to answer NET/ROM circuits.
-    netrom: Netrom,
+    netrom: Option<Netrom>,
 }
 
 /// The NET/ROM listener, and the INP3 listener with it: what it
@@ -149,7 +149,11 @@ impl Listeners {
                 .map(|(alias, quality)| (alias.clone(), quality))
                 .collect(),
         };
-        Self { ax25, netrom }
+        Self { ax25, netrom: Some(netrom) }
+    }
+
+    pub fn none() -> Self {
+        Self { ax25: BTreeSet::new(), netrom: None }
     }
 
     /// The listeners to ask the engine for, in a settled order.
@@ -169,21 +173,23 @@ impl Listeners {
                 backlog: None,
             })
             .collect();
-        let station = Some((&self.netrom.station).into());
-        requests.push(ListenRequest {
-            listen: Some(listen_request::Listen::Netrom(NetromListen {
-                station: station.clone(),
-                advertise: self.netrom.advertisements(),
-            })),
-            backlog: None,
-        });
-        requests.push(ListenRequest {
-            listen: Some(listen_request::Listen::Inp3(Inp3Listen {
-                station,
-                advertise: self.netrom.advertisements(),
-            })),
-            backlog: None,
-        });
+        if let Some(netrom) = &self.netrom {
+            let station = Some((&netrom.station).into());
+            requests.push(ListenRequest {
+                listen: Some(listen_request::Listen::Netrom(NetromListen {
+                    station: station.clone(),
+                    advertise: netrom.advertisements(),
+                })),
+                backlog: None,
+            });
+            requests.push(ListenRequest {
+                listen: Some(listen_request::Listen::Inp3(Inp3Listen {
+                    station,
+                    advertise: netrom.advertisements(),
+                })),
+                backlog: None,
+            });
+        }
         requests
     }
 }
@@ -391,6 +397,12 @@ async fn attach(
     let mut watching = JoinSet::new();
     watching.spawn(monitor(sessions.clone(), feeds.monitor.clone()));
     watching.spawn(datagrams(sessions.clone(), feeds.datagrams.clone()));
+    watching.spawn(heartbeat(sessions.clone()));
+
+    let requests = listeners.requests();
+    if requests.is_empty() {
+        return Err(watched(&mut watching).await);
+    }
 
     // Nothing may be accepted before there is somewhere to send it.
     let router = tokio::select! {
@@ -402,7 +414,7 @@ async fn attach(
     };
 
     let mut registered = Vec::new();
-    let outcome = answer(&mut sessions, listeners, &mut watching, &router, &mut registered).await;
+    let outcome = answer(&mut sessions, requests, &mut watching, &router, &mut registered).await;
     let _ = tokio::time::timeout(CLEANUP_TIMEOUT, async {
         for listener in registered {
             let _ = sessions.close_listener(CloseListenerRequest { listener }).await;
@@ -419,13 +431,13 @@ async fn attach(
 /// usrv to come back round.
 async fn answer(
     sessions: &mut Interface,
-    listeners: &Listeners,
+    requests: Vec<ListenRequest>,
     watching: &mut JoinSet<Result<Watch, Box<tonic::Status>>>,
     router: &Arc<dyn session::Router>,
     registered: &mut Vec<u64>,
 ) -> Result<(), Box<tonic::Status>> {
     let mut accepts = JoinSet::new();
-    for request in listeners.requests() {
+    for request in requests {
         let what = describe(&request);
         match sessions.listen(request).await {
             Ok(reply) => {
@@ -456,19 +468,11 @@ async fn answer(
     if registered.is_empty() {
         // Nothing to answer, but the attachment is still worth
         // holding: outbound calls go through it, and the ports it
-        // reported are still the ports.  Watch for it going away so
-        // the listeners are offered again to whatever comes back.
+        // reported are still the ports.
         log::warn!("the protocol engine answers none of this station's callsigns");
-        watching.spawn(heartbeat(sessions.clone()));
     }
 
     loop {
-        // Every accept is replaced as it is taken and there is always
-        // at least the NET/ROM listener, so the set only empties if
-        // that stopped being true.
-        if accepts.is_empty() && watching.is_empty() {
-            return Err(Box::new(tonic::Status::internal("the attachment ran out of accepts")));
-        }
         tokio::select! {
             Some(joined) = accepts.join_next(), if !accepts.is_empty() => match joined {
                 Ok(Ok((listener, established, circuit))) => {

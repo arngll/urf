@@ -146,6 +146,46 @@ identity {
     );
 }
 
+/// The daemon attaches to the engine the operator names, dials out
+/// through it and answers no callers; an engine that is not there
+/// yet does not stop the daemon booting or shutting down cleanly.
+#[test]
+fn daemon_attaches_to_an_engine_that_is_not_answering() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine_port =
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let config = write_config(
+        dir.path(),
+        &format!(
+            r#"
+identity {{
+    node_id "N7LEM"
+}}
+engine {{
+    address "http://127.0.0.1:{engine_port}"
+}}
+"#
+        ),
+    );
+
+    let mut child = spawn_usrv(&config);
+    wait_for_line(
+        child.take_stdout(),
+        "usrv daemon up: N7LEM — engine at http://127.0.0.1:",
+        Duration::from_secs(10),
+    );
+    assert!(child.try_wait().is_none(), "daemon exited after reporting up");
+
+    sigterm(&child);
+    let output = child.wait_exit(Duration::from_secs(5));
+    assert!(
+        output.status.success(),
+        "daemon exit status: {:?}; stderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// The daemon rejects a config carrying application sections, naming
 /// them.
 #[test]

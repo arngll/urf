@@ -6,13 +6,12 @@
 //! Design: [session-daemon](/docs/design/session-daemon.md)
 //!
 //! Phase 2 of the session-daemon split: usrv is the daemon skeleton —
-//! configuration, telemetry, the protocol-engine interface (still
-//! [`Unattached`](usrv::core::transport::Unattached)), the TNC
+//! configuration, telemetry, the protocol-engine interface, the TNC
 //! emulators, and signal handling.  It opens no stores and serves no
 //! listeners; the application binary, noded, serves the station and
-//! holds the attachment to the protocol engine.  The daemon grows the
-//! identity store (phase 3) and the listeners and per-service
-//! attachment (phase 4).
+//! holds the listening attachment to the protocol engine.  The daemon
+//! grows the identity store (phase 3) and the listeners and
+//! per-service attachment (phase 4).
 
 use std::sync::Arc;
 
@@ -20,6 +19,13 @@ use usrv::config::parse_kdl_station_config;
 use usrv::core::transport::Unattached;
 use usrv::types::config::{BeaconConfig, LocationConfig, SecurityConfig};
 use usrv::types::station;
+
+fn engine_state(sc: &station::Config) -> String {
+    match &sc.engine {
+        Some(engine) => format!("engine at {}", engine.address),
+        None => "protocol engine not attached".to_owned(),
+    }
+}
 
 /// Error when the daemon's config carries application sections.
 ///
@@ -118,11 +124,30 @@ async fn main() -> anyhow::Result<()> {
     log::info!("usrv daemon starting");
     log::info!("Station: {my_id} ({})", sc.identity.node_alias);
 
-    // The protocol-engine interface.  The client exists
-    // (core::engine::Attached) and noded uses it, but which half
-    // holds the attachment once phase 4 moves the listeners here is
-    // not settled, so the daemon stays unattached (usrv-h6i.6.9).
-    let connector: Arc<dyn usrv::core::transport::Connector> = Arc::new(Unattached);
+    // The protocol-engine interface.  Until phase 4 moves the
+    // listeners here, noded answers callers and the daemon's
+    // attachment only dials out: two attachments listening would
+    // answer the same callers twice (usrv-h6i.6.9).
+    let (monitor_tx, _) =
+        tokio::sync::broadcast::channel(usrv::core::monitor::MONITOR_BROADCAST_CAPACITY);
+    let (datagram_tx, _) =
+        tokio::sync::broadcast::channel(usrv::core::transport::DATAGRAM_BROADCAST_CAPACITY);
+    let connector: Arc<dyn usrv::core::transport::Connector> = match &sc.engine {
+        Some(engine) => {
+            let attached = usrv::core::engine::Attached::attach(
+                &engine.address,
+                usrv::core::engine::Listeners::none(),
+                monitor_tx,
+                datagram_tx,
+            )
+            .map_err(|e| {
+                anyhow::anyhow!("engine.address '{}' is not a gRPC endpoint: {e}", engine.address)
+            })?;
+            log::info!("Protocol engine: {}", engine.address);
+            Arc::new(attached)
+        }
+        None => Arc::new(Unattached),
+    };
 
     for tnc_config in &sc.tnc_emu {
         let cfg = usrv::apps::tnc_emu::server::Config::from(tnc_config);
@@ -150,7 +175,7 @@ async fn main() -> anyhow::Result<()> {
     {
         let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .map_err(|e| anyhow::anyhow!("Failed to install SIGTERM handler: {e}"))?;
-        log::info!("usrv daemon up: {my_id} — protocol engine not attached");
+        log::info!("usrv daemon up: {my_id} — {}", engine_state(sc));
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {}
             _ = sigterm.recv() => {}
@@ -158,7 +183,7 @@ async fn main() -> anyhow::Result<()> {
     }
     #[cfg(not(unix))]
     {
-        log::info!("usrv daemon up: {my_id} — protocol engine not attached");
+        log::info!("usrv daemon up: {my_id} — {}", engine_state(sc));
         tokio::signal::ctrl_c().await.ok();
     }
     log::info!("Shutdown signal received");
