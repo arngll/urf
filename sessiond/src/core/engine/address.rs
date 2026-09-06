@@ -19,7 +19,10 @@
 use std::collections::BTreeSet;
 
 use thiserror::Error;
-use usession::{Address, Endpoint, Established, Failed, PortsReply, Protocol, Station};
+use usession::{
+    Address, Ax25Endpoint, Endpoint, Established, Failed, FailureReason, NetromEndpoint,
+    PortsReply, Protocol, RoseEndpoint, Station, X121, address, endpoint,
+};
 
 use crate::core::session::{Info, Kind};
 use crate::core::transport::{ConnectError, Route};
@@ -54,52 +57,113 @@ pub enum Error {
 }
 
 impl From<&station::Id> for Station {
-    fn from(_id: &station::Id) -> Self {
-        todo!("usrv-h6i.6.2")
+    fn from(id: &station::Id) -> Self {
+        Self { callsign: id.callsign().to_owned(), ssid: u32::from(id.ssid().as_u8()) }
     }
 }
 
 impl TryFrom<&Station> for station::Id {
     type Error = Error;
 
-    fn try_from(_station: &Station) -> Result<Self, Error> {
-        todo!("usrv-h6i.6.2")
+    fn try_from(station: &Station) -> Result<Self, Error> {
+        let ssid = u8::try_from(station.ssid)
+            .ok()
+            .and_then(station::Ssid::from_repr)
+            .ok_or(Error::Ssid(station.ssid))?;
+        Self::new(&station.callsign, ssid)
+            .map_err(|source| Error::NotAStation { callsign: station.callsign.clone(), source })
     }
 }
 
 impl TryFrom<&Address> for station::Id {
     type Error = Error;
 
-    fn try_from(_address: &Address) -> Result<Self, Error> {
-        todo!("usrv-h6i.6.2")
+    fn try_from(addr: &Address) -> Result<Self, Error> {
+        match addr.address.as_ref() {
+            Some(address::Address::Station(station)) => Self::try_from(station),
+            Some(address::Address::X121(_)) => Err(Error::Unnameable("an X.121 number")),
+            Some(address::Address::Ham(_)) => Err(Error::Unnameable("a HAM-64 address")),
+            None => Err(Error::Absent("address")),
+        }
     }
 }
 
 impl From<&Route> for Endpoint {
-    fn from(_route: &Route) -> Self {
-        todo!("usrv-h6i.6.2")
+    fn from(route: &Route) -> Self {
+        let endpoint = match route {
+            Route::Ax25 { port, dst, via, src } => endpoint::Endpoint::Ax25(Ax25Endpoint {
+                dst: Some(dst.into()),
+                src: Some(src.into()),
+                via: via.iter().map(Station::from).collect(),
+                port: Some(u32::from(port.get())),
+            }),
+            Route::Netrom { dst, user } => endpoint::Endpoint::Netrom(NetromEndpoint {
+                dst: Some(dst.into()),
+                user: Some(user.into()),
+            }),
+            Route::Rose { dst, user } => endpoint::Endpoint::Rose(RoseEndpoint {
+                dst: Some(X121 { address: dst.as_str().to_owned() }),
+                user: Some(user.into()),
+            }),
+        };
+        Self { endpoint: Some(endpoint) }
     }
 }
 
 impl From<&Failed> for ConnectError {
-    fn from(_failed: &Failed) -> Self {
-        todo!("usrv-h6i.6.2")
+    fn from(failed: &Failed) -> Self {
+        let reason = match FailureReason::try_from(failed.reason) {
+            Ok(FailureReason::NoRoute) => "no route",
+            Ok(FailureReason::Refused) => "refused",
+            Ok(FailureReason::Timeout) => "timed out",
+            Ok(FailureReason::Busy) => "busy",
+            Ok(FailureReason::NoSuchPort) => "no such port",
+            Ok(FailureReason::NotSupported) => "the engine does not carry that protocol",
+            Ok(FailureReason::NoSuchListener) => "the listener is gone",
+            // An engine that names no reason, or one this build does
+            // not know, still refused the call.
+            Ok(FailureReason::Unspecified) | Err(_) => "refused without a reason",
+        };
+        Self::Failed(if failed.detail.is_empty() {
+            reason.to_owned()
+        } else {
+            format!("{reason}: {}", failed.detail)
+        })
     }
 }
 
 impl TryFrom<Protocol> for Kind {
     type Error = Error;
 
-    fn try_from(_protocol: Protocol) -> Result<Self, Error> {
-        todo!("usrv-h6i.6.2")
+    fn try_from(protocol: Protocol) -> Result<Self, Error> {
+        match protocol {
+            Protocol::Ax25 | Protocol::Arngll => Ok(Self::Link),
+            Protocol::Netrom | Protocol::Inp3 | Protocol::Rose => Ok(Self::Circuit),
+            Protocol::Unspecified => Err(Error::NoProtocol),
+        }
     }
 }
 
 impl TryFrom<&Established> for Info {
     type Error = Error;
 
-    fn try_from(_established: &Established) -> Result<Self, Error> {
-        todo!("usrv-h6i.6.2")
+    fn try_from(established: &Established) -> Result<Self, Error> {
+        let protocol =
+            Protocol::try_from(established.protocol).map_err(|_| Error::NoProtocol)?.try_into()?;
+        let port = established
+            .port
+            .map(|p| port::Num::try_from(p).map_err(|_| Error::Port(p)))
+            .transpose()?;
+        Ok(Self {
+            remote: established.remote.as_ref().ok_or(Error::Absent("caller"))?.try_into()?,
+            local: established
+                .local
+                .as_ref()
+                .ok_or(Error::Absent("address dialled"))?
+                .try_into()?,
+            kind: protocol,
+            port,
+        })
     }
 }
 
@@ -108,18 +172,25 @@ impl TryFrom<&Established> for Info {
 /// A port the engine numbers outside usrv's range is dropped with a
 /// warning rather than failing the whole reply: the operator can
 /// still use the ports usrv can name.
-pub fn offered(_reply: &PortsReply) -> BTreeSet<port::Num> {
-    todo!("usrv-h6i.6.2")
+pub fn offered(reply: &PortsReply) -> BTreeSet<port::Num> {
+    reply
+        .ports
+        .iter()
+        .filter_map(|p| match port::Num::try_from(p.port) {
+            Ok(num) => Some(num),
+            Err(_) => {
+                log::warn!("{}", Error::Port(p.port));
+                None
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::types::rose;
-    use usession::{
-        Ax25Endpoint, FailureReason, HamAddress, NetromEndpoint, RoseEndpoint, X121, address,
-        endpoint,
-    };
+    use usession::HamAddress;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -138,21 +209,18 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-h6i.6.2"]
     fn a_station_id_carries_its_callsign_and_ssid_onto_the_wire() {
         assert_eq!(Station::from(&id("VK2DOT-5")), station("VK2DOT", 5));
         assert_eq!(Station::from(&id("N7LEM")), station("N7LEM", 0));
     }
 
     #[test]
-    #[ignore = "usrv-h6i.6.2"]
     fn a_station_the_engine_names_reads_back_as_a_station_id() {
         assert_eq!(station::Id::try_from(&station("VK2DOT", 5)).unwrap(), id("VK2DOT-5"));
         assert_eq!(station::Id::try_from(&station("N7LEM", 0)).unwrap(), id("N7LEM"));
     }
 
     #[test]
-    #[ignore = "usrv-h6i.6.2"]
     fn an_ssid_out_of_range_is_reported_rather_than_truncated() {
         assert_eq!(station::Id::try_from(&station("N7LEM", 16)).unwrap_err(), Error::Ssid(16));
         assert_eq!(
@@ -162,7 +230,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-h6i.6.2"]
     fn a_callsign_that_is_not_one_is_reported_with_what_the_engine_said() {
         assert_eq!(
             station::Id::try_from(&station("TOOLONGCALL", 0)).unwrap_err(),
@@ -174,7 +241,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-h6i.6.2"]
     fn a_session_cannot_be_named_by_a_number_or_a_ham_address() {
         let x121 =
             Address { address: Some(address::Address::X121(X121 { address: "2043".into() })) };
@@ -196,7 +262,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-h6i.6.2"]
     fn an_ax25_call_names_its_port_its_digipeaters_and_where_it_is_placed_from() {
         let route = Route::Ax25 {
             port: port(3),
@@ -218,7 +283,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-h6i.6.2"]
     fn a_netrom_call_names_the_node_and_the_operator_it_is_opened_for() {
         let route = Route::Netrom { dst: id("VK2DOT"), user: id("N7LEM") };
         assert_eq!(
@@ -233,7 +297,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-h6i.6.2"]
     fn a_rose_call_names_the_number_and_the_operator_it_is_placed_for() {
         let route =
             Route::Rose { dst: rose::Address::parse("2043651001").unwrap(), user: id("N7LEM") };
@@ -249,7 +312,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-h6i.6.2"]
     fn a_failure_says_why_and_keeps_what_the_engine_added() {
         let failed = Failed {
             reason: FailureReason::NoRoute as i32,
@@ -262,7 +324,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-h6i.6.2"]
     fn every_failure_reason_reads_as_something_an_operator_can_act_on() {
         let text = |reason: FailureReason| match ConnectError::from(&Failed {
             reason: reason as i32,
@@ -282,7 +343,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-h6i.6.2"]
     fn a_link_is_a_link_and_a_routed_circuit_is_a_circuit() {
         assert_eq!(Kind::try_from(Protocol::Ax25).unwrap(), Kind::Link);
         assert_eq!(Kind::try_from(Protocol::Arngll).unwrap(), Kind::Link);
@@ -293,7 +353,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-h6i.6.2"]
     fn an_established_circuit_reports_what_the_caller_dialled() {
         let established = Established {
             circuit_id: 7,
@@ -310,7 +369,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-h6i.6.2"]
     fn a_circuit_bound_to_no_port_reports_none() {
         let established = Established {
             circuit_id: 7,
@@ -325,7 +383,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-h6i.6.2"]
     fn a_circuit_that_names_no_caller_is_an_error() {
         let established = Established {
             circuit_id: 7,
@@ -338,7 +395,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-h6i.6.2"]
     fn the_ports_the_engine_offers_are_the_ports_usrv_reports() {
         let reply = PortsReply {
             ports: vec![
