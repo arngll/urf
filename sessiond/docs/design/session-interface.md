@@ -257,8 +257,16 @@ This document governs the proto.  Change them together.
    `core::engine::Attached` speaks this interface, and noded builds
    it when the configuration's `engine` section names where ukza is.
    `Unattached` does not retire: it is what a station with no engine
-   configured runs on, and the local services work there.
+   configured runs on, and the local services work there.  Every
+   call the interface offers has a consumer: `Listen`, `Accept` and
+   `Connect` carry the sessions; `SendMsg` and `RecvMsg` carry APRS;
+   `Ports`, `Routes` and `Status` answer PORTS, NODES, ROUTES and
+   LINKS; `Monitor` is the source of the monitor and of MHEARD.
+   `noded/tests/ukza.rs` proves a call through a live ukza.
 5. NET/ROM, then INP3, then ROSE and ARNGLL as ukza supports them.
+   The client already listens for NET/ROM and INP3 and dials ROSE;
+   ROSE and ARNGLL inbound wait on the session vocabulary
+   (usrv-h6i.6.20).
 
 usrv's outbound call was `core::transport::Route`, misnamed under
 this design — it names an address, not a route.  It is
