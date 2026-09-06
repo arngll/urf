@@ -240,9 +240,34 @@ This document governs the proto.  Change them together.
    routing indications instead of logging them.  None of it depends
    on gRPC.
 3. ukza serves `Sessions`, AX.25 first.
-4. usrv's `Connector` becomes the client; `Unattached` retires.
-   Telnet, the node, and the BBS reach the air.
+4. usrv's `Connector` becomes the client.  **Done:**
+   `core::engine::Attached` speaks this interface, and noded builds
+   it when the configuration's `engine` section names where ukza is.
+   `Unattached` does not retire: it is what a station with no engine
+   configured runs on, and the local services work there.
 5. NET/ROM, then INP3, then ROSE and ARNGLL as ukza supports them.
 
 usrv's `core::transport::Route` is misnamed under this design — it
 names an address, not a route — and is renamed with step 4.
+
+## What the client does not carry
+
+Written down from building it, so the next reader does not rediscover
+them:
+
+* **usrv's session vocabulary names only stations.**
+  `core::session::Info` carries a `station::Id` for each end, so a
+  ROSE or ARNGLL circuit — whose `Address` is an X.121 number or a
+  HAM-64 address — cannot be reported inbound.  The client refuses
+  such a circuit rather than inventing a callsign for it.  Step 5
+  has to widen `Info` before it can widen the listeners.
+* **Why a circuit ended does not reach the session.**  `Close`
+  carries a reason and detail; `protocol::transport::Error` carries
+  neither, so the client logs them and tells the session only whether
+  the conversation ended cleanly.
+* **The node's own alias is nobody's yet.**  A NET/ROM listener
+  advertises the aliases the services configure, each with its
+  configured quality.  usrv configures no quality for
+  `identity.node_alias`, so it does not advertise it; whether that
+  alias belongs to this listener or to ukza's own identity is
+  undecided.

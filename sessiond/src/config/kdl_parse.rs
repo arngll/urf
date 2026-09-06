@@ -1184,6 +1184,14 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     if has_services {
         b.services(Some(svc));
     }
+    // A section that names no address is a configuration error rather
+    // than an unattached station: the operator asked for an engine
+    // and did not say where it is.
+    if let Some(d) = kdl_children(doc, "engine") {
+        let address = kdl_str(d, "address")
+            .ok_or_else(|| ConfigError::Missing("engine.address".to_string()))?;
+        b.engine(Some(config::EngineConfig { address }));
+    }
     if let Some(children) = kdl_children(doc, "relay") {
         b.relay(Some(parse_relay_config(children)));
     }
@@ -1261,6 +1269,37 @@ mod tests {
         let cfg = parse_station_config(&doc).unwrap();
         assert!(cfg.identity.node_id.is_none());
         assert!(cfg.mail.is_none());
+    }
+
+    /// Naming the engine is what attaches the station to it.
+    #[test]
+    fn the_engine_section_says_where_the_engine_is() {
+        let doc: KdlDocument =
+            "engine {\n    address \"http://127.0.0.1:9100\"\n}\n".parse().unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        assert_eq!(
+            cfg.engine,
+            Some(config::EngineConfig { address: "http://127.0.0.1:9100".to_string() })
+        );
+    }
+
+    /// A station that names no engine is unattached, which is a
+    /// working station rather than an error.
+    #[test]
+    fn a_config_with_no_engine_section_is_unattached() {
+        let doc: KdlDocument = "identity {\n    node_id \"N7LEM\"\n}\n".parse().unwrap();
+        assert_eq!(parse_station_config(&doc).unwrap().engine, None);
+    }
+
+    /// An engine section that names no address is the operator asking
+    /// for an engine without saying where it is.
+    #[test]
+    fn an_engine_section_without_an_address_is_rejected() {
+        let doc: KdlDocument = "engine {\n    \n}\n".parse().unwrap();
+        assert_eq!(
+            parse_station_config(&doc).unwrap_err().to_string(),
+            "missing required parameter: engine.address"
+        );
     }
 
     /// An `ftp` block with no `port` or `tcp` node yields no FTP

@@ -294,3 +294,77 @@ services {
         "error names the conflict, got: {stderr}"
     );
 }
+
+/// A station whose engine is not there still serves everything that
+/// does not need it, and still shuts down cleanly.  The attachment
+/// keeps trying in the background rather than taking the station
+/// down with it.
+#[test]
+fn noded_boots_with_an_engine_that_is_not_answering() {
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    let [telnet_port, engine_port] = free_ports::<2>();
+    let config = write_config(
+        dir.path(),
+        &format!(
+            r#"
+identity {{
+    node_id "N7LEM"
+}}
+engine {{
+    address "http://127.0.0.1:{engine_port}"
+}}
+storage {{
+    sqlite_data_dir "{}"
+}}
+services {{
+    telnet {{
+        tcp "127.0.0.1" {telnet_port}
+    }}
+}}
+"#,
+            data_dir.display()
+        ),
+    );
+
+    let child = spawn_noded(&config);
+    let mut telnet = connect(telnet_port, Duration::from_secs(10));
+    let greeting = read_greeting(&mut telnet, Duration::from_secs(5));
+    assert_eq!(greeting.first(), Some(&0xFF), "expected telnet IAC, got: {greeting:02x?}");
+
+    sigterm(&child);
+    let output = child.wait_exit(Duration::from_secs(10));
+    assert!(
+        output.status.success(),
+        "noded exit status: {:?}; stderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// An engine address that is not an endpoint stops the station at
+/// startup, naming what the operator wrote.
+#[test]
+fn noded_rejects_an_engine_address_that_is_not_an_endpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(
+        dir.path(),
+        r#"
+identity {
+    node_id "N7LEM"
+}
+engine {
+    address "not an endpoint"
+}
+"#,
+    );
+
+    let child = spawn_noded(&config);
+    let output = child.wait_exit(Duration::from_secs(10));
+    assert!(!output.status.success(), "noded must reject an unusable engine address");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("engine.address 'not an endpoint' is not a gRPC endpoint"),
+        "error names what the operator wrote, got: {stderr}"
+    );
+}

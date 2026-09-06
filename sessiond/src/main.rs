@@ -9,10 +9,10 @@
 //! configuration, telemetry, the protocol-engine interface (still
 //! [`Unattached`](usrv::core::transport::Unattached)), the TNC
 //! emulators, and signal handling.  It opens no stores and serves no
-//! listeners; the application binary, noded, serves the station.
-//! The daemon grows the identity store (phase 3), the listeners and
-//! per-service attachment (phase 4), and the ukza gRPC client
-//! (phase 5).
+//! listeners; the application binary, noded, serves the station and
+//! holds the attachment to the protocol engine.  The daemon grows the
+//! identity store (phase 3) and the listeners and per-service
+//! attachment (phase 4).
 
 use std::sync::Arc;
 
@@ -118,8 +118,10 @@ async fn main() -> anyhow::Result<()> {
     log::info!("usrv daemon starting");
     log::info!("Station: {my_id} ({})", sc.identity.node_alias);
 
-    // The protocol-engine interface.  Unattached until the ukza gRPC
-    // client exists (phase 5).
+    // The protocol-engine interface.  The client exists
+    // (core::engine::Attached) and noded uses it, but which half
+    // holds the attachment once phase 4 moves the listeners here is
+    // not settled, so the daemon stays unattached (usrv-h6i.6.9).
     let connector: Arc<dyn usrv::core::transport::Connector> = Arc::new(Unattached);
 
     for tnc_config in &sc.tnc_emu {

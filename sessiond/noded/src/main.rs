@@ -16,10 +16,12 @@
 //! configured server.  All subsystem logic lives in its owning task —
 //! main.rs is pure construction and wiring.
 //!
-//! The protocol engine is not attached: the server boots with
-//! [`Unattached`](usrv::core::transport::Unattached), so telnet, SSH,
-//! HTTP, mail exchange, and chat are fully functional while radio
-//! connects are refused honestly.
+//! The station attaches to the protocol engine when the operator
+//! names one — [`Attached`](usrv::core::engine::Attached) speaks the
+//! session interface to ukza — and boots with
+//! [`Unattached`](usrv::core::transport::Unattached) when they do
+//! not, so telnet, SSH, HTTP, mail exchange, and chat are fully
+//! functional either way while radio connects are refused honestly.
 
 use std::sync::Arc;
 
@@ -75,9 +77,37 @@ async fn main() -> anyhow::Result<()> {
     let sessions = usrv::core::sessions::Sessions::new();
     let cancel = CancellationToken::new();
 
-    // The protocol-engine interface.  Unattached until the ukza gRPC
-    // client exists (phase 5).
-    let connector: Arc<dyn usrv::core::transport::Connector> = Arc::new(Unattached);
+    // Which service answers at which callsign.  A conflict here is a
+    // configuration error: the station cannot know who was called.
+    // Read before the engine is attached, because it is what says
+    // where the station answers.
+    let destinations =
+        usrv::core::session::Destinations::from_config(sc).map_err(|e| anyhow::anyhow!("{e}"))?;
+    for (alias, quality) in destinations.advertised() {
+        log::info!("Advertising {alias} at quality {quality}");
+    }
+
+    // The protocol-engine interface: attached where the operator says
+    // the engine is, and honestly unattached when they name none.
+    let connector: Arc<dyn usrv::core::transport::Connector> = match &sc.engine {
+        Some(engine) => {
+            let listeners = usrv::core::engine::Listeners::new(
+                &my_id,
+                sc.identity.netrom_id.as_ref(),
+                &destinations,
+            );
+            let attached = usrv::core::engine::Attached::attach(&engine.address, listeners)
+                .map_err(|e| {
+                    anyhow::anyhow!(
+                        "engine.address '{}' is not a gRPC endpoint: {e}",
+                        engine.address
+                    )
+                })?;
+            log::info!("Protocol engine: {}", engine.address);
+            Arc::new(attached)
+        }
+        None => Arc::new(Unattached),
+    };
 
     // Monitor broadcast channel — created here, cloned to all consumers.
     let (monitor_tx, _) =
@@ -200,14 +230,7 @@ async fn main() -> anyhow::Result<()> {
     let app_modes: Arc<usrv::apps::session::mode::AppModes<usrv::apps::tty::TtyIo>> =
         Arc::new(usrv::apps::app_modes(&station, &engine, &stores, &services));
 
-    // Which service answers at which callsign, and the router that
-    // hands each incoming session to it.  A conflict here is a
-    // configuration error: the station cannot know who was called.
-    let destinations =
-        usrv::core::session::Destinations::from_config(sc).map_err(|e| anyhow::anyhow!("{e}"))?;
-    for (alias, quality) in destinations.advertised() {
-        log::info!("Advertising {alias} at quality {quality}");
-    }
+    // The router that hands each incoming session to its service.
     connector.listen(Arc::new(usrv::apps::session_router::ServiceRouter::new(
         destinations,
         maker.clone(),
@@ -474,7 +497,10 @@ async fn main() -> anyhow::Result<()> {
     // Mail maintenance timer.
     tokio::spawn(mail_timer::run_mail_timer(sc.mail.is_some(), wp.clone(), cancel.child_token()));
 
-    log::info!("noded up: {my_id} ({my_alias}) — protocol engine not attached");
+    match &sc.engine {
+        Some(engine) => log::info!("noded up: {my_id} ({my_alias}) — engine at {}", engine.address),
+        None => log::info!("noded up: {my_id} ({my_alias}) — protocol engine not attached"),
+    }
 
     // ── Main loop: shutdown coordination only ───────────────────────
 

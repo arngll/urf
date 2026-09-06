@@ -512,6 +512,9 @@ pub struct Config {
     /// Station identity.
     #[builder(default)]
     pub identity: IdentityConfig,
+    /// Where the protocol engine is (`None` = unattached).
+    #[builder(default)]
+    pub engine: Option<config::EngineConfig>,
     /// Beacon and identification messages.
     #[builder(default)]
     pub beacons: BeaconConfig,

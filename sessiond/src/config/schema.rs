@@ -124,6 +124,8 @@ static IDENTITY: Section = Section {
     keys: &[("node_id", Type::Value), ("node_alias", Type::Value), ("netrom_id", Type::Value)],
 };
 
+static ENGINE: Section = Section { name: "engine", keys: &[("address", Type::Value)] };
+
 static BEACONS: Section = Section {
     name: "beacons",
     keys: &[
@@ -511,6 +513,7 @@ pub static STATION: Section = Section {
     name: "the top level",
     keys: &[
         ("identity", Type::Block(&IDENTITY)),
+        ("engine", Type::Block(&ENGINE)),
         ("beacons", Type::Block(&BEACONS)),
         ("services", Type::Block(&SERVICES)),
         ("relay", Type::Block(&RELAY)),
@@ -815,6 +818,15 @@ telemetryy {
             "configuration does not match the schema:\n  line 2: unknown key \"node_idd\" \
              in identity (did you mean \"node_id\"?)\n  line 4: unknown key \"telemetryy\" \
              at the top level (did you mean \"telemetry\"?)"
+        );
+    }
+
+    #[test]
+    fn a_misspelled_engine_key_is_reported_with_its_line() {
+        assert_eq!(
+            report("engine {\n    adress \"http://127.0.0.1:9100\"\n}\n").expect("unknown key"),
+            "configuration does not match the schema:\n  line 2: unknown key \"adress\" \
+             in engine (did you mean \"address\"?)"
         );
     }
 

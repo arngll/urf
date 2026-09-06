@@ -388,6 +388,22 @@ impl Default for IdentityConfig {
 }
 
 // ---------------------------------------------------------------------------
+// The protocol engine
+// ---------------------------------------------------------------------------
+
+/// Where the protocol engine serves the session interface.
+///
+/// Naming it attaches the station to the engine, so calls reach the
+/// air and callers reach the station's services.  Naming none leaves
+/// the station unattached: the local services still work, and radio
+/// calls are refused honestly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EngineConfig {
+    /// The gRPC endpoint the engine listens on, `http://host:port`.
+    pub address: String,
+}
+
+// ---------------------------------------------------------------------------
 // AX.25 / L2
 // ---------------------------------------------------------------------------
 
