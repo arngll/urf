@@ -64,7 +64,7 @@ fn station(text: &str) -> Result<Station, protocol::station::ParseError> {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
 
-    let channel = tonic::transport::Endpoint::from_shared(args.sessions.clone())?
+    let channel = tonic::transport::Endpoint::from_shared(args.sessions)?
         .connect()
         .await?;
     let mut sessions = SessionsClient::new(channel);
@@ -98,7 +98,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 );
             }
             Some(from_engine::Message::Failed(f)) => {
-                eprintln!("call failed: {} ({})", f.detail, f.reason);
+                let reason = usession::FailureReason::try_from(f.reason).map_or_else(
+                    |_| format!("reason {}", f.reason),
+                    |r| r.as_str_name().to_owned(),
+                );
+                eprintln!("call failed: {reason}: {}", f.detail);
                 std::process::exit(1);
             }
             other => {
@@ -139,7 +143,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         out.flush()?;
                     }
                     Some(from_engine::Message::Close(c)) => {
-                        eprintln!("\nthe call ended: {} {}", c.reason, c.detail);
+                        let reason = usession::CloseReason::try_from(c.reason)
+                            .map_or_else(|_| format!("reason {}", c.reason), |r| r.as_str_name().to_owned());
+                        eprintln!("\nthe call ended: {reason} {}", c.detail);
                         break;
                     }
                     _ => {}

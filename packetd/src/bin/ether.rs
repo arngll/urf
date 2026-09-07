@@ -15,9 +15,16 @@
 //! and should not be mistaken for one — nothing here will find a
 //! timing bug that only shows up at 1200 baud.
 //!
-//! A station hears its own transmissions, as it would on a real
-//! channel with a nearby receiver.  That is harmless: a frame is only
-//! acted on if it is addressed to the station that receives it.
+//! A station does not hear its own transmissions.  A half-duplex
+//! radio cannot receive while it sends, and a station that did hear
+//! itself would digipeat its own frames, acknowledge its own ARNGLL
+//! frames, and count its own traffic as heard; so a frame is
+//! delivered to every connection on the channel but the one that
+//! transmitted it.
+//!
+//! Nothing is reported that was not measured: a frame has no signal
+//! report and no timestamp, and carrier detect says the channel is
+//! quiet, which it is.
 
 // tonic returns Result<Response<T>, Status>, and Status is large.
 // That is tonic's shape, not ours, and every handler here returns one.
@@ -56,14 +63,53 @@ struct Args {
     channels: Vec<String>,
 }
 
+/// A frame on a channel, and the connection that put it there.
+#[derive(Clone)]
+struct OnAir {
+    from: Option<std::net::SocketAddr>,
+    frame: modem::Frame,
+}
+
+/// The channels served: at least one, by construction.
+struct Channels {
+    first: (String, broadcast::Sender<OnAir>),
+    rest: BTreeMap<String, broadcast::Sender<OnAir>>,
+}
+
+impl Channels {
+    /// `None` when no channel is named.
+    fn new(names: &[String]) -> Option<Self> {
+        let (first, rest) = names.split_first()?;
+        let sender = || broadcast::channel(CHANNEL_DEPTH).0;
+        Some(Self {
+            first: (first.clone(), sender()),
+            rest: rest.iter().map(|name| (name.clone(), sender())).collect(),
+        })
+    }
+
+    fn all(&self) -> impl Iterator<Item = (&String, &broadcast::Sender<OnAir>)> {
+        std::iter::once((&self.first.0, &self.first.1)).chain(self.rest.iter())
+    }
+
+    fn named(&self, name: &str) -> Option<&broadcast::Sender<OnAir>> {
+        self.all()
+            .find(|(n, _)| n.as_str() == name)
+            .map(|(_, tx)| tx)
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.all().map(|(n, _)| n.clone()).collect()
+    }
+}
+
 struct Ether {
-    channels: BTreeMap<String, broadcast::Sender<modem::Frame>>,
+    channels: Channels,
 }
 
 impl Ether {
-    fn channel(&self, name: &str) -> Result<&broadcast::Sender<modem::Frame>, Status> {
+    fn channel(&self, name: &str) -> Result<&broadcast::Sender<OnAir>, Status> {
         self.channels
-            .get(name)
+            .named(name)
             .ok_or_else(|| Status::not_found(format!("unknown channel: '{name}'")))
     }
 }
@@ -74,24 +120,26 @@ impl Modem for Ether {
 
     async fn receive_frames(
         &self,
-        _: Request<modem::ReceiveRequest>,
+        request: Request<modem::ReceiveRequest>,
     ) -> Result<Response<Self::ReceiveFramesStream>, Status> {
         // One stream delivers every channel, as the real modem does;
-        // each frame says which channel it came off.
-        let mut receivers: Vec<_> = self
-            .channels
-            .values()
-            .map(|tx| tokio_stream::wrappers::BroadcastStream::new(tx.subscribe()))
-            .collect();
-        let merged = match receivers.pop() {
-            Some(first) => receivers.into_iter().fold(
-                Box::pin(first) as Pin<Box<dyn Stream<Item = _> + Send>>,
-                |acc, next| Box::pin(acc.merge(next)),
-            ),
-            None => return Err(Status::failed_precondition("no channels")),
-        };
-        let stream = merged.filter_map(|item| match item {
-            Ok(frame) => Some(Ok(frame)),
+        // each frame says which channel it came off.  What this
+        // connection transmitted itself is not delivered back to it.
+        let own = request.remote_addr();
+        let (first, rest) = (&self.channels.first.1, &self.channels.rest);
+        let merged = rest.values().fold(
+            Box::pin(tokio_stream::wrappers::BroadcastStream::new(
+                first.subscribe(),
+            )) as Pin<Box<dyn Stream<Item = _> + Send>>,
+            |acc, next| {
+                Box::pin(acc.merge(tokio_stream::wrappers::BroadcastStream::new(
+                    next.subscribe(),
+                )))
+            },
+        );
+        let stream = merged.filter_map(move |item| match item {
+            Ok(OnAir { from, frame }) if from != own || own.is_none() => Some(Ok(frame)),
+            Ok(_) => None,
             Err(e) => {
                 tracing::warn!(error = ?e, "a listener fell behind and missed frames");
                 None
@@ -104,6 +152,7 @@ impl Modem for Ether {
         &self,
         request: Request<modem::TransmitRequest>,
     ) -> Result<Response<modem::TransmitResponse>, Status> {
+        let from = request.remote_addr();
         let request = request.into_inner();
         let Ok(channel) = self.channel(&request.channel) else {
             return Ok(Response::new(modem::TransmitResponse {
@@ -111,27 +160,24 @@ impl Modem for Ether {
                 error: format!("unknown channel: '{}'", request.channel),
             }));
         };
+        tracing::debug!(
+            channel = %request.channel,
+            bytes = request.payload.len(),
+            "delivering a frame"
+        );
+        // Nothing here measured a signal or kept a clock, so the frame
+        // says nothing of either.
         let frame = modem::Frame {
-            channel: request.channel.clone(),
+            channel: request.channel,
             modulation: request.modulation,
             framing: request.framing,
             payload: request.payload,
-            signal: Some(modem::SignalReport {
-                level: 1.0,
-                noise_floor: 0.0,
-                snr_db: 99.0,
-                rs_corrections: 0,
-            }),
+            signal: None,
             timestamp_ns: 0,
         };
-        tracing::debug!(
-            channel = %request.channel,
-            bytes = frame.payload.len(),
-            "delivering a frame"
-        );
         // No listeners is not an error: transmitting into an empty
         // channel is what a station does most of the time.
-        let _ = channel.send(frame);
+        let _ = channel.send(OnAir { from, frame });
         Ok(Response::new(modem::TransmitResponse {
             accepted: true,
             error: String::new(),
@@ -184,9 +230,10 @@ impl Modem for Ether {
         Ok(Response::new(modem::ListChannelsResponse {
             channels: self
                 .channels
-                .keys()
+                .names()
+                .into_iter()
                 .map(|name| modem::ChannelInfo {
-                    channel: name.clone(),
+                    channel: name,
                     audio_device: "none".into(),
                     sample_rate: 0,
                     modulations: vec![],
@@ -214,15 +261,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let args = Args::parse();
-    let channels: BTreeMap<String, broadcast::Sender<modem::Frame>> = args
-        .channels
-        .iter()
-        .map(|name| (name.clone(), broadcast::channel(CHANNEL_DEPTH).0))
-        .collect();
+    let Some(channels) = Channels::new(&args.channels) else {
+        return Err("no channel to serve".into());
+    };
 
     tracing::info!(
         listen = %args.listen,
-        channels = ?args.channels,
+        channels = ?channels.names(),
         "delivering frames"
     );
     tonic::transport::Server::builder()
