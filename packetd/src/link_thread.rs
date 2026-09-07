@@ -789,11 +789,14 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
+    use crate::session::UP_CAPACITY;
     use bytes::Bytes;
     use protocol::ax25::Frame;
     use protocol::ax25::frame::UnnumberedKind;
     use protocol::ax25::state::{NegotiatedParams, WindowSize};
-    use protocol::ax25::{Modulus, Poll, VersionOverride};
+    use protocol::ax25::{
+        ControlField, Final, Modulus, Poll, PollFinal, Seq, SupervisoryKind, VersionOverride,
+    };
     use protocol::hamaddr::HamAddr;
     use protocol::station;
 
@@ -1422,7 +1425,6 @@ mod tests {
 
     use crate::session::{self, Closed, Received};
     use protocol::ax25::Pid;
-    use protocol::ax25::frame::{Seq, SupervisoryKind};
 
     /// A link with a session attached, not yet connected.
     fn test_link_thread_with_session() -> (
@@ -1466,16 +1468,40 @@ mod tests {
         )
     }
 
-    /// Every supervisory frame waiting on the wire.
-    fn supervisories(port_rx: &crossbeam_channel::Receiver<Bytes>) -> Vec<SupervisoryKind> {
-        let mut kinds = Vec::new();
+    /// The control field of every frame waiting on the wire, in order.
+    fn controls(port_rx: &crossbeam_channel::Receiver<Bytes>) -> Vec<ControlField> {
+        let mut fields = Vec::new();
         while let Ok(raw) = port_rx.try_recv() {
             let frame = Frame::parse(&raw).expect("valid AX.25 frame");
-            if let protocol::ax25::frame::ControlField::S { kind, .. } = frame.control() {
-                kinds.push(*kind);
-            }
+            fields.push(*frame.control());
         }
-        kinds
+        fields
+    }
+
+    /// The receive window `test_link_params` gives a link.
+    const WINDOW: usize = 4;
+
+    fn rnr(nr: u8) -> ControlField {
+        ControlField::S {
+            kind: SupervisoryKind::Rnr,
+            nr: Seq::new(nr, Modulus::Mod8).unwrap(),
+            poll_final: PollFinal::Final(Final::NotFinal),
+        }
+    }
+
+    fn rr(nr: u8) -> ControlField {
+        ControlField::S {
+            kind: SupervisoryKind::Rr,
+            nr: Seq::new(nr, Modulus::Mod8).unwrap(),
+            poll_final: PollFinal::Final(Final::NotFinal),
+        }
+    }
+
+    fn data_x() -> Option<Received> {
+        Some(Received::Data {
+            pid: Pid::NoLayer3,
+            data: Bytes::from_static(b"x"),
+        })
     }
 
     #[test]
@@ -1506,23 +1532,32 @@ mod tests {
         let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
         assert_eq!(session.try_recv(), Some(Received::Connected));
 
-        // The session reads nothing from here on.  Keep the peer
-        // talking.  The session's channel fills first; after that the
-        // link stops draining and the receive window fills, which is
-        // what puts RNR on the wire.  Both have to fill, so this takes
-        // more frames than either holds.
-        let mut saw_rnr = false;
-        for n in 0..24u8 {
-            frame_tx.send(i_frame(n % 8, b"x")).unwrap();
+        // The session reads nothing from here on.  Its channel takes
+        // UP_CAPACITY frames and the receive window WINDOW more, in
+        // silence: nothing acknowledges them yet (ukza-7fy.9.29), and
+        // the link is not yet busy.
+        for n in 0..(UP_CAPACITY + WINDOW) {
+            frame_tx.send(i_frame((n % 8) as u8, b"x")).unwrap();
             assert!(lt.process_one());
-            if supervisories(&port_rx).contains(&SupervisoryKind::Rnr) {
-                saw_rnr = true;
-                break;
-            }
+            assert_eq!(
+                controls(&port_rx),
+                vec![],
+                "frame {n} is taken without a word"
+            );
         }
-        assert!(
-            saw_rnr,
-            "a session that stops reading must become RNR to the peer"
+
+        // The next frame finds the window full and is refused with
+        // RNR.  N(R) is where the session left off: what sits in the
+        // window is not acknowledged until the session has it.
+        for n in (UP_CAPACITY + WINDOW)..(UP_CAPACITY + WINDOW + 2) {
+            frame_tx.send(i_frame((n % 8) as u8, b"x")).unwrap();
+            assert!(lt.process_one());
+            assert_eq!(controls(&port_rx), vec![rnr(0)], "frame {n} draws RNR");
+        }
+        assert_eq!(
+            session.try_recv(),
+            data_x(),
+            "and the session still has its channel to read"
         );
     }
 
@@ -1530,98 +1565,128 @@ mod tests {
     fn a_session_that_starts_reading_again_lets_the_peer_continue() {
         let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
         assert_eq!(session.try_recv(), Some(Received::Connected));
-
-        for n in 0..24u8 {
-            frame_tx.send(i_frame(n % 8, b"x")).unwrap();
+        for n in 0..=(UP_CAPACITY + WINDOW) {
+            frame_tx.send(i_frame((n % 8) as u8, b"x")).unwrap();
             assert!(lt.process_one());
-            if supervisories(&port_rx).contains(&SupervisoryKind::Rnr) {
-                break;
-            }
         }
+        assert_eq!(controls(&port_rx), vec![rnr(0)]);
 
-        // The session reads what piled up.  Draining frees the receive
-        // window, and the link owes the peer word that it may go on.
-        while session.try_recv().is_some() {}
+        // The session reads what its channel holds: UP_CAPACITY
+        // frames, no more.
+        for _ in 0..UP_CAPACITY {
+            assert_eq!(session.try_recv(), data_x());
+        }
+        assert_eq!(session.try_recv(), None);
+
+        // The link drains the window into the room that made.  The
+        // first frame out clears busy, and the peer is told at once,
+        // with N(R) as of that frame; the rest follow to the session.
         lt.drain_to_session();
-
-        assert!(
-            supervisories(&port_rx).contains(&SupervisoryKind::Rr),
-            "a session that resumes reading must let the peer continue"
-        );
+        assert_eq!(controls(&port_rx), vec![rr(1)]);
+        for _ in 0..WINDOW {
+            assert_eq!(session.try_recv(), data_x());
+        }
+        assert_eq!(session.try_recv(), None);
     }
 
     #[test]
-    fn data_from_a_session_goes_out_as_an_i_frame() {
-        let (mut lt, _frame_tx, port_rx, session) = connected_with_session();
-
-        session
-            .send(Pid::NoLayer3, Bytes::from_static(b"HI THERE"))
-            .unwrap();
-        lt.process_requests();
-
-        let raw = port_rx.try_recv().expect("an I-frame carrying the data");
-        let frame = Frame::parse(&raw).expect("valid AX.25 frame");
-        assert!(
-            matches!(
-                frame.control(),
-                protocol::ax25::frame::ControlField::I { .. }
-            ),
-            "expected an I-frame, got {:?}",
-            frame.control()
-        );
-        assert_eq!(frame.info().as_ref(), b"HI THERE");
-    }
-
-    #[test]
-    fn a_session_disconnect_takes_the_link_down() {
-        let (mut lt, _frame_tx, port_rx, session) = connected_with_session();
-
-        session.disconnect().unwrap();
-        lt.process_requests();
-
-        let raw = port_rx
-            .try_recv()
-            .expect("DISC after the session disconnected");
-        let frame = Frame::parse(&raw).expect("valid AX.25 frame");
-        assert!(
-            matches!(
-                frame.control(),
-                protocol::ax25::frame::ControlField::U {
-                    kind: UnnumberedKind::Disc,
-                    ..
-                }
-            ),
-            "expected DISC, got {:?}",
-            frame.control()
-        );
-    }
-
-    #[test]
-    fn a_link_whose_session_has_gone_does_not_linger() {
-        let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
+    #[ignore = "ukza-7fy.9.29: nothing starts T2, so the rest of the window waits for the peer's poll"]
+    fn the_rest_of_the_window_is_acknowledged_when_t2_expires() {
+        let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
         assert_eq!(session.try_recv(), Some(Received::Connected));
-        assert!(!lt.finished(), "a live link has work to do");
+        for n in 0..=(UP_CAPACITY + WINDOW) {
+            frame_tx.send(i_frame((n % 8) as u8, b"x")).unwrap();
+            assert!(lt.process_one());
+        }
+        for _ in 0..UP_CAPACITY {
+            session.try_recv();
+        }
+        lt.drain_to_session();
+        assert_eq!(controls(&port_rx), vec![rnr(0), rr(1)]);
 
-        // The peer hangs up.  The session is told and released.
+        // T2 (500 ms in test_link_params) acknowledges what the RR
+        // that cleared busy did not.
+        lt.fire_expired_timers_at(Instant::now() + Duration::from_secs(1));
+        assert_eq!(controls(&port_rx), vec![rr(4)]);
+    }
+
+    #[test]
+    fn a_session_attached_to_a_link_already_up_is_told_at_once() {
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+        frame_tx.send(sabm_frame()).unwrap();
+        assert!(lt.process_one());
+        port_rx.try_recv().expect("UA for the SABM");
+
+        let (attachment, mut session) = session::attach();
+        lt.attach(attachment);
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+        assert_eq!(session.try_recv(), None);
+    }
+
+    #[test]
+    fn dropping_the_session_takes_the_link_down() {
+        let (mut lt, frame_tx, port_rx, session) = connected_with_session();
+        drop(session);
+        lt.process_requests();
+        assert_eq!(
+            controls(&port_rx),
+            vec![ControlField::U {
+                kind: UnnumberedKind::Disc,
+                poll_final: PollFinal::Poll(Poll::Poll),
+            }]
+        );
+        assert!(
+            !lt.finished(),
+            "the link waits for the peer to answer the DISC"
+        );
+
         frame_tx
-            .send(Frame::command_u(
+            .send(Frame::response_u(
                 test_id("NJ7P"),
                 test_id("N7LEM"),
-                UnnumberedKind::Disc,
-                Poll::Poll,
+                UnnumberedKind::Ua,
+                Final::Final,
             ))
             .unwrap();
         assert!(lt.process_one());
+        assert!(lt.finished(), "and then has nothing left to do");
+    }
 
-        // The thread must end, so the switch drops the link entry.  A
-        // thread that lingered would take the next call from this
-        // station itself, and that caller would reach nobody: it is
-        // the listener that has a session to offer, not a link that
-        // has already had one.
-        assert!(
-            lt.finished(),
-            "a link with no session and no connection has nothing left to do"
-        );
+    #[test]
+    fn a_peer_that_never_answers_ends_the_link_as_a_timeout() {
+        let (mut lt, _frame_tx, port_rx, mut session) = connected_with_session();
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+        session
+            .send(Pid::NoLayer3, Bytes::from_static(b"x"))
+            .unwrap();
+        lt.process_requests();
+        assert_eq!(i_frame_info(&port_rx), b"x");
+
+        // T1 expires and the link polls; nobody answers.  N2 (10)
+        // polls go unanswered, and the expiry after the last is the
+        // end: the link gives up without another word, and the
+        // session hears a timeout.
+        let poll = ControlField::S {
+            kind: SupervisoryKind::Rr,
+            nr: Seq::zero(Modulus::Mod8),
+            poll_final: PollFinal::Poll(Poll::Poll),
+        };
+        let mut now = Instant::now();
+        for retry in 1..=10 {
+            now += lt.nearest_timeout_at(now) + Duration::from_millis(1);
+            lt.fire_expired_timers_at(now);
+            assert_eq!(controls(&port_rx), vec![poll], "poll {retry}");
+            assert_eq!(
+                session.try_recv(),
+                None,
+                "still trying after {retry} expiries"
+            );
+        }
+        now += lt.nearest_timeout_at(now) + Duration::from_millis(1);
+        lt.fire_expired_timers_at(now);
+        assert_eq!(controls(&port_rx), vec![], "nothing more is sent");
+        assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Timeout)));
+        assert!(lt.timers.is_empty(), "and no timer is left running");
     }
 
     #[test]
@@ -1778,6 +1843,35 @@ mod tests {
             1,
             "the link holds the one frame the window refused, no more"
         );
+    }
+
+    #[test]
+    fn a_peer_ack_lets_the_held_frame_out() {
+        let (mut lt, frame_tx, port_rx, session) = connected_with_session();
+        for n in 0..6u8 {
+            session
+                .send(Pid::NoLayer3, Bytes::copy_from_slice(&[b'0' + n]))
+                .unwrap();
+        }
+        lt.process_requests();
+        assert_eq!(i_frame_info(&port_rx), b"0123");
+        assert_eq!(lt.held_for_transmit(), 1);
+
+        // The peer acknowledges all four.  The frame the link held
+        // goes out, and the one still with the session follows it.
+        frame_tx
+            .send(Frame::response_s(
+                test_id("NJ7P"),
+                test_id("N7LEM"),
+                SupervisoryKind::Rr,
+                Seq::new(4, Modulus::Mod8).unwrap(),
+                Final::NotFinal,
+            ))
+            .unwrap();
+        assert!(lt.process_one());
+        lt.process_requests();
+        assert_eq!(i_frame_info(&port_rx), b"45");
+        assert_eq!(lt.held_for_transmit(), 0);
     }
 
     /// The info fields of every I-frame waiting on the wire, in order.

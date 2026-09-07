@@ -1698,17 +1698,14 @@ mod tests {
         // DM tells the caller to stop trying, rather than leaving it to
         // resend SABM until its own retry count runs out.
         let raw = port_rx.try_recv().expect("a DM refusing the call");
-        let reply = Frame::parse(&raw).expect("valid AX.25 frame");
-        assert!(
-            matches!(
-                reply.control(),
-                ControlField::U {
-                    kind: UnnumberedKind::Dm,
-                    ..
-                }
-            ),
-            "expected DM, got {:?}",
-            reply.control()
+        assert_eq!(
+            Frame::parse(&raw).expect("valid AX.25 frame"),
+            Frame::response_u(
+                test_id("N7LEM"),
+                test_id("NJ7P"),
+                UnnumberedKind::Dm,
+                Final::Final
+            )
         );
         assert_eq!(handle.link_count(), 0, "a refused call builds no link");
         assert!(mgmt_rx.try_recv().is_err(), "and asks for no link thread");

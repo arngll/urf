@@ -44,7 +44,7 @@ use protocol::ax25::Pid;
 /// Small: see the module note on backpressure.  Enough to absorb the
 /// jitter of a session that reads in bursts, not enough to hide a
 /// session that has stopped reading.
-const UP_CAPACITY: usize = 8;
+pub(crate) const UP_CAPACITY: usize = 8;
 
 /// How many requests a session may have in flight toward its link.
 ///
