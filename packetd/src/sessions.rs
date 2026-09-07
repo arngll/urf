@@ -1265,6 +1265,94 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "ukza-06m: the daemon refuses SABME because it cannot parse a mod-128 link's frames"]
+    async fn a_v22_caller_is_answered_and_its_frames_reach_the_application() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let listener = client
+            .listen(ax25_listen("NJ7P"))
+            .await
+            .unwrap()
+            .into_inner()
+            .listener;
+
+        // The caller asks for v2.2, which this engine speaks.
+        let sabme = protocol::ax25::Frame::command_u(
+            id("NJ7P"),
+            id("N7LEM"),
+            UnnumberedKind::Sabme,
+            Poll::Poll,
+        );
+        engine.switch.route_frame(VHF, &sabme.encode());
+        let answer = wait_for(&engine.wire, |f| {
+            matches!(f.control(), ControlField::U { .. })
+        });
+        assert_eq!(
+            answer.control(),
+            &ControlField::U {
+                kind: UnnumberedKind::Ua,
+                poll_final: protocol::ax25::frame::PollFinal::Final(
+                    protocol::ax25::frame::Final::Final
+                ),
+            },
+            "a SABME is answered UA, not refused"
+        );
+
+        let (to_engine, from_client) = tokio::sync::mpsc::channel(4);
+        to_engine
+            .send(Inbound {
+                message: Some(usession::inbound::Message::Take(usession::Take {
+                    listener,
+                })),
+            })
+            .await
+            .unwrap();
+        let mut circuit = tokio::time::timeout(
+            Duration::from_secs(5),
+            client.accept(tokio_stream::wrappers::ReceiverStream::new(from_client)),
+        )
+        .await
+        .expect("accept should return the waiting call")
+        .unwrap()
+        .into_inner();
+        let first = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("Established should arrive")
+            .unwrap()
+            .expect("Established");
+        assert!(
+            matches!(
+                first.message,
+                Some(usession::from_engine::Message::Established(_))
+            ),
+            "expected Established, got {:?}",
+            first.message
+        );
+
+        // The caller's first I-frame has a two-byte control field.  It
+        // must be read as such: the link knows its modulus.
+        let i = protocol::ax25::Frame::command_i(
+            id("NJ7P"),
+            id("N7LEM"),
+            Seq::zero(Modulus::Mod128),
+            Seq::zero(Modulus::Mod128),
+            Poll::NoPoll,
+            Pid::NoLayer3,
+            b"HI THERE",
+        );
+        engine.switch.route_frame(VHF, &i.encode());
+        let next = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("the data should arrive")
+            .unwrap()
+            .expect("data");
+        assert_eq!(
+            next.message,
+            Some(usession::from_engine::Message::Data(b"HI THERE".to_vec()))
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn accepting_on_a_listener_that_does_not_exist_says_so() {
         let engine = engine().await;
         let mut client = client(&engine).await;

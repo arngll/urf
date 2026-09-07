@@ -1546,6 +1546,38 @@ mod tests {
     }
 
     #[test]
+    fn a_digipeated_v22_frame_goes_out_byte_for_byte_with_only_the_h_bit_set() {
+        let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
+
+        // A mod-128 I-frame from N7LEM to VK3XX via RELAY: its control
+        // field is two bytes, which is nothing to a digipeater, whose
+        // business ends at the addresses.
+        let frame = Frame::command_i(
+            test_id("VK3XX"),
+            test_id("N7LEM"),
+            protocol::ax25::Seq::new(5, Modulus::Mod128).unwrap(),
+            protocol::ax25::Seq::new(3, Modulus::Mod128).unwrap(),
+            protocol::ax25::Poll::NoPoll,
+            protocol::ax25::Pid::NoLayer3,
+            b"payload",
+        )
+        .with_digipeaters(&[test_id("RELAY")]);
+        let raw = frame.encode();
+        handle.route_frame(VHF, &raw);
+
+        let transmitted = port_rx.try_recv().expect("expected digipeated retransmit");
+        let mut expected = raw.clone();
+        // The H bit is bit 7 of the SSID byte of the third address.
+        expected[20] |= 0x80;
+        assert_eq!(
+            transmitted.as_ref(),
+            &expected[..],
+            "everything after the addresses goes out as it came"
+        );
+        assert!(handle.has_no_links());
+    }
+
+    #[test]
     fn a_call_to_a_callsign_nobody_serves_is_refused() {
         let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
         // No listener registered.
