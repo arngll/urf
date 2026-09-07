@@ -941,6 +941,35 @@ mod tests {
     }
 
     #[test]
+    fn parse_connect_dials_a_callsign_that_begins_with_a_digit_as_one_station() {
+        let id = |s: &str| station::Id::parse(s).unwrap();
+        let tokens = lex::lex("C 4X1ABC");
+        assert_eq!(
+            parse_connect(&mut &tokens[1..]).unwrap(),
+            ConnectTarget::Netrom { dst: id("4X1ABC") }
+        );
+        let tokens = lex::lex("C 2E0ABC-3");
+        assert_eq!(
+            parse_connect(&mut &tokens[1..]).unwrap(),
+            ConnectTarget::Netrom { dst: id("2E0ABC-3") }
+        );
+        let tokens = lex::lex("C 2 4X1ABC VIA 9A1AA,2E0ABC");
+        assert_eq!(
+            parse_connect(&mut &tokens[1..]).unwrap(),
+            ConnectTarget::Ax25 {
+                port: port::Num::try_from(2u32).unwrap(),
+                dst: id("4X1ABC"),
+                via: vec![id("9A1AA"), id("2E0ABC")]
+            }
+        );
+        let tokens = lex::lex("C 2043651001");
+        assert_eq!(
+            parse_connect(&mut &tokens[1..]).unwrap(),
+            ConnectTarget::Rose { dst: rose::Address::parse("2043651001").unwrap() }
+        );
+    }
+
+    #[test]
     fn parse_connect_rose_takes_nothing_after_the_number() {
         for line in ["C 2043651001 N0CALL", "C 2043651001 VIA N1CALL", "C 0000000001 N0CALL"] {
             let tokens = lex::lex(line);

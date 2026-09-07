@@ -25,7 +25,7 @@ pub enum Token {
     // ── Value tokens ────────────────────────────────────────────────
     /// A bare identifier (callsign, parameter name, etc.).
     /// Matched last — any keyword takes priority.
-    #[regex(r"[A-Za-z][A-Za-z0-9/\-]*", |lex| lex.slice().to_owned(), priority = 1)]
+    #[regex(r"[A-Za-z0-9][A-Za-z0-9/\-]*", |lex| lex.slice().to_owned(), priority = 1)]
     Ident(String),
 
     /// A run of decimal digits, kept as typed.
@@ -549,6 +549,19 @@ mod tests {
     fn bbs_requires_two() {
         assert_eq!(lex("BB"), vec![Token::Bbs]);
         assert_eq!(lex("BBS"), vec![Token::Bbs]);
+    }
+
+    #[test]
+    fn a_callsign_that_begins_with_a_digit_is_one_identifier() {
+        assert_eq!(lex("4X1ABC"), vec![Token::Ident("4X1ABC".into())]);
+        assert_eq!(lex("2E0ABC"), vec![Token::Ident("2E0ABC".into())]);
+        assert_eq!(lex("9A1AA-7"), vec![Token::Ident("9A1AA-7".into())]);
+        assert_eq!(lex("2043651001"), vec![Token::Digits("2043651001".into())]);
+        assert_eq!(lex("4"), vec![Token::Digits("4".into())]);
+        assert_eq!(
+            lex("C 4 4X1ABC"),
+            vec![Token::Connect, Token::Digits("4".into()), Token::Ident("4X1ABC".into())]
+        );
     }
 
     #[test]
