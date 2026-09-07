@@ -794,6 +794,36 @@ async fn a_datagram_goes_out_as_an_unnumbered_frame() {
 }
 
 #[tokio::test]
+async fn an_arngll_datagram_goes_out_as_a_data_frame() {
+    let (double, mut overheard) =
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some(1))), &[1]);
+    let engine = attach(double).await;
+
+    engine
+        .send_arngll(
+            port::Num::new(2).expect("port 2"),
+            crate::types::arngll::Address::parse("N7LEM/1").unwrap(),
+            crate::types::arngll::Address::parse("VK2DOT").unwrap(),
+            Bytes::from_static(b"hello VK2DOT"),
+        )
+        .await
+        .expect("the engine took it");
+
+    heard(
+        &mut overheard,
+        &Heard::Datagram(Box::new(SendMsgRequest {
+            port: 2,
+            addressing: Some(send_msg_request::Addressing::Arngll(usession::ArngllDatagram {
+                src: Some(usession::HamAddress { address: "N7LEM/1".into() }),
+                dst: Some(usession::HamAddress { address: "VK2DOT".into() }),
+            })),
+            payload: b"hello VK2DOT".to_vec(),
+        })),
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn the_routing_tables_are_read_from_the_engine() {
     let (double, _overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);

@@ -669,6 +669,16 @@ mod tests {
             Err(ConnectError::NoBackend)
         }
 
+        async fn send_arngll(
+            &self,
+            _port: crate::types::port::Num,
+            _src: crate::types::arngll::Address,
+            _dst: crate::types::arngll::Address,
+            _payload: Bytes,
+        ) -> Result<(), ConnectError> {
+            Err(ConnectError::NoBackend)
+        }
+
         fn ports(&self) -> std::collections::BTreeSet<crate::types::port::Num> {
             std::collections::BTreeSet::new()
         }
@@ -714,6 +724,16 @@ mod tests {
             _src: station::Id,
             _dst: station::Id,
             _path: &[station::Id],
+            _payload: Bytes,
+        ) -> Result<(), ConnectError> {
+            Err(ConnectError::NoBackend)
+        }
+
+        async fn send_arngll(
+            &self,
+            _port: crate::types::port::Num,
+            _src: crate::types::arngll::Address,
+            _dst: crate::types::arngll::Address,
             _payload: Bytes,
         ) -> Result<(), ConnectError> {
             Err(ConnectError::NoBackend)

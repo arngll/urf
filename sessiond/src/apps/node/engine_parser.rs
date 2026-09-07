@@ -161,6 +161,16 @@ mod tests {
             Err(ConnectError::NoBackend)
         }
 
+        async fn send_arngll(
+            &self,
+            _: port::Num,
+            _: crate::types::arngll::Address,
+            _: crate::types::arngll::Address,
+            _: Bytes,
+        ) -> Result<(), ConnectError> {
+            Err(ConnectError::NoBackend)
+        }
+
         fn ports(&self) -> BTreeSet<port::Num> {
             BTreeSet::new()
         }

@@ -35,10 +35,11 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use usession::sessions_client::SessionsClient;
 use usession::{
-    Advertisement, Alias, ArngllListen, Ax25Datagram, Ax25Listen, CloseListenerRequest,
-    Established, Inbound, Inp3Listen, ListenRequest, MonitorRequest, NetromListen, Outbound,
-    PortsRequest, RecvMsgRequest, RoseListen, RoutesRequest, SendMsgRequest, StatusRequest, Take,
-    event, inbound, listen_request, outbound, send_msg_request,
+    Advertisement, Alias, ArngllDatagram, ArngllListen, Ax25Datagram, Ax25Listen,
+    CloseListenerRequest, Established, HamAddress, Inbound, Inp3Listen, ListenRequest,
+    MonitorRequest, NetromListen, Outbound, PortsRequest, RecvMsgRequest, RoseListen,
+    RoutesRequest, SendMsgRequest, StatusRequest, Take, event, inbound, listen_request, outbound,
+    send_msg_request,
 };
 
 use crate::core::monitor::MonitorFrame;
@@ -47,7 +48,7 @@ use crate::core::transport::{
     self, CircuitId, ConnectError, Connector, Datagram, Endpoint, ReadError,
 };
 use crate::protocol::transport::Adapter;
-use crate::types::{config, netrom, port, station};
+use crate::types::{arngll, config, netrom, port, station};
 
 /// How long to wait before the first attempt to attach again.
 const FIRST_RETRY: Duration = Duration::from_millis(100);
@@ -305,6 +306,29 @@ impl Connector for Attached {
                 src: Some((&src).into()),
                 dst: Some((&dst).into()),
                 via: path.iter().map(usession::Station::from).collect(),
+            })),
+            payload: payload.into(),
+        };
+        self.sessions
+            .clone()
+            .send_msg(request)
+            .await
+            .map(|_| ())
+            .map_err(|status| ConnectError::Failed(status.message().to_owned()))
+    }
+
+    async fn send_arngll(
+        &self,
+        port: port::Num,
+        src: arngll::Address,
+        dst: arngll::Address,
+        payload: Bytes,
+    ) -> Result<(), ConnectError> {
+        let request = SendMsgRequest {
+            port: u32::from(port.get()),
+            addressing: Some(send_msg_request::Addressing::Arngll(ArngllDatagram {
+                src: Some(HamAddress { address: src.as_str().to_owned() }),
+                dst: Some(HamAddress { address: dst.as_str().to_owned() }),
             })),
             payload: payload.into(),
         };

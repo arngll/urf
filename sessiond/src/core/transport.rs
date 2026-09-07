@@ -245,6 +245,14 @@ pub trait Connector: Send + Sync {
         payload: Bytes,
     ) -> Result<(), ConnectError>;
 
+    async fn send_arngll(
+        &self,
+        port: port::Num,
+        src: arngll::Address,
+        dst: arngll::Address,
+        payload: Bytes,
+    ) -> Result<(), ConnectError>;
+
     /// Ports currently offered by the engine (empty when unattached).
     fn ports(&self) -> BTreeSet<port::Num>;
 
@@ -285,6 +293,17 @@ impl Connector for Unattached {
         _payload: Bytes,
     ) -> Result<(), ConnectError> {
         log::debug!("UI frame to {dst} dropped: no protocol backend attached");
+        Err(ConnectError::NoBackend)
+    }
+
+    async fn send_arngll(
+        &self,
+        _port: port::Num,
+        _src: arngll::Address,
+        dst: arngll::Address,
+        _payload: Bytes,
+    ) -> Result<(), ConnectError> {
+        log::debug!("ARNGLL datagram to {dst} dropped: no protocol backend attached");
         Err(ConnectError::NoBackend)
     }
 
@@ -362,6 +381,17 @@ mod tests {
         let src = station::Id::parse("N0CALL").unwrap();
         let err = c
             .send_ui(port::Num::new(1).unwrap(), src, dst, &[], Bytes::from_static(b"hi"))
+            .await
+            .unwrap_err();
+        assert_eq!(err, ConnectError::NoBackend);
+    }
+
+    #[tokio::test]
+    async fn unattached_send_arngll_fails_with_no_backend() {
+        let src = arngll::Address::parse("N0CALL").unwrap();
+        let dst = arngll::Address::parse("VK2DOT").unwrap();
+        let err = Unattached
+            .send_arngll(port::Num::new(1).unwrap(), src, dst, Bytes::from_static(b"hi"))
             .await
             .unwrap_err();
         assert_eq!(err, ConnectError::NoBackend);
