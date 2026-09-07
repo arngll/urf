@@ -1599,6 +1599,15 @@ answers to, and no other, and transmits it on that port.  A NODES
 broadcast heard is a UI frame like any other; its content is the
 NET/ROM router's to act on when there is one.
 
+**Monitor** (`monitor`).  Every frame the switch receives on a port
+and every one it transmits (`transmit_on_port` is the one place
+everything goes out) is an event for whoever asked to watch, with
+its addresses, the bytes as they appeared and the time; a received
+AX.25 frame is also its source station heard, digipeated or not.  A
+watcher's filter names ports, protocols and stations; both tables
+publish through `subscribers`, without waiting, and describe a frame
+only when someone is watching.
+
 ```
 ukza ←gRPC (usession)→ usrv (node shell, BBS, services)
      ←gRPC (usession)→ call (an operator dialling by hand)

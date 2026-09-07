@@ -4,14 +4,12 @@
 //!
 //! A UI frame or an ARNGLL message belongs to no link and no circuit:
 //! it is delivered to whoever asked to receive such things, filtered
-//! by protocol and port, and it is never waited on.  A subscriber
-//! that has fallen behind loses the datagram, as a receiver that is
-//! not listening loses a frame on the air, and the loss is counted.
+//! by protocol and port, as `subscribers` gives things: without
+//! waiting.
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, RwLock};
 
 use bytes::Bytes;
 use protocol::hamaddr::HamAddr;
@@ -67,7 +65,7 @@ pub(crate) struct Filter {
     pub(crate) ports: Ports,
 }
 
-impl Filter {
+impl crate::subscribers::Wants<Datagram> for Filter {
     fn wants(&self, datagram: &Datagram) -> bool {
         (self.protocols.is_empty() || self.protocols.contains(&datagram.addressing.protocol()))
             && match &self.ports {
@@ -77,48 +75,8 @@ impl Filter {
     }
 }
 
-/// How many datagrams a subscriber may fall behind by before it
-/// loses one.
-const QUEUE: usize = 64;
-
 /// Everyone who asked to receive datagrams.
-///
-/// Shared by the switch's threads, which publish, and the session
-/// server, which subscribes; read on every datagram and written only
-/// as subscribers come and go.
-#[derive(Clone, Default)]
-pub(crate) struct Subscribers(Arc<RwLock<Vec<Subscriber>>>);
-
-/// One subscriber: what it asked for, and where to put it.
-struct Subscriber {
-    filter: Filter,
-    tx: tokio::sync::mpsc::Sender<Datagram>,
-}
-
-impl Subscribers {
-    /// Receive what `filter` admits, until the receiver is dropped.
-    pub(crate) fn subscribe(&self, filter: Filter) -> tokio::sync::mpsc::Receiver<Datagram> {
-        let (tx, rx) = tokio::sync::mpsc::channel(QUEUE);
-        let mut table = self.0.write().unwrap_or_else(|e| e.into_inner());
-        table.push(Subscriber { filter, tx });
-        rx
-    }
-
-    /// Hand `datagram` to every subscriber that wants it, waiting on
-    /// none.  Subscribers that have gone are forgotten here.
-    pub(crate) fn publish(&self, datagram: &Datagram) {
-        let mut table = self.0.write().unwrap_or_else(|e| e.into_inner());
-        table.retain(|Subscriber { filter, tx }| {
-            if tx.is_closed() {
-                return false;
-            }
-            if filter.wants(datagram) && tx.try_send(datagram.clone()).is_err() {
-                crate::metrics::record_frame_dropped("subscriber_behind");
-            }
-            true
-        });
-    }
-}
+pub(crate) type Subscribers = crate::subscribers::Subscribers<Filter, Datagram>;
 
 #[cfg(test)]
 mod tests {
@@ -156,7 +114,7 @@ mod tests {
             protocols: BTreeSet::new(),
             ports: Ports::named([port::num(2)]),
         });
-        subscribers.publish(&ui(port::num(1)));
+        subscribers.publish(&ui(port::num(1)), "test");
         assert_eq!(everything.try_recv().ok(), Some(ui(port::num(1))));
         assert!(arngll_only.try_recv().is_err(), "a UI frame is not ARNGLL");
         assert!(port_two.try_recv().is_err(), "port 1 is not port 2");
@@ -170,7 +128,7 @@ mod tests {
             ports: Ports::Every,
         });
         drop(gone);
-        subscribers.publish(&ui(port::num(1)));
-        assert!(subscribers.0.read().unwrap().is_empty());
+        subscribers.publish(&ui(port::num(1)), "test");
+        assert!(!subscribers.any());
     }
 }

@@ -1176,6 +1176,17 @@ impl Addressed {
         self.digipeaters.iter().all(|d| d.c_or_h)
     }
 
+    /// Whether the frame reached here through a digipeater: some hop
+    /// has been repeated.
+    pub fn digipeated(&self) -> bool {
+        self.digipeaters.iter().any(|d| d.c_or_h)
+    }
+
+    /// The digipeaters, in order.
+    pub fn digipeaters(&self) -> Vec<station::Id> {
+        self.digipeaters.iter().map(|d| d.id).collect()
+    }
+
     /// The command/response classification, from the addresses' C bits.
     pub fn command_response(&self) -> CommandResponse {
         command_response(&self.dst, &self.src)

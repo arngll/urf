@@ -208,6 +208,8 @@ pub(crate) struct Handle {
     taps: Taps,
     /// Who wants the datagrams heard on the air.
     datagrams: crate::datagram::Subscribers,
+    /// Who is watching frames pass and stations heard.
+    monitor: crate::monitor::Subscribers,
 }
 
 impl Handle {
@@ -247,7 +249,13 @@ impl Handle {
             listeners: Listeners::new(),
             taps: Taps::default(),
             datagrams: crate::datagram::Subscribers::default(),
+            monitor: crate::monitor::Subscribers::default(),
         }
+    }
+
+    /// Who is watching frames pass and stations heard.
+    pub(crate) fn monitor(&self) -> &crate::monitor::Subscribers {
+        &self.monitor
     }
 
     /// Who wants the datagrams heard on the air.
@@ -310,7 +318,17 @@ impl Handle {
     /// [`Mac::transmit`](port::Mac::transmit).
     pub(crate) fn transmit_on_port(&self, id: port::Id, bytes: Bytes) {
         match self.ports.get(&id) {
-            Some(mac) => mac.transmit(bytes),
+            Some(mac) => {
+                if self.monitor.any() {
+                    let event = match protocol::ax25::Addressed::parse(&bytes) {
+                        Ok(frame) => crate::monitor::Frame::ax25(id, &frame, bytes.clone(), true),
+                        Err(_) => crate::monitor::Frame::arngll(id, bytes.clone(), true),
+                    };
+                    self.monitor
+                        .publish(&crate::monitor::Event::Frame(event), "monitor_behind");
+                }
+                mac.transmit(bytes);
+            }
             None => {
                 warn!(port = %id, "transmit on unknown port");
             }
@@ -370,9 +388,38 @@ impl Handle {
 
         match protocol::classify(raw) {
             Ok(protocol::LinkFrame::Ax25(frame)) => {
+                if self.monitor.any() {
+                    let heard = crate::monitor::Heard {
+                        station: *frame.src_id(),
+                        port: port_id,
+                        at_unix_ms: crate::now_unix_ms(),
+                        digipeated: frame.digipeated(),
+                    };
+                    self.monitor.publish(
+                        &crate::monitor::Event::Frame(crate::monitor::Frame::ax25(
+                            port_id,
+                            &frame,
+                            Bytes::copy_from_slice(raw),
+                            false,
+                        )),
+                        "monitor_behind",
+                    );
+                    self.monitor
+                        .publish(&crate::monitor::Event::Heard(heard), "monitor_behind");
+                }
                 self.route_ax25(port_id, frame);
             }
             Ok(protocol::LinkFrame::Arngll(info, payload)) => {
+                if self.monitor.any() {
+                    self.monitor.publish(
+                        &crate::monitor::Event::Frame(crate::monitor::Frame::arngll(
+                            port_id,
+                            Bytes::copy_from_slice(raw),
+                            false,
+                        )),
+                        "monitor_behind",
+                    );
+                }
                 self.route_arngll(port_id, mac, &info, &payload, raw);
             }
             Err(e) => {
@@ -429,16 +476,19 @@ impl Handle {
         let Ok(parsed) = frame.clone().into_frame(Modulus::Mod8) else {
             return;
         };
-        self.datagrams.publish(&crate::datagram::Datagram {
-            port: port_id,
-            addressing: crate::datagram::Addressing::Ax25 {
-                src: *frame.src_id(),
-                dst: *frame.dst_id(),
-                via: parsed.digipeaters(),
+        self.datagrams.publish(
+            &crate::datagram::Datagram {
+                port: port_id,
+                addressing: crate::datagram::Addressing::Ax25 {
+                    src: *frame.src_id(),
+                    dst: *frame.dst_id(),
+                    via: parsed.digipeaters(),
+                },
+                payload: parsed.info().clone(),
+                at_unix_ms: crate::now_unix_ms(),
             },
-            payload: parsed.info().clone(),
-            at_unix_ms: crate::now_unix_ms(),
-        });
+            "subscriber_behind",
+        );
     }
 
     /// Route a classified ARNGLL frame: relay and generate MAC ack.
@@ -455,15 +505,18 @@ impl Handle {
         if info.frame_type() == protocol::arngll::FrameType::Data
             && mac.hamaddrs().contains(&info.dst())
         {
-            self.datagrams.publish(&crate::datagram::Datagram {
-                port: port_id,
-                addressing: crate::datagram::Addressing::Arngll {
-                    src: info.src(),
-                    dst: info.dst(),
+            self.datagrams.publish(
+                &crate::datagram::Datagram {
+                    port: port_id,
+                    addressing: crate::datagram::Addressing::Arngll {
+                        src: info.src(),
+                        dst: info.dst(),
+                    },
+                    payload: Bytes::copy_from_slice(payload),
+                    at_unix_ms: crate::now_unix_ms(),
                 },
-                payload: Bytes::copy_from_slice(payload),
-                at_unix_ms: crate::now_unix_ms(),
-            });
+                "subscriber_behind",
+            );
         }
         if let Some(relayed) = protocol::arngll::relay::relay(info, mac.hamaddrs()) {
             self.transmit_on_port(port_id, relayed.to_vec(payload).into());
@@ -722,6 +775,7 @@ impl Handle {
             listeners: self.listeners,
             taps: self.taps,
             datagrams: self.datagrams,
+            monitor: self.monitor,
         };
         (mgmt_handle, self.mgmt)
     }
@@ -740,6 +794,7 @@ struct MgmtHandle {
     listeners: Listeners,
     taps: Taps,
     datagrams: crate::datagram::Subscribers,
+    monitor: crate::monitor::Subscribers,
 }
 
 impl MgmtHandle {
@@ -773,6 +828,7 @@ impl MgmtHandle {
             max_links: self.max_links,
             taps: self.taps.clone(),
             datagrams: self.datagrams.clone(),
+            monitor: self.monitor.clone(),
         }
     }
 }

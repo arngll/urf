@@ -379,6 +379,30 @@ fn wire_message(d: crate::datagram::Datagram) -> Message {
     }
 }
 
+/// A monitor event, as the wire has it.
+fn wire_event(event: crate::monitor::Event) -> usession::Event {
+    let event = match event {
+        crate::monitor::Event::Frame(f) => {
+            usession::event::Event::Frame(usession::MonitoredFrame {
+                port: u32::from(f.port.get()),
+                src: f.src.as_ref().map(wire_station),
+                dst: f.dst.as_ref().map(wire_station),
+                via: f.via.iter().map(wire_station).collect(),
+                frame: f.raw.to_vec(),
+                at_unix_ms: f.at_unix_ms,
+                transmitted: f.transmitted,
+            })
+        }
+        crate::monitor::Event::Heard(h) => usession::event::Event::Heard(usession::Heard {
+            station: Some(wire_station(&h.station)),
+            port: u32::from(h.port.get()),
+            at_unix_ms: h.at_unix_ms,
+            digipeated: h.digipeated,
+        }),
+    };
+    usession::Event { event: Some(event) }
+}
+
 /// Parse an X.121 address from the wire, saying which field was wrong.
 fn x121_of(x: &usession::X121, field: &str) -> Result<RoseAddress, Status> {
     RoseAddress::parse_str(&x.address)
@@ -1026,11 +1050,44 @@ impl Sessions for Service {
 
     async fn monitor(
         &self,
-        _: Request<usession::MonitorRequest>,
+        request: Request<usession::MonitorRequest>,
     ) -> Result<Response<Self::MonitorStream>, Status> {
-        Err(Status::unimplemented(
-            "this engine keeps no heard-station table yet",
-        ))
+        let request = request.into_inner();
+        let ports = request
+            .ports
+            .iter()
+            .map(|&p| port_number(p))
+            .collect::<Result<Vec<_>, _>>()?;
+        let protocols = request
+            .protocols
+            .iter()
+            .map(|&p| match usession::Protocol::try_from(p) {
+                Ok(usession::Protocol::Ax25) => Ok(crate::monitor::Protocol::Ax25),
+                Ok(usession::Protocol::Netrom | usession::Protocol::Inp3) => {
+                    Ok(crate::monitor::Protocol::Netrom)
+                }
+                Ok(usession::Protocol::Rose) => Ok(crate::monitor::Protocol::Rose),
+                Ok(usession::Protocol::Arngll) => Ok(crate::monitor::Protocol::Arngll),
+                Ok(usession::Protocol::Unspecified) | Err(_) => {
+                    Err(Status::invalid_argument(format!("{p} is not a protocol")))
+                }
+            })
+            .collect::<Result<_, _>>()?;
+        let stations = request
+            .stations
+            .iter()
+            .map(|s| station_of(s, "stations"))
+            .collect::<Result<_, _>>()?;
+        let watching = self.switch.monitor().subscribe(crate::monitor::Filter {
+            heard: request.heard,
+            frames: request.frames,
+            ports: Ports::named(ports),
+            protocols,
+            stations,
+        });
+        let stream =
+            tokio_stream::wrappers::ReceiverStream::new(watching).map(|e| Ok(wire_event(e)));
+        Ok(Response::new(Box::pin(stream)))
     }
 
     async fn routes(&self, _: Request<RoutesRequest>) -> Result<Response<RoutesReply>, Status> {
@@ -2392,6 +2449,135 @@ mod tests {
         assert_eq!(
             raw.as_ref(),
             &protocol::arngll::FrameInfo::data(them, us, None).to_vec(b"reply")[..]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_watcher_sees_frames_received_and_transmitted_and_stations_heard() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let mut watching = client
+            .monitor(usession::MonitorRequest {
+                heard: true,
+                frames: true,
+                ports: vec![1],
+                protocols: vec![],
+                stations: vec![],
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // A frame received: the monitor has it as it appeared, and
+        // the station that sent it was heard, through a digipeater.
+        let heard = protocol::ax25::Frame::ui(
+            id("APRS"),
+            id("N7LEM"),
+            &[id("WIDE1-1")],
+            Pid::NoLayer3,
+            b"x",
+        );
+        let mut raw = heard.encode();
+        raw[20] |= 0x80; // WIDE1-1 has repeated it
+        engine.switch.route_frame(VHF, &raw);
+        let event = tokio::time::timeout(Duration::from_secs(5), watching.message())
+            .await
+            .expect("the frame should be reported")
+            .unwrap()
+            .expect("an event");
+        assert_eq!(
+            event.event,
+            Some(usession::event::Event::Frame(usession::MonitoredFrame {
+                port: 1,
+                src: Some(wire_station(&id("N7LEM"))),
+                dst: Some(wire_station(&id("APRS"))),
+                via: vec![wire_station(&id("WIDE1-1"))],
+                frame: raw.clone(),
+                at_unix_ms: match &event.event {
+                    Some(usession::event::Event::Frame(f)) => f.at_unix_ms,
+                    _ => 0,
+                },
+                transmitted: false,
+            }))
+        );
+        let event = tokio::time::timeout(Duration::from_secs(5), watching.message())
+            .await
+            .expect("the station should be reported heard")
+            .unwrap()
+            .expect("an event");
+        let Some(usession::event::Event::Heard(h)) = event.event else {
+            panic!("expected Heard, got {:?}", event.event);
+        };
+        assert_eq!(h.station, Some(wire_station(&id("N7LEM"))));
+        assert_eq!(h.port, 1);
+        assert!(h.digipeated, "it reached us through WIDE1-1");
+
+        // A frame transmitted: reported as ours.
+        client
+            .send_msg(SendMsgRequest {
+                port: 1,
+                addressing: Some(usession::send_msg_request::Addressing::Ax25(
+                    usession::Ax25Datagram {
+                        src: Some(wire_station(&id("NJ7P"))),
+                        dst: Some(wire_station(&id("CQ"))),
+                        via: vec![],
+                    },
+                )),
+                payload: b"hello".to_vec(),
+            })
+            .await
+            .unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(5), watching.message())
+            .await
+            .expect("the transmitted frame should be reported")
+            .unwrap()
+            .expect("an event");
+        let Some(usession::event::Event::Frame(f)) = event.event else {
+            panic!("expected Frame, got {:?}", event.event);
+        };
+        assert!(f.transmitted);
+        assert_eq!(f.src, Some(wire_station(&id("NJ7P"))));
+        assert_eq!(f.dst, Some(wire_station(&id("CQ"))));
+        assert_eq!(
+            f.frame,
+            protocol::ax25::Frame::ui(id("CQ"), id("NJ7P"), &[], Pid::NoLayer3, b"hello").encode()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_watcher_filtered_to_a_station_sees_only_that_stations_frames() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let mut watching = client
+            .monitor(usession::MonitorRequest {
+                heard: false,
+                frames: true,
+                ports: vec![],
+                protocols: vec![],
+                stations: vec![wire_station(&id("W1AW"))],
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let other = protocol::ax25::Frame::ui(id("APRS"), id("N7LEM"), &[], Pid::NoLayer3, b"not");
+        engine.switch.route_frame(VHF, &other.encode());
+        let wanted = protocol::ax25::Frame::ui(id("W1AW"), id("N7LEM"), &[], Pid::NoLayer3, b"yes");
+        engine.switch.route_frame(VHF, &wanted.encode());
+        let event = tokio::time::timeout(Duration::from_secs(5), watching.message())
+            .await
+            .expect("the frame to W1AW should be reported")
+            .unwrap()
+            .expect("an event");
+        let Some(usession::event::Event::Frame(f)) = event.event else {
+            panic!("expected Frame, got {:?}", event.event);
+        };
+        assert_eq!(
+            f.frame,
+            wanted.encode(),
+            "the frame for nobody named was not reported"
         );
     }
 
