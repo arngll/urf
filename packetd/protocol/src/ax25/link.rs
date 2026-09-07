@@ -738,6 +738,22 @@ mod tests {
         assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
     }
 
+    #[test]
+    #[ignore = "ukza-7fy.9.25: FRMR to XID drops the link to modulus 8"]
+    fn a_v22_link_whose_xid_is_refused_stays_at_modulus_128() {
+        let mut ctx = test_ctx();
+        let mut w = stub_windows();
+        let link = Link::Disconnected(Disconnected);
+        let (link, _) = link.handle(&mut ctx, Event::ConnectRequest, &mut w);
+        let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()), &mut w);
+        assert_eq!(ctx.modulus(), Modulus::Mod128, "the peer took SABME");
+
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frmr_response()), &mut w);
+        assert!(matches!(link, Link::Connected(_)));
+        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
+        assert_eq!(ctx.modulus(), Modulus::Mod128, "and is still there");
+    }
+
     // --- DataRequest when not Connected → no-op ---
 
     #[test]

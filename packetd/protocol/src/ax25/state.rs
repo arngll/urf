@@ -3816,6 +3816,66 @@ mod tests {
         assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
     }
 
+    /// A link the peer took at modulo 128 by answering SABME with UA,
+    /// with our XID out.
+    fn v22_link_with_xid_out() -> (LinkContext, Connected, Windows) {
+        let mut ctx = test_ctx();
+        ctx.params.modulus = Modulus::Mod128;
+        ctx.params.window_size = WindowSize::new(32, Modulus::Mod128).unwrap();
+        let (mut conn, w) = Connected::initial(
+            Modulus::Mod128,
+            RejectMode::Rej,
+            WindowSize::new(32, Modulus::Mod128).unwrap(),
+        );
+        conn.xid_pending = true;
+        (ctx, conn, w)
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.25: FRMR to XID applies v2.0 defaults, modulus 8 included"]
+    fn a_frmr_to_our_xid_keeps_the_modulus_the_peer_agreed() {
+        let (mut ctx, mut conn, mut w) = v22_link_with_xid_out();
+
+        // The peer took SABME, so it is at modulo 128 whatever it
+        // makes of XID.  Default parameters apply, at that modulus.
+        let effects = conn.on_frmr(&mut ctx, &mut w);
+
+        assert!(!conn.xid_pending);
+        assert_eq!(ctx.params.modulus, Modulus::Mod128);
+        assert_eq!(conn.modulus(&w), Modulus::Mod128);
+        assert_eq!(conn.vs(&w).modulus(), Modulus::Mod128);
+        assert_eq!(w.rx.low().modulus(), Modulus::Mod128);
+        assert_eq!(
+            ctx.params.window_size.get(),
+            32,
+            "the modulo-128 default window"
+        );
+        assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.25: an unreadable XID reply applies v2.0 defaults, modulus 8 included"]
+    fn an_unreadable_xid_reply_keeps_the_modulus_the_peer_agreed() {
+        let (mut ctx, mut conn, mut w) = v22_link_with_xid_out();
+
+        let mut xid_frame = inbound_u_frame(UnnumberedKind::Xid, false);
+        xid_frame.info = Bytes::from_static(b"\xff\xff\xff");
+        let effects = conn.on_xid_response(&mut ctx, &mut w, &xid_frame);
+
+        assert!(!conn.xid_pending);
+        assert_eq!(ctx.params.modulus, Modulus::Mod128);
+        assert_eq!(conn.modulus(&w), Modulus::Mod128);
+        assert_eq!(conn.vs(&w).modulus(), Modulus::Mod128);
+        assert_eq!(w.rx.low().modulus(), Modulus::Mod128);
+        assert_eq!(
+            ctx.params.window_size.get(),
+            32,
+            "the modulo-128 default window"
+        );
+        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
+    }
+
     #[test]
     fn frmr_falls_back_to_v20() {
         let mut ctx = test_ctx();
