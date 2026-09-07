@@ -273,6 +273,8 @@ pub(crate) struct PortConfig {
     pub(crate) number: port::Id,
     pub(crate) channel: String,
     pub(crate) callsign: Option<station::Id>,
+    /// The port's own HAM-64 address; the node's when unset.
+    pub(crate) hamaddr: Option<HamAddr>,
     /// Supported modulation types (at least one required).
     pub(crate) modulations: Vec<Modulation>,
     /// Supported framing types (at least one required).
@@ -291,13 +293,23 @@ pub(crate) struct PortConfig {
 
 /// A port's ARNGLL policy: the `arngll` block in a port block.  A
 /// unicast Data frame sent on the port asks for a MAC-level
-/// acknowledgment, and is sent again while none comes.
+/// acknowledgment, and is sent again while none comes; the port
+/// beacons when told how often, and answers beacon requests always.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PortArngll {
     /// How long an acknowledgment is waited for.  Default 3000 ms.
     pub(crate) ack_timeout: Duration,
     /// How many times a frame goes again unacknowledged.  Default 3.
     pub(crate) retries: u8,
+    /// How often a beacon goes out; none when unset.
+    pub(crate) beacon_interval: Option<Duration>,
+    /// The network protocol number the beacons say.  Default 1,
+    /// multi-protocol.
+    pub(crate) protocol: u32,
+    /// The network's name in the beacons, at most 16 bytes.
+    pub(crate) network_name: Option<String>,
+    /// The network id in the beacons.
+    pub(crate) netid: Option<u16>,
 }
 
 impl Default for PortArngll {
@@ -305,6 +317,10 @@ impl Default for PortArngll {
         Self {
             ack_timeout: Duration::from_millis(3000),
             retries: 3,
+            beacon_interval: None,
+            protocol: 1,
+            network_name: None,
+            netid: None,
         }
     }
 }
@@ -778,6 +794,17 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
         }
         None => None,
     };
+    let hamaddr = match opt_str_arg(children, "hamaddr") {
+        Some(s) => Some(
+            HamAddr::try_from_callsign(s).map_err(|e| ConfigError::InvalidValue {
+                node: port_label.clone(),
+                field: "hamaddr",
+                value: s.to_owned(),
+                reason: e.to_string(),
+            })?,
+        ),
+        None => None,
+    };
 
     let modulations = parse_multi_enum::<Modulation>(children, &port_label, "modulation")?;
     let framings = parse_multi_enum::<Framing>(children, &port_label, "framing")?;
@@ -836,6 +863,7 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
         number,
         channel,
         callsign,
+        hamaddr,
         modulations,
         framings,
         default_modulation,
@@ -859,6 +887,44 @@ fn parse_port_arngll(doc: &kdl::KdlDocument, parent: &str) -> Result<PortArngll,
         }
         if let Some(v) = opt_int(children, "retries") {
             policy.retries = to_u8(v, &label, "retries")?;
+        }
+        if let Some(v) = opt_int(children, "beacon-interval") {
+            let seconds =
+                u64::try_from(v)
+                    .ok()
+                    .filter(|&s| s > 0)
+                    .ok_or(ConfigError::OutOfRange {
+                        node: label.clone(),
+                        field: "beacon-interval",
+                        value: v,
+                        range: "1..",
+                    })?;
+            policy.beacon_interval = Some(Duration::from_secs(seconds));
+        }
+        if let Some(v) = opt_int(children, "protocol") {
+            policy.protocol = u32::try_from(v)
+                .ok()
+                .filter(|&p| p <= protocol::arngll::beacon::MAX_PROTOCOL)
+                .ok_or(ConfigError::OutOfRange {
+                    node: label.clone(),
+                    field: "protocol",
+                    value: v,
+                    range: "0..=2097151",
+                })?;
+        }
+        if let Some(name) = opt_str_arg(children, "network-name") {
+            if name.len() > 16 {
+                return Err(ConfigError::InvalidValue {
+                    node: label.clone(),
+                    field: "network-name",
+                    value: name.to_owned(),
+                    reason: "at most 16 bytes".into(),
+                });
+            }
+            policy.network_name = Some(name.to_owned());
+        }
+        if let Some(v) = opt_int(children, "netid") {
+            policy.netid = Some(to_u16(v, &label, "netid")?);
         }
     }
     Ok(policy)
@@ -1326,6 +1392,10 @@ port "vhf" {
     arngll {
         ack-timeout 500
         retries 1
+        beacon-interval 600
+        protocol 90
+        network-name "9AM-TALK"
+        netid 4919
     }
 }
 
@@ -1333,6 +1403,7 @@ port "uhf" {
     number 2
     channel "70cm"
     callsign "VK3XX-2"
+    hamaddr "VK3XX-2"
     modulation "G3RUH9600"
     framing "HDLC"
 }
@@ -1491,9 +1562,18 @@ bridge {
             PortArngll {
                 ack_timeout: Duration::from_millis(500),
                 retries: 1,
+                beacon_interval: Some(Duration::from_secs(600)),
+                protocol: 90,
+                network_name: Some("9AM-TALK".into()),
+                netid: Some(0x1337),
             }
         );
         assert_eq!(uhf.arngll, PortArngll::default());
+        assert_eq!(vhf.hamaddr, None);
+        assert_eq!(
+            uhf.hamaddr,
+            Some(HamAddr::try_from_callsign("VK3XX-2").unwrap())
+        );
 
         // Bridge.
         let bridge = cfg.bridge.as_ref().unwrap();

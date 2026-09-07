@@ -5,6 +5,7 @@
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
+pub mod beacon;
 pub mod frame;
 pub mod relay;
 pub use frame::{Direction, Error, FrameInfo, FrameType, NetworkId};

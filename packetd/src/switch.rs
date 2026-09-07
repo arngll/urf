@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use crossbeam_channel::Sender;
@@ -583,16 +584,50 @@ impl Handle {
         payload: &[u8],
         raw: &[u8],
     ) {
-        if info.frame_type() == protocol::arngll::FrameType::Ack {
+        use protocol::arngll::FrameType;
+        use protocol::hamaddr::Kind;
+        if info.frame_type() == FrameType::Ack {
             if self.acks.heard(port_id, info.ack_crc(), info.src()) {
                 tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(), "ARNGLL: ack matched");
             }
             return;
         }
-        // A data frame for one of this port's addresses is a datagram
-        // heard.
         let ours = mac.hamaddrs().contains(&info.dst());
-        if info.frame_type() == protocol::arngll::FrameType::Data && ours {
+        let to_all = matches!(
+            info.dst().kind(),
+            Kind::Broadcast | Kind::Ipv6Multicast | Kind::Ipv4Multicast
+        );
+        // A beacon request to us, or to all nodes, is answered: at
+        // once, or after a back-off so the stations asked do not
+        // answer together.
+        if info.frame_type() == FrameType::MacCommand && (ours || to_all) {
+            use protocol::arngll::beacon::MacCommand;
+            match MacCommand::parse(payload) {
+                Ok(MacCommand::BeaconRequest { nonce }) => {
+                    let backoff = if ours {
+                        Duration::ZERO
+                    } else {
+                        crate::beacon::backoff(
+                            protocol::arngll::relay::acknowledgment(raw),
+                            mac.hamaddr(),
+                        )
+                    };
+                    tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(),
+                        backoff_ms = backoff.as_millis(), "ARNGLL: beacon asked for");
+                    mac.beacons().asked(Instant::now(), backoff, nonce);
+                }
+                Ok(other) => {
+                    tracing::debug!(port = %mac.name(), ?other, "ARNGLL: MAC command not answered");
+                }
+                Err(e) => {
+                    tracing::debug!(port = %mac.name(), error = %e, "ARNGLL: MAC command that does not parse");
+                }
+            }
+            return;
+        }
+        // A data frame for one of this port's addresses, or for all
+        // nodes, is a datagram heard.
+        if info.frame_type() == FrameType::Data && (ours || to_all) {
             self.datagrams.publish(
                 &crate::datagram::Datagram {
                     port: port_id,
@@ -2507,6 +2542,78 @@ mod tests {
         assert_eq!(relayed.frame_type(), protocol::arngll::FrameType::Data);
         assert_eq!(payload, b"via us");
         assert!(port_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_frame_to_all_nodes_is_heard_and_not_acknowledged() {
+        let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        let mut heard = handle.datagrams().subscribe(crate::datagram::Filter {
+            protocols: std::collections::BTreeSet::new(),
+            ports: crate::listener::Ports::Every,
+        });
+        let them = HamAddr::try_from_callsign("N7LEM").unwrap();
+        let raw = protocol::arngll::FrameInfo::data(HamAddr::BROADCAST, them, None)
+            .with_ack_requested(true)
+            .to_vec(b"cq");
+        handle.route_frame(VHF, &raw);
+        let datagram = heard.try_recv().expect("heard");
+        assert_eq!(
+            datagram.addressing,
+            crate::datagram::Addressing::Arngll {
+                src: them,
+                dst: HamAddr::BROADCAST
+            }
+        );
+        assert!(
+            port_rx.try_recv().is_err(),
+            "all nodes are acknowledged by nobody"
+        );
+    }
+
+    #[test]
+    fn a_beacon_request_is_answered_at_once_when_to_us_and_after_a_backoff_when_to_all() {
+        let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        let mac = handle.mac(VHF).unwrap().clone();
+        let us = HamAddr::try_from_callsign("NJ7P").unwrap();
+        let them = HamAddr::try_from_callsign("N7LEM").unwrap();
+        let nonce = protocol::arngll::beacon::Nonce::new(&[1, 2, 3, 4]).unwrap();
+        let request = protocol::arngll::beacon::MacCommand::BeaconRequest {
+            nonce: Some(nonce.clone()),
+        }
+        .encode();
+
+        // To us: due now, echoing the nonce.
+        let raw = protocol::arngll::FrameInfo::data(us, them, None)
+            .as_type(protocol::arngll::FrameType::MacCommand)
+            .to_vec(&request);
+        handle.route_frame(VHF, &raw);
+        let now = Instant::now();
+        assert_eq!(mac.beacons().until_due(now), Some(Duration::ZERO));
+        let beacon = mac.beacons().due(now, us).expect("the answer");
+        let (frame, payload) = protocol::arngll::FrameInfo::parse(&beacon).unwrap();
+        assert_eq!(frame.frame_type(), protocol::arngll::FrameType::Beacon);
+        assert_eq!(frame.src(), us);
+        assert_eq!(
+            protocol::arngll::beacon::Beacon::parse(payload)
+                .unwrap()
+                .nonce,
+            Some(nonce)
+        );
+
+        // To all nodes: due after a back-off within the bound.
+        let raw = protocol::arngll::FrameInfo::data(HamAddr::BROADCAST, them, None)
+            .as_type(protocol::arngll::FrameType::MacCommand)
+            .to_vec(&request);
+        handle.route_frame(VHF, &raw);
+        let until = mac
+            .beacons()
+            .until_due(Instant::now())
+            .expect("an answer due");
+        assert!(until <= crate::beacon::MAX_BACKOFF);
+        assert!(
+            port_rx.try_recv().is_err(),
+            "the port thread sends it, not the switch"
+        );
     }
 
     #[test]

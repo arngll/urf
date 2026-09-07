@@ -11,6 +11,7 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
 
 mod acks;
+mod beacon;
 mod config;
 mod datagram;
 mod link_thread;
@@ -113,7 +114,6 @@ fn main() -> anyhow::Result<()> {
     let mut modem = modem_adapter::start(runtime.handle(), &args.address, &port_specs)?;
 
     let node_id = protocol::station::Id::from(config.node.callsign);
-    let hamaddrs = vec![config.node.hamaddr];
 
     // Build Mac per port.  The port owns the Mac (MAC sublayer between
     // PHY and upper layers); the switch holds a shared reference.
@@ -131,7 +131,7 @@ fn main() -> anyhow::Result<()> {
         let mac = Arc::new(port::Mac::from_config(
             port_cfg,
             node_id,
-            hamaddrs.clone(),
+            config.node.hamaddr,
             config.peers.clone(),
             tx,
         ));

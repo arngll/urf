@@ -25,6 +25,12 @@ pub enum Error {
     TooLong,
     /// Byte slice has an invalid length (must be 2, 4, 6, or 8).
     InvalidLength(usize),
+    /// The empty address, which names nobody and must not go on the wire.
+    Empty,
+    /// A special address this link layer does not take: a temporary
+    /// short address, or one the specification reserves.  Names its
+    /// first chunk.
+    Reserved(u16),
 }
 
 impl fmt::Display for Error {
@@ -35,8 +41,32 @@ impl fmt::Display for Error {
             }
             Self::TooLong => f.write_str("callsign exceeds 12 ARNCE characters"),
             Self::InvalidLength(n) => write!(f, "invalid byte length {n} (must be 2, 4, 6, or 8)"),
+            Self::Empty => f.write_str("the empty address names nobody"),
+            Self::Reserved(chunk) => write!(f, "reserved HAM-64 address {chunk:04X}-..."),
         }
     }
+}
+
+/// What a HAM-64 address is, by its first chunk (ARNCE, special
+/// addresses): a station's callsign, or one of the special forms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// All zero: an unspecified callsign, never sent.
+    Empty,
+    /// A callsign: every chunk a valid encoding, none after a zero one.
+    Station,
+    /// A temporary short address, `0001` to `0639`, leased from a
+    /// coordinator; not supported here, so invalid when received.
+    Short(u16),
+    /// All nodes, `FFFF-0000-0000-0000`.
+    Broadcast,
+    /// An IPv6 multicast group, `FAxx-xxxx-xxxx-xxxx`.
+    Ipv6Multicast,
+    /// An IPv4 multicast group, `FBxx-xxxx-0000-0000`.
+    Ipv4Multicast,
+    /// A special address the specification does not define, or a
+    /// callsign form with a chunk that is not one.
+    Reserved,
 }
 
 impl std::error::Error for Error {}
@@ -70,11 +100,12 @@ impl HamAddr {
     /// Parse a callsign string into an ARNCE address.
     ///
     /// Accepts A–Z (case-insensitive), 0–9, `/`, `-`.  Up to 12 characters
-    /// (4 chunks).  Shorter strings are NUL-padded.
+    /// (4 chunks).  Shorter strings are NUL-padded; the empty string
+    /// names nobody and is refused.
     pub fn try_from_callsign(s: &str) -> Result<Self, Error> {
         let bytes = s.as_bytes();
         if bytes.is_empty() {
-            return Ok(Self::EMPTY);
+            return Err(Error::Empty);
         }
         if bytes.len() > 12 {
             return Err(Error::TooLong);
@@ -115,14 +146,50 @@ impl HamAddr {
         out
     }
 
-    /// Construct from a byte slice (must be 2, 4, 6, or 8 bytes).
+    /// An address off the wire: 2, 4, 6 or 8 bytes, a station's
+    /// callsign, the broadcast, or a multicast group.  The empty
+    /// address, a temporary short address and the reserved forms are
+    /// refused, as the specification says a receiver must.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() > 8 || bytes.len() < 2 || !bytes.len().is_multiple_of(2) {
             return Err(Error::InvalidLength(bytes.len()));
         }
         let mut buf = [0u8; 8];
         buf[..bytes.len()].copy_from_slice(bytes);
-        Ok(Self(buf))
+        let address = Self(buf);
+        match address.kind() {
+            Kind::Station | Kind::Broadcast | Kind::Ipv6Multicast | Kind::Ipv4Multicast => {
+                Ok(address)
+            }
+            Kind::Empty => Err(Error::Empty),
+            Kind::Short(_) | Kind::Reserved => Err(Error::Reserved(address.chunk(0))),
+        }
+    }
+
+    /// What this address is, by its first chunk.
+    pub fn kind(&self) -> Kind {
+        let [first, second, third, fourth] = self.chunks();
+        let rest_zero = second == 0 && third == 0 && fourth == 0;
+        match first {
+            0 if rest_zero => Kind::Empty,
+            0x0001..=0x0639 if rest_zero => Kind::Short(first),
+            0x0640..=0xF9FF => {
+                // A callsign: valid chunks, then zeros to the end.
+                let mut seen_zero = false;
+                for chunk in [second, third, fourth] {
+                    match chunk {
+                        0 => seen_zero = true,
+                        0x0640..=0xF9FF if !seen_zero => {}
+                        _ => return Kind::Reserved,
+                    }
+                }
+                Kind::Station
+            }
+            0xFA00..=0xFAFF => Kind::Ipv6Multicast,
+            0xFB00..=0xFBFF if third == 0 && fourth == 0 => Kind::Ipv4Multicast,
+            0xFFFF if rest_zero => Kind::Broadcast,
+            _ => Kind::Reserved,
+        }
     }
 
     /// The four u16 chunks (big-endian).
@@ -153,12 +220,10 @@ impl HamAddr {
         self.0 == [0; 8]
     }
 
-    /// Whether this names one station: not the empty address, not
-    /// the all-nodes broadcast `FFFF-0000-0000-0000`, and not an IPv6
-    /// (`FAxx-`) or IPv4 (`FBxx-`) multicast group (ARNCE, special
-    /// addresses).  Only a unicast frame is acknowledged at the MAC.
+    /// Whether this names one station.  Only a unicast frame is
+    /// acknowledged at the MAC.
     pub fn is_unicast(&self) -> bool {
-        !self.is_empty() && self.chunk(0) != 0xFFFF && !matches!(self.0[0], 0xFA | 0xFB)
+        self.kind() == Kind::Station
     }
 
     /// The trimmed byte representation (2, 4, 6, or 8 bytes).
@@ -270,6 +335,88 @@ mod tests {
     // --- Spec test vectors ---
 
     // N6DRC → 5CAC-70F8
+    #[test]
+    fn an_address_is_known_by_its_first_chunk_as_the_specification_says() {
+        assert_eq!(HamAddr::EMPTY.kind(), Kind::Empty);
+        assert_eq!(
+            HamAddr::try_from_callsign("N6DRC").unwrap().kind(),
+            Kind::Station
+        );
+        assert_eq!(
+            HamAddr::from_chunks([0x0001, 0, 0, 0]).kind(),
+            Kind::Short(1)
+        );
+        assert_eq!(
+            HamAddr::from_chunks([0x0639, 0, 0, 0]).kind(),
+            Kind::Short(0x0639)
+        );
+        assert_eq!(HamAddr::BROADCAST.kind(), Kind::Broadcast);
+        // ff02::1 and 224.0.0.251, the specification's examples.
+        assert_eq!(
+            HamAddr::from_chunks([0xFA01, 0, 0, 0]).kind(),
+            Kind::Ipv6Multicast
+        );
+        assert_eq!(
+            HamAddr::from_chunks([0xFBFB, 0, 0, 0]).kind(),
+            Kind::Ipv4Multicast
+        );
+        // Reserved: the undefined specials, and callsign forms that
+        // are not callsigns.
+        assert_eq!(
+            HamAddr::from_chunks([0xFC00, 0, 0, 0]).kind(),
+            Kind::Reserved
+        );
+        assert_eq!(
+            HamAddr::from_chunks([0xFFFF, 1, 0, 0]).kind(),
+            Kind::Reserved
+        );
+        assert_eq!(
+            HamAddr::from_chunks([0x0001, 1, 0, 0]).kind(),
+            Kind::Reserved
+        );
+        assert_eq!(
+            HamAddr::from_chunks([0x0000, 0x5CAC, 0, 0]).kind(),
+            Kind::Reserved
+        );
+        assert_eq!(
+            HamAddr::from_chunks([0x5CAC, 0x0001, 0, 0]).kind(),
+            Kind::Reserved
+        );
+        assert_eq!(
+            HamAddr::from_chunks([0x5CAC, 0, 0x70F8, 0]).kind(),
+            Kind::Reserved
+        );
+        assert_eq!(
+            HamAddr::from_chunks([0xFBFB, 0, 1, 0]).kind(),
+            Kind::Reserved
+        );
+    }
+
+    #[test]
+    fn off_the_wire_only_stations_the_broadcast_and_multicast_groups_are_taken() {
+        assert_eq!(
+            HamAddr::parse(&[0x5C, 0xAC, 0x70, 0xF8]).map(|a| a.kind()),
+            Ok(Kind::Station)
+        );
+        assert_eq!(HamAddr::parse(&[0xFF, 0xFF]), Ok(HamAddr::BROADCAST));
+        assert_eq!(
+            HamAddr::parse(&[0xFA, 0x01]).map(|a| a.kind()),
+            Ok(Kind::Ipv6Multicast)
+        );
+        assert_eq!(
+            HamAddr::parse(&[0xFB, 0xFB]).map(|a| a.kind()),
+            Ok(Kind::Ipv4Multicast)
+        );
+        assert_eq!(HamAddr::parse(&[0x00, 0x00]), Err(Error::Empty));
+        assert_eq!(HamAddr::parse(&[0x00, 0x01]), Err(Error::Reserved(0x0001)));
+        assert_eq!(HamAddr::parse(&[0xFC, 0x00]), Err(Error::Reserved(0xFC00)));
+        assert_eq!(
+            HamAddr::parse(&[0x5C, 0xAC, 0x00, 0x01]),
+            Err(Error::Reserved(0x5CAC))
+        );
+        assert_eq!(HamAddr::try_from_callsign(""), Err(Error::Empty));
+    }
+
     #[test]
     fn only_a_station_s_address_is_unicast() {
         assert!(HamAddr::try_from_callsign("N6DRC").unwrap().is_unicast());

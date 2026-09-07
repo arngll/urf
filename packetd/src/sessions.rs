@@ -3193,6 +3193,7 @@ mod tests {
         let engine = arngll_engine(crate::config::PortArngll {
             ack_timeout: Duration::from_millis(300),
             retries: 1,
+            ..crate::config::PortArngll::default()
         })
         .await;
         let mut client = client(&engine).await;

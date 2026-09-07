@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use tracing::{info, warn};
@@ -101,24 +101,27 @@ pub(crate) struct Mac {
     dcd: std::sync::atomic::AtomicBool,
     /// How ARNGLL frames sent on this port are acknowledged.
     arngll: PortArngll,
+    /// When the port's ARNGLL beacons go, and what they say.
+    beacons: crate::beacon::Beacons,
 }
 
 impl Mac {
     /// Construct a Mac from port configuration.
     ///
     /// Derives identity and link parameters from `config`.  The port
-    /// callsign overrides `node_id` when present.
+    /// callsign overrides `node_id` when present, and the port's
+    /// hamaddr `node_hamaddr`.
     pub(crate) fn from_config(
         config: &PortConfig,
         node_id: station::Id,
-        hamaddrs: Vec<HamAddr>,
+        node_hamaddr: HamAddr,
         peer_overrides: BTreeMap<station::Id, protocol::ax25::VersionOverride>,
         tx: crossbeam_channel::Sender<Bytes>,
     ) -> Self {
         Self {
             name: config.name.clone(),
             local_id: config.callsign.unwrap_or(node_id),
-            hamaddrs,
+            hamaddrs: vec![config.hamaddr.unwrap_or(node_hamaddr)],
             digipeat_ids: config.digipeat_aliases.clone(),
             default_params: NegotiatedParams::from_config(
                 WindowSize::new(config.ax25.window_size, Modulus::Mod8)
@@ -134,6 +137,7 @@ impl Mac {
             peer_overrides,
             tx,
             dcd: std::sync::atomic::AtomicBool::new(false),
+            beacons: crate::beacon::Beacons::new(&config.arngll, Instant::now()),
             arngll: config.arngll.clone(),
         }
     }
@@ -163,19 +167,34 @@ impl Mac {
             peer_overrides,
             tx,
             dcd: std::sync::atomic::AtomicBool::new(false),
+            beacons: crate::beacon::Beacons::new(&PortArngll::default(), Instant::now()),
             arngll: PortArngll::default(),
         }
     }
 
-    /// The same Mac, acknowledging ARNGLL as `arngll` says (for tests).
+    /// The same Mac, doing ARNGLL as `arngll` says (for tests).
     #[cfg(test)]
     pub(crate) fn with_arngll(self, arngll: PortArngll) -> Self {
-        Self { arngll, ..self }
+        Self {
+            beacons: crate::beacon::Beacons::new(&arngll, Instant::now()),
+            arngll,
+            ..self
+        }
     }
 
     /// How ARNGLL frames sent on this port are acknowledged.
     pub(crate) fn arngll(&self) -> &PortArngll {
         &self.arngll
+    }
+
+    /// When the port's ARNGLL beacons go.
+    pub(crate) fn beacons(&self) -> &crate::beacon::Beacons {
+        &self.beacons
+    }
+
+    /// The port's first HAM-64 address, the one its beacons are from.
+    pub(crate) fn hamaddr(&self) -> HamAddr {
+        self.hamaddrs[0]
     }
 
     /// Transmit raw bytes on this port.
@@ -331,6 +350,13 @@ impl Port {
     pub(crate) fn run(&mut self) {
         info!(port = %self.mac.name(), "port thread started");
         loop {
+            let idle = self
+                .mac
+                .beacons()
+                .until_due(Instant::now())
+                .map_or(SHUTDOWN_CHECK_INTERVAL, |until| {
+                    until.min(SHUTDOWN_CHECK_INTERVAL)
+                });
             crossbeam_channel::select! {
                 recv(self.handle.rx) -> result => {
                     match result {
@@ -352,7 +378,10 @@ impl Port {
                         self.mac.set_dcd(active);
                     }
                 }
-                default(SHUTDOWN_CHECK_INTERVAL) => {}
+                default(idle) => {}
+            }
+            if let Some(beacon) = self.mac.beacons().due(Instant::now(), self.mac.hamaddr()) {
+                self.switch.transmit_on_port(self.port_id, beacon);
             }
             if self.shutdown.load(Ordering::Relaxed) {
                 // Graceful shutdown is now handled by link threads.
@@ -421,6 +450,120 @@ mod tests {
         station::Id::try_from(s).unwrap()
     }
 
+    fn ham(s: &str) -> HamAddr {
+        HamAddr::try_from_callsign(s).unwrap()
+    }
+
+    #[test]
+    fn a_port_that_beacons_sends_one_when_it_is_due_and_answers_a_request() {
+        let (in_tx, in_rx) = crossbeam_channel::unbounded();
+        let (out_tx, mut out_rx) = tokio::sync::mpsc::channel(16);
+        let (port_tx, port_rx) = crossbeam_channel::unbounded();
+        let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+        // What the modem is given, waited for a while.
+        let mut next_out = move || {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                if let Ok(sent) = out_rx.try_recv() {
+                    return Some(sent);
+                }
+                if Instant::now() > deadline {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let mut config = test_port_config("vhf", None);
+        config.arngll.beacon_interval = Some(Duration::from_millis(50));
+        config.arngll.protocol = 90;
+        let mac = Arc::new(Mac::from_config(
+            &config,
+            test_id("VK3XX"),
+            ham("VK3XX"),
+            BTreeMap::new(),
+            port_tx,
+        ));
+        let mut ports = BTreeMap::new();
+        ports.insert(num(1), Arc::clone(&mac));
+        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let mut port = Port::new(
+            num(1),
+            Arc::clone(&mac),
+            &config,
+            PortHandle {
+                rx: in_rx,
+                tx: out_tx,
+                dcd_rx: crossbeam_channel::bounded(1).1,
+            },
+            Arc::clone(&shutdown),
+            SwitchPort {
+                switch: switch.clone(),
+                port_rx,
+            },
+        );
+        let running = std::thread::spawn(move || port.run());
+
+        // The periodic beacon, from the port's address to all nodes.
+        let sent = next_out().expect("a beacon");
+        let (frame, payload) = protocol::arngll::FrameInfo::parse(&sent.payload).unwrap();
+        assert_eq!(frame.frame_type(), protocol::arngll::FrameType::Beacon);
+        assert_eq!(frame.src(), ham("VK3XX"));
+        assert_eq!(frame.dst(), HamAddr::BROADCAST);
+        assert_eq!(
+            protocol::arngll::beacon::Beacon::parse(payload)
+                .unwrap()
+                .protocol,
+            90
+        );
+
+        // A request to us, off the air: answered with the nonce.
+        let nonce = protocol::arngll::beacon::Nonce::new(&[7, 7, 7]).unwrap();
+        let request = protocol::arngll::FrameInfo::data(ham("VK3XX"), ham("N7LEM"), None)
+            .as_type(protocol::arngll::FrameType::MacCommand)
+            .to_vec(
+                &protocol::arngll::beacon::MacCommand::BeaconRequest {
+                    nonce: Some(nonce.clone()),
+                }
+                .encode(),
+            );
+        in_tx
+            .send(crate::modem::Frame {
+                channel: "ch".into(),
+                payload: request,
+                ..Default::default()
+            })
+            .unwrap();
+        let answered = loop {
+            let sent = next_out().expect("the answer");
+            let (_, payload) = protocol::arngll::FrameInfo::parse(&sent.payload).unwrap();
+            let beacon = protocol::arngll::beacon::Beacon::parse(payload).unwrap();
+            if beacon.nonce.is_some() {
+                break beacon;
+            }
+        };
+        assert_eq!(answered.nonce, Some(nonce));
+
+        shutdown.store(true, Ordering::Relaxed);
+        drop(in_tx);
+        running.join().unwrap();
+    }
+
+    #[test]
+    fn a_port_with_its_own_hamaddr_answers_on_it_and_one_without_on_the_nodes() {
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let mut config = test_port_config("uhf", None);
+        config.hamaddr = Some(ham("VK3XX-2"));
+        let mac = Mac::from_config(&config, test_id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx);
+        assert_eq!(mac.hamaddrs(), &[ham("VK3XX-2")]);
+        assert_eq!(mac.hamaddr(), ham("VK3XX-2"));
+
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let config = test_port_config("vhf", None);
+        let mac = Mac::from_config(&config, test_id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx);
+        assert_eq!(mac.hamaddrs(), &[ham("VK3XX")]);
+    }
+
     // -- Mac::from_config --
 
     fn test_port_config(name: &str, callsign: Option<&str>) -> PortConfig {
@@ -429,6 +572,7 @@ mod tests {
             number: num(1),
             channel: "ch".into(),
             callsign: callsign.map(test_id),
+            hamaddr: None,
             modulations: vec![Modulation::Afsk1200],
             framings: vec![Framing::Hdlc],
             default_modulation: Modulation::Afsk1200,
@@ -444,13 +588,7 @@ mod tests {
     fn mac_from_config_derives_fields() {
         let config = test_port_config("vhf", Some("VK3XX-1"));
         let (tx, _rx) = crossbeam_channel::unbounded();
-        let mac = Mac::from_config(
-            &config,
-            test_id("VK3XX"),
-            vec![HamAddr::try_from_callsign("VK3XX").unwrap()],
-            BTreeMap::new(),
-            tx,
-        );
+        let mac = Mac::from_config(&config, test_id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx);
         assert_eq!(mac.name(), "vhf");
         // Port callsign overrides node_id.
         assert_eq!(mac.local_id(), test_id("VK3XX-1"));
@@ -462,7 +600,7 @@ mod tests {
     fn mac_from_config_falls_back_to_node_id() {
         let config = test_port_config("uhf", None);
         let (tx, _rx) = crossbeam_channel::unbounded();
-        let mac = Mac::from_config(&config, test_id("VK3XX"), vec![], BTreeMap::new(), tx);
+        let mac = Mac::from_config(&config, test_id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx);
         assert_eq!(mac.local_id(), test_id("VK3XX"));
     }
 
@@ -473,7 +611,7 @@ mod tests {
         let mac = Mac::new(
             "vhf".into(),
             test_id("VK3XX-1"),
-            vec![HamAddr::try_from_callsign("VK3XX").unwrap()],
+            vec![ham("VK3XX")],
             vec![test_id("RELAY")],
             NegotiatedParams::from_config(
                 WindowSize::new(7, Modulus::Mod8).unwrap(),
@@ -561,6 +699,7 @@ mod tests {
             number: num(1),
             channel: "test-ch".into(),
             callsign: Some(test_id("VK3XX-1")),
+            hamaddr: None,
             modulations: vec![Modulation::Afsk1200],
             framings: vec![Framing::Hdlc],
             default_modulation: Modulation::Afsk1200,
@@ -574,7 +713,7 @@ mod tests {
         let mac = Arc::new(Mac::from_config(
             &config,
             test_id("VK3XX"),
-            vec![HamAddr::try_from_callsign("VK3XX").unwrap()],
+            ham("VK3XX"),
             BTreeMap::new(),
             port_tx,
         ));
@@ -649,6 +788,7 @@ mod tests {
             number: num(1),
             channel: "ch".into(),
             callsign: None,
+            hamaddr: None,
             modulations: vec![Modulation::Afsk1200],
             framings: vec![Framing::Hdlc],
             default_modulation: Modulation::Afsk1200,
@@ -662,7 +802,7 @@ mod tests {
         let mac = Arc::new(Mac::from_config(
             &config,
             test_id("VK3XX"),
-            vec![],
+            ham("VK3XX"),
             BTreeMap::new(),
             port_tx,
         ));
@@ -697,6 +837,7 @@ mod tests {
             number: num(1),
             channel: "ch".into(),
             callsign: Some(test_id("VK3XX-1")),
+            hamaddr: None,
             modulations: vec![Modulation::Afsk1200],
             framings: vec![Framing::Hdlc],
             default_modulation: Modulation::Afsk1200,
@@ -710,7 +851,7 @@ mod tests {
         let mac = Arc::new(Mac::from_config(
             &config,
             test_id("VK3XX"),
-            vec![],
+            ham("VK3XX"),
             BTreeMap::new(),
             port_tx,
         ));

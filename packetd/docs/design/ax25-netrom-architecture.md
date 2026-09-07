@@ -812,7 +812,33 @@ the ARNGLL specification (reference code: `arngll-rust`, MIT license):
   address lengths, flags.
 
 Addresses use `HamAddr` from the `hamaddr` crate.  Variable-length
-(2/4/6/8 bytes) based on callsign length.
+(2/4/6/8 bytes) based on callsign length.  What an address is,
+`HamAddr::kind`, goes by its first chunk as ARNCE's special
+addresses say: a station's callsign (every chunk a valid encoding,
+none after a zero one), the all-nodes broadcast `FFFF`
+(`HamAddr::BROADCAST`), an IPv6 (`FAxx`) or IPv4 (`FBxx`) multicast
+group, a temporary short address (`0001` to `0639`, which this link
+layer does not support), the empty address, or a reserved form.
+`HamAddr::parse`, the wire's, takes a station, the broadcast and the
+groups, and refuses the rest, as the specification says a receiver
+must; `try_from_callsign("")` is refused too.  Only a station's
+address is unicast, and only a unicast frame is acknowledged.
+
+#### `arngll::beacon`
+
+What beacon frames and MAC command frames say.  A `Beacon` is the
+network protocol number (an EXI variable integer of at most three
+bytes), the parameters (CoAP option encoding, RFC 7252 3.1, with
+ARNGLL's numbers: 2 Caps, 4 Network-Name, 6 TSA, 8 PHY-MTU; any
+other, or a defined one with a value of the wrong shape, kept as
+`Param::Other` as it came) and, after a zero byte, the nonce of the
+request it answers.  A `MacCommand` is a beacon request with an
+optional nonce of one to eight bytes, a signal report request, or a
+signal report response (RSSI, noise floor, LQI, transmit power), or
+`Other` as it came.  The specification's example bytes disagree with
+its tables (a beacon request numbered 7 where the table says 1, a
+network name under number 2 where the table says 4, and a name a
+byte short): the tables are followed.
 
 Frame parsing: `FrameInfo::parse(&[u8]) -> Result<(FrameInfo, &[u8]), Error>`
 where the returned slice is the payload.  Encoding via
@@ -842,7 +868,8 @@ or cross-port (cross-band) via bridge channels.
 
 MAC-layer ack generation is a separate concern: when `ack_requested`
 is set on a received frame, produce an ack frame with the CRC of the
-original frame.
+original frame (`generate_ack`); `acknowledgment(raw)` is that CRC,
+for the sender that waits on it.
 
 #### `netrom::header`
 
@@ -1147,6 +1174,15 @@ port "vhf" {
     max-frame-size 256
     window-size 7
     digipeat-aliases "RELAY" "WIDE1-1"
+    hamaddr "VK3XX-1"        // optional: the port's own HAM-64 address
+    arngll {
+        ack-timeout 3000     // ms to wait for a MAC-level acknowledgment
+        retries 3            // sends again while none comes
+        beacon-interval 600  // seconds between beacons; none when unset
+        protocol 1           // the network protocol the beacons say
+        network-name "9AM-TALK"
+        netid 4919
+    }
 }
 
 port "uhf" {
@@ -1173,9 +1209,10 @@ bridge {
 ```
 
 Both AX.25 callsign and ARNGLL hamaddr default from the `node`
-block.  Ports may override the AX.25 callsign (e.g., to use
-different SSIDs per band), but sharing the same callsign across
-all ports is valid and common.
+block.  Ports may override either (e.g., to use different SSIDs per
+band), but sharing the same callsign across all ports is valid and
+common.  A port with its own hamaddr answers on it: its frames are
+delivered and acknowledged, and its beacons are from it.
 
 Callsigns, hamaddrs, port numbers and modulation/framing are
 validated as the config is parsed.  Each port's channel name goes to
@@ -1878,13 +1915,31 @@ Ack it hears to them; the `SendMsg` succeeds once acknowledged, which
 is what `call --msg` reports, and fails as unavailable after the last
 try.  The switch acknowledges only what was sent to one of the port's
 addresses, or through it as relay: not a frame for another station,
-nor its own echo off the ether.  Broadcast and multicast addresses
-(`HamAddr::is_unicast`) are sent once and not acknowledged; the
-interface cannot name them yet, its HAM-64 address being a callsign
-(ukza-7j1.2), and has no field for a relay, for whether an
-acknowledgment is wanted, or for how the send fared (a usession
-follow-up).  `call --msg` sends one datagram, over AX.25 or ARNGLL,
-and `call --recv` prints those the node hears.
+nor its own echo off the ether.  A data frame to all nodes or to a
+multicast group is heard like one for us, and acknowledged by
+nobody; such an address is sent once, unacknowledged, when the
+interface can name one, which it cannot yet, its HAM-64 address
+being a callsign.  The interface has no field for a relay, for
+whether an acknowledgment is wanted, or for how the send fared (a
+usession follow-up).  `call --msg` sends one datagram, over AX.25 or
+ARNGLL, and `call --recv` prints those the node hears.
+
+**Beacons** (`beacon`).  A port beacons when its `arngll` block says
+how often: a Beacon frame from the port's HAM-64 address to all
+nodes, on the configured `netid`, saying the configured `protocol`,
+that the station relays (Caps), and the `network-name`.  A beacon
+request heard, to us or to all nodes, is answered with one: at once
+when it was to us, and after a back-off within the specification's
+0.1 s when it was to all nodes, so the stations asked do not answer
+together; the back-off is a function of the request's checksum and
+our address, so it is spread across stations and the same for the
+same request, with no random number to inject.  The request's nonce
+is echoed.  `beacon::Beacons` on the `Mac` holds when the next
+beacon is due, periodic or asked; the switch, hearing a request,
+asks it, and the port thread, whose loop sleeps no longer than the
+next beacon is away, sends what is due through `transmit_on_port`.
+A signal report request is not answered, which the specification
+allows.
 
 **Monitor** (`monitor`).  Every frame the switch receives on a port
 and every one it transmits (`transmit_on_port` is the one place

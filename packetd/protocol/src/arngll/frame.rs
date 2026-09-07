@@ -65,6 +65,13 @@ pub(crate) struct FcfLsb {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NetworkId(pub(crate) u16);
 
+impl NetworkId {
+    /// The network with this id.
+    pub fn new(id: u16) -> Self {
+        Self(id)
+    }
+}
+
 impl fmt::Debug for NetworkId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "[{:04X}]", self.0)
@@ -233,6 +240,21 @@ impl FrameInfo {
             relay,
             ..Self::EMPTY
         }
+    }
+
+    /// The same header as a frame of `frame_type`.
+    pub fn as_type(self, frame_type: FrameType) -> Self {
+        Self { frame_type, ..self }
+    }
+
+    /// The same frame on the network `network_id` names, or on none.
+    pub fn with_network_id(self, network_id: Option<NetworkId>) -> Self {
+        Self { network_id, ..self }
+    }
+
+    /// The network the frame names, when it does.
+    pub fn network_id(&self) -> Option<NetworkId> {
+        self.network_id
     }
 
     /// The same frame, asking (or not) for a MAC-level acknowledgment.
