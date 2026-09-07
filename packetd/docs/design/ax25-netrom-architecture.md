@@ -1443,9 +1443,11 @@ port (see `config`), not by name strings.  Names are for logs and
   and backlog live; the server keeps only which connection owns
   which id.  A listener answers an `Address` (`Station` or `Any`) on
   `Ports` (`Only` a set, or `Every`), with a `NonZeroUsize` backlog.
-  Consulted before a call is answered: a call to an address nobody
-  listens for is refused, not connected to a node with nothing to
-  say.  A call is offered most-specific-first, a named address before
+  Asked before a call is answered whether anyone listens for the
+  address dialled, so a call nobody serves is refused, not connected
+  to a node with nothing to say; offered the text session when the
+  link's first text frame arrives.  A call is offered
+  most-specific-first, a named address before
   `Any` and named ports before `Every`, so a wildcard never shadows
   a service registered for one callsign.
 - `mgmt: Sender<Command>` — private; callers use typed methods.
@@ -1493,10 +1495,13 @@ forwards them to the modem.
       gets the frame and reads its control field under the link's
       modulus.  Otherwise only a SABM or SABME may build a link, and
       only when the link would take it (the version rule) and a
-      listener answers the dialled address and has room; the call is
-      offered to the listener first, then the link thread is built
-      with `Origin::Inbound` and the SABM waiting in its queue.
-      Anything else is answered by `Link::answer_disconnected`.
+      listener answers the dialled address; the link thread is built
+      with `Origin::Inbound`, the SABM waiting in its queue and no
+      session yet.  The link offers a text session to the listener
+      when its first text frame arrives, already up, with the text
+      behind `Connected`, and ends the link if nobody will take it;
+      a link that only moves NET/ROM never has one.  Anything else is
+      answered by `Link::answer_disconnected`.
    d. Self-test case (dst is us, we are also a digipeater in the
       path): deliver without retransmitting.
 3. ARNGLL path: `relay(info, mac.hamaddrs())` → transmit on port.
