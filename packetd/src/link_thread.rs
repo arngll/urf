@@ -1909,6 +1909,8 @@ mod tests {
         let (mut lt, frame_tx, port_rx, session) = connected_with_session();
         let sent = Arc::new(AtomicUsize::new(0));
         let counter = sent.clone();
+        // The writer keeps its session: dropping it would end the link
+        // under the frames still on their way to the window.
         let writer = std::thread::spawn(move || {
             for n in 0..14u8 {
                 session
@@ -1916,6 +1918,7 @@ mod tests {
                     .unwrap();
                 counter.fetch_add(1, Ordering::SeqCst);
             }
+            session
         });
 
         // Four go out (the window), one is taken and held because the
@@ -1933,7 +1936,11 @@ mod tests {
         assert_eq!(i_frame_info(&port_rx), b"abcd");
 
         // The peer acknowledges everything: the window opens, the held
-        // frame and three more go out, and the writer runs on.
+        // frame and three more go out, and the writer runs on.  The
+        // fourteenth send completes the moment the link takes one more
+        // from the channel, so the link is served again once the
+        // writer is done, to take the rest of what the window has
+        // room for.
         frame_tx
             .send(Frame::response_s(
                 test_id("NJ7P"),
@@ -1945,9 +1952,11 @@ mod tests {
             .unwrap();
         assert!(lt.process_one());
         settle(&mut lt, &sent, 14);
-        writer.join().unwrap();
+        let session = writer.join().unwrap();
+        lt.process_requests();
         assert_eq!(sent.load(Ordering::SeqCst), 14);
         assert_eq!(i_frame_info(&port_rx), b"efgh");
         assert_eq!(lt.held_for_transmit(), 1);
+        drop(session);
     }
 }

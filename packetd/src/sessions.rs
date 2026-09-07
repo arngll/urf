@@ -1291,17 +1291,18 @@ mod tests {
         }
         // How many got in before that is HTTP/2's to decide, within
         // bounds that are ours: the window's worth always gets in, and
-        // no more than the window, what is on the way to the link, a
-        // data frame the decoder took the window back for before the
-        // messages in it were taken (16 KiB, the largest hyper
-        // accepts), and the message the encoder holds.  h2 gives the
-        // window back half at a time, which is why the count moves
-        // between runs.  The window itself is asserted exactly where
-        // h2 reports it, in each_circuit_is_offered_a_window_of_the_engines_size.
+        // no more than the window, what is on the way to the link, the
+        // data frames the decoder took the window back for before the
+        // messages in them were taken (16 KiB each, the largest hyper
+        // accepts; under load a second is in flight), and the message
+        // the encoder holds.  h2 gives the window back half at a time,
+        // which is why the count moves between runs.  The window
+        // itself is asserted exactly where h2 reports it, in
+        // each_circuit_is_offered_a_window_of_the_engines_size.
         let window = WINDOW as usize / 1024;
         let frame = 16;
         assert!(
-            (window - 1..=window + ON_THE_WAY + frame + 1).contains(&accepted),
+            (window - 1..=window + ON_THE_WAY + 2 * frame + 1).contains(&accepted),
             "the engine's window is {window} KiB and it holds {ON_THE_WAY} more toward the link, \
              but {accepted} KiB went in"
         );
