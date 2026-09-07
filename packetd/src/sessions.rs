@@ -334,7 +334,10 @@ fn failure_of(why: session::Closed) -> (FailureReason, &'static str) {
         session::Closed::Normal => (FailureReason::Refused, "refused"),
         session::Closed::LinkFailure => (FailureReason::NoRoute, "link failed"),
         session::Closed::NoRoute => (FailureReason::NoRoute, "no route"),
-        session::Closed::Busy => (FailureReason::Busy, "the link already has a session"),
+        session::Closed::Busy => (
+            FailureReason::AlreadyLinked,
+            "already linked to that station",
+        ),
         // No reason names a shutdown; the detail does.
         session::Closed::EngineShutdown => (FailureReason::Unspecified, "engine shutting down"),
     }
@@ -1037,7 +1040,7 @@ impl Sessions for Service {
                 let detail = match why {
                     switch::CallRefused::AtCapacity => "no room for another link".to_string(),
                 };
-                return refused(FailureReason::Busy, detail);
+                return refused(FailureReason::EngineFull, detail);
             }
         };
 
@@ -4037,6 +4040,27 @@ mod tests {
         };
         assert_eq!(failed.reason, FailureReason::Refused as i32);
         assert_eq!(failed.detail, "refused");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_call_to_a_station_already_linked_with_a_session_fails_as_already_linked() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let (_to_engine, _circuit) = accepted_circuit(&engine, &mut client).await;
+
+        // N7LEM is linked to NJ7P and a session is on the link; a
+        // call out to N7LEM as NJ7P would be a second session on it.
+        let (_to_peer, mut second) = connect_ax25(&mut client, "N7LEM", "NJ7P", None).await;
+        let first = tokio::time::timeout(Duration::from_secs(5), second.message())
+            .await
+            .expect("Failed should arrive at once")
+            .unwrap()
+            .expect("Failed");
+        let Some(usession::from_engine::Message::Failed(failed)) = first.message else {
+            panic!("expected Failed, got {:?}", first.message);
+        };
+        assert_eq!(failed.reason, FailureReason::AlreadyLinked as i32);
+        assert_eq!(failed.detail, "already linked to that station");
     }
 
     #[tokio::test(flavor = "multi_thread")]

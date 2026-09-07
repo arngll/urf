@@ -2047,9 +2047,11 @@ that cannot be opened is a `Failed` on the stream, not a gRPC
 status: `NotSupported` for a protocol the engine does not speak,
 `NoSuchListener` for an Accept on a listener that is gone,
 `Refused` when the peer answers our SABM with DM, `Timeout` when it
-answers nothing, `NoSuchPort` for a source no port answers to, and
-`Busy` when this engine has no room for the link or already has
-one.
+answers nothing, `NoSuchPort` for a source no port answers to,
+`AlreadyLinked` when this engine already has a link to the station
+with a session on it, and `EngineFull` when it has no room for
+another link.  `Busy` is the far end's, and nothing here says it
+yet: a peer's DM is `Refused`.
 A daemon shutting down takes every link down and closes each
 circuit with `EngineShutdown`, so a client is told rather than left
 with a stream that ended.
