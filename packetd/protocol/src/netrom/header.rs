@@ -8,6 +8,12 @@
 //!
 //! Callsign fields use AX.25 shifted-ASCII encoding but the extension
 //! bit (bit 0 of the SSID byte) has no chain-termination meaning.
+//!
+//! Opcode 0x00 is not a circuit's: the circuit index and id bytes
+//! then name a protocol family and id, with no coordinating
+//! authority (LinBPQ's BPQNRR.c): TheNet's L3RTT is 0x00/0x00, Xnet's
+//! record route is 0x00/0x01, IP over NET/ROM is 0x0C/0x0C.  Such a
+//! frame is a datagram, and [`Family`] names which.
 
 use std::fmt;
 
@@ -65,6 +71,12 @@ impl NodeAddress {
     }
 }
 
+impl From<station::Id> for NodeAddress {
+    fn from(id: station::Id) -> Self {
+        Self { id }
+    }
+}
+
 impl fmt::Display for NodeAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.id.fmt(f)
@@ -112,6 +124,30 @@ pub struct NetworkHeader {
 }
 
 impl NetworkHeader {
+    /// A header from `origin` to `destination` with `ttl` hops to live.
+    pub fn new(origin: NodeAddress, destination: NodeAddress, ttl: u8) -> Self {
+        Self {
+            origin,
+            destination,
+            ttl,
+        }
+    }
+
+    /// The node the frame came from.
+    pub fn origin(&self) -> NodeAddress {
+        self.origin
+    }
+
+    /// The node the frame is for.
+    pub fn destination(&self) -> NodeAddress {
+        self.destination
+    }
+
+    /// Hops the frame may still take.
+    pub fn ttl(&self) -> u8 {
+        self.ttl
+    }
+
     /// Parse 15 bytes as a network header.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() < 15 {
@@ -145,6 +181,9 @@ impl NetworkHeader {
 /// NET/ROM transport opcodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Opcode {
+    /// Datagram (0x00): not a circuit's; the index and id bytes name
+    /// a [`Family`].
+    Datagram,
     /// Connect request (0x01).
     ConnectRequest,
     /// Connect acknowledge (0x02).
@@ -159,9 +198,47 @@ pub enum Opcode {
     InformationAck,
 }
 
+/// A protocol family and id, which is what the circuit index and id
+/// bytes are under opcode 0x00.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Family {
+    pub family: u8,
+    pub id: u8,
+}
+
+impl Family {
+    /// TheNet's layer-3 round-trip-time measurement.
+    pub const L3RTT: Self = Self {
+        family: 0x00,
+        id: 0x00,
+    };
+    /// Xnet's NET/ROM record route.
+    pub const NRR: Self = Self {
+        family: 0x00,
+        id: 0x01,
+    };
+    /// IP over NET/ROM.
+    pub const IP: Self = Self {
+        family: 0x0C,
+        id: 0x0C,
+    };
+}
+
+impl fmt::Display for Family {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::L3RTT => f.write_str("L3RTT"),
+            Self::NRR => f.write_str("NRR"),
+            Self::IP => f.write_str("IP"),
+            Self { family, id } => write!(f, "family 0x{family:02X} id 0x{id:02X}"),
+        }
+    }
+}
+
 impl Opcode {
     fn from_byte(b: u8) -> Option<Self> {
         match b & 0x0F {
+            0x00 => Some(Self::Datagram),
             0x01 => Some(Self::ConnectRequest),
             0x02 => Some(Self::ConnectAck),
             0x03 => Some(Self::DisconnectRequest),
@@ -174,6 +251,7 @@ impl Opcode {
 
     fn to_byte(self) -> u8 {
         match self {
+            Self::Datagram => 0x00,
             Self::ConnectRequest => 0x01,
             Self::ConnectAck => 0x02,
             Self::DisconnectRequest => 0x03,
@@ -207,6 +285,74 @@ pub struct TransportHeader {
 }
 
 impl TransportHeader {
+    /// A header for a circuit, with no flags set.
+    pub fn new(circuit_index: u8, circuit_id: u8, tx_seq: u8, rx_seq: u8, opcode: Opcode) -> Self {
+        Self {
+            circuit_index,
+            circuit_id,
+            tx_seq,
+            rx_seq,
+            opcode,
+            more_follows: false,
+            nak: false,
+            choke: false,
+        }
+    }
+
+    /// The same header with these flags.
+    pub fn with_flags(mut self, more_follows: bool, nak: bool, choke: bool) -> Self {
+        self.more_follows = more_follows;
+        self.nak = nak;
+        self.choke = choke;
+        self
+    }
+
+    /// A datagram's header: opcode 0x00, and the family in the index
+    /// and id bytes.  What the sequence bytes mean is the family's.
+    pub fn datagram(family: Family, tx_seq: u8, rx_seq: u8) -> Self {
+        Self::new(family.family, family.id, tx_seq, rx_seq, Opcode::Datagram)
+    }
+
+    /// The family, where the header is a datagram's.
+    pub fn family(&self) -> Option<Family> {
+        (self.opcode == Opcode::Datagram).then_some(Family {
+            family: self.circuit_index,
+            id: self.circuit_id,
+        })
+    }
+
+    pub fn circuit_index(&self) -> u8 {
+        self.circuit_index
+    }
+
+    pub fn circuit_id(&self) -> u8 {
+        self.circuit_id
+    }
+
+    pub fn tx_seq(&self) -> u8 {
+        self.tx_seq
+    }
+
+    pub fn rx_seq(&self) -> u8 {
+        self.rx_seq
+    }
+
+    pub fn opcode(&self) -> Opcode {
+        self.opcode
+    }
+
+    pub fn more_follows(&self) -> bool {
+        self.more_follows
+    }
+
+    pub fn nak(&self) -> bool {
+        self.nak
+    }
+
+    pub fn choke(&self) -> bool {
+        self.choke
+    }
+
     /// Parse 5 bytes as a transport header.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() < 5 {
@@ -246,6 +392,63 @@ impl TransportHeader {
     /// "stop sending" (info/info-ack).
     pub fn is_connection_refused(&self) -> bool {
         self.choke && self.opcode == Opcode::ConnectAck
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What a connect request and its acknowledgment say
+// ---------------------------------------------------------------------------
+
+/// The information of a connect request: the window proposed, the
+/// operator the circuit is for, and the node asking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectRequestInfo {
+    pub window: u8,
+    pub user: station::Id,
+    pub node: station::Id,
+}
+
+impl ConnectRequestInfo {
+    pub const LEN: usize = 15;
+
+    pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() < Self::LEN {
+            return Err(Error::TooShort(bytes.len()));
+        }
+        let user = NodeAddress::parse(bytes[1..8].try_into().unwrap()).map_err(Error::Address)?;
+        let node = NodeAddress::parse(bytes[8..15].try_into().unwrap()).map_err(Error::Address)?;
+        Ok(Self {
+            window: bytes[0],
+            user: user.id,
+            node: node.id,
+        })
+    }
+
+    pub fn encode(&self) -> [u8; 15] {
+        let mut out = [0u8; 15];
+        out[0] = self.window;
+        out[1..8].copy_from_slice(&NodeAddress::from(self.user).encode());
+        out[8..15].copy_from_slice(&NodeAddress::from(self.node).encode());
+        out
+    }
+}
+
+/// The information of a connect acknowledgment: the window accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectAckInfo {
+    pub window: u8,
+}
+
+impl ConnectAckInfo {
+    pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
+        match bytes.first() {
+            Some(&window) => Ok(Self { window }),
+            None => Err(Error::TooShort(0)),
+        }
+    }
+
+    pub fn encode(&self) -> [u8; 1] {
+        [self.window]
     }
 }
 
@@ -419,6 +622,7 @@ mod tests {
     #[test]
     fn transport_header_roundtrip_all_opcodes() {
         for opcode in [
+            Opcode::Datagram,
             Opcode::ConnectRequest,
             Opcode::ConnectAck,
             Opcode::DisconnectRequest,
@@ -558,12 +762,69 @@ mod tests {
     }
 
     #[test]
-    fn transport_header_unknown_opcode_zero() {
-        let bytes = [0, 0, 0, 0, 0x00]; // Opcode 0 doesn't exist.
+    fn opcode_zero_is_a_datagram_and_its_index_and_id_name_the_family() {
+        let l3rtt = TransportHeader::parse(&[0, 0, 0x12, 0x34, 0x00]).unwrap();
+        assert_eq!(l3rtt.opcode(), Opcode::Datagram);
+        assert_eq!(l3rtt.family(), Some(Family::L3RTT));
+        assert_eq!((l3rtt.tx_seq(), l3rtt.rx_seq()), (0x12, 0x34));
+
+        let nrr = TransportHeader::parse(&[0x00, 0x01, 0, 0, 0x00]).unwrap();
+        assert_eq!(nrr.family(), Some(Family::NRR));
+        let ip = TransportHeader::parse(&[0x0C, 0x0C, 0, 0, 0x00]).unwrap();
+        assert_eq!(ip.family(), Some(Family::IP));
         assert_eq!(
-            TransportHeader::parse(&bytes),
-            Err(Error::UnknownOpcode(0x00))
+            TransportHeader::parse(&[0x07, 0x09, 0, 0, 0x00])
+                .unwrap()
+                .family(),
+            Some(Family {
+                family: 0x07,
+                id: 0x09
+            })
         );
+
+        // A circuit's header has no family.
+        let info = TransportHeader::new(0x07, 0x09, 0, 0, Opcode::Information);
+        assert_eq!(info.family(), None);
+    }
+
+    #[test]
+    fn a_datagram_header_roundtrips_and_names_its_family() {
+        for family in [Family::L3RTT, Family::NRR, Family::IP] {
+            let hdr = TransportHeader::datagram(family, 0xAB, 0xCD);
+            let bytes = hdr.encode();
+            assert_eq!(bytes, [family.family, family.id, 0xAB, 0xCD, 0x00]);
+            assert_eq!(TransportHeader::parse(&bytes).unwrap(), hdr);
+        }
+        assert_eq!(Family::NRR.to_string(), "NRR");
+        assert_eq!(
+            Family {
+                family: 0x07,
+                id: 0x09
+            }
+            .to_string(),
+            "family 0x07 id 0x09"
+        );
+    }
+
+    #[test]
+    fn connect_request_and_ack_info_roundtrip() {
+        let request = ConnectRequestInfo {
+            window: 4,
+            user: station::Id::try_from("N7LEM-5").unwrap(),
+            node: station::Id::try_from("N7LEM").unwrap(),
+        };
+        let bytes = request.encode();
+        assert_eq!(bytes[0], 4);
+        assert_eq!(ConnectRequestInfo::parse(&bytes).unwrap(), request);
+        assert_eq!(
+            ConnectRequestInfo::parse(&bytes[..14]),
+            Err(Error::TooShort(14))
+        );
+
+        let ack = ConnectAckInfo { window: 3 };
+        assert_eq!(ack.encode(), [3]);
+        assert_eq!(ConnectAckInfo::parse(&ack.encode()).unwrap(), ack);
+        assert_eq!(ConnectAckInfo::parse(&[]), Err(Error::TooShort(0)));
     }
 
     #[test]

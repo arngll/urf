@@ -5,6 +5,7 @@
 //!
 //! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
 
+pub mod frame;
 pub mod header;
 pub mod routing;
 pub mod transport;
