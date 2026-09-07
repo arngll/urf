@@ -563,7 +563,8 @@ pub struct Connected {
     pub(crate) reject_mode: RejectMode,
     /// Flow control sub-state.
     pub(crate) flow: FlowState,
-    /// An acknowledgment is pending (T2 running).
+    /// The peer is owed N(R) for what the session has taken.  T2 sends
+    /// it, unless a frame with N(R) goes out first.
     pub(crate) ack_pending: bool,
     /// REJ has been sent, awaiting retransmission.
     pub(crate) reject_exception: bool,
@@ -629,10 +630,12 @@ impl Connected {
     // Flow control transitions — each produces the correct Effects.
     // ---------------------------------------------------------------
 
-    /// Transition to RxBusy: our receiver is full, send RNR.
+    /// Transition to RxBusy: our receiver is full, send RNR.  RNR
+    /// names N(R), so nothing is owed after it.
     fn enter_rx_busy(&mut self, ctx: &LinkContext, w: &mut Windows) -> Effects {
         self.flow = self.flow.set_rx_busy();
         w.tx.push(response_s(ctx, SupervisoryKind::Rnr, w.rx.low()));
+        self.ack_pending = false;
         Effects {
             transmit: Transmit::Ready,
             ..Effects::EMPTY
@@ -655,24 +658,32 @@ impl Connected {
     /// Advances V(R).  The caller (or a compression layer above) interprets
     /// the PID to handle compressed batches.
     ///
-    /// If the flow state is `RxBusy` and the window is no longer full,
-    /// transitions to non-busy and produces an RR effect to resume flow.
+    /// Delivered is acknowledged: N(R) now covers this frame, and the
+    /// peer is owed word of it.  The effects restart T2, which sends
+    /// that word unless a frame with N(R) goes out first.  If the flow
+    /// state is `RxBusy` and the window is no longer full, transitions
+    /// to non-busy and produces an RR effect to resume flow; that RR
+    /// names N(R) as of this take, so nothing is owed after it.
     pub fn take_rx_data(
         &mut self,
         ctx: &LinkContext,
         w: &mut Windows,
     ) -> Option<(super::Pid, Bytes, Effects)> {
         let (pid, data) = w.rx.take_next()?;
+        self.ack_pending = true;
 
-        let effects = if self.flow.rx_busy() && !w.rx.is_full() {
+        let transmit = if self.flow.rx_busy() && !w.rx.is_full() {
             self.flow = self.flow.clear_rx_busy();
             w.tx.push(response_s(ctx, SupervisoryKind::Rr, w.rx.low()));
-            Effects {
-                transmit: Transmit::Ready,
-                ..Effects::EMPTY
-            }
+            self.ack_pending = false;
+            Transmit::Ready
         } else {
-            Effects::EMPTY
+            Transmit::None
+        };
+        let effects = Effects {
+            transmit,
+            timers: Timers::One(TimerControl::Restart(TimerId::T2, ctx.params.resp_delay)),
+            indication: None,
         };
 
         Some((pid, data, effects))
@@ -912,7 +923,6 @@ impl Connected {
             // Duplicate — slot already occupied.
             return Effects::EMPTY;
         }
-        self.ack_pending = true;
 
         // Check for gaps requiring reject.
         self.reject_response(ctx, w, ns, old_high)
@@ -1690,7 +1700,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.29: nothing starts T2"]
     fn a_frame_taken_by_the_session_starts_t2_and_one_in_the_window_does_not() {
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
@@ -1752,7 +1761,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.29: nothing starts T2"]
     fn the_rr_that_clears_busy_acknowledges_only_what_it_names() {
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
@@ -2716,7 +2724,10 @@ mod tests {
         assert!(!matches!(effects.indication, Some(Indication::Data { .. })));
         let (_pid, data) = w.rx.take_next().expect("frame should be in window");
         assert_eq!(data, Bytes::from_static(b"payload"));
-        assert!(conn.ack_pending);
+        assert!(
+            !conn.ack_pending,
+            "nothing is owed for a frame the session has not taken"
+        );
     }
 
     #[test]
@@ -2921,7 +2932,10 @@ mod tests {
         // Frame is in the window.
         let (_pid, data) = w.rx.take_next().expect("frame should be in window");
         assert_eq!(data, Bytes::from_static(b"hello"));
-        assert!(conn.ack_pending);
+        assert!(
+            !conn.ack_pending,
+            "nothing is owed for a frame the session has not taken"
+        );
     }
 
     #[test]
@@ -3119,7 +3133,16 @@ mod tests {
             .expect("data should be available");
         assert_eq!(&data[..], b"hello");
         assert_eq!(w.rx.low().value(), 1);
-        assert_eq!(effects, Effects::EMPTY); // not rx-busy, no RR needed
+        // Not rx-busy, so no RR; the take is owed an acknowledgment,
+        // which T2 will send.
+        assert_eq!(
+            effects,
+            Effects {
+                transmit: Transmit::None,
+                timers: t2_restart(&ctx),
+                indication: None,
+            }
+        );
     }
 
     #[test]
@@ -3807,7 +3830,10 @@ mod tests {
         assert!(!matches!(effects.indication, Some(Indication::Data { .. })));
         let (_pid, data) = w.rx.take_next().expect("frame should be in window");
         assert_eq!(data, Bytes::from_static(b"during_recovery"));
-        assert!(tr.inner.ack_pending);
+        assert!(
+            !tr.inner.ack_pending,
+            "nothing is owed for a frame the session has not taken"
+        );
     }
 
     #[test]

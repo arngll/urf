@@ -724,6 +724,16 @@ T3 is *not* paused — it operates on minutes-scale idle supervision
 where DCD pausing is unnecessary.  Following Direwolf's approach
 (`pause_t1` / `resume_t1` in `ax25_link.c`).
 
+**T2, the response delay** (`resp_delay`, 500 ms by default): the
+acknowledgment the session's reading owes the peer.  N(R) advances
+on delivery, not receipt — `take_next` moves V(R) — so a frame in
+the receive window is not acknowledged until the session has it,
+which is what lets RNR mean what it says.  Each take restarts T2;
+any frame with N(R) that goes out first (an I-frame, the RNR that
+enters busy, the RR that clears it) satisfies it; on expiry the link
+sends RR with V(R).  The RR that clears busy names N(R) as of the
+take that cleared it, and T2 acknowledges the rest of the drain.
+
 **T2 over-sampling:** T2 fires at 6–8x its nominal resolution for
 tighter RTT measurement and faster delayed-ack response.
 
@@ -1260,9 +1270,9 @@ After processing N(R) to acknowledge outgoing frames:
 The link thread calls `take_rx_data()` to pull deliverable frames:
 
 - Returns `Some((pid, data, effects))` if `buf[0]` is occupied,
-  advancing `low` and freeing a slot.  The `effects` may carry the RR
-  that reopens a busy condition this drain cleared, so the caller must
-  process them.
+  advancing `low` and freeing a slot.  The `effects` restart T2 for
+  the acknowledgment now owed, and may hold the RR that reopens a
+  busy condition this drain cleared, so the caller must process them.
 - Returns `None` if the head slot is empty (gap or window empty).
 
 **The link thread pushes; the session does not pull.**  This is a

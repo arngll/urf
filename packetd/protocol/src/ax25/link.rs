@@ -622,8 +622,12 @@ mod tests {
             super::super::Pid::NoLayer3,
             b"data",
         );
-        let (link, _) = link.handle(&mut ctx, Event::FrameReceived(i_frame), &mut w);
-        assert!(matches!(link, Link::Connected(_)));
+        let (mut link, _) = link.handle(&mut ctx, Event::FrameReceived(i_frame), &mut w);
+        // Taken by the session is what makes it acknowledged.
+        let Link::Connected(ref mut connected) = link else {
+            panic!("expected Connected");
+        };
+        connected.take_rx_data(&ctx, &mut w).expect("the frame");
 
         // T2 expired → sends RR with pending ack.
         let (link, _effects) = link.handle(&mut ctx, Event::T2Expired, &mut w);

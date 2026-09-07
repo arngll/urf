@@ -20,6 +20,9 @@
 \* models T1 retries, final response recovery, and give-up.
 \*
 \* I-frames carry piggybacked N(R) that acknowledges peer frames.
+\* PushRR stands for every RR the code sends on its own account,
+\* the T2 acknowledgment of what SessionConsumes delivered included;
+\* T2 itself is not modelled, since an RR may be pushed at any time.
 \*
 \* Version negotiation is outside this model: Modulus is a constant.
 \* A SABME the link will not take is a transition to Disconnected

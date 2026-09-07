@@ -1534,8 +1534,8 @@ mod tests {
 
         // The session reads nothing from here on.  Its channel takes
         // UP_CAPACITY frames and the receive window WINDOW more, in
-        // silence: nothing acknowledges them yet (ukza-7fy.9.29), and
-        // the link is not yet busy.
+        // silence: nothing is acknowledged until the session has it,
+        // and the link is not yet busy.
         for n in 0..(UP_CAPACITY + WINDOW) {
             frame_tx.send(i_frame((n % 8) as u8, b"x")).unwrap();
             assert!(lt.process_one());
@@ -1590,7 +1590,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.29: nothing starts T2, so the rest of the window waits for the peer's poll"]
     fn the_rest_of_the_window_is_acknowledged_when_t2_expires() {
         let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
         assert_eq!(session.try_recv(), Some(Received::Connected));
