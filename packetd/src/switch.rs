@@ -20,7 +20,7 @@ use protocol::ax25::link::Link;
 use protocol::ax25::state::{Indication, LinkContext, Transmit};
 use protocol::station;
 
-use crate::listener::{Incoming, Listeners};
+use crate::listener::Listeners;
 use crate::port;
 use crate::session;
 
@@ -133,9 +133,11 @@ pub(crate) enum Command {
         link_params: LinkParams,
         /// Whether the link answers a call or places one.
         origin: Origin,
-        /// The session that will serve it.  Always present: a link
-        /// with nobody to serve it for is not built.
-        session: crate::session::Attachment,
+        /// The session that will serve it, for a link this station
+        /// places.  A link a peer opened has none yet: its text session
+        /// is made when its first text frame arrives, and a link that
+        /// only ever moves NET/ROM never has one.
+        session: Option<crate::session::Attachment>,
     },
     /// A link has been torn down.
     LinkDown { key: LinkKey },
@@ -286,6 +288,7 @@ impl Handle {
         InsertOutcome::Inserted
     }
 
+    #[cfg(test)]
     /// Remove a link entry from the routing table.
     pub(crate) fn remove_link(&self, key: &LinkKey) {
         let mut table = self.links.write().unwrap_or_else(|e| e.into_inner());
@@ -514,27 +517,10 @@ impl Handle {
             InsertOutcome::Inserted => {}
         }
 
-        // Hand the call to whoever is listening before answering it.
-        // A listener whose backlog is full is refusing, and refusing
-        // is only honest while the peer has not been told otherwise.
-        let (attachment, session) = session::attach();
-        let call = Incoming {
-            key,
-            port: port_id,
-            session,
-        };
-        if self.listeners.offer(call).is_err() {
-            warn!(
-                port = %mac.name(), remote = %key.0, local = %dialled,
-                "listener backlog full — refusing"
-            );
-            self.remove_link(&key);
-            self.answer_disconnected(port_id, mac, key, frame);
-            return;
-        }
-
         // We inserted a new placeholder — queue the initial frame
-        // and request link thread creation.
+        // and request link thread creation.  No session yet: the link
+        // offers one to the listener when its first text frame
+        // arrives, and a link that only moves NET/ROM needs none.
         let _ = link_tx.try_send(frame);
         self.request_new_link(
             key,
@@ -542,7 +528,7 @@ impl Handle {
             link_rx,
             self.link_params_for(mac, &key),
             Origin::Inbound,
-            attachment,
+            None,
         );
     }
 
@@ -630,7 +616,7 @@ impl Handle {
             link_rx,
             self.link_params_for(mac, &key),
             Origin::Outbound,
-            attachment,
+            Some(attachment),
         );
         Ok(session)
     }
@@ -648,7 +634,7 @@ impl Handle {
         frame_rx: crossbeam_channel::Receiver<protocol::ax25::Addressed>,
         link_params: LinkParams,
         origin: Origin,
-        session: session::Attachment,
+        session: Option<session::Attachment>,
     ) {
         if let Err(e) = self.mgmt.try_send(Command::NewLink {
             key,
@@ -811,7 +797,9 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
                                 link_params,
                                 switch.clone(),
                             );
-                            lt.attach(session);
+                            if let Some(session) = session {
+                                lt.attach(session);
+                            }
                             if origin == Origin::Outbound {
                                 lt.call();
                             }
@@ -1097,7 +1085,7 @@ mod tests {
             link_rx,
             test_link_params(),
             Origin::Inbound,
-            attachment,
+            Some(attachment),
         );
 
         // The spawned link thread should process the SABM and emit UA
@@ -1148,7 +1136,7 @@ mod tests {
             link_rx,
             test_link_params(),
             Origin::Inbound,
-            attachment,
+            Some(attachment),
         );
 
         let cmd = mgmt_rx
@@ -1386,7 +1374,7 @@ mod tests {
             link_rx,
             test_link_params(),
             Origin::Inbound,
-            attachment,
+            Some(attachment),
         );
 
         // Wait for the link thread to respond with UA.
@@ -1933,18 +1921,17 @@ mod tests {
         );
         handle.route_frame(VHF, &sabm.encode());
 
-        // The link is RELAY's: it answers as RELAY, and the listener
-        // for RELAY is the one offered the call.
+        // The link is RELAY's: it answers as RELAY, and it is the
+        // listener for RELAY that its first text frame will be offered
+        // to; nothing is offered at SABM.
         match mgmt_rx.try_recv().expect("a NewLink for the call") {
-            Command::NewLink { key, .. } => {
+            Command::NewLink { key, session, .. } => {
                 assert_eq!(key, (test_id("N7LEM"), test_id("RELAY")));
+                assert!(session.is_none(), "the text session waits for text");
             }
             other => panic!("expected NewLink, got {other:?}"),
         }
-        let call = calls
-            .try_take()
-            .expect("the listener for RELAY is offered the call");
-        assert_eq!(call.key, (test_id("N7LEM"), test_id("RELAY")));
+        assert!(calls.try_take().is_none(), "nothing is offered at SABM");
     }
 
     #[test]

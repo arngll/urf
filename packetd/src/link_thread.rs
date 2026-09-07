@@ -543,8 +543,54 @@ impl LinkThread {
         }
     }
 
+    /// The link is up, with the parameters XID settled on: what sits
+    /// above the window starts afresh with them.
+    fn link_came_up(&mut self) {
+        self.segments = SegmentSession::new();
+        self.compression = CompressSession::new(self.ctx.compression(), self.ctx.max_info_len());
+    }
+
+    /// Make the text session, on the first text frame of a link a
+    /// peer opened: offered to whoever listens for the address the
+    /// peer dialled.  Nobody taking it, or a backlog with no room,
+    /// ends the link, since the peer would otherwise be connected to
+    /// nothing.
+    fn offer_text_session(&mut self) -> bool {
+        if !matches!(self.link, Link::Connected(_) | Link::TimerRecovery(_)) {
+            return false;
+        }
+        let (attachment, session) = session::attach();
+        let call = crate::listener::Incoming {
+            key: self.key,
+            port: self.port_id,
+            session,
+        };
+        match self.switch.listeners().offer(call) {
+            Ok(()) => {
+                info!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    "text arrived: session offered"
+                );
+                self.session = Some(attachment);
+                self.tell_connected();
+                true
+            }
+            Err(_) => {
+                warn!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    "text arrived and nobody will take a session for it — disconnecting"
+                );
+                self.handle_event(Event::DisconnectRequest);
+                false
+            }
+        }
+    }
+
     /// A slot in the session's channel, if the session has room.
     fn text_room(&mut self) -> Room {
+        if self.session.is_none() && !self.offer_text_session() {
+            return Room::Gone;
+        }
         let Some(attached) = &self.session else {
             return Room::Gone;
         };
@@ -609,10 +655,6 @@ impl LinkThread {
     /// it has no room to be told; the interface has no word for a
     /// reset yet (ukza-7fy.9.23), so the link thread logs and moves on.
     fn tell_connected(&mut self) {
-        // The link is up, with the parameters XID settled on: what sits
-        // above the window starts afresh with them.
-        self.segments = SegmentSession::new();
-        self.compression = CompressSession::new(self.ctx.compression(), self.ctx.max_info_len());
         let slot = match &self.session {
             Some(attached) => attached.room(),
             None => return,
@@ -729,6 +771,9 @@ impl LinkThread {
     }
 
     fn handle_indication(&mut self, ind: Indication) {
+        if matches!(ind, Indication::Connect { .. } | Indication::ConnectConfirm) {
+            self.link_came_up();
+        }
         let remote = &self.key.0;
         let local = &self.key.1;
         match ind {
@@ -2170,6 +2215,63 @@ mod tests {
             assert_eq!(session.try_recv(), data_x());
         }
         assert_eq!(session.try_recv(), None);
+    }
+
+    #[test]
+    fn a_link_a_peer_opened_offers_a_session_on_its_first_text_frame() {
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+        let (_listener, calls) = lt.switch.listeners().register(
+            crate::listener::Address::Station(test_id("NJ7P")),
+            crate::listener::Ports::Every,
+            std::num::NonZeroUsize::new(4).unwrap(),
+        );
+        frame_tx.send(sabm_frame()).unwrap();
+        assert!(lt.process_one());
+        port_rx.try_recv().expect("UA for the SABM");
+        assert!(calls.try_take().is_none(), "nothing is offered at SABM");
+
+        // A NET/ROM frame first makes no session: it is not text.
+        frame_tx
+            .send(i_frame_with(0, Pid::NetRom, b"nodes"))
+            .unwrap();
+        assert!(lt.process_one());
+        assert!(calls.try_take().is_none(), "NET/ROM is not the session's");
+
+        // The first text frame is: the listener is offered a session
+        // that is already up, with the text behind Connected.
+        frame_tx.send(i_frame(1, b"hello")).unwrap();
+        assert!(lt.process_one());
+        let mut call = calls
+            .try_take()
+            .expect("the first text frame offers the session");
+        assert_eq!(call.key, (test_id("N7LEM"), test_id("NJ7P")));
+        assert_eq!(call.session.try_recv(), Some(Received::Connected));
+        assert_eq!(
+            call.session.try_recv(),
+            Some(Received::Data {
+                pid: Pid::NoLayer3,
+                data: Bytes::from_static(b"hello")
+            })
+        );
+    }
+
+    #[test]
+    fn text_nobody_will_take_a_session_for_ends_the_link() {
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+        frame_tx.send(sabm_frame()).unwrap();
+        assert!(lt.process_one());
+        port_rx.try_recv().expect("UA for the SABM");
+
+        frame_tx.send(i_frame(0, b"hello")).unwrap();
+        assert!(lt.process_one());
+        assert_eq!(
+            controls(&port_rx),
+            vec![ControlField::U {
+                kind: UnnumberedKind::Disc,
+                poll_final: PollFinal::Poll(Poll::Poll),
+            }],
+            "nobody listening for the text is the link ending"
+        );
     }
 
     #[test]

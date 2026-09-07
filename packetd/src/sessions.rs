@@ -1110,6 +1110,33 @@ mod tests {
         }
     }
 
+    /// The caller's first text frame, which is what makes its session.
+    fn first_text(dst: &str, src: &str, modulus: Modulus) -> Vec<u8> {
+        protocol::ax25::Frame::command_i(
+            id(dst),
+            id(src),
+            Seq::zero(modulus),
+            Seq::zero(modulus),
+            Poll::NoPoll,
+            Pid::NoLayer3,
+            b"hello",
+        )
+        .encode()
+    }
+
+    /// Read the caller's first text off an accepted circuit.
+    async fn read_hello(circuit: &mut tonic::Streaming<usession::FromEngine>) {
+        let hello = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("the caller's text should arrive")
+            .unwrap()
+            .expect("data");
+        assert_eq!(
+            hello.message,
+            Some(usession::from_engine::Message::Data(b"hello".to_vec()))
+        );
+    }
+
     fn sabm() -> Vec<u8> {
         protocol::ax25::Frame::command_u(id("NJ7P"), id("N7LEM"), UnnumberedKind::Sabm, Poll::Poll)
             .encode()
@@ -1161,7 +1188,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_call_to_a_registered_callsign_is_accepted_and_carries_data() {
+    async fn a_call_to_a_registered_callsign_is_accepted_and_moves_data() {
         let engine = engine().await;
         let mut client = client(&engine).await;
 
@@ -1187,6 +1214,9 @@ mod tests {
             )
         });
         assert_eq!(ua.dst_id(), &id("N7LEM"), "the UA answers the caller");
+        engine
+            .switch
+            .route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
 
         let (to_engine, from_client) = tokio::sync::mpsc::channel(4);
         to_engine
@@ -1239,11 +1269,14 @@ mod tests {
         });
         assert_eq!(i.info().as_ref(), b"HELLO OM");
 
-        // The caller answers, and it reaches the application.
+        // The caller's first text is what made the session, and is
+        // read first; then the caller answers, and it reaches the
+        // application.
+        read_hello(&mut circuit).await;
         let reply = protocol::ax25::Frame::command_i(
             id("NJ7P"),
             id("N7LEM"),
-            Seq::zero(Modulus::Mod8),
+            Seq::new(1, Modulus::Mod8).unwrap(),
             Seq::zero(Modulus::Mod8),
             Poll::NoPoll,
             Pid::NoLayer3,
@@ -1287,6 +1320,9 @@ mod tests {
                 }
             )
         });
+        engine
+            .switch
+            .route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
 
         let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
         to_engine
@@ -1318,6 +1354,7 @@ mod tests {
             "expected Established, got {:?}",
             first.message
         );
+        read_hello(&mut circuit).await;
         (to_engine, circuit)
     }
 
@@ -1539,6 +1576,20 @@ mod tests {
             "a SABME is answered UA, not refused"
         );
 
+        // The caller's first I-frame has a two-byte control field.  It
+        // must be read as such: the link knows its modulus.  It is
+        // also what makes the session, so it comes before the accept.
+        let i = protocol::ax25::Frame::command_i(
+            id("NJ7P"),
+            id("N7LEM"),
+            Seq::zero(Modulus::Mod128),
+            Seq::zero(Modulus::Mod128),
+            Poll::NoPoll,
+            Pid::NoLayer3,
+            b"HI THERE",
+        );
+        engine.switch.route_frame(VHF, &i.encode());
+
         let (to_engine, from_client) = tokio::sync::mpsc::channel(4);
         to_engine
             .send(Inbound {
@@ -1570,18 +1621,6 @@ mod tests {
             first.message
         );
 
-        // The caller's first I-frame has a two-byte control field.  It
-        // must be read as such: the link knows its modulus.
-        let i = protocol::ax25::Frame::command_i(
-            id("NJ7P"),
-            id("N7LEM"),
-            Seq::zero(Modulus::Mod128),
-            Seq::zero(Modulus::Mod128),
-            Poll::NoPoll,
-            Pid::NoLayer3,
-            b"HI THERE",
-        );
-        engine.switch.route_frame(VHF, &i.encode());
         let next = tokio::time::timeout(Duration::from_secs(5), circuit.message())
             .await
             .expect("the data should arrive")
@@ -1743,6 +1782,9 @@ mod tests {
             )
         });
         assert_eq!(ua.src_id(), &id("RELAY"), "the UA is RELAY's");
+        engine
+            .switch
+            .route_frame(VHF, &first_text("RELAY", "N7LEM", Modulus::Mod8));
 
         let (_to_engine, from_client) = tokio::sync::mpsc::channel(1);
         _to_engine
@@ -1975,8 +2017,9 @@ mod tests {
         // race; this spec is about a call that comes after.
         tokio::time::sleep(Duration::from_millis(100)).await;
 
-        // Now a call comes.  Nobody is accepting, so it waits in the
-        // backlog; the accept that was given up must not take it.
+        // Now a call comes and speaks.  Nobody is accepting, so it
+        // waits in the backlog; the accept that was given up must not
+        // take it.
         engine.switch.route_frame(VHF, &sabm());
         wait_for(&engine.wire, |f| {
             matches!(
@@ -1987,6 +2030,9 @@ mod tests {
                 }
             )
         });
+        engine
+            .switch
+            .route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
         tokio::time::sleep(Duration::from_millis(200)).await;
         let status = client.status(StatusRequest {}).await.unwrap().into_inner();
         assert_eq!(status.listeners.len(), 1);
