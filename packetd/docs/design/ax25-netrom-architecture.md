@@ -905,6 +905,9 @@ on the same port at 230/256 of itself.  `route(frame)` is `Local`,
 frame's origin becomes a destination with no routes so what it says
 later has a home.  `lock(via, quality)` is a configured route:
 neighbour and destination locked, never aged, derated, or replaced.
+`advertise(callsign, alias, quality)` is an application of the node's
+own: advertised as reached through the node at that quality, local to
+`route`, and never learned about from NODES; `withdraw` takes it back.
 
 #### `netrom::transport`
 

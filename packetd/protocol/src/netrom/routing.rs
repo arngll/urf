@@ -20,6 +20,11 @@
 //! a withdrawal.  The logic of withdrawal, eviction, locks and derating
 //! is ubpq's.
 //!
+//! A node's applications are callsigns it answers to itself: each is
+//! advertised as a destination reached through the node, at the
+//! quality the node chose for it (255 is how LinBPQ says "mine"),
+//! and a frame for one is for this node.
+//!
 //! The table is sans-IO and generic over the daemon's port key, `P`:
 //! it needs to tell one port from another, and nothing more.
 
@@ -414,6 +419,9 @@ pub struct Table<P> {
     params: Params,
     neighbors: BTreeMap<Via<P>, Neighbor<P>>,
     destinations: BTreeMap<station::Id, Destination<P>>,
+    /// Callsigns this node answers to itself, with their aliases and
+    /// the quality each is advertised at.
+    applications: BTreeMap<station::Id, (Alias, Quality)>,
 }
 
 impl<P: Copy + Ord + fmt::Debug> Table<P> {
@@ -422,7 +430,27 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             params,
             neighbors: BTreeMap::new(),
             destinations: BTreeMap::new(),
+            applications: BTreeMap::new(),
         }
+    }
+
+    /// A callsign this node answers to itself, advertised as reached
+    /// through the node at `quality`.  The node's own callsign needs
+    /// no saying.
+    pub fn advertise(&mut self, callsign: station::Id, alias: Alias, quality: Quality) {
+        if callsign != self.params.node {
+            self.applications.insert(callsign, (alias, quality));
+        }
+    }
+
+    /// No longer answered to.
+    pub fn withdraw(&mut self, callsign: station::Id) {
+        self.applications.remove(&callsign);
+    }
+
+    /// Whether a frame for `callsign` is for this node.
+    pub fn is_local(&self, callsign: station::Id) -> bool {
+        callsign == self.params.node || self.applications.contains_key(&callsign)
     }
 
     pub fn params(&self) -> &Params {
@@ -524,6 +552,11 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         }
 
         for entry in &nodes.entries {
+            if self.applications.contains_key(&entry.destination) {
+                // Ours: what others say of the way to it is not a
+                // route we take.
+                continue;
+            }
             if entry.destination == node {
                 // The other end's entry for us says what it thinks of
                 // its link to us, when its next hop to us is us: taken
@@ -606,10 +639,19 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// minimum quality, a route on the same port worth 230/256 of
     /// itself so the far side prefers another way round.
     pub fn nodes_for(&self, port: P, paclen: usize) -> Vec<Vec<u8>> {
-        let entries = self
+        let applications = self
+            .applications
+            .iter()
+            .map(|(&destination, &(alias, quality))| NodesEntry {
+                destination,
+                alias,
+                best_neighbor: self.params.node,
+                quality: Some(quality),
+            });
+        let learned = self
             .destinations
             .values()
-            .filter(|d| d.id != self.params.node)
+            .filter(|d| !self.is_local(d.id))
             .filter_map(|d| {
                 let best = d.best()?;
                 if best.quality.get() < self.params.min_quality {
@@ -627,11 +669,10 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                     best_neighbor: best.via.id,
                     quality: Some(quality),
                 })
-            })
-            .collect();
+            });
         Nodes {
             alias: self.params.alias,
-            entries,
+            entries: applications.chain(learned).collect(),
         }
         .fragments(paclen)
     }
@@ -641,7 +682,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     pub fn route(&mut self, frame: Frame) -> Routed<P> {
         let origin = frame.network.origin().id();
         let destination = frame.network.destination().id();
-        if origin != self.params.node {
+        if !self.is_local(origin) {
             reach(
                 &mut self.destinations,
                 origin,
@@ -649,7 +690,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                 self.params.max_destinations,
             );
         }
-        if destination == self.params.node {
+        if self.is_local(destination) {
             return Routed::Local(frame);
         }
         let Some(frame) = frame.forwarded() else {
@@ -1438,6 +1479,56 @@ mod tests {
         let mut t = table();
         t.lock(via("NJ7P", 1), q(255));
         assert_eq!(parse_all(&t.nodes_for(2, 236)), vec![]);
+    }
+
+    #[test]
+    fn an_application_is_advertised_through_the_node_at_its_quality_and_is_local() {
+        let mut t = table();
+        t.advertise(id("NJ7P-2"), alias("BBS"), Quality::MAX);
+        t.advertise(id("NJ7P"), alias("SELF"), Quality::MAX);
+        assert!(t.is_local(id("NJ7P-2")));
+        assert!(t.is_local(id("NJ7P")));
+        assert!(!t.is_local(id("W1AW")));
+        assert_eq!(
+            parse_all(&t.nodes_for(1, 236)),
+            vec![NodesEntry {
+                destination: id("NJ7P-2"),
+                alias: alias("BBS"),
+                best_neighbor: id("NJ7P"),
+                quality: Some(Quality::MAX),
+            }],
+            "the node itself is never an entry"
+        );
+        // A frame for the application is for us, and a frame from it
+        // makes no destination.
+        assert!(matches!(
+            t.route(frame("W1AW", "NJ7P-2", 7)),
+            Routed::Local(_)
+        ));
+        t.route(frame("NJ7P-2", "W1AW", 7));
+        assert!(t.find("NJ7P-2").is_none());
+        // What a neighbour says of the way to our application is not
+        // taken.
+        t.heard_nodes(
+            via("VK2RZA", 1),
+            PORT,
+            &nodes(vec![entry("NJ7P-2", "K1A", 200)]),
+        );
+        assert!(t.find("NJ7P-2").is_none());
+        // Applications come first, before what was learned.
+        t.heard_nodes(
+            via("VK2RZA", 1),
+            PORT,
+            &nodes(vec![entry("W1AW", "W1AW", 200)]),
+        );
+        let advertised: Vec<_> = parse_all(&t.nodes_for(2, 236))
+            .into_iter()
+            .map(|e| e.destination)
+            .collect();
+        assert_eq!(advertised, vec![id("NJ7P-2"), id("VK2RZA"), id("W1AW")]);
+        t.withdraw(id("NJ7P-2"));
+        assert!(!t.is_local(id("NJ7P-2")));
+        assert_eq!(parse_all(&t.nodes_for(1, 236)).len(), 2);
     }
 
     #[test]
