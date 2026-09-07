@@ -1594,6 +1594,45 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "ukza-7fy.9.5: the circuits table forgets a circuit only when its stream ends normally"]
+    async fn a_circuit_whose_client_went_away_is_no_longer_reported() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let (to_engine, circuit) = accepted_circuit(&engine, &mut client).await;
+        let status = client.status(StatusRequest {}).await.unwrap().into_inner();
+        assert_eq!(status.circuits.len(), 1, "the circuit is up");
+
+        // The client goes away without a word: both halves of the RPC
+        // are dropped.
+        drop(to_engine);
+        drop(circuit);
+
+        // The engine ends the link, and forgets the circuit.
+        wait_for(&engine.wire, |f| {
+            matches!(
+                f.control(),
+                ControlField::U {
+                    kind: UnnumberedKind::Disc,
+                    ..
+                }
+            )
+        });
+        let forgotten = async {
+            loop {
+                let status = client.status(StatusRequest {}).await.unwrap().into_inner();
+                if status.circuits.is_empty() {
+                    return status;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let status = tokio::time::timeout(Duration::from_secs(5), forgotten)
+            .await
+            .expect("a circuit whose client is gone should leave Status");
+        assert_eq!(status.circuits.len(), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn an_accept_that_is_given_up_leaves_the_next_call_for_the_next_accept() {
         let engine = engine().await;
         let mut client = client(&engine).await;
