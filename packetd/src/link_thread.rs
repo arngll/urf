@@ -47,7 +47,10 @@ pub(crate) struct LinkThread {
     timers: BTreeMap<(Instant, u64), TimerId>,
     /// Monotonic counter for timer insertion order.
     timer_seq: u64,
-    /// Last time user data was received (kill timer tracking).
+    /// When the link was last in use: data delivered to the session,
+    /// or data the session wrote taken into the transmit window.  The
+    /// kill timer reaps a link idle in both directions for
+    /// `kill_timeout`.
     last_data: Option<Instant>,
     /// Kill timer duration (0 = disabled).
     kill_timeout: Duration,
@@ -375,6 +378,8 @@ impl LinkThread {
         self.handle_event(Event::DataRequest(pid, data.clone()));
         if self.offer_refused {
             self.held = Some((pid, data));
+        } else {
+            self.last_data = Some(Instant::now());
         }
     }
 
@@ -1683,15 +1688,16 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.11: only data delivered to the session counts as activity"]
     fn a_link_whose_session_only_writes_is_not_reaped() {
         let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
         assert_eq!(session.try_recv(), Some(Received::Connected));
         let kill = test_link_params().kill_timeout;
-        let connected_at = Instant::now();
 
-        // Nothing arrives; the session writes, and the peer takes it.
-        // That is activity: the link is in use.
+        // The connection is long past: nothing has arrived since.
+        lt.last_data = Some(Instant::now() - kill);
+
+        // The session writes, and the peer takes it.  That is
+        // activity: the link is in use.
         session
             .send(Pid::NoLayer3, Bytes::from_static(b"x"))
             .unwrap();
@@ -1709,9 +1715,7 @@ mod tests {
         assert!(lt.process_one());
         let written_at = Instant::now();
 
-        // Past the kill timeout from the connection, but not from the
-        // write: the link stays.
-        lt.reap_if_idle_at(connected_at + kill + Duration::from_secs(1));
+        lt.reap_if_idle_at(written_at + Duration::from_secs(1));
         assert_eq!(controls(&port_rx), vec![], "a link in use is not reaped");
 
         // Past the kill timeout from the write: the link is reaped.
