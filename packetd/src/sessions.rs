@@ -1732,6 +1732,55 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "ukza-7fy.9.10: a wire port that is not a number is dropped or truncated, not refused"]
+    async fn a_listen_on_a_port_that_is_not_a_number_is_refused() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        for (bad, message) in [
+            (0u32, "0 is not a port number (1-65535)"),
+            (65537, "65537 is not a port number (1-65535)"),
+        ] {
+            let mut request = ax25_listen("NJ7P");
+            if let Some(usession::listen_request::Listen::Ax25(ref mut ax25)) = request.listen {
+                ax25.ports = vec![bad];
+            }
+            let status = client.listen(request).await.unwrap_err();
+            assert_eq!(status.code(), tonic::Code::InvalidArgument);
+            assert_eq!(status.message(), message);
+        }
+        let status = client.status(StatusRequest {}).await.unwrap().into_inner();
+        assert!(status.listeners.is_empty(), "nothing was registered");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "ukza-7fy.9.10: a wire port that is not a number is reported as a port that is not offered"]
+    async fn a_call_on_a_port_that_is_not_a_number_is_refused() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
+        to_engine
+            .send(usession::Outbound {
+                message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
+                    endpoint: Some(usession::endpoint::Endpoint::Ax25(usession::Ax25Endpoint {
+                        dst: Some(wire_station(&id("W1AW"))),
+                        src: Some(wire_station(&id("NJ7P"))),
+                        via: vec![],
+                        port: Some(0),
+                    })),
+                })),
+            })
+            .await
+            .unwrap();
+        let status = client
+            .connect(tokio_stream::wrappers::ReceiverStream::new(from_client))
+            .await
+            .unwrap_err();
+        assert_eq!(status.code(), tonic::Code::InvalidArgument);
+        assert_eq!(status.message(), "0 is not a port number (1-65535)");
+        assert!(engine.wire.try_recv().is_err(), "nothing goes out");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_circuit_whose_client_went_away_is_no_longer_reported() {
         let engine = engine().await;
         let mut client = client(&engine).await;

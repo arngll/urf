@@ -1229,6 +1229,69 @@ port "vhf" {
     // --- Error: duplicate port names ---
 
     #[test]
+    #[ignore = "ukza-7fy.9.10: ports are numbered by the order of their names, not by the operator"]
+    fn error_port_without_number() {
+        let err = Config::parse(MINIMAL_CONFIG).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "missing required field 'number' in node 'port \"vhf\"'"
+        );
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.10: ports are numbered by the order of their names, not by the operator"]
+    fn error_port_number_zero() {
+        let config = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}
+
+port "vhf" {
+    number 0
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+"#;
+        let err = Config::parse(config).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "value 0 for 'number' in node 'port \"vhf\"' out of range (1..=65535)"
+        );
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.10: ports are numbered by the order of their names, not by the operator"]
+    fn error_duplicate_port_number() {
+        let config = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}
+
+port "vhf" {
+    number 1
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+
+port "uhf" {
+    number 1
+    channel "70cm"
+    modulation "G3RUH9600"
+    framing "HDLC"
+}
+"#;
+        let err = Config::parse(config).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid value \"1\" for 'number' in node 'port \"uhf\"': already port \"vhf\""
+        );
+    }
+
+    #[test]
     fn error_duplicate_port_name() {
         let input = r#"
 node {
