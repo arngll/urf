@@ -87,6 +87,7 @@ ukza/
 │   ├── metrics.rs         # OpenTelemetry OTLP counters
 │   └── bin/
 │       ├── ether.rs       # A modem with no radio in it (tests, interop)
+│       ├── axudp.rs       # A frame transport over UDP, shaped like a modem
 │       └── call.rs        # Place a call through a node's session interface
 ├── proto/
 │   └── modem.proto        # Copied from timberwolf
@@ -1206,7 +1207,12 @@ binaries stand in for hardware: `ether`, a modem with no radio in it
 (every frame transmitted on a channel reaches everyone listening on
 it, at once and without loss), and `call`, a client of the session
 interface that dials a node.  usrv's interop tests run ukza against
-both.
+both.  A third, `axudp`, is a modem whose radio is the Internet: each
+channel is one UDP peer, and a frame goes to it as LinBPQ and
+ax25ipd send one, its bytes then a CRC-16/X.25 trailer, low byte
+first, checked and stripped on receipt so ukza sees what was on the
+air; AX.25 and ARNGLL bytes go through alike, which is what ARNGLL
+over UDP means, neither specification defining an encapsulation.
 
 ### Out of Scope
 

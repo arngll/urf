@@ -2137,6 +2137,7 @@ dependencies = [
  "async-stream",
  "bytes",
  "clap",
+ "crc",
  "crossbeam-channel",
  "h2",
  "kdl",
