@@ -264,6 +264,63 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "ukza-7fy.9.2: send reports a full channel as delivered"]
+    fn a_full_channel_is_not_reported_as_delivered() {
+        let (attachment, _session) = attach();
+        for _ in 0..UP_CAPACITY {
+            assert!(attachment.send(Received::Data {
+                pid: Pid::NoLayer3,
+                data: Bytes::from_static(b"x"),
+            }));
+        }
+        assert!(
+            !attachment.send(Received::Data {
+                pid: Pid::NoLayer3,
+                data: Bytes::from_static(b"y"),
+            }),
+            "a message the session cannot take is not delivered, and the link must know"
+        );
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.2: Closed waits on a full channel"]
+    fn closed_reaches_a_session_that_has_stopped_reading_without_waiting() {
+        let (attachment, mut session) = attach();
+        for _ in 0..UP_CAPACITY {
+            assert!(attachment.has_room());
+            assert!(attachment.send(Received::Data {
+                pid: Pid::NoLayer3,
+                data: Bytes::from_static(b"x"),
+            }));
+        }
+        assert!(!attachment.has_room());
+
+        // The link is going down and the session has not read a thing.
+        // Closed is the last thing the link says, and the link thread
+        // has timers to run: it may not wait for the session.
+        let telling = std::thread::spawn(move || attachment.send_closed(Closed::Normal));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(
+            telling.is_finished(),
+            "the link thread must not be held by a session that is not reading"
+        );
+
+        // Nor is Closed lost: it is there after the data, when the
+        // session does read.
+        for _ in 0..UP_CAPACITY {
+            assert_eq!(
+                session.try_recv(),
+                Some(Received::Data {
+                    pid: Pid::NoLayer3,
+                    data: Bytes::from_static(b"x"),
+                })
+            );
+        }
+        assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
+        assert_eq!(session.try_recv(), None);
+    }
+
+    #[test]
     fn a_departed_session_is_reported_so_the_link_can_end() {
         let (attachment, session) = attach();
         drop(session);

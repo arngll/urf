@@ -1589,6 +1589,60 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "ukza-7fy.9.2: the link thread waits on a stalled session to deliver Closed"]
+    fn a_peer_that_hangs_up_on_a_stalled_session_still_ends_the_link() {
+        let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
+
+        // The session reads nothing.  Connected is in its channel; the
+        // peer's frames fill the rest, and the last one stays in the
+        // receive window.
+        for ns in 0..8u8 {
+            frame_tx.send(i_frame(ns, &[b'0' + ns])).unwrap();
+            assert!(lt.process_one());
+        }
+
+        // The peer hangs up.  The link must come down and the thread
+        // must be free to finish, whatever the session is doing.
+        frame_tx
+            .send(Frame::command_u(
+                test_id("NJ7P"),
+                test_id("N7LEM"),
+                UnnumberedKind::Disc,
+                Poll::Poll,
+            ))
+            .unwrap();
+        let hanging_up = std::thread::spawn(move || {
+            assert!(lt.process_one());
+            lt
+        });
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(
+            hanging_up.is_finished(),
+            "the link thread must not be held by a session that is not reading"
+        );
+        let lt = hanging_up.join().unwrap();
+        assert!(
+            lt.finished(),
+            "the link is down and the session has been told"
+        );
+
+        // When the session does read, it gets everything the link took
+        // for it, in order, and then Closed.
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+        for n in 0..7u8 {
+            assert_eq!(
+                session.try_recv(),
+                Some(Received::Data {
+                    pid: Pid::NoLayer3,
+                    data: Bytes::copy_from_slice(&[b'0' + n]),
+                })
+            );
+        }
+        assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
+        assert_eq!(session.try_recv(), None);
+    }
+
+    #[test]
     fn data_the_link_cannot_take_yet_is_held_rather_than_dropped() {
         let (mut lt, _frame_tx, port_rx, session) = connected_with_session();
 
