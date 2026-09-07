@@ -12,6 +12,7 @@
 use std::collections::BTreeSet;
 
 use bytes::Bytes;
+use protocol::ax25::Pid;
 use protocol::hamaddr::HamAddr;
 use protocol::station;
 
@@ -25,6 +26,8 @@ pub(crate) enum Addressing {
         src: station::Id,
         dst: station::Id,
         via: Vec<station::Id>,
+        /// The protocol identifier: what the payload is.
+        pid: Pid,
     },
     Arngll {
         src: HamAddr,
@@ -93,6 +96,7 @@ mod tests {
                 src: id("N7LEM"),
                 dst: id("APRS"),
                 via: vec![id("WIDE1-1")],
+                pid: Pid::NoLayer3,
             },
             payload: Bytes::from_static(b"hi"),
             at_unix_ms: 0,

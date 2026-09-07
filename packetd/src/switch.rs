@@ -561,6 +561,9 @@ impl Handle {
         let Ok(parsed) = frame.clone().into_frame(Modulus::Mod8) else {
             return;
         };
+        let Some(pid) = parsed.pid() else {
+            return;
+        };
         self.datagrams.publish(
             &crate::datagram::Datagram {
                 port: port_id,
@@ -568,6 +571,7 @@ impl Handle {
                     src: *frame.src_id(),
                     dst: *frame.dst_id(),
                     via: parsed.digipeaters(),
+                    pid,
                 },
                 payload: parsed.info().clone(),
                 at_unix_ms: crate::now_unix_ms(),

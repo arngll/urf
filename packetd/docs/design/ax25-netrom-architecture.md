@@ -2062,11 +2062,13 @@ data frame for one of the port's HAM-64 addresses, is published to
 the subscribers the session server made through `RecvMsg`, filtered
 by protocol and port, without waiting: a subscriber that has fallen
 behind loses the datagram, as a receiver not listening loses a frame
-on the air, and the loss is counted.  `SendMsg` builds a UI frame
-(PID 0xF0) or an ARNGLL data frame from an address the named port
-answers to, and no other, and transmits it on that port.  A NODES
-broadcast heard is a UI frame like any other; its content is the
-NET/ROM router's to act on when there is one.
+on the air, and the loss is counted.  Each UI frame heard says its
+PID.  `SendMsg` builds a UI frame with the PID given (0xF0, no layer
+3, when none is) or an ARNGLL data frame from an address the named
+port answers to, and no other, and transmits it on that port.  A
+NODES broadcast heard is a UI frame like any other, PID 0xCF to
+NODES; its content is the NET/ROM router's to act on when there is
+one, and the router takes it by that PID and address.
 
 An ARNGLL data frame to one station asks for the MAC-level
 acknowledgment the specification defines, an Ack frame naming the

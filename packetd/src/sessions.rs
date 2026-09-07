@@ -397,11 +397,12 @@ fn ham_of(address: Option<&usession::HamAddress>, field: &str) -> Result<HamAddr
 /// A datagram heard, as the wire has it.
 fn wire_message(d: crate::datagram::Datagram) -> Message {
     let addressing = match d.addressing {
-        crate::datagram::Addressing::Ax25 { src, dst, via } => {
+        crate::datagram::Addressing::Ax25 { src, dst, via, pid } => {
             usession::message::Addressing::Ax25(usession::Ax25Datagram {
                 src: Some(wire_station(&src)),
                 dst: Some(wire_station(&dst)),
                 via: via.iter().map(wire_station).collect(),
+                pid: Some(u32::from(pid.to_byte())),
             })
         }
         crate::datagram::Addressing::Arngll { src, dst } => {
@@ -1185,7 +1186,14 @@ impl Sessions for Service {
                     .iter()
                     .map(|s| station_of(s, "via"))
                     .collect::<Result<Vec<_>, _>>()?;
-                protocol::ax25::Frame::ui(dst, src, &via, Pid::NoLayer3, &request.payload)
+                // Unset is no layer 3: text, APRS.
+                let pid = match ax25.pid {
+                    None => Pid::NoLayer3,
+                    Some(byte) => Pid::from_byte(u8::try_from(byte).map_err(|_| {
+                        Status::invalid_argument(format!("PID {byte} is not a byte"))
+                    })?),
+                };
+                protocol::ax25::Frame::ui(dst, src, &via, pid, &request.payload)
                     .encode()
                     .into()
             }
@@ -3450,13 +3458,14 @@ mod tests {
                     src: Some(wire_station(&id("N7LEM"))),
                     dst: Some(wire_station(&id("APRS"))),
                     via: vec![wire_station(&id("WIDE1-1"))],
+                    pid: Some(0xF0),
                 }
             ))
         );
         assert_eq!(message.payload, b"!4710.00N/12200.00W-".to_vec());
         assert!(message.at_unix_ms > 0);
 
-        // A NODES broadcast is a UI frame too.
+        // A NODES broadcast is a UI frame too, told apart by its PID.
         let nodes =
             protocol::ax25::Frame::ui(id("NODES"), id("N7LEM"), &[], Pid::NetRom, b"\xffMYNODE");
         engine.switch.route_frame(VHF, &nodes.encode());
@@ -3468,6 +3477,7 @@ mod tests {
                     src: Some(wire_station(&id("N7LEM"))),
                     dst: Some(wire_station(&id("NODES"))),
                     via: vec![],
+                    pid: Some(0xCF),
                 }
             ))
         );
@@ -3486,6 +3496,7 @@ mod tests {
                         src: Some(wire_station(&id("NJ7P"))),
                         dst: Some(wire_station(&id("CQ"))),
                         via: vec![wire_station(&id("WIDE1-1"))],
+                        pid: None,
                     },
                 )),
                 payload: b"hello".to_vec(),
@@ -3504,8 +3515,51 @@ mod tests {
                 &[id("WIDE1-1")],
                 Pid::NoLayer3,
                 b"hello"
-            )
+            ),
+            "unset is no layer 3"
         );
+
+        // The PID given goes on the frame.
+        client
+            .send_msg(SendMsgRequest {
+                port: 1,
+                addressing: Some(usession::send_msg_request::Addressing::Ax25(
+                    usession::Ax25Datagram {
+                        src: Some(wire_station(&id("NJ7P"))),
+                        dst: Some(wire_station(&id("NODES"))),
+                        via: vec![],
+                        pid: Some(0xCF),
+                    },
+                )),
+                payload: b"\xffMYNODE".to_vec(),
+            })
+            .await
+            .unwrap();
+        let raw = engine
+            .wire
+            .recv_timeout(Duration::from_secs(5))
+            .expect("a NODES frame on the wire");
+        assert_eq!(
+            protocol::ax25::Frame::parse(&raw).unwrap(),
+            protocol::ax25::Frame::ui(id("NODES"), id("NJ7P"), &[], Pid::NetRom, b"\xffMYNODE")
+        );
+        let not_a_byte = client
+            .send_msg(SendMsgRequest {
+                port: 1,
+                addressing: Some(usession::send_msg_request::Addressing::Ax25(
+                    usession::Ax25Datagram {
+                        src: Some(wire_station(&id("NJ7P"))),
+                        dst: Some(wire_station(&id("CQ"))),
+                        via: vec![],
+                        pid: Some(0x100),
+                    },
+                )),
+                payload: b"hello".to_vec(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(not_a_byte.code(), tonic::Code::InvalidArgument);
+        assert_eq!(not_a_byte.message(), "PID 256 is not a byte");
 
         let refused = client
             .send_msg(SendMsgRequest {
@@ -3515,6 +3569,7 @@ mod tests {
                         src: Some(wire_station(&id("K7ABC"))),
                         dst: Some(wire_station(&id("CQ"))),
                         via: vec![],
+                        pid: None,
                     },
                 )),
                 payload: b"hello".to_vec(),
@@ -3536,6 +3591,7 @@ mod tests {
                         src: Some(wire_station(&id("NJ7P"))),
                         dst: Some(wire_station(&id("CQ"))),
                         via: vec![],
+                        pid: None,
                     },
                 )),
                 payload: vec![],
@@ -3741,6 +3797,7 @@ mod tests {
                         src: Some(wire_station(&id("NJ7P"))),
                         dst: Some(wire_station(&id("CQ"))),
                         via: vec![],
+                        pid: None,
                     },
                 )),
                 payload: b"hello".to_vec(),

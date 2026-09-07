@@ -807,12 +807,13 @@ impl Router {
         }
     }
 
-    /// A NODES broadcast heard.
+    /// A NODES broadcast heard: a NET/ROM UI frame to the NODES
+    /// address.
     fn on_datagram(&mut self, heard: Datagram) {
-        let Addressing::Ax25 { src, dst, .. } = heard.addressing else {
+        let Addressing::Ax25 { src, dst, pid, .. } = heard.addressing else {
             return;
         };
-        if dst != self.nodes_call {
+        if dst != self.nodes_call || pid != protocol::ax25::Pid::NetRom {
             return;
         }
         let Some(policy) = self.policy(heard.port) else {

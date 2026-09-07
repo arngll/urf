@@ -76,6 +76,11 @@ struct Args {
     #[arg(long)]
     port: Option<u32>,
 
+    /// The PID of an AX.25 datagram sent with --msg: 0xF0, no layer
+    /// 3, unless given.
+    #[arg(long)]
+    pid: Option<u8>,
+
     /// What to call over.
     #[arg(long, value_enum, default_value_t = Protocol::Ax25)]
     protocol: Protocol,
@@ -126,11 +131,12 @@ fn addressed(addressing: &usession::message::Addressing) -> String {
                 None => "?".into(),
             };
             let via: Vec<String> = ax25.via.iter().map(|v| name(&Some(v.clone()))).collect();
+            let pid = ax25.pid.map_or(String::new(), |p| format!(" pid {p:#04x}"));
             if via.is_empty() {
-                format!("AX.25 {} > {}", name(&ax25.src), name(&ax25.dst))
+                format!("AX.25 {} > {}{pid}", name(&ax25.src), name(&ax25.dst))
             } else {
                 format!(
-                    "AX.25 {} > {} via {}",
+                    "AX.25 {} > {} via {}{pid}",
                     name(&ax25.src),
                     name(&ax25.dst),
                     via.join(",")
@@ -168,6 +174,7 @@ async fn send_msg(
             src: Some(self::station(from)?),
             dst: Some(self::station(station)?),
             via: vec![],
+            pid: args.pid.map(u32::from),
         }),
         Protocol::Arngll => {
             usession::send_msg_request::Addressing::Arngll(usession::ArngllDatagram {
