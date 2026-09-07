@@ -1,0 +1,1062 @@
+// SPDX-License-Identifier: MIT
+
+//! INP3, the Internode Protocol (DB7KG): NET/ROM routing by measured
+//! time instead of guessed quality.
+//!
+//! Two neighbours with a link between them measure it: each sends an
+//! RTT message, a NET/ROM Information frame to `L3RTT` with a text
+//! block in it, and the other reflects it unchanged, so half the round
+//! trip is the link's transport time.  Until the first reflection comes
+//! back the interlink is only being established, and nothing else is
+//! sent on it.  Routes are then told in RIFs, I-frames whose first
+//! byte is 0xFF, each RIP naming a node, the hops to it and the target
+//! time in 10 ms, with optional fields (alias, IP address) that are
+//! kept as received for propagation.  A target time of 600 s is the
+//! horizon: such a route is negative, the node unreachable.
+//!
+//! The wire formats are LinBPQ's (BPQINP3.c), which is what the network
+//! runs: the RTT text is its 236-byte `_RTTMSG` with the four stamps
+//! right-aligned in ten columns, the RIF is `BuildRIF`, and an option's
+//! length byte counts itself.  The RTT message is an Information
+//! frame (opcode 0x05) with circuit 0/0, not the opcode 0x00 family
+//! TheNet uses.
+//!
+//! The probe machine is sans-IO with an injected clock: told the time,
+//! it says what to send and when the neighbour is lost.
+
+use std::fmt;
+use std::time::{Duration, Instant};
+
+use crate::station;
+
+use super::header::NodeAddress;
+use super::routing::Alias;
+
+// ---------------------------------------------------------------------------
+// Target time
+// ---------------------------------------------------------------------------
+
+/// A route's time to a node, in 10 ms, up to the horizon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TargetTime(u16);
+
+impl TargetTime {
+    /// 600 s: nothing slower is sent, and a route this slow is
+    /// negative.
+    pub const HORIZON: Self = Self(60_000);
+
+    /// A time in 10 ms units, no further than the horizon.
+    pub const fn new(ticks: u16) -> Self {
+        if ticks > 60_000 {
+            Self::HORIZON
+        } else {
+            Self(ticks)
+        }
+    }
+
+    /// From a duration, rounded to 10 ms, no further than the horizon.
+    pub fn from_duration(time: Duration) -> Self {
+        let ticks = time.as_millis() / 10;
+        Self::new(ticks.min(60_000) as u16)
+    }
+
+    pub const fn ticks(self) -> u16 {
+        self.0
+    }
+
+    /// At the horizon: the node is not reachable this way.
+    pub const fn is_negative(self) -> bool {
+        self.0 >= 60_000
+    }
+
+    /// This much slower, no further than the horizon.
+    pub fn plus(self, ticks: u16) -> Self {
+        Self::new(self.0.saturating_add(ticks))
+    }
+}
+
+impl fmt::Display for TargetTime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.is_negative() {
+            f.write_str("unreachable")
+        } else {
+            write!(f, "{}.{:02}s", self.0 / 100, self.0 % 100)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// RIF and RIP
+// ---------------------------------------------------------------------------
+
+/// The first byte of a RIF.
+pub const RIF_SIGNATURE: u8 = 0xFF;
+
+/// What a RIP says of a node besides the way to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RipOption {
+    /// Type 0x00: the node's alias.
+    Alias(Alias),
+    /// Type 0x01: the node's IP address and the mask of its network.
+    Ip { address: [u8; 4], mask: u8 },
+    /// A type this node does not know, kept as received.
+    Other { kind: u8, data: Vec<u8> },
+}
+
+impl RipOption {
+    const ALIAS: u8 = 0x00;
+    const IP: u8 = 0x01;
+
+    fn parse(kind: u8, data: &[u8]) -> Self {
+        match kind {
+            Self::ALIAS if !data.is_empty() && data.len() <= 6 => {
+                let mut alias = [b' '; 6];
+                alias[..data.len()].copy_from_slice(data);
+                Self::Alias(Alias::from(alias))
+            }
+            Self::IP if data.len() == 5 => Self::Ip {
+                address: data[..4].try_into().unwrap(),
+                mask: data[4],
+            },
+            _ => Self::Other {
+                kind,
+                data: data.to_vec(),
+            },
+        }
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        let (kind, data): (u8, Vec<u8>) = match self {
+            Self::Alias(alias) => (Self::ALIAS, alias.to_string().into_bytes()),
+            Self::Ip { address, mask } => {
+                let mut data = address.to_vec();
+                data.push(*mask);
+                (Self::IP, data)
+            }
+            Self::Other { kind, data } => (*kind, data.clone()),
+        };
+        // The length counts itself and the type.
+        out.push((data.len() + 2) as u8);
+        out.push(kind);
+        out.extend_from_slice(&data);
+    }
+}
+
+/// A routing information packet: one node and the way to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rip {
+    pub node: station::Id,
+    /// Routers between the sender and the node; 1 for the sender's
+    /// own entry.
+    pub hops: u8,
+    pub time: TargetTime,
+    pub options: Vec<RipOption>,
+}
+
+impl Rip {
+    /// How many bytes it takes in a RIF.
+    pub fn encoded_len(&self) -> usize {
+        7 + 1
+            + 2
+            + self
+                .options
+                .iter()
+                .map(|o| match o {
+                    RipOption::Alias(alias) => 2 + alias.to_string().len(),
+                    RipOption::Ip { .. } => 2 + 5,
+                    RipOption::Other { data, .. } => 2 + data.len(),
+                })
+                .sum::<usize>()
+            + 1
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&NodeAddress::from(self.node).encode());
+        out.push(self.hops);
+        out.extend_from_slice(&self.time.ticks().to_be_bytes());
+        for option in &self.options {
+            option.encode(out);
+        }
+        out.push(0x00);
+    }
+
+    /// The alias among the options, if one.
+    pub fn alias(&self) -> Option<Alias> {
+        self.options.iter().find_map(|o| match o {
+            RipOption::Alias(alias) => Some(*alias),
+            _ => None,
+        })
+    }
+}
+
+/// A routing information frame: RIPs, whole, in one I-frame.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Rif {
+    pub rips: Vec<Rip>,
+}
+
+/// Why bytes are not a RIF.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    /// The first byte is not 0xFF.
+    NotRif(u8),
+    /// A RIP that stops short, at this offset.
+    Truncated(usize),
+    /// A callsign that is not one, at this offset.
+    Callsign(usize),
+    /// An option whose length is less than two or past the end, at
+    /// this offset.
+    Option(usize),
+    /// Not an RTT message.
+    NotRtt,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotRif(b) => write!(f, "not a RIF: first byte 0x{b:02X}"),
+            Self::Truncated(at) => write!(f, "RIF cut short at byte {at}"),
+            Self::Callsign(at) => write!(f, "RIF callsign at byte {at} is not one"),
+            Self::Option(at) => write!(f, "RIF option at byte {at} has a bad length"),
+            Self::NotRtt => f.write_str("not an RTT message"),
+        }
+    }
+}
+
+impl Rif {
+    /// An I-frame's information field as a RIF.
+    pub fn parse(payload: &[u8]) -> Result<Self, Error> {
+        match payload.first() {
+            None => return Err(Error::Truncated(0)),
+            Some(&RIF_SIGNATURE) => {}
+            Some(&other) => return Err(Error::NotRif(other)),
+        }
+        let mut rips = Vec::new();
+        let mut at = 1;
+        while at < payload.len() {
+            if payload.len() - at < 10 {
+                return Err(Error::Truncated(at));
+            }
+            let node = NodeAddress::parse(payload[at..at + 7].try_into().unwrap())
+                .map_err(|_| Error::Callsign(at))?
+                .id();
+            let hops = payload[at + 7];
+            let time = TargetTime::new(u16::from_be_bytes([payload[at + 8], payload[at + 9]]));
+            at += 10;
+            let mut options = Vec::new();
+            loop {
+                let Some(&len) = payload.get(at) else {
+                    return Err(Error::Truncated(at));
+                };
+                if len == 0 {
+                    at += 1;
+                    break;
+                }
+                let len = usize::from(len);
+                if len < 2 || at + len > payload.len() {
+                    return Err(Error::Option(at));
+                }
+                options.push(RipOption::parse(
+                    payload[at + 1],
+                    &payload[at + 2..at + len],
+                ));
+                at += len;
+            }
+            rips.push(Rip {
+                node,
+                hops,
+                time,
+                options,
+            });
+        }
+        Ok(Self { rips })
+    }
+
+    /// The RIF as an I-frame's information field.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = vec![RIF_SIGNATURE];
+        for rip in &self.rips {
+            rip.encode(&mut out);
+        }
+        out
+    }
+
+    /// RIFs of at most `paclen` bytes each, RIPs whole; one RIP too
+    /// big for any frame is left out.
+    pub fn framed(rips: impl IntoIterator<Item = Rip>, paclen: usize) -> Vec<Self> {
+        let mut frames = Vec::new();
+        let mut current = Self::default();
+        let mut len = 1;
+        for rip in rips {
+            let need = rip.encoded_len();
+            if 1 + need > paclen {
+                continue;
+            }
+            if len + need > paclen {
+                frames.push(std::mem::take(&mut current));
+                len = 1;
+            }
+            len += need;
+            current.rips.push(rip);
+        }
+        if !current.rips.is_empty() {
+            frames.push(current);
+        }
+        frames
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The RTT message
+// ---------------------------------------------------------------------------
+
+/// The node an RTT message is addressed to.
+pub fn l3rtt() -> station::Id {
+    station::Id::try_from("L3RTT").expect("a callsign")
+}
+
+/// The TTL an RTT message goes out with: one hop, and one back.
+pub const RTT_TTL: u8 = 2;
+
+/// The length of the text block.
+pub const RTT_LEN: usize = 236;
+
+const VERSION: &[u8; 12] = b"LEVEL3_V2.1 ";
+
+/// What an RTT message's flags say of the sender.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Flags {
+    /// `$N`: does INP.
+    pub inp: bool,
+    /// `$M`: the longest target time it takes, in seconds (LinBPQ).
+    pub max_rtt: Option<u32>,
+    /// `$H`: the most hops it takes (LinBPQ).
+    pub max_hops: Option<u8>,
+    /// `$I`: IP frames of these versions are accepted on the interlink.
+    pub ip: Option<String>,
+}
+
+impl Flags {
+    fn parse(text: &[u8]) -> Self {
+        let mut flags = Self::default();
+        for word in text
+            .split(|b| *b == b' ')
+            .filter(|w| w.first() == Some(&b'$'))
+        {
+            let (kind, rest) = (word[1], &word[2..]);
+            let rest = String::from_utf8_lossy(rest);
+            match kind {
+                b'N' => flags.inp = true,
+                b'M' => flags.max_rtt = rest.parse().ok(),
+                b'H' => flags.max_hops = rest.parse().ok(),
+                b'I' => flags.ip = Some(rest.into_owned()),
+                _ => {}
+            }
+        }
+        flags
+    }
+
+    fn encode(&self) -> String {
+        let mut words = Vec::new();
+        if let Some(max_rtt) = self.max_rtt {
+            words.push(format!("$M{max_rtt}"));
+        }
+        if self.inp {
+            words.push("$N".to_owned());
+        }
+        if let Some(max_hops) = self.max_hops {
+            words.push(format!("$H{max_hops}"));
+        }
+        if let Some(ip) = &self.ip {
+            words.push(format!("$I{ip}"));
+        }
+        words.join(" ")
+    }
+}
+
+/// An RTT message: what a node sends its neighbour to have reflected,
+/// and what a neighbour's says of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RttMessage {
+    /// The sender's clock when it was sent, in 10 ms.
+    pub sent: u32,
+    /// The sender's smoothed round trip to the neighbour, in 10 ms.
+    pub srtt: u32,
+    /// The sender's last measured round trip, in 10 ms.
+    pub last: u32,
+    /// Which message this is.
+    pub id: u32,
+    pub alias: Alias,
+    /// The sender's software, nine bytes.
+    pub software: [u8; 9],
+    pub flags: Flags,
+}
+
+impl RttMessage {
+    /// The text block, as LinBPQ lays it out.
+    pub fn encode(&self) -> [u8; RTT_LEN] {
+        let mut out = [b' '; RTT_LEN];
+        out[..6].copy_from_slice(b"L3RTT:");
+        let stamps = format!(
+            "{:>10} {:>10} {:>10} {:>10} ",
+            self.sent, self.srtt, self.last, self.id
+        );
+        out[7..51].copy_from_slice(&stamps.as_bytes()[..44]);
+        let alias = self.alias.to_string();
+        out[51..51 + alias.len().min(7)].copy_from_slice(&alias.as_bytes()[..alias.len().min(7)]);
+        out[58..70].copy_from_slice(VERSION);
+        out[70..79].copy_from_slice(&self.software);
+        let flags = self.flags.encode();
+        let n = flags.len().min(20);
+        out[79..79 + n].copy_from_slice(&flags.as_bytes()[..n]);
+        out
+    }
+
+    /// The text block off the wire.  The stamps are read as LinBPQ
+    /// reads them, by `sscanf`, so a stamp aligned either way is
+    /// taken.
+    pub fn parse(text: &[u8]) -> Result<Self, Error> {
+        if text.len() < 99 || &text[..6] != b"L3RTT:" {
+            return Err(Error::NotRtt);
+        }
+        if [text[6], text[17], text[28], text[39], text[50]] != [b' '; 5] {
+            return Err(Error::NotRtt);
+        }
+        let stamp = |from: usize| -> Result<u32, Error> {
+            std::str::from_utf8(&text[from..from + 10])
+                .map_err(|_| Error::NotRtt)?
+                .trim()
+                .parse()
+                .map_err(|_| Error::NotRtt)
+        };
+        let mut alias = [b' '; 6];
+        alias.copy_from_slice(&text[51..57]);
+        Ok(Self {
+            sent: stamp(7)?,
+            srtt: stamp(18)?,
+            last: stamp(29)?,
+            id: stamp(40)?,
+            alias: Alias::from(alias),
+            software: text[70..79].try_into().unwrap(),
+            flags: Flags::parse(&text[79..99]),
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The probe
+// ---------------------------------------------------------------------------
+
+/// How a neighbour is measured.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbeParams {
+    /// Between measurements.
+    pub interval: Duration,
+    /// How long a reflection is waited for.
+    pub timeout: Duration,
+    /// Unanswered messages in a row before the neighbour is lost.
+    pub retries: u8,
+    /// A round trip longer than this is not believed.
+    pub max_rtt: Duration,
+    /// What our messages say of us.
+    pub alias: Alias,
+    pub software: [u8; 9],
+    pub flags: Flags,
+}
+
+/// Where the interlink stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// No reflection yet: nothing else goes on the link.
+    Establishing,
+    /// Measured: routes may be exchanged.
+    Established,
+    /// Unanswered too long: the neighbour's routes are to be dropped,
+    /// and measuring starts again.
+    Lost,
+}
+
+/// What the probe wants done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// Send this to the neighbour, in an Information frame to L3RTT.
+    Send(RttMessage),
+    /// The neighbour is lost.
+    Lost,
+}
+
+/// What a reflection told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Measured {
+    /// The first: the interlink is established.
+    Established,
+    /// The transport time moved by more than 100 ms since routes were
+    /// last told of it, by this many 10 ms (LinBPQ's threshold).
+    Changed(i32),
+    /// Nothing worth telling.
+    Same,
+}
+
+/// The RTT measurement of one neighbour.
+#[derive(Debug, Clone)]
+pub struct Probe {
+    params: ProbeParams,
+    /// The epoch of the clock in our messages.
+    epoch: Instant,
+    phase: Phase,
+    srtt: Option<u32>,
+    last: u32,
+    /// Half the smoothed round trip, never 0: the transport time.
+    increment: u32,
+    /// The transport time routes were last told.
+    told: u32,
+    /// What the neighbour said its smoothed round trip to us is.
+    neighbour_srtt: Option<u32>,
+    neighbour: Option<About>,
+    next_id: u32,
+    /// The message out, unanswered.
+    waiting: Option<(u32, Instant)>,
+    retries_left: u8,
+    next_send: Instant,
+}
+
+/// What a neighbour's messages said of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct About {
+    pub alias: Alias,
+    pub software: [u8; 9],
+    pub flags: Flags,
+}
+
+impl Probe {
+    /// Measuring from `now`: the first message goes at once.
+    pub fn new(params: ProbeParams, now: Instant) -> Self {
+        Self {
+            params,
+            epoch: now,
+            phase: Phase::Establishing,
+            srtt: None,
+            last: 0,
+            increment: 0,
+            told: 0,
+            neighbour_srtt: None,
+            neighbour: None,
+            next_id: 1,
+            waiting: None,
+            retries_left: 0,
+            next_send: now,
+        }
+    }
+
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    /// The transport time to the neighbour, in 10 ms; 0 until measured.
+    pub fn transport_time(&self) -> u32 {
+        self.increment
+    }
+
+    /// The smoothed round trip, in 10 ms, once measured.
+    pub fn srtt(&self) -> Option<u32> {
+        self.srtt
+    }
+
+    pub fn neighbour_srtt(&self) -> Option<u32> {
+        self.neighbour_srtt
+    }
+
+    pub fn neighbour(&self) -> Option<&About> {
+        self.neighbour.as_ref()
+    }
+
+    /// When `tick` next has something to do.
+    pub fn next_deadline(&self) -> Instant {
+        match self.waiting {
+            Some((_, sent)) => sent + self.params.timeout,
+            None => self.next_send,
+        }
+    }
+
+    fn ticks(&self, now: Instant) -> u32 {
+        (now.duration_since(self.epoch).as_millis() / 10) as u32
+    }
+
+    fn message(&mut self, now: Instant) -> RttMessage {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.waiting = Some((id, now));
+        RttMessage {
+            sent: self.ticks(now),
+            srtt: self.srtt.unwrap_or(0),
+            last: self.last,
+            id,
+            alias: self.params.alias,
+            software: self.params.software,
+            flags: self.params.flags.clone(),
+        }
+    }
+
+    /// Time has passed: a message to send, or the neighbour lost.
+    pub fn tick(&mut self, now: Instant) -> Vec<Action> {
+        let mut actions = Vec::new();
+        if let Some((_, sent)) = self.waiting {
+            if now < sent + self.params.timeout {
+                return actions;
+            }
+            // Unanswered.
+            if self.retries_left > 0 {
+                self.retries_left -= 1;
+                actions.push(Action::Send(self.message(now)));
+                return actions;
+            }
+            self.waiting = None;
+            if self.phase != Phase::Lost {
+                self.phase = Phase::Lost;
+                actions.push(Action::Lost);
+            }
+            self.srtt = None;
+            self.increment = 0;
+            self.told = 0;
+            self.next_send = now + self.params.interval;
+            return actions;
+        }
+        if now >= self.next_send {
+            self.retries_left = self.params.retries;
+            self.next_send = now + self.params.interval;
+            actions.push(Action::Send(self.message(now)));
+        }
+        actions
+    }
+
+    /// Our message came back.  The round trip is measured from the
+    /// stamp; one too long to believe, or not ours, is ignored.
+    pub fn reflected(&mut self, now: Instant, message: &RttMessage) -> Option<Measured> {
+        let (id, _) = self.waiting?;
+        if message.id != id {
+            return None;
+        }
+        self.waiting = None;
+        let rtt = self.ticks(now).saturating_sub(message.sent).max(1);
+        if u128::from(rtt) * 10 > self.params.max_rtt.as_millis() {
+            return None;
+        }
+        self.last = rtt;
+        let srtt = match self.srtt {
+            None => rtt,
+            Some(srtt) => (srtt * 80) / 100 + (rtt * 20) / 100,
+        };
+        self.srtt = Some(srtt);
+        self.increment = (srtt / 2).max(1);
+        if self.phase != Phase::Established {
+            self.phase = Phase::Established;
+            self.told = self.increment;
+            return Some(Measured::Established);
+        }
+        let change = self.increment as i32 - self.told as i32;
+        if change.abs() > 10 {
+            self.told = self.increment;
+            Some(Measured::Changed(change))
+        } else {
+            Some(Measured::Same)
+        }
+    }
+
+    /// The neighbour's message: what it says of itself is kept, and
+    /// the message is reflected as it came.
+    pub fn request(&mut self, message: &RttMessage) {
+        if message.srtt < 60_000 {
+            self.neighbour_srtt = Some(message.srtt);
+        }
+        self.neighbour = Some(About {
+            alias: message.alias,
+            software: message.software,
+            flags: message.flags.clone(),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(s: &str) -> station::Id {
+        station::Id::try_from(s).unwrap()
+    }
+
+    fn alias(s: &str) -> Alias {
+        Alias::new(s).unwrap()
+    }
+
+    // --- target time ---
+
+    #[test]
+    fn a_target_time_stops_at_the_horizon_and_says_so() {
+        assert_eq!(TargetTime::new(150).ticks(), 150);
+        assert_eq!(TargetTime::new(150).to_string(), "1.50s");
+        assert_eq!(TargetTime::new(60_001), TargetTime::HORIZON);
+        assert!(TargetTime::HORIZON.is_negative());
+        assert!(!TargetTime::new(59_999).is_negative());
+        assert_eq!(TargetTime::HORIZON.to_string(), "unreachable");
+        assert_eq!(
+            TargetTime::from_duration(Duration::from_millis(1234)).ticks(),
+            123
+        );
+        assert_eq!(
+            TargetTime::from_duration(Duration::from_secs(700)),
+            TargetTime::HORIZON
+        );
+        assert_eq!(TargetTime::new(59_990).plus(20), TargetTime::HORIZON);
+        assert_eq!(TargetTime::new(100).plus(7).ticks(), 107);
+    }
+
+    // --- RIF ---
+
+    /// BuildRIF: N7LEM, 1 hop, 150 (1.5 s), alias TEST.
+    fn linbpq_rip_bytes() -> Vec<u8> {
+        let mut bytes = vec![0xFF];
+        bytes.extend_from_slice(&NodeAddress::from(id("N7LEM")).encode());
+        bytes.push(1);
+        bytes.extend_from_slice(&[0x00, 0x96]);
+        bytes.extend_from_slice(&[6, 0x00]);
+        bytes.extend_from_slice(b"TEST");
+        bytes.push(0x00);
+        bytes
+    }
+
+    #[test]
+    fn a_rif_is_what_linbpq_builds_and_parses() {
+        let rif = Rif {
+            rips: vec![Rip {
+                node: id("N7LEM"),
+                hops: 1,
+                time: TargetTime::new(150),
+                options: vec![RipOption::Alias(alias("TEST"))],
+            }],
+        };
+        assert_eq!(rif.encode(), linbpq_rip_bytes());
+        assert_eq!(rif.encode().len(), 18);
+        assert_eq!(Rif::parse(&linbpq_rip_bytes()).unwrap(), rif);
+        assert_eq!(rif.rips[0].encoded_len(), 17);
+        assert_eq!(rif.rips[0].alias(), Some(alias("TEST")));
+
+        // No options: eleven bytes, EOP right after the time.
+        let bare = Rif {
+            rips: vec![Rip {
+                node: id("W1AW"),
+                hops: 3,
+                time: TargetTime::HORIZON,
+                options: vec![],
+            }],
+        };
+        let bytes = bare.encode();
+        assert_eq!(bytes.len(), 1 + 11);
+        assert_eq!(&bytes[8..12], &[3, 0xEA, 0x60, 0x00]);
+        assert_eq!(Rif::parse(&bytes).unwrap(), bare);
+        assert_eq!(bare.rips[0].alias(), None);
+    }
+
+    #[test]
+    fn options_roundtrip_and_an_unknown_one_is_kept_as_received() {
+        let rif = Rif {
+            rips: vec![Rip {
+                node: id("N7LEM"),
+                hops: 2,
+                time: TargetTime::new(300),
+                options: vec![
+                    RipOption::Alias(alias("NODEA")),
+                    RipOption::Ip {
+                        address: [44, 1, 2, 3],
+                        mask: 24,
+                    },
+                    RipOption::Other {
+                        kind: 0x10,
+                        data: vec![1, 2, 3, 4, 5, 6, 7, 8],
+                    },
+                ],
+            }],
+        };
+        let bytes = rif.encode();
+        // 1 + 10 + (2+5) + (2+5) + (2+8) + 1
+        assert_eq!(bytes.len(), 36);
+        assert_eq!(&bytes[11..18], &[7, 0x00, b'N', b'O', b'D', b'E', b'A']);
+        assert_eq!(&bytes[18..25], &[7, 0x01, 44, 1, 2, 3, 24]);
+        assert_eq!(&bytes[25..27], &[10, 0x10]);
+        assert_eq!(Rif::parse(&bytes).unwrap(), rif);
+        // An alias too long for one is kept as it came.
+        let mut long = vec![0xFF];
+        long.extend_from_slice(&NodeAddress::from(id("N7LEM")).encode());
+        long.extend_from_slice(&[1, 0, 10, 9, 0x00]);
+        long.extend_from_slice(b"TOOLONG");
+        long.push(0);
+        let parsed = Rif::parse(&long).unwrap();
+        assert_eq!(
+            parsed.rips[0].options,
+            vec![RipOption::Other {
+                kind: 0,
+                data: b"TOOLONG".to_vec()
+            }]
+        );
+        assert_eq!(parsed.encode(), long);
+    }
+
+    #[test]
+    fn a_rif_that_is_not_one_says_why() {
+        assert_eq!(Rif::parse(&[]), Err(Error::Truncated(0)));
+        assert_eq!(Rif::parse(&[0x00]), Err(Error::NotRif(0)));
+        assert_eq!(Rif::parse(&[0xFF, 1, 2, 3]), Err(Error::Truncated(1)));
+        let mut bad_call = vec![0xFF];
+        bad_call.extend_from_slice(&[0x01; 7]);
+        bad_call.extend_from_slice(&[1, 0, 10, 0]);
+        assert_eq!(Rif::parse(&bad_call), Err(Error::Callsign(1)));
+        let mut bad_option = linbpq_rip_bytes();
+        bad_option[11] = 1;
+        assert_eq!(Rif::parse(&bad_option), Err(Error::Option(11)));
+        let mut past_end = linbpq_rip_bytes();
+        past_end[11] = 40;
+        assert_eq!(Rif::parse(&past_end), Err(Error::Option(11)));
+        let mut no_eop = linbpq_rip_bytes();
+        no_eop.pop();
+        assert_eq!(Rif::parse(&no_eop), Err(Error::Truncated(17)));
+        assert_eq!(
+            Rif::parse(&[0xFF]).unwrap(),
+            Rif::default(),
+            "empty is a RIF"
+        );
+    }
+
+    #[test]
+    fn rips_are_framed_whole_within_paclen() {
+        let rip = |n: usize| Rip {
+            node: id(&format!("K{n}AA")),
+            hops: 1,
+            time: TargetTime::new(100),
+            options: vec![RipOption::Alias(alias("NODE"))],
+        };
+        // Each is 17 bytes; four fit in 70 with the signature (1 + 68).
+        let frames = Rif::framed((1..=9).map(rip), 70);
+        assert_eq!(
+            frames.iter().map(|f| f.rips.len()).collect::<Vec<_>>(),
+            vec![4, 4, 1]
+        );
+        assert!(frames.iter().all(|f| f.encode().len() <= 70));
+        // One too big for any frame is left out.
+        let frames = Rif::framed(vec![rip(1), rip(2)], 17);
+        assert!(frames.is_empty());
+        assert!(Rif::framed(vec![], 236).is_empty());
+    }
+
+    // --- RTT message ---
+
+    #[test]
+    fn an_rtt_message_is_linbpqs_236_bytes() {
+        let message = RttMessage {
+            sent: 12345,
+            srtt: 17,
+            last: 20,
+            id: 3,
+            alias: alias("NODEA"),
+            software: *b"UKZA0001 ",
+            flags: Flags {
+                inp: true,
+                max_rtt: Some(90),
+                max_hops: Some(4),
+                ip: None,
+            },
+        };
+        let bytes = message.encode();
+        assert_eq!(bytes.len(), RTT_LEN);
+        let mut expected = b"L3RTT:      12345         17         20          3 NODEA  LEVEL3_V2.1 UKZA0001 $M90 $N $H4".to_vec();
+        expected.resize(RTT_LEN, b' ');
+        assert_eq!(bytes.to_vec(), expected);
+        assert_eq!(RttMessage::parse(&bytes).unwrap(), message);
+    }
+
+    #[test]
+    fn an_rtt_message_from_a_left_aligned_sender_is_read_too() {
+        let mut text = format!(
+            "L3RTT: {:<10} {:<10} {:<10} {:<10} {:<7}{}{}{}",
+            100, 50, 40, 7, "RAZOR", "LEVEL3_V2.1 ", "BPQ32004 ", "$M90 $N $H4 $I4"
+        )
+        .into_bytes();
+        text.resize(RTT_LEN, b' ');
+        let message = RttMessage::parse(&text).unwrap();
+        assert_eq!(
+            (message.sent, message.srtt, message.last, message.id),
+            (100, 50, 40, 7)
+        );
+        assert_eq!(message.alias, alias("RAZOR"));
+        assert_eq!(&message.software, b"BPQ32004 ");
+        assert_eq!(
+            message.flags,
+            Flags {
+                inp: true,
+                max_rtt: Some(90),
+                max_hops: Some(4),
+                ip: Some("4".into()),
+            }
+        );
+        assert_eq!(RttMessage::parse(b"L3RTT: garbage"), Err(Error::NotRtt));
+        let mut wrong_space = text.clone();
+        wrong_space[17] = b'x';
+        assert_eq!(RttMessage::parse(&wrong_space), Err(Error::NotRtt));
+        assert_eq!(l3rtt(), id("L3RTT"));
+    }
+
+    // --- the probe ---
+
+    fn params() -> ProbeParams {
+        ProbeParams {
+            interval: Duration::from_secs(60),
+            timeout: Duration::from_secs(6),
+            retries: 2,
+            max_rtt: Duration::from_secs(60),
+            alias: alias("NJ7P"),
+            software: *b"UKZA0001 ",
+            flags: Flags {
+                inp: true,
+                max_rtt: Some(90),
+                max_hops: Some(4),
+                ip: None,
+            },
+        }
+    }
+
+    fn sent(actions: &[Action]) -> RttMessage {
+        match &actions[..] {
+            [Action::Send(m)] => m.clone(),
+            other => panic!("expected one Send, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_first_reflection_establishes_the_interlink_and_measures_it() {
+        let t0 = Instant::now();
+        let mut probe = Probe::new(params(), t0);
+        assert_eq!(probe.phase(), Phase::Establishing);
+        assert_eq!(probe.next_deadline(), t0);
+        let first = sent(&probe.tick(t0));
+        assert_eq!((first.sent, first.id, first.srtt), (0, 1, 0));
+        assert_eq!(first.alias, alias("NJ7P"));
+        assert_eq!(probe.tick(t0 + Duration::from_secs(1)), vec![], "waiting");
+        assert_eq!(probe.next_deadline(), t0 + Duration::from_secs(6));
+
+        // Reflected 300 ms later: RTT 30, SRTT 30, transport time 15.
+        let back = probe.reflected(t0 + Duration::from_millis(300), &first);
+        assert_eq!(back, Some(Measured::Established));
+        assert_eq!(probe.phase(), Phase::Established);
+        assert_eq!(probe.srtt(), Some(30));
+        assert_eq!(probe.transport_time(), 15);
+        assert_eq!(probe.next_deadline(), t0 + Duration::from_secs(60));
+
+        // The next goes at the interval, with what was measured.
+        assert_eq!(probe.tick(t0 + Duration::from_secs(59)), vec![]);
+        let second = sent(&probe.tick(t0 + Duration::from_secs(60)));
+        assert_eq!(
+            (second.sent, second.id, second.srtt, second.last),
+            (6000, 2, 30, 30)
+        );
+        // A reflection of the wrong message is not ours.
+        assert_eq!(probe.reflected(t0 + Duration::from_secs(61), &first), None);
+        // 500 ms: SRTT (30*80 + 50*20)/100 = 34, transport 17: no change worth telling.
+        assert_eq!(
+            probe.reflected(t0 + Duration::from_millis(60_500), &second),
+            Some(Measured::Same)
+        );
+        assert_eq!(probe.srtt(), Some(34));
+    }
+
+    #[test]
+    fn a_big_change_in_transport_time_is_told_once() {
+        let t0 = Instant::now();
+        let mut probe = Probe::new(params(), t0);
+        let m = sent(&probe.tick(t0));
+        probe.reflected(t0 + Duration::from_millis(200), &m);
+        assert_eq!(probe.transport_time(), 10);
+        let mut at = t0;
+        let mut changes = Vec::new();
+        for _ in 0..8 {
+            at += Duration::from_secs(60);
+            let m = sent(&probe.tick(at));
+            // Reflected 5 s later each time: SRTT climbs toward 500.
+            changes.push(probe.reflected(at + Duration::from_secs(5), &m));
+        }
+        assert!(matches!(changes[0], Some(Measured::Changed(c)) if c > 10));
+        assert!(
+            changes
+                .iter()
+                .filter(|c| matches!(c, Some(Measured::Changed(_))))
+                .count()
+                >= 2
+        );
+        assert!(probe.transport_time() > 100);
+    }
+
+    #[test]
+    fn unanswered_messages_are_sent_again_and_then_the_neighbour_is_lost() {
+        let t0 = Instant::now();
+        let mut probe = Probe::new(params(), t0);
+        let m1 = sent(&probe.tick(t0));
+        assert_eq!(m1.id, 1);
+        let m2 = sent(&probe.tick(t0 + Duration::from_secs(6)));
+        assert_eq!(m2.id, 2, "sent again");
+        let m3 = sent(&probe.tick(t0 + Duration::from_secs(12)));
+        assert_eq!(m3.id, 3);
+        assert_eq!(probe.tick(t0 + Duration::from_secs(18)), vec![Action::Lost]);
+        assert_eq!(probe.phase(), Phase::Lost);
+        assert_eq!(probe.transport_time(), 0);
+        assert_eq!(probe.next_deadline(), t0 + Duration::from_secs(78));
+        // Measuring starts again after the interval; a reflection then
+        // establishes the interlink anew.
+        assert_eq!(probe.tick(t0 + Duration::from_secs(30)), vec![]);
+        let m4 = sent(&probe.tick(t0 + Duration::from_secs(78)));
+        assert_eq!(
+            probe.reflected(t0 + Duration::from_millis(78_100), &m4),
+            Some(Measured::Established)
+        );
+        assert_eq!(probe.phase(), Phase::Established);
+    }
+
+    #[test]
+    fn a_round_trip_too_long_to_believe_is_ignored() {
+        let t0 = Instant::now();
+        let mut probe = Probe::new(params(), t0);
+        let m = sent(&probe.tick(t0));
+        assert_eq!(probe.reflected(t0 + Duration::from_secs(61), &m), None);
+        assert_eq!(probe.phase(), Phase::Establishing);
+        assert_eq!(probe.srtt(), None);
+    }
+
+    #[test]
+    fn a_neighbours_message_says_what_it_is_and_is_reflected() {
+        let t0 = Instant::now();
+        let mut probe = Probe::new(params(), t0);
+        let theirs = RttMessage {
+            sent: 999,
+            srtt: 45,
+            last: 50,
+            id: 9,
+            alias: alias("RAZOR"),
+            software: *b"BPQ32004 ",
+            flags: Flags {
+                inp: true,
+                max_rtt: Some(90),
+                max_hops: Some(4),
+                ip: None,
+            },
+        };
+        probe.request(&theirs);
+        assert_eq!(probe.neighbour_srtt(), Some(45));
+        assert_eq!(probe.neighbour().unwrap().alias, alias("RAZOR"));
+        assert!(probe.neighbour().unwrap().flags.inp);
+        // A smoothed round trip at the horizon is not believed.
+        probe.request(&RttMessage {
+            srtt: 60_000,
+            ..theirs
+        });
+        assert_eq!(probe.neighbour_srtt(), Some(45));
+        // Nothing of ours is affected.
+        assert_eq!(probe.phase(), Phase::Establishing);
+        assert_eq!(RTT_TTL, 2);
+    }
+}

@@ -13,7 +13,9 @@
 //! then name a protocol family and id, with no coordinating
 //! authority (LinBPQ's BPQNRR.c): TheNet's L3RTT is 0x00/0x00, Xnet's
 //! record route is 0x00/0x01, IP over NET/ROM is 0x0C/0x0C.  Such a
-//! frame is a datagram, and [`Family`] names which.
+//! frame is a datagram, and [`Family`] names which.  INP3's RTT
+//! message is not among them: LinBPQ sends it as an Information
+//! frame with circuit 0/0 to `L3RTT` (see `inp3`).
 
 use std::fmt;
 

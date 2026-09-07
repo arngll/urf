@@ -918,6 +918,43 @@ neighbour and destination locked, never aged, derated, or replaced.
 own: advertised as reached through the node at that quality, local to
 `route`, and never learned about from NODES; `withdraw` takes it back.
 
+#### `netrom::inp3`
+
+INP3 (DB7KG), NET/ROM routing by measured time.  The wire formats are
+LinBPQ's (BPQINP3.c), which is what the network runs.
+
+- **`TargetTime`**: a route's time in 10 ms, at most 60000 (600 s),
+  which is the horizon: such a route is negative, the node
+  unreachable.
+- **`Rif` and `Rip`**: a RIF is an I-frame on the interlink whose
+  first byte is 0xFF, then RIPs, whole; a RIP is the node's callsign,
+  the hops, the target time, options and EOP (0x00).  An option's
+  length byte counts itself and the type; the alias (0x00) and IP
+  address with mask (0x01) are read, anything else is kept as
+  received for propagation.  `Rif::framed` packs RIPs whole into
+  frames no longer than paclen.
+- **`RttMessage`**: LinBPQ's 236-byte `_RTTMSG` text: `L3RTT:`, four
+  stamps right-aligned in ten columns (sent, SRTT, last RTT, id, all
+  in 10 ms), the alias, `LEVEL3_V2.1 `, nine bytes of software, and
+  twenty of flags (`$N` INP capable, `$M` max RTT, `$H` max hops,
+  `$I` IP).  It goes as a NET/ROM Information frame (opcode 0x05,
+  circuit 0/0, TTL 2) to `L3RTT`, and the neighbour reflects it
+  unchanged with the TTL down by one.  The opcode 0x00 family is
+  TheNet's, not this.
+- **`Probe`**: one neighbour's measurement, sans-IO with an injected
+  clock.  A message goes at once and then every interval; one
+  unanswered within the timeout goes again up to the retries, then
+  the neighbour is `Lost` and measuring starts over after the
+  interval.  The first reflection establishes the interlink; each
+  gives RTT (never 0), SRTT by LinBPQ's 80/20, and the transport
+  time, half the SRTT and never 0; a change of more than 100 ms since
+  routes were last told is `Measured::Changed`.  A round trip over
+  `max_rtt` is not believed.  The neighbour's own message says its
+  SRTT (kept when under the horizon), alias, software and flags.
+
+How the router uses it, hops, triggered updates and poison reverse are
+ukza-1a2.2.
+
 #### `netrom::transport`
 
 The circuit: a connection between two nodes' users, above the
