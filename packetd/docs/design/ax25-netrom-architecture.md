@@ -437,6 +437,11 @@ Connection establishment flow:
 Per-link state: each data-link instance tracks its negotiated parameters
 independently.  Some peers may be v2.2, others v2.0 simultaneously.
 
+This handshake is modelled in `docs/formal/ax25_negotiation.tla`,
+which the state machine must keep agreeing with; the data transfer it
+leads to is `ax25_connected.tla`, checked at both moduli
+(`ax25_connected.cfg`, `ax25_connected_mod128.cfg`).
+
 The daemon's default is `Auto`: SABME first, falling back to SABM, as
 above.  A SABME from a peer this station speaks v2.0 to (`force-v20`
 for that peer) is refused with DM in every state, F echoing P, and
