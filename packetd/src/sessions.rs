@@ -1265,7 +1265,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "ukza-06m: the daemon refuses SABME because it cannot parse a mod-128 link's frames"]
     async fn a_v22_caller_is_answered_and_its_frames_reach_the_application() {
         let engine = engine().await;
         let mut client = client(&engine).await;

@@ -15,7 +15,7 @@ use bytes::Bytes;
 use crossbeam_channel::Sender;
 use tracing::warn;
 
-use protocol::ax25::frame::{ControlField, Final, UnnumberedKind};
+use protocol::ax25::frame::{Final, UnnumberedKind};
 use protocol::station;
 
 use crate::listener::{Incoming, Listeners};
@@ -26,25 +26,16 @@ use crate::session;
 ///
 /// SABM and SABME are the only frames that bring a link into being;
 /// everything else presupposes one.
-fn is_connection_request(frame: &protocol::ax25::Frame) -> bool {
+fn is_connection_request(frame: &protocol::ax25::Addressed) -> bool {
     matches!(
-        frame.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme,
-            ..
-        }
+        frame.unnumbered(),
+        Some(UnnumberedKind::Sabm | UnnumberedKind::Sabme)
     )
 }
 
 /// Whether `frame` asks for a v2.2 link.
-fn asks_for_v22(frame: &protocol::ax25::Frame) -> bool {
-    matches!(
-        frame.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Sabme,
-            ..
-        }
-    )
+fn asks_for_v22(frame: &protocol::ax25::Addressed) -> bool {
+    matches!(frame.unnumbered(), Some(UnnumberedKind::Sabme))
 }
 
 /// Key for AX.25 link state machines: (remote, local) station IDs.
@@ -53,7 +44,7 @@ pub(crate) type LinkKey = (station::Id, station::Id);
 /// Per-link entry in the switch's routing table.
 pub(crate) struct LinkEntry {
     /// Send frames to this link's thread.
-    pub(crate) tx: Sender<protocol::ax25::Frame>,
+    pub(crate) tx: Sender<protocol::ax25::Addressed>,
     /// Which port this link lives on (for transmit routing).
     #[allow(dead_code)] // Read by upcoming frame routing (ukza-937).
     pub(crate) port: port::Id,
@@ -89,7 +80,7 @@ pub(crate) enum Command {
     NewLink {
         key: LinkKey,
         port: port::Id,
-        frame_rx: crossbeam_channel::Receiver<protocol::ax25::Frame>,
+        frame_rx: crossbeam_channel::Receiver<protocol::ax25::Addressed>,
         link_params: LinkParams,
         /// Whether the link answers a call or places one.
         origin: Origin,
@@ -134,7 +125,7 @@ pub(crate) const DEFAULT_MAX_LINKS: usize = 1024;
 /// Result of [`Handle::get_or_insert_link`].
 pub(crate) enum InsertOutcome {
     /// Key already existed — cloned sender returned.
-    Existing(Sender<protocol::ax25::Frame>),
+    Existing(Sender<protocol::ax25::Addressed>),
     /// Inserted a new entry.
     Inserted,
     /// Link table is at `max_links` capacity — entry not inserted.
@@ -212,7 +203,7 @@ impl Handle {
     ///
     /// Acquires a read lock, clones the sender, and releases the lock
     /// before returning -- callers never hold the lock while sending.
-    pub(crate) fn lookup_link(&self, key: &LinkKey) -> Option<Sender<protocol::ax25::Frame>> {
+    pub(crate) fn lookup_link(&self, key: &LinkKey) -> Option<Sender<protocol::ax25::Addressed>> {
         let table = self.links.read().unwrap_or_else(|e| e.into_inner());
         table.get(key).map(|entry| entry.tx.clone())
     }
@@ -330,7 +321,7 @@ impl Handle {
     /// digipeating).  Consecutive hops that belong to us are consumed
     /// without intermediate RF transmission.  The output port tracks
     /// to the last port whose identity matched a consumed hop.
-    fn route_ax25(&self, port_id: port::Id, mut frame: protocol::ax25::Frame) {
+    fn route_ax25(&self, port_id: port::Id, mut frame: protocol::ax25::Addressed) {
         // Consume all consecutive hops that belong to any of our ports.
         let mut output_port = port_id;
         let mut digipeated = false;
@@ -384,7 +375,7 @@ impl Handle {
         port_id: port::Id,
         mac: &port::Mac,
         key: LinkKey,
-        frame: protocol::ax25::Frame,
+        frame: protocol::ax25::Addressed,
     ) {
         // Fast path: existing link — read lock only, no allocation.
         if let Some(tx) = self.lookup_link(&key) {
@@ -504,21 +495,13 @@ impl Handle {
             params: *mac.default_params(),
             baud_rate: mac.baud_rate(),
             kill_timeout: mac.kill_timeout(),
-            // v2.0 unless the operator says otherwise for this peer.
-            //
-            // Not a preference: this daemon cannot receive v2.2.  It
-            // parses frames before it knows which link they belong
-            // to, and a mod-128 control field is two bytes wide, so
-            // every frame on a v2.2 link is misparsed (ukza-06m).
-            // Initiating a version we cannot read, or accepting a
-            // SABME we cannot answer, would leave the peer believing
-            // it had a link that works.  Raise this to Auto in the
-            // same change that moves the parse boundary.
+            // v2.2 first, falling back to v2.0, unless the operator
+            // says otherwise for this peer.
             version_override: mac
                 .peer_overrides()
                 .get(&key.0)
                 .copied()
-                .unwrap_or(protocol::ax25::VersionOverride::ForceV20),
+                .unwrap_or_default(),
         }
     }
 
@@ -570,7 +553,7 @@ impl Handle {
         &self,
         key: LinkKey,
         port: port::Id,
-        frame_rx: crossbeam_channel::Receiver<protocol::ax25::Frame>,
+        frame_rx: crossbeam_channel::Receiver<protocol::ax25::Addressed>,
         link_params: LinkParams,
         origin: Origin,
         session: session::Attachment,
@@ -826,6 +809,7 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
 mod tests {
     use super::*;
     use crate::port;
+    use protocol::ax25::ControlField;
     use protocol::ax25::Frame;
     use protocol::ax25::Modulus;
     use protocol::ax25::state::{NegotiatedParams, WindowSize};
@@ -884,15 +868,15 @@ mod tests {
         (handle, mgmt_rx, port_rxs)
     }
 
-    /// Parse a known AX.25 UI frame from raw bytes for routing tests.
+    /// A known AX.25 UI frame, parsed to its addresses, for routing tests.
     /// NJ7P <- N7LEM, UI command frame.
-    fn dummy_frame() -> Frame {
+    fn dummy_frame() -> protocol::ax25::Addressed {
         // Same raw bytes used in protocol crate classify tests.
         const RAW: [u8; 16] = [
             0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0xE0, 0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x61,
             0x3E, 0xF0,
         ];
-        Frame::parse(&RAW).unwrap()
+        protocol::ax25::Addressed::parse(&RAW).unwrap()
     }
 
     #[test]
@@ -1006,7 +990,9 @@ mod tests {
             protocol::ax25::frame::UnnumberedKind::Sabm,
             protocol::ax25::Poll::Poll,
         );
-        link_tx.send(sabm).unwrap();
+        link_tx
+            .send(protocol::ax25::Addressed::parse(&sabm.encode()).unwrap())
+            .unwrap();
 
         // Run management in a background thread.
         let mgmt_handle = handle.clone();
@@ -1309,7 +1295,9 @@ mod tests {
             protocol::ax25::frame::UnnumberedKind::Sabm,
             protocol::ax25::Poll::Poll,
         );
-        link_tx.send(sabm).unwrap();
+        link_tx
+            .send(protocol::ax25::Addressed::parse(&sabm.encode()).unwrap())
+            .unwrap();
 
         // Run management in a background thread.
         let links = Arc::clone(&handle.links);
@@ -1469,6 +1457,44 @@ mod tests {
         (handle, mgmt_rx, port_rx)
     }
 
+    /// A handle for `local` whose operator has said to speak v2.0
+    /// only to `peer`.
+    fn test_handle_speaking_v20_to(
+        local: &str,
+        peer: &str,
+    ) -> (
+        Handle,
+        crossbeam_channel::Receiver<Command>,
+        crossbeam_channel::Receiver<Bytes>,
+    ) {
+        let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
+        let (port_tx, port_rx) = crossbeam_channel::unbounded();
+        let mut overrides = BTreeMap::new();
+        overrides.insert(test_id(peer), protocol::ax25::VersionOverride::ForceV20);
+        let mac = Arc::new(port::Mac::new(
+            "vhf".into(),
+            test_id(local),
+            vec![HamAddr::try_from_callsign(local).unwrap()],
+            vec![],
+            NegotiatedParams::from_config(
+                WindowSize::new(4, Modulus::Mod8).unwrap(),
+                256,
+                Duration::from_millis(3000),
+                Duration::from_millis(500),
+                Duration::from_secs(180),
+                10,
+            ),
+            NonZeroU32::new(1200).unwrap(),
+            Duration::from_secs(600),
+            overrides,
+            port_tx,
+        ));
+        let mut ports = BTreeMap::new();
+        ports.insert(VHF, mac);
+        let handle = Handle::new(Arc::new(ports), mgmt_tx);
+        (handle, mgmt_rx, port_rx)
+    }
+
     #[test]
     fn route_frame_ax25_for_us_creates_link() {
         let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
@@ -1611,12 +1637,12 @@ mod tests {
 
     #[test]
     fn a_caller_asking_for_v22_of_a_v20_only_station_is_refused_before_anyone_is_offered_it() {
-        let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        let (handle, mgmt_rx, port_rx) = test_handle_speaking_v20_to("NJ7P", "N7LEM");
         let (_listener, calls) = handle
             .listeners()
             .register(Some(test_id("NJ7P")), vec![], 4);
 
-        // No override for N7LEM, so this station speaks v2.0 to it.
+        // The operator has said to speak v2.0 only to N7LEM.
         let sabme = Frame::command_u(
             test_id("NJ7P"),
             test_id("N7LEM"),

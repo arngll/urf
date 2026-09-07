@@ -1,12 +1,15 @@
 //! AX.25 digipeater relay logic.
 //!
-//! A pure function that inspects a frame's digipeater path and returns a
-//! modified frame if the next hop matches one of our station identities.
-//! The caller decides where to transmit the result.
+//! A pure function that inspects a frame's digipeater path and marks
+//! the next hop if it is one of our station identities.  The caller
+//! decides where to transmit the result.
+//!
+//! A digipeater's business ends at the addresses: it works on a frame
+//! parsed to them, and the rest goes out as it came.
 //!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
-use crate::ax25::frame::Frame;
+use crate::ax25::frame::Addressed;
 use crate::station;
 
 /// Mark the next digipeater hop if it matches one of our station IDs.
@@ -14,7 +17,7 @@ use crate::station;
 /// Sets the H bit on the first unrepeated entry that matches `our_ids`.
 /// Returns the matched station ID if the H bit was set, or `None` if
 /// no match (the frame should not be retransmitted by us).
-pub fn digipeat(frame: &mut Frame, our_ids: &[station::Id]) -> Option<station::Id> {
+pub fn digipeat(frame: &mut Addressed, our_ids: &[station::Id]) -> Option<station::Id> {
     let next_hop = frame.digipeaters.iter().position(|d| !d.c_or_h)?;
     let id = frame.digipeaters[next_hop].id;
     if !our_ids.contains(&id) {
@@ -27,7 +30,6 @@ pub fn digipeat(frame: &mut Frame, our_ids: &[station::Id]) -> Option<station::I
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ax25::frame::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
     use crate::station::{Id, WireId};
     use bytes::Bytes;
 
@@ -35,17 +37,13 @@ mod tests {
         WireId::new(Id::try_from(s).unwrap(), c_or_h)
     }
 
-    fn ui_frame(digipeaters: Vec<WireId>) -> Frame {
-        Frame {
+    /// A UI frame, NJ7P <- N7LEM, with `digipeaters` on the way.
+    fn ui_frame(digipeaters: Vec<WireId>) -> Addressed {
+        Addressed {
             dst: wire("NJ7P", true),
             src: wire("N7LEM", false),
             digipeaters,
-            control: ControlField::U {
-                kind: UnnumberedKind::Ui,
-                poll_final: PollFinal::Poll(Poll::NoPoll),
-            },
-            pid: Some(Pid::NoLayer3),
-            info: Bytes::new(),
+            rest: Bytes::from_static(&[0x03, 0xF0]),
         }
     }
     fn id(s: &str) -> Id {
@@ -58,14 +56,14 @@ mod tests {
         let mut frame = ui_frame(vec![wire("VK3XX-1", false)]);
         let dst = frame.dst;
         let src = frame.src;
-        let control = frame.control;
+        let rest = frame.rest.clone();
         let our_ids = [id("VK3XX-1")];
         assert!(digipeat(&mut frame, &our_ids).is_some());
         assert!(frame.digipeaters[0].c_or_h, "H bit must be set");
         // Rest of frame unchanged.
         assert_eq!(frame.dst, dst);
         assert_eq!(frame.src, src);
-        assert_eq!(frame.control, control);
+        assert_eq!(frame.rest, rest);
     }
 
     // Scenario 2: single digi, H=0, does NOT match → false, frame unchanged.

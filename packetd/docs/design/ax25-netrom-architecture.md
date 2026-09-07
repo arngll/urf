@@ -110,12 +110,23 @@ The protocol crate provides a top-level classifier:
 
 ```rust
 pub enum LinkFrame {
-    Ax25(ax25::Frame),
+    Ax25(ax25::Addressed),
     Arngll(arngll::FrameInfo, Vec<u8>),
 }
 
 pub fn classify(raw: &[u8]) -> Result<LinkFrame, FrameError>
 ```
+
+An AX.25 frame is classified to its addresses only.  `Addressed` holds
+destination, source and digipeaters parsed, and the rest of the frame
+as bytes, because the width of an I- or S-frame's control field is the
+link's negotiated modulus, which nothing outside the link knows.  The
+switch routes and digipeats on the addresses and re-emits the rest as
+it came; the link thread finishes the parse with
+`Addressed::into_frame(modulus)` under its own modulus.  A U-frame's
+control field is one byte under either modulus, so
+`Addressed::unnumbered` tells the switch whether a frame asks for a
+connection, and for which version, before any link exists.
 
 Discrimination heuristic:
 - AX.25: the first 6 bytes of the destination address have bit 0 = 0
@@ -426,10 +437,10 @@ Connection establishment flow:
 Per-link state: each data-link instance tracks its negotiated parameters
 independently.  Some peers may be v2.2, others v2.0 simultaneously.
 
-A SABME from a peer this station speaks v2.0 to (`force-v20` for that
-peer, and the daemon's default until ukza-06m moves the parse
-boundary) is refused with DM in every state, F echoing P, and nothing
-is renegotiated.  `VersionOverride::speaks_v22` is the one rule.
+The daemon's default is `Auto`: SABME first, falling back to SABM, as
+above.  A SABME from a peer this station speaks v2.0 to (`force-v20`
+for that peer) is refused with DM in every state, F echoing P, and
+nothing is renegotiated.  `VersionOverride::speaks_v22` is the one rule.
 Where the link was up, Connected or TimerRecovery, it comes down: T1
 and T3 stop, the machine reports `Indication::ConnectRefused`, and
 the link thread closes the session with `LinkFailure`.  The switch
@@ -1356,7 +1367,7 @@ frames from the switch (via the Mac's transmit channel) and
 forwards them to the modem.
 
 **Frame routing** (`handle.route_frame(port_id, raw)`):
-1. `classify(raw)` → AX.25 or ARNGLL.
+1. `classify(raw)` → AX.25, parsed to its addresses, or ARNGLL.
 2. AX.25 path:
    a. **Digipeat**: `while digipeat(&mut frame, all_ids)` — marks
       all consecutive hops that belong to any of our ports without
@@ -1367,7 +1378,8 @@ forwards them to the modem.
       output port.
    c. If `dst_id` is one of our identities and the path is fully
       traversed (`path_complete`): dispatch to link thread on the
-      destination's port.
+      destination's port, which reads the control field under the
+      link's negotiated modulus.
    d. Self-test case (dst is us, we are also a digipeater in the
       path): deliver without retransmitting.
 3. ARNGLL path: `relay(info, mac.hamaddrs())` → transmit on port.

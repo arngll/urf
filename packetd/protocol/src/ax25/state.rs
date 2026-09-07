@@ -1263,6 +1263,14 @@ impl LinkContext {
     }
 
     /// Set the per-peer version negotiation override.
+    /// The modulus the link's sequence numbers run under, and so the
+    /// width of its I- and S-frames' control fields.  Set by connection
+    /// establishment, which is all U-frames, before any I- or S-frame
+    /// can arrive.
+    pub fn modulus(&self) -> Modulus {
+        self.params.modulus
+    }
+
     pub fn with_version_override(mut self, ovr: VersionOverride) -> Self {
         self.version_override = ovr;
         self

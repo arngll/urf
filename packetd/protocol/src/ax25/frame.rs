@@ -784,20 +784,12 @@ impl Frame {
 
     /// Parse raw bytes with a specific modulus for the control field.
     pub fn parse_with_modulus(bytes: &[u8], modulus: Modulus) -> Result<Self, Error> {
-        // Minimum: 14 address bytes + 1 control byte.
-        if bytes.len() < 15 {
-            return Err(Error::TooShort(bytes.len()));
-        }
-        let mut input = bytes;
-        parse_ax25_frame(&mut input, modulus).map_err(|e| match e {
-            winnow::error::ErrMode::Backtrack(err) | winnow::error::ErrMode::Cut(err) => {
-                match err {
-                    Error::TooShort(_) => Error::TooShort(bytes.len()),
-                    other => other,
-                }
-            }
-            winnow::error::ErrMode::Incomplete(_) => Error::TooShort(bytes.len()),
-        })
+        Addressed::parse(bytes)?
+            .into_frame(modulus)
+            .map_err(|e| match e {
+                Error::TooShort(_) => Error::TooShort(bytes.len()),
+                other => other,
+            })
     }
 
     /// Encode the frame back to bytes.
@@ -831,11 +823,7 @@ impl Frame {
     /// Derive the command/response classification from the C bits of the
     /// destination and source address subfields.
     pub fn command_response(&self) -> CommandResponse {
-        match (self.dst.c_or_h, self.src.c_or_h) {
-            (true, false) => CommandResponse::Command,
-            (false, true) => CommandResponse::Response,
-            _ => CommandResponse::OldVersion,
-        }
+        command_response(&self.dst, &self.src)
     }
 
     /// Build a command U-frame (dst C=1, src C=0).
@@ -994,8 +982,29 @@ fn parse_address(input: &mut &[u8]) -> winnow::PResult<(WireId, bool), Error> {
     WireId::decode(&bytes).map_err(|e| winnow::error::ErrMode::Backtrack(Error::Address(e)))
 }
 
-/// Parse a complete AX.25 frame from a byte stream.
-fn parse_ax25_frame(input: &mut &[u8], modulus: Modulus) -> winnow::PResult<Frame, Error> {
+/// The command/response bit, read from the C bits of the addresses.
+fn command_response(dst: &WireId, src: &WireId) -> CommandResponse {
+    match (dst.c_or_h, src.c_or_h) {
+        (true, false) => CommandResponse::Command,
+        (false, true) => CommandResponse::Response,
+        _ => CommandResponse::OldVersion,
+    }
+}
+
+/// Turn a parser's error into the frame's, naming `len` as the length
+/// that was too short.
+fn plain(len: usize) -> impl Fn(winnow::error::ErrMode<Error>) -> Error {
+    move |e| match e {
+        winnow::error::ErrMode::Backtrack(err) | winnow::error::ErrMode::Cut(err) => match err {
+            Error::TooShort(_) => Error::TooShort(len),
+            other => other,
+        },
+        winnow::error::ErrMode::Incomplete(_) => Error::TooShort(len),
+    }
+}
+
+/// Parse the address field: destination, source, digipeaters.
+fn parse_addresses(input: &mut &[u8]) -> winnow::PResult<(WireId, WireId, Vec<WireId>), Error> {
     // Destination address (extension bit must be clear — more addresses follow).
     let (dst, dst_ext) = parse_address(input)?;
     if dst_ext {
@@ -1022,14 +1031,15 @@ fn parse_ax25_frame(input: &mut &[u8], modulus: Modulus) -> winnow::PResult<Fram
             }
         }
     }
+    Ok((dst, src, digipeaters))
+}
 
-    // Derive command/response from the C bits of dst and src addresses.
-    let cr = match (dst.c_or_h, src.c_or_h) {
-        (true, false) => CommandResponse::Command,
-        (false, true) => CommandResponse::Response,
-        _ => CommandResponse::OldVersion,
-    };
-
+/// Parse what follows the addresses: control field, PID, info.
+fn parse_body(
+    input: &mut &[u8],
+    cr: CommandResponse,
+    modulus: Modulus,
+) -> winnow::PResult<(ControlField, Option<Pid>, Bytes), Error> {
     // Control field: U-frames are always 1 byte; I/S depend on modulus.
     let ctrl_byte: &[u8] = take(1usize).parse_next(input)?;
     let control = if ctrl_byte[0] & 0x03 == 0x03 {
@@ -1072,14 +1082,123 @@ fn parse_ax25_frame(input: &mut &[u8], modulus: Modulus) -> winnow::PResult<Fram
         Bytes::copy_from_slice(rest)
     };
 
-    Ok(Frame {
-        dst,
-        src,
-        digipeaters,
-        control,
-        pid,
-        info,
-    })
+    Ok((control, pid, info))
+}
+
+/// An AX.25 frame parsed to its addresses, the rest held as it came.
+///
+/// The addresses come first on the wire and read the same under
+/// either modulus, so this is all a switch may know of a frame before
+/// a link claims it: whom it is for, whom it is from, which
+/// digipeaters it has passed, and, since a U-frame's control field is
+/// one byte under either modulus, whether it asks for a connection.
+/// The width of an I- or S-frame's control field is the link's
+/// negotiated modulus, so it and everything after it stay bytes until
+/// [`into_frame`](Self::into_frame).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Addressed {
+    pub(crate) dst: WireId,
+    pub(crate) src: WireId,
+    pub(crate) digipeaters: Vec<WireId>,
+    /// The control field and everything after it, uninterpreted.
+    /// Never empty.
+    pub(crate) rest: Bytes,
+}
+
+impl Addressed {
+    /// Parse the addresses of `bytes` and keep the rest.
+    ///
+    /// Rejects what [`Frame::parse`] rejected before the rest was
+    /// left alone: too few bytes for two addresses and a control
+    /// byte, a bad address, and a U-frame of a kind this crate does
+    /// not know.  Telling AX.25 from ARNGLL rests on this.
+    pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
+        // Minimum: 14 address bytes + 1 control byte.
+        if bytes.len() < 15 {
+            return Err(Error::TooShort(bytes.len()));
+        }
+        let mut input = bytes;
+        let (dst, src, digipeaters) = parse_addresses(&mut input).map_err(plain(bytes.len()))?;
+        if input.is_empty() {
+            return Err(Error::TooShort(bytes.len()));
+        }
+        let addressed = Self {
+            dst,
+            src,
+            digipeaters,
+            rest: Bytes::copy_from_slice(input),
+        };
+        if input[0] & 0x03 == 0x03 {
+            ControlField::decode_mod8(input[0], addressed.command_response())
+                .map_err(Error::Control)?;
+        }
+        Ok(addressed)
+    }
+
+    /// Destination station ID.
+    pub fn dst_id(&self) -> &station::Id {
+        &self.dst.id
+    }
+
+    /// Source station ID.
+    pub fn src_id(&self) -> &station::Id {
+        &self.src.id
+    }
+
+    /// Whether the digipeater path is fully traversed.
+    pub fn path_complete(&self) -> bool {
+        self.digipeaters.iter().all(|d| d.c_or_h)
+    }
+
+    /// The command/response classification, from the addresses' C bits.
+    pub fn command_response(&self) -> CommandResponse {
+        command_response(&self.dst, &self.src)
+    }
+
+    /// The kind of U-frame this is, if it is one.
+    ///
+    /// A U-frame's control field is one byte under either modulus, so
+    /// this is known before any link claims the frame.
+    pub fn unnumbered(&self) -> Option<UnnumberedKind> {
+        let first = *self.rest.first()?;
+        if first & 0x03 != 0x03 {
+            return None;
+        }
+        match ControlField::decode_mod8(first, self.command_response()) {
+            Ok(ControlField::U { kind, .. }) => Some(kind),
+            _ => None,
+        }
+    }
+
+    /// Encode back to bytes: the addresses as they now are, then the
+    /// rest as it came.
+    pub fn encode(&self) -> Vec<u8> {
+        let n_addrs = 2 + self.digipeaters.len();
+        let mut out = Vec::with_capacity(n_addrs * 7 + self.rest.len());
+        out.extend_from_slice(&self.dst.encode(false));
+        out.extend_from_slice(&self.src.encode(self.digipeaters.is_empty()));
+        for (i, digi) in self.digipeaters.iter().enumerate() {
+            out.extend_from_slice(&digi.encode(i + 1 == self.digipeaters.len()));
+        }
+        out.extend_from_slice(&self.rest);
+        out
+    }
+
+    /// Read the rest under the link's modulus, giving the whole frame.
+    pub fn into_frame(self, modulus: Modulus) -> Result<Frame, Error> {
+        let cr = self.command_response();
+        let mut input: &[u8] = &self.rest;
+        let (control, pid, info) =
+            parse_body(&mut input, cr, modulus).map_err(plain(self.rest.len()))?;
+        Ok(Frame {
+            dst: self.dst,
+            src: self.src,
+            digipeaters: self.digipeaters,
+            control,
+            pid,
+            info,
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2336,8 +2455,7 @@ mod tests {
             Poll::Poll,
         );
         let bytes = frame.encode();
-        let mut input = bytes.as_slice();
-        let parsed = parse_ax25_frame(&mut input, Modulus::Mod8).unwrap();
+        let parsed = Frame::parse(&bytes).unwrap();
         assert_eq!(parsed.dst.id, station::Id::try_from("NJ7P").unwrap());
         assert_eq!(parsed.src.id, station::Id::try_from("N7LEM").unwrap());
         assert!(parsed.digipeaters.is_empty());
@@ -2349,7 +2467,6 @@ mod tests {
             }
         );
         assert!(parsed.info.is_empty());
-        assert!(input.is_empty());
     }
 
     #[test]
@@ -2364,15 +2481,83 @@ mod tests {
             b"Hello",
         );
         let bytes = frame.encode();
-        let mut input = bytes.as_slice();
-        let parsed = parse_ax25_frame(&mut input, Modulus::Mod8).unwrap();
+        let parsed = Frame::parse(&bytes).unwrap();
         assert_eq!(parsed.pid, Some(Pid::NoLayer3));
         assert_eq!(&parsed.info[..], b"Hello");
     }
 
     #[test]
     fn winnow_parse_too_short() {
-        let mut input: &[u8] = &[0x00; 10];
-        assert!(parse_ax25_frame(&mut input, Modulus::Mod8).is_err());
+        assert_eq!(Frame::parse(&[0x00; 10]), Err(Error::TooShort(10)));
+    }
+
+    // --- Parsed to the addresses, the rest as it came ---
+
+    /// A mod-128 I-frame, NJ7P <- N7LEM, whose control field is two bytes.
+    fn v22_i_frame() -> Frame {
+        Frame::command_i(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            Seq::new(42, Modulus::Mod128).unwrap(),
+            Seq::new(99, Modulus::Mod128).unwrap(),
+            Poll::Poll,
+            Pid::NoLayer3,
+            b"mod128",
+        )
+    }
+
+    #[test]
+    fn addressed_keeps_the_rest_as_it_came() {
+        let bytes = v22_i_frame().encode();
+        let addressed = Addressed::parse(&bytes).unwrap();
+        assert_eq!(addressed.dst_id(), &station::Id::try_from("NJ7P").unwrap());
+        assert_eq!(addressed.src_id(), &station::Id::try_from("N7LEM").unwrap());
+        assert!(addressed.digipeaters.is_empty());
+        assert_eq!(
+            &addressed.rest[..],
+            &bytes[14..],
+            "two control bytes, PID, info"
+        );
+        assert_eq!(addressed.encode(), bytes);
+    }
+
+    #[test]
+    fn addressed_reads_the_control_field_at_the_links_modulus() {
+        let frame = v22_i_frame();
+        let addressed = Addressed::parse(&frame.encode()).unwrap();
+        assert_eq!(addressed.into_frame(Modulus::Mod128), Ok(frame));
+    }
+
+    #[test]
+    fn addressed_names_a_u_frame_under_either_modulus() {
+        let u = |kind| {
+            Frame::command_u(
+                station::Id::try_from("NJ7P").unwrap(),
+                station::Id::try_from("N7LEM").unwrap(),
+                kind,
+                Poll::Poll,
+            )
+            .encode()
+        };
+        let named = |bytes: Vec<u8>| Addressed::parse(&bytes).unwrap().unnumbered();
+        assert_eq!(named(u(UnnumberedKind::Sabm)), Some(UnnumberedKind::Sabm));
+        assert_eq!(named(u(UnnumberedKind::Sabme)), Some(UnnumberedKind::Sabme));
+        assert_eq!(named(u(UnnumberedKind::Ui)), Some(UnnumberedKind::Ui));
+        assert_eq!(
+            named(v22_i_frame().encode()),
+            None,
+            "an I-frame is not a U-frame"
+        );
+    }
+
+    #[test]
+    fn addressed_rejects_what_the_whole_parse_rejected() {
+        assert_eq!(Addressed::parse(&[0u8; 14]), Err(Error::TooShort(14)));
+        let mut unknown_u = v22_i_frame().encode();
+        unknown_u[14] = 0xFF;
+        assert!(matches!(
+            Addressed::parse(&unknown_u),
+            Err(Error::Control(ControlDecodeError::UnknownUFrame(0xFF)))
+        ));
     }
 }

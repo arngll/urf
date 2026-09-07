@@ -15,7 +15,7 @@ use protocol::ax25::state::{
     Disconnected, Effects, ErrorCode, Indication, LinkContext, TimerControl, TimerId, Timers,
     Transmit, Windows,
 };
-use protocol::ax25::{Frame, Pid};
+use protocol::ax25::{Addressed, Pid};
 
 use crate::session;
 use crate::switch::{self, LinkKey, LinkParams};
@@ -39,7 +39,7 @@ pub(crate) struct LinkThread {
     /// Link context (params, RTT estimator, version override).
     ctx: LinkContext,
     /// Receive frames from the switch/port dispatcher.
-    frame_rx: crossbeam_channel::Receiver<Frame>,
+    frame_rx: crossbeam_channel::Receiver<Addressed>,
     /// Shared switch handle for transmitting and management.
     switch: switch::Handle,
     /// Timer store: (deadline, seq) -> TimerId.
@@ -80,7 +80,7 @@ impl LinkThread {
         key: LinkKey,
         port_id: crate::port::Id,
         port_name: String,
-        frame_rx: crossbeam_channel::Receiver<Frame>,
+        frame_rx: crossbeam_channel::Receiver<Addressed>,
         link_params: LinkParams,
         switch: switch::Handle,
     ) -> Self {
@@ -264,8 +264,22 @@ impl LinkThread {
 
 impl LinkThread {
     /// Wrap a received frame in an Event and dispatch it.
-    fn handle_frame(&mut self, frame: Frame) {
-        self.handle_event(Event::FrameReceived(frame));
+    /// Read a frame under this link's modulus and give it to the
+    /// state machine.
+    ///
+    /// The switch parses only the addresses, because the width of an
+    /// I- or S-frame's control field is this link's negotiated
+    /// modulus, which only this thread knows.  What does not read as
+    /// a frame under it is logged and dropped: there is nothing else
+    /// it could be.
+    fn handle_frame(&mut self, frame: Addressed) {
+        match frame.into_frame(self.ctx.modulus()) {
+            Ok(frame) => self.handle_event(Event::FrameReceived(frame)),
+            Err(e) => debug!(
+                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                error = %e, "frame this link cannot read"
+            ),
+        }
     }
 
     /// Core dispatch: drive the link state machine with an event.
@@ -776,6 +790,7 @@ mod tests {
     use std::time::Duration;
 
     use bytes::Bytes;
+    use protocol::ax25::Frame;
     use protocol::ax25::frame::UnnumberedKind;
     use protocol::ax25::state::{NegotiatedParams, WindowSize};
     use protocol::ax25::{Modulus, Poll, VersionOverride};
@@ -829,11 +844,22 @@ mod tests {
         }
     }
 
+    /// The port's end of a link's frame channel, taking frames as
+    /// tests build them: the link thread reads what came off the wire.
+    struct FrameTx(crossbeam_channel::Sender<Addressed>);
+
+    impl FrameTx {
+        fn send(&self, frame: Frame) -> Result<(), crossbeam_channel::SendError<Addressed>> {
+            self.0
+                .send(Addressed::parse(&frame.encode()).expect("a frame encodes to a frame"))
+        }
+    }
+
     /// Build a LinkThread with a "vhf" port and return the frame_tx sender
     /// plus the port's receive channel (where transmitted bytes appear).
     fn test_link_thread() -> (
         LinkThread,
-        crossbeam_channel::Sender<Frame>,
+        FrameTx,
         crossbeam_channel::Receiver<Bytes>,
         crossbeam_channel::Receiver<switch::Command>,
     ) {
@@ -845,7 +871,7 @@ mod tests {
         params: LinkParams,
     ) -> (
         LinkThread,
-        crossbeam_channel::Sender<Frame>,
+        FrameTx,
         crossbeam_channel::Receiver<Bytes>,
         crossbeam_channel::Receiver<switch::Command>,
     ) {
@@ -855,6 +881,7 @@ mod tests {
         ports.insert(port::num(1), test_mac(port_tx));
         let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
         let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
+        let frame_tx = FrameTx(frame_tx);
         let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
 
         let lt = LinkThread::new(key, port::num(1), "vhf".into(), frame_rx, params, switch);
@@ -1400,7 +1427,7 @@ mod tests {
     /// A link with a session attached, not yet connected.
     fn test_link_thread_with_session() -> (
         LinkThread,
-        crossbeam_channel::Sender<Frame>,
+        FrameTx,
         crossbeam_channel::Receiver<Bytes>,
         session::Session,
     ) {
@@ -1413,7 +1440,7 @@ mod tests {
     /// A link with a session attached, connected and its UA drained.
     fn connected_with_session() -> (
         LinkThread,
-        crossbeam_channel::Sender<Frame>,
+        FrameTx,
         crossbeam_channel::Receiver<Bytes>,
         session::Session,
     ) {
