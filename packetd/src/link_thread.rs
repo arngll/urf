@@ -172,12 +172,20 @@ impl LinkThread {
         }
     }
 
+    /// Whether the link is up: the peer has answered and the windows
+    /// are in force.  A link still calling, or waiting for the answer
+    /// to its DISC, is not up, and nothing may be written into it.
+    fn is_up(&self) -> bool {
+        matches!(self.link, Link::Connected(_) | Link::TimerRecovery(_))
+    }
+
     /// Give this link a session to serve.
     ///
     /// If the link is already up, the session is told so at once: it
     /// must never have to infer the connection from the first byte.
+    /// A link still coming up tells the session when it does.
     pub(crate) fn attach(&mut self, session: session::Attachment) {
-        let up = !matches!(self.link, Link::Disconnected(_));
+        let up = self.is_up();
         self.session = Some(session);
         if up {
             self.tell_connected();
@@ -218,7 +226,7 @@ impl LinkThread {
     /// Give this link ROSE's end, for a link placed to a ROSE
     /// neighbour.  Told the link is up as a session would be.
     pub(crate) fn attach_rose(&mut self, rose: session::Attachment) {
-        let up = !matches!(self.link, Link::Disconnected(_));
+        let up = self.is_up();
         self.rose = Some(rose);
         if up {
             self.tell_owners_connected();
@@ -228,7 +236,7 @@ impl LinkThread {
     /// Give this link the router's end, for a link placed to a
     /// neighbour node.  Told the link is up as a session would be.
     pub(crate) fn attach_netrom(&mut self, router: session::Attachment) {
-        let up = !matches!(self.link, Link::Disconnected(_));
+        let up = self.is_up();
         self.netrom = Some(router);
         if up {
             self.tell_owners_connected();
@@ -547,7 +555,7 @@ impl LinkThread {
     /// meanwhile, and the wait is bounded by T1 and N2: a peer that
     /// never acknowledges ends the link as a timeout instead.
     fn owed_to_the_peer(&self) -> usize {
-        if !matches!(self.link, Link::Connected(_) | Link::TimerRecovery(_)) {
+        if !self.is_up() {
             return 0;
         }
         self.held.len() + usize::from(self.windows.outstanding())
@@ -3080,6 +3088,38 @@ mod tests {
                 data: Bytes::from_static(b"new"),
             })
         );
+    }
+
+    #[test]
+    fn a_session_given_a_link_that_is_still_calling_waits_for_it_to_come_up() {
+        // v2.0, so the peer's UA is the whole answer: a v2.2 link
+        // defers its confirmation until XID settles.
+        let params = LinkParams {
+            version_override: VersionOverride::ForceV20,
+            ..test_link_params()
+        };
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
+        lt.call();
+        port_rx.try_recv().expect("SABM for the call");
+
+        // The session arrives while our SABM(E) is still out.  The
+        // link is not up, and saying it is would have the session
+        // write into a link that cannot take it.
+        let (attachment, mut session) = session::attach();
+        lt.attach(attachment);
+        assert_eq!(session.try_recv(), None, "the link is not up yet");
+
+        // The far end answers: now the session is told.
+        frame_tx
+            .send(Frame::response_u(
+                test_id("NJ7P"),
+                test_id("N7LEM"),
+                UnnumberedKind::Ua,
+                Final::Final,
+            ))
+            .unwrap();
+        assert!(lt.process_one());
+        assert_eq!(session.try_recv(), Some(Received::Connected));
     }
 
     #[test]
