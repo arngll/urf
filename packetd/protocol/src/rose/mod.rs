@@ -8,4 +8,5 @@
 //! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
 
 pub mod address;
+pub mod facility;
 pub mod packet;

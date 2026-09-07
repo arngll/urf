@@ -93,15 +93,17 @@ impl Beacons {
         let mut nonce = None;
         let mut due = false;
         if let Some((at, _)) = &when.asked
-            && *at <= now {
-                nonce = when.asked.take().and_then(|(_, nonce)| nonce);
-                due = true;
-            }
+            && *at <= now
+        {
+            nonce = when.asked.take().and_then(|(_, nonce)| nonce);
+            due = true;
+        }
         if let (Some(at), Some(interval)) = (when.periodic, when.interval)
-            && at <= now {
-                when.periodic = Some(now + interval);
-                due = true;
-            }
+            && at <= now
+        {
+            when.periodic = Some(now + interval);
+            due = true;
+        }
         if !due {
             return None;
         }

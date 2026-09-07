@@ -20,6 +20,8 @@ pub enum ParseError {
     BadLength(usize),
     /// Non-digit character encountered.
     BadDigit(char),
+    /// A BCD nibble off the wire above nine.
+    BadNibble(u8),
 }
 
 impl fmt::Display for ParseError {
@@ -27,6 +29,7 @@ impl fmt::Display for ParseError {
         match self {
             Self::BadLength(n) => write!(f, "ROSE address must be 10 digits, got {n}"),
             Self::BadDigit(c) => write!(f, "ROSE address contains non-digit: '{c}'"),
+            Self::BadNibble(n) => write!(f, "ROSE address BCD nibble {n:#X} is not a digit"),
         }
     }
 }
@@ -54,7 +57,6 @@ impl RoseAddress {
         Ok(Self(bytes))
     }
 
-    /// Parse from raw 5-byte BCD representation.
     /// The ten digits, with nothing between DNIC and node address:
     /// the form the session interface uses.
     pub fn digits(&self) -> String {
@@ -64,8 +66,16 @@ impl RoseAddress {
             .collect()
     }
 
-    pub fn from_bytes(bytes: [u8; 5]) -> Self {
-        Self(bytes)
+    /// The five BCD bytes off the wire, every nibble a digit.
+    pub fn from_bytes(bytes: [u8; 5]) -> Result<Self, ParseError> {
+        for byte in bytes {
+            for nibble in [byte >> 4, byte & 0x0F] {
+                if nibble > 9 {
+                    return Err(ParseError::BadNibble(nibble));
+                }
+            }
+        }
+        Ok(Self(bytes))
     }
 
     /// The raw 5-byte BCD representation.
@@ -186,7 +196,19 @@ mod tests {
     #[test]
     fn equality() {
         let a = RoseAddress::parse_str("2080-931214").unwrap();
-        let b = RoseAddress::from_bytes([0x20, 0x80, 0x93, 0x12, 0x14]);
+        let b = RoseAddress::from_bytes([0x20, 0x80, 0x93, 0x12, 0x14]).unwrap();
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_nibble_above_nine_is_not_a_digit() {
+        assert_eq!(
+            RoseAddress::from_bytes([0x20, 0x8A, 0x93, 0x12, 0x14]),
+            Err(ParseError::BadNibble(0xA))
+        );
+        assert_eq!(
+            RoseAddress::from_bytes([0xF0, 0x80, 0x93, 0x12, 0x14]),
+            Err(ParseError::BadNibble(0xF))
+        );
     }
 }

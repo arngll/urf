@@ -1104,34 +1104,55 @@ Byte 1: LCI low byte
 Byte 2: Packet type identifier
 ```
 
-- **`Lci`** — 12-bit Logical Channel Identifier newtype (0–4095).
-  Identifies a virtual circuit between two neighboring nodes.
+- **`Lci`** — 12-bit Logical Channel Identifier newtype (0–4095),
+  `TryFrom<u16>`.  Identifies a virtual circuit between two
+  neighboring nodes.
 - **`Packet`** — `{ lci: Lci, body: PacketBody }`
 - **`PacketBody`** enum:
-  - `CallRequest { dest, src, facilities }` — establish virtual call
+  - `CallRequest { dest, src, facilities }` — establish virtual call;
+    the address-lengths byte must be `0xAA`, two ten-digit
+    addresses, and every BCD nibble a digit
   - `CallAccepted` — accept incoming call
   - `ClearRequest { cause, diagnostic }` — tear down virtual call
   - `ClearConfirmation` — acknowledge clear
   - `ResetRequest { cause, diagnostic }` — reset virtual circuit
   - `ResetConfirmation`
-  - `Data { ns, nr, q, data }` — user data with sequence numbers
+  - `RestartRequest { cause, diagnostic }` — on LCI 0, every call to
+    the neighbour is cleared
+  - `RestartConfirmation`
+  - `Data { ns, nr, q, more, data }` — user data with sequence numbers
   - `Rr { nr }` — receiver ready
   - `Rnr { nr }` — receiver not ready
+  - `Rej { nr }` — send again from N(R)
+  - `Diagnostic { code }` — on LCI 0
 
 ROSE uses modulo-8 sequencing (same as AX.25 mod-8).  N(S) and N(R)
 are embedded in the packet type byte for Data frames, and N(R) is
-embedded for RR/RNR.
+embedded for RR/RNR/REJ.  What amateur ROSE does not do is refused
+by name: a GFI asking for delivery confirmation (the D bit) is
+`Error::DeliveryConfirmation`, one numbered modulo 128 is
+`Error::Modulo128`.
 
 ##### `rose::facility`
 
-X.25 facilities negotiated during call setup.  Amateur ROSE uses a
-subset:
-- AX.25 source/destination callsigns (the X.25 call names AX.25
-  identities in facilities for end-to-end identification)
-- Packet size, window size
-- Optional: DIGI path
-
-Facilities are TLV-encoded in the Call Request info field.
+The facilities block of a CALL REQUEST, as Linux writes and reads it
+(`net/rose/rose_subr.c`), byte for byte.  `Facilities` is the two
+parties and what else was said: `called` (the CCITT DEST NSAP,
+0xC9) and `calling` (SRC NSAP, 0xCB), each a `Party` of X.121
+address, AX.25 callsign in ASCII, and the digipeaters on its side;
+`rand`, the national random number; and `failed`, where a node says
+a call failed (FAIL_CALL and FAIL_ADD).  Digipeaters go in the
+national family's DIGIS list, the calling side's marked with the H
+bit, and again in the older one-per-side items (SRC_DIGI 0xEB for
+the calling side, DEST_DIGI 0xE9 for the called), which count only
+when no list was seen; Linux stores what it parses from the
+receiver's side, so its `source` is the wire's called party and its
+`dest` the calling one.  A NSAP item is one byte Linux writes and
+never reads, the wrapper `47 00 11 0A`, the BCD address and the
+callsign; its length must be 10 to 20.  Items are X.25's four
+classes by their top two bits, and unknown items and families are
+stepped over as Linux steps over them.  `parse` returns what follows
+the block, the call user data.
 
 ### Daemon Crate Design
 
