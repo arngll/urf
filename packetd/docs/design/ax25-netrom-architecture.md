@@ -856,24 +856,55 @@ Types mirror the wire format with `TryFrom<&[u8]>` and `encode()`.
 
 #### `netrom::routing`
 
-Routing table data structure:
+The routing table, sans-IO and generic over the daemon's port key
+(`Table<port::Id>` in the daemon): it tells one port from another and
+nothing more.
 
-- **Destination list**: known nodes, each with up to 3 routes sorted by
-  quality.  Each route: quality (0-255), obsolescence count, pointer
-  to neighbor.
-- **Neighbor list**: directly-connected nodes with path quality and port
-  assignment.
+- `Quality` is a `NonZeroU8`; zero on the wire is a withdrawal and is
+  `None` wherever an `Option<Quality>` is read.  `Alias` is the six
+  space-padded bytes as they are on the wire.
+- `Nodes` is the NODES broadcast: `0xFF`, the sender's alias, then
+  21-byte entries (destination, alias, next hop, quality).  `parse`
+  strips the prefix itself and skips entries whose callsigns do not
+  decode; `fragments(paclen)` splits into UI frame bodies of at most
+  `(paclen - 7) / 21` entries, and at least one frame, so an empty
+  broadcast says the node is alive.
+- A neighbour is named by `Via { id, port }`; the same station on two
+  ports is two neighbours.  A `Neighbor` holds our quality to it (the
+  port's when first heard), a lock, and `other_end`: what it thinks its
+  link to us is worth.
+- A `Destination` holds an alias, a lock, an `active` flag the router
+  sets, and at most three routes best first.  A route heard through
+  the same neighbour refreshes; a new one fills a free slot or replaces
+  the worst unlocked route when better.
 
-Operations:
-- `update_from_broadcast()` — process a NODES broadcast UI frame.
-  Implements the 9 heuristic rules from the NET/ROM spec: quality
-  calculation `[(broadcast_quality * path_quality) + 128] / 256`,
-  trivial loop detection, max destinations, obsolescence management.
-- `generate_broadcast()` — produce NODES broadcast payload(s).
-  Up to 11 destinations per UI frame, quality-zero routes excluded.
-- `find_route()` — look up best route for a destination callsign.
-- `age_routes()` — decrement obsolescence counts, purge zeros.
-- `add_neighbor()` / `remove_neighbor()` — manual route management.
+Arithmetic (LinBPQ L3Code.c): a route advertised at `q` through a
+neighbour of quality `n` is worth `(n * q + 128) / 256`.  For an
+indirect route (next hop not the sender itself) 255 is taken as 254,
+so a minimum quality of 255 admits only a node's own applications;
+the best indirect quality heard raises `other_end`, and on a port that
+normalizes the result is rescaled by `n / other_end` and capped at
+`n`.  `other_end` is first learned from the sender's entry for our own
+callsign, once.  An entry whose next hop is us is a loop and is a
+withdrawal; an entry for us is skipped; our own broadcast heard again
+is ignored.
+
+Logic (ubpq): the sender becomes a neighbour and a destination through
+itself; the minimum quality gate lets withdrawals through; a
+withdrawal of what we never had is nothing; a locked destination
+learns its alias and nothing else; a full table evicts the worst
+unlocked, inactive destination (one with no routes first) or takes
+nothing.  `age()` steps every unlocked route's obsolescence down and
+forgets a destination with no routes unless it is active.
+`link_lost(via)` derates the neighbour and every unlocked route
+through it to two thirds, never below 1, so another way is preferred
+until NODES restores this one.  `nodes_for(port, paclen)` advertises
+each destination's best route at or above the minimum quality, a route
+on the same port at 230/256 of itself.  `route(frame)` is `Local`,
+`Forward { via, frame }` one hop older, `Expired`, or `NoRoute`; the
+frame's origin becomes a destination with no routes so what it says
+later has a home.  `lock(via, quality)` is a configured route:
+neighbour and destination locked, never aged, derated, or replaced.
 
 #### `netrom::transport`
 
@@ -1075,7 +1106,7 @@ Unimplemented; a NODES broadcast heard reaches datagram subscribers
 as any UI frame does, and nothing here acts on it.  The design is a
 NET/ROM routing thread.  AX.25 only (NET/ROM is an AX.25 Layer 3
 protocol).  Owns:
-- The routing table (`netrom::routing::RoutingTable`).
+- The routing table (`netrom::routing::Table`).
 - NET/ROM transport circuits.
 - Periodic broadcast timer.
 

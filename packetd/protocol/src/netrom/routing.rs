@@ -1,623 +1,1688 @@
-//! NET/ROM routing table.
-//!
-//! Maintains a destination list (known nodes, each with up to 3 routes
-//! sorted by quality) and a neighbor list (directly-connected nodes with
-//! path quality).  Updated from NODES broadcast UI frames.
-//!
-//! Quality calculation: `[(broadcast_quality * path_quality) + 128] / 256`.
-//! This reduces quality multiplicatively at each hop.
+// SPDX-License-Identifier: MIT
 
-use std::collections::HashMap;
+//! The NET/ROM routing table: who our neighbours are, which nodes are
+//! reachable through them, and at what quality.
+//!
+//! The table learns from NODES broadcasts.  A neighbour's own quality
+//! is the port's; a route heard from it is worth
+//! `(neighbour * advertised + 128) / 256`, so quality falls with every
+//! hop.  Each destination keeps its three best routes, best first, and
+//! every route ages: a route not refreshed within `obsolescence_init`
+//! broadcast intervals is dropped, and a destination with no routes
+//! left goes unless the router says it is in use.
+//!
+//! The arithmetic is LinBPQ's (L3Code.c): 255 heard for an indirect
+//! route is taken as 254 so a minimum quality of 255 admits only a
+//! node's own applications, and where a port normalizes, a route is
+//! rescaled by what the other end thinks of its link to us, learned
+//! from its entry for our own callsign and raised by the best indirect
+//! quality it reports.  A route whose next hop is us is a loop, and is
+//! a withdrawal.  The logic of withdrawal, eviction, locks and derating
+//! is ubpq's.
+//!
+//! The table is sans-IO and generic over the daemon's port key, `P`:
+//! it needs to tell one port from another, and nothing more.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::num::NonZeroU8;
 
 use crate::station;
 
+use super::frame::Frame;
 use super::header::NodeAddress;
 
-/// Maximum routes stored per destination.
-const MAX_ROUTES_PER_DEST: usize = 3;
+/// Routes kept per destination.
+pub const ROUTES_PER_DESTINATION: usize = 3;
 
-/// A route to a destination via a specific neighbor.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Route {
-    /// The neighbor node this route goes through.
-    pub(crate) neighbor: station::Id,
-    /// Route quality (0-255, higher is better).
-    pub(crate) quality: u8,
-    /// Obsolescence counter — decremented periodically, route purged at 0.
-    pub(crate) obsolescence: u8,
-}
+/// A NODES broadcast entry: destination, alias, next hop, quality.
+const ENTRY_LEN: usize = 21;
 
-/// A destination node with its known routes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Destination {
-    /// The destination node's callsign+alias.
-    pub(crate) node_call: station::Id,
-    /// Node alias (up to 6 chars, e.g., "MELB").
-    pub(crate) alias: [u8; 6],
-    /// Routes to this destination, sorted by quality (best first).
-    pub(crate) routes: Vec<Route>,
-}
+/// What a NODES broadcast starts with: the signature and the alias.
+const NODES_PREFIX_LEN: usize = 7;
 
-/// A directly-connected neighbor node.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Neighbor {
-    /// The neighbor's station ID.
-    pub(crate) id: station::Id,
-    /// Path quality to this neighbor (0-255).
-    pub(crate) quality: u8,
-}
+/// The byte that says a PID 0xCF UI frame is a NODES broadcast.
+const NODES_SIGNATURE: u8 = 0xFF;
 
-/// NET/ROM routing table.
-#[derive(Debug, Clone)]
-pub struct RoutingTable {
-    /// Our node's station ID.
-    our_id: station::Id,
-    /// Known destinations, keyed by destination callsign.
-    destinations: HashMap<station::Id, Destination>,
-    /// Directly-connected neighbors, keyed by neighbor callsign.
-    neighbors: HashMap<station::Id, Neighbor>,
-    /// Initial obsolescence count for new routes.
-    obsolescence_init: u8,
-    /// Maximum number of destinations.
-    max_destinations: usize,
-}
+// ---------------------------------------------------------------------------
+// Quality and alias
+// ---------------------------------------------------------------------------
 
-/// A single destination entry in a NODES broadcast.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NodesEntry {
-    /// Destination callsign.
-    pub(crate) destination: station::Id,
-    /// Node alias.
-    pub(crate) alias: [u8; 6],
-    /// Best neighbor for this destination.
-    pub(crate) best_neighbor: station::Id,
-    /// Quality via that neighbor.
-    pub(crate) quality: u8,
-}
+/// A route quality, 1 to 255.  Zero on the wire is not a quality: it
+/// is a withdrawal, and is `None` where an `Option<Quality>` is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Quality(NonZeroU8);
 
-/// NODES broadcast entry size: 7 (dest) + 6 (alias) + 7 (neighbor) + 1 (quality).
-const NODES_ENTRY_SIZE: usize = 21;
+impl Quality {
+    pub const MAX: Self = Self(NonZeroU8::new(255).unwrap());
 
-impl NodesEntry {
-    /// Parse NODES broadcast payload into entries.
-    ///
-    /// The payload is a sequence of 21-byte entries (after the "FF" signature
-    /// byte and sending node's callsign, which are handled by the caller).
-    pub fn parse_broadcast(payload: &[u8]) -> Vec<NodesEntry> {
-        let mut entries = Vec::new();
-        let mut pos = 0;
-        while pos + NODES_ENTRY_SIZE <= payload.len() {
-            let chunk = &payload[pos..pos + NODES_ENTRY_SIZE];
-            if let (Ok(dest), Ok(neighbor)) = (
-                NodeAddress::parse(chunk[0..7].try_into().unwrap()),
-                NodeAddress::parse(chunk[13..20].try_into().unwrap()),
-            ) {
-                let mut alias = [b' '; 6];
-                alias.copy_from_slice(&chunk[7..13]);
-                entries.push(NodesEntry {
-                    destination: dest.id(),
-                    alias,
-                    best_neighbor: neighbor.id(),
-                    quality: chunk[20],
-                });
-            }
-            pos += NODES_ENTRY_SIZE;
+    /// A quality, or `None` for zero.
+    pub const fn new(value: u8) -> Option<Self> {
+        match NonZeroU8::new(value) {
+            Some(q) => Some(Self(q)),
+            None => None,
         }
-        entries
     }
 
-    /// Encode a NODES broadcast entry to 21 bytes.
-    pub fn encode(&self) -> [u8; NODES_ENTRY_SIZE] {
-        let mut out = [0u8; NODES_ENTRY_SIZE];
-        let dest = NodeAddress {
-            id: self.destination,
-        };
-        let neighbor = NodeAddress {
-            id: self.best_neighbor,
-        };
-        out[0..7].copy_from_slice(&dest.encode());
-        out[7..13].copy_from_slice(&self.alias);
-        out[13..20].copy_from_slice(&neighbor.encode());
-        out[20] = self.quality;
+    pub const fn get(self) -> u8 {
+        self.0.get()
+    }
+
+    /// What a route advertised at `advertised` is worth through a
+    /// neighbour of quality `self`: `(self * advertised + 128) / 256`.
+    fn through(self, advertised: Quality) -> Option<Quality> {
+        let q = (u16::from(self.get()) * u16::from(advertised.get()) + 128) / 256;
+        Self::new(q as u8)
+    }
+
+    /// Two thirds of this quality, and never less than 1: what a route
+    /// is worth after the link it uses was lost.
+    fn derated(self) -> Quality {
+        Self::new((u16::from(self.get()) * 2 / 3) as u8).unwrap_or(Self(NonZeroU8::MIN))
+    }
+}
+
+impl fmt::Display for Quality {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// A node's alias: six bytes, space padded, as it is on the wire.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Alias([u8; 6]);
+
+impl Alias {
+    pub const BLANK: Self = Self([b' '; 6]);
+
+    /// An alias from text: one to six characters that LinBPQ would
+    /// accept (0x20 to 0x7A), uppercased.
+    pub fn new(text: &str) -> Option<Self> {
+        let bytes = text.as_bytes();
+        if bytes.is_empty() || bytes.len() > 6 {
+            return None;
+        }
+        let mut alias = [b' '; 6];
+        for (slot, b) in alias.iter_mut().zip(bytes) {
+            if !(0x20..=0x7A).contains(b) {
+                return None;
+            }
+            *slot = b.to_ascii_uppercase();
+        }
+        Some(Self(alias))
+    }
+
+    /// The six bytes as they are on the wire.
+    pub const fn bytes(self) -> [u8; 6] {
+        self.0
+    }
+
+    pub fn is_blank(self) -> bool {
+        self == Self::BLANK
+    }
+}
+
+impl From<[u8; 6]> for Alias {
+    fn from(bytes: [u8; 6]) -> Self {
+        Self(bytes)
+    }
+}
+
+impl fmt::Display for Alias {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let end = self.0.iter().rposition(|&b| b != b' ').map_or(0, |i| i + 1);
+        for &b in &self.0[..end] {
+            write!(f, "{}", char::from(b))?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Debug for Alias {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Alias({self:?})", self = self.to_string())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The NODES broadcast
+// ---------------------------------------------------------------------------
+
+/// One destination advertised in a NODES broadcast.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NodesEntry {
+    pub destination: station::Id,
+    pub alias: Alias,
+    /// The sender's next hop to the destination.
+    pub best_neighbor: station::Id,
+    /// The sender's quality to the destination; `None` withdraws it.
+    pub quality: Option<Quality>,
+}
+
+/// A NODES broadcast: the sender's alias and what it can reach.  The
+/// sender's callsign is the UI frame's source, not part of the body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nodes {
+    pub alias: Alias,
+    pub entries: Vec<NodesEntry>,
+}
+
+/// Why bytes are not a NODES broadcast.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodesError {
+    /// Too short even for the signature and the alias.
+    TooShort(usize),
+    /// The first byte is not 0xFF.
+    NotNodes(u8),
+}
+
+impl fmt::Display for NodesError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooShort(n) => write!(f, "NODES broadcast too short: {n} bytes"),
+            Self::NotNodes(b) => write!(f, "not a NODES broadcast: first byte 0x{b:02X}"),
+        }
+    }
+}
+
+impl Nodes {
+    /// The body of a PID 0xCF UI frame as a NODES broadcast.  An
+    /// entry whose callsigns do not decode is skipped, and bytes that
+    /// are not a whole entry are ignored, as LinBPQ does.
+    pub fn parse(payload: &[u8]) -> Result<Self, NodesError> {
+        if payload.len() < NODES_PREFIX_LEN {
+            return Err(NodesError::TooShort(payload.len()));
+        }
+        if payload[0] != NODES_SIGNATURE {
+            return Err(NodesError::NotNodes(payload[0]));
+        }
+        let alias = Alias(payload[1..NODES_PREFIX_LEN].try_into().unwrap());
+        let entries = payload[NODES_PREFIX_LEN..]
+            .as_chunks::<ENTRY_LEN>()
+            .0
+            .iter()
+            .filter_map(NodesEntry::parse)
+            .collect();
+        Ok(Self { alias, entries })
+    }
+
+    /// The body of a PID 0xCF UI frame.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(NODES_PREFIX_LEN + self.entries.len() * ENTRY_LEN);
+        out.push(NODES_SIGNATURE);
+        out.extend_from_slice(&self.alias.0);
+        for entry in &self.entries {
+            out.extend_from_slice(&entry.encode());
+        }
+        out
+    }
+
+    /// The broadcast as UI frame bodies no longer than `paclen`, at
+    /// least one: a broadcast with nothing to advertise says the node
+    /// is alive.
+    pub fn fragments(&self, paclen: usize) -> Vec<Vec<u8>> {
+        let per_frame = (paclen.saturating_sub(NODES_PREFIX_LEN) / ENTRY_LEN).max(1);
+        if self.entries.is_empty() {
+            return vec![self.encode()];
+        }
+        self.entries
+            .chunks(per_frame)
+            .map(|entries| {
+                Self {
+                    alias: self.alias,
+                    entries: entries.to_vec(),
+                }
+                .encode()
+            })
+            .collect()
+    }
+}
+
+impl NodesEntry {
+    fn parse(bytes: &[u8; ENTRY_LEN]) -> Option<Self> {
+        let destination = NodeAddress::parse(bytes[0..7].try_into().unwrap()).ok()?;
+        let best_neighbor = NodeAddress::parse(bytes[13..20].try_into().unwrap()).ok()?;
+        Some(Self {
+            destination: destination.id(),
+            alias: Alias(bytes[7..13].try_into().unwrap()),
+            best_neighbor: best_neighbor.id(),
+            quality: Quality::new(bytes[20]),
+        })
+    }
+
+    fn encode(&self) -> [u8; ENTRY_LEN] {
+        let mut out = [0u8; ENTRY_LEN];
+        out[0..7].copy_from_slice(&NodeAddress::from(self.destination).encode());
+        out[7..13].copy_from_slice(&self.alias.0);
+        out[13..20].copy_from_slice(&NodeAddress::from(self.best_neighbor).encode());
+        out[20] = self.quality.map_or(0, Quality::get);
         out
     }
 }
 
-impl RoutingTable {
-    /// Create an empty routing table.
-    pub fn new(our_id: station::Id, obsolescence_init: u8, max_destinations: usize) -> Self {
+// ---------------------------------------------------------------------------
+// Neighbours, routes, destinations
+// ---------------------------------------------------------------------------
+
+/// A neighbour's name: a station, on a port.  The same station on two
+/// ports is two neighbours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Via<P> {
+    pub id: station::Id,
+    pub port: P,
+}
+
+/// A directly reachable node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Neighbor<P> {
+    pub via: Via<P>,
+    /// Our quality to it: the port's, unless configured, and derated
+    /// when a link to it is lost.
+    pub quality: Quality,
+    /// Configured: never aged out, never derated.
+    pub locked: bool,
+    /// What the other end thinks its link to us is worth, for
+    /// normalizing what it advertises.
+    pub other_end: Option<Quality>,
+    /// Whether `other_end` came from the other end's entry for our
+    /// own callsign, which is taken once.
+    other_end_learned: bool,
+}
+
+/// A way to a destination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Route<P> {
+    pub via: Via<P>,
+    pub quality: Quality,
+    /// Broadcast intervals left before the route is forgotten.
+    pub obsolescence: u8,
+    /// Configured: never aged out, never derated, never replaced.
+    pub locked: bool,
+}
+
+/// A node we know a way to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Destination<P> {
+    pub id: station::Id,
+    pub alias: Alias,
+    /// Configured: never evicted, and not learned about from NODES.
+    pub locked: bool,
+    /// The router says it is in use (a circuit, or frames waiting), so
+    /// it is kept with no routes and never evicted.
+    pub active: bool,
+    /// Best first, at most [`ROUTES_PER_DESTINATION`].
+    routes: Vec<Route<P>>,
+}
+
+impl<P: Copy + Ord + fmt::Debug> Destination<P> {
+    fn new(id: station::Id, alias: Alias) -> Self {
         Self {
-            our_id,
-            destinations: HashMap::new(),
-            neighbors: HashMap::new(),
+            id,
+            alias,
+            locked: false,
+            active: false,
+            routes: Vec::new(),
+        }
+    }
+
+    /// The routes, best first.
+    pub fn routes(&self) -> &[Route<P>] {
+        &self.routes
+    }
+
+    /// The best route.
+    pub fn best(&self) -> Option<&Route<P>> {
+        self.routes.first()
+    }
+
+    /// Take a route: refresh the one through the same neighbour, fill
+    /// a free slot, or replace the worst unlocked route when better.
+    fn offer(&mut self, route: Route<P>) {
+        if let Some(existing) = self.routes.iter_mut().find(|r| r.via == route.via) {
+            existing.quality = route.quality;
+            existing.obsolescence = route.obsolescence;
+            existing.locked |= route.locked;
+        } else if self.routes.len() < ROUTES_PER_DESTINATION {
+            self.routes.push(route);
+        } else if let Some(worst) = self
+            .routes
+            .iter_mut()
+            .filter(|r| !r.locked)
+            .min_by_key(|r| r.quality)
+            .filter(|worst| route.quality > worst.quality)
+        {
+            *worst = route;
+        } else {
+            return;
+        }
+        self.sort();
+    }
+
+    /// Forget the unlocked route through a neighbour.
+    fn withdraw(&mut self, via: Via<P>) {
+        self.routes.retain(|r| r.via != via || r.locked);
+    }
+
+    fn sort(&mut self) {
+        self.routes.sort_by_key(|r| std::cmp::Reverse(r.quality));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The table
+// ---------------------------------------------------------------------------
+
+/// What the node is and how it keeps its table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Params {
+    pub node: station::Id,
+    pub alias: Alias,
+    /// Broadcast intervals a freshly heard route lives without being
+    /// heard again.
+    pub obsolescence_init: u8,
+    /// Routes heard at a lower quality are not taken.
+    pub min_quality: u8,
+    pub max_destinations: usize,
+}
+
+/// A port's NET/ROM policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Port {
+    /// What a neighbour first heard on this port is worth.
+    pub quality: Quality,
+    /// Whether to rescale routes heard here by what the other end
+    /// thinks of its link to us.
+    pub normalize: bool,
+}
+
+/// Where a received NET/ROM frame goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Routed<P> {
+    /// For this node.
+    Local(Frame),
+    /// For another node, one hop older, through a neighbour.
+    Forward { via: Via<P>, frame: Frame },
+    /// No hops left.
+    Expired,
+    /// No route to its destination.
+    NoRoute,
+}
+
+/// The routing table.
+#[derive(Debug, Clone)]
+pub struct Table<P> {
+    params: Params,
+    neighbors: BTreeMap<Via<P>, Neighbor<P>>,
+    destinations: BTreeMap<station::Id, Destination<P>>,
+}
+
+impl<P: Copy + Ord + fmt::Debug> Table<P> {
+    pub fn new(params: Params) -> Self {
+        Self {
+            params,
+            neighbors: BTreeMap::new(),
+            destinations: BTreeMap::new(),
+        }
+    }
+
+    pub fn params(&self) -> &Params {
+        &self.params
+    }
+
+    pub fn neighbors(&self) -> impl Iterator<Item = &Neighbor<P>> {
+        self.neighbors.values()
+    }
+
+    pub fn destinations(&self) -> impl Iterator<Item = &Destination<P>> {
+        self.destinations.values()
+    }
+
+    /// A destination by callsign, or by alias.
+    pub fn find(&self, name: &str) -> Option<&Destination<P>> {
+        if let Ok(id) = station::Id::try_from(name)
+            && let Some(destination) = self.destinations.get(&id)
+        {
+            return Some(destination);
+        }
+        let alias = Alias::new(name)?;
+        self.destinations.values().find(|d| d.alias == alias)
+    }
+
+    /// The best route to a node.
+    pub fn best(&self, destination: station::Id) -> Option<&Route<P>> {
+        self.destinations.get(&destination)?.best()
+    }
+
+    /// The router's word that a destination is, or is no longer, in
+    /// use: in use, it is kept with no routes and never evicted.
+    pub fn set_active(&mut self, destination: station::Id, active: bool) {
+        if let Some(d) = self.destinations.get_mut(&destination) {
+            d.active = active;
+        }
+    }
+
+    /// A configured route: the neighbour and a destination for it,
+    /// both locked, at this quality.
+    pub fn lock(&mut self, via: Via<P>, quality: Quality) {
+        let neighbor = self
+            .neighbors
+            .entry(via)
+            .or_insert_with(|| Neighbor::new(via, quality));
+        neighbor.quality = quality;
+        neighbor.locked = true;
+        let destination = self
+            .destinations
+            .entry(via.id)
+            .or_insert_with(|| Destination::new(via.id, Alias::BLANK));
+        destination.locked = true;
+        destination.offer(Route {
+            via,
+            quality,
+            obsolescence: u8::MAX,
+            locked: true,
+        });
+    }
+
+    /// A NODES broadcast heard from `from` on a port with this policy.
+    /// A sender not yet a neighbour becomes one at the port's quality;
+    /// a sender is always a destination reachable through itself.  Our
+    /// own broadcast, heard again through a digipeater, is nothing.
+    pub fn heard_nodes(&mut self, from: Via<P>, port: Port, nodes: &Nodes) {
+        let Params {
+            node,
             obsolescence_init,
+            min_quality,
             max_destinations,
+            ..
+        } = self.params;
+        if from.id == node {
+            return;
         }
-    }
+        let neighbor = self
+            .neighbors
+            .entry(from)
+            .or_insert_with(|| Neighbor::new(from, port.quality));
+        let neighbor_quality = neighbor.quality;
 
-    /// Register a directly-connected neighbor.
-    pub fn add_neighbor(&mut self, id: station::Id, quality: u8) {
-        self.neighbors.insert(id, Neighbor { id, quality });
-    }
-
-    /// Remove a neighbor and all routes through it.
-    pub fn remove_neighbor(&mut self, id: &station::Id) {
-        self.neighbors.remove(id);
-        for dest in self.destinations.values_mut() {
-            dest.routes.retain(|r| r.neighbor != *id);
-        }
-        self.destinations.retain(|_, d| !d.routes.is_empty());
-    }
-
-    /// Calculate quality for a route through a neighbor.
-    ///
-    /// `[(broadcast_quality * path_quality) + 128] / 256`
-    pub fn calculate_quality(broadcast_quality: u8, path_quality: u8) -> u8 {
-        ((broadcast_quality as u16 * path_quality as u16 + 128) / 256) as u8
-    }
-
-    /// Process a NODES broadcast from a neighbor.
-    ///
-    /// `sender` is the neighbor who sent the broadcast.
-    /// `entries` are the destination entries in the broadcast.
-    pub fn update_from_broadcast(&mut self, sender: &station::Id, entries: &[NodesEntry]) {
-        let path_quality = match self.neighbors.get(sender) {
-            Some(n) => n.quality,
-            None => return, // Not a known neighbor — ignore.
-        };
-
-        for entry in entries {
-            // Trivial loop detection: skip routes to ourselves.
-            if entry.destination == self.our_id {
-                continue;
+        if let Some(sender) = reach(
+            &mut self.destinations,
+            from.id,
+            nodes.alias,
+            max_destinations,
+        ) {
+            if !sender.locked {
+                sender.offer(Route {
+                    via: from,
+                    quality: neighbor_quality,
+                    obsolescence: obsolescence_init,
+                    locked: false,
+                });
             }
-            // Skip zero-quality entries.
-            if entry.quality == 0 {
-                // Quality 0 means the sender is withdrawing this route.
-                if let Some(dest) = self.destinations.get_mut(&entry.destination) {
-                    dest.routes.retain(|r| r.neighbor != *sender);
-                    if dest.routes.is_empty() {
-                        self.destinations.remove(&entry.destination);
-                    }
+            if !nodes.alias.is_blank() {
+                sender.alias = nodes.alias;
+            }
+        }
+
+        for entry in &nodes.entries {
+            if entry.destination == node {
+                // The other end's entry for us says what it thinks of
+                // its link to us, when its next hop to us is us: taken
+                // once, so a reload learns the current value.
+                if entry.best_neighbor == node && !neighbor.other_end_learned {
+                    neighbor.other_end = entry.quality;
+                    neighbor.other_end_learned = true;
                 }
                 continue;
             }
 
-            let quality = Self::calculate_quality(entry.quality, path_quality);
-            if quality == 0 {
+            let quality = if entry.best_neighbor == node {
+                // A route whose next hop is us is a loop.
+                None
+            } else {
+                entry.quality.and_then(|advertised| {
+                    if entry.best_neighbor == from.id {
+                        // The sender's own application: its quality
+                        // is whatever it chose, taken as is.
+                        return neighbor_quality.through(advertised);
+                    }
+                    if neighbor.other_end < Some(advertised) {
+                        neighbor.other_end = Some(advertised);
+                    }
+                    let advertised = if advertised == Quality::MAX {
+                        Quality::new(254).unwrap()
+                    } else {
+                        advertised
+                    };
+                    let quality = neighbor_quality.through(advertised)?;
+                    match neighbor.other_end {
+                        Some(other_end) if port.normalize => {
+                            let scaled = u16::from(quality.get())
+                                * u16::from(neighbor_quality.get())
+                                / u16::from(other_end.get());
+                            Quality::new(scaled.min(u16::from(neighbor_quality.get())) as u8)
+                        }
+                        _ => Some(quality),
+                    }
+                })
+            };
+
+            if let Some(q) = quality
+                && q.get() < min_quality
+            {
                 continue;
             }
 
-            let dest = self
-                .destinations
-                .entry(entry.destination)
-                .or_insert_with(|| Destination {
-                    node_call: entry.destination,
-                    alias: entry.alias,
-                    routes: Vec::new(),
-                });
-
-            // Update alias from most recent broadcast.
-            dest.alias = entry.alias;
-
-            // Update or insert route via this sender.
-            if let Some(existing) = dest.routes.iter_mut().find(|r| r.neighbor == *sender) {
-                existing.quality = quality;
-                existing.obsolescence = self.obsolescence_init;
-            } else if dest.routes.len() < MAX_ROUTES_PER_DEST {
-                dest.routes.push(Route {
-                    neighbor: *sender,
+            let destination = match quality {
+                Some(_) => reach(
+                    &mut self.destinations,
+                    entry.destination,
+                    entry.alias,
+                    max_destinations,
+                ),
+                // A withdrawal of what we never had is nothing.
+                None => self.destinations.get_mut(&entry.destination),
+            };
+            let Some(destination) = destination else {
+                continue;
+            };
+            if !entry.alias.is_blank() {
+                destination.alias = entry.alias;
+            }
+            match quality {
+                Some(quality) if !destination.locked => destination.offer(Route {
+                    via: from,
                     quality,
-                    obsolescence: self.obsolescence_init,
-                });
-            } else if let Some(worst) = dest
-                .routes
-                .iter_mut()
-                .min_by_key(|r| r.quality)
-                .filter(|w| quality > w.quality)
-            {
-                *worst = Route {
-                    neighbor: *sender,
-                    quality,
-                    obsolescence: self.obsolescence_init,
-                };
-            }
-
-            // Keep sorted by quality (best first).
-            dest.routes.sort_by_key(|r| std::cmp::Reverse(r.quality));
-        }
-
-        // Enforce max destinations.
-        while self.destinations.len() > self.max_destinations {
-            // Remove destination with lowest best-route quality.
-            if let Some((&worst_id, _)) = self
-                .destinations
-                .iter()
-                .min_by_key(|(_, d)| d.routes.first().map_or(0, |r| r.quality))
-            {
-                self.destinations.remove(&worst_id);
-            } else {
-                break;
+                    obsolescence: obsolescence_init,
+                    locked: false,
+                }),
+                Some(_) => {}
+                None => destination.withdraw(from),
             }
         }
     }
 
-    /// Find the best route to a destination.
-    pub fn find_route(&self, destination: &station::Id) -> Option<&Route> {
-        self.destinations
-            .get(destination)
-            .and_then(|d| d.routes.first())
-    }
-
-    /// Age all routes: decrement obsolescence, purge zeros.
-    pub fn age_routes(&mut self) {
-        for dest in self.destinations.values_mut() {
-            for route in &mut dest.routes {
-                route.obsolescence = route.obsolescence.saturating_sub(1);
-            }
-            dest.routes.retain(|r| r.obsolescence > 0);
-        }
-        self.destinations.retain(|_, d| !d.routes.is_empty());
-    }
-
-    /// Generate NODES broadcast entries (best route per destination).
-    ///
-    /// Quality-zero routes are excluded.
-    pub fn generate_broadcast(&self) -> Vec<NodesEntry> {
-        self.destinations
+    /// What to advertise on a port, as UI frame bodies no longer than
+    /// `paclen`: every destination's best route at or above the
+    /// minimum quality, a route on the same port worth 230/256 of
+    /// itself so the far side prefers another way round.
+    pub fn nodes_for(&self, port: P, paclen: usize) -> Vec<Vec<u8>> {
+        let entries = self
+            .destinations
             .values()
-            .filter_map(|dest| {
-                let best = dest.routes.first()?;
-                if best.quality == 0 {
+            .filter(|d| d.id != self.params.node)
+            .filter_map(|d| {
+                let best = d.best()?;
+                if best.quality.get() < self.params.min_quality {
                     return None;
                 }
+                let quality = if best.via.port == port {
+                    Quality::new((u16::from(best.quality.get()) * 230 / 256) as u8)
+                        .unwrap_or(Quality(NonZeroU8::MIN))
+                } else {
+                    best.quality
+                };
                 Some(NodesEntry {
-                    destination: dest.node_call,
-                    alias: dest.alias,
-                    best_neighbor: best.neighbor,
-                    quality: best.quality,
+                    destination: d.id,
+                    alias: d.alias,
+                    best_neighbor: best.via.id,
+                    quality: Some(quality),
                 })
             })
-            .collect()
+            .collect();
+        Nodes {
+            alias: self.params.alias,
+            entries,
+        }
+        .fragments(paclen)
     }
 
-    /// Number of known destinations.
-    pub fn destination_count(&self) -> usize {
-        self.destinations.len()
+    /// Where a received frame goes.  Its origin becomes a destination
+    /// with no routes yet, so that what it tells us later has a home.
+    pub fn route(&mut self, frame: Frame) -> Routed<P> {
+        let origin = frame.network.origin().id();
+        let destination = frame.network.destination().id();
+        if origin != self.params.node {
+            reach(
+                &mut self.destinations,
+                origin,
+                Alias::BLANK,
+                self.params.max_destinations,
+            );
+        }
+        if destination == self.params.node {
+            return Routed::Local(frame);
+        }
+        let Some(frame) = frame.forwarded() else {
+            return Routed::Expired;
+        };
+        match self.best(destination) {
+            Some(route) => Routed::Forward {
+                via: route.via,
+                frame,
+            },
+            None => Routed::NoRoute,
+        }
     }
+
+    /// A broadcast interval has passed: every unlocked route is a step
+    /// older, one at zero is forgotten, and a destination with none
+    /// left goes unless it is active.
+    pub fn age(&mut self) {
+        for d in self.destinations.values_mut() {
+            d.routes.retain_mut(|r| {
+                if r.locked {
+                    return true;
+                }
+                r.obsolescence = r.obsolescence.saturating_sub(1);
+                r.obsolescence > 0
+            });
+        }
+        self.destinations
+            .retain(|_, d| !d.routes.is_empty() || d.active);
+    }
+
+    /// A link to a neighbour was lost: it and every unlocked route
+    /// through it are worth two thirds of what they were, so another
+    /// way is preferred until NODES broadcasts restore this one.
+    pub fn link_lost(&mut self, via: Via<P>) {
+        if let Some(n) = self.neighbors.get_mut(&via)
+            && !n.locked
+        {
+            n.quality = n.quality.derated();
+        }
+        for d in self.destinations.values_mut() {
+            let mut changed = false;
+            for r in d.routes.iter_mut().filter(|r| r.via == via && !r.locked) {
+                r.quality = r.quality.derated();
+                changed = true;
+            }
+            if changed {
+                d.sort();
+            }
+        }
+    }
+}
+
+impl<P: Copy> Neighbor<P> {
+    fn new(via: Via<P>, quality: Quality) -> Self {
+        Self {
+            via,
+            quality,
+            locked: false,
+            other_end: None,
+            other_end_learned: false,
+        }
+    }
+}
+
+/// The destination for `id`, making one when there is room, or room
+/// can be made: the worst unlocked, inactive destination goes, one
+/// with no routes before any with.
+fn reach<P: Copy + Ord + fmt::Debug>(
+    destinations: &mut BTreeMap<station::Id, Destination<P>>,
+    id: station::Id,
+    alias: Alias,
+    max_destinations: usize,
+) -> Option<&mut Destination<P>> {
+    if !destinations.contains_key(&id) {
+        if destinations.len() >= max_destinations {
+            let victim = destinations
+                .values()
+                .filter(|d| !d.locked && !d.active)
+                .min_by_key(|d| d.best().map(|r| r.quality))?
+                .id;
+            destinations.remove(&victim);
+        }
+        destinations.insert(id, Destination::new(id, alias));
+    }
+    destinations.get_mut(&id)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::netrom::header::{NetworkHeader, Opcode, TransportHeader};
+    use bytes::Bytes;
 
     fn id(s: &str) -> station::Id {
         station::Id::try_from(s).unwrap()
     }
 
-    fn alias(s: &str) -> [u8; 6] {
-        let mut a = [b' '; 6];
-        for (i, b) in s.bytes().take(6).enumerate() {
-            a[i] = b;
+    fn alias(s: &str) -> Alias {
+        Alias::new(s).unwrap()
+    }
+
+    fn q(n: u8) -> Quality {
+        Quality::new(n).unwrap()
+    }
+
+    fn via(s: &str, port: u8) -> Via<u8> {
+        Via { id: id(s), port }
+    }
+
+    fn params() -> Params {
+        Params {
+            node: id("NJ7P"),
+            alias: alias("NJ7P"),
+            obsolescence_init: 6,
+            min_quality: 10,
+            max_destinations: 200,
         }
-        a
     }
 
-    #[test]
-    fn quality_calculation() {
-        // [(200 * 192) + 128] / 256 = 150.
-        assert_eq!(RoutingTable::calculate_quality(200, 192), 150);
-        // [(255 * 255) + 128] / 256 = 254.
-        assert_eq!(RoutingTable::calculate_quality(255, 255), 254);
-        // [(1 * 1) + 128] / 256 = 0.
-        assert_eq!(RoutingTable::calculate_quality(1, 1), 0);
+    fn table() -> Table<u8> {
+        Table::new(params())
     }
 
-    #[test]
-    fn add_route_from_broadcast() {
-        let mut rt = RoutingTable::new(id("NJ7P"), 6, 200);
-        rt.add_neighbor(id("N7LEM"), 192);
+    const PORT: Port = Port {
+        quality: Quality::MAX,
+        normalize: false,
+    };
 
-        let entries = vec![NodesEntry {
-            destination: id("VK3XX"),
-            alias: alias("MELB"),
-            best_neighbor: id("VK3XX"),
-            quality: 200,
-        }];
-        rt.update_from_broadcast(&id("N7LEM"), &entries);
-
-        let route = rt.find_route(&id("VK3XX")).unwrap();
-        assert_eq!(route.neighbor, id("N7LEM"));
-        assert_eq!(route.quality, RoutingTable::calculate_quality(200, 192));
-        assert_eq!(route.obsolescence, 6);
-    }
-
-    #[test]
-    fn loop_detection() {
-        let mut rt = RoutingTable::new(id("NJ7P"), 6, 200);
-        rt.add_neighbor(id("N7LEM"), 192);
-
-        // Broadcast advertising a route to ourselves — should be ignored.
-        let entries = vec![NodesEntry {
-            destination: id("NJ7P"),
-            alias: alias("HOME"),
-            best_neighbor: id("NJ7P"),
-            quality: 255,
-        }];
-        rt.update_from_broadcast(&id("N7LEM"), &entries);
-        assert!(rt.find_route(&id("NJ7P")).is_none());
-    }
-
-    #[test]
-    fn max_three_routes() {
-        let mut rt = RoutingTable::new(id("NJ7P"), 6, 200);
-        for i in 0..4 {
-            let neighbor = station::Id::try_from(format!("N{i}X").as_str()).unwrap();
-            rt.add_neighbor(neighbor, 200);
-            rt.update_from_broadcast(
-                &neighbor,
-                &[NodesEntry {
-                    destination: id("VK3XX"),
-                    alias: alias("MELB"),
-                    best_neighbor: id("VK3XX"),
-                    quality: 100 + i as u8 * 10,
-                }],
-            );
+    fn entry(dst: &str, best: &str, quality: u8) -> NodesEntry {
+        NodesEntry {
+            destination: id(dst),
+            alias: Alias::BLANK,
+            best_neighbor: id(best),
+            quality: Quality::new(quality),
         }
+    }
 
-        let dest = rt.destinations.get(&id("VK3XX")).unwrap();
-        assert_eq!(dest.routes.len(), 3);
-        // Best quality first.
-        assert!(dest.routes[0].quality >= dest.routes[1].quality);
-        assert!(dest.routes[1].quality >= dest.routes[2].quality);
+    fn nodes(entries: Vec<NodesEntry>) -> Nodes {
+        Nodes {
+            alias: alias("RAZOR"),
+            entries,
+        }
+    }
+
+    fn qualities(t: &Table<u8>, dst: &str) -> Vec<(Via<u8>, u8)> {
+        t.destinations
+            .get(&id(dst))
+            .map(|d| d.routes.iter().map(|r| (r.via, r.quality.get())).collect())
+            .unwrap_or_default()
+    }
+
+    // --- quality and alias ---
+
+    #[test]
+    fn quality_zero_is_a_withdrawal_and_arithmetic_rounds() {
+        assert_eq!(Quality::new(0), None);
+        assert_eq!(q(200).through(q(192)), Some(q(150)));
+        assert_eq!(q(255).through(q(255)), Some(q(254)));
+        assert_eq!(q(1).through(q(100)), None, "(1 * 100 + 128) / 256 is 0");
+        assert_eq!(q(1).through(q(255)), Some(q(1)), "(255 + 128) / 256 is 1");
+        assert_eq!(q(150).derated(), q(100));
+        assert_eq!(q(1).derated(), q(1));
+        assert_eq!(q(2).derated(), q(1));
     }
 
     #[test]
-    fn zero_quality_withdraws_route() {
-        let mut rt = RoutingTable::new(id("NJ7P"), 6, 200);
-        rt.add_neighbor(id("N7LEM"), 192);
+    fn an_alias_is_six_uppercase_bytes_and_shows_trimmed() {
+        assert_eq!(alias("melb").bytes(), *b"MELB  ");
+        assert_eq!(alias("MELB").to_string(), "MELB");
+        assert_eq!(Alias::new(""), None);
+        assert_eq!(Alias::new("TOOLONG"), None);
+        assert_eq!(Alias::new("A\x01"), None);
+        assert!(Alias::BLANK.is_blank());
+        assert_eq!(Alias::from(*b"NODE  ").to_string(), "NODE");
+        assert_eq!(format!("{:?}", alias("SYD")), "Alias(\"SYD\")");
+    }
 
-        // Add route.
-        rt.update_from_broadcast(
-            &id("N7LEM"),
-            &[NodesEntry {
+    // --- the NODES codec ---
+
+    #[test]
+    fn a_nodes_broadcast_roundtrips_and_parse_strips_the_prefix() {
+        let broadcast = nodes(vec![
+            NodesEntry {
                 destination: id("VK3XX"),
                 alias: alias("MELB"),
-                best_neighbor: id("VK3XX"),
-                quality: 200,
-            }],
-        );
-        assert!(rt.find_route(&id("VK3XX")).is_some());
-
-        // Withdraw with quality 0.
-        rt.update_from_broadcast(
-            &id("N7LEM"),
-            &[NodesEntry {
-                destination: id("VK3XX"),
-                alias: alias("MELB"),
-                best_neighbor: id("VK3XX"),
-                quality: 0,
-            }],
-        );
-        assert!(rt.find_route(&id("VK3XX")).is_none());
+                best_neighbor: id("VK3XX-1"),
+                quality: Quality::new(200),
+            },
+            NodesEntry {
+                destination: id("W1AW"),
+                alias: alias("HIRAM"),
+                best_neighbor: id("VK3XX-1"),
+                quality: None,
+            },
+        ]);
+        let bytes = broadcast.encode();
+        assert_eq!(bytes.len(), 7 + 2 * 21);
+        assert_eq!(bytes[0], 0xFF);
+        assert_eq!(&bytes[1..7], b"RAZOR ");
+        assert_eq!(bytes[7 + 20], 200);
+        assert_eq!(bytes[7 + 21 + 20], 0);
+        assert_eq!(Nodes::parse(&bytes).unwrap(), broadcast);
     }
 
     #[test]
-    fn age_routes_purges() {
-        let mut rt = RoutingTable::new(id("NJ7P"), 2, 200);
-        rt.add_neighbor(id("N7LEM"), 192);
-        rt.update_from_broadcast(
-            &id("N7LEM"),
-            &[NodesEntry {
-                destination: id("VK3XX"),
-                alias: alias("MELB"),
-                best_neighbor: id("VK3XX"),
-                quality: 200,
-            }],
+    fn linbpq_wire_format_is_signature_alias_then_entries() {
+        let mut frame = vec![0xFF];
+        frame.extend_from_slice(b"LNBPQ ");
+        frame.extend_from_slice(&NodeAddress::from(id("KZ2X")).encode());
+        frame.extend_from_slice(b"UBPQ  ");
+        frame.extend_from_slice(&NodeAddress::from(id("G8BPQ")).encode());
+        frame.push(192);
+        let parsed = Nodes::parse(&frame).unwrap();
+        assert_eq!(parsed.alias, alias("LNBPQ"));
+        assert_eq!(
+            parsed.entries,
+            vec![NodesEntry {
+                destination: id("KZ2X"),
+                alias: alias("UBPQ"),
+                best_neighbor: id("G8BPQ"),
+                quality: Quality::new(192),
+            }]
         );
-
-        rt.age_routes(); // obsolescence: 2 → 1.
-        assert!(rt.find_route(&id("VK3XX")).is_some());
-
-        rt.age_routes(); // obsolescence: 1 → 0, purged.
-        assert!(rt.find_route(&id("VK3XX")).is_none());
     }
 
     #[test]
-    fn generate_broadcast_entries() {
-        let mut rt = RoutingTable::new(id("NJ7P"), 6, 200);
-        rt.add_neighbor(id("N7LEM"), 192);
-        rt.update_from_broadcast(
-            &id("N7LEM"),
-            &[
+    fn what_is_not_a_nodes_broadcast_says_why_and_a_partial_entry_is_ignored() {
+        assert_eq!(Nodes::parse(&[0xFF]), Err(NodesError::TooShort(1)));
+        assert_eq!(Nodes::parse(&[0x00; 30]), Err(NodesError::NotNodes(0x00)));
+        let mut bytes = nodes(vec![entry("W1AW", "W1AW", 5)]).encode();
+        bytes.extend_from_slice(&[0; 5]);
+        assert_eq!(Nodes::parse(&bytes).unwrap().entries.len(), 1);
+        let empty = nodes(vec![]).encode();
+        assert_eq!(empty.len(), 7);
+        assert_eq!(Nodes::parse(&empty).unwrap().entries, vec![]);
+    }
+
+    #[test]
+    fn fragments_fit_paclen_and_an_empty_broadcast_still_says_alive() {
+        let entries: Vec<_> = (0..15)
+            .map(|i| entry(&format!("T{}X-{}", i / 10, i % 10), "NJ7P", 100))
+            .collect();
+        let frames = nodes(entries).fragments(236);
+        assert_eq!(frames.len(), 2, "(236 - 7) / 21 is 10 per frame");
+        assert_eq!(Nodes::parse(&frames[0]).unwrap().entries.len(), 10);
+        assert_eq!(Nodes::parse(&frames[1]).unwrap().entries.len(), 5);
+        assert!(frames.iter().all(|f| f.len() <= 236));
+
+        let frames = nodes(vec![entry("A1A", "A1A", 1); 3]).fragments(128);
+        assert_eq!(frames.len(), 1, "(128 - 7) / 21 is 5");
+        let frames = nodes(vec![entry("A1A", "A1A", 1); 3]).fragments(20);
+        assert_eq!(frames.len(), 3, "too small for one: one per frame anyway");
+
+        assert_eq!(nodes(vec![]).fragments(236), vec![nodes(vec![]).encode()]);
+    }
+
+    // --- hearing NODES ---
+
+    #[test]
+    fn the_sender_becomes_a_neighbour_and_a_destination_through_itself() {
+        let mut t = table();
+        t.heard_nodes(
+            via("VK2RZA", 1),
+            Port {
+                quality: q(200),
+                normalize: false,
+            },
+            &nodes(vec![]),
+        );
+        let n = t.neighbors().next().unwrap();
+        assert_eq!(
+            (n.via, n.quality, n.locked),
+            (via("VK2RZA", 1), q(200), false)
+        );
+        let d = t.find("VK2RZA").unwrap();
+        assert_eq!(d.alias, alias("RAZOR"));
+        assert_eq!(qualities(&t, "VK2RZA"), vec![(via("VK2RZA", 1), 200)]);
+        assert_eq!(d.best().unwrap().obsolescence, 6);
+        assert_eq!(t.find("razor").map(|d| d.id), Some(id("VK2RZA")));
+    }
+
+    #[test]
+    fn a_route_heard_is_worth_the_product_rounded_and_refreshes() {
+        let mut t = table();
+        let from = via("VK2RZA", 1);
+        let port = Port {
+            quality: q(200),
+            normalize: false,
+        };
+        let heard = nodes(vec![NodesEntry {
+            alias: alias("HIRAM"),
+            ..entry("W1AW", "W1AW", 200)
+        }]);
+        t.heard_nodes(from, port, &heard);
+        // (200 * 200 + 128) / 256 = 156.
+        assert_eq!(qualities(&t, "W1AW"), vec![(from, 156)]);
+        assert_eq!(t.find("HIRAM").unwrap().id, id("W1AW"));
+
+        t.age();
+        assert_eq!(t.best(id("W1AW")).unwrap().obsolescence, 5);
+        t.heard_nodes(from, port, &heard);
+        assert_eq!(t.best(id("W1AW")).unwrap().obsolescence, 6);
+        assert_eq!(
+            qualities(&t, "W1AW").len(),
+            1,
+            "the same neighbour refreshes, not adds"
+        );
+    }
+
+    #[test]
+    fn a_withdrawal_removes_the_route_and_passes_the_minimum_quality_gate() {
+        let mut t = table();
+        let from = via("VK2RZA", 1);
+        t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
+        assert!(t.best(id("W1AW")).is_some());
+        t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 0)]));
+        assert_eq!(qualities(&t, "W1AW"), vec![]);
+        assert!(t.find("W1AW").is_some(), "the destination waits for age()");
+        t.age();
+        assert!(t.find("W1AW").is_none());
+
+        // A withdrawal of what we never had makes nothing.
+        t.heard_nodes(from, PORT, &nodes(vec![entry("NOBODY", "NOBODY", 0)]));
+        assert!(t.find("NOBODY").is_none());
+    }
+
+    #[test]
+    fn a_route_below_the_minimum_quality_is_not_taken() {
+        let mut t = table();
+        // (50 * 40 + 128) / 256 = 8, below 10.
+        t.heard_nodes(
+            via("VK2RZA", 1),
+            Port {
+                quality: q(50),
+                normalize: false,
+            },
+            &nodes(vec![entry("W1AW", "W1AW", 40)]),
+        );
+        assert!(t.find("W1AW").is_none());
+    }
+
+    #[test]
+    fn our_own_broadcast_heard_again_is_nothing() {
+        let mut t = table();
+        t.heard_nodes(
+            via("NJ7P", 1),
+            PORT,
+            &nodes(vec![entry("W1AW", "W1AW", 200)]),
+        );
+        assert_eq!(t.neighbors().count(), 0);
+        assert_eq!(t.destinations().count(), 0);
+    }
+
+    #[test]
+    fn a_route_to_us_is_skipped_and_a_route_through_us_is_a_loop() {
+        let mut t = table();
+        let from = via("VK2RZA", 1);
+        t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
+        t.heard_nodes(
+            from,
+            PORT,
+            &nodes(vec![
+                entry("NJ7P", "VK2RZA", 255),
+                entry("W1AW", "NJ7P", 255),
+            ]),
+        );
+        assert!(t.find("NJ7P").is_none());
+        assert_eq!(
+            qualities(&t, "W1AW"),
+            vec![],
+            "withdrawn: the next hop was us"
+        );
+    }
+
+    #[test]
+    fn three_routes_best_first_and_a_better_one_replaces_the_worst() {
+        let mut t = table();
+        for (i, quality) in [100u8, 150, 200].into_iter().enumerate() {
+            let from = via(&format!("N{i}X"), 1);
+            t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", quality)]));
+        }
+        assert_eq!(
+            qualities(&t, "W1AW"),
+            vec![
+                (via("N2X", 1), 199),
+                (via("N1X", 1), 149),
+                (via("N0X", 1), 100)
+            ]
+        );
+        // (255 * 120 + 128) / 256 = 120 replaces 100.
+        t.heard_nodes(
+            via("N3X", 1),
+            PORT,
+            &nodes(vec![entry("W1AW", "W1AW", 120)]),
+        );
+        assert_eq!(
+            qualities(&t, "W1AW"),
+            vec![
+                (via("N2X", 1), 199),
+                (via("N1X", 1), 149),
+                (via("N3X", 1), 120)
+            ]
+        );
+        // 50 is worse than all three: ignored.
+        t.heard_nodes(via("N4X", 1), PORT, &nodes(vec![entry("W1AW", "W1AW", 50)]));
+        assert_eq!(qualities(&t, "W1AW").len(), 3);
+        assert!(
+            !qualities(&t, "W1AW")
+                .iter()
+                .any(|(v, _)| *v == via("N4X", 1))
+        );
+    }
+
+    #[test]
+    fn the_alias_is_refreshed_only_when_the_entry_has_one() {
+        let mut t = table();
+        let from = via("VK2RZA", 1);
+        t.heard_nodes(
+            from,
+            PORT,
+            &nodes(vec![NodesEntry {
+                alias: alias("HIRAM"),
+                ..entry("W1AW", "W1AW", 200)
+            }]),
+        );
+        t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
+        assert_eq!(t.find("W1AW").unwrap().alias, alias("HIRAM"));
+        t.heard_nodes(
+            from,
+            PORT,
+            &nodes(vec![NodesEntry {
+                alias: alias("NEWONE"),
+                ..entry("W1AW", "W1AW", 200)
+            }]),
+        );
+        assert_eq!(t.find("W1AW").unwrap().alias, alias("NEWONE"));
+        // The sender's own alias too.
+        t.heard_nodes(
+            from,
+            PORT,
+            &Nodes {
+                alias: Alias::BLANK,
+                entries: vec![],
+            },
+        );
+        assert_eq!(t.find("VK2RZA").unwrap().alias, alias("RAZOR"));
+    }
+
+    // --- the other end's quality ---
+
+    #[test]
+    fn linbpq_takes_255_as_254_for_an_indirect_route_but_not_an_application() {
+        let mut t = table();
+        let from = via("VK2RZA", 1);
+        t.heard_nodes(
+            from,
+            PORT,
+            &nodes(vec![
+                entry("W1AW", "W1AW", 255),
+                entry("BBS", "VK2RZA", 255),
+            ]),
+        );
+        // Indirect: (255 * 254 + 128) / 256 = 253.  The sender's own
+        // application: (255 * 255 + 128) / 256 = 254.
+        assert_eq!(qualities(&t, "W1AW"), vec![(from, 253)]);
+        assert_eq!(qualities(&t, "BBS"), vec![(from, 254)]);
+    }
+
+    #[test]
+    fn the_other_end_is_learned_from_our_own_entry_once_and_raised_by_indirect_routes() {
+        let mut t = table();
+        let from = via("VK2RZA", 1);
+        t.heard_nodes(from, PORT, &nodes(vec![entry("NJ7P", "NJ7P", 150)]));
+        assert_eq!(t.neighbors().next().unwrap().other_end, Some(q(150)));
+        // Taken once: a later entry for us does not lower it.
+        t.heard_nodes(from, PORT, &nodes(vec![entry("NJ7P", "NJ7P", 100)]));
+        assert_eq!(t.neighbors().next().unwrap().other_end, Some(q(150)));
+        // The best indirect route heard raises it.
+        t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 180)]));
+        assert_eq!(t.neighbors().next().unwrap().other_end, Some(q(180)));
+        // An entry for us whose next hop is not us says nothing.
+        let mut fresh = table();
+        fresh.heard_nodes(from, PORT, &nodes(vec![entry("NJ7P", "K1A", 150)]));
+        assert_eq!(fresh.neighbors().next().unwrap().other_end, None);
+    }
+
+    #[test]
+    fn a_normalizing_port_rescales_by_the_other_end_and_caps_at_the_neighbour() {
+        let from = via("VK2RZA", 1);
+        let port = Port {
+            quality: q(200),
+            normalize: true,
+        };
+        let mut t = table();
+        // Other end thinks 100 of us; it advertises W1AW at 150:
+        // (200 * 150 + 128) / 256 = 117, then 117 * 200 / 150 = 156.
+        t.heard_nodes(from, port, &nodes(vec![entry("NJ7P", "NJ7P", 100)]));
+        t.heard_nodes(from, port, &nodes(vec![entry("W1AW", "W1AW", 150)]));
+        // Hearing 150 raised other_end to 150 first: 117 * 200 / 150.
+        assert_eq!(qualities(&t, "W1AW"), vec![(from, 156)]);
+
+        // Capped at the neighbour's own quality.
+        let mut t = table();
+        t.heard_nodes(from, port, &nodes(vec![entry("NJ7P", "NJ7P", 20)]));
+        t.heard_nodes(from, port, &nodes(vec![entry("W1AW", "W1AW", 30)]));
+        // other_end rises to 30; (200 * 30 + 128) / 256 = 23; 23 * 200 / 30 = 153.
+        assert_eq!(qualities(&t, "W1AW"), vec![(from, 153)]);
+        t.heard_nodes(from, port, &nodes(vec![entry("W2AW", "W2AW", 200)]));
+        // other_end 200; (200 * 200 + 128) / 256 = 156; 156 * 200 / 200 = 156.
+        // But W1AW's earlier route stands; now cap: other_end 200 and a
+        // route at 250: (200 * 250 + 128) / 256 = 195; 195 * 200 / 250 = 156.
+        t.heard_nodes(from, port, &nodes(vec![entry("W3AW", "W3AW", 250)]));
+        // other_end rose to 250: 195 * 200 / 250 = 156.
+        assert_eq!(qualities(&t, "W3AW"), vec![(from, 156)]);
+
+        // A port that does not normalize takes the product as is.
+        let mut t = table();
+        let plain = Port {
+            quality: q(200),
+            normalize: false,
+        };
+        t.heard_nodes(from, plain, &nodes(vec![entry("NJ7P", "NJ7P", 100)]));
+        t.heard_nodes(from, plain, &nodes(vec![entry("W1AW", "W1AW", 150)]));
+        assert_eq!(qualities(&t, "W1AW"), vec![(from, 117)]);
+    }
+
+    // --- locks and eviction ---
+
+    #[test]
+    fn a_locked_route_is_configured_and_nothing_heard_moves_it() {
+        let mut t = table();
+        let from = via("VK2RZA", 1);
+        t.lock(from, q(220));
+        let n = t.neighbors().next().unwrap();
+        assert!(n.locked);
+        assert_eq!(n.quality, q(220));
+        let d = t.find("VK2RZA").unwrap();
+        assert!(d.locked);
+        assert_eq!(d.best().unwrap().locked, true);
+        assert_eq!(d.best().unwrap().obsolescence, 255);
+
+        // Its own NODES does not change the locked destination.
+        t.heard_nodes(
+            from,
+            Port {
+                quality: q(10),
+                normalize: false,
+            },
+            &nodes(vec![entry("VK2RZA", "VK2RZA", 5)]),
+        );
+        assert_eq!(qualities(&t, "VK2RZA"), vec![(from, 220)]);
+        assert_eq!(
+            t.find("VK2RZA").unwrap().alias,
+            alias("RAZOR"),
+            "the alias is learned"
+        );
+        for _ in 0..300 {
+            t.age();
+        }
+        assert_eq!(qualities(&t, "VK2RZA"), vec![(from, 220)]);
+        t.link_lost(from);
+        assert_eq!(qualities(&t, "VK2RZA"), vec![(from, 220)]);
+        assert_eq!(t.neighbors().next().unwrap().quality, q(220));
+    }
+
+    #[test]
+    fn a_locked_route_is_never_the_one_replaced_and_a_withdrawal_leaves_it() {
+        let mut t = table();
+        let locked = via("N0X", 1);
+        t.lock(locked, q(50));
+        let d = t.destinations.get_mut(&id("N0X")).unwrap();
+        d.locked = false; // Learn about it, but keep its locked route.
+        t.heard_nodes(via("N1X", 1), PORT, &nodes(vec![entry("N0X", "N0X", 100)]));
+        t.heard_nodes(via("N2X", 1), PORT, &nodes(vec![entry("N0X", "N0X", 200)]));
+        // 60 beats the locked 50, but the locked route stays: it must
+        // beat the worst unlocked, 100.
+        t.heard_nodes(via("N3X", 1), PORT, &nodes(vec![entry("N0X", "N0X", 60)]));
+        assert_eq!(
+            qualities(&t, "N0X"),
+            vec![(via("N2X", 1), 199), (via("N1X", 1), 100), (locked, 50)]
+        );
+        t.heard_nodes(via("N3X", 1), PORT, &nodes(vec![entry("N0X", "N0X", 120)]));
+        assert_eq!(
+            qualities(&t, "N0X"),
+            vec![(via("N2X", 1), 199), (via("N3X", 1), 120), (locked, 50)]
+        );
+        t.heard_nodes(locked, PORT, &nodes(vec![entry("N0X", "N0X", 0)]));
+        assert_eq!(qualities(&t, "N0X").last(), Some(&(locked, 50)));
+    }
+
+    #[test]
+    fn a_full_table_evicts_the_worst_idle_unlocked_destination_or_takes_nothing() {
+        let mut t = Table::new(Params {
+            max_destinations: 3,
+            ..params()
+        });
+        let from = via("VK2RZA", 1);
+        // The sender is one; two more fill it.
+        t.heard_nodes(
+            from,
+            PORT,
+            &nodes(vec![entry("LOW", "LOW", 50), entry("HIGH", "HIGH", 200)]),
+        );
+        assert_eq!(t.destinations().count(), 3);
+        t.heard_nodes(from, PORT, &nodes(vec![entry("NEW", "NEW", 100)]));
+        assert!(t.find("LOW").is_none(), "the worst went");
+        assert!(t.find("NEW").is_some());
+
+        // Active and locked destinations stay; the sender itself is
+        // the only idle one and goes.
+        t.set_active(id("NEW"), true);
+        t.destinations.get_mut(&id("HIGH")).unwrap().locked = true;
+        t.heard_nodes(from, PORT, &nodes(vec![entry("NEWER", "NEWER", 100)]));
+        assert!(t.find("NEWER").is_some());
+        assert!(t.find("VK2RZA").is_none());
+        // Now nothing is evictable: the entry is not taken.
+        t.set_active(id("NEWER"), true);
+        t.heard_nodes(from, PORT, &nodes(vec![entry("NEWEST", "NEWEST", 100)]));
+        assert!(t.find("NEWEST").is_none());
+        assert_eq!(t.destinations().count(), 3);
+    }
+
+    #[test]
+    fn eviction_takes_a_destination_with_no_routes_before_any_with() {
+        let mut t = Table::new(Params {
+            max_destinations: 2,
+            ..params()
+        });
+        let from = via("VK2RZA", 1);
+        t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
+        t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 0)]));
+        assert!(t.find("W1AW").is_some());
+        t.heard_nodes(from, PORT, &nodes(vec![entry("NEW", "NEW", 20)]));
+        assert!(t.find("W1AW").is_none());
+        assert!(t.find("VK2RZA").is_some());
+    }
+
+    // --- ageing, link loss ---
+
+    #[test]
+    fn ageing_forgets_routes_at_zero_and_destinations_not_in_use() {
+        let mut t = Table::new(Params {
+            obsolescence_init: 2,
+            ..params()
+        });
+        let from = via("VK2RZA", 1);
+        t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
+        t.set_active(id("W1AW"), true);
+        t.age();
+        assert_eq!(t.best(id("W1AW")).unwrap().obsolescence, 1);
+        t.age();
+        assert_eq!(qualities(&t, "W1AW"), vec![]);
+        assert!(t.find("W1AW").is_some(), "active: kept with no routes");
+        assert!(t.find("VK2RZA").is_none(), "idle: gone");
+        t.set_active(id("W1AW"), false);
+        t.age();
+        assert!(t.find("W1AW").is_none());
+    }
+
+    #[test]
+    fn a_lost_link_derates_the_neighbour_and_its_routes_so_another_way_wins() {
+        let mut t = table();
+        let n1 = via("VK2RZA", 1);
+        let n2 = via("VK3ABC", 2);
+        t.heard_nodes(
+            n1,
+            Port {
+                quality: q(150),
+                normalize: false,
+            },
+            &nodes(vec![]),
+        );
+        t.heard_nodes(
+            n2,
+            Port {
+                quality: q(200),
+                normalize: false,
+            },
+            &nodes(vec![]),
+        );
+        t.heard_nodes(n1, PORT, &nodes(vec![entry("W1AW", "W1AW", 255)]));
+        t.heard_nodes(n2, PORT, &nodes(vec![entry("W1AW", "W1AW", 170)]));
+        // n1: (150 * 254 + 128) / 256 = 149; n2: (200 * 170 + 128) / 256 = 133.
+        assert_eq!(qualities(&t, "W1AW"), vec![(n1, 149), (n2, 133)]);
+        t.link_lost(n1);
+        assert_eq!(t.neighbors().next().unwrap().quality, q(100));
+        assert_eq!(qualities(&t, "W1AW"), vec![(n2, 133), (n1, 99)]);
+        assert_eq!(t.best(id("W1AW")).unwrap().via, n2);
+        // Derating stops at 1.
+        for _ in 0..20 {
+            t.link_lost(n1);
+        }
+        assert_eq!(qualities(&t, "W1AW")[1], (n1, 1));
+    }
+
+    // --- advertising ---
+
+    fn parse_all(frames: &[Vec<u8>]) -> Vec<NodesEntry> {
+        frames
+            .iter()
+            .flat_map(|f| Nodes::parse(f).unwrap().entries)
+            .collect()
+    }
+
+    #[test]
+    fn what_is_advertised_is_each_best_route_with_same_port_routes_adjusted() {
+        let mut t = table();
+        let n1 = via("VK2RZA", 1);
+        let n2 = via("VK3ABC", 2);
+        t.heard_nodes(
+            n1,
+            Port {
+                quality: q(200),
+                normalize: false,
+            },
+            &nodes(vec![]),
+        );
+        t.heard_nodes(
+            n2,
+            Port {
+                quality: q(200),
+                normalize: false,
+            },
+            &nodes(vec![]),
+        );
+        t.heard_nodes(
+            n1,
+            PORT,
+            &nodes(vec![
                 NodesEntry {
-                    destination: id("VK3XX"),
-                    alias: alias("MELB"),
-                    best_neighbor: id("VK3XX"),
-                    quality: 200,
+                    alias: alias("HIRAM"),
+                    ..entry("W1AW", "W1AW", 230)
+                },
+                entry("LOW", "LOW", 12),
+            ]),
+        );
+        // W1AW: (200 * 230 + 128) / 256 = 180 via n1.  LOW: 9, below 10, not taken.
+        let on_port_2 = parse_all(&t.nodes_for(2, 236));
+        assert_eq!(
+            on_port_2,
+            vec![
+                NodesEntry {
+                    destination: id("VK2RZA"),
+                    alias: alias("RAZOR"),
+                    best_neighbor: id("VK2RZA"),
+                    quality: Quality::new(200),
                 },
                 NodesEntry {
-                    destination: id("VK2ABC"),
-                    alias: alias("SYD"),
-                    best_neighbor: id("VK2ABC"),
-                    quality: 150,
-                },
-            ],
-        );
-
-        let broadcast = rt.generate_broadcast();
-        assert_eq!(broadcast.len(), 2);
-    }
-
-    #[test]
-    fn unknown_sender_ignored() {
-        let mut rt = RoutingTable::new(id("NJ7P"), 6, 200);
-        // No neighbor registered for N7LEM.
-        rt.update_from_broadcast(
-            &id("N7LEM"),
-            &[NodesEntry {
-                destination: id("VK3XX"),
-                alias: alias("MELB"),
-                best_neighbor: id("VK3XX"),
-                quality: 200,
-            }],
-        );
-        assert_eq!(rt.destination_count(), 0);
-    }
-
-    // --- age_routes with mixed obsolescence ---
-
-    #[test]
-    fn age_routes_mixed_obsolescence() {
-        let mut rt = RoutingTable::new(id("NJ7P"), 6, 200);
-        rt.add_neighbor(id("N7LEM"), 192);
-        rt.add_neighbor(id("VK2ABC"), 192);
-
-        // Add two routes to the same destination via different neighbors.
-        rt.update_from_broadcast(
-            &id("N7LEM"),
-            &[NodesEntry {
-                destination: id("VK3XX"),
-                alias: alias("MELB"),
-                best_neighbor: id("VK3XX"),
-                quality: 200,
-            }],
-        );
-        // Second route, same destination, different neighbor.
-        rt.update_from_broadcast(
-            &id("VK2ABC"),
-            &[NodesEntry {
-                destination: id("VK3XX"),
-                alias: alias("MELB"),
-                best_neighbor: id("VK3XX"),
-                quality: 150,
-            }],
-        );
-        assert_eq!(rt.destinations.get(&id("VK3XX")).unwrap().routes.len(), 2);
-
-        // Age 5 times → both routes go from 6 to 1.
-        for _ in 0..5 {
-            rt.age_routes();
-        }
-        assert_eq!(rt.destinations.get(&id("VK3XX")).unwrap().routes.len(), 2);
-
-        // Now refresh route via N7LEM (obsolescence back to 6).
-        rt.update_from_broadcast(
-            &id("N7LEM"),
-            &[NodesEntry {
-                destination: id("VK3XX"),
-                alias: alias("MELB"),
-                best_neighbor: id("VK3XX"),
-                quality: 200,
-            }],
-        );
-
-        // Age once more → VK2ABC route goes 1→0 (purged), N7LEM goes 6→5 (survives).
-        rt.age_routes();
-        let dest = rt.destinations.get(&id("VK3XX")).unwrap();
-        assert_eq!(dest.routes.len(), 1);
-        assert_eq!(dest.routes[0].neighbor, id("N7LEM"));
-    }
-
-    // --- NODES broadcast roundtrip: generate → encode → parse → same routes ---
-
-    #[test]
-    fn nodes_broadcast_roundtrip() {
-        let mut rt = RoutingTable::new(id("NJ7P"), 6, 200);
-        rt.add_neighbor(id("N7LEM"), 192);
-        rt.update_from_broadcast(
-            &id("N7LEM"),
-            &[
-                NodesEntry {
-                    destination: id("VK3XX"),
-                    alias: alias("MELB"),
-                    best_neighbor: id("VK3XX"),
-                    quality: 200,
+                    destination: id("VK3ABC"),
+                    alias: alias("RAZOR"),
+                    best_neighbor: id("VK3ABC"),
+                    quality: Quality::new(179),
                 },
                 NodesEntry {
-                    destination: id("VK2ABC"),
-                    alias: alias("SYD"),
-                    best_neighbor: id("VK2ABC"),
-                    quality: 150,
+                    destination: id("W1AW"),
+                    alias: alias("HIRAM"),
+                    best_neighbor: id("VK2RZA"),
+                    quality: Quality::new(180),
                 },
-            ],
+            ]
         );
+        // On port 1 the routes via n1 are the same-port ones: 200 -> 179, 180 -> 161.
+        let on_port_1 = parse_all(&t.nodes_for(1, 236));
+        assert_eq!(
+            on_port_1
+                .iter()
+                .map(|e| e.quality.unwrap().get())
+                .collect::<Vec<_>>(),
+            vec![179, 200, 161]
+        );
+        // The sender's alias in every frame is ours.
+        let frames = t.nodes_for(1, 236);
+        assert_eq!(Nodes::parse(&frames[0]).unwrap().alias, alias("NJ7P"));
+    }
 
-        // Generate broadcast entries.
-        let entries = rt.generate_broadcast();
-        assert_eq!(entries.len(), 2);
+    #[test]
+    fn an_empty_table_advertises_that_it_is_alive_and_never_itself() {
+        let t = table();
+        let alive = Nodes {
+            alias: alias("NJ7P"),
+            entries: vec![],
+        };
+        assert_eq!(t.nodes_for(1, 236), vec![alive.encode()]);
 
-        // Encode all entries into a byte buffer.
-        let mut payload = Vec::new();
-        for entry in &entries {
-            payload.extend_from_slice(&entry.encode());
-        }
+        let mut t = table();
+        t.lock(via("NJ7P", 1), q(255));
+        assert_eq!(parse_all(&t.nodes_for(2, 236)), vec![]);
+    }
 
-        // Parse the byte buffer back into entries.
-        let parsed = NodesEntry::parse_broadcast(&payload);
-        assert_eq!(parsed.len(), entries.len());
+    #[test]
+    fn a_same_port_route_at_quality_one_is_still_advertised_at_one() {
+        let mut t = Table::new(Params {
+            min_quality: 1,
+            ..params()
+        });
+        t.heard_nodes(
+            via("VK2RZA", 1),
+            Port {
+                quality: q(1),
+                normalize: false,
+            },
+            &nodes(vec![]),
+        );
+        let entries = parse_all(&t.nodes_for(1, 236));
+        assert_eq!(entries[0].quality, Quality::new(1));
+    }
 
-        // Verify each parsed entry matches the original.
-        for (original, decoded) in entries.iter().zip(parsed.iter()) {
-            assert_eq!(original.destination, decoded.destination);
-            assert_eq!(original.alias, decoded.alias);
-            assert_eq!(original.best_neighbor, decoded.best_neighbor);
-            assert_eq!(original.quality, decoded.quality);
+    // --- routing frames ---
+
+    fn frame(origin: &str, destination: &str, ttl: u8) -> Frame {
+        Frame {
+            network: NetworkHeader::new(
+                NodeAddress::from(id(origin)),
+                NodeAddress::from(id(destination)),
+                ttl,
+            ),
+            transport: TransportHeader::new(1, 2, 0, 0, Opcode::Information),
+            info: Bytes::from_static(b"hi"),
         }
     }
 
-    // --- remove_neighbor purges routes through that neighbor ---
+    #[test]
+    fn a_frame_for_us_is_local_and_its_origin_becomes_a_destination() {
+        let mut t = table();
+        let f = frame("W1AW", "NJ7P", 7);
+        assert_eq!(t.route(f.clone()), Routed::Local(f));
+        let d = t.find("W1AW").unwrap();
+        assert_eq!(qualities(&t, "W1AW"), vec![]);
+        assert_eq!(d.alias, Alias::BLANK);
+        // Our own frames make no destination for us.
+        t.route(frame("NJ7P", "W1AW", 7));
+        assert!(t.find("NJ7P").is_none());
+    }
 
     #[test]
-    fn remove_neighbor_purges_routes() {
-        let mut rt = RoutingTable::new(id("NJ7P"), 6, 200);
-        rt.add_neighbor(id("N7LEM"), 192);
-        rt.add_neighbor(id("VK2ABC"), 192);
+    fn a_frame_for_another_node_is_forwarded_one_hop_older_or_dropped() {
+        let mut t = table();
+        let from = via("VK2RZA", 1);
+        t.heard_nodes(from, PORT, &nodes(vec![entry("VK3ABC", "VK3ABC", 200)]));
+        match t.route(frame("W1AW", "VK3ABC", 5)) {
+            Routed::Forward { via, frame } => {
+                assert_eq!(via, from);
+                assert_eq!(frame.network.ttl(), 4);
+                assert_eq!(frame.info, Bytes::from_static(b"hi"));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(t.route(frame("W1AW", "VK3ABC", 1)), Routed::Expired);
+        assert_eq!(t.route(frame("W1AW", "NOBODY", 5)), Routed::NoRoute);
+        assert_eq!(t.route(frame("W1AW", "NOBODY", 1)), Routed::Expired);
+    }
 
-        // Route to VK3XX via N7LEM.
-        rt.update_from_broadcast(
-            &id("N7LEM"),
-            &[NodesEntry {
-                destination: id("VK3XX"),
-                alias: alias("MELB"),
-                best_neighbor: id("VK3XX"),
-                quality: 200,
-            }],
-        );
-        // Route to VK3XX also via VK2ABC.
-        rt.update_from_broadcast(
-            &id("VK2ABC"),
-            &[NodesEntry {
-                destination: id("VK3XX"),
-                alias: alias("MELB"),
-                best_neighbor: id("VK3XX"),
-                quality: 150,
-            }],
-        );
-        assert_eq!(rt.destinations.get(&id("VK3XX")).unwrap().routes.len(), 2);
+    #[test]
+    fn a_frame_from_an_unknown_origin_makes_no_destination_when_the_table_is_full() {
+        let mut t = Table::new(Params {
+            max_destinations: 1,
+            ..params()
+        });
+        t.set_active(id("NONE"), true);
+        t.lock(via("VK2RZA", 1), q(200));
+        t.route(frame("W1AW", "NJ7P", 7));
+        assert!(t.find("W1AW").is_none());
+        assert!(t.find("VK2RZA").is_some());
+    }
 
-        // Route to W6AME only via N7LEM.
-        rt.update_from_broadcast(
-            &id("N7LEM"),
-            &[NodesEntry {
-                destination: id("W6AME"),
-                alias: alias("SFBA"),
-                best_neighbor: id("W6AME"),
-                quality: 180,
-            }],
-        );
-        assert!(rt.find_route(&id("W6AME")).is_some());
+    // --- theorems ---
 
-        // Remove N7LEM neighbor.
-        rt.remove_neighbor(&id("N7LEM"));
+    mod theorems {
+        use super::*;
+        use proptest::prelude::*;
 
-        // VK3XX should still have 1 route (via VK2ABC).
-        let dest = rt.destinations.get(&id("VK3XX")).unwrap();
-        assert_eq!(dest.routes.len(), 1);
-        assert_eq!(dest.routes[0].neighbor, id("VK2ABC"));
+        const CALLS: [&str; 8] = ["K1A", "K2B", "K3C", "K4D", "K5E", "K6F", "K7G", "NJ7P"];
 
-        // W6AME only had routes through N7LEM — destination removed entirely.
-        assert!(rt.find_route(&id("W6AME")).is_none());
-        assert_eq!(rt.destination_count(), 1);
+        fn any_id() -> impl Strategy<Value = station::Id> {
+            prop::sample::select(CALLS.to_vec()).prop_map(id)
+        }
+
+        fn any_alias() -> impl Strategy<Value = Alias> {
+            prop::collection::vec(0x20u8..=0x7A, 6).prop_map(|v| Alias(v.try_into().unwrap()))
+        }
+
+        fn any_entry() -> impl Strategy<Value = NodesEntry> {
+            (any_id(), any_alias(), any_id(), any::<u8>()).prop_map(
+                |(destination, alias, best_neighbor, quality)| NodesEntry {
+                    destination,
+                    alias,
+                    best_neighbor,
+                    quality: Quality::new(quality),
+                },
+            )
+        }
+
+        fn any_nodes() -> impl Strategy<Value = Nodes> {
+            (any_alias(), prop::collection::vec(any_entry(), 0..6))
+                .prop_map(|(alias, entries)| Nodes { alias, entries })
+        }
+
+        fn any_via() -> impl Strategy<Value = Via<u8>> {
+            (any_id(), 1u8..=3).prop_map(|(id, port)| Via { id, port })
+        }
+
+        #[derive(Debug, Clone)]
+        enum Step {
+            Heard(Via<u8>, bool, Nodes),
+            Age,
+            LinkLost(Via<u8>),
+            Active(station::Id, bool),
+        }
+
+        fn any_step() -> impl Strategy<Value = Step> {
+            prop_oneof![
+                6 => (any_via(), any::<bool>(), any_nodes())
+                    .prop_map(|(v, n, nodes)| Step::Heard(v, n, nodes)),
+                1 => Just(Step::Age),
+                1 => any_via().prop_map(Step::LinkLost),
+                1 => (any_id(), any::<bool>()).prop_map(|(i, a)| Step::Active(i, a)),
+            ]
+        }
+
+        fn run(steps: &[Step], max_destinations: usize, locked: Option<Via<u8>>) -> Table<u8> {
+            let mut t = Table::new(Params {
+                max_destinations,
+                ..params()
+            });
+            if let Some(via) = locked {
+                t.lock(via, q(200));
+            }
+            for step in steps {
+                match step {
+                    Step::Heard(from, normalize, nodes) => t.heard_nodes(
+                        *from,
+                        Port {
+                            quality: q(200),
+                            normalize: *normalize,
+                        },
+                        nodes,
+                    ),
+                    Step::Age => t.age(),
+                    Step::LinkLost(via) => t.link_lost(*via),
+                    Step::Active(id, active) => t.set_active(*id, *active),
+                }
+            }
+            t
+        }
+
+        proptest! {
+            #[test]
+            fn the_codec_roundtrips(nodes in any_nodes()) {
+                prop_assert_eq!(Nodes::parse(&nodes.encode()).unwrap(), nodes);
+            }
+
+            #[test]
+            fn fragments_fit_and_hold_every_entry(nodes in any_nodes(), paclen in 0usize..300) {
+                let frames = nodes.fragments(paclen);
+                prop_assert!(!frames.is_empty());
+                let entries: Vec<_> = frames.iter().flat_map(|f| Nodes::parse(f).unwrap().entries).collect();
+                prop_assert_eq!(entries, nodes.entries);
+                let per_frame = (paclen.saturating_sub(7) / 21).max(1);
+                for f in &frames {
+                    prop_assert!(f.len() <= 7 + per_frame * 21);
+                }
+            }
+
+            #[test]
+            fn at_most_three_routes_best_first_never_to_self_and_within_bounds(
+                steps in prop::collection::vec(any_step(), 0..40),
+                max_destinations in 1usize..6,
+            ) {
+                let t = run(&steps, max_destinations, None);
+                prop_assert!(t.destinations().count() <= max_destinations);
+                for d in t.destinations() {
+                    prop_assert_ne!(d.id, id("NJ7P"));
+                    prop_assert!(d.routes().len() <= ROUTES_PER_DESTINATION);
+                    prop_assert!(d.routes().windows(2).all(|w| w[0].quality >= w[1].quality));
+                    for r in d.routes() {
+                        prop_assert!(t.neighbors.contains_key(&r.via));
+                        prop_assert_ne!(r.via.id, id("NJ7P"));
+                    }
+                    let vias: std::collections::BTreeSet<_> = d.routes().iter().map(|r| r.via).collect();
+                    prop_assert_eq!(vias.len(), d.routes().len(), "one route per neighbour");
+                }
+                // A derated route may fall below the minimum quality; it
+                // is kept, and not advertised.
+                for f in t.nodes_for(1, 236) {
+                    for e in Nodes::parse(&f).unwrap().entries {
+                        prop_assert_ne!(e.destination, id("NJ7P"));
+                        let best = t.best(e.destination).unwrap();
+                        prop_assert!(best.quality.get() >= 10);
+                        prop_assert!(e.quality.unwrap() <= best.quality);
+                        prop_assert_eq!(e.best_neighbor, best.via.id);
+                    }
+                }
+            }
+
+            #[test]
+            fn a_locked_destination_and_its_route_survive_everything(
+                steps in prop::collection::vec(any_step(), 0..40),
+                max_destinations in 1usize..4,
+            ) {
+                let locked = via("K1A", 1);
+                let t = run(&steps, max_destinations, Some(locked));
+                let d = t.find("K1A").expect("locked destination");
+                prop_assert!(d.locked);
+                let r = d.routes().iter().find(|r| r.via == locked).expect("locked route");
+                prop_assert_eq!(r.quality, q(200));
+                prop_assert_eq!(t.neighbors[&locked].quality, q(200));
+            }
+
+            #[test]
+            fn an_active_destination_survives_everything(
+                steps in prop::collection::vec(any_step(), 0..40),
+                max_destinations in 1usize..4,
+            ) {
+                let mut steps = steps;
+                steps.retain(|s| !matches!(s, Step::Active(i, false) if *i == id("K2B")));
+                let mut t = run(&[], max_destinations, None);
+                t.heard_nodes(via("K2B", 1), Port { quality: q(200), normalize: false }, &nodes(vec![]));
+                t.set_active(id("K2B"), true);
+                for step in &steps {
+                    match step {
+                        Step::Heard(from, normalize, nodes) => t.heard_nodes(
+                            *from,
+                            Port { quality: q(200), normalize: *normalize },
+                            nodes,
+                        ),
+                        Step::Age => t.age(),
+                        Step::LinkLost(via) => t.link_lost(*via),
+                        Step::Active(id, active) => t.set_active(*id, *active),
+                    }
+                }
+                prop_assert!(t.find("K2B").is_some());
+            }
+        }
     }
 }
