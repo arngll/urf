@@ -170,7 +170,7 @@ impl TransmitWindow {
     }
 
     /// N(S) for the pending frame at the given index from V(A).
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn pending_ns(&self, index: usize) -> Seq {
         self.low.advance(index as u8)
     }
@@ -183,15 +183,9 @@ impl TransmitWindow {
     }
 
     /// Window capacity.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn capacity(&self) -> usize {
         self.pending.len()
-    }
-
-    /// Operational modulus.
-    #[allow(dead_code)]
-    pub(crate) fn modulus(&self) -> Modulus {
-        self.low.modulus()
     }
 
     // ---------------------------------------------------------------

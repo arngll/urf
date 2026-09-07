@@ -85,7 +85,6 @@ pub(crate) struct Mac {
     /// Our ARNGLL addresses.
     hamaddrs: Vec<HamAddr>,
     /// Digipeat aliases for this port.
-    #[allow(dead_code)] // Used by switch frame routing (ukza-937).
     digipeat_ids: Vec<station::Id>,
     /// Default negotiated params for new links.
     default_params: NegotiatedParams,
@@ -197,7 +196,6 @@ impl Mac {
     }
 
     /// Digipeat aliases for this port.
-    #[allow(dead_code)] // Used by switch frame routing (ukza-937).
     pub(crate) fn digipeat_ids(&self) -> &[station::Id] {
         &self.digipeat_ids
     }
@@ -526,11 +524,10 @@ mod tests {
 
     /// Holds channel endpoints that must stay alive for the port to work.
     /// Dropping this struct cleanly disconnects both channels.
-    #[allow(dead_code)] // Fields kept alive for channel lifetime.
     struct TestChannels {
         _in_tx: crossbeam_channel::Sender<crate::modem::Frame>,
-        out_rx: tokio::sync::mpsc::Receiver<TransmitRequest>,
-        switch: switch::Handle,
+        _out_rx: tokio::sync::mpsc::Receiver<TransmitRequest>,
+        _switch: switch::Handle,
         _mgmt_rx: crossbeam_channel::Receiver<switch::Command>,
     }
 
@@ -587,8 +584,8 @@ mod tests {
             port,
             TestChannels {
                 _in_tx: in_tx,
-                out_rx,
-                switch,
+                _out_rx: out_rx,
+                _switch: switch,
                 _mgmt_rx: mgmt_rx,
             },
         )

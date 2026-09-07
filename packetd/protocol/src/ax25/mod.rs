@@ -13,7 +13,6 @@ pub mod segment;
 pub mod state;
 pub mod timer;
 pub(crate) mod tx_window;
-#[allow(dead_code)] // Callers arrive with state machine XID integration.
 pub mod xid;
 
 #[cfg(test)]

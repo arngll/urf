@@ -245,7 +245,6 @@ pub struct WireId {
 
 impl WireId {
     /// Construct a `WireId` with spec-compliant reserved bits (both set to 1).
-    #[allow(dead_code)] // Used in tests now; production use comes with state machine.
     pub(crate) fn new(id: Id, c_or_h: bool) -> Self {
         Self {
             id,

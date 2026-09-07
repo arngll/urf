@@ -346,7 +346,6 @@ pub struct NegotiatedParams {
     pub(crate) compression: bool,
 }
 
-#[allow(dead_code)] // Callers arrive in Tasks 15-21 (state transitions).
 impl NegotiatedParams {
     /// Default SABME retry limit before falling back to SABM.
     pub(crate) const DEFAULT_SABME_MAX_RETRIES: u8 = 3;
@@ -478,7 +477,6 @@ pub enum FlowState {
     BothBusy,
 }
 
-#[allow(dead_code)] // rx_busy/clear_rx_busy used by proptest; production callers arrive with take_rx_data.
 impl FlowState {
     /// True if we have sent RNR (our receiver is busy).
     pub(crate) fn rx_busy(self) -> bool {
@@ -577,7 +575,6 @@ pub struct Connected {
 // In-state operations use `&mut self` rather than consume-and-produce because
 // the state type does not change.  State-changing transitions (disc, sabm
 // received, t1 expiry) consume self and return the new state type.
-#[allow(dead_code)] // Methods used by tests and upcoming transition tasks.
 impl Connected {
     /// Initial Connected state: all sequences zero, all flags clear.
     /// Returns `(Connected, Windows)` — caller owns the windows.
@@ -599,6 +596,7 @@ impl Connected {
     }
 
     /// Drain all frames from the transmit window for transmission.
+    #[cfg(test)]
     pub(crate) fn take_frames(&self, w: &mut Windows) -> Vec<Frame> {
         w.tx.take_frames()
     }
@@ -690,6 +688,7 @@ impl Connected {
     }
 
     /// Whether SREJ mode is enabled for this link.
+    #[cfg(test)]
     pub(crate) fn srej_enabled(&self) -> bool {
         self.reject_mode == RejectMode::Srej
     }

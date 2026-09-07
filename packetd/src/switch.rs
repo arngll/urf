@@ -77,9 +77,6 @@ pub(crate) enum CallRefused {
 pub(crate) struct LinkEntry {
     /// Send frames to this link's thread.
     pub(crate) tx: Sender<protocol::ax25::Addressed>,
-    /// Which port this link lives on (for transmit routing).
-    #[allow(dead_code)] // Read by upcoming frame routing (ukza-937).
-    pub(crate) port: port::Id,
 }
 
 /// How a link came to exist.
@@ -192,7 +189,7 @@ impl Handle {
     ///
     /// Builds the identity-to-port map from all ports' local IDs and
     /// digipeat aliases.
-    #[allow(dead_code)] // Used in tests; production uses with_max_links.
+    #[cfg(test)]
     pub(crate) fn new(
         ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
         mgmt: Sender<Command>,
@@ -226,7 +223,6 @@ impl Handle {
     }
 
     /// The listener table this switch consults before answering a call.
-    #[allow(dead_code)] // Written by the session server (ukza-7fy).
     pub(crate) fn listeners(&self) -> &Listeners {
         &self.listeners
     }
@@ -241,7 +237,7 @@ impl Handle {
     }
 
     /// Insert a link entry into the routing table.
-    #[allow(dead_code)] // Used in tests; production uses get_or_insert_link.
+    #[cfg(test)]
     pub(crate) fn insert_link(&self, key: LinkKey, entry: LinkEntry) {
         let mut table = self.links.write().unwrap_or_else(|e| e.into_inner());
         table.insert(key, entry);
@@ -264,7 +260,6 @@ impl Handle {
     }
 
     /// Remove a link entry from the routing table.
-    #[allow(dead_code)] // Used in tests; production uses MgmtHandle::remove_link.
     pub(crate) fn remove_link(&self, key: &LinkKey) {
         let mut table = self.links.write().unwrap_or_else(|e| e.into_inner());
         table.remove(key);
@@ -290,7 +285,6 @@ impl Handle {
 
     /// Every port the engine offers: its id, its operator-facing
     /// name, and the callsign it answers on.
-    #[allow(dead_code)] // Read by the session server (ukza-7fy).
     pub(crate) fn port_list(&self) -> Vec<(port::Id, String, station::Id)> {
         self.ports
             .iter()
@@ -310,13 +304,14 @@ impl Handle {
     }
 
     /// Number of active links in the routing table.
+    #[cfg(test)]
     pub(crate) fn link_count(&self) -> usize {
         let table = self.links.read().unwrap_or_else(|e| e.into_inner());
         table.len()
     }
 
     /// Returns `true` if the link table is empty.
-    #[allow(dead_code)] // Used in tests.
+    #[cfg(test)]
     pub(crate) fn has_no_links(&self) -> bool {
         self.link_count() == 0
     }
@@ -470,7 +465,6 @@ impl Handle {
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
         let entry = LinkEntry {
             tx: link_tx.clone(),
-            port: port_id,
         };
 
         match self.get_or_insert_link(key, entry) {
@@ -596,10 +590,7 @@ impl Handle {
         let mac = &self.ports[&port_id];
         let key = (remote, local.id());
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        let entry = LinkEntry {
-            tx: link_tx,
-            port: port_id,
-        };
+        let entry = LinkEntry { tx: link_tx };
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Inserted => {}
             InsertOutcome::Existing(_) => return Err(CallRefused::AlreadyLinked),
@@ -971,13 +962,7 @@ mod tests {
 
         // Insert a link entry.
         let (link_tx, link_rx) = crossbeam_channel::unbounded();
-        handle.insert_link(
-            key,
-            LinkEntry {
-                tx: link_tx,
-                port: VHF,
-            },
-        );
+        handle.insert_link(key, LinkEntry { tx: link_tx });
 
         // Lookup returns a cloned sender.
         let sender = handle.lookup_link(&key).expect("link should exist");
@@ -1054,7 +1039,6 @@ mod tests {
             key,
             LinkEntry {
                 tx: link_tx.clone(),
-                port: VHF,
             },
         );
 
@@ -1193,13 +1177,7 @@ mod tests {
 
         // Pre-insert a link entry so there is something to remove.
         let (link_tx, _link_rx) = crossbeam_channel::unbounded();
-        handle.insert_link(
-            key,
-            LinkEntry {
-                tx: link_tx,
-                port: VHF,
-            },
-        );
+        handle.insert_link(key, LinkEntry { tx: link_tx });
         assert!(links.read().unwrap().contains_key(&key));
 
         // Run management in a background thread.
@@ -1298,13 +1276,7 @@ mod tests {
 
         let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
         let (link_tx, _link_rx) = crossbeam_channel::unbounded();
-        handle.insert_link(
-            key,
-            LinkEntry {
-                tx: link_tx,
-                port: VHF,
-            },
-        );
+        handle.insert_link(key, LinkEntry { tx: link_tx });
         assert_eq!(handle.link_count(), 1);
 
         handle.remove_link(&key);
@@ -1316,13 +1288,7 @@ mod tests {
 
         // New link at the same key should succeed.
         let (link_tx2, _link_rx2) = crossbeam_channel::unbounded();
-        handle.insert_link(
-            key,
-            LinkEntry {
-                tx: link_tx2,
-                port: VHF,
-            },
-        );
+        handle.insert_link(key, LinkEntry { tx: link_tx2 });
         assert_eq!(handle.link_count(), 1);
     }
 
@@ -1361,7 +1327,6 @@ mod tests {
             key,
             LinkEntry {
                 tx: link_tx.clone(),
-                port: VHF,
             },
         );
 
@@ -1441,13 +1406,7 @@ mod tests {
         assert!(handle.has_no_links());
 
         let (link_tx, _link_rx) = crossbeam_channel::unbounded();
-        handle.insert_link(
-            key,
-            LinkEntry {
-                tx: link_tx,
-                port: VHF,
-            },
-        );
+        handle.insert_link(key, LinkEntry { tx: link_tx });
         assert!(handle.lookup_link(&key).is_some());
         handle.remove_link(&key);
         assert!(handle.has_no_links());
@@ -2088,13 +2047,7 @@ mod tests {
 
         // Pre-insert a link.
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        handle.insert_link(
-            key,
-            LinkEntry {
-                tx: link_tx,
-                port: VHF,
-            },
-        );
+        handle.insert_link(key, LinkEntry { tx: link_tx });
 
         // Send a frame for existing link.
         let frame = Frame::command_u(

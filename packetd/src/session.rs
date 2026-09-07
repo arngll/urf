@@ -33,7 +33,6 @@
 
 // The link thread is the only user until the session server lands
 // (ukza-7fy); the Session half is exercised by tests meanwhile.
-#![allow(dead_code)]
 
 use bytes::Bytes;
 
@@ -174,14 +173,8 @@ impl Attachment {
 }
 
 impl Session {
-    /// Wait for the next thing the link has to say.
-    ///
-    /// `None` once the link is gone.
-    pub(crate) async fn recv(&mut self) -> Option<Received> {
-        self.up.recv().await
-    }
-
     /// Take whatever the link has already said, without waiting.
+    #[cfg(test)]
     pub(crate) fn try_recv(&mut self) -> Option<Received> {
         self.up.try_recv().ok()
     }
@@ -191,6 +184,7 @@ impl Session {
     /// Blocks while the link is not ready for it, which is the
     /// backpressure a writer should feel.  Call it off the async
     /// runtime.
+    #[cfg(test)]
     pub(crate) fn send(&self, pid: Pid, data: Bytes) -> Result<(), Gone> {
         self.down
             .send(Request::Data { pid, data })
@@ -198,6 +192,7 @@ impl Session {
     }
 
     /// Ask the link to come down.
+    #[cfg(test)]
     pub(crate) fn disconnect(&self) -> Result<(), Gone> {
         self.down.send(Request::Disconnect).map_err(|_| Gone)
     }

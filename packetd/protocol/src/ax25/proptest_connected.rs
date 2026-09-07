@@ -591,10 +591,6 @@ enum LifecycleEvent {
     T1Expired,
     FinalResponseRr(u8),
     FinalResponseRnr(u8),
-    // XID (TLA+ XidNegotiate).  Not in the random strategy since
-    // it requires vs=vr=va=0; tested in xid_then_data_exchange.
-    #[allow(dead_code)]
-    XidNegotiate(u8),
     // Link reset (TLA+ PeerSabmWhileConnected).
     PeerSabmReset,
 }
@@ -711,21 +707,6 @@ fn apply_lifecycle_event(
                 let (new_conn, new_w) = Connected::initial(modulus, conn.reject_mode, ws);
                 peer.peer_vs = Seq::zero(modulus);
                 LinkTestState::Connected(new_conn, new_w)
-            }
-            LifecycleEvent::XidNegotiate(new_ws_val) => {
-                // XID only valid at connection start (vs=vr=va=0).
-                if conn.vs(&w).value() != 0 || w.rx.low().value() != 0 || conn.va(&w).value() != 0 {
-                    return LinkTestState::Connected(conn, w);
-                }
-                let modulus = conn.modulus(&w);
-                let max = modulus.max_window();
-                let clamped = (*new_ws_val as u8).clamp(1, max);
-                if let Some(ws) = WindowSize::new(clamped, modulus) {
-                    ctx.params.window_size = ws;
-                    ctx.params.modulus = modulus;
-                    conn.apply_negotiated_params(&mut w, &ctx.params);
-                }
-                LinkTestState::Connected(conn, w)
             }
             _ => {
                 apply_connected_event(&mut conn, ctx, &mut w, peer, event);
