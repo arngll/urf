@@ -209,14 +209,18 @@ does.
   opened for, which the protocol delivers to the far end so the
   answering node knows who is calling.
 * **INP3** — the same, where routing is INP3's.
-* **ROSE** — an X.121 address, and the operator the call is for.
+* **ROSE** — an X.121 address, the operator the call is for, and
+  optionally the callsign called at that address, which a node whose
+  listener is bound to one answers to; unset calls the operator's
+  own.
 
 Where a port may be named and is not, ukza chooses the best way to
 reach the distant end.  A digipeater path is not a route: it is part
 of the address, chosen by the operator who typed it.
 
 At the node prompt an X.121 address is dialled as the bare number,
-`C 2043651001`, beside `C <callsign>` and
+`C 2043651001`, or with the callsign called there, `C 2043651001
+VK2DOT-9`, beside `C <callsign>` and
 `C <port> <callsign> [VIA ...]`.  A port is 1-128 and an address is
 ten digits, so the two never collide: a run of ten digits is the
 address, a shorter run is a port, and a longer run is neither, so an

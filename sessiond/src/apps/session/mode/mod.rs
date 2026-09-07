@@ -346,7 +346,7 @@ impl Maker {
         let (local, remote) = match &endpoint {
             Endpoint::Ax25 { src, dst, .. } => (src.clone(), Address::Station(dst.clone())),
             Endpoint::Netrom { user, dst } => (user.clone(), Address::Station(dst.clone())),
-            Endpoint::Rose { user, dst } => (user.clone(), Address::X121(dst.clone())),
+            Endpoint::Rose { user, dst, .. } => (user.clone(), Address::X121(dst.clone())),
         };
         let established = match self.engine.connector.connect(endpoint).await {
             Ok(established) => established,

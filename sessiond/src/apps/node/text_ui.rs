@@ -48,13 +48,13 @@ pub(crate) enum ConnectTarget {
     Netrom { dst: station::Id },
     /// `C <port> <callsign> [VIA ...]` — an AX.25 link on one port.
     Ax25 { port: port::Num, dst: station::Id, via: Vec<station::Id> },
-    /// `C <x121>` — a ROSE circuit; the engine routes it.
-    Rose { dst: rose::Address },
+    /// `C <x121> [<callsign>]` — a ROSE circuit; the engine routes it.
+    Rose { dst: rose::Address, called: Option<station::Id> },
 }
 
 const CONNECT_USAGE: &str = "Usage: CONNECT <callsign>\n\
                              Usage: CONNECT <port> <callsign> [VIA <digi>,...]\n\
-                             Usage: CONNECT <x121>";
+                             Usage: CONNECT <x121> [<callsign>]";
 
 // ── Response ─────────────────────────────────────────────────────────
 
@@ -202,10 +202,10 @@ fn parse_via(input: &mut Stream<'_>) -> ModalResult<Vec<station::Id>, ParseError
 /// Syntax:
 /// - `<callsign>` — a NET/ROM circuit; the engine routes it
 /// - `<port> <callsign> [VIA <digi>,...]` — an AX.25 link
-/// - `<x121>` — a ROSE circuit; the engine routes it
+/// - `<x121> [<callsign>]` — a ROSE circuit; the engine routes it
 ///
 /// Discriminates on the first token: a run of ten digits is an X.121
-/// address and takes nothing after it; a shorter run is a port
+/// address and takes at most a callsign after it; a shorter run is a port
 /// number (1–128) and the second token is the destination callsign;
 /// a longer run is neither.  Digipeaters route AX.25 frames, so
 /// naming them without a port is a usage error rather than a
@@ -214,10 +214,17 @@ pub(crate) fn parse_connect(input: &mut Stream<'_>) -> ModalResult<ConnectTarget
     if let Some(d) = opt(digits).parse_next(input)? {
         return match rose::Address::parse(&d) {
             Ok(dst) => {
+                let called = match opt(ident).parse_next(input)? {
+                    Some(raw) => Some(
+                        station::Id::parse(&raw)
+                            .map_err(|e| usage(format!("CONNECT: bad callsign '{raw}': {e}")))?,
+                    ),
+                    None => None,
+                };
                 if !input.is_empty() {
                     return Err(usage(CONNECT_USAGE));
                 }
-                Ok(ConnectTarget::Rose { dst })
+                Ok(ConnectTarget::Rose { dst, called })
             }
             Err(_) => {
                 let port = if d.len() < rose::DIGITS { d.parse::<port::Num>().ok() } else { None };
@@ -680,6 +687,7 @@ mod tests {
                 Response::Transition(Next::Call(Endpoint::Rose {
                     dst: rose::Address::parse("2043651001").unwrap(),
                     user: id("N7LEM"),
+                    called: None,
                 })),
             ]
         );
@@ -697,27 +705,38 @@ mod tests {
                 Response::Transition(Next::Call(Endpoint::Rose {
                     dst: rose::Address::parse("0000000001").unwrap(),
                     user: id("N7LEM"),
+                    called: None,
                 })),
             ]
         );
     }
 
     #[tokio::test]
-    async fn connect_rose_takes_nothing_after_the_number() {
+    async fn connect_rose_takes_a_callsign_after_the_number_and_nothing_else() {
         let mut ui = make_ui();
         let mut state = test_state();
+        assert_eq!(
+            ui.process_line("C 2043651001 N0CALL", &mut state).await,
+            vec![
+                Response::Output("Connecting to N0CALL at 2043651001...\n".into()),
+                Response::Transition(Next::Call(Endpoint::Rose {
+                    dst: rose::Address::parse("2043651001").unwrap(),
+                    user: id("N7LEM"),
+                    called: Some(id("N0CALL")),
+                })),
+            ]
+        );
         let usage = vec![
             Response::Output(
                 "Usage: CONNECT <callsign>\n\
                  Usage: CONNECT <port> <callsign> [VIA <digi>,...]\n\
-                 Usage: CONNECT <x121>\n"
+                 Usage: CONNECT <x121> [<callsign>]\n"
                     .into(),
             ),
             Response::Prompt,
         ];
-        assert_eq!(ui.process_line("C 2043651001 N0CALL", &mut state).await, usage);
         assert_eq!(ui.process_line("C 2043651001 VIA N1CALL", &mut state).await, usage);
-        assert_eq!(ui.process_line("C 0000000001 N0CALL", &mut state).await, usage);
+        assert_eq!(ui.process_line("C 0000000001 N0CALL N1CALL", &mut state).await, usage);
     }
 
     #[tokio::test]
@@ -755,7 +774,7 @@ mod tests {
                 Response::Output(
                     "Usage: CONNECT <callsign>\n\
                      Usage: CONNECT <port> <callsign> [VIA <digi>,...]\n\
-                     Usage: CONNECT <x121>\n"
+                     Usage: CONNECT <x121> [<callsign>]\n"
                         .into(),
                 ),
                 Response::Prompt,
@@ -810,7 +829,7 @@ mod tests {
             e.to_string(),
             "Usage: CONNECT <callsign>\n\
              Usage: CONNECT <port> <callsign> [VIA <digi>,...]\n\
-             Usage: CONNECT <x121>"
+             Usage: CONNECT <x121> [<callsign>]"
         );
     }
 
@@ -913,7 +932,7 @@ mod tests {
         let tokens = lex::lex("C 2043651001");
         assert_eq!(
             parse_connect(&mut &tokens[1..]).unwrap(),
-            ConnectTarget::Rose { dst: rose::Address::parse("2043651001").unwrap() }
+            ConnectTarget::Rose { dst: rose::Address::parse("2043651001").unwrap(), called: None }
         );
     }
 
@@ -922,12 +941,12 @@ mod tests {
         let tokens = lex::lex("C 0000000001");
         assert_eq!(
             parse_connect(&mut &tokens[1..]).unwrap(),
-            ConnectTarget::Rose { dst: rose::Address::parse("0000000001").unwrap() }
+            ConnectTarget::Rose { dst: rose::Address::parse("0000000001").unwrap(), called: None }
         );
         let tokens = lex::lex("C 0000000128");
         assert_eq!(
             parse_connect(&mut &tokens[1..]).unwrap(),
-            ConnectTarget::Rose { dst: rose::Address::parse("0000000128").unwrap() }
+            ConnectTarget::Rose { dst: rose::Address::parse("0000000128").unwrap(), called: None }
         );
     }
 
@@ -936,7 +955,7 @@ mod tests {
         let tokens = lex::lex("C 9999999999");
         assert_eq!(
             parse_connect(&mut &tokens[1..]).unwrap(),
-            ConnectTarget::Rose { dst: rose::Address::parse("9999999999").unwrap() }
+            ConnectTarget::Rose { dst: rose::Address::parse("9999999999").unwrap(), called: None }
         );
     }
 
@@ -965,13 +984,25 @@ mod tests {
         let tokens = lex::lex("C 2043651001");
         assert_eq!(
             parse_connect(&mut &tokens[1..]).unwrap(),
-            ConnectTarget::Rose { dst: rose::Address::parse("2043651001").unwrap() }
+            ConnectTarget::Rose { dst: rose::Address::parse("2043651001").unwrap(), called: None }
         );
     }
 
     #[test]
-    fn parse_connect_rose_takes_nothing_after_the_number() {
-        for line in ["C 2043651001 N0CALL", "C 2043651001 VIA N1CALL", "C 0000000001 N0CALL"] {
+    fn parse_connect_rose_takes_a_callsign_after_the_number_and_nothing_else() {
+        let tokens = lex::lex("C 2043651001 N0CALL");
+        assert_eq!(
+            parse_connect(&mut &tokens[1..]).unwrap(),
+            ConnectTarget::Rose {
+                dst: rose::Address::parse("2043651001").unwrap(),
+                called: Some(station::Id::parse("N0CALL").unwrap()),
+            }
+        );
+        for line in [
+            "C 2043651001 VIA N1CALL",
+            "C 2043651001 N0CALL N1CALL",
+            "C 0000000001 N0CALL VIA N1CALL",
+        ] {
             let tokens = lex::lex(line);
             let ErrMode::Cut(e) = parse_connect(&mut &tokens[1..]).unwrap_err() else {
                 panic!("expected a Cut for {line}");
@@ -980,7 +1011,7 @@ mod tests {
                 e.to_string(),
                 "Usage: CONNECT <callsign>\n\
                  Usage: CONNECT <port> <callsign> [VIA <digi>,...]\n\
-                 Usage: CONNECT <x121>"
+                 Usage: CONNECT <x121> [<callsign>]"
             );
         }
     }

@@ -329,10 +329,13 @@ impl From<&transport::Endpoint> for Endpoint {
                     user: Some(user.into()),
                 })
             }
-            transport::Endpoint::Rose { dst, user } => endpoint::Endpoint::Rose(RoseEndpoint {
-                dst: Some(X121 { address: dst.as_str().to_owned() }),
-                user: Some(user.into()),
-            }),
+            transport::Endpoint::Rose { dst, user, called } => {
+                endpoint::Endpoint::Rose(RoseEndpoint {
+                    dst: Some(X121 { address: dst.as_str().to_owned() }),
+                    user: Some(user.into()),
+                    called: called.as_ref().map(Station::from),
+                })
+            }
         };
         Self { endpoint: Some(endpoint) }
     }
@@ -508,10 +511,11 @@ mod tests {
     }
 
     #[test]
-    fn a_rose_call_names_the_number_and_the_operator_it_is_placed_for() {
+    fn a_rose_call_names_the_number_the_operator_and_the_callsign_it_calls_there() {
         let endpoint = transport::Endpoint::Rose {
             dst: rose::Address::parse("2043651001").unwrap(),
             user: id("N7LEM"),
+            called: None,
         };
         assert_eq!(
             Endpoint::from(&endpoint),
@@ -519,6 +523,22 @@ mod tests {
                 endpoint: Some(endpoint::Endpoint::Rose(RoseEndpoint {
                     dst: Some(X121 { address: "2043651001".to_owned() }),
                     user: Some(station("N7LEM", 0)),
+                    called: None,
+                })),
+            }
+        );
+        let to_a_callsign = transport::Endpoint::Rose {
+            dst: rose::Address::parse("2043651001").unwrap(),
+            user: id("N7LEM"),
+            called: Some(id("VK2DOT-9")),
+        };
+        assert_eq!(
+            Endpoint::from(&to_a_callsign),
+            Endpoint {
+                endpoint: Some(endpoint::Endpoint::Rose(RoseEndpoint {
+                    dst: Some(X121 { address: "2043651001".to_owned() }),
+                    user: Some(station("N7LEM", 0)),
+                    called: Some(station("VK2DOT", 9)),
                 })),
             }
         );

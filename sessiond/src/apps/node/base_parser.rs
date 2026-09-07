@@ -178,7 +178,9 @@ impl CommandParser for BaseParser {
                     ConnectTarget::Ax25 { port, dst, via } => {
                         Endpoint::Ax25 { port, dst, via, src: self.my_id.clone() }
                     }
-                    ConnectTarget::Rose { dst } => Endpoint::Rose { dst, user: state.id.clone() },
+                    ConnectTarget::Rose { dst, called } => {
+                        Endpoint::Rose { dst, user: state.id.clone(), called }
+                    }
                 };
                 let msg = format!("Connecting to {endpoint}...\n");
                 Some(vec![Response::Output(msg), Response::Transition(Next::Call(endpoint))])
@@ -374,6 +376,7 @@ mod tests {
                 Response::Transition(Next::Call(Endpoint::Rose {
                     dst: crate::types::rose::Address::parse("2043651001").unwrap(),
                     user: station::Id::parse("N7LEM").unwrap(),
+                    called: None,
                 })),
             ]
         );

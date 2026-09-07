@@ -104,6 +104,7 @@ pub enum Endpoint {
         dst: rose::Address,
         /// The operator the call is placed for.
         user: station::Id,
+        called: Option<station::Id>,
     },
 }
 
@@ -224,7 +225,8 @@ impl std::fmt::Display for Endpoint {
                 write!(f, "{dst} on port {port} via {}", path.join(", "))
             }
             Self::Netrom { dst, .. } => write!(f, "{dst}"),
-            Self::Rose { dst, .. } => write!(f, "{dst}"),
+            Self::Rose { dst, called: Some(called), .. } => write!(f, "{called} at {dst}"),
+            Self::Rose { dst, called: None, .. } => write!(f, "{dst}"),
         }
     }
 }
@@ -446,9 +448,22 @@ mod tests {
         );
         assert_eq!(Endpoint::Netrom { dst: id("VK2DOT"), user: id("N7LEM") }.to_string(), "VK2DOT");
         assert_eq!(
-            Endpoint::Rose { dst: rose::Address::parse("2043651001").unwrap(), user: id("N7LEM") }
-                .to_string(),
+            Endpoint::Rose {
+                dst: rose::Address::parse("2043651001").unwrap(),
+                user: id("N7LEM"),
+                called: None,
+            }
+            .to_string(),
             "2043651001"
+        );
+        assert_eq!(
+            Endpoint::Rose {
+                dst: rose::Address::parse("2043651001").unwrap(),
+                user: id("N7LEM"),
+                called: Some(id("VK2DOT-9")),
+            }
+            .to_string(),
+            "VK2DOT-9 at 2043651001"
         );
     }
 }
