@@ -250,6 +250,13 @@ impl Link {
                         (Link::Disconnected(next), out)
                     }
                     ControlField::U {
+                        kind: UnnumberedKind::Dm,
+                        ..
+                    } => {
+                        let (next, out) = s.on_peer_dm(ctx);
+                        (Link::Disconnected(next), out)
+                    }
+                    ControlField::U {
                         kind: UnnumberedKind::Sabme,
                         ..
                     } if !ctx.version_override.speaks_v22() => {
@@ -301,6 +308,12 @@ impl Link {
             }
             (Link::Connected(s), Event::DisconnectRequest) => {
                 let (next, out) = s.on_disconnect_request(ctx);
+                (Link::AwaitingRelease(next), out)
+            }
+            // A session that hangs up while the link is recovering
+            // still hangs up: DISC goes as from Connected.
+            (Link::TimerRecovery(tr), Event::DisconnectRequest) => {
+                let (next, out) = tr.inner.on_disconnect_request(ctx);
                 (Link::AwaitingRelease(next), out)
             }
             // T1 with our XID out: the peer took SABME but says nothing
@@ -355,6 +368,13 @@ impl Link {
                         ..
                     } => {
                         let (next, out) = tr.inner.on_disc(ctx, &frame);
+                        (Link::Disconnected(next), out)
+                    }
+                    ControlField::U {
+                        kind: UnnumberedKind::Dm,
+                        ..
+                    } => {
+                        let (next, out) = tr.inner.on_peer_dm(ctx);
                         (Link::Disconnected(next), out)
                     }
                     ControlField::U {
@@ -1642,6 +1662,57 @@ mod tests {
             Final::Final,
         );
         assert_eq!(w.tx.take_frames(), vec![answer]);
+    }
+
+    #[test]
+    fn a_disconnect_request_while_recovering_sends_disc_as_from_connected() {
+        let mut ctx = test_ctx();
+        let (link, mut w) = timer_recovery_link(&mut ctx);
+        let (link, effects) = link.handle(&mut ctx, Event::DisconnectRequest, &mut w);
+        assert!(matches!(link, Link::AwaitingRelease(_)));
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Disc,
+                poll_final: PollFinal::Poll(Poll::Poll),
+            }
+        );
+    }
+
+    #[test]
+    fn a_dm_while_connected_or_recovering_brings_the_link_down() {
+        for (name, make) in [
+            (
+                "connected",
+                connected_link as fn(&mut LinkContext) -> (Link, Windows),
+            ),
+            ("recovering", timer_recovery_link),
+        ] {
+            let mut ctx = test_ctx();
+            let (link, mut w) = make(&mut ctx);
+            let dm = Frame::response_u(local_id(), remote_id(), UnnumberedKind::Dm, Final::Final);
+            let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm), &mut w);
+            assert!(matches!(link, Link::Disconnected(_)), "{name}");
+            assert_eq!(effects.transmit, Transmit::None, "{name}: nobody to answer");
+            assert_eq!(
+                effects.timers,
+                Timers::Two(
+                    TimerControl::Stop(TimerId::T1),
+                    TimerControl::Stop(TimerId::T3)
+                ),
+                "{name}"
+            );
+            assert_eq!(
+                effects.indication,
+                Some(Indication::Disconnect {
+                    remote: remote_id()
+                }),
+                "{name}"
+            );
+        }
     }
 
     #[test]

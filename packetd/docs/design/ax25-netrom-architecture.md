@@ -503,7 +503,17 @@ busy, as a response with F set at V(R); that is any acknowledgment
 T2 owed, so none stays owed.  Timer recovery answers the peer's
 polls the same way and takes only a *response* with F set as its
 own recovery.  Without this two nodes that lose a frame at the same
-time stay in timer recovery for good, each polling the other.
+time stay in timer recovery for good, each polling the other.  The
+response that ends recovery with frames still unacknowledged sends
+them again from V(A), the SDL's "invoke retransmission", with T1
+running on them (`TimerRecovery::on_final_response`); without that
+an I-frame lost on the air was never sent again, and the link polled
+for good, which the lossy ether found.  It found two more: a session
+hanging up while the link was recovering sent no DISC, since only
+Connected answered the request, and the peer's DM to a link we
+thought up was ignored, so the link polled a station that had none
+with us.  Both bring the link down now (`on_disconnect_request` from
+recovery too, `Connected::on_peer_dm`, the SDL's error E).
 
 Both ends calling at once: the peer's SABM(E) while ours is out is
 taken with UA at the modulus we asked for and refused with DM at

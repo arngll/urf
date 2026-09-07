@@ -1092,6 +1092,24 @@ impl Connected {
         (AwaitingRelease { retry_count: 0 }, effects)
     }
 
+    /// The peer's DM while we are connected: it has no link with us,
+    /// whatever we thought, so ours is down (error E): T1 and T3 stop
+    /// and the session is told.  Nothing is sent; there is nobody to
+    /// send it to.
+    pub fn on_peer_dm(self, ctx: &LinkContext) -> (Disconnected, Effects) {
+        let effects = Effects {
+            timers: Timers::Two(
+                TimerControl::Stop(TimerId::T1),
+                TimerControl::Stop(TimerId::T3),
+            ),
+            indication: Some(Indication::Disconnect {
+                remote: ctx.remote_id,
+            }),
+            ..Effects::EMPTY
+        };
+        (Disconnected, effects)
+    }
+
     /// Peer sends DISC — disconnect.
     ///
     /// The UA goes via `Transmit::Send` rather than the tx_window because
@@ -1338,8 +1356,6 @@ impl TimerRecovery {
         w: &mut Windows,
         frame: &Frame,
     ) -> (Connected, Effects) {
-        let mut stop_t1 = false;
-
         // Process N(R) from the response.
         if let ControlField::S { nr, kind, .. } = frame.control {
             if nr.in_window(self.inner.va(w), self.inner.vs(w)) {
@@ -1350,23 +1366,34 @@ impl TimerRecovery {
             } else {
                 self.inner.exit_tx_busy();
             }
-            stop_t1 = self.inner.va(w) == self.inner.vs(w);
         }
 
-        // Restart T3 (idle supervision) now that recovery is complete.
-        let timers = if stop_t1 {
-            Timers::Two(
-                TimerControl::Stop(TimerId::T1),
-                TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
-            )
-        } else {
-            Timers::One(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout))
-        };
-
+        // Everything sent is acknowledged: T1 stops and T3 watches
+        // the idle link.  Something is not: it goes again from V(A),
+        // as the SDL's "invoke retransmission", and T1 runs on it.
+        let all_acknowledged = self.inner.va(w) == self.inner.vs(w);
+        if all_acknowledged {
+            return (
+                self.inner,
+                Effects {
+                    timers: Timers::Two(
+                        TimerControl::Stop(TimerId::T1),
+                        TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
+                    ),
+                    ..Effects::EMPTY
+                },
+            );
+        }
+        let from = self.inner.va(w);
+        w.tx.retransmit_from(ctx.local_id, ctx.remote_id, w.rx.low(), from);
         (
             self.inner,
             Effects {
-                timers,
+                transmit: Transmit::Ready,
+                timers: Timers::Two(
+                    TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
+                    TimerControl::Stop(TimerId::T3),
+                ),
                 ..Effects::EMPTY
             },
         )
@@ -4017,6 +4044,77 @@ mod tests {
     // --- TimerRecovery ---
 
     #[test]
+    fn recovery_with_frames_still_unacknowledged_sends_them_again_from_va() {
+        let ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+        for text in [&b"one"[..], b"two", b"three"] {
+            conn.on_data_request(
+                &ctx,
+                &mut w,
+                super::super::Pid::NoLayer3,
+                Bytes::copy_from_slice(text),
+            )
+            .expect("room");
+        }
+        assert_eq!(conn.vs(&w).value(), 3);
+        w.tx.take_frames();
+        let tr = TimerRecovery { inner: conn };
+
+        // The peer's RR(F) acknowledges one: two and three go again,
+        // and T1 runs on them.
+        let (back, effects) = tr.on_final_response(&ctx, &mut w, &rr_response_final(&ctx, 1));
+        assert_eq!(effects.transmit, Transmit::Ready);
+        assert_eq!(
+            effects.timers,
+            Timers::Two(
+                TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
+                TimerControl::Stop(TimerId::T3)
+            )
+        );
+        let again: Vec<u8> = back
+            .take_frames(&mut w)
+            .iter()
+            .filter_map(|f| match f.control {
+                ControlField::I { ns, .. } => Some(ns.value()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(again, vec![1, 2]);
+
+        // Everything acknowledged: nothing goes, T1 stops, T3 watches.
+        let (mut conn, mut w) = default_connected();
+        conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"x"),
+        )
+        .expect("room");
+        w.tx.take_frames();
+        let tr = TimerRecovery { inner: conn };
+        let (back, effects) = tr.on_final_response(&ctx, &mut w, &rr_response_final(&ctx, 1));
+        assert_eq!(effects.transmit, Transmit::None);
+        assert_eq!(
+            effects.timers,
+            Timers::Two(
+                TimerControl::Stop(TimerId::T1),
+                TimerControl::Start(TimerId::T3, ctx.params.idle_timeout)
+            )
+        );
+        assert!(back.take_frames(&mut w).is_empty());
+    }
+
+    fn rr_response_final(ctx: &LinkContext, nr: u8) -> Frame {
+        Frame::response_s(
+            ctx.remote_id,
+            ctx.local_id,
+            SupervisoryKind::Rr,
+            Seq::new(nr, Modulus::Mod8).unwrap(),
+            Final::Final,
+        )
+    }
+
+    #[test]
     fn timer_recovery_t1_sends_enquiry() {
         let ctx = test_ctx();
         let (conn, w) = default_connected();
@@ -4187,10 +4285,13 @@ mod tests {
         let (connected, effects) = tr.on_final_response(&ctx, &mut w, &rr_partial);
         assert_eq!(connected.va(&w).value(), 1);
         assert_eq!(connected.vs(&w).value(), 2);
-        // T1 NOT stopped: V(A)=1 ≠ V(S)=2.  Only T3 started.
+        // V(A)=1 ≠ V(S)=2: frame 1 goes again and T1 runs on it.
         assert_eq!(
             effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout))
+            Timers::Two(
+                TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
+                TimerControl::Stop(TimerId::T3)
+            )
         );
     }
 

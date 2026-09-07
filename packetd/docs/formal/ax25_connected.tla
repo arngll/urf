@@ -529,6 +529,8 @@ T1Expired ==
 
 \* Final response (RR/RNR with F=1): recover to Connected.
 \* Processes N(R) for partial or full ack, and RNR sets TxBusy.
+\* What is still unacknowledged after that goes again from V(A):
+\* the SDL's "invoke retransmission", into the outbox.
 FinalResponse ==
     /\ link_state = "TimerRecovery"
     /\ total_events < MaxFrames
@@ -540,10 +542,11 @@ FinalResponse ==
         /\ \E is_rnr \in BOOLEAN :
             flow_state' = IF is_rnr THEN SetTxBusy(flow_state)
                           ELSE ClearTxBusy(flow_state)
+    /\ outbox_i' = outbox_i + ModSub(tx_high, tx_low')
     /\ link_state' = "Connected"
     /\ retry_count' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<tx_high, outbox_i, outbox_rr, outbox_other,
+    /\ UNCHANGED <<tx_high, outbox_rr, outbox_other,
                     vr, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, reject_exception,
                     peer_vs, peer_va,
@@ -681,7 +684,7 @@ AwaitingT1Expired ==
 \* Connected: user requests disconnect -> AwaitingRelease.
 \* Clears decompress_buf — any partial batch is lost.
 DisconnectRequest ==
-    /\ link_state = "Connected"
+    /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ link_state' = "AwaitingRelease"
     /\ retry_count' = 0
@@ -699,6 +702,23 @@ DisconnectRequest ==
 \* Clears decompress_buf — any partial batch is lost.
 PeerDiscWhileConnected ==
     /\ link_state = "Connected"
+    /\ total_events < MaxFrames
+    /\ link_state' = "Disconnected"
+    /\ decompress_buf' = 0
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
+                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    window_size, flow_state, reject_exception,
+                    retry_count,
+                    peer_vs, peer_va,
+                    compression_resets, peer_in_batch,
+                    delivered>>
+
+\* Connected or TimerRecovery: the peer's DM says it has no link with
+\* us, so ours is down (error E), with nothing sent back.
+PeerDmWhileConnected ==
+    /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ link_state' = "Disconnected"
     /\ decompress_buf' = 0
@@ -789,6 +809,7 @@ Next ==
     \/ AwaitingT1Expired
     \/ DisconnectRequest
     \/ PeerDiscWhileConnected
+    \/ PeerDmWhileConnected
     \/ PeerSabmWhileConnected
     \/ PeerSabmeRefused
     \/ PeerResponseWhileRelease
