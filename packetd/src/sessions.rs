@@ -7,6 +7,13 @@
 //! `Connect` places a call.  Each circuit is a stream of its own, so
 //! one busy circuit does not stop the rest.
 //!
+//! What a client's connection makes is that connection's: a listener
+//! is unknown to any other connection, and when the connection ends,
+//! however it ends, its listeners go with it, so that no caller is
+//! answered on behalf of a daemon that is not there.  The end of a
+//! connection is seen where it is certain, in the drop of the socket
+//! hyper held for it.
+//!
 //! Design: usrv's `docs/design/session-interface.md`.
 //!
 //! # Backpressure
@@ -94,6 +101,113 @@ struct Live {
     inbound: bool,
 }
 
+/// A client's connection to the engine, as the requests on it see it.
+///
+/// tonic puts it in every request's extensions, from
+/// [`Accepted::connect_info`].  What a connection made is its own:
+/// its listeners are unknown to any other connection, and go when it
+/// goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Connection(u64);
+
+/// One accepted connection's socket, and the connection's identity.
+///
+/// hyper owns it for as long as the connection lasts and drops it
+/// when the connection ends, whichever end ended it.  That drop is
+/// the engine's word that the client is gone: everything the
+/// connection owned goes with it.
+struct Accepted {
+    io: tokio::net::TcpStream,
+    connection: Connection,
+    service: Service,
+}
+
+impl tonic::transport::server::Connected for Accepted {
+    type ConnectInfo = Connection;
+
+    fn connect_info(&self) -> Connection {
+        self.connection
+    }
+}
+
+impl Drop for Accepted {
+    fn drop(&mut self) {
+        self.service.connection_lost(self.connection);
+    }
+}
+
+impl tokio::io::AsyncRead for Accepted {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncWrite for Accepted {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.io).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.io).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.io.is_write_vectored()
+    }
+}
+
+impl Service {
+    /// The connections accepted on `listener`, each knowing itself.
+    fn incoming(
+        &self,
+        listener: tokio::net::TcpListener,
+    ) -> impl Stream<Item = std::io::Result<Accepted>> + Send + 'static {
+        let service = self.clone();
+        tokio_stream::wrappers::TcpListenerStream::new(listener).map(move |accepted| {
+            accepted.map(|io| Accepted {
+                io,
+                connection: Connection(service.next_connection.fetch_add(1, Ordering::Relaxed)),
+                service: service.clone(),
+            })
+        })
+    }
+}
+
+/// The connection a request came in on.
+fn connection_of<T>(request: &Request<T>) -> Result<Connection, Status> {
+    request
+        .extensions()
+        .get::<Connection>()
+        .copied()
+        .ok_or_else(|| Status::internal("a request from no connection"))
+}
+
 /// The session interface, as ukza serves it.
 ///
 /// Cloned per connection by tonic, so the state is behind one `Arc`
@@ -107,12 +221,14 @@ pub(crate) struct Service {
 
 pub(crate) struct Inner {
     switch: switch::Handle,
-    /// Listener ids handed out, so `CloseListener` and `Status` can
-    /// name them.  The queue each one delivers to lives here because
-    /// `Accept` needs it and the switch does not.
-    listeners: std::sync::Mutex<BTreeMap<u64, ListenerEntry>>,
+    /// Listener ids handed out, by the connection that owns each, so
+    /// `CloseListener` and `Accept` find only their own and `Status`
+    /// names them all.  The queue each one delivers to lives here
+    /// because `Accept` needs it and the switch does not.
+    listeners: std::sync::Mutex<BTreeMap<(Connection, u64), ListenerEntry>>,
     circuits: std::sync::Mutex<BTreeMap<u64, Live>>,
     next_circuit: AtomicU64,
+    next_connection: AtomicU64,
 }
 
 struct ListenerEntry {
@@ -133,6 +249,7 @@ impl Service {
                 switch,
                 listeners: std::sync::Mutex::new(BTreeMap::new()),
                 circuits: std::sync::Mutex::new(BTreeMap::new()),
+                next_connection: AtomicU64::new(1),
                 next_circuit: AtomicU64::new(1),
             }),
         }
@@ -148,8 +265,30 @@ impl std::ops::Deref for Service {
 }
 
 impl Inner {
-    fn lock_listeners(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, ListenerEntry>> {
+    fn lock_listeners(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<(Connection, u64), ListenerEntry>> {
         self.listeners.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A client's connection has ended: what it owned goes with it.
+    fn connection_lost(&self, connection: Connection) {
+        let gone: Vec<ListenerEntry> = {
+            let mut table = self.lock_listeners();
+            let keys: Vec<_> = table
+                .range((connection, 0)..=(connection, u64::MAX))
+                .map(|(k, _)| *k)
+                .collect();
+            keys.into_iter().filter_map(|k| table.remove(&k)).collect()
+        };
+        for entry in gone {
+            self.switch.listeners().remove(entry.id);
+            info!(
+                connection = connection.0,
+                listener = entry.id.0,
+                "listener closed with its connection"
+            );
+        }
     }
 
     fn lock_circuits(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, Live>> {
@@ -305,6 +444,7 @@ impl Sessions for Service {
         &self,
         request: Request<ListenRequest>,
     ) -> Result<Response<ListenReply>, Status> {
+        let connection = connection_of(&request)?;
         let request = request.into_inner();
         let backlog = match request.backlog {
             Some(0) | None => DEFAULT_BACKLOG,
@@ -342,7 +482,7 @@ impl Sessions for Service {
             .register(address, ports.clone(), backlog);
         let key = id.0;
         self.lock_listeners().insert(
-            key,
+            (connection, key),
             ListenerEntry {
                 id,
                 address,
@@ -352,6 +492,7 @@ impl Sessions for Service {
             },
         );
         info!(
+            connection = connection.0,
             listener = key,
             address = ?address.map(|a| a.to_string()),
             "listening"
@@ -363,8 +504,9 @@ impl Sessions for Service {
         &self,
         request: Request<CloseListenerRequest>,
     ) -> Result<Response<CloseListenerReply>, Status> {
+        let connection = connection_of(&request)?;
         let key = request.into_inner().listener;
-        let entry = self.lock_listeners().remove(&key);
+        let entry = self.lock_listeners().remove(&(connection, key));
         match entry {
             Some(entry) => {
                 self.switch.listeners().remove(entry.id);
@@ -381,6 +523,7 @@ impl Sessions for Service {
         &self,
         request: Request<Streaming<Inbound>>,
     ) -> Result<Response<Self::AcceptStream>, Status> {
+        let connection = connection_of(&request)?;
         let mut requests = request.into_inner();
 
         // The first message names the listener to take a call from.
@@ -397,7 +540,7 @@ impl Sessions for Service {
         let calls = {
             let table = self.lock_listeners();
             let entry = table
-                .get(&take.listener)
+                .get(&(connection, take.listener))
                 .ok_or_else(|| Status::not_found(format!("no such listener: {}", take.listener)))?;
             entry.calls.clone()
         };
@@ -730,33 +873,38 @@ fn endpoint_name(endpoint: &usession::endpoint::Endpoint) -> &'static str {
     }
 }
 
-/// The session server, ready to be given a socket.
+/// The session server, ready to be given its connections.
 ///
 /// One place builds it so that what the tests measure is what the
 /// daemon serves: the stream window is [`WINDOW`], not hyper's
-/// default.
-fn server(switch: switch::Handle) -> tonic::transport::server::Router {
+/// default.  Its connections come from [`Service::incoming`], which
+/// is what gives each request its [`Connection`].
+fn server(service: Service) -> tonic::transport::server::Router {
     tonic::transport::Server::builder()
         .initial_stream_window_size(WINDOW)
-        .add_service(usession::sessions_server::SessionsServer::new(
-            Service::new(switch),
-        ))
+        .add_service(usession::sessions_server::SessionsServer::new(service))
 }
 
 /// Serve the session interface on `addr` until the runtime stops.
+///
+/// Binds before returning, so that an address the engine cannot
+/// listen on is the caller's to refuse to run with.
 pub(crate) fn serve(
     runtime: &tokio::runtime::Handle,
     addr: std::net::SocketAddr,
     switch: switch::Handle,
-) {
-    let server = server(switch);
+) -> std::io::Result<()> {
+    let listener = runtime.block_on(tokio::net::TcpListener::bind(addr))?;
+    let service = Service::new(switch);
+    let server = server(service.clone());
     runtime.spawn(async move {
         info!(%addr, "serving sessions");
-        if let Err(e) = server.serve(addr).await {
+        if let Err(e) = server.serve_with_incoming(service.incoming(listener)).await {
             warn!(error = %e, "session server stopped");
         }
     });
     debug!("session server spawned");
+    Ok(())
 }
 
 #[cfg(test)]
@@ -825,12 +973,9 @@ mod tests {
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
-        let server = server(switch.clone());
-        tokio::spawn(async move {
-            server
-                .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
-                .await
-        });
+        let service = Service::new(switch.clone());
+        let server = server(service.clone());
+        tokio::spawn(async move { server.serve_with_incoming(service.incoming(listener)).await });
 
         Engine {
             switch,
@@ -1352,7 +1497,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "ukza-7fy.9.3: listeners are process-global and outlive the connection that made them"]
     async fn a_client_that_goes_away_takes_its_listeners_with_it() {
         let engine = engine().await;
         let mut leaving = client(&engine).await;
@@ -1388,7 +1532,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "ukza-7fy.9.3: a listener is not tied to the connection that made it"]
     async fn a_listener_is_its_own_connections_and_no_other() {
         let engine = engine().await;
         let mut owner = client(&engine).await;

@@ -1451,6 +1451,19 @@ ukza daemon ←gRPC→ node-shell (interactive)
              ←gRPC→ aprs-gateway
 ```
 
+A listener belongs to the client connection that made it.  The
+session server gives every accepted socket a `Connection` identity,
+which tonic puts in each request's extensions; `Listen` keys the
+listener by it, `CloseListener` and `Accept` find only their own
+connection's listeners, and when the socket is dropped, which is
+how hyper marks the end of a connection whichever side ended it,
+that connection's listeners are removed from the server's table and
+the switch's.  A daemon that restarts therefore finds no stale
+listener answering callers it does not serve.  The server binds its
+socket before it starts, so an address it cannot listen on stops the
+daemon rather than leaving it running with nobody able to reach it;
+the server ends with the runtime on shutdown.
+
 ### PID Multiplexing and Head-of-Line Blocking
 
 AX.25 PID is per-frame, not per-link.  A single connected-mode link

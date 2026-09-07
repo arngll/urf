@@ -135,7 +135,8 @@ fn main() -> anyhow::Result<()> {
     // Serve the session interface.  Started before the ports, so a
     // daemon that is already waiting can register its listeners before
     // the first frame arrives.
-    sessions::serve(runtime.handle(), args.sessions, switch.clone());
+    sessions::serve(runtime.handle(), args.sessions, switch.clone())
+        .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", args.sessions))?;
 
     // Spawn the switch management thread.
     let mgmt_switch = switch.clone();
