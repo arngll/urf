@@ -223,8 +223,8 @@ pub enum Indication {
     /// DL-ERROR Indication: protocol error occurred.
     Error { code: ErrorCode },
     /// DL-DATA Request rejected: window full or peer busy.
-    /// Returns the data to the caller for retry or buffering.
-    DataRequestRejected { data: Bytes },
+    /// Returns the piece to the caller, PID and all, to offer again.
+    DataRequestRejected { pid: super::Pid, data: Bytes },
     /// The peer sent a SABME this link will not take, and was
     /// answered DM.  Where the link was up it is down: the peer
     /// asked to continue in a version this link does not speak.

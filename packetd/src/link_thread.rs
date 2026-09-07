@@ -112,9 +112,10 @@ pub(crate) struct LinkThread {
     /// what the old link took for the session, before what the new
     /// link takes.
     pending_reset: Option<session::Reset>,
-    /// Set when the state machine hands back the data we just offered
-    /// it, which means the transmit window is full or the peer is busy.
-    offer_refused: bool,
+    /// The piece the state machine handed back, because the transmit
+    /// window is full or the peer is busy.  `offer_held` puts it at
+    /// the front of `held` and stops offering.
+    refused: Option<(Pid, Bytes)>,
     /// Set when the session asked the link down and the peer has not
     /// yet taken everything the session wrote.  DISC waits for it:
     /// see `owed_to_the_peer`.
@@ -164,7 +165,7 @@ impl LinkThread {
             held: VecDeque::new(),
             segments: SegmentSession::new(),
             compression: CompressSession::disabled(),
-            offer_refused: false,
+            refused: None,
             disconnect_when_sent: false,
             pending_text: None,
             session_connected: false,
@@ -585,12 +586,9 @@ impl LinkThread {
             return;
         }
         while let Some((pid, data)) = self.held.pop_front() {
-            self.offer_refused = false;
-            // The clone shares the buffer.  A refusal hands the bytes
-            // back without their PID, so the pair is kept here instead.
-            self.handle_event(Event::DataRequest(pid, data.clone()));
-            if self.offer_refused {
-                self.held.push_front((pid, data));
+            self.handle_event(Event::DataRequest(pid, data));
+            if let Some(refused) = self.refused.take() {
+                self.held.push_front(refused);
                 return;
             }
             self.last_data = Some(Instant::now());
@@ -1160,15 +1158,15 @@ impl LinkThread {
                     self.reset_session(session::Reset::Remote);
                 }
             }
-            Indication::DataRequestRejected { data } => {
+            Indication::DataRequestRejected { pid, data } => {
                 // The window is full or the peer is busy.  We keep the
-                // bytes and offer them again when the window opens;
-                // offer_held puts them back.
+                // piece and offer it again when the window opens;
+                // offer_held puts it back at the front.
                 debug!(
                     port = %self.port_name, %remote, %local,
                     len = data.len(), "transmit window would not take it yet"
                 );
-                self.offer_refused = true;
+                self.refused = Some((pid, data));
             }
         }
     }

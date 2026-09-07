@@ -300,7 +300,7 @@ impl Link {
                     Err(data) => (
                         Link::Connected(s),
                         Effects {
-                            indication: Some(Indication::DataRequestRejected { data }),
+                            indication: Some(Indication::DataRequestRejected { pid, data }),
                             ..Effects::EMPTY
                         },
                     ),
@@ -1567,6 +1567,7 @@ mod tests {
         assert_eq!(
             effects.indication,
             Some(Indication::DataRequestRejected {
+                pid: super::super::Pid::NoLayer3,
                 data: Bytes::from_static(b"rejected"),
             })
         );
