@@ -1,0 +1,398 @@
+---- MODULE netrom_circuit ----
+\* The NET/ROM circuit: one end against a far end that may do anything
+\* a far end can.
+\*
+\* Matches protocol/src/netrom/transport.rs: connect, answer, accept,
+\* refuse, send, room, disconnect, on_frame, t1_expired, t2_expired.
+\* Sequence numbers are naturals here and go on the wire mod SeqMod,
+\* so what the code decides from wire values is checked against what
+\* was really sent: a frame taken as V(R) is V(R), a frame kept ahead
+\* is ahead.  A gap is answered at once with a NAK, and nothing is
+\* remembered of it.  A frame from the far end may arrive in any order, more
+\* than once, or never, but not later than SeqMod - Window frames
+\* behind the newest, which is the sequence space's promise.
+\*
+\* What is checked is safety: the window holds; a piece waits only
+\* when the window is full or the far end said stop; T1 runs exactly
+\* while something is unacknowledged; an acknowledgment owed is on T2
+\* or already sent; the far end is never more than a window past what
+\* it was told; retries are bounded; a closed circuit has no timers
+\* and nothing queued.
+\*
+\* To check: tlc -deadlock -config netrom_circuit.cfg netrom_circuit
+
+EXTENDS Integers, FiniteSets
+
+CONSTANTS
+    Window,         \* frames unacknowledged at once
+    SeqMod,         \* the sequence space (256 on the wire)
+    MaxRetries,     \* N2: T1 expiries before giving up
+    MaxEvents       \* Bound on total events (for a finite model)
+
+ASSUME Window >= 1
+ASSUME 2 * Window <= SeqMod
+ASSUME MaxRetries >= 1
+ASSUME MaxEvents >= 1
+
+States == {"AwaitingAck", "AwaitingAccept", "Connected", "AwaitingDisconnectAck", "Closed"}
+
+VARIABLES
+    state,
+    vs,             \* V(S): the next to send
+    va,             \* V(A): the oldest unacknowledged
+    outbox,         \* pieces the window has not taken
+    peer_choked,    \* the far end said stop
+    choked,         \* we said stop
+    retries,        \* T1 expiries in a row
+    t1,             \* T1 is running
+    t2,             \* T2 is running: an acknowledgment waits for a frame to ride on
+    vr,             \* V(R): the next expected from the far end
+    last_acked,     \* V(R) as last told to the far end
+    reseq,          \* frames kept ahead of V(R)
+    peer_vs,        \* the far end has sent 0..peer_vs-1
+    misdelivered,   \* a frame was taken as V(R) that was not
+    events
+
+vars == <<state, vs, va, outbox, peer_choked, choked, retries, t1, t2,
+          vr, last_acked, reseq, peer_vs, misdelivered, events>>
+
+Hold == vs - va
+
+Min(a, b) == IF a < b THEN a ELSE b
+
+\* What the code computes from wire values: seq.wrapping_sub(vr).
+Ahead(n) == ((n % SeqMod) - (vr % SeqMod) + SeqMod) % SeqMod
+
+\* The frames the far end has sent that may still arrive.
+Arrivable == {n \in 0..(peer_vs - 1) : n + (SeqMod - Window) >= peer_vs}
+
+\* V(R) after taking a frame and everything kept behind it.
+RECURSIVE Drain(_, _)
+Drain(v, kept) == IF v \in kept THEN Drain(v + 1, kept) ELSE v
+
+Init ==
+    /\ state \in {"AwaitingAck", "AwaitingAccept"}
+    /\ vs = 0
+    /\ va = 0
+    /\ outbox = 0
+    /\ peer_choked = FALSE
+    /\ choked = FALSE
+    /\ retries = 0
+    /\ t1 = (state = "AwaitingAck")
+    /\ t2 = FALSE
+    /\ vr = 0
+    /\ last_acked = 0
+    /\ reseq = {}
+    /\ peer_vs = 0
+    /\ misdelivered = FALSE
+    /\ events = 0
+
+Tick == events' = events + 1 /\ events < MaxEvents
+
+\* close(): timers off, nothing queued, the indication given.
+Close ==
+    /\ state' = "Closed"
+    /\ t1' = FALSE
+    /\ t2' = FALSE
+    /\ outbox' = 0
+    /\ reseq' = {}
+
+\* ================================================================
+\* Connecting
+\* ================================================================
+
+\* on_frame ConnectAck in AwaitingAck: connected, T1 off.
+PeerConnectAck ==
+    /\ state = "AwaitingAck"
+    /\ Tick
+    /\ state' = "Connected"
+    /\ t1' = FALSE
+    /\ UNCHANGED <<vs, va, outbox, peer_choked, choked, retries, t2,
+                   vr, last_acked, reseq, peer_vs, misdelivered>>
+
+\* on_frame ConnectAck with choke in AwaitingAck: refused.
+PeerRefuse ==
+    /\ state = "AwaitingAck"
+    /\ Tick
+    /\ Close
+    /\ UNCHANGED <<vs, va, peer_choked, choked, retries,
+                   vr, last_acked, peer_vs, misdelivered>>
+
+\* accept() in AwaitingAccept.
+Accept ==
+    /\ state = "AwaitingAccept"
+    /\ Tick
+    /\ state' = "Connected"
+    /\ UNCHANGED <<vs, va, outbox, peer_choked, choked, retries, t1, t2,
+                   vr, last_acked, reseq, peer_vs, misdelivered>>
+
+\* refuse() in AwaitingAccept, and disconnect() there, which is the same.
+Refuse ==
+    /\ state = "AwaitingAccept"
+    /\ Tick
+    /\ Close
+    /\ UNCHANGED <<vs, va, peer_choked, choked, retries,
+                   vr, last_acked, peer_vs, misdelivered>>
+
+\* disconnect() in AwaitingAck: given up on.
+GiveUp ==
+    /\ state = "AwaitingAck"
+    /\ Tick
+    /\ Close
+    /\ UNCHANGED <<vs, va, peer_choked, choked, retries,
+                   vr, last_acked, peer_vs, misdelivered>>
+
+\* ================================================================
+\* Sending
+\* ================================================================
+
+\* What goes out once a frame is sent: V(R) rides on it, so nothing
+\* is owed and T2 is off.
+Piggyback ==
+    /\ last_acked' = vr
+    /\ t2' = FALSE
+
+\* send(): one more piece, and pump().
+SessionSend ==
+    /\ state = "Connected"
+    /\ Tick
+    /\ LET k == IF peer_choked THEN 0 ELSE Min(outbox + 1, Window - Hold)
+       IN /\ vs' = vs + k
+          /\ outbox' = outbox + 1 - k
+          /\ t1' = (Hold + k > 0)
+          /\ IF k > 0 THEN Piggyback ELSE UNCHANGED <<last_acked, t2>>
+    /\ UNCHANGED <<state, va, peer_choked, choked, retries, vr, reseq, peer_vs, misdelivered>>
+
+\* on_ack: the far end's V(R) is anything from V(A) to V(S) (the rest
+\* is ignored), with or without NAK and choke; then pump().  A NAK
+\* sends the oldest unacknowledged frame again, which acknowledges.
+PeerAck ==
+    /\ state = "Connected"
+    /\ Tick
+    /\ \E nr \in va..vs, nak \in BOOLEAN, choke \in BOOLEAN :
+        LET hold1 == vs - nr
+            k == IF choke THEN 0 ELSE Min(outbox, Window - hold1)
+        IN /\ va' = nr
+           /\ retries' = IF nr > va THEN 0 ELSE retries
+           /\ peer_choked' = choke
+           /\ vs' = vs + k
+           /\ outbox' = outbox - k
+           /\ t1' = (hold1 + k > 0)
+           /\ IF k > 0 \/ (nak /\ hold1 > 0)
+              THEN Piggyback
+              ELSE UNCHANGED <<last_acked, t2>>
+    /\ UNCHANGED <<state, choked, vr, reseq, peer_vs, misdelivered>>
+
+\* t1_expired in Connected: give up at N2 with a disconnect request;
+\* otherwise everything unacknowledged again (which acknowledges),
+\* the far end's choke no longer waited on, and pump().
+T1Connected ==
+    /\ state = "Connected" /\ t1
+    /\ Tick
+    /\ IF retries + 1 > MaxRetries
+       THEN /\ Close
+            /\ retries' = retries + 1
+            /\ UNCHANGED <<vs, va, peer_choked, last_acked>>
+       ELSE LET k == Min(outbox, Window - Hold)
+            IN /\ retries' = retries + 1
+               /\ peer_choked' = FALSE
+               /\ vs' = vs + k
+               /\ outbox' = outbox - k
+               /\ t1' = (Hold + k > 0)
+               /\ Piggyback
+               /\ UNCHANGED <<state, va, reseq>>
+    /\ UNCHANGED <<choked, vr, peer_vs, misdelivered>>
+
+\* ================================================================
+\* Receiving
+\* ================================================================
+
+\* The far end sends another frame, within the window it was told.
+PeerSends ==
+    /\ state = "Connected"
+    /\ Tick
+    /\ peer_vs - last_acked < Window
+    /\ peer_vs' = peer_vs + 1
+    /\ UNCHANGED <<state, vs, va, outbox, peer_choked, choked, retries, t1, t2,
+                   vr, last_acked, reseq, misdelivered>>
+
+\* on_data: a frame the far end sent arrives.  Taken as V(R) when its
+\* wire number says so, and what was kept behind it with it; then an
+\* acknowledgment at once when the window is full, else on T2.  Kept
+\* and answered with a NAK when ahead within the window.  Answered
+\* with an acknowledgment when behind.
+PeerData ==
+    /\ state = "Connected"
+    /\ Tick
+    /\ \E n \in Arrivable :
+        LET ahead == Ahead(n)
+        IN IF ahead = 0
+           THEN LET v == Drain(vr + 1, reseq)
+                    kept == {m \in reseq : m >= v}
+                IN /\ vr' = v
+                   /\ reseq' = kept
+                   /\ misdelivered' = misdelivered \/ (n # vr)
+                   /\ IF v - last_acked >= Window
+                      THEN /\ last_acked' = v
+                           /\ t2' = FALSE
+                      ELSE /\ t2' = TRUE
+                           /\ UNCHANGED last_acked
+           ELSE IF ahead < Window
+           THEN /\ reseq' = reseq \cup {n}
+                /\ last_acked' = vr
+                /\ t2' = FALSE
+                /\ UNCHANGED <<vr, misdelivered>>
+           ELSE /\ last_acked' = vr
+                /\ t2' = FALSE
+                /\ UNCHANGED <<vr, reseq, misdelivered>>
+    /\ UNCHANGED <<state, vs, va, outbox, peer_choked, choked, retries, t1, peer_vs>>
+
+\* t2_expired: the acknowledgment goes on its own.
+T2Expired ==
+    /\ state = "Connected" /\ t2
+    /\ Tick
+    /\ last_acked' = vr
+    /\ t2' = FALSE
+    /\ UNCHANGED <<state, vs, va, outbox, peer_choked, choked, retries, t1,
+                   vr, reseq, peer_vs, misdelivered>>
+
+\* room(): a change of our choke goes out at once on an acknowledgment.
+Room ==
+    /\ state = "Connected"
+    /\ Tick
+    /\ choked' = ~choked
+    /\ last_acked' = vr
+    /\ t2' = FALSE
+    /\ UNCHANGED <<state, vs, va, outbox, peer_choked, retries, t1,
+                   vr, reseq, peer_vs, misdelivered>>
+
+\* ================================================================
+\* Disconnecting
+\* ================================================================
+
+\* disconnect() in Connected: the request is out on T1.
+Disconnect ==
+    /\ state = "Connected"
+    /\ Tick
+    /\ state' = "AwaitingDisconnectAck"
+    /\ retries' = 0
+    /\ t1' = TRUE
+    /\ t2' = FALSE
+    /\ UNCHANGED <<vs, va, outbox, peer_choked, choked,
+                   vr, last_acked, reseq, peer_vs, misdelivered>>
+
+\* on_frame DisconnectRequest: acknowledged and closed, wherever the
+\* circuit was but Closed and AwaitingAck.
+PeerDisconnectRequest ==
+    /\ state \in {"Connected", "AwaitingAccept", "AwaitingDisconnectAck"}
+    /\ Tick
+    /\ Close
+    /\ UNCHANGED <<vs, va, peer_choked, choked, retries,
+                   vr, last_acked, peer_vs, misdelivered>>
+
+\* on_frame DisconnectAck in AwaitingDisconnectAck.
+PeerDisconnectAck ==
+    /\ state = "AwaitingDisconnectAck"
+    /\ Tick
+    /\ Close
+    /\ UNCHANGED <<vs, va, peer_choked, choked, retries,
+                   vr, last_acked, peer_vs, misdelivered>>
+
+\* t1_expired while a connect or disconnect request is out: again,
+\* or given up at N2.
+T1Request ==
+    /\ state \in {"AwaitingAck", "AwaitingDisconnectAck"} /\ t1
+    /\ Tick
+    /\ retries' = retries + 1
+    /\ IF retries + 1 > MaxRetries
+       THEN Close
+       ELSE UNCHANGED <<state, t1, t2, outbox, reseq>>
+    /\ UNCHANGED <<vs, va, peer_choked, choked, vr, last_acked, peer_vs, misdelivered>>
+
+Next ==
+    \/ PeerConnectAck
+    \/ PeerRefuse
+    \/ Accept
+    \/ Refuse
+    \/ GiveUp
+    \/ SessionSend
+    \/ PeerAck
+    \/ T1Connected
+    \/ PeerSends
+    \/ PeerData
+    \/ T2Expired
+    \/ Room
+    \/ Disconnect
+    \/ PeerDisconnectRequest
+    \/ PeerDisconnectAck
+    \/ T1Request
+
+Spec == Init /\ [][Next]_vars
+
+\* ================================================================
+\* Safety
+\* ================================================================
+
+TypeOK ==
+    /\ state \in States
+    /\ vs \in Nat
+    /\ va \in 0..vs
+    /\ outbox \in Nat
+    /\ peer_choked \in BOOLEAN
+    /\ choked \in BOOLEAN
+    /\ retries \in 0..(MaxRetries + 1)
+    /\ t1 \in BOOLEAN
+    /\ t2 \in BOOLEAN
+    /\ vr \in Nat
+    /\ last_acked \in 0..vr
+    /\ reseq \subseteq Nat
+    /\ peer_vs \in Nat
+    /\ misdelivered \in BOOLEAN
+
+\* Never more than a window unacknowledged.
+WindowHolds == Hold <= Window
+
+\* A piece waits only when it cannot go.
+QueueOnlyWhenBlocked ==
+    (state = "Connected" /\ outbox > 0) => (Hold = Window \/ peer_choked)
+
+\* T1 runs exactly while something is unacknowledged, or a request is out.
+T1RunsWithHold ==
+    /\ (state = "Connected" => (t1 <=> Hold > 0))
+    /\ (state \in {"AwaitingAck", "AwaitingDisconnectAck"} => t1)
+
+\* What is kept is ahead of V(R), within the window, and was sent.
+ReseqAhead ==
+    \A m \in reseq : m > vr /\ m < vr + Window /\ m < peer_vs
+
+\* An acknowledgment owed is on T2, and never a window's worth.
+AckOwedIsTimed ==
+    /\ (state = "Connected" /\ vr > last_acked) => t2
+    /\ vr - last_acked < Window
+    /\ (t2 => (state = "Connected" /\ vr > last_acked))
+
+\* Every frame taken as V(R) was V(R).
+NoMisdelivery == ~misdelivered
+
+\* The far end never gets more than a window past what it was told.
+PeerWithinWindow == peer_vs - last_acked <= Window
+
+RetriesBounded == retries <= MaxRetries + 1
+
+\* Gone means gone: no timers, nothing queued or kept.
+ClosedIsFinal ==
+    state = "Closed" => (~t1 /\ ~t2 /\ outbox = 0 /\ reseq = {})
+
+SafetyInvariant ==
+    /\ TypeOK
+    /\ WindowHolds
+    /\ QueueOnlyWhenBlocked
+    /\ T1RunsWithHold
+    /\ ReseqAhead
+    /\ AckOwedIsTimed
+    /\ NoMisdelivery
+    /\ PeerWithinWindow
+    /\ RetriesBounded
+    /\ ClosedIsFinal
+
+====

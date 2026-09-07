@@ -1,714 +1,2131 @@
-//! NET/ROM transport circuit state machine.
-//!
-//! Per-circuit state types with transition methods, analogous to
-//! `ax25::state`.  Simpler than AX.25: fewer states, 8-bit sequence
-//! numbers, no modulus negotiation.
+// SPDX-License-Identifier: MIT
 
-use std::collections::VecDeque;
+//! The NET/ROM circuit: a connection between two nodes' users, above
+//! the network layer and below the session.
+//!
+//! A circuit is named at each end by an index and an id; every frame
+//! on it names the far end's pair, and a connect request names the
+//! requester's, which the acknowledgment answers with the acceptor's
+//! in its sequence bytes.  Data goes in 8-bit sequence numbers under
+//! a window of at most 127: V(S) is the next to send, V(A) the oldest
+//! unacknowledged, V(R) the next expected.  A frame out of order but
+//! within the window is kept for resequencing and answered at once
+//! with a NAK, which asks for the first unacknowledged frame only
+//! (a lost NAK is T1's to recover from); a frame
+//! outside the window is an old duplicate, answered with an
+//! acknowledgment so a peer whose acknowledgment was lost moves on.
+//! Acknowledgments ride on information frames when there is one to
+//! send, and otherwise wait T2 (so several frames share one) unless
+//! the receive window is full.  Choke says stop: a peer's choke holds
+//! our sends until it clears it or T1 gives up waiting, and our own
+//! choke, set when the consumer has no room, goes out at once and is
+//! withdrawn the same way.
+//!
+//! T1 is the retransmission timer, from a Jacobson/Karels estimate of
+//! the round trip; each expiry doubles it up to 2^4 and 600 s, sends
+//! everything unacknowledged again, and after N2 expiries the circuit
+//! is closed with a disconnect request as courtesy.  A retransmitted
+//! frame's round trip is not measured (Karn).
+//!
+//! The machine is sans-IO: it is told the time and returns
+//! [`Effects`]: frames for the network layer, at most one change per
+//! timer, and indications for the session.  The circuit is gone
+//! exactly when a [`Indication::Closed`] has been given.
+//! [`Circuits`] finds a frame's circuit by our index and id, and a
+//! connect request's by the origin node and the requester's pair, so
+//! a request sent again gets its acknowledgment again.
+//!
+//! Model: docs/formal/netrom_circuit.tla.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
+use std::num::NonZeroU8;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 
-use super::header::{Opcode, TransportHeader};
+use super::header::{ConnectAckInfo, ConnectRequestInfo, Opcode, TransportHeader};
+use crate::ax25::timer::JacobsonKarels;
 use crate::station;
 
 // ---------------------------------------------------------------------------
-// Circuit identity
+// Names and parameters
 // ---------------------------------------------------------------------------
 
-/// A circuit endpoint identifier (index + ID pair).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// One end's name for a circuit: an index and an id.  The id tells
+/// one use of an index from the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CircuitId {
-    pub(crate) index: u8,
-    pub(crate) id: u8,
+    pub index: u8,
+    pub id: u8,
 }
 
-// ---------------------------------------------------------------------------
-// Output actions
-// ---------------------------------------------------------------------------
+impl CircuitId {
+    pub const fn new(index: u8, id: u8) -> Self {
+        Self { index, id }
+    }
+}
 
-/// Actions emitted by transport circuit transitions.
+impl fmt::Display for CircuitId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.index, self.id)
+    }
+}
+
+/// Names circuits, each unlike the last: the index goes round, the id
+/// goes round skipping zero, which on the wire means no circuit.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Output {
-    /// Send a NET/ROM transport frame.
-    Send(TransportHeader, Bytes),
-    /// Indication to the upper layer.
-    Indication(Indication),
+pub struct Allocator {
+    next_index: u8,
+    next_id: u8,
 }
 
-/// Events delivered to the application layer.
+impl Default for Allocator {
+    fn default() -> Self {
+        Self {
+            next_index: 1,
+            next_id: 1,
+        }
+    }
+}
+
+impl Allocator {
+    pub fn allocate(&mut self) -> CircuitId {
+        let named = CircuitId::new(self.next_index, self.next_id);
+        self.next_index = self.next_index.wrapping_add(1);
+        self.next_id = match self.next_id.wrapping_add(1) {
+            0 => 1,
+            id => id,
+        };
+        named
+    }
+}
+
+/// A window: 1 to 127 frames unacknowledged at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Window(NonZeroU8);
+
+impl Window {
+    pub const MAX: Self = Self(NonZeroU8::new(127).unwrap());
+
+    pub const fn new(frames: u8) -> Option<Self> {
+        if frames == 0 || frames > 127 {
+            return None;
+        }
+        match NonZeroU8::new(frames) {
+            Some(w) => Some(Self(w)),
+            None => None,
+        }
+    }
+
+    pub const fn get(self) -> u8 {
+        self.0.get()
+    }
+}
+
+impl fmt::Display for Window {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// How a circuit is run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Params {
+    /// The window proposed when connecting and the most accepted.
+    pub window: Window,
+    /// The most information in one frame; more is split, with
+    /// more-follows set on every piece but the last.
+    pub paclen: usize,
+    /// T1 expiries before the circuit is given up.
+    pub n2: u8,
+    /// How long an acknowledgment waits for a frame to ride on.
+    pub ack_delay: Duration,
+    /// The round trip to start from, when the node knows one.
+    pub srtt: Option<Duration>,
+    /// The least T1 is, whatever the round trip measured.
+    pub min_rto: Duration,
+    /// The most T1 backs off to.
+    pub max_rto: Duration,
+}
+
+// ---------------------------------------------------------------------------
+// What a transition produces
+// ---------------------------------------------------------------------------
+
+/// A frame for the network layer: the transport header and what
+/// follows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outgoing {
+    pub header: TransportHeader,
+    pub info: Bytes,
+}
+
+/// What becomes of a timer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimerChange {
+    Start(Duration),
+    Stop,
+}
+
+/// At most one change per timer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Timers {
+    /// Retransmission.
+    pub t1: Option<TimerChange>,
+    /// The delayed acknowledgment.
+    pub t2: Option<TimerChange>,
+}
+
+/// Why a circuit is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Closed {
+    /// The far end refused the connect request.
+    Refused,
+    /// The far end asked.
+    Peer,
+    /// We asked, and it is done.
+    Local,
+    /// N2 expiries of T1 with no answer.
+    Timeout,
+}
+
+impl fmt::Display for Closed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Refused => "refused",
+            Self::Peer => "disconnected by the far end",
+            Self::Local => "disconnected",
+            Self::Timeout => "no answer",
+        })
+    }
+}
+
+/// What the session is told.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Indication {
-    /// Incoming connection request.
+    /// A node's user asks for a circuit; `accept` or `refuse` answers.
     ConnectRequest {
-        remote: station::Id,
-        window_size: u8,
+        node: station::Id,
+        user: station::Id,
+        window: Window,
     },
-    /// Our connect request was accepted.
-    ConnectConfirm { window_size: u8 },
-    /// Connection was refused.
-    ConnectRefused,
-    /// Circuit disconnected.
-    Disconnected,
-    /// Received data.
-    Data { data: Bytes },
+    /// Our request was taken, at this window.
+    Connected { window: Window },
+    /// A frame's information, in order.
+    Data { data: Bytes, more_follows: bool },
+    /// The circuit is gone.
+    Closed(Closed),
+}
+
+/// What a transition produces.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[must_use = "ignoring effects loses transmissions and timer updates"]
+pub struct Effects {
+    pub transmit: Vec<Outgoing>,
+    pub timers: Timers,
+    pub indications: Vec<Indication>,
+}
+
+impl Effects {
+    fn send(&mut self, header: TransportHeader, info: Bytes) {
+        self.transmit.push(Outgoing { header, info });
+    }
+
+    fn tell(&mut self, indication: Indication) {
+        self.indications.push(indication);
+    }
 }
 
 // ---------------------------------------------------------------------------
-// State types
+// The circuit
 // ---------------------------------------------------------------------------
 
-/// No circuit exists.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Idle;
-
-/// Connect request sent, awaiting connect-ack.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConnectPending {
-    pub(crate) local: CircuitId,
-    pub(crate) remote_id: station::Id,
-    pub(crate) window_size: u8,
+enum State {
+    /// Our connect request is out.
+    AwaitingAck,
+    /// The far end's connect request waits on the session.
+    AwaitingAccept {
+        proposed: Window,
+    },
+    Connected,
+    /// Our disconnect request is out.
+    AwaitingDisconnectAck,
+    Closed,
 }
 
-/// Active circuit.
+/// A frame sent and not yet acknowledged.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Active {
-    pub(crate) local: CircuitId,
-    pub(crate) remote: CircuitId,
-    /// TX sequence number (next to send).
-    pub(crate) tx_seq: u8,
-    /// RX sequence number (next expected).
-    pub(crate) rx_seq: u8,
-    /// Negotiated window size.
-    pub(crate) window_size: u8,
-    /// Peer has choked us (stop sending).
-    pub(crate) peer_choked: bool,
-    /// Frames awaiting acknowledgment.
-    pub(crate) pending: VecDeque<(u8, Bytes)>,
+struct Held {
+    seq: u8,
+    more_follows: bool,
+    data: Bytes,
 }
 
-/// Disconnect request sent, awaiting disconnect-ack.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DisconnectPending {
-    pub(crate) local: CircuitId,
-    pub(crate) remote: CircuitId,
+/// One end of a NET/ROM circuit.
+#[derive(Debug, Clone)]
+pub struct Circuit {
+    local: CircuitId,
+    /// The far end's name for the circuit, once it has said.
+    remote: Option<CircuitId>,
+    /// The node at the far end.
+    remote_node: station::Id,
+    state: State,
+    params: Params,
+    /// The window in force once connected.
+    window: Window,
+    /// Our connect request, to send again on T1.
+    request: Option<ConnectRequestInfo>,
+
+    // Sending.
+    vs: u8,
+    va: u8,
+    hold: VecDeque<Held>,
+    /// Pieces the window has not taken yet.
+    outbox: VecDeque<(bool, Bytes)>,
+    peer_choked: bool,
+    /// The frame whose round trip is being measured, and since when.
+    measuring: Option<(u8, Instant)>,
+    rtt: JacobsonKarels,
+    retries: u8,
+    t1_running: bool,
+
+    // Receiving.
+    vr: u8,
+    /// V(R) as last told to the far end.
+    last_acked: u8,
+    reseq: VecDeque<(u8, bool, Bytes)>,
+    choked: bool,
+    t2_running: bool,
 }
 
-// ---------------------------------------------------------------------------
-// Transitions
-// ---------------------------------------------------------------------------
+impl Circuit {
+    fn new(local: CircuitId, remote_node: station::Id, state: State, params: Params) -> Self {
+        let rtt = JacobsonKarels::new(params.srtt, params.max_rto);
+        Self {
+            local,
+            remote: None,
+            remote_node,
+            state,
+            window: params.window,
+            params,
+            request: None,
+            vs: 0,
+            va: 0,
+            hold: VecDeque::new(),
+            outbox: VecDeque::new(),
+            peer_choked: false,
+            measuring: None,
+            rtt,
+            retries: 0,
+            t1_running: false,
+            vr: 0,
+            last_acked: 0,
+            reseq: VecDeque::new(),
+            choked: false,
+            t2_running: false,
+        }
+    }
 
-impl Idle {
-    /// Initiate a connection.
-    ///
-    /// `user_call` is the originating user's callsign.
-    /// `node_call` is the originating node's callsign.
+    /// Ask `node` for a circuit for `user`, from our node `origin`.
     pub fn connect(
-        self,
         local: CircuitId,
-        remote_id: station::Id,
-        window_size: u8,
-        user_call: crate::netrom::header::NodeAddress,
-        node_call: crate::netrom::header::NodeAddress,
-    ) -> (ConnectPending, Vec<Output>) {
-        let hdr = TransportHeader {
-            circuit_index: local.index,
-            circuit_id: local.id,
-            tx_seq: 0,
-            rx_seq: 0,
-            opcode: Opcode::ConnectRequest,
-            more_follows: false,
-            nak: false,
-            choke: false,
+        node: station::Id,
+        user: station::Id,
+        origin: station::Id,
+        params: Params,
+    ) -> (Self, Effects) {
+        let request = ConnectRequestInfo {
+            window: params.window.get(),
+            user,
+            node: origin,
         };
-        // Info: window_size (1) + user callsign (7) + node callsign (7).
-        let mut info = Vec::with_capacity(15);
-        info.push(window_size);
-        info.extend_from_slice(&user_call.encode());
-        info.extend_from_slice(&node_call.encode());
-        (
-            ConnectPending {
-                local,
-                remote_id,
-                window_size,
-            },
-            vec![Output::Send(hdr, Bytes::from(info))],
+        let mut circuit = Self::new(local, node, State::AwaitingAck, params);
+        circuit.request = Some(request);
+        let mut effects = Effects::default();
+        circuit.send_request(&mut effects);
+        circuit.start_t1(&mut effects);
+        (circuit, effects)
+    }
+
+    /// A connect request from `node`, to answer with `accept` or
+    /// `refuse`.
+    pub fn answer(
+        local: CircuitId,
+        node: station::Id,
+        header: &TransportHeader,
+        request: &ConnectRequestInfo,
+        params: Params,
+    ) -> (Self, Effects) {
+        let proposed = Window::new(request.window)
+            .map_or(params.window, |proposed| proposed.min(params.window));
+        let mut circuit = Self::new(local, node, State::AwaitingAccept { proposed }, params);
+        circuit.remote = Some(CircuitId::new(header.circuit_index(), header.circuit_id()));
+        let mut effects = Effects::default();
+        effects.tell(Indication::ConnectRequest {
+            node: request.node,
+            user: request.user,
+            window: proposed,
+        });
+        (circuit, effects)
+    }
+
+    pub fn local(&self) -> CircuitId {
+        self.local
+    }
+
+    /// The far end's name for the circuit, once known.
+    pub fn remote(&self) -> Option<CircuitId> {
+        self.remote
+    }
+
+    pub fn remote_node(&self) -> station::Id {
+        self.remote_node
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.state == State::Connected
+    }
+
+    /// Gone: a `Closed` indication was given.
+    pub fn is_closed(&self) -> bool {
+        self.state == State::Closed
+    }
+
+    pub fn window(&self) -> Window {
+        self.window
+    }
+
+    /// Pieces waiting for the window.
+    pub fn queued(&self) -> usize {
+        self.outbox.len()
+    }
+
+    /// Frames sent and not acknowledged.
+    pub fn outstanding(&self) -> u8 {
+        self.hold.len() as u8
+    }
+
+    /// The far end said stop.
+    pub fn peer_choked(&self) -> bool {
+        self.peer_choked
+    }
+
+    /// We said stop.
+    pub fn choked(&self) -> bool {
+        self.choked
+    }
+
+    // --- what the session does ---
+
+    /// Take the far end's request, at the smaller of the windows.
+    pub fn accept(&mut self) -> Effects {
+        let mut effects = Effects::default();
+        let State::AwaitingAccept { proposed } = self.state else {
+            return effects;
+        };
+        self.window = proposed;
+        self.state = State::Connected;
+        self.send_ack_of_request(&mut effects);
+        effects
+    }
+
+    /// Refuse the far end's request: its acknowledgment with choke.
+    pub fn refuse(&mut self) -> Effects {
+        let mut effects = Effects::default();
+        let State::AwaitingAccept { .. } = self.state else {
+            return effects;
+        };
+        let remote = self.remote.expect("a request names the requester");
+        let header = TransportHeader::new(
+            remote.index,
+            remote.id,
+            self.local.index,
+            self.local.id,
+            Opcode::ConnectAck,
         )
-    }
-}
-
-/// Result of receiving connect-ack: accepted or refused.
-pub enum ConnectAckResult {
-    /// Connection accepted.
-    Accepted(Active, Vec<Output>),
-    /// Connection refused — back to Idle.
-    Refused(Idle, Vec<Output>),
-}
-
-impl ConnectPending {
-    /// Connect-ack received.
-    pub fn on_connect_ack(self, hdr: &TransportHeader) -> ConnectAckResult {
-        if hdr.is_connection_refused() {
-            return ConnectAckResult::Refused(
-                Idle,
-                vec![Output::Indication(Indication::ConnectRefused)],
-            );
-        }
-        let remote = CircuitId {
-            index: hdr.tx_seq,
-            id: hdr.rx_seq,
-        };
-        ConnectAckResult::Accepted(
-            Active {
-                local: self.local,
-                remote,
-                tx_seq: 0,
-                rx_seq: 0,
-                window_size: self.window_size,
-                peer_choked: false,
-                pending: VecDeque::new(),
-            },
-            vec![Output::Indication(Indication::ConnectConfirm {
-                window_size: self.window_size,
-            })],
-        )
-    }
-}
-
-impl Active {
-    /// Send data on the circuit.  Returns None if window full or choked.
-    pub fn send_data(&mut self, data: Bytes) -> Option<Output> {
-        if self.peer_choked {
-            return None;
-        }
-        let outstanding = self.pending.len();
-        if outstanding >= self.window_size as usize {
-            return None;
-        }
-        let seq = self.tx_seq;
-        self.tx_seq = self.tx_seq.wrapping_add(1);
-        self.pending.push_back((seq, data.clone()));
-        let hdr = TransportHeader {
-            circuit_index: self.remote.index,
-            circuit_id: self.remote.id,
-            tx_seq: seq,
-            rx_seq: self.rx_seq,
-            opcode: Opcode::Information,
-            more_follows: false,
-            nak: false,
-            choke: false,
-        };
-        Some(Output::Send(hdr, data))
+        .with_flags(false, false, true);
+        effects.send(header, Bytes::new());
+        self.close(&mut effects, Closed::Local);
+        effects
     }
 
-    /// Received data from peer.
-    pub fn on_information(&mut self, hdr: &TransportHeader, data: Bytes) -> Vec<Output> {
-        let mut outputs = Vec::new();
-        if hdr.tx_seq == self.rx_seq {
-            self.rx_seq = self.rx_seq.wrapping_add(1);
-            outputs.push(Output::Indication(Indication::Data { data }));
-            // Send info-ack.
-            let ack = TransportHeader {
-                circuit_index: self.remote.index,
-                circuit_id: self.remote.id,
-                tx_seq: self.tx_seq,
-                rx_seq: self.rx_seq,
-                opcode: Opcode::InformationAck,
-                more_follows: false,
-                nak: false,
-                choke: false,
+    /// Data for the far end: split at paclen, sent as the window
+    /// allows, the rest queued.
+    pub fn send(&mut self, now: Instant, data: Bytes) -> Effects {
+        let mut effects = Effects::default();
+        if self.state != State::Connected || data.is_empty() {
+            return effects;
+        }
+        let paclen = self.params.paclen.max(1);
+        let mut rest = data;
+        while rest.len() > paclen {
+            let piece = rest.split_to(paclen);
+            self.outbox.push_back((true, piece));
+        }
+        self.outbox.push_back((false, rest));
+        self.pump(now, &mut effects);
+        effects
+    }
+
+    /// Whether the consumer has room: no room is our choke, told to
+    /// the far end at once, and room again withdraws it the same way.
+    pub fn room(&mut self, has_room: bool) -> Effects {
+        let mut effects = Effects::default();
+        if self.choked == !has_room {
+            return effects;
+        }
+        self.choked = !has_room;
+        if self.state == State::Connected {
+            self.send_ack(&mut effects, false);
+        }
+        effects
+    }
+
+    /// Bring the circuit down.
+    pub fn disconnect(&mut self) -> Effects {
+        let mut effects = Effects::default();
+        match self.state {
+            State::Connected => {
+                self.state = State::AwaitingDisconnectAck;
+                self.retries = 0;
+                self.stop_t2(&mut effects);
+                self.send_disconnect_request(&mut effects);
+                self.restart_t1(&mut effects, self.rto());
+            }
+            State::AwaitingAck => self.close(&mut effects, Closed::Local),
+            State::AwaitingAccept { .. } => return self.refuse(),
+            State::AwaitingDisconnectAck | State::Closed => {}
+        }
+        effects
+    }
+
+    // --- what the far end does ---
+
+    /// A frame for this circuit.
+    pub fn on_frame(&mut self, now: Instant, header: &TransportHeader, info: Bytes) -> Effects {
+        let mut effects = Effects::default();
+        match (&self.state, header.opcode()) {
+            (State::AwaitingAck, Opcode::ConnectAck) => {
+                self.stop_t1(&mut effects);
+                if header.is_connection_refused() {
+                    self.close(&mut effects, Closed::Refused);
+                    return effects;
+                }
+                self.remote = Some(CircuitId::new(header.tx_seq(), header.rx_seq()));
+                let window = ConnectAckInfo::parse(&info)
+                    .ok()
+                    .and_then(|ack| Window::new(ack.window))
+                    .map_or(self.params.window, |w| w.min(self.params.window));
+                self.window = window;
+                self.state = State::Connected;
+                self.request = None;
+                effects.tell(Indication::Connected { window });
+            }
+            (State::Connected, Opcode::ConnectRequest) => {
+                // Our acknowledgment was lost: the same answer again.
+                self.send_ack_of_request(&mut effects);
+            }
+            (State::Connected, Opcode::Information) => {
+                // Its data first, so what its acknowledgment makes us
+                // send acknowledges it in turn.
+                self.on_data(&mut effects, header.tx_seq(), header.more_follows(), info);
+                self.on_ack(
+                    now,
+                    &mut effects,
+                    header.rx_seq(),
+                    header.nak(),
+                    header.choke(),
+                );
+            }
+            (State::Connected, Opcode::InformationAck) => {
+                self.on_ack(
+                    now,
+                    &mut effects,
+                    header.rx_seq(),
+                    header.nak(),
+                    header.choke(),
+                );
+            }
+            (
+                State::Connected | State::AwaitingAccept { .. } | State::AwaitingDisconnectAck,
+                Opcode::DisconnectRequest,
+            ) => {
+                let by_us = self.state == State::AwaitingDisconnectAck;
+                self.send_disconnect_ack(&mut effects);
+                self.close(
+                    &mut effects,
+                    if by_us { Closed::Local } else { Closed::Peer },
+                );
+            }
+            (State::AwaitingDisconnectAck, Opcode::DisconnectAck) => {
+                self.close(&mut effects, Closed::Local);
+            }
+            _ => {}
+        }
+        effects
+    }
+
+    /// T1 ran out: send again with more patience, or give up.
+    pub fn t1_expired(&mut self, now: Instant) -> Effects {
+        let mut effects = Effects::default();
+        self.t1_running = false;
+        match self.state {
+            State::AwaitingAck | State::AwaitingDisconnectAck => {
+                self.retries += 1;
+                if self.retries > self.params.n2 {
+                    self.close(&mut effects, Closed::Timeout);
+                    return effects;
+                }
+                if self.state == State::AwaitingAck {
+                    self.send_request(&mut effects);
+                } else {
+                    self.send_disconnect_request(&mut effects);
+                }
+                self.start_t1(&mut effects);
+            }
+            State::Connected => {
+                self.retries += 1;
+                // A choke that was never withdrawn is not waited on
+                // for ever.
+                self.peer_choked = false;
+                if self.retries > self.params.n2 {
+                    self.send_disconnect_request(&mut effects);
+                    self.close(&mut effects, Closed::Timeout);
+                    return effects;
+                }
+                self.measuring = None;
+                for held in self.hold.clone() {
+                    self.send_information(&mut effects, &held);
+                }
+                self.pump(now, &mut effects);
+                if !self.hold.is_empty() {
+                    self.start_t1(&mut effects);
+                }
+            }
+            State::AwaitingAccept { .. } | State::Closed => {}
+        }
+        effects
+    }
+
+    /// T2 ran out: the acknowledgment goes on its own.
+    pub fn t2_expired(&mut self) -> Effects {
+        let mut effects = Effects::default();
+        self.t2_running = false;
+        if self.state == State::Connected {
+            self.send_ack(&mut effects, false);
+        }
+        effects
+    }
+
+    // --- sending ---
+
+    /// Send what the window and the far end's choke allow.
+    fn pump(&mut self, now: Instant, effects: &mut Effects) {
+        let was_idle = self.hold.is_empty();
+        while !self.peer_choked
+            && self.outstanding() < self.window.get()
+            && let Some((more_follows, data)) = self.outbox.pop_front()
+        {
+            let held = Held {
+                seq: self.vs,
+                more_follows,
+                data,
             };
-            outputs.push(Output::Send(ack, Bytes::new()));
+            self.vs = self.vs.wrapping_add(1);
+            if self.measuring.is_none() {
+                self.measuring = Some((held.seq, now));
+            }
+            self.send_information(effects, &held);
+            self.hold.push_back(held);
         }
-        // Process choke.
-        self.peer_choked = hdr.choke;
-        outputs
+        if was_idle && !self.hold.is_empty() {
+            self.restart_t1(effects, self.rto());
+        }
     }
 
-    /// Info-ack received — acknowledge our sent frames.
-    pub fn on_info_ack(&mut self, hdr: &TransportHeader) {
-        self.peer_choked = hdr.choke;
+    fn send_information(&mut self, effects: &mut Effects, held: &Held) {
+        let remote = self.remote.expect("connected");
+        let header = TransportHeader::new(
+            remote.index,
+            remote.id,
+            held.seq,
+            self.vr,
+            Opcode::Information,
+        )
+        .with_flags(held.more_follows, false, self.choked);
+        self.acked(effects);
+        effects.send(header, held.data.clone());
+    }
 
-        // Validate rx_seq is within the pending window before removing.
-        // A stale or duplicate ack outside the window must be ignored
-        // to avoid draining unrelated pending frames.
-        let oldest = match self.pending.front() {
-            Some((seq, _)) => *seq,
-            None => return,
+    fn send_ack(&mut self, effects: &mut Effects, nak: bool) {
+        let remote = self.remote.expect("connected");
+        let header = TransportHeader::new(
+            remote.index,
+            remote.id,
+            self.vs,
+            self.vr,
+            Opcode::InformationAck,
+        )
+        .with_flags(false, nak, self.choked);
+        self.acked(effects);
+        effects.send(header, Bytes::new());
+    }
+
+    /// V(R) has gone out: nothing is pending for T2.
+    fn acked(&mut self, effects: &mut Effects) {
+        self.last_acked = self.vr;
+        self.stop_t2(effects);
+    }
+
+    fn send_request(&mut self, effects: &mut Effects) {
+        let request = self.request.expect("our request");
+        let header = TransportHeader::new(
+            self.local.index,
+            self.local.id,
+            0,
+            0,
+            Opcode::ConnectRequest,
+        );
+        effects.send(header, Bytes::copy_from_slice(&request.encode()));
+    }
+
+    fn send_ack_of_request(&mut self, effects: &mut Effects) {
+        let remote = self.remote.expect("a request names the requester");
+        let header = TransportHeader::new(
+            remote.index,
+            remote.id,
+            self.local.index,
+            self.local.id,
+            Opcode::ConnectAck,
+        );
+        let info = ConnectAckInfo {
+            window: self.window.get(),
         };
-        let distance = hdr.rx_seq.wrapping_sub(oldest);
-        if distance > self.pending.len() as u8 {
+        effects.send(header, Bytes::copy_from_slice(&info.encode()));
+    }
+
+    fn send_disconnect_request(&mut self, effects: &mut Effects) {
+        let remote = self.remote.expect("connected");
+        let header = TransportHeader::new(remote.index, remote.id, 0, 0, Opcode::DisconnectRequest);
+        effects.send(header, Bytes::new());
+    }
+
+    fn send_disconnect_ack(&mut self, effects: &mut Effects) {
+        let remote = self.remote.expect("connected");
+        let header = TransportHeader::new(remote.index, remote.id, 0, 0, Opcode::DisconnectAck);
+        effects.send(header, Bytes::new());
+    }
+
+    // --- receiving ---
+
+    /// The far end's V(R), NAK and choke.
+    fn on_ack(&mut self, now: Instant, effects: &mut Effects, nr: u8, nak: bool, choke: bool) {
+        let count = nr.wrapping_sub(self.va);
+        if count > self.outstanding() {
+            // Not an acknowledgment of anything we sent.
             return;
         }
-
-        // Remove acknowledged frames up to (not including) rx_seq.
-        while let Some((seq, _)) = self.pending.front() {
-            if *seq == hdr.rx_seq {
-                break;
+        if count > 0 {
+            if let Some((seq, since)) = self.measuring
+                && seq.wrapping_sub(self.va) < count
+            {
+                self.rtt.update(now.duration_since(since));
+                self.measuring = None;
             }
-            self.pending.pop_front();
+            self.hold.drain(..usize::from(count));
+            self.va = self.va.wrapping_add(count);
+            self.retries = 0;
+            if self.hold.is_empty() {
+                self.stop_t1(effects);
+            } else {
+                self.restart_t1(effects, self.rto());
+            }
+        }
+        self.peer_choked = choke;
+        if nak && let Some(first) = self.hold.front().cloned() {
+            // The far end has a gap: the oldest unacknowledged frame
+            // again, and its round trip no longer counts.
+            self.measuring = None;
+            self.send_information(effects, &first);
+        }
+        self.pump(now, effects);
+    }
+
+    /// A frame's information at this sequence number.
+    fn on_data(&mut self, effects: &mut Effects, seq: u8, more_follows: bool, data: Bytes) {
+        if seq == self.vr {
+            self.vr = self.vr.wrapping_add(1);
+            effects.tell(Indication::Data { data, more_follows });
+            while let Some(at) = self.reseq.iter().position(|(s, _, _)| *s == self.vr) {
+                let (_, more_follows, data) = self.reseq.remove(at).expect("found");
+                self.vr = self.vr.wrapping_add(1);
+                effects.tell(Indication::Data { data, more_follows });
+            }
+            if self.vr.wrapping_sub(self.last_acked) >= self.window.get() {
+                self.send_ack(effects, false);
+            } else if !self.t2_running {
+                self.t2_running = true;
+                effects.timers.t2 = Some(TimerChange::Start(self.params.ack_delay));
+            }
+        } else if seq.wrapping_sub(self.vr) < self.window.get() {
+            // Ahead of us: kept, and the far end told what we need.
+            if !self.reseq.iter().any(|(s, _, _)| *s == seq) {
+                self.reseq.push_back((seq, more_follows, data));
+            }
+            self.send_ack(effects, true);
+        } else {
+            // Behind us: our acknowledgment was lost.
+            self.send_ack(effects, false);
         }
     }
 
-    /// Request disconnect.
-    pub fn disconnect(self) -> (DisconnectPending, Vec<Output>) {
-        let hdr = TransportHeader {
-            circuit_index: self.remote.index,
-            circuit_id: self.remote.id,
-            tx_seq: 0,
-            rx_seq: 0,
-            opcode: Opcode::DisconnectRequest,
-            more_follows: false,
-            nak: false,
-            choke: false,
+    // --- timers and closing ---
+
+    /// T1 from the round trip, never under the floor.
+    fn rto(&self) -> Duration {
+        self.rtt.rto().max(self.params.min_rto)
+    }
+
+    /// T1 after `retries` expiries: doubled each time up to 2^4, and
+    /// never over the cap.
+    fn rto_backoff(&self) -> Duration {
+        let doubled = self.rto() * (1u32 << self.retries.min(4));
+        doubled.min(self.params.max_rto)
+    }
+
+    fn start_t1(&mut self, effects: &mut Effects) {
+        self.restart_t1(effects, self.rto_backoff());
+    }
+
+    fn restart_t1(&mut self, effects: &mut Effects, after: Duration) {
+        self.t1_running = true;
+        effects.timers.t1 = Some(TimerChange::Start(after));
+    }
+
+    fn stop_t1(&mut self, effects: &mut Effects) {
+        if self.t1_running {
+            self.t1_running = false;
+            effects.timers.t1 = Some(TimerChange::Stop);
+        }
+    }
+
+    fn stop_t2(&mut self, effects: &mut Effects) {
+        if self.t2_running {
+            self.t2_running = false;
+            // Started and stopped in one transition is no change.
+            effects.timers.t2 = match effects.timers.t2 {
+                Some(TimerChange::Start(_)) => None,
+                _ => Some(TimerChange::Stop),
+            };
+        }
+    }
+
+    fn close(&mut self, effects: &mut Effects, why: Closed) {
+        self.state = State::Closed;
+        self.stop_t1(effects);
+        self.stop_t2(effects);
+        self.outbox.clear();
+        self.hold.clear();
+        self.reseq.clear();
+        effects.tell(Indication::Closed(why));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Demultiplexing
+// ---------------------------------------------------------------------------
+
+/// A node's circuits, by our name for each.
+#[derive(Debug, Clone, Default)]
+pub struct Circuits {
+    names: Allocator,
+    circuits: BTreeMap<CircuitId, Circuit>,
+}
+
+/// A frame's circuit, found or made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Demuxed {
+    /// The circuit named, and what the frame did.
+    On(CircuitId, Effects),
+    /// No circuit answers to the name.
+    Unknown(CircuitId),
+}
+
+impl Circuits {
+    /// Open a circuit to `node` for `user`; see [`Circuit::connect`].
+    pub fn connect(
+        &mut self,
+        node: station::Id,
+        user: station::Id,
+        origin: station::Id,
+        params: Params,
+    ) -> (CircuitId, Effects) {
+        let local = self.names.allocate();
+        let (circuit, effects) = Circuit::connect(local, node, user, origin, params);
+        self.circuits.insert(local, circuit);
+        (local, effects)
+    }
+
+    /// A frame from `origin`: to the circuit it names, or to a new one
+    /// for a connect request.  A connect request sent again finds the
+    /// circuit it made.  A frame whose circuit closed removes it.
+    pub fn on_frame(
+        &mut self,
+        now: Instant,
+        origin: station::Id,
+        header: &TransportHeader,
+        info: Bytes,
+        params: &Params,
+    ) -> Demuxed {
+        let named = CircuitId::new(header.circuit_index(), header.circuit_id());
+        let local = if header.opcode() == Opcode::ConnectRequest {
+            let Ok(request) = ConnectRequestInfo::parse(&info) else {
+                return Demuxed::Unknown(named);
+            };
+            let again = self
+                .circuits
+                .values()
+                .find(|c| c.remote_node == origin && c.remote == Some(named) && !c.is_closed())
+                .map(Circuit::local);
+            match again {
+                Some(local) => local,
+                None => {
+                    let local = self.names.allocate();
+                    let (circuit, effects) =
+                        Circuit::answer(local, origin, header, &request, params.clone());
+                    self.circuits.insert(local, circuit);
+                    return Demuxed::On(local, effects);
+                }
+            }
+        } else {
+            named
         };
-        (
-            DisconnectPending {
-                local: self.local,
-                remote: self.remote,
-            },
-            vec![Output::Send(hdr, Bytes::new())],
-        )
+        match self.drive(local, |c| c.on_frame(now, header, info)) {
+            Some(effects) => Demuxed::On(local, effects),
+            None => Demuxed::Unknown(named),
+        }
+    }
+
+    /// Do something with a circuit, and forget it if that closed it.
+    pub fn drive(
+        &mut self,
+        local: CircuitId,
+        act: impl FnOnce(&mut Circuit) -> Effects,
+    ) -> Option<Effects> {
+        let circuit = self.circuits.get_mut(&local)?;
+        let effects = act(circuit);
+        if circuit.is_closed() {
+            self.circuits.remove(&local);
+        }
+        Some(effects)
+    }
+
+    pub fn get(&self, local: CircuitId) -> Option<&Circuit> {
+        self.circuits.get(&local)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Circuit> {
+        self.circuits.values()
+    }
+
+    pub fn len(&self) -> usize {
+        self.circuits.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.circuits.is_empty()
     }
 }
-
-impl DisconnectPending {
-    /// Disconnect-ack received.
-    pub fn on_disconnect_ack(self) -> (Idle, Vec<Output>) {
-        (Idle, vec![Output::Indication(Indication::Disconnected)])
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn local_cid() -> CircuitId {
-        CircuitId { index: 1, id: 42 }
+    fn id(s: &str) -> station::Id {
+        station::Id::try_from(s).unwrap()
     }
 
-    fn remote_id() -> station::Id {
-        station::Id::try_from("N7LEM").unwrap()
-    }
-
-    fn test_active() -> Active {
-        Active {
-            local: local_cid(),
-            remote: CircuitId { index: 10, id: 20 },
-            tx_seq: 0,
-            rx_seq: 0,
-            window_size: 4,
-            peer_choked: false,
-            pending: VecDeque::new(),
+    fn params() -> Params {
+        Params {
+            window: Window::new(4).unwrap(),
+            paclen: 236,
+            n2: 3,
+            ack_delay: Duration::from_secs(1),
+            srtt: None,
+            min_rto: Duration::from_secs(3),
+            max_rto: Duration::from_secs(600),
         }
     }
 
-    fn test_ack(active: &Active, rx_seq: u8) -> TransportHeader {
-        TransportHeader {
-            circuit_index: active.local.index,
-            circuit_id: active.local.id,
-            tx_seq: 0,
-            rx_seq,
-            opcode: Opcode::InformationAck,
-            more_follows: false,
-            nak: false,
-            choke: false,
+    fn windowed(frames: u8) -> Params {
+        Params {
+            window: Window::new(frames).unwrap(),
+            ..params()
         }
     }
 
-    fn test_node_addrs() -> (
-        crate::netrom::header::NodeAddress,
-        crate::netrom::header::NodeAddress,
+    const RTO: Duration = Duration::from_secs(3);
+    const LOCAL: CircuitId = CircuitId::new(1, 1);
+    const REMOTE: CircuitId = CircuitId::new(10, 20);
+
+    fn t0() -> Instant {
+        Instant::now()
+    }
+
+    fn hdr(circuit: CircuitId, tx: u8, rx: u8, opcode: Opcode) -> TransportHeader {
+        TransportHeader::new(circuit.index, circuit.id, tx, rx, opcode)
+    }
+
+    /// A frame from the far end, which names our circuit.
+    fn info(seq: u8, nr: u8, data: &'static [u8]) -> (TransportHeader, Bytes) {
+        (
+            hdr(LOCAL, seq, nr, Opcode::Information),
+            Bytes::from_static(data),
+        )
+    }
+
+    fn iack(nr: u8) -> TransportHeader {
+        hdr(LOCAL, 0, nr, Opcode::InformationAck)
+    }
+
+    fn connecting(params: Params) -> (Circuit, Effects) {
+        Circuit::connect(LOCAL, id("N7LEM"), id("NJ7P-5"), id("NJ7P"), params)
+    }
+
+    fn connected(params: Params) -> Circuit {
+        let (mut c, _) = connecting(params);
+        let ack = hdr(LOCAL, REMOTE.index, REMOTE.id, Opcode::ConnectAck);
+        let effects = c.on_frame(t0(), &ack, Bytes::from_static(&[127]));
+        assert!(matches!(
+            effects.indications[..],
+            [Indication::Connected { .. }]
+        ));
+        c
+    }
+
+    fn sent(effects: &Effects) -> Vec<(u8, u8, Opcode, &[u8])> {
+        effects
+            .transmit
+            .iter()
+            .map(|o| {
+                (
+                    o.header.tx_seq(),
+                    o.header.rx_seq(),
+                    o.header.opcode(),
+                    &o.info[..],
+                )
+            })
+            .collect()
+    }
+
+    fn data(effects: &Effects) -> Vec<&[u8]> {
+        effects
+            .indications
+            .iter()
+            .filter_map(|i| match i {
+                Indication::Data { data, .. } => Some(&data[..]),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // --- connecting ---
+
+    #[test]
+    fn a_connect_request_names_us_and_says_the_window_user_and_node() {
+        let (c, effects) = connecting(params());
+        assert_eq!(effects.transmit.len(), 1);
+        let out = &effects.transmit[0];
+        assert_eq!(out.header, hdr(LOCAL, 0, 0, Opcode::ConnectRequest));
+        let request = ConnectRequestInfo::parse(&out.info).unwrap();
+        assert_eq!(
+            request,
+            ConnectRequestInfo {
+                window: 4,
+                user: id("NJ7P-5"),
+                node: id("NJ7P"),
+            }
+        );
+        assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO)));
+        assert_eq!(effects.indications, vec![]);
+        assert!(!c.is_connected());
+        assert_eq!(c.remote(), None);
+        assert_eq!(c.remote_node(), id("N7LEM"));
+        assert_eq!(LOCAL.to_string(), "1/1");
+    }
+
+    #[test]
+    fn a_connect_ack_makes_the_circuit_at_the_smaller_window_and_stops_t1() {
+        let (mut c, _) = connecting(params());
+        let ack = hdr(LOCAL, REMOTE.index, REMOTE.id, Opcode::ConnectAck);
+        let effects = c.on_frame(t0(), &ack, Bytes::from_static(&[2]));
+        assert_eq!(
+            effects.indications,
+            vec![Indication::Connected {
+                window: Window::new(2).unwrap()
+            }]
+        );
+        assert_eq!(effects.timers.t1, Some(TimerChange::Stop));
+        assert_eq!(effects.transmit, vec![]);
+        assert!(c.is_connected());
+        assert_eq!(c.remote(), Some(REMOTE));
+        assert_eq!(c.window(), Window::new(2).unwrap());
+
+        // A window bigger than ours, or none, is ours.
+        let (mut c, _) = connecting(params());
+        let effects = c.on_frame(t0(), &ack, Bytes::from_static(&[100]));
+        assert_eq!(
+            effects.indications,
+            vec![Indication::Connected {
+                window: Window::new(4).unwrap()
+            }]
+        );
+        let (mut c, _) = connecting(params());
+        let effects = c.on_frame(t0(), &ack, Bytes::new());
+        assert_eq!(
+            effects.indications,
+            vec![Indication::Connected {
+                window: Window::new(4).unwrap()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_connect_ack_with_choke_is_a_refusal() {
+        let (mut c, _) = connecting(params());
+        let refused = hdr(LOCAL, 0, 0, Opcode::ConnectAck).with_flags(false, false, true);
+        let effects = c.on_frame(t0(), &refused, Bytes::new());
+        assert_eq!(
+            effects.indications,
+            vec![Indication::Closed(Closed::Refused)]
+        );
+        assert_eq!(effects.timers.t1, Some(TimerChange::Stop));
+        assert!(c.is_closed());
+        assert_eq!(Closed::Refused.to_string(), "refused");
+    }
+
+    #[test]
+    fn a_connect_request_goes_again_on_t1_with_backoff_and_is_given_up_at_n2() {
+        let (mut c, first) = connecting(Params { n2: 2, ..params() });
+        let effects = c.t1_expired(t0());
+        assert_eq!(effects.transmit, first.transmit);
+        assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO * 2)));
+        let effects = c.t1_expired(t0());
+        assert_eq!(effects.transmit, first.transmit);
+        assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO * 4)));
+        let effects = c.t1_expired(t0());
+        assert_eq!(effects.transmit, vec![]);
+        assert_eq!(
+            effects.indications,
+            vec![Indication::Closed(Closed::Timeout)]
+        );
+        assert_eq!(effects.timers.t1, None, "it was not running");
+        assert!(c.is_closed());
+    }
+
+    #[test]
+    fn giving_up_while_connecting_closes_without_a_word() {
+        let (mut c, _) = connecting(params());
+        let effects = c.disconnect();
+        assert_eq!(effects.transmit, vec![]);
+        assert_eq!(effects.indications, vec![Indication::Closed(Closed::Local)]);
+        assert_eq!(effects.timers.t1, Some(TimerChange::Stop));
+    }
+
+    // --- being connected to ---
+
+    fn request(window: u8) -> (TransportHeader, ConnectRequestInfo) {
+        (
+            hdr(CircuitId::new(7, 9), 0, 0, Opcode::ConnectRequest),
+            ConnectRequestInfo {
+                window,
+                user: id("N7LEM-3"),
+                node: id("N7LEM"),
+            },
+        )
+    }
+
+    #[test]
+    fn a_request_from_the_far_end_is_an_indication_and_accept_answers_it() {
+        let (header, info) = request(3);
+        let (mut c, effects) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
+        assert_eq!(
+            effects.indications,
+            vec![Indication::ConnectRequest {
+                node: id("N7LEM"),
+                user: id("N7LEM-3"),
+                window: Window::new(3).unwrap(),
+            }]
+        );
+        assert_eq!(effects.transmit, vec![]);
+        assert_eq!(c.remote(), Some(CircuitId::new(7, 9)));
+        assert!(!c.is_connected());
+
+        let effects = c.accept();
+        assert_eq!(
+            effects.transmit,
+            vec![Outgoing {
+                header: hdr(
+                    CircuitId::new(7, 9),
+                    LOCAL.index,
+                    LOCAL.id,
+                    Opcode::ConnectAck
+                ),
+                info: Bytes::from_static(&[3]),
+            }]
+        );
+        assert_eq!(effects.timers, Timers::default());
+        assert!(c.is_connected());
+        assert_eq!(c.window(), Window::new(3).unwrap());
+
+        // The request again: our acknowledgment was lost, so again.
+        let again = c.on_frame(t0(), &header, Bytes::copy_from_slice(&info.encode()));
+        assert_eq!(again.transmit, effects.transmit);
+        assert_eq!(again.indications, vec![]);
+        // Accepting twice does nothing.
+        assert_eq!(c.accept(), Effects::default());
+    }
+
+    #[test]
+    fn a_proposed_window_of_zero_or_too_big_is_ours() {
+        for proposed in [0, 200] {
+            let (header, info) = request(proposed);
+            let (_, effects) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
+            assert!(matches!(
+                effects.indications[0],
+                Indication::ConnectRequest { window, .. } if window == Window::new(4).unwrap()
+            ));
+        }
+    }
+
+    #[test]
+    fn refuse_answers_with_choke_and_closes() {
+        let (header, info) = request(4);
+        let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
+        let effects = c.refuse();
+        assert_eq!(
+            effects.transmit,
+            vec![Outgoing {
+                header: hdr(
+                    CircuitId::new(7, 9),
+                    LOCAL.index,
+                    LOCAL.id,
+                    Opcode::ConnectAck
+                )
+                .with_flags(false, false, true),
+                info: Bytes::new(),
+            }]
+        );
+        assert_eq!(effects.indications, vec![Indication::Closed(Closed::Local)]);
+        assert!(c.is_closed());
+        // A disconnect while the request waits is a refusal too.
+        let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
+        assert_eq!(c.disconnect(), effects);
+    }
+
+    // --- sending ---
+
+    #[test]
+    fn send_numbers_frames_piggybacks_v_r_and_holds_what_the_window_cannot_take() {
+        let mut c = connected(windowed(2));
+        let a = c.send(t0(), Bytes::from_static(b"a"));
+        assert_eq!(sent(&a), vec![(0, 0, Opcode::Information, &b"a"[..])]);
+        assert_eq!(a.timers.t1, Some(TimerChange::Start(RTO)));
+        let b = c.send(t0(), Bytes::from_static(b"b"));
+        assert_eq!(sent(&b), vec![(1, 0, Opcode::Information, &b"b"[..])]);
+        assert_eq!(b.timers.t1, None, "already running");
+        let held = c.send(t0(), Bytes::from_static(b"c"));
+        assert_eq!(held.transmit, vec![]);
+        assert_eq!(c.queued(), 1);
+        assert_eq!(c.outstanding(), 2);
+        assert_eq!(
+            c.send(t0(), Bytes::from_static(b"d")).transmit,
+            vec![],
+            "queued behind"
+        );
+
+        // An acknowledgment of the first lets the third go.
+        let effects = c.on_frame(t0(), &iack(1), Bytes::new());
+        assert_eq!(sent(&effects), vec![(2, 0, Opcode::Information, &b"c"[..])]);
+        assert_eq!(
+            effects.timers.t1,
+            Some(TimerChange::Start(RTO)),
+            "restarted"
+        );
+        assert_eq!(c.queued(), 1);
+        assert_eq!(c.outstanding(), 2);
+        assert_eq!(c.remote(), Some(REMOTE));
+        assert_eq!(
+            effects.transmit[0].header.circuit_index(),
+            REMOTE.index,
+            "frames name the far end's circuit"
+        );
+    }
+
+    #[test]
+    fn an_ack_releases_frames_all_clear_stops_t1_and_a_wild_ack_is_ignored() {
+        let mut c = connected(params());
+        for d in [b"a", b"b", b"c"] {
+            let _ = c.send(t0(), Bytes::from_static(d));
+        }
+        assert_eq!(c.outstanding(), 3);
+        // Nothing new.
+        let effects = c.on_frame(t0(), &iack(0), Bytes::new());
+        assert_eq!(effects, Effects::default());
+        // Beyond what was sent.
+        let effects = c.on_frame(t0(), &iack(5), Bytes::new());
+        assert_eq!(effects, Effects::default());
+        assert_eq!(c.outstanding(), 3);
+        // Behind what was acknowledged, later.
+        let effects = c.on_frame(t0(), &iack(2), Bytes::new());
+        assert_eq!(c.outstanding(), 1);
+        assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO)));
+        let effects = c.on_frame(t0(), &iack(1), Bytes::new());
+        assert_eq!(effects, Effects::default());
+        // All clear.
+        let effects = c.on_frame(t0(), &iack(3), Bytes::new());
+        assert_eq!(c.outstanding(), 0);
+        assert_eq!(effects.timers.t1, Some(TimerChange::Stop));
+    }
+
+    #[test]
+    fn a_nak_sends_the_oldest_unacknowledged_frame_again() {
+        let mut c = connected(params());
+        for d in [b"a", b"b", b"c"] {
+            let _ = c.send(t0(), Bytes::from_static(d));
+        }
+        let nak = iack(1).with_flags(false, true, false);
+        let effects = c.on_frame(t0(), &nak, Bytes::new());
+        assert_eq!(sent(&effects), vec![(1, 0, Opcode::Information, &b"b"[..])]);
+        assert_eq!(c.outstanding(), 2);
+        // A NAK with nothing outstanding asks for nothing.
+        let effects = c.on_frame(t0(), &iack(3).with_flags(false, true, false), Bytes::new());
+        assert_eq!(effects.transmit, vec![]);
+    }
+
+    #[test]
+    fn a_choke_holds_sending_until_it_is_withdrawn_or_t1_gives_up_waiting() {
+        let mut c = connected(params());
+        let _ = c.send(t0(), Bytes::from_static(b"a"));
+        let choke = iack(1).with_flags(false, false, true);
+        let effects = c.on_frame(t0(), &choke, Bytes::new());
+        assert!(c.peer_choked());
+        assert_eq!(effects.timers.t1, Some(TimerChange::Stop));
+        let effects = c.send(t0(), Bytes::from_static(b"b"));
+        assert_eq!(effects.transmit, vec![]);
+        assert_eq!(c.queued(), 1);
+        // Withdrawn: what waited goes.
+        let effects = c.on_frame(t0(), &iack(1), Bytes::new());
+        assert!(!c.peer_choked());
+        assert_eq!(sent(&effects), vec![(1, 0, Opcode::Information, &b"b"[..])]);
+        assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO)));
+
+        // Choked with a frame outstanding: T1 runs, and its expiry
+        // stops waiting on the choke.
+        let effects = c.on_frame(t0(), &iack(1).with_flags(false, false, true), Bytes::new());
+        assert_eq!(effects, Effects::default());
+        let _ = c.send(t0(), Bytes::from_static(b"c"));
+        assert_eq!(c.queued(), 1);
+        let effects = c.t1_expired(t0());
+        assert!(!c.peer_choked());
+        assert_eq!(
+            sent(&effects),
+            vec![
+                (1, 0, Opcode::Information, &b"b"[..]),
+                (2, 0, Opcode::Information, &b"c"[..])
+            ]
+        );
+    }
+
+    #[test]
+    fn t1_sends_everything_unacknowledged_again_with_backoff_and_gives_up_at_n2() {
+        let mut c = connected(params());
+        for d in [b"a", b"b"] {
+            let _ = c.send(t0(), Bytes::from_static(d));
+        }
+        let expected: Vec<(u8, u8, Opcode, &[u8])> = vec![
+            (0, 0, Opcode::Information, b"a"),
+            (1, 0, Opcode::Information, b"b"),
+        ];
+        for (retry, after) in [(1u32, 6u64), (2, 12), (3, 24)] {
+            let effects = c.t1_expired(t0());
+            assert_eq!(sent(&effects), expected, "retry {retry}");
+            assert_eq!(
+                effects.timers.t1,
+                Some(TimerChange::Start(Duration::from_secs(after)))
+            );
+        }
+        let effects = c.t1_expired(t0());
+        assert_eq!(
+            sent(&effects),
+            vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]
+        );
+        assert_eq!(
+            effects.indications,
+            vec![Indication::Closed(Closed::Timeout)]
+        );
+        assert!(c.is_closed());
+        assert_eq!(c.outstanding(), 0);
+    }
+
+    #[test]
+    fn backoff_is_capped_at_max_rto_and_progress_resets_it() {
+        let mut c = connected(Params {
+            n2: 10,
+            max_rto: Duration::from_secs(10),
+            ..params()
+        });
+        let _ = c.send(t0(), Bytes::from_static(b"a"));
+        let starts: Vec<_> = (0..6).map(|_| c.t1_expired(t0()).timers.t1).collect();
+        let s = |n| Some(TimerChange::Start(Duration::from_secs(n)));
+        assert_eq!(starts, vec![s(6), s(10), s(10), s(10), s(10), s(10)]);
+        let _ = c.on_frame(t0(), &iack(1), Bytes::new());
+        let effects = c.send(t0(), Bytes::from_static(b"b"));
+        assert_eq!(effects.timers.t1, s(3), "retries forgotten on progress");
+    }
+
+    #[test]
+    fn a_round_trip_is_measured_on_the_first_frame_and_not_after_a_retransmit() {
+        let mut c = connected(params());
+        let start = t0();
+        let _ = c.send(start, Bytes::from_static(b"a"));
+        let _ = c.send(start, Bytes::from_static(b"b"));
+        // Acknowledged after two seconds: SRTT 2 s, RTTVAR 1 s, RTO 6 s.
+        let effects = c.on_frame(start + Duration::from_secs(2), &iack(2), Bytes::new());
+        assert_eq!(effects.timers.t1, Some(TimerChange::Stop));
+        let effects = c.send(start, Bytes::from_static(b"c"));
+        assert_eq!(
+            effects.timers.t1,
+            Some(TimerChange::Start(Duration::from_secs(6)))
+        );
+        // Sent again on T1: Karn says the round trip of that frame is
+        // not to be trusted, so an answer an hour later changes nothing.
+        let _ = c.t1_expired(start);
+        let _ = c.on_frame(start + Duration::from_secs(3600), &iack(3), Bytes::new());
+        let effects = c.send(start, Bytes::from_static(b"d"));
+        assert_eq!(
+            effects.timers.t1,
+            Some(TimerChange::Start(Duration::from_secs(6)))
+        );
+    }
+
+    #[test]
+    fn sequence_numbers_wrap() {
+        let mut c = connected(windowed(2));
+        c.vs = 255;
+        c.va = 255;
+        let _ = c.send(t0(), Bytes::from_static(b"a"));
+        let effects = c.send(t0(), Bytes::from_static(b"b"));
+        assert_eq!(sent(&effects), vec![(0, 0, Opcode::Information, &b"b"[..])]);
+        assert_eq!(c.outstanding(), 2);
+        let _ = c.on_frame(t0(), &iack(1), Bytes::new());
+        assert_eq!(c.outstanding(), 0);
+        assert_eq!(c.va, 1);
+    }
+
+    #[test]
+    fn data_is_split_at_paclen_with_more_follows() {
+        let mut c = connected(Params {
+            paclen: 4,
+            ..params()
+        });
+        let effects = c.send(t0(), Bytes::from_static(b"0123456789"));
+        let pieces: Vec<(bool, &[u8])> = effects
+            .transmit
+            .iter()
+            .map(|o| (o.header.more_follows(), &o.info[..]))
+            .collect();
+        assert_eq!(
+            pieces,
+            vec![(true, &b"0123"[..]), (true, b"4567"), (false, b"89")]
+        );
+        assert_eq!(c.send(t0(), Bytes::new()), Effects::default());
+    }
+
+    #[test]
+    fn a_send_on_a_circuit_that_is_not_connected_does_nothing() {
+        let (mut c, _) = connecting(params());
+        assert_eq!(c.send(t0(), Bytes::from_static(b"a")), Effects::default());
+        assert_eq!(c.t2_expired(), Effects::default());
+        let (header, info) = request(4);
+        let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
+        assert_eq!(c.send(t0(), Bytes::from_static(b"a")), Effects::default());
+        assert_eq!(c.t1_expired(t0()), Effects::default());
+    }
+
+    // --- receiving ---
+
+    #[test]
+    fn data_in_order_is_delivered_and_acknowledged_after_t2_or_when_the_window_fills() {
+        let mut c = connected(windowed(2));
+        let (h, d) = info(0, 0, b"one");
+        let effects = c.on_frame(t0(), &h, d);
+        assert_eq!(data(&effects), vec![&b"one"[..]]);
+        assert_eq!(effects.transmit, vec![]);
+        assert_eq!(
+            effects.timers.t2,
+            Some(TimerChange::Start(Duration::from_secs(1)))
+        );
+        let effects = c.t2_expired();
+        assert_eq!(
+            sent(&effects),
+            vec![(0, 1, Opcode::InformationAck, &b""[..])]
+        );
+        assert_eq!(effects.timers.t2, None, "it had run out");
+
+        let (h, d) = info(1, 0, b"two");
+        let effects = c.on_frame(t0(), &h, d);
+        assert_eq!(
+            effects.timers.t2,
+            Some(TimerChange::Start(Duration::from_secs(1)))
+        );
+        let (h, d) = info(2, 0, b"three");
+        let effects = c.on_frame(t0(), &h, d);
+        assert_eq!(data(&effects), vec![&b"three"[..]]);
+        assert_eq!(
+            sent(&effects),
+            vec![(0, 3, Opcode::InformationAck, &b""[..])]
+        );
+        assert_eq!(
+            effects.timers.t2,
+            Some(TimerChange::Stop),
+            "the window filled"
+        );
+    }
+
+    #[test]
+    fn a_frame_ahead_is_kept_and_answered_with_a_nak_and_delivered_in_order_later() {
+        let mut c = connected(params());
+        let (h, d) = info(1, 0, b"1");
+        let effects = c.on_frame(t0(), &h, d);
+        assert_eq!(data(&effects), Vec::<&[u8]>::new());
+        assert_eq!(effects.transmit.len(), 1);
+        assert_eq!(effects.transmit[0].header.opcode(), Opcode::InformationAck);
+        assert_eq!(effects.transmit[0].header.rx_seq(), 0);
+        assert!(effects.transmit[0].header.nak());
+        for (seq, d) in [(3u8, b"3"), (2, b"2"), (1, b"1")] {
+            let (h, d) = info(seq, 0, d);
+            let effects = c.on_frame(t0(), &h, d);
+            assert!(effects.transmit[0].header.nak(), "still missing 0");
+        }
+        let (h, d) = info(0, 0, b"0");
+        let effects = c.on_frame(t0(), &h, d);
+        assert_eq!(data(&effects), vec![&b"0"[..], b"1", b"2", b"3"]);
+        // Four unacknowledged fills the window: acknowledged at once,
+        // with nothing more to ask for.
+        assert_eq!(
+            sent(&effects),
+            vec![(0, 4, Opcode::InformationAck, &b""[..])]
+        );
+        assert!(!effects.transmit[0].header.nak());
+        assert_eq!(c.reseq.len(), 0);
+    }
+
+    #[test]
+    fn a_frame_behind_is_answered_with_an_ack_and_one_beyond_the_window_is_dropped() {
+        let mut c = connected(windowed(2));
+        let (h, d) = info(0, 0, b"0");
+        let _ = c.on_frame(t0(), &h, d);
+        let _ = c.t2_expired();
+        // Our acknowledgment was lost: the frame again.
+        let (h, d) = info(0, 0, b"0");
+        let effects = c.on_frame(t0(), &h, d);
+        assert_eq!(data(&effects), Vec::<&[u8]>::new());
+        assert_eq!(
+            sent(&effects),
+            vec![(0, 1, Opcode::InformationAck, &b""[..])]
+        );
+        // Beyond the window: not kept, and answered the same way.
+        let (h, d) = info(3, 0, b"3");
+        let effects = c.on_frame(t0(), &h, d);
+        assert_eq!(
+            sent(&effects),
+            vec![(0, 1, Opcode::InformationAck, &b""[..])]
+        );
+        assert_eq!(c.reseq.len(), 0);
+    }
+
+    #[test]
+    fn a_frame_takes_the_acknowledgment_with_it_when_there_is_one_to_send() {
+        let mut c = connected(params());
+        let (h, d) = info(0, 0, b"in");
+        let _ = c.on_frame(t0(), &h, d);
+        let effects = c.send(t0(), Bytes::from_static(b"out"));
+        assert_eq!(
+            sent(&effects),
+            vec![(0, 1, Opcode::Information, &b"out"[..])]
+        );
+        assert_eq!(effects.timers.t2, Some(TimerChange::Stop));
+        // Nothing owed: T2 does not start again for a frame behind.
+        let (h, d) = info(0, 0, b"in");
+        let effects = c.on_frame(t0(), &h, d);
+        assert_eq!(effects.timers.t2, None);
+    }
+
+    #[test]
+    fn a_frames_own_acknowledgment_counts_and_a_gap_it_reports_is_answered() {
+        let mut c = connected(params());
+        for d in [b"a", b"b"] {
+            let _ = c.send(t0(), Bytes::from_static(d));
+        }
+        // The far end's frame acknowledges our first and NAKs.
+        let (h, d) = info(0, 1, b"x");
+        let effects = c.on_frame(t0(), &h.with_flags(false, true, false), d);
+        assert_eq!(c.outstanding(), 1);
+        assert_eq!(
+            sent(&effects),
+            vec![(1, 1, Opcode::Information, &b"b"[..])],
+            "b again, acknowledging x"
+        );
+        assert_eq!(data(&effects), vec![&b"x"[..]]);
+        assert_eq!(effects.timers.t2, None, "the acknowledgment rode on b");
+    }
+
+    #[test]
+    fn no_room_is_our_choke_at_once_and_room_again_withdraws_it() {
+        let mut c = connected(params());
+        let effects = c.room(false);
+        assert!(c.choked());
+        assert_eq!(effects.transmit.len(), 1);
+        assert!(effects.transmit[0].header.choke());
+        assert_eq!(effects.transmit[0].header.opcode(), Opcode::InformationAck);
+        assert_eq!(c.room(false), Effects::default(), "said once");
+        let effects = c.send(t0(), Bytes::from_static(b"a"));
+        assert!(effects.transmit[0].header.choke(), "every frame says so");
+        let effects = c.room(true);
+        assert!(!c.choked());
+        assert!(!effects.transmit[0].header.choke());
+        // Before the circuit is up, it is only remembered.
+        let (mut c, _) = connecting(params());
+        assert_eq!(c.room(false), Effects::default());
+        assert!(c.choked());
+    }
+
+    // --- disconnecting ---
+
+    #[test]
+    fn disconnect_asks_and_the_ack_closes_and_t1_asks_again() {
+        let mut c = connected(params());
+        let (h, d) = info(0, 0, b"in");
+        let _ = c.on_frame(t0(), &h, d);
+        let effects = c.disconnect();
+        assert_eq!(
+            sent(&effects),
+            vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]
+        );
+        assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO)));
+        assert_eq!(effects.timers.t2, Some(TimerChange::Stop));
+        assert!(!c.is_connected());
+        let effects = c.t1_expired(t0());
+        assert_eq!(
+            sent(&effects),
+            vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]
+        );
+        assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO * 2)));
+        let ack = hdr(LOCAL, 0, 0, Opcode::DisconnectAck);
+        let effects = c.on_frame(t0(), &ack, Bytes::new());
+        assert_eq!(effects.indications, vec![Indication::Closed(Closed::Local)]);
+        assert_eq!(effects.timers.t1, Some(TimerChange::Stop));
+        assert!(c.is_closed());
+        assert_eq!(c.disconnect(), Effects::default());
+    }
+
+    #[test]
+    fn the_far_ends_disconnect_request_is_acknowledged_and_closes() {
+        let request = hdr(LOCAL, 0, 0, Opcode::DisconnectRequest);
+        let mut c = connected(params());
+        let effects = c.on_frame(t0(), &request, Bytes::new());
+        assert_eq!(
+            sent(&effects),
+            vec![(0, 0, Opcode::DisconnectAck, &b""[..])]
+        );
+        assert_eq!(effects.indications, vec![Indication::Closed(Closed::Peer)]);
+        // Both asked at once: theirs is acknowledged and ours is done.
+        let mut c = connected(params());
+        let _ = c.disconnect();
+        let effects = c.on_frame(t0(), &request, Bytes::new());
+        assert_eq!(
+            sent(&effects),
+            vec![(0, 0, Opcode::DisconnectAck, &b""[..])]
+        );
+        assert_eq!(effects.indications, vec![Indication::Closed(Closed::Local)]);
+        // While their request waits on the session: they gave up.
+        let (header, info) = request_from_far_end();
+        let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
+        let effects = c.on_frame(t0(), &request, Bytes::new());
+        assert_eq!(effects.indications, vec![Indication::Closed(Closed::Peer)]);
+        assert_eq!(Closed::Peer.to_string(), "disconnected by the far end");
+    }
+
+    fn request_from_far_end() -> (TransportHeader, ConnectRequestInfo) {
+        request(4)
+    }
+
+    #[test]
+    fn frames_that_do_not_belong_to_the_state_are_ignored() {
+        let mut c = connected(params());
+        let ack = hdr(LOCAL, 0, 0, Opcode::DisconnectAck);
+        assert_eq!(c.on_frame(t0(), &ack, Bytes::new()), Effects::default());
+        let cack = hdr(LOCAL, 5, 5, Opcode::ConnectAck);
+        assert_eq!(c.on_frame(t0(), &cack, Bytes::new()), Effects::default());
+        let (mut c, _) = connecting(params());
+        let (h, d) = info(0, 0, b"early");
+        assert_eq!(c.on_frame(t0(), &h, d), Effects::default());
+        let _ = c.disconnect();
+        assert_eq!(c.on_frame(t0(), &cack, Bytes::new()), Effects::default());
+    }
+
+    // --- naming and demultiplexing ---
+
+    #[test]
+    fn names_go_round_and_the_id_skips_zero() {
+        let mut names = Allocator::default();
+        assert_eq!(names.allocate(), CircuitId::new(1, 1));
+        assert_eq!(names.allocate(), CircuitId::new(2, 2));
+        let mut names = Allocator {
+            next_index: 255,
+            next_id: 255,
+        };
+        assert_eq!(names.allocate(), CircuitId::new(255, 255));
+        assert_eq!(names.allocate(), CircuitId::new(0, 1));
+        assert_eq!(Window::new(0), None);
+        assert_eq!(Window::new(128), None);
+        assert_eq!(Window::MAX.get(), 127);
+        assert_eq!(Window::MAX.to_string(), "127");
+    }
+
+    #[test]
+    fn circuits_are_found_by_our_name_and_a_request_by_the_far_ends() {
+        let mut circuits = Circuits::default();
+        let (ours, _) = circuits.connect(id("N7LEM"), id("NJ7P-5"), id("NJ7P"), params());
+        assert_eq!(ours, CircuitId::new(1, 1));
+        let (header, info) = request(4);
+        let request_bytes = Bytes::copy_from_slice(&info.encode());
+        let Demuxed::On(theirs, effects) =
+            circuits.on_frame(t0(), id("N7LEM"), &header, request_bytes.clone(), &params())
+        else {
+            panic!("a new circuit");
+        };
+        assert_eq!(theirs, CircuitId::new(2, 2));
+        assert!(matches!(
+            effects.indications[..],
+            [Indication::ConnectRequest { .. }]
+        ));
+        assert_eq!(circuits.len(), 2);
+        // The same request again finds the same circuit.
+        let Demuxed::On(again, effects) =
+            circuits.on_frame(t0(), id("N7LEM"), &header, request_bytes.clone(), &params())
+        else {
+            panic!("the same circuit");
+        };
+        assert_eq!(again, theirs);
+        assert_eq!(effects, Effects::default(), "still waiting on the session");
+        // From another node it is another circuit.
+        let Demuxed::On(other, _) =
+            circuits.on_frame(t0(), id("W1AW"), &header, request_bytes.clone(), &params())
+        else {
+            panic!("a new circuit");
+        };
+        assert_eq!(other, CircuitId::new(3, 3));
+        // A request that does not parse names nothing.
+        let broken = circuits.on_frame(t0(), id("W1AW"), &header, Bytes::new(), &params());
+        assert_eq!(broken, Demuxed::Unknown(CircuitId::new(7, 9)));
+
+        let effects = circuits.drive(theirs, Circuit::accept).unwrap();
+        assert_eq!(effects.transmit[0].header.tx_seq(), theirs.index);
+        assert!(circuits.get(theirs).unwrap().is_connected());
+        assert_eq!(circuits.iter().count(), 3);
+
+        // A frame names our circuit.
+        let (h, d) = (
+            hdr(theirs, 0, 0, Opcode::Information),
+            Bytes::from_static(b"hi"),
+        );
+        let Demuxed::On(named, effects) = circuits.on_frame(t0(), id("N7LEM"), &h, d, &params())
+        else {
+            panic!("found");
+        };
+        assert_eq!(named, theirs);
+        assert_eq!(data(&effects), vec![&b"hi"[..]]);
+        let stranger = hdr(CircuitId::new(9, 9), 0, 0, Opcode::Information);
+        assert_eq!(
+            circuits.on_frame(t0(), id("N7LEM"), &stranger, Bytes::new(), &params()),
+            Demuxed::Unknown(CircuitId::new(9, 9))
+        );
+    }
+
+    #[test]
+    fn a_closed_circuit_is_forgotten() {
+        let mut circuits = Circuits::default();
+        let (ours, _) = circuits.connect(id("N7LEM"), id("NJ7P-5"), id("NJ7P"), params());
+        let refused = hdr(ours, 0, 0, Opcode::ConnectAck).with_flags(false, false, true);
+        let Demuxed::On(_, effects) =
+            circuits.on_frame(t0(), id("N7LEM"), &refused, Bytes::new(), &params())
+        else {
+            panic!("found");
+        };
+        assert_eq!(
+            effects.indications,
+            vec![Indication::Closed(Closed::Refused)]
+        );
+        assert!(circuits.is_empty());
+        assert_eq!(circuits.drive(ours, Circuit::disconnect), None);
+        // Given up on by the session, likewise.
+        let (ours, _) = circuits.connect(id("N7LEM"), id("NJ7P-5"), id("NJ7P"), params());
+        let effects = circuits.drive(ours, Circuit::disconnect).unwrap();
+        assert_eq!(effects.indications, vec![Indication::Closed(Closed::Local)]);
+        assert!(circuits.is_empty());
+    }
+
+    // --- two ends against each other ---
+
+    /// One end with its timers, as the router would keep them.
+    struct End {
+        circuit: Circuit,
+        t1: Option<Duration>,
+        t2: Option<Duration>,
+        heard: Vec<Indication>,
+    }
+
+    impl End {
+        fn new(circuit: Circuit, effects: Effects) -> (Self, Vec<Outgoing>) {
+            let mut end = Self {
+                circuit,
+                t1: None,
+                t2: None,
+                heard: Vec::new(),
+            };
+            let out = end.note(effects);
+            (end, out)
+        }
+
+        fn note(&mut self, effects: Effects) -> Vec<Outgoing> {
+            for (slot, change) in [
+                (&mut self.t1, effects.timers.t1),
+                (&mut self.t2, effects.timers.t2),
+            ] {
+                match change {
+                    Some(TimerChange::Start(after)) => *slot = Some(after),
+                    Some(TimerChange::Stop) => *slot = None,
+                    None => {}
+                }
+            }
+            self.heard.extend(effects.indications);
+            effects.transmit
+        }
+
+        fn act(&mut self, act: impl FnOnce(&mut Circuit) -> Effects) -> Vec<Outgoing> {
+            let effects = act(&mut self.circuit);
+            self.note(effects)
+        }
+
+        fn take(&mut self) -> Vec<Indication> {
+            std::mem::take(&mut self.heard)
+        }
+    }
+
+    /// Every frame reaches the other end, but those `lose` says, until
+    /// both are quiet; then T2 fires where it runs, and the exchange
+    /// that starts goes on the same way.
+    fn exchange(
+        a: &mut End,
+        b: &mut End,
+        now: Instant,
+        mut to_b: Vec<Outgoing>,
+        mut to_a: Vec<Outgoing>,
+        lose: &mut impl FnMut(&Outgoing) -> bool,
     ) {
-        let user = crate::netrom::header::NodeAddress {
-            id: station::Id::try_from("NJ7P").unwrap(),
-        };
-        let node = crate::netrom::header::NodeAddress {
-            id: station::Id::try_from("NJ7P-2").unwrap(),
-        };
-        (user, node)
+        loop {
+            while !to_b.is_empty() || !to_a.is_empty() {
+                let mut next_to_a = Vec::new();
+                for out in to_b.drain(..) {
+                    if lose(&out) {
+                        continue;
+                    }
+                    next_to_a.extend(b.act(|c| c.on_frame(now, &out.header, out.info)));
+                }
+                let mut next_to_b = Vec::new();
+                for out in to_a.drain(..) {
+                    if lose(&out) {
+                        continue;
+                    }
+                    next_to_b.extend(a.act(|c| c.on_frame(now, &out.header, out.info)));
+                }
+                to_a = next_to_a;
+                to_b = next_to_b;
+            }
+            let mut fired = false;
+            if a.t2.take().is_some() {
+                to_b.extend(a.act(Circuit::t2_expired));
+                fired = true;
+            }
+            if b.t2.take().is_some() {
+                to_a.extend(b.act(Circuit::t2_expired));
+                fired = true;
+            }
+            if !fired {
+                return;
+            }
+        }
     }
 
     #[test]
-    fn connect_lifecycle() {
-        let (user, node) = test_node_addrs();
-        let (pending, outputs) = Idle.connect(local_cid(), remote_id(), 4, user, node);
-        assert_eq!(outputs.len(), 1);
-        let Output::Send(ref hdr, _) = outputs[0] else {
-            panic!("expected Send");
-        };
-        assert_eq!(hdr.opcode, Opcode::ConnectRequest);
+    fn two_circuits_connect_exchange_data_with_a_lost_frame_choke_and_disconnect() {
+        let now = t0();
+        let mut lost = 0;
+        let mut lose_nothing = |_: &Outgoing| false;
 
-        let ack_hdr = TransportHeader {
-            circuit_index: pending.local.index,
-            circuit_id: pending.local.id,
-            tx_seq: 10, // Remote circuit index.
-            rx_seq: 20, // Remote circuit ID.
-            opcode: Opcode::ConnectAck,
-            more_follows: false,
-            nak: false,
-            choke: false,
-        };
-        let ConnectAckResult::Accepted(active, outputs) = pending.on_connect_ack(&ack_hdr) else {
-            panic!("expected Accepted");
-        };
-        assert_eq!(active.remote, CircuitId { index: 10, id: 20 });
-        assert!(
-            outputs.contains(&Output::Indication(Indication::ConnectConfirm {
-                window_size: 4,
-            }))
+        // A asks; B is offered the request and takes it.
+        let (a_circuit, effects) = Circuit::connect(
+            CircuitId::new(1, 1),
+            id("B"),
+            id("A-5"),
+            id("A"),
+            windowed(2),
         );
-
-        let mut active = active;
-        let out = active.send_data(Bytes::from_static(b"hello")).unwrap();
-        let Output::Send(ref hdr, ref data) = out else {
-            panic!("expected Send");
-        };
-        assert_eq!(hdr.opcode, Opcode::Information);
-        assert_eq!(hdr.tx_seq, 0);
-        assert_eq!(&data[..], b"hello");
-
-        let (pending, outputs) = active.disconnect();
-        let Output::Send(ref hdr, _) = outputs[0] else {
-            panic!("expected Send");
-        };
-        assert_eq!(hdr.opcode, Opcode::DisconnectRequest);
-
-        let (_, outputs) = pending.on_disconnect_ack();
-        assert!(outputs.contains(&Output::Indication(Indication::Disconnected)));
-    }
-
-    #[test]
-    fn receive_data_and_ack() {
-        let mut active = test_active();
-
-        let info_hdr = TransportHeader {
-            circuit_index: active.local.index,
-            circuit_id: active.local.id,
-            tx_seq: 0,
-            rx_seq: 0,
-            opcode: Opcode::Information,
-            more_follows: false,
-            nak: false,
-            choke: false,
-        };
-        let outputs = active.on_information(&info_hdr, Bytes::from_static(b"world"));
-
-        assert!(outputs.contains(&Output::Indication(Indication::Data {
-            data: Bytes::from_static(b"world"),
-        })));
-        assert!(
-            outputs
-                .iter()
-                .any(|o| matches!(o, Output::Send(h, _) if h.opcode == Opcode::InformationAck))
+        let (mut a, to_b) = End::new(a_circuit, effects);
+        let request = &to_b[0];
+        let info = ConnectRequestInfo::parse(&request.info).unwrap();
+        let (b_circuit, effects) = Circuit::answer(
+            CircuitId::new(7, 7),
+            id("A"),
+            &request.header,
+            &info,
+            windowed(4),
         );
-        assert_eq!(active.rx_seq, 1);
-    }
-
-    #[test]
-    fn window_full_blocks_send() {
-        let mut active = Active {
-            window_size: 2,
-            ..test_active()
-        };
-
-        assert!(active.send_data(Bytes::from_static(b"a")).is_some());
-        assert!(active.send_data(Bytes::from_static(b"b")).is_some());
-        assert!(active.send_data(Bytes::from_static(b"c")).is_none());
-    }
-
-    #[test]
-    fn choke_blocks_send() {
-        let mut active = Active {
-            peer_choked: true,
-            ..test_active()
-        };
-
-        assert!(active.send_data(Bytes::from_static(b"blocked")).is_none());
-    }
-
-    // --- Connection refused ---
-
-    #[test]
-    fn connect_refused_via_choke() {
-        let (user, node) = test_node_addrs();
-        let (pending, _) = Idle.connect(local_cid(), remote_id(), 4, user, node);
-
-        // choke=true in ConnectAck signals refusal.
-        let refused_hdr = TransportHeader {
-            circuit_index: pending.local.index,
-            circuit_id: pending.local.id,
-            tx_seq: 0,
-            rx_seq: 0,
-            opcode: Opcode::ConnectAck,
-            more_follows: false,
-            nak: false,
-            choke: true,
-        };
-        let result = pending.on_connect_ack(&refused_hdr);
-
-        let ConnectAckResult::Refused(_, outputs) = result else {
-            panic!("expected Refused");
-        };
-        assert_eq!(outputs.len(), 1);
-        assert_eq!(outputs[0], Output::Indication(Indication::ConnectRefused));
-    }
-
-    // --- Disconnect lifecycle ---
-
-    #[test]
-    fn disconnect_sends_disconnect_request_to_remote() {
-        let active = Active {
-            tx_seq: 5,
-            rx_seq: 3,
-            ..test_active()
-        };
-        let (dp, outputs) = active.disconnect();
-        assert_eq!(dp.local, local_cid());
-        assert_eq!(dp.remote, CircuitId { index: 10, id: 20 });
-        assert_eq!(outputs.len(), 1);
-        let Output::Send(ref hdr, ref data) = outputs[0] else {
-            panic!("expected Send");
-        };
-        assert_eq!(hdr.opcode, Opcode::DisconnectRequest);
-        assert_eq!(hdr.circuit_index, 10);
-        assert_eq!(hdr.circuit_id, 20);
-        assert!(data.is_empty());
-    }
-
-    #[test]
-    fn disconnect_ack_returns_idle_and_indication() {
-        let dp = DisconnectPending {
-            local: local_cid(),
-            remote: CircuitId { index: 10, id: 20 },
-        };
-        let (idle, outputs) = dp.on_disconnect_ack();
-        let _ = idle;
-        assert_eq!(outputs.len(), 1);
-        assert_eq!(outputs[0], Output::Indication(Indication::Disconnected));
-    }
-
-    // --- Stale ack guard ---
-
-    #[test]
-    fn info_ack_stale_ack_ignored() {
-        // Pending: seq 5, 6, 7. rx_seq=3 is before oldest (5), so stale.
-        let mut active = Active {
-            tx_seq: 8,
-            pending: VecDeque::from([
-                (5, Bytes::from_static(b"a")),
-                (6, Bytes::from_static(b"b")),
-                (7, Bytes::from_static(b"c")),
-            ]),
-            ..test_active()
-        };
-        let ack = test_ack(&active, 3);
-        active.on_info_ack(&ack);
-        assert_eq!(active.pending.len(), 3);
-    }
-
-    #[test]
-    fn info_ack_empty_pending_ignored() {
-        let mut active = test_active();
-        let ack = test_ack(&active, 5);
-        active.on_info_ack(&ack);
-        assert!(active.pending.is_empty());
-    }
-
-    #[test]
-    fn info_ack_removes_acknowledged_frames() {
-        // Pending: seq 0, 1, 2. Ack rx_seq=2 removes seq 0 and 1.
-        let mut active = Active {
-            tx_seq: 3,
-            pending: VecDeque::from([
-                (0, Bytes::from_static(b"a")),
-                (1, Bytes::from_static(b"b")),
-                (2, Bytes::from_static(b"c")),
-            ]),
-            ..test_active()
-        };
-        let ack = test_ack(&active, 2);
-        active.on_info_ack(&ack);
-        assert_eq!(active.pending.len(), 1);
-        assert_eq!(active.pending[0].0, 2);
-    }
-
-    #[test]
-    fn info_ack_acknowledges_all_pending() {
-        // Pending: seq 0, 1. Ack rx_seq=2 removes both.
-        let mut active = Active {
-            tx_seq: 2,
-            pending: VecDeque::from([(0, Bytes::from_static(b"a")), (1, Bytes::from_static(b"b"))]),
-            ..test_active()
-        };
-        let ack = test_ack(&active, 2);
-        active.on_info_ack(&ack);
-        assert!(active.pending.is_empty());
-    }
-
-    // --- Choke handling ---
-
-    #[test]
-    fn info_ack_with_choke_sets_peer_choked() {
-        let mut active = test_active();
-        let ack = TransportHeader {
-            choke: true,
-            ..test_ack(&active, 0)
-        };
-        active.on_info_ack(&ack);
-        assert!(active.peer_choked);
-    }
-
-    #[test]
-    fn info_ack_without_choke_clears_peer_choked() {
-        let mut active = Active {
-            peer_choked: true,
-            ..test_active()
-        };
-        let ack = test_ack(&active, 0);
-        active.on_info_ack(&ack);
-        assert!(!active.peer_choked);
-    }
-
-    #[test]
-    fn on_information_choke_sets_peer_choked() {
-        let mut active = test_active();
-        let info_hdr = TransportHeader {
-            circuit_index: active.local.index,
-            circuit_id: active.local.id,
-            tx_seq: 0,
-            rx_seq: 0,
-            opcode: Opcode::Information,
-            more_follows: false,
-            nak: false,
-            choke: true,
-        };
-        active.on_information(&info_hdr, Bytes::from_static(b"data"));
-        assert!(active.peer_choked);
-    }
-
-    // --- Out-of-order data ---
-
-    #[test]
-    fn on_information_out_of_order_ignored() {
-        let mut active = test_active();
-        // tx_seq=5 but rx_seq=0 expected, so out of order.
-        let info_hdr = TransportHeader {
-            circuit_index: active.local.index,
-            circuit_id: active.local.id,
-            tx_seq: 5,
-            rx_seq: 0,
-            opcode: Opcode::Information,
-            more_follows: false,
-            nak: false,
-            choke: false,
-        };
-        let outputs = active.on_information(&info_hdr, Bytes::from_static(b"ooo"));
-        assert!(outputs.is_empty());
-        assert_eq!(active.rx_seq, 0);
-    }
-
-    // --- Send data tracks tx_seq wrapping ---
-
-    #[test]
-    fn send_data_wraps_tx_seq() {
-        let mut active = Active {
-            tx_seq: 255,
-            ..test_active()
-        };
-        let out = active.send_data(Bytes::from_static(b"wrap")).unwrap();
-        let Output::Send(ref hdr, _) = out else {
-            panic!("expected Send");
-        };
-        assert_eq!(hdr.tx_seq, 255);
-        assert_eq!(active.tx_seq, 0);
-    }
-
-    // --- Connect request info payload ---
-
-    #[test]
-    fn connect_request_info_contains_window_and_callsigns() {
-        let (user, node) = test_node_addrs();
-        let (_, outputs) = Idle.connect(local_cid(), remote_id(), 7, user, node);
-        let Output::Send(_, ref data) = outputs[0] else {
-            panic!("expected Send");
-        };
-        assert_eq!(data.len(), 15);
-        assert_eq!(data[0], 7);
-    }
-
-    // --- Ack after window opens ---
-
-    #[test]
-    fn ack_opens_window_for_send() {
-        let mut active = Active {
-            window_size: 1,
-            ..test_active()
-        };
-        assert!(active.send_data(Bytes::from_static(b"a")).is_some());
-        assert!(active.send_data(Bytes::from_static(b"b")).is_none());
-
-        let ack = test_ack(&active, 1);
-        active.on_info_ack(&ack);
-        assert!(active.pending.is_empty());
-        assert!(active.send_data(Bytes::from_static(b"c")).is_some());
-    }
-
-    // --- Stale ack with wrapping ---
-
-    #[test]
-    fn info_ack_stale_with_wrapping_ignored() {
-        // Oldest pending=254. rx_seq=252: distance = 252-254 mod 256 = 254 > pending.len()=2.
-        let mut active = Active {
-            pending: VecDeque::from([
-                (254, Bytes::from_static(b"x")),
-                (255, Bytes::from_static(b"y")),
-            ]),
-            ..test_active()
-        };
-        let ack = test_ack(&active, 252);
-        active.on_info_ack(&ack);
-        assert_eq!(active.pending.len(), 2);
-    }
-
-    // --- Connect pending stores local circuit and window ---
-
-    #[test]
-    fn connect_pending_preserves_local_circuit() {
-        let (user, node) = test_node_addrs();
-        let (pending, _) = Idle.connect(local_cid(), remote_id(), 6, user, node);
-        assert_eq!(pending.local, local_cid());
-        assert_eq!(pending.window_size, 6);
-        assert_eq!(pending.remote_id, remote_id());
-    }
-
-    // --- Receive data wraps rx_seq ---
-
-    #[test]
-    fn on_information_wraps_rx_seq() {
-        let mut active = Active {
-            rx_seq: 255,
-            ..test_active()
-        };
-        let info_hdr = TransportHeader {
-            circuit_index: active.local.index,
-            circuit_id: active.local.id,
-            tx_seq: 255,
-            rx_seq: 0,
-            opcode: Opcode::Information,
-            more_follows: false,
-            nak: false,
-            choke: false,
-        };
-        let outputs = active.on_information(&info_hdr, Bytes::from_static(b"wrap"));
-        assert!(
-            outputs
-                .iter()
-                .any(|o| matches!(o, Output::Indication(Indication::Data { .. })))
+        let (mut b, to_a) = End::new(b_circuit, effects);
+        assert!(to_a.is_empty());
+        assert_eq!(
+            b.take(),
+            vec![Indication::ConnectRequest {
+                node: id("A"),
+                user: id("A-5"),
+                window: Window::new(2).unwrap(),
+            }]
         );
-        assert_eq!(active.rx_seq, 0);
+        let to_a = b.act(Circuit::accept);
+        exchange(&mut a, &mut b, now, vec![], to_a, &mut lose_nothing);
+        assert_eq!(
+            a.take(),
+            vec![Indication::Connected {
+                window: Window::new(2).unwrap()
+            }]
+        );
+        assert!(a.circuit.is_connected() && b.circuit.is_connected());
+        assert_eq!(a.circuit.remote(), Some(CircuitId::new(7, 7)));
+        assert_eq!(b.circuit.remote(), Some(CircuitId::new(1, 1)));
+        assert_eq!((a.t1, b.t1), (None, None));
+
+        // A sends two frames; the first is lost.  B's NAK on the
+        // second brings the first again, and both arrive in order.
+        let mut to_b = a.act(|c| c.send(now, Bytes::from_static(b"hello")));
+        to_b.extend(a.act(|c| c.send(now, Bytes::from_static(b"world"))));
+        let mut lose_first_data = |out: &Outgoing| {
+            let first = out.header.opcode() == Opcode::Information && out.header.tx_seq() == 0;
+            if first && lost == 0 {
+                lost += 1;
+                return true;
+            }
+            false
+        };
+        exchange(&mut a, &mut b, now, to_b, vec![], &mut lose_first_data);
+        assert_eq!(
+            b.take(),
+            vec![
+                Indication::Data {
+                    data: Bytes::from_static(b"hello"),
+                    more_follows: false
+                },
+                Indication::Data {
+                    data: Bytes::from_static(b"world"),
+                    more_follows: false
+                },
+            ]
+        );
+        assert_eq!(a.circuit.outstanding(), 0, "both acknowledged");
+        assert_eq!(a.t1, None);
+
+        // B answers, in three pieces at its paclen; A hears them in order.
+        let to_a = b.act(|c| c.send(now, Bytes::from_static(b"reply")));
+        assert_eq!(to_a.len(), 1);
+        exchange(&mut a, &mut b, now, vec![], to_a, &mut lose_nothing);
+        assert_eq!(
+            a.take(),
+            vec![Indication::Data {
+                data: Bytes::from_static(b"reply"),
+                more_follows: false
+            }]
+        );
+        assert_eq!(b.circuit.outstanding(), 0);
+
+        // B has no room: A's next frame waits; room again lets it go.
+        let to_a = b.act(|c| c.room(false));
+        exchange(&mut a, &mut b, now, vec![], to_a, &mut lose_nothing);
+        assert!(a.circuit.peer_choked());
+        let to_b = a.act(|c| c.send(now, Bytes::from_static(b"later")));
+        assert!(to_b.is_empty());
+        assert_eq!(a.circuit.queued(), 1);
+        let to_a = b.act(|c| c.room(true));
+        exchange(&mut a, &mut b, now, vec![], to_a, &mut lose_nothing);
+        assert_eq!(
+            b.take(),
+            vec![Indication::Data {
+                data: Bytes::from_static(b"later"),
+                more_follows: false
+            }]
+        );
+        assert_eq!(a.circuit.queued(), 0);
+        assert_eq!(a.circuit.outstanding(), 0);
+
+        // A hangs up.
+        let to_b = a.act(Circuit::disconnect);
+        exchange(&mut a, &mut b, now, to_b, vec![], &mut lose_nothing);
+        assert_eq!(a.take(), vec![Indication::Closed(Closed::Local)]);
+        assert_eq!(b.take(), vec![Indication::Closed(Closed::Peer)]);
+        assert!(a.circuit.is_closed() && b.circuit.is_closed());
+        assert_eq!((a.t1, a.t2, b.t1, b.t2), (None, None, None, None));
+    }
+
+    #[test]
+    fn a_lost_acknowledgment_is_recovered_by_t1() {
+        let now = t0();
+        let (a_circuit, effects) = Circuit::connect(
+            CircuitId::new(1, 1),
+            id("B"),
+            id("A-5"),
+            id("A"),
+            windowed(2),
+        );
+        let (mut a, to_b) = End::new(a_circuit, effects);
+        let info = ConnectRequestInfo::parse(&to_b[0].info).unwrap();
+        let (b_circuit, effects) = Circuit::answer(
+            CircuitId::new(7, 7),
+            id("A"),
+            &to_b[0].header,
+            &info,
+            windowed(2),
+        );
+        let (mut b, _) = End::new(b_circuit, effects);
+        let to_a = b.act(Circuit::accept);
+        exchange(&mut a, &mut b, now, vec![], to_a, &mut |_| false);
+        assert_eq!(a.take().len(), 1);
+        assert_eq!(b.take().len(), 1);
+
+        // B's acknowledgment is lost.  A's T1 sends the frame again;
+        // B, behind, acknowledges again; A is clear.
+        let to_b = a.act(|c| c.send(now, Bytes::from_static(b"once")));
+        let mut lose_acks = |out: &Outgoing| out.header.opcode() == Opcode::InformationAck;
+        exchange(&mut a, &mut b, now, to_b, vec![], &mut lose_acks);
+        assert_eq!(b.take().len(), 1);
+        assert_eq!(a.circuit.outstanding(), 1);
+        assert_eq!(a.t1, Some(RTO));
+        let to_b = a.act(|c| c.t1_expired(now));
+        assert_eq!(a.t1, Some(RTO * 2));
+        exchange(&mut a, &mut b, now, to_b, vec![], &mut |_| false);
+        assert_eq!(b.take(), vec![], "not delivered twice");
+        assert_eq!(a.circuit.outstanding(), 0);
+        assert_eq!(a.t1, None);
+    }
+
+    // --- theorems ---
+
+    mod theorems {
+        use super::*;
+        use proptest::prelude::*;
+
+        #[derive(Debug, Clone)]
+        enum Step {
+            Send(u8),
+            PeerAck { ahead: u8, nak: bool, choke: bool },
+            PeerData { ahead: u8, nr_ahead: u8 },
+            T1,
+            T2,
+            Room(bool),
+        }
+
+        fn any_step() -> impl Strategy<Value = Step> {
+            prop_oneof![
+                3 => (1u8..=3).prop_map(Step::Send),
+                3 => (0u8..=5, any::<bool>(), any::<bool>())
+                    .prop_map(|(ahead, nak, choke)| Step::PeerAck { ahead, nak, choke }),
+                3 => (0u8..=6, 0u8..=5).prop_map(|(ahead, nr_ahead)| Step::PeerData { ahead, nr_ahead }),
+                1 => Just(Step::T1),
+                1 => Just(Step::T2),
+                1 => any::<bool>().prop_map(Step::Room),
+            ]
+        }
+
+        proptest! {
+            #[test]
+            fn the_window_holds_and_data_is_delivered_in_order_once(
+                steps in prop::collection::vec(any_step(), 0..60),
+                window in 1u8..=4,
+            ) {
+                let mut c = connected(Params {
+                    n2: 100,
+                    ..windowed(window)
+                });
+                let now = t0();
+                let mut delivered: u8 = 0;
+                let mut peer_vs: u8 = 0;
+                for step in steps {
+                    let effects = match step {
+                        Step::Send(n) => {
+                            let mut e = Effects::default();
+                            for _ in 0..n {
+                                e.transmit.extend(c.send(now, Bytes::from_static(b"x")).transmit);
+                            }
+                            e
+                        }
+                        Step::PeerAck { ahead, nak, choke } => {
+                            let nr = c.va.wrapping_add(ahead);
+                            c.on_frame(now, &iack(nr).with_flags(false, nak, choke), Bytes::new())
+                        }
+                        Step::PeerData { ahead, nr_ahead } => {
+                            let seq = peer_vs.wrapping_add(ahead);
+                            let nr = c.va.wrapping_add(nr_ahead);
+                            let h = hdr(LOCAL, seq, nr, Opcode::Information);
+                            let e = c.on_frame(now, &h, Bytes::from_static(b"y"));
+                            // The far end sends in order from its side; what
+                            // arrives ahead of that is the reordering we chose.
+                            if ahead == 0 {
+                                peer_vs = peer_vs.wrapping_add(1);
+                            }
+                            e
+                        }
+                        Step::T1 => {
+                            if c.t1_running { c.t1_expired(now) } else { Effects::default() }
+                        }
+                        Step::T2 => {
+                            if c.t2_running { c.t2_expired() } else { Effects::default() }
+                        }
+                        Step::Room(has_room) => c.room(has_room),
+                    };
+                    for i in &effects.indications {
+                        match i {
+                            Indication::Data { .. } => delivered = delivered.wrapping_add(1),
+                            other => prop_assert!(false, "{other:?}"),
+                        }
+                    }
+                    prop_assert!(c.is_connected());
+                    prop_assert_eq!(c.vs.wrapping_sub(c.va) as usize, c.hold.len());
+                    prop_assert!(c.outstanding() <= window);
+                    prop_assert!(c.queued() == 0 || c.outstanding() == window || c.peer_choked());
+                    prop_assert_eq!(c.t1_running, !c.hold.is_empty());
+                    prop_assert_eq!(c.vr, delivered, "delivered in order, once");
+                    for (seq, _, _) in &c.reseq {
+                        let ahead = seq.wrapping_sub(c.vr);
+                        prop_assert!(ahead >= 1 && ahead < window);
+                    }
+                    prop_assert!(c.vr.wrapping_sub(c.last_acked) < window);
+                    for out in &effects.transmit {
+                        prop_assert_eq!(out.header.choke(), c.choked());
+                        prop_assert_eq!(out.header.circuit_index(), REMOTE.index);
+                    }
+                }
+            }
+        }
     }
 }

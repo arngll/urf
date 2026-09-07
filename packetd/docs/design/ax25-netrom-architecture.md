@@ -908,16 +908,56 @@ neighbour and destination locked, never aged, derated, or replaced.
 
 #### `netrom::transport`
 
-Circuit manager state machine.  Uses the same typestate pattern as
-`ax25::state`: per-circuit state types with consume-and-produce
-transition methods.
+The circuit: a connection between two nodes' users, above the
+network layer and below the session.  Sans-IO, in the same spirit as
+`ax25::state`: `Circuit` is told the time and returns `Effects`
+(frames for the network layer, at most one change per timer, and
+indications), and the router owns the timers.  Model:
+`docs/formal/netrom_circuit.tla`, checked with TLC.
 
-Per-circuit state:
-- Circuit index + ID (local and remote)
-- TX/RX sequence numbers (8-bit, window up to 127)
-- Window size (negotiated)
-- Choke state
-- Retransmission queue
+- **Names.**  `CircuitId` is an index and an id; the id tells one use
+  of an index from the next, and `Allocator` skips id zero, which on
+  the wire means no circuit.  Every frame names the far end's pair;
+  a connect request names the requester's, and the acknowledgment
+  answers with the acceptor's in its sequence bytes.
+- **States.**  AwaitingAck (our request is out), AwaitingAccept (the
+  far end's request waits on the session's `accept` or `refuse`),
+  Connected, AwaitingDisconnectAck, Closed.  The circuit is gone
+  exactly when `Indication::Closed` has been given, with why:
+  `Refused`, `Peer`, `Local`, `Timeout`.  A retransmitted connect
+  request gets its acknowledgment again.
+- **Window.**  V(S), V(A), V(R) mod 256 under a `Window` of 1 to 127,
+  the smaller of what was proposed and ours.  `send` splits at
+  paclen with more-follows on every piece but the last, sends what
+  the window and the far end's choke allow, and queues the rest; an
+  acknowledgment or a withdrawn choke sends more.  A frame ahead
+  within the window is kept for resequencing and answered at once
+  with a NAK, which asks for the oldest unacknowledged frame only; a
+  frame behind is an old duplicate, answered with an acknowledgment
+  so a far end whose acknowledgment was lost moves on.  A frame's
+  own data is taken before its acknowledgment, so what that makes us
+  send acknowledges it in turn.
+- **Acknowledgments.**  V(R) rides on every information frame; with
+  none to send it waits T2 so several frames share one, unless the
+  receive window is full.  An acknowledgment owed is always on T2 or
+  already sent.
+- **Choke.**  The far end's choke holds our sends until it withdraws
+  it, or T1 expires and stops waiting on it.  Ours is set by `room`
+  when the consumer cannot take more, goes out at once on an
+  acknowledgment, rides on every frame, and is withdrawn the same
+  way.
+- **T1.**  From a Jacobson/Karels estimate of the round trip
+  (`ax25::timer::JacobsonKarels`), never under `min_rto` (a measured
+  round trip of nothing must not make T1 a millisecond), doubled on
+  each expiry up to 2^4 and `max_rto` (600 s), and reset by
+  progress.  Expiry sends everything unacknowledged again; a
+  retransmitted frame's round trip is not measured (Karn).  After N2
+  expiries the circuit closes with `Timeout`, with a disconnect
+  request as courtesy when connected.  T1 runs exactly while
+  something is unacknowledged or a request is out.
+- **`Circuits`** finds a frame's circuit by our index and id, a
+  connect request's by the origin node and the requester's pair, and
+  forgets a circuit that closed.
 
 #### `rose` — X.25 PLP over AX.25 (ROSE)
 
