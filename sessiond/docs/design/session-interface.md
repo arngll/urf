@@ -216,9 +216,12 @@ address typed with a digit too many is reported as such rather than
 read as a port with leading zeros.  The lexer keeps the digits as
 typed, so no marker before the address is needed.
 
-`Failed` names why: no route, refused, timed out, busy, or no such
-port.  A caller that cannot tell "no route" from "refused" cannot
-report it, and the operator acts on the difference.
+`Failed` names why: no route, refused, timed out, busy, no such
+port, already linked to that station, or the engine full.  A caller
+that cannot tell "no route" from "refused" cannot report it, and the
+operator acts on the difference.  Busy is the far end's; the last
+two are the engine's own, and are named as such rather than blamed
+on a station that was never asked.
 
 ## Data
 

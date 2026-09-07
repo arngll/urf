@@ -311,6 +311,8 @@ impl From<&Failed> for ConnectError {
             Ok(FailureReason::NoSuchPort) => "no such port",
             Ok(FailureReason::NotSupported) => "the engine does not speak that protocol",
             Ok(FailureReason::NoSuchListener) => "the listener is gone",
+            Ok(FailureReason::AlreadyLinked) => "already linked to that station",
+            Ok(FailureReason::EngineFull) => "the engine has no room for another link",
             // An engine that names no reason, or one this build does
             // not know, still refused the call.
             Ok(FailureReason::Unspecified) | Err(_) => "refused without a reason",
@@ -513,6 +515,8 @@ mod tests {
         assert_eq!(text(FailureReason::NoSuchPort), "no such port");
         assert_eq!(text(FailureReason::NotSupported), "the engine does not speak that protocol");
         assert_eq!(text(FailureReason::NoSuchListener), "the listener is gone");
+        assert_eq!(text(FailureReason::AlreadyLinked), "already linked to that station");
+        assert_eq!(text(FailureReason::EngineFull), "the engine has no room for another link");
         assert_eq!(text(FailureReason::Unspecified), "refused without a reason");
     }
 
