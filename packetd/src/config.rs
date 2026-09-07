@@ -1543,6 +1543,19 @@ fn parse_bridge(doc: &kdl::KdlDocument) -> Result<Option<BridgeConfig>, ConfigEr
 mod tests {
     use super::*;
 
+    #[test]
+    fn every_modulation_says_its_baud_rate_and_how_it_is_spelled() {
+        for (modulation, baud, spelled) in [
+            (Modulation::Afsk1200, 1200, "AFSK1200"),
+            (Modulation::G3ruh9600, 9600, "G3RUH9600"),
+            (Modulation::Qpsk, 9600, "QPSK"),
+            (Modulation::Oqpsk, 9600, "OQPSK"),
+        ] {
+            assert_eq!(modulation.baud_rate().get(), baud, "{spelled}");
+            assert_eq!(modulation.to_string(), spelled);
+        }
+    }
+
     const MINIMAL_CONFIG: &str = r#"
 node {
     callsign "VK3XX"

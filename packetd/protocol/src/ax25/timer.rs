@@ -194,22 +194,6 @@ impl JacobsonKarels {
     }
 }
 
-/// Map modulation type name to baud rate.
-///
-/// These are the modulation types reported by Timberwolf's `ListChannels`.
-pub fn baud_rate_for_modulation(modulation: &str) -> Option<u32> {
-    match modulation {
-        "AFSK1200" => Some(1200),
-        "G3RUH9600" => Some(9600),
-        "FSK9600" => Some(9600),
-        "FSK4800" => Some(4800),
-        "PSK31" => Some(31),
-        "PSK63" => Some(63),
-        "PACTOR" => Some(200),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,13 +268,6 @@ mod tests {
         assert_eq!(est.t1_backoff(0), t1);
         assert_eq!(est.t1_backoff(1), t1 * 2);
         assert_eq!(est.t1_backoff(2), t1 * 3);
-    }
-
-    #[test]
-    fn modulation_lookup() {
-        assert_eq!(baud_rate_for_modulation("AFSK1200"), Some(1200));
-        assert_eq!(baud_rate_for_modulation("G3RUH9600"), Some(9600));
-        assert_eq!(baud_rate_for_modulation("UNKNOWN"), None);
     }
 
     // --- Jacobson/Karels ---
