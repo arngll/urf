@@ -313,11 +313,50 @@ impl Default for PortNetrom {
 
 /// A configured neighbour: `route "CALL" port=N quality=Q` in the
 /// `netrom` block.  Locked: never aged out, derated, or replaced.
+/// With `inp3=#true`, an INP3 neighbour: its link is placed at start
+/// and measured.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StaticRoute {
     pub(crate) neighbor: station::Id,
     pub(crate) port: port::Id,
     pub(crate) quality: Quality,
+    pub(crate) inp3: bool,
+}
+
+/// How the node does INP3: the `inp3` block in the `netrom` block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Inp3Config {
+    /// Routes over this many hops are not taken.  Default 4.
+    pub(crate) max_hops: u8,
+    /// Routes slower than this are not taken.  Default 90 s.
+    pub(crate) max_rtt: Duration,
+    /// Between RTT measurements of a neighbour.  Default 240 s.
+    pub(crate) rtt_interval: Duration,
+    /// How long a reflection is waited for.  Default 60 s.
+    pub(crate) rtt_timeout: Duration,
+    /// Unanswered measurements before a neighbour is lost.  Default 2.
+    pub(crate) rtt_retries: u8,
+    /// Between tellings of routes that got worse.  Default 10 s.
+    pub(crate) negative_delay: Duration,
+    /// Between tellings of routes that got better.  Default 300 s.
+    pub(crate) positive_delay: Duration,
+    /// Between tellings of everything.  Default 3600 s.
+    pub(crate) rif_interval: Duration,
+}
+
+impl Default for Inp3Config {
+    fn default() -> Self {
+        Self {
+            max_hops: 4,
+            max_rtt: Duration::from_secs(90),
+            rtt_interval: Duration::from_secs(240),
+            rtt_timeout: Duration::from_secs(60),
+            rtt_retries: 2,
+            negative_delay: Duration::from_secs(10),
+            positive_delay: Duration::from_secs(300),
+            rif_interval: Duration::from_secs(3600),
+        }
+    }
 }
 
 /// NET/ROM layer-3 parameters.
@@ -343,6 +382,8 @@ pub(crate) struct NetromConfig {
     pub(crate) ack_delay: Duration,
     /// Configured neighbours.
     pub(crate) routes: Vec<StaticRoute>,
+    /// INP3, where the node does it.
+    pub(crate) inp3: Option<Inp3Config>,
 }
 
 /// Bridge configuration — pairs of port names to link.
@@ -1087,12 +1128,56 @@ fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, ConfigEr
                 field: "quality",
             })?;
         let quality = to_quality(quality_val, &label, "quality")?;
+        let inp3 = match route.get("inp3") {
+            Some(v) => v.as_bool().ok_or_else(|| ConfigError::InvalidValue {
+                node: label.clone(),
+                field: "inp3",
+                value: v.to_string(),
+                reason: "expected #true or #false".into(),
+            })?,
+            None => false,
+        };
         routes.push(StaticRoute {
             neighbor,
             port,
             quality,
+            inp3,
         });
     }
+
+    let inp3 = match children.get("inp3") {
+        None => None,
+        Some(node) => {
+            let mut inp3 = Inp3Config::default();
+            if let Some(block) = node.children() {
+                let secs = |field: &'static str, into: &mut Duration| -> Result<(), ConfigError> {
+                    if let Some(v) = opt_int(block, field) {
+                        let n = u64::try_from(v).map_err(|_| ConfigError::OutOfRange {
+                            node: "netrom inp3".into(),
+                            field,
+                            value: v,
+                            range: "0..=2^64-1 (seconds)",
+                        })?;
+                        *into = Duration::from_secs(n);
+                    }
+                    Ok(())
+                };
+                if let Some(v) = opt_int(block, "max-hops") {
+                    inp3.max_hops = to_u8(v, "netrom inp3", "max-hops")?;
+                }
+                secs("max-rtt", &mut inp3.max_rtt)?;
+                secs("rtt-interval", &mut inp3.rtt_interval)?;
+                secs("rtt-timeout", &mut inp3.rtt_timeout)?;
+                if let Some(v) = opt_int(block, "rtt-retries") {
+                    inp3.rtt_retries = to_u8(v, "netrom inp3", "rtt-retries")?;
+                }
+                secs("negative-delay", &mut inp3.negative_delay)?;
+                secs("positive-delay", &mut inp3.positive_delay)?;
+                secs("rif-interval", &mut inp3.rif_interval)?;
+            }
+            Some(inp3)
+        }
+    };
 
     Ok(Some(NetromConfig {
         quality,
@@ -1106,6 +1191,7 @@ fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, ConfigEr
         n2,
         ack_delay,
         routes,
+        inp3,
     }))
 }
 
@@ -1215,7 +1301,11 @@ netrom {
     obsolescence-init 6
     window-size 4
     route "VK2RZA" port=1 quality=200
-    route "VK3ABC" port=2 quality=150
+    route "VK3ABC" port=2 quality=150 inp3=#true
+    inp3 {
+        max-hops 3
+        rtt-interval 30
+    }
 }
 
 bridge {
@@ -1324,13 +1414,23 @@ bridge {
                     neighbor: station::Id::try_from("VK2RZA").unwrap(),
                     port: port::num(1),
                     quality: Quality::new(200).unwrap(),
+                    inp3: false,
                 },
                 StaticRoute {
                     neighbor: station::Id::try_from("VK3ABC").unwrap(),
                     port: port::num(2),
                     quality: Quality::new(150).unwrap(),
+                    inp3: true,
                 },
             ]
+        );
+        assert_eq!(
+            netrom.inp3,
+            Some(Inp3Config {
+                max_hops: 3,
+                rtt_interval: Duration::from_secs(30),
+                ..Inp3Config::default()
+            })
         );
         assert_eq!(
             vhf.netrom,

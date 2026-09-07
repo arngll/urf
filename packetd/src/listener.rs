@@ -77,16 +77,24 @@ pub(crate) enum Incoming {
         user: station::Id,
         /// What was dialled: our node, or an application it advertises.
         dialled: station::Id,
+        /// Whether the route to the node is INP3's word, which is what
+        /// an INP3 listener answers.
+        by_inp3: bool,
         /// The session's end of the circuit.
         session: Session,
     },
 }
 
 impl Incoming {
-    fn kind(&self) -> Kind {
+    /// The kind of listener that answers this call, and the other
+    /// kind that serves it when none of the first does.  INP3 is
+    /// routing, not transport: a circuit is served by an INP3 listener
+    /// or a NET/ROM one, those of the route's own word first.
+    fn kinds(&self) -> (Kind, Option<Kind>) {
         match self {
-            Self::Link { .. } => Kind::Ax25,
-            Self::Circuit { .. } => Kind::Netrom,
+            Self::Link { .. } => (Kind::Ax25, None),
+            Self::Circuit { by_inp3: true, .. } => (Kind::Inp3, Some(Kind::Netrom)),
+            Self::Circuit { by_inp3: false, .. } => (Kind::Netrom, Some(Kind::Inp3)),
         }
     }
 
@@ -300,20 +308,30 @@ impl Listeners {
 
     /// Hand a connected call to whoever is listening for it.
     ///
-    /// The most specific listener is asked first: one that names the
-    /// address before one that answers anything, and one that names
-    /// the port before one on every port, so a wildcard never shadows
-    /// a service registered for one callsign.  Returns the call back
-    /// when nobody is listening or every listener that would take it
-    /// has a full backlog, so the caller can refuse it rather than
-    /// leave the peer connected to nothing.
+    /// The listeners of the call's own kind are asked before those of
+    /// the other kind that serves it, and within a kind the most
+    /// specific first: one that names the address before one that
+    /// answers anything, and one that names the port before one on
+    /// every port, so a wildcard never shadows a service registered
+    /// for one callsign.  Returns the call back when nobody is
+    /// listening or every listener that would take it has a full
+    /// backlog, so the caller can refuse it rather than leave the peer
+    /// connected to nothing.
     pub(crate) fn offer(&self, call: Incoming) -> Result<(), Incoming> {
         let table = self.registered.read().unwrap_or_else(|e| e.into_inner());
-        let mut answering: Vec<&Registered> = table
-            .values()
-            .filter(|l| l.matches(call.kind(), &call.dialled(), call.port()))
-            .collect();
-        answering.sort_by_key(|l| std::cmp::Reverse(l.specificity()));
+        let (first, then) = call.kinds();
+        let answering_of = |kind: Kind| {
+            let mut answering: Vec<&Registered> = table
+                .values()
+                .filter(|l| l.matches(kind, &call.dialled(), call.port()))
+                .collect();
+            answering.sort_by_key(|l| std::cmp::Reverse(l.specificity()));
+            answering
+        };
+        let mut answering = answering_of(first);
+        if let Some(then) = then {
+            answering.extend(answering_of(then));
+        }
         let mut call = call;
         for listener in answering {
             match listener.waiting.try_send(call) {
@@ -415,6 +433,68 @@ mod tests {
         assert!(listeners.answers(&id("NJ7P"), port::num(1)));
         assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
         assert_eq!(calls.try_take().map(|c| key_of(c).1), Some(id("NJ7P")));
+    }
+
+    fn circuit_to(dialled: &str, by_inp3: bool) -> Incoming {
+        let (_attachment, session) = session::attach();
+        Incoming::Circuit {
+            node: id("N7LEM"),
+            user: id("N7LEM-5"),
+            dialled: id(dialled),
+            by_inp3,
+            session,
+        }
+    }
+
+    fn route_of(call: Incoming) -> bool {
+        let Incoming::Circuit { by_inp3, .. } = call else {
+            panic!("a circuit");
+        };
+        by_inp3
+    }
+
+    #[test]
+    fn a_circuit_goes_to_the_listener_of_its_routes_kind_first_and_the_other_kind_serves_it_too() {
+        let listeners = Listeners::new();
+        let (_n, netrom) = listeners.register(
+            Kind::Netrom,
+            Address::Station(id("NJ7P")),
+            Ports::Every,
+            backlog(4),
+        );
+        let (_i, inp3) = listeners.register(
+            Kind::Inp3,
+            Address::Station(id("NJ7P")),
+            Ports::Every,
+            backlog(4),
+        );
+        assert!(listeners.offer(circuit_to("NJ7P", true)).is_ok());
+        assert_eq!(inp3.try_take().map(route_of), Some(true));
+        assert!(netrom.try_take().is_none());
+        assert!(listeners.offer(circuit_to("NJ7P", false)).is_ok());
+        assert_eq!(netrom.try_take().map(route_of), Some(false));
+        assert!(inp3.try_take().is_none());
+
+        // Only an INP3 listener: a circuit routed by NET/ROM is still
+        // served, and says so.
+        let alone = Listeners::new();
+        let (_i, inp3) = alone.register(
+            Kind::Inp3,
+            Address::Station(id("NJ7P")),
+            Ports::Every,
+            backlog(4),
+        );
+        assert!(alone.offer(circuit_to("NJ7P", false)).is_ok());
+        assert_eq!(inp3.try_take().map(route_of), Some(false));
+        // An AX.25 listener is no listener for a circuit.
+        let ax25 = Listeners::new();
+        ax25.register(
+            Kind::Ax25,
+            Address::Station(id("NJ7P")),
+            Ports::Every,
+            backlog(4),
+        );
+        assert!(ax25.offer(circuit_to("NJ7P", true)).is_err());
     }
 
     #[test]

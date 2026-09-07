@@ -26,23 +26,40 @@
 //! server reaches the router through its [`Handle`]: to place a
 //! circuit, to advertise an application, and to read the table.
 //!
+//! INP3 lives here too, where the node does it: a configured INP3
+//! neighbour has its link placed at start and a probe on it, and a
+//! neighbour that probes us is INP3 by that.  RTT messages to us are
+//! reflected; our own reflections measure the interlink, which once
+//! established is told everything, and RIFs off links teach the table.
+//! Every ten seconds the neighbours are told of new nodes and routes
+//! that got worse, and the negatives are then forgotten; every five
+//! minutes of routes that got better; every hour of everything.  A
+//! neighbour whose probe goes unanswered is lost: its routes go, and
+//! the others are told at once.
+//!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use protocol::ax25::Pid;
 use protocol::netrom::frame::Frame;
-use protocol::netrom::header::NetworkHeader;
-use protocol::netrom::routing::{Alias, Nodes, Port as PortPolicy, Quality, Routed, Table, Via};
+use protocol::netrom::header::{NetworkHeader, Opcode, TransportHeader};
+use protocol::netrom::inp3::{
+    self, Flags, Measured, Probe, ProbeParams, Rif, RttMessage, TargetTime,
+};
+use protocol::netrom::routing::{
+    Alias, Hop, Inp3Params, Nodes, Peer, Port as PortPolicy, Quality, Routed, Table, Telling, Via,
+    inp3_quality,
+};
 use protocol::netrom::transport::{
     self, Circuit, CircuitId, Circuits, Demuxed, Effects, Indication, TimerChange,
 };
 use protocol::station;
 use tracing::{debug, info, warn};
 
-use crate::config::{NetromConfig, PortNetrom};
+use crate::config::{Inp3Config, NetromConfig, PortNetrom};
 use crate::datagram::{Addressing, Datagram};
 use crate::listener::Incoming;
 use crate::port;
@@ -71,6 +88,12 @@ const NODES_PACLEN: usize = 236;
 const MIN_RTO: Duration = Duration::from_secs(3);
 const MAX_RTO: Duration = Duration::from_secs(600);
 
+/// What our RTT messages say we are.
+const SOFTWARE: [u8; 9] = *b"UKZA0001 ";
+
+/// A round trip longer than this is not believed (LinBPQ).
+const BELIEVABLE_RTT: Duration = Duration::from_secs(60);
+
 // ---------------------------------------------------------------------------
 // The handle
 // ---------------------------------------------------------------------------
@@ -85,13 +108,21 @@ pub(crate) struct Handle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NoRouter;
 
+/// Whose word the route to a node is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Routing {
+    Netrom,
+    Inp3,
+}
+
 enum Command {
     /// A circuit to `node` for `user`; what becomes of it is said on
-    /// the attachment.
+    /// the attachment, and whose word the route is on `routing`.
     Connect {
         node: station::Id,
         user: station::Id,
         session: Attachment,
+        routing: tokio::sync::oneshot::Sender<Option<Routing>>,
     },
     Advertise {
         callsign: station::Id,
@@ -135,21 +166,30 @@ pub(crate) struct Neighbour {
 
 impl Handle {
     /// Open a circuit to `node` for `user`.  The session hears
-    /// `Connected`, or `Closed` with why not.
+    /// `Connected`, or `Closed` with why not; the other answer says
+    /// whose word the route was, or that there was none.
     pub(crate) fn connect(
         &self,
         node: station::Id,
         user: station::Id,
-    ) -> Result<session::Session, NoRouter> {
+    ) -> Result<
+        (
+            session::Session,
+            tokio::sync::oneshot::Receiver<Option<Routing>>,
+        ),
+        NoRouter,
+    > {
         let (attachment, session) = session::attach();
+        let (routing, routed) = tokio::sync::oneshot::channel();
         self.commands
             .send(Command::Connect {
                 node,
                 user,
                 session: attachment,
+                routing,
             })
             .map_err(|_| NoRouter)?;
-        Ok(session)
+        Ok((session, routed))
     }
 
     /// Advertise `callsign` as an application of this node, under
@@ -223,6 +263,8 @@ struct Link {
     up: bool,
     /// Frames waiting for the link.
     queued: VecDeque<Bytes>,
+    /// The INP3 measurement of the neighbour, where it is one.
+    probe: Option<Probe>,
 }
 
 impl Link {
@@ -231,6 +273,7 @@ impl Link {
             session: None,
             up: false,
             queued: VecDeque::new(),
+            probe: None,
         }
     }
 }
@@ -247,6 +290,12 @@ enum Timer {
     T1(CircuitId),
     T2(CircuitId),
     Broadcast,
+    /// INP3: new nodes and routes that got worse are told.
+    Inp3Negative,
+    /// INP3: routes that got better are told.
+    Inp3Positive,
+    /// INP3: everything is told again.
+    Inp3Refresh,
 }
 
 impl Timer {
@@ -254,7 +303,7 @@ impl Timer {
         match self {
             Self::T1(id) => Some((id, 1)),
             Self::T2(id) => Some((id, 2)),
-            Self::Broadcast => None,
+            Self::Broadcast | Self::Inp3Negative | Self::Inp3Positive | Self::Inp3Refresh => None,
         }
     }
 }
@@ -320,7 +369,12 @@ impl Timers {
 struct Router {
     switch: switch::Handle,
     node: station::Id,
+    alias: Alias,
     ttl: u8,
+    /// INP3, where the node does it.
+    inp3: Option<Inp3Config>,
+    /// Configured INP3 neighbours: links placed at start and probed.
+    inp3_neighbours: BTreeSet<Via<port::Id>>,
     params: transport::Params,
     node_quality: Quality,
     broadcast_interval: Duration,
@@ -343,29 +397,45 @@ impl Router {
         nodes_heard: tokio::sync::mpsc::Receiver<Datagram>,
     ) -> Self {
         let config = setup.config;
+        let alias = setup.alias.unwrap_or(Alias::BLANK);
         let mut table = Table::new(protocol::netrom::routing::Params {
             node: setup.node,
-            alias: setup.alias.unwrap_or(Alias::BLANK),
+            alias,
             obsolescence_init: config.obsolescence_init,
             min_quality: config.min_quality,
             max_destinations: usize::from(config.max_destinations),
-            inp3: None,
+            inp3: config.inp3.as_ref().map(|inp3| Inp3Params {
+                max_hops: inp3.max_hops,
+                max_time: TargetTime::from_duration(inp3.max_rtt),
+                ..Inp3Params::default()
+            }),
         });
+        let mut inp3_neighbours = BTreeSet::new();
         for route in &config.routes {
-            table.lock(
-                Via {
-                    id: route.neighbor,
-                    port: route.port,
-                },
-                route.quality,
-            );
+            let via = Via {
+                id: route.neighbor,
+                port: route.port,
+            };
+            table.lock(via, route.quality);
+            if route.inp3 && config.inp3.is_some() {
+                inp3_neighbours.insert(via);
+            }
         }
+        let now = Instant::now();
         let mut timers = Timers::default();
-        timers.set(Timer::Broadcast, Instant::now() + FIRST_BROADCAST);
+        timers.set(Timer::Broadcast, now + FIRST_BROADCAST);
+        if let Some(inp3) = &config.inp3 {
+            timers.set(Timer::Inp3Negative, now + inp3.negative_delay);
+            timers.set(Timer::Inp3Positive, now + inp3.positive_delay);
+            timers.set(Timer::Inp3Refresh, now + inp3.rif_interval);
+        }
         Self {
             switch: setup.switch,
             node: setup.node,
+            alias,
             ttl: config.ttl,
+            inp3: config.inp3.clone(),
+            inp3_neighbours,
             params: transport::Params {
                 window: config.window,
                 paclen: usize::from(config.paclen),
@@ -404,8 +474,14 @@ impl Router {
 
     fn run(mut self) {
         info!(node = %self.node, "router started");
+        // Configured INP3 neighbours: their links are placed now, and
+        // measured once up.
+        for via in self.inp3_neighbours.clone() {
+            self.open_link(via);
+        }
         loop {
             self.poll_links();
+            self.poll_probes();
             self.poll_nodes_heard();
             self.deliver_pending();
 
@@ -423,9 +499,15 @@ impl Router {
                 .map(|(id, s)| (*id, s.attachment.requests().clone()))
                 .collect();
             let now = Instant::now();
-            let timeout = self
-                .timers
-                .next()
+            let probes = self
+                .links
+                .values()
+                .filter_map(|l| l.probe.as_ref().map(Probe::next_deadline))
+                .min();
+            let timeout = [self.timers.next(), probes]
+                .into_iter()
+                .flatten()
+                .min()
                 .map_or(POLL, |at| at.saturating_duration_since(now))
                 .min(POLL);
             let picked = {
@@ -504,6 +586,20 @@ impl Router {
             link.session = Some(session.split());
             link.up = true;
             self.flush(via);
+            if self.inp3_neighbours.contains(&via) {
+                self.start_probe(via);
+            }
+        }
+        // A RIF is an I-frame whose first byte is 0xFF.
+        if tapped.data.first() == Some(&inp3::RIF_SIGNATURE) {
+            match Rif::parse(&tapped.data) {
+                Ok(rif) => {
+                    debug!(from = %via.id, rips = rif.rips.len(), "RIF heard");
+                    self.table.heard_rif(via, &rif);
+                }
+                Err(e) => debug!(from = %via.id, error = %e, "RIF that does not parse"),
+            }
+            return;
         }
         let frame = match Frame::parse(&tapped.data) {
             Ok(frame) => frame,
@@ -512,6 +608,10 @@ impl Router {
                 return;
             }
         };
+        if frame.network.destination().id() == inp3::l3rtt() {
+            self.on_rtt(via, frame);
+            return;
+        }
         let origin = frame.network.origin().id();
         if let Some(policy) = self.policy(via.port) {
             self.table.learn(origin, via, policy);
@@ -529,6 +629,165 @@ impl Router {
                 debug!(from = %via.id, "frame for a node with no route dropped");
                 crate::metrics::record_frame_dropped("netrom_no_route");
             }
+        }
+    }
+
+    // --- INP3 ---
+
+    fn probe_params(&self, inp3: &Inp3Config) -> ProbeParams {
+        ProbeParams {
+            interval: inp3.rtt_interval,
+            timeout: inp3.rtt_timeout,
+            retries: inp3.rtt_retries,
+            max_rtt: BELIEVABLE_RTT,
+            alias: self.alias,
+            software: SOFTWARE,
+            flags: Flags {
+                inp: true,
+                max_rtt: Some(inp3.max_rtt.as_secs() as u32),
+                max_hops: Some(inp3.max_hops),
+                ip: None,
+            },
+        }
+    }
+
+    /// Measure the neighbour at `via`, if the node does INP3, the
+    /// port does NET/ROM, and it is not measured already.
+    fn start_probe(&mut self, via: Via<port::Id>) {
+        let Some(inp3) = &self.inp3 else {
+            return;
+        };
+        if self.policy(via.port).is_none() {
+            return;
+        }
+        let params = self.probe_params(inp3);
+        let link = self.links.entry(via).or_insert_with(Link::new);
+        if link.probe.is_some() {
+            return;
+        }
+        info!(neighbour = %via.id, port = %via.port, "INP3: measuring the interlink");
+        link.probe = Some(Probe::new(params, Instant::now()));
+        self.poll_probes();
+    }
+
+    /// An RTT message: ours reflected, which measures the interlink,
+    /// or the neighbour's, which is reflected and makes it INP3 at
+    /// once, as LinBPQ does, at a provisional transport time, so that
+    /// what it tells us before ours is measured is taken; the
+    /// measurement moves what was learned meanwhile.
+    fn on_rtt(&mut self, via: Via<port::Id>, frame: Frame) {
+        let message = match RttMessage::parse(&frame.info) {
+            Ok(message) => message,
+            Err(e) => {
+                debug!(from = %via.id, error = %e, "RTT message that does not parse");
+                return;
+            }
+        };
+        if frame.network.origin().id() == self.node {
+            let now = Instant::now();
+            let Some(probe) = self.links.get_mut(&via).and_then(|l| l.probe.as_mut()) else {
+                return;
+            };
+            match probe.reflected(now, &message) {
+                Some(Measured::Established) => {
+                    let peer = peer_of(probe, probe.transport_time());
+                    info!(neighbour = %via.id, transport = peer.transport, "INP3: interlink established");
+                    if let Some(policy) = self.policy(via.port) {
+                        self.table.interlink(via, peer, policy);
+                    }
+                    self.tell_rifs(via, Telling::Everything);
+                }
+                Some(Measured::Changed(change)) => {
+                    debug!(neighbour = %via.id, change, "INP3: transport time moved");
+                    self.table.transport_changed(via, change);
+                }
+                Some(Measured::Same) | None => {}
+            }
+            return;
+        }
+        // The neighbour's: it does INP3.
+        if self.links.get(&via).is_none_or(|l| l.probe.is_none()) {
+            self.start_probe(via);
+        }
+        let not_yet_inp3 = self
+            .table
+            .neighbors()
+            .all(|n| n.via != via || n.inp3.is_none());
+        if let Some(probe) = self.links.get_mut(&via).and_then(|l| l.probe.as_mut()) {
+            probe.request(&message);
+            if not_yet_inp3 {
+                // Half of what it measured of us, until we have measured it.
+                let provisional = probe.neighbour_srtt().map_or(1, |srtt| srtt / 2);
+                let peer = peer_of(probe, provisional);
+                debug!(neighbour = %via.id, transport = peer.transport, "INP3: neighbour asks; taken as INP3");
+                if let Some(policy) = self.policy(via.port) {
+                    self.table.interlink(via, peer, policy);
+                }
+            }
+        }
+        let Some(back) = frame.forwarded() else {
+            return;
+        };
+        self.send_via(via, Bytes::from(back.encode()));
+    }
+
+    /// Our RTT message to a neighbour: an Information frame to L3RTT.
+    fn send_rtt(&mut self, via: Via<port::Id>, message: &RttMessage) {
+        let frame = Frame {
+            network: NetworkHeader::new(self.node.into(), inp3::l3rtt().into(), inp3::RTT_TTL),
+            transport: TransportHeader::new(0, 0, 0, 0, Opcode::Information),
+            info: Bytes::copy_from_slice(&message.encode()),
+        };
+        self.send_via(via, Bytes::from(frame.encode()));
+    }
+
+    /// What the probes want: messages sent, neighbours lost.
+    fn poll_probes(&mut self) {
+        let now = Instant::now();
+        let mut to_send = Vec::new();
+        let mut lost = Vec::new();
+        for (via, link) in &mut self.links {
+            let Some(probe) = &mut link.probe else {
+                continue;
+            };
+            for action in probe.tick(now) {
+                match action {
+                    inp3::Action::Send(message) => to_send.push((*via, message)),
+                    inp3::Action::Lost => lost.push(*via),
+                }
+            }
+        }
+        for (via, message) in to_send {
+            self.send_rtt(via, &message);
+        }
+        for via in lost {
+            info!(neighbour = %via.id, "INP3: neighbour lost, no answer to RTT");
+            if self.table.interlink_lost(via) {
+                self.tell_all_rifs(Telling::Negative { always: true });
+                self.table.forget_negative();
+            }
+        }
+    }
+
+    /// Tell a neighbour what the table has for it.
+    fn tell_rifs(&mut self, via: Via<port::Id>, telling: Telling) {
+        let rifs = self.table.rifs_for(via, telling, NODES_PACLEN);
+        for rif in rifs {
+            debug!(neighbour = %via.id, ?telling, rips = rif.rips.len(), "RIF sent");
+            self.send_via(via, Bytes::from(rif.encode()));
+        }
+    }
+
+    /// Tell every INP3 neighbour.
+    fn tell_all_rifs(&mut self, telling: Telling) {
+        let neighbours: Vec<Via<port::Id>> = self
+            .table
+            .neighbors()
+            .filter(|n| n.inp3.is_some())
+            .map(|n| n.via)
+            .collect();
+        for via in neighbours {
+            self.tell_rifs(via, telling);
         }
     }
 
@@ -580,8 +839,14 @@ impl Router {
                 node,
                 user,
                 session,
+                routing,
             } => {
-                if self.table.best(node).is_none() {
+                let hop = self.table.hop(node);
+                let _ = routing.send(hop.map(|hop| match hop {
+                    Hop::Inp3(_) => Routing::Inp3,
+                    Hop::Netrom(_) => Routing::Netrom,
+                }));
+                if hop.is_none() {
                     info!(%node, %user, "no route for a circuit");
                     session.send_closed(session::Closed::NoRoute);
                     return;
@@ -621,14 +886,28 @@ impl Router {
                 .table
                 .destinations()
                 .flat_map(|d| {
-                    d.routes().iter().map(move |r| Destination {
+                    // An INP3 route is reported at the quality it is
+                    // worth, with no obsolescence: the interface has
+                    // no word for hops and time yet.
+                    let inp3 = d.inp3_routes().iter().filter_map(move |r| {
+                        Some(Destination {
+                            station: d.id,
+                            alias: d.alias,
+                            neighbour: r.via.id,
+                            port: r.via.port,
+                            quality: inp3_quality(r.time, r.hops)?,
+                            obsolescence: 0,
+                        })
+                    });
+                    let netrom = d.routes().iter().map(move |r| Destination {
                         station: d.id,
                         alias: d.alias,
                         neighbour: r.via.id,
                         port: r.via.port,
                         quality: r.quality,
                         obsolescence: r.obsolescence,
-                    })
+                    });
+                    inp3.chain(netrom)
                 })
                 .collect(),
             neighbours: self
@@ -685,7 +964,8 @@ impl Router {
             match indication {
                 Indication::ConnectRequest { node, user, window } => {
                     info!(circuit = %id, %node, %user, %window, dialled = ?dialled, "circuit asked for");
-                    self.offer(id, node, user, dialled.unwrap_or(self.node));
+                    let by_inp3 = matches!(self.table.hop(node), Some(Hop::Inp3(_)));
+                    self.offer(id, node, user, dialled.unwrap_or(self.node), by_inp3);
                 }
                 Indication::Connected { window } => {
                     info!(circuit = %id, %remote, %window, "circuit up");
@@ -711,12 +991,20 @@ impl Router {
 
     /// Offer a node's request to the listeners: taken, it is accepted;
     /// not, it is refused.
-    fn offer(&mut self, id: CircuitId, node: station::Id, user: station::Id, dialled: station::Id) {
+    fn offer(
+        &mut self,
+        id: CircuitId,
+        node: station::Id,
+        user: station::Id,
+        dialled: station::Id,
+        by_inp3: bool,
+    ) {
         let (attachment, session) = session::attach();
         let call = Incoming::Circuit {
             node,
             user,
             dialled,
+            by_inp3,
             session,
         };
         match self.switch.listeners().offer(call) {
@@ -829,7 +1117,7 @@ impl Router {
 
     /// A frame from this node to `node`, by the best route.
     fn send_to(&mut self, node: station::Id, frame: Frame) {
-        match self.table.best(node).map(|r| r.via) {
+        match self.table.hop(node).map(|hop| hop.via()) {
             Some(via) => self.send_via(via, Bytes::from(frame.encode())),
             None => {
                 warn!(%node, "no route; frame dropped");
@@ -838,33 +1126,44 @@ impl Router {
         }
     }
 
+    /// A link to a neighbour, placed if there is none.  Whether there
+    /// is one to send on.
+    fn open_link(&mut self, via: Via<port::Id>) -> bool {
+        let link = self.links.entry(via).or_insert_with(Link::new);
+        if link.session.is_some() {
+            return true;
+        }
+        let local = self
+            .switch
+            .mac(via.port)
+            .map(|mac| mac.local_id())
+            .and_then(|id| self.switch.identity(id, Some(via.port)));
+        let Some(local) = local else {
+            warn!(port = %via.port, "no port to reach a neighbour on");
+            return false;
+        };
+        match self.switch.call_for_netrom(via.id, local) {
+            Ok(session) => {
+                info!(neighbour = %via.id, port = %via.port, "placing a link to a neighbour");
+                link.session = Some(session.split());
+                link.up = false;
+                true
+            }
+            Err(why) => {
+                warn!(neighbour = %via.id, port = %via.port, ?why, "cannot place a link");
+                false
+            }
+        }
+    }
+
     /// A frame down the link to a neighbour, placing the link if there
     /// is none and queueing while it is not ready.
     fn send_via(&mut self, via: Via<port::Id>, bytes: Bytes) {
-        let link = self.links.entry(via).or_insert_with(Link::new);
-        if link.session.is_none() {
-            let local = self
-                .switch
-                .mac(via.port)
-                .map(|mac| mac.local_id())
-                .and_then(|id| self.switch.identity(id, Some(via.port)));
-            let Some(local) = local else {
-                warn!(port = %via.port, "no port to reach a neighbour on");
-                return;
-            };
-            match self.switch.call_for_netrom(via.id, local) {
-                Ok(session) => {
-                    info!(neighbour = %via.id, port = %via.port, "placing a link to a neighbour");
-                    link.session = Some(session.split());
-                    link.up = false;
-                }
-                Err(why) => {
-                    warn!(neighbour = %via.id, port = %via.port, ?why, "cannot place a link; frame dropped");
-                    crate::metrics::record_frame_dropped("netrom_no_link");
-                    return;
-                }
-            }
+        if !self.open_link(via) {
+            crate::metrics::record_frame_dropped("netrom_no_link");
+            return;
         }
+        let link = self.links.get_mut(&via).expect("opened");
         if link.queued.len() >= LINK_QUEUE {
             warn!(neighbour = %via.id, "link queue full; frame dropped");
             crate::metrics::record_frame_dropped("netrom_link_full");
@@ -931,6 +1230,9 @@ impl Router {
         for via in came_up {
             info!(neighbour = %via.id, port = %via.port, "link to neighbour up");
             self.flush(via);
+            if self.inp3_neighbours.contains(&via) {
+                self.start_probe(via);
+            }
         }
         for via in lost {
             self.link_lost(via);
@@ -942,6 +1244,10 @@ impl Router {
             info!(neighbour = %via.id, port = %via.port, queued = link.queued.len(), "link to neighbour gone");
         }
         self.table.link_lost(via);
+        if self.table.interlink_lost(via) {
+            self.tell_all_rifs(Telling::Negative { always: true });
+            self.table.forget_negative();
+        }
     }
 
     fn poll_nodes_heard(&mut self) {
@@ -964,6 +1270,28 @@ impl Router {
                     self.broadcast();
                     self.timers
                         .set(Timer::Broadcast, now + self.broadcast_interval);
+                }
+                Timer::Inp3Negative => {
+                    self.tell_all_rifs(Telling::New);
+                    self.tell_all_rifs(Telling::Negative { always: false });
+                    self.table.forget_negative();
+                    if let Some(inp3) = &self.inp3 {
+                        self.timers
+                            .set(Timer::Inp3Negative, now + inp3.negative_delay);
+                    }
+                }
+                Timer::Inp3Positive => {
+                    self.tell_all_rifs(Telling::Positive);
+                    if let Some(inp3) = &self.inp3 {
+                        self.timers
+                            .set(Timer::Inp3Positive, now + inp3.positive_delay);
+                    }
+                }
+                Timer::Inp3Refresh => {
+                    self.tell_all_rifs(Telling::Everything);
+                    if let Some(inp3) = &self.inp3 {
+                        self.timers.set(Timer::Inp3Refresh, now + inp3.rif_interval);
+                    }
                 }
             }
         }
@@ -1011,6 +1339,19 @@ enum Picked {
     Command,
     Circuit(CircuitId),
     Nothing,
+}
+
+/// The table's record of an INP3 neighbour: `transport` in 10 ms,
+/// and the limits it stated in its RTT message's flags.
+fn peer_of(probe: &Probe, transport: u32) -> Peer {
+    Peer {
+        transport: transport.clamp(1, 60_000) as u16,
+        max_hops: probe.neighbour().and_then(|a| a.flags.max_hops),
+        max_time: probe
+            .neighbour()
+            .and_then(|a| a.flags.max_rtt)
+            .map(|secs| TargetTime::from_duration(Duration::from_secs(u64::from(secs)))),
+    }
 }
 
 #[cfg(test)]

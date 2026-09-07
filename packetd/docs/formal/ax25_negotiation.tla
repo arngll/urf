@@ -12,7 +12,7 @@
 \* Matches protocol/src/ax25/state.rs: on_connect_request, on_ua,
 \* on_dm, on_t1_expired (AwaitingConnection), on_xid_response,
 \* on_xid_command, on_frmr, on_sabm, on_sabme, refuse_sabme,
-\* on_sabm_while_connected.
+\* on_sabm_while_connected, on_peer_sabm, settle_xid_on_traffic.
 \*
 \* The peer is unconstrained: at every step it may answer anything a
 \* peer could, or nothing, so every interleaving the code can meet is
@@ -133,6 +133,15 @@ PeerXid ==
         /\ agreed' = m
     /\ UNCHANGED <<override, state, attempt, retries, fell_back>>
 
+\* on_peer_sabm: the peer's SABM(E) while ours is out.  At the modulus
+\* we asked for it is taken with UA, and the peer's UA to ours brings
+\* the link up at that modulus (PeerUa); at another it is refused with
+\* DM.  Nothing the model tracks changes.
+PeerSabmWhileAwaiting ==
+    /\ state = "AwaitingConnection"
+    /\ Tick
+    /\ UNCHANGED <<override, state, attempt, modulus, agreed, retries, fell_back, xid_pending>>
+
 \* on_xid_command on a connected link: the peer's proposal, answered
 \* with what both agree on.  The modulus is not reopened: SABM(E)
 \* settled it, so nothing the model tracks changes, and our own XID,
@@ -141,6 +150,16 @@ PeerXidCommand ==
     /\ state = "Connected"
     /\ Tick
     /\ UNCHANGED <<override, state, attempt, modulus, agreed, retries, fell_back, xid_pending>>
+
+\* settle_xid_on_traffic: the peer's I- or S-frame while our XID is
+\* out, or T1 running out on it, says the peer runs without XID; the
+\* defaults apply at the modulus it agreed to by taking SABME, and the
+\* link is up.
+PeerTrafficWhileXidPending ==
+    /\ state = "Connected" /\ xid_pending
+    /\ Tick
+    /\ xid_pending' = FALSE
+    /\ UNCHANGED <<override, state, attempt, modulus, agreed, retries, fell_back>>
 
 \* on_frmr while our XID is out: the peer does not do XID, so default
 \* parameters apply, at the modulus it agreed to by taking SABME.
@@ -173,8 +192,9 @@ PeerCommandWhileDisconnected ==
     /\ UNCHANGED <<override, state, attempt, modulus, agreed, retries, fell_back, xid_pending>>
 
 \* on_sabm_while_connected: a reset, at the modulus the peer asks
-\* for; a SABME the link will not take brings it down instead
-\* (refuse_sabme in Connected).
+\* for, which settles an XID still out (the link is confirmed by
+\* the reset, with the defaults at that modulus); a SABME the link
+\* will not take brings it down instead (refuse_sabme in Connected).
 PeerSabmWhileConnected ==
     /\ state = "Connected"
     /\ Tick
@@ -202,7 +222,9 @@ Next ==
     \/ PeerDm
     \/ T1Expired
     \/ PeerXid
+    \/ PeerSabmWhileAwaiting
     \/ PeerXidCommand
+    \/ PeerTrafficWhileXidPending
     \/ PeerFrmrToXid
     \/ PeerSabmWhileDisconnected
     \/ PeerCommandWhileDisconnected

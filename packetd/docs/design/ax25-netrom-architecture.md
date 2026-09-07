@@ -497,6 +497,26 @@ that disagrees with it, or cannot be read, gets the defaults at it.
 Two ukza connecting to each other hang here without this: the caller
 retries XID until T1 gives up on it.
 
+A command with P set, RR or I, is an enquiry, answered at once
+(`Connected::answer_poll`) with RR, or RNR while our receiver is
+busy, as a response with F set at V(R); that is any acknowledgment
+T2 owed, so none stays owed.  Timer recovery answers the peer's
+polls the same way and takes only a *response* with F set as its
+own recovery.  Without this two nodes that lose a frame at the same
+time stay in timer recovery for good, each polling the other.
+
+Both ends calling at once: the peer's SABM(E) while ours is out is
+taken with UA at the modulus we asked for and refused with DM at
+another, and ours stays out (`AwaitingConnection::on_peer_sabm`,
+the SDL's state 2).  Our XID out and unanswered, the peer's I or S
+frame, a T1 expiry, or the peer's SABM(E) starting the link over
+settles it: the defaults apply at the modulus and the link is
+confirmed (`settle_xid_on_traffic`, `on_sabm_while_connected`).  A
+SABM(E) to a link that was up reports the reset (error F) and stops
+T1, nothing being outstanding on the new link.  Two ukza whose
+first SABME is lost meet all of this at start: one's link comes up
+by the other's retry.
+
 ##### XID Parameter Negotiation (`ax25::xid`)
 
 XID frames hold operational parameters in ISO 8885 TLV encoding:
@@ -926,7 +946,9 @@ is the way there, INP3's word before NET/ROM's, and `route` uses it.
 `interlink(via, peer, port)` makes a neighbour an INP3 one;
 `heard_rif(from, rif)` takes each RIP as a route through `from` with
 our transport time added, within `Inp3Params` (max hops, max time),
-a negative RIP taking the route away; `rifs_for(to, telling,
+a negative RIP taking every unlocked route through `from` away, the
+NET/ROM one included, since it is the neighbour's own word that it
+cannot reach the node; `rifs_for(to, telling,
 paclen)` is what to tell a neighbour, `Everything` (our node and
 applications at hops 1 and time 1, then every best route) for a new
 interlink and the periodic refresh, `New`, `Negative` and `Positive`
@@ -1270,13 +1292,47 @@ callsign to NODES under PID 0xCF.  NODES heard on such a port teach
 the table at the port's quality (its own, or the node's), normalized
 where the port says so.
 
+**INP3.**  With an `inp3` block the node does INP3 with the
+configured neighbours marked `inp3=#true`.  Each has its interlink
+measured once its link is up: an RTT request (`inp3::RttMessage`, an
+Information frame on circuit 0/0 to L3RTT with TTL 2, the 236-byte
+text LinBPQ sends) every `rtt-interval`, and `rtt-retries` more,
+`rtt-timeout` apart, before the neighbour is lost.  A neighbour's
+request makes it an INP3 neighbour at once (`Table::interlink`, as
+LinBPQ's INP3Node), at a provisional transport time of half what it
+reports measuring of us, or one tick, so that what it tells us before
+ours has measured it is taken, and is reflected with our transport
+time added; a reflection measures ours, smoothed 80/20
+(`inp3::Probe`), and the measurement, like any later change past
+LinBPQ's thresholds, moves every route through the neighbour
+(`transport_changed`).  A new interlink is told everything; the
+`negative-delay`, `positive-delay` and `rif-interval` timers tell
+each INP3 neighbour what changed, by the thresholds in `rifs_for`;
+a neighbour lost has its routes told negative at once and forgotten.
+A RIF off a link, an I-frame starting 0xFF, teaches the table
+(`heard_rif`).  `Routes` reports an INP3 route at `inp3_quality`
+with obsolescence 0; hops and time wait on a proto change of the
+owner's.  A circuit placed by an INP3 route is reported with protocol
+INP3 at both ends (`Routing::Inp3` from the router, `by_inp3` in the
+offer); an INP3 endpoint is the same circuit, whose word the route
+is the router says.  `call --protocol inp3` places one.  INP3 is
+routing, not transport, so a circuit is offered to the listeners of
+the route's own kind first and to the other kind's when none takes
+it, and what `Established` reports is the route's word, not the
+listener's: a node serving over INP3 does not refuse a caller whose
+way back it has only just heard of by NET/ROM.
+
 **Config.**  `node.alias` is the node's NET/ROM alias.  The `netrom`
 block: `quality`, `broadcast-interval`, `ttl`, `min-quality`,
 `max-destinations`, `obsolescence-init`, `window-size` (1 to 127),
 optional `paclen` (236), `n2` (5), `ack-delay` (1000 ms), and `route
-"CALL" port=N quality=Q` children for configured neighbours, which
-are locked.  A port block's `netrom { enabled; quality; normalize }`
-is the port's policy.
+"CALL" port=N quality=Q inp3=#true` children for configured
+neighbours, which are locked.  Its `inp3` block: `max-hops` (4),
+`max-rtt` (90 s), `rtt-interval` (240 s), `rtt-timeout` (60 s),
+`rtt-retries` (2), `negative-delay` (10 s), `positive-delay` (300 s)
+and `rif-interval` (3600 s), the seconds as LinBPQ counts them.  A
+port block's `netrom { enabled; quality; normalize }` is the port's
+policy.
 
 **The session interface.**  `Listen::Netrom` registers, and each
 advertisement makes the station an application of the node under

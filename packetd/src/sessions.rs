@@ -811,11 +811,16 @@ impl Sessions for Service {
                 node,
                 user,
                 dialled,
+                by_inp3,
                 session,
             } => {
-                info!(%node, %user, %dialled, "circuit taken");
+                info!(%node, %user, %dialled, by_inp3, "circuit taken");
                 (
-                    usession::Protocol::Netrom,
+                    if by_inp3 {
+                        usession::Protocol::Inp3
+                    } else {
+                        usession::Protocol::Netrom
+                    },
                     Address::Station(node),
                     Address::Station(dialled),
                     None,
@@ -887,6 +892,18 @@ impl Sessions for Service {
             Some(usession::endpoint::Endpoint::Ax25(ax25)) => ax25,
             Some(usession::endpoint::Endpoint::Netrom(netrom)) => {
                 return self.connect_netrom(netrom, requests).await;
+            }
+            // The same circuit; whose word the route is, the router says.
+            Some(usession::endpoint::Endpoint::Inp3(inp3)) => {
+                return self
+                    .connect_netrom(
+                        usession::NetromEndpoint {
+                            dst: inp3.dst,
+                            user: inp3.user,
+                        },
+                        requests,
+                    )
+                    .await;
             }
             Some(other) => {
                 return refused(
@@ -1236,8 +1253,8 @@ impl Service {
                 .ok_or_else(|| Status::invalid_argument("no user the circuit is for"))?,
             "user",
         )?;
-        let session = match router.connect(dst, user) {
-            Ok(session) => session,
+        let (session, routed) = match router.connect(dst, user) {
+            Ok(placed) => placed,
             Err(router::NoRouter) => {
                 return refused(FailureReason::Unspecified, "the router is gone");
             }
@@ -1260,25 +1277,30 @@ impl Service {
             }
         }
 
+        // Whose word the route was: the router said before it sent.
+        let protocol = match routed.await {
+            Ok(Some(router::Routing::Inp3)) => usession::Protocol::Inp3,
+            _ => usession::Protocol::Netrom,
+        };
         let circuit_id = self.next_circuit.fetch_add(1, Ordering::Relaxed);
         let established = FromEngine {
             message: Some(usession::from_engine::Message::Established(Established {
                 circuit_id,
-                protocol: usession::Protocol::Netrom as i32,
+                protocol: protocol as i32,
                 port: None,
                 remote: Some(wire_address(&Address::Station(dst))),
                 local: Some(wire_address(&Address::Station(user))),
             })),
         };
         let live = Live {
-            protocol: usession::Protocol::Netrom,
+            protocol,
             remote: Address::Station(dst),
             local: Address::Station(user),
             port: None,
             opened_unix_ms: crate::now_unix_ms(),
             inbound: false,
         };
-        info!(circuit = circuit_id, node = %dst, %user, "circuit placed");
+        info!(circuit = circuit_id, node = %dst, %user, ?protocol, "circuit placed");
 
         let pump = pump_into_link(outbound_data(requests), writer);
         let circuit = Circuit::open(Arc::clone(&self.inner), circuit_id, live, pump);
@@ -1501,6 +1523,15 @@ mod tests {
     /// An engine that does NET/ROM as `call`: its router broadcasts
     /// NODES every second, and its wire is what it sends.
     async fn netrom_engine(call: &str) -> Engine {
+        netrom_engine_with(call, vec![], None).await
+    }
+
+    /// The same, with configured neighbours and INP3 as given.
+    async fn netrom_engine_with(
+        call: &str,
+        routes: Vec<crate::config::StaticRoute>,
+        inp3: Option<crate::config::Inp3Config>,
+    ) -> Engine {
         let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
         let (wire_tx, wire) = crossbeam_channel::unbounded();
         let mut ports = Map::new();
@@ -1527,7 +1558,8 @@ mod tests {
                 paclen: 236,
                 n2: 3,
                 ack_delay: Duration::from_millis(200),
-                routes: vec![],
+                routes,
+                inp3,
             },
             ports: [(VHF, crate::config::PortNetrom::default())]
                 .into_iter()
@@ -1553,11 +1585,51 @@ mod tests {
     /// wires are taken: a frame goes to one receiver, so a receiver
     /// left behind would swallow half of them.
     fn wire_together(a: &mut Engine, b: &mut Engine) {
+        wire_together_losing(a, b, |_, _| false);
+    }
+
+    /// The same, but a frame `lose(nth, frame)` says is lost on the
+    /// way from A to B (`nth` counts A's frames from zero).
+    fn wire_together_losing(
+        a: &mut Engine,
+        b: &mut Engine,
+        lose: impl Fn(usize, &protocol::ax25::Frame) -> bool + Send + 'static,
+    ) {
         let a_wire = std::mem::replace(&mut a.wire, crossbeam_channel::never());
         let b_wire = std::mem::replace(&mut b.wire, crossbeam_channel::never());
-        for (from, to) in [(a_wire, b.switch.clone()), (b_wire, a.switch.clone())] {
+        let to_b = b.switch.clone();
+        std::thread::spawn(move || {
+            for (nth, bytes) in a_wire.into_iter().enumerate() {
+                // Read at v2.2, which is what two engines agree on.
+                let parsed = protocol::ax25::Addressed::parse(&bytes)
+                    .ok()
+                    .and_then(|a| a.into_frame(Modulus::Mod128).ok());
+                if let Some(frame) = parsed {
+                    let lost = lose(nth, &frame);
+                    tracing::debug!(
+                        src = %frame.src_id(), dst = %frame.dst_id(), control = ?frame.control(),
+                        pid = ?frame.pid(), len = frame.info().len(), lost, "wire"
+                    );
+                    if lost {
+                        continue;
+                    }
+                }
+                to_b.route_frame(VHF, &bytes);
+            }
+        });
+        {
+            let (from, to) = (b_wire, a.switch.clone());
             std::thread::spawn(move || {
                 for bytes in from {
+                    let parsed = protocol::ax25::Addressed::parse(&bytes)
+                        .ok()
+                        .and_then(|a| a.into_frame(Modulus::Mod128).ok());
+                    if let Some(frame) = parsed {
+                        tracing::debug!(
+                            src = %frame.src_id(), dst = %frame.dst_id(), control = ?frame.control(),
+                            pid = ?frame.pid(), len = frame.info().len(), "wire"
+                        );
+                    }
                     to.route_frame(VHF, &bytes);
                 }
             });
@@ -2695,6 +2767,103 @@ mod tests {
             panic!("expected Close on A, got {:?}", last.message);
         };
         assert_eq!(close.reason, usession::CloseReason::Normal as i32);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn two_nodes_configured_as_each_others_inp3_neighbour_measure_their_interlink() {
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .with_test_writer()
+            .try_init();
+        let inp3 = crate::config::Inp3Config {
+            rtt_interval: Duration::from_secs(2),
+            rtt_timeout: Duration::from_secs(2),
+            rtt_retries: 1,
+            negative_delay: Duration::from_secs(2),
+            ..crate::config::Inp3Config::default()
+        };
+        let route = |to: &str| crate::config::StaticRoute {
+            neighbor: id(to),
+            port: VHF,
+            quality: Quality::new(200).unwrap(),
+            inp3: true,
+        };
+        // Both place a link to the other at once: the calls collide.
+        let mut a = netrom_engine_with("N7LEM", vec![route("VK2DOT")], Some(inp3.clone())).await;
+        let mut b = netrom_engine_with("VK2DOT", vec![route("N7LEM")], Some(inp3)).await;
+        wire_together(&mut a, &mut b);
+        let mut on_a = client(&a).await;
+
+        // A's table gains an INP3 route to VK2DOT: one hop, reported at
+        // 254 less the hop, and the NET/ROM one of the configured route.
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let routes = on_a.routes(RoutesRequest {}).await.unwrap().into_inner();
+            let to_b: Vec<u32> = routes
+                .destinations
+                .iter()
+                .filter(|d| d.station == Some(wire_station(&id("VK2DOT"))))
+                .map(|d| d.quality)
+                .collect();
+            if to_b.contains(&253) {
+                assert!(to_b.contains(&200), "the configured NET/ROM route stands");
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "A never measured its interlink to B: {routes:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    /// A's first SABME goes on air before B is listening: B's own
+    /// SABME is answered, A retries into B's connected link, and the
+    /// reset must still bring both up, as on the ether at start.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn two_inp3_neighbours_come_up_when_the_first_sabme_is_lost() {
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .with_test_writer()
+            .try_init();
+        let inp3 = crate::config::Inp3Config {
+            rtt_interval: Duration::from_secs(2),
+            rtt_timeout: Duration::from_secs(2),
+            rtt_retries: 1,
+            negative_delay: Duration::from_secs(2),
+            ..crate::config::Inp3Config::default()
+        };
+        let route = |to: &str| crate::config::StaticRoute {
+            neighbor: id(to),
+            port: VHF,
+            quality: Quality::new(200).unwrap(),
+            inp3: true,
+        };
+        let mut a = netrom_engine_with("N7LEM", vec![route("VK2DOT")], Some(inp3.clone())).await;
+        let mut b = netrom_engine_with("VK2DOT", vec![route("N7LEM")], Some(inp3)).await;
+        wire_together_losing(&mut a, &mut b, |nth, _| nth == 0);
+        let mut on_a = client(&a).await;
+        let mut on_b = client(&b).await;
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let a_sees = on_a.routes(RoutesRequest {}).await.unwrap().into_inner();
+            let b_sees = on_b.routes(RoutesRequest {}).await.unwrap().into_inner();
+            let measured = |routes: &RoutesReply, who: &str| {
+                routes
+                    .destinations
+                    .iter()
+                    .any(|d| d.station == Some(wire_station(&id(who))) && d.quality == 253)
+            };
+            if measured(&a_sees, "VK2DOT") && measured(&b_sees, "N7LEM") {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the interlink never came up both ways: A {a_sees:?}\nB {b_sees:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

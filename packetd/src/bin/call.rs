@@ -18,7 +18,8 @@ use tokio_stream::StreamExt;
 
 use usession::sessions_client::SessionsClient;
 use usession::{
-    Ax25Endpoint, Endpoint, NetromEndpoint, Outbound, Station, endpoint, from_engine, outbound,
+    Ax25Endpoint, Endpoint, Inp3Endpoint, NetromEndpoint, Outbound, Station, endpoint, from_engine,
+    outbound,
 };
 
 /// What the call is placed over.
@@ -28,6 +29,8 @@ enum Protocol {
     Ax25,
     /// A NET/ROM circuit to a node the network knows a route to.
     Netrom,
+    /// The same circuit, asked for by INP3's word.
+    Inp3,
 }
 
 #[derive(Parser)]
@@ -97,6 +100,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             dst: Some(station(&args.station)?),
             user: Some(station(&args.from)?),
         }),
+        Protocol::Inp3 => endpoint::Endpoint::Inp3(Inp3Endpoint {
+            dst: Some(station(&args.station)?),
+            user: Some(station(&args.from)?),
+        }),
     };
     to_engine
         .send(Outbound {
@@ -115,8 +122,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     match circuit.message().await? {
         Some(msg) => match msg.message {
             Some(from_engine::Message::Established(e)) => {
+                let protocol = usession::Protocol::try_from(e.protocol).map_or_else(
+                    |_| format!("protocol {}", e.protocol),
+                    |p| p.as_str_name().to_owned(),
+                );
                 eprintln!(
-                    "connected to {} on circuit {} (port {:?})",
+                    "connected to {} on circuit {} (port {:?}) over {protocol}",
                     args.station, e.circuit_id, e.port
                 );
             }

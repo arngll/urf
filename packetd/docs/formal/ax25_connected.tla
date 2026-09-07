@@ -290,6 +290,25 @@ PeerSendsRnr ==
                     decompress_buf, compression_resets, peer_in_batch,
                     delivered>>
 
+\* Peer polls: an RR or I command with P=1.  Answered at once with
+\* an RR (or RNR) response, F=1, at V(R): the outbox RR slot is
+\* filled and any owed acknowledgment is discharged with it.  The
+\* enquiry is answered in TimerRecovery too, without ending our own
+\* recovery: only a *response* with F=1 does that (FinalResponse).
+PeerPolls ==
+    /\ link_state \in {"Connected", "TimerRecovery"}
+    /\ total_events < MaxFrames
+    /\ outbox_rr' = 1
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_other,
+                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    window_size, flow_state, reject_exception,
+                    link_state, retry_count,
+                    peer_vs, peer_va,
+                    decompress_buf, compression_resets, peer_in_batch,
+                    delivered>>
+
 \* Peer sends I-frame with piggybacked N(R).
 \* Non-deterministic PID: the peer may send any PID type.
 \* peer_in_batch tracks well-behaved batch state for invariant checking.
@@ -748,6 +767,7 @@ Next ==
     \/ SendData
     \/ PeerAcks
     \/ PeerSendsRnr
+    \/ PeerPolls
     \/ PeerSendsIFrame
     \/ PeerLosesFrame
     \/ SessionConsumes

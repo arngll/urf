@@ -410,15 +410,22 @@ impl Handle {
             .collect()
     }
 
-    /// `id` as one of this station's addresses, on the port that
-    /// answers to it, or on `named` if that is the port.  `None` when
-    /// no port answers to `id`, or `named` is not the one that does.
+    /// `id` as one of this station's addresses: on `named`, when that
+    /// port answers to it, or else on the port that does.  `None` when
+    /// no port answers to `id`, or `named` does not.  Ports may share a
+    /// callsign, so a named port is asked itself.
     pub(crate) fn identity(&self, id: station::Id, named: Option<port::Id>) -> Option<Identity> {
-        let port = self.id_to_port.get(&id).copied()?;
-        match named {
-            Some(n) if n != port => None,
-            _ => Some(Identity { id, port }),
-        }
+        let port = match named {
+            Some(n) => {
+                let mac = self.ports.get(&n)?;
+                if !answers_to(mac, &id) {
+                    return None;
+                }
+                n
+            }
+            None => self.id_to_port.get(&id).copied()?,
+        };
+        Some(Identity { id, port })
     }
 
     /// Number of active links in the routing table.
@@ -507,7 +514,13 @@ impl Handle {
         }
 
         let path_done = frame.path_complete();
-        let dst_port = self.id_to_port.get(frame.dst_id()).copied();
+        // For us on the port that heard it, when that port answers to
+        // the address: ports may share a callsign, and a link is on
+        // the port its frames come in on.  Else on whichever port does.
+        let dst_port = match self.ports.get(&port_id) {
+            Some(hearing) if answers_to(hearing, frame.dst_id()) => Some(port_id),
+            _ => self.id_to_port.get(frame.dst_id()).copied(),
+        };
         let for_us = dst_port.is_some() && path_done;
 
         // A UI frame is a datagram, whoever it is for: what is heard
@@ -908,6 +921,12 @@ struct MgmtHandle {
     taps: Taps,
     datagrams: crate::datagram::Subscribers,
     monitor: crate::monitor::Subscribers,
+}
+
+/// Whether a port answers to `id`: its own callsign, or one it
+/// digipeats as.
+fn answers_to(mac: &port::Mac, id: &station::Id) -> bool {
+    mac.local_id() == *id || mac.digipeat_ids().contains(id)
 }
 
 impl MgmtHandle {
@@ -2216,6 +2235,56 @@ mod tests {
         assert!(matches!(attach_rx.try_recv(), Ok(Served::Session(_))));
         assert!(matches!(attach_rx.try_recv(), Ok(Served::Router(_))));
         drop(first);
+    }
+
+    #[test]
+    fn two_ports_sharing_a_callsign_each_answer_to_it_and_a_call_arrives_on_the_port_that_heard_it()
+    {
+        let (handle, mgmt_rx, port_rxs) = test_handle(&["NJ7P", "NJ7P"]);
+        let one = port::num(1);
+        let two = port::num(2);
+        // Either port is an identity for the callsign when named; unnamed,
+        // one of them is.
+        assert_eq!(
+            handle
+                .identity(test_id("NJ7P"), Some(one))
+                .map(|i| i.port()),
+            Some(one)
+        );
+        assert_eq!(
+            handle
+                .identity(test_id("NJ7P"), Some(two))
+                .map(|i| i.port()),
+            Some(two)
+        );
+        assert!(handle.identity(test_id("NJ7P"), None).is_some());
+        assert!(handle.identity(test_id("W1AW"), Some(one)).is_none());
+
+        // A SABM heard on port two builds the link on port two.
+        let (_listener, _calls) = handle.listeners().register(
+            crate::listener::Kind::Ax25,
+            crate::listener::Address::Station(test_id("NJ7P")),
+            crate::listener::Ports::Every,
+            std::num::NonZeroUsize::new(4).unwrap(),
+        );
+        let sabm = Frame::command_u(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            protocol::ax25::frame::UnnumberedKind::Sabm,
+            protocol::ax25::Poll::Poll,
+        );
+        handle.route_frame(two, &sabm.encode());
+        match mgmt_rx.try_recv().expect("a NewLink") {
+            Command::NewLink { port, key, .. } => {
+                assert_eq!(port, two);
+                assert_eq!(key, (test_id("N7LEM"), test_id("NJ7P")));
+            }
+            other => panic!("expected NewLink, got {other:?}"),
+        }
+        assert!(
+            port_rxs[&one].try_recv().is_err(),
+            "port one has nothing to say"
+        );
     }
 
     #[test]

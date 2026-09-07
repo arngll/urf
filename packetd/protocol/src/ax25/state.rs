@@ -10,7 +10,10 @@ use std::fmt;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use super::{ControlField, Final, Frame, Modulus, Poll, Seq, SupervisoryKind, UnnumberedKind};
+use super::{
+    CommandResponse, ControlField, Final, Frame, Modulus, Poll, Seq, SupervisoryKind,
+    UnnumberedKind,
+};
 use crate::station;
 use bytes::Bytes;
 
@@ -816,6 +819,46 @@ impl Connected {
         }
         self.acknowledge_up_to(w, nr);
 
+        let out = self.on_s_kind(ctx, w, kind, nr);
+        if is_poll(frame) {
+            // An enquiry: answered at once with F set, whatever else
+            // the frame did.
+            self.answer_poll(ctx, w);
+            return Effects {
+                transmit: Transmit::Ready,
+                ..out
+            };
+        }
+        out
+    }
+
+    /// The enquiry response: RR, or RNR while we are busy, as a
+    /// response with F set at V(R).  It says what any owed
+    /// acknowledgment would have, so none is owed.
+    fn answer_poll(&mut self, ctx: &LinkContext, w: &mut Windows) {
+        let kind = if self.flow.rx_busy() {
+            SupervisoryKind::Rnr
+        } else {
+            SupervisoryKind::Rr
+        };
+        self.ack_pending = false;
+        w.tx.push(Frame::response_s(
+            ctx.remote_id,
+            ctx.local_id,
+            kind,
+            w.rx.low(),
+            Final::Final,
+        ));
+    }
+
+    /// What an S-frame's kind does once its N(R) is taken.
+    fn on_s_kind(
+        &mut self,
+        ctx: &LinkContext,
+        w: &mut Windows,
+        kind: SupervisoryKind,
+        nr: Seq,
+    ) -> Effects {
         match kind {
             SupervisoryKind::Rr => {
                 self.exit_tx_busy();
@@ -858,6 +901,20 @@ impl Connected {
     /// appropriate protocol response.  Data delivery is NOT through
     /// `Effects` — the session pulls via `recv_window.take_next()`.
     pub fn on_i_frame(&mut self, ctx: &LinkContext, w: &mut Windows, frame: &Frame) -> Effects {
+        let out = self.on_i_content(ctx, w, frame);
+        if is_poll(frame) {
+            self.answer_poll(ctx, w);
+            return Effects {
+                transmit: Transmit::Ready,
+                ..out
+            };
+        }
+        out
+    }
+
+    /// What an I-frame's numbers and text do, before any enquiry it
+    /// makes is answered.
+    fn on_i_content(&mut self, ctx: &LinkContext, w: &mut Windows, frame: &Frame) -> Effects {
         // Extract sequence numbers from the I-frame control field.
         let (ns, nr) = match frame.control {
             ControlField::I { ns, nr, .. } => (ns, nr),
@@ -1075,7 +1132,11 @@ impl Connected {
         (Disconnected, effects)
     }
 
-    /// SABM(E) received while connected — link reset (error F).
+    /// SABM(E) received while connected: the peer starts the link over
+    /// at the modulus it asks for.  A link that was up reports the
+    /// reset (error F).  One whose XID was still out had nothing yet
+    /// to lose and is confirmed by it instead, with the defaults at
+    /// that modulus, as when the peer's traffic settles the XID.
     pub fn on_sabm_while_connected(
         self,
         ctx: &mut LinkContext,
@@ -1088,15 +1149,24 @@ impl Connected {
             } => Modulus::Mod128,
             _ => Modulus::Mod8,
         };
-        ctx.params.modulus = modulus;
+        let indication = if self.xid_pending {
+            ctx.params = NegotiatedParams::defaults_at(modulus);
+            Indication::ConnectConfirm
+        } else {
+            ctx.params.modulus = modulus;
+            Indication::Error { code: ErrorCode::F }
+        };
         let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
         let (connected, mut windows) =
             Connected::initial(modulus, RejectMode::Rej, ctx.params.window_size);
         windows.tx.push(ua);
         let effects = Effects {
             transmit: Transmit::Ready,
-            timers: Timers::One(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout)),
-            indication: Some(Indication::Error { code: ErrorCode::F }),
+            timers: Timers::Two(
+                TimerControl::Stop(TimerId::T1),
+                TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
+            ),
+            indication: Some(indication),
         };
         (connected, windows, effects)
     }
@@ -1162,6 +1232,20 @@ impl Connected {
             transmit: Transmit::Send(answer),
             ..Effects::EMPTY
         }
+    }
+
+    /// Our XID is out and the peer's ordinary traffic arrives, or T1
+    /// runs out: the peer is up and running without XID, so the
+    /// defaults apply at this modulus and the link is up, as LinBPQ
+    /// takes it.  Whether an XID was pending.
+    pub fn settle_xid_on_traffic(&mut self, ctx: &mut LinkContext, w: &mut Windows) -> bool {
+        if !self.xid_pending {
+            return false;
+        }
+        self.xid_pending = false;
+        ctx.params = NegotiatedParams::defaults_at(ctx.params.modulus);
+        self.apply_negotiated_params(w, &ctx.params);
+        true
     }
 
     /// FRMR received — peer doesn't understand our frame (e.g., XID).
@@ -1417,6 +1501,11 @@ fn command_u(ctx: &LinkContext, kind: UnnumberedKind) -> Frame {
 }
 
 /// Build a response U-frame with F copied from incoming frame's P bit.
+/// A command with P set: an enquiry, to be answered with F set.
+fn is_poll(frame: &Frame) -> bool {
+    frame.command_response() == CommandResponse::Command && frame.poll_final()
+}
+
 fn response_u_echoing(ctx: &LinkContext, kind: UnnumberedKind, frame: &Frame) -> Frame {
     Frame::response_u(
         ctx.remote_id,
@@ -1548,6 +1637,23 @@ fn accept_connection(
 // ---------------------------------------------------------------------------
 
 impl AwaitingConnection {
+    /// The peer's SABM(E) while ours is out: both called at once.  At
+    /// the modulus we asked for it is taken with UA, and the peer's UA
+    /// to ours completes the link at that modulus for both; at another
+    /// it is refused with DM, so the peer falls back or gives up and
+    /// its next request is answered from Disconnected.  Ours stays out.
+    pub fn on_peer_sabm(&self, ctx: &LinkContext, frame: &Frame, asked: Modulus) -> Effects {
+        let answer = if asked == self.modulus {
+            UnnumberedKind::Ua
+        } else {
+            UnnumberedKind::Dm
+        };
+        Effects {
+            transmit: Transmit::Send(response_u_echoing(ctx, answer, frame)),
+            ..Effects::EMPTY
+        }
+    }
+
     /// UA received — connection established.
     ///
     /// For v2.2 (Mod128): sends XID command to negotiate parameters and
@@ -1772,6 +1878,85 @@ mod tests {
 
     fn t2_restart(ctx: &LinkContext) -> Timers {
         Timers::One(TimerControl::Restart(TimerId::T2, ctx.params.resp_delay))
+    }
+
+    // --- The peer's enquiry ---
+
+    fn poll(ctx: &LinkContext, nr: u8) -> Frame {
+        Frame::command_s(
+            ctx.local_id,
+            ctx.remote_id,
+            SupervisoryKind::Rr,
+            Seq::new(nr, Modulus::Mod8).unwrap(),
+            Poll::Poll,
+        )
+    }
+
+    fn final_response(ctx: &LinkContext, kind: SupervisoryKind, nr: u8) -> Frame {
+        Frame::response_s(
+            ctx.remote_id,
+            ctx.local_id,
+            kind,
+            Seq::new(nr, Modulus::Mod8).unwrap(),
+            Final::Final,
+        )
+    }
+
+    #[test]
+    fn a_poll_is_answered_at_once_with_rr_final_at_vr() {
+        let ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+        conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 0, b"a"));
+        conn.take_rx_data(&ctx, &mut w).expect("a");
+        assert!(conn.ack_pending);
+
+        let effects = conn.on_s_frame(&ctx, &mut w, &poll(&ctx, 0));
+        assert_eq!(effects.transmit, Transmit::Ready);
+        assert_eq!(
+            conn.take_frames(&mut w),
+            vec![final_response(&ctx, SupervisoryKind::Rr, 1)]
+        );
+        assert!(
+            !conn.ack_pending,
+            "the answer is the acknowledgment T2 owed"
+        );
+        assert_eq!(conn.on_t2_expired(&ctx, &mut w), Effects::EMPTY);
+    }
+
+    #[test]
+    fn a_poll_while_our_receiver_is_busy_is_answered_with_rnr_final() {
+        let ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+        conn.flow = conn.flow.set_rx_busy();
+
+        let effects = conn.on_s_frame(&ctx, &mut w, &poll(&ctx, 0));
+        assert_eq!(effects.transmit, Transmit::Ready);
+        assert_eq!(
+            conn.take_frames(&mut w),
+            vec![final_response(&ctx, SupervisoryKind::Rnr, 0)]
+        );
+    }
+
+    #[test]
+    fn an_i_frame_with_p_set_is_answered_at_once() {
+        let ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+        let mut frame = inbound_i_frame(0, 0, b"a");
+        frame.control = ControlField::I {
+            ns: Seq::new(0, Modulus::Mod8).unwrap(),
+            nr: Seq::new(0, Modulus::Mod8).unwrap(),
+            poll: Poll::Poll,
+        };
+
+        let effects = conn.on_s_frame(&ctx, &mut w, &frame);
+        assert_eq!(effects, Effects::EMPTY, "an I-frame is not an S-frame");
+        let effects = conn.on_i_frame(&ctx, &mut w, &frame);
+        assert_eq!(effects.transmit, Transmit::Ready);
+        // The frame is in the window, not yet taken, so V(R) is still 0.
+        assert_eq!(
+            conn.take_frames(&mut w),
+            vec![final_response(&ctx, SupervisoryKind::Rr, 0)]
+        );
     }
 
     #[test]
@@ -3779,10 +3964,53 @@ mod tests {
             }
         );
 
-        // Error F indication.
+        // Error F indication; nothing is outstanding, so T1 stops.
         assert_eq!(
             effects.indication,
             Some(Indication::Error { code: ErrorCode::F })
+        );
+        assert_eq!(
+            effects.timers,
+            Timers::Two(
+                TimerControl::Stop(TimerId::T1),
+                TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
+            )
+        );
+    }
+
+    #[test]
+    fn a_reset_while_our_xid_is_out_confirms_the_link_with_defaults() {
+        let mut ctx = test_ctx();
+        ctx.params.modulus = Modulus::Mod128;
+        let (mut conn, _w) = Connected::initial(
+            Modulus::Mod128,
+            RejectMode::Rej,
+            WindowSize::new(4, Modulus::Mod128).unwrap(),
+        );
+        conn.xid_pending = true;
+
+        let (reset, mut new_w, effects) =
+            conn.on_sabm_while_connected(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabme, true));
+
+        assert!(!reset.xid_pending);
+        assert_eq!(ctx.params, NegotiatedParams::defaults_at(Modulus::Mod128));
+        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
+        assert_eq!(effects.transmit, Transmit::Ready);
+        assert_eq!(
+            effects.timers,
+            Timers::Two(
+                TimerControl::Stop(TimerId::T1),
+                TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
+            )
+        );
+        let frames = new_w.tx.take_frames();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(
+            frames[0].control,
+            ControlField::U {
+                kind: UnnumberedKind::Ua,
+                poll_final: PollFinal::Final(Final::Final),
+            }
         );
     }
 
@@ -4010,6 +4238,91 @@ mod tests {
     }
 
     // --- XID integration ---
+
+    #[test]
+    fn traffic_before_the_xid_answer_settles_the_link_with_defaults() {
+        let mut ctx = LinkContext::new(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            NegotiatedParams::from_config(
+                WindowSize::new(2, Modulus::Mod128).unwrap(),
+                128,
+                Duration::from_millis(3000),
+                Duration::from_millis(500),
+                Duration::from_secs(180),
+                10,
+            ),
+            std::num::NonZeroU32::new(1200).unwrap(),
+        );
+        ctx.params.modulus = Modulus::Mod128;
+        let (mut conn, mut w) = Connected::initial(
+            Modulus::Mod128,
+            RejectMode::Rej,
+            WindowSize::new(2, Modulus::Mod128).unwrap(),
+        );
+        assert!(
+            !conn.settle_xid_on_traffic(&mut ctx, &mut w),
+            "nothing pending"
+        );
+        conn.xid_pending = true;
+        assert!(conn.settle_xid_on_traffic(&mut ctx, &mut w));
+        assert!(!conn.xid_pending);
+        assert_eq!(ctx.params, NegotiatedParams::defaults_at(Modulus::Mod128));
+        assert!(
+            !conn.settle_xid_on_traffic(&mut ctx, &mut w),
+            "settled once"
+        );
+    }
+
+    #[test]
+    fn a_peers_sabm_while_ours_is_out_is_taken_at_our_modulus_and_refused_at_another() {
+        let ctx = LinkContext::new(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            NegotiatedParams::defaults_at(Modulus::Mod128),
+            std::num::NonZeroU32::new(1200).unwrap(),
+        );
+        let awaiting = AwaitingConnection {
+            modulus: Modulus::Mod128,
+            retry_count: 0,
+        };
+        let sabme = Frame::command_u(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            UnnumberedKind::Sabme,
+            Poll::Poll,
+        );
+        let Transmit::Send(answer) = awaiting
+            .on_peer_sabm(&ctx, &sabme, Modulus::Mod128)
+            .transmit
+        else {
+            panic!("an answer");
+        };
+        assert_eq!(
+            answer.control,
+            ControlField::U {
+                kind: UnnumberedKind::Ua,
+                poll_final: PollFinal::Final(Final::Final),
+            }
+        );
+        let sabm = Frame::command_u(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            UnnumberedKind::Sabm,
+            Poll::Poll,
+        );
+        let Transmit::Send(answer) = awaiting.on_peer_sabm(&ctx, &sabm, Modulus::Mod8).transmit
+        else {
+            panic!("an answer");
+        };
+        assert_eq!(
+            answer.control,
+            ControlField::U {
+                kind: UnnumberedKind::Dm,
+                poll_final: PollFinal::Final(Final::Final),
+            }
+        );
+    }
 
     #[test]
     fn an_xid_command_is_answered_with_what_both_agree_on() {

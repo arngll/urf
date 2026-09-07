@@ -13,9 +13,9 @@ use bytes::Bytes;
 use super::state::{
     AwaitingConnection, AwaitingConnectionDmResult, AwaitingConnectionT1Result, AwaitingRelease,
     AwaitingReleaseT1Result, Connected, Disconnected, Effects, Indication, LinkContext,
-    TimerRecovery, TimerRecoveryT1Result, Windows,
+    TimerControl, TimerId, TimerRecovery, TimerRecoveryT1Result, Timers, Windows,
 };
-use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
+use super::{CommandResponse, ControlField, Frame, Modulus, SupervisoryKind, UnnumberedKind};
 
 /// Runtime state of an AX.25 data link.
 pub enum Link {
@@ -164,6 +164,19 @@ impl Link {
                     *w = new_w;
                     (Link::Connected(next), out)
                 }
+                // Both called at once.
+                ControlField::U {
+                    kind: kind @ (UnnumberedKind::Sabm | UnnumberedKind::Sabme),
+                    ..
+                } => {
+                    let asked = if kind == UnnumberedKind::Sabme {
+                        Modulus::Mod128
+                    } else {
+                        Modulus::Mod8
+                    };
+                    let out = s.on_peer_sabm(ctx, &frame, asked);
+                    (Link::AwaitingConnection(s), out)
+                }
                 ControlField::U {
                     kind: UnnumberedKind::Dm,
                     ..
@@ -210,15 +223,24 @@ impl Link {
             // --- Connected ---
             (Link::Connected(mut s), Event::FrameReceived(frame)) => {
                 match frame.control {
+                    // The peer's I- or S-frame while our XID is out
+                    // says it runs without XID: the link is up with
+                    // the defaults, and the frame is taken as usual.
                     ControlField::I { .. } => {
+                        let settled = s.settle_xid_on_traffic(ctx, w);
                         let out = s.on_i_frame(ctx, w, &frame);
-                        (Link::Connected(s), out)
+                        (
+                            Link::Connected(s),
+                            if settled { up_by_traffic(out) } else { out },
+                        )
                     }
-                    ControlField::S { kind, .. } => {
+                    ControlField::S { .. } => {
+                        let settled = s.settle_xid_on_traffic(ctx, w);
                         let out = s.on_s_frame(ctx, w, &frame);
-                        // RNR/RR with P=1 could trigger timer recovery in the future.
-                        _ = kind;
-                        (Link::Connected(s), out)
+                        (
+                            Link::Connected(s),
+                            if settled { up_by_traffic(out) } else { out },
+                        )
                     }
                     ControlField::U {
                         kind: UnnumberedKind::Disc,
@@ -281,6 +303,19 @@ impl Link {
                 let (next, out) = s.on_disconnect_request(ctx);
                 (Link::AwaitingRelease(next), out)
             }
+            // T1 with our XID out: the peer took SABME but says nothing
+            // to XID, so the defaults apply and the link is up.  T1 is
+            // otherwise an unanswered I-frame or poll: recovery.
+            (Link::Connected(mut s), Event::T1Expired) if s.xid_pending => {
+                s.settle_xid_on_traffic(ctx, w);
+                (
+                    Link::Connected(s),
+                    Effects {
+                        indication: Some(Indication::ConnectConfirm),
+                        ..Effects::EMPTY
+                    },
+                )
+            }
             (Link::Connected(s), Event::T1Expired) => {
                 let tr = TimerRecovery { inner: s };
                 handle_timer_recovery_t1(tr, ctx, w)
@@ -301,13 +336,17 @@ impl Link {
                         let out = tr.on_i_frame(ctx, w, &frame);
                         (Link::TimerRecovery(tr), out)
                     }
-                    ControlField::S { poll_final, .. } if poll_final.is_set() => {
+                    ControlField::S { poll_final, .. }
+                        if poll_final.is_set()
+                            && frame.command_response() == CommandResponse::Response =>
+                    {
                         // F=1 response — recovery complete.
                         let (connected, out) = tr.on_final_response(ctx, w, &frame);
                         (Link::Connected(connected), out)
                     }
                     ControlField::S { .. } => {
-                        // S-frame without F=1 during recovery — process ack.
+                        // Any other S-frame during recovery: process the
+                        // ack, and answer it if it is the peer's enquiry.
                         let out = tr.inner.on_s_frame(ctx, w, &frame);
                         (Link::TimerRecovery(tr), out)
                     }
@@ -325,6 +364,27 @@ impl Link {
                         let (next, out) = tr.inner.refuse_connection(ctx, &frame);
                         (Link::Disconnected(next), out)
                     }
+                    // A reset while recovering is a reset.
+                    ControlField::U {
+                        kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme,
+                        ..
+                    } => {
+                        let (next, new_w, out) = tr.inner.on_sabm_while_connected(ctx, &frame);
+                        *w = new_w;
+                        (Link::Connected(next), out)
+                    }
+                    // XID is answered while recovering as when connected.
+                    ControlField::U {
+                        kind: UnnumberedKind::Xid,
+                        ..
+                    } => {
+                        let out = if frame.dst.c_or_h && !frame.src.c_or_h {
+                            tr.inner.on_xid_command(ctx, w, &frame)
+                        } else {
+                            tr.inner.on_xid_response(ctx, w, &frame)
+                        };
+                        (Link::TimerRecovery(tr), out)
+                    }
                     _ => (Link::TimerRecovery(tr), Effects::EMPTY),
                 }
             }
@@ -334,6 +394,19 @@ impl Link {
             (state, _) => (state, Effects::EMPTY),
         }
     }
+}
+
+/// The effects of a frame that also settled a pending XID: the link
+/// is up, and the T1 that waited on the XID is stopped unless the frame
+/// itself set timers enough to need both slots.
+fn up_by_traffic(mut out: Effects) -> Effects {
+    out.indication = out.indication.or(Some(Indication::ConnectConfirm));
+    out.timers = match out.timers {
+        Timers::None => Timers::One(TimerControl::Stop(TimerId::T1)),
+        Timers::One(t) => Timers::Two(TimerControl::Stop(TimerId::T1), t),
+        two => two,
+    };
+    out
 }
 
 fn handle_timer_recovery_t1(tr: TimerRecovery, ctx: &LinkContext, w: &Windows) -> (Link, Effects) {
@@ -400,6 +473,72 @@ mod tests {
 
     fn disc_command() -> Frame {
         inbound_command(UnnumberedKind::Disc)
+    }
+
+    /// A peer that answers our SABME but not our XID, and says nothing
+    /// at all: T1 brings the link up with the defaults, and does not
+    /// start recovery.
+    #[test]
+    fn t1_while_our_xid_is_out_brings_the_link_up_with_defaults() {
+        let mut ctx = test_ctx();
+        let mut w = ctx.params.windows();
+        let link = Link::Disconnected(Disconnected);
+        let (link, _) = link.handle(&mut ctx, Event::ConnectRequest, &mut w);
+        let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()), &mut w);
+        assert!(matches!(link, Link::Connected(ref c) if c.xid_pending));
+        let (link, effects) = link.handle(&mut ctx, Event::T1Expired, &mut w);
+        assert!(matches!(link, Link::Connected(ref c) if !c.xid_pending));
+        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
+        assert_eq!(
+            effects.transmit,
+            Transmit::None,
+            "no poll: nothing was outstanding"
+        );
+        assert_eq!(ctx.params.modulus, Modulus::Mod128);
+    }
+
+    /// A peer that answers our SABME but not our XID, and polls: the
+    /// link comes up with the defaults on its poll, which is answered.
+    #[test]
+    fn a_poll_while_our_xid_is_out_brings_the_link_up_with_defaults() {
+        let mut ctx = test_ctx();
+        let mut w = ctx.params.windows();
+        let link = Link::Disconnected(Disconnected);
+        let (link, _) = link.handle(&mut ctx, Event::ConnectRequest, &mut w);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()), &mut w);
+        assert!(matches!(link, Link::Connected(ref c) if c.xid_pending));
+        assert_ne!(effects.indication, Some(Indication::ConnectConfirm));
+
+        let poll = Frame::command_s(
+            local_id(),
+            remote_id(),
+            SupervisoryKind::Rr,
+            super::super::frame::Seq::zero(Modulus::Mod128),
+            super::super::Poll::Poll,
+        );
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll), &mut w);
+        assert!(matches!(link, Link::Connected(ref c) if !c.xid_pending));
+        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
+        assert_eq!(ctx.params.modulus, Modulus::Mod128);
+        // The answer goes by the transmit window.
+        assert_eq!(effects.transmit, Transmit::Ready);
+        let frames = link.take_frames(&mut w);
+        assert!(
+            frames.iter().any(|f| matches!(
+                f.control,
+                ControlField::S {
+                    kind: SupervisoryKind::Rr,
+                    poll_final: PollFinal::Final(Final::Final),
+                    ..
+                }
+            )),
+            "the poll is answered: {frames:?}"
+        );
+        assert!(matches!(
+            effects.timers,
+            Timers::One(TimerControl::Stop(TimerId::T1))
+                | Timers::Two(TimerControl::Stop(TimerId::T1), _)
+        ));
     }
 
     /// Full connection lifecycle: connect → data → disconnect.
@@ -1478,6 +1617,31 @@ mod tests {
         assert!(matches!(link, Link::TimerRecovery(_)));
         // No error.
         assert_eq!(effects.indication, None);
+    }
+
+    #[test]
+    fn timer_recovery_answers_the_peers_poll_without_ending_its_own() {
+        let mut ctx = test_ctx();
+        let (link, mut w) = timer_recovery_link(&mut ctx);
+        w.tx.take_frames();
+
+        let mut poll = rr_command();
+        poll.control = ControlField::S {
+            kind: super::super::SupervisoryKind::Rr,
+            nr: super::super::Seq::zero(super::super::Modulus::Mod8),
+            poll_final: super::super::PollFinal::Poll(Poll::Poll),
+        };
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll), &mut w);
+        assert!(matches!(link, Link::TimerRecovery(_)));
+        assert_eq!(effects.transmit, Transmit::Ready);
+        let answer = Frame::response_s(
+            remote_id(),
+            local_id(),
+            super::super::SupervisoryKind::Rr,
+            super::super::Seq::zero(super::super::Modulus::Mod8),
+            Final::Final,
+        );
+        assert_eq!(w.tx.take_frames(), vec![answer]);
     }
 
     #[test]

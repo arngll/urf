@@ -944,7 +944,12 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             .neighbors
             .entry(via)
             .or_insert_with(|| Neighbor::new(via, port.quality));
-        neighbor.inp3 = Some(peer);
+        let before = neighbor.inp3.replace(peer);
+        // Made again at another transport time, what was learned at
+        // the old one moves to the new.
+        if let Some(before) = before {
+            self.move_routes_through(via, i32::from(peer.transport) - i32::from(before.transport));
+        }
     }
 
     /// The transport time to `via` moved by `change` (in 10 ms): every
@@ -952,6 +957,13 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     pub fn transport_changed(&mut self, via: Via<P>, change: i32) {
         if let Some(peer) = self.neighbors.get_mut(&via).and_then(|n| n.inp3.as_mut()) {
             peer.transport = (i32::from(peer.transport) + change).clamp(1, 60_000) as u16;
+        }
+        self.move_routes_through(via, change);
+    }
+
+    fn move_routes_through(&mut self, via: Via<P>, change: i32) {
+        if change == 0 {
+            return;
         }
         for d in self.destinations.values_mut() {
             let mut moved = false;
@@ -987,8 +999,10 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     }
 
     /// A RIF heard from `from`, an INP3 neighbour: each RIP a route
-    /// through it, our transport time added, within our limits; a
-    /// negative one takes the route through it away.
+    /// through it, our transport time added, within our limits.  A
+    /// negative one is the neighbour's own word that it cannot reach
+    /// the node, so every unlocked route through it goes, the NET/ROM
+    /// one included.
     pub fn heard_rif(&mut self, from: Via<P>, rif: &Rif) {
         let Some(inp3) = self.params.inp3 else {
             return;
@@ -1004,6 +1018,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             if rip.time.is_negative() || rip.hops >= INP3_HOPS_NEGATIVE {
                 if let Some(d) = self.destinations.get_mut(&rip.node) {
                     d.lose_inp3(from);
+                    d.withdraw(from);
                 }
                 continue;
             }
@@ -1016,9 +1031,9 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             let Some(d) = reach(&mut self.destinations, rip.node, alias, max_destinations) else {
                 continue;
             };
-            if d.locked {
-                continue;
-            }
+            // A lock is the NET/ROM route's (LinBPQ locks by
+            // obsolescence count); the INP3 way to a configured
+            // neighbour is learned like any other.
             if !known {
                 d.new = true;
             }
@@ -2232,6 +2247,33 @@ mod tests {
     }
 
     #[test]
+    fn a_negative_rip_takes_the_netrom_route_through_that_neighbour_away_too() {
+        let mut t = table();
+        let a = via("N0X", 1);
+        t.interlink(a, peer(10), PORT);
+        t.heard_nodes(a, PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
+        t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+        assert_eq!(t.find("W1AW").unwrap().routes.len(), 1);
+
+        t.heard_rif(a, &rif(vec![rip("W1AW", 31, 60_000)]));
+        assert_eq!(t.find("W1AW").unwrap().routes, vec![]);
+        assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 60_000)]);
+        t.forget_negative();
+        assert!(t.find("W1AW").is_none());
+    }
+
+    #[test]
+    fn a_negative_rip_leaves_a_locked_route_alone() {
+        let mut t = table();
+        let a = via("N0X", 1);
+        t.lock(a, Quality::new(200).unwrap());
+        t.interlink(a, peer(10), PORT);
+        t.heard_rif(a, &rif(vec![rip("N0X", 31, 60_000)]));
+        assert_eq!(t.find("N0X").unwrap().routes.len(), 1);
+        assert!(t.find("N0X").unwrap().routes[0].locked);
+    }
+
+    #[test]
     fn an_inp3_route_beats_a_netrom_one_and_is_advertised_as_quality() {
         let mut t = table();
         let nr = via("VK2RZA", 1);
@@ -2421,6 +2463,48 @@ mod tests {
         assert_eq!(t.neighbors().next().unwrap().inp3.unwrap().transport, 30);
         t.transport_changed(a, -25);
         assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 105), (b, 1, 115)]);
+    }
+
+    #[test]
+    fn an_interlink_made_again_moves_what_it_taught_to_the_new_transport_time() {
+        let mut t = table();
+        let a = via("N0X", 1);
+        // Provisional, from the neighbour's request, before we measured.
+        t.interlink(a, peer(1), PORT);
+        t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+        assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 101)]);
+        t.interlink(a, peer(10), PORT);
+        assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 110)]);
+        assert_eq!(t.neighbors().next().unwrap().inp3.unwrap().transport, 10);
+        // Made again the same: nothing moves.
+        t.interlink(a, peer(10), PORT);
+        assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 110)]);
+    }
+
+    #[test]
+    fn a_configured_neighbour_takes_inp3_routes_and_its_alias_though_locked() {
+        let mut t = table();
+        let a = via("N0X", 1);
+        t.lock(a, q(200));
+        t.interlink(a, peer(10), PORT);
+        t.heard_rif(
+            a,
+            &rif(vec![Rip {
+                options: vec![RipOption::Alias(alias("NODEA"))],
+                ..rip("N0X", 1, 1)
+            }]),
+        );
+        assert_eq!(inp3(&t, "N0X"), vec![(a, 1, 11)]);
+        assert_eq!(t.find("N0X").unwrap().alias, alias("NODEA"));
+        assert!(t.find("N0X").unwrap().locked, "the NET/ROM lock stands");
+        assert!(matches!(t.hop(id("N0X")), Some(Hop::Inp3(_))));
+        // And is told on to another neighbour with two hops.
+        let b = via("N1X", 1);
+        t.interlink(b, peer(10), PORT);
+        assert_eq!(
+            told(&t.rifs_for(b, Telling::Everything, 236)),
+            vec![(id("NJ7P"), 1, 1), (id("N0X"), 2, 11)]
+        );
     }
 
     #[test]
