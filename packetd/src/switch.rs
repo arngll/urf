@@ -1679,7 +1679,8 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_for_a_link_that_does_not_exist_builds_nothing() {
+    #[ignore = "ukza-7fy.9.8: the switch answers a stray DISC with silence"]
+    fn a_disc_for_a_link_that_does_not_exist_gets_dm_and_builds_nothing() {
         let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
         let (_listener, _calls) = handle.listeners().register(
             Some(test_id("NJ7P")),
@@ -1687,9 +1688,9 @@ mod tests {
             std::num::NonZeroUsize::new(4).unwrap(),
         );
 
-        // A DISC for a link that has already gone.  Answering it with a
-        // whole state machine would leave a thread sitting in
-        // Disconnected until the kill timer noticed.
+        // A DISC for a link that has already gone.  The disconnected
+        // state answers it, DM with F copied from P; no machine is
+        // built to sit in Disconnected until the kill timer noticed.
         let disc = Frame::command_u(
             test_id("NJ7P"),
             test_id("N7LEM"),
@@ -1703,7 +1704,136 @@ mod tests {
             mgmt_rx.try_recv().is_err(),
             "no link thread for a stray frame"
         );
-        assert!(port_rx.try_recv().is_err(), "and nothing on the wire");
+        let raw = port_rx
+            .try_recv()
+            .expect("the DM the disconnected state answers with");
+        assert_eq!(
+            Frame::parse(&raw).expect("valid AX.25 frame"),
+            Frame::response_u(
+                test_id("N7LEM"),
+                test_id("NJ7P"),
+                UnnumberedKind::Dm,
+                Final::Final
+            )
+        );
+        assert!(port_rx.try_recv().is_err(), "and nothing else");
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.8: the switch answers a stray DISC with silence"]
+    fn a_disc_without_p_for_a_link_that_does_not_exist_gets_dm_without_f() {
+        let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        let disc = Frame::command_u(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            protocol::ax25::frame::UnnumberedKind::Disc,
+            protocol::ax25::Poll::NoPoll,
+        );
+        handle.route_frame(VHF, &disc.encode());
+
+        let raw = port_rx
+            .try_recv()
+            .expect("the DM the disconnected state answers with");
+        assert_eq!(
+            Frame::parse(&raw).expect("valid AX.25 frame"),
+            Frame::response_u(
+                test_id("N7LEM"),
+                test_id("NJ7P"),
+                UnnumberedKind::Dm,
+                Final::NotFinal
+            )
+        );
+        assert!(port_rx.try_recv().is_err(), "and nothing else");
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.8: the switch's own DM always has F set"]
+    fn a_call_nobody_serves_is_refused_with_f_copied_from_p() {
+        let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        // Nobody is listening for NJ7P.
+        let sabm = Frame::command_u(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            protocol::ax25::frame::UnnumberedKind::Sabm,
+            protocol::ax25::Poll::NoPoll,
+        );
+        handle.route_frame(VHF, &sabm.encode());
+
+        let raw = port_rx.try_recv().expect("a DM refusing the call");
+        assert_eq!(
+            Frame::parse(&raw).expect("valid AX.25 frame"),
+            Frame::response_u(
+                test_id("N7LEM"),
+                test_id("NJ7P"),
+                UnnumberedKind::Dm,
+                Final::NotFinal
+            )
+        );
+        assert!(port_rx.try_recv().is_err(), "and nothing else");
+        assert_eq!(handle.link_count(), 0, "a refused call builds no link");
+        assert!(mgmt_rx.try_recv().is_err(), "and asks for no link thread");
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.8: a UI frame for a station with a link is sent into the link"]
+    fn a_ui_frame_belongs_to_no_link() {
+        let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        let (_listener, _calls) = handle.listeners().register(
+            Some(test_id("NJ7P")),
+            vec![],
+            std::num::NonZeroUsize::new(4).unwrap(),
+        );
+
+        // N7LEM has a link with us.
+        let sabm = Frame::command_u(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            protocol::ax25::frame::UnnumberedKind::Sabm,
+            protocol::ax25::Poll::Poll,
+        );
+        handle.route_frame(VHF, &sabm.encode());
+        let frame_rx = match mgmt_rx.try_recv().expect("a NewLink for the call") {
+            Command::NewLink { frame_rx, .. } => frame_rx,
+            other => panic!("expected NewLink, got {other:?}"),
+        };
+        assert!(frame_rx.try_recv().is_ok(), "the SABM is the link's");
+
+        // A UI frame from N7LEM is not the link's, and unpolled it is
+        // not answered.
+        let ui = Frame::command_u(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            protocol::ax25::frame::UnnumberedKind::Ui,
+            protocol::ax25::Poll::NoPoll,
+        );
+        handle.route_frame(VHF, &ui.encode());
+        assert!(frame_rx.try_recv().is_err(), "a UI frame is not the link's");
+        assert!(
+            port_rx.try_recv().is_err(),
+            "and an unpolled one is not answered"
+        );
+
+        // A polled UI frame from a station with no link builds none
+        // and gets the disconnected state's DM.
+        let ui = Frame::command_u(
+            test_id("NJ7P"),
+            test_id("W1AW"),
+            protocol::ax25::frame::UnnumberedKind::Ui,
+            protocol::ax25::Poll::Poll,
+        );
+        handle.route_frame(VHF, &ui.encode());
+        assert_eq!(handle.link_count(), 1, "a UI frame builds no link");
+        assert!(mgmt_rx.try_recv().is_err());
+        let raw = port_rx.try_recv().expect("the DM answering the poll");
+        assert_eq!(
+            Frame::parse(&raw).expect("valid AX.25 frame"),
+            Frame::response_u(
+                test_id("W1AW"),
+                test_id("NJ7P"),
+                UnnumberedKind::Dm,
+                Final::Final
+            )
+        );
     }
 
     #[test]

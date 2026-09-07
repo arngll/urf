@@ -81,6 +81,17 @@ impl Link {
 
     /// Dispatch an event to the current state, returning the new state
     /// and any effects.
+    /// What a station with no link to the sender answers `frame` with.
+    ///
+    /// A SABM or SABME here is one the station will not take, and is
+    /// refused the way the Disconnected state refuses; anything else
+    /// gets the Disconnected state's own handling.  No machine is kept:
+    /// the effects are the whole answer.
+    pub fn answer_disconnected(ctx: &mut LinkContext, frame: Frame) -> Effects {
+        let _ = (ctx, frame);
+        todo!("ukza-7fy.9.8")
+    }
+
     pub fn handle(self, ctx: &mut LinkContext, event: Event, w: &mut Windows) -> (Link, Effects) {
         match (self, event) {
             // --- Disconnected ---
@@ -838,6 +849,52 @@ mod tests {
         assert!(matches!(link, Link::Connected(_)));
         assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
         (link, w)
+    }
+
+    // --- A frame for a station with no link ---
+
+    #[test]
+    #[ignore = "ukza-7fy.9.8: the Disconnected state's answer is not yet offered without a machine"]
+    fn a_sabm_nobody_will_take_is_refused_with_f_copied_from_p() {
+        let mut ctx = test_ctx();
+        let sabm = Frame::command_u(local_id(), remote_id(), UnnumberedKind::Sabm, Poll::NoPoll);
+        let effects = Link::answer_disconnected(&mut ctx, sabm);
+        assert_eq!(
+            effects.transmit,
+            Transmit::Send(Frame::response_u(
+                remote_id(),
+                local_id(),
+                UnnumberedKind::Dm,
+                Final::NotFinal
+            ))
+        );
+        assert_eq!(effects.indication, Some(Indication::ConnectRefused));
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.8: the Disconnected state's answer is not yet offered without a machine"]
+    fn a_disc_with_no_link_is_answered_dm_with_f_copied_from_p() {
+        let mut ctx = test_ctx();
+        let effects = Link::answer_disconnected(&mut ctx, inbound_command(UnnumberedKind::Disc));
+        assert_eq!(effects.transmit, Transmit::Send(dm_refusing()));
+        assert_eq!(effects.indication, None);
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.8: the Disconnected state's answer is not yet offered without a machine"]
+    fn a_ui_frame_with_no_link_is_delivered_and_its_poll_answered() {
+        let mut ctx = test_ctx();
+        let mut ui = inbound_command(UnnumberedKind::Ui);
+        ui.pid = Some(super::super::Pid::NoLayer3);
+        ui.info = bytes::Bytes::from_static(b"hello");
+        let effects = Link::answer_disconnected(&mut ctx, ui);
+        assert_eq!(effects.transmit, Transmit::Send(dm_refusing()));
+        assert_eq!(
+            effects.indication,
+            Some(Indication::UnitData {
+                data: bytes::Bytes::from_static(b"hello")
+            })
+        );
     }
 
     // --- A SABME the link will not take ---
