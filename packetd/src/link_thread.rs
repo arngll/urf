@@ -1576,11 +1576,14 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "ukza-7fy.9.1: the link still takes every request the session offers"]
     fn data_the_link_cannot_take_yet_is_held_rather_than_dropped() {
         let (mut lt, _frame_tx, port_rx, session) = connected_with_session();
 
         // The transmit window is 4.  Offer more than it can hold; the
-        // surplus must wait for an ack, not vanish.
+        // surplus must wait for an ack, not vanish -- and the link
+        // holds one, the one the window refused; the rest stay with
+        // the session, where the writer feels it.
         for n in 0..6u8 {
             session
                 .send(Pid::NoLayer3, Bytes::copy_from_slice(&[b'0' + n]))
@@ -1588,6 +1591,20 @@ mod tests {
         }
         lt.process_requests();
 
+        assert_eq!(
+            i_frame_info(&port_rx),
+            b"0123",
+            "only a window's worth may go out at once"
+        );
+        assert_eq!(
+            lt.held_for_transmit(),
+            1,
+            "the link holds the one frame the window refused, no more"
+        );
+    }
+
+    /// The info fields of every I-frame waiting on the wire, in order.
+    fn i_frame_info(port_rx: &crossbeam_channel::Receiver<Bytes>) -> Vec<u8> {
         let mut sent: Vec<u8> = Vec::new();
         while let Ok(raw) = port_rx.try_recv() {
             let frame = Frame::parse(&raw).expect("valid AX.25 frame");
@@ -1598,11 +1615,70 @@ mod tests {
                 sent.extend_from_slice(frame.info().as_ref());
             }
         }
-        assert_eq!(sent, b"0123", "only a window's worth may go out at once");
+        sent
+    }
+
+    /// Serve the link until the writer has had `target` sends taken,
+    /// or two seconds pass.
+    fn settle(lt: &mut LinkThread, sent: &std::sync::atomic::AtomicUsize, target: usize) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            lt.process_requests();
+            if sent.load(std::sync::atomic::Ordering::SeqCst) >= target {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.1: nothing bounds the session-to-link direction yet"]
+    fn a_writer_that_outruns_the_link_is_made_to_wait() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let (mut lt, frame_tx, port_rx, session) = connected_with_session();
+        let sent = Arc::new(AtomicUsize::new(0));
+        let counter = sent.clone();
+        let writer = std::thread::spawn(move || {
+            for n in 0..14u8 {
+                session
+                    .send(Pid::NoLayer3, Bytes::copy_from_slice(&[b'a' + n]))
+                    .unwrap();
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+
+        // Four go out (the window), one is taken and held because the
+        // window refused it, eight wait in the session's channel.  The
+        // fourteenth send blocks: that wait is the backpressure.
+        settle(&mut lt, &sent, 13);
+        std::thread::sleep(Duration::from_millis(200));
+        lt.process_requests();
         assert_eq!(
-            lt.held_for_transmit(),
-            2,
-            "the rest must be held until the window opens, not dropped"
+            sent.load(Ordering::SeqCst),
+            13,
+            "the writer must be waiting"
         );
+        assert_eq!(lt.held_for_transmit(), 1);
+        assert_eq!(i_frame_info(&port_rx), b"abcd");
+
+        // The peer acknowledges everything: the window opens, the held
+        // frame and three more go out, and the writer runs on.
+        frame_tx
+            .send(Frame::response_s(
+                test_id("NJ7P"),
+                test_id("N7LEM"),
+                SupervisoryKind::Rr,
+                Seq::new(4, Modulus::Mod8).unwrap(),
+                protocol::ax25::frame::Final::NotFinal,
+            ))
+            .unwrap();
+        assert!(lt.process_one());
+        settle(&mut lt, &sent, 14);
+        writer.join().unwrap();
+        assert_eq!(sent.load(Ordering::SeqCst), 14);
+        assert_eq!(i_frame_info(&port_rx), b"efgh");
+        assert_eq!(lt.held_for_transmit(), 1);
     }
 }
