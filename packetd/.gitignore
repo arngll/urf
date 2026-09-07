@@ -20,3 +20,6 @@ docs/formal/states/
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Per-machine Claude Code permissions; only settings.json is shared
+.claude/settings.local.json
