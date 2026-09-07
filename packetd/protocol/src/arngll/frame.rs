@@ -209,6 +209,21 @@ impl FrameInfo {
         ack_crc: 0,
     };
 
+    /// What kind of frame this is.
+    pub fn frame_type(&self) -> FrameType {
+        self.frame_type
+    }
+
+    /// The station it is for.
+    pub fn dst(&self) -> HamAddr {
+        self.dst
+    }
+
+    /// The station it is from.
+    pub fn src(&self) -> HamAddr {
+        self.src
+    }
+
     /// Build a data frame with the given addresses and optional relay.
     pub fn data(dst: HamAddr, src: HamAddr, relay: Option<(HamAddr, Direction)>) -> Self {
         Self {

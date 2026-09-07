@@ -1070,9 +1070,9 @@ is stored; effects are processed (transmit, timers, indications).
 #### `router`
 
 Not built yet: the session interface's `Routes` answers
-Unimplemented, and NODES broadcasts are dropped in `route_ax25`
-(ukza-7fy.6 gives them a datagram path).  The design is a NET/ROM
-routing thread.  AX.25 only (NET/ROM is an AX.25 Layer 3
+Unimplemented; a NODES broadcast heard reaches datagram subscribers
+as any UI frame does, and nothing here acts on it.  The design is a
+NET/ROM routing thread.  AX.25 only (NET/ROM is an AX.25 Layer 3
 protocol).  Owns:
 - The routing table (`netrom::routing::RoutingTable`).
 - NET/ROM transport circuits.
@@ -1568,7 +1568,7 @@ its node shell, BBS and services.  The engine serves the session
 interface usrv's `docs/design/session-interface.md` specifies, over
 gRPC (`sessions`, tonic, on the process runtime): `Listen`,
 `CloseListener`, `Accept` and `Connect` for circuits; `SendMsg` and
-`RecvMsg` for datagrams (not wired yet, ukza-7fy.6); `Ports`,
+`RecvMsg` for datagrams; `Ports`,
 `Status`, `Monitor` and `Routes`.  A circuit is one bidirectional
 gRPC stream, and its window is the backpressure boundary — when the
 application is slow the stream's window fills, the link thread sees
@@ -1586,6 +1586,18 @@ one.
 A daemon shutting down takes every link down and closes each
 circuit with `EngineShutdown`, so a client is told rather than left
 with a stream that ended.
+
+**Datagrams** (`datagram`).  Every UI frame heard on a port, whoever
+it is for and whether or not it was digipeated, and every ARNGLL
+data frame for one of the port's HAM-64 addresses, is published to
+the subscribers the session server made through `RecvMsg`, filtered
+by protocol and port, without waiting: a subscriber that has fallen
+behind loses the datagram, as a receiver not listening loses a frame
+on the air, and the loss is counted.  `SendMsg` builds a UI frame
+(PID 0xF0) or an ARNGLL data frame from an address the named port
+answers to, and no other, and transmits it on that port.  A NODES
+broadcast heard is a UI frame like any other; its content is the
+NET/ROM router's to act on when there is one.
 
 ```
 ukza ←gRPC (usession)→ usrv (node shell, BBS, services)

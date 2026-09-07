@@ -11,6 +11,7 @@
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
 
 mod config;
+mod datagram;
 mod link_thread;
 mod listener;
 mod metrics;
@@ -55,6 +56,15 @@ struct Args {
     /// daemon's to say.
     #[arg(long, default_value = "127.0.0.1:50052")]
     sessions: std::net::SocketAddr,
+}
+
+/// The wall clock, in milliseconds since the epoch, as the session
+/// interface reports time.
+pub(crate) fn now_unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 fn main() -> anyhow::Result<()> {

@@ -80,6 +80,7 @@ use crate::listener::{self, Address, Kind, Ports};
 use crate::port;
 use crate::session::{self, Received};
 use crate::switch;
+use protocol::hamaddr::HamAddr;
 use protocol::rose::address::RoseAddress;
 
 use usession::sessions_server::Sessions;
@@ -339,6 +340,42 @@ fn wire_listen_address(address: &Address) -> Option<usession::Address> {
     match address {
         Address::Any => None,
         named => Some(wire_address(named)),
+    }
+}
+
+/// Parse a HAM-64 address from the wire, saying which field was wrong.
+fn ham_of(address: Option<&usession::HamAddress>, field: &str) -> Result<HamAddr, Status> {
+    let address = address.ok_or_else(|| Status::invalid_argument(format!("no {field}")))?;
+    HamAddr::try_from_callsign(&address.address)
+        .map_err(|e| Status::invalid_argument(format!("{field}: {e}")))
+}
+
+/// A datagram heard, as the wire has it.
+fn wire_message(d: crate::datagram::Datagram) -> Message {
+    let addressing = match d.addressing {
+        crate::datagram::Addressing::Ax25 { src, dst, via } => {
+            usession::message::Addressing::Ax25(usession::Ax25Datagram {
+                src: Some(wire_station(&src)),
+                dst: Some(wire_station(&dst)),
+                via: via.iter().map(wire_station).collect(),
+            })
+        }
+        crate::datagram::Addressing::Arngll { src, dst } => {
+            usession::message::Addressing::Arngll(usession::ArngllDatagram {
+                src: Some(usession::HamAddress {
+                    address: src.to_callsign(),
+                }),
+                dst: Some(usession::HamAddress {
+                    address: dst.to_callsign(),
+                }),
+            })
+        }
+    };
+    Message {
+        port: u32::from(d.port.get()),
+        addressing: Some(addressing),
+        payload: d.payload.to_vec(),
+        at_unix_ms: d.at_unix_ms,
     }
 }
 
@@ -702,7 +739,7 @@ impl Sessions for Service {
             remote,
             local,
             port,
-            opened_unix_ms: now_unix_ms(),
+            opened_unix_ms: crate::now_unix_ms(),
             inbound: true,
         };
         info!(circuit = circuit_id, ?remote, ?local, "call accepted");
@@ -828,7 +865,7 @@ impl Sessions for Service {
             remote: Address::Station(dst),
             local: Address::Station(src),
             port: Some(port_id),
-            opened_unix_ms: now_unix_ms(),
+            opened_unix_ms: crate::now_unix_ms(),
             inbound: false,
         };
         info!(circuit = circuit_id, remote = %dst, local = %src, "call placed");
@@ -893,17 +930,96 @@ impl Sessions for Service {
     // honest Unimplemented is worth more to the caller than an empty
     // reply that reads as "nothing heard" or "no routes".
 
-    async fn send_msg(&self, _: Request<SendMsgRequest>) -> Result<Response<SendMsgReply>, Status> {
-        Err(Status::unimplemented("datagrams are not wired yet"))
+    async fn send_msg(
+        &self,
+        request: Request<SendMsgRequest>,
+    ) -> Result<Response<SendMsgReply>, Status> {
+        let request = request.into_inner();
+        let port_id = port_number(request.port)?;
+        let Some(mac) = self.switch.mac(port_id) else {
+            return Err(Status::not_found(format!("no port {}", request.port)));
+        };
+        let frame: Bytes = match request.addressing {
+            Some(usession::send_msg_request::Addressing::Ax25(ax25)) => {
+                let src = station_of(
+                    ax25.src
+                        .as_ref()
+                        .ok_or_else(|| Status::invalid_argument("no source"))?,
+                    "src",
+                )?;
+                // The source must be an address of the port, as a
+                // call's must: this station sends as nobody else.
+                if self.switch.identity(src, Some(port_id)).is_none() {
+                    return Err(Status::invalid_argument(format!(
+                        "{src} is not an address of port {}",
+                        request.port
+                    )));
+                }
+                let dst = station_of(
+                    ax25.dst
+                        .as_ref()
+                        .ok_or_else(|| Status::invalid_argument("no destination"))?,
+                    "dst",
+                )?;
+                let via = ax25
+                    .via
+                    .iter()
+                    .map(|s| station_of(s, "via"))
+                    .collect::<Result<Vec<_>, _>>()?;
+                protocol::ax25::Frame::ui(dst, src, &via, Pid::NoLayer3, &request.payload)
+                    .encode()
+                    .into()
+            }
+            Some(usession::send_msg_request::Addressing::Arngll(arngll)) => {
+                let src = ham_of(arngll.src.as_ref(), "src")?;
+                if !mac.hamaddrs().contains(&src) {
+                    return Err(Status::invalid_argument(format!(
+                        "{} is not a HAM-64 address of port {}",
+                        src.to_callsign(),
+                        request.port
+                    )));
+                }
+                let dst = ham_of(arngll.dst.as_ref(), "dst")?;
+                protocol::arngll::FrameInfo::data(dst, src, None)
+                    .to_vec(&request.payload)
+                    .into()
+            }
+            None => return Err(Status::invalid_argument("no addressing")),
+        };
+        self.switch.transmit_on_port(port_id, frame);
+        Ok(Response::new(SendMsgReply {}))
     }
 
     type RecvMsgStream = Pin<Box<dyn Stream<Item = Result<Message, Status>> + Send>>;
 
     async fn recv_msg(
         &self,
-        _: Request<RecvMsgRequest>,
+        request: Request<RecvMsgRequest>,
     ) -> Result<Response<Self::RecvMsgStream>, Status> {
-        Err(Status::unimplemented("datagrams are not wired yet"))
+        let request = request.into_inner();
+        let protocols = request
+            .protocols
+            .iter()
+            .map(|&p| match usession::Datagram::try_from(p) {
+                Ok(usession::Datagram::Ax25Ui) => Ok(crate::datagram::Protocol::Ax25Ui),
+                Ok(usession::Datagram::Arngll) => Ok(crate::datagram::Protocol::Arngll),
+                Ok(usession::Datagram::Unspecified) | Err(_) => Err(Status::invalid_argument(
+                    format!("{p} is not a datagram protocol"),
+                )),
+            })
+            .collect::<Result<_, _>>()?;
+        let ports = request
+            .ports
+            .iter()
+            .map(|&p| port_number(p))
+            .collect::<Result<Vec<_>, _>>()?;
+        let heard = self.switch.datagrams().subscribe(crate::datagram::Filter {
+            protocols,
+            ports: Ports::named(ports),
+        });
+        let stream =
+            tokio_stream::wrappers::ReceiverStream::new(heard).map(|d| Ok(wire_message(d)));
+        Ok(Response::new(Box::pin(stream)))
     }
 
     type MonitorStream = Pin<Box<dyn Stream<Item = Result<usession::Event, Status>> + Send>>;
@@ -930,13 +1046,6 @@ fn port_number(n: u32) -> Result<port::Id, Status> {
         .ok()
         .and_then(port::Id::new)
         .ok_or_else(|| Status::invalid_argument(format!("{n} is not a port number (1-65535)")))
-}
-
-fn now_unix_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 /// What a client's stream says to the link: data, or that the client
@@ -2080,6 +2189,209 @@ mod tests {
         assert_eq!(
             refused.message(),
             "ARNGLL has no connected mode; use SendMsg and RecvMsg"
+        );
+    }
+
+    async fn hearing(
+        client: &mut SessionsClient<tonic::transport::Channel>,
+        protocols: Vec<i32>,
+    ) -> tonic::Streaming<Message> {
+        client
+            .recv_msg(RecvMsgRequest {
+                protocols,
+                ports: vec![],
+            })
+            .await
+            .unwrap()
+            .into_inner()
+    }
+
+    async fn next_message(heard: &mut tonic::Streaming<Message>) -> Message {
+        tokio::time::timeout(Duration::from_secs(5), heard.message())
+            .await
+            .expect("a datagram should arrive")
+            .unwrap()
+            .expect("a datagram")
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_ui_frame_heard_reaches_a_subscriber_whoever_it_is_for() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let mut heard = hearing(&mut client, vec![]).await;
+        // A subscription takes effect when the server has it; a frame
+        // routed before then is missed, as one on the air would be.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // APRS: a UI frame for nobody here, by way of a digipeater.
+        let ui = protocol::ax25::Frame::ui(
+            id("APRS"),
+            id("N7LEM"),
+            &[id("WIDE1-1")],
+            Pid::NoLayer3,
+            b"!4710.00N/12200.00W-",
+        );
+        engine.switch.route_frame(VHF, &ui.encode());
+        let message = next_message(&mut heard).await;
+        assert_eq!(message.port, 1);
+        assert_eq!(
+            message.addressing,
+            Some(usession::message::Addressing::Ax25(
+                usession::Ax25Datagram {
+                    src: Some(wire_station(&id("N7LEM"))),
+                    dst: Some(wire_station(&id("APRS"))),
+                    via: vec![wire_station(&id("WIDE1-1"))],
+                }
+            ))
+        );
+        assert_eq!(message.payload, b"!4710.00N/12200.00W-".to_vec());
+        assert!(message.at_unix_ms > 0);
+
+        // A NODES broadcast is a UI frame too.
+        let nodes =
+            protocol::ax25::Frame::ui(id("NODES"), id("N7LEM"), &[], Pid::NetRom, b"\xffMYNODE");
+        engine.switch.route_frame(VHF, &nodes.encode());
+        let message = next_message(&mut heard).await;
+        assert_eq!(
+            message.addressing,
+            Some(usession::message::Addressing::Ax25(
+                usession::Ax25Datagram {
+                    src: Some(wire_station(&id("N7LEM"))),
+                    dst: Some(wire_station(&id("NODES"))),
+                    via: vec![],
+                }
+            ))
+        );
+        assert_eq!(message.payload, b"\xffMYNODE".to_vec());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn send_msg_transmits_a_ui_frame_from_an_address_the_port_answers_to() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        client
+            .send_msg(SendMsgRequest {
+                port: 1,
+                addressing: Some(usession::send_msg_request::Addressing::Ax25(
+                    usession::Ax25Datagram {
+                        src: Some(wire_station(&id("NJ7P"))),
+                        dst: Some(wire_station(&id("CQ"))),
+                        via: vec![wire_station(&id("WIDE1-1"))],
+                    },
+                )),
+                payload: b"hello".to_vec(),
+            })
+            .await
+            .unwrap();
+        let raw = engine
+            .wire
+            .recv_timeout(Duration::from_secs(5))
+            .expect("a UI frame on the wire");
+        assert_eq!(
+            protocol::ax25::Frame::parse(&raw).unwrap(),
+            protocol::ax25::Frame::ui(
+                id("CQ"),
+                id("NJ7P"),
+                &[id("WIDE1-1")],
+                Pid::NoLayer3,
+                b"hello"
+            )
+        );
+
+        let refused = client
+            .send_msg(SendMsgRequest {
+                port: 1,
+                addressing: Some(usession::send_msg_request::Addressing::Ax25(
+                    usession::Ax25Datagram {
+                        src: Some(wire_station(&id("K7ABC"))),
+                        dst: Some(wire_station(&id("CQ"))),
+                        via: vec![],
+                    },
+                )),
+                payload: b"hello".to_vec(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+        assert_eq!(refused.message(), "K7ABC is not an address of port 1");
+        assert!(
+            engine.wire.try_recv().is_err(),
+            "nothing goes out as somebody else"
+        );
+
+        let no_port = client
+            .send_msg(SendMsgRequest {
+                port: 9,
+                addressing: Some(usession::send_msg_request::Addressing::Ax25(
+                    usession::Ax25Datagram {
+                        src: Some(wire_station(&id("NJ7P"))),
+                        dst: Some(wire_station(&id("CQ"))),
+                        via: vec![],
+                    },
+                )),
+                payload: vec![],
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(no_port.code(), tonic::Code::NotFound);
+        assert_eq!(no_port.message(), "no port 9");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_arngll_message_for_this_station_reaches_a_subscriber_and_one_is_sent() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let mut heard = hearing(&mut client, vec![usession::Datagram::Arngll as i32]).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // A UI frame is not what this subscriber asked for.
+        let ui = protocol::ax25::Frame::ui(id("APRS"), id("N7LEM"), &[], Pid::NoLayer3, b"x");
+        engine.switch.route_frame(VHF, &ui.encode());
+
+        let us = HamAddr::try_from_callsign("NJ7P").unwrap();
+        let them = HamAddr::try_from_callsign("N7LEM").unwrap();
+        let data = protocol::arngll::FrameInfo::data(us, them, None).to_vec(b"ham data");
+        engine.switch.route_frame(VHF, &data);
+        let message = next_message(&mut heard).await;
+        assert_eq!(
+            message.addressing,
+            Some(usession::message::Addressing::Arngll(
+                usession::ArngllDatagram {
+                    src: Some(usession::HamAddress {
+                        address: "N7LEM".into()
+                    }),
+                    dst: Some(usession::HamAddress {
+                        address: "NJ7P".into()
+                    }),
+                }
+            ))
+        );
+        assert_eq!(message.payload, b"ham data".to_vec());
+
+        client
+            .send_msg(SendMsgRequest {
+                port: 1,
+                addressing: Some(usession::send_msg_request::Addressing::Arngll(
+                    usession::ArngllDatagram {
+                        src: Some(usession::HamAddress {
+                            address: "NJ7P".into(),
+                        }),
+                        dst: Some(usession::HamAddress {
+                            address: "N7LEM".into(),
+                        }),
+                    },
+                )),
+                payload: b"reply".to_vec(),
+            })
+            .await
+            .unwrap();
+        let raw = engine
+            .wire
+            .recv_timeout(Duration::from_secs(5))
+            .expect("an ARNGLL frame on the wire");
+        assert_eq!(
+            raw.as_ref(),
+            &protocol::arngll::FrameInfo::data(them, us, None).to_vec(b"reply")[..]
         );
     }
 

@@ -964,6 +964,27 @@ impl Frame {
     /// Add digipeater addresses to this frame (builder-style).
     ///
     /// Each ID starts unrepeated (H=0).
+    /// A UI frame: `info` under `pid`, from `src` to `dst` by way of
+    /// `via`, as a datagram goes.
+    pub fn ui(
+        dst: station::Id,
+        src: station::Id,
+        via: &[station::Id],
+        pid: Pid,
+        info: &[u8],
+    ) -> Self {
+        let mut frame =
+            Self::command_u(dst, src, UnnumberedKind::Ui, Poll::NoPoll).with_digipeaters(via);
+        frame.pid = Some(pid);
+        frame.info = Bytes::copy_from_slice(info);
+        frame
+    }
+
+    /// The digipeaters, in order.
+    pub fn digipeaters(&self) -> Vec<station::Id> {
+        self.digipeaters.iter().map(|d| d.id).collect()
+    }
+
     pub fn with_digipeaters(mut self, ids: &[station::Id]) -> Self {
         self.digipeaters = ids.iter().map(|id| WireId::new(*id, false)).collect();
         self

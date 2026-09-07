@@ -94,6 +94,24 @@ impl HamAddr {
         Self::from_chunks(chunks)
     }
 
+    /// The callsign this address encodes, as text: the form the
+    /// session interface uses for a HAM-64 address.
+    pub fn to_callsign(&self) -> String {
+        let mut out = String::new();
+        for chunk in self.chunks().into_iter().take(self.len() / 2) {
+            let Ok(chunk) = Chunk::try_from(chunk) else {
+                break;
+            };
+            for c in chunk.0 {
+                if c.is_nul() {
+                    return out;
+                }
+                out.push(c.to_ascii() as char);
+            }
+        }
+        out
+    }
+
     /// Construct from a byte slice (must be 2, 4, 6, or 8 bytes).
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() > 8 || bytes.len() < 2 || !bytes.len().is_multiple_of(2) {

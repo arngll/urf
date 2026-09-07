@@ -15,9 +15,10 @@ use bytes::Bytes;
 use crossbeam_channel::Sender;
 use tracing::warn;
 
+use protocol::ax25::Modulus;
 use protocol::ax25::frame::UnnumberedKind;
 use protocol::ax25::link::Link;
-use protocol::ax25::state::{Indication, LinkContext, Transmit};
+use protocol::ax25::state::{LinkContext, Transmit};
 use protocol::station;
 
 use crate::listener::Listeners;
@@ -205,6 +206,8 @@ pub(crate) struct Handle {
     /// registered is refused rather than answered.
     listeners: Listeners,
     taps: Taps,
+    /// Who wants the datagrams heard on the air.
+    datagrams: crate::datagram::Subscribers,
 }
 
 impl Handle {
@@ -243,7 +246,13 @@ impl Handle {
             max_links,
             listeners: Listeners::new(),
             taps: Taps::default(),
+            datagrams: crate::datagram::Subscribers::default(),
         }
+    }
+
+    /// Who wants the datagrams heard on the air.
+    pub(crate) fn datagrams(&self) -> &crate::datagram::Subscribers {
+        &self.datagrams
     }
 
     /// Where a link sends what is not text.
@@ -393,6 +402,12 @@ impl Handle {
         let dst_port = self.id_to_port.get(frame.dst_id()).copied();
         let for_us = dst_port.is_some() && path_done;
 
+        // A UI frame is a datagram, whoever it is for: what is heard
+        // on the air goes to whoever asked to hear it.
+        if matches!(frame.unnumbered(), Some(UnnumberedKind::Ui)) {
+            self.publish_ui(port_id, &frame);
+        }
+
         // Retransmit if we digipeated but the frame isn't for us here.
         if digipeated && !for_us {
             self.transmit_on_port(output_port, frame.encode().into());
@@ -408,6 +423,24 @@ impl Handle {
         }
     }
 
+    /// Hand a UI frame heard on `port_id` to the datagram subscribers.
+    fn publish_ui(&self, port_id: port::Id, frame: &protocol::ax25::Addressed) {
+        // A UI frame's control field is one byte under either modulus.
+        let Ok(parsed) = frame.clone().into_frame(Modulus::Mod8) else {
+            return;
+        };
+        self.datagrams.publish(&crate::datagram::Datagram {
+            port: port_id,
+            addressing: crate::datagram::Addressing::Ax25 {
+                src: *frame.src_id(),
+                dst: *frame.dst_id(),
+                via: parsed.digipeaters(),
+            },
+            payload: parsed.info().clone(),
+            at_unix_ms: crate::now_unix_ms(),
+        });
+    }
+
     /// Route a classified ARNGLL frame: relay and generate MAC ack.
     fn route_arngll(
         &self,
@@ -417,6 +450,21 @@ impl Handle {
         payload: &[u8],
         raw: &[u8],
     ) {
+        // A data frame for one of this port's addresses is a datagram
+        // heard.
+        if info.frame_type() == protocol::arngll::FrameType::Data
+            && mac.hamaddrs().contains(&info.dst())
+        {
+            self.datagrams.publish(&crate::datagram::Datagram {
+                port: port_id,
+                addressing: crate::datagram::Addressing::Arngll {
+                    src: info.src(),
+                    dst: info.dst(),
+                },
+                payload: Bytes::copy_from_slice(payload),
+                at_unix_ms: crate::now_unix_ms(),
+            });
+        }
         if let Some(relayed) = protocol::arngll::relay::relay(info, mac.hamaddrs()) {
             self.transmit_on_port(port_id, relayed.to_vec(payload).into());
         }
@@ -556,8 +604,6 @@ impl Handle {
     /// would sit in Disconnected until the kill timer noticed.  DM is
     /// what AX.25 says for "not here", and the peer stops retrying at
     /// once instead of resending SABM until its own N2 runs out.
-    /// What a UI frame delivers has nowhere to go until the datagram
-    /// table (ukza-7fy.6).
     fn answer_disconnected(
         &self,
         port_id: port::Id,
@@ -582,12 +628,8 @@ impl Handle {
         if let Transmit::Send(reply) = effects.transmit {
             self.transmit_on_port(port_id, reply.encode().into());
         }
-        if let Some(Indication::UnitData { data }) = effects.indication {
-            tracing::debug!(
-                port = %mac.name(), remote = %key.0, local = %key.1,
-                len = data.len(), "UI frame received; datagrams are not wired yet (ukza-7fy.6)"
-            );
-        }
+        // A UI frame's data was published as a datagram when it was
+        // heard; only the answer to its poll is the link's business.
     }
 
     /// Call `remote` as `local`, building the link for it.
@@ -679,6 +721,7 @@ impl Handle {
             max_links: self.max_links,
             listeners: self.listeners,
             taps: self.taps,
+            datagrams: self.datagrams,
         };
         (mgmt_handle, self.mgmt)
     }
@@ -696,6 +739,7 @@ struct MgmtHandle {
     max_links: usize,
     listeners: Listeners,
     taps: Taps,
+    datagrams: crate::datagram::Subscribers,
 }
 
 impl MgmtHandle {
@@ -728,6 +772,7 @@ impl MgmtHandle {
             listeners: self.listeners.clone(),
             max_links: self.max_links,
             taps: self.taps.clone(),
+            datagrams: self.datagrams.clone(),
         }
     }
 }
