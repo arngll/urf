@@ -966,7 +966,7 @@ mod tests {
             "vhf".into(),
             id("NJ7P"),
             vec![HamAddr::try_from_callsign("NJ7P").unwrap()],
-            vec![],
+            vec![id("RELAY")],
             NegotiatedParams::from_config(
                 WindowSize::new(4, Modulus::Mod8).unwrap(),
                 256,
@@ -1601,6 +1601,126 @@ mod tests {
             .close_listener(CloseListenerRequest { listener })
             .await
             .expect("the owner closes its own listener");
+    }
+
+    async fn connect_ax25(
+        client: &mut SessionsClient<tonic::transport::Channel>,
+        dst: &str,
+        src: &str,
+        port: Option<u32>,
+    ) -> (
+        tokio::sync::mpsc::Sender<usession::Outbound>,
+        tonic::Streaming<usession::FromEngine>,
+    ) {
+        let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
+        to_engine
+            .send(usession::Outbound {
+                message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
+                    endpoint: Some(usession::endpoint::Endpoint::Ax25(usession::Ax25Endpoint {
+                        dst: Some(wire_station(&id(dst))),
+                        src: Some(wire_station(&id(src))),
+                        via: vec![],
+                        port,
+                    })),
+                })),
+            })
+            .await
+            .unwrap();
+        let circuit = tokio::time::timeout(
+            Duration::from_secs(5),
+            client.connect(tokio_stream::wrappers::ReceiverStream::new(from_client)),
+        )
+        .await
+        .expect("connect should answer")
+        .unwrap()
+        .into_inner();
+        (to_engine, circuit)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "ukza-7fy.9.9: a call to an alias is answered from, and reported under, the port's callsign"]
+    async fn a_call_to_an_alias_is_answered_as_and_reported_under_the_alias() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let listener = client
+            .listen(ax25_listen("RELAY"))
+            .await
+            .unwrap()
+            .into_inner()
+            .listener;
+
+        // N7LEM calls RELAY, an alias of the port whose callsign is NJ7P.
+        let sabm = protocol::ax25::Frame::command_u(
+            id("RELAY"),
+            id("N7LEM"),
+            UnnumberedKind::Sabm,
+            Poll::Poll,
+        );
+        engine.switch.route_frame(VHF, &sabm.encode());
+        let ua = wait_for(&engine.wire, |f| {
+            matches!(
+                f.control(),
+                ControlField::U {
+                    kind: UnnumberedKind::Ua,
+                    ..
+                }
+            )
+        });
+        assert_eq!(ua.src_id(), &id("RELAY"), "the UA is RELAY's");
+
+        let (_to_engine, from_client) = tokio::sync::mpsc::channel(1);
+        _to_engine
+            .send(Inbound {
+                message: Some(usession::inbound::Message::Take(usession::Take {
+                    listener,
+                })),
+            })
+            .await
+            .unwrap();
+        let mut circuit = tokio::time::timeout(
+            Duration::from_secs(5),
+            client.accept(tokio_stream::wrappers::ReceiverStream::new(from_client)),
+        )
+        .await
+        .expect("accept should return the waiting call")
+        .unwrap()
+        .into_inner();
+        let first = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("Established should arrive")
+            .unwrap()
+            .expect("Established");
+        let Some(usession::from_engine::Message::Established(established)) = first.message else {
+            panic!("expected Established, got {:?}", first.message);
+        };
+        assert_eq!(established.local, Some(wire_address(&id("RELAY"))));
+        assert_eq!(established.remote, Some(wire_address(&id("N7LEM"))));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "ukza-7fy.9.9: a named port is taken at its word, and a call from an address it does not answer to goes out anyway"]
+    async fn a_call_from_an_address_the_named_port_does_not_answer_to_fails_at_once() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+
+        // K7ABC is nobody's address here.  Replies to it would never
+        // route back, so the call is not placed.
+        let (_to_engine, mut circuit) =
+            connect_ax25(&mut client, "W1AW", "K7ABC", Some(u32::from(VHF.get()))).await;
+        let first = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("Failed should arrive at once")
+            .unwrap()
+            .expect("Failed");
+        let Some(usession::from_engine::Message::Failed(failed)) = first.message else {
+            panic!("expected Failed, got {:?}", first.message);
+        };
+        assert_eq!(failed.reason, FailureReason::NoSuchPort as i32);
+        assert_eq!(failed.detail, "port 1 does not answer to K7ABC");
+        assert!(
+            engine.wire.try_recv().is_err(),
+            "nothing goes out for a call that cannot be answered"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

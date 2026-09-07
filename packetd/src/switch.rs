@@ -1892,6 +1892,39 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "ukza-7fy.9.9: a link is keyed and offered as the port's callsign, not the address dialled"]
+    fn a_call_to_an_alias_is_keyed_and_offered_as_the_alias() {
+        let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
+        let (_listener, calls) = handle.listeners().register(
+            Some(test_id("RELAY")),
+            vec![],
+            std::num::NonZeroUsize::new(4).unwrap(),
+        );
+
+        // N7LEM calls RELAY, an alias of the port whose callsign is NJ7P.
+        let sabm = Frame::command_u(
+            test_id("RELAY"),
+            test_id("N7LEM"),
+            protocol::ax25::frame::UnnumberedKind::Sabm,
+            protocol::ax25::Poll::Poll,
+        );
+        handle.route_frame(VHF, &sabm.encode());
+
+        // The link is RELAY's: it answers as RELAY, and the listener
+        // for RELAY is the one offered the call.
+        match mgmt_rx.try_recv().expect("a NewLink for the call") {
+            Command::NewLink { key, .. } => {
+                assert_eq!(key, (test_id("N7LEM"), test_id("RELAY")));
+            }
+            other => panic!("expected NewLink, got {other:?}"),
+        }
+        let call = calls
+            .try_take()
+            .expect("the listener for RELAY is offered the call");
+        assert_eq!(call.key, (test_id("N7LEM"), test_id("RELAY")));
+    }
+
+    #[test]
     fn calling_a_station_we_are_already_linked_to_is_refused() {
         let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
         let key: LinkKey = (test_id("W1AW"), test_id("NJ7P"));
