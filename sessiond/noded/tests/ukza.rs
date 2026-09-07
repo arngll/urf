@@ -71,6 +71,7 @@ node {{
 }}
 
 port "vhf" {{
+    number 1
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
