@@ -48,15 +48,17 @@ impl ServiceRouter {
     }
 }
 
-/// The callsign a session runs for, if the caller's address names
-/// one.
+/// The callsign a session runs for: the operator the engine names
+/// behind the circuit, else the caller's address if it names one.
 ///
 /// A HAM-64 address is often a plain callsign; an X.121 number never
-/// is, and the interface does not report the operator behind a ROSE
-/// call, so such a caller is declined rather than given a session
-/// under a name that is not theirs.
-fn caller(remote: &Address) -> Option<station::Id> {
-    match remote {
+/// is, so a ROSE caller the engine names no operator for is declined
+/// rather than given a session under a name that is not theirs.
+fn caller(info: &Info) -> Option<station::Id> {
+    if let Some(user) = &info.user {
+        return Some(user.clone());
+    }
+    match &info.remote {
         Address::Station(id) => Some(id.clone()),
         Address::Ham(ham) => station::Id::parse(ham.as_str()).ok(),
         Address::X121(_) => None,
@@ -65,7 +67,7 @@ fn caller(remote: &Address) -> Option<station::Id> {
 
 impl Router for ServiceRouter {
     fn route(&self, info: Info, adapter: Arc<dyn Adapter>) {
-        let Some(user) = caller(&info.remote) else {
+        let Some(user) = caller(&info) else {
             log::warn!("{} called {}: no callsign to run a session for", info.remote, info.local);
             adapter.disconnect();
             return;
@@ -130,6 +132,7 @@ mod tests {
         Info {
             remote: Address::Station(station::Id::parse("VK2DOT").unwrap()),
             local: Address::Station(station::Id::parse("N7LEM").unwrap()),
+            user: None,
             protocol,
             port: None,
             circuit: CircuitId(7),
@@ -167,6 +170,27 @@ mod tests {
             snapshot[0].record.remote,
             Some(Address::Ham(crate::types::arngll::Address::parse("VK2DOT-7").unwrap()))
         );
+    }
+
+    #[tokio::test]
+    async fn a_rose_caller_runs_a_session_as_the_operator_the_engine_names() {
+        let (ts, _cancel) = spawn_station();
+        let remote = Address::X121(crate::types::rose::Address::parse("2080110001").unwrap());
+        let info = Info {
+            remote: remote.clone(),
+            local: Address::X121(crate::types::rose::Address::parse("2043651001").unwrap()),
+            user: Some(station::Id::parse("VK2DOT-7").unwrap()),
+            ..incoming(Protocol::Rose)
+        };
+        let (near, _far) = crate::protocol::transport::pair(4);
+        router(&ts).route(info, Arc::new(near));
+
+        let snapshot = ts.sessions.view().snapshot();
+        assert_eq!(snapshot.len(), 1);
+        assert_eq!(snapshot[0].record.user, station::Id::parse("VK2DOT-7").unwrap());
+        assert_eq!(snapshot[0].record.my_id, ts.my_id);
+        assert_eq!(snapshot[0].record.origin, Origin::Engine(Protocol::Rose));
+        assert_eq!(snapshot[0].record.remote, Some(remote));
     }
 
     #[tokio::test]

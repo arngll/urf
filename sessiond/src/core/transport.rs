@@ -196,6 +196,7 @@ pub struct CircuitStatus {
     pub protocol: Protocol,
     pub remote: Address,
     pub local: Address,
+    pub user: Option<station::Id>,
     pub port: Option<port::Num>,
     pub opened: jiff::Timestamp,
     pub inbound: bool,

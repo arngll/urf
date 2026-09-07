@@ -29,6 +29,7 @@ pub struct Info {
     /// The local callsign the remote called (node call, BBS call,
     /// chat call, …).  The router selects the service by this.
     pub local: Address,
+    pub user: Option<station::Id>,
     pub protocol: Protocol,
     /// The port the session arrived on (`None` for circuits).
     pub port: Option<port::Num>,

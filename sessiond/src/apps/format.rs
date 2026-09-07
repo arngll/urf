@@ -301,11 +301,12 @@ impl ResponseFormat for command::LinksData {
             out.push_str("  (none)\n");
         }
         for c in &self.circuits {
+            let user = c.user.as_ref().map(|u| format!(" U={u}")).unwrap_or_default();
             let port = c.port.map(|p| format!(" P={p}")).unwrap_or_default();
             let way = if c.inbound { "Uplink" } else { "Downlink" };
             let age = format_elapsed(self.now.duration_since(c.opened));
             out.push_str(&format!(
-                "{} {} {} {}{port} {way} {age}\n",
+                "{} {} {} {}{user}{port} {way} {age}\n",
                 c.circuit, c.remote, c.local, c.protocol
             ));
         }

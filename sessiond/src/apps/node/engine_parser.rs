@@ -247,6 +247,7 @@ mod tests {
                     protocol: Protocol::Netrom,
                     remote: Address::Station(id("VK3XYZ")),
                     local: Address::Station(id("N7LEM")),
+                    user: Some(id("VK3XYZ-5")),
                     port: None,
                     opened: opened + jiff::SignedDuration::from_secs(30),
                     inbound: false,
@@ -256,6 +257,7 @@ mod tests {
                     protocol: Protocol::Ax25,
                     remote: Address::Station(id("VK2DOT-2")),
                     local: Address::Station(id("N7LEM")),
+                    user: None,
                     port: Some(port(1)),
                     opened,
                     inbound: true,
@@ -272,7 +274,7 @@ mod tests {
             commands::cmd_links(&circuits_up(), now).format(),
             "Links:\n\
              7 VK2DOT-2 N7LEM AX.25 P=1 Uplink 00:05:12\n\
-             9 VK3XYZ N7LEM NET/ROM Downlink 00:04:42\n"
+             9 VK3XYZ N7LEM NET/ROM U=VK3XYZ-5 Downlink 00:04:42\n"
         );
         assert_eq!(commands::cmd_links(&Status::default(), now).format(), "Links:\n  (none)\n");
     }

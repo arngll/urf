@@ -173,6 +173,14 @@ who called, and **what they called** — which may be an alias the
 listener advertises rather than the address it named.  The dialled
 address is what usrv uses to resolve to a service.
 
+A circuit also names the operator behind it where the protocol does:
+a NET/ROM or INP3 connect request names the user it is for, and a
+ROSE call's facilities name the calling callsign.  `Established.user`
+reports it, beside the node or the X.121 number as the remote, and
+usrv runs the session as that station.  An AX.25 link's remote is the
+operator, so it reports none.  `Status` reports the same on each live
+circuit.
+
 A caller waits in the listener's backlog until an accept establishes
 it, or until ukza gives up.  A full backlog refuses further callers
 rather than queueing without bound.
@@ -299,7 +307,8 @@ This document governs the proto.  Change them together.
    `noded/tests/ukza.rs` proves a call through a live ukza.
 5. NET/ROM, then INP3, then ROSE and ARNGLL as ukza supports them.
    The client listens for all of them and dials ROSE, from the node
-   prompt too; what a ROSE caller still lacks is below.
+   prompt too, and a ROSE caller gets a session as the operator
+   `Established.user` names.
 
 usrv's outbound call was `core::transport::Route`, misnamed under
 this design — it names an address, not a route.  It is
@@ -312,18 +321,18 @@ circuit is opened to, and converts to the wire `Endpoint` the way
 Written down from building it, so the next reader does not rediscover
 them:
 
-* **A ROSE caller has no callsign.**  `core::session::Info` names
-  each end as the interface does — a station, an X.121 number or a
-  HAM-64 address — and the station listens for whatever is dialled
-  over ROSE and ARNGLL, since no service addresses either.  An ARNGLL
-  caller whose HAM-64 address is a callsign gets a session as that
-  callsign.  A ROSE caller is an X.121 number, and `Established` does
-  not report the operator behind the call the way `RoseEndpoint`
-  names it on the way out, so the router declines the circuit
-  rather than run a session under a name that is not theirs.  Giving
-  it one needs the interface to report the calling operator on an
-  accepted ROSE circuit, which is a change to the proto and to this
-  document together.
+* **A caller is the operator the engine names, else the address.**
+  `core::session::Info` names each end as the interface does — a
+  station, an X.121 number or a HAM-64 address — and the operator
+  behind the circuit where `Established.user` reports one; the
+  station listens for whatever is dialled over ROSE and ARNGLL, since
+  no service addresses either.  A NET/ROM or ROSE caller gets a
+  session as that operator, with the node or the X.121 number as the
+  session's remote.  An ARNGLL caller whose HAM-64 address is a
+  callsign gets a session as that callsign.  A ROSE caller the engine
+  names no operator for is an X.121 number and nothing else, so the
+  router declines the circuit rather than run a session under a name
+  that is not theirs.
 * **The node's own alias is ukza's.**  A NET/ROM listener advertises
   the aliases the services configure, each with its configured
   quality, and not `identity.node_alias`.  The node's alias is the

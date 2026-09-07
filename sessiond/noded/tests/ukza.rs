@@ -504,7 +504,6 @@ port "uhf" {{
 }
 
 #[test]
-#[ignore = "a ROSE caller is known only by its X.121 number until Established names the operator (usrv-h6i.8.2)"]
 fn a_rose_call_reaches_the_node_prompt() {
     let Some(bin) = ukza_bin() else { return };
     let stations = pair(

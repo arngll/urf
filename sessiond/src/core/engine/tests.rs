@@ -461,6 +461,7 @@ fn established(local: &str, remote: &str, on: Option<u32>) -> Established {
         port: on,
         remote: Some(at(remote)),
         local: Some(at(local)),
+        user: None,
     }
 }
 
@@ -887,6 +888,7 @@ async fn the_engines_status_is_read_from_the_engine() {
             port: Some(1),
             opened_unix_ms: 1_800_000_000_000,
             inbound: true,
+            user: None,
         }],
     });
     let engine = attach(double).await;
@@ -906,6 +908,7 @@ async fn the_engines_status_is_read_from_the_engine() {
                 protocol: engine_seam::Protocol::Ax25,
                 remote: engine_seam::Address::Station(id("VK2DOT-2")),
                 local: engine_seam::Address::Station(id("N7LEM")),
+                user: None,
                 port: Some(port::Num::new(1).expect("port 1")),
                 opened: jiff::Timestamp::from_millisecond(1_800_000_000_000).expect("a time"),
                 inbound: true,

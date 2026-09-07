@@ -129,6 +129,7 @@ impl TryFrom<&CircuitStatus> for transport::CircuitStatus {
             protocol: protocol(circuit.protocol)?,
             remote: circuit.remote.as_ref().ok_or(Error::Absent("remote"))?.try_into()?,
             local: circuit.local.as_ref().ok_or(Error::Absent("local"))?.try_into()?,
+            user: circuit.user.as_ref().map(station::Id::try_from).transpose()?,
             port: circuit.port.map(port_named).transpose()?,
             opened: at_unix_ms(circuit.opened_unix_ms)?,
             inbound: circuit.inbound,
@@ -347,6 +348,7 @@ impl TryFrom<&Established> for Info {
                 .as_ref()
                 .ok_or(Error::Absent("address dialled"))?
                 .try_into()?,
+            user: established.user.as_ref().map(station::Id::try_from).transpose()?,
             protocol,
             port: settled_on(established)?,
             circuit: CircuitId(established.circuit_id),
@@ -539,8 +541,10 @@ mod tests {
             port: Some(2),
             remote: Some(at("VK2DOT", 0)),
             local: Some(at("LEMBBS", 0)),
+            user: None,
         };
         let info = Info::try_from(&established).unwrap();
+        assert_eq!(info.user, None);
         assert_eq!(info.remote, transport::Address::Station(id("VK2DOT")));
         assert_eq!(info.local, transport::Address::Station(id("LEMBBS")));
         assert_eq!(info.protocol, transport::Protocol::Ax25);
@@ -559,8 +563,10 @@ mod tests {
             port: None,
             remote: Some(number("2080110001")),
             local: Some(number("2043651001")),
+            user: Some(station("VK2DOT", 5)),
         };
         let info = Info::try_from(&established).unwrap();
+        assert_eq!(info.user, Some(id("VK2DOT-5")));
         assert_eq!(
             info.remote,
             transport::Address::X121(rose::Address::parse("2080110001").unwrap())
@@ -581,6 +587,7 @@ mod tests {
             port: None,
             remote: Some(at("VK2DOT", 0)),
             local: Some(at("N7LEM", 0)),
+            user: None,
         };
         let info = Info::try_from(&established).unwrap();
         assert_eq!(info.port, None);
@@ -595,6 +602,7 @@ mod tests {
             port: None,
             remote: None,
             local: Some(at("N7LEM", 0)),
+            user: None,
         };
         assert_eq!(Info::try_from(&established).unwrap_err(), Error::Absent("caller"));
     }
@@ -716,6 +724,7 @@ mod tests {
                     port: Some(1),
                     opened_unix_ms: 1_800_000_000_000,
                     inbound: true,
+                    user: None,
                 },
                 usession::CircuitStatus {
                     circuit_id: 8,
@@ -725,6 +734,7 @@ mod tests {
                     port: None,
                     opened_unix_ms: 1_800_000_000_000,
                     inbound: false,
+                    user: Some(station("VK2DOT", 5)),
                 },
             ],
         };
@@ -752,6 +762,7 @@ mod tests {
                     protocol: transport::Protocol::Ax25,
                     remote: transport::Address::Station(id("VK2DOT-2")),
                     local: transport::Address::Station(id("N7LEM")),
+                    user: None,
                     port: Some(port(1)),
                     opened: jiff::Timestamp::from_millisecond(1_800_000_000_000).unwrap(),
                     inbound: true,
