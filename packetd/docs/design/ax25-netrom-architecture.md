@@ -1478,6 +1478,17 @@ listener's backlog (a `NonZeroUsize`: a request that says none gets
 the default), and the switch offers into it without waiting, so a
 full backlog is that listener refusing.
 
+A circuit's place in the engine belongs to its response stream.  The
+stream owns a guard that put the circuit in the table `Status`
+reports from and holds the pump that feeds its link; the guard drops
+with the stream, so the circuit leaves `Status` and the pump stops
+however the stream ends, a Close from the link or the client going
+away.  A client that goes away drops the stream where it waits, and
+nothing after that point runs, which is why the cleanup is a `Drop`
+and not the end of the generator.  The link itself ends because the
+session's reader went with the stream: the link thread sees the
+session gone and sends DISC.
+
 ### PID Multiplexing and Head-of-Line Blocking
 
 AX.25 PID is per-frame, not per-link.  A single connected-mode link

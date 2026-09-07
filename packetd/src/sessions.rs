@@ -91,7 +91,7 @@ use usession::{
 /// The stream every circuit RPC returns.
 type CircuitStream = Pin<Box<dyn Stream<Item = Result<FromEngine, Status>> + Send>>;
 
-/// A circuit the engine is carrying, for `Status`.
+/// A circuit that is up, as `Status` reports it.
 #[derive(Clone)]
 struct Live {
     protocol: i32,
@@ -405,6 +405,35 @@ where
     })
 }
 
+/// A circuit's place in the engine, held for as long as its stream
+/// lives.
+///
+/// The response stream owns it, so the circuit leaves `Status` and
+/// its pump stops when the stream ends, however it ends: a Close from
+/// the link, or the client going away, which drops the stream where
+/// it waits and runs nothing after.
+struct Circuit {
+    engine: Arc<Inner>,
+    id: u64,
+    pump: tokio::task::JoinHandle<()>,
+}
+
+impl Circuit {
+    /// Put `live` in the table under `id`, paired with the pump that
+    /// feeds its link, until this is dropped.
+    fn open(engine: Arc<Inner>, id: u64, live: Live, pump: tokio::task::JoinHandle<()>) -> Self {
+        engine.lock_circuits().insert(id, live);
+        Circuit { engine, id, pump }
+    }
+}
+
+impl Drop for Circuit {
+    fn drop(&mut self) {
+        self.pump.abort();
+        self.engine.lock_circuits().remove(&self.id);
+    }
+}
+
 /// The response stream for a circuit that is already up.
 ///
 /// Pulls straight from the session, with nothing buffered in between,
@@ -412,11 +441,10 @@ where
 fn circuit_stream(
     established: FromEngine,
     mut reader: session::Reader,
-    pump: tokio::task::JoinHandle<()>,
-    circuits: Arc<Inner>,
-    circuit_id: u64,
+    circuit: Circuit,
 ) -> CircuitStream {
     Box::pin(async_stream::stream! {
+        let _circuit = circuit;
         yield Ok(established);
         while let Some(message) = reader.recv().await {
             let out = from_engine(message);
@@ -431,8 +459,6 @@ fn circuit_stream(
                 break;
             }
         }
-        pump.abort();
-        circuits.lock_circuits().remove(&circuit_id);
     })
 }
 
@@ -600,27 +626,19 @@ impl Sessions for Service {
             })),
         };
 
-        self.lock_circuits().insert(
-            circuit_id,
-            Live {
-                protocol: usession::Protocol::Ax25 as i32,
-                remote: call.key.0,
-                local: call.dialled,
-                port: call.port,
-                opened_unix_ms: now_unix_ms(),
-                inbound: true,
-            },
-        );
+        let live = Live {
+            protocol: usession::Protocol::Ax25 as i32,
+            remote: call.key.0,
+            local: call.dialled,
+            port: call.port,
+            opened_unix_ms: now_unix_ms(),
+            inbound: true,
+        };
         info!(circuit = circuit_id, remote = %call.key.0, local = %call.dialled, "call accepted");
 
         let pump = pump_into_link(inbound_data(requests), writer);
-        Ok(Response::new(circuit_stream(
-            established,
-            reader,
-            pump,
-            Arc::clone(&self.inner),
-            circuit_id,
-        )))
+        let circuit = Circuit::open(Arc::clone(&self.inner), circuit_id, live, pump);
+        Ok(Response::new(circuit_stream(established, reader, circuit)))
     }
 
     type ConnectStream = CircuitStream;
@@ -719,27 +737,19 @@ impl Sessions for Service {
                 local: Some(wire_address(&src)),
             })),
         };
-        self.lock_circuits().insert(
-            circuit_id,
-            Live {
-                protocol: usession::Protocol::Ax25 as i32,
-                remote: dst,
-                local: src,
-                port: port_id,
-                opened_unix_ms: now_unix_ms(),
-                inbound: false,
-            },
-        );
+        let live = Live {
+            protocol: usession::Protocol::Ax25 as i32,
+            remote: dst,
+            local: src,
+            port: port_id,
+            opened_unix_ms: now_unix_ms(),
+            inbound: false,
+        };
         info!(circuit = circuit_id, remote = %dst, local = %src, "call placed");
 
         let pump = pump_into_link(outbound_data(requests), writer);
-        Ok(Response::new(circuit_stream(
-            established,
-            reader,
-            pump,
-            Arc::clone(&self.inner),
-            circuit_id,
-        )))
+        let circuit = Circuit::open(Arc::clone(&self.inner), circuit_id, live, pump);
+        Ok(Response::new(circuit_stream(established, reader, circuit)))
     }
 
     async fn ports(&self, _: Request<PortsRequest>) -> Result<Response<PortsReply>, Status> {
@@ -1594,7 +1604,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "ukza-7fy.9.5: the circuits table forgets a circuit only when its stream ends normally"]
     async fn a_circuit_whose_client_went_away_is_no_longer_reported() {
         let engine = engine().await;
         let mut client = client(&engine).await;
