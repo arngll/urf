@@ -1286,6 +1286,11 @@ would cost a round trip per frame, and the link thread would still
 have to hold the pending read, so the oneshot bought nothing that the
 channel's capacity does not already provide.
 
+The link thread drains in Connected and in TimerRecovery alike, as
+the model's `SessionConsumes` does: recovery is about the peer
+answering our poll, and what it sent before is the session's.  A
+session's writes wait for Connected, as the model's `SendData` does.
+
 The link thread drains **only while the session's channel has room**,
 which is what makes the flow control below work.  It never blocks on
 that channel — it also runs the link's timers — so it asks for a slot

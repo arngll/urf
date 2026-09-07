@@ -1152,6 +1152,17 @@ pub struct TimerRecovery {
 }
 
 impl TimerRecovery {
+    /// Consume the next deliverable frame for the session, as
+    /// `Connected::take_rx_data` does: recovery is about the peer
+    /// answering, and what it has already sent is the session's.
+    pub fn take_rx_data(
+        &mut self,
+        ctx: &LinkContext,
+        w: &mut Windows,
+    ) -> Option<(super::Pid, Bytes, Effects)> {
+        self.inner.take_rx_data(ctx, w)
+    }
+
     /// T1 expired — send enquiry (RR P=1) or give up.
     ///
     /// On give-up, distinguishes:

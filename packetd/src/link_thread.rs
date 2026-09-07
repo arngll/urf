@@ -408,9 +408,12 @@ impl LinkThread {
                 Link::Connected(ref mut connected) => {
                     connected.take_rx_data(&self.ctx, &mut self.windows)
                 }
-                // TimerRecovery has no way to hand data out; what
-                // arrives there waits in the window until the link
-                // settles back to Connected.
+                // Recovery is about the peer answering our poll; what
+                // it sent before is delivered as the model has it
+                // (SessionConsumes in TimerRecovery).
+                Link::TimerRecovery(ref mut recovering) => {
+                    recovering.take_rx_data(&self.ctx, &mut self.windows)
+                }
                 _ => return,
             };
             let Some((pid, data, effects)) = taken else {
@@ -1728,6 +1731,32 @@ mod tests {
             }],
             "an idle link is reaped"
         );
+    }
+
+    #[test]
+    fn data_that_arrives_during_recovery_reaches_the_session() {
+        let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+
+        // T3 expires: the link polls and is in timer recovery.
+        let t3 = Duration::from_secs(180);
+        lt.fire_expired_timers_at(Instant::now() + t3 + Duration::from_millis(1));
+        assert_eq!(
+            controls(&port_rx),
+            vec![ControlField::S {
+                kind: SupervisoryKind::Rr,
+                nr: Seq::zero(Modulus::Mod8),
+                poll_final: PollFinal::Poll(Poll::Poll),
+            }]
+        );
+        assert!(matches!(lt.link, Link::TimerRecovery(_)));
+
+        // The peer sends data before it answers the poll.  It is the
+        // session's now, not after recovery.
+        frame_tx.send(i_frame(0, b"x")).unwrap();
+        assert!(lt.process_one());
+        assert_eq!(session.try_recv(), data_x());
+        assert!(matches!(lt.link, Link::TimerRecovery(_)));
     }
 
     #[test]
