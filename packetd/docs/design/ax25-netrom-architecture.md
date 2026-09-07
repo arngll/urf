@@ -919,6 +919,14 @@ KDL configuration file parsed into typed structs via `kdl` crate.
 Digipeat aliases are parsed and validated as `Vec<station::Id>` at
 config load time (parse, don't validate).
 
+Every port has a `number`, from 1 to 65535 and unique among the
+ports.  It is the operator's, so adding a port renumbers nothing; it
+is the `port::Id` the switch routes by, what `Ports` reports to the
+session daemon, and what that daemon's operator types.  A port number
+off the wire, in `Listen` or an `Ax25Endpoint`, is parsed into
+`port::Id` at the session boundary, and one outside that range is
+refused as an invalid argument that names it.
+
 Ports are protocol-agnostic — they carry both AX.25 and ARNGLL
 identities.  Any protocol can arrive on any port; the frame classifier
 determines what was received.
@@ -931,6 +939,7 @@ node {
 }
 
 port "vhf" {
+    number 1                // the operator's; unique, 1-65535
     channel "2m"
     callsign "VK3XX-1"      // optional: override node callsign for this port
     modulation "AFSK1200"
@@ -946,6 +955,7 @@ port "vhf" {
 }
 
 port "uhf" {
+    number 2
     channel "70cm"
     callsign "VK3XX-2"
     modulation "G3RUH9600"

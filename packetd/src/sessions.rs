@@ -493,8 +493,8 @@ impl Sessions for Service {
                 let ports = ax25
                     .ports
                     .iter()
-                    .filter_map(|p| port::Id::new(*p as u16))
-                    .collect::<Vec<_>>();
+                    .map(|&p| port_number(p))
+                    .collect::<Result<Vec<_>, _>>()?;
                 (address, ports)
             }
             other => {
@@ -686,18 +686,7 @@ impl Sessions for Service {
         if !ax25.via.is_empty() {
             return Err(Status::unimplemented("digipeated calls are not wired yet"));
         }
-        let named = match ax25.port {
-            None => None,
-            Some(n) => match u16::try_from(n).ok().and_then(port::Id::new) {
-                Some(id) => Some(id),
-                None => {
-                    return Ok(Response::new(Box::pin(tokio_stream::once(Ok(failed(
-                        FailureReason::NoSuchPort,
-                        format!("no port {n}"),
-                    )))) as CircuitStream));
-                }
-            },
-        };
+        let named = ax25.port.map(port_number).transpose()?;
         // The source must be an address of the port the call goes out
         // on: replies to any other would never route back.
         let Some(local) = self.switch.identity(src, named) else {
@@ -857,6 +846,14 @@ impl Sessions for Service {
             "this engine runs no NET/ROM routing yet",
         ))
     }
+}
+
+/// A port number off the wire, as the switch knows it.
+fn port_number(n: u32) -> Result<port::Id, Status> {
+    u16::try_from(n)
+        .ok()
+        .and_then(port::Id::new)
+        .ok_or_else(|| Status::invalid_argument(format!("{n} is not a port number (1-65535)")))
 }
 
 fn now_unix_ms() -> i64 {
@@ -1732,7 +1729,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "ukza-7fy.9.10: a wire port that is not a number is dropped or truncated, not refused"]
     async fn a_listen_on_a_port_that_is_not_a_number_is_refused() {
         let engine = engine().await;
         let mut client = client(&engine).await;
@@ -1753,7 +1749,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "ukza-7fy.9.10: a wire port that is not a number is reported as a port that is not offered"]
     async fn a_call_on_a_port_that_is_not_a_number_is_refused() {
         let engine = engine().await;
         let mut client = client(&engine).await;

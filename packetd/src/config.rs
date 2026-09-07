@@ -13,6 +13,8 @@ use protocol::Callsign;
 use protocol::hamaddr::HamAddr;
 use protocol::station;
 
+use crate::port;
+
 // ---------------------------------------------------------------------------
 // Error
 // ---------------------------------------------------------------------------
@@ -261,6 +263,10 @@ pub(crate) struct NodeConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PortConfig {
     pub(crate) name: String,
+    /// The operator's number for the port: what the switch routes by,
+    /// what `Ports` reports, and what the session daemon's operator
+    /// types.  Unique among the ports.
+    pub(crate) number: port::Id,
     pub(crate) channel: String,
     pub(crate) callsign: Option<station::Id>,
     /// Supported modulation types (at least one required).
@@ -563,6 +569,7 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
 
 fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, PortConfig>, ConfigError> {
     let mut ports = BTreeMap::new();
+    let mut numbered: BTreeMap<port::Id, String> = BTreeMap::new();
 
     for node in doc.nodes().iter().filter(|n| n.name().value() == "port") {
         let port = parse_port(node)?;
@@ -574,6 +581,15 @@ fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, PortConfig>, C
                 reason: "duplicate port name".into(),
             });
         }
+        if let Some(other) = numbered.get(&port.number) {
+            return Err(ConfigError::InvalidValue {
+                node: format!("port \"{}\"", port.name),
+                field: "number",
+                value: port.number.get().to_string(),
+                reason: format!("already port \"{other}\""),
+            });
+        }
+        numbered.insert(port.number, port.name.clone());
         ports.insert(port.name.clone(), port);
     }
 
@@ -600,6 +616,18 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
     })?;
 
     let port_label = format!("port \"{name}\"");
+
+    let number = require_int(children, &port_label, "number")?;
+    let number =
+        u16::try_from(number)
+            .ok()
+            .and_then(port::Id::new)
+            .ok_or(ConfigError::OutOfRange {
+                node: port_label.clone(),
+                field: "number",
+                value: number,
+                range: "1..=65535",
+            })?;
 
     let channel = require_str_arg(children, &port_label, "channel")?.to_owned();
 
@@ -667,6 +695,7 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
 
     Ok(PortConfig {
         name,
+        number,
         channel,
         callsign,
         modulations,
@@ -952,6 +981,7 @@ node {
 }
 
 port "vhf" {
+    number 1
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -966,6 +996,7 @@ node {
 }
 
 port "vhf" {
+    number 1
     channel "2m"
     callsign "VK3XX-1"
     modulation "AFSK1200"
@@ -980,6 +1011,7 @@ port "vhf" {
 }
 
 port "uhf" {
+    number 2
     channel "70cm"
     callsign "VK3XX-2"
     modulation "G3RUH9600"
@@ -1106,6 +1138,7 @@ node {
 }
 
 port "vhf" {
+    number 1
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -1130,6 +1163,7 @@ node {
 }
 
 port "vhf" {
+    number 1
     channel "2m"
     modulation "FOOBAR"
     framing "HDLC"
@@ -1154,6 +1188,7 @@ node {
 }
 
 port "vhf" {
+    number 1
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -1216,6 +1251,7 @@ port "vhf" {
     fn error_missing_node_block() {
         let input = r#"
 port "vhf" {
+    number 2
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -1229,9 +1265,47 @@ port "vhf" {
     // --- Error: duplicate port names ---
 
     #[test]
-    #[ignore = "ukza-7fy.9.10: ports are numbered by the order of their names, not by the operator"]
+    fn port_numbers_come_from_the_operator() {
+        let config = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}
+
+port "uhf" {
+    number 7
+    channel "70cm"
+    modulation "G3RUH9600"
+    framing "HDLC"
+}
+
+port "vhf" {
+    number 3
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+"#;
+        let cfg = Config::parse(config).unwrap();
+        assert_eq!(cfg.ports["uhf"].number, port::num(7));
+        assert_eq!(cfg.ports["vhf"].number, port::num(3));
+    }
+
+    #[test]
     fn error_port_without_number() {
-        let err = Config::parse(MINIMAL_CONFIG).unwrap_err();
+        let config = r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}
+
+port "vhf" {
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+"#;
+        let err = Config::parse(config).unwrap_err();
         assert_eq!(
             err.to_string(),
             "missing required field 'number' in node 'port \"vhf\"'"
@@ -1239,7 +1313,6 @@ port "vhf" {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.10: ports are numbered by the order of their names, not by the operator"]
     fn error_port_number_zero() {
         let config = r#"
 node {
@@ -1262,7 +1335,6 @@ port "vhf" {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.10: ports are numbered by the order of their names, not by the operator"]
     fn error_duplicate_port_number() {
         let config = r#"
 node {
@@ -1300,12 +1372,14 @@ node {
 }
 
 port "vhf" {
+    number 1
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
 }
 
 port "vhf" {
+    number 2
     channel "70cm"
     modulation "G3RUH9600"
     framing "HDLC"
@@ -1330,6 +1404,7 @@ node {
 }
 
 port "vhf" {
+    number 1
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -1358,6 +1433,7 @@ node {
 }
 
 port "vhf" {
+    number 1
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -1386,6 +1462,7 @@ node {
 }
 
 port "vhf" {
+    number 1
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC" "FX25" "IL2P"
@@ -1412,6 +1489,7 @@ node {
 }
 
 port "vhf" {
+    number 1
     channel "2m"
     modulation "AFSK1200" "G3RUH9600"
     framing "HDLC"
@@ -1435,6 +1513,7 @@ node {
 }
 
 port "vhf" {
+    number 1
     channel "2m"
     modulation "AFSK1200" "G3RUH9600"
     framing "HDLC" "FX25"
@@ -1457,6 +1536,7 @@ node {
 }
 
 port "vhf" {
+    number 1
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -1483,6 +1563,7 @@ node {{
 }}
 
 port "vhf" {{
+    number 1
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -1579,6 +1660,7 @@ node {
 }
 
 port "vhf" {
+    number 1
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -1606,6 +1688,7 @@ node {
 }
 
 port "vhf" {
+    number 1
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -1632,6 +1715,7 @@ node {
 }
 
 port "vhf" {
+    number 1
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -1681,6 +1765,7 @@ node {
 }
 
 port "vhf" {
+    number 1
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"

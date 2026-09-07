@@ -58,6 +58,7 @@ impl Id {
 /// The port numbered `n`, for a number known not to be zero.
 ///
 /// A literal zero here is a compile error, which is the point.
+#[cfg(test)]
 pub(crate) const fn num(n: u16) -> Id {
     match Id::new(n) {
         Some(id) => id,
@@ -412,6 +413,7 @@ mod tests {
     fn test_port_config(name: &str, callsign: Option<&str>) -> PortConfig {
         PortConfig {
             name: name.into(),
+            number: num(1),
             channel: "ch".into(),
             callsign: callsign.map(test_id),
             modulations: vec![Modulation::Afsk1200],
@@ -542,6 +544,7 @@ mod tests {
 
         let config = PortConfig {
             name: "test".into(),
+            number: num(1),
             channel: "test-ch".into(),
             callsign: Some(test_id("VK3XX-1")),
             modulations: vec![Modulation::Afsk1200],
@@ -627,6 +630,7 @@ mod tests {
 
         let config = PortConfig {
             name: "fallback".into(),
+            number: num(1),
             channel: "ch".into(),
             callsign: None,
             modulations: vec![Modulation::Afsk1200],
@@ -672,6 +676,7 @@ mod tests {
 
         let config = PortConfig {
             name: "run-test".into(),
+            number: num(1),
             channel: "ch".into(),
             callsign: Some(test_id("VK3XX-1")),
             modulations: vec![Modulation::Afsk1200],

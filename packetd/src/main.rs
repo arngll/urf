@@ -106,9 +106,8 @@ fn main() -> anyhow::Result<()> {
             crossbeam_channel::Receiver<bytes::Bytes>,
         ),
     > = BTreeMap::new();
-    for (i, (name, port_cfg)) in config.ports.iter().enumerate() {
-        // Ports are numbered from one, as an operator types them.
-        let port_id = port::num(i as u16 + 1);
+    for (name, port_cfg) in config.ports.iter() {
+        let port_id = port_cfg.number;
         let (tx, rx) = crossbeam_channel::bounded(128);
         let mac = Arc::new(port::Mac::from_config(
             port_cfg,
