@@ -841,6 +841,15 @@ impl Router {
                 session,
                 routing,
             } => {
+                // A name no node has is an alias, of an application
+                // advertised by one, when the table has it.
+                let node = match self.table.hop(node) {
+                    Some(_) => node,
+                    None => self
+                        .table
+                        .find(&node.to_string())
+                        .map_or(node, |destination| destination.id),
+                };
                 let hop = self.table.hop(node);
                 let _ = routing.send(hop.map(|hop| match hop {
                     Hop::Inp3(_) => Routing::Inp3,

@@ -1454,7 +1454,9 @@ that alias at that quality, withdrawn with the listener.  `Accept`
 reports a circuit with protocol NET/ROM, no port, the asking node as
 remote and what it dialled as local.  `Connect` with a NET/ROM
 endpoint places a circuit through the router and reports the node
-called as remote and the user as local; `no route` is `NoRoute`, a
+called as remote and the user as local; a name no node has is taken
+as an alias, of an application some node advertised, when the table
+has it, and the circuit goes to that node; `no route` is `NoRoute`, a
 choked acknowledgment is `Refused`, N2 is `Timeout`.  `Routes` is
 the table: one row per route, and the neighbours.  `call --protocol
 netrom` places such a call.

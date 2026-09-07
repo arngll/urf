@@ -3074,6 +3074,112 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_netrom_call_to_an_alias_reaches_the_application_advertised_under_it() {
+        let mut a = netrom_engine("N7LEM").await;
+        let mut b = netrom_engine("VK2DOT").await;
+        wire_together(&mut a, &mut b);
+        let mut on_a = client(&a).await;
+        let mut on_b = client(&b).await;
+
+        // A's chat answers on N7LEM-2, advertised as LEMCHT.
+        let listener = on_a
+            .listen(ListenRequest {
+                listen: Some(usession::listen_request::Listen::Netrom(
+                    usession::NetromListen {
+                        station: Some(wire_station(&id("N7LEM-2"))),
+                        advertise: vec![usession::Advertisement {
+                            alias: Some(usession::Alias {
+                                alias: "LEMCHT".into(),
+                            }),
+                            quality: 255,
+                        }],
+                    },
+                )),
+                backlog: None,
+            })
+            .await
+            .unwrap()
+            .into_inner()
+            .listener;
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            let routes = on_b.routes(RoutesRequest {}).await.unwrap().into_inner();
+            if routes.destinations.iter().any(|d| {
+                d.station == Some(wire_station(&id("N7LEM-2")))
+                    && d.alias.as_ref().map(|a| a.alias.as_str()) == Some("LEMCHT")
+            }) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "B never learned LEMCHT: {routes:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+
+        // B calls the alias; the circuit reaches N7LEM-2.
+        let (to_b, from_client) = tokio::sync::mpsc::channel(4);
+        to_b.send(usession::Outbound {
+            message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
+                endpoint: Some(usession::endpoint::Endpoint::Netrom(
+                    usession::NetromEndpoint {
+                        dst: Some(wire_station(&id("LEMCHT"))),
+                        user: Some(wire_station(&id("VK2DOT-5"))),
+                    },
+                )),
+            })),
+        })
+        .await
+        .unwrap();
+        let mut placed = on_b
+            .connect(tokio_stream::wrappers::ReceiverStream::new(from_client))
+            .await
+            .unwrap()
+            .into_inner();
+        let (to_a, from_a_client) = tokio::sync::mpsc::channel(4);
+        to_a.send(Inbound {
+            message: Some(usession::inbound::Message::Take(usession::Take {
+                listener,
+            })),
+        })
+        .await
+        .unwrap();
+        let mut taken = on_a
+            .accept(tokio_stream::wrappers::ReceiverStream::new(from_a_client))
+            .await
+            .unwrap()
+            .into_inner();
+        let established_a = tokio::time::timeout(Duration::from_secs(20), taken.message())
+            .await
+            .expect("the circuit should be taken")
+            .unwrap()
+            .expect("Established");
+        let Some(usession::from_engine::Message::Established(e)) = established_a.message else {
+            panic!("expected Established on A, got {:?}", established_a.message);
+        };
+        assert_eq!(
+            e.local,
+            Some(wire_address(&Address::Station(id("N7LEM-2"))))
+        );
+        assert_eq!(
+            e.remote,
+            Some(wire_address(&Address::Station(id("VK2DOT"))))
+        );
+        let established_b = tokio::time::timeout(Duration::from_secs(20), placed.message())
+            .await
+            .expect("the circuit should come up")
+            .unwrap()
+            .expect("Established");
+        let Some(usession::from_engine::Message::Established(e)) = established_b.message else {
+            panic!("expected Established on B, got {:?}", established_b.message);
+        };
+        assert_eq!(
+            e.remote,
+            Some(wire_address(&Address::Station(id("LEMCHT"))))
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_rose_call_between_two_nodes_is_restarted_placed_taken_and_spoken_on() {
         let _ = tracing_subscriber::fmt()
             .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
