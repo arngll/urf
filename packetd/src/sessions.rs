@@ -1575,6 +1575,90 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "ukza-7fy.9.4: a cancelled Accept goes on waiting on a blocking thread and eats the next call"]
+    async fn an_accept_that_is_given_up_leaves_the_next_call_for_the_next_accept() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let listener = client
+            .listen(ax25_listen("NJ7P"))
+            .await
+            .unwrap()
+            .into_inner()
+            .listener;
+
+        // An Accept waits for a call that does not come, and the client
+        // gives up on it.
+        let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
+        to_engine
+            .send(Inbound {
+                message: Some(usession::inbound::Message::Take(usession::Take {
+                    listener,
+                })),
+            })
+            .await
+            .unwrap();
+        let given_up = tokio::time::timeout(
+            Duration::from_millis(200),
+            client.accept(tokio_stream::wrappers::ReceiverStream::new(from_client)),
+        )
+        .await;
+        assert!(given_up.is_err(), "no call has come, so the accept waits");
+        drop(to_engine);
+
+        // Now a call comes.  Nobody is accepting, so it waits in the
+        // backlog; the accept that was given up must not take it.
+        engine.switch.route_frame(VHF, &sabm());
+        wait_for(&engine.wire, |f| {
+            matches!(
+                f.control(),
+                ControlField::U {
+                    kind: UnnumberedKind::Ua,
+                    ..
+                }
+            )
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let status = client.status(StatusRequest {}).await.unwrap().into_inner();
+        assert_eq!(status.listeners.len(), 1);
+        assert_eq!(
+            status.listeners[0].pending, 1,
+            "the call is still waiting to be taken"
+        );
+
+        // A fresh Accept takes it.
+        let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
+        to_engine
+            .send(Inbound {
+                message: Some(usession::inbound::Message::Take(usession::Take {
+                    listener,
+                })),
+            })
+            .await
+            .unwrap();
+        let mut circuit = tokio::time::timeout(
+            Duration::from_secs(5),
+            client.accept(tokio_stream::wrappers::ReceiverStream::new(from_client)),
+        )
+        .await
+        .expect("the fresh accept should return the waiting call")
+        .unwrap()
+        .into_inner();
+        let first = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("Established should arrive")
+            .unwrap()
+            .expect("Established");
+        assert!(
+            matches!(
+                first.message,
+                Some(usession::from_engine::Message::Established(_))
+            ),
+            "expected Established, got {:?}",
+            first.message
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn accepting_on_a_listener_that_does_not_exist_says_so() {
         let engine = engine().await;
         let mut client = client(&engine).await;
