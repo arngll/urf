@@ -15,7 +15,7 @@ use super::state::{
     AwaitingReleaseT1Result, Connected, Disconnected, Effects, Indication, LinkContext,
     TimerRecovery, TimerRecoveryT1Result, Windows,
 };
-use super::{ControlField, Frame, UnnumberedKind};
+use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
 
 /// Runtime state of an AX.25 data link.
 pub enum Link {
@@ -133,17 +133,22 @@ impl Link {
                     (Link::Connected(next), out)
                 }
                 ControlField::U {
-                    kind: UnnumberedKind::Disc,
-                    ..
-                } => {
-                    let (next, out) = s.on_disc(ctx, &frame);
-                    (Link::Disconnected(next), out)
-                }
-                ControlField::U {
                     kind: UnnumberedKind::Ui,
                     ..
                 } => {
                     let (next, out) = s.on_ui(ctx, &frame);
+                    (Link::Disconnected(next), out)
+                }
+                ControlField::U {
+                    kind: UnnumberedKind::Disc,
+                    ..
+                }
+                | ControlField::I { .. }
+                | ControlField::S {
+                    kind: SupervisoryKind::Rr | SupervisoryKind::Rnr | SupervisoryKind::Rej,
+                    ..
+                } if matches!(frame.command_response(), CommandResponse::Command) => {
+                    let (next, out) = s.answer_command(ctx, &frame);
                     (Link::Disconnected(next), out)
                 }
                 _ => (Link::Disconnected(s), Effects::EMPTY),
@@ -822,7 +827,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.28: Disconnected is silent to I, RR, RNR and REJ commands"]
     fn a_stray_rr_command_is_answered_dm_with_f_copied_from_p() {
         let effects = stray(stray_s(SupervisoryKind::Rr, Poll::Poll));
         assert_eq!(effects.transmit, dm_with(Final::Final));
@@ -832,7 +836,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.28: Disconnected is silent to I, RR, RNR and REJ commands"]
     fn stray_rnr_and_rej_commands_are_answered_dm_too() {
         for kind in [SupervisoryKind::Rnr, SupervisoryKind::Rej] {
             let effects = stray(stray_s(kind, Poll::Poll));
@@ -841,7 +844,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.28: Disconnected is silent to I, RR, RNR and REJ commands"]
     fn a_stray_i_frame_is_answered_dm_with_f_copied_from_p() {
         let i_frame = Frame::command_i(
             local_id(),

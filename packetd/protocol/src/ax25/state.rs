@@ -1415,8 +1415,10 @@ impl Disconnected {
         )
     }
 
-    /// Peer sends DISC while disconnected — respond with DM.
-    pub fn on_disc(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+    /// A command with no link to act on — DISC, or an I, RR, RNR or
+    /// REJ command — is answered with DM, F copied from P: the SDL's
+    /// state 0 for "all other commands".
+    pub fn answer_command(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         let dm = response_u_echoing(ctx, UnnumberedKind::Dm, frame);
         (
             Disconnected,
@@ -2222,7 +2224,7 @@ mod tests {
     fn disconnected_on_disc() {
         let ctx = test_ctx();
         let (state, effects) =
-            Disconnected.on_disc(&ctx, &inbound_u_frame(UnnumberedKind::Disc, true));
+            Disconnected.answer_command(&ctx, &inbound_u_frame(UnnumberedKind::Disc, true));
 
         assert_eq!(state, Disconnected);
 
@@ -2245,7 +2247,7 @@ mod tests {
     fn disconnected_on_disc_p0() {
         let ctx = test_ctx();
         let (_, effects) =
-            Disconnected.on_disc(&ctx, &inbound_u_frame(UnnumberedKind::Disc, false));
+            Disconnected.answer_command(&ctx, &inbound_u_frame(UnnumberedKind::Disc, false));
 
         let Transmit::Send(ref dm) = effects.transmit else {
             panic!("expected Send");

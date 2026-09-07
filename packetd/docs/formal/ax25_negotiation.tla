@@ -155,6 +155,13 @@ PeerSabmWhileDisconnected ==
     /\ xid_pending' = FALSE
     /\ UNCHANGED <<override, attempt, retries, fell_back>>
 
+\* answer_command: a command with no link to act on (DISC, or an I,
+\* RR, RNR or REJ command) is answered with DM and changes nothing.
+PeerCommandWhileDisconnected ==
+    /\ state = "Disconnected"
+    /\ Tick
+    /\ UNCHANGED <<override, state, attempt, modulus, agreed, retries, fell_back, xid_pending>>
+
 \* on_sabm_while_connected: a reset, at the modulus the peer asks
 \* for; a SABME the link will not take brings it down instead
 \* (refuse_sabme in Connected).
@@ -187,6 +194,7 @@ Next ==
     \/ PeerXid
     \/ PeerFrmrToXid
     \/ PeerSabmWhileDisconnected
+    \/ PeerCommandWhileDisconnected
     \/ PeerSabmWhileConnected
     \/ Disconnect
 

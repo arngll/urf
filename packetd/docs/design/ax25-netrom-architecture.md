@@ -481,7 +481,8 @@ handling, run once, with no machine kept.  A SABM or SABME that is
 refused, for want of a listener, of room, or of a v2.2 link, gets DM
 with F copied from P; so does a DISC for a link that has already
 gone, whether or not P is set (the SDL's state 0, as Direwolf has
-it, answers either way).  A UI frame belongs to no link and is never
+it, answers either way), and so does an I, RR, RNR or REJ command; a
+response, or an SREJ, gets nothing.  A UI frame belongs to no link and is never
 sent into one: its poll is answered and its data delivered, to
 nowhere until the datagram table (ukza-7fy.6).  The switch composes
 no frames itself.
