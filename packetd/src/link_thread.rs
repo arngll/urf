@@ -1759,6 +1759,191 @@ mod tests {
         assert!(matches!(lt.link, Link::TimerRecovery(_)));
     }
 
+    // --- Segmentation and compression, above the window ---
+
+    fn params_at(modulus: Modulus, compression: bool) -> LinkParams {
+        let mut params = test_link_params();
+        params.params = NegotiatedParams::from_config(
+            WindowSize::new(4, modulus).unwrap(),
+            256,
+            Duration::from_millis(3000),
+            Duration::from_millis(500),
+            Duration::from_secs(180),
+            10,
+        )
+        .with_compression(compression);
+        params
+    }
+
+    /// A link at `modulus` with a session, connected by the peer's
+    /// SABM or SABME and its UA drained.
+    fn connected_at(
+        modulus: Modulus,
+        compression: bool,
+    ) -> (
+        LinkThread,
+        FrameTx,
+        crossbeam_channel::Receiver<Bytes>,
+        session::Session,
+    ) {
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) =
+            test_link_thread_speaking(params_at(modulus, compression));
+        let (attachment, mut session) = session::attach();
+        lt.attach(attachment);
+        let kind = match modulus {
+            Modulus::Mod8 => UnnumberedKind::Sabm,
+            Modulus::Mod128 => UnnumberedKind::Sabme,
+        };
+        frame_tx
+            .send(Frame::command_u(
+                test_id("NJ7P"),
+                test_id("N7LEM"),
+                kind,
+                Poll::Poll,
+            ))
+            .unwrap();
+        assert!(lt.process_one());
+        port_rx.try_recv().expect("UA");
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+        (lt, frame_tx, port_rx, session)
+    }
+
+    /// Every I-frame waiting on the wire as (PID, info), in order.
+    fn i_frames(
+        port_rx: &crossbeam_channel::Receiver<Bytes>,
+        modulus: Modulus,
+    ) -> Vec<(Pid, Bytes)> {
+        let mut out = Vec::new();
+        while let Ok(raw) = port_rx.try_recv() {
+            let frame = Frame::parse_with_modulus(&raw, modulus).expect("valid AX.25 frame");
+            if matches!(frame.control(), ControlField::I { .. }) {
+                out.push((
+                    frame.pid().expect("an I-frame has a PID"),
+                    frame.info().clone(),
+                ));
+            }
+        }
+        out
+    }
+
+    /// The peer's I-frames, numbered from `ns`, one per piece.
+    fn peer_i_frames(pieces: &[(Pid, Bytes)], modulus: Modulus) -> Vec<Frame> {
+        pieces
+            .iter()
+            .enumerate()
+            .map(|(n, (pid, data))| {
+                Frame::command_i(
+                    test_id("NJ7P"),
+                    test_id("N7LEM"),
+                    Seq::new(n as u8, modulus).unwrap(),
+                    Seq::zero(modulus),
+                    Poll::NoPoll,
+                    *pid,
+                    data,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.12: a write above the I-field goes out as one oversize frame"]
+    fn a_write_above_the_i_field_goes_out_in_segments_on_a_v22_link() {
+        let (mut lt, _frame_tx, port_rx, session) = connected_at(Modulus::Mod128, false);
+        let data = Bytes::from(vec![b'x'; 257]);
+        session.send(Pid::NoLayer3, data.clone()).unwrap();
+        lt.process_requests();
+        let expected = protocol::ax25::segment::SegmentSession::new()
+            .segment_outbound(Pid::NoLayer3, &data, 256)
+            .unwrap();
+        assert_eq!(expected.len(), 2, "257 bytes are two segments at 256");
+        assert_eq!(i_frames(&port_rx, Modulus::Mod128), expected);
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.12: a write above the I-field goes out as one oversize frame"]
+    fn a_write_above_the_i_field_is_split_plainly_on_a_v20_link() {
+        let (mut lt, _frame_tx, port_rx, session) = connected_at(Modulus::Mod8, false);
+        let data = vec![b'y'; 300];
+        session
+            .send(Pid::NoLayer3, Bytes::from(data.clone()))
+            .unwrap();
+        lt.process_requests();
+        assert_eq!(
+            i_frames(&port_rx, Modulus::Mod8),
+            vec![
+                (Pid::NoLayer3, Bytes::copy_from_slice(&data[..256])),
+                (Pid::NoLayer3, Bytes::copy_from_slice(&data[256..])),
+            ],
+            "v2.0 has no segmenter: the write goes out in I-fields of max_info_len"
+        );
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.12: a PID 0x08 segment reaches the session raw"]
+    fn segments_off_the_wire_reach_the_session_whole() {
+        let (mut lt, frame_tx, _port_rx, mut session) = connected_at(Modulus::Mod128, false);
+        let data = Bytes::from(vec![b'z'; 257]);
+        let pieces = protocol::ax25::segment::SegmentSession::new()
+            .segment_outbound(Pid::NoLayer3, &data, 256)
+            .unwrap();
+        for frame in peer_i_frames(&pieces, Modulus::Mod128) {
+            frame_tx.send(frame).unwrap();
+            assert!(lt.process_one());
+        }
+        assert_eq!(
+            session.try_recv(),
+            Some(Received::Data {
+                pid: Pid::NoLayer3,
+                data
+            })
+        );
+        assert_eq!(
+            session.try_recv(),
+            None,
+            "the segments themselves are not delivered"
+        );
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.12: compression agreed at XID is never applied"]
+    fn a_write_on_a_compressing_link_goes_out_compressed() {
+        let (mut lt, _frame_tx, port_rx, session) = connected_at(Modulus::Mod128, true);
+        let data = Bytes::from(vec![b'a'; 300]);
+        session.send(Pid::NoLayer3, data.clone()).unwrap();
+        lt.process_requests();
+        let (pid, payload) =
+            protocol::ax25::compress::CompressSession::new(true, 256).compress_outbound(&data);
+        assert_ne!(pid, Pid::NoLayer3, "300 of one byte compress");
+        let expected = protocol::ax25::segment::SegmentSession::new()
+            .segment_outbound(pid, &payload, 256)
+            .unwrap();
+        assert_eq!(i_frames(&port_rx, Modulus::Mod128), expected);
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.12: compression agreed at XID is never applied"]
+    fn compressed_frames_off_the_wire_reach_the_session_decompressed() {
+        let (mut lt, frame_tx, _port_rx, mut session) = connected_at(Modulus::Mod128, true);
+        let data = Bytes::from(vec![b'b'; 300]);
+        let (pid, payload) =
+            protocol::ax25::compress::CompressSession::new(true, 256).compress_outbound(&data);
+        let pieces = protocol::ax25::segment::SegmentSession::new()
+            .segment_outbound(pid, &payload, 256)
+            .unwrap();
+        for frame in peer_i_frames(&pieces, Modulus::Mod128) {
+            frame_tx.send(frame).unwrap();
+            assert!(lt.process_one());
+        }
+        assert_eq!(
+            session.try_recv(),
+            Some(Received::Data {
+                pid: Pid::NoLayer3,
+                data
+            })
+        );
+        assert_eq!(session.try_recv(), None);
+    }
+
     #[test]
     fn a_peer_that_never_answers_ends_the_link_as_a_timeout() {
         let (mut lt, _frame_tx, port_rx, mut session) = connected_with_session();

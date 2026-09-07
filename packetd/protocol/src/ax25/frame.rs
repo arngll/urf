@@ -952,6 +952,11 @@ impl Frame {
     }
 
     /// The information field payload.
+    /// The PID, on an I or UI frame.
+    pub fn pid(&self) -> Option<Pid> {
+        self.pid
+    }
+
     pub fn info(&self) -> &Bytes {
         &self.info
     }

@@ -386,6 +386,13 @@ impl NegotiatedParams {
     }
 
     /// Create a fresh [`Windows`] pair matching these parameters.
+    /// The same parameters with compression agreed or not, as XID
+    /// would leave them; for tests of what sits above the link.
+    pub fn with_compression(mut self, compression: bool) -> Self {
+        self.compression = compression;
+        self
+    }
+
     pub fn windows(&self) -> Windows {
         Windows::new(self.window_size, self.modulus)
     }
@@ -1309,6 +1316,16 @@ impl LinkContext {
     /// can arrive.
     pub fn modulus(&self) -> Modulus {
         self.params.modulus
+    }
+
+    /// The largest I-field the link may send.
+    pub fn max_info_len(&self) -> u16 {
+        self.params.max_info_len
+    }
+
+    /// Whether both sides agreed to compress.
+    pub fn compression(&self) -> bool {
+        self.params.compression
     }
 
     pub fn with_version_override(mut self, ovr: VersionOverride) -> Self {
