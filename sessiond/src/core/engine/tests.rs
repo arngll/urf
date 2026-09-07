@@ -780,6 +780,7 @@ async fn a_datagram_goes_out_as_an_unnumbered_frame() {
                 src: Some(wire("N7LEM", 9)),
                 dst: Some(wire("BEACON", 0)),
                 via: vec![wire("WIDE1", 1)],
+                pid: None,
             })),
             payload: b"N7LEM is here".to_vec(),
         })),
@@ -977,6 +978,7 @@ async fn a_datagram_the_engine_receives_reaches_a_subscriber() {
             src: Some(wire("W1AW", 0)),
             dst: Some(wire("APRS", 0)),
             via: vec![wire("WIDE1", 1)],
+            pid: Some(0xF0),
         })),
         payload: b"!4200.00N/07200.00W#".to_vec(),
         at_unix_ms: 1_800_000_000_000,
@@ -996,6 +998,7 @@ async fn a_datagram_the_engine_receives_reaches_a_subscriber() {
             src: id("W1AW"),
             dst: id("APRS"),
             via: vec![id("WIDE1-1")],
+            pid: 0xF0,
             payload: Bytes::from_static(b"!4200.00N/07200.00W#"),
             at: jiff::Timestamp::from_millisecond(1_800_000_000_000).expect("a time"),
         }

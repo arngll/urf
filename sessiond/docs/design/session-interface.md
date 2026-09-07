@@ -103,7 +103,10 @@ other outbound.  What they yield is the same.
 
 **`SendMsg`** and **`RecvMsg`** move datagrams.  Both name a
 protocol, because more than one has them: AX.25 UI frames and ARNGLL
-messages at least.
+messages at least.  An AX.25 datagram names its PID, since a NODES
+broadcast (0xCF) and an APRS frame (0xF0) are otherwise alike on the
+wire: one heard always says, and one sent that says nothing goes as
+0xF0.  usrv's APRS reads only 0xF0.
 
 **`Ports`** reports the radio channels ukza offers.
 

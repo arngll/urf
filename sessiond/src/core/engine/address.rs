@@ -53,6 +53,9 @@ pub enum Error {
     /// A port outside the range usrv numbers ports in.
     #[error("the engine named port {0}, which usrv cannot name")]
     Port(u32),
+    /// A PID that is not a byte.
+    #[error("PID {0} is not a byte")]
+    Pid(u32),
     /// The engine did not say which protocol the circuit is on.
     #[error("the engine did not say which protocol the circuit is on")]
     NoProtocol,
@@ -151,14 +154,18 @@ impl TryFrom<&usession::Message> for Datagram {
         let at = at_unix_ms(received.at_unix_ms)?;
         let payload = bytes::Bytes::from(received.payload.clone());
         match received.addressing.as_ref() {
-            Some(message::Addressing::Ax25(ax25)) => Ok(Self::Ui {
-                port,
-                src: ax25.src.as_ref().ok_or(Error::Absent("source"))?.try_into()?,
-                dst: ax25.dst.as_ref().ok_or(Error::Absent("destination"))?.try_into()?,
-                via: ax25.via.iter().map(station::Id::try_from).collect::<Result<_, _>>()?,
-                payload,
-                at,
-            }),
+            Some(message::Addressing::Ax25(ax25)) => {
+                let pid = ax25.pid.ok_or(Error::Absent("PID"))?;
+                Ok(Self::Ui {
+                    port,
+                    src: ax25.src.as_ref().ok_or(Error::Absent("source"))?.try_into()?,
+                    dst: ax25.dst.as_ref().ok_or(Error::Absent("destination"))?.try_into()?,
+                    via: ax25.via.iter().map(station::Id::try_from).collect::<Result<_, _>>()?,
+                    pid: u8::try_from(pid).map_err(|_| Error::Pid(pid))?,
+                    payload,
+                    at,
+                })
+            }
             Some(message::Addressing::Arngll(arngll)) => Ok(Self::Arngll {
                 port,
                 src: ham(arngll.src.as_ref(), "source")?,
@@ -771,6 +778,7 @@ mod tests {
                 src: Some(station("W1AW", 0)),
                 dst: Some(station("APRS", 0)),
                 via: vec![station("WIDE1", 1)],
+                pid: Some(0xF0),
             })),
             payload: b"!4200.00N/07200.00W#".to_vec(),
             at_unix_ms: 1_800_000_000_000,
@@ -782,10 +790,31 @@ mod tests {
                 src: id("W1AW"),
                 dst: id("APRS"),
                 via: vec![id("WIDE1-1")],
+                pid: 0xF0,
                 payload: bytes::Bytes::from_static(b"!4200.00N/07200.00W#"),
                 at: jiff::Timestamp::from_millisecond(1_800_000_000_000).unwrap(),
             }
         );
+        let unsaid = usession::Message {
+            addressing: Some(message::Addressing::Ax25(usession::Ax25Datagram {
+                src: Some(station("W1AW", 0)),
+                dst: Some(station("NODES", 0)),
+                via: Vec::new(),
+                pid: None,
+            })),
+            ..ui.clone()
+        };
+        assert_eq!(Datagram::try_from(&unsaid).unwrap_err(), Error::Absent("PID"));
+        let not_a_byte = usession::Message {
+            addressing: Some(message::Addressing::Ax25(usession::Ax25Datagram {
+                src: Some(station("W1AW", 0)),
+                dst: Some(station("NODES", 0)),
+                via: Vec::new(),
+                pid: Some(0x100),
+            })),
+            ..ui.clone()
+        };
+        assert_eq!(Datagram::try_from(&not_a_byte).unwrap_err(), Error::Pid(0x100));
         let arngll = usession::Message {
             port: 2,
             addressing: Some(message::Addressing::Arngll(usession::ArngllDatagram {

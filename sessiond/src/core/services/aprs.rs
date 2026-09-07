@@ -492,7 +492,7 @@ async fn run_aprs_task(
             }
 
             heard = overheard(&mut datagrams) => match heard {
-                Ok(Datagram::Ui { port, src, dst, via, payload, at }) => {
+                Ok(Datagram::Ui { pid: 0xF0, port, src, dst, via, payload, at }) => {
                     let path: Vec<String> = via.iter().map(ToString::to_string).collect();
                     let when = u64::try_from(at.as_second()).unwrap_or_default();
                     let actions = engine.process_rf_frame(
@@ -502,7 +502,7 @@ async fn run_aprs_task(
                     let (own, to) = (cfg.call.clone(), cfg.dst.clone());
                     dispatch_actions(actions, &own, &to, connector.as_ref(), &aprs_is_tx).await;
                 }
-                Ok(Datagram::Arngll { .. }) => {}
+                Ok(Datagram::Ui { .. } | Datagram::Arngll { .. }) => {}
                 Err(broadcast::error::RecvError::Lagged(n)) => {
                     log::warn!("APRS fell behind the engine's datagrams, dropped {n}");
                 }
@@ -561,6 +561,7 @@ mod tests {
                 src: station::Id::parse("W1AW").unwrap(),
                 dst: station::Id::parse("APRS").unwrap(),
                 via: Vec::new(),
+                pid: 0xF0,
                 payload: Bytes::from_static(b"!4200.00N/07200.00W#"),
                 at: jiff::Timestamp::from_second(1_800_000_000).unwrap(),
             })

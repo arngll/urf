@@ -131,6 +131,7 @@ pub enum Datagram {
         src: station::Id,
         dst: station::Id,
         via: Vec<station::Id>,
+        pid: u8,
         payload: Bytes,
         at: jiff::Timestamp,
     },

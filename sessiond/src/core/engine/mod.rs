@@ -298,6 +298,7 @@ impl Connector for Attached {
                 src: Some((&src).into()),
                 dst: Some((&dst).into()),
                 via: path.iter().map(usession::Station::from).collect(),
+                pid: None,
             })),
             payload: payload.into(),
         };
