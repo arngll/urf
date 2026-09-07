@@ -79,9 +79,6 @@ impl TryFrom<&Address> for transport::Address {
             Some(address::Address::X121(x121)) => rose::Address::parse(&x121.address)
                 .map(Self::X121)
                 .map_err(|source| Error::NotAnX121 { address: x121.address.clone(), source }),
-            Some(address::Address::Ham(ham)) => arngll::Address::parse(&ham.address)
-                .map(Self::Ham)
-                .map_err(|source| Error::NotAHam { address: ham.address.clone(), source }),
             None => Err(Error::Absent("address")),
         }
     }
@@ -96,7 +93,6 @@ impl TryFrom<Protocol> for transport::Protocol {
             Protocol::Netrom => Ok(Self::Netrom),
             Protocol::Inp3 => Ok(Self::Inp3),
             Protocol::Rose => Ok(Self::Rose),
-            Protocol::Arngll => Ok(Self::Arngll),
             Protocol::Unspecified => Err(Error::NoProtocol),
         }
     }
@@ -526,7 +522,6 @@ mod tests {
             spoken(&Established { protocol: protocol as i32, ..Default::default() })
         };
         assert_eq!(spoken_as(Protocol::Ax25).unwrap(), transport::Protocol::Ax25);
-        assert_eq!(spoken_as(Protocol::Arngll).unwrap(), transport::Protocol::Arngll);
         assert_eq!(spoken_as(Protocol::Netrom).unwrap(), transport::Protocol::Netrom);
         assert_eq!(spoken_as(Protocol::Inp3).unwrap(), transport::Protocol::Inp3);
         assert_eq!(spoken_as(Protocol::Rose).unwrap(), transport::Protocol::Rose);
@@ -667,13 +662,6 @@ mod tests {
         assert_eq!(
             transport::Address::try_from(&x121).unwrap(),
             transport::Address::X121(rose::Address::parse("2043651001").unwrap())
-        );
-        let ham = Address {
-            address: Some(address::Address::Ham(HamAddress { address: "N7LEM/1".into() })),
-        };
-        assert_eq!(
-            transport::Address::try_from(&ham).unwrap(),
-            transport::Address::Ham(arngll::Address::parse("N7LEM/1").unwrap())
         );
         assert_eq!(
             transport::Address::try_from(&at("VK2DOT", 7)).unwrap(),
@@ -827,6 +815,7 @@ mod tests {
             frame: vec![0x9c, 0x6e, 0x98, 0x8a, 0x9a, 0x40, 0x60],
             at_unix_ms: 1_800_000_000_500,
             transmitted: false,
+            protocol: usession::FrameProtocol::Ax25 as i32,
         };
         assert_eq!(
             MonitorFrame::try_from(&heard).unwrap(),

@@ -149,7 +149,6 @@ pub enum Protocol {
     Netrom,
     Inp3,
     Rose,
-    Arngll,
 }
 
 impl std::fmt::Display for Protocol {
@@ -159,7 +158,6 @@ impl std::fmt::Display for Protocol {
             Self::Netrom => "NET/ROM",
             Self::Inp3 => "INP3",
             Self::Rose => "ROSE",
-            Self::Arngll => "ARNGLL",
         })
     }
 }
@@ -168,7 +166,6 @@ impl std::fmt::Display for Protocol {
 pub enum Address {
     Station(station::Id),
     X121(rose::Address),
-    Ham(arngll::Address),
 }
 
 impl std::fmt::Display for Address {
@@ -176,7 +173,6 @@ impl std::fmt::Display for Address {
         match self {
             Self::Station(id) => write!(f, "{id}"),
             Self::X121(number) => write!(f, "{number}"),
-            Self::Ham(address) => write!(f, "{address}"),
         }
     }
 }

@@ -586,13 +586,6 @@ fn asked_for() -> Vec<Heard> {
             listen: Some(listen_request::Listen::Rose(RoseListen { address: None })),
             backlog: None,
         })),
-        Heard::Registered(Box::new(ListenRequest {
-            listen: Some(listen_request::Listen::Arngll(ArngllListen {
-                address: None,
-                ports: Vec::new(),
-            })),
-            backlog: None,
-        })),
     ]
 }
 
@@ -952,6 +945,7 @@ async fn a_frame_the_engine_monitors_reaches_the_monitor() {
             frame: vec![0x9c, 0x6e, 0x98, 0x8a, 0x9a, 0x40, 0x60],
             at_unix_ms: 1_800_000_000_500,
             transmitted: false,
+            protocol: usession::FrameProtocol::Ax25 as i32,
         })),
     }]);
     let (monitor, mut heard_by_usrv) = broadcast::channel(16);
@@ -1041,7 +1035,7 @@ async fn the_station_listens_wherever_it_answers() {
     let (arrived, _arrivals) = mpsc::unbounded_channel();
     engine.listen(Arc::new(Recorder(arrived)));
 
-    assert_eq!(attachments(&mut overheard, 9).await, asked_for());
+    assert_eq!(attachments(&mut overheard, 8).await, asked_for());
 }
 
 #[tokio::test]
@@ -1090,7 +1084,7 @@ async fn listeners_lost_with_the_connection_are_registered_again() {
     // it reads the ports again and asks for every listener again,
     // because losing the connection loses them all.
     let expected = asked_for();
-    assert_eq!(attachments(&mut overheard, 18).await, [expected.clone(), expected].concat());
+    assert_eq!(attachments(&mut overheard, 16).await, [expected.clone(), expected].concat());
 }
 
 #[tokio::test]

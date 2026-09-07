@@ -192,7 +192,6 @@ fn format_circuit_html(session: &SessionRecord) -> String {
     match session.origin {
         Origin::Terminal => format!("Terminal({user})"),
         Origin::Engine(Protocol::Ax25) => format!("Uplink({user})"),
-        Origin::Engine(Protocol::Arngll) => format!("ARNGLL({user})"),
         Origin::Engine(Protocol::Netrom | Protocol::Inp3) => with_remote("Circuit"),
         Origin::Engine(Protocol::Rose) => with_remote("ROSE"),
     }

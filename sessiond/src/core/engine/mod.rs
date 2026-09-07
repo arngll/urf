@@ -35,11 +35,10 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use usession::sessions_client::SessionsClient;
 use usession::{
-    Advertisement, Alias, ArngllDatagram, ArngllListen, Ax25Datagram, Ax25Listen,
-    CloseListenerRequest, Established, HamAddress, Inbound, Inp3Listen, ListenRequest,
-    MonitorRequest, NetromListen, Outbound, PortsRequest, RecvMsgRequest, RoseListen,
-    RoutesRequest, SendMsgRequest, StatusRequest, Take, event, inbound, listen_request, outbound,
-    send_msg_request,
+    Advertisement, Alias, ArngllDatagram, Ax25Datagram, Ax25Listen, CloseListenerRequest,
+    Established, HamAddress, Inbound, Inp3Listen, ListenRequest, MonitorRequest, NetromListen,
+    Outbound, PortsRequest, RecvMsgRequest, RoseListen, RoutesRequest, SendMsgRequest,
+    StatusRequest, Take, event, inbound, listen_request, outbound, send_msg_request,
 };
 
 use crate::core::monitor::MonitorFrame;
@@ -104,8 +103,8 @@ pub struct Listeners {
     /// Where to answer NET/ROM circuits: each callsign with the
     /// aliases advertised as reaching it.
     netrom: BTreeMap<station::Id, Vec<(netrom::Alias, netrom::routing::Quality)>>,
-    /// Whether to answer whatever is dialled over ROSE and ARNGLL,
-    /// which no service addresses.
+    /// Whether to answer whatever is dialled over ROSE, which no
+    /// service addresses.
     whatever_else: bool,
 }
 
@@ -184,13 +183,6 @@ impl Listeners {
         if self.whatever_else {
             requests.push(ListenRequest {
                 listen: Some(listen_request::Listen::Rose(RoseListen { address: None })),
-                backlog: None,
-            });
-            requests.push(ListenRequest {
-                listen: Some(listen_request::Listen::Arngll(ArngllListen {
-                    address: None,
-                    ports: Vec::new(),
-                })),
                 backlog: None,
             });
         }
@@ -636,10 +628,6 @@ fn describe(request: &ListenRequest) -> String {
         Some(listen_request::Listen::Rose(rose)) => match &rose.address {
             Some(number) => format!("ROSE on {}", number.address),
             None => "ROSE on anything".to_owned(),
-        },
-        Some(listen_request::Listen::Arngll(arngll)) => match &arngll.address {
-            Some(ham) => format!("ARNGLL on {}", ham.address),
-            None => "ARNGLL on anything".to_owned(),
         },
         None => "nothing".to_owned(),
     }

@@ -49,18 +49,17 @@ impl ServiceRouter {
 }
 
 /// The callsign a session runs for: the operator the engine names
-/// behind the circuit, else the caller's address if it names one.
+/// behind the circuit, else the caller's station.
 ///
-/// A HAM-64 address is often a plain callsign; an X.121 number never
-/// is, so a ROSE caller the engine names no operator for is declined
-/// rather than given a session under a name that is not theirs.
+/// An X.121 number is no callsign, so a ROSE caller the engine names
+/// no operator for is declined rather than given a session under a
+/// name that is not theirs.
 fn caller(info: &Info) -> Option<station::Id> {
     if let Some(user) = &info.user {
         return Some(user.clone());
     }
     match &info.remote {
         Address::Station(id) => Some(id.clone()),
-        Address::Ham(ham) => station::Id::parse(ham.as_str()).ok(),
         Address::X121(_) => None,
     }
 }
@@ -74,7 +73,7 @@ impl Router for ServiceRouter {
         };
         let my_id = match &info.local {
             Address::Station(id) => id.clone(),
-            Address::X121(_) | Address::Ham(_) => self.node_id.clone(),
+            Address::X121(_) => self.node_id.clone(),
         };
         let record = SessionRecord {
             remote: Some(info.remote.clone()),
@@ -148,28 +147,6 @@ mod tests {
             String::new(),
             ts.my_id.clone(),
         )
-    }
-
-    #[tokio::test]
-    async fn an_arngll_caller_whose_address_is_a_callsign_gets_a_session_as_it() {
-        let (ts, _cancel) = spawn_station();
-        let info = Info {
-            remote: Address::Ham(crate::types::arngll::Address::parse("VK2DOT-7").unwrap()),
-            local: Address::Ham(crate::types::arngll::Address::parse("N7LEM").unwrap()),
-            ..incoming(Protocol::Arngll)
-        };
-        let (near, _far) = crate::protocol::transport::pair(4);
-        router(&ts).route(info, Arc::new(near));
-
-        let snapshot = ts.sessions.view().snapshot();
-        assert_eq!(snapshot.len(), 1);
-        assert_eq!(snapshot[0].record.user, station::Id::parse("VK2DOT-7").unwrap());
-        assert_eq!(snapshot[0].record.my_id, ts.my_id);
-        assert_eq!(snapshot[0].record.origin, Origin::Engine(Protocol::Arngll));
-        assert_eq!(
-            snapshot[0].record.remote,
-            Some(Address::Ham(crate::types::arngll::Address::parse("VK2DOT-7").unwrap()))
-        );
     }
 
     #[tokio::test]

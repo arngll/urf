@@ -297,16 +297,12 @@ mod tests {
     }
 
     #[test]
-    fn a_number_or_a_ham_address_reaches_the_node() {
+    fn a_number_reaches_the_node() {
         let table = Destinations::from_config(&configured()).unwrap();
         let number = crate::core::transport::Address::X121(
             crate::types::rose::Address::parse("2043651001").unwrap(),
         );
         assert_eq!(table.service_for(&number), Service::Node);
-        let ham = crate::core::transport::Address::Ham(
-            crate::types::arngll::Address::parse("N7LEM-1").unwrap(),
-        );
-        assert_eq!(table.service_for(&ham), Service::Node);
     }
 
     #[test]

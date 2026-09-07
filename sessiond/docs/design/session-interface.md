@@ -25,8 +25,7 @@ once, for both.
 ## Terms
 
 * **circuit** — one connection ukza handles: an AX.25 link, a
-  NET/ROM circuit, an INP3-routed circuit, an ARNGLL link, or a ROSE
-  virtual call.
+  NET/ROM circuit, an INP3-routed circuit, or a ROSE virtual call.
 * **session** — what usrv runs over a circuit: a node command
   interpreter, the BBS, chat, a spawned program.  ukza drives the
   circuits; usrv decides what each one means.
@@ -158,8 +157,6 @@ recognise a caller:
 * **NET/ROM** and **INP3** — the callsign to listen on, and the
   aliases to advertise as reaching it, each with its quality.
 * **ROSE** — the X.121 address to listen on.
-* **ARNGLL** — the HAM-64 address to listen on, and optionally the
-  ports.
 
 Any of them may name a wildcard address instead of a particular one,
 which listens for whatever is dialled on that protocol.  A station
@@ -186,7 +183,7 @@ it, or until ukza gives up.  A full backlog refuses further callers
 rather than queueing without bound.
 
 A circuit reports the port it settled on only when it is bound to
-one.  An AX.25 link and an ARNGLL link are on a port.  A NET/ROM or
+one.  An AX.25 link is on a port.  A NET/ROM or
 ROSE circuit rides whatever link its next hop is on, which is ukza's
 business and can change without the circuit changing, so it reports
 no port at all rather than one that means nothing.
@@ -205,8 +202,6 @@ does.
   answering node knows who is calling.
 * **INP3** — the same, where routing is INP3's.
 * **ROSE** — an X.121 address, and the operator the call is for.
-* **ARNGLL** — a HAM-64 address, the source address, and optionally
-  a port.
 
 Where a port may be named and is not, ukza chooses the best way to
 reach the distant end.  A digipeater path is not a route: it is part
@@ -270,6 +265,9 @@ callers nobody serves.
   far end with a circuit that has forgotten the conversation.
 * **No PID selection within a circuit.**  Datagrams name their
   protocol; circuit data does not.
+* **No circuits over ARNGLL.**  ARNGLL is datagram-oriented:
+  `SendMsg` and `RecvMsg` are the whole of it at this interface, and
+  no listener, endpoint, circuit or circuit address names it.
 * **No writing to the routing tables.**  usrv reads them for the
   node's display commands.  What routes exist is what ukza is
   configured with and what it learns on the air.
@@ -305,8 +303,9 @@ This document governs the proto.  Change them together.
    `Ports`, `Routes` and `Status` answer PORTS, NODES, ROUTES and
    LINKS; `Monitor` is the source of the monitor and of MHEARD.
    `noded/tests/ukza.rs` proves a call through a live ukza.
-5. NET/ROM, then INP3, then ROSE and ARNGLL as ukza supports them.
-   The client listens for all of them and dials ROSE, from the node
+5. NET/ROM, then INP3, then ROSE as ukza supports them; ARNGLL is
+   datagrams, and is below.  The client listens for all of them and
+   dials ROSE, from the node
    prompt too, and a ROSE caller gets a session as the operator
    `Established.user` names.
 
@@ -323,13 +322,12 @@ them:
 
 * **A caller is the operator the engine names, else the address.**
   `core::session::Info` names each end as the interface does — a
-  station, an X.121 number or a HAM-64 address — and the operator
-  behind the circuit where `Established.user` reports one; the
-  station listens for whatever is dialled over ROSE and ARNGLL, since
-  no service addresses either.  A NET/ROM or ROSE caller gets a
-  session as that operator, with the node or the X.121 number as the
-  session's remote.  An ARNGLL caller whose HAM-64 address is a
-  callsign gets a session as that callsign.  A ROSE caller the engine
+  station or an X.121 number — and the operator behind the circuit
+  where `Established.user` reports one; the station listens for
+  whatever is dialled over ROSE, since no service addresses an X.121
+  number.  A NET/ROM or ROSE caller gets a session as that operator,
+  with the node or the X.121 number as the session's remote.  A ROSE
+  caller the engine
   names no operator for is an X.121 number and nothing else, so the
   router declines the circuit rather than run a session under a name
   that is not theirs.
