@@ -200,8 +200,6 @@ pub enum Indication {
     Disconnect { remote: station::Id },
     /// DL-DISCONNECT Confirm: our disconnect request completed.
     DisconnectConfirm,
-    /// DL-DATA Indication: received I-frame payload.
-    Data { data: Bytes },
     /// DL-UNIT-DATA Indication: received UI frame payload.
     UnitData { data: Bytes },
     /// DL-ERROR Indication: protocol error occurred.
@@ -2307,7 +2305,7 @@ mod tests {
         assert!(!Indication::Error { code: ErrorCode::F }.is_terminal());
         assert!(!Indication::Error { code: ErrorCode::J }.is_terminal());
         assert!(
-            !Indication::Data {
+            !Indication::UnitData {
                 data: Bytes::from_static(b"x")
             }
             .is_terminal()
@@ -3023,8 +3021,7 @@ mod tests {
         let (mut conn, mut w) = default_connected();
         let effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 0, b"payload"));
 
-        // Data in the receive window, NOT in effects.
-        assert!(!matches!(effects.indication, Some(Indication::Data { .. })));
+        // Data leaves through the window, which is where it is now.
         let (_pid, data) = w.rx.take_next().expect("frame should be in window");
         assert_eq!(data, Bytes::from_static(b"payload"));
         assert!(
@@ -3196,7 +3193,6 @@ mod tests {
         let effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 5, b"bad_nr"));
 
         // Frame is in the window despite invalid N(R).
-        assert!(!matches!(effects.indication, Some(Indication::Data { .. })));
         let (_pid, data) = w.rx.take_next().expect("frame should be in window");
         assert_eq!(data, Bytes::from_static(b"bad_nr"));
         // V(A) unchanged (invalid N(R) not applied).
@@ -3230,9 +3226,7 @@ mod tests {
 
         let effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 0, b"hello"));
 
-        // No Data indication — delivery is via the window.
-        assert!(!matches!(effects.indication, Some(Indication::Data { .. })));
-        // Frame is in the window.
+        // Frame is in the window, which is how it is delivered.
         let (_pid, data) = w.rx.take_next().expect("frame should be in window");
         assert_eq!(data, Bytes::from_static(b"hello"));
         assert!(
@@ -4243,8 +4237,7 @@ mod tests {
 
         let effects = tr.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 0, b"during_recovery"));
 
-        // Data in the receive window, not in effects.
-        assert!(!matches!(effects.indication, Some(Indication::Data { .. })));
+        // Data in the receive window, where recovery leaves it too.
         let (_pid, data) = w.rx.take_next().expect("frame should be in window");
         assert_eq!(data, Bytes::from_static(b"during_recovery"));
         assert!(

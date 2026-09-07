@@ -1828,9 +1828,9 @@ per-link thread.
 the PID implicit in the type rather than a raw value.  Not yet
 implemented.
 
-Note that `Indication::Data` does not hold it either: the AX.25
-state machine never produces that variant.  Received data leaves
-through `take_rx_data`, which returns the `Pid` alongside the bytes,
+Note that no indication holds it either: there is no `Data`
+indication to hold, since received data never leaves that way.  It
+leaves through `take_rx_data`, which returns the `Pid` with the bytes,
 and `src/session.rs` delivers that pair to the session.  Demultiplexing
 by protocol is a matter of routing on that `Pid`, and today there is
 one consumer per link to route to.

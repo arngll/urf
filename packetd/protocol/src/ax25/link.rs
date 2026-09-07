@@ -1592,9 +1592,7 @@ mod tests {
         );
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame), &mut w);
         assert!(matches!(link, Link::TimerRecovery(_)));
-        // Data is in the receive window, NOT in effects.indication.
-        assert!(!matches!(effects.indication, Some(Indication::Data { .. })));
-        // Frame accessible via the window.
+        // Data is in the receive window, where the session reads it.
         assert_eq!(w.rx.occupancy(), 1);
     }
 

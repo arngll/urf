@@ -1140,16 +1140,6 @@ impl LinkThread {
                 info!(port = %self.port_name, %remote, %local, "disconnect confirmed");
                 self.close_session(session::Closed::Normal);
             }
-            // Never produced by the AX.25 machine: received data goes
-            // into the receive window and leaves through take_rx_data,
-            // so that a session which stops reading becomes RNR rather
-            // than an unbounded queue.  See drain_to_session.
-            Indication::Data { ref data } => {
-                warn!(
-                    port = %self.port_name, %remote, %local,
-                    len = data.len(), "data arrived as an indication"
-                );
-            }
             Indication::UnitData { ref data } => {
                 info!(
                     port = %self.port_name, %remote, %local,
