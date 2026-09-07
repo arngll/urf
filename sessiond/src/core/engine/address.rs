@@ -61,6 +61,8 @@ pub enum Error {
     Direction(i32),
     #[error("the engine says the frame went on the air {0} times")]
     Tries(u32),
+    #[error("the engine named reset reason {0}, which is not one")]
+    ResetReason(i32),
     /// The engine did not say which protocol the circuit is on.
     #[error("the engine did not say which protocol the circuit is on")]
     NoProtocol,
@@ -197,6 +199,19 @@ fn relay(
         Err(_) => return Err(Error::Direction(arngll.direction)),
     };
     Ok(Some((ham(Some(relay), "relay")?, direction)))
+}
+
+impl TryFrom<&usession::Reset> for crate::protocol::transport::Reset {
+    type Error = Error;
+
+    fn try_from(reset: &usession::Reset) -> Result<Self, Error> {
+        let reason = match usession::ResetReason::try_from(reset.reason) {
+            Ok(usession::ResetReason::Remote) => crate::protocol::transport::ResetReason::Remote,
+            Ok(usession::ResetReason::Unspecified) => return Err(Error::Absent("reset reason")),
+            Err(_) => return Err(Error::ResetReason(reset.reason)),
+        };
+        Ok(Self { reason, detail: reset.detail.clone() })
+    }
 }
 
 impl TryFrom<&SendMsgReply> for transport::Sent {

@@ -44,7 +44,7 @@ use crate::chat::{
 use crate::types::station;
 
 use crate::core::transport::{ConnectError, Connector};
-use crate::protocol::transport::Adapter;
+use crate::protocol::transport::{Adapter, Received};
 
 /// Capacity for the chat command channel.
 const CMD_CHANNEL_CAPACITY: usize = 64;
@@ -466,7 +466,7 @@ async fn bridge_loop(
 
             incoming = adapter.recv() => {
                 match incoming {
-                    Ok(Some(data)) => {
+                    Ok(Received::Data(data)) => {
                         // Reassemble \r-delimited frames.
                         reassembly_buf.extend_from_slice(&data);
                         while let Some(pos) = reassembly_buf.iter().position(|&b| b == b'\r') {
@@ -479,7 +479,7 @@ async fn bridge_loop(
                             }
                         }
                     }
-                    Ok(None) | Err(_) => return true, // wire closed
+                    Ok(Received::Reset(_) | Received::Closed(_)) | Err(_) => return true,
                 }
             }
         }
@@ -1053,11 +1053,14 @@ mod tests {
         // Send a message from engine → bridge → wire.
         msg_tx.send(test_link_msg("hello bridge")).await.unwrap();
 
-        let data = tokio::time::timeout(std::time::Duration::from_secs(1), far.recv())
-            .await
-            .unwrap()
-            .unwrap()
-            .expect("data should arrive at the far end");
+        let Received::Data(data) =
+            tokio::time::timeout(std::time::Duration::from_secs(1), far.recv())
+                .await
+                .unwrap()
+                .unwrap()
+        else {
+            panic!("data should arrive at the far end");
+        };
         let text = String::from_utf8_lossy(&data);
         assert!(text.contains("hello bridge"));
 

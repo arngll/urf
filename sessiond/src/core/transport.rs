@@ -22,7 +22,7 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use crate::core::session;
-use crate::protocol::transport::Adapter;
+use crate::protocol::transport::{self, Adapter, Received};
 use crate::types::{arngll, netrom, port, rose, station};
 use bytes::Bytes;
 
@@ -338,8 +338,9 @@ impl Connector for Unattached {
 
 /// Bridge an adapter's inbound data into a [`SessionEvent`] channel.
 ///
-/// Emits `Connected` once, then `Data` per chunk, then
-/// `Disconnected` when the conversation ends.  A transitional shim
+/// Emits `Connected` once, then `Data` per chunk and `Reset` when the
+/// link beneath starts over, then `Disconnected` when the
+/// conversation ends.  A transitional shim
 /// for consumers still structured around event polling; the
 /// select-driven rework is tracked in extraction.md phase 6.
 pub fn spawn_event_shim(
@@ -352,19 +353,21 @@ pub fn spawn_event_shim(
         let _ = event_tx.send(SessionEvent::Connected { session_key: key }).await;
         loop {
             match adapter.recv().await {
-                Ok(Some(data)) => {
+                Ok(Received::Data(data)) => {
                     if event_tx.send(SessionEvent::Data(data)).await.is_err() {
                         break;
                     }
                 }
-                Ok(None) => {
-                    let _ = event_tx.send(SessionEvent::Disconnected(None)).await;
+                Ok(Received::Reset(reset)) => {
+                    if event_tx.send(SessionEvent::Reset(reset)).await.is_err() {
+                        break;
+                    }
+                }
+                Ok(Received::Closed(close)) => {
+                    let _ = event_tx.send(SessionEvent::Disconnected(close)).await;
                     break;
                 }
-                Err(why) => {
-                    let _ = event_tx.send(SessionEvent::Disconnected(Some(why))).await;
-                    break;
-                }
+                Err(transport::Error::Disconnected) => break,
             }
         }
     });

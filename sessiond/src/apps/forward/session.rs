@@ -19,7 +19,7 @@ use crate::mail::script::{ScriptExecutor, ScriptFlags, parse_script};
 use crate::mail::session::{
     AwaitingSid, BinaryOutcome, BinaryPhase, FwdAction, LinePhase, Transition, TxEntry,
 };
-use crate::protocol::transport::Adapter;
+use crate::protocol::transport::{Adapter, Received};
 use crate::types::station;
 
 /// Run an outgoing forward session to a remote.
@@ -129,7 +129,7 @@ async fn line_loop(
 
     loop {
         match l4.recv().await {
-            Ok(Some(data)) => {
+            Ok(Received::Data(data)) => {
                 line_buf.extend_from_slice(&data);
 
                 while let Some(pos) = line_buf.iter().position(|&b| b == b'\r' || b == b'\n') {
@@ -152,7 +152,13 @@ async fn line_loop(
                     }
                 }
             }
-            Ok(None) | Err(_) => {
+            Ok(Received::Reset(reset)) => {
+                log::warn!("Forward[{remote}]: link reset {reset}; the transfer cannot go on");
+                let actions = phase.on_disconnected();
+                let _ = dispatch_fwd_actions(fwd, &actions, remote, l4).await;
+                return Ok(());
+            }
+            Ok(Received::Closed(_)) | Err(_) => {
                 let actions = phase.on_disconnected();
                 let _ = dispatch_fwd_actions(fwd, &actions, remote, l4).await;
                 return Ok(());
@@ -183,7 +189,7 @@ async fn binary_loop(
 
     loop {
         match l4.recv().await {
-            Ok(Some(data)) => {
+            Ok(Received::Data(data)) => {
                 let (actions, outcome) = phase.process_data(&data);
                 dispatch_fwd_actions(fwd, &actions, remote, l4).await?;
 
@@ -192,7 +198,13 @@ async fn binary_loop(
                     BinaryOutcome::Done => return Ok(()),
                 }
             }
-            Ok(None) | Err(_) => {
+            Ok(Received::Reset(reset)) => {
+                log::warn!("Forward[{remote}]: link reset {reset}; the transfer cannot go on");
+                let actions = phase.on_disconnected();
+                let _ = dispatch_fwd_actions(fwd, &actions, remote, l4).await;
+                return Ok(());
+            }
+            Ok(Received::Closed(_)) | Err(_) => {
                 let actions = phase.on_disconnected();
                 let _ = dispatch_fwd_actions(fwd, &actions, remote, l4).await;
                 return Ok(());
@@ -245,7 +257,7 @@ async fn run_script_phase(
             _ => {
                 // WaitingResponse or WaitingConnect — read data
                 match l4.recv().await {
-                    Ok(Some(data)) => {
+                    Ok(Received::Data(data)) => {
                         line_buf.extend_from_slice(&data);
 
                         while let Some(pos) =
@@ -268,7 +280,10 @@ async fn run_script_phase(
                             }
                         }
                     }
-                    Ok(None) | Err(_) => {
+                    Ok(Received::Reset(reset)) => {
+                        return Err(format!("Link reset {reset} during script"));
+                    }
+                    Ok(Received::Closed(_)) | Err(_) => {
                         return Err("Disconnected during script".into());
                     }
                 }

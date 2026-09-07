@@ -23,7 +23,7 @@ layer.  Sessions don't know which transport they sit on.
 #[async_trait]
 pub trait Adapter: Send + Sync {
     async fn send(&self, data: Bytes) -> Result<(), Error>;
-    async fn recv(&self) -> Result<Option<Bytes>, Error>;
+    async fn recv(&self) -> Result<Received, Error>;
     fn disconnect(&self);
 }
 ```
@@ -31,12 +31,16 @@ pub trait Adapter: Send + Sync {
 The session holds `Arc<dyn transport::Adapter>` and calls:
 - `send().await` — pushes data toward the wire.  Blocks if the
   transport's input buffer is full (backpressure).
-- `recv().await` — pulls data from the wire.  Blocks until data
-  arrives.  Returns `Ok(None)` on clean disconnect.
+- `recv().await` — pulls from the wire.  Blocks until something
+  arrives.  Returns `Received::Data`, `Received::Reset` when the
+  link beneath started over, or `Received::Closed` with the reason
+  when the far end or the transport ended the conversation.
 - `disconnect()` — non-blocking teardown request.
 
-`transport::Error` replaces the old `DisconnectReason`:
-`Disconnected`, `Timeout`, `ProtocolError`.
+`transport::Error` is only `Disconnected`: this side hung up.  Why
+a conversation ended from the other side is `Received::Closed`'s
+`Close { reason, detail }`, per
+[session-interface.md](session-interface.md).
 
 ### AX.25 subsystem
 
@@ -107,7 +111,7 @@ pub struct Transport {
   session to link).
 - `recv().await` — reads from `link_to_session_rx` (behind
   Mutex, uncontended — only the session reads).  Returns
-  `Ok(None)` when the link task drops the sender.
+  `Received::Closed` when the link task drops the sender.
 - `disconnect()` — cancels the token.
 
 Created by `Link::new()`.  Handed out via `link.transport()` —
@@ -184,7 +188,7 @@ circuit handshake completes.
 ### Disconnect
 
 - **Remote DISC:** link task exits → channels close → session's
-  `recv()` returns `Ok(None)`.
+  `recv()` returns `Received::Closed`.
 - **User BYE:** session calls `adapter.disconnect()` → cancel
   token fires → link task sends DISC → exits.
 - **Timeout:** link task exhausts retries → exits → channels

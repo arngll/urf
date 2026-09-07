@@ -91,6 +91,9 @@ pub async fn handle_rhp_connection(
                                         data: text,
                                     });
                                 }
+                                Ok(SessionEvent::Reset(reset)) => {
+                                    log::info!("RHP handle {h}: link reset {reset}");
+                                }
                                 Ok(SessionEvent::Disconnected(_)) | Ok(SessionEvent::ConnectFailed { .. }) => {
                                     session.seqno += 1;
                                     responses.push(RhpResponse::Close {

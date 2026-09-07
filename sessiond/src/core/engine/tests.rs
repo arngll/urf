@@ -20,14 +20,14 @@ use usession::sessions_server::{Sessions, SessionsServer};
 use usession::{
     Address, Ax25Endpoint, Close, CloseListenerReply, CloseReason, Event, Failed, FailureReason,
     FromEngine, Inp3Listen, ListenReply, MonitorRequest, Port, PortsReply, Protocol,
-    RecvMsgRequest, RoutesReply, RoutesRequest, SendMsgReply, Station, StatusReply, StatusRequest,
-    endpoint, from_engine,
+    RecvMsgRequest, Reset, ResetReason, RoutesReply, RoutesRequest, SendMsgReply, Station,
+    StatusReply, StatusRequest, endpoint, from_engine,
 };
 
 use super::*;
 use crate::core::session::{Info, Router};
 use crate::core::transport as engine_seam;
-use crate::protocol::transport;
+use crate::protocol::transport::{self, Received};
 use crate::types::config::services::{Address as ServiceAddress, MailProtocols, ServicesConfig};
 
 /// What the engine greets a caller with, so a test can tell the
@@ -52,6 +52,7 @@ enum Answer {
     Deaf(Established),
     Talkative(Established),
     Hangup(Established, Close),
+    Interrupt(Established, Reset),
 }
 
 /// What the engine heard from the client.
@@ -216,6 +217,14 @@ impl Sessions for Double {
                 let _ =
                     tx.send(Ok(engine_says(from_engine::Message::Established(established)))).await;
                 let _ = tx.send(Ok(engine_says(from_engine::Message::Close(close)))).await;
+            }
+            Answer::Interrupt(established, reset) => {
+                let _ =
+                    tx.send(Ok(engine_says(from_engine::Message::Established(established)))).await;
+                let _ =
+                    tx.send(Ok(engine_says(from_engine::Message::Data(GREETING.to_vec())))).await;
+                let _ = tx.send(Ok(engine_says(from_engine::Message::Reset(reset)))).await;
+                let _ = tx.send(Ok(engine_says(from_engine::Message::Data(b"B\r".to_vec())))).await;
             }
             Answer::Talkative(established) => {
                 let _ =
@@ -637,16 +646,16 @@ async fn a_call_that_is_answered_carries_bytes_both_ways() {
     )
     .await;
 
-    assert_eq!(circuit.recv().await.unwrap(), Some(Bytes::from_static(GREETING)));
+    assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from_static(GREETING))));
     circuit.send(Bytes::from_static(b"BBS\r")).await.expect("the circuit took it");
     heard(&mut overheard, &Heard::Data(Bytes::from_static(b"BBS\r"))).await;
-    assert_eq!(circuit.recv().await.unwrap(), Some(Bytes::from_static(b"BBS\r")));
+    assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from_static(b"BBS\r"))));
 
     // Disconnecting says so on the circuit, and reads as the end of
     // the conversation here.
     circuit.disconnect();
     heard(&mut overheard, &Heard::Disconnected).await;
-    assert_eq!(circuit.recv().await.unwrap(), None);
+    assert_eq!(circuit.recv().await, Err(transport::Error::Disconnected));
 }
 
 #[tokio::test]
@@ -688,9 +697,46 @@ async fn a_circuit_the_engine_closes_says_why() {
     let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
     assert_eq!(
         circuit.recv().await,
-        Err(transport::Error::Closed(transport::Close {
+        Ok(Received::Closed(transport::Close {
             reason: transport::Reason::LinkFailure,
             detail: "T1 retries exhausted".to_owned(),
+        }))
+    );
+}
+
+#[tokio::test]
+async fn a_reset_on_a_circuit_is_read_as_one_and_the_circuit_goes_on() {
+    let reset = Reset { reason: ResetReason::Remote as i32, detail: "SABM while up".to_owned() };
+    let (double, _overheard) =
+        Double::new(Answer::Interrupt(established("N7LEM", "VK2DOT", Some(1)), reset), &[1]);
+    let engine = attach(double).await;
+
+    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
+    assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from_static(GREETING))));
+    assert_eq!(
+        circuit.recv().await,
+        Ok(Received::Reset(transport::Reset {
+            reason: transport::ResetReason::Remote,
+            detail: "SABM while up".to_owned(),
+        }))
+    );
+    assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from_static(b"B\r"))));
+}
+
+#[tokio::test]
+async fn a_reset_the_engine_does_not_explain_is_the_engine_failing() {
+    let reset = Reset { reason: ResetReason::Unspecified as i32, detail: String::new() };
+    let (double, _overheard) =
+        Double::new(Answer::Interrupt(established("N7LEM", "VK2DOT", Some(1)), reset), &[1]);
+    let engine = attach(double).await;
+
+    let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
+    assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from_static(GREETING))));
+    assert_eq!(
+        circuit.recv().await,
+        Ok(Received::Closed(transport::Close {
+            reason: transport::Reason::EngineFailure,
+            detail: "the engine named no reset reason".to_owned(),
         }))
     );
 }
@@ -756,7 +802,7 @@ async fn a_session_that_stops_reading_stops_the_engine() {
     );
 
     for _ in 0..absorbed {
-        assert_eq!(circuit.recv().await.unwrap(), Some(Bytes::from(vec![0x42; 1024])));
+        assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from(vec![0x42; 1024]))));
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(talked.load(Ordering::Relaxed) as usize > absorbed, "the engine never resumed");
@@ -1035,7 +1081,7 @@ async fn an_attachment_that_listens_for_nothing_still_dials_out() {
     let engine = Attached::attach(&serve(double).await, Listeners::none(), monitor, datagrams);
 
     let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
-    assert_eq!(circuit.recv().await.unwrap(), Some(Bytes::from_static(GREETING)));
+    assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from_static(GREETING))));
 
     // The engine was asked for its ports and dialled, and for no
     // listener at all.
@@ -1083,10 +1129,10 @@ async fn a_caller_reaches_the_router_at_the_address_it_dialled() {
     assert_eq!(info.port, Some(port::Num::new(2).expect("port 2")));
 
     // The router is handed the circuit's own stream, not a copy of it.
-    assert_eq!(circuit.recv().await.unwrap(), Some(Bytes::from_static(GREETING)));
+    assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from_static(GREETING))));
     circuit.send(Bytes::from_static(b"B\r")).await.expect("the circuit took it");
     heard(&mut overheard, &Heard::Data(Bytes::from_static(b"B\r"))).await;
-    assert_eq!(circuit.recv().await.unwrap(), Some(Bytes::from_static(b"B\r")));
+    assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from_static(b"B\r"))));
 }
 
 #[tokio::test]

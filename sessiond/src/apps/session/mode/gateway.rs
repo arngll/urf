@@ -26,6 +26,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use crate::core::sessions::SessionEvent;
+use crate::protocol::transport::{Close, Reason, Reset};
 use tokio::sync::mpsc;
 
 use crate::apps::session::{Io, State};
@@ -130,8 +131,13 @@ impl GatewayMode {
                                 return Err(None);
                             }
                         }
-                        Some(SessionEvent::Disconnected(why)) => {
-                            let _ = io.send(&disconnected(why)).await;
+                        Some(SessionEvent::Reset(reset)) => {
+                            if io.send(&was_reset(&reset)).await.is_err() {
+                                return Err(None);
+                            }
+                        }
+                        Some(SessionEvent::Disconnected(close)) => {
+                            let _ = io.send(&disconnected(&close)).await;
                             return Err(Some(Next::Node));
                         }
                         None => {
@@ -195,8 +201,14 @@ impl GatewayMode {
                                 return None;
                             }
                         }
-                        Some(SessionEvent::Disconnected(why)) => {
-                            let _ = io.send(&disconnected(why)).await;
+                        Some(SessionEvent::Reset(reset)) => {
+                            if io.send(&was_reset(&reset)).await.is_err() {
+                                log::debug!("gateway relay: io.send error → None");
+                                return None;
+                            }
+                        }
+                        Some(SessionEvent::Disconnected(close)) => {
+                            let _ = io.send(&disconnected(&close)).await;
                             log::debug!("gateway relay: Disconnected → Node");
                             return Some(Next::Node);
                         }
@@ -219,11 +231,15 @@ impl GatewayMode {
     }
 }
 
-fn disconnected(why: Option<crate::protocol::transport::Error>) -> String {
-    match why {
-        None => "Disconnected by remote\n".to_owned(),
-        Some(why) => format!("Disconnected: {why}\n"),
+fn disconnected(close: &Close) -> String {
+    match close.reason {
+        Reason::Normal if close.detail.is_empty() => "Disconnected by remote\n".to_owned(),
+        _ => format!("Disconnected: {close}\n"),
     }
+}
+
+fn was_reset(reset: &Reset) -> String {
+    format!("Reset {reset}\n")
 }
 
 impl<I: Io> Mode<I> for GatewayMode {
@@ -263,6 +279,7 @@ mod tests {
     use crate::apps::session::Error;
     use crate::apps::session::mock_io::MockIo;
     use crate::apps::session::mode::Mode;
+    use crate::protocol::transport::ResetReason;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -427,7 +444,7 @@ mod tests {
         let mut io = ChannelIo::new(user_rx);
         let mut state = test_state();
 
-        event_tx.send(SessionEvent::Disconnected(None)).await.unwrap();
+        event_tx.send(SessionEvent::Disconnected(Close::normal())).await.unwrap();
 
         // Keep user_tx alive so read_line pends (not immediately ready).
         tokio::spawn(async move {
@@ -444,7 +461,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_circuit_the_engine_closed_tells_the_operator_why() {
-        use crate::protocol::transport::{Close, Error, Reason};
         let (event_tx, event_rx) = mpsc::channel(16);
         let (cmd_tx, _cmd_rx) = mpsc::channel(16);
         let (user_tx, user_rx) = mpsc::channel(16);
@@ -455,7 +471,7 @@ mod tests {
 
         let close =
             Close { reason: Reason::LinkFailure, detail: "T1 retries exhausted".to_owned() };
-        event_tx.send(SessionEvent::Disconnected(Some(Error::Closed(close)))).await.unwrap();
+        event_tx.send(SessionEvent::Disconnected(close)).await.unwrap();
 
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
@@ -661,7 +677,7 @@ mod tests {
 
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            event_tx.send(SessionEvent::Disconnected(None)).await.unwrap();
+            event_tx.send(SessionEvent::Disconnected(Close::normal())).await.unwrap();
             // Keep user_tx alive so IO doesn't error.
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             drop(user_tx);
@@ -672,6 +688,42 @@ mod tests {
         assert_eq!(result, Some(Next::Node));
         let output = io.take_output();
         assert!(output.contains(&"Disconnected by remote\n".to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_reset_tells_the_operator_and_the_relay_goes_on() {
+        let (event_tx, event_rx) = mpsc::channel(16);
+        let (cmd_tx, _cmd_rx) = mpsc::channel(16);
+        let (user_tx, user_rx) = mpsc::channel(16);
+
+        let mut mode = GatewayMode::new(event_rx, cmd_tx);
+        let mut io = ChannelIo::new(user_rx);
+        let mut state = test_state();
+
+        event_tx.send(SessionEvent::Connected { session_key: dummy_session_key() }).await.unwrap();
+
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            let reset = Reset { reason: ResetReason::Remote, detail: String::new() };
+            event_tx.send(SessionEvent::Reset(reset)).await.unwrap();
+            event_tx.send(SessionEvent::Data(Bytes::from("still here\n"))).await.unwrap();
+            event_tx.send(SessionEvent::Disconnected(Close::normal())).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            drop(user_tx);
+        });
+
+        let result = mode.run(&mut io, &mut state).await;
+
+        assert_eq!(result, Some(Next::Node));
+        assert_eq!(
+            io.take_output(),
+            vec![
+                "Connected\n".to_owned(),
+                "Reset by remote\n".to_owned(),
+                "still here\n".to_owned(),
+                "Disconnected by remote\n".to_owned(),
+            ]
+        );
     }
 
     #[tokio::test]

@@ -16,7 +16,7 @@ use bytes::Bytes;
 use tokio::sync::mpsc;
 
 use crate::apps::tty;
-use crate::protocol::transport::Adapter;
+use crate::protocol::transport::{Adapter, Received};
 
 /// TTY network handle for radio (AX.25 / NET/ROM) connections.
 pub struct RadioNetworkHandle {
@@ -48,10 +48,18 @@ impl tty::NetworkHandle for RadioNetworkHandle {
 /// Exits on disconnect or channel closure, which triggers TTY and
 /// session shutdown.
 pub(super) async fn radio_bridge(adapter: Arc<dyn Adapter>, feed_tx: mpsc::Sender<Bytes>) {
-    // Anything but data — clean disconnect or error — ends the bridge.
-    while let Ok(Some(data)) = adapter.recv().await {
-        if feed_tx.send(data).await.is_err() {
-            break;
+    // Anything but data — a close or our own disconnect — ends the bridge.
+    loop {
+        match adapter.recv().await {
+            Ok(Received::Data(data)) => {
+                if feed_tx.send(data).await.is_err() {
+                    break;
+                }
+            }
+            Ok(Received::Reset(reset)) => {
+                log::info!("radio session: link reset {reset}");
+            }
+            Ok(Received::Closed(_)) | Err(_) => break,
         }
     }
 }

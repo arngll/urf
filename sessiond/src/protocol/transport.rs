@@ -9,7 +9,8 @@
 //! connected-mode link, NET/ROM circuit, ARNGLL, etc.).  The session
 //! holds an `Arc<dyn Adapter>` and calls `send`/`recv` on it.
 //!
-//! - `recv().await` — blocks until data arrives from the wire.
+//! - `recv().await` — blocks until data, a reset or a close arrives
+//!   from the wire.
 //! - `send().await` — blocks until the transport accepts the data.
 //!   Backpressure from a slow link is felt here naturally.
 //! - `disconnect()` — tears down the connection.
@@ -24,19 +25,14 @@ use bytes::Bytes;
 /// Transport error — why a transport operation failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// Remote sent DISC or equivalent — clean shutdown.
+    /// This side called `disconnect` — nothing further is sent or read.
     Disconnected,
-    Closed(Close),
-    /// Unrecoverable protocol error (FRMR, etc.).
-    ProtocolError,
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Disconnected => write!(f, "disconnected"),
-            Self::Closed(close) => write!(f, "{close}"),
-            Self::ProtocolError => write!(f, "protocol error"),
         }
     }
 }
@@ -44,9 +40,51 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Received {
+    Data(Bytes),
+    Reset(Reset),
+    Closed(Close),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reset {
+    pub reason: ResetReason,
+    pub detail: String,
+}
+
+impl std::fmt::Display for Reset {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.detail.is_empty() {
+            write!(f, "{}", self.reason)
+        } else {
+            write!(f, "{}: {}", self.reason, self.detail)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetReason {
+    Remote,
+}
+
+impl std::fmt::Display for ResetReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Remote => "by remote",
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Close {
     pub reason: Reason,
     pub detail: String,
+}
+
+impl Close {
+    pub fn normal() -> Self {
+        Self { reason: Reason::Normal, detail: String::new() }
+    }
 }
 
 impl std::fmt::Display for Close {
@@ -61,19 +99,23 @@ impl std::fmt::Display for Close {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
+    Normal,
     RemoteBusy,
     Timeout,
     LinkFailure,
     EngineShutdown,
+    EngineFailure,
 }
 
 impl std::fmt::Display for Reason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::Normal => "by remote",
             Self::RemoteBusy => "remote busy",
             Self::Timeout => "timeout",
             Self::LinkFailure => "link failure",
             Self::EngineShutdown => "engine shutdown",
+            Self::EngineFailure => "engine failure",
         })
     }
 }
@@ -96,9 +138,11 @@ pub trait Adapter: Send + Sync {
 
     /// Receive data from the wire (transport → session).
     ///
-    /// Returns `Ok(Some(data))` when data arrives, `Ok(None)` on
-    /// clean disconnect, `Err` on error.
-    async fn recv(&self) -> Result<Option<Bytes>, Error>;
+    /// Returns `Ok(Received::Data)` when data arrives,
+    /// `Ok(Received::Reset)` when the link beneath the conversation
+    /// started over, `Ok(Received::Closed)` when the far end or the
+    /// transport ended it, and `Err` when this side disconnected.
+    async fn recv(&self) -> Result<Received, Error>;
 
     /// Tear down the connection.
     fn disconnect(&self);
@@ -108,8 +152,9 @@ pub trait Adapter: Send + Sync {
 ///
 /// Bytes sent on one endpoint arrive at the other.  `disconnect()`
 /// on either endpoint (or dropping it) ends the conversation: the
-/// peer's `recv` returns `Ok(None)` and further `send`s fail with
-/// [`Error::Disconnected`].  Used by tests and in-process loopback.
+/// peer's `recv` returns `Received::Closed` with [`Reason::Normal`]
+/// and further `send`s fail with [`Error::Disconnected`].  Used by
+/// tests and in-process loopback.
 pub fn pair(capacity: usize) -> (ChannelAdapter, ChannelAdapter) {
     let (a_tx, b_rx) = tokio::sync::mpsc::channel(capacity);
     let (b_tx, a_rx) = tokio::sync::mpsc::channel(capacity);
@@ -139,12 +184,16 @@ impl Adapter for ChannelAdapter {
         }
     }
 
-    async fn recv(&self) -> Result<Option<Bytes>, Error> {
+    async fn recv(&self) -> Result<Received, Error> {
         let mut rx = self.rx.lock().await;
-        tokio::select! {
-            _ = self.closed.cancelled() => Ok(None),
-            data = rx.recv() => Ok(data),
-        }
+        let data = tokio::select! {
+            _ = self.closed.cancelled() => None,
+            data = rx.recv() => data,
+        };
+        Ok(match data {
+            Some(data) => Received::Data(data),
+            None => Received::Closed(Close::normal()),
+        })
     }
 
     fn disconnect(&self) {
@@ -160,16 +209,16 @@ mod channel_adapter_tests {
     async fn pair_delivers_both_directions() {
         let (a, b) = pair(4);
         a.send(Bytes::from_static(b"ping")).await.unwrap();
-        assert_eq!(b.recv().await.unwrap(), Some(Bytes::from_static(b"ping")));
+        assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"ping"))));
         b.send(Bytes::from_static(b"pong")).await.unwrap();
-        assert_eq!(a.recv().await.unwrap(), Some(Bytes::from_static(b"pong")));
+        assert_eq!(a.recv().await, Ok(Received::Data(Bytes::from_static(b"pong"))));
     }
 
     #[tokio::test]
     async fn disconnect_ends_conversation() {
         let (a, b) = pair(4);
         a.disconnect();
-        assert_eq!(b.recv().await.unwrap(), None);
+        assert_eq!(b.recv().await, Ok(Received::Closed(Close::normal())));
         assert_eq!(a.send(Bytes::from_static(b"x")).await, Err(Error::Disconnected));
     }
 
@@ -177,17 +226,26 @@ mod channel_adapter_tests {
     async fn dropped_peer_reads_as_clean_disconnect() {
         let (a, b) = pair(4);
         drop(a);
-        assert_eq!(b.recv().await.unwrap(), None);
+        assert_eq!(b.recv().await, Ok(Received::Closed(Close::normal())));
     }
 
     #[test]
     fn a_close_reads_as_its_reason_and_what_the_engine_added() {
         let bare = Close { reason: Reason::LinkFailure, detail: String::new() };
         assert_eq!(bare.to_string(), "link failure");
-        assert_eq!(Error::Closed(bare).to_string(), "link failure");
         let told = Close { reason: Reason::Timeout, detail: "T1 retries exhausted".to_owned() };
         assert_eq!(told.to_string(), "timeout: T1 retries exhausted");
+        assert_eq!(Close::normal().to_string(), "by remote");
         assert_eq!(Reason::RemoteBusy.to_string(), "remote busy");
         assert_eq!(Reason::EngineShutdown.to_string(), "engine shutdown");
+        assert_eq!(Reason::EngineFailure.to_string(), "engine failure");
+    }
+
+    #[test]
+    fn a_reset_reads_as_who_started_the_link_over_and_what_the_engine_added() {
+        let bare = Reset { reason: ResetReason::Remote, detail: String::new() };
+        assert_eq!(bare.to_string(), "by remote");
+        let told = Reset { reason: ResetReason::Remote, detail: "SABM while up".to_owned() };
+        assert_eq!(told.to_string(), "by remote: SABM while up");
     }
 }

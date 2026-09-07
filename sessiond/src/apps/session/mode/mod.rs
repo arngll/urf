@@ -38,6 +38,7 @@ use std::sync::Arc;
 use crate::core::monitor::{MonitorFrame, MonitorLog};
 use crate::core::sessions::{Origin, SessionEvent, SessionRecord, Sessions};
 use crate::core::transport::{Address, ConnectError, Connector, Endpoint};
+use crate::protocol::transport::{self, Received};
 use crate::types::station;
 use bytes::Bytes;
 use jiff::Timestamp;
@@ -392,19 +393,21 @@ impl Maker {
                     // Data from the engine -> GatewayMode.
                     result = adapter.recv() => {
                         match result {
-                            Ok(Some(bytes)) => {
+                            Ok(Received::Data(bytes)) => {
                                 if event_tx.send(SessionEvent::Data(bytes)).await.is_err() {
                                     break;
                                 }
                             }
-                            Ok(None) => {
-                                let _ = event_tx.send(SessionEvent::Disconnected(None)).await;
+                            Ok(Received::Reset(reset)) => {
+                                if event_tx.send(SessionEvent::Reset(reset)).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Ok(Received::Closed(close)) => {
+                                let _ = event_tx.send(SessionEvent::Disconnected(close)).await;
                                 break;
                             }
-                            Err(why) => {
-                                let _ = event_tx.send(SessionEvent::Disconnected(Some(why))).await;
-                                break;
-                            }
+                            Err(transport::Error::Disconnected) => break,
                         }
                     }
                     // Commands from GatewayMode -> the engine.

@@ -182,7 +182,12 @@ mod tests {
         router(&ts).route(info, Arc::new(near));
 
         assert_eq!(ts.sessions.view().len(), 0);
-        assert_eq!(far.recv().await, Ok(None));
+        assert_eq!(
+            far.recv().await,
+            Ok(crate::protocol::transport::Received::Closed(
+                crate::protocol::transport::Close::normal()
+            ))
+        );
     }
 
     #[tokio::test]

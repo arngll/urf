@@ -252,9 +252,23 @@ done.  ukza ends one with `Close{ reason }`, and then the stream
 ends, so a clean disconnect is distinguishable from a failure.  The
 asymmetry is deliberate: why a circuit ended is the engine's to
 report, and usrv has no link to fail and no engine to shut down.
-The reason and its detail reach the session as
-`protocol::transport::Error::Closed`, and an operator who dialled out
-reads them at the node prompt when the far end drops.
+
+A link that starts over beneath a circuit — the far end's SABM(E)
+on a link that was up, AX.25 6.3.1 — is `Reset{ reason }` on the
+stream.  The circuit stays up; whatever was in flight in either
+direction is gone, and nothing says which bytes those were.  It is
+the session's to decide whether it can go on: a gateway relay tells
+the operator and continues, a forwarding session cannot recover the
+transfer and ends it.
+
+Reading a circuit yields what happened, not only bytes:
+`protocol::transport::Received` is `Data`, `Reset` or `Closed`,
+each with what the engine said.  `Closed` names the reason — a
+`Normal` close is the far end hanging up, and an engine stream that
+fails or ends without a `Close` is `EngineFailure` with the detail
+— and an operator who dialled out reads it at the node prompt when
+the far end drops.  `recv` errs only when usrv itself has
+disconnected.
 
 ## Alternatives considered
 

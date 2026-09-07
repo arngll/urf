@@ -30,7 +30,7 @@ use usession::{
 };
 
 use crate::core::transport::ConnectError;
-use crate::protocol::transport::{self, Adapter, Error};
+use crate::protocol::transport::{self, Adapter, Error, Received};
 
 /// Bytes a circuit holds ahead of the engine's window.
 ///
@@ -170,31 +170,33 @@ impl Adapter for Circuit {
         }
     }
 
-    async fn recv(&self) -> Result<Option<Bytes>, Error> {
+    async fn recv(&self) -> Result<Received, Error> {
         let mut stream = self.from_engine.lock().await;
         let next = tokio::select! {
-            () = self.closed.cancelled() => return Ok(None),
+            () = self.closed.cancelled() => return Err(Error::Disconnected),
             next = stream.message() => next,
         };
-        match next {
+        Ok(match next {
             Ok(Some(FromEngine { message: Some(from_engine::Message::Data(data)) })) => {
-                Ok(Some(Bytes::from(data)))
+                Received::Data(Bytes::from(data))
+            }
+            Ok(Some(FromEngine { message: Some(from_engine::Message::Reset(reset)) })) => {
+                match transport::Reset::try_from(&reset) {
+                    Ok(reset) => Received::Reset(reset),
+                    Err(why) => engine_failed(why.to_string()),
+                }
             }
             Ok(Some(FromEngine { message: Some(from_engine::Message::Close(close)) })) => {
                 ended(&close)
             }
             Ok(Some(_)) => {
-                log::warn!("the engine reopened a circuit that was already open");
-                Err(Error::ProtocolError)
+                engine_failed("the engine reopened a circuit that was already open".to_owned())
             }
             // The interface ends a circuit with Close, so a stream that
             // just stops has lost the engine rather than the far end.
-            Ok(None) => Ok(None),
-            Err(status) => {
-                log::debug!("circuit stream failed: {}", status.message());
-                Err(Error::ProtocolError)
-            }
-        }
+            Ok(None) => engine_failed("the stream ended without a close".to_owned()),
+            Err(status) => engine_failed(status.message().to_owned()),
+        })
     }
 
     fn disconnect(&self) {
@@ -203,7 +205,7 @@ impl Adapter for Circuit {
 }
 
 /// What a `Close` means to the session that was reading.
-fn ended(close: &Close) -> Result<Option<Bytes>, Error> {
+fn ended(close: &Close) -> Received {
     let reason = CloseReason::try_from(close.reason).unwrap_or(CloseReason::Unspecified);
     if close.detail.is_empty() {
         log::info!("the engine closed a circuit: {}", reason.as_str_name());
@@ -211,11 +213,16 @@ fn ended(close: &Close) -> Result<Option<Bytes>, Error> {
         log::info!("the engine closed a circuit: {} ({})", reason.as_str_name(), close.detail);
     }
     let reason = match reason {
-        CloseReason::Normal | CloseReason::Unspecified => return Ok(None),
+        CloseReason::Normal | CloseReason::Unspecified => transport::Reason::Normal,
         CloseReason::RemoteBusy => transport::Reason::RemoteBusy,
         CloseReason::Timeout => transport::Reason::Timeout,
         CloseReason::LinkFailure => transport::Reason::LinkFailure,
         CloseReason::EngineShutdown => transport::Reason::EngineShutdown,
     };
-    Err(Error::Closed(transport::Close { reason, detail: close.detail.clone() }))
+    Received::Closed(transport::Close { reason, detail: close.detail.clone() })
+}
+
+fn engine_failed(detail: String) -> Received {
+    log::warn!("circuit stream failed: {detail}");
+    Received::Closed(transport::Close { reason: transport::Reason::EngineFailure, detail })
 }

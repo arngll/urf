@@ -83,13 +83,18 @@ impl std::error::Error for ChannelClosed {}
 #[derive(Debug, Clone)]
 pub enum SessionEvent {
     /// The L4 session has connected.
-    Connected { session_key: SessionKey },
+    Connected {
+        session_key: SessionKey,
+    },
     /// The connection attempt failed.
-    ConnectFailed { reason: String },
+    ConnectFailed {
+        reason: String,
+    },
     /// Data received from the remote end.
     Data(Bytes),
+    Reset(crate::protocol::transport::Reset),
     /// The session has been disconnected.
-    Disconnected(Option<crate::protocol::transport::Error>),
+    Disconnected(crate::protocol::transport::Close),
 }
 
 /// An incoming L2/L4 connection event for AGW clients.
