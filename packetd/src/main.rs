@@ -1,9 +1,14 @@
 //! Multi-protocol packet radio node daemon.
 //!
-//! Connects to timberwolf softmodem via gRPC, spawns per-port OS threads
-//! for frame processing, and routes traffic between AX.25, ARNGLL, and
-//! NET/ROM protocols.  The protocol crate provides all pure logic; this
-//! crate handles I/O, configuration, and thread orchestration.
+//! Connects to a modem over gRPC, spawns an OS thread per port and per
+//! AX.25 link, routes frames through the switch (digipeat, links,
+//! ARNGLL relay), and serves the session interface to usrv on the one
+//! runtime the process owns.  NET/ROM, INP3 and ROSE are parsed in the
+//! protocol crate and not yet routed here.  The protocol crate provides
+//! all pure logic; this crate handles I/O, configuration, and thread
+//! orchestration.
+//!
+//! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
 
 mod config;
 mod link_thread;
@@ -45,7 +50,7 @@ struct Args {
     /// Address to serve the session interface on.
     ///
     /// The session daemon connects here to register listeners and
-    /// place calls.  Without it the node carries the protocols but
+    /// place calls.  Without it the node speaks the protocols but
     /// answers nobody, since whether a callsign is served is the
     /// daemon's to say.
     #[arg(long, default_value = "127.0.0.1:50052")]

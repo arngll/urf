@@ -26,11 +26,11 @@ protocols over ARNGLL are deferred.
 |----------|--------|-----------|
 | Node role | Digipeater, bridge, NET/ROM router | Infrastructure node; user-facing gateway deferred |
 | Protocols | AX.25 (v2.0/v2.2) + ARNGLL | Multi-protocol from day one keeps abstractions honest |
-| Port topology | Multi-port, static config, protocol-agnostic | Validated against timberwolf `ListChannels` at startup |
+| Port topology | Multi-port, static config, protocol-agnostic | Ports are the operator's: numbered and named in config, each with the modem channel it uses |
 | Config format | KDL | Consistent with timberwolf |
 | AX.25 version | v2.2 with automatic v2.0 fallback | Full spec compliance; Linux interop via fallback |
 | Workspace | Two crates: `protocol` (lib) + `ukza` (bin) | Functional core / imperative shell |
-| Concurrency | OS threads; async contained to gRPC adapter | Simple, debuggable; tonic requires tokio anyway |
+| Concurrency | OS threads for ports and links; one tokio runtime, owned by `main`, for the modem client and the session server | Simple, debuggable; tonic requires tokio anyway |
 | Digipeat/relay | Pure functions in protocol crate | Stateless frame transformation, per-protocol |
 | Identity | Node callsign + hamaddr, optional per-port override | All protocols on any port |
 | State machine | Typestate pattern with consume-and-produce transitions | Type-safe, pure, functional; stable Rust |
@@ -54,33 +54,49 @@ ukza/
 │       │   └── eui.rs     # EUI-48 / EUI-64 conversion
 │       ├── ax25/
 │       │   ├── mod.rs
-│       │   ├── frame.rs   # Frame, ControlField, Pid, Seq, Modulus, Poll/Final
+│       │   ├── frame.rs   # Frame, Addressed, ControlField, Pid, Seq, Modulus, Poll/Final
 │       │   ├── state.rs   # Data-link state machine (typestate pattern)
-│       │   ├── link.rs    # Link runtime dispatch envelope
-│       │   └── digipeat.rs
+│       │   ├── link.rs    # Link runtime dispatch envelope, answer_disconnected
+│       │   ├── recv_window.rs, tx_window.rs
+│       │   ├── xid.rs, compress.rs, segment.rs, timer.rs
+│       │   ├── digipeat.rs
+│       │   └── proptest_connected.rs
 │       ├── arngll/
 │       │   ├── mod.rs
 │       │   ├── frame.rs   # FrameInfo, Direction, FCF, NetworkId, frame types
 │       │   └── relay.rs   # Pure relay function
-│       └── netrom/
-│           ├── mod.rs
-│           ├── header.rs  # Network + transport header parsing
-│           ├── routing.rs # Routing table, NODES broadcast, quality calc
-│           └── transport.rs # Circuit state machine
+│       ├── netrom/
+│       │   ├── mod.rs
+│       │   ├── header.rs  # Network + transport header parsing
+│       │   ├── routing.rs # Routing table, NODES broadcast, quality calc
+│       │   └── transport.rs # Circuit state machine
+│       └── rose/          # X.121 addresses, X.25 PLP packets
 ├── src/                   # Binary crate: daemon
-│   ├── main.rs            # Startup, thread spawning, shutdown
+│   ├── main.rs            # Startup, the runtime, thread spawning, shutdown
 │   ├── config.rs          # KDL config parsing
-│   ├── modem_adapter.rs   # Async gRPC bridge to timberwolf
-│   ├── switch.rs          # SwitchHandle (shared routing table),
+│   ├── modem_adapter.rs   # Async gRPC bridge to the modem
+│   ├── switch.rs          # switch::Handle (links, identities, listeners),
 │   │                      #   run_management (link lifecycle)
-│   ├── port.rs            # Thin per-port I/O thread
+│   ├── port.rs            # Thin per-port I/O thread, port::Mac
 │   ├── link_thread.rs     # Per-link OS thread (state machine,
-│   │                      #   timers, receive window)
-│   └── metrics.rs         # OpenTelemetry OTLP counters
+│   │                      #   timers, receive window, held frame)
+│   ├── session.rs         # The link's end of a session: channels
+│   │                      #   between link thread and session server
+│   ├── listener.rs        # Who answers an incoming call
+│   ├── sessions.rs        # The session interface, served with tonic
+│   ├── metrics.rs         # OpenTelemetry OTLP counters
+│   └── bin/
+│       ├── ether.rs       # A modem with no radio in it (tests, interop)
+│       └── call.rs        # Place a call through a node's session interface
 ├── proto/
 │   └── modem.proto        # Copied from timberwolf
+├── docs/formal/           # TLA+ models (ax25_connected, ax25_negotiation, ...)
 └── build.rs               # tonic-build for proto compilation
 ```
+
+The session interface's proto is not here: it is the `usession` crate,
+shared with usrv, and usrv's `docs/design/session-interface.md`
+governs it.
 
 ### Crate Boundaries
 
@@ -92,8 +108,9 @@ routing.  The `hamaddr` module is a shared foundation used by ARNGLL
 frames, and later by IPv6-over-ARNGLL address derivation.  Tested
 with unit tests and property tests against known byte sequences.
 
-**`ukza`** — binary crate.  Depends on `protocol`, `tonic`, `tokio`,
-`crossbeam`, `kdl`.  Contains the async gRPC adapter, OS threads,
+**`ukza`** — binary crate.  Depends on `protocol`, `usession`,
+`tonic`, `tokio`, `crossbeam`, `kdl`.  Contains the async modem
+adapter and the session server, the OS threads for ports and links,
 config parsing, and the orchestration logic.
 
 ### Protocol Crate Design
@@ -689,8 +706,8 @@ T1 is computed adaptively from measured round-trip time:
 The T1 floor (`t1_min`) is derived from the physical link speed:
 `t1_min = frame_bits * 2 / baud_rate`, ensuring T1 never expires
 faster than a frame can physically round-trip.  The baud rate is
-implicit in the modulation type reported by Timberwolf's
-`ListChannels` (AFSK1200 → 1200, G3RUH9600 → 9600).
+implicit in the port's configured modulation
+(`Modulation::baud_rate`: AFSK1200 → 1200, G3RUH9600 → 9600).
 
 RTT is measured from sending a frame with P=1 to receiving the
 response with F=1.  EWMA smoothing tracks the running estimate.
@@ -982,13 +999,16 @@ block.  Ports may override the AX.25 callsign (e.g., to use
 different SSIDs per band), but sharing the same callsign across
 all ports is valid and common.
 
-At startup: validate port channel names against timberwolf
-`ListChannels`.  Validate all callsigns and hamaddrs.  Reject unknown
-modulation/framing combinations.
+Callsigns, hamaddrs, port numbers and modulation/framing are
+validated as the config is parsed.  Each port's channel name goes to
+the modem adapter, which routes received frames by it and drops,
+with a warning, a frame on a channel no port names; nothing is
+checked against the modem's own channel list.
 
 #### `modem`
 
-Thin async adapter.  Runs a small tokio runtime:
+Thin async adapter on the runtime the process owns (`main` makes
+one; the session server shares it):
 
 - A single `ReceiveFrames` stream (the RPC takes an empty
   `ReceiveRequest` — there is no per-channel subscription).
@@ -999,8 +1019,10 @@ Thin async adapter.  Runs a small tokio runtime:
   frames.  A dedicated tokio task per port drains these channels and
   calls the `Transmit` RPC with the correct channel name.
 
-The async boundary is entirely within this module.  No async types
-leak into port threads or protocol logic.
+No async types leak into port threads or protocol logic.  The
+adapter and the session server (`sessions`) are the two async
+subsystems, both on that runtime, and both reach the threads over
+crossbeam channels.
 
 #### `port`
 
@@ -1036,7 +1058,10 @@ is stored; effects are processed (transmit, timers, indications).
 
 #### `router`
 
-NET/ROM routing thread.  AX.25 only (NET/ROM is an AX.25 Layer 3
+Not built yet: the session interface's `Routes` answers
+Unimplemented, and NODES broadcasts are dropped in `route_ax25`
+(ukza-7fy.6 gives them a datagram path).  The design is a NET/ROM
+routing thread.  AX.25 only (NET/ROM is an AX.25 Layer 3
 protocol).  Owns:
 - The routing table (`netrom::routing::RoutingTable`).
 - NET/ROM transport circuits.
@@ -1053,6 +1078,9 @@ NODES broadcasts: on timer expiry, generate broadcast payloads and
 send as UI frames (destination "NODES", PID=0xCF) on all AX.25 ports.
 
 #### `bridge`
+
+Not built yet: the `bridge` block is parsed and checked (ports must
+exist and differ), and nothing forwards.  The design:
 
 Inter-port frame forwarding logic, not a separate thread.  Port threads
 call bridge functions to determine whether a received frame should be
@@ -1130,6 +1158,12 @@ Bridging applies to:
 Version detection and fallback is per-link, handled entirely within
 the state machine types.  The daemon does not need to know which version
 a peer uses; it simply delivers events and executes output actions.
+An operator may pin a peer with `force-v20` (`peer_overrides` on the
+port's Mac, `VersionOverride::ForceV20`): SABM only, and a SABME from
+that peer refused.  For part of September 2026 the daemon's default
+was `ForceV20`, because v2.2 frames were misread while the switch
+parsed control fields at a fixed modulus; ukza-06m moved the parse to
+the link, which knows its modulus, and restored `Auto`.
 
 | Peer | Detection | Mode |
 |------|-----------|------|
@@ -1154,9 +1188,14 @@ exercise specific SDL transition sequences by calling typed transition
 methods directly — no runtime dispatch needed in tests.  Property
 tests for frame round-tripping (parse → encode → parse = identity).
 
-**Daemon crate**: integration tests using mock channels (crossbeam
-channels in place of the real modem adapter).  Verify digipeat/relay
-behavior, routing table convergence, multi-port bridging.
+**Daemon crate**: the switch, link thread and session server are
+tested with crossbeam channels in place of the modem adapter; the
+session server's tests are gRPC clients of it over loopback.  Two
+binaries stand in for hardware: `ether`, a modem with no radio in it
+(every frame transmitted on a channel reaches everyone listening on
+it, at once and without loss), and `call`, a client of the session
+interface that dials a node.  usrv's interop tests run ukza against
+both.
 
 ### Out of Scope
 
@@ -1343,7 +1382,7 @@ struct Mac {
     hamaddrs: Vec<HamAddr>,
     digipeat_ids: Vec<station::Id>,
     default_params: NegotiatedParams,
-    baud_rate: u32,
+    baud_rate: NonZeroU32,
     kill_timeout: Duration,
     peer_overrides: BTreeMap<station::Id, VersionOverride>,
     tx: Sender<Bytes>,         // hidden behind transmit()
@@ -1363,9 +1402,9 @@ Port callsign overrides node_id when present.
 registration.  Port reads identity from `self.mac` — it has no
 duplicate identity fields.
 
-Ports are identified by an opaque `port::Id` (u16 newtype), not
-by name strings.  Ports have human-readable names (via `mac.name()`)
-but internal routing uses `port::Id` for lightweight hot-path lookup.
+Ports are identified by `port::Id`, the operator's number for the
+port (see `config`), not by name strings.  Names are for logs and
+`Ports`; routing uses the number.
 
 #### switch::Handle
 
@@ -1380,8 +1419,14 @@ but internal routing uses `port::Id` for lightweight hot-path lookup.
   an alias is reached as the alias.
 - `ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>` — frozen at
   startup, no lock needed.
+- `id_to_port`, `all_ids` — every address this station answers to
+  (each port's callsign and digipeat aliases) and the port that owns
+  it; what decides a frame is for us, and what `identity` proves.
+- `listeners: Listeners` — the table the session server registers
+  into (`listener`).  Consulted before a call is answered: a call to
+  an address nobody listens for is refused, not connected to a node
+  with nothing to say.
 - `mgmt: Sender<Command>` — private; callers use typed methods.
-- Bridge config: which ports are paired for frame forwarding.
 
 **Typed methods** (callers never construct `Command` variants):
 - `request_new_link(key, port_id, frame_rx, link_params)`
@@ -1420,9 +1465,16 @@ forwards them to the modem.
    b. If digipeated and the frame is not for us: retransmit on the
       output port.
    c. If `dst_id` is one of our identities and the path is fully
-      traversed (`path_complete`): dispatch to link thread on the
-      destination's port, which reads the control field under the
-      link's negotiated modulus.
+      traversed (`path_complete`): `dispatch_to_link` on the
+      destination's port, keyed `(src, dst)`.  A UI frame belongs to
+      no link and goes to `answer_disconnected`.  An existing link
+      gets the frame and reads its control field under the link's
+      modulus.  Otherwise only a SABM or SABME may build a link, and
+      only when the link would take it (the version rule) and a
+      listener answers the dialled address and has room; the call is
+      offered to the listener first, then the link thread is built
+      with `Origin::Inbound` and the SABM waiting in its queue.
+      Anything else is answered by `Link::answer_disconnected`.
    d. Self-test case (dst is us, we are also a digipeater in the
       path): deliver without retransmitting.
 3. ARNGLL path: `relay(info, mac.hamaddrs())` → transmit on port.
@@ -1434,25 +1486,29 @@ forwards them to the modem.
 - ARNGLL: Direction bit — `relay()` only acts on `Inbound`.  After
   flipping to `Outbound`, the frame is not re-relayed.
 
-**Link thread** owns its state machine, context, timers, and
-receive window.  Holds a `switch::Handle` and its `port::Id` (not
-the `Arc<Mac>` directly — all transmit routes through the switch).
-Runs in its own OS thread with `crossbeam::select!`:
+**Link thread** owns its state machine, context, timers, receive
+window, and the one frame the transmit window refused.  Holds a
+`switch::Handle` and its `port::Id` (not the `Arc<Mac>` directly —
+all transmit routes through the switch).  Built by the management
+thread from `NewLink { key, port, frame_rx, link_params, origin,
+session }`: with `Origin::Inbound` it answers the SABM waiting in its
+queue; with `Origin::Outbound` it calls, and the session hears
+`Connected` or `Closed`.  Runs in its own OS thread with
+`crossbeam::select!`:
 
 ```
 crossbeam::select! {
     recv(from_switch) -> frame => {
         // frame → state machine → effects
-        // on_i_frame inserts into receive window
-        // effects: transmit via switch, apply timers
-        // if session has a pending read, try take_next()
+        // effects: transmit via switch, apply timers, indications
+        // drain_to_session() while the session has room
+        // offer_held() now that an ack may have opened the window
     }
-    recv(from_session) -> request => {
-        // Read: take_next() → respond; clear own_busy if space
-        // Write: Event::DataRequest → state machine
+    recv(session requests) -> request => {   // only while nothing is held
+        // Data: on_data_request; a frame the window refuses is held
         // Disconnect: Event::DisconnectRequest
     }
-    default(timer_timeout) => {
+    default(nearest_timeout) => {
         fire_expired_timers();
     }
 }
@@ -1464,25 +1520,27 @@ join thread), `Shutdown` (drop internal sender, drain remaining
 `LinkDown` messages, join threads).  Uses `MgmtHandle` (no mgmt
 sender) to prevent self-referential keepalive on the channel.
 
-Session reads use request-response over channels: the session sends a
-Read request containing a oneshot reply sender.  The link thread holds
-it until data is available.  No polling, no spinning.  Each successful
-`take_next()` frees a slot in the receive window; the link thread
-checks whether to clear `own_busy` and send RR after each drain.
+The link thread pushes to the session and never waits on it; see
+Session consumption above for the drain and the RR that clears
+busy.
 
 ### Session Boundary
 
-Sessions live in separate processes (BBS, chat, node shell).  The
-daemon exposes a gRPC (or similar) API for session management:
-connect, disconnect, read, write.  The IPC channel is the backpressure
-boundary — when the application process is slow, the channel fills,
-the link thread sees pressure, and the protocol machinery (RNR or
-NET/ROM choke) propagates it to the peer.
+Sessions live in another process: usrv, the session daemon, with
+its node shell, BBS and services.  The engine serves the session
+interface usrv's `docs/design/session-interface.md` specifies, over
+gRPC (`sessions`, tonic, on the process runtime): `Listen`,
+`CloseListener`, `Accept` and `Connect` for circuits; `SendMsg` and
+`RecvMsg` for datagrams (not wired yet, ukza-7fy.6); `Ports`,
+`Status`, `Monitor` and `Routes`.  A circuit is one bidirectional
+gRPC stream, and its window is the backpressure boundary — when the
+application is slow the stream's window fills, the link thread sees
+pressure, and the protocol machinery (RNR) propagates it to the peer
+(see Backpressure Summary).
 
 ```
-ukza daemon ←gRPC→ node-shell (interactive)
-             ←gRPC→ bbs (BBS server)
-             ←gRPC→ aprs-gateway
+ukza ←gRPC (usession)→ usrv (node shell, BBS, services)
+     ←gRPC (usession)→ call (an operator dialling by hand)
 ```
 
 A listener belongs to the client connection that made it.  The
