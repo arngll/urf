@@ -560,7 +560,7 @@ impl LinkThread {
             return false;
         }
         let (attachment, session) = session::attach();
-        let call = crate::listener::Incoming {
+        let call = crate::listener::Incoming::Link {
             key: self.key,
             port: self.port_id,
             session,
@@ -2221,6 +2221,7 @@ mod tests {
     fn a_link_a_peer_opened_offers_a_session_on_its_first_text_frame() {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
         let (_listener, calls) = lt.switch.listeners().register(
+            crate::listener::Kind::Ax25,
             crate::listener::Address::Station(test_id("NJ7P")),
             crate::listener::Ports::Every,
             std::num::NonZeroUsize::new(4).unwrap(),
@@ -2241,13 +2242,16 @@ mod tests {
         // that is already up, with the text behind Connected.
         frame_tx.send(i_frame(1, b"hello")).unwrap();
         assert!(lt.process_one());
-        let mut call = calls
+        let call = calls
             .try_take()
             .expect("the first text frame offers the session");
-        assert_eq!(call.key, (test_id("N7LEM"), test_id("NJ7P")));
-        assert_eq!(call.session.try_recv(), Some(Received::Connected));
+        let crate::listener::Incoming::Link {
+            key, mut session, ..
+        } = call;
+        assert_eq!(key, (test_id("N7LEM"), test_id("NJ7P")));
+        assert_eq!(session.try_recv(), Some(Received::Connected));
         assert_eq!(
-            call.session.try_recv(),
+            session.try_recv(),
             Some(Received::Data {
                 pid: Pid::NoLayer3,
                 data: Bytes::from_static(b"hello")

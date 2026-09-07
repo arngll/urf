@@ -76,10 +76,11 @@ use protocol::Callsign;
 use protocol::ax25::Pid;
 use protocol::station::{self, Ssid};
 
-use crate::listener::{self, Address, Ports};
+use crate::listener::{self, Address, Kind, Ports};
 use crate::port;
 use crate::session::{self, Received};
 use crate::switch;
+use protocol::rose::address::RoseAddress;
 
 use usession::sessions_server::Sessions;
 use usession::{
@@ -96,9 +97,10 @@ type CircuitStream = Pin<Box<dyn Stream<Item = Result<FromEngine, Status>> + Sen
 #[derive(Clone)]
 struct Live {
     protocol: usession::Protocol,
-    remote: station::Id,
-    local: station::Id,
-    port: port::Id,
+    remote: Address,
+    local: Address,
+    /// The port a link is on; a circuit above the links has none.
+    port: Option<port::Id>,
     opened_unix_ms: i64,
     inbound: bool,
 }
@@ -318,9 +320,41 @@ fn wire_station(id: &station::Id) -> usession::Station {
     }
 }
 
-fn wire_address(id: &station::Id) -> usession::Address {
+/// An address on the wire.  `Any` names nothing and is not sent as
+/// an address; a listener's `Any` is an unset field.
+fn wire_address(address: &Address) -> usession::Address {
     usession::Address {
-        address: Some(usession::address::Address::Station(wire_station(id))),
+        address: match address {
+            Address::Station(id) => Some(usession::address::Address::Station(wire_station(id))),
+            Address::X121(x) => Some(usession::address::Address::X121(usession::X121 {
+                address: x.digits(),
+            })),
+            Address::Any => None,
+        },
+    }
+}
+
+/// A listener's address as `Status` reports it: unset for `Any`.
+fn wire_listen_address(address: &Address) -> Option<usession::Address> {
+    match address {
+        Address::Any => None,
+        named => Some(wire_address(named)),
+    }
+}
+
+/// Parse an X.121 address from the wire, saying which field was wrong.
+fn x121_of(x: &usession::X121, field: &str) -> Result<RoseAddress, Status> {
+    RoseAddress::parse_str(&x.address)
+        .map_err(|e| Status::invalid_argument(format!("{field}: {e}")))
+}
+
+/// The protocol a listener's kind is on the wire.
+fn wire_protocol(kind: Kind) -> usession::Protocol {
+    match kind {
+        Kind::Ax25 => usession::Protocol::Ax25,
+        Kind::Netrom => usession::Protocol::Netrom,
+        Kind::Inp3 => usession::Protocol::Inp3,
+        Kind::Rose => usession::Protocol::Rose,
     }
 }
 
@@ -493,28 +527,53 @@ impl Sessions for Service {
             return Err(Status::invalid_argument("listen names no protocol"));
         };
 
-        let (address, ports) = match what {
+        let station_or_any = |station: Option<&usession::Station>| -> Result<Address, Status> {
+            Ok(match station {
+                Some(s) => Address::Station(station_of(s, "station")?),
+                None => Address::Any,
+            })
+        };
+        let (kind, address, ports) = match what {
             usession::listen_request::Listen::Ax25(ax25) => {
-                let address = match ax25.station.as_ref() {
-                    Some(s) => Address::Station(station_of(s, "station")?),
-                    None => Address::Any,
-                };
                 let ports = ax25
                     .ports
                     .iter()
                     .map(|&p| port_number(p))
                     .collect::<Result<Vec<_>, _>>()?;
-                (address, Ports::named(ports))
+                (
+                    Kind::Ax25,
+                    station_or_any(ax25.station.as_ref())?,
+                    Ports::named(ports),
+                )
             }
-            other => {
-                return Err(Status::unimplemented(format!(
-                    "this engine speaks AX.25 only; {} is not wired yet",
-                    protocol_name(&other)
-                )));
+            usession::listen_request::Listen::Netrom(netrom) => (
+                Kind::Netrom,
+                station_or_any(netrom.station.as_ref())?,
+                Ports::Every,
+            ),
+            usession::listen_request::Listen::Inp3(inp3) => (
+                Kind::Inp3,
+                station_or_any(inp3.station.as_ref())?,
+                Ports::Every,
+            ),
+            usession::listen_request::Listen::Rose(rose) => {
+                let address = match rose.address.as_ref() {
+                    Some(x) => Address::X121(x121_of(x, "address")?),
+                    None => Address::Any,
+                };
+                (Kind::Rose, address, Ports::Every)
+            }
+            usession::listen_request::Listen::Arngll(_) => {
+                return Err(Status::invalid_argument(
+                    "ARNGLL has no connected mode; use SendMsg and RecvMsg",
+                ));
             }
         };
 
-        let (id, calls) = self.switch.listeners().register(address, ports, backlog);
+        let (id, calls) = self
+            .switch
+            .listeners()
+            .register(kind, address, ports, backlog);
         let key = id.0;
         self.lock_listeners()
             .insert((connection, key), ListenerEntry { id, calls });
@@ -603,11 +662,20 @@ impl Sessions for Service {
         };
 
         let circuit_id = self.next_circuit.fetch_add(1, Ordering::Relaxed);
-        let (mut reader, writer) = call.session.split();
+        // A circuit above the links, with no port, arrives as its own
+        // variant with the engine that offers one (ukza-nft.1).
+        let listener::Incoming::Link { key, port, session } = call;
+        let (protocol, remote, local, port) = (
+            usession::Protocol::Ax25,
+            Address::Station(key.0),
+            Address::Station(key.1),
+            Some(port),
+        );
+        let (mut reader, writer) = session.split();
 
-        // The link is already up -- the switch only offers a call it
-        // has answered -- so consume the Connected it sent us and
-        // report the addresses the client needs.
+        // The link is already up -- a call is offered only once it is
+        // -- so consume the Connected it sent us and report the
+        // addresses the client needs.
         match reader.recv().await {
             Some(Received::Connected) => {}
             Some(other) => {
@@ -620,24 +688,24 @@ impl Sessions for Service {
         let established = FromEngine {
             message: Some(usession::from_engine::Message::Established(Established {
                 circuit_id,
-                protocol: usession::Protocol::Ax25 as i32,
-                port: Some(u32::from(call.port.get())),
-                remote: Some(wire_address(&call.key.0)),
+                protocol: protocol as i32,
+                port: port.map(|p| u32::from(p.get())),
+                remote: Some(wire_address(&remote)),
                 // What they called, which is what the daemon resolves
                 // the service from.
-                local: Some(wire_address(&call.key.1)),
+                local: Some(wire_address(&local)),
             })),
         };
 
         let live = Live {
-            protocol: usession::Protocol::Ax25,
-            remote: call.key.0,
-            local: call.key.1,
-            port: call.port,
+            protocol,
+            remote,
+            local,
+            port,
             opened_unix_ms: now_unix_ms(),
             inbound: true,
         };
-        info!(circuit = circuit_id, remote = %call.key.0, local = %call.key.1, "call accepted");
+        info!(circuit = circuit_id, ?remote, ?local, "call accepted");
 
         let pump = pump_into_link(inbound_data(requests), writer);
         let circuit = Circuit::open(Arc::clone(&self.inner), circuit_id, live, pump);
@@ -751,15 +819,15 @@ impl Sessions for Service {
                 circuit_id,
                 protocol: usession::Protocol::Ax25 as i32,
                 port: Some(u32::from(port_id.get())),
-                remote: Some(wire_address(&dst)),
-                local: Some(wire_address(&src)),
+                remote: Some(wire_address(&Address::Station(dst))),
+                local: Some(wire_address(&Address::Station(src))),
             })),
         };
         let live = Live {
             protocol: usession::Protocol::Ax25,
-            remote: dst,
-            local: src,
-            port: port_id,
+            remote: Address::Station(dst),
+            local: Address::Station(src),
+            port: Some(port_id),
             opened_unix_ms: now_unix_ms(),
             inbound: false,
         };
@@ -794,8 +862,8 @@ impl Sessions for Service {
                 let described = table.describe(e.id)?;
                 Some(ListenerStatus {
                     listener: e.id.0,
-                    protocol: usession::Protocol::Ax25 as i32,
-                    address: described.address.station().map(wire_address),
+                    protocol: wire_protocol(described.kind) as i32,
+                    address: wire_listen_address(&described.address),
                     ports: described.ports.iter().map(|p| u32::from(p.get())).collect(),
                     backlog: described.backlog.get() as u32,
                     pending: e.calls.waiting() as u32,
@@ -810,7 +878,7 @@ impl Sessions for Service {
                 protocol: live.protocol as i32,
                 remote: Some(wire_address(&live.remote)),
                 local: Some(wire_address(&live.local)),
-                port: Some(u32::from(live.port.get())),
+                port: live.port.map(|p| u32::from(p.get())),
                 opened_unix_ms: live.opened_unix_ms,
                 inbound: live.inbound,
             })
@@ -910,16 +978,6 @@ fn outbound_data(
         Ok(_) => None,
         Err(e) => Some(Err(e)),
     }))
-}
-
-fn protocol_name(listen: &usession::listen_request::Listen) -> &'static str {
-    match listen {
-        usession::listen_request::Listen::Ax25(_) => "AX.25",
-        usession::listen_request::Listen::Netrom(_) => "NET/ROM",
-        usession::listen_request::Listen::Inp3(_) => "INP3",
-        usession::listen_request::Listen::Rose(_) => "ROSE",
-        usession::listen_request::Listen::Arngll(_) => "ARNGLL",
-    }
 }
 
 fn endpoint_name(endpoint: &usession::endpoint::Endpoint) -> &'static str {
@@ -1247,12 +1305,12 @@ mod tests {
         };
         assert_eq!(
             established.remote,
-            Some(wire_address(&id("N7LEM"))),
+            Some(wire_address(&Address::Station(id("N7LEM")))),
             "the caller"
         );
         assert_eq!(
             established.local,
-            Some(wire_address(&id("NJ7P"))),
+            Some(wire_address(&Address::Station(id("NJ7P")))),
             "what they called"
         );
         assert_eq!(established.port, Some(1));
@@ -1811,8 +1869,14 @@ mod tests {
         let Some(usession::from_engine::Message::Established(established)) = first.message else {
             panic!("expected Established, got {:?}", first.message);
         };
-        assert_eq!(established.local, Some(wire_address(&id("RELAY"))));
-        assert_eq!(established.remote, Some(wire_address(&id("N7LEM"))));
+        assert_eq!(
+            established.local,
+            Some(wire_address(&Address::Station(id("RELAY"))))
+        );
+        assert_eq!(
+            established.remote,
+            Some(wire_address(&Address::Station(id("N7LEM"))))
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1943,6 +2007,80 @@ mod tests {
             panic!("expected Close, got {:?}", last.message);
         };
         assert_eq!(close.reason, usession::CloseReason::EngineShutdown as i32);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_netrom_listener_is_reported_with_its_protocol_and_no_port() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let listener = client
+            .listen(ListenRequest {
+                listen: Some(usession::listen_request::Listen::Netrom(
+                    usession::NetromListen {
+                        station: Some(wire_station(&id("NJ7P"))),
+                        advertise: vec![],
+                    },
+                )),
+                backlog: None,
+            })
+            .await
+            .unwrap()
+            .into_inner()
+            .listener;
+        let status = client.status(StatusRequest {}).await.unwrap().into_inner();
+        assert_eq!(status.listeners.len(), 1);
+        let l = &status.listeners[0];
+        assert_eq!(l.listener, listener);
+        assert_eq!(l.protocol, usession::Protocol::Netrom as i32);
+        assert_eq!(l.address, Some(wire_address(&Address::Station(id("NJ7P")))));
+        assert_eq!(
+            l.ports,
+            Vec::<u32>::new(),
+            "a circuit above the links has no port"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rose_wildcard_listener_registers_and_arngll_has_no_connected_mode() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        client
+            .listen(ListenRequest {
+                listen: Some(usession::listen_request::Listen::Rose(
+                    usession::RoseListen { address: None },
+                )),
+                backlog: None,
+            })
+            .await
+            .unwrap();
+        let status = client.status(StatusRequest {}).await.unwrap().into_inner();
+        assert_eq!(status.listeners.len(), 1);
+        assert_eq!(
+            status.listeners[0].protocol,
+            usession::Protocol::Rose as i32
+        );
+        assert_eq!(
+            status.listeners[0].address, None,
+            "a wildcard names no address"
+        );
+
+        let refused = client
+            .listen(ListenRequest {
+                listen: Some(usession::listen_request::Listen::Arngll(
+                    usession::ArngllListen {
+                        address: None,
+                        ports: vec![],
+                    },
+                )),
+                backlog: None,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+        assert_eq!(
+            refused.message(),
+            "ARNGLL has no connected mode; use SendMsg and RecvMsg"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -2247,30 +2385,5 @@ mod tests {
         assert_eq!(ports.ports[0].port, 1);
         assert_eq!(ports.ports[0].name, "vhf");
         assert_eq!(ports.ports[0].station, Some(wire_station(&id("NJ7P"))));
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_protocol_the_engine_does_not_carry_is_refused_plainly() {
-        let engine = engine().await;
-        let mut client = client(&engine).await;
-
-        let status = client
-            .listen(ListenRequest {
-                listen: Some(usession::listen_request::Listen::Netrom(
-                    usession::NetromListen {
-                        station: None,
-                        advertise: vec![],
-                    },
-                )),
-                backlog: None,
-            })
-            .await
-            .expect_err("NET/ROM is not wired");
-        assert_eq!(status.code(), tonic::Code::Unimplemented);
-        assert!(
-            status.message().contains("NET/ROM"),
-            "the message should name the protocol: {}",
-            status.message()
-        );
     }
 }

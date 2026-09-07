@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::{Arc, RwLock};
 
+use protocol::rose::address::RoseAddress;
 use protocol::station;
 
 use crate::port;
@@ -40,18 +41,59 @@ impl std::fmt::Display for Id {
     }
 }
 
+/// The protocol a listener answers, and a circuit is spoken over.
+/// ARNGLL is not here: it has no connected mode, and is spoken through
+/// datagrams alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Ax25,
+    Netrom,
+    Inp3,
+    Rose,
+}
+
 /// A call that arrived for a listener and is waiting to be taken.
-pub(crate) struct Incoming {
-    /// The link it arrived on, as the switch keys it: (remote, local).
-    /// The local half is what the caller dialled, which is not always
-    /// the listener's own address: a wildcard listener answers
-    /// whatever is called, and the session daemon resolves the
-    /// service from it.
-    pub(crate) key: LinkKey,
+///
+/// A circuit of a protocol above the links (NET/ROM, INP3, ROSE)
+/// arrives as its own variant once its engine exists to offer one
+/// (ukza-nft.1); the table already answers by `Kind` and `Address`.
+pub(crate) enum Incoming {
+    /// An AX.25 link a peer opened, offered when its first text frame
+    /// arrived.
+    Link {
+        /// The link, as the switch keys it: (remote, local).  The
+        /// local half is what the caller dialled, which is not always
+        /// the listener's own address: a wildcard listener answers
+        /// whatever is called, and the session daemon resolves the
+        /// service from it.
+        key: LinkKey,
+        /// The port it arrived on.
+        port: port::Id,
+        /// The session's end of the link, already connected.
+        session: Session,
+    },
+}
+
+impl Incoming {
+    fn kind(&self) -> Kind {
+        match self {
+            Self::Link { .. } => Kind::Ax25,
+        }
+    }
+
+    /// The address the caller dialled.
+    fn dialled(&self) -> Address {
+        match self {
+            Self::Link { key, .. } => Address::Station(key.1),
+        }
+    }
+
     /// The port it arrived on.
-    pub(crate) port: port::Id,
-    /// The session's end of the link, already connected.
-    pub(crate) session: Session,
+    fn port(&self) -> port::Id {
+        match self {
+            Self::Link { port, .. } => *port,
+        }
+    }
 }
 
 /// Where a listener's calls wait to be taken.
@@ -85,29 +127,24 @@ impl Calls {
     }
 }
 
-/// The address a listener answers.
+/// An address a listener answers, or a circuit's end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Address {
     /// One callsign.
     Station(station::Id),
+    /// One X.121 address (ROSE).
+    X121(RoseAddress),
     /// Whatever is dialled: how a station that serves everything says
     /// so once instead of enumerating.
     Any,
 }
 
 impl Address {
-    fn answers(&self, dialled: &station::Id) -> bool {
+    /// Whether a listener with this address answers `dialled`.
+    fn answers(&self, dialled: &Address) -> bool {
         match self {
-            Self::Station(own) => own == dialled,
             Self::Any => true,
-        }
-    }
-
-    /// The station named, if one is.
-    pub(crate) fn station(&self) -> Option<&station::Id> {
-        match self {
-            Self::Station(id) => Some(id),
-            Self::Any => None,
+            own => own == dialled,
         }
     }
 }
@@ -152,6 +189,7 @@ impl Ports {
 
 /// What a listener answers, and where its calls queue up.
 struct Registered {
+    kind: Kind,
     address: Address,
     ports: Ports,
     /// How many calls may wait.  Bounded: a backlog that grew without
@@ -165,6 +203,7 @@ struct Registered {
 /// A listener as `Status` reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Description {
+    pub(crate) kind: Kind,
     pub(crate) address: Address,
     pub(crate) ports: Ports,
     pub(crate) backlog: NonZeroUsize,
@@ -190,6 +229,7 @@ impl Listeners {
     /// arrive on.
     pub(crate) fn register(
         &self,
+        kind: Kind,
         address: Address,
         ports: Ports,
         backlog: NonZeroUsize,
@@ -200,6 +240,7 @@ impl Listeners {
         table.insert(
             id,
             Registered {
+                kind,
                 address,
                 ports,
                 backlog,
@@ -213,6 +254,7 @@ impl Listeners {
     pub(crate) fn describe(&self, id: Id) -> Option<Description> {
         let table = self.registered.read().unwrap_or_else(|e| e.into_inner());
         table.get(&id).map(|l| Description {
+            kind: l.kind,
             address: l.address,
             ports: l.ports.clone(),
             backlog: l.backlog,
@@ -233,13 +275,16 @@ impl Listeners {
         table.len()
     }
 
-    /// Whether anyone would answer a call to `dialled` on `port`.
+    /// Whether anyone would answer an AX.25 call to `dialled` on
+    /// `port`.
     ///
     /// Asked before a link is built, so that a call nobody serves is
     /// refused while refusing still costs nothing.
     pub(crate) fn answers(&self, dialled: &station::Id, port: port::Id) -> bool {
         let table = self.registered.read().unwrap_or_else(|e| e.into_inner());
-        table.values().any(|l| l.matches(dialled, port))
+        table
+            .values()
+            .any(|l| l.matches(Kind::Ax25, &Address::Station(*dialled), port))
     }
 
     /// Hand a connected call to whoever is listening for it.
@@ -255,7 +300,7 @@ impl Listeners {
         let table = self.registered.read().unwrap_or_else(|e| e.into_inner());
         let mut answering: Vec<&Registered> = table
             .values()
-            .filter(|l| l.matches(&call.key.1, call.port))
+            .filter(|l| l.matches(call.kind(), &call.dialled(), call.port()))
             .collect();
         answering.sort_by_key(|l| std::cmp::Reverse(l.specificity()));
         let mut call = call;
@@ -275,15 +320,17 @@ impl Listeners {
 }
 
 impl Registered {
-    fn matches(&self, dialled: &station::Id, port: port::Id) -> bool {
-        self.address.answers(dialled) && self.ports.answer_on(port)
+    /// Whether this listener answers a call of `kind` to `dialled` on
+    /// `port`.
+    fn matches(&self, kind: Kind, dialled: &Address, port: port::Id) -> bool {
+        self.kind == kind && self.address.answers(dialled) && self.ports.answer_on(port)
     }
 
     /// How much this listener says: a named address counts for more
     /// than named ports, and either for more than neither.
     fn specificity(&self) -> u8 {
         let address = match self.address {
-            Address::Station(_) => 2,
+            Address::Station(_) | Address::X121(_) => 2,
             Address::Any => 0,
         };
         let ports = match self.ports {
@@ -309,17 +356,32 @@ mod tests {
 
     fn call_to(dialled: &str, port: port::Id) -> Incoming {
         let (_attachment, session) = session::attach();
-        Incoming {
+        Incoming::Link {
             key: (id("N7LEM"), id(dialled)),
             port,
             session,
         }
     }
 
+    fn key_of(call: Incoming) -> LinkKey {
+        let Incoming::Link { key, .. } = call;
+        key
+    }
+
+    fn port_of(call: Incoming) -> port::Id {
+        let Incoming::Link { port, .. } = call;
+        port
+    }
+
     #[test]
     fn nobody_answers_a_call_to_a_callsign_no_one_registered() {
         let listeners = Listeners::new();
-        listeners.register(Address::Station(id("NJ7P")), Ports::Every, backlog(4));
+        listeners.register(
+            Kind::Ax25,
+            Address::Station(id("NJ7P")),
+            Ports::Every,
+            backlog(4),
+        );
         assert!(!listeners.answers(&id("W1AW"), port::num(1)));
         assert!(listeners.offer(call_to("W1AW", port::num(1))).is_err());
     }
@@ -327,26 +389,31 @@ mod tests {
     #[test]
     fn a_listener_answers_the_callsign_it_registered() {
         let listeners = Listeners::new();
-        let (_id, calls) =
-            listeners.register(Address::Station(id("NJ7P")), Ports::Every, backlog(4));
+        let (_id, calls) = listeners.register(
+            Kind::Ax25,
+            Address::Station(id("NJ7P")),
+            Ports::Every,
+            backlog(4),
+        );
         assert!(listeners.answers(&id("NJ7P"), port::num(1)));
         assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
-        assert_eq!(calls.try_take().map(|c| c.key.1), Some(id("NJ7P")));
+        assert_eq!(calls.try_take().map(|c| key_of(c).1), Some(id("NJ7P")));
     }
 
     #[test]
     fn a_wildcard_listener_answers_whatever_is_dialled() {
         let listeners = Listeners::new();
-        let (_id, calls) = listeners.register(Address::Any, Ports::Every, backlog(4));
+        let (_id, calls) = listeners.register(Kind::Ax25, Address::Any, Ports::Every, backlog(4));
         assert!(listeners.answers(&id("W1AW"), port::num(4)));
         assert!(listeners.offer(call_to("W1AW", port::num(4))).is_ok());
-        assert_eq!(calls.try_take().map(|c| c.key.1), Some(id("W1AW")));
+        assert_eq!(calls.try_take().map(|c| key_of(c).1), Some(id("W1AW")));
     }
 
     #[test]
     fn a_listener_bound_to_a_port_ignores_the_others() {
         let listeners = Listeners::new();
         listeners.register(
+            Kind::Ax25,
             Address::Station(id("NJ7P")),
             Ports::named([port::num(2)]),
             backlog(4),
@@ -358,35 +425,44 @@ mod tests {
     #[test]
     fn a_listener_that_names_the_address_is_offered_the_call_before_one_that_answers_anything() {
         let listeners = Listeners::new();
-        let (_any, any) = listeners.register(Address::Any, Ports::Every, backlog(4));
-        let (_own, own) =
-            listeners.register(Address::Station(id("NJ7P")), Ports::Every, backlog(4));
+        let (_any, any) = listeners.register(Kind::Ax25, Address::Any, Ports::Every, backlog(4));
+        let (_own, own) = listeners.register(
+            Kind::Ax25,
+            Address::Station(id("NJ7P")),
+            Ports::Every,
+            backlog(4),
+        );
         assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
-        assert_eq!(own.try_take().map(|c| c.key.1), Some(id("NJ7P")));
+        assert_eq!(own.try_take().map(|c| key_of(c).1), Some(id("NJ7P")));
         assert!(
             any.try_take().is_none(),
             "the wildcard registered first does not shadow it"
         );
         // What nobody names goes to the wildcard.
         assert!(listeners.offer(call_to("W1AW", port::num(1))).is_ok());
-        assert_eq!(any.try_take().map(|c| c.key.1), Some(id("W1AW")));
+        assert_eq!(any.try_take().map(|c| key_of(c).1), Some(id("W1AW")));
     }
 
     #[test]
     fn a_listener_that_names_the_port_is_offered_the_call_before_one_on_every_port() {
         let listeners = Listeners::new();
-        let (_every, every) =
-            listeners.register(Address::Station(id("NJ7P")), Ports::Every, backlog(4));
+        let (_every, every) = listeners.register(
+            Kind::Ax25,
+            Address::Station(id("NJ7P")),
+            Ports::Every,
+            backlog(4),
+        );
         let (_only, only) = listeners.register(
+            Kind::Ax25,
             Address::Station(id("NJ7P")),
             Ports::named([port::num(2)]),
             backlog(4),
         );
         assert!(listeners.offer(call_to("NJ7P", port::num(2))).is_ok());
-        assert_eq!(only.try_take().map(|c| c.port), Some(port::num(2)));
+        assert_eq!(only.try_take().map(port_of), Some(port::num(2)));
         assert!(every.try_take().is_none());
         assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
-        assert_eq!(every.try_take().map(|c| c.port), Some(port::num(1)));
+        assert_eq!(every.try_take().map(port_of), Some(port::num(1)));
     }
 
     #[test]
@@ -403,8 +479,12 @@ mod tests {
     #[test]
     fn a_full_backlog_refuses_rather_than_queueing_without_bound() {
         let listeners = Listeners::new();
-        let (_id, _calls) =
-            listeners.register(Address::Station(id("NJ7P")), Ports::Every, backlog(1));
+        let (_id, _calls) = listeners.register(
+            Kind::Ax25,
+            Address::Station(id("NJ7P")),
+            Ports::Every,
+            backlog(1),
+        );
         assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
         // The one slot is taken and nobody has accepted it yet.
         assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_err());
@@ -413,8 +493,12 @@ mod tests {
     #[test]
     fn a_removed_listener_stops_answering() {
         let listeners = Listeners::new();
-        let (listener, _calls) =
-            listeners.register(Address::Station(id("NJ7P")), Ports::Every, backlog(4));
+        let (listener, _calls) = listeners.register(
+            Kind::Ax25,
+            Address::Station(id("NJ7P")),
+            Ports::Every,
+            backlog(4),
+        );
         assert!(listeners.answers(&id("NJ7P"), port::num(1)));
         assert!(listeners.remove(listener));
         assert!(!listeners.answers(&id("NJ7P"), port::num(1)));

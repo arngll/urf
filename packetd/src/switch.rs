@@ -1233,6 +1233,7 @@ mod tests {
         ports.insert(VHF, test_mac("vhf", port_tx));
         let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1);
         let (_listener, _calls) = handle.listeners().register(
+            crate::listener::Kind::Ax25,
             crate::listener::Address::Station(test_id("NJ7P")),
             crate::listener::Ports::Every,
             std::num::NonZeroUsize::new(4).unwrap(),
@@ -1553,6 +1554,7 @@ mod tests {
     fn route_frame_ax25_for_us_creates_link() {
         let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
         let (_listener, _calls) = handle.listeners().register(
+            crate::listener::Kind::Ax25,
             crate::listener::Address::Station(test_id("NJ7P")),
             crate::listener::Ports::Every,
             std::num::NonZeroUsize::new(4).unwrap(),
@@ -1692,6 +1694,7 @@ mod tests {
     fn a_caller_asking_for_v22_of_a_v20_only_station_is_refused_before_anyone_is_offered_it() {
         let (handle, mgmt_rx, port_rx) = test_handle_speaking_v20_to("NJ7P", "N7LEM");
         let (_listener, calls) = handle.listeners().register(
+            crate::listener::Kind::Ax25,
             crate::listener::Address::Station(test_id("NJ7P")),
             crate::listener::Ports::Every,
             std::num::NonZeroUsize::new(4).unwrap(),
@@ -1731,6 +1734,7 @@ mod tests {
     fn a_disc_for_a_link_that_does_not_exist_gets_dm_and_builds_nothing() {
         let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
         let (_listener, _calls) = handle.listeners().register(
+            crate::listener::Kind::Ax25,
             crate::listener::Address::Station(test_id("NJ7P")),
             crate::listener::Ports::Every,
             std::num::NonZeroUsize::new(4).unwrap(),
@@ -1824,6 +1828,7 @@ mod tests {
     fn a_ui_frame_belongs_to_no_link() {
         let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
         let (_listener, _calls) = handle.listeners().register(
+            crate::listener::Kind::Ax25,
             crate::listener::Address::Station(test_id("NJ7P")),
             crate::listener::Ports::Every,
             std::num::NonZeroUsize::new(4).unwrap(),
@@ -1907,6 +1912,7 @@ mod tests {
     fn a_call_to_an_alias_is_keyed_and_offered_as_the_alias() {
         let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
         let (_listener, calls) = handle.listeners().register(
+            crate::listener::Kind::Ax25,
             crate::listener::Address::Station(test_id("RELAY")),
             crate::listener::Ports::Every,
             std::num::NonZeroUsize::new(4).unwrap(),
@@ -2000,6 +2006,7 @@ mod tests {
         // — deliver without retransmitting.
         let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
         let (_listener, _calls) = handle.listeners().register(
+            crate::listener::Kind::Ax25,
             crate::listener::Address::Station(test_id("NJ7P")),
             crate::listener::Ports::Every,
             std::num::NonZeroUsize::new(4).unwrap(),

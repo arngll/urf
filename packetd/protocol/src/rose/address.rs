@@ -55,6 +55,15 @@ impl RoseAddress {
     }
 
     /// Parse from raw 5-byte BCD representation.
+    /// The ten digits, with nothing between DNIC and node address:
+    /// the form the session interface uses.
+    pub fn digits(&self) -> String {
+        self.0
+            .iter()
+            .map(|b| format!("{}{}", b >> 4, b & 0x0F))
+            .collect()
+    }
+
     pub fn from_bytes(bytes: [u8; 5]) -> Self {
         Self(bytes)
     }
