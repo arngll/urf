@@ -1,6 +1,11 @@
 #!/bin/sh
 # verify-build.sh — format, lint, test; emit a single JSON report.
 # Exit 0 = clean, exit 2 = blocking issues found.
+#
+# A report with no tests in it is a blocked report: nextest emits no
+# test events when the test targets fail to build, and that failure
+# must not pass as clean.  The build's last lines are quoted so the
+# reader sees why.
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
@@ -9,9 +14,14 @@ export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 cargo fmt
 cargo clippy --fix --allow-dirty --all-targets >/dev/null 2>&1
 
+build_log=$(mktemp)
+trap 'rm -f "$build_log"' EXIT
+
 {
   cargo clippy -q --all-targets --message-format=json 2>/dev/null
-  cargo nextest run --workspace --message-format libtest-json-plus 2>/dev/null
+  cargo nextest run --workspace --message-format libtest-json-plus 2>"$build_log"
+  printf '{"reason":"nextest","status":%d,"stderr":%s}\n' "$?" \
+    "$(tail -n 30 "$build_log" | jq -Rs .)"
 } | jq -s '
   { clippy: ([.[] | select(.reason == "compiler-message") | .message
         | select(.level == "warning" or .level == "error")
@@ -28,6 +38,10 @@ cargo clippy --fix --allow-dirty --all-targets >/dev/null 2>&1
       failed:   [.[] | select(.type == "test" and .event == "failed")]  | length,
       ignored:  [.[] | select(.type == "test" and .event == "ignored")] | length,
       failures: [.[] | select(.type == "test" and .event == "failed")
-                      | {name, exec_time, stdout}]}
-  } | .blocked = ((.clippy | length) > 0 or .tests.failed > 0)
+                      | {name, exec_time, stdout}]},
+    nextest: ([.[] | select(.reason == "nextest")] | first
+              | if .status == 0 then {status} else . end)
+  } | .tests.ran = (.tests.passed + .tests.failed + .tests.ignored)
+    | .blocked = ((.clippy | length) > 0 or .tests.failed > 0
+                  or .nextest.status != 0 or .tests.ran == 0)
     | ., if .blocked then "" | halt_error(2) else empty end'
