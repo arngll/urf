@@ -106,6 +106,7 @@ fn a_rose_call_between_two_ukza_reaches_the_listener_and_answers() {
         listener,
         "hello from NODEA",
         usession::Protocol::Rose,
+        None,
     ));
 
     // The call from B, over ROSE.

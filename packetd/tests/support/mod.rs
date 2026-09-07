@@ -255,15 +255,21 @@ impl Taken {
 /// Answer the first NET/ROM circuit `listening` takes with `greeting`,
 /// and stay until the caller hangs up.
 pub async fn serve_netrom(listening: Listening, greeting: &str) {
-    serve_circuit(listening, greeting, usession::Protocol::Netrom).await;
+    serve_circuit(listening, greeting, usession::Protocol::Netrom, None).await;
 }
 
 /// Answer the first circuit `listening` takes, which must be over
-/// `protocol`, with `greeting`, and stay until the caller hangs up.
-pub async fn serve_circuit(listening: Listening, greeting: &str, protocol: usession::Protocol) {
+/// `protocol` on `port` (none for a circuit above the links), with
+/// `greeting`, and stay until the caller hangs up.
+pub async fn serve_circuit(
+    listening: Listening,
+    greeting: &str,
+    protocol: usession::Protocol,
+    port: Option<u32>,
+) {
     let mut taken = listening.accept().await;
     assert_eq!(taken.established.protocol, protocol as i32);
-    assert_eq!(taken.established.port, None);
+    assert_eq!(taken.established.port, port);
     taken.say(greeting).await;
     // Stay until the caller hangs up, as a session daemon would: a
     // session that ends brings its circuit down, greeting or not.

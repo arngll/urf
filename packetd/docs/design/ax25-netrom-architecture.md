@@ -1643,8 +1643,13 @@ session server's tests are gRPC clients of it over loopback.  Two
 binaries stand in for hardware: `ether`, a modem with no radio in it
 (every frame transmitted on a channel reaches everyone listening on
 it, at once and without loss), and `call`, a client of the session
-interface that dials a node.  usrv's interop tests run ukza against
-both.  A third, `axudp`, is a modem whose radio is the Internet: each
+interface that dials a node, sends a datagram, or prints those heard.
+ukza's own `tests/` run two or three ukza against both, one per
+protocol (`ax25.rs`, `netrom.rs`, `inp3.rs`, `arngll.rs`,
+`rose.rs`), with nothing in the environment: the binaries are
+Cargo's, and the logs are kept under `UKZA_TEST_LOGS` when asked.
+usrv's interop tests run ukza the same way.  A third, `axudp`, is a
+modem whose radio is the Internet: each
 channel is one UDP peer, and a frame goes to it as LinBPQ and
 ax25ipd send one, its bytes then a CRC-16/X.25 trailer, low byte
 first, checked and stripped on receipt so ukza sees what was on the
