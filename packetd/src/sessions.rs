@@ -21,9 +21,19 @@
 //!   read stops the link thread draining the receive window;
 //! - the receive window then fills and the link sends RNR.
 //!
+//! The same holds for a writer that outruns the link:
+//!
+//! - the link takes a request from the session only when it holds
+//!   nothing the transmit window refused, so a full window fills the
+//!   session's channel;
+//! - the pump then waits on that channel and stops reading the
+//!   request stream;
+//! - the stream window the server offers, [`WINDOW`], then fills and
+//!   gRPC's flow control stops the client.
+//!
 //! Nothing here may buffer circuit data on the side.  A queue of our
 //! own between those two would break the chain by absorbing everything
-//! the peer sends, and the peer would never be told to wait.
+//! one end sends, and the other would never be told to wait.
 
 // Every handler returns Result<_, Status>, and tonic's Status is
 // large.  That is the shape of the interface we are implementing, not
@@ -37,6 +47,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytes::Bytes;
 use tokio_stream::{Stream, StreamExt};
+
+/// How far ahead of the link a client may write on one circuit, in
+/// bytes.
+///
+/// This is the stream window the server offers.  Past it, a client
+/// that writes faster than the link can transmit is made to wait by
+/// gRPC's own flow control, the same way the client's window stops
+/// the engine in the other direction.  hyper's default of 1 MiB is
+/// over two hours at 1200 baud queued where no session can see it.
+///
+/// The connection window is left at hyper's default.  It is shared by
+/// every circuit on the connection, so it must hold many of these,
+/// or one stalled circuit would stop the rest.
+const WINDOW: u32 = 16 * 1024;
 use tonic::{Request, Response, Status, Streaming};
 use tracing::{debug, info, warn};
 
@@ -706,19 +730,29 @@ fn endpoint_name(endpoint: &usession::endpoint::Endpoint) -> &'static str {
     }
 }
 
+/// The session server, ready to be given a socket.
+///
+/// One place builds it so that what the tests measure is what the
+/// daemon serves: the stream window is [`WINDOW`], not hyper's
+/// default.
+fn server(switch: switch::Handle) -> tonic::transport::server::Router {
+    tonic::transport::Server::builder()
+        .initial_stream_window_size(WINDOW)
+        .add_service(usession::sessions_server::SessionsServer::new(
+            Service::new(switch),
+        ))
+}
+
 /// Serve the session interface on `addr` until the runtime stops.
 pub(crate) fn serve(
     runtime: &tokio::runtime::Handle,
     addr: std::net::SocketAddr,
     switch: switch::Handle,
 ) {
-    let service = Service::new(switch);
+    let server = server(switch);
     runtime.spawn(async move {
         info!(%addr, "serving sessions");
-        let server = tonic::transport::Server::builder()
-            .add_service(usession::sessions_server::SessionsServer::new(service))
-            .serve(addr);
-        if let Err(e) = server.await {
+        if let Err(e) = server.serve(addr).await {
             warn!(error = %e, "session server stopped");
         }
     });
@@ -738,6 +772,13 @@ mod tests {
     use usession::sessions_client::SessionsClient;
 
     const VHF: port::Id = port::num(1);
+
+    /// Kilobyte messages the engine holds on the way to the link when
+    /// the peer never acknowledges: the transmit window's four frames,
+    /// the one the link holds after the window refused it, the
+    /// session's request channel, and the one the pump is waiting to
+    /// hand over.
+    const ON_THE_WAY: usize = 4 + 1 + session::DOWN_CAPACITY + 1;
 
     fn id(call: &str) -> station::Id {
         station::Id::try_from(call).unwrap()
@@ -784,10 +825,9 @@ mod tests {
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
-        let service = Service::new(switch.clone());
+        let server = server(switch.clone());
         tokio::spawn(async move {
-            tonic::transport::Server::builder()
-                .add_service(usession::sessions_server::SessionsServer::new(service))
+            server
                 .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
                 .await
         });
@@ -979,6 +1019,242 @@ mod tests {
             next.message,
             Some(usession::from_engine::Message::Data(b"HI THERE".to_vec()))
         );
+    }
+
+    /// A circuit accepted from N7LEM, with both of the client's ends:
+    /// the `Inbound` sender it writes to and the stream it reads from.
+    async fn accepted_circuit(
+        engine: &Engine,
+        client: &mut SessionsClient<tonic::transport::Channel>,
+    ) -> (
+        tokio::sync::mpsc::Sender<Inbound>,
+        tonic::Streaming<usession::FromEngine>,
+    ) {
+        let listener = client
+            .listen(ax25_listen("NJ7P"))
+            .await
+            .unwrap()
+            .into_inner()
+            .listener;
+        engine.switch.route_frame(VHF, &sabm());
+        wait_for(&engine.wire, |f| {
+            matches!(
+                f.control(),
+                ControlField::U {
+                    kind: UnnumberedKind::Ua,
+                    ..
+                }
+            )
+        });
+
+        let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
+        to_engine
+            .send(Inbound {
+                message: Some(usession::inbound::Message::Take(usession::Take {
+                    listener,
+                })),
+            })
+            .await
+            .unwrap();
+        let mut circuit = tokio::time::timeout(
+            Duration::from_secs(5),
+            client.accept(tokio_stream::wrappers::ReceiverStream::new(from_client)),
+        )
+        .await
+        .expect("accept should return the waiting call")
+        .unwrap()
+        .into_inner();
+        let first = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("Established should arrive")
+            .unwrap()
+            .expect("Established");
+        assert!(
+            matches!(
+                first.message,
+                Some(usession::from_engine::Message::Established(_))
+            ),
+            "expected Established, got {:?}",
+            first.message
+        );
+        (to_engine, circuit)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_that_outruns_the_link_is_stopped_within_the_window() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let (to_engine, mut circuit) = accepted_circuit(&engine, &mut client).await;
+
+        // The peer never acknowledges, so nothing leaves the transmit
+        // window after the first four frames.  A client that keeps
+        // writing must be stopped by the stream's window, not absorbed:
+        // what it gets through is the window's worth of kilobytes plus
+        // what the engine holds along the way to the link.
+        let chunk = vec![0x42; 1024];
+        let mut accepted = 0usize;
+        while let Ok(result) = tokio::time::timeout(
+            Duration::from_millis(250),
+            to_engine.send(Inbound {
+                message: Some(usession::inbound::Message::Data(chunk.clone())),
+            }),
+        )
+        .await
+        {
+            result.expect("the circuit is still open");
+            accepted += 1;
+            assert!(
+                accepted < 256,
+                "the client never stopped: {accepted} KiB went in"
+            );
+        }
+        // How many got in before that is HTTP/2's to decide, within
+        // bounds that are ours: the window's worth always gets in, and
+        // no more than the window, what is on the way to the link, a
+        // data frame the decoder took the window back for before the
+        // messages in it were taken (16 KiB, the largest hyper
+        // accepts), and the message the encoder holds.  h2 gives the
+        // window back half at a time, which is why the count moves
+        // between runs.  The window itself is asserted exactly where
+        // h2 reports it, in each_circuit_is_offered_a_window_of_the_engines_size.
+        let window = WINDOW as usize / 1024;
+        let frame = 16;
+        assert!(
+            (window - 1..=window + ON_THE_WAY + frame + 1).contains(&accepted),
+            "the engine's window is {window} KiB and it holds {ON_THE_WAY} more toward the link, \
+             but {accepted} KiB went in"
+        );
+
+        // It is backpressure, not a hang: the client writes again once
+        // the peer acknowledges.  The window is given back to the
+        // client half at a time, so the peer has to keep acknowledging
+        // for the backlog to move.
+        let peer = acknowledging_peer(&engine);
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            to_engine.send(Inbound {
+                message: Some(usession::inbound::Message::Data(b"the last word".to_vec())),
+            }),
+        )
+        .await
+        .expect("the client resumed")
+        .expect("the circuit is still open");
+
+        // The peer hangs up.  That frees everything waiting on the
+        // link, and the client hears that the circuit is closed.
+        let disc = protocol::ax25::Frame::command_u(
+            id("NJ7P"),
+            id("N7LEM"),
+            UnnumberedKind::Disc,
+            Poll::Poll,
+        );
+        engine.switch.route_frame(VHF, &disc.encode());
+        let closed = match tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("Close should arrive")
+            .unwrap()
+        {
+            Some(usession::FromEngine {
+                message: Some(usession::from_engine::Message::Close(closed)),
+            }) => closed,
+            Some(other) => panic!("expected Close, got {:?}", other.message),
+            None => panic!("the stream ended without Close"),
+        };
+        assert_eq!(closed.reason, usession::CloseReason::Normal as i32);
+        peer.join().unwrap();
+    }
+
+    /// A peer that acknowledges every I-frame it hears, until the link
+    /// answers its DISC.
+    fn acknowledging_peer(engine: &Engine) -> std::thread::JoinHandle<()> {
+        let wire = engine.wire.clone();
+        let switch = engine.switch.clone();
+        std::thread::spawn(move || {
+            while let Ok(raw) = wire.recv_timeout(Duration::from_secs(5)) {
+                let frame = protocol::ax25::Frame::parse(&raw).expect("valid AX.25");
+                match frame.control() {
+                    ControlField::I { ns, .. } => {
+                        let rr = protocol::ax25::Frame::response_s(
+                            id("NJ7P"),
+                            id("N7LEM"),
+                            protocol::ax25::frame::SupervisoryKind::Rr,
+                            ns.next(),
+                            protocol::ax25::frame::Final::NotFinal,
+                        );
+                        switch.route_frame(VHF, &rr.encode());
+                    }
+                    ControlField::U {
+                        kind: UnnumberedKind::Ua,
+                        ..
+                    } => return,
+                    _ => {}
+                }
+            }
+            panic!("the link never answered the DISC");
+        })
+    }
+
+    /// A stream on the engine's connection with the server's settings
+    /// already applied, as h2 sees it.
+    async fn raw_stream(
+        h2: &mut h2::client::SendRequest<Bytes>,
+        engine: &Engine,
+    ) -> h2::SendStream<Bytes> {
+        let request = tonic::codegen::http::Request::builder()
+            .method("POST")
+            .uri(format!("{}/usession.Sessions/Accept", engine.address))
+            .header("content-type", "application/grpc")
+            .header("te", "trailers")
+            .body(())
+            .unwrap();
+        let (_response, stream) = h2.send_request(request, false).unwrap();
+        stream
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_circuit_is_offered_a_window_of_the_engines_size() {
+        let engine = engine().await;
+        let tcp = tokio::net::TcpStream::connect(engine.address.trim_start_matches("http://"))
+            .await
+            .unwrap();
+        let (h2, connection) = h2::client::handshake(tcp).await.unwrap();
+        tokio::spawn(connection);
+        let mut h2 = h2.ready().await.unwrap();
+
+        // The server's settings arrive before it answers anything, so
+        // once one request has been answered they are in force.
+        let ports = tonic::codegen::http::Request::builder()
+            .method("POST")
+            .uri(format!("{}/usession.Sessions/Ports", engine.address))
+            .header("content-type", "application/grpc")
+            .header("te", "trailers")
+            .body(())
+            .unwrap();
+        let (response, mut body) = h2.send_request(ports, false).unwrap();
+        body.send_data(Bytes::from_static(&[0, 0, 0, 0, 0]), true)
+            .unwrap();
+        let answered = tokio::time::timeout(Duration::from_secs(5), response)
+            .await
+            .expect("the engine should answer")
+            .unwrap();
+        assert_eq!(answered.status(), 200);
+
+        // Two circuits, each with a window of its own: the window is
+        // per stream, and the connection holds more than one of them.
+        let mut first = raw_stream(&mut h2, &engine).await;
+        let mut second = raw_stream(&mut h2, &engine).await;
+        for stream in [&mut first, &mut second] {
+            stream.reserve_capacity(1 << 20);
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                std::future::poll_fn(|cx| stream.poll_capacity(cx)),
+            )
+            .await
+            .expect("capacity should be assigned")
+            .expect("the stream is open")
+            .unwrap();
+            assert_eq!(stream.capacity(), WINDOW as usize);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

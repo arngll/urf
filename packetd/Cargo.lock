@@ -2138,6 +2138,7 @@ dependencies = [
  "bytes",
  "clap",
  "crossbeam-channel",
+ "h2",
  "kdl",
  "opentelemetry",
  "opentelemetry-otlp",

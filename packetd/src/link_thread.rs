@@ -4,7 +4,7 @@
 //! The thread receives frames from the switch dispatcher and
 //! drives the link state machine, timer store, and transmit path.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use tracing::{debug, info, trace, warn};
@@ -59,8 +59,10 @@ pub(crate) struct LinkThread {
     session: Option<session::Attachment>,
     /// Data the session gave us that the transmit window would not
     /// take yet.  Held, not dropped: the session was told it was
-    /// accepted.
-    held: VecDeque<(Pid, Bytes)>,
+    /// accepted.  One at most: while it is held, the link takes no
+    /// more from the session, so the session's channel fills and the
+    /// writer waits.
+    held: Option<(Pid, Bytes)>,
     /// Set when the state machine hands back the data we just offered
     /// it, which means the transmit window is full or the peer is busy.
     offer_refused: bool,
@@ -102,7 +104,7 @@ impl LinkThread {
             dcd_active: false,
             dcd_since: None,
             session: None,
-            held: VecDeque::new(),
+            held: None,
             offer_refused: false,
         }
     }
@@ -136,7 +138,7 @@ impl LinkThread {
     /// not taken yet.
     #[cfg(test)]
     pub(crate) fn held_for_transmit(&self) -> usize {
-        self.held.len()
+        usize::from(self.held.is_some())
     }
 
     /// The port this link is associated with.
@@ -174,11 +176,13 @@ impl LinkThread {
 
             let timeout = self.nearest_timeout().min(SHUTDOWN_CHECK);
             // A link with no session has nothing to hear from one, so
-            // that arm simply never fires.
+            // that arm simply never fires.  Nor does it while the link
+            // holds a frame the window refused: the next request stays
+            // in the session's channel until the peer acknowledges.
             let frame_rx = self.frame_rx.clone();
-            let session_rx = match &self.session {
-                Some(attached) => attached.requests().clone(),
-                None => crossbeam_channel::never(),
+            let session_rx = match (&self.session, &self.held) {
+                (Some(attached), None) => attached.requests().clone(),
+                _ => crossbeam_channel::never(),
             };
             crossbeam_channel::select! {
                 recv(frame_rx) -> result => {
@@ -306,11 +310,17 @@ impl LinkThread {
         let Some(rx) = self.session.as_ref().map(|a| a.requests().clone()) else {
             return;
         };
-        while let Ok(request) = rx.try_recv() {
-            self.handle_request(request);
+        loop {
+            self.drain_to_session();
+            self.offer_held();
+            if self.held.is_some() {
+                return;
+            }
+            match rx.try_recv() {
+                Ok(request) => self.handle_request(request),
+                Err(_) => return,
+            }
         }
-        self.drain_to_session();
-        self.offer_held();
     }
 
     /// Do what the session asked.
@@ -319,7 +329,7 @@ impl LinkThread {
             session::Request::Data { pid, data } => {
                 // Accepted here and answered for later: the session is
                 // entitled to assume we keep what we take.
-                self.held.push_back((pid, data));
+                self.held = Some((pid, data));
             }
             session::Request::Disconnect => {
                 debug!(
@@ -331,23 +341,26 @@ impl LinkThread {
         }
     }
 
-    /// Offer held data to the transmit window until it refuses.
+    /// Offer the held data to the transmit window.
     ///
     /// The state machine hands data back when its window is full or
-    /// the peer is busy.  What comes back stays at the front of the
-    /// queue and is offered again when the window next opens, because
-    /// the session was told we had it.
+    /// the peer is busy.  What comes back stays held and is offered
+    /// again when the window next opens, because the session was told
+    /// we had it.
     fn offer_held(&mut self) {
-        while let Some((pid, data)) = self.held.front().cloned() {
-            if !matches!(self.link, Link::Connected(_)) {
-                return;
-            }
-            self.offer_refused = false;
-            self.handle_event(Event::DataRequest(pid, data));
-            if self.offer_refused {
-                return;
-            }
-            self.held.pop_front();
+        let Some((pid, data)) = self.held.take() else {
+            return;
+        };
+        if !matches!(self.link, Link::Connected(_)) {
+            self.held = Some((pid, data));
+            return;
+        }
+        self.offer_refused = false;
+        // The clone shares the buffer.  A refusal hands the bytes back
+        // without their PID, so the pair is kept here instead.
+        self.handle_event(Event::DataRequest(pid, data.clone()));
+        if self.offer_refused {
+            self.held = Some((pid, data));
         }
     }
 
@@ -539,7 +552,7 @@ impl LinkThread {
             Indication::DataRequestRejected { data } => {
                 // The window is full or the peer is busy.  We keep the
                 // bytes and offer them again when the window opens;
-                // offer_held left them at the front of the queue.
+                // offer_held puts them back.
                 debug!(
                     port = %self.port_name, %remote, %local,
                     len = data.len(), "transmit window would not take it yet"
@@ -555,7 +568,7 @@ impl LinkThread {
             attached.send_closed(why);
         }
         // Nothing left to send it to.
-        self.held.clear();
+        self.held = None;
     }
 }
 
@@ -1576,7 +1589,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.1: the link still takes every request the session offers"]
     fn data_the_link_cannot_take_yet_is_held_rather_than_dropped() {
         let (mut lt, _frame_tx, port_rx, session) = connected_with_session();
 
@@ -1632,7 +1644,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.1: nothing bounds the session-to-link direction yet"]
     fn a_writer_that_outruns_the_link_is_made_to_wait() {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicUsize, Ordering};

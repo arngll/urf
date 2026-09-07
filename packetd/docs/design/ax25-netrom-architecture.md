@@ -1197,13 +1197,31 @@ first and leaves the rest in the receive window.
 The chain from a slow application to a quiet peer is therefore:
 session stops reading → its channel fills → the link thread stops
 draining → the receive window fills → `own_busy` → RNR → the peer
-stops.  Every link in that chain is a bounded buffer, and the
-smallest one decides.  Note that the session channel's capacity must
+stops.  Every link in that chain is a bounded buffer, and what can
+be queued between the application and the radio is their sum: the
+gRPC stream window the application offers, the session channel, and
+the receive window.  Note that the session channel's capacity must
 be crossed *before* the receive window's for RNR to fire at all: a
 generous channel would absorb everything the window could hold and
 the busy condition would never arise.
 - The peer's T1 timer provides retransmission as a backstop; SREJ
   accelerates gap recovery but is not required for correctness.
+
+The transmit direction is the same chain run the other way, and it
+has the same rule: nothing between the application and the radio
+queues on the link's behalf.  The link thread holds at most one
+frame, the one the transmit window refused, and it takes the next
+request from the session only when it holds nothing; a full window
+therefore fills the session's request channel, the task pumping the
+request stream waits on that channel, the stream window the daemon
+offers (`sessions::WINDOW`, 16 KiB per circuit) fills, and gRPC's
+flow control stops the client.  The peer's acknowledgement opens the
+window, the held frame goes out, and the chain moves again.  A
+client can have at most the stream window, one message in the pump,
+the request channel, the held frame, and the transmit window ahead
+of the radio.  The connection window stays at hyper's default: it is
+shared by every circuit on the connection, and sizing it to one
+circuit's window would let one stalled circuit stop the rest.
 
 The receive window belongs in the protocol crate.  It is pure data —
 no blocking, no I/O.  Blocking/waking semantics live in the daemon's
@@ -1421,8 +1439,11 @@ Layer   Mechanism           Scope
 L2      RNR/RR              Per-link (all PIDs blocked)
 L4      NET/ROM choke/ack   Per-circuit (only that circuit)
 L4      ROSE flow control   Per-virtual-circuit
-App     IPC channel full    Per-consumer-process
+App     gRPC stream window  Per-circuit, each direction
+App     Session channel     Per-circuit, each direction
 ```
 
 Each layer manages its own flow control independently.  The daemon
-bridges them: IPC backpressure → own_busy/choke → peer stops.
+bridges them in both directions: IPC backpressure → own_busy/choke →
+peer stops, and a full transmit window → session channel → stream
+window → client stops.

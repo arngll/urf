@@ -45,7 +45,7 @@ const UP_CAPACITY: usize = 8;
 ///
 /// The link can only put one frame at a time into its transmit window,
 /// so a deep queue here would buy nothing but latency.
-const DOWN_CAPACITY: usize = 8;
+pub(crate) const DOWN_CAPACITY: usize = 8;
 
 /// What a session asks of its link.
 #[derive(Debug, Clone, PartialEq, Eq)]
