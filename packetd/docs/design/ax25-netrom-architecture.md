@@ -1654,7 +1654,13 @@ tested with crossbeam channels in place of the modem adapter; the
 session server's tests are gRPC clients of it over loopback.  Two
 binaries stand in for hardware: `ether`, a modem with no radio in it
 (every frame transmitted on a channel reaches everyone listening on
-it, at once and without loss), and `call`, a client of the session
+it, at once and without loss unless asked: `--loss channel=p` with
+`--seed` loses that share of a channel's frames by a pure function
+of the seed and the frame's number, so a run repeats exactly;
+`--link a:b` makes two channels hear each other, for partitions and
+hidden terminals; `--delay ms` delivers through one ordered queue per
+channel, with carrier detect up on the channel while a frame is on
+the air), and `call`, a client of the session
 interface that dials a node, sends a datagram, or prints those heard.
 ukza's own `tests/` run two or three ukza against both, one per
 protocol (`ax25.rs`, `netrom.rs`, `inp3.rs`, `arngll.rs`,

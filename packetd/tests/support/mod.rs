@@ -108,7 +108,7 @@ pub fn spawn(program: &Path, args: &[&str], log: &Path) -> ChildGuard {
     ChildGuard(
         Command::new(program)
             .args(args)
-            .env("RUST_LOG", "ukza=debug")
+            .env("RUST_LOG", "ukza=debug,ether=debug")
             .stdout(out)
             .stderr(err)
             .spawn()

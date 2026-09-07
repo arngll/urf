@@ -6,14 +6,19 @@
 //! without one, so a station cannot be exercised — or two stations put
 //! on the same channel — without hardware.  `ether` is that modem with
 //! the radio taken out: every frame transmitted on a channel is
-//! delivered to everyone listening on it, immediately and without
-//! loss.
+//! delivered to everyone listening on it.
 //!
-//! That makes it a channel with no propagation, no collisions, no
-//! noise and no delay, which is the point: it isolates the protocol
-//! and session machinery from the air.  It is not a channel simulator
-//! and should not be mistaken for one — nothing here will find a
-//! timing bug that only shows up at 1200 baud.
+//! By default that is at once and without loss: a channel with no
+//! propagation, no collisions, no noise and no delay, which isolates
+//! the protocol and session machinery from the air.  Asked to, it
+//! loses a share of a channel's frames, decided by a seeded pure
+//! function so a run repeats exactly; links channels, so that
+//! stations on different channels hear each other through the link
+//! and a partition or a hidden terminal can be laid out; and delays
+//! delivery, through one ordered queue per channel so frames keep
+//! their order, with carrier detect up on the channel while a frame
+//! is on the air.  It is still not a channel simulator: nothing here
+//! will find a timing bug that only shows up at 1200 baud.
 //!
 //! A station does not hear its own transmissions.  A half-duplex
 //! radio cannot receive while it sends, and a station that did hear
@@ -23,8 +28,8 @@
 //! transmitted it.
 //!
 //! Nothing is reported that was not measured: a frame has no signal
-//! report and no timestamp, and carrier detect says the channel is
-//! quiet, which it is.
+//! report and no timestamp, and carrier detect says only whether a
+//! delayed frame is on the air.
 
 // tonic returns Result<Response<T>, Status>, and Status is large.
 // That is tonic's shape, not ours, and every handler here returns one.
@@ -32,9 +37,11 @@
 
 use std::collections::BTreeMap;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use clap::Parser;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio_stream::{Stream, StreamExt};
 use tonic::{Request, Response, Status};
 
@@ -61,6 +68,69 @@ struct Args {
     /// hears every other.
     #[arg(long = "channel", default_values_t = [String::from("2m")])]
     channels: Vec<String>,
+
+    /// The share of a channel's frames lost on the air, as
+    /// `channel=p` with p from 0 to 1; decided by the seed, so a run
+    /// repeats exactly.
+    #[arg(long = "loss", value_parser = parse_loss)]
+    loss: Vec<(String, f64)>,
+
+    /// The seed the losses are decided from.
+    #[arg(long, default_value_t = 1)]
+    seed: u64,
+
+    /// Two channels that hear each other, as `a:b`: a frame on either
+    /// is delivered on the other too.  Stations on channels linked
+    /// through a third are hidden from each other.
+    #[arg(long = "link", value_parser = parse_link)]
+    links: Vec<(String, String)>,
+
+    /// Milliseconds a frame takes to arrive.  Frames on a channel keep
+    /// their order, and the channel's carrier is up while one is on
+    /// the air.
+    #[arg(long, default_value_t = 0)]
+    delay: u64,
+}
+
+fn parse_loss(text: &str) -> Result<(String, f64), String> {
+    let (channel, share) = text
+        .split_once('=')
+        .ok_or_else(|| format!("'{text}' is not channel=p"))?;
+    let share: f64 = share
+        .parse()
+        .map_err(|e| format!("'{share}' is not a share: {e}"))?;
+    if !(0.0..=1.0).contains(&share) {
+        return Err(format!("{share} is not between 0 and 1"));
+    }
+    Ok((channel.to_owned(), share))
+}
+
+fn parse_link(text: &str) -> Result<(String, String), String> {
+    let (a, b) = text
+        .split_once(':')
+        .ok_or_else(|| format!("'{text}' is not a:b"))?;
+    if a.is_empty() || b.is_empty() || a == b {
+        return Err(format!("'{text}' does not link two channels"));
+    }
+    Ok((a.to_owned(), b.to_owned()))
+}
+
+/// Whether the `nth` frame on a channel is lost, given the share
+/// `loss` of frames to lose and the run's `seed`: SplitMix64 over the
+/// seed and the frame's number, so the same run loses the same frames.
+fn lost(seed: u64, channel: u64, nth: u64, loss: f64) -> bool {
+    if loss <= 0.0 {
+        return false;
+    }
+    let mut z = seed
+        .wrapping_add(channel.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+        .wrapping_add(nth.wrapping_mul(0xBF58_476D_1CE4_E5B9))
+        .wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    let unit = (z >> 11) as f64 / (1u64 << 53) as f64;
+    unit < loss
 }
 
 /// A frame on a channel, and the connection that put it there.
@@ -70,47 +140,161 @@ struct OnAir {
     frame: modem::Frame,
 }
 
-/// The channels served: at least one, by construction.
-struct Channels {
-    first: (String, broadcast::Sender<OnAir>),
-    rest: BTreeMap<String, broadcast::Sender<OnAir>>,
+/// A frame waiting its delay on a channel.
+struct Pending {
+    due: Instant,
+    on_air: OnAir,
 }
 
+/// One channel: its listeners, its carrier, its delay queue, and how
+/// many frames were transmitted on it, for the losses.
+struct Channel {
+    index: u64,
+    listeners: broadcast::Sender<OnAir>,
+    carrier: watch::Sender<bool>,
+    queue: mpsc::UnboundedSender<Pending>,
+    transmitted: AtomicU64,
+    loss: f64,
+}
+
+/// The channels served, at least one by construction, and the links
+/// between them.
+struct Channels {
+    by_name: BTreeMap<String, Channel>,
+    links: Vec<(String, String)>,
+}
+
+/// A channel's delay queue, as its delivery task reads it.
+type Queue = mpsc::UnboundedReceiver<Pending>;
+
 impl Channels {
-    /// `None` when no channel is named.
-    fn new(names: &[String]) -> Option<Self> {
-        let (first, rest) = names.split_first()?;
-        let sender = || broadcast::channel(CHANNEL_DEPTH).0;
-        Some(Self {
-            first: (first.clone(), sender()),
-            rest: rest.iter().map(|name| (name.clone(), sender())).collect(),
-        })
+    /// The channels, and each one's delay queue for its delivery
+    /// task; `None` when no channel is named.
+    fn new(
+        names: &[String],
+        loss: &[(String, f64)],
+        links: &[(String, String)],
+    ) -> Option<(Self, Vec<(String, Queue)>)> {
+        if names.is_empty() {
+            return None;
+        }
+        let mut by_name = BTreeMap::new();
+        let mut queues = Vec::new();
+        for (index, name) in names.iter().enumerate() {
+            let (queue, rx) = mpsc::unbounded_channel();
+            queues.push((name.clone(), rx));
+            by_name.insert(
+                name.clone(),
+                Channel {
+                    index: index as u64,
+                    listeners: broadcast::channel(CHANNEL_DEPTH).0,
+                    carrier: watch::channel(false).0,
+                    queue,
+                    transmitted: AtomicU64::new(0),
+                    loss: loss
+                        .iter()
+                        .find(|(n, _)| n == name)
+                        .map_or(0.0, |(_, share)| *share),
+                },
+            );
+        }
+        Some((
+            Self {
+                by_name,
+                links: links.to_vec(),
+            },
+            queues,
+        ))
     }
 
-    fn all(&self) -> impl Iterator<Item = (&String, &broadcast::Sender<OnAir>)> {
-        std::iter::once((&self.first.0, &self.first.1)).chain(self.rest.iter())
-    }
-
-    fn named(&self, name: &str) -> Option<&broadcast::Sender<OnAir>> {
-        self.all()
-            .find(|(n, _)| n.as_str() == name)
-            .map(|(_, tx)| tx)
+    fn named(&self, name: &str) -> Option<&Channel> {
+        self.by_name.get(name)
     }
 
     fn names(&self) -> Vec<String> {
-        self.all().map(|(n, _)| n.clone()).collect()
+        self.by_name.keys().cloned().collect()
+    }
+
+    /// The channels a frame on `channel` is heard on: itself, and
+    /// every channel linked to it.
+    fn audience<'a>(&'a self, channel: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        std::iter::once(channel).chain(self.links.iter().filter_map(move |(a, b)| {
+            if a == channel {
+                Some(b.as_str())
+            } else if b == channel {
+                Some(a.as_str())
+            } else {
+                None
+            }
+        }))
+    }
+
+    /// Deliver a frame transmitted on its channel to everyone who
+    /// hears that channel, each hearing it on their own.
+    fn deliver(&self, on_air: OnAir) {
+        let transmitted_on = on_air.frame.channel.clone();
+        for name in self.audience(&transmitted_on) {
+            let Some(channel) = self.by_name.get(name) else {
+                continue;
+            };
+            let mut heard = on_air.clone();
+            heard.frame.channel = name.to_owned();
+            // No listeners is not an error: transmitting into an
+            // empty channel is what a station does most of the time.
+            let _ = channel.listeners.send(heard);
+        }
     }
 }
 
 struct Ether {
-    channels: Channels,
+    channels: std::sync::Arc<Channels>,
+    seed: u64,
+    delay: Duration,
 }
 
 impl Ether {
-    fn channel(&self, name: &str) -> Result<&broadcast::Sender<OnAir>, Status> {
+    /// The ether over `channels`, with each channel's delivery task
+    /// started: it takes the queue's frames in order, each when its
+    /// delay is up, with the carrier up while any is on the air.
+    fn new(channels: Channels, queues: Vec<(String, Queue)>, seed: u64, delay: Duration) -> Self {
+        let channels = std::sync::Arc::new(channels);
+        for (name, mut rx) in queues {
+            let carrier = channels.named(&name).expect("named").carrier.clone();
+            let channels = std::sync::Arc::clone(&channels);
+            tokio::spawn(async move {
+                while let Some(pending) = rx.recv().await {
+                    let _ = carrier.send(true);
+                    tokio::time::sleep_until(pending.due.into()).await;
+                    channels.deliver(pending.on_air);
+                    if rx.is_empty() {
+                        let _ = carrier.send(false);
+                    }
+                }
+            });
+        }
+        Self {
+            channels,
+            seed,
+            delay,
+        }
+    }
+
+    fn channel(&self, name: &str) -> Result<&Channel, Status> {
         self.channels
             .named(name)
             .ok_or_else(|| Status::not_found(format!("unknown channel: '{name}'")))
+    }
+}
+
+/// A carrier-detect event for `channel` saying `up`.
+fn carrier_event(channel: &str, up: bool) -> modem::DcdEvent {
+    modem::DcdEvent {
+        channel: channel.to_owned(),
+        carrier_detected: up,
+        signal_rms: 0.0,
+        noise_rms: 0.0,
+        snr_db: 0.0,
+        timestamp_ns: 0,
     }
 }
 
@@ -126,16 +310,16 @@ impl Modem for Ether {
         // each frame says which channel it came off.  What this
         // connection transmitted itself is not delivered back to it.
         let own = request.remote_addr();
-        let (first, rest) = (&self.channels.first.1, &self.channels.rest);
-        let merged = rest.values().fold(
-            Box::pin(tokio_stream::wrappers::BroadcastStream::new(
-                first.subscribe(),
-            )) as Pin<Box<dyn Stream<Item = _> + Send>>,
-            |acc, next| {
-                Box::pin(acc.merge(tokio_stream::wrappers::BroadcastStream::new(
-                    next.subscribe(),
-                )))
-            },
+        let mut subscriptions = self
+            .channels
+            .by_name
+            .values()
+            .map(|c| c.listeners.subscribe());
+        let first = subscriptions.next().expect("at least one channel");
+        let merged = subscriptions.fold(
+            Box::pin(tokio_stream::wrappers::BroadcastStream::new(first))
+                as Pin<Box<dyn Stream<Item = _> + Send>>,
+            |acc, next| Box::pin(acc.merge(tokio_stream::wrappers::BroadcastStream::new(next))),
         );
         let stream = merged.filter_map(move |item| match item {
             Ok(OnAir { from, frame }) if from != own || own.is_none() => Some(Ok(frame)),
@@ -160,6 +344,21 @@ impl Modem for Ether {
                 error: format!("unknown channel: '{}'", request.channel),
             }));
         };
+        // The air took it either way; what it does with it is below.
+        let accepted = Ok(Response::new(modem::TransmitResponse {
+            accepted: true,
+            error: String::new(),
+        }));
+        let nth = channel.transmitted.fetch_add(1, Ordering::Relaxed);
+        if lost(self.seed, channel.index, nth, channel.loss) {
+            tracing::debug!(
+                channel = %request.channel,
+                bytes = request.payload.len(),
+                nth,
+                "a frame lost on the air"
+            );
+            return accepted;
+        }
         tracing::debug!(
             channel = %request.channel,
             bytes = request.payload.len(),
@@ -175,13 +374,16 @@ impl Modem for Ether {
             signal: None,
             timestamp_ns: 0,
         };
-        // No listeners is not an error: transmitting into an empty
-        // channel is what a station does most of the time.
-        let _ = channel.send(OnAir { from, frame });
-        Ok(Response::new(modem::TransmitResponse {
-            accepted: true,
-            error: String::new(),
-        }))
+        let on_air = OnAir { from, frame };
+        if self.delay.is_zero() {
+            self.channels.deliver(on_air);
+        } else {
+            let _ = channel.queue.send(Pending {
+                due: Instant::now() + self.delay,
+                on_air,
+            });
+        }
+        accepted
     }
 
     type WatchDcdStream = Pin<Box<dyn Stream<Item = Result<modem::DcdEvent, Status>> + Send>>;
@@ -190,20 +392,13 @@ impl Modem for Ether {
         &self,
         request: Request<modem::DcdRequest>,
     ) -> Result<Response<Self::WatchDcdStream>, Status> {
-        let channel = request.into_inner().channel;
-        self.channel(&channel)?;
-        // The channel is never busy: there is no carrier to detect and
-        // nothing to collide with.  Say so once and stay silent, which
-        // is what a receiver on a quiet frequency reports.
-        let quiet = modem::DcdEvent {
-            channel,
-            carrier_detected: false,
-            signal_rms: 0.0,
-            noise_rms: 0.0,
-            snr_db: 0.0,
-            timestamp_ns: 0,
-        };
-        let stream = tokio_stream::once(Ok(quiet)).chain(tokio_stream::pending());
+        let name = request.into_inner().channel;
+        let channel = self.channel(&name)?;
+        // The carrier is up while a delayed frame is on the air, and
+        // never otherwise: there is nothing else to detect.  The state
+        // now, then each change.
+        let changes = tokio_stream::wrappers::WatchStream::new(channel.carrier.subscribe());
+        let stream = changes.map(move |up| Ok(carrier_event(&name, up)));
         Ok(Response::new(Box::pin(stream)))
     }
 
@@ -211,16 +406,10 @@ impl Modem for Ether {
         &self,
         request: Request<modem::DcdRequest>,
     ) -> Result<Response<modem::DcdEvent>, Status> {
-        let channel = request.into_inner().channel;
-        self.channel(&channel)?;
-        Ok(Response::new(modem::DcdEvent {
-            channel,
-            carrier_detected: false,
-            signal_rms: 0.0,
-            noise_rms: 0.0,
-            snr_db: 0.0,
-            timestamp_ns: 0,
-        }))
+        let name = request.into_inner().channel;
+        let channel = self.channel(&name)?;
+        let up = *channel.carrier.borrow();
+        Ok(Response::new(carrier_event(&name, up)))
     }
 
     async fn list_channels(
@@ -261,18 +450,147 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let args = Args::parse();
-    let Some(channels) = Channels::new(&args.channels) else {
+    let named: Vec<&String> = args
+        .loss
+        .iter()
+        .map(|(channel, _)| channel)
+        .chain(args.links.iter().flat_map(|(a, b)| [a, b]))
+        .collect();
+    for channel in named {
+        if !args.channels.contains(channel) {
+            return Err(format!("no channel '{channel}' to lose or link").into());
+        }
+    }
+    let Some((channels, queues)) = Channels::new(&args.channels, &args.loss, &args.links) else {
         return Err("no channel to serve".into());
     };
 
     tracing::info!(
         listen = %args.listen,
         channels = ?channels.names(),
+        loss = ?args.loss,
+        seed = args.seed,
+        links = ?args.links,
+        delay_ms = args.delay,
         "delivering frames"
     );
+    let ether = Ether::new(
+        channels,
+        queues,
+        args.seed,
+        Duration::from_millis(args.delay),
+    );
     tonic::transport::Server::builder()
-        .add_service(ModemServer::new(Ether { channels }))
+        .add_service(ModemServer::new(ether))
         .serve(args.listen)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn which_frames_are_lost_is_decided_by_the_seed_and_nothing_else() {
+        // Seed 1, channel 0, a third lost: the same run loses the same
+        // frames, and another seed loses others.
+        let first: Vec<bool> = (0..12).map(|nth| lost(1, 0, nth, 1.0 / 3.0)).collect();
+        assert_eq!(
+            first,
+            (0..12)
+                .map(|nth| lost(1, 0, nth, 1.0 / 3.0))
+                .collect::<Vec<_>>()
+        );
+        assert!(first.iter().any(|l| *l) && !first.iter().all(|l| *l));
+        let other: Vec<bool> = (0..12).map(|nth| lost(2, 0, nth, 1.0 / 3.0)).collect();
+        assert_ne!(first, other);
+        // Nothing is lost at 0, everything at 1.
+        assert!((0..100).all(|nth| !lost(7, 0, nth, 0.0)));
+        assert!((0..100).all(|nth| lost(7, 0, nth, 1.0)));
+        // About a third, over many.
+        let share = (0..3000).filter(|nth| lost(3, 1, *nth, 1.0 / 3.0)).count();
+        assert!((900..=1100).contains(&share), "{share} of 3000");
+    }
+
+    #[test]
+    fn a_frame_is_heard_on_its_channel_and_on_those_linked_to_it_as_theirs() {
+        let names = ["2m".to_owned(), "70cm".to_owned(), "23cm".to_owned()];
+        let links = [("2m".to_owned(), "70cm".to_owned())];
+        let (channels, _) = Channels::new(&names, &[], &links).unwrap();
+        assert_eq!(
+            channels.audience("2m").collect::<Vec<_>>(),
+            vec!["2m", "70cm"]
+        );
+        assert_eq!(
+            channels.audience("70cm").collect::<Vec<_>>(),
+            vec!["70cm", "2m"]
+        );
+        assert_eq!(channels.audience("23cm").collect::<Vec<_>>(), vec!["23cm"]);
+
+        let mut on_70cm = channels.named("70cm").unwrap().listeners.subscribe();
+        let mut on_23cm = channels.named("23cm").unwrap().listeners.subscribe();
+        channels.deliver(OnAir {
+            from: None,
+            frame: modem::Frame {
+                channel: "2m".into(),
+                modulation: 0,
+                framing: 0,
+                payload: vec![1, 2, 3],
+                signal: None,
+                timestamp_ns: 0,
+            },
+        });
+        let heard = on_70cm.try_recv().expect("heard through the link");
+        assert_eq!(
+            heard.frame.channel, "70cm",
+            "heard as the listener's own channel"
+        );
+        assert_eq!(heard.frame.payload, vec![1, 2, 3]);
+        assert!(on_23cm.try_recv().is_err(), "23cm is not linked");
+    }
+
+    #[tokio::test]
+    async fn delayed_frames_keep_their_order_and_the_carrier_is_up_while_they_are_on_the_air() {
+        let names = ["2m".to_owned()];
+        let (channels, queues) = Channels::new(&names, &[], &[]).unwrap();
+        let ether = Ether::new(channels, queues, 1, Duration::from_millis(50));
+        let channel = ether.channels.named("2m").unwrap();
+        let mut heard = channel.listeners.subscribe();
+        let mut carrier = channel.carrier.subscribe();
+        let frame = |byte: u8| OnAir {
+            from: None,
+            frame: modem::Frame {
+                channel: "2m".into(),
+                modulation: 0,
+                framing: 0,
+                payload: vec![byte],
+                signal: None,
+                timestamp_ns: 0,
+            },
+        };
+        let start = Instant::now();
+        for byte in [1u8, 2, 3] {
+            channel
+                .queue
+                .send(Pending {
+                    due: start + Duration::from_millis(50),
+                    on_air: frame(byte),
+                })
+                .unwrap();
+        }
+        carrier.changed().await.unwrap();
+        assert!(*carrier.borrow_and_update(), "up while frames wait");
+        let mut order = Vec::new();
+        for _ in 0..3 {
+            order.push(heard.recv().await.unwrap().frame.payload[0]);
+        }
+        assert_eq!(order, vec![1, 2, 3]);
+        assert!(
+            start.elapsed() >= Duration::from_millis(50),
+            "not before the delay"
+        );
+        carrier.changed().await.unwrap();
+        assert!(!*carrier.borrow_and_update(), "down once the air is clear");
+    }
 }
