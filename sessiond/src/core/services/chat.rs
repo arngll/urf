@@ -674,8 +674,10 @@ mod tests {
             _port: crate::types::port::Num,
             _src: crate::types::arngll::Address,
             _dst: crate::types::arngll::Address,
+            _relay: Option<crate::types::arngll::Address>,
+            _ack: Option<bool>,
             _payload: Bytes,
-        ) -> Result<(), ConnectError> {
+        ) -> Result<crate::core::transport::Sent, ConnectError> {
             Err(ConnectError::NoBackend)
         }
 
@@ -734,8 +736,10 @@ mod tests {
             _port: crate::types::port::Num,
             _src: crate::types::arngll::Address,
             _dst: crate::types::arngll::Address,
+            _relay: Option<crate::types::arngll::Address>,
+            _ack: Option<bool>,
             _payload: Bytes,
-        ) -> Result<(), ConnectError> {
+        ) -> Result<crate::core::transport::Sent, ConnectError> {
             Err(ConnectError::NoBackend)
         }
 

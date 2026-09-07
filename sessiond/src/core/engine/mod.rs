@@ -301,6 +301,7 @@ impl Connector for Attached {
                 pid: None,
             })),
             payload: payload.into(),
+            ack: None,
         };
         self.sessions
             .clone()
@@ -315,22 +316,28 @@ impl Connector for Attached {
         port: port::Num,
         src: arngll::Address,
         dst: arngll::Address,
+        relay: Option<arngll::Address>,
+        ack: Option<bool>,
         payload: Bytes,
-    ) -> Result<(), ConnectError> {
+    ) -> Result<transport::Sent, ConnectError> {
         let request = SendMsgRequest {
             port: u32::from(port.get()),
             addressing: Some(send_msg_request::Addressing::Arngll(ArngllDatagram {
                 src: Some(HamAddress { address: src.as_str().to_owned() }),
                 dst: Some(HamAddress { address: dst.as_str().to_owned() }),
+                relay: relay.map(|relay| HamAddress { address: relay.as_str().to_owned() }),
+                direction: usession::Direction::Unspecified as i32,
             })),
             payload: payload.into(),
+            ack,
         };
-        self.sessions
+        let reply = self
+            .sessions
             .clone()
             .send_msg(request)
             .await
-            .map(|_| ())
-            .map_err(|status| ConnectError::Failed(status.message().to_owned()))
+            .map_err(|status| ConnectError::Failed(status.message().to_owned()))?;
+        transport::Sent::try_from(reply.get_ref()).map_err(|e| ConnectError::Failed(e.to_string()))
     }
 
     fn ports(&self) -> BTreeSet<port::Num> {

@@ -18,6 +18,7 @@
 //! show it as absent — never as fabricated zeros.
 
 use std::collections::BTreeSet;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use crate::core::session;
@@ -139,9 +140,16 @@ pub enum Datagram {
         port: port::Num,
         src: arngll::Address,
         dst: arngll::Address,
+        relay: Option<(arngll::Address, arngll::Direction)>,
         payload: Bytes,
         at: jiff::Timestamp,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sent {
+    pub acknowledged: bool,
+    pub tries: NonZeroU32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -248,8 +256,10 @@ pub trait Connector: Send + Sync {
         port: port::Num,
         src: arngll::Address,
         dst: arngll::Address,
+        relay: Option<arngll::Address>,
+        ack: Option<bool>,
         payload: Bytes,
-    ) -> Result<(), ConnectError>;
+    ) -> Result<Sent, ConnectError>;
 
     /// Ports currently offered by the engine (empty when unattached).
     fn ports(&self) -> BTreeSet<port::Num>;
@@ -299,8 +309,10 @@ impl Connector for Unattached {
         _port: port::Num,
         _src: arngll::Address,
         dst: arngll::Address,
+        _relay: Option<arngll::Address>,
+        _ack: Option<bool>,
         _payload: Bytes,
-    ) -> Result<(), ConnectError> {
+    ) -> Result<Sent, ConnectError> {
         log::debug!("ARNGLL datagram to {dst} dropped: no protocol backend attached");
         Err(ConnectError::NoBackend)
     }
@@ -389,7 +401,14 @@ mod tests {
         let src = arngll::Address::parse("N0CALL").unwrap();
         let dst = arngll::Address::parse("VK2DOT").unwrap();
         let err = Unattached
-            .send_arngll(port::Num::new(1).unwrap(), src, dst, Bytes::from_static(b"hi"))
+            .send_arngll(
+                port::Num::new(1).unwrap(),
+                src,
+                dst,
+                None,
+                None,
+                Bytes::from_static(b"hi"),
+            )
             .await
             .unwrap_err();
         assert_eq!(err, ConnectError::NoBackend);

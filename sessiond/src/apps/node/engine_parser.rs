@@ -166,8 +166,10 @@ mod tests {
             _: port::Num,
             _: crate::types::arngll::Address,
             _: crate::types::arngll::Address,
+            _: Option<crate::types::arngll::Address>,
+            _: Option<bool>,
             _: Bytes,
-        ) -> Result<(), ConnectError> {
+        ) -> Result<crate::core::transport::Sent, ConnectError> {
             Err(ConnectError::NoBackend)
         }
 

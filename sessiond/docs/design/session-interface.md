@@ -106,7 +106,12 @@ protocol, because more than one has them: AX.25 UI frames and ARNGLL
 messages at least.  An AX.25 datagram names its PID, since a NODES
 broadcast (0xCF) and an APRS frame (0xF0) are otherwise alike on the
 wire: one heard always says, and one sent that says nothing goes as
-0xF0.  usrv's APRS reads only 0xF0.
+0xF0.  usrv's APRS reads only 0xF0.  An ARNGLL datagram may name the
+relay station it goes through: a send goes toward it, and one heard
+says which way it was going, outbound once the relay has sent it on.
+A send may ask for a MAC-layer acknowledgment or decline one (unset:
+yes, to one station), and its reply says whether one came and on
+which try; one that asked and got none fails.
 
 **`Ports`** reports the radio channels ukza offers.
 
