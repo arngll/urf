@@ -14,8 +14,8 @@ use protocol::ax25::compress::{CompressSession, DecompressResult};
 use protocol::ax25::link::{Event, Link};
 use protocol::ax25::segment::{ReassembleResult, SegmentSession};
 use protocol::ax25::state::{
-    Disconnected, Effects, ErrorCode, Indication, LinkContext, TimerControl, TimerId, Timers,
-    Transmit, Windows,
+    Disconnected, Effects, ErrorCode, Fatal, Indication, LinkContext, TimerControl, TimerId,
+    Timers, Transmit, Windows,
 };
 use protocol::ax25::{Addressed, Modulus, Pid};
 
@@ -1148,12 +1148,10 @@ impl LinkThread {
             }
             Indication::Error { code } => {
                 warn!(port = %self.port_name, %remote, %local, %code, "link error");
-                if code.is_terminal() {
-                    // G, H, I, T and U are all N2 expiries; V is having
-                    // no machine to give.
-                    let why = match code {
-                        ErrorCode::V => session::Closed::LinkFailure,
-                        _ => session::Closed::Timeout,
+                if let Some(fatal) = code.fatal() {
+                    let why = match fatal {
+                        Fatal::RetriesExhausted => session::Closed::Timeout,
+                        Fatal::NoMachine => session::Closed::LinkFailure,
                     };
                     self.close_session(why);
                 } else if matches!(code, ErrorCode::F) {

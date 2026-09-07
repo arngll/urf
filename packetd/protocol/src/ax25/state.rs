@@ -123,17 +123,35 @@ pub enum ErrorCode {
     V,
 }
 
+/// What a terminal error means for the link it ended.
+///
+/// Every error that ends a link ends it in one of these two ways, so
+/// whoever is told the link is gone can say why without a guess.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fatal {
+    /// N2 expiries: the peer answered nothing (G, H, I, T, U).
+    RetriesExhausted,
+    /// No DL machine to give the connection (V).
+    NoMachine,
+}
+
 impl ErrorCode {
-    /// True if this error means the link is dead and should be torn down.
+    /// How this error ends the link, if it ends it.
     ///
-    /// Terminal errors (G, H, I, T, U, V) accompany transitions to
+    /// The errors that do (G, H, I, T, U, V) accompany transitions to
     /// Disconnected state.  All other errors are recoverable within
     /// a connected link.
+    pub fn fatal(&self) -> Option<Fatal> {
+        match self {
+            Self::G | Self::H | Self::I | Self::T | Self::U => Some(Fatal::RetriesExhausted),
+            Self::V => Some(Fatal::NoMachine),
+            _ => None,
+        }
+    }
+
+    /// True if this error means the link is dead and should be torn down.
     pub fn is_terminal(&self) -> bool {
-        matches!(
-            self,
-            Self::G | Self::H | Self::I | Self::T | Self::U | Self::V
-        )
+        self.fatal().is_some()
     }
 }
 
@@ -2254,6 +2272,18 @@ mod tests {
         ] {
             assert!(code.is_terminal(), "{code:?} should be terminal");
         }
+
+        // And each says how it ended the link, so nobody has to guess.
+        for code in [
+            ErrorCode::G,
+            ErrorCode::H,
+            ErrorCode::I,
+            ErrorCode::T,
+            ErrorCode::U,
+        ] {
+            assert_eq!(code.fatal(), Some(Fatal::RetriesExhausted), "{code:?}");
+        }
+        assert_eq!(ErrorCode::V.fatal(), Some(Fatal::NoMachine));
     }
 
     #[test]
@@ -2278,6 +2308,7 @@ mod tests {
             ErrorCode::S,
         ] {
             assert!(!code.is_terminal(), "{code:?} should be recoverable");
+            assert_eq!(code.fatal(), None, "{code:?}");
         }
     }
 
