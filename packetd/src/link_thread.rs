@@ -115,6 +115,10 @@ pub(crate) struct LinkThread {
     /// Set when the state machine hands back the data we just offered
     /// it, which means the transmit window is full or the peer is busy.
     offer_refused: bool,
+    /// Set when the session asked the link down and the peer has not
+    /// yet taken everything the session wrote.  DISC waits for it:
+    /// see `owed_to_the_peer`.
+    disconnect_when_sent: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -161,6 +165,7 @@ impl LinkThread {
             segments: SegmentSession::new(),
             compression: CompressSession::disabled(),
             offer_refused: false,
+            disconnect_when_sent: false,
             pending_text: None,
             session_connected: false,
             pending_reset: None,
@@ -287,9 +292,13 @@ impl LinkThread {
             // that arm simply never fires.  Nor does it while the link
             // holds a frame the window refused: the next request stays
             // in the session's channel until the peer acknowledges.
+            // Nor after the session's goodbye, which was the last
+            // thing it had to say.
             let frame_rx = self.frame_rx.clone();
             let session_rx = match &self.session {
-                Some(attached) if self.held.is_empty() => attached.requests().clone(),
+                Some(attached) if self.held.is_empty() && !self.disconnect_when_sent => {
+                    attached.requests().clone()
+                }
                 _ => crossbeam_channel::never(),
             };
             let router_rx = match &self.netrom {
@@ -360,6 +369,7 @@ impl LinkThread {
             // the transmit window, or a session that read.
             self.drain_to_session();
             self.offer_held();
+            self.disconnect_if_sent();
 
             if self.finished() {
                 debug!(
@@ -392,6 +402,7 @@ impl LinkThread {
                 self.handle_frame(frame);
                 self.drain_to_session();
                 self.offer_held();
+                self.disconnect_if_sent();
                 true
             }
             Err(crossbeam_channel::TryRecvError::Empty) => true,
@@ -469,7 +480,8 @@ impl LinkThread {
         loop {
             self.drain_to_session();
             self.offer_held();
-            if !self.held.is_empty() {
+            self.disconnect_if_sent();
+            if !self.held.is_empty() || self.disconnect_when_sent {
                 return;
             }
             match rx.try_recv() {
@@ -512,9 +524,46 @@ impl LinkThread {
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                     "session asked to disconnect"
                 );
-                self.handle_event(Event::DisconnectRequest);
+                let owed = self.owed_to_the_peer();
+                if owed > 0 {
+                    debug!(
+                        port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                        owed, "DISC waits for what the session wrote"
+                    );
+                    self.disconnect_when_sent = true;
+                } else {
+                    self.handle_event(Event::DisconnectRequest);
+                }
             }
         }
+    }
+
+    /// Pieces the session wrote that the peer has not taken: those
+    /// still held for the transmit window, and those in it that the
+    /// peer has not acknowledged.
+    ///
+    /// A DISC would discard both, so a session's disconnect waits for
+    /// this to reach zero.  Nothing new is taken from the session
+    /// meanwhile, and the wait is bounded by T1 and N2: a peer that
+    /// never acknowledges ends the link as a timeout instead.
+    fn owed_to_the_peer(&self) -> usize {
+        if !matches!(self.link, Link::Connected(_) | Link::TimerRecovery(_)) {
+            return 0;
+        }
+        self.held.len() + usize::from(self.windows.outstanding())
+    }
+
+    /// Take the link down if that is all the session was waiting for.
+    fn disconnect_if_sent(&mut self) {
+        if !self.disconnect_when_sent || self.owed_to_the_peer() > 0 {
+            return;
+        }
+        debug!(
+            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            "what the session wrote has gone; disconnecting"
+        );
+        self.disconnect_when_sent = false;
+        self.handle_event(Event::DisconnectRequest);
     }
 
     /// Offer what is held to the transmit window, piece by piece.
@@ -953,6 +1002,7 @@ impl LinkThread {
         self.session = None;
         self.session_connected = false;
         self.pending_reset = None;
+        self.disconnect_when_sent = false;
         self.handle_event(Event::DisconnectRequest);
     }
 
@@ -1131,6 +1181,7 @@ impl LinkThread {
     fn close_session(&mut self, why: session::Closed) {
         self.session_connected = false;
         self.pending_reset = None;
+        self.disconnect_when_sent = false;
         if let Some(attached) = self.session.take() {
             attached.send_closed(why);
         }
@@ -2221,6 +2272,116 @@ mod tests {
             Some(Received::Closed(Closed::EngineShutdown))
         );
         assert_eq!(session.try_recv(), None);
+    }
+
+    #[test]
+    fn a_disconnect_waits_for_what_the_session_wrote_to_be_acknowledged() {
+        let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+
+        // The session writes a greeting and is done with the link.
+        session
+            .send(Pid::NoLayer3, Bytes::from_static(b"greeting"))
+            .unwrap();
+        lt.process_requests();
+        assert_eq!(i_frame_info(&port_rx), b"greeting");
+        session.disconnect().unwrap();
+        lt.process_requests();
+        assert_eq!(
+            controls(&port_rx),
+            vec![],
+            "DISC waits for the greeting the peer has not acknowledged"
+        );
+        assert!(matches!(lt.link, Link::Connected(_)));
+
+        // The peer acknowledges it: the link may come down now.
+        frame_tx
+            .send(Frame::response_s(
+                test_id("NJ7P"),
+                test_id("N7LEM"),
+                SupervisoryKind::Rr,
+                Seq::new(1, Modulus::Mod8).unwrap(),
+                Final::NotFinal,
+            ))
+            .unwrap();
+        assert!(lt.process_one());
+        assert_eq!(
+            controls(&port_rx),
+            vec![ControlField::U {
+                kind: UnnumberedKind::Disc,
+                poll_final: PollFinal::Poll(Poll::Poll),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_disconnect_waits_for_what_the_peer_would_not_take_yet() {
+        let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+
+        // The peer says it is busy, so the write stays held: the
+        // transmit window will not take it.
+        frame_tx
+            .send(Frame::response_s(
+                test_id("NJ7P"),
+                test_id("N7LEM"),
+                SupervisoryKind::Rnr,
+                Seq::zero(Modulus::Mod8),
+                Final::NotFinal,
+            ))
+            .unwrap();
+        assert!(lt.process_one());
+        session
+            .send(Pid::NoLayer3, Bytes::from_static(b"greeting"))
+            .unwrap();
+        session.disconnect().unwrap();
+        lt.process_requests();
+        assert_eq!(i_frames_of(&port_rx), vec![], "the peer is busy");
+        assert_eq!(
+            controls(&port_rx),
+            vec![],
+            "DISC waits for a greeting that has not gone at all"
+        );
+
+        // The peer is ready again: the greeting goes.  The goodbye
+        // behind it is read only now, since a link holding a piece the
+        // window refused does not read its session's channel.
+        frame_tx
+            .send(Frame::response_s(
+                test_id("NJ7P"),
+                test_id("N7LEM"),
+                SupervisoryKind::Rr,
+                Seq::zero(Modulus::Mod8),
+                Final::NotFinal,
+            ))
+            .unwrap();
+        assert!(lt.process_one());
+        assert_eq!(i_frame_info(&port_rx), b"greeting");
+        lt.process_requests();
+        assert_eq!(
+            controls(&port_rx),
+            vec![],
+            "DISC waits for the greeting to be acknowledged"
+        );
+
+        // The peer acknowledges it: the DISC follows.
+        frame_tx
+            .send(Frame::response_s(
+                test_id("NJ7P"),
+                test_id("N7LEM"),
+                SupervisoryKind::Rr,
+                Seq::new(1, Modulus::Mod8).unwrap(),
+                Final::NotFinal,
+            ))
+            .unwrap();
+        assert!(lt.process_one());
+        assert_eq!(
+            controls(&port_rx),
+            vec![ControlField::U {
+                kind: UnnumberedKind::Disc,
+                poll_final: PollFinal::Poll(Poll::Poll),
+            }]
+        );
     }
 
     #[test]

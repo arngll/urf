@@ -2014,14 +2014,29 @@ crossbeam::select! {
         // offer_held() now that an ack may have opened the window
     }
     recv(session requests) -> request => {   // only while nothing is held
+                                             // and no goodbye is waiting
         // Data: on_data_request; a frame the window refuses is held
-        // Disconnect: Event::DisconnectRequest
+        // Disconnect: Event::DisconnectRequest, once the peer has
+        //   taken everything the session wrote (disconnect_if_sent)
     }
     default(nearest_timeout) => {
         fire_expired_timers();
     }
 }
 ```
+
+A session's disconnect waits for what it wrote.  DISC discards both
+the pieces still held for the transmit window and those in it the
+peer has not acknowledged, so `Request::Disconnect` with anything
+owed (`owed_to_the_peer`) sets `disconnect_when_sent` instead of
+firing `Event::DisconnectRequest`, and the DISC goes when the last
+acknowledgement arrives (`disconnect_if_sent`, called wherever an
+ack or a read may have made progress).  Nothing further is taken
+from the session meanwhile -- the goodbye was the last thing it had
+to say -- and the wait is bounded by the retry machinery: a peer
+that never acknowledges ends the link as a timeout, which is what
+LinBPQ does by waiting for the window to drain.  The NET/ROM
+circuit's own disconnect is not yet held this way (ukza-7fy.11).
 
 **Management thread** (`run_management`): handles `NewLink` (spawn
 link thread in named OS thread), `LinkDown` (remove from table,
@@ -2057,7 +2072,10 @@ application is slow the stream's window fills, the link thread sees
 pressure, and the protocol machinery (RNR) propagates it to the peer
 (see Backpressure Summary).  A client's Disconnect ends its request
 stream, as the stream's own end does: the pump takes the link down
-and the client hears Close.  A link that starts over under a
+and the client hears Close.  The link comes down once the peer has
+taken what the session wrote, not before: a session that says a
+greeting and hangs up is entitled to have the greeting delivered,
+since the engine answered for it when it took it.  A link that starts over under a
 circuit (the peer's SABM(E) while it was up) is a `Reset` on the
 stream, with a reason as Close has one: the circuit stays up, what
 was in flight either way is gone, and whether that is survivable is

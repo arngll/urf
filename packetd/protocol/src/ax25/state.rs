@@ -559,6 +559,14 @@ impl Windows {
     pub fn reset(&mut self, window_size: WindowSize, modulus: Modulus) {
         *self = Self::new(window_size, modulus);
     }
+
+    /// I frames sent and not yet acknowledged by the peer.
+    ///
+    /// What a DISC would discard: a link that comes down with frames
+    /// outstanding loses them, since the peer never said it had them.
+    pub fn outstanding(&self) -> u8 {
+        self.tx.outstanding()
+    }
 }
 
 /// State 3: active data transfer.
