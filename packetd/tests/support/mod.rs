@@ -252,6 +252,19 @@ impl Taken {
     }
 }
 
+/// Answer the first circuit `listening` takes with `greeting` and end
+/// the request stream at once, as a service that says its piece and
+/// hangs up.  The engine owes the greeting to the far end before it
+/// takes the link down (ukza-7fy.10, ukza-7fy.11).
+pub async fn say_and_hang_up(listening: Listening, greeting: &str) {
+    let mut taken = listening.accept().await;
+    taken.say(greeting).await;
+    drop(taken.to_engine);
+    // Read until the engine closes the circuit, so the RPC is not
+    // reset before it can.
+    while let Some(Ok(_)) = taken.circuit.next().await {}
+}
+
 /// Answer the first NET/ROM circuit `listening` takes with `greeting`,
 /// and stay until the caller hangs up.
 pub async fn serve_netrom(listening: Listening, greeting: &str, user: &str) {
