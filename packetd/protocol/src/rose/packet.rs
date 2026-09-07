@@ -24,8 +24,8 @@ const CALL_REQUEST: u8 = 0x0B;
 const CALL_ACCEPTED: u8 = 0x0F;
 const CLEAR_REQUEST: u8 = 0x13;
 const CLEAR_CONFIRMATION: u8 = 0x17;
-const RESET_REQUEST: u8 = 0x23;
-const RESET_CONFIRMATION: u8 = 0x27;
+const RESET_REQUEST: u8 = 0x1B;
+const RESET_CONFIRMATION: u8 = 0x1F;
 const RESTART_REQUEST: u8 = 0xFB;
 const RESTART_CONFIRMATION: u8 = 0xFF;
 const DIAGNOSTIC: u8 = 0xF1;
@@ -416,6 +416,9 @@ impl Packet {
                 out.push(GFI | lci_hi);
                 out.push(lci_lo);
                 out.push(CALL_ACCEPTED);
+                // No addresses and no facilities, as Linux writes it.
+                out.push(0x00);
+                out.push(0x00);
             }
 
             PacketBody::ClearRequest { cause, diagnostic } => {
@@ -539,6 +542,36 @@ mod tests {
         call[3] = 0xAA;
         call[5] = 0x8F;
         assert_eq!(Packet::parse(&call), Err(Error::BadAddress));
+    }
+
+    #[test]
+    fn the_type_bytes_are_x25s_and_linuxs() {
+        let of = |body: PacketBody| {
+            Packet {
+                lci: Lci::ZERO,
+                body,
+            }
+            .encode()[2]
+        };
+        assert_eq!(of(PacketBody::CallAccepted), 0x0F);
+        assert_eq!(
+            of(PacketBody::ResetRequest {
+                cause: Cause::DteOriginated,
+                diagnostic: 0
+            }),
+            0x1B
+        );
+        assert_eq!(of(PacketBody::ResetConfirmation), 0x1F);
+        assert_eq!(of(PacketBody::RestartConfirmation), 0xFF);
+        assert_eq!(of(PacketBody::Diagnostic { code: 0 }), 0xF1);
+        // CALL ACCEPTED goes with the empty address and facility
+        // lengths Linux writes, and parses without them too.
+        let accepted = Packet {
+            lci: Lci::ZERO,
+            body: PacketBody::CallAccepted,
+        };
+        assert_eq!(accepted.encode(), vec![0x10, 0x00, 0x0F, 0x00, 0x00]);
+        assert_eq!(Packet::parse(&[0x10, 0x00, 0x0F]), Ok(accepted));
     }
 
     #[test]

@@ -1154,6 +1154,62 @@ classes by their top two bits, and unknown items and families are
 stepped over as Linux steps over them.  `parse` returns what follows
 the block, the call user data.
 
+##### `rose::state`
+
+One virtual call, `Call`, sans-IO in the shape of the NET/ROM
+circuit: every input returns `Effects`, the packets for the
+neighbour's link, the timers to set, and what to tell the session.
+The machine is Linux's (`net/rose/rose_in.c`, `rose_out.c`,
+`rose_timer.c`), the ARRL SDL, with its six states: Ready (0, the
+call is over), Awaiting Call Accepted (1, our CALL REQUEST out on
+T1), Awaiting Clear Confirmation (2, our CLEAR REQUEST out on T3),
+Data Transfer (3), Awaiting Reset Confirmation (4, our RESET
+REQUEST out on T2), and Deferred Call Acceptance (5, a call to us
+the session has not yet taken).  `request` places a call;
+`incoming` takes one at once with CALL ACCEPTED or holds it until
+`accept` or `clear`; `send` queues data and sends while the window
+(1 to 7, modulo 8) has room and the far end has not said RNR;
+`room` says RNR or RR for the session; `on_packet` is the SDL; the
+state's one timer (T1, T2, T3 or the 5 s acknowledgment hold-back)
+and the optional idle timer are `timer_expired` and
+`idle_expired`.  No resequencing: a frame out of turn is not taken
+(the far end sends it again on the hold-back's RR); an N(R) that
+acknowledges nothing we sent resets the call, and a reset either
+way zeroes the numbers and sends what was unacknowledged again.
+REJ, which Linux does not send, is taken as RR plus a resend.  T1
+and T2 running out clear the call; T3 running out ends it as
+`Closed::Timeout`; the far end's CLEAR REQUEST is confirmed and
+ends it as `Refused` (in state 1) or `Peer`, and its confirmation
+of ours as `Local`.  Defaults are Linux's: T1 200 s, T2 and T3
+180 s, hold-back 5 s, window 7, no idle timeout.
+
+##### `rose::neighbour`
+
+The link to one neighbour, `Neighbour`: nothing goes on it until it
+is restarted, RESTART REQUEST on channel 0 answered by RESTART
+CONFIRMATION or by the neighbour's own request, which is confirmed
+(`rose_link.c`); packets for calls wait meanwhile and go when it
+is; T0 (180 s) asks again; a lost link forgets what waited.  The
+side that asked is the DTE and takes new channels from the top
+(`new_lci`, 50 down), the side that answered a DTE-originated
+request is the DCE and takes them from the bottom, so the two do
+not pick the same channel at once.
+
+##### `rose::route`
+
+The static routes, `Routes<N>`: an X.121 prefix, its mask in
+digits, and the neighbours it is reached through in the order to
+try them; `neighbours_for` gives them longest mask first
+(`rose_route.c`, `rose_get_neigh`).  Transit switching is a
+follow-up.
+
+The virtual call is modelled in `docs/formal/rose_call.tla`, checked
+with TLC: the window holds; a piece waits only when the window is
+full or the far end is busy; the state's timer runs exactly in the
+states that have one, and the hold-back exactly while an
+acknowledgment is owed; data goes only in Data Transfer; a closed
+call has no timer and nothing queued.
+
 ### Daemon Crate Design
 
 #### `config`
