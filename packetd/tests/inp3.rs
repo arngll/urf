@@ -163,9 +163,10 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
                 .await
                 .unwrap()
                 .into_inner();
-            // The route B's NODES broadcast teaches comes first and
-            // names no alias; the one A's RIP taught B, and B's RIF
-            // taught C, names NODEA.
+            // A NET/ROM NODES broadcast teaches these routes too, and
+            // names their aliases as INP3 does, so the wait is for the
+            // routes INP3 taught: only those say how many hops away
+            // the destination is.
             let to_a: Vec<_> = routes
                 .destinations
                 .iter()
@@ -179,7 +180,10 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
                 .iter()
                 .filter(|d| d.station == Some(station("VK2DOT")))
                 .collect();
-            if let (Some(a), Some(b)) = (to_a.first(), to_b.first()) {
+            if let (Some(a), Some(b)) = (to_a.first(), to_b.first())
+                && a.hops.is_some()
+                && b.hops.is_some()
+            {
                 assert_eq!(a.neighbour, Some(station("VK2DOT")));
                 assert_eq!(a.port, 1);
                 assert!(
@@ -195,7 +199,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
             }
             assert!(
                 Instant::now() < deadline,
-                "C never learned N7LEM: {routes:?}\n{}",
+                "C never learned N7LEM over INP3: {routes:?}\n{}",
                 logs()
             );
             tokio::time::sleep(Duration::from_millis(250)).await;
