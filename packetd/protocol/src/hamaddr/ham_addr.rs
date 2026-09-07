@@ -53,6 +53,9 @@ impl HamAddr {
     /// The empty (all-zero) address.
     pub const EMPTY: Self = Self([0; 8]);
 
+    /// The all-nodes broadcast address, `FFFF-0000-0000-0000`.
+    pub const BROADCAST: Self = Self([0xFF, 0xFF, 0, 0, 0, 0, 0, 0]);
+
     /// Construct from four u16 chunks (big-endian).
     pub fn from_chunks(chunks: [u16; 4]) -> Self {
         let mut bytes = [0u8; 8];
@@ -148,6 +151,14 @@ impl HamAddr {
     /// True if this is the empty address.
     pub fn is_empty(&self) -> bool {
         self.0 == [0; 8]
+    }
+
+    /// Whether this names one station: not the empty address, not
+    /// the all-nodes broadcast `FFFF-0000-0000-0000`, and not an IPv6
+    /// (`FAxx-`) or IPv4 (`FBxx-`) multicast group (ARNCE, special
+    /// addresses).  Only a unicast frame is acknowledged at the MAC.
+    pub fn is_unicast(&self) -> bool {
+        !self.is_empty() && self.chunk(0) != 0xFFFF && !matches!(self.0[0], 0xFA | 0xFB)
     }
 
     /// The trimmed byte representation (2, 4, 6, or 8 bytes).
@@ -259,6 +270,21 @@ mod tests {
     // --- Spec test vectors ---
 
     // N6DRC → 5CAC-70F8
+    #[test]
+    fn only_a_station_s_address_is_unicast() {
+        assert!(HamAddr::try_from_callsign("N6DRC").unwrap().is_unicast());
+        assert!(!HamAddr::EMPTY.is_unicast());
+        assert!(!HamAddr::BROADCAST.is_unicast(), "all nodes");
+        assert!(
+            !HamAddr::from_chunks([0xFA01, 0, 0, 0]).is_unicast(),
+            "ff02::1"
+        );
+        assert!(
+            !HamAddr::from_chunks([0xFBE0, 0x0001, 0, 0]).is_unicast(),
+            "224.0.0.1"
+        );
+    }
+
     #[test]
     fn encode_n6drc() {
         let call = Callsign::try_from("N6DRC").unwrap();

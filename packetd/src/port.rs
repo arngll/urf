@@ -22,7 +22,7 @@ use protocol::ax25::state::{NegotiatedParams, WindowSize};
 use protocol::hamaddr::HamAddr;
 use protocol::station;
 
-use crate::config::{Framing, Modulation, PortConfig};
+use crate::config::{Framing, Modulation, PortArngll, PortConfig};
 use crate::modem_adapter::{PortHandle, TransmitRequest};
 use crate::switch;
 
@@ -99,6 +99,8 @@ pub(crate) struct Mac {
     /// Current DCD state for this port.  Updated by the modem adapter's
     /// DCD watch loop.  Read by link threads to pause T1.
     dcd: std::sync::atomic::AtomicBool,
+    /// How ARNGLL frames sent on this port are acknowledged.
+    arngll: PortArngll,
 }
 
 impl Mac {
@@ -132,6 +134,7 @@ impl Mac {
             peer_overrides,
             tx,
             dcd: std::sync::atomic::AtomicBool::new(false),
+            arngll: config.arngll.clone(),
         }
     }
 
@@ -160,7 +163,19 @@ impl Mac {
             peer_overrides,
             tx,
             dcd: std::sync::atomic::AtomicBool::new(false),
+            arngll: PortArngll::default(),
         }
+    }
+
+    /// The same Mac, acknowledging ARNGLL as `arngll` says (for tests).
+    #[cfg(test)]
+    pub(crate) fn with_arngll(self, arngll: PortArngll) -> Self {
+        Self { arngll, ..self }
+    }
+
+    /// How ARNGLL frames sent on this port are acknowledged.
+    pub(crate) fn arngll(&self) -> &PortArngll {
+        &self.arngll
     }
 
     /// Transmit raw bytes on this port.
@@ -421,6 +436,7 @@ mod tests {
             ax25: Ax25Params::default(),
             digipeat_aliases: vec![test_id("RELAY")],
             netrom: crate::config::PortNetrom::default(),
+            arngll: crate::config::PortArngll::default(),
         }
     }
 
@@ -552,6 +568,7 @@ mod tests {
             ax25: Ax25Params::default(),
             digipeat_aliases: vec![test_id("RELAY")],
             netrom: crate::config::PortNetrom::default(),
+            arngll: crate::config::PortArngll::default(),
         };
 
         let mac = Arc::new(Mac::from_config(
@@ -639,6 +656,7 @@ mod tests {
             ax25: Ax25Params::default(),
             digipeat_aliases: vec![],
             netrom: crate::config::PortNetrom::default(),
+            arngll: crate::config::PortArngll::default(),
         };
 
         let mac = Arc::new(Mac::from_config(
@@ -686,6 +704,7 @@ mod tests {
             ax25: Ax25Params::default(),
             digipeat_aliases: vec![],
             netrom: crate::config::PortNetrom::default(),
+            arngll: crate::config::PortArngll::default(),
         };
 
         let mac = Arc::new(Mac::from_config(

@@ -10,6 +10,7 @@
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md)
 
+mod acks;
 mod config;
 mod datagram;
 mod link_thread;

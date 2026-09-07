@@ -235,6 +235,25 @@ impl FrameInfo {
         }
     }
 
+    /// The same frame, asking (or not) for a MAC-level acknowledgment.
+    pub fn with_ack_requested(self, ack_requested: bool) -> Self {
+        Self {
+            ack_requested,
+            ..self
+        }
+    }
+
+    /// Whether the sender asked for a MAC-level acknowledgment.
+    pub fn ack_requested(&self) -> bool {
+        self.ack_requested
+    }
+
+    /// The checksum an Ack frame names: that of the frame it answers.
+    /// Zero on any other kind of frame.
+    pub fn ack_crc(&self) -> u16 {
+        self.ack_crc
+    }
+
     /// Parse raw bytes into a `FrameInfo` and a payload slice.
     pub fn parse(bytes: &[u8]) -> Result<(Self, &[u8]), Error> {
         let mut input = bytes;

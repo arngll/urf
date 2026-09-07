@@ -10,6 +10,10 @@
 //!
 //! It is a client of the same interface a session daemon uses, so it
 //! also serves as a check that the interface works without one.
+//!
+//! With `--msg` it sends one datagram instead, an AX.25 UI frame or
+//! an ARNGLL message, and with `--recv` it prints the datagrams the
+//! node hears: the whole of ARNGLL at this interface.
 
 use std::io::Write;
 
@@ -22,15 +26,17 @@ use usession::{
     outbound,
 };
 
-/// What the call is placed over.
+/// What the call is placed over, or the datagram sent by.
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum Protocol {
-    /// An AX.25 link to a station within reach.
+    /// An AX.25 link to a station within reach; with --msg, a UI frame.
     Ax25,
     /// A NET/ROM circuit to a node the network knows a route to.
     Netrom,
     /// The same circuit, asked for by INP3's word.
     Inp3,
+    /// An ARNGLL message: datagrams only, --msg or --recv.
+    Arngll,
 }
 
 #[derive(Parser)]
@@ -39,12 +45,25 @@ enum Protocol {
     about = "Place a call through a node's session interface"
 )]
 struct Args {
-    /// The station to call.
-    station: String,
+    /// The station to call, or to send the message to.
+    #[arg(required_unless_present = "recv")]
+    station: Option<String>,
 
     /// The source address of its frames: our own callsign.
-    #[arg(long)]
-    from: String,
+    #[arg(long, required_unless_present = "recv")]
+    from: Option<String>,
+
+    /// Send this as one datagram to the station on the port, over
+    /// --protocol ax25 (a UI frame) or arngll, and say whether it
+    /// was acknowledged; no call is placed.
+    #[arg(long, conflicts_with_all = ["send", "recv"])]
+    msg: Option<String>,
+
+    /// Print the datagrams the node hears, over --protocol ax25 or
+    /// arngll (both when the protocol is a circuit's), on the port or
+    /// on all of them, until the timeout expires; no call is placed.
+    #[arg(long, conflicts_with = "send")]
+    recv: bool,
 
     /// The node to place the call through.
     #[arg(long, default_value = "http://127.0.0.1:50052")]
@@ -79,31 +98,185 @@ fn station(text: &str) -> Result<Station, protocol::station::ParseError> {
     })
 }
 
+/// A HAM-64 address as the operator typed it, checked the same way.
+fn ham(text: &str) -> Result<usession::HamAddress, Box<dyn std::error::Error>> {
+    let address = protocol::hamaddr::HamAddr::try_from_callsign(text)?;
+    Ok(usession::HamAddress {
+        address: address.to_callsign(),
+    })
+}
+
+/// A datagram's addresses as text: who to whom, and by what.
+fn addressed(addressing: &usession::message::Addressing) -> String {
+    match addressing {
+        usession::message::Addressing::Ax25(ax25) => {
+            let name = |s: &Option<Station>| match s {
+                Some(s) if s.ssid == 0 => s.callsign.clone(),
+                Some(s) => format!("{}-{}", s.callsign, s.ssid),
+                None => "?".into(),
+            };
+            let via: Vec<String> = ax25.via.iter().map(|v| name(&Some(v.clone()))).collect();
+            if via.is_empty() {
+                format!("AX.25 {} > {}", name(&ax25.src), name(&ax25.dst))
+            } else {
+                format!(
+                    "AX.25 {} > {} via {}",
+                    name(&ax25.src),
+                    name(&ax25.dst),
+                    via.join(",")
+                )
+            }
+        }
+        usession::message::Addressing::Arngll(arngll) => {
+            let name = |h: &Option<usession::HamAddress>| {
+                h.as_ref().map_or("?".to_owned(), |h| h.address.clone())
+            };
+            format!("ARNGLL {} > {}", name(&arngll.src), name(&arngll.dst))
+        }
+    }
+}
+
+/// Send one datagram and say what became of it.
+async fn send_msg(
+    sessions: &mut SessionsClient<tonic::transport::Channel>,
+    args: &Args,
+    text: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (station, from) = match (&args.station, &args.from) {
+        (Some(station), Some(from)) => (station, from),
+        _ => {
+            eprintln!("--msg needs the station to send to and --from");
+            std::process::exit(2);
+        }
+    };
+    let Some(port) = args.port else {
+        eprintln!("--msg needs --port: a datagram goes out on one port");
+        std::process::exit(2);
+    };
+    let addressing = match args.protocol {
+        Protocol::Ax25 => usession::send_msg_request::Addressing::Ax25(usession::Ax25Datagram {
+            src: Some(self::station(from)?),
+            dst: Some(self::station(station)?),
+            via: vec![],
+        }),
+        Protocol::Arngll => {
+            usession::send_msg_request::Addressing::Arngll(usession::ArngllDatagram {
+                src: Some(ham(from)?),
+                dst: Some(ham(station)?),
+            })
+        }
+        Protocol::Netrom | Protocol::Inp3 => {
+            eprintln!("a datagram goes by AX.25 or ARNGLL; NET/ROM and INP3 are circuits");
+            std::process::exit(2);
+        }
+    };
+    match sessions
+        .send_msg(usession::SendMsgRequest {
+            port,
+            addressing: Some(addressing),
+            payload: text.as_bytes().to_vec(),
+        })
+        .await
+    {
+        Ok(_) => {
+            let how = match args.protocol {
+                Protocol::Arngll => "acknowledged by",
+                _ => "sent to",
+            };
+            eprintln!("{how} {station} on port {port}");
+            Ok(())
+        }
+        Err(status) => {
+            eprintln!("not sent: {}: {}", status.code(), status.message());
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Print the datagrams the node hears until the timeout expires.
+async fn recv_msg(
+    sessions: &mut SessionsClient<tonic::transport::Channel>,
+    args: &Args,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let protocols = match args.protocol {
+        Protocol::Ax25 => vec![usession::Datagram::Ax25Ui as i32],
+        Protocol::Arngll => vec![usession::Datagram::Arngll as i32],
+        Protocol::Netrom | Protocol::Inp3 => vec![],
+    };
+    let mut heard = sessions
+        .recv_msg(usession::RecvMsgRequest {
+            protocols,
+            ports: args.port.into_iter().collect(),
+        })
+        .await?
+        .into_inner();
+    eprintln!("listening for {}s", args.seconds);
+    let deadline = tokio::time::sleep(std::time::Duration::from_secs(args.seconds));
+    tokio::pin!(deadline);
+    let mut out = std::io::stdout();
+    loop {
+        tokio::select! {
+            () = &mut deadline => break,
+            message = heard.next() => match message {
+                Some(Ok(msg)) => {
+                    let who = msg.addressing.as_ref().map_or("?".to_owned(), addressed);
+                    writeln!(out, "{who} on port {}: {}", msg.port, String::from_utf8_lossy(&msg.payload))?;
+                    out.flush()?;
+                }
+                Some(Err(e)) => {
+                    eprintln!("the stream broke: {e}");
+                    break;
+                }
+                None => {
+                    eprintln!("the node stopped");
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
 
-    let channel = tonic::transport::Endpoint::from_shared(args.sessions)?
+    let channel = tonic::transport::Endpoint::from_shared(args.sessions.clone())?
         .connect()
         .await?;
     let mut sessions = SessionsClient::new(channel);
 
+    if let Some(text) = &args.msg {
+        return send_msg(&mut sessions, &args, text).await;
+    }
+    if args.recv {
+        return recv_msg(&mut sessions, &args).await;
+    }
+    let (Some(station_name), Some(from)) = (&args.station, &args.from) else {
+        eprintln!("a call needs the station to call and --from");
+        std::process::exit(2);
+    };
+
     let (to_engine, from_us) = tokio::sync::mpsc::channel(8);
     let endpoint = match args.protocol {
         Protocol::Ax25 => endpoint::Endpoint::Ax25(Ax25Endpoint {
-            dst: Some(station(&args.station)?),
-            src: Some(station(&args.from)?),
+            dst: Some(station(station_name)?),
+            src: Some(station(from)?),
             via: vec![],
             port: args.port,
         }),
         Protocol::Netrom => endpoint::Endpoint::Netrom(NetromEndpoint {
-            dst: Some(station(&args.station)?),
-            user: Some(station(&args.from)?),
+            dst: Some(station(station_name)?),
+            user: Some(station(from)?),
         }),
         Protocol::Inp3 => endpoint::Endpoint::Inp3(Inp3Endpoint {
-            dst: Some(station(&args.station)?),
-            user: Some(station(&args.from)?),
+            dst: Some(station(station_name)?),
+            user: Some(station(from)?),
         }),
+        Protocol::Arngll => {
+            eprintln!("ARNGLL has no connected mode: use --msg or --recv");
+            std::process::exit(2);
+        }
     };
     to_engine
         .send(Outbound {
@@ -127,8 +300,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     |p| p.as_str_name().to_owned(),
                 );
                 eprintln!(
-                    "connected to {} on circuit {} (port {:?}) over {protocol}",
-                    args.station, e.circuit_id, e.port
+                    "connected to {station_name} on circuit {} (port {:?}) over {protocol}",
+                    e.circuit_id, e.port
                 );
             }
             Some(from_engine::Message::Failed(f)) => {

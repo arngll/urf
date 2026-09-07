@@ -1867,6 +1867,25 @@ answers to, and no other, and transmits it on that port.  A NODES
 broadcast heard is a UI frame like any other; its content is the
 NET/ROM router's to act on when there is one.
 
+An ARNGLL data frame to one station asks for the MAC-level
+acknowledgment the specification defines, an Ack frame naming the
+checksum of the frame as it went on the air
+(`arngll::relay::acknowledgment`), and goes again while none comes:
+`retries` times, `ack-timeout` apart, from the port block's `arngll
+{ ack-timeout; retries }` (3000 ms and 3).  The senders waiting are
+`acks::Awaited`, keyed by port and checksum, and the switch hands an
+Ack it hears to them; the `SendMsg` succeeds once acknowledged, which
+is what `call --msg` reports, and fails as unavailable after the last
+try.  The switch acknowledges only what was sent to one of the port's
+addresses, or through it as relay: not a frame for another station,
+nor its own echo off the ether.  Broadcast and multicast addresses
+(`HamAddr::is_unicast`) are sent once and not acknowledged; the
+interface cannot name them yet, its HAM-64 address being a callsign
+(ukza-7j1.2), and has no field for a relay, for whether an
+acknowledgment is wanted, or for how the send fared (a usession
+follow-up).  `call --msg` sends one datagram, over AX.25 or ARNGLL,
+and `call --recv` prints those the node hears.
+
 **Monitor** (`monitor`).  Every frame the switch receives on a port
 and every one it transmits (`transmit_on_port` is the one place
 everything goes out) is an event for whoever asked to watch, with

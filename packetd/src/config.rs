@@ -285,6 +285,28 @@ pub(crate) struct PortConfig {
     pub(crate) digipeat_aliases: Vec<station::Id>,
     /// How the port does NET/ROM.
     pub(crate) netrom: PortNetrom,
+    /// How the port acknowledges ARNGLL.
+    pub(crate) arngll: PortArngll,
+}
+
+/// A port's ARNGLL policy: the `arngll` block in a port block.  A
+/// unicast Data frame sent on the port asks for a MAC-level
+/// acknowledgment, and is sent again while none comes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PortArngll {
+    /// How long an acknowledgment is waited for.  Default 3000 ms.
+    pub(crate) ack_timeout: Duration,
+    /// How many times a frame goes again unacknowledged.  Default 3.
+    pub(crate) retries: u8,
+}
+
+impl Default for PortArngll {
+    fn default() -> Self {
+        Self {
+            ack_timeout: Duration::from_millis(3000),
+            retries: 3,
+        }
+    }
 }
 
 /// A port's NET/ROM policy: the `netrom` block in a port block.
@@ -807,6 +829,7 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
     let digipeat_aliases = parse_digipeat_aliases(children, &port_label)?;
 
     let netrom = parse_port_netrom(children, &port_label)?;
+    let arngll = parse_port_arngll(children, &port_label)?;
 
     Ok(PortConfig {
         name,
@@ -820,7 +843,25 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
         ax25,
         digipeat_aliases,
         netrom,
+        arngll,
     })
+}
+
+fn parse_port_arngll(doc: &kdl::KdlDocument, parent: &str) -> Result<PortArngll, ConfigError> {
+    let Some(node) = doc.get("arngll") else {
+        return Ok(PortArngll::default());
+    };
+    let label = format!("{parent} arngll");
+    let mut policy = PortArngll::default();
+    if let Some(children) = node.children() {
+        if let Some(v) = opt_int(children, "ack-timeout") {
+            policy.ack_timeout = to_duration_ms(v, &label, "ack-timeout")?;
+        }
+        if let Some(v) = opt_int(children, "retries") {
+            policy.retries = to_u8(v, &label, "retries")?;
+        }
+    }
+    Ok(policy)
 }
 
 fn parse_port_netrom(doc: &kdl::KdlDocument, parent: &str) -> Result<PortNetrom, ConfigError> {
@@ -1282,6 +1323,10 @@ port "vhf" {
         quality 192
         normalize #true
     }
+    arngll {
+        ack-timeout 500
+        retries 1
+    }
 }
 
 port "uhf" {
@@ -1441,6 +1486,14 @@ bridge {
             }
         );
         assert_eq!(uhf.netrom, PortNetrom::default());
+        assert_eq!(
+            vhf.arngll,
+            PortArngll {
+                ack_timeout: Duration::from_millis(500),
+                retries: 1,
+            }
+        );
+        assert_eq!(uhf.arngll, PortArngll::default());
 
         // Bridge.
         let bridge = cfg.bridge.as_ref().unwrap();

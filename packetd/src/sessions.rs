@@ -604,6 +604,54 @@ fn circuit_stream(
 // The service
 // ---------------------------------------------------------------------------
 
+impl Service {
+    /// An ARNGLL Data frame on `port`.  One to a station asks for a
+    /// MAC-level acknowledgment and goes again, `policy.retries`
+    /// times, while none comes within `policy.ack_timeout`; unanswered
+    /// after that, the send fails as unavailable.  Broadcast and
+    /// multicast go once and are not acknowledged.
+    async fn send_arngll(
+        &self,
+        port_id: port::Id,
+        policy: &crate::config::PortArngll,
+        dst: HamAddr,
+        src: HamAddr,
+        payload: &[u8],
+    ) -> Result<Response<SendMsgReply>, Status> {
+        let unicast = dst.is_unicast();
+        let frame: Bytes = protocol::arngll::FrameInfo::data(dst, src, None)
+            .with_ack_requested(unicast)
+            .to_vec(payload)
+            .into();
+        if !unicast {
+            self.switch.transmit_on_port(port_id, frame);
+            return Ok(Response::new(SendMsgReply {}));
+        }
+        let crc = protocol::arngll::relay::acknowledgment(&frame);
+        let tries = u32::from(policy.retries) + 1;
+        for attempt in 1..=tries {
+            let awaited = self.switch.acks().expect(port_id, crc);
+            self.switch.transmit_on_port(port_id, frame.clone());
+            match tokio::time::timeout(policy.ack_timeout, awaited).await {
+                Ok(Ok(from)) => {
+                    info!(port = %port_id, to = %dst.to_callsign(), from = %from.to_callsign(),
+                        tries = attempt, "ARNGLL: acknowledged");
+                    return Ok(Response::new(SendMsgReply {}));
+                }
+                Ok(Err(_)) | Err(_) => {
+                    self.switch.acks().forget(port_id, crc);
+                    debug!(port = %port_id, to = %dst.to_callsign(), attempt, "ARNGLL: no acknowledgment");
+                }
+            }
+        }
+        crate::metrics::record_frame_dropped("arngll_unacknowledged");
+        Err(Status::unavailable(format!(
+            "no acknowledgment from {} after {tries} tries",
+            dst.to_callsign()
+        )))
+    }
+}
+
 #[tonic::async_trait]
 impl Sessions for Service {
     async fn listen(
@@ -1106,9 +1154,9 @@ impl Sessions for Service {
                     )));
                 }
                 let dst = ham_of(arngll.dst.as_ref(), "dst")?;
-                protocol::arngll::FrameInfo::data(dst, src, None)
-                    .to_vec(&request.payload)
-                    .into()
+                return self
+                    .send_arngll(port_id, mac.arngll(), dst, src, &request.payload)
+                    .await;
             }
             None => return Err(Status::invalid_argument("no addressing")),
         };
@@ -1469,7 +1517,11 @@ mod tests {
     }
 
     fn test_mac_of(call: &str, tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
-        Arc::new(port::Mac::new(
+        Arc::new(bare_mac_of(call, tx))
+    }
+
+    fn bare_mac_of(call: &str, tx: crossbeam_channel::Sender<Bytes>) -> port::Mac {
+        port::Mac::new(
             "vhf".into(),
             id(call),
             vec![HamAddr::try_from_callsign(call).unwrap()],
@@ -1486,7 +1538,7 @@ mod tests {
             Duration::from_secs(600),
             Map::new(),
             tx,
-        ))
+        )
     }
 
     /// A running engine: a switch with one port, its management thread,
@@ -1498,10 +1550,21 @@ mod tests {
     }
 
     async fn engine() -> Engine {
+        engine_with_mac(test_mac).await
+    }
+
+    /// An engine whose one port acknowledges ARNGLL as `policy` says.
+    async fn arngll_engine(policy: crate::config::PortArngll) -> Engine {
+        engine_with_mac(move |tx| Arc::new(bare_mac_of("NJ7P", tx).with_arngll(policy))).await
+    }
+
+    async fn engine_with_mac(
+        mac: impl FnOnce(crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac>,
+    ) -> Engine {
         let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
         let (wire_tx, wire) = crossbeam_channel::unbounded();
         let mut ports = Map::new();
-        ports.insert(VHF, test_mac(wire_tx));
+        ports.insert(VHF, mac(wire_tx));
         let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
 
         let mgmt = switch.clone();
@@ -3079,31 +3142,96 @@ mod tests {
         );
         assert_eq!(message.payload, b"ham data".to_vec());
 
-        client
-            .send_msg(SendMsgRequest {
-                port: 1,
-                addressing: Some(usession::send_msg_request::Addressing::Arngll(
-                    usession::ArngllDatagram {
-                        src: Some(usession::HamAddress {
-                            address: "NJ7P".into(),
-                        }),
-                        dst: Some(usession::HamAddress {
-                            address: "N7LEM".into(),
-                        }),
-                    },
-                )),
-                payload: b"reply".to_vec(),
-            })
-            .await
-            .unwrap();
-        let raw = engine
-            .wire
-            .recv_timeout(Duration::from_secs(5))
-            .expect("an ARNGLL frame on the wire");
+        // The reply asks for an acknowledgment, and is sent once the
+        // far end gives one.
+        let sending = tokio::spawn({
+            let mut client = client.clone();
+            async move { client.send_msg(arngll_send("N7LEM", b"reply")).await }
+        });
+        let (sent, _, raw) = arngll_on_wire(&engine.wire);
+        let ack = protocol::arngll::relay::generate_ack(&sent, &raw).unwrap();
+        engine.switch.route_frame(VHF, &ack.to_vec(&[]));
+        sending.await.unwrap().expect("acknowledged");
         assert_eq!(
             raw.as_ref(),
-            &protocol::arngll::FrameInfo::data(them, us, None).to_vec(b"reply")[..]
+            &protocol::arngll::FrameInfo::data(them, us, None)
+                .with_ack_requested(true)
+                .to_vec(b"reply")[..]
         );
+    }
+
+    /// The next ARNGLL frame on the wire, parsed, with its bytes.
+    fn arngll_on_wire(
+        wire: &crossbeam_channel::Receiver<Bytes>,
+    ) -> (protocol::arngll::FrameInfo, Vec<u8>, Bytes) {
+        let raw = wire
+            .recv_timeout(Duration::from_secs(5))
+            .expect("an ARNGLL frame on the wire");
+        let (info, payload) = protocol::arngll::FrameInfo::parse(&raw).expect("ARNGLL");
+        (info, payload.to_vec(), raw)
+    }
+
+    fn arngll_send(dst: &str, payload: &[u8]) -> SendMsgRequest {
+        SendMsgRequest {
+            port: 1,
+            addressing: Some(usession::send_msg_request::Addressing::Arngll(
+                usession::ArngllDatagram {
+                    src: Some(usession::HamAddress {
+                        address: "NJ7P".into(),
+                    }),
+                    dst: Some(usession::HamAddress {
+                        address: dst.into(),
+                    }),
+                },
+            )),
+            payload: payload.to_vec(),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_arngll_message_to_a_station_is_sent_again_until_acknowledged() {
+        let engine = arngll_engine(crate::config::PortArngll {
+            ack_timeout: Duration::from_millis(300),
+            retries: 1,
+        })
+        .await;
+        let mut client = client(&engine).await;
+        let them = HamAddr::try_from_callsign("N7LEM").unwrap();
+
+        // Unanswered once, answered on the second try: sent, and
+        // both frames on the wire asked for the acknowledgment.
+        let sending = tokio::spawn({
+            let mut client = client.clone();
+            async move { client.send_msg(arngll_send("N7LEM", b"hello")).await }
+        });
+        let (first, payload, raw) = arngll_on_wire(&engine.wire);
+        assert!(first.ack_requested());
+        assert_eq!(first.dst(), them);
+        assert_eq!(payload, b"hello");
+        let (again, _, raw_again) = arngll_on_wire(&engine.wire);
+        assert_eq!(raw_again, raw, "the same frame goes again");
+        let ack = protocol::arngll::relay::generate_ack(&again, &raw).unwrap();
+        engine.switch.route_frame(VHF, &ack.to_vec(&[]));
+        sending.await.unwrap().expect("acknowledged");
+        assert!(
+            engine.wire.try_recv().is_err(),
+            "nothing more after the ack"
+        );
+
+        // Never answered: two tries, then the send fails as unavailable.
+        let failed = client
+            .send_msg(arngll_send("N7LEM", b"anyone?"))
+            .await
+            .unwrap_err();
+        assert_eq!(failed.code(), tonic::Code::Unavailable);
+        assert_eq!(
+            failed.message(),
+            "no acknowledgment from N7LEM after 2 tries"
+        );
+        let (_, _, one) = arngll_on_wire(&engine.wire);
+        let (_, _, two) = arngll_on_wire(&engine.wire);
+        assert_eq!(one, two);
+        assert!(engine.wire.try_recv().is_err());
     }
 
     #[tokio::test(flavor = "multi_thread")]

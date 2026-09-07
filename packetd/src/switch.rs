@@ -264,6 +264,8 @@ pub(crate) struct Handle {
     datagrams: crate::datagram::Subscribers,
     /// Who is watching frames pass and stations heard.
     monitor: crate::monitor::Subscribers,
+    /// Who is waiting for an ARNGLL acknowledgment.
+    acks: Arc<crate::acks::Awaited>,
 }
 
 impl Handle {
@@ -304,12 +306,18 @@ impl Handle {
             taps: Taps::default(),
             datagrams: crate::datagram::Subscribers::default(),
             monitor: crate::monitor::Subscribers::default(),
+            acks: Arc::new(crate::acks::Awaited::default()),
         }
     }
 
     /// Who is watching frames pass and stations heard.
     pub(crate) fn monitor(&self) -> &crate::monitor::Subscribers {
         &self.monitor
+    }
+
+    /// Who is waiting for an ARNGLL acknowledgment.
+    pub(crate) fn acks(&self) -> &crate::acks::Awaited {
+        &self.acks
     }
 
     /// Who wants the datagrams heard on the air.
@@ -565,7 +573,8 @@ impl Handle {
         );
     }
 
-    /// Route a classified ARNGLL frame: relay and generate MAC ack.
+    /// Route a classified ARNGLL frame: deliver, relay, acknowledge
+    /// what was for us, and match an Ack to whoever awaits it.
     fn route_arngll(
         &self,
         port_id: port::Id,
@@ -574,11 +583,16 @@ impl Handle {
         payload: &[u8],
         raw: &[u8],
     ) {
+        if info.frame_type() == protocol::arngll::FrameType::Ack {
+            if self.acks.heard(port_id, info.ack_crc(), info.src()) {
+                tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(), "ARNGLL: ack matched");
+            }
+            return;
+        }
         // A data frame for one of this port's addresses is a datagram
         // heard.
-        if info.frame_type() == protocol::arngll::FrameType::Data
-            && mac.hamaddrs().contains(&info.dst())
-        {
+        let ours = mac.hamaddrs().contains(&info.dst());
+        if info.frame_type() == protocol::arngll::FrameType::Data && ours {
             self.datagrams.publish(
                 &crate::datagram::Datagram {
                     port: port_id,
@@ -592,11 +606,16 @@ impl Handle {
                 "subscriber_behind",
             );
         }
-        if let Some(relayed) = protocol::arngll::relay::relay(info, mac.hamaddrs()) {
-            self.transmit_on_port(port_id, relayed.to_vec(payload).into());
-        }
-        if let Some(ack) = protocol::arngll::relay::generate_ack(info, raw) {
+        let relayed = protocol::arngll::relay::relay(info, mac.hamaddrs());
+        // Only what was sent to us, or through us, is acknowledged:
+        // not a frame for another station, nor our own echo.
+        if (ours || relayed.is_some())
+            && let Some(ack) = protocol::arngll::relay::generate_ack(info, raw)
+        {
             self.transmit_on_port(port_id, ack.to_vec(&[]).into());
+        }
+        if let Some(relayed) = relayed {
+            self.transmit_on_port(port_id, relayed.to_vec(payload).into());
         }
     }
 
@@ -902,6 +921,7 @@ impl Handle {
             taps: self.taps,
             datagrams: self.datagrams,
             monitor: self.monitor,
+            acks: self.acks,
         };
         (mgmt_handle, self.mgmt)
     }
@@ -921,6 +941,7 @@ struct MgmtHandle {
     taps: Taps,
     datagrams: crate::datagram::Subscribers,
     monitor: crate::monitor::Subscribers,
+    acks: Arc<crate::acks::Awaited>,
 }
 
 /// Whether a port answers to `id`: its own callsign, or one it
@@ -961,6 +982,7 @@ impl MgmtHandle {
             taps: self.taps.clone(),
             datagrams: self.datagrams.clone(),
             monitor: self.monitor.clone(),
+            acks: Arc::clone(&self.acks),
         }
     }
 }
@@ -2440,6 +2462,69 @@ mod tests {
         // Should produce a relayed frame (direction flipped).
         let transmitted = port_rx.try_recv().expect("expected relayed ARNGLL frame");
         assert!(!transmitted.is_empty());
+    }
+
+    #[test]
+    fn an_arngll_frame_is_acknowledged_only_when_it_was_for_us_or_through_us() {
+        let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        let us = HamAddr::try_from_callsign("NJ7P").unwrap();
+        let them = HamAddr::try_from_callsign("N7LEM").unwrap();
+        let other = HamAddr::try_from_callsign("W1AW").unwrap();
+
+        // For us: acknowledged, from us, naming the frame's checksum.
+        let raw = protocol::arngll::FrameInfo::data(us, them, None)
+            .with_ack_requested(true)
+            .to_vec(b"for us");
+        handle.route_frame(VHF, &raw);
+        let sent = port_rx.try_recv().expect("an ack");
+        let (ack, _) = protocol::arngll::FrameInfo::parse(&sent).unwrap();
+        assert_eq!(ack.frame_type(), protocol::arngll::FrameType::Ack);
+        assert_eq!(ack.src(), us);
+        assert_eq!(ack.ack_crc(), protocol::arngll::relay::acknowledgment(&raw));
+        assert!(port_rx.try_recv().is_err(), "one ack, nothing else");
+
+        // For another station: not ours to acknowledge.
+        let raw = protocol::arngll::FrameInfo::data(other, them, None)
+            .with_ack_requested(true)
+            .to_vec(b"not for us");
+        handle.route_frame(VHF, &raw);
+        assert!(port_rx.try_recv().is_err(), "nothing sent");
+
+        // Through us as relay: acknowledged and relayed.
+        let raw = protocol::arngll::FrameInfo::data(
+            other,
+            them,
+            Some((us, protocol::arngll::Direction::Inbound)),
+        )
+        .with_ack_requested(true)
+        .to_vec(b"via us");
+        handle.route_frame(VHF, &raw);
+        let first = port_rx.try_recv().expect("an ack");
+        let second = port_rx.try_recv().expect("the relayed frame");
+        let (ack, _) = protocol::arngll::FrameInfo::parse(&first).unwrap();
+        assert_eq!(ack.frame_type(), protocol::arngll::FrameType::Ack);
+        let (relayed, payload) = protocol::arngll::FrameInfo::parse(&second).unwrap();
+        assert_eq!(relayed.frame_type(), protocol::arngll::FrameType::Data);
+        assert_eq!(payload, b"via us");
+        assert!(port_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn an_ack_heard_reaches_the_sender_awaiting_its_checksum() {
+        let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        let us = HamAddr::try_from_callsign("NJ7P").unwrap();
+        let them = HamAddr::try_from_callsign("N7LEM").unwrap();
+        let sent = protocol::arngll::FrameInfo::data(them, us, None)
+            .with_ack_requested(true)
+            .to_vec(b"hello");
+        let crc = protocol::arngll::relay::acknowledgment(&sent);
+        let mut awaited = handle.acks().expect(VHF, crc);
+
+        let (info, _) = protocol::arngll::FrameInfo::parse(&sent).unwrap();
+        let ack = protocol::arngll::relay::generate_ack(&info, &sent).unwrap();
+        handle.route_frame(VHF, &ack.to_vec(&[]));
+        assert_eq!(awaited.try_recv(), Ok(them));
+        assert!(port_rx.try_recv().is_err(), "an ack is answered by nothing");
     }
 
     #[test]
