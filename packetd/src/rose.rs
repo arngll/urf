@@ -59,6 +59,7 @@ enum Command {
     Connect {
         dst: RoseAddress,
         user: station::Id,
+        called: station::Id,
         session: Attachment,
     },
     Shutdown,
@@ -75,12 +76,14 @@ impl Handle {
         &self,
         dst: RoseAddress,
         user: station::Id,
+        called: station::Id,
     ) -> Result<session::Session, NoRose> {
         let (attachment, session) = session::attach();
         self.commands
             .send(Command::Connect {
                 dst,
                 user,
+                called,
                 session: attachment,
             })
             .map_err(|_| NoRose)?;
@@ -291,8 +294,13 @@ impl Rose {
                         self.shutdown();
                         break;
                     }
-                    Ok(Command::Connect { dst, user, session }) => {
-                        self.connect(dst, user, session);
+                    Ok(Command::Connect {
+                        dst,
+                        user,
+                        called,
+                        session,
+                    }) => {
+                        self.connect(dst, user, called, session);
                     }
                     Err(crossbeam_channel::TryRecvError::Empty) => {}
                 },
@@ -415,7 +423,8 @@ impl Rose {
         match offered {
             Ok(()) => {
                 info!(neighbour = %via.id, %lci, calling = %facilities.calling.address,
-                    user = %facilities.calling.call, "ROSE: call taken");
+                    user = %facilities.calling.call, called_call = %facilities.called.call,
+                    "ROSE: call taken");
                 let (call, effects) = Call::incoming(lci, facilities, self.params, false);
                 self.calls.insert(
                     key,
@@ -435,8 +444,15 @@ impl Rose {
         }
     }
 
-    /// Place a call for the session server.
-    fn connect(&mut self, dst: RoseAddress, user: station::Id, attachment: Attachment) {
+    /// Place a call for the session server: to `called` at `dst`,
+    /// from this node under `user`.
+    fn connect(
+        &mut self,
+        dst: RoseAddress,
+        user: station::Id,
+        called: station::Id,
+        attachment: Attachment,
+    ) {
         let Some(via) = self.routes.neighbours_for(&dst).next().copied() else {
             warn!(%dst, "ROSE: no route");
             attachment.send_closed(session::Closed::NoRoute);
@@ -455,7 +471,7 @@ impl Rose {
         let facilities = Facilities {
             called: Party {
                 address: dst,
-                call: user,
+                call: called,
                 digis: vec![],
             },
             calling: Party {
@@ -466,7 +482,7 @@ impl Rose {
             rand: None,
             failed: None,
         };
-        info!(%dst, %user, neighbour = %via.id, %lci, "ROSE: placing a call");
+        info!(%dst, %called, %user, neighbour = %via.id, %lci, "ROSE: placing a call");
         let (call, effects) = Call::request(lci, facilities, self.params);
         let key = (via, lci);
         self.calls.insert(

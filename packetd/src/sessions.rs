@@ -1458,7 +1458,14 @@ impl Service {
                 .ok_or_else(|| Status::invalid_argument("no user the call is for"))?,
             "user",
         )?;
-        let session = match thread.connect(dst, user) {
+        // Unset calls the operator's own callsign at the address.
+        let called = rose
+            .called
+            .as_ref()
+            .map(|called| station_of(called, "called"))
+            .transpose()?
+            .unwrap_or(user);
+        let session = match thread.connect(dst, user, called) {
             Ok(placed) => placed,
             Err(rose::NoRose) => return refused(FailureReason::Unspecified, "ROSE is gone"),
         };
@@ -3222,7 +3229,24 @@ mod tests {
             .try_init();
         let mut a = rose_engine("N7LEM", "2080000001", vec![("2080000002", "VK2DOT")]).await;
         let mut b = rose_engine("VK2DOT", "2080000002", vec![("2080000001", "N7LEM")]).await;
-        wire_together(&mut a, &mut b);
+        // The parties B's CALL REQUEST names, as it goes by on the wire.
+        let parties: Arc<std::sync::Mutex<Option<(station::Id, station::Id)>>> = Arc::default();
+        wire_together_losing(&mut b, &mut a, {
+            let parties = parties.clone();
+            move |_, frame| {
+                if frame.pid() == Some(protocol::ax25::Pid::X25Plp)
+                    && let Ok(packet) = protocol::rose::packet::Packet::parse(frame.info())
+                    && let protocol::rose::packet::PacketBody::CallRequest { facilities, .. } =
+                        packet.body
+                    && let Ok((facilities, _)) =
+                        protocol::rose::facility::Facilities::parse(&facilities)
+                {
+                    *parties.lock().unwrap() =
+                        Some((facilities.called.call, facilities.calling.call));
+                }
+                false
+            }
+        });
         let mut on_a = client(&a).await;
         let mut on_b = client(&b).await;
 
@@ -3239,7 +3263,7 @@ mod tests {
             .into_inner()
             .listener;
 
-        // B calls A's address for VK2DOT-5.
+        // B calls N7LEM-9 at A's address for VK2DOT-5.
         let (to_b, from_client) = tokio::sync::mpsc::channel(4);
         to_b.send(usession::Outbound {
             message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
@@ -3248,6 +3272,7 @@ mod tests {
                         address: "2080000001".into(),
                     }),
                     user: Some(wire_station(&id("VK2DOT-5"))),
+                    called: Some(wire_station(&id("N7LEM-9"))),
                 })),
             })),
         })
@@ -3296,6 +3321,11 @@ mod tests {
             e.user,
             Some(wire_station(&id("VK2DOT-5"))),
             "the calling operator, from the facilities"
+        );
+        assert_eq!(
+            *parties.lock().unwrap(),
+            Some((id("N7LEM-9"), id("VK2DOT-5"))),
+            "the CALL REQUEST named the called callsign and the operator"
         );
 
         let established_b = tokio::time::timeout(Duration::from_secs(20), placed.message())
@@ -3378,6 +3408,7 @@ mod tests {
                         address: "3020000001".into(),
                     }),
                     user: Some(wire_station(&id("N7LEM-5"))),
+                    called: None,
                 })),
             })),
         })

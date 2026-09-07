@@ -86,6 +86,11 @@ struct Args {
     #[arg(long)]
     relay: Option<String>,
 
+    /// The callsign called at the X.121 address, over --protocol
+    /// rose: --from's own unless given.
+    #[arg(long)]
+    to_call: Option<String>,
+
     /// Ask for no acknowledgment of an ARNGLL datagram sent with
     /// --msg: it goes once.
     #[arg(long)]
@@ -326,6 +331,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Protocol::Rose => endpoint::Endpoint::Rose(RoseEndpoint {
             dst: Some(x121(station_name)?),
             user: Some(station(from)?),
+            called: args.to_call.as_deref().map(station).transpose()?,
         }),
         Protocol::Arngll => {
             eprintln!("ARNGLL has no connected mode: use --msg or --recv");

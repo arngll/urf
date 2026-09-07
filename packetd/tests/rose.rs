@@ -2,7 +2,8 @@
 
 //! ROSE between two ukza over the ether: each is the other's neighbour
 //! and route, A serves its X.121 address, and `call --protocol rose`
-//! from B restarts the link, places the call, and gets A's greeting.
+//! from B, calling N7LEM-9 there, restarts the link, places the call,
+//! and gets A's greeting.
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md), rose.
 
@@ -12,7 +13,8 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    free_ports, listening, log_dir, serve_circuit, spawn, station, tail, wait_for_port, write_file,
+    free_ports, listening, log_dir, plain, serve_circuit, spawn, station, tail, wait_for_port,
+    write_file,
 };
 
 /// A ukza station on the ether's 2m channel that does ROSE at
@@ -118,6 +120,8 @@ fn a_rose_call_between_two_ukza_reaches_the_listener_and_answers() {
             "VK2DOT-5",
             "--protocol",
             "rose",
+            "--to-call",
+            "N7LEM-9",
             "--sessions",
             &b_sessions,
             "--send",
@@ -147,4 +151,10 @@ fn a_rose_call_between_two_ukza_reaches_the_listener_and_answers() {
             .expect("the listener should finish")
             .unwrap();
     });
+    let a_log = plain(&std::fs::read_to_string(dir.join("a.log")).unwrap());
+    assert!(
+        a_log.contains("ROSE: call taken") && a_log.contains("called_call=N7LEM-9"),
+        "A did not take a call for N7LEM-9:\n{}",
+        tail(&dir.join("a.log"))
+    );
 }

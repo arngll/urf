@@ -1509,8 +1509,8 @@ REQUEST goes (not obtainable; transit switching is a follow-up).  A
 call placed through `Handle::connect` takes the first neighbour the
 routes give for the address, a free channel from the neighbour's
 allocator, and sends CALL REQUEST with facilities naming the called
-address and this node's, both under the operator's callsign, the
-interface having no field for the called party's.  Data goes to the
+address under the callsign the endpoint calls there (the operator's
+own when it names none) and this node's under the operator's.  Data goes to the
 session while it has room and is kept, with the far end told RNR,
 while it has none; a session that lets go clears the call.  The
 call's timer and idle timer, and each neighbour's T0, are kept
@@ -1523,7 +1523,8 @@ calling operator, from the facilities, as `user`.  `Connect` with a
 `RoseEndpoint` places a call and reports the address called as
 remote and the operator as local and as `user`; no route is `NoRoute`, no free
 channel `Busy`, a clear before acceptance `Refused`, T1 and T3
-running out `Timeout`.  `call --protocol rose <x121>` places one.
+running out `Timeout`.  `call --protocol rose <x121>` places one,
+`--to-call` naming the callsign called there.
 
 **Config.**  The `rose` block: `address`, the node's X.121 address;
 optional `callsign`; `route "<prefix>" via="CALL" port=N` lines,
