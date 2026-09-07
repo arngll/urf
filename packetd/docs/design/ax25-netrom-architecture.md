@@ -918,6 +918,30 @@ neighbour and destination locked, never aged, derated, or replaced.
 own: advertised as reached through the node at that quality, local to
 `route`, and never learned about from NODES; `withdraw` takes it back.
 
+INP3 routes (ukza-1a2.2) live beside the NET/ROM ones.  A
+`Destination` keeps up to three `Inp3Route`s by `(time, hops)`; a
+`Neighbor` whose interlink is measured has a `Peer` with our
+transport time to it and the limits it stated.  `hop(destination)`
+is the way there, INP3's word before NET/ROM's, and `route` uses it.
+`interlink(via, peer, port)` makes a neighbour an INP3 one;
+`heard_rif(from, rif)` takes each RIP as a route through `from` with
+our transport time added, within `Inp3Params` (max hops, max time),
+a negative RIP taking the route away; `rifs_for(to, telling,
+paclen)` is what to tell a neighbour, `Everything` (our node and
+applications at hops 1 and time 1, then every best route) for a new
+interlink and the periodic refresh, `New`, `Negative` and `Positive`
+by LinBPQ's thresholds (a change of 3 ticks and 120 or 80 percent
+of what was last told), never a route back the way it came (split
+horizon, which the spec allows in place of poison reverse), never
+the neighbour itself, and never a route past the neighbour's own
+limits, a negative route going at the horizon with 31 hops.
+`forget_negative` drops what was told as negative; `interlink_lost`
+keeps each lost best route at the horizon until then;
+`transport_changed` moves every route through a neighbour with its
+transport time.  A NODES broadcast says an INP3-only destination at
+`inp3_quality` (LinBPQ's inp3_tt2qual: 254 less a twentieth of the
+time, and never more than 254 less the hops).
+
 #### `netrom::inp3`
 
 INP3 (DB7KG), NET/ROM routing by measured time.  The wire formats are

@@ -349,6 +349,7 @@ impl Router {
             obsolescence_init: config.obsolescence_init,
             min_quality: config.min_quality,
             max_destinations: usize::from(config.max_destinations),
+            inp3: None,
         });
         for route in &config.routes {
             table.lock(

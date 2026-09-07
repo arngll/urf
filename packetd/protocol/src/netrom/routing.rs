@@ -25,6 +25,16 @@
 //! quality the node chose for it (255 is how LinBPQ says "mine"),
 //! and a frame for one is for this node.
 //!
+//! INP3 routes live beside the NET/ROM ones: a destination keeps up
+//! to three by target time and hops, learned from RIFs off neighbours
+//! whose interlink is measured, the receiver adding its own transport
+//! time to what it hears (as LinBPQ from BPQ32003 on and XRouter do).
+//! An INP3 route beats a NET/ROM route to the same node.  A route at
+//! the horizon is negative: kept until the other neighbours have been
+//! told, then dropped.  A route is never told to the neighbour it came
+//! from (LinBPQ's split horizon; the spec allows it in place of poison
+//! reverse), nor to a neighbour whose own limits it exceeds.
+//!
 //! The table is sans-IO and generic over the daemon's port key, `P`:
 //! it needs to tell one port from another, and nothing more.
 
@@ -36,9 +46,13 @@ use crate::station;
 
 use super::frame::Frame;
 use super::header::NodeAddress;
+use super::inp3::{Rif, Rip, RipOption, TargetTime};
 
-/// Routes kept per destination.
+/// Routes kept per destination, NET/ROM and INP3 each.
 pub const ROUTES_PER_DESTINATION: usize = 3;
+
+/// Hops at or beyond which an INP3 route is negative (LinBPQ sends 31).
+pub const INP3_HOPS_NEGATIVE: u8 = 31;
 
 /// A NODES broadcast entry: destination, alias, next hop, quality.
 const ENTRY_LEN: usize = 21;
@@ -292,6 +306,66 @@ pub struct Neighbor<P> {
     /// Whether `other_end` came from the other end's entry for our
     /// own callsign, which is taken once.
     other_end_learned: bool,
+    /// The INP3 interlink to it, once measured.
+    pub inp3: Option<Peer>,
+}
+
+/// What is known of a neighbour over a measured INP3 interlink.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Peer {
+    /// Our transport time to it, in 10 ms: half the smoothed round
+    /// trip, added to every target time heard from it.
+    pub transport: u16,
+    /// The most hops it takes, when it said.
+    pub max_hops: Option<u8>,
+    /// The slowest route it takes, when it said.
+    pub max_time: Option<TargetTime>,
+}
+
+/// A way to a destination by measured time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Inp3Route<P> {
+    pub via: Via<P>,
+    /// Routers between us and the node, this neighbour included.
+    pub hops: u8,
+    /// Our target time: what the neighbour said plus our transport
+    /// time to it.
+    pub time: TargetTime,
+}
+
+impl<P> Inp3Route<P> {
+    /// At the horizon: not a way there any more, kept until told.
+    pub fn is_negative(&self) -> bool {
+        self.time.is_negative() || self.hops >= INP3_HOPS_NEGATIVE
+    }
+}
+
+/// The NET/ROM quality an INP3 route is worth, for a NODES broadcast
+/// and for those who think in quality: LinBPQ's inp3_tt2qual.
+pub fn inp3_quality(time: TargetTime, hops: u8) -> Option<Quality> {
+    if time.is_negative() || hops >= INP3_HOPS_NEGATIVE {
+        return None;
+    }
+    let by_time = 254u16.saturating_sub(time.ticks() / 20);
+    let by_hops = 254u16.saturating_sub(u16::from(hops));
+    Quality::new(by_time.min(by_hops) as u8)
+}
+
+/// The way to a node: which neighbour, and by which protocol's word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hop<P> {
+    /// An INP3 route, which beats a NET/ROM one.
+    Inp3(Inp3Route<P>),
+    Netrom(Route<P>),
+}
+
+impl<P: Copy> Hop<P> {
+    pub fn via(&self) -> Via<P> {
+        match self {
+            Self::Inp3(r) => r.via,
+            Self::Netrom(r) => r.via,
+        }
+    }
 }
 
 /// A way to a destination.
@@ -317,6 +391,16 @@ pub struct Destination<P> {
     pub active: bool,
     /// Best first, at most [`ROUTES_PER_DESTINATION`].
     routes: Vec<Route<P>>,
+    /// INP3 routes, fastest first, at most [`ROUTES_PER_DESTINATION`].
+    inp3: Vec<Inp3Route<P>>,
+    /// The target time the neighbours were last told, for the change
+    /// thresholds; none until told.
+    told: Option<TargetTime>,
+    /// Learned from a RIF and not yet told to the other neighbours.
+    new: bool,
+    /// The primary route's optional fields, kept as received for
+    /// propagation.
+    options: Vec<RipOption>,
 }
 
 impl<P: Copy + Ord + fmt::Debug> Destination<P> {
@@ -327,12 +411,74 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
             locked: false,
             active: false,
             routes: Vec::new(),
+            inp3: Vec::new(),
+            told: None,
+            new: false,
+            options: Vec::new(),
         }
     }
 
     /// The routes, best first.
     pub fn routes(&self) -> &[Route<P>] {
         &self.routes
+    }
+
+    /// The INP3 routes, fastest first.
+    pub fn inp3_routes(&self) -> &[Inp3Route<P>] {
+        &self.inp3
+    }
+
+    /// The fastest INP3 route, if it is a way there.
+    pub fn best_inp3(&self) -> Option<&Inp3Route<P>> {
+        self.inp3.first().filter(|r| !r.is_negative())
+    }
+
+    /// The way there: INP3's word before NET/ROM's.
+    pub fn hop(&self) -> Option<Hop<P>> {
+        self.best_inp3()
+            .map(|r| Hop::Inp3(*r))
+            .or_else(|| self.best().map(|r| Hop::Netrom(*r)))
+    }
+
+    /// Take an INP3 route: refresh the one through the same neighbour,
+    /// fill a free slot, or replace the slowest when faster.
+    fn offer_inp3(&mut self, route: Inp3Route<P>) {
+        if let Some(existing) = self.inp3.iter_mut().find(|r| r.via == route.via) {
+            *existing = route;
+        } else if self.inp3.len() < ROUTES_PER_DESTINATION {
+            self.inp3.push(route);
+        } else if let Some(slowest) = self
+            .inp3
+            .iter_mut()
+            .max_by_key(|r| (r.time, r.hops))
+            .filter(|slowest| (route.time, route.hops) < (slowest.time, slowest.hops))
+        {
+            *slowest = route;
+        } else {
+            return;
+        }
+        self.sort_inp3();
+    }
+
+    fn sort_inp3(&mut self) {
+        self.inp3.sort_by_key(|r| (r.time, r.hops));
+    }
+
+    /// The route through `via` is gone: the best is kept at the
+    /// horizon so the other neighbours can be told, any other simply
+    /// goes.  Returns whether it was the best.
+    fn lose_inp3(&mut self, via: Via<P>) -> bool {
+        match self.inp3.iter().position(|r| r.via == via) {
+            Some(0) => {
+                self.inp3[0].time = TargetTime::HORIZON;
+                true
+            }
+            Some(at) => {
+                self.inp3.remove(at);
+                false
+            }
+            None => false,
+        }
     }
 
     /// The best route.
@@ -388,6 +534,50 @@ pub struct Params {
     /// Routes heard at a lower quality are not taken.
     pub min_quality: u8,
     pub max_destinations: usize,
+    /// INP3, where the node does it.
+    pub inp3: Option<Inp3Params>,
+}
+
+/// How the node does INP3.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Inp3Params {
+    /// Routes over this many hops are not taken.
+    pub max_hops: u8,
+    /// Routes slower than this are not taken.
+    pub max_time: TargetTime,
+    /// A route is told as worse when its time is over this percent of
+    /// what was last told (LinBPQ 120).
+    pub negative_percent: u16,
+    /// A route is told as better when its time is under this percent
+    /// of what was last told (LinBPQ 80).
+    pub positive_percent: u16,
+}
+
+impl Default for Inp3Params {
+    fn default() -> Self {
+        Self {
+            max_hops: 4,
+            max_time: TargetTime::new(9_000),
+            negative_percent: 120,
+            positive_percent: 80,
+        }
+    }
+}
+
+/// What to tell a neighbour in a RIF.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Telling {
+    /// Our own node and applications, and every best route: for a
+    /// neighbour whose interlink just came up, and the periodic
+    /// refresh.
+    Everything,
+    /// Nodes just learned of.
+    New,
+    /// Routes that got worse, or went, by more than the threshold;
+    /// `always` tells every one that changed at all.
+    Negative { always: bool },
+    /// Routes that got better by more than the threshold.
+    Positive,
 }
 
 /// A port's NET/ROM policy.
@@ -684,20 +874,24 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             .values()
             .filter(|d| !self.is_local(d.id))
             .filter_map(|d| {
-                let best = d.best()?;
-                if best.quality.get() < self.params.min_quality {
+                // An INP3 route is worth what its time and hops say.
+                let (via, quality) = match d.hop()? {
+                    Hop::Inp3(r) => (r.via, inp3_quality(r.time, r.hops)?),
+                    Hop::Netrom(r) => (r.via, r.quality),
+                };
+                if quality.get() < self.params.min_quality {
                     return None;
                 }
-                let quality = if best.via.port == port {
-                    Quality::new((u16::from(best.quality.get()) * 230 / 256) as u8)
+                let quality = if via.port == port {
+                    Quality::new((u16::from(quality.get()) * 230 / 256) as u8)
                         .unwrap_or(Quality(NonZeroU8::MIN))
                 } else {
-                    best.quality
+                    quality
                 };
                 Some(NodesEntry {
                     destination: d.id,
                     alias: d.alias,
-                    best_neighbor: best.via.id,
+                    best_neighbor: via.id,
                     quality: Some(quality),
                 })
             });
@@ -727,13 +921,231 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         let Some(frame) = frame.forwarded() else {
             return Routed::Expired;
         };
-        match self.best(destination) {
-            Some(route) => Routed::Forward {
-                via: route.via,
+        match self.hop(destination) {
+            Some(hop) => Routed::Forward {
+                via: hop.via(),
                 frame,
             },
             None => Routed::NoRoute,
         }
+    }
+
+    /// The way to a node: INP3's word before NET/ROM's.
+    pub fn hop(&self, destination: station::Id) -> Option<Hop<P>> {
+        self.destinations.get(&destination)?.hop()
+    }
+
+    // --- INP3 ---
+
+    /// The interlink to `via` is measured: it is an INP3 neighbour
+    /// with this transport time and these limits, made one if new.
+    pub fn interlink(&mut self, via: Via<P>, peer: Peer, port: Port) {
+        let neighbor = self
+            .neighbors
+            .entry(via)
+            .or_insert_with(|| Neighbor::new(via, port.quality));
+        neighbor.inp3 = Some(peer);
+    }
+
+    /// The transport time to `via` moved by `change` (in 10 ms): every
+    /// INP3 route through it moves with it (LinBPQ's UpdateTTforRoute).
+    pub fn transport_changed(&mut self, via: Via<P>, change: i32) {
+        if let Some(peer) = self.neighbors.get_mut(&via).and_then(|n| n.inp3.as_mut()) {
+            peer.transport = (i32::from(peer.transport) + change).clamp(1, 60_000) as u16;
+        }
+        for d in self.destinations.values_mut() {
+            let mut moved = false;
+            for r in d
+                .inp3
+                .iter_mut()
+                .filter(|r| r.via == via && !r.is_negative())
+            {
+                let time = i32::from(r.time.ticks()) + change;
+                if time > 0 {
+                    r.time = TargetTime::new(time.min(60_000) as u16);
+                    moved = true;
+                }
+            }
+            if moved {
+                d.sort_inp3();
+            }
+        }
+    }
+
+    /// The interlink to `via` is gone: its INP3 routes go, the best of
+    /// each kept at the horizon so the other neighbours can be told.
+    /// Returns whether any best route was lost.
+    pub fn interlink_lost(&mut self, via: Via<P>) -> bool {
+        if let Some(n) = self.neighbors.get_mut(&via) {
+            n.inp3 = None;
+        }
+        let mut lost_best = false;
+        for d in self.destinations.values_mut() {
+            lost_best |= d.lose_inp3(via);
+        }
+        lost_best
+    }
+
+    /// A RIF heard from `from`, an INP3 neighbour: each RIP a route
+    /// through it, our transport time added, within our limits; a
+    /// negative one takes the route through it away.
+    pub fn heard_rif(&mut self, from: Via<P>, rif: &Rif) {
+        let Some(inp3) = self.params.inp3 else {
+            return;
+        };
+        let Some(peer) = self.neighbors.get(&from).and_then(|n| n.inp3) else {
+            return;
+        };
+        let max_destinations = self.params.max_destinations;
+        for rip in &rif.rips {
+            if self.is_local(rip.node) {
+                continue;
+            }
+            if rip.time.is_negative() || rip.hops >= INP3_HOPS_NEGATIVE {
+                if let Some(d) = self.destinations.get_mut(&rip.node) {
+                    d.lose_inp3(from);
+                }
+                continue;
+            }
+            let time = rip.time.plus(peer.transport);
+            if rip.hops > inp3.max_hops || time > inp3.max_time {
+                continue;
+            }
+            let alias = rip.alias().unwrap_or(Alias::BLANK);
+            let known = self.destinations.contains_key(&rip.node);
+            let Some(d) = reach(&mut self.destinations, rip.node, alias, max_destinations) else {
+                continue;
+            };
+            if d.locked {
+                continue;
+            }
+            if !known {
+                d.new = true;
+            }
+            if !alias.is_blank() {
+                d.alias = alias;
+            }
+            if !rip.options.is_empty() {
+                d.options = rip.options.clone();
+            }
+            d.offer_inp3(Inp3Route {
+                via: from,
+                hops: rip.hops,
+                time,
+            });
+        }
+    }
+
+    /// What to tell the neighbour `to`, as RIFs of at most `paclen`
+    /// bytes.  Nothing goes back the way it came, nothing about the
+    /// neighbour itself, and nothing past the neighbour's limits; a
+    /// negative route is sent at the horizon with 31 hops.  What is
+    /// told is remembered, for the thresholds.
+    pub fn rifs_for(&mut self, to: Via<P>, telling: Telling, paclen: usize) -> Vec<Rif> {
+        let Some(inp3) = self.params.inp3 else {
+            return Vec::new();
+        };
+        let Some(peer) = self.neighbors.get(&to).and_then(|n| n.inp3) else {
+            return Vec::new();
+        };
+        let mut rips = Vec::new();
+        if telling == Telling::Everything {
+            rips.push(Rip {
+                node: self.params.node,
+                hops: 1,
+                time: TargetTime::new(1),
+                options: alias_option(self.params.alias),
+            });
+            for (&node, &(alias, _)) in &self.applications {
+                rips.push(Rip {
+                    node,
+                    hops: 1,
+                    time: TargetTime::new(1),
+                    options: alias_option(alias),
+                });
+            }
+        }
+        for d in self.destinations.values_mut() {
+            if d.id == to.id {
+                continue;
+            }
+            let Some(best) = d.inp3.first().copied() else {
+                continue;
+            };
+            if best.via == to {
+                continue;
+            }
+            let negative = best.is_negative();
+            let (hops, time) = if negative {
+                (INP3_HOPS_NEGATIVE, TargetTime::HORIZON)
+            } else {
+                (best.hops + 1, best.time)
+            };
+            let wanted = match telling {
+                Telling::Everything => true,
+                Telling::New => std::mem::take(&mut d.new),
+                Telling::Negative { always } => match d.told {
+                    None => true,
+                    Some(told) => {
+                        let told = told.ticks();
+                        time.ticks() > told
+                            && (always
+                                || (time.ticks() - told >= 3
+                                    && u32::from(time.ticks()) * 100
+                                        >= u32::from(told) * u32::from(inp3.negative_percent)))
+                    }
+                },
+                Telling::Positive => match d.told {
+                    None => true,
+                    Some(told) => {
+                        let told = told.ticks();
+                        time.ticks() < told
+                            && told - time.ticks() >= 3
+                            && u32::from(time.ticks()) * 100
+                                <= u32::from(told) * u32::from(inp3.positive_percent)
+                    }
+                },
+            };
+            if !wanted {
+                continue;
+            }
+            d.told = Some(time);
+            let within = peer.max_hops.is_none_or(|max| negative || hops <= max)
+                && peer.max_time.is_none_or(|max| negative || time <= max);
+            if !within {
+                continue;
+            }
+            let mut options = alias_option(d.alias);
+            if telling == Telling::Everything || telling == Telling::New {
+                options.extend(
+                    d.options
+                        .iter()
+                        .filter(|o| !matches!(o, RipOption::Alias(_)))
+                        .cloned(),
+                );
+            }
+            rips.push(Rip {
+                node: d.id,
+                hops,
+                time,
+                options,
+            });
+        }
+        Rif::framed(rips, paclen)
+    }
+
+    /// The negative routes have been told: they go, the next best
+    /// takes their place, and a destination with no way left at all
+    /// goes unless it is active.
+    pub fn forget_negative(&mut self) {
+        for d in self.destinations.values_mut() {
+            d.inp3.retain(|r| !r.is_negative());
+            if d.inp3.is_empty() {
+                d.told = None;
+            }
+        }
+        self.destinations
+            .retain(|_, d| !d.routes.is_empty() || !d.inp3.is_empty() || d.active || d.locked);
     }
 
     /// A broadcast interval has passed: every unlocked route is a step
@@ -750,7 +1162,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             });
         }
         self.destinations
-            .retain(|_, d| !d.routes.is_empty() || d.active);
+            .retain(|_, d| !d.routes.is_empty() || !d.inp3.is_empty() || d.active);
     }
 
     /// A link to a neighbour was lost: it and every unlocked route
@@ -783,7 +1195,17 @@ impl<P: Copy> Neighbor<P> {
             locked: false,
             other_end: None,
             other_end_learned: false,
+            inp3: None,
         }
+    }
+}
+
+/// A RIP's alias option, when there is an alias.
+fn alias_option(alias: Alias) -> Vec<RipOption> {
+    if alias.is_blank() {
+        Vec::new()
+    } else {
+        vec![RipOption::Alias(alias)]
     }
 }
 
@@ -839,6 +1261,7 @@ mod tests {
             obsolescence_init: 6,
             min_quality: 10,
             max_destinations: 200,
+            inp3: Some(Inp3Params::default()),
         }
     }
 
@@ -1671,6 +2094,346 @@ mod tests {
         t.route(frame("W1AW", "NJ7P", 7));
         assert!(t.find("W1AW").is_none());
         assert!(t.find("VK2RZA").is_some());
+    }
+
+    // --- INP3 ---
+
+    fn peer(transport: u16) -> Peer {
+        Peer {
+            transport,
+            max_hops: Some(4),
+            max_time: Some(TargetTime::new(9_000)),
+        }
+    }
+
+    fn rip(node: &str, hops: u8, time: u16) -> Rip {
+        Rip {
+            node: id(node),
+            hops,
+            time: TargetTime::new(time),
+            options: vec![],
+        }
+    }
+
+    fn rif(rips: Vec<Rip>) -> Rif {
+        Rif { rips }
+    }
+
+    fn inp3(t: &Table<u8>, dst: &str) -> Vec<(Via<u8>, u8, u16)> {
+        t.destinations
+            .get(&id(dst))
+            .map(|d| {
+                d.inp3_routes()
+                    .iter()
+                    .map(|r| (r.via, r.hops, r.time.ticks()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn told(rifs: &[Rif]) -> Vec<(station::Id, u8, u16)> {
+        rifs.iter()
+            .flat_map(|r| r.rips.iter().map(|p| (p.node, p.hops, p.time.ticks())))
+            .collect()
+    }
+
+    #[test]
+    fn a_rif_from_a_measured_neighbour_makes_routes_with_our_time_added() {
+        let mut t = table();
+        let from = via("VK2RZA", 1);
+        // Not measured yet: nothing is taken.
+        t.heard_rif(from, &rif(vec![rip("W1AW", 1, 100)]));
+        assert!(t.find("W1AW").is_none());
+        t.interlink(from, peer(20), PORT);
+        t.heard_rif(
+            from,
+            &rif(vec![
+                Rip {
+                    options: vec![RipOption::Alias(alias("HIRAM"))],
+                    ..rip("W1AW", 1, 100)
+                },
+                rip("NJ7P", 1, 5),
+                rip("FAR", 5, 100),
+                rip("SLOW", 1, 9_000),
+            ]),
+        );
+        assert_eq!(inp3(&t, "W1AW"), vec![(from, 1, 120)]);
+        assert_eq!(t.find("HIRAM").unwrap().id, id("W1AW"));
+        assert!(t.find("NJ7P").is_none(), "ourselves");
+        assert!(t.find("FAR").is_none(), "over max hops");
+        assert!(t.find("SLOW").is_none(), "over max time once ours is added");
+        assert!(matches!(t.hop(id("W1AW")), Some(Hop::Inp3(_))));
+        // The neighbour is an INP3 neighbour now, at the port's quality.
+        let n = t.neighbors().next().unwrap();
+        assert_eq!(n.inp3, Some(peer(20)));
+        assert_eq!(n.quality, Quality::MAX);
+    }
+
+    #[test]
+    fn inp3_routes_are_kept_fastest_first_and_the_slowest_replaced() {
+        let mut t = table();
+        for (i, time) in [(0u8, 300u16), (1, 100), (2, 200)] {
+            let from = via(&format!("N{i}X"), 1);
+            t.interlink(from, peer(10), PORT);
+            t.heard_rif(from, &rif(vec![rip("W1AW", 1, time)]));
+        }
+        assert_eq!(
+            inp3(&t, "W1AW"),
+            vec![
+                (via("N1X", 1), 1, 110),
+                (via("N2X", 1), 1, 210),
+                (via("N0X", 1), 1, 310)
+            ]
+        );
+        let n3 = via("N3X", 1);
+        t.interlink(n3, peer(10), PORT);
+        t.heard_rif(n3, &rif(vec![rip("W1AW", 2, 150)]));
+        assert_eq!(
+            inp3(&t, "W1AW"),
+            vec![
+                (via("N1X", 1), 1, 110),
+                (via("N3X", 1), 2, 160),
+                (via("N2X", 1), 1, 210)
+            ]
+        );
+        // Same time: fewer hops first.
+        t.heard_rif(n3, &rif(vec![rip("W1AW", 3, 100)]));
+        assert_eq!(
+            inp3(&t, "W1AW")[..2],
+            [(via("N1X", 1), 1, 110), (via("N3X", 1), 3, 110)]
+        );
+        // Slower than all three: ignored.
+        let n4 = via("N4X", 1);
+        t.interlink(n4, peer(10), PORT);
+        t.heard_rif(n4, &rif(vec![rip("W1AW", 1, 500)]));
+        assert_eq!(inp3(&t, "W1AW").len(), 3);
+        assert!(!inp3(&t, "W1AW").iter().any(|r| r.0 == n4));
+    }
+
+    #[test]
+    fn a_negative_rip_takes_the_route_away_and_the_best_waits_to_be_told() {
+        let mut t = table();
+        let a = via("N0X", 1);
+        let b = via("N1X", 1);
+        t.interlink(a, peer(10), PORT);
+        t.interlink(b, peer(10), PORT);
+        t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+        t.heard_rif(b, &rif(vec![rip("W1AW", 1, 200)]));
+        // Not the best: simply gone.
+        t.heard_rif(b, &rif(vec![rip("W1AW", 1, 60_000)]));
+        assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 110)]);
+        // The best: at the horizon until told, and not a way there.
+        t.heard_rif(a, &rif(vec![rip("W1AW", 31, 100)]));
+        assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 60_000)]);
+        assert_eq!(t.hop(id("W1AW")), None);
+        assert!(matches!(t.route(frame("K1A", "W1AW", 7)), Routed::NoRoute));
+        t.forget_negative();
+        assert!(t.find("W1AW").is_none());
+    }
+
+    #[test]
+    fn an_inp3_route_beats_a_netrom_one_and_is_advertised_as_quality() {
+        let mut t = table();
+        let nr = via("VK2RZA", 1);
+        let ip = via("VK3ABC", 2);
+        t.heard_nodes(nr, PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
+        assert!(matches!(t.hop(id("W1AW")), Some(Hop::Netrom(_))));
+        t.interlink(ip, peer(10), PORT);
+        t.heard_rif(ip, &rif(vec![rip("W1AW", 2, 190)]));
+        let Some(Hop::Inp3(r)) = t.hop(id("W1AW")) else {
+            panic!("INP3 first");
+        };
+        assert_eq!((r.via, r.hops, r.time.ticks()), (ip, 2, 200));
+        match t.route(frame("K1A", "W1AW", 7)) {
+            Routed::Forward { via, .. } => assert_eq!(via, ip),
+            other => panic!("{other:?}"),
+        }
+        // NODES says the INP3 route's worth: 254 - 200/20 = 244, and
+        // 254 - 2 hops = 252, so 244.
+        let e = parse_all(&t.nodes_for(1, 236))
+            .into_iter()
+            .find(|e| e.destination == id("W1AW"))
+            .unwrap();
+        assert_eq!(
+            (e.best_neighbor, e.quality),
+            (id("VK3ABC"), Quality::new(244))
+        );
+        assert_eq!(inp3_quality(TargetTime::new(5_000), 3), Quality::new(4));
+        assert_eq!(
+            inp3_quality(TargetTime::new(6_000), 3),
+            None,
+            "254 - 300 is nothing"
+        );
+        assert_eq!(inp3_quality(TargetTime::HORIZON, 1), None);
+        assert_eq!(inp3_quality(TargetTime::new(100), 31), None);
+        // Gone at the horizon, NET/ROM's word stands again.
+        t.interlink_lost(ip);
+        assert!(matches!(t.hop(id("W1AW")), Some(Hop::Netrom(_))));
+        t.forget_negative();
+        assert!(t.find("W1AW").is_some(), "the NET/ROM route keeps it");
+    }
+
+    #[test]
+    fn everything_told_to_a_new_neighbour_is_ours_and_every_best_route_not_its_own() {
+        let mut t = table();
+        t.advertise(id("NJ7P-2"), alias("BBS"), Quality::MAX);
+        let a = via("N0X", 1);
+        let b = via("N1X", 1);
+        t.interlink(a, peer(10), PORT);
+        t.interlink(b, peer(10), PORT);
+        t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100), rip("N1X", 1, 50)]));
+        t.heard_rif(b, &rif(vec![rip("W2AW", 2, 100)]));
+        // To b: ourselves, the BBS, W1AW (via a, one hop more, our time
+        // as it is: the receiver adds), not N1X (b itself), not W2AW
+        // (b's own).
+        assert_eq!(
+            told(&t.rifs_for(b, Telling::Everything, 236)),
+            vec![
+                (id("NJ7P"), 1, 1),
+                (id("NJ7P-2"), 1, 1),
+                (id("W1AW"), 2, 110),
+            ]
+        );
+        let rifs = t.rifs_for(a, Telling::Everything, 236);
+        assert_eq!(
+            told(&rifs),
+            vec![
+                (id("NJ7P"), 1, 1),
+                (id("NJ7P-2"), 1, 1),
+                (id("W2AW"), 3, 110)
+            ]
+        );
+        assert_eq!(
+            rifs[0].rips[1].alias(),
+            Some(alias("BBS")),
+            "applications go with their alias"
+        );
+        // Not to a neighbour that is not measured.
+        assert!(
+            t.rifs_for(via("N9X", 1), Telling::Everything, 236)
+                .is_empty()
+        );
+        // Framed within paclen.
+        assert!(t.rifs_for(b, Telling::Everything, 30).len() >= 2);
+    }
+
+    #[test]
+    fn new_nodes_are_told_once_and_changes_past_the_thresholds() {
+        let mut t = table();
+        let a = via("N0X", 1);
+        let b = via("N1X", 1);
+        t.interlink(a, peer(10), PORT);
+        t.interlink(b, peer(10), PORT);
+        t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+        assert_eq!(
+            told(&t.rifs_for(b, Telling::New, 236)),
+            vec![(id("W1AW"), 2, 110)]
+        );
+        assert!(t.rifs_for(b, Telling::New, 236).is_empty(), "told once");
+        // A little slower: not worth telling.  Much slower: negative.
+        t.heard_rif(a, &rif(vec![rip("W1AW", 1, 110)]));
+        assert!(
+            t.rifs_for(b, Telling::Negative { always: false }, 236)
+                .is_empty()
+        );
+        t.heard_rif(a, &rif(vec![rip("W1AW", 1, 200)]));
+        assert_eq!(
+            told(&t.rifs_for(b, Telling::Negative { always: false }, 236)),
+            vec![(id("W1AW"), 2, 210)]
+        );
+        assert!(
+            t.rifs_for(b, Telling::Negative { always: false }, 236)
+                .is_empty()
+        );
+        // Much faster: positive.
+        t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+        assert!(
+            t.rifs_for(b, Telling::Negative { always: false }, 236)
+                .is_empty()
+        );
+        assert_eq!(
+            told(&t.rifs_for(b, Telling::Positive, 236)),
+            vec![(id("W1AW"), 2, 110)]
+        );
+        // Gone: at the horizon with 31 hops, whatever the thresholds.
+        t.interlink_lost(a);
+        assert_eq!(
+            told(&t.rifs_for(b, Telling::Negative { always: true }, 236)),
+            vec![(id("W1AW"), 31, 60_000)]
+        );
+        t.forget_negative();
+        assert!(t.find("W1AW").is_none());
+    }
+
+    #[test]
+    fn a_neighbours_limits_keep_routes_it_would_not_take_from_it() {
+        let mut t = table();
+        let a = via("N0X", 1);
+        let b = via("N1X", 1);
+        t.interlink(a, peer(10), PORT);
+        t.interlink(
+            b,
+            Peer {
+                transport: 10,
+                max_hops: Some(2),
+                max_time: Some(TargetTime::new(150)),
+            },
+            PORT,
+        );
+        t.heard_rif(
+            a,
+            &rif(vec![
+                rip("NEAR", 1, 100),
+                rip("FAR", 2, 100),
+                rip("SLOW", 1, 200),
+            ]),
+        );
+        // NEAR: 2 hops, 110: fine.  FAR: 3 hops: over.  SLOW: 210: over.
+        assert_eq!(
+            told(&t.rifs_for(b, Telling::Everything, 236)),
+            vec![(id("NJ7P"), 1, 1), (id("NEAR"), 2, 110)]
+        );
+        // A negative route passes any limit.
+        t.interlink_lost(a);
+        // By callsign, as the table keeps them.
+        assert_eq!(
+            told(&t.rifs_for(b, Telling::Negative { always: true }, 236)),
+            vec![
+                (id("FAR"), 31, 60_000),
+                (id("NEAR"), 31, 60_000),
+                (id("SLOW"), 31, 60_000)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_change_in_transport_time_moves_every_route_through_the_neighbour() {
+        let mut t = table();
+        let a = via("N0X", 1);
+        let b = via("N1X", 1);
+        t.interlink(a, peer(10), PORT);
+        t.interlink(b, peer(10), PORT);
+        t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+        t.heard_rif(b, &rif(vec![rip("W1AW", 1, 105)]));
+        assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 110), (b, 1, 115)]);
+        t.transport_changed(a, 20);
+        assert_eq!(inp3(&t, "W1AW"), vec![(b, 1, 115), (a, 1, 130)]);
+        assert_eq!(t.neighbors().next().unwrap().inp3.unwrap().transport, 30);
+        t.transport_changed(a, -25);
+        assert_eq!(inp3(&t, "W1AW"), vec![(a, 1, 105), (b, 1, 115)]);
+    }
+
+    #[test]
+    fn a_node_that_does_not_do_inp3_hears_and_tells_nothing() {
+        let mut t = Table::new(Params {
+            inp3: None,
+            ..params()
+        });
+        let a = via("N0X", 1);
+        t.interlink(a, peer(10), PORT);
+        t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+        assert!(t.find("W1AW").is_none());
+        assert!(t.rifs_for(a, Telling::Everything, 236).is_empty());
     }
 
     // --- theorems ---
