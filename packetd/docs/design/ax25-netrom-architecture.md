@@ -1363,6 +1363,11 @@ but internal routing uses `port::Id` for lightweight hot-path lookup.
 - `links: Arc<RwLock<BTreeMap<LinkKey, LinkEntry>>>` — read-heavy,
   write-rare.  `lookup_link` clones the sender and releases the lock
   before the caller sends.
+  `LinkKey` is `(remote, local)`, and `local` is the address the
+  caller dialled: the port's callsign or one of its digipeat aliases.
+  The link answers as that address, the listener filter is asked
+  about it, and `Established` names it, so a service reached through
+  an alias is reached as the alias.
 - `ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>` — frozen at
   startup, no lock needed.
 - `mgmt: Sender<Command>` — private; callers use typed methods.
@@ -1375,6 +1380,14 @@ but internal routing uses `port::Id` for lightweight hot-path lookup.
 - `transmit_on_port(port_id, bytes)` — looks up `Arc<Mac>`, calls
   `mac.transmit()`.
 - `mac(port_id)` — returns `Option<&Arc<Mac>>`.
+- `identity(id, named_port)` — `id` as one of this station's
+  addresses on the port that answers to it, or `None`.  `Identity` is
+  made only here, from the switch's own table, so a call placed from
+  one goes out a port whose replies route back.
+- `call(remote, Identity)` — builds the outbound link, keyed
+  `(remote, identity)`, or says why not: `CallRefused::AlreadyLinked`
+  or `AtCapacity`.  The session server turns a source its port does
+  not answer to into `NoSuchPort` before any frame goes out.
 
 All transmit goes through the switch — `handle.transmit_on_port(id,
 bytes)` is the single interception point for metrics, MHEARD,

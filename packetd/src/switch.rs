@@ -43,6 +43,36 @@ fn asks_for_v22(frame: &protocol::ax25::Addressed) -> bool {
 /// Key for AX.25 link state machines: (remote, local) station IDs.
 pub(crate) type LinkKey = (station::Id, station::Id);
 
+/// One of this station's addresses, on the port that answers to it.
+///
+/// Only the switch makes these, from its own table, so a call placed
+/// from one goes out a port whose replies route back: frames for an
+/// address are delivered only to the port that owns it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Identity {
+    id: station::Id,
+    port: port::Id,
+}
+
+impl Identity {
+    pub(crate) fn id(&self) -> station::Id {
+        self.id
+    }
+
+    pub(crate) fn port(&self) -> port::Id {
+        self.port
+    }
+}
+
+/// Why a call was not placed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallRefused {
+    /// There is already a link between these two stations.
+    AlreadyLinked,
+    /// The switch has no room for another link.
+    AtCapacity,
+}
+
 /// Per-link entry in the switch's routing table.
 pub(crate) struct LinkEntry {
     /// Send frames to this link's thread.
@@ -254,7 +284,6 @@ impl Handle {
     }
 
     /// Look up a port's Mac by ID.
-    #[allow(dead_code)] // Public API; route_frame accesses ports directly.
     pub(crate) fn mac(&self, id: port::Id) -> Option<&Arc<port::Mac>> {
         self.ports.get(&id)
     }
@@ -269,14 +298,15 @@ impl Handle {
             .collect()
     }
 
-    /// The port that answers to `id`, if any does.
-    ///
-    /// This is the same map inbound routing uses to decide a frame is
-    /// for us, so a call placed from one of our addresses goes out the
-    /// port that owns it.
-    #[allow(dead_code)] // Read by the session server (ukza-7fy).
-    pub(crate) fn port_of(&self, id: &station::Id) -> Option<port::Id> {
-        self.id_to_port.get(id).copied()
+    /// `id` as one of this station's addresses, on the port that
+    /// answers to it, or on `named` if that is the port.  `None` when
+    /// no port answers to `id`, or `named` is not the one that does.
+    pub(crate) fn identity(&self, id: station::Id, named: Option<port::Id>) -> Option<Identity> {
+        let port = self.id_to_port.get(&id).copied()?;
+        match named {
+            Some(n) if n != port => None,
+            _ => Some(Identity { id, port }),
+        }
     }
 
     /// Number of active links in the routing table.
@@ -348,7 +378,7 @@ impl Handle {
             && path_done
         {
             let mac = &self.ports[&dp];
-            let key = (*frame.src_id(), mac.local_id());
+            let key = (*frame.src_id(), *frame.dst_id());
             self.dispatch_to_link(dp, mac, key, frame);
         }
     }
@@ -470,7 +500,6 @@ impl Handle {
         let call = Incoming {
             key,
             port: port_id,
-            dialled,
             session,
         };
         if self.listeners.offer(call).is_err() {
@@ -554,14 +583,18 @@ impl Handle {
         }
     }
 
-    /// Call a station, building the link that will carry it.
+    /// Call `remote` as `local`, building the link for it.
     ///
-    /// Returns the session's end of the link, or `None` if there is
-    /// already a link to that station or no room for another.  The
-    /// SABM goes out when the link thread starts.
-    #[allow(dead_code)] // Called by the session server (ukza-7fy).
-    pub(crate) fn call(&self, key: LinkKey, port_id: port::Id) -> Option<session::Session> {
-        let mac = self.ports.get(&port_id)?;
+    /// Returns the session's end of the link.  The SABM goes out when
+    /// the link thread starts, from `local`'s port.
+    pub(crate) fn call(
+        &self,
+        remote: station::Id,
+        local: Identity,
+    ) -> Result<session::Session, CallRefused> {
+        let port_id = local.port();
+        let mac = &self.ports[&port_id];
+        let key = (remote, local.id());
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
         let entry = LinkEntry {
             tx: link_tx,
@@ -569,7 +602,8 @@ impl Handle {
         };
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Inserted => {}
-            InsertOutcome::Existing(_) | InsertOutcome::AtCapacity => return None,
+            InsertOutcome::Existing(_) => return Err(CallRefused::AlreadyLinked),
+            InsertOutcome::AtCapacity => return Err(CallRefused::AtCapacity),
         }
         let (attachment, session) = session::attach();
         self.request_new_link(
@@ -580,7 +614,7 @@ impl Handle {
             Origin::Outbound,
             attachment,
         );
-        Some(session)
+        Ok(session)
     }
 
     /// Request creation of a new link thread.
@@ -1876,15 +1910,19 @@ mod tests {
     #[test]
     fn calling_out_builds_a_link_that_places_the_call() {
         let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-        let key: LinkKey = (test_id("W1AW"), test_id("NJ7P"));
+        let local = handle
+            .identity(test_id("NJ7P"), Some(VHF))
+            .expect("NJ7P is the port's own address");
 
-        let session = handle.call(key, VHF).expect("a session for the call");
+        let session = handle
+            .call(test_id("W1AW"), local)
+            .expect("a session for the call");
         assert_eq!(handle.link_count(), 1);
 
         match mgmt_rx.try_recv().expect("a NewLink for the outbound call") {
-            Command::NewLink { origin, key: k, .. } => {
+            Command::NewLink { origin, key, .. } => {
                 assert_eq!(origin, Origin::Outbound, "we are placing this call");
-                assert_eq!(k, key);
+                assert_eq!(key, (test_id("W1AW"), test_id("NJ7P")));
             }
             other => panic!("expected NewLink, got {other:?}"),
         }
@@ -1892,7 +1930,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.9: a link is keyed and offered as the port's callsign, not the address dialled"]
     fn a_call_to_an_alias_is_keyed_and_offered_as_the_alias() {
         let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
         let (_listener, calls) = handle.listeners().register(
@@ -1927,14 +1964,60 @@ mod tests {
     #[test]
     fn calling_a_station_we_are_already_linked_to_is_refused() {
         let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-        let key: LinkKey = (test_id("W1AW"), test_id("NJ7P"));
+        let local = handle.identity(test_id("NJ7P"), None).unwrap();
 
-        let first = handle.call(key, VHF).expect("the first call");
+        let first = handle.call(test_id("W1AW"), local).expect("the first call");
         assert!(
-            handle.call(key, VHF).is_none(),
+            matches!(
+                handle.call(test_id("W1AW"), local),
+                Err(CallRefused::AlreadyLinked)
+            ),
             "one link per pair of stations"
         );
         drop(first);
+    }
+
+    #[test]
+    fn an_identity_is_an_address_on_the_port_that_answers_to_it() {
+        let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
+
+        let own = handle
+            .identity(test_id("NJ7P"), None)
+            .expect("the port's callsign");
+        assert_eq!((own.id(), own.port()), (test_id("NJ7P"), VHF));
+        let alias = handle
+            .identity(test_id("RELAY"), Some(VHF))
+            .expect("an alias, on the port named");
+        assert_eq!((alias.id(), alias.port()), (test_id("RELAY"), VHF));
+
+        assert_eq!(
+            handle.identity(test_id("W1AW"), None),
+            None,
+            "an address of nobody's"
+        );
+        assert_eq!(
+            handle.identity(test_id("NJ7P"), Some(port::num(2))),
+            None,
+            "our address, but not that port's"
+        );
+    }
+
+    #[test]
+    fn a_call_with_no_room_for_a_link_is_refused_as_such() {
+        let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+        let (port_tx, _port_rx) = crossbeam_channel::unbounded();
+        let mut ports = BTreeMap::new();
+        ports.insert(VHF, test_mac("vhf", port_tx));
+        let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1);
+        let local = handle.identity(test_id("NJ7P"), None).unwrap();
+
+        let _first = handle
+            .call(test_id("W1AW"), local)
+            .expect("the one link there is room for");
+        assert!(matches!(
+            handle.call(test_id("K7ABC"), local),
+            Err(CallRefused::AtCapacity)
+        ));
     }
 
     #[test]

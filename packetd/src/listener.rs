@@ -43,13 +43,13 @@ impl std::fmt::Display for Id {
 /// A call that arrived for a listener and is waiting to be taken.
 pub(crate) struct Incoming {
     /// The link it arrived on, as the switch keys it: (remote, local).
+    /// The local half is what the caller dialled, which is not always
+    /// the listener's own address: a wildcard listener answers
+    /// whatever is called, and the session daemon resolves the
+    /// service from it.
     pub(crate) key: LinkKey,
     /// The port it arrived on.
     pub(crate) port: port::Id,
-    /// What the caller dialled.  Not always the listener's own
-    /// address: a wildcard listener answers whatever is called, and
-    /// the session daemon resolves the service from this.
-    pub(crate) dialled: station::Id,
     /// The session's end of the link, already connected.
     pub(crate) session: Session,
 }
@@ -172,7 +172,7 @@ impl Listeners {
         let table = self.registered.read().unwrap_or_else(|e| e.into_inner());
         let mut call = call;
         for listener in table.values() {
-            if !listener.matches(&call.dialled, call.port) {
+            if !listener.matches(&call.key.1, call.port) {
                 continue;
             }
             match listener.waiting.try_send(call) {
@@ -218,7 +218,6 @@ mod tests {
         Incoming {
             key: (id("N7LEM"), id(dialled)),
             port,
-            dialled: id(dialled),
             session,
         }
     }
@@ -237,7 +236,7 @@ mod tests {
         let (_id, calls) = listeners.register(Some(id("NJ7P")), vec![], backlog(4));
         assert!(listeners.answers(&id("NJ7P"), port::num(1)));
         assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
-        assert_eq!(calls.try_take().map(|c| c.dialled), Some(id("NJ7P")));
+        assert_eq!(calls.try_take().map(|c| c.key.1), Some(id("NJ7P")));
     }
 
     #[test]
@@ -246,7 +245,7 @@ mod tests {
         let (_id, calls) = listeners.register(None, vec![], backlog(4));
         assert!(listeners.answers(&id("W1AW"), port::num(4)));
         assert!(listeners.offer(call_to("W1AW", port::num(4))).is_ok());
-        assert_eq!(calls.try_take().map(|c| c.dialled), Some(id("W1AW")));
+        assert_eq!(calls.try_take().map(|c| c.key.1), Some(id("W1AW")));
     }
 
     #[test]

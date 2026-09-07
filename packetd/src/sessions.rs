@@ -622,19 +622,19 @@ impl Sessions for Service {
                 remote: Some(wire_address(&call.key.0)),
                 // What they called, which is what the daemon resolves
                 // the service from.
-                local: Some(wire_address(&call.dialled)),
+                local: Some(wire_address(&call.key.1)),
             })),
         };
 
         let live = Live {
             protocol: usession::Protocol::Ax25 as i32,
             remote: call.key.0,
-            local: call.dialled,
+            local: call.key.1,
             port: call.port,
             opened_unix_ms: now_unix_ms(),
             inbound: true,
         };
-        info!(circuit = circuit_id, remote = %call.key.0, local = %call.dialled, "call accepted");
+        info!(circuit = circuit_id, remote = %call.key.0, local = %call.key.1, "call accepted");
 
         let pump = pump_into_link(inbound_data(requests), writer);
         let circuit = Circuit::open(Arc::clone(&self.inner), circuit_id, live, pump);
@@ -686,19 +686,44 @@ impl Sessions for Service {
         if !ax25.via.is_empty() {
             return Err(Status::unimplemented("digipeated calls are not wired yet"));
         }
-        let Some(port_id) = self.port_for(&src, ax25.port) else {
+        let named = match ax25.port {
+            None => None,
+            Some(n) => match u16::try_from(n).ok().and_then(port::Id::new) {
+                Some(id) => Some(id),
+                None => {
+                    return Ok(Response::new(Box::pin(tokio_stream::once(Ok(failed(
+                        FailureReason::NoSuchPort,
+                        format!("no port {n}"),
+                    )))) as CircuitStream));
+                }
+            },
+        };
+        // The source must be an address of the port the call goes out
+        // on: replies to any other would never route back.
+        let Some(local) = self.switch.identity(src, named) else {
+            let detail = match ax25.port {
+                Some(n) => format!("port {n} does not answer to {src}"),
+                None => format!("no port answers to {src}"),
+            };
             return Ok(Response::new(Box::pin(tokio_stream::once(Ok(failed(
                 FailureReason::NoSuchPort,
-                format!("no port answers to {src}"),
+                detail,
             )))) as CircuitStream));
         };
+        let port_id = local.port();
 
-        let key = (dst, src);
-        let Some(session) = self.switch.call(key, port_id) else {
-            return Ok(Response::new(Box::pin(tokio_stream::once(Ok(failed(
-                FailureReason::Busy,
-                format!("already linked to {dst}, or no room for another link"),
-            )))) as CircuitStream));
+        let session = match self.switch.call(dst, local) {
+            Ok(session) => session,
+            Err(refused) => {
+                let detail = match refused {
+                    switch::CallRefused::AlreadyLinked => format!("already linked to {dst}"),
+                    switch::CallRefused::AtCapacity => "no room for another link".to_string(),
+                };
+                return Ok(Response::new(Box::pin(tokio_stream::once(Ok(failed(
+                    FailureReason::Busy,
+                    detail,
+                )))) as CircuitStream));
+            }
         };
 
         let (mut reader, writer) = session.split();
@@ -831,21 +856,6 @@ impl Sessions for Service {
         Err(Status::unimplemented(
             "this engine runs no NET/ROM routing yet",
         ))
-    }
-}
-
-impl Inner {
-    /// The port that answers to `src`, or the one named.
-    fn port_for(&self, src: &station::Id, named: Option<u32>) -> Option<port::Id> {
-        match named {
-            Some(n) => {
-                let id = port::Id::new(n as u16)?;
-                self.switch.mac(id).map(|_| id)
-            }
-            // Unnamed: the engine chooses, and the only sensible choice
-            // is the port that owns the address the frames will carry.
-            None => self.switch.port_of(src),
-        }
     }
 }
 
@@ -1638,7 +1648,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "ukza-7fy.9.9: a call to an alias is answered from, and reported under, the port's callsign"]
     async fn a_call_to_an_alias_is_answered_as_and_reported_under_the_alias() {
         let engine = engine().await;
         let mut client = client(&engine).await;
@@ -1698,7 +1707,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "ukza-7fy.9.9: a named port is taken at its word, and a call from an address it does not answer to goes out anyway"]
     async fn a_call_from_an_address_the_named_port_does_not_answer_to_fails_at_once() {
         let engine = engine().await;
         let mut client = client(&engine).await;
