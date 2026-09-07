@@ -94,7 +94,7 @@ pub(crate) enum Origin {
     Outbound,
 }
 
-/// Parameters carried by [`Command::NewLink`] for link thread construction.
+/// Parameters in [`Command::NewLink`] for link thread construction.
 pub(crate) struct LinkParams {
     pub(crate) params: protocol::ax25::state::NegotiatedParams,
     pub(crate) baud_rate: NonZeroU32,
@@ -116,8 +116,8 @@ pub(crate) enum Command {
         link_params: LinkParams,
         /// Whether the link answers a call or places one.
         origin: Origin,
-        /// The session that will carry it.  Always present: a link
-        /// with nobody to carry it for is not built.
+        /// The session that will serve it.  Always present: a link
+        /// with nobody to serve it for is not built.
         session: crate::session::Attachment,
     },
     /// A link has been torn down.
@@ -453,7 +453,7 @@ impl Handle {
             return;
         }
 
-        // Ask before answering.  ukza carries the protocols; whether a
+        // Ask before answering.  ukza speaks the protocols; whether a
         // callsign is served is the session daemon's to say, and a
         // caller nobody serves is better refused now than connected to
         // a node with nothing to offer.

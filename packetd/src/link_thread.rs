@@ -109,7 +109,7 @@ impl LinkThread {
         }
     }
 
-    /// Give this link a session to carry.
+    /// Give this link a session to serve.
     ///
     /// If the link is already up, the session is told so at once: it
     /// must never have to infer the connection from the first byte.
@@ -231,7 +231,7 @@ impl LinkThread {
 
     /// Whether this link has nothing left to do.
     ///
-    /// A link thread carries one connection.  Once that connection is
+    /// A link thread serves one connection.  Once that connection is
     /// down and the session that was using it has gone, the thread has
     /// no reason to exist -- and every reason not to: while it lives,
     /// its entry stays in the switch's link table, and the next caller
@@ -418,7 +418,7 @@ impl LinkThread {
             self.last_data = Some(Instant::now());
             slot.send(session::Received::Data { pid, data });
             // The drain may have cleared the busy condition, in which
-            // case these effects carry the RR that says so.
+            // case these effects hold the RR that says so.
             self.process_effects(effects);
         }
     }
@@ -1419,7 +1419,7 @@ mod tests {
     // A link and its session
     //
     // These say what a link owes the session using it: deliver what
-    // arrives, carry what it is given, and tell the peer to wait when
+    // arrives, deliver what it is given, and tell the peer to wait when
     // the session stops reading rather than buffering without bound.
     // -----------------------------------------------------------------
 
@@ -1455,7 +1455,7 @@ mod tests {
         (lt, frame_tx, port_rx, session)
     }
 
-    /// An I-frame from N7LEM carrying `info` as sequence `ns`.
+    /// An I-frame from N7LEM with `info` as sequence `ns`.
     fn i_frame(ns: u8, info: &[u8]) -> Frame {
         Frame::command_i(
             test_id("NJ7P"),

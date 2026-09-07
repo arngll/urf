@@ -1014,7 +1014,7 @@ that reuses the shifted-ASCII character decoding from `WireId` but
 ignores extension bit semantics.  Do NOT reuse `WireId::try_from`
 directly — it interprets the extension bit as a chain marker.
 
-Transport header bytes 2-3 are repurposed in connect-ack: they carry
+Transport header bytes 2-3 are repurposed in connect-ack: they hold
 the remote circuit index/ID instead of sequence numbers.  The choke
 flag (bit 7 of opcode byte) means "connection refused" in connect-ack
 but "stop sending" in information/info-ack.  These dual meanings must

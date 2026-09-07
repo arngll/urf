@@ -942,7 +942,7 @@ proptest! {
         }
     }
 
-    /// I-frame piggybacked N(R): peer I-frame carries ack for our sends.
+    /// I-frame piggybacked N(R): peer I-frame holds the ack for our sends.
     #[test]
     fn iframe_piggybacked_nr(
         send_count in 1u8..5,

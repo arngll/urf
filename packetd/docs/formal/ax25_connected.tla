@@ -19,7 +19,7 @@
 \* link_state tracks Connected vs TimerRecovery.  TimerRecovery
 \* models T1 retries, final response recovery, and give-up.
 \*
-\* I-frames carry piggybacked N(R) that acknowledges peer frames.
+\* I-frames hold a piggybacked N(R) that acknowledges peer frames.
 \* PushRR stands for every RR the code sends on its own account,
 \* the T2 acknowledgment of what SessionConsumes delivered included;
 \* T2 itself is not modelled, since an RR may be pushed at any time.
@@ -171,7 +171,7 @@ RecvWindowFull == RecvWindowExtent = window_size
 RecvWindowEmpty == recv_high = vr
 
 \* Insert I-frame into receive window (shared by Connected and TimerRecovery).
-\* pid \in PidTypes: the PID carried by this I-frame.
+\* pid \in PidTypes: the PID of this I-frame.
 InsertIFrame(ns, pid) ==
     LET distance == ModSub(ns, vr) IN
     \* In-window, not full, slot empty.

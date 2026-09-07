@@ -917,7 +917,7 @@ impl Connected {
 
         // Insert into the window.
         let old_high = w.rx.high();
-        // I-frames always carry a PID; default to NoLayer3 defensively.
+        // I-frames always have a PID; default to NoLayer3 defensively.
         let pid = frame.pid.unwrap_or(super::Pid::NoLayer3);
         if !w.rx.insert(ns, pid, frame.info.clone()) {
             // Duplicate — slot already occupied.
@@ -1249,7 +1249,7 @@ pub enum TimerRecoveryT1Result {
 
 /// Per-link context threaded through transition methods.
 ///
-/// Carries identity and negotiated parameters, separate from protocol
+/// Holds identity and negotiated parameters, separate from protocol
 /// state.  Connection-establishing transitions (accept_connection,
 /// on_ua, on_sabm_while_connected) update `params` to reflect the
 /// negotiated mode — this is intentional mutation via `&mut self`.
@@ -4245,7 +4245,7 @@ mod tests {
         );
         let mut cs = CompressSession::new(true, 8192);
 
-        // Each frame carries a large payload to exceed MAX_ACCUMULATE
+        // Each frame has a large payload to exceed MAX_ACCUMULATE
         // (65536 bytes) in fewer frames.
         let big_payload = vec![0xAA; 4096];
         // 17 frames x 4096 = 69632 > 65536

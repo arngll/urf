@@ -293,7 +293,7 @@ pub enum UnnumberedKind {
 /// - `U` — Unnumbered frame (bits 0–1 = 11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlField {
-    /// Information frame: carries sequence numbers and a poll bit.
+    /// Information frame: has sequence numbers and a poll bit.
     /// I-frames are always commands, so the P/F bit is always Poll.
     I {
         /// Send sequence number N(S).
@@ -580,7 +580,7 @@ impl ControlField {
 // Pid
 // ---------------------------------------------------------------------------
 
-/// Protocol-identifier octet carried in I and UI frames (AX.25 spec figure 3.2).
+/// Protocol-identifier octet of I and UI frames (AX.25 spec figure 3.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pid {
     /// ISO 8208 / CCITT X.25 PLP (0x01).
@@ -613,7 +613,7 @@ pub enum Pid {
     CompressedFinal,
     /// Intermediate compressed fragment (0xF2).
     CompressedMore,
-    /// Escape — next byte carries further layer-3 info (0xFF).
+    /// Escape — the next byte holds further layer-3 info (0xFF).
     Escape,
     /// An unrecognised PID value.
     Other(u8),
@@ -759,7 +759,7 @@ pub enum CommandResponse {
 ///
 /// Destination and source are `WireId` values; zero or more digipeater
 /// entries follow.  The `control` field identifies the frame class (I/S/U),
-/// and I and UI frames carry a `Pid` and optional info payload.
+/// and I and UI frames have a `Pid` and optional info payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
     /// Destination address subfield.

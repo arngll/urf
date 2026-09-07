@@ -16,7 +16,7 @@ use crate::modem;
 const CHANNEL_CAPACITY: usize = 64;
 
 /// Maximum raw frame size accepted from the modem.  Large enough for
-/// a full IP datagram carried via AX.25 segmentation or ARNGLL.
+/// a full IP datagram sent by AX.25 segmentation or ARNGLL.
 /// Frames beyond this are dropped at the system boundary.
 const MAX_RAW_FRAME_SIZE: usize = 65535;
 

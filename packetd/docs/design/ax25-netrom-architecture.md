@@ -120,7 +120,7 @@ config parsing, and the orchestration logic.
 Ports are protocol-agnostic.  The physical layer (timberwolf) tells us
 how a frame was modulated and framed (AFSK1200/HDLC, G3RUH/FX.25,
 IL2P) but not what link-layer protocol the bytes contain.  Just as
-Ethernet doesn't know whether a frame carries IPv4, IPv6, or IPX, a
+Ethernet doesn't know whether a frame holds IPv4, IPv6, or IPX, a
 radio port doesn't know whether it received AX.25 or ARNGLL.
 
 The protocol crate provides a top-level classifier:
@@ -199,7 +199,7 @@ digipeaters as direct fields:
 - **`Modulus`** — `Mod8` or `Mod128`.  Determines sequence number range,
   control field encoding width, and maximum window size.
 - **`Seq`** — sequence number composed with its `Modulus` at construction
-  time.  Carries `value: u8` and `modulus: Modulus`.  Provides `next()`
+  time.  Holds `value: u8` and `modulus: Modulus`.  Provides `next()`
   (wrapping increment), `distance_from()` (modular subtraction), and
   `in_window(va, vs)` (modular range check for N(R) validation).
 - **`Poll`** / **`Final`** — domain enums for the P/F bit.  `Poll`
@@ -234,7 +234,7 @@ transition methods consume the current state and return the next state.
 
 ##### State Types
 
-Each AX.25 state is a separate struct carrying only the data relevant
+Each AX.25 state is a separate struct holding only the data relevant
 to that state:
 
 ```rust
@@ -278,7 +278,7 @@ that `TimerRecovery` delegates to via `Deref` or explicit forwarding.
 
 ##### Shared Context
 
-Negotiated parameters and link identity are carried separately from
+Negotiated parameters and link identity are held separately from
 state, threaded through transition methods by reference:
 
 ```rust
@@ -488,7 +488,7 @@ no frames itself.
 
 ##### XID Parameter Negotiation (`ax25::xid`)
 
-XID frames carry operational parameters in ISO 8885 TLV encoding:
+XID frames hold operational parameters in ISO 8885 TLV encoding:
 FI (0x82) + GI (0x80) + 2-byte group length + PI/PL/PV tuples.
 
 `XidParams` captures the negotiable parameters:
@@ -650,7 +650,7 @@ info field starts with a 2-byte segment header:
 - Byte 2 (first segment only): the original PID of the unsegmented
   data unit
 
-The first segment carries the original PID as its first data byte
+The first segment holds the original PID as its first data byte
 so the reassembler knows which protocol the payload belongs to.
 
 **Architecture — layered above the state machine:**
@@ -690,7 +690,7 @@ Layering order (RX): `take_rx_data` → `SegmentSession` →
 
 **Invariants:**
 - Segment count in header matches actual segment count
-- First segment carries original PID
+- First segment holds original PID
 - Reassembled payload equals original byte-for-byte
 - Partial reassembly never delivered
 - No TLA+ model changes — segments are regular I-frames from the
@@ -843,11 +843,11 @@ information ack (0x06).
 The choke flag (bit 7) has dual meaning: in information/info-ack it
 means "stop sending"; in connect-ack it means "connection refused."
 
-Additional fields per opcode carried in the info payload:
+Additional fields per opcode, in the info payload:
 - Connect request: proposed window size (1 byte), originating user
   callsign (7 bytes), originating node callsign (7 bytes).
 - Connect ack: accepted window size (1 byte).  The transport header's
-  TX-seq and RX-seq bytes carry the responder's circuit index and
+  TX-seq and RX-seq bytes hold the responder's circuit index and
   circuit ID respectively (not sequence numbers).
 
 Types mirror the wire format with `TryFrom<&[u8]>` and `encode()`.
@@ -931,7 +931,7 @@ embedded for RR/RNR.
 
 X.25 facilities negotiated during call setup.  Amateur ROSE uses a
 subset:
-- AX.25 source/destination callsigns (the X.25 call carries AX.25
+- AX.25 source/destination callsigns (the X.25 call names AX.25
   identities in facilities for end-to-end identification)
 - Packet size, window size
 - Optional: DIGI path
@@ -954,7 +954,7 @@ off the wire, in `Listen` or an `Ax25Endpoint`, is parsed into
 `port::Id` at the session boundary, and one outside that range is
 refused as an invalid argument that names it.
 
-Ports are protocol-agnostic — they carry both AX.25 and ARNGLL
+Ports are protocol-agnostic — they have both AX.25 and ARNGLL
 identities.  Any protocol can arrive on any port; the frame classifier
 determines what was received.
 
@@ -1340,10 +1340,10 @@ per-link thread.
 the PID implicit in the type rather than a raw value.  Not yet
 implemented.
 
-Note that `Indication::Data` does not carry it either: the AX.25
+Note that `Indication::Data` does not hold it either: the AX.25
 state machine never produces that variant.  Received data leaves
 through `take_rx_data`, which returns the `Pid` alongside the bytes,
-and `src/session.rs` carries that pair to the session.  Demultiplexing
+and `src/session.rs` delivers that pair to the session.  Demultiplexing
 by protocol is a matter of routing on that `Pid`, and today there is
 one consumer per link to route to.
 
@@ -1359,7 +1359,7 @@ pub enum DataPayload {
 ```
 
 `Indication::Data(DataPayload)` and `Indication::UnitData(DataPayload)`
-carry this.  The link thread routes by variant, not by inspecting a
+hold this.  The link thread routes by variant, not by inspecting a
 raw PID byte.
 
 ### Switch Architecture
@@ -1594,7 +1594,7 @@ session gone and sends DISC.
 ### PID Multiplexing and Head-of-Line Blocking
 
 AX.25 PID is per-frame, not per-link.  A single connected-mode link
-can carry mixed PIDs (e.g., NET/ROM 0xCF and text 0xF0 on the same
+can move mixed PIDs (e.g., NET/ROM 0xCF and text 0xF0 on the same
 connection).  The link thread demuxes each delivered frame by
 `DataPayload` variant to the appropriate consumer.
 

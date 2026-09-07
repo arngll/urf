@@ -442,7 +442,7 @@ mod tests {
         let data = vec![b'N'; 20];
         let segments = ss.segment_outbound(Pid::NetRom, &data, 10).unwrap();
 
-        // First segment carries NetRom PID in byte 1.
+        // First segment has the NetRom PID in byte 1.
         assert_eq!(segments[0].1[1], Pid::NetRom.to_byte());
 
         // Roundtrip preserves PID.

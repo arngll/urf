@@ -3,7 +3,7 @@
 //! Place a call through a node's session interface.
 //!
 //! The counterpart to a station answering one: this dials, then
-//! carries the terminal to whatever answers.  It is what an operator
+//! connects the terminal to whatever answers.  It is what an operator
 //! reaches for to find out whether a node is reachable and what it
 //! says, and what an interop test uses to make a call from a known
 //! starting point.
@@ -28,7 +28,7 @@ struct Args {
     /// The station to call.
     station: String,
 
-    /// The address its frames carry: our own callsign.
+    /// The source address of its frames: our own callsign.
     #[arg(long)]
     from: String,
 
@@ -132,7 +132,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await?;
     }
 
-    // Carry what comes back until the far end stops or we give up.
+    // Deliver what comes back until the far end stops or we give up.
     let deadline = tokio::time::sleep(std::time::Duration::from_secs(args.seconds));
     tokio::pin!(deadline);
     let mut out = std::io::stdout();

@@ -17,7 +17,7 @@
 \*
 \* WindowSize is a variable — XID negotiation can change it.
 \* link_state tracks Connected/TimerRecovery/Disconnected.
-\* I-frames carry piggybacked N(R).
+\* I-frames hold a piggybacked N(R).
 \* Includes adversarial peer actions.
 \*
 \* To check: tlc -deadlock -config ax25_combined.cfg ax25_combined

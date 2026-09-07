@@ -225,8 +225,8 @@ pub(crate) struct SsidByte {
 
 /// The on-wire 7-byte AX.25 address subfield.
 ///
-/// Bytes 0–5 carry the callsign characters, each shifted left 1 bit.
-/// Byte 6 (the SSID byte) carries: bit 7 (C/H), reserved bits (5–6),
+/// Bytes 0–5 hold the callsign characters, each shifted left 1 bit.
+/// Byte 6 (the SSID byte) holds: bit 7 (C/H), reserved bits (5–6),
 /// SSID (1–4), and the extension bit (0) returned separately.
 ///
 /// Bit 7 has dual meaning depending on position in the address chain:

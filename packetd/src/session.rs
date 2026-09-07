@@ -222,7 +222,7 @@ impl Writer {
     ///
     /// Blocks while the link is not ready for it -- that wait is the
     /// backpressure a writer should feel, and swallowing it would mean
-    /// accepting data the radio cannot carry.  Call it off the async
+    /// accepting data the radio cannot send.  Call it off the async
     /// runtime.
     pub(crate) fn send(&self, pid: Pid, data: Bytes) -> Result<(), Gone> {
         self.0.send(Request::Data { pid, data }).map_err(|_| Gone)

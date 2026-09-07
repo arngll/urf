@@ -50,7 +50,7 @@ struct Args {
     #[arg(long, default_value = "127.0.0.1:50051")]
     listen: std::net::SocketAddr,
 
-    /// Channels to carry.  Every station naming the same channel
+    /// Channels to serve.  Every station naming the same channel
     /// hears every other.
     #[arg(long = "channel", default_values_t = [String::from("2m")])]
     channels: Vec<String>,
@@ -76,7 +76,7 @@ impl Modem for Ether {
         &self,
         _: Request<modem::ReceiveRequest>,
     ) -> Result<Response<Self::ReceiveFramesStream>, Status> {
-        // One stream carries every channel, as the real modem does;
+        // One stream delivers every channel, as the real modem does;
         // each frame says which channel it came off.
         let mut receivers: Vec<_> = self
             .channels
@@ -127,7 +127,7 @@ impl Modem for Ether {
         tracing::debug!(
             channel = %request.channel,
             bytes = frame.payload.len(),
-            "carrying a frame"
+            "delivering a frame"
         );
         // No listeners is not an error: transmitting into an empty
         // channel is what a station does most of the time.
@@ -223,7 +223,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(
         listen = %args.listen,
         channels = ?args.channels,
-        "carrying frames"
+        "delivering frames"
     );
     tonic::transport::Server::builder()
         .add_service(ModemServer::new(Ether { channels }))

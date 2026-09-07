@@ -373,7 +373,7 @@ fn from_engine(received: Received) -> FromEngine {
 }
 
 // ---------------------------------------------------------------------------
-// Carrying a circuit
+// Serving a circuit
 // ---------------------------------------------------------------------------
 
 /// Pump a client's request stream into the link until either ends.
@@ -499,7 +499,7 @@ impl Sessions for Service {
             }
             other => {
                 return Err(Status::unimplemented(format!(
-                    "this engine carries AX.25 only; {} is not wired yet",
+                    "this engine speaks AX.25 only; {} is not wired yet",
                     protocol_name(&other)
                 )));
             }
@@ -664,7 +664,7 @@ impl Sessions for Service {
             Some(usession::endpoint::Endpoint::Ax25(ax25)) => ax25,
             Some(other) => {
                 return Err(Status::unimplemented(format!(
-                    "this engine carries AX.25 only; {} is not wired yet",
+                    "this engine speaks AX.25 only; {} is not wired yet",
                     endpoint_name(&other)
                 )));
             }
@@ -813,7 +813,7 @@ impl Sessions for Service {
         }))
     }
 
-    // The rest of the interface is declared but not carried yet.  An
+    // The rest of the interface is declared but not served yet.  An
     // honest Unimplemented is worth more to the caller than an empty
     // reply that reads as "nothing heard" or "no routes".
 
