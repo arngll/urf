@@ -1435,8 +1435,8 @@ each INP3 neighbour what changed, by the thresholds in `rifs_for`;
 a neighbour lost has its routes told negative at once and forgotten.
 A RIF off a link, an I-frame starting 0xFF, teaches the table
 (`heard_rif`).  `Routes` reports an INP3 route at `inp3_quality`
-with obsolescence 0; hops and time wait on a proto change of the
-owner's.  A circuit placed by an INP3 route is reported with protocol
+with its hops and round-trip time, and a NET/ROM route with its
+obsolescence count (`router::Word`).  A circuit placed by an INP3 route is reported with protocol
 INP3 at both ends (`Routing::Inp3` from the router, `by_inp3` in the
 offer); an INP3 endpoint is the same circuit, whose word the route
 is the router says.  `call --protocol inp3` places one.  INP3 is

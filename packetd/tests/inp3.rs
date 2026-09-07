@@ -186,6 +186,11 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
                     a.quality < b.quality,
                     "two hops are worth less than one: {a:?} vs {b:?}"
                 );
+                assert_eq!((a.hops, b.hops), (Some(2), Some(1)));
+                assert!(
+                    a.rtt_ms > b.rtt_ms && b.rtt_ms > Some(0),
+                    "two hops take longer than one: {a:?} vs {b:?}"
+                );
                 break;
             }
             assert!(

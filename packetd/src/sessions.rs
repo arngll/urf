@@ -1331,15 +1331,25 @@ impl Sessions for Service {
             destinations: table
                 .destinations
                 .into_iter()
-                .map(|d| usession::Destination {
-                    station: Some(wire_station(&d.station)),
-                    alias: Some(usession::Alias {
-                        alias: d.alias.to_string(),
-                    }),
-                    neighbour: Some(wire_station(&d.neighbour)),
-                    quality: u32::from(d.quality.get()),
-                    obsolescence: u32::from(d.obsolescence),
-                    port: u32::from(d.port.get()),
+                .map(|d| {
+                    let (obsolescence, hops, rtt_ms) = match d.word {
+                        router::Word::Netrom { obsolescence } => (obsolescence, None, None),
+                        router::Word::Inp3 { hops, time } => {
+                            (0, Some(u32::from(hops)), Some(u32::from(time.ticks()) * 10))
+                        }
+                    };
+                    usession::Destination {
+                        station: Some(wire_station(&d.station)),
+                        alias: Some(usession::Alias {
+                            alias: d.alias.to_string(),
+                        }),
+                        neighbour: Some(wire_station(&d.neighbour)),
+                        quality: u32::from(d.quality.get()),
+                        obsolescence: u32::from(obsolescence),
+                        port: u32::from(d.port.get()),
+                        hops,
+                        rtt_ms,
+                    }
                 })
                 .collect(),
             neighbours: table

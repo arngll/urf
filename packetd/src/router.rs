@@ -153,7 +153,16 @@ pub(crate) struct Destination {
     pub(crate) neighbour: station::Id,
     pub(crate) port: port::Id,
     pub(crate) quality: Quality,
-    pub(crate) obsolescence: u8,
+    /// Whose word the route is, and what that protocol says of it.
+    pub(crate) word: Word,
+}
+
+/// What a route's protocol says of it: NET/ROM counts down to
+/// forgetting it, INP3 measures it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Word {
+    Netrom { obsolescence: u8 },
+    Inp3 { hops: u8, time: TargetTime },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -897,8 +906,7 @@ impl Router {
                 .destinations()
                 .flat_map(|d| {
                     // An INP3 route is reported at the quality it is
-                    // worth, with no obsolescence: the interface has
-                    // no word for hops and time yet.
+                    // worth, and by its hops and time.
                     let inp3 = d.inp3_routes().iter().filter_map(move |r| {
                         Some(Destination {
                             station: d.id,
@@ -906,7 +914,10 @@ impl Router {
                             neighbour: r.via.id,
                             port: r.via.port,
                             quality: inp3_quality(r.time, r.hops)?,
-                            obsolescence: 0,
+                            word: Word::Inp3 {
+                                hops: r.hops,
+                                time: r.time,
+                            },
                         })
                     });
                     let netrom = d.routes().iter().map(move |r| Destination {
@@ -915,7 +926,9 @@ impl Router {
                         neighbour: r.via.id,
                         port: r.via.port,
                         quality: r.quality,
-                        obsolescence: r.obsolescence,
+                        word: Word::Netrom {
+                            obsolescence: r.obsolescence,
+                        },
                     });
                     inp3.chain(netrom)
                 })
