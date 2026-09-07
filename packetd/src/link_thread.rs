@@ -830,6 +830,18 @@ mod tests {
         crossbeam_channel::Receiver<Bytes>,
         crossbeam_channel::Receiver<switch::Command>,
     ) {
+        test_link_thread_speaking(test_link_params())
+    }
+
+    /// A link thread whose link starts from `params`.
+    fn test_link_thread_speaking(
+        params: LinkParams,
+    ) -> (
+        LinkThread,
+        crossbeam_channel::Sender<Frame>,
+        crossbeam_channel::Receiver<Bytes>,
+        crossbeam_channel::Receiver<switch::Command>,
+    ) {
         let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
         let mut ports = BTreeMap::new();
@@ -838,14 +850,7 @@ mod tests {
         let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
         let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
 
-        let lt = LinkThread::new(
-            key,
-            port::num(1),
-            "vhf".into(),
-            frame_rx,
-            test_link_params(),
-            switch,
-        );
+        let lt = LinkThread::new(key, port::num(1), "vhf".into(), frame_rx, params, switch);
         (lt, frame_tx, port_rx, mgmt_rx)
     }
 
@@ -1594,6 +1599,54 @@ mod tests {
         );
         lt.call();
         assert!(!lt.finished(), "nor one that is calling out");
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.7: a v2.0-only link takes a SABME and switches modulus under the session"]
+    fn a_peer_asking_for_v22_on_a_v20_only_link_ends_it_and_the_session_hears() {
+        let params = LinkParams {
+            version_override: VersionOverride::ForceV20,
+            ..test_link_params()
+        };
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
+        let (attachment, mut session) = session::attach();
+        lt.attach(attachment);
+        frame_tx.send(sabm_frame()).unwrap();
+        assert!(lt.process_one());
+        port_rx.try_recv().expect("UA for the SABM");
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+
+        // The peer resets the link asking for v2.2.  This link cannot
+        // give it that, so it says so and comes down, and the session
+        // is told rather than left on a link that no longer exists.
+        frame_tx
+            .send(Frame::command_u(
+                test_id("NJ7P"),
+                test_id("N7LEM"),
+                UnnumberedKind::Sabme,
+                Poll::Poll,
+            ))
+            .unwrap();
+        assert!(lt.process_one());
+        let raw = port_rx.try_recv().expect("a DM refusing the SABME");
+        let reply = Frame::parse(&raw).expect("valid AX.25 frame");
+        assert_eq!(
+            reply.control(),
+            &protocol::ax25::frame::ControlField::U {
+                kind: UnnumberedKind::Dm,
+                poll_final: protocol::ax25::frame::PollFinal::Final(
+                    protocol::ax25::frame::Final::Final
+                ),
+            }
+        );
+        assert_eq!(
+            session.try_recv(),
+            Some(Received::Closed(Closed::LinkFailure))
+        );
+        assert!(
+            lt.finished(),
+            "the link is down and the session has been told"
+        );
     }
 
     #[test]

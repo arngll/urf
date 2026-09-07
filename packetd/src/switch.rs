@@ -1548,6 +1548,44 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "ukza-7fy.9.7: the call is offered and a link built before the version rule is applied"]
+    fn a_caller_asking_for_v22_of_a_v20_only_station_is_refused_before_anyone_is_offered_it() {
+        let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        let (_listener, calls) = handle
+            .listeners()
+            .register(Some(test_id("NJ7P")), vec![], 4);
+
+        // No override for N7LEM, so this station speaks v2.0 to it.
+        let sabme = Frame::command_u(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            UnnumberedKind::Sabme,
+            protocol::ax25::Poll::Poll,
+        );
+        handle.route_frame(VHF, &sabme.encode());
+
+        // The caller's own DM handling falls back to SABM.  Nothing
+        // else may happen: no listener hears of a call that was never
+        // going to be connected, and no link thread is built for it.
+        let raw = port_rx.try_recv().expect("a DM refusing the SABME");
+        let reply = Frame::parse(&raw).expect("valid AX.25 frame");
+        assert_eq!(
+            reply.control(),
+            &ControlField::U {
+                kind: UnnumberedKind::Dm,
+                poll_final: protocol::ax25::frame::PollFinal::Final(Final::Final),
+            }
+        );
+        assert!(port_rx.try_recv().is_err(), "and nothing else");
+        assert_eq!(handle.link_count(), 0, "a refused call builds no link");
+        assert!(mgmt_rx.try_recv().is_err(), "and asks for no link thread");
+        assert!(
+            calls.try_recv().is_err(),
+            "the listener is not offered a call that has been refused"
+        );
+    }
+
+    #[test]
     fn a_frame_for_a_link_that_does_not_exist_builds_nothing() {
         let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
         let (_listener, _calls) = handle

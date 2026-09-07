@@ -790,6 +790,96 @@ mod tests {
         inbound_command(UnnumberedKind::Sabme)
     }
 
+    /// The DM that refuses a SABME: a response to the peer, F echoing P.
+    fn dm_refusing() -> Frame {
+        Frame::response_u(remote_id(), local_id(), UnnumberedKind::Dm, Final::Final)
+    }
+
+    /// A context for a link that speaks v2.0 only.
+    fn v20_only_ctx() -> LinkContext {
+        test_ctx().with_version_override(VersionOverride::ForceV20)
+    }
+
+    /// Drive a v2.0-only link from Disconnected to Connected: SABM, UA.
+    fn connected_v20_link(ctx: &mut LinkContext) -> (Link, Windows) {
+        let mut w = stub_windows();
+        let link = Link::Disconnected(Disconnected);
+        let (link, _) = link.handle(ctx, Event::ConnectRequest, &mut w);
+        let (link, effects) = link.handle(ctx, Event::FrameReceived(ua_response()), &mut w);
+        assert!(matches!(link, Link::Connected(_)));
+        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
+        (link, w)
+    }
+
+    // --- A SABME the link will not take ---
+
+    #[test]
+    #[ignore = "ukza-7fy.9.7: the refusal is not reported to the daemon"]
+    fn a_v20_only_link_refuses_a_sabme_while_disconnected_and_says_so() {
+        let mut ctx = v20_only_ctx();
+        let mut w = stub_windows();
+        let link = Link::Disconnected(Disconnected);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabme_command()), &mut w);
+        assert!(matches!(link, Link::Disconnected(_)));
+        assert_eq!(effects.transmit, Transmit::Send(dm_refusing()));
+        assert_eq!(effects.timers, Timers::None);
+        assert_ne!(
+            effects.indication, None,
+            "the daemon must hear that the call was refused"
+        );
+        assert_eq!(
+            ctx.params.modulus,
+            Modulus::Mod8,
+            "and nothing was renegotiated"
+        );
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.7: a connected v2.0-only link still takes a SABME"]
+    fn a_v20_only_link_refuses_a_sabme_while_connected_and_comes_down() {
+        let mut ctx = v20_only_ctx();
+        let (link, mut w) = connected_v20_link(&mut ctx);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabme_command()), &mut w);
+        assert!(
+            matches!(link, Link::Disconnected(_)),
+            "a reset to a version we cannot speak ends the link"
+        );
+        assert_eq!(effects.transmit, Transmit::Send(dm_refusing()));
+        assert_eq!(
+            effects.timers,
+            Timers::Two(
+                TimerControl::Stop(TimerId::T1),
+                TimerControl::Stop(TimerId::T3)
+            )
+        );
+        assert_ne!(
+            effects.indication, None,
+            "the daemon must hear that the link was refused a reset"
+        );
+        assert_eq!(ctx.params.modulus, Modulus::Mod8);
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.7: a recovering v2.0-only link ignores a SABME"]
+    fn a_v20_only_link_refuses_a_sabme_while_recovering_and_comes_down() {
+        let mut ctx = v20_only_ctx();
+        let (link, mut w) = connected_v20_link(&mut ctx);
+        let (link, _) = link.handle(&mut ctx, Event::T3Expired, &mut w);
+        assert!(matches!(link, Link::TimerRecovery(_)));
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabme_command()), &mut w);
+        assert!(matches!(link, Link::Disconnected(_)));
+        assert_eq!(effects.transmit, Transmit::Send(dm_refusing()));
+        assert_eq!(
+            effects.timers,
+            Timers::Two(
+                TimerControl::Stop(TimerId::T1),
+                TimerControl::Stop(TimerId::T3)
+            )
+        );
+        assert_ne!(effects.indication, None);
+        assert_eq!(ctx.params.modulus, Modulus::Mod8);
+    }
+
     fn dm_response() -> Frame {
         inbound_response(UnnumberedKind::Dm, Final::Final)
     }
