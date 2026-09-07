@@ -164,6 +164,11 @@ impl Attachment {
     /// stopped reading nor goes missing behind what it has not read.
     /// A session that has already gone hears nothing, and there is
     /// nobody left to mind.
+    /// Whether the session has gone: nothing sent up would be read.
+    pub(crate) fn gone(&self) -> bool {
+        self.up.is_closed()
+    }
+
     pub(crate) fn send_closed(self, why: Closed) {
         self.closed.send(Received::Closed(why));
     }

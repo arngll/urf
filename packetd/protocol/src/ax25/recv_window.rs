@@ -94,6 +94,13 @@ impl ReceiveWindow {
         self.high.distance_from(self.low) as usize == self.buf.len()
     }
 
+    /// The PID of the frame at the head, if the head is occupied:
+    /// what `take_next` would hand out, so a caller can decide
+    /// whether to take it.
+    pub(crate) fn peek_pid(&self) -> Option<super::frame::Pid> {
+        self.buf[self.head].as_ref().map(|(pid, _)| *pid)
+    }
+
     /// The current low sequence (== V(R)).
     pub(crate) fn low(&self) -> Seq {
         self.low

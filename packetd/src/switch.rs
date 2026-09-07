@@ -64,6 +64,26 @@ impl Identity {
     }
 }
 
+/// A frame delivered off a link to a consumer that is not the text
+/// session: NET/ROM or ROSE, which have their own flow control and
+/// are never waited on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Tapped {
+    pub(crate) key: LinkKey,
+    pub(crate) port: port::Id,
+    pub(crate) data: Bytes,
+}
+
+/// Where each PID that is not text goes, if anywhere yet.
+///
+/// Set once at startup; every link is given a copy when it is built.
+/// A PID with no tap is dropped and counted.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Taps {
+    pub(crate) netrom: Option<Sender<Tapped>>,
+    pub(crate) rose: Option<Sender<Tapped>>,
+}
+
 /// Why a call was not placed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CallRefused {
@@ -182,6 +202,7 @@ pub(crate) struct Handle {
     /// Who answers an incoming call.  A call to a callsign nobody
     /// registered is refused rather than answered.
     listeners: Listeners,
+    taps: Taps,
 }
 
 impl Handle {
@@ -219,7 +240,13 @@ impl Handle {
             mgmt,
             max_links,
             listeners: Listeners::new(),
+            taps: Taps::default(),
         }
+    }
+
+    /// Where a link sends what is not text.
+    pub(crate) fn taps(&self) -> Taps {
+        self.taps.clone()
     }
 
     /// The listener table this switch consults before answering a call.
@@ -665,6 +692,7 @@ impl Handle {
             all_ids: self.all_ids,
             max_links: self.max_links,
             listeners: self.listeners,
+            taps: self.taps,
         };
         (mgmt_handle, self.mgmt)
     }
@@ -681,6 +709,7 @@ struct MgmtHandle {
     all_ids: Arc<Vec<station::Id>>,
     max_links: usize,
     listeners: Listeners,
+    taps: Taps,
 }
 
 impl MgmtHandle {
@@ -712,6 +741,7 @@ impl MgmtHandle {
             mgmt: mgmt.clone(),
             listeners: self.listeners.clone(),
             max_links: self.max_links,
+            taps: self.taps.clone(),
         }
     }
 }

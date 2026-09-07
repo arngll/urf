@@ -1629,8 +1629,16 @@ session gone and sends DISC.
 
 AX.25 PID is per-frame, not per-link.  A single connected-mode link
 can move mixed PIDs (e.g., NET/ROM 0xCF and text 0xF0 on the same
-connection).  The link thread demuxes each delivered frame by
-`DataPayload` variant to the appropriate consumer.
+connection).  The link thread's drain looks at the PID of the frame
+at the head of the receive window before taking it: text (0xF0) is
+taken only when the session has room, so what the session cannot
+take stays in the window and becomes RNR; NET/ROM (0xCF) and ROSE
+(0x01) are taken at once and handed to their taps (`switch::Taps`,
+given to every link when it is built) with a `try_send` that never
+waits, since those protocols have flow control of their own; a PID
+nobody consumes is dropped and counted.  Text put together from
+segments or decompressed while the session had no room waits in one
+slot, and the drain stops there until it does.
 
 The sequence number space is shared across all PIDs on a link.
 A slow consumer on any PID blocks the entire link (RNR is per-link,

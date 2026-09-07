@@ -657,6 +657,12 @@ impl Connected {
         self.flow = self.flow.clear_tx_busy();
     }
 
+    /// The PID of the next deliverable frame, if there is one, so the
+    /// caller can take it only when whoever it is for has room.
+    pub fn next_rx_pid(&self, w: &Windows) -> Option<super::Pid> {
+        w.rx.peek_pid()
+    }
+
     /// Consume the next deliverable frame for the session.
     ///
     /// Returns `Some((pid, data, effects))` if the head slot is occupied.
@@ -1159,6 +1165,11 @@ pub struct TimerRecovery {
 }
 
 impl TimerRecovery {
+    /// The PID of the next deliverable frame, as `Connected` has it.
+    pub fn next_rx_pid(&self, w: &Windows) -> Option<super::Pid> {
+        self.inner.next_rx_pid(w)
+    }
+
     /// Consume the next deliverable frame for the session, as
     /// `Connected::take_rx_data` does: recovery is about the peer
     /// answering, and what it has already sent is the session's.

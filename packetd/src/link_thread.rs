@@ -22,6 +22,13 @@ use protocol::ax25::{Addressed, Modulus, Pid};
 use crate::session;
 use crate::switch::{self, LinkKey, LinkParams};
 
+/// Whether the session can take a message now.
+enum Room {
+    Slot(tokio::sync::mpsc::OwnedPermit<session::Received>),
+    None,
+    Gone,
+}
+
 /// How often to check for channel disconnect when no timers are pending.
 const SHUTDOWN_CHECK: Duration = Duration::from_secs(1);
 
@@ -72,6 +79,12 @@ pub(crate) struct LinkThread {
     segments: SegmentSession,
     /// Compression, when both sides agreed to it at XID.
     compression: CompressSession,
+    /// Where NET/ROM and ROSE frames go; text goes to the session.
+    taps: switch::Taps,
+    /// Text put together from segments or decompressed while the
+    /// session had no room for it.  The drain stops here until it
+    /// does.
+    pending_text: Option<(Pid, Bytes)>,
     /// Set when the state machine hands back the data we just offered
     /// it, which means the transmit window is full or the peer is busy.
     offer_refused: bool,
@@ -105,6 +118,7 @@ impl LinkThread {
             windows,
             ctx,
             frame_rx,
+            taps: switch.taps(),
             switch,
             timers: BTreeMap::new(),
             timer_seq: 0,
@@ -117,6 +131,7 @@ impl LinkThread {
             segments: SegmentSession::new(),
             compression: CompressSession::disabled(),
             offer_refused: false,
+            pending_text: None,
         }
     }
 
@@ -409,26 +424,50 @@ impl LinkThread {
         }
     }
 
-    /// Move what the peer sent up to the session.
+    /// Move what the peer sent to whoever it is for.
     ///
-    /// Only while the session has room for it.  What is left behind
-    /// stays in the receive window, which is what fills it, sets
-    /// `own_busy`, and puts RNR on the wire -- the peer stops talking
-    /// because the application stopped listening, which is the whole
-    /// point of the flow control AX.25 already has.
+    /// Text goes to the session, and only while the session has room
+    /// for it: what is left behind stays in the receive window, which
+    /// is what fills it, sets `own_busy`, and puts RNR on the wire --
+    /// the peer stops talking because the application stopped
+    /// listening, which is the whole point of the flow control AX.25
+    /// already has.  NET/ROM and ROSE go to their taps, which are
+    /// never waited on: those protocols have flow control of their
+    /// own, and a full tap loses a frame rather than stopping the
+    /// link.  A PID nobody consumes is dropped and counted.
     fn drain_to_session(&mut self) {
+        // A session that has gone is noticed here whatever the window
+        // holds: the link comes down after it.
+        if self.session.as_ref().is_some_and(session::Attachment::gone) {
+            self.session_gone();
+            return;
+        }
         loop {
-            let slot = match &self.session {
-                Some(attached) => attached.room(),
-                None => return,
-            };
-            let slot = match slot {
-                Ok(Some(slot)) => slot,
-                Ok(None) => return,
-                Err(session::Gone) => {
-                    self.session_gone();
-                    return;
+            if let Some((pid, data)) = self.pending_text.take() {
+                match self.text_room() {
+                    Room::Slot(slot) => self.deliver(slot, pid, data),
+                    Room::None => {
+                        self.pending_text = Some((pid, data));
+                        return;
+                    }
+                    Room::Gone => return,
                 }
+            }
+            let head = match self.link {
+                Link::Connected(ref connected) => connected.next_rx_pid(&self.windows),
+                Link::TimerRecovery(ref recovering) => recovering.next_rx_pid(&self.windows),
+                _ => return,
+            };
+            let Some(head) = head else {
+                return;
+            };
+            // Text is taken only when the session has room for it.
+            let slot = match head {
+                Pid::NoLayer3 => match self.text_room() {
+                    Room::Slot(slot) => Some(slot),
+                    Room::None | Room::Gone => return,
+                },
+                _ => None,
             };
             let taken = match self.link {
                 Link::Connected(ref mut connected) => {
@@ -477,12 +516,88 @@ impl LinkThread {
                     continue;
                 }
             };
-            trace!(
+            match pid {
+                Pid::NoLayer3 => match slot {
+                    Some(slot) => self.deliver(slot, pid, data),
+                    // Put together from what was not text on the wire:
+                    // the room is asked for now.
+                    None => match self.text_room() {
+                        Room::Slot(slot) => self.deliver(slot, pid, data),
+                        Room::None => {
+                            self.pending_text = Some((pid, data));
+                            return;
+                        }
+                        Room::Gone => return,
+                    },
+                },
+                Pid::NetRom => self.tap(&self.taps.netrom, "netrom", data),
+                Pid::X25Plp => self.tap(&self.taps.rose, "rose", data),
+                other => {
+                    crate::metrics::record_frame_dropped("no_consumer");
+                    debug!(
+                        port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                        pid = ?other, len = data.len(), "no consumer for this PID"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A slot in the session's channel, if the session has room.
+    fn text_room(&mut self) -> Room {
+        let Some(attached) = &self.session else {
+            return Room::Gone;
+        };
+        match attached.room() {
+            Ok(Some(slot)) => Room::Slot(slot),
+            Ok(None) => Room::None,
+            Err(session::Gone) => {
+                self.session_gone();
+                Room::Gone
+            }
+        }
+    }
+
+    fn deliver(
+        &mut self,
+        slot: tokio::sync::mpsc::OwnedPermit<session::Received>,
+        pid: Pid,
+        data: Bytes,
+    ) {
+        trace!(
+            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            ?pid, len = data.len(), "delivering to session"
+        );
+        self.last_data = Some(Instant::now());
+        slot.send(session::Received::Data { pid, data });
+    }
+
+    /// Hand a frame to a tap without waiting on it.
+    fn tap(
+        &self,
+        tap: &Option<crossbeam_channel::Sender<switch::Tapped>>,
+        name: &str,
+        data: Bytes,
+    ) {
+        let Some(tap) = tap else {
+            crate::metrics::record_frame_dropped("no_tap");
+            debug!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                ?pid, len = data.len(), "delivering to session"
+                tap = name, len = data.len(), "no tap for this PID yet"
             );
-            self.last_data = Some(Instant::now());
-            slot.send(session::Received::Data { pid, data });
+            return;
+        };
+        let tapped = switch::Tapped {
+            key: self.key,
+            port: self.port_id,
+            data,
+        };
+        if tap.try_send(tapped).is_err() {
+            crate::metrics::record_frame_dropped("tap_full");
+            warn!(
+                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                tap = name, "tap full or gone; frame lost"
+            );
         }
     }
 
@@ -1995,6 +2110,65 @@ mod tests {
                 data
             })
         );
+        assert_eq!(session.try_recv(), None);
+    }
+
+    /// An I-frame from N7LEM with `pid` and `info` as sequence `ns`.
+    fn i_frame_with(ns: u8, pid: Pid, info: &[u8]) -> Frame {
+        Frame::command_i(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            Seq::new(ns, Modulus::Mod8).unwrap(),
+            Seq::zero(Modulus::Mod8),
+            Poll::NoPoll,
+            pid,
+            info,
+        )
+    }
+
+    #[test]
+    fn a_netrom_frame_reaches_its_tap_while_text_waits_for_the_session() {
+        let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+        let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
+        lt.taps.netrom = Some(netrom_tx);
+
+        // The session stops reading with its channel full of text.
+        for n in 0..UP_CAPACITY {
+            frame_tx.send(i_frame((n % 8) as u8, b"x")).unwrap();
+            assert!(lt.process_one());
+        }
+        assert_eq!(session.try_recv(), data_x());
+        assert_eq!(session.try_recv(), data_x());
+        // Read two, so the channel has room for two more text frames.
+
+        // A NET/ROM frame arrives.  It is not the session's: it goes
+        // to its tap at once, and nothing about the session stops it.
+        frame_tx
+            .send(i_frame_with(0, Pid::NetRom, b"nodes"))
+            .unwrap();
+        assert!(lt.process_one());
+        assert_eq!(
+            netrom_rx.try_recv(),
+            Ok(switch::Tapped {
+                key: (test_id("N7LEM"), test_id("NJ7P")),
+                port: port::num(1),
+                data: Bytes::from_static(b"nodes"),
+            })
+        );
+
+        // Text follows: two fit the room the session made, four fill
+        // the window, and the frame the window cannot hold draws RNR
+        // with N(R) where delivery stopped.
+        for n in 1..=(3 + WINDOW) as u8 {
+            frame_tx.send(i_frame(n, b"x")).unwrap();
+            assert!(lt.process_one());
+        }
+        assert_eq!(controls(&port_rx), vec![rnr(3)]);
+        assert!(netrom_rx.try_recv().is_err(), "text is not the tap's");
+        for _ in 0..UP_CAPACITY {
+            assert_eq!(session.try_recv(), data_x());
+        }
         assert_eq!(session.try_recv(), None);
     }
 
