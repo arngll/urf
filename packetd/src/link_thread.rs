@@ -4,18 +4,20 @@
 //! The thread receives frames from the switch dispatcher and
 //! drives the link state machine, timer store, and transmit path.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use tracing::{debug, info, trace, warn};
 
 use bytes::Bytes;
+use protocol::ax25::compress::{CompressSession, DecompressResult};
 use protocol::ax25::link::{Event, Link};
+use protocol::ax25::segment::{ReassembleResult, SegmentSession};
 use protocol::ax25::state::{
     Disconnected, Effects, ErrorCode, Indication, LinkContext, TimerControl, TimerId, Timers,
     Transmit, Windows,
 };
-use protocol::ax25::{Addressed, Pid};
+use protocol::ax25::{Addressed, Modulus, Pid};
 
 use crate::session;
 use crate::switch::{self, LinkKey, LinkParams};
@@ -60,12 +62,16 @@ pub(crate) struct LinkThread {
     dcd_since: Option<Instant>,
     /// The session using this link, once one is attached.
     session: Option<session::Attachment>,
-    /// Data the session gave us that the transmit window would not
-    /// take yet.  Held, not dropped: the session was told it was
-    /// accepted.  One at most: while it is held, the link takes no
-    /// more from the session, so the session's channel fills and the
-    /// writer waits.
-    held: Option<(Pid, Bytes)>,
+    /// What the session wrote, compressed and segmented as the link
+    /// agreed, waiting for the transmit window: the window takes one
+    /// piece at a time and refuses the rest until the peer
+    /// acknowledges.  The session was told we have it.
+    held: VecDeque<(Pid, Bytes)>,
+    /// Reassembly of PID 0x08 segments from the peer, and the
+    /// segmenting of what the session writes.
+    segments: SegmentSession,
+    /// Compression, when both sides agreed to it at XID.
+    compression: CompressSession,
     /// Set when the state machine hands back the data we just offered
     /// it, which means the transmit window is full or the peer is busy.
     offer_refused: bool,
@@ -107,7 +113,9 @@ impl LinkThread {
             dcd_active: false,
             dcd_since: None,
             session: None,
-            held: None,
+            held: VecDeque::new(),
+            segments: SegmentSession::new(),
+            compression: CompressSession::disabled(),
             offer_refused: false,
         }
     }
@@ -141,7 +149,7 @@ impl LinkThread {
     /// not taken yet.
     #[cfg(test)]
     pub(crate) fn held_for_transmit(&self) -> usize {
-        usize::from(self.held.is_some())
+        self.held.len()
     }
 
     /// The port this link is associated with.
@@ -183,8 +191,8 @@ impl LinkThread {
             // holds a frame the window refused: the next request stays
             // in the session's channel until the peer acknowledges.
             let frame_rx = self.frame_rx.clone();
-            let session_rx = match (&self.session, &self.held) {
-                (Some(attached), None) => attached.requests().clone(),
+            let session_rx = match &self.session {
+                Some(attached) if self.held.is_empty() => attached.requests().clone(),
                 _ => crossbeam_channel::never(),
             };
             crossbeam_channel::select! {
@@ -330,7 +338,7 @@ impl LinkThread {
         loop {
             self.drain_to_session();
             self.offer_held();
-            if self.held.is_some() {
+            if !self.held.is_empty() {
                 return;
             }
             match rx.try_recv() {
@@ -345,8 +353,28 @@ impl LinkThread {
         match request {
             session::Request::Data { pid, data } => {
                 // Accepted here and answered for later: the session is
-                // entitled to assume we keep what we take.
-                self.held = Some((pid, data));
+                // entitled to assume we keep what we take.  Compressed
+                // if agreed, then cut to the I-field: segments at v2.2,
+                // plain pieces at v2.0, which has no segmenter.
+                let (pid, data) = if self.ctx.compression() {
+                    self.compression.compress_outbound(&data)
+                } else {
+                    (pid, data)
+                };
+                let max = self.ctx.max_info_len();
+                match self.ctx.modulus() {
+                    Modulus::Mod128 => match self.segments.segment_outbound(pid, &data, max) {
+                        Ok(pieces) => self.held.extend(pieces),
+                        Err(e) => warn!(
+                            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                            error = %e, len = data.len(), "a write the segmenter cannot cut is dropped"
+                        ),
+                    },
+                    Modulus::Mod8 => self.held.extend(
+                        data.chunks(usize::from(max))
+                            .map(|piece| (pid, Bytes::copy_from_slice(piece))),
+                    ),
+                }
             }
             session::Request::Disconnect => {
                 debug!(
@@ -358,27 +386,25 @@ impl LinkThread {
         }
     }
 
-    /// Offer the held data to the transmit window.
+    /// Offer what is held to the transmit window, piece by piece.
     ///
     /// The state machine hands data back when its window is full or
-    /// the peer is busy.  What comes back stays held and is offered
-    /// again when the window next opens, because the session was told
-    /// we had it.
+    /// the peer is busy.  What comes back stays held, at the front,
+    /// and is offered again when the window next opens, because the
+    /// session was told we had it.
     fn offer_held(&mut self) {
-        let Some((pid, data)) = self.held.take() else {
-            return;
-        };
         if !matches!(self.link, Link::Connected(_)) {
-            self.held = Some((pid, data));
             return;
         }
-        self.offer_refused = false;
-        // The clone shares the buffer.  A refusal hands the bytes back
-        // without their PID, so the pair is kept here instead.
-        self.handle_event(Event::DataRequest(pid, data.clone()));
-        if self.offer_refused {
-            self.held = Some((pid, data));
-        } else {
+        while let Some((pid, data)) = self.held.pop_front() {
+            self.offer_refused = false;
+            // The clone shares the buffer.  A refusal hands the bytes
+            // back without their PID, so the pair is kept here instead.
+            self.handle_event(Event::DataRequest(pid, data.clone()));
+            if self.offer_refused {
+                self.held.push_front((pid, data));
+                return;
+            }
             self.last_data = Some(Instant::now());
         }
     }
@@ -419,15 +445,44 @@ impl LinkThread {
             let Some((pid, data, effects)) = taken else {
                 return;
             };
+            // The drain may have cleared the busy condition, in which
+            // case these effects hold the RR that says so.
+            self.process_effects(effects);
+            // Segments are put back together, then what was agreed
+            // compressed is decompressed; a piece of either is not
+            // delivered, the next frame is taken instead.
+            let (pid, data) = match self.segments.reassemble_inbound(pid, data) {
+                ReassembleResult::Data(pid, data) | ReassembleResult::Reassembled(pid, data) => {
+                    (pid, data)
+                }
+                ReassembleResult::Accumulating => continue,
+                ReassembleResult::Error(e) => {
+                    warn!(
+                        port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                        error = %e, "a segment that does not fit its run is dropped"
+                    );
+                    continue;
+                }
+            };
+            let (pid, data) = match self.compression.decompress_inbound(pid, data) {
+                DecompressResult::Data(data) => (pid, data),
+                DecompressResult::Decompressed(data) => (Pid::NoLayer3, data),
+                DecompressResult::Accumulating => continue,
+                DecompressResult::Error(e) => {
+                    warn!(
+                        port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                        error = %e, "compressed data that cannot be read is dropped"
+                    );
+                    self.compression.reset();
+                    continue;
+                }
+            };
             trace!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                 ?pid, len = data.len(), "delivering to session"
             );
             self.last_data = Some(Instant::now());
             slot.send(session::Received::Data { pid, data });
-            // The drain may have cleared the busy condition, in which
-            // case these effects hold the RR that says so.
-            self.process_effects(effects);
         }
     }
 
@@ -439,6 +494,10 @@ impl LinkThread {
     /// it has no room to be told; the interface has no word for a
     /// reset yet (ukza-7fy.9.23), so the link thread logs and moves on.
     fn tell_connected(&mut self) {
+        // The link is up, with the parameters XID settled on: what sits
+        // above the window starts afresh with them.
+        self.segments = SegmentSession::new();
+        self.compression = CompressSession::new(self.ctx.compression(), self.ctx.max_info_len());
         let slot = match &self.session {
             Some(attached) => attached.room(),
             None => return,
@@ -630,7 +689,7 @@ impl LinkThread {
             attached.send_closed(why);
         }
         // Nothing left to send it to.
-        self.held = None;
+        self.held.clear();
     }
 }
 
@@ -1846,7 +1905,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.12: a write above the I-field goes out as one oversize frame"]
     fn a_write_above_the_i_field_goes_out_in_segments_on_a_v22_link() {
         let (mut lt, _frame_tx, port_rx, session) = connected_at(Modulus::Mod128, false);
         let data = Bytes::from(vec![b'x'; 257]);
@@ -1860,7 +1918,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.12: a write above the I-field goes out as one oversize frame"]
     fn a_write_above_the_i_field_is_split_plainly_on_a_v20_link() {
         let (mut lt, _frame_tx, port_rx, session) = connected_at(Modulus::Mod8, false);
         let data = vec![b'y'; 300];
@@ -1879,7 +1936,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.12: a PID 0x08 segment reaches the session raw"]
     fn segments_off_the_wire_reach_the_session_whole() {
         let (mut lt, frame_tx, _port_rx, mut session) = connected_at(Modulus::Mod128, false);
         let data = Bytes::from(vec![b'z'; 257]);
@@ -1905,7 +1961,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.12: compression agreed at XID is never applied"]
     fn a_write_on_a_compressing_link_goes_out_compressed() {
         let (mut lt, _frame_tx, port_rx, session) = connected_at(Modulus::Mod128, true);
         let data = Bytes::from(vec![b'a'; 300]);
@@ -1921,7 +1976,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.12: compression agreed at XID is never applied"]
     fn compressed_frames_off_the_wire_reach_the_session_decompressed() {
         let (mut lt, frame_tx, _port_rx, mut session) = connected_at(Modulus::Mod128, true);
         let data = Bytes::from(vec![b'b'; 300]);
