@@ -1352,6 +1352,86 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "ukza-7fy.9.3: listeners are process-global and outlive the connection that made them"]
+    async fn a_client_that_goes_away_takes_its_listeners_with_it() {
+        let engine = engine().await;
+        let mut leaving = client(&engine).await;
+        let mut staying = client(&engine).await;
+
+        leaving.listen(ax25_listen("NJ7P")).await.unwrap();
+        let status = staying.status(StatusRequest {}).await.unwrap().into_inner();
+        assert_eq!(
+            status.listeners.len(),
+            1,
+            "the listener is there while its client is"
+        );
+        assert_eq!(engine.switch.listeners().len(), 1);
+
+        // The connection to the client that listened is lost.  Nobody
+        // is left to accept on its listener, so a caller must not be
+        // answered on its behalf: the listener goes, from both tables.
+        drop(leaving);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let status = staying.status(StatusRequest {}).await.unwrap().into_inner();
+            if status.listeners.is_empty() && engine.switch.listeners().len() == 0 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the listener outlived its connection: {} in the engine, {} in the switch",
+                status.listeners.len(),
+                engine.switch.listeners().len()
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "ukza-7fy.9.3: a listener is not tied to the connection that made it"]
+    async fn a_listener_is_its_own_connections_and_no_other() {
+        let engine = engine().await;
+        let mut owner = client(&engine).await;
+        let mut other = client(&engine).await;
+
+        let listener = owner
+            .listen(ax25_listen("NJ7P"))
+            .await
+            .unwrap()
+            .into_inner()
+            .listener;
+
+        // Another connection cannot close it or accept on it: to that
+        // connection there is no such listener.
+        let closed = other
+            .close_listener(CloseListenerRequest { listener })
+            .await
+            .expect_err("another connection's listener is not ours to close");
+        assert_eq!(closed.code(), tonic::Code::NotFound);
+
+        let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
+        to_engine
+            .send(Inbound {
+                message: Some(usession::inbound::Message::Take(usession::Take {
+                    listener,
+                })),
+            })
+            .await
+            .unwrap();
+        let accepted = other
+            .accept(tokio_stream::wrappers::ReceiverStream::new(from_client))
+            .await
+            .expect_err("another connection's listener is not ours to accept on");
+        assert_eq!(accepted.code(), tonic::Code::NotFound);
+
+        // Its owner still has it.
+        owner
+            .close_listener(CloseListenerRequest { listener })
+            .await
+            .expect("the owner closes its own listener");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn accepting_on_a_listener_that_does_not_exist_says_so() {
         let engine = engine().await;
         let mut client = client(&engine).await;
