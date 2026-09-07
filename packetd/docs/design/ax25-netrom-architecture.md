@@ -1462,9 +1462,10 @@ policy.
 advertisement makes the station an application of the node under
 that alias at that quality, withdrawn with the listener.  `Accept`
 reports a circuit with protocol NET/ROM, no port, the asking node as
-remote and what it dialled as local.  `Connect` with a NET/ROM
-endpoint places a circuit through the router and reports the node
-called as remote and the user as local; a name no node has is taken
+remote, what it dialled as local, and the request's user as `user`,
+which the session daemon runs the session as.  `Connect` with a
+NET/ROM endpoint places a circuit through the router and reports the
+node called as remote and the user as local and as `user`; a name no node has is taken
 as an alias, of an application some node advertised, when the table
 has it, and the circuit goes to that node; `no route` is `NoRoute`, a
 choked acknowledgment is `Refused`, N2 is `Timeout`.  `Routes` is
@@ -1517,10 +1518,10 @@ here.
 
 **The session interface.**  `Listen::Rose` registers on an X.121
 address or on whatever is dialled.  `Accept` reports protocol ROSE,
-no port, the calling address as remote and the called as local; the
-calling operator waits on `Established.user`.  `Connect` with a
+no port, the calling address as remote, the called as local, and the
+calling operator, from the facilities, as `user`.  `Connect` with a
 `RoseEndpoint` places a call and reports the address called as
-remote and the operator as local; no route is `NoRoute`, no free
+remote and the operator as local and as `user`; no route is `NoRoute`, no free
 channel `Busy`, a clear before acceptance `Refused`, T1 and T3
 running out `Timeout`.  `call --protocol rose <x121>` places one.
 

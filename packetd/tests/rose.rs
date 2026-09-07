@@ -12,7 +12,7 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    free_ports, listening, log_dir, serve_circuit, spawn, tail, wait_for_port, write_file,
+    free_ports, listening, log_dir, serve_circuit, spawn, station, tail, wait_for_port, write_file,
 };
 
 /// A ukza station on the ether's 2m channel that does ROSE at
@@ -107,6 +107,7 @@ fn a_rose_call_between_two_ukza_reaches_the_listener_and_answers() {
         "hello from NODEA",
         usession::Protocol::Rose,
         None,
+        Some(station("VK2DOT-5")),
     ));
 
     // The call from B, over ROSE.

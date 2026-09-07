@@ -132,7 +132,7 @@ fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
 
     // A serves N7LEM over NET/ROM, answering the circuit with a greeting.
     let listener = runtime.block_on(listening(&a_sessions, netrom_listen("N7LEM", "NODEA")));
-    let server = runtime.spawn(serve_netrom(listener, "hello from NODEA"));
+    let server = runtime.spawn(serve_netrom(listener, "hello from NODEA", "VK2DOT-5"));
 
     // The call from B, over NET/ROM.
     let output = Command::new(env!("CARGO_BIN_EXE_call"))

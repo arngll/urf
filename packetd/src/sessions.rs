@@ -103,6 +103,9 @@ struct Live {
     protocol: usession::Protocol,
     remote: Address,
     local: Address,
+    /// The operator behind the circuit, where the protocol names one
+    /// apart from its addresses.
+    user: Option<station::Id>,
     /// The port a link is on; a circuit above the links has none.
     port: Option<port::Id>,
     opened_unix_ms: i64,
@@ -853,11 +856,12 @@ impl Sessions for Service {
         };
 
         let circuit_id = self.next_circuit.fetch_add(1, Ordering::Relaxed);
-        let (protocol, remote, local, port, session) = match call {
+        let (protocol, remote, local, user, port, session) = match call {
             listener::Incoming::Link { key, port, session } => (
                 usession::Protocol::Ax25,
                 Address::Station(key.0),
                 Address::Station(key.1),
+                None,
                 Some(port),
                 session,
             ),
@@ -879,13 +883,13 @@ impl Sessions for Service {
                     },
                     Address::Station(node),
                     Address::Station(dialled),
+                    Some(user),
                     None,
                     session,
                 )
             }
             // A ROSE call: the calling node is the remote, what it
-            // dialled is ours.  The operator calling has no field in
-            // Established yet.
+            // dialled is ours, and the operator is from the facilities.
             listener::Incoming::Rose {
                 called,
                 calling,
@@ -897,6 +901,7 @@ impl Sessions for Service {
                     usession::Protocol::Rose,
                     Address::X121(calling),
                     Address::X121(called),
+                    Some(user),
                     None,
                     session,
                 )
@@ -925,6 +930,7 @@ impl Sessions for Service {
                 // What they called, which is what the daemon resolves
                 // the service from.
                 local: Some(wire_address(&local)),
+                user: user.as_ref().map(wire_station),
             })),
         };
 
@@ -932,11 +938,18 @@ impl Sessions for Service {
             protocol,
             remote,
             local,
+            user,
             port,
             opened_unix_ms: crate::now_unix_ms(),
             inbound: true,
         };
-        info!(circuit = circuit_id, ?remote, ?local, "call accepted");
+        info!(
+            circuit = circuit_id,
+            ?remote,
+            ?local,
+            ?user,
+            "call accepted"
+        );
 
         let pump = pump_into_link(inbound_data(requests), writer);
         let circuit = Circuit::open(Arc::clone(&self.inner), circuit_id, live, pump);
@@ -1061,12 +1074,14 @@ impl Sessions for Service {
                 port: Some(u32::from(port_id.get())),
                 remote: Some(wire_address(&Address::Station(dst))),
                 local: Some(wire_address(&Address::Station(src))),
+                user: None,
             })),
         };
         let live = Live {
             protocol: usession::Protocol::Ax25,
             remote: Address::Station(dst),
             local: Address::Station(src),
+            user: None,
             port: Some(port_id),
             opened_unix_ms: crate::now_unix_ms(),
             inbound: false,
@@ -1121,6 +1136,7 @@ impl Sessions for Service {
                 port: live.port.map(|p| u32::from(p.get())),
                 opened_unix_ms: live.opened_unix_ms,
                 inbound: live.inbound,
+                user: live.user.as_ref().map(wire_station),
             })
             .collect();
         Ok(Response::new(StatusReply {
@@ -1367,12 +1383,14 @@ impl Service {
                 port: None,
                 remote: Some(wire_address(&Address::Station(dst))),
                 local: Some(wire_address(&Address::Station(user))),
+                user: Some(wire_station(&user)),
             })),
         };
         let live = Live {
             protocol,
             remote: Address::Station(dst),
             local: Address::Station(user),
+            user: Some(user),
             port: None,
             opened_unix_ms: crate::now_unix_ms(),
             inbound: false,
@@ -1435,12 +1453,14 @@ impl Service {
                 port: None,
                 remote: Some(wire_address(&Address::X121(dst))),
                 local: Some(wire_address(&Address::Station(user))),
+                user: Some(wire_station(&user)),
             })),
         };
         let live = Live {
             protocol,
             remote: Address::X121(dst),
             local: Address::Station(user),
+            user: Some(user),
             port: None,
             opened_unix_ms: crate::now_unix_ms(),
             inbound: false,
@@ -2019,6 +2039,10 @@ mod tests {
             "what they called"
         );
         assert_eq!(established.port, Some(1));
+        assert_eq!(
+            established.user, None,
+            "an AX.25 link's remote is the operator"
+        );
 
         // The application answers, and it reaches the wire.
         to_engine
@@ -2894,6 +2918,11 @@ mod tests {
             Some(wire_address(&Address::Station(id("VK2DOT"))))
         );
         assert_eq!(e.local, Some(wire_address(&Address::Station(id("N7LEM")))));
+        assert_eq!(
+            e.user,
+            Some(wire_station(&id("VK2DOT-5"))),
+            "the operator behind the circuit, from the connect request"
+        );
 
         let established_b = tokio::time::timeout(Duration::from_secs(20), placed.message())
             .await
@@ -3257,6 +3286,11 @@ mod tests {
         };
         assert_eq!(e.remote, x121("2080000002"));
         assert_eq!(e.local, x121("2080000001"));
+        assert_eq!(
+            e.user,
+            Some(wire_station(&id("VK2DOT-5"))),
+            "the calling operator, from the facilities"
+        );
 
         let established_b = tokio::time::timeout(Duration::from_secs(20), placed.message())
             .await

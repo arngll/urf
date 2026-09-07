@@ -239,6 +239,11 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
                 address: Some(usession::address::Address::Station(station("VK3XX"))),
             })
         );
+        assert_eq!(
+            taken.established.user,
+            Some(station("VK3XX-5")),
+            "the operator behind the circuit"
+        );
         taken.say("hello from NODEA").await;
         while let Some(Ok(_)) = taken.circuit.next().await {}
         taken.established.protocol

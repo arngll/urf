@@ -105,6 +105,7 @@ fn an_ax25_call_completes_over_a_lossy_delayed_channel() {
         "hello from N7LEM",
         usession::Protocol::Ax25,
         Some(1),
+        None,
     ));
 
     let output = Command::new(env!("CARGO_BIN_EXE_call"))
