@@ -134,14 +134,11 @@ PeerXid ==
 
 \* on_frmr while our XID is out: the peer does not do XID, so default
 \* parameters apply, at the modulus it agreed to by taking SABME.
-\* The code applies v2.0 defaults, modulus 8 included: that is the
-\* bug ukza-7fy.9.25, which ConnectedAtTheAgreedModulus finds.
 PeerFrmrToXid ==
     /\ state = "Connected" /\ xid_pending
     /\ Tick
     /\ xid_pending' = FALSE
-    /\ modulus' = 8
-    /\ UNCHANGED <<override, state, attempt, agreed, retries, fell_back>>
+    /\ UNCHANGED <<override, state, attempt, modulus, agreed, retries, fell_back>>
 
 \* on_sabm / on_sabme while Disconnected: the peer's request sets the
 \* modulus, unless it asks for v2.2 of a link that will not speak it,
@@ -231,11 +228,9 @@ XidOnlyOnV22 ==
 
 RetriesBounded == retries <= MaxRetries
 
-\* Everything but ConnectedAtTheAgreedModulus, which the code
-\* violates on FRMR to XID (ukza-7fy.9.25) and which the
-\* configuration names on its own once that is fixed.
 SafetyInvariant ==
     /\ TypeOK
+    /\ ConnectedAtTheAgreedModulus
     /\ ForceV20IsV20
     /\ FallbackIsOneWay
     /\ XidOnlyOnV22

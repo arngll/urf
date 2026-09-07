@@ -432,7 +432,11 @@ Connection establishment flow:
 6. XID response received → negotiate parameters (modulus, window size,
    I-field length, ack timer, retries, HDLC optional functions).
    Update `LinkContext::params`.  Transition to full `Connected`.
-7. If peer sends FRMR to XID → use v2.0 defaults in `params`.
+7. If peer sends FRMR to XID, or its XID reply cannot be read →
+   default parameters at the modulus SABME agreed
+   (`NegotiatedParams::defaults_at`).  The peer took SABME, so it is
+   at modulo 128 whatever it makes of XID; the modulus is not the
+   exchange's to lose.
 
 Per-link state: each data-link instance tracks its negotiated parameters
 independently.  Some peers may be v2.2, others v2.0 simultaneously.

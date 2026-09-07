@@ -719,7 +719,7 @@ mod tests {
     // --- Connected: FRMR received with xid_pending → v2.0 fallback ---
 
     #[test]
-    fn connected_frmr_with_xid_pending_falls_back_to_v2_0() {
+    fn connected_frmr_with_xid_pending_confirms_the_connection() {
         let mut ctx = test_ctx();
         let mut w = stub_windows();
 
@@ -729,17 +729,16 @@ mod tests {
         let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()), &mut w);
         assert!(matches!(link, Link::Connected(_)));
 
-        // At this point xid_pending is true. FRMR → fallback to v2.0.
+        // At this point xid_pending is true.  FRMR: defaults apply.
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frmr_response()), &mut w);
         assert!(matches!(link, Link::Connected(_)));
-        // ConnectConfirm emitted after v2.0 fallback.
+        // ConnectConfirm emitted once the exchange is over.
         assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
         // T1 stopped (XID timer no longer needed).
         assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.25: FRMR to XID drops the link to modulus 8"]
     fn a_v22_link_whose_xid_is_refused_stays_at_modulus_128() {
         let mut ctx = test_ctx();
         let mut w = stub_windows();

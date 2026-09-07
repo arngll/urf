@@ -368,6 +368,24 @@ impl NegotiatedParams {
         }
     }
 
+    /// The default parameters of a link at `modulus`: the v2.0 values,
+    /// with the window the specification gives that modulus.
+    ///
+    /// What a v2.2 link runs with when the XID exchange comes to
+    /// nothing.  The peer took SABME, so it is at modulo 128 whatever
+    /// it makes of XID; the modulus is not the exchange's to lose.
+    pub(crate) fn defaults_at(modulus: Modulus) -> Self {
+        let window_size = match modulus {
+            Modulus::Mod8 => WindowSize::new(4, Modulus::Mod8),
+            Modulus::Mod128 => WindowSize::new(32, Modulus::Mod128),
+        };
+        Self {
+            modulus,
+            window_size: window_size.expect("the specification's default window fits its modulus"),
+            ..Self::v2_0_defaults()
+        }
+    }
+
     /// Create a fresh [`Windows`] pair matching these parameters.
     pub fn windows(&self) -> Windows {
         Windows::new(self.window_size, self.modulus)
@@ -1079,8 +1097,9 @@ impl Connected {
                 ctx.params = our_xid.negotiate(&peer_xid);
             }
             Err(_) => {
-                // Malformed XID — fall back to v2.0 defaults.
-                ctx.params = NegotiatedParams::v2_0_defaults();
+                // Unreadable XID: default parameters, at the modulus
+                // the peer agreed to by taking SABME.
+                ctx.params = NegotiatedParams::defaults_at(ctx.params.modulus);
             }
         }
         self.apply_negotiated_params(w, &ctx.params);
@@ -1093,14 +1112,15 @@ impl Connected {
     }
 
     /// FRMR received — peer doesn't understand our frame (e.g., XID).
-    /// Fall back to v2.0 defaults if XID was pending.
+    /// If XID was pending, default parameters apply, at the modulus
+    /// the peer agreed to by taking SABME.
     pub fn on_frmr(&mut self, ctx: &mut LinkContext, w: &mut Windows) -> Effects {
         if self.xid_pending {
             self.xid_pending = false;
-            // Peer doesn't support XID — use v2.0 defaults.
-            ctx.params = NegotiatedParams::v2_0_defaults();
+            // Peer doesn't support XID — defaults at the agreed modulus.
+            ctx.params = NegotiatedParams::defaults_at(ctx.params.modulus);
             self.apply_negotiated_params(w, &ctx.params);
-            // Fallback complete — connection established with v2.0 params.
+            // Fallback complete — connection established with defaults.
             Effects {
                 timers: Timers::One(TimerControl::Stop(TimerId::T1)),
                 indication: Some(Indication::ConnectConfirm),
@@ -3791,31 +3811,6 @@ mod tests {
         assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
     }
 
-    #[test]
-    fn xid_parse_failure_falls_back_to_v20() {
-        let mut ctx = test_ctx();
-        ctx.params.modulus = Modulus::Mod128;
-        ctx.params.window_size = WindowSize::new(32, Modulus::Mod128).unwrap();
-        let (mut conn, mut w) = Connected::initial(
-            Modulus::Mod128,
-            RejectMode::Rej,
-            WindowSize::new(32, Modulus::Mod128).unwrap(),
-        );
-        conn.xid_pending = true;
-
-        // Malformed XID — garbage bytes.
-        let mut xid_frame = inbound_u_frame(UnnumberedKind::Xid, false);
-        xid_frame.info = Bytes::from_static(b"\xff\xff\xff");
-
-        let effects = conn.on_xid_response(&mut ctx, &mut w, &xid_frame);
-
-        assert!(!conn.xid_pending);
-        // Should fall back to v2.0 defaults.
-        assert_eq!(ctx.params.modulus, Modulus::Mod8);
-        assert_eq!(ctx.params.window_size.get(), 4);
-        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
-    }
-
     /// A link the peer took at modulo 128 by answering SABME with UA,
     /// with our XID out.
     fn v22_link_with_xid_out() -> (LinkContext, Connected, Windows) {
@@ -3832,7 +3827,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.25: FRMR to XID applies v2.0 defaults, modulus 8 included"]
     fn a_frmr_to_our_xid_keeps_the_modulus_the_peer_agreed() {
         let (mut ctx, mut conn, mut w) = v22_link_with_xid_out();
 
@@ -3855,7 +3849,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.25: an unreadable XID reply applies v2.0 defaults, modulus 8 included"]
     fn an_unreadable_xid_reply_keeps_the_modulus_the_peer_agreed() {
         let (mut ctx, mut conn, mut w) = v22_link_with_xid_out();
 
@@ -3874,78 +3867,6 @@ mod tests {
             "the modulo-128 default window"
         );
         assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
-    }
-
-    #[test]
-    fn frmr_falls_back_to_v20() {
-        let mut ctx = test_ctx();
-        ctx.params.modulus = Modulus::Mod128;
-        let (mut conn, mut w) = Connected::initial(
-            Modulus::Mod128,
-            RejectMode::Rej,
-            WindowSize::new(32, Modulus::Mod128).unwrap(),
-        );
-        conn.xid_pending = true;
-
-        let effects = conn.on_frmr(&mut ctx, &mut w);
-
-        assert!(!conn.xid_pending);
-        assert_eq!(ctx.params.modulus, Modulus::Mod8);
-        assert_eq!(conn.modulus(&w), Modulus::Mod8);
-        assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
-    }
-
-    #[test]
-    fn xid_fallback_rebuilds_seq_modulus() {
-        // XID parse failure causes modulus fallback from Mod128→Mod8.
-        // The Seq values (vs, vr, va) must be rebuilt with the new
-        // modulus — otherwise modulus() (derived from vs) would
-        // disagree with ctx.params.modulus.
-        let mut ctx = test_ctx();
-        ctx.params.modulus = Modulus::Mod128;
-        ctx.params.window_size = WindowSize::new(32, Modulus::Mod128).unwrap();
-        let (mut conn, mut w) = Connected::initial(
-            Modulus::Mod128,
-            RejectMode::Rej,
-            WindowSize::new(32, Modulus::Mod128).unwrap(),
-        );
-        conn.xid_pending = true;
-
-        // Verify starting modulus.
-        assert_eq!(conn.modulus(&w), Modulus::Mod128);
-        assert_eq!(conn.vs(&w).modulus(), Modulus::Mod128);
-
-        // Malformed XID → falls back to v2.0 (Mod8).
-        let mut xid_frame = inbound_u_frame(UnnumberedKind::Xid, false);
-        xid_frame.info = Bytes::from_static(b"\xff\xff\xff");
-        let _ = conn.on_xid_response(&mut ctx, &mut w, &xid_frame);
-
-        // All Seq values must carry the new modulus.
-        assert_eq!(conn.modulus(&w), Modulus::Mod8);
-        assert_eq!(conn.vs(&w).modulus(), Modulus::Mod8);
-        assert_eq!(w.rx.low().modulus(), Modulus::Mod8);
-        assert_eq!(conn.va(&w).modulus(), Modulus::Mod8);
-    }
-
-    #[test]
-    fn frmr_fallback_rebuilds_seq_modulus() {
-        // FRMR while XID pending causes modulus fallback Mod128→Mod8.
-        // Same invariant: Seq modulus must match.
-        let mut ctx = test_ctx();
-        ctx.params.modulus = Modulus::Mod128;
-        let (mut conn, mut w) = Connected::initial(
-            Modulus::Mod128,
-            RejectMode::Rej,
-            WindowSize::new(32, Modulus::Mod128).unwrap(),
-        );
-        conn.xid_pending = true;
-
-        let _ = conn.on_frmr(&mut ctx, &mut w);
-
-        assert_eq!(conn.modulus(&w), Modulus::Mod8);
-        assert_eq!(conn.vs(&w).modulus(), Modulus::Mod8);
-        assert_eq!(w.rx.low().modulus(), Modulus::Mod8);
-        assert_eq!(conn.va(&w).modulus(), Modulus::Mod8);
     }
 
     #[test]
