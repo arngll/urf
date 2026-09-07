@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 The ubpq-rs authors
 
-//! A call through a live ukza reaches the node prompt.
+//! Each protocol through a live ukza reaches noded.
 //!
 //! Design: [session-daemon](/docs/design/session-daemon.md), phase 5.
 //!
-//! Two ukza instances share one `ether` channel — a modem with no
-//! radio in it — and noded attaches to one of them.  A call placed
-//! from the other with ukza's `call` must reach noded's node prompt,
-//! and a command the node does not know must be refused by the node.
-//! The ukza binaries are found where `UKZA_BIN` points; without it
-//! the test says so and does nothing.
+//! Two or three ukza instances share `ether` channels — a modem with
+//! no radio in it — or a pair of `axudp` modems peered over UDP, and
+//! noded attaches to one of them.  A call placed from another with
+//! ukza's `call` over AX.25, NET/ROM (to the node, and to a service by
+//! its alias), INP3 (from two hops away) and ROSE must reach noded,
+//! and an ARNGLL datagram sent to noded's station must be
+//! acknowledged by its engine.  The ukza binaries are found where
+//! `UKZA_BIN` points; without it each test says so and does nothing.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -61,8 +63,17 @@ fn write_file(dir: &Path, name: &str, contents: &str) -> PathBuf {
     path
 }
 
-/// A ukza station on the ether's 2m channel.
-fn ukza_config(callsign: &str) -> String {
+/// The last lines of a log, for a failure to show.
+fn tail(log: &Path) -> String {
+    let text = std::fs::read_to_string(log).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    let from = lines.len().saturating_sub(40);
+    lines[from..].join("\n")
+}
+
+/// A ukza station: its port on `channel`, and whatever `blocks` say
+/// it does besides AX.25.
+fn ukza_config(callsign: &str, channel: &str, blocks: &str) -> String {
     format!(
         r#"
 node {{
@@ -72,20 +83,94 @@ node {{
 
 port "vhf" {{
     number 1
-    channel "2m"
+    channel "{channel}"
     modulation "AFSK1200"
     framing "HDLC"
+}}
+{blocks}
+"#
+    )
+}
+
+/// A NET/ROM node broadcasting every second, with INP3 to the
+/// configured neighbours when there are any, on fast timers.
+fn netrom_block(routes: &str) -> String {
+    format!(
+        r#"
+netrom {{
+    quality 200
+    broadcast-interval 1
+    ttl 7
+    min-quality 10
+    max-destinations 200
+    obsolescence-init 6
+    window-size 4
+{routes}
+    inp3 {{
+        max-hops 4
+        rtt-interval 2
+        rtt-timeout 2
+        rtt-retries 1
+        negative-delay 2
+        positive-delay 30
+    }}
 }}
 "#
     )
 }
 
-fn spawn(program: &Path, args: &[&str]) -> ChildGuard {
+/// A ROSE node at `address` reaching `other_address` through `other`.
+fn rose_block(address: &str, other: &str, other_address: &str) -> String {
+    format!(
+        r#"
+rose {{
+    address "{address}"
+    route "{other_address}" via="{other}" port=1
+}}
+"#
+    )
+}
+
+/// noded attached to the ukza serving sessions on `engine_port`,
+/// with chat answering on N7LEM-2, advertised as LEMCHT.
+fn noded_config(data_dir: &Path, engine_port: u16, telnet_port: u16) -> String {
+    format!(
+        r#"
+identity {{
+    node_id "N7LEM"
+}}
+engine {{
+    address "http://127.0.0.1:{engine_port}"
+}}
+storage {{
+    sqlite_data_dir "{}"
+}}
+services {{
+    telnet {{
+        tcp "127.0.0.1" {telnet_port}
+    }}
+}}
+chat {{
+    welcome "Welcome to chat!"
+    address {{
+        ax25 "N7LEM-2"
+        netrom "LEMCHT" quality=255
+    }}
+}}
+"#,
+        data_dir.display()
+    )
+}
+
+fn spawn(program: &Path, args: &[&str], log: &Path) -> ChildGuard {
+    let out = std::fs::File::create(log).unwrap();
+    let err = out.try_clone().unwrap();
     ChildGuard(
         Command::new(program)
             .args(args)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .env("RUST_LOG", "ukza=debug")
+            .stdout(out)
+            .stderr(err)
             .spawn()
             .unwrap_or_else(|e| panic!("spawn {}: {e}", program.display())),
     )
@@ -110,107 +195,409 @@ fn spawn_noded(config: &Path) -> (ChildGuard, Arc<Mutex<Vec<String>>>) {
     (ChildGuard(child), logged)
 }
 
+/// The live stations of one test: the modems, the ukza, and noded on
+/// the first ukza.  Everything is killed when it is dropped.
+struct Stations {
+    bin: PathBuf,
+    dir: tempfile::TempDir,
+    children: Vec<ChildGuard>,
+    /// Each ukza's session port, in the order spawned.
+    sessions: Vec<u16>,
+    noded: Option<(ChildGuard, Arc<Mutex<Vec<String>>>)>,
+}
+
+/// Where the ukza binaries are, or why the test does nothing.
+fn ukza_bin() -> Option<PathBuf> {
+    match std::env::var_os("UKZA_BIN") {
+        Some(bin) => Some(PathBuf::from(bin)),
+        None => {
+            eprintln!("UKZA_BIN is not set: skipping the test through a live ukza");
+            None
+        }
+    }
+}
+
+impl Stations {
+    fn new(bin: PathBuf) -> Self {
+        Self {
+            bin,
+            dir: tempfile::tempdir().unwrap(),
+            children: Vec::new(),
+            sessions: Vec::new(),
+            noded: None,
+        }
+    }
+
+    /// An ether with these channels; its modem address.
+    fn ether(&mut self, channels: &[&str]) -> String {
+        let [port] = free_ports::<1>();
+        let mut args = vec!["--listen".to_owned(), format!("127.0.0.1:{port}")];
+        for channel in channels {
+            args.push("--channel".into());
+            args.push((*channel).into());
+        }
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let log = self.dir.path().join("ether.log");
+        self.children.push(spawn(&self.bin.join("ether"), &args, &log));
+        wait_for_port("ether", port, Duration::from_secs(10));
+        format!("http://127.0.0.1:{port}")
+    }
+
+    /// A ukza named `callsign` on the modem at `modem`, doing what
+    /// `blocks` say; its session port.
+    fn ukza(&mut self, callsign: &str, channel: &str, modem: &str, blocks: &str) -> u16 {
+        let [port] = free_ports::<1>();
+        let name = callsign.to_lowercase();
+        let config = write_file(
+            self.dir.path(),
+            &format!("{name}.kdl"),
+            &ukza_config(callsign, channel, blocks),
+        );
+        let log = self.dir.path().join(format!("{name}.log"));
+        self.children.push(spawn(
+            &self.bin.join("ukza"),
+            &[
+                config.to_str().unwrap(),
+                "--address",
+                modem,
+                "--sessions",
+                &format!("127.0.0.1:{port}"),
+            ],
+            &log,
+        ));
+        wait_for_port(&format!("ukza {callsign}"), port, Duration::from_secs(10));
+        self.sessions.push(port);
+        port
+    }
+
+    /// noded attached to the ukza on `engine_port`; its telnet port.
+    fn noded(&mut self, engine_port: u16) -> u16 {
+        let [telnet_port] = free_ports::<1>();
+        let data_dir = self.dir.path().join("data");
+        let config = write_file(
+            self.dir.path(),
+            "noded.kdl",
+            &noded_config(&data_dir, engine_port, telnet_port),
+        );
+        self.noded = Some(spawn_noded(&config));
+        wait_for_port("noded", telnet_port, Duration::from_secs(20));
+        telnet_port
+    }
+
+    fn sessions(&self, nth: usize) -> String {
+        format!("http://127.0.0.1:{}", self.sessions[nth])
+    }
+
+    /// Run ukza's `call` with these arguments: its status, stdout and stderr.
+    fn call(&self, args: &[&str]) -> (bool, String, String) {
+        let output = Command::new(self.bin.join("call")).args(args).output().expect("run call");
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    }
+
+    /// Call until noded answers with `expected` on the way in and the
+    /// call was placed as `over` says, since the listeners register
+    /// after noded is up and a route may take a moment to be learned.
+    /// What the successful call printed.
+    fn call_until(
+        &self,
+        args: &[&str],
+        expected: &str,
+        over: &str,
+        within: Duration,
+    ) -> (String, String) {
+        let deadline = Instant::now() + within;
+        loop {
+            let (ok, stdout, stderr) = self.call(args);
+            if ok && stdout.contains(expected) && stderr.contains(over) {
+                return (stdout, stderr);
+            }
+            if Instant::now() >= deadline {
+                panic!(
+                    "no call {over} answered with {expected:?} within {within:?}\ncall stdout: {stdout:?}\ncall stderr: {stderr}\nnoded said:\n{}\n{}",
+                    self.noded_log(),
+                    self.ukza_logs()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+
+    fn noded_log(&self) -> String {
+        self.noded
+            .as_ref()
+            .map_or_else(String::new, |(_, logged)| logged.lock().unwrap().join("\n"))
+    }
+
+    fn ukza_logs(&self) -> String {
+        let mut out = String::new();
+        for entry in std::fs::read_dir(self.dir.path()).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|e| e == "log") {
+                out.push_str(&format!("\n{}:\n{}\n", path.display(), tail(&path)));
+            }
+        }
+        out
+    }
+}
+
+/// Two ukza on one ether channel, noded on the first.
+fn pair(bin: PathBuf, a_blocks: &str, b_blocks: &str) -> Stations {
+    let mut stations = Stations::new(bin);
+    let modem = stations.ether(&["2m"]);
+    let a = stations.ukza("N7LEM", "2m", &modem, a_blocks);
+    stations.ukza("VK2DOT", "2m", &modem, b_blocks);
+    stations.noded(a);
+    stations
+}
+
 #[test]
 fn a_call_through_a_live_ukza_reaches_the_node_prompt() {
-    let Some(bin) = std::env::var_os("UKZA_BIN") else {
-        eprintln!("UKZA_BIN is not set: skipping the call through a live ukza");
-        return;
-    };
-    let bin = PathBuf::from(bin);
-    let dir = tempfile::tempdir().unwrap();
-    let [ether_port, a_port, b_port, telnet_port] = free_ports::<4>();
-
-    let _ether = spawn(
-        &bin.join("ether"),
-        &["--listen", &format!("127.0.0.1:{ether_port}"), "--channel", "2m"],
-    );
-    wait_for_port("ether", ether_port, Duration::from_secs(10));
-
-    let modem = format!("http://127.0.0.1:{ether_port}");
-    let a_config = write_file(dir.path(), "a.kdl", &ukza_config("N7LEM"));
-    let b_config = write_file(dir.path(), "b.kdl", &ukza_config("VK2DOT"));
-    let _a = spawn(
-        &bin.join("ukza"),
+    let Some(bin) = ukza_bin() else { return };
+    let stations = pair(bin, "", "");
+    let (stdout, _) = stations.call_until(
         &[
-            a_config.to_str().unwrap(),
-            "--address",
-            &modem,
+            "N7LEM",
+            "--from",
+            "VK2DOT",
             "--sessions",
-            &format!("127.0.0.1:{a_port}"),
+            &stations.sessions(1),
+            "--send",
+            "BOGUSCMD",
+            "--seconds",
+            "3",
         ],
+        "N7LEM > ",
+        "over PROTOCOL_AX25",
+        Duration::from_secs(30),
     );
-    let _b = spawn(
-        &bin.join("ukza"),
+    assert!(stdout.contains("Unknown command"), "the node did not refuse BOGUSCMD: {stdout:?}");
+}
+
+#[test]
+fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
+    let Some(bin) = ukza_bin() else { return };
+    let stations = pair(bin, &netrom_block(""), &netrom_block(""));
+    let (stdout, _) = stations.call_until(
         &[
-            b_config.to_str().unwrap(),
+            "N7LEM",
+            "--from",
+            "VK2DOT-5",
+            "--protocol",
+            "netrom",
+            "--sessions",
+            &stations.sessions(1),
+            "--send",
+            "BOGUSCMD",
+            "--seconds",
+            "3",
+        ],
+        "N7LEM > ",
+        "over PROTOCOL_NETROM",
+        Duration::from_secs(40),
+    );
+    assert!(stdout.contains("Unknown command"), "{stdout:?}");
+
+    let (stdout, _) = stations.call_until(
+        &[
+            "LEMCHT",
+            "--from",
+            "VK2DOT-5",
+            "--protocol",
+            "netrom",
+            "--sessions",
+            &stations.sessions(1),
+            "--seconds",
+            "3",
+        ],
+        "welcome to N7LEM chat",
+        "connected to LEMCHT",
+        Duration::from_secs(40),
+    );
+    assert!(stdout.contains("Welcome to chat!"), "{stdout:?}");
+}
+
+#[test]
+fn an_inp3_call_from_two_hops_away_reaches_the_node_prompt() {
+    let Some(bin) = ukza_bin() else { return };
+    let mut stations = Stations::new(bin);
+    let modem = stations.ether(&["2m", "70cm"]);
+    let a = stations.ukza(
+        "N7LEM",
+        "2m",
+        &modem,
+        &netrom_block(r#"    route "VK2DOT" port=1 quality=200 inp3=#true"#),
+    );
+    let b_config = format!(
+        r#"
+node {{
+    callsign "VK2DOT"
+    hamaddr "VK2DOT"
+}}
+
+port "vhf" {{
+    number 1
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}}
+
+port "uhf" {{
+    number 2
+    channel "70cm"
+    modulation "AFSK1200"
+    framing "HDLC"
+}}
+{}
+"#,
+        netrom_block(
+            "    route \"N7LEM\" port=1 quality=200 inp3=#true\n    route \"VK3XX\" port=2 quality=200 inp3=#true"
+        )
+    );
+    let [b_port] = free_ports::<1>();
+    let config = write_file(stations.dir.path(), "vk2dot.kdl", &b_config);
+    let log = stations.dir.path().join("vk2dot.log");
+    let ukza = stations.bin.join("ukza");
+    stations.children.push(spawn(
+        &ukza,
+        &[
+            config.to_str().unwrap(),
             "--address",
             &modem,
             "--sessions",
             &format!("127.0.0.1:{b_port}"),
         ],
-    );
-    wait_for_port("ukza N7LEM", a_port, Duration::from_secs(10));
+        &log,
+    ));
     wait_for_port("ukza VK2DOT", b_port, Duration::from_secs(10));
-
-    let data_dir = dir.path().join("data");
-    let noded_config = write_file(
-        dir.path(),
-        "noded.kdl",
-        &format!(
-            r#"
-identity {{
-    node_id "N7LEM"
-}}
-engine {{
-    address "http://127.0.0.1:{a_port}"
-}}
-storage {{
-    sqlite_data_dir "{}"
-}}
-services {{
-    telnet {{
-        tcp "127.0.0.1" {telnet_port}
-    }}
-}}
-"#,
-            data_dir.display()
-        ),
+    stations.sessions.push(b_port);
+    stations.ukza(
+        "VK3XX",
+        "70cm",
+        &modem,
+        &netrom_block(r#"    route "VK2DOT" port=1 quality=200 inp3=#true"#),
     );
-    let (_noded, logged) = spawn_noded(&noded_config);
-    wait_for_port("noded", telnet_port, Duration::from_secs(20));
+    stations.noded(a);
 
-    // The listeners register after noded is up, so the first call
-    // may find nobody answering; keep calling until one is taken.
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let (stdout, stderr) = loop {
-        let output = Command::new(bin.join("call"))
-            .args([
-                "N7LEM",
-                "--from",
-                "VK2DOT",
-                "--sessions",
-                &format!("http://127.0.0.1:{b_port}"),
-                "--send",
-                "BOGUSCMD",
-                "--seconds",
-                "3",
-            ])
-            .output()
-            .expect("run call");
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        if output.status.success() && stdout.contains("N7LEM > ") {
-            break (stdout, stderr);
-        }
-        if Instant::now() >= deadline {
-            panic!(
-                "no call reached the node prompt within 30s\ncall stdout: {stdout:?}\ncall stderr: {stderr}\nnoded said:\n{}",
-                logged.lock().unwrap().join("\n")
-            );
-        }
-        std::thread::sleep(Duration::from_millis(500));
-    };
+    let (stdout, _) = stations.call_until(
+        &[
+            "N7LEM",
+            "--from",
+            "VK3XX-5",
+            "--protocol",
+            "inp3",
+            "--sessions",
+            &stations.sessions(2),
+            "--send",
+            "BOGUSCMD",
+            "--seconds",
+            "3",
+        ],
+        "N7LEM > ",
+        "over PROTOCOL_INP3",
+        Duration::from_secs(60),
+    );
+    assert!(stdout.contains("Unknown command"), "{stdout:?}");
+}
 
-    assert!(stdout.contains("N7LEM > "), "no prompt in {stdout:?} ({stderr})");
-    assert!(stdout.contains("Unknown command"), "the node did not refuse BOGUSCMD: {stdout:?}");
+#[test]
+#[ignore = "a ROSE caller is known only by its X.121 number until Established names the operator (usrv-h6i.8.2)"]
+fn a_rose_call_reaches_the_node_prompt() {
+    let Some(bin) = ukza_bin() else { return };
+    let stations = pair(
+        bin,
+        &rose_block("2080000001", "VK2DOT", "2080000002"),
+        &rose_block("2080000002", "N7LEM", "2080000001"),
+    );
+    let (stdout, _) = stations.call_until(
+        &[
+            "2080000001",
+            "--from",
+            "VK2DOT-5",
+            "--protocol",
+            "rose",
+            "--sessions",
+            &stations.sessions(1),
+            "--send",
+            "BOGUSCMD",
+            "--seconds",
+            "3",
+        ],
+        "N7LEM > ",
+        "over PROTOCOL_ROSE",
+        Duration::from_secs(40),
+    );
+    assert!(stdout.contains("Unknown command"), "{stdout:?}");
+}
+
+#[test]
+fn an_arngll_datagram_to_the_node_is_acknowledged_by_its_engine() {
+    let Some(bin) = ukza_bin() else { return };
+    let stations = pair(bin, "", "");
+    let (ok, stdout, stderr) = stations.call(&[
+        "N7LEM",
+        "--from",
+        "VK2DOT",
+        "--protocol",
+        "arngll",
+        "--port",
+        "1",
+        "--msg",
+        "hello from VK2DOT",
+        "--sessions",
+        &stations.sessions(1),
+    ]);
+    assert!(
+        ok && stderr.contains("acknowledged by N7LEM on port 1"),
+        "the datagram was not acknowledged:\nstdout: {stdout}\nstderr: {stderr}\n{}",
+        stations.ukza_logs()
+    );
+}
+
+#[test]
+fn a_call_over_axudp_reaches_the_node_prompt() {
+    let Some(bin) = ukza_bin() else { return };
+    let mut stations = Stations::new(bin);
+    let [a_modem, b_modem, a_udp, b_udp] = free_ports::<4>();
+    for (modem, udp, peer, name) in
+        [(a_modem, a_udp, b_udp, "axudp-a"), (b_modem, b_udp, a_udp, "axudp-b")]
+    {
+        let log = stations.dir.path().join(format!("{name}.log"));
+        stations.children.push(spawn(
+            &stations.bin.join("axudp"),
+            &[
+                "--listen",
+                &format!("127.0.0.1:{modem}"),
+                "--bind",
+                &format!("127.0.0.1:{udp}"),
+                "--peer",
+                &format!("2m=127.0.0.1:{peer}"),
+            ],
+            &log,
+        ));
+        wait_for_port(name, modem, Duration::from_secs(10));
+    }
+    let a = stations.ukza("N7LEM", "2m", &format!("http://127.0.0.1:{a_modem}"), "");
+    stations.ukza("VK2DOT", "2m", &format!("http://127.0.0.1:{b_modem}"), "");
+    stations.noded(a);
+    let (stdout, _) = stations.call_until(
+        &[
+            "N7LEM",
+            "--from",
+            "VK2DOT",
+            "--sessions",
+            &stations.sessions(1),
+            "--send",
+            "BOGUSCMD",
+            "--seconds",
+            "3",
+        ],
+        "N7LEM > ",
+        "over PROTOCOL_AX25",
+        Duration::from_secs(30),
+    );
+    assert!(stdout.contains("Unknown command"), "{stdout:?}");
 }

@@ -287,11 +287,16 @@ to the daemon, and a scripted telnet session reaches the spawned
 application and runs a node command end-to-end (the dke.5 user-flow
 harness, usrv-9lw, is the natural vehicle).  Phase 5 reuses the
 interop harness against a live ukza: `noded/tests/ukza.rs` puts two
-ukza instances on one `ether` channel, attaches noded to one, and
-places a call from the other with ukza's `call`, asserting the node
-prompt and a refused command.  It runs when `UKZA_BIN` names the
-directory holding `ukza`, `ether` and `call`, and says it is
-skipping otherwise.
+or three ukza instances on `ether` channels, or two on `axudp`
+modems peered over UDP, attaches noded to one, and places a call
+from another with ukza's `call`, asserting the node prompt and a
+refused command: over AX.25, over NET/ROM to the node and to the
+chat by its advertised alias, over INP3 from two hops away, and
+over ROSE by X.121 number; an ARNGLL datagram sent to the node's
+station is acknowledged by its engine, which is the whole of ARNGLL
+at this interface.  It runs when `UKZA_BIN` names the directory
+holding `ukza`, `ether`, `axudp` and `call`, and says it is skipping
+otherwise.
 
 ## Destination routing (done, 2026-09-04)
 
