@@ -36,8 +36,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use crate::core::monitor::{MonitorFrame, MonitorLog};
-use crate::core::sessions::{SessionEvent, SessionRecord, Sessions};
-use crate::core::transport::{ConnectError, Connector, Endpoint};
+use crate::core::sessions::{Origin, SessionEvent, SessionRecord, Sessions};
+use crate::core::transport::{Address, ConnectError, Connector, Endpoint};
 use crate::types::station;
 use bytes::Bytes;
 use jiff::Timestamp;
@@ -343,13 +343,10 @@ impl Maker {
     async fn place_call<I: Io>(&self, endpoint: Endpoint) -> Box<dyn Mode<I>> {
         use self::gateway::{GatewayCmd, GatewayMode};
 
-        let origin = endpoint.origin();
-        let (local, dst) = match &endpoint {
-            Endpoint::Ax25 { src, dst, .. } => (src.clone(), dst.clone()),
-            Endpoint::Netrom { user, dst } => (user.clone(), dst.clone()),
-            // A ROSE call names its far end by number, so the
-            // session table records the node placing it.
-            Endpoint::Rose { user, .. } => (user.clone(), self.station.my_id.clone()),
+        let (local, remote) = match &endpoint {
+            Endpoint::Ax25 { src, dst, .. } => (src.clone(), Address::Station(dst.clone())),
+            Endpoint::Netrom { user, dst } => (user.clone(), Address::Station(dst.clone())),
+            Endpoint::Rose { user, dst } => (user.clone(), Address::X121(dst.clone())),
         };
         let established = match self.engine.connector.connect(endpoint).await {
             Ok(established) => established,
@@ -369,10 +366,14 @@ impl Maker {
 
         // Register the session so USERS and display pages see it.
         let record = SessionRecord {
-            remote_id: Some(dst),
+            remote: Some(remote),
             circuit: Some(established.circuit),
             port: established.port,
-            ..SessionRecord::new(local, self.station.my_id.clone(), origin)
+            ..SessionRecord::new(
+                local,
+                self.station.my_id.clone(),
+                Origin::Engine(established.protocol),
+            )
         };
         let adapter = established.adapter;
         let session_key = self.engine.sessions.inner().write().unwrap().insert(record);

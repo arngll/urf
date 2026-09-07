@@ -14,8 +14,8 @@ pub mod io;
 
 use std::sync::Arc;
 
-use crate::core::session::Kind;
 use crate::core::sessions::Sessions;
+use crate::core::transport::Protocol;
 use crate::protocol::transport::Adapter;
 use crate::types::keys::SessionKey;
 use crate::types::station;
@@ -40,7 +40,7 @@ pub async fn handle_radio_session(
     adapter: Arc<dyn Adapter>,
     ctext: String,
     node_id: station::Id,
-    kind: Kind,
+    protocol: Protocol,
     initial: session::mode::Next,
 ) -> Result<(), session::Error> {
     let state = session::State::from_key(remote, false, node_id, session_key);
@@ -59,7 +59,7 @@ pub async fn handle_radio_session(
 
     // L2 links: CTEXT already sent at L2 on SABM acceptance.
     // L4 circuits: send CTEXT here (no L2 link to queue it on).
-    if kind == Kind::Circuit && !ctext.is_empty() {
+    if matches!(protocol, Protocol::Netrom | Protocol::Inp3 | Protocol::Rose) && !ctext.is_empty() {
         session::Io::send(&mut io, &ctext).await?;
     }
 

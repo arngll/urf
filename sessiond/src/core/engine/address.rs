@@ -28,7 +28,7 @@ use usession::{
 
 use crate::core::events::Direction;
 use crate::core::monitor::MonitorFrame;
-use crate::core::session::{Info, Kind};
+use crate::core::session::Info;
 use crate::core::transport::{self, CircuitId, ConnectError, Datagram};
 use crate::types::netrom::{self, routing};
 use crate::types::{arngll, port, rose, station};
@@ -326,17 +326,9 @@ impl From<&Failed> for ConnectError {
     }
 }
 
-impl TryFrom<Protocol> for Kind {
-    type Error = Error;
-
-    fn try_from(protocol: Protocol) -> Result<Self, Error> {
-        Ok(match transport::Protocol::try_from(protocol)? {
-            transport::Protocol::Ax25 | transport::Protocol::Arngll => Self::Link,
-            transport::Protocol::Netrom | transport::Protocol::Inp3 | transport::Protocol::Rose => {
-                Self::Circuit
-            }
-        })
-    }
+pub(super) fn spoken(established: &Established) -> Result<transport::Protocol, Error> {
+    let protocol = Protocol::try_from(established.protocol).map_err(|_| Error::NoProtocol)?;
+    transport::Protocol::try_from(protocol)
 }
 
 pub(super) fn settled_on(established: &Established) -> Result<Option<port::Num>, Error> {
@@ -347,8 +339,7 @@ impl TryFrom<&Established> for Info {
     type Error = Error;
 
     fn try_from(established: &Established) -> Result<Self, Error> {
-        let protocol =
-            Protocol::try_from(established.protocol).map_err(|_| Error::NoProtocol)?.try_into()?;
+        let protocol = spoken(established)?;
         Ok(Self {
             remote: established.remote.as_ref().ok_or(Error::Absent("caller"))?.try_into()?,
             local: established
@@ -356,7 +347,7 @@ impl TryFrom<&Established> for Info {
                 .as_ref()
                 .ok_or(Error::Absent("address dialled"))?
                 .try_into()?,
-            kind: protocol,
+            protocol,
             port: settled_on(established)?,
             circuit: CircuitId(established.circuit_id),
         })
@@ -405,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn a_station_id_carries_its_callsign_and_ssid_onto_the_wire() {
+    fn a_station_id_puts_its_callsign_and_ssid_on_the_wire() {
         assert_eq!(Station::from(&id("VK2DOT-5")), station("VK2DOT", 5));
         assert_eq!(Station::from(&id("N7LEM")), station("N7LEM", 0));
     }
@@ -528,13 +519,16 @@ mod tests {
     }
 
     #[test]
-    fn a_link_is_a_link_and_a_routed_circuit_is_a_circuit() {
-        assert_eq!(Kind::try_from(Protocol::Ax25).unwrap(), Kind::Link);
-        assert_eq!(Kind::try_from(Protocol::Arngll).unwrap(), Kind::Link);
-        assert_eq!(Kind::try_from(Protocol::Netrom).unwrap(), Kind::Circuit);
-        assert_eq!(Kind::try_from(Protocol::Inp3).unwrap(), Kind::Circuit);
-        assert_eq!(Kind::try_from(Protocol::Rose).unwrap(), Kind::Circuit);
-        assert_eq!(Kind::try_from(Protocol::Unspecified).unwrap_err(), Error::NoProtocol);
+    fn what_a_circuit_is_spoken_over_is_its_protocol_and_none_is_refused() {
+        let spoken_as = |protocol: Protocol| {
+            spoken(&Established { protocol: protocol as i32, ..Default::default() })
+        };
+        assert_eq!(spoken_as(Protocol::Ax25).unwrap(), transport::Protocol::Ax25);
+        assert_eq!(spoken_as(Protocol::Arngll).unwrap(), transport::Protocol::Arngll);
+        assert_eq!(spoken_as(Protocol::Netrom).unwrap(), transport::Protocol::Netrom);
+        assert_eq!(spoken_as(Protocol::Inp3).unwrap(), transport::Protocol::Inp3);
+        assert_eq!(spoken_as(Protocol::Rose).unwrap(), transport::Protocol::Rose);
+        assert_eq!(spoken_as(Protocol::Unspecified).unwrap_err(), Error::NoProtocol);
     }
 
     #[test]
@@ -549,7 +543,7 @@ mod tests {
         let info = Info::try_from(&established).unwrap();
         assert_eq!(info.remote, transport::Address::Station(id("VK2DOT")));
         assert_eq!(info.local, transport::Address::Station(id("LEMBBS")));
-        assert_eq!(info.kind, Kind::Link);
+        assert_eq!(info.protocol, transport::Protocol::Ax25);
         assert_eq!(info.port, Some(port(2)));
         assert_eq!(info.circuit, CircuitId(7));
     }
@@ -575,7 +569,7 @@ mod tests {
             info.local,
             transport::Address::X121(rose::Address::parse("2043651001").unwrap())
         );
-        assert_eq!(info.kind, Kind::Circuit);
+        assert_eq!(info.protocol, transport::Protocol::Rose);
         assert_eq!(info.port, None);
     }
 
@@ -590,7 +584,7 @@ mod tests {
         };
         let info = Info::try_from(&established).unwrap();
         assert_eq!(info.port, None);
-        assert_eq!(info.kind, Kind::Circuit);
+        assert_eq!(info.protocol, transport::Protocol::Netrom);
     }
 
     #[test]
@@ -767,7 +761,7 @@ mod tests {
     }
 
     #[test]
-    fn a_received_datagram_carries_its_addressing_port_payload_and_time() {
+    fn a_received_datagram_has_its_addressing_port_payload_and_time() {
         let ui = usession::Message {
             port: 1,
             addressing: Some(message::Addressing::Ax25(usession::Ax25Datagram {

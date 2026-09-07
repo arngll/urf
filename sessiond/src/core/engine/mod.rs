@@ -260,8 +260,10 @@ impl Attached {
             .into_inner();
         let established = circuit::opened(&mut stream).await?;
         let circuit = circuit::Circuit::new(tx, stream, closed);
-        let port = match address::settled_on(&established) {
-            Ok(port) => port,
+        let settled = address::settled_on(&established)
+            .and_then(|port| address::spoken(&established).map(|protocol| (port, protocol)));
+        let (port, protocol) = match settled {
+            Ok(settled) => settled,
             Err(e) => {
                 circuit.disconnect();
                 return Err(ConnectError::Failed(e.to_string()));
@@ -269,6 +271,7 @@ impl Attached {
         };
         Ok(transport::Established {
             circuit: CircuitId(established.circuit_id),
+            protocol,
             port,
             adapter: Arc::new(circuit),
         })

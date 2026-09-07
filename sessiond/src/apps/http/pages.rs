@@ -182,17 +182,19 @@ fn engine_port(session: &SessionRecord) -> String {
 
 /// Format a session description for the web UI USERS page.
 fn format_circuit_html(session: &SessionRecord) -> String {
+    use crate::core::sessions::Origin;
+    use crate::core::transport::Protocol;
     let user = session.user.to_string();
+    let with_remote = |name: &str| match &session.remote {
+        Some(remote) => format!("{name}({remote} {user})"),
+        None => format!("{name}({user})"),
+    };
     match session.origin {
-        crate::core::sessions::Origin::Terminal => format!("Terminal({user})"),
-        crate::core::sessions::Origin::Link => format!("Uplink({user})"),
-        crate::core::sessions::Origin::Circuit => {
-            if let Some(ref dst_id) = session.remote_id {
-                format!("Circuit({dst_id} {user})")
-            } else {
-                format!("Circuit({user})")
-            }
-        }
+        Origin::Terminal => format!("Terminal({user})"),
+        Origin::Engine(Protocol::Ax25) => format!("Uplink({user})"),
+        Origin::Engine(Protocol::Arngll) => format!("ARNGLL({user})"),
+        Origin::Engine(Protocol::Netrom | Protocol::Inp3) => with_remote("Circuit"),
+        Origin::Engine(Protocol::Rose) => with_remote("ROSE"),
     }
 }
 
@@ -264,8 +266,8 @@ pub fn page_streams(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
             } @else {
                 @for entry in sessions {
                     @let sess = &entry.record;
-                    @let target_str = match &sess.remote_id {
-                        Some(id) => format!("{id}"),
+                    @let target_str = match &sess.remote {
+                        Some(remote) => format!("{remote}"),
                         None => "(idle)".into(),
                     };
                     @let state_str = match sess.state {
@@ -569,7 +571,8 @@ mod tests {
         let record = SessionRecord::circuit(
             Id::parse("W1AW").unwrap(),
             Id::parse("N7LEM").unwrap(),
-            Id::parse("VK2RZA").unwrap(),
+            crate::core::transport::Address::Station(Id::parse("VK2RZA").unwrap()),
+            crate::core::transport::Protocol::Netrom,
             stats,
         );
         let entry = SessionDisplayEntry { key: SessionKey::default(), record };
@@ -591,7 +594,8 @@ mod tests {
         let record = SessionRecord::circuit(
             Id::parse("W1AW").unwrap(),
             Id::parse("N7LEM").unwrap(),
-            Id::parse("VK2RZA").unwrap(),
+            crate::core::transport::Address::Station(Id::parse("VK2RZA").unwrap()),
+            crate::core::transport::Protocol::Netrom,
             stats,
         );
         let entry = SessionDisplayEntry { key: SessionKey::default(), record };
@@ -913,5 +917,25 @@ mod tests {
         let body = page_users("N7LEM", &entries).into_string();
         assert!(body.contains("Uplink(W1AW)"), "L2 uplink format");
         assert!(body.contains(">5<"), "TX queue depth");
+    }
+
+    #[test]
+    fn users_page_names_a_rose_far_end_by_number() {
+        use crate::core::sessions::{SessionDisplayEntry, SessionRecord, SessionStats};
+        use crate::types::keys::SessionKey;
+        use crate::types::station::Id;
+
+        let record = SessionRecord::circuit(
+            Id::parse("VK2DOT").unwrap(),
+            Id::parse("N7LEM").unwrap(),
+            crate::core::transport::Address::X121(
+                crate::types::rose::Address::parse("2080110001").unwrap(),
+            ),
+            crate::core::transport::Protocol::Rose,
+            SessionStats::new(),
+        );
+        let entries = vec![SessionDisplayEntry { key: SessionKey::default(), record }];
+        let body = page_users("N7LEM", &entries).into_string();
+        assert!(body.contains("ROSE(2080110001 VK2DOT)"), "{body}");
     }
 }

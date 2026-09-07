@@ -563,8 +563,8 @@ async fn handle_api_users(
     let users: Vec<serde_json::Value> = sessions
         .iter()
         .map(|entry| {
-            let peer = match &entry.record.remote_id {
-                Some(id) => format!("{id}"),
+            let peer = match &entry.record.remote {
+                Some(remote) => format!("{remote}"),
                 None => String::new(),
             };
             serde_json::json!({

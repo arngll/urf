@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
-use crate::core::transport::{Address, CircuitId};
+use crate::core::transport::{Address, CircuitId, Protocol};
 use crate::protocol::transport::Adapter;
 use crate::types::{config, netrom, port, station};
 
@@ -29,20 +29,10 @@ pub struct Info {
     /// The local callsign the remote called (node call, BBS call,
     /// chat call, …).  The router selects the service by this.
     pub local: Address,
-    /// Whether this is a network circuit or a direct link.
-    pub kind: Kind,
+    pub protocol: Protocol,
     /// The port the session arrived on (`None` for circuits).
     pub port: Option<port::Num>,
     pub circuit: CircuitId,
-}
-
-/// The kind of incoming session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    /// Network circuit session (NET/ROM).
-    Circuit,
-    /// Direct link session (AX.25).
-    Link,
 }
 
 /// Selects the service for an incoming session.

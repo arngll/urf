@@ -652,6 +652,7 @@ mod tests {
                 .map_err(|_| ConnectError::Failed("test accept channel closed".into()))?;
             Ok(crate::core::transport::Established {
                 circuit: crate::core::transport::CircuitId(1),
+                protocol: crate::core::transport::Protocol::Netrom,
                 port: None,
                 adapter: Arc::new(near),
             })

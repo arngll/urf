@@ -21,7 +21,6 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::core::session;
-use crate::core::sessions::Origin;
 use crate::protocol::transport::Adapter;
 use crate::types::{arngll, netrom, port, rose, station};
 use bytes::Bytes;
@@ -118,6 +117,7 @@ impl std::fmt::Display for CircuitId {
 
 pub struct Established {
     pub circuit: CircuitId,
+    pub protocol: Protocol,
     pub port: Option<port::Num>,
     pub adapter: Arc<dyn Adapter>,
 }
@@ -205,16 +205,6 @@ pub struct CircuitStatus {
 pub struct Status {
     pub listeners: Vec<ListenerStatus>,
     pub circuits: Vec<CircuitStatus>,
-}
-
-impl Endpoint {
-    /// How the session that results should be recorded.
-    pub fn origin(&self) -> Origin {
-        match self {
-            Self::Ax25 { .. } => Origin::Link,
-            Self::Netrom { .. } | Self::Rose { .. } => Origin::Circuit,
-        }
-    }
 }
 
 impl std::fmt::Display for Endpoint {
@@ -388,20 +378,6 @@ mod tests {
 
     fn port(n: u32) -> port::Num {
         port::Num::try_from(n).unwrap()
-    }
-
-    #[test]
-    fn a_link_is_recorded_as_a_link_and_a_circuit_as_a_circuit() {
-        let link =
-            Endpoint::Ax25 { port: port(1), dst: id("VK2DOT"), via: Vec::new(), src: id("N7LEM") };
-        assert_eq!(link.origin(), Origin::Link);
-        assert_eq!(
-            Endpoint::Netrom { dst: id("VK2DOT"), user: id("N7LEM") }.origin(),
-            Origin::Circuit
-        );
-        let rose =
-            Endpoint::Rose { dst: rose::Address::parse("2043651001").unwrap(), user: id("N7LEM") };
-        assert_eq!(rose.origin(), Origin::Circuit);
     }
 
     #[test]

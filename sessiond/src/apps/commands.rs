@@ -19,6 +19,7 @@ use crate::apps::command::{
     WpRecord, WpResult,
 };
 use crate::core::sessions::{Origin, SessionRecord, SessionsView};
+use crate::core::transport::Protocol;
 
 use crate::store::mheard as mheard_store;
 
@@ -62,16 +63,16 @@ fn format_circuit_record(session: &SessionRecord) -> String {
     let user = session.user.to_string();
     let user = user.trim();
 
+    let with_remote = |name: &str| match &session.remote {
+        Some(remote) => format!("{name}({remote} {user})"),
+        None => format!("{name}({user})"),
+    };
     match session.origin {
         Origin::Terminal => format!("Terminal({user})"),
-        Origin::Link => format!("Uplink({user})"),
-        Origin::Circuit => {
-            if let Some(ref dst_id) = session.remote_id {
-                format!("Circuit({dst_id} {user})")
-            } else {
-                format!("Circuit({user})")
-            }
-        }
+        Origin::Engine(Protocol::Ax25) => format!("Uplink({user})"),
+        Origin::Engine(Protocol::Arngll) => format!("ARNGLL({user})"),
+        Origin::Engine(Protocol::Netrom | Protocol::Inp3) => with_remote("Circuit"),
+        Origin::Engine(Protocol::Rose) => with_remote("ROSE"),
     }
 }
 
@@ -326,7 +327,7 @@ pub fn cmd_telstatus(sessions: &SessionsView) -> usize {
     sessions
         .snapshot()
         .iter()
-        .filter(|e| e.record.origin == Origin::Terminal && e.record.remote_id.is_none())
+        .filter(|e| e.record.origin == Origin::Terminal && e.record.remote.is_none())
         .count()
 }
 
@@ -449,6 +450,36 @@ pub fn cmd_fwdstat(cfg: &station::Config, hadr: &crate::store::hadr::Handle) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn users_names_a_rose_far_end_by_number_and_an_arngll_session_as_arngll() {
+        use crate::core::sessions::SessionStats;
+        use crate::core::transport::Address;
+        let id = |s: &str| station::Id::parse(s).unwrap();
+        let rose = SessionRecord::circuit(
+            id("VK2DOT"),
+            id("N7LEM"),
+            Address::X121(crate::types::rose::Address::parse("2080110001").unwrap()),
+            Protocol::Rose,
+            SessionStats::new(),
+        );
+        assert_eq!(format_circuit_record(&rose), "ROSE(2080110001 VK2DOT)");
+        let arngll = SessionRecord {
+            remote: Some(Address::Ham(crate::types::arngll::Address::parse("VK2DOT-7").unwrap())),
+            ..SessionRecord::new(id("VK2DOT-7"), id("N7LEM"), Origin::Engine(Protocol::Arngll))
+        };
+        assert_eq!(format_circuit_record(&arngll), "ARNGLL(VK2DOT-7)");
+        let netrom = SessionRecord::circuit(
+            id("VK2DOT"),
+            id("N7LEM"),
+            Address::Station(id("VK2RZA")),
+            Protocol::Inp3,
+            SessionStats::new(),
+        );
+        assert_eq!(format_circuit_record(&netrom), "Circuit(VK2RZA VK2DOT)");
+        let link = SessionRecord::link(id("W1AW"), id("N7LEM"), None);
+        assert_eq!(format_circuit_record(&link), "Uplink(W1AW)");
+    }
 
     #[test]
     fn generate_challenge_indices_correct_count() {

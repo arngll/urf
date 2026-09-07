@@ -18,7 +18,7 @@ use crate::apps::radio;
 use crate::apps::session::mode::{AppModes, Maker};
 use crate::apps::session::mode::{Next, SpawnCommand};
 use crate::apps::tty::TtyIo;
-use crate::core::session::{Destinations, Info, Kind, Router, Service};
+use crate::core::session::{Destinations, Info, Router, Service};
 use crate::core::sessions::{Origin, SessionRecord, Sessions};
 use crate::core::transport::Address;
 use crate::protocol::transport::Adapter;
@@ -74,15 +74,11 @@ impl Router for ServiceRouter {
             Address::Station(id) => id.clone(),
             Address::X121(_) | Address::Ham(_) => self.node_id.clone(),
         };
-        let origin = match info.kind {
-            Kind::Circuit => Origin::Circuit,
-            Kind::Link => Origin::Link,
-        };
         let record = SessionRecord {
-            remote_id: Some(user.clone()),
+            remote: Some(info.remote.clone()),
             circuit: Some(info.circuit),
             port: info.port,
-            ..SessionRecord::new(user.clone(), my_id, origin)
+            ..SessionRecord::new(user.clone(), my_id, Origin::Engine(info.protocol))
         };
         let session_key = self.sessions.inner().write().unwrap().insert(record);
 
@@ -102,7 +98,7 @@ impl Router for ServiceRouter {
                 adapter,
                 ctext,
                 node_id,
-                info.kind,
+                info.protocol,
                 initial,
             )
             .await;
@@ -128,12 +124,13 @@ mod tests {
     use super::*;
     use crate::apps::test_helpers::spawn_station;
     use crate::core::transport::CircuitId;
+    use crate::core::transport::Protocol;
 
-    fn incoming(kind: Kind) -> Info {
+    fn incoming(protocol: Protocol) -> Info {
         Info {
             remote: Address::Station(station::Id::parse("VK2DOT").unwrap()),
             local: Address::Station(station::Id::parse("N7LEM").unwrap()),
-            kind,
+            protocol,
             port: None,
             circuit: CircuitId(7),
         }
@@ -156,7 +153,7 @@ mod tests {
         let info = Info {
             remote: Address::Ham(crate::types::arngll::Address::parse("VK2DOT-7").unwrap()),
             local: Address::Ham(crate::types::arngll::Address::parse("N7LEM").unwrap()),
-            ..incoming(Kind::Link)
+            ..incoming(Protocol::Arngll)
         };
         let (near, _far) = crate::protocol::transport::pair(4);
         router(&ts).route(info, Arc::new(near));
@@ -165,7 +162,11 @@ mod tests {
         assert_eq!(snapshot.len(), 1);
         assert_eq!(snapshot[0].record.user, station::Id::parse("VK2DOT-7").unwrap());
         assert_eq!(snapshot[0].record.my_id, ts.my_id);
-        assert_eq!(snapshot[0].record.origin, Origin::Link);
+        assert_eq!(snapshot[0].record.origin, Origin::Engine(Protocol::Arngll));
+        assert_eq!(
+            snapshot[0].record.remote,
+            Some(Address::Ham(crate::types::arngll::Address::parse("VK2DOT-7").unwrap()))
+        );
     }
 
     #[tokio::test]
@@ -174,7 +175,7 @@ mod tests {
         let info = Info {
             remote: Address::X121(crate::types::rose::Address::parse("2080110001").unwrap()),
             local: Address::X121(crate::types::rose::Address::parse("2043651001").unwrap()),
-            ..incoming(Kind::Circuit)
+            ..incoming(Protocol::Rose)
         };
         let (near, far) = crate::protocol::transport::pair(4);
         router(&ts).route(info, Arc::new(near));
@@ -196,11 +197,11 @@ mod tests {
         );
 
         let (near, _far) = crate::protocol::transport::pair(4);
-        router.route(incoming(Kind::Link), Arc::new(near));
+        router.route(incoming(Protocol::Ax25), Arc::new(near));
 
         assert_eq!(ts.sessions.view().len(), 1);
         let snapshot = ts.sessions.view().snapshot();
-        assert_eq!(snapshot[0].record.origin, Origin::Link);
+        assert_eq!(snapshot[0].record.origin, Origin::Engine(Protocol::Ax25));
         assert_eq!(snapshot[0].record.user.to_string(), "VK2DOT");
         assert_eq!(snapshot[0].record.circuit, Some(CircuitId(7)));
         assert_eq!(snapshot[0].record.port, None);
@@ -219,9 +220,13 @@ mod tests {
         );
 
         let (near, _far) = crate::protocol::transport::pair(4);
-        router.route(incoming(Kind::Circuit), Arc::new(near));
+        router.route(incoming(Protocol::Netrom), Arc::new(near));
 
         let snapshot = ts.sessions.view().snapshot();
-        assert_eq!(snapshot[0].record.origin, Origin::Circuit);
+        assert_eq!(snapshot[0].record.origin, Origin::Engine(Protocol::Netrom));
+        assert_eq!(
+            snapshot[0].record.remote,
+            Some(Address::Station(station::Id::parse("VK2DOT").unwrap()))
+        );
     }
 }

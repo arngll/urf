@@ -10,6 +10,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use crate::core::transport::{Address, Protocol};
 use crate::types::keys::SessionKey;
 use crate::types::station;
 use crate::types::station::Id;
@@ -128,10 +129,7 @@ impl State {
 pub enum Origin {
     /// Local terminal (telnet, SSH, WebSocket).
     Terminal,
-    /// Direct link from the protocol engine (AX.25 L2).
-    Link,
-    /// Network circuit from the protocol engine (NET/ROM L4).
-    Circuit,
+    Engine(Protocol),
 }
 
 /// Session record for the display/lifecycle registry.
@@ -150,8 +148,8 @@ pub struct SessionRecord {
     pub origin: Origin,
     /// Session state.
     pub state: State,
-    /// Remote station identity (engine-side sessions).
-    pub remote_id: Option<Id>,
+    /// Remote address (engine-side sessions).
+    pub remote: Option<Address>,
     /// When the session was established.
     pub connect_time: Option<std::time::Instant>,
     /// Cross-linked session (for gateway pairs).
@@ -170,7 +168,7 @@ impl SessionRecord {
             my_id,
             origin,
             state: State::Connected,
-            remote_id: None,
+            remote: None,
             connect_time: Some(std::time::Instant::now()),
             crosslink: None,
             stats: SessionStats::default(),
@@ -181,12 +179,18 @@ impl SessionRecord {
 
     /// Create a record for an incoming engine link session.
     pub fn link(user: Id, my_id: Id, connect_time: Option<std::time::Instant>) -> Self {
-        Self { connect_time, ..Self::new(user, my_id, Origin::Link) }
+        Self { connect_time, ..Self::new(user, my_id, Origin::Engine(Protocol::Ax25)) }
     }
 
     /// Create a record for an incoming network circuit session.
-    pub fn circuit(user: Id, my_id: Id, remote_id: Id, stats: SessionStats) -> Self {
-        Self { remote_id: Some(remote_id), stats, ..Self::new(user, my_id, Origin::Circuit) }
+    pub fn circuit(
+        user: Id,
+        my_id: Id,
+        remote: Address,
+        protocol: Protocol,
+        stats: SessionStats,
+    ) -> Self {
+        Self { remote: Some(remote), stats, ..Self::new(user, my_id, Origin::Engine(protocol)) }
     }
 }
 
@@ -402,7 +406,8 @@ mod tests {
         let record = SessionRecord::circuit(
             Id::parse("N7LEM").unwrap(),
             Id::parse("N7LEM-2").unwrap(),
-            Id::parse("W1AW").unwrap(),
+            Address::Station(Id::parse("W1AW").unwrap()),
+            Protocol::Netrom,
             stats.clone(),
         );
 
@@ -424,9 +429,9 @@ mod tests {
             SessionRecord::link(Id::parse("VK2DOT").unwrap(), Id::parse("W1AW").unwrap(), None);
         assert_eq!(record.user.to_string(), "VK2DOT");
         assert_eq!(record.my_id.to_string(), "W1AW");
-        assert_eq!(record.origin, Origin::Link);
+        assert_eq!(record.origin, Origin::Engine(Protocol::Ax25));
         assert_eq!(record.state, State::Connected);
-        assert!(record.remote_id.is_none());
+        assert!(record.remote.is_none());
         assert!(record.connect_time.is_none());
     }
 

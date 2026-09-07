@@ -25,7 +25,7 @@ use usession::{
 };
 
 use super::*;
-use crate::core::session::{Info, Kind, Router};
+use crate::core::session::{Info, Router};
 use crate::core::transport as engine_seam;
 use crate::protocol::transport;
 use crate::types::config::services::{Address as ServiceAddress, MailProtocols, ServicesConfig};
@@ -1030,7 +1030,7 @@ async fn a_caller_reaches_the_router_at_the_address_it_dialled() {
     // from, and it may be an alias rather than a callsign.
     assert_eq!(info.local, engine_seam::Address::Station(id("LEMBBS")));
     assert_eq!(info.remote, engine_seam::Address::Station(id("VK2DOT-7")));
-    assert_eq!(info.kind, Kind::Link);
+    assert_eq!(info.protocol, crate::core::transport::Protocol::Ax25);
     assert_eq!(info.port, Some(port::Num::new(2).expect("port 2")));
 
     // The router is handed the circuit's own stream, not a copy of it.
