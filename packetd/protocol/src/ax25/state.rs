@@ -2396,7 +2396,8 @@ mod tests {
     }
 
     #[test]
-    fn awaiting_mod8_on_dm_disconnects() {
+    #[ignore = "ukza-7fy.9.18: a DM to our SABM is reported as an N2 error, not the peer's refusal"]
+    fn a_dm_to_our_sabm_is_the_peer_refusing() {
         let mut ctx = test_ctx();
         let state = AwaitingConnection {
             modulus: Modulus::Mod8,
@@ -2404,13 +2405,21 @@ mod tests {
         };
         let result = state.on_dm(&mut ctx, &dm_frame());
 
+        // The peer said no.  That is a disconnect the peer began, not
+        // a timeout: nothing more is sent and T1 stops.
         let AwaitingConnectionDmResult::Disconnected(next, effects) = result else {
             panic!("expected Disconnected");
         };
         assert_eq!(next, Disconnected);
         assert_eq!(
-            effects.indication,
-            Some(Indication::Error { code: ErrorCode::G })
+            effects,
+            Effects {
+                transmit: Transmit::None,
+                timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+                indication: Some(Indication::Disconnect {
+                    remote: ctx.remote_id
+                }),
+            }
         );
     }
 

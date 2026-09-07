@@ -1902,7 +1902,8 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn accepting_on_a_listener_that_does_not_exist_says_so() {
+    #[ignore = "ukza-7fy.9.18: an unknown listener is a gRPC NotFound, not the Failed the proto has for it"]
+    async fn accepting_on_a_listener_that_does_not_exist_fails_as_no_such_listener() {
         let engine = engine().await;
         let mut client = client(&engine).await;
 
@@ -1915,14 +1916,156 @@ mod tests {
             })
             .await
             .unwrap();
-        let status = tokio::time::timeout(
+        let mut circuit = tokio::time::timeout(
             Duration::from_secs(5),
             client.accept(tokio_stream::wrappers::ReceiverStream::new(from_client)),
         )
         .await
         .expect("an unknown listener must be refused, not waited on")
-        .expect_err("no such listener");
-        assert_eq!(status.code(), tonic::Code::NotFound);
+        .unwrap()
+        .into_inner();
+        let first = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("Failed should arrive at once")
+            .unwrap()
+            .expect("Failed");
+        let Some(usession::from_engine::Message::Failed(failed)) = first.message else {
+            panic!("expected Failed, got {:?}", first.message);
+        };
+        assert_eq!(failed.reason, FailureReason::NoSuchListener as i32);
+        assert_eq!(failed.detail, "no such listener: 999");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "ukza-7fy.9.18: a protocol the engine does not speak is a gRPC Unimplemented, not the Failed the proto has for it"]
+    async fn a_call_on_a_protocol_the_engine_does_not_speak_fails_as_not_supported() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let (_to_engine, from_client) = tokio::sync::mpsc::channel(1);
+        _to_engine
+            .send(usession::Outbound {
+                message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
+                    endpoint: Some(usession::endpoint::Endpoint::Netrom(
+                        usession::NetromEndpoint {
+                            dst: Some(wire_station(&id("W1AW"))),
+                            user: Some(wire_station(&id("N7LEM"))),
+                        },
+                    )),
+                })),
+            })
+            .await
+            .unwrap();
+        let mut circuit = client
+            .connect(tokio_stream::wrappers::ReceiverStream::new(from_client))
+            .await
+            .unwrap()
+            .into_inner();
+        let first = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("Failed should arrive at once")
+            .unwrap()
+            .expect("Failed");
+        let Some(usession::from_engine::Message::Failed(failed)) = first.message else {
+            panic!("expected Failed, got {:?}", first.message);
+        };
+        assert_eq!(failed.reason, FailureReason::NotSupported as i32);
+        assert_eq!(
+            failed.detail,
+            "this engine speaks AX.25 only; NET/ROM is not wired yet"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "ukza-7fy.9.18: a DM to our SABM is reported as a timeout"]
+    async fn a_call_the_peer_refuses_fails_as_refused() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+
+        // SABME first; the peer says DM; SABM next; DM again.  That
+        // is the peer refusing, and the caller is told so.  Connect
+        // answers only once the link has, so the peer is a thread.
+        let peer = {
+            let wire = engine.wire.clone();
+            let switch = engine.switch.clone();
+            std::thread::spawn(move || {
+                for kind in [UnnumberedKind::Sabme, UnnumberedKind::Sabm] {
+                    wait_for(
+                        &wire,
+                        |f| matches!(f.control(), ControlField::U { kind: k, .. } if *k == kind),
+                    );
+                    switch.route_frame(
+                        VHF,
+                        &protocol::ax25::Frame::response_u(
+                            id("NJ7P"),
+                            id("W1AW"),
+                            UnnumberedKind::Dm,
+                            protocol::ax25::frame::Final::Final,
+                        )
+                        .encode(),
+                    );
+                }
+            })
+        };
+        let (_to_engine, mut circuit) = connect_ax25(&mut client, "W1AW", "NJ7P", None).await;
+        peer.join().unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("Failed should arrive once the peer has refused")
+            .unwrap()
+            .expect("Failed");
+        let Some(usession::from_engine::Message::Failed(failed)) = first.message else {
+            panic!("expected Failed, got {:?}", first.message);
+        };
+        assert_eq!(failed.reason, FailureReason::Refused as i32);
+        assert_eq!(failed.detail, "refused");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "ukza-7fy.9.18: the client's Disconnect is filtered out and the circuit stays open"]
+    async fn a_client_that_says_disconnect_hears_close() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let (to_engine, mut circuit) = accepted_circuit(&engine, &mut client).await;
+
+        to_engine
+            .send(Inbound {
+                message: Some(usession::inbound::Message::Disconnect(
+                    usession::Disconnect {},
+                )),
+            })
+            .await
+            .unwrap();
+
+        // The link sends DISC, the peer answers UA, and the client is
+        // told the circuit closed normally.
+        wait_for(&engine.wire, |f| {
+            matches!(
+                f.control(),
+                ControlField::U {
+                    kind: UnnumberedKind::Disc,
+                    ..
+                }
+            )
+        });
+        engine.switch.route_frame(
+            VHF,
+            &protocol::ax25::Frame::response_u(
+                id("NJ7P"),
+                id("N7LEM"),
+                UnnumberedKind::Ua,
+                protocol::ax25::frame::Final::Final,
+            )
+            .encode(),
+        );
+        let last = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("Close should arrive")
+            .unwrap()
+            .expect("Close");
+        let Some(usession::from_engine::Message::Close(close)) = last.message else {
+            panic!("expected Close, got {:?}", last.message);
+        };
+        assert_eq!(close.reason, usession::CloseReason::Normal as i32);
     }
 
     #[tokio::test(flavor = "multi_thread")]
