@@ -80,6 +80,8 @@ pub(crate) enum Closed {
     Timeout,
     /// The link failed underneath us.
     LinkFailure,
+    /// The engine is shutting down and took the link with it.
+    EngineShutdown,
 }
 
 /// The link thread's end of a session.

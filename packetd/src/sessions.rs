@@ -361,6 +361,7 @@ fn from_engine(received: Received) -> FromEngine {
                     session::Closed::Normal => usession::CloseReason::Normal,
                     session::Closed::Timeout => usession::CloseReason::Timeout,
                     session::Closed::LinkFailure => usession::CloseReason::LinkFailure,
+                    session::Closed::EngineShutdown => usession::CloseReason::EngineShutdown,
                 } as i32,
                 detail: String::new(),
             })),
@@ -738,6 +739,10 @@ impl Sessions for Service {
                     session::Closed::Timeout => (FailureReason::Timeout, "no answer"),
                     session::Closed::Normal => (FailureReason::Refused, "refused"),
                     session::Closed::LinkFailure => (FailureReason::NoRoute, "link failed"),
+                    // No reason names a shutdown; the detail does.
+                    session::Closed::EngineShutdown => {
+                        (FailureReason::Unspecified, "engine shutting down")
+                    }
                 };
                 return Ok(Response::new(
                     Box::pin(tokio_stream::once(Ok(failed(reason, detail)))) as CircuitStream,
@@ -1889,6 +1894,24 @@ mod tests {
             started.elapsed()
         );
         drop((to_engine, circuit, engine));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_hears_that_the_engine_is_shutting_down() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let (_to_engine, mut circuit) = accepted_circuit(&engine, &mut client).await;
+
+        engine.switch.shutdown();
+        let last = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("Close should arrive")
+            .unwrap()
+            .expect("Close, not the end of the stream");
+        let Some(usession::from_engine::Message::Close(close)) = last.message else {
+            panic!("expected Close, got {:?}", last.message);
+        };
+        assert_eq!(close.reason, usession::CloseReason::EngineShutdown as i32);
     }
 
     #[tokio::test(flavor = "multi_thread")]

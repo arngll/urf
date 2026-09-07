@@ -467,6 +467,9 @@ impl LinkThread {
             );
             self.handle_event(Event::DisconnectRequest);
         }
+        // The engine is taking the link with it, and the session, if
+        // one is still attached, hears why.
+        self.close_session(session::Closed::EngineShutdown);
     }
 
     /// Kill timer: disconnect if no user data for `kill_timeout`.
@@ -1649,6 +1652,30 @@ mod tests {
             .unwrap();
         assert!(lt.process_one());
         assert!(lt.finished(), "and then has nothing left to do");
+    }
+
+    #[test]
+    fn a_link_taken_down_at_shutdown_tells_its_session_why() {
+        let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+
+        // The switch clears the link table at shutdown: the frame
+        // channel closes, the link sends DISC and ends, and the
+        // session is told the engine is shutting down.
+        drop(frame_tx);
+        lt.run();
+        assert_eq!(
+            controls(&port_rx),
+            vec![ControlField::U {
+                kind: UnnumberedKind::Disc,
+                poll_final: PollFinal::Poll(Poll::Poll),
+            }]
+        );
+        assert_eq!(
+            session.try_recv(),
+            Some(Received::Closed(Closed::EngineShutdown))
+        );
+        assert_eq!(session.try_recv(), None);
     }
 
     #[test]

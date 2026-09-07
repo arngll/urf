@@ -1567,6 +1567,9 @@ status: `NotSupported` for a protocol the engine does not speak,
 answers nothing, `NoSuchPort` for a source no port answers to, and
 `Busy` when this engine has no room for the link or already has
 one.
+A daemon shutting down takes every link down and closes each
+circuit with `EngineShutdown`, so a client is told rather than left
+with a stream that ended.
 
 ```
 ukza ←gRPC (usession)→ usrv (node shell, BBS, services)
