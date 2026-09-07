@@ -168,6 +168,8 @@ pub(crate) enum Served {
     Session(crate::session::Attachment),
     /// The router, which placed the link to a neighbour node.
     Router(crate::session::Attachment),
+    /// ROSE, which placed the link to a ROSE neighbour.
+    Rose(crate::session::Attachment),
 }
 
 /// Parameters in [`Command::NewLink`] for link thread construction.
@@ -710,14 +712,15 @@ impl Handle {
         // Ask before answering.  ukza speaks the protocols; whether a
         // callsign is served is the session daemon's to say, and a
         // caller nobody serves is better refused now than connected to
-        // a node with nothing to offer.  A node that does NET/ROM is
-        // the exception for its own callsign: a neighbour node's link
-        // arrives as a SABM to it, before anything says what the link
-        // is for, and text arriving on it with nobody to take a
-        // session disconnects it then.
+        // a node with nothing to offer.  A node that does NET/ROM or
+        // ROSE is the exception for its own callsign: a neighbour
+        // node's link arrives as a SABM to it, before anything says
+        // what the link is for, and text arriving on it with nobody to
+        // take a session disconnects it then.
         let dialled = key.1;
-        let for_netrom = self.taps.netrom.is_some() && dialled == mac.local_id();
-        if !for_netrom && !self.listeners.answers(&dialled, port_id) {
+        let for_owner =
+            (self.taps.netrom.is_some() || self.taps.rose.is_some()) && dialled == mac.local_id();
+        if !for_owner && !self.listeners.answers(&dialled, port_id) {
             tracing::debug!(
                 port = %mac.name(), remote = %key.0, local = %dialled,
                 "no listener — refusing"
@@ -892,6 +895,42 @@ impl Handle {
             self.link_params_for(mac, &key),
             Origin::Outbound,
             Served::Router(attachment),
+        );
+        Ok(session)
+    }
+
+    /// Place a link to a ROSE neighbour for the ROSE thread, as
+    /// `call_for_netrom` does for the router: ROSE frames arrive by
+    /// the ROSE tap.
+    pub(crate) fn call_for_rose(
+        &self,
+        remote: station::Id,
+        local: Identity,
+    ) -> Result<session::Session, CallRefused> {
+        let port_id = local.port();
+        let mac = &self.ports[&port_id];
+        let key = (remote, local.id());
+        let (link_tx, link_rx) = crossbeam_channel::bounded(64);
+        let (entry, attach_rx) = LinkEntry::new(link_tx);
+        let (attachment, session) = session::attach();
+        match self.get_or_insert_link(key, entry) {
+            InsertOutcome::Inserted => {}
+            InsertOutcome::Existing(existing) => {
+                existing.attach(Served::Rose(attachment));
+                return Ok(session);
+            }
+            InsertOutcome::AtCapacity => return Err(CallRefused::AtCapacity),
+        }
+        self.request_new_link(
+            key,
+            port_id,
+            Inbox {
+                frames: link_rx,
+                attach: attach_rx,
+            },
+            self.link_params_for(mac, &key),
+            Origin::Outbound,
+            Served::Rose(attachment),
         );
         Ok(session)
     }
@@ -1091,6 +1130,7 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
                                 Served::Nobody => {}
                                 Served::Session(session) => lt.attach(session),
                                 Served::Router(router) => lt.attach_netrom(router),
+                                Served::Rose(rose) => lt.attach_rose(rose),
                             }
                             if origin == Origin::Outbound {
                                 lt.call();

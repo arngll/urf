@@ -1465,6 +1465,67 @@ so a node that does NET/ROM answers a SABM to its own callsign
 whether or not an AX.25 listener would take a text session on it;
 text arriving with nobody to take it disconnects the link, as before.
 
+#### `rose`
+
+One OS thread (`src/rose.rs`) that owns everything ROSE in the
+daemon, as the router owns NET/ROM: the links to the neighbours, the
+virtual calls on them, the static routes, and the timers.  The node
+does ROSE when the config has a `rose` block; without one there is
+no thread, `Listen::Rose` still registers, and `Connect` over ROSE
+says so.
+
+**Neighbour links.**  A link is named by `Via { id, port }`.  A call
+to a neighbour the thread has no link to has one placed
+(`Handle::call_for_rose`: no text session, ROSE's end of the link as
+`Served::Rose`), and a neighbour's ROSE frame off a link it opened
+brings the thread its end of that link by the ROSE tap.  A link
+thread thus has up to two owners besides its text session, the
+router and ROSE, and stays while any of them uses it.  Once a link
+is up it is restarted on channel 0 (`rose::neighbour`), and packets
+for calls wait until it is.  ROSE frames go down the link under PID
+0x01, queued up to 64 while the link has no room.  A link that
+closes ends every call on it as a link failure.
+
+**Calls.**  A call is `(Via, Lci)` to a `rose::state::Call` and the
+session it serves.  A CALL REQUEST on a free channel for this node's
+X.121 address is offered to the ROSE listeners as `Incoming::Rose`
+(the called and calling addresses and the calling operator from the
+facilities) before it is accepted: taken, CALL ACCEPTED goes and the
+session is told `Connected`; not, or for another address, CLEAR
+REQUEST goes (not obtainable; transit switching is a follow-up).  A
+call placed through `Handle::connect` takes the first neighbour the
+routes give for the address, a free channel from the neighbour's
+allocator, and sends CALL REQUEST with facilities naming the called
+address and this node's, both under the operator's callsign, the
+interface having no field for the called party's.  Data goes to the
+session while it has room and is kept, with the far end told RNR,
+while it has none; a session that lets go clears the call.  The
+call's timer and idle timer, and each neighbour's T0, are kept
+here.
+
+**The session interface.**  `Listen::Rose` registers on an X.121
+address or on whatever is dialled.  `Accept` reports protocol ROSE,
+no port, the calling address as remote and the called as local; the
+calling operator waits on `Established.user`.  `Connect` with a
+`RoseEndpoint` places a call and reports the address called as
+remote and the operator as local; no route is `NoRoute`, no free
+channel `Busy`, a clear before acceptance `Refused`, T1 and T3
+running out `Timeout`.  `call --protocol rose <x121>` places one.
+
+**Config.**  The `rose` block: `address`, the node's X.121 address;
+optional `callsign`; `route "<prefix>" via="CALL" port=N` lines,
+the mask being the prefix's digits unless `mask=` says; and the
+call's timers in seconds, `t1`, `t2`, `t3`, `hold-back`, `idle` (0
+for none) and `window` (1 to 7), Linux's defaults when unset.
+
+```kdl
+rose {
+    address "2080931214"
+    route "2080" via="VK2RZA" port=1
+    route "3020123456" mask=6 via="VK3ABC" port=2
+}
+```
+
 #### `bridge`
 
 Not built yet: the `bridge` block is parsed and checked (ports must

@@ -83,6 +83,18 @@ pub(crate) enum Incoming {
         /// The session's end of the circuit.
         session: Session,
     },
+    /// A ROSE virtual call to this node's X.121 address, offered
+    /// before it is accepted: taking it is accepting.
+    Rose {
+        /// What was dialled: this node's address.
+        called: RoseAddress,
+        /// The calling node's address.
+        calling: RoseAddress,
+        /// The operator calling, from the facilities.
+        user: station::Id,
+        /// The session's end of the call.
+        session: Session,
+    },
 }
 
 impl Incoming {
@@ -95,6 +107,7 @@ impl Incoming {
             Self::Link { .. } => (Kind::Ax25, None),
             Self::Circuit { by_inp3: true, .. } => (Kind::Inp3, Some(Kind::Netrom)),
             Self::Circuit { by_inp3: false, .. } => (Kind::Netrom, Some(Kind::Inp3)),
+            Self::Rose { .. } => (Kind::Rose, None),
         }
     }
 
@@ -103,6 +116,7 @@ impl Incoming {
         match self {
             Self::Link { key, .. } => Address::Station(key.1),
             Self::Circuit { dialled, .. } => Address::Station(*dialled),
+            Self::Rose { called, .. } => Address::X121(*called),
         }
     }
 
@@ -110,7 +124,7 @@ impl Incoming {
     fn port(&self) -> Option<port::Id> {
         match self {
             Self::Link { port, .. } => Some(*port),
-            Self::Circuit { .. } => None,
+            Self::Circuit { .. } | Self::Rose { .. } => None,
         }
     }
 }

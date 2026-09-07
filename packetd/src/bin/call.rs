@@ -22,8 +22,8 @@ use tokio_stream::StreamExt;
 
 use usession::sessions_client::SessionsClient;
 use usession::{
-    Ax25Endpoint, Endpoint, Inp3Endpoint, NetromEndpoint, Outbound, Station, endpoint, from_engine,
-    outbound,
+    Ax25Endpoint, Endpoint, Inp3Endpoint, NetromEndpoint, Outbound, RoseEndpoint, Station,
+    endpoint, from_engine, outbound,
 };
 
 /// What the call is placed over, or the datagram sent by.
@@ -37,6 +37,8 @@ enum Protocol {
     Inp3,
     /// An ARNGLL message: datagrams only, --msg or --recv.
     Arngll,
+    /// A ROSE virtual call to an X.121 address the node has a route to.
+    Rose,
 }
 
 #[derive(Parser)]
@@ -95,6 +97,14 @@ fn station(text: &str) -> Result<Station, protocol::station::ParseError> {
     Ok(Station {
         callsign: id.callsign().to_string(),
         ssid: u32::from(id.ssid().get()),
+    })
+}
+
+/// An X.121 address as the operator typed it, ten digits.
+fn x121(text: &str) -> Result<usession::X121, Box<dyn std::error::Error>> {
+    let address = protocol::rose::address::RoseAddress::parse_str(text)?;
+    Ok(usession::X121 {
+        address: address.digits(),
     })
 }
 
@@ -165,8 +175,8 @@ async fn send_msg(
                 dst: Some(ham(station)?),
             })
         }
-        Protocol::Netrom | Protocol::Inp3 => {
-            eprintln!("a datagram goes by AX.25 or ARNGLL; NET/ROM and INP3 are circuits");
+        Protocol::Netrom | Protocol::Inp3 | Protocol::Rose => {
+            eprintln!("a datagram goes by AX.25 or ARNGLL; NET/ROM, INP3 and ROSE are circuits");
             std::process::exit(2);
         }
     };
@@ -201,7 +211,7 @@ async fn recv_msg(
     let protocols = match args.protocol {
         Protocol::Ax25 => vec![usession::Datagram::Ax25Ui as i32],
         Protocol::Arngll => vec![usession::Datagram::Arngll as i32],
-        Protocol::Netrom | Protocol::Inp3 => vec![],
+        Protocol::Netrom | Protocol::Inp3 | Protocol::Rose => vec![],
     };
     let mut heard = sessions
         .recv_msg(usession::RecvMsgRequest {
@@ -271,6 +281,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }),
         Protocol::Inp3 => endpoint::Endpoint::Inp3(Inp3Endpoint {
             dst: Some(station(station_name)?),
+            user: Some(station(from)?),
+        }),
+        Protocol::Rose => endpoint::Endpoint::Rose(RoseEndpoint {
+            dst: Some(x121(station_name)?),
             user: Some(station(from)?),
         }),
         Protocol::Arngll => {

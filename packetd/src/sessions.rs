@@ -79,6 +79,7 @@ use protocol::station::{self, Ssid};
 
 use crate::listener::{self, Address, Kind, Ports};
 use crate::port;
+use crate::rose;
 use crate::router;
 use crate::session::{self, Received};
 use crate::switch;
@@ -230,6 +231,8 @@ pub(crate) struct Inner {
     switch: switch::Handle,
     /// The NET/ROM router, where the node does NET/ROM.
     router: Option<router::Handle>,
+    /// The ROSE thread, where the node does ROSE.
+    rose: Option<rose::Handle>,
     /// Listener ids handed out, by the connection that owns each, so
     /// `CloseListener` and `Accept` find only their own and `Status`
     /// names them all.  The queue each one delivers to lives here
@@ -252,11 +255,16 @@ struct ListenerEntry {
 const DEFAULT_BACKLOG: NonZeroUsize = NonZeroUsize::new(8).unwrap();
 
 impl Service {
-    pub(crate) fn new(switch: switch::Handle, router: Option<router::Handle>) -> Self {
+    pub(crate) fn new(
+        switch: switch::Handle,
+        router: Option<router::Handle>,
+        rose: Option<rose::Handle>,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 switch,
                 router,
+                rose,
                 listeners: std::sync::Mutex::new(BTreeMap::new()),
                 circuits: std::sync::Mutex::new(BTreeMap::new()),
                 next_connection: AtomicU64::new(1),
@@ -875,6 +883,24 @@ impl Sessions for Service {
                     session,
                 )
             }
+            // A ROSE call: the calling node is the remote, what it
+            // dialled is ours.  The operator calling has no field in
+            // Established yet.
+            listener::Incoming::Rose {
+                called,
+                calling,
+                user,
+                session,
+            } => {
+                info!(%called, %calling, %user, "ROSE call taken");
+                (
+                    usession::Protocol::Rose,
+                    Address::X121(calling),
+                    Address::X121(called),
+                    None,
+                    session,
+                )
+            }
         };
         let (mut reader, writer) = session.split();
 
@@ -940,6 +966,9 @@ impl Sessions for Service {
             Some(usession::endpoint::Endpoint::Ax25(ax25)) => ax25,
             Some(usession::endpoint::Endpoint::Netrom(netrom)) => {
                 return self.connect_netrom(netrom, requests).await;
+            }
+            Some(usession::endpoint::Endpoint::Rose(rose)) => {
+                return self.connect_rose(rose, requests).await;
             }
             // The same circuit; whose word the route is, the router says.
             Some(usession::endpoint::Endpoint::Inp3(inp3)) => {
@@ -1354,6 +1383,73 @@ impl Service {
         let circuit = Circuit::open(Arc::clone(&self.inner), circuit_id, live, pump);
         Ok(Response::new(circuit_stream(established, reader, circuit)))
     }
+
+    /// A ROSE virtual call to an X.121 address for an operator, through
+    /// the ROSE thread.
+    async fn connect_rose(
+        &self,
+        rose: usession::RoseEndpoint,
+        requests: Streaming<Outbound>,
+    ) -> Result<Response<CircuitStream>, Status> {
+        let Some(thread) = &self.rose else {
+            return refused(FailureReason::NotSupported, "this node does no ROSE");
+        };
+        let dst = x121_of(
+            rose.dst
+                .as_ref()
+                .ok_or_else(|| Status::invalid_argument("no address called"))?,
+            "dst",
+        )?;
+        let user = station_of(
+            rose.user
+                .as_ref()
+                .ok_or_else(|| Status::invalid_argument("no user the call is for"))?,
+            "user",
+        )?;
+        let session = match thread.connect(dst, user) {
+            Ok(placed) => placed,
+            Err(rose::NoRose) => return refused(FailureReason::Unspecified, "ROSE is gone"),
+        };
+        let (mut reader, writer) = session.split();
+        match reader.recv().await {
+            Some(Received::Connected) => {}
+            Some(Received::Closed(why)) => {
+                let (reason, detail) = failure_of(why);
+                return Ok(Response::new(
+                    Box::pin(tokio_stream::once(Ok(failed(reason, detail)))) as CircuitStream,
+                ));
+            }
+            Some(Received::Data { .. }) | None => {
+                return refused(
+                    FailureReason::Unspecified,
+                    "the call ended before it came up",
+                );
+            }
+        }
+        let circuit_id = self.next_circuit.fetch_add(1, Ordering::Relaxed);
+        let protocol = usession::Protocol::Rose;
+        let established = FromEngine {
+            message: Some(usession::from_engine::Message::Established(Established {
+                circuit_id,
+                protocol: protocol as i32,
+                port: None,
+                remote: Some(wire_address(&Address::X121(dst))),
+                local: Some(wire_address(&Address::Station(user))),
+            })),
+        };
+        let live = Live {
+            protocol,
+            remote: Address::X121(dst),
+            local: Address::Station(user),
+            port: None,
+            opened_unix_ms: crate::now_unix_ms(),
+            inbound: false,
+        };
+        info!(circuit = circuit_id, %dst, %user, "ROSE call placed");
+        let pump = pump_into_link(outbound_data(requests), writer);
+        let circuit = Circuit::open(Arc::clone(&self.inner), circuit_id, live, pump);
+        Ok(Response::new(circuit_stream(established, reader, circuit)))
+    }
 }
 
 /// A port number off the wire, as the switch knows it.
@@ -1436,9 +1532,10 @@ pub(crate) fn serve(
     addr: std::net::SocketAddr,
     switch: switch::Handle,
     router: Option<router::Handle>,
+    rose: Option<rose::Handle>,
 ) -> std::io::Result<()> {
     let listener = runtime.block_on(tokio::net::TcpListener::bind(addr))?;
-    let service = Service::new(switch, router);
+    let service = Service::new(switch, router, rose);
     let server = server(service.clone());
     runtime.spawn(async move {
         info!(%addr, "serving sessions");
@@ -1572,10 +1669,57 @@ mod tests {
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
-        let service = Service::new(switch.clone(), None);
+        let service = Service::new(switch.clone(), None, None);
         let server = server(service.clone());
         tokio::spawn(async move { server.serve_with_incoming(service.incoming(listener)).await });
 
+        Engine {
+            switch,
+            wire,
+            address,
+        }
+    }
+
+    /// An engine that does ROSE as `call` at `address`, reaching the
+    /// given prefixes through the given neighbours on VHF.
+    async fn rose_engine(call: &str, address: &str, routes: Vec<(&str, &str)>) -> Engine {
+        let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
+        let (wire_tx, wire) = crossbeam_channel::unbounded();
+        let mut ports = Map::new();
+        ports.insert(VHF, test_mac_of(call, wire_tx));
+        let (tap_tx, tap_rx) = crossbeam_channel::bounded(1024);
+        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx).with_taps(switch::Taps {
+            netrom: None,
+            rose: Some(tap_tx),
+        });
+        let mgmt = switch.clone();
+        std::thread::spawn(move || switch::run_management(mgmt_rx, mgmt));
+        let mut table = protocol::rose::route::Routes::default();
+        for (prefix, via) in routes {
+            let padded = format!("{prefix:0<10}");
+            table.add(
+                protocol::rose::address::RoseAddress::parse_str(&padded).unwrap(),
+                prefix.len() as u8,
+                protocol::netrom::routing::Via {
+                    id: id(via),
+                    port: VHF,
+                },
+            );
+        }
+        let (rose, _thread) = crate::rose::start(crate::rose::Setup {
+            switch: switch.clone(),
+            address: protocol::rose::address::RoseAddress::parse_str(address).unwrap(),
+            callsign: id(call),
+            routes: table,
+            params: protocol::rose::state::Params::default(),
+            tap: tap_rx,
+        })
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let service = Service::new(switch.clone(), None, Some(rose));
+        let server = server(service.clone());
+        tokio::spawn(async move { server.serve_with_incoming(service.incoming(listener)).await });
         Engine {
             switch,
             wire,
@@ -1633,7 +1777,7 @@ mod tests {
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
-        let service = Service::new(switch.clone(), Some(router));
+        let service = Service::new(switch.clone(), Some(router), None);
         let server = server(service.clone());
         tokio::spawn(async move { server.serve_with_incoming(service.incoming(listener)).await });
 
@@ -2927,6 +3071,187 @@ mod tests {
             );
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rose_call_between_two_nodes_is_restarted_placed_taken_and_spoken_on() {
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .with_test_writer()
+            .try_init();
+        let mut a = rose_engine("N7LEM", "2080000001", vec![("2080000002", "VK2DOT")]).await;
+        let mut b = rose_engine("VK2DOT", "2080000002", vec![("2080000001", "N7LEM")]).await;
+        wire_together(&mut a, &mut b);
+        let mut on_a = client(&a).await;
+        let mut on_b = client(&b).await;
+
+        // A serves its address over ROSE.
+        let listener = on_a
+            .listen(ListenRequest {
+                listen: Some(usession::listen_request::Listen::Rose(
+                    usession::RoseListen { address: None },
+                )),
+                backlog: None,
+            })
+            .await
+            .unwrap()
+            .into_inner()
+            .listener;
+
+        // B calls A's address for VK2DOT-5.
+        let (to_b, from_client) = tokio::sync::mpsc::channel(4);
+        to_b.send(usession::Outbound {
+            message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
+                endpoint: Some(usession::endpoint::Endpoint::Rose(usession::RoseEndpoint {
+                    dst: Some(usession::X121 {
+                        address: "2080000001".into(),
+                    }),
+                    user: Some(wire_station(&id("VK2DOT-5"))),
+                })),
+            })),
+        })
+        .await
+        .unwrap();
+        let mut placed = on_b
+            .connect(tokio_stream::wrappers::ReceiverStream::new(from_client))
+            .await
+            .unwrap()
+            .into_inner();
+
+        // A takes it.
+        let (to_a, from_a_client) = tokio::sync::mpsc::channel(4);
+        to_a.send(Inbound {
+            message: Some(usession::inbound::Message::Take(usession::Take {
+                listener,
+            })),
+        })
+        .await
+        .unwrap();
+        let mut taken = on_a
+            .accept(tokio_stream::wrappers::ReceiverStream::new(from_a_client))
+            .await
+            .unwrap()
+            .into_inner();
+        let established_a = tokio::time::timeout(Duration::from_secs(20), taken.message())
+            .await
+            .expect("the call should be taken")
+            .unwrap()
+            .expect("Established");
+        let Some(usession::from_engine::Message::Established(e)) = established_a.message else {
+            panic!("expected Established on A, got {:?}", established_a.message);
+        };
+        assert_eq!(e.protocol, usession::Protocol::Rose as i32);
+        assert_eq!(e.port, None);
+        let x121 = |digits: &str| {
+            Some(usession::Address {
+                address: Some(usession::address::Address::X121(usession::X121 {
+                    address: digits.into(),
+                })),
+            })
+        };
+        assert_eq!(e.remote, x121("2080000002"));
+        assert_eq!(e.local, x121("2080000001"));
+
+        let established_b = tokio::time::timeout(Duration::from_secs(20), placed.message())
+            .await
+            .expect("the call should come up")
+            .unwrap()
+            .expect("Established");
+        let Some(usession::from_engine::Message::Established(e)) = established_b.message else {
+            panic!("expected Established on B, got {:?}", established_b.message);
+        };
+        assert_eq!(e.protocol, usession::Protocol::Rose as i32);
+        assert_eq!(e.remote, x121("2080000001"));
+        assert_eq!(
+            e.local,
+            Some(wire_address(&Address::Station(id("VK2DOT-5"))))
+        );
+
+        // Data both ways.
+        to_b.send(usession::Outbound {
+            message: Some(usession::outbound::Message::Data(
+                b"hello from B\r".to_vec(),
+            )),
+        })
+        .await
+        .unwrap();
+        let heard = tokio::time::timeout(Duration::from_secs(20), taken.message())
+            .await
+            .expect("data should arrive on A")
+            .unwrap()
+            .expect("Data");
+        assert_eq!(
+            heard.message,
+            Some(usession::from_engine::Message::Data(
+                b"hello from B\r".to_vec()
+            ))
+        );
+        to_a.send(Inbound {
+            message: Some(usession::inbound::Message::Data(b"hi from A\r".to_vec())),
+        })
+        .await
+        .unwrap();
+        let heard = tokio::time::timeout(Duration::from_secs(20), placed.message())
+            .await
+            .expect("data should arrive on B")
+            .unwrap()
+            .expect("Data");
+        assert_eq!(
+            heard.message,
+            Some(usession::from_engine::Message::Data(
+                b"hi from A\r".to_vec()
+            ))
+        );
+
+        // B hangs up: A's call ends.
+        drop(to_b);
+        let closed = tokio::time::timeout(Duration::from_secs(20), taken.message())
+            .await
+            .expect("A should hear the close")
+            .unwrap()
+            .expect("Close");
+        assert!(
+            matches!(
+                closed.message,
+                Some(usession::from_engine::Message::Close(_))
+            ),
+            "expected Close on A, got {:?}",
+            closed.message
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rose_call_to_an_address_nobody_routes_fails_as_no_route() {
+        let a = rose_engine("N7LEM", "2080000001", vec![]).await;
+        let mut on_a = client(&a).await;
+        let (to_a, from_client) = tokio::sync::mpsc::channel(4);
+        to_a.send(usession::Outbound {
+            message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
+                endpoint: Some(usession::endpoint::Endpoint::Rose(usession::RoseEndpoint {
+                    dst: Some(usession::X121 {
+                        address: "3020000001".into(),
+                    }),
+                    user: Some(wire_station(&id("N7LEM-5"))),
+                })),
+            })),
+        })
+        .await
+        .unwrap();
+        let mut placed = on_a
+            .connect(tokio_stream::wrappers::ReceiverStream::new(from_client))
+            .await
+            .unwrap()
+            .into_inner();
+        let first = tokio::time::timeout(Duration::from_secs(5), placed.message())
+            .await
+            .expect("an answer")
+            .unwrap()
+            .expect("Failed");
+        let Some(usession::from_engine::Message::Failed(f)) = first.message else {
+            panic!("expected Failed, got {:?}", first.message);
+        };
+        assert_eq!(f.reason, FailureReason::NoRoute as i32);
+        assert_eq!(f.detail, "no route");
     }
 
     #[tokio::test(flavor = "multi_thread")]

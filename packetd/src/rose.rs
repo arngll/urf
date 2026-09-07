@@ -1,0 +1,812 @@
+// SPDX-License-Identifier: MIT
+
+//! ROSE in the daemon: the owner of PID 0x01.
+//!
+//! One thread owns everything ROSE: the links to the neighbours (an
+//! AX.25 link each, placed to a configured neighbour when a call needs
+//! it, or given by the switch when a neighbour's ROSE frame arrives
+//! on a link it opened), each restarted on channel 0 before it is
+//! used (`rose::neighbour`), the virtual calls on them by neighbour
+//! and channel (`rose::state`), the static routes, and the timers.
+//! A CALL REQUEST for this node's X.121 address is offered to the
+//! ROSE listeners and accepted or cleared; one for another address is
+//! cleared as not obtainable, transit switching being a follow-up.
+//! The session server places calls through `Handle::connect`.  Calls
+//! are session pairs as circuits are: data goes to the session while
+//! it has room, and the far end is told RNR while it has none.
+//!
+//! Design: [architecture](../docs/design/ax25-netrom-architecture.md), rose.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use protocol::ax25::Pid;
+use protocol::netrom::routing::Via;
+use protocol::rose::address::RoseAddress;
+use protocol::rose::facility::{Facilities, Party};
+use protocol::rose::neighbour::Neighbour;
+use protocol::rose::packet::{Cause, Lci, Packet, PacketBody};
+use protocol::rose::route::Routes;
+use protocol::rose::state::{self, Call, Closed, Indication, TimerChange};
+use protocol::station;
+use tracing::{debug, info, warn};
+
+use crate::listener::Incoming;
+use crate::port;
+use crate::session::{self, Attachment, NotTaken, Received, Request};
+use crate::switch::{self, Tapped};
+
+/// How many packets wait for a neighbour's link.
+const LINK_QUEUE: usize = 64;
+/// How many pieces a call holds for its window before its session's
+/// requests are left waiting.
+const CALL_QUEUE: usize = 8;
+/// How often the links are polled when nothing else happens.
+const POLL: Duration = Duration::from_millis(200);
+
+// ---------------------------------------------------------------------------
+// The handle
+// ---------------------------------------------------------------------------
+
+/// The session server's way to the ROSE thread.
+#[derive(Clone)]
+pub(crate) struct Handle {
+    commands: crossbeam_channel::Sender<Command>,
+}
+
+enum Command {
+    Connect {
+        dst: RoseAddress,
+        user: station::Id,
+        session: Attachment,
+    },
+    Shutdown,
+}
+
+/// The node does no ROSE, or its thread is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NoRose;
+
+impl Handle {
+    /// Place a call to `dst` for `user`.  The session hears
+    /// `Connected`, or `Closed` with why not.
+    pub(crate) fn connect(
+        &self,
+        dst: RoseAddress,
+        user: station::Id,
+    ) -> Result<session::Session, NoRose> {
+        let (attachment, session) = session::attach();
+        self.commands
+            .send(Command::Connect {
+                dst,
+                user,
+                session: attachment,
+            })
+            .map_err(|_| NoRose)?;
+        Ok(session)
+    }
+
+    /// Clear every call and stop.
+    pub(crate) fn shutdown(&self) {
+        let _ = self.commands.send(Command::Shutdown);
+    }
+}
+
+/// What the ROSE thread is given at start.
+pub(crate) struct Setup {
+    pub(crate) switch: switch::Handle,
+    /// This node's X.121 address.
+    pub(crate) address: RoseAddress,
+    /// The callsign this node calls as.
+    pub(crate) callsign: station::Id,
+    pub(crate) routes: Routes<Via<port::Id>>,
+    pub(crate) params: state::Params,
+    /// Where links send ROSE.
+    pub(crate) tap: crossbeam_channel::Receiver<Tapped>,
+}
+
+/// Start the ROSE thread.
+pub(crate) fn start(setup: Setup) -> std::io::Result<(Handle, std::thread::JoinHandle<()>)> {
+    let (commands, commands_rx) = crossbeam_channel::unbounded();
+    let thread = std::thread::Builder::new()
+        .name("rose".into())
+        .spawn(move || Rose::new(setup, commands_rx).run())?;
+    Ok((Handle { commands }, thread))
+}
+
+// ---------------------------------------------------------------------------
+// The thread
+// ---------------------------------------------------------------------------
+
+/// A link to a neighbour, as ROSE has it.
+struct Link {
+    session: Option<(session::Reader, session::Writer)>,
+    /// The link is up: what is queued may go.
+    up: bool,
+    /// Packets waiting for the link.
+    queued: VecDeque<Bytes>,
+    /// The restart on channel 0, and the channels.
+    neighbour: Neighbour,
+}
+
+impl Link {
+    fn new() -> Self {
+        Self {
+            session: None,
+            up: false,
+            queued: VecDeque::new(),
+            neighbour: Neighbour::default(),
+        }
+    }
+}
+
+/// A call and the session it serves.
+struct Served {
+    call: Call,
+    attachment: Attachment,
+    /// What the call delivered while the session had no room.
+    pending: VecDeque<Bytes>,
+}
+
+type CallKey = (Via<port::Id>, Lci);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Timer {
+    /// The call's own timer: T1, T2, T3 or the hold-back.
+    Call(CallKey),
+    Idle(CallKey),
+    /// A neighbour's restart.
+    T0(Via<port::Id>),
+}
+
+/// The timers by deadline, and each one's deadline.
+#[derive(Default)]
+struct Timers {
+    by_deadline: BTreeMap<(Instant, u64), Timer>,
+    of: BTreeMap<Timer, (Instant, u64)>,
+    seq: u64,
+}
+
+impl Timers {
+    fn change(&mut self, timer: Timer, change: Option<TimerChange>, now: Instant) {
+        match change {
+            Some(TimerChange::Start(after)) => {
+                self.cancel(timer);
+                self.seq += 1;
+                self.by_deadline.insert((now + after, self.seq), timer);
+                self.of.insert(timer, (now + after, self.seq));
+            }
+            Some(TimerChange::Stop) => self.cancel(timer),
+            None => {}
+        }
+    }
+
+    fn cancel(&mut self, timer: Timer) {
+        if let Some(key) = self.of.remove(&timer) {
+            self.by_deadline.remove(&key);
+        }
+    }
+
+    fn next(&self) -> Option<Instant> {
+        self.by_deadline.keys().next().map(|(at, _)| *at)
+    }
+
+    fn expired(&mut self, now: Instant) -> Vec<Timer> {
+        let mut fired = Vec::new();
+        while let Some((&key, &timer)) = self.by_deadline.iter().next() {
+            if key.0 > now {
+                break;
+            }
+            self.by_deadline.remove(&key);
+            self.of.remove(&timer);
+            fired.push(timer);
+        }
+        fired
+    }
+}
+
+struct Rose {
+    switch: switch::Handle,
+    address: RoseAddress,
+    callsign: station::Id,
+    routes: Routes<Via<port::Id>>,
+    params: state::Params,
+    tap: crossbeam_channel::Receiver<Tapped>,
+    commands: crossbeam_channel::Receiver<Command>,
+    links: BTreeMap<Via<port::Id>, Link>,
+    calls: BTreeMap<CallKey, Served>,
+    timers: Timers,
+}
+
+enum Picked {
+    Tap,
+    Command,
+    Call(CallKey),
+    Nothing,
+}
+
+impl Rose {
+    fn new(setup: Setup, commands: crossbeam_channel::Receiver<Command>) -> Self {
+        Self {
+            switch: setup.switch,
+            address: setup.address,
+            callsign: setup.callsign,
+            routes: setup.routes,
+            params: setup.params,
+            tap: setup.tap,
+            commands,
+            links: BTreeMap::new(),
+            calls: BTreeMap::new(),
+            timers: Timers::default(),
+        }
+    }
+
+    fn run(mut self) {
+        info!(address = %self.address, callsign = %self.callsign, "rose started");
+        loop {
+            self.poll_links();
+            self.deliver_pending();
+            let requests: Vec<(CallKey, crossbeam_channel::Receiver<Request>)> = self
+                .calls
+                .iter()
+                .filter(|(_, s)| s.call.queued() < CALL_QUEUE)
+                .map(|(key, s)| (*key, s.attachment.requests().clone()))
+                .collect();
+            let now = Instant::now();
+            let timeout = self
+                .timers
+                .next()
+                .map_or(POLL, |at| at.saturating_duration_since(now))
+                .min(POLL);
+            let picked = {
+                let mut select = crossbeam_channel::Select::new();
+                let tap = select.recv(&self.tap);
+                let commands = select.recv(&self.commands);
+                let first = requests
+                    .first()
+                    .map(|(_, rx)| select.recv(rx))
+                    .unwrap_or(usize::MAX);
+                for (_, rx) in requests.iter().skip(1) {
+                    select.recv(rx);
+                }
+                match select.ready_timeout(timeout) {
+                    Ok(i) if i == tap => Picked::Tap,
+                    Ok(i) if i == commands => Picked::Command,
+                    Ok(i) => Picked::Call(requests[i - first].0),
+                    Err(_) => Picked::Nothing,
+                }
+            };
+            match picked {
+                Picked::Tap => match self.tap.try_recv() {
+                    Ok(tapped) => self.on_tapped(tapped),
+                    Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                        info!("the switch is gone; rose stopping");
+                        break;
+                    }
+                    Err(crossbeam_channel::TryRecvError::Empty) => {}
+                },
+                Picked::Command => match self.commands.try_recv() {
+                    Ok(Command::Shutdown) | Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                        self.shutdown();
+                        break;
+                    }
+                    Ok(Command::Connect { dst, user, session }) => {
+                        self.connect(dst, user, session);
+                    }
+                    Err(crossbeam_channel::TryRecvError::Empty) => {}
+                },
+                Picked::Call(key) => {
+                    let request = requests
+                        .iter()
+                        .find(|(k, _)| *k == key)
+                        .map(|(_, rx)| rx.try_recv());
+                    match request {
+                        Some(Ok(Request::Data { data, .. })) => {
+                            self.drive(key, |c| c.send(data, false));
+                        }
+                        Some(Ok(Request::Disconnect)) => {
+                            self.drive(key, |c| c.clear(Cause::DteOriginated, 0));
+                        }
+                        Some(Err(crossbeam_channel::TryRecvError::Disconnected)) => {
+                            self.session_gone(key);
+                        }
+                        Some(Err(crossbeam_channel::TryRecvError::Empty)) | None => {}
+                    }
+                }
+                Picked::Nothing => {}
+            }
+            self.fire_timers();
+        }
+        info!("rose stopped");
+    }
+
+    // --- inputs ---
+
+    /// A ROSE packet off a link.
+    fn on_tapped(&mut self, tapped: Tapped) {
+        let via = Via {
+            id: tapped.key.0,
+            port: tapped.port,
+        };
+        if let Some(session) = tapped.session {
+            let link = self.links.entry(via).or_insert_with(Link::new);
+            link.session = Some(session.split());
+            link.up = true;
+            debug!(neighbour = %via.id, port = %via.port, "ROSE: a neighbour's link");
+        }
+        let packet = match Packet::parse(&tapped.data) {
+            Ok(packet) => packet,
+            Err(e) => {
+                debug!(from = %via.id, error = %e, "ROSE packet that does not parse");
+                return;
+            }
+        };
+        debug!(from = %via.id, lci = %packet.lci, body = ?packet.body, "ROSE packet");
+        if packet.lci == Lci::ZERO {
+            self.links.entry(via).or_insert_with(Link::new);
+            let effects = self
+                .links
+                .get_mut(&via)
+                .expect("just made")
+                .neighbour
+                .on_channel_zero(&packet);
+            self.apply_link(via, effects);
+            return;
+        }
+        let key = (via, packet.lci);
+        if self.calls.contains_key(&key) {
+            if let PacketBody::CallRequest { .. } = packet.body {
+                // A new call on a channel we had one on: the old one
+                // is over, as Linux takes it.
+                info!(neighbour = %via.id, lci = %packet.lci, "ROSE: a call on a busy channel");
+                if let Some(served) = self.calls.remove(&key) {
+                    self.timers.cancel(Timer::Call(key));
+                    self.timers.cancel(Timer::Idle(key));
+                    served.attachment.send_closed(session::Closed::Normal);
+                }
+            } else {
+                self.drive(key, |c| c.on_packet(&packet));
+                return;
+            }
+        }
+        match packet.body {
+            PacketBody::CallRequest { facilities, .. } => self.on_call_request(key, &facilities),
+            PacketBody::ClearRequest { .. } => {
+                // A clear for a call we do not have: confirmed, as Linux does.
+                self.send_on(
+                    via,
+                    Packet {
+                        lci: packet.lci,
+                        body: PacketBody::ClearConfirmation,
+                    },
+                );
+            }
+            other => {
+                debug!(neighbour = %via.id, lci = %packet.lci, ?other, "ROSE: packet for no call")
+            }
+        }
+    }
+
+    /// A CALL REQUEST on a free channel: for us, offered to the
+    /// listeners; for anyone else, not obtainable.
+    fn on_call_request(&mut self, key: CallKey, facilities: &[u8]) {
+        let (via, lci) = key;
+        let facilities = match Facilities::parse(facilities) {
+            Ok((facilities, _)) => facilities,
+            Err(e) => {
+                warn!(neighbour = %via.id, %lci, error = %e, "ROSE: CALL REQUEST with facilities that do not parse");
+                self.send_on(via, clear(lci, Cause::InvalidFacility));
+                return;
+            }
+        };
+        if facilities.called.address != self.address {
+            info!(neighbour = %via.id, %lci, called = %facilities.called.address, "ROSE: a call for another node; not obtainable");
+            self.send_on(via, clear(lci, Cause::NotObtainable));
+            return;
+        }
+        let (attachment, session) = session::attach();
+        let offered = self.switch.listeners().offer(Incoming::Rose {
+            called: facilities.called.address,
+            calling: facilities.calling.address,
+            user: facilities.calling.call,
+            session,
+        });
+        match offered {
+            Ok(()) => {
+                info!(neighbour = %via.id, %lci, calling = %facilities.calling.address,
+                    user = %facilities.calling.call, "ROSE: call taken");
+                let (call, effects) = Call::incoming(lci, facilities, self.params, false);
+                self.calls.insert(
+                    key,
+                    Served {
+                        call,
+                        attachment,
+                        pending: VecDeque::new(),
+                    },
+                );
+                self.apply(key, effects);
+                self.tell(key, Received::Connected);
+            }
+            Err(_) => {
+                info!(neighbour = %via.id, %lci, "ROSE: nobody listens; cleared");
+                self.send_on(via, clear(lci, Cause::NotObtainable));
+            }
+        }
+    }
+
+    /// Place a call for the session server.
+    fn connect(&mut self, dst: RoseAddress, user: station::Id, attachment: Attachment) {
+        let Some(via) = self.routes.neighbours_for(&dst).next().copied() else {
+            warn!(%dst, "ROSE: no route");
+            attachment.send_closed(session::Closed::NoRoute);
+            return;
+        };
+        if !self.open_link(via) {
+            attachment.send_closed(session::Closed::NoRoute);
+            return;
+        }
+        let in_use = |lci: Lci| self.calls.contains_key(&(via, lci));
+        let Some(lci) = self.links[&via].neighbour.new_lci(in_use) else {
+            warn!(neighbour = %via.id, "ROSE: no free channel");
+            attachment.send_closed(session::Closed::Busy);
+            return;
+        };
+        let facilities = Facilities {
+            called: Party {
+                address: dst,
+                call: user,
+                digis: vec![],
+            },
+            calling: Party {
+                address: self.address,
+                call: user,
+                digis: vec![],
+            },
+            rand: None,
+            failed: None,
+        };
+        info!(%dst, %user, neighbour = %via.id, %lci, "ROSE: placing a call");
+        let (call, effects) = Call::request(lci, facilities, self.params);
+        let key = (via, lci);
+        self.calls.insert(
+            key,
+            Served {
+                call,
+                attachment,
+                pending: VecDeque::new(),
+            },
+        );
+        self.apply(key, effects);
+    }
+
+    // --- calls ---
+
+    fn drive(&mut self, key: CallKey, act: impl FnOnce(&mut Call) -> state::Effects) {
+        let Some(served) = self.calls.get_mut(&key) else {
+            return;
+        };
+        let effects = act(&mut served.call);
+        self.apply(key, effects);
+    }
+
+    /// What a call produced: packets to its neighbour, timers, and
+    /// word to its session.
+    fn apply(&mut self, key: CallKey, effects: state::Effects) {
+        let (via, lci) = key;
+        let now = Instant::now();
+        for packet in effects.transmit {
+            self.send_on(via, packet);
+        }
+        self.timers
+            .change(Timer::Call(key), effects.timers.timer, now);
+        self.timers
+            .change(Timer::Idle(key), effects.timers.idle, now);
+        for indication in effects.indications {
+            match indication {
+                Indication::Connected => {
+                    info!(neighbour = %via.id, %lci, "ROSE: call up");
+                    self.tell(key, Received::Connected);
+                }
+                Indication::Data { data, .. } => self.deliver(key, data),
+                Indication::Closed(why) => {
+                    info!(neighbour = %via.id, %lci, %why, "ROSE: call closed");
+                    self.timers.cancel(Timer::Call(key));
+                    self.timers.cancel(Timer::Idle(key));
+                    if let Some(served) = self.calls.remove(&key) {
+                        served.attachment.send_closed(match why {
+                            Closed::Timeout => session::Closed::Timeout,
+                            Closed::Refused { .. } | Closed::Peer { .. } | Closed::Local => {
+                                session::Closed::Normal
+                            }
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn tell(&mut self, key: CallKey, what: Received) {
+        let slot = match self.calls.get(&key) {
+            Some(served) => served.attachment.room(),
+            None => return,
+        };
+        match slot {
+            Ok(Some(slot)) => {
+                slot.send(what);
+            }
+            Ok(None) => warn!(lci = %key.1, "ROSE: session not reading; not told"),
+            Err(session::Gone) => self.session_gone(key),
+        }
+    }
+
+    /// Data the call delivered: to the session while it has room, and
+    /// kept, with the far end told RNR, while it has none.
+    fn deliver(&mut self, key: CallKey, data: Bytes) {
+        let Some(served) = self.calls.get_mut(&key) else {
+            return;
+        };
+        if !served.pending.is_empty() {
+            served.pending.push_back(data);
+            return;
+        }
+        match served.attachment.room() {
+            Ok(Some(slot)) => {
+                slot.send(Received::Data {
+                    pid: Pid::NoLayer3,
+                    data,
+                });
+            }
+            Ok(None) => {
+                served.pending.push_back(data);
+                self.drive(key, |c| c.room(false));
+            }
+            Err(session::Gone) => self.session_gone(key),
+        }
+    }
+
+    fn deliver_pending(&mut self) {
+        let waiting: Vec<CallKey> = self
+            .calls
+            .iter()
+            .filter(|(_, s)| !s.pending.is_empty())
+            .map(|(key, _)| *key)
+            .collect();
+        for key in waiting {
+            let mut gone = false;
+            let mut emptied = false;
+            if let Some(served) = self.calls.get_mut(&key) {
+                while let Some(data) = served.pending.pop_front() {
+                    match served.attachment.room() {
+                        Ok(Some(slot)) => {
+                            slot.send(Received::Data {
+                                pid: Pid::NoLayer3,
+                                data,
+                            });
+                        }
+                        Ok(None) => {
+                            served.pending.push_front(data);
+                            break;
+                        }
+                        Err(session::Gone) => {
+                            gone = true;
+                            break;
+                        }
+                    }
+                }
+                emptied = served.pending.is_empty();
+            }
+            if gone {
+                self.session_gone(key);
+            } else if emptied {
+                self.drive(key, |c| c.room(true));
+            }
+        }
+    }
+
+    fn session_gone(&mut self, key: CallKey) {
+        if self.calls.remove(&key).is_some() {
+            debug!(lci = %key.1, "ROSE: session let go; clearing");
+        }
+        // The call machine is gone with its session; the far end is
+        // told with a clear on the channel.
+        self.timers.cancel(Timer::Call(key));
+        self.timers.cancel(Timer::Idle(key));
+        self.send_on(key.0, clear(key.1, Cause::DteOriginated));
+    }
+
+    // --- links ---
+
+    /// A packet to a neighbour, through its restart machine: sent when
+    /// the link is restarted, else kept until it is.
+    fn send_on(&mut self, via: Via<port::Id>, packet: Packet) {
+        if !self.open_link(via) {
+            return;
+        }
+        let effects = self
+            .links
+            .get_mut(&via)
+            .expect("opened")
+            .neighbour
+            .send(packet);
+        self.apply_link(via, effects);
+    }
+
+    /// What a neighbour's restart machine produced.
+    fn apply_link(&mut self, via: Via<port::Id>, effects: protocol::rose::neighbour::Effects) {
+        let now = Instant::now();
+        self.timers.change(Timer::T0(via), effects.t0, now);
+        for packet in effects.transmit {
+            self.queue_bytes(via, Bytes::from(packet.encode()));
+        }
+    }
+
+    fn queue_bytes(&mut self, via: Via<port::Id>, bytes: Bytes) {
+        let Some(link) = self.links.get_mut(&via) else {
+            return;
+        };
+        if link.queued.len() >= LINK_QUEUE {
+            warn!(neighbour = %via.id, "ROSE: link queue full; packet dropped");
+            crate::metrics::record_frame_dropped("rose_link_full");
+            return;
+        }
+        link.queued.push_back(bytes);
+        self.flush(via);
+    }
+
+    /// Place the link to `via` if there is none.
+    fn open_link(&mut self, via: Via<port::Id>) -> bool {
+        let link = self.links.entry(via).or_insert_with(Link::new);
+        if link.session.is_some() {
+            return true;
+        }
+        let local = self
+            .switch
+            .mac(via.port)
+            .map(|mac| mac.local_id())
+            .and_then(|id| self.switch.identity(id, Some(via.port)));
+        let Some(local) = local else {
+            warn!(port = %via.port, "ROSE: no port to reach a neighbour on");
+            return false;
+        };
+        match self.switch.call_for_rose(via.id, local) {
+            Ok(session) => {
+                info!(neighbour = %via.id, port = %via.port, "ROSE: placing a link to a neighbour");
+                link.session = Some(session.split());
+                link.up = false;
+                true
+            }
+            Err(why) => {
+                warn!(neighbour = %via.id, port = %via.port, ?why, "ROSE: cannot place a link");
+                false
+            }
+        }
+    }
+
+    /// What is queued for a neighbour goes down its link while the
+    /// link takes it.
+    fn flush(&mut self, via: Via<port::Id>) {
+        let Some(link) = self.links.get_mut(&via) else {
+            return;
+        };
+        if !link.up {
+            return;
+        }
+        let Some((_, writer)) = &link.session else {
+            return;
+        };
+        let mut gone = false;
+        while let Some(bytes) = link.queued.pop_front() {
+            match writer.try_send(Pid::X25Plp, bytes) {
+                Ok(()) => {}
+                Err(NotTaken::Full(bytes)) => {
+                    link.queued.push_front(bytes);
+                    break;
+                }
+                Err(NotTaken::Gone) => {
+                    gone = true;
+                    break;
+                }
+            }
+        }
+        if gone {
+            self.link_lost(via);
+        }
+    }
+
+    /// What the neighbour links have said: up, or gone.  A link that
+    /// comes up is restarted.
+    fn poll_links(&mut self) {
+        let mut came_up = Vec::new();
+        let mut lost = Vec::new();
+        for (via, link) in &mut self.links {
+            let Some((reader, _)) = &mut link.session else {
+                continue;
+            };
+            loop {
+                match reader.try_recv() {
+                    Ok(Some(Received::Connected)) => {
+                        link.up = true;
+                        came_up.push(*via);
+                    }
+                    Ok(Some(Received::Data { .. })) => {}
+                    Ok(Some(Received::Closed(_))) | Err(session::Gone) => {
+                        lost.push(*via);
+                        break;
+                    }
+                    Ok(None) => break,
+                }
+            }
+        }
+        for via in came_up {
+            info!(neighbour = %via.id, port = %via.port, "ROSE: link to neighbour up");
+            let effects = self
+                .links
+                .get_mut(&via)
+                .expect("polled")
+                .neighbour
+                .restart();
+            self.apply_link(via, effects);
+            self.flush(via);
+        }
+        for via in lost {
+            self.link_lost(via);
+        }
+    }
+
+    /// The link to a neighbour is gone: every call on it is over.
+    fn link_lost(&mut self, via: Via<port::Id>) {
+        if let Some(link) = self.links.remove(&via) {
+            info!(neighbour = %via.id, port = %via.port, queued = link.queued.len(), "ROSE: link to neighbour gone");
+        }
+        self.timers.cancel(Timer::T0(via));
+        let keys: Vec<CallKey> = self.calls.keys().filter(|k| k.0 == via).copied().collect();
+        for key in keys {
+            self.timers.cancel(Timer::Call(key));
+            self.timers.cancel(Timer::Idle(key));
+            if let Some(served) = self.calls.remove(&key) {
+                served.attachment.send_closed(session::Closed::LinkFailure);
+            }
+        }
+    }
+
+    // --- timers ---
+
+    fn fire_timers(&mut self) {
+        let now = Instant::now();
+        for timer in self.timers.expired(now) {
+            debug!(?timer, "ROSE: timer fired");
+            match timer {
+                Timer::Call(key) => self.drive(key, Call::timer_expired),
+                Timer::Idle(key) => self.drive(key, Call::idle_expired),
+                Timer::T0(via) => {
+                    if let Some(link) = self.links.get_mut(&via) {
+                        let effects = link.neighbour.t0_expired();
+                        self.apply_link(via, effects);
+                    }
+                }
+            }
+        }
+    }
+
+    fn shutdown(&mut self) {
+        for (key, served) in std::mem::take(&mut self.calls) {
+            served
+                .attachment
+                .send_closed(session::Closed::EngineShutdown);
+            self.send_on(key.0, clear(key.1, Cause::DteOriginated));
+        }
+        self.links.clear();
+    }
+}
+
+/// A CLEAR REQUEST on `lci` for `cause`.
+fn clear(lci: Lci, cause: Cause) -> Packet {
+    Packet {
+        lci,
+        body: PacketBody::ClearRequest {
+            cause,
+            diagnostic: 0,
+        },
+    }
+}

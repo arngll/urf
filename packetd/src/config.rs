@@ -13,6 +13,7 @@ use protocol::Callsign;
 use protocol::hamaddr::HamAddr;
 use protocol::netrom::routing::{Alias, Quality};
 use protocol::netrom::transport::Window;
+use protocol::rose::address::RoseAddress;
 use protocol::station;
 
 use crate::port;
@@ -424,6 +425,49 @@ pub(crate) struct NetromConfig {
     pub(crate) inp3: Option<Inp3Config>,
 }
 
+/// How the node does ROSE: the `rose` block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RoseConfig {
+    /// This node's X.121 address.
+    pub(crate) address: RoseAddress,
+    /// The callsign the node calls as; the node's when unset.
+    pub(crate) callsign: Option<station::Id>,
+    /// The static routes, in the order given.
+    pub(crate) routes: Vec<RoseRoute>,
+    /// The call's timers and window.
+    pub(crate) params: protocol::rose::state::Params,
+}
+
+/// A static ROSE route: addresses whose first `mask` digits are the
+/// prefix's are reached through `neighbour` on `port`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RoseRoute {
+    pub(crate) prefix: RoseAddress,
+    pub(crate) mask: u8,
+    pub(crate) neighbour: station::Id,
+    pub(crate) port: port::Id,
+}
+
+impl RoseConfig {
+    /// The route table the routes make, longest mask first.
+    pub(crate) fn routes(
+        &self,
+    ) -> protocol::rose::route::Routes<protocol::netrom::routing::Via<port::Id>> {
+        let mut routes = protocol::rose::route::Routes::default();
+        for route in &self.routes {
+            routes.add(
+                route.prefix,
+                route.mask,
+                protocol::netrom::routing::Via {
+                    id: route.neighbour,
+                    port: route.port,
+                },
+            );
+        }
+        routes
+    }
+}
+
 /// Bridge configuration — pairs of port names to link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BridgeConfig {
@@ -436,6 +480,7 @@ pub(crate) struct Config {
     pub(crate) node: NodeConfig,
     pub(crate) ports: BTreeMap<String, PortConfig>,
     pub(crate) netrom: Option<NetromConfig>,
+    pub(crate) rose: Option<RoseConfig>,
     pub(crate) bridge: Option<BridgeConfig>,
     /// Per-peer AX.25 version overrides.
     pub(crate) peers: BTreeMap<station::Id, protocol::ax25::VersionOverride>,
@@ -614,6 +659,7 @@ impl Config {
         let node = parse_node(doc)?;
         let ports = parse_ports(doc)?;
         let netrom = parse_netrom(doc)?;
+        let rose = parse_rose(doc)?;
         let bridge = parse_bridge(doc)?;
 
         // Validate bridge links reference existing ports and aren't self-links.
@@ -652,6 +698,7 @@ impl Config {
             node,
             ports,
             netrom,
+            rose,
             bridge,
             peers,
         })
@@ -1129,6 +1176,151 @@ fn parse_peers(
     Ok(peers)
 }
 
+/// The `rose` block: `address`, optional `callsign`, `route "<prefix>"
+/// via="CALL" port=N` lines (the mask is the prefix's digits unless
+/// `mask=` says), and the call's timers in seconds (`t1`, `t2`, `t3`,
+/// `hold-back`, `idle`) and `window`.
+fn parse_rose(doc: &kdl::KdlDocument) -> Result<Option<RoseConfig>, ConfigError> {
+    let Some(node) = doc.get("rose") else {
+        return Ok(None);
+    };
+    let children = node.children().ok_or_else(|| ConfigError::MissingField {
+        node: "rose".into(),
+        field: "children block",
+    })?;
+    let address_str = require_str_arg(children, "rose", "address")?;
+    let address = RoseAddress::parse_str(address_str).map_err(|e| ConfigError::InvalidValue {
+        node: "rose".into(),
+        field: "address",
+        value: address_str.to_owned(),
+        reason: e.to_string(),
+    })?;
+    let callsign = match opt_str_arg(children, "callsign") {
+        Some(s) => Some(
+            station::Id::try_from(s).map_err(|e| ConfigError::InvalidValue {
+                node: "rose".into(),
+                field: "callsign",
+                value: s.to_owned(),
+                reason: e.to_string(),
+            })?,
+        ),
+        None => None,
+    };
+    let mut routes = Vec::new();
+    for route in children
+        .nodes()
+        .iter()
+        .filter(|n| n.name().value() == "route")
+    {
+        let prefix_str =
+            route
+                .get(0)
+                .and_then(|v| v.as_string())
+                .ok_or(ConfigError::MissingField {
+                    node: "rose route".into(),
+                    field: "prefix (first argument)",
+                })?;
+        let digits = prefix_str.len();
+        if digits == 0 || digits > 10 || !prefix_str.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(ConfigError::InvalidValue {
+                node: "rose route".into(),
+                field: "prefix",
+                value: prefix_str.to_owned(),
+                reason: "1 to 10 digits".into(),
+            });
+        }
+        let padded = format!("{prefix_str:0<10}");
+        let prefix = RoseAddress::parse_str(&padded).map_err(|e| ConfigError::InvalidValue {
+            node: "rose route".into(),
+            field: "prefix",
+            value: prefix_str.to_owned(),
+            reason: e.to_string(),
+        })?;
+        let mask = match route.get("mask").and_then(|v| v.as_integer()) {
+            Some(m) => to_u8(m, "rose route", "mask")?.min(10),
+            None => digits as u8,
+        };
+        let via =
+            route
+                .get("via")
+                .and_then(|v| v.as_string())
+                .ok_or(ConfigError::MissingField {
+                    node: "rose route".into(),
+                    field: "via",
+                })?;
+        let neighbour = station::Id::try_from(via).map_err(|e| ConfigError::InvalidValue {
+            node: "rose route".into(),
+            field: "via",
+            value: via.to_owned(),
+            reason: e.to_string(),
+        })?;
+        let port_num =
+            route
+                .get("port")
+                .and_then(|v| v.as_integer())
+                .ok_or(ConfigError::MissingField {
+                    node: "rose route".into(),
+                    field: "port",
+                })?;
+        let port = u16::try_from(port_num).ok().and_then(port::Id::new).ok_or(
+            ConfigError::OutOfRange {
+                node: "rose route".into(),
+                field: "port",
+                value: port_num,
+                range: "1..=65535",
+            },
+        )?;
+        routes.push(RoseRoute {
+            prefix,
+            mask,
+            neighbour,
+            port,
+        });
+    }
+    let mut params = protocol::rose::state::Params::default();
+    let secs = |field: &'static str, into: &mut Duration| -> Result<(), ConfigError> {
+        if let Some(v) = opt_int(children, field) {
+            *into = Duration::from_secs(u64::try_from(v).map_err(|_| ConfigError::OutOfRange {
+                node: "rose".into(),
+                field,
+                value: v,
+                range: "0.. (seconds)",
+            })?);
+        }
+        Ok(())
+    };
+    secs("t1", &mut params.t1)?;
+    secs("t2", &mut params.t2)?;
+    secs("t3", &mut params.t3)?;
+    secs("hold-back", &mut params.hold_back)?;
+    if let Some(v) = opt_int(children, "idle") {
+        let idle = u64::try_from(v).map_err(|_| ConfigError::OutOfRange {
+            node: "rose".into(),
+            field: "idle",
+            value: v,
+            range: "0.. (seconds)",
+        })?;
+        params.idle = (idle > 0).then(|| Duration::from_secs(idle));
+    }
+    if let Some(v) = opt_int(children, "window") {
+        params.window = to_u8(v, "rose", "window")?;
+        if !(1..=7).contains(&params.window) {
+            return Err(ConfigError::OutOfRange {
+                node: "rose".into(),
+                field: "window",
+                value: v,
+                range: "1..=7",
+            });
+        }
+    }
+    Ok(Some(RoseConfig {
+        address,
+        callsign,
+        routes,
+        params,
+    }))
+}
+
 fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, ConfigError> {
     let node = match doc.get("netrom") {
         Some(n) => n,
@@ -1424,6 +1616,16 @@ netrom {
     }
 }
 
+rose {
+    address "2080931214"
+    callsign "VK3XX-8"
+    route "2080" via="VK2RZA" port=1
+    route "3020123456" mask=6 via="VK3ABC" port=2
+    t1 30
+    idle 600
+    window 4
+}
+
 bridge {
     link "vhf" "uhf"
 }
@@ -1573,6 +1775,40 @@ bridge {
         assert_eq!(
             uhf.hamaddr,
             Some(HamAddr::try_from_callsign("VK3XX-2").unwrap())
+        );
+
+        // ROSE.
+        let rose = cfg.rose.as_ref().unwrap();
+        assert_eq!(rose.address, RoseAddress::parse_str("2080931214").unwrap());
+        assert_eq!(
+            rose.callsign,
+            Some(station::Id::try_from("VK3XX-8").unwrap())
+        );
+        assert_eq!(
+            rose.routes,
+            vec![
+                RoseRoute {
+                    prefix: RoseAddress::parse_str("2080000000").unwrap(),
+                    mask: 4,
+                    neighbour: station::Id::try_from("VK2RZA").unwrap(),
+                    port: port::num(1),
+                },
+                RoseRoute {
+                    prefix: RoseAddress::parse_str("3020123456").unwrap(),
+                    mask: 6,
+                    neighbour: station::Id::try_from("VK3ABC").unwrap(),
+                    port: port::num(2),
+                },
+            ]
+        );
+        assert_eq!(
+            rose.params,
+            protocol::rose::state::Params {
+                t1: Duration::from_secs(30),
+                idle: Some(Duration::from_secs(600)),
+                window: 4,
+                ..protocol::rose::state::Params::default()
+            }
         );
 
         // Bridge.

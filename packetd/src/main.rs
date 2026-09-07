@@ -20,6 +20,7 @@ mod metrics;
 mod modem_adapter;
 mod monitor;
 mod port;
+mod rose;
 mod router;
 mod session;
 mod sessions;
@@ -150,11 +151,12 @@ fn main() -> anyhow::Result<()> {
     // NET/ROM: every link sends the router what it taps, so the tap is
     // given to the switch before any link is built.
     let (netrom_tap_tx, netrom_tap_rx) = crossbeam_channel::bounded(1024);
+    let (rose_tap_tx, rose_tap_rx) = crossbeam_channel::bounded(1024);
     let switch =
         switch::Handle::with_max_links(Arc::new(switch_ports), mgmt_tx, config.node.max_links)
             .with_taps(switch::Taps {
                 netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
-                rose: None,
+                rose: config.rose.as_ref().map(|_| rose_tap_tx),
             });
     let router = match &config.netrom {
         Some(netrom) => {
@@ -174,6 +176,17 @@ fn main() -> anyhow::Result<()> {
         }
         None => None,
     };
+    let rose = match &config.rose {
+        Some(rose_config) => Some(rose::start(rose::Setup {
+            switch: switch.clone(),
+            address: rose_config.address,
+            callsign: rose_config.callsign.unwrap_or(node_id),
+            routes: rose_config.routes(),
+            params: rose_config.params,
+            tap: rose_tap_rx,
+        })?),
+        None => None,
+    };
 
     // Serve the session interface.  Started before the ports, so a
     // daemon that is already waiting can register its listeners before
@@ -183,6 +196,7 @@ fn main() -> anyhow::Result<()> {
         args.sessions,
         switch.clone(),
         router.as_ref().map(|(handle, _)| handle.clone()),
+        rose.as_ref().map(|(handle, _)| handle.clone()),
     )
     .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", args.sessions))?;
 
@@ -245,6 +259,14 @@ fn main() -> anyhow::Result<()> {
 
     // Tell the management thread to shut down, then drop our switch
     // handle so the management channel closes after all link threads exit.
+    // ROSE lets its calls and neighbour links go the same way.
+    if let Some((handle, thread)) = rose {
+        handle.shutdown();
+        if let Err(e) = thread.join() {
+            tracing::error!("rose thread panicked: {e:?}");
+            had_panic = true;
+        }
+    }
     switch.shutdown();
     drop(switch);
     if let Err(e) = mgmt_thread.join() {
