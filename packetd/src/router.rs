@@ -1241,7 +1241,9 @@ impl Router {
                         link.up = true;
                         came_up.push(*via);
                     }
-                    Ok(Some(Received::Data { .. })) => {}
+                    // Neither reaches an owner: data goes by the tap, and
+                    // a reset is the session's.
+                    Ok(Some(Received::Data { .. } | Received::Reset(_))) => {}
                     Ok(Some(Received::Closed(_))) | Err(session::Gone) => {
                         lost.push(*via);
                         break;

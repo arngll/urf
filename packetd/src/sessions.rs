@@ -512,6 +512,14 @@ fn from_engine(received: Received) -> FromEngine {
         Received::Data { data, .. } => FromEngine {
             message: Some(usession::from_engine::Message::Data(data.to_vec())),
         },
+        Received::Reset(why) => FromEngine {
+            message: Some(usession::from_engine::Message::Reset(usession::Reset {
+                reason: match why {
+                    session::Reset::Remote => usession::ResetReason::Remote,
+                } as i32,
+                detail: String::new(),
+            })),
+        },
         Received::Closed(why) => FromEngine {
             message: Some(usession::from_engine::Message::Close(usession::Close {
                 reason: match why {
@@ -1069,7 +1077,7 @@ impl Sessions for Service {
                     Box::pin(tokio_stream::once(Ok(failed(reason, detail)))) as CircuitStream,
                 ));
             }
-            Some(Received::Data { .. }) | None => {
+            Some(Received::Data { .. } | Received::Reset(_)) | None => {
                 // The link went away before answering.  FailureReason
                 // has no word for that -- see ukza-7fy -- and guessing
                 // between "refused" and "timed out" would tell the
@@ -1406,7 +1414,7 @@ impl Service {
                     Box::pin(tokio_stream::once(Ok(failed(reason, detail)))) as CircuitStream,
                 ));
             }
-            Some(Received::Data { .. }) | None => {
+            Some(Received::Data { .. } | Received::Reset(_)) | None => {
                 return refused(
                     FailureReason::Unspecified,
                     "the circuit ended before it came up",
@@ -1488,7 +1496,7 @@ impl Service {
                     Box::pin(tokio_stream::once(Ok(failed(reason, detail)))) as CircuitStream,
                 ));
             }
-            Some(Received::Data { .. }) | None => {
+            Some(Received::Data { .. } | Received::Reset(_)) | None => {
                 return refused(
                     FailureReason::Unspecified,
                     "the call ended before it came up",
@@ -2184,6 +2192,45 @@ mod tests {
         );
         read_hello(&mut circuit).await;
         (to_engine, circuit)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_link_the_peer_starts_over_is_a_reset_on_the_circuit() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let (_to_engine, mut circuit) = accepted_circuit(&engine, &mut client).await;
+
+        // The caller sends SABM again: the link starts over and stays
+        // up, and the circuit says so.
+        engine.switch.route_frame(VHF, &sabm());
+        wait_for(&engine.wire, |f| {
+            matches!(
+                f.control(),
+                ControlField::U {
+                    kind: UnnumberedKind::Ua,
+                    ..
+                }
+            )
+        });
+        let reset = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("the reset should arrive")
+            .unwrap()
+            .expect("reset");
+        assert_eq!(
+            reset.message,
+            Some(usession::from_engine::Message::Reset(usession::Reset {
+                reason: usession::ResetReason::Remote as i32,
+                detail: String::new(),
+            }))
+        );
+
+        // The new link's first frame is sequence zero again, and it
+        // reaches the client on the same circuit.
+        engine
+            .switch
+            .route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
+        read_hello(&mut circuit).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]

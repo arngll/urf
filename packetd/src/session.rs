@@ -67,8 +67,19 @@ pub(crate) enum Received {
     Connected,
     /// Data off the wire, under the PID it arrived with.
     Data { pid: Pid, data: Bytes },
+    /// The link started over under the session.  The session stays;
+    /// whatever was in flight in either direction is gone, and
+    /// nothing says which bytes those were.
+    Reset(Reset),
     /// The link is down and nothing further will arrive.
     Closed(Closed),
+}
+
+/// Why a link started over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reset {
+    /// The peer sent SABM(E) to a link that was up (AX.25 6.3.1).
+    Remote,
 }
 
 /// Why a link went down.

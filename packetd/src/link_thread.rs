@@ -104,6 +104,14 @@ pub(crate) struct LinkThread {
     /// session had no room for it.  The drain stops here until it
     /// does.
     pending_text: Option<(Pid, Bytes)>,
+    /// The session has been told the link is up.  A link that comes
+    /// up again under it is one that started over, and the session is
+    /// told that instead.
+    session_connected: bool,
+    /// A reset the session had no room to hear.  Delivered after
+    /// what the old link took for the session, before what the new
+    /// link takes.
+    pending_reset: Option<session::Reset>,
     /// Set when the state machine hands back the data we just offered
     /// it, which means the transmit window is full or the peer is busy.
     offer_refused: bool,
@@ -154,6 +162,8 @@ impl LinkThread {
             compression: CompressSession::disabled(),
             offer_refused: false,
             pending_text: None,
+            session_connected: false,
+            pending_reset: None,
         }
     }
 
@@ -568,6 +578,23 @@ impl LinkThread {
                     Room::Gone => return,
                 }
             }
+            if let Some(why) = self.pending_reset.take() {
+                match self.session.as_ref().map(session::Attachment::room) {
+                    Some(Ok(Some(slot))) => {
+                        slot.send(session::Received::Reset(why));
+                    }
+                    Some(Ok(None)) => {
+                        self.pending_reset = Some(why);
+                        return;
+                    }
+                    Some(Err(session::Gone)) => {
+                        self.session_gone();
+                        return;
+                    }
+                    // Nobody to tell.
+                    None => {}
+                }
+            }
             let head = match self.link {
                 Link::Connected(ref connected) => connected.next_rx_pid(&self.windows),
                 Link::TimerRecovery(ref recovering) => recovering.next_rx_pid(&self.windows),
@@ -697,6 +724,7 @@ impl LinkThread {
                     "text arrived: session offered"
                 );
                 self.session = Some(attachment);
+                self.session_connected = false;
                 self.tell_connected();
                 true
             }
@@ -872,15 +900,18 @@ impl LinkThread {
         }
     }
 
-    /// Tell the session the link is up.
+    /// Tell the session the link is up: Connected the first time, and
+    /// a reset after that, since a link that comes up under a session
+    /// already on it is one the peer started over.
     ///
-    /// The channel is empty when a link first comes up, so the message
-    /// has its slot.  A peer's SABM on a link that is already up is a
-    /// reset, and a session that has not read what the old link gave
-    /// it has no room to be told; the interface has no word for a
-    /// reset yet (ukza-7fy.9.23), so the link thread logs and moves on.
+    /// The channel is empty when a session is first told, so Connected
+    /// has its slot.
     fn tell_connected(&mut self) {
         self.tell_owners_connected();
+        if self.session_connected {
+            self.reset_session(session::Reset::Remote);
+            return;
+        }
         let slot = match &self.session {
             Some(attached) => attached.room(),
             None => return,
@@ -888,13 +919,29 @@ impl LinkThread {
         match slot {
             Ok(Some(slot)) => {
                 slot.send(session::Received::Connected);
+                self.session_connected = true;
             }
             Ok(None) => warn!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                "link reset while the session was not reading; the session is not told"
+                "the session has no room to be told the link is up"
             ),
             Err(session::Gone) => self.session_gone(),
         }
+    }
+
+    /// The link started over under the session: what was in flight
+    /// is gone, and the session is told once it has read what the old
+    /// link gave it.
+    fn reset_session(&mut self, why: session::Reset) {
+        if self.session.is_none() {
+            return;
+        }
+        info!(
+            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            ?why, "link reset; the session is told"
+        );
+        self.pending_reset = Some(why);
+        self.drain_to_session();
     }
 
     /// The session has gone: take the link down after it.
@@ -904,6 +951,8 @@ impl LinkThread {
             "session gone — disconnecting"
         );
         self.session = None;
+        self.session_connected = false;
+        self.pending_reset = None;
         self.handle_event(Event::DisconnectRequest);
     }
 
@@ -997,7 +1046,12 @@ impl LinkThread {
     }
 
     fn handle_indication(&mut self, ind: Indication) {
-        if matches!(ind, Indication::Connect { .. } | Indication::ConnectConfirm) {
+        if matches!(
+            ind,
+            Indication::Connect { .. }
+                | Indication::ConnectConfirm
+                | Indication::Error { code: ErrorCode::F }
+        ) {
             self.link_came_up();
         }
         let remote = &self.key.0;
@@ -1054,6 +1108,10 @@ impl LinkThread {
                         _ => session::Closed::Timeout,
                     };
                     self.close_session(why);
+                } else if matches!(code, ErrorCode::F) {
+                    // The peer's SABM(E) on a link that was up: the
+                    // link is up again, from zero.
+                    self.reset_session(session::Reset::Remote);
                 }
             }
             Indication::DataRequestRejected { data } => {
@@ -1071,6 +1129,8 @@ impl LinkThread {
 
     /// Tell the session, and the router, the link is down, once.
     fn close_session(&mut self, why: session::Closed) {
+        self.session_connected = false;
+        self.pending_reset = None;
         if let Some(attached) = self.session.take() {
             attached.send_closed(why);
         }
@@ -1911,7 +1971,7 @@ mod tests {
     // the session stops reading rather than buffering without bound.
     // -----------------------------------------------------------------
 
-    use crate::session::{self, Closed, Received};
+    use crate::session::{self, Closed, Received, Reset};
     use protocol::ax25::Pid;
 
     /// A link with a session attached, not yet connected.
@@ -2776,6 +2836,88 @@ mod tests {
         assert!(
             lt.finished(),
             "the link is down and the session has been told"
+        );
+    }
+
+    #[test]
+    fn a_peer_starting_the_link_over_tells_the_session_it_was_reset() {
+        let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+
+        // The peer's SABM on a link that is up starts it over (AX.25
+        // 6.3.1).  The link answers UA and stays up; the session is
+        // told it was reset, not connected again.
+        frame_tx.send(sabm_frame()).unwrap();
+        assert!(lt.process_one());
+        port_rx.try_recv().expect("UA for the SABM");
+        assert_eq!(session.try_recv(), Some(Received::Reset(Reset::Remote)));
+        assert_eq!(session.try_recv(), None);
+        assert!(!lt.finished(), "the link is still up");
+
+        // The new link starts from zero, and its data reaches the
+        // session.
+        frame_tx.send(i_frame(0, b"again")).unwrap();
+        assert!(lt.process_one());
+        assert_eq!(
+            session.try_recv(),
+            Some(Received::Data {
+                pid: Pid::NoLayer3,
+                data: Bytes::from_static(b"again"),
+            })
+        );
+    }
+
+    #[test]
+    fn a_reset_waits_behind_what_the_session_has_not_read() {
+        let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+
+        // The session reads nothing.  Connected took one slot; the
+        // peer's frames fill the rest, and the last one stays in the
+        // receive window.
+        for ns in 0..8u8 {
+            frame_tx.send(i_frame(ns, &[b'0' + ns])).unwrap();
+            assert!(lt.process_one());
+        }
+
+        // The peer starts the link over.  The frame still in the old
+        // receive window goes with it; the session has no room to be
+        // told, so the link holds the Reset until it has.
+        frame_tx.send(sabm_frame()).unwrap();
+        assert!(lt.process_one());
+        let ua = port_rx.try_iter().last().expect("UA for the SABM");
+        let ua = Frame::parse(&ua).expect("valid AX.25 frame");
+        assert!(matches!(
+            ua.control(),
+            ControlField::U {
+                kind: UnnumberedKind::Ua,
+                ..
+            }
+        ));
+        assert!(!lt.finished(), "the link is still up");
+
+        // When the session does read, it gets what the old link took
+        // for it, in order, then the Reset, then what the new link
+        // takes.
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+        for n in 0..7u8 {
+            assert_eq!(
+                session.try_recv(),
+                Some(Received::Data {
+                    pid: Pid::NoLayer3,
+                    data: Bytes::copy_from_slice(&[b'0' + n]),
+                })
+            );
+        }
+        assert_eq!(session.try_recv(), None, "the Reset waits for room");
+        frame_tx.send(i_frame(0, b"new")).unwrap();
+        assert!(lt.process_one());
+        assert_eq!(session.try_recv(), Some(Received::Reset(Reset::Remote)));
+        assert_eq!(
+            session.try_recv(),
+            Some(Received::Data {
+                pid: Pid::NoLayer3,
+                data: Bytes::from_static(b"new"),
+            })
         );
     }
 

@@ -527,6 +527,20 @@ T1, nothing being outstanding on the new link.  Two ukza whose
 first SABME is lost meet all of this at start: one's link comes up
 by the other's retry.
 
+The link thread turns either reset -- error F, or the link
+confirmed a second time under a session -- into
+`Received::Reset(Reset::Remote)` for the session (`reset_session`),
+after starting segments and compression over as it does for a
+first connect.  The session stays on the link; what the old receive
+window held that the session had not taken is gone with the old
+link, and what the session wrote that the peer had not acknowledged
+is gone with the old transmit window.  A session that has not read
+what the old link gave it has no room to be told, so the Reset
+waits (`pending_reset`), delivered after that data and before the
+new link's, rather than being dropped.  The router and ROSE are not
+told: their frames reach them by the tap, and NET/ROM and ROSE each
+recover a lost frame themselves.
+
 ##### XID Parameter Negotiation (`ax25::xid`)
 
 XID frames hold operational parameters in ISO 8885 TLV encoding:
@@ -2043,7 +2057,11 @@ application is slow the stream's window fills, the link thread sees
 pressure, and the protocol machinery (RNR) propagates it to the peer
 (see Backpressure Summary).  A client's Disconnect ends its request
 stream, as the stream's own end does: the pump takes the link down
-and the client hears Close.  Where the proto has a reason, a circuit
+and the client hears Close.  A link that starts over under a
+circuit (the peer's SABM(E) while it was up) is a `Reset` on the
+stream, with a reason as Close has one: the circuit stays up, what
+was in flight either way is gone, and whether that is survivable is
+the client's to decide.  Where the proto has a reason, a circuit
 that cannot be opened is a `Failed` on the stream, not a gRPC
 status: `NotSupported` for a protocol the engine does not speak,
 `NoSuchListener` for an Accept on a listener that is gone,
