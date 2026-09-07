@@ -117,7 +117,7 @@ impl LinkThread {
         let up = !matches!(self.link, Link::Disconnected(_));
         self.session = Some(session);
         if up {
-            self.tell_session(session::Received::Connected);
+            self.tell_connected();
         }
         self.drain_to_session();
     }
@@ -373,10 +373,18 @@ impl LinkThread {
     /// point of the flow control AX.25 already has.
     fn drain_to_session(&mut self) {
         loop {
-            match &self.session {
-                Some(attached) if attached.has_room() => {}
-                _ => return,
-            }
+            let slot = match &self.session {
+                Some(attached) => attached.room(),
+                None => return,
+            };
+            let slot = match slot {
+                Ok(Some(slot)) => slot,
+                Ok(None) => return,
+                Err(session::Gone) => {
+                    self.session_gone();
+                    return;
+                }
+            };
             let taken = match self.link {
                 Link::Connected(ref mut connected) => {
                     connected.take_rx_data(&self.ctx, &mut self.windows)
@@ -394,27 +402,45 @@ impl LinkThread {
                 ?pid, len = data.len(), "delivering to session"
             );
             self.last_data = Some(Instant::now());
-            self.tell_session(session::Received::Data { pid, data });
+            slot.send(session::Received::Data { pid, data });
             // The drain may have cleared the busy condition, in which
             // case these effects carry the RR that says so.
             self.process_effects(effects);
         }
     }
 
-    /// Pass something up to the session, ending the link if it is gone.
-    fn tell_session(&mut self, message: session::Received) {
-        let gone = match &self.session {
-            Some(attached) => !attached.send(message),
-            None => false,
+    /// Tell the session the link is up.
+    ///
+    /// The channel is empty when a link first comes up, so the message
+    /// has its slot.  A peer's SABM on a link that is already up is a
+    /// reset, and a session that has not read what the old link gave
+    /// it has no room to be told; the interface has no word for a
+    /// reset yet (ukza-7fy.9.23), so the link thread logs and moves on.
+    fn tell_connected(&mut self) {
+        let slot = match &self.session {
+            Some(attached) => attached.room(),
+            None => return,
         };
-        if gone {
-            info!(
+        match slot {
+            Ok(Some(slot)) => {
+                slot.send(session::Received::Connected);
+            }
+            Ok(None) => warn!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                "session gone — disconnecting"
-            );
-            self.session = None;
-            self.handle_event(Event::DisconnectRequest);
+                "link reset while the session was not reading; the session is not told"
+            ),
+            Err(session::Gone) => self.session_gone(),
         }
+    }
+
+    /// The session has gone: take the link down after it.
+    fn session_gone(&mut self) {
+        info!(
+            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            "session gone — disconnecting"
+        );
+        self.session = None;
+        self.handle_event(Event::DisconnectRequest);
     }
 
     /// Send a DisconnectRequest through the state machine so DISC
@@ -506,12 +532,12 @@ impl LinkThread {
             Indication::Connect { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "link connected");
                 self.last_data = Some(Instant::now());
-                self.tell_session(session::Received::Connected);
+                self.tell_connected();
             }
             Indication::ConnectConfirm => {
                 info!(port = %self.port_name, %remote, %local, "connection confirmed");
                 self.last_data = Some(Instant::now());
-                self.tell_session(session::Received::Connected);
+                self.tell_connected();
             }
             Indication::Disconnect { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "link disconnected");
@@ -1589,7 +1615,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.2: the link thread waits on a stalled session to deliver Closed"]
     fn a_peer_that_hangs_up_on_a_stalled_session_still_ends_the_link() {
         let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
 

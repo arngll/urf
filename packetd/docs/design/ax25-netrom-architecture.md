@@ -1185,8 +1185,13 @@ channel's capacity does not already provide.
 
 The link thread drains **only while the session's channel has room**,
 which is what makes the flow control below work.  It never blocks on
-that channel — it also runs the link's timers — so it asks for room
-first and leaves the rest in the receive window.
+that channel — it also runs the link's timers — so it asks for a slot
+first and leaves the rest in the receive window.  One message is owed
+whatever the session does: `Closed`, the last thing a link says.  Its
+slot is reserved when the session attaches, before any data can fill
+the channel, so it is sent without waiting on a session that has
+stopped reading and is never lost behind what that session has not
+read.
 
 #### Flow control
 

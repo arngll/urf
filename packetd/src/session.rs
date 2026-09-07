@@ -23,8 +23,13 @@
 //!
 //! The same holds in the other direction, for a different reason: the
 //! link thread never blocks on either channel, because it also runs
-//! the link's timers.  It checks for room and declines to take what it
+//! the link's timers.  It asks for a slot and declines to take what it
 //! cannot pass on.
+//!
+//! One message is owed whatever the session does: `Closed`, the last
+//! thing a link says.  Its slot is reserved when the session attaches,
+//! before any data can fill the channel, so it is always there to be
+//! sent without waiting and never goes missing behind unread data.
 
 // The link thread is the only user until the session server lands
 // (ukza-7fy); the Session half is exercised by tests meanwhile.
@@ -81,9 +86,12 @@ pub(crate) enum Closed {
 /// The link thread's end of a session.
 pub(crate) struct Attachment {
     /// Toward the session.  Bounded, and never blocked on: the link
-    /// thread checks for room and leaves the rest in the receive
+    /// thread asks for a slot and leaves the rest in the receive
     /// window, which is what turns a slow session into RNR.
     up: tokio::sync::mpsc::Sender<Received>,
+    /// The slot `Closed` will take, reserved before anything else
+    /// could.  Dropped unused if the session goes first.
+    closed: tokio::sync::mpsc::OwnedPermit<Received>,
     /// From the session.  Crossbeam, because the link thread's
     /// `select!` must wake on it alongside frames and timers.
     down: crossbeam_channel::Receiver<Request>,
@@ -108,11 +116,17 @@ pub(crate) struct Writer(crossbeam_channel::Sender<Request>);
 
 /// Connect a session to a link, returning an end for each.
 pub(crate) fn attach() -> (Attachment, Session) {
-    let (up_tx, up_rx) = tokio::sync::mpsc::channel(UP_CAPACITY);
+    let (up_tx, up_rx) = tokio::sync::mpsc::channel(UP_CAPACITY + 1);
     let (down_tx, down_rx) = crossbeam_channel::bounded(DOWN_CAPACITY);
+    // A channel nobody has sent on has room for this.
+    let closed = up_tx
+        .clone()
+        .try_reserve_owned()
+        .unwrap_or_else(|_| unreachable!("a new channel has room for Closed"));
     (
         Attachment {
             up: up_tx,
+            closed,
             down: down_rx,
         },
         Session {
@@ -123,38 +137,34 @@ pub(crate) fn attach() -> (Attachment, Session) {
 }
 
 impl Attachment {
-    /// Whether the session can take another message right now.
+    /// A slot for the next message to the session, if it has one.
     ///
-    /// The link thread asks before it drains the receive window, so
-    /// that what it cannot pass on stays where the flow-control
-    /// machinery can see it.
-    pub(crate) fn has_room(&self) -> bool {
-        self.up.capacity() > 0
+    /// The link thread asks before it takes anything from the receive
+    /// window, so that what it cannot pass on stays where the
+    /// flow-control machinery can see it.  `Ok(None)` is a session
+    /// that has not read what it was given; `Err(Gone)` is a session
+    /// that has gone, which ends the link.  Never waits.
+    pub(crate) fn room(&self) -> Result<Option<tokio::sync::mpsc::OwnedPermit<Received>>, Gone> {
+        use tokio::sync::mpsc::error::TrySendError;
+        // Owned, so that the link thread can hold the slot while it
+        // takes from the receive window: the clone is a reference
+        // count.
+        match self.up.clone().try_reserve_owned() {
+            Ok(permit) => Ok(Some(permit)),
+            Err(TrySendError::Full(_)) => Ok(None),
+            Err(TrySendError::Closed(_)) => Err(Gone),
+        }
     }
 
-    /// Pass something up to the session.
+    /// Tell the session the link is gone.
     ///
-    /// Returns `false` if the session is gone, which ends the link.
-    /// Never blocks: callers must have asked [`has_room`] first, and
-    /// this thread is the only sender.
-    ///
-    /// [`has_room`]: Attachment::has_room
-    pub(crate) fn send(&self, message: Received) -> bool {
-        !matches!(
-            self.up.try_send(message),
-            Err(tokio::sync::mpsc::error::TrySendError::Closed(_))
-        )
-    }
-
-    /// Tell the session the link is gone, waiting for it to be heard.
-    ///
-    /// Blocking is right here and nowhere else: this is the last thing
-    /// a link says, so there are no timers left to service, and losing
-    /// it would leave the session unable to tell a clean disconnect
-    /// from a failure.  The caller is a plain thread, never the async
-    /// runtime.
-    pub(crate) fn send_closed(&self, why: Closed) {
-        let _ = self.up.blocking_send(Received::Closed(why));
+    /// The last thing a link says, into the slot reserved for it when
+    /// the session attached: it neither waits for a session that has
+    /// stopped reading nor goes missing behind what it has not read.
+    /// A session that has already gone hears nothing, and there is
+    /// nobody left to mind.
+    pub(crate) fn send_closed(self, why: Closed) {
+        self.closed.send(Received::Closed(why));
     }
 
     /// The channel to select on for requests from the session.
@@ -240,60 +250,64 @@ impl std::error::Error for Gone {}
 mod tests {
     use super::*;
 
+    /// A data message, as the link passes it up.
+    fn data(info: &'static [u8]) -> Received {
+        Received::Data {
+            pid: Pid::NoLayer3,
+            data: Bytes::from_static(info),
+        }
+    }
+
+    /// Give the session `UP_CAPACITY` messages it does not read.
+    fn fill(attachment: &Attachment) {
+        for _ in 0..UP_CAPACITY {
+            attachment
+                .room()
+                .unwrap()
+                .expect("room for another")
+                .send(data(b"x"));
+        }
+    }
+
     #[test]
     fn a_session_with_room_takes_what_the_link_passes_up() {
         let (attachment, mut session) = attach();
-        assert!(attachment.has_room());
-        assert!(attachment.send(Received::Connected));
+        attachment
+            .room()
+            .unwrap()
+            .expect("a new session has room")
+            .send(Received::Connected);
         assert_eq!(session.try_recv(), Some(Received::Connected));
     }
 
     #[test]
     fn a_session_that_stops_reading_runs_out_of_room() {
         let (attachment, _session) = attach();
-        for _ in 0..UP_CAPACITY {
-            assert!(attachment.has_room());
-            assert!(attachment.send(Received::Data {
-                pid: Pid::NoLayer3,
-                data: Bytes::from_static(b"x"),
-            }));
-        }
+        fill(&attachment);
         // The link thread will now leave data in the receive window,
         // which is what makes the peer see RNR.
-        assert!(!attachment.has_room());
+        assert!(attachment.room().unwrap().is_none());
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.2: send reports a full channel as delivered"]
     fn a_full_channel_is_not_reported_as_delivered() {
-        let (attachment, _session) = attach();
-        for _ in 0..UP_CAPACITY {
-            assert!(attachment.send(Received::Data {
-                pid: Pid::NoLayer3,
-                data: Bytes::from_static(b"x"),
-            }));
-        }
+        let (attachment, mut session) = attach();
+        fill(&attachment);
         assert!(
-            !attachment.send(Received::Data {
-                pid: Pid::NoLayer3,
-                data: Bytes::from_static(b"y"),
-            }),
+            attachment.room().unwrap().is_none(),
             "a message the session cannot take is not delivered, and the link must know"
         );
+        for _ in 0..UP_CAPACITY {
+            assert_eq!(session.try_recv(), Some(data(b"x")));
+        }
+        assert_eq!(session.try_recv(), None);
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.2: Closed waits on a full channel"]
     fn closed_reaches_a_session_that_has_stopped_reading_without_waiting() {
         let (attachment, mut session) = attach();
-        for _ in 0..UP_CAPACITY {
-            assert!(attachment.has_room());
-            assert!(attachment.send(Received::Data {
-                pid: Pid::NoLayer3,
-                data: Bytes::from_static(b"x"),
-            }));
-        }
-        assert!(!attachment.has_room());
+        fill(&attachment);
+        assert!(attachment.room().unwrap().is_none());
 
         // The link is going down and the session has not read a thing.
         // Closed is the last thing the link says, and the link thread
@@ -308,13 +322,7 @@ mod tests {
         // Nor is Closed lost: it is there after the data, when the
         // session does read.
         for _ in 0..UP_CAPACITY {
-            assert_eq!(
-                session.try_recv(),
-                Some(Received::Data {
-                    pid: Pid::NoLayer3,
-                    data: Bytes::from_static(b"x"),
-                })
-            );
+            assert_eq!(session.try_recv(), Some(data(b"x")));
         }
         assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
         assert_eq!(session.try_recv(), None);
@@ -324,7 +332,7 @@ mod tests {
     fn a_departed_session_is_reported_so_the_link_can_end() {
         let (attachment, session) = attach();
         drop(session);
-        assert!(!attachment.send(Received::Connected));
+        assert!(attachment.room().is_err());
     }
 
     #[test]
