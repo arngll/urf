@@ -1040,7 +1040,7 @@ impl Connected {
     /// read, and what it had is gone with the reset it asked for:
     /// DM says so, and the link is disconnected rather than left
     /// pretending.
-    pub fn refuse_sabme(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+    pub fn refuse_connection(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         let dm = response_u_echoing(ctx, UnnumberedKind::Dm, frame);
         let effects = Effects {
             transmit: Transmit::Send(dm),
@@ -1393,7 +1393,7 @@ impl Disconnected {
     /// back to SABM for it.  Accepting a SABME and then failing to
     /// speak mod-128 would be worse than refusing it: the peer would
     /// believe it had a v2.2 link.
-    pub fn refuse_sabme(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+    pub fn refuse_connection(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         let dm = response_u_echoing(ctx, UnnumberedKind::Dm, frame);
         (
             Disconnected,

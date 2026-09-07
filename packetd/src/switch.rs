@@ -15,7 +15,9 @@ use bytes::Bytes;
 use crossbeam_channel::Sender;
 use tracing::warn;
 
-use protocol::ax25::frame::{Final, UnnumberedKind};
+use protocol::ax25::frame::UnnumberedKind;
+use protocol::ax25::link::Link;
+use protocol::ax25::state::{Indication, LinkContext, Transmit};
 use protocol::station;
 
 use crate::listener::{Incoming, Listeners};
@@ -377,6 +379,12 @@ impl Handle {
         key: LinkKey,
         frame: protocol::ax25::Addressed,
     ) {
+        // A UI frame belongs to no link.
+        if matches!(frame.unnumbered(), Some(UnnumberedKind::Ui)) {
+            self.answer_disconnected(port_id, mac, key, frame);
+            return;
+        }
+
         // Fast path: existing link — read lock only, no allocation.
         if let Some(tx) = self.lookup_link(&key) {
             if let Err(e) = tx.try_send(frame) {
@@ -386,14 +394,13 @@ impl Handle {
         }
 
         // No link.  Only a request to open one may build one: any
-        // other frame here is for a link that has already gone, and
-        // building a machine to receive it would leave a thread
-        // sitting in Disconnected until the kill timer noticed.
+        // other frame here is for a link that has already gone.
         if !is_connection_request(&frame) {
             tracing::debug!(
                 port = %mac.name(), remote = %key.0, local = %key.1,
                 "frame for a link that does not exist"
             );
+            self.answer_disconnected(port_id, mac, key, frame);
             return;
         }
 
@@ -412,7 +419,7 @@ impl Handle {
                 port = %mac.name(), remote = %key.0, local = %key.1,
                 "SABME from a peer we speak v2.0 to — refusing"
             );
-            self.refuse(port_id, &key);
+            self.answer_disconnected(port_id, mac, key, frame);
             return;
         }
 
@@ -426,7 +433,7 @@ impl Handle {
                 port = %mac.name(), remote = %key.0, local = %dialled,
                 "no listener — refusing"
             );
-            self.refuse(port_id, &key);
+            self.answer_disconnected(port_id, mac, key, frame);
             return;
         }
 
@@ -450,7 +457,7 @@ impl Handle {
                     max = self.max_links,
                     "link count at limit — rejecting new connection"
                 );
-                self.refuse(port_id, &key);
+                self.answer_disconnected(port_id, mac, key, frame);
                 return;
             }
             InsertOutcome::Inserted => {}
@@ -472,7 +479,7 @@ impl Handle {
                 "listener backlog full — refusing"
             );
             self.remove_link(&key);
-            self.refuse(port_id, &key);
+            self.answer_disconnected(port_id, mac, key, frame);
             return;
         }
 
@@ -505,13 +512,46 @@ impl Handle {
         }
     }
 
-    /// Tell a caller there is no connection to be had.
+    /// Answer a frame no link will take, as a station with no link to
+    /// its sender does.
     ///
-    /// DM is what AX.25 says for "not here": the peer stops retrying
-    /// at once instead of resending SABM until its own N2 runs out.
-    fn refuse(&self, port_id: port::Id, key: &LinkKey) {
-        let dm = protocol::ax25::Frame::response_u(key.0, key.1, UnnumberedKind::Dm, Final::Final);
-        self.transmit_on_port(port_id, dm.encode().into());
+    /// The answer is the Disconnected state's, and the machine that
+    /// gives it is not kept: a thread built to receive a stray frame
+    /// would sit in Disconnected until the kill timer noticed.  DM is
+    /// what AX.25 says for "not here", and the peer stops retrying at
+    /// once instead of resending SABM until its own N2 runs out.
+    /// What a UI frame delivers has nowhere to go until the datagram
+    /// table (ukza-7fy.6).
+    fn answer_disconnected(
+        &self,
+        port_id: port::Id,
+        mac: &port::Mac,
+        key: LinkKey,
+        frame: protocol::ax25::Addressed,
+    ) {
+        let params = self.link_params_for(mac, &key);
+        let mut ctx = LinkContext::new(key.1, key.0, params.params, params.baud_rate)
+            .with_version_override(params.version_override);
+        let frame = match frame.into_frame(ctx.modulus()) {
+            Ok(frame) => frame,
+            Err(e) => {
+                tracing::debug!(
+                    port = %mac.name(), remote = %key.0, local = %key.1,
+                    error = %e, "frame no link can read"
+                );
+                return;
+            }
+        };
+        let effects = Link::answer_disconnected(&mut ctx, frame);
+        if let Transmit::Send(reply) = effects.transmit {
+            self.transmit_on_port(port_id, reply.encode().into());
+        }
+        if let Some(Indication::UnitData { data }) = effects.indication {
+            tracing::debug!(
+                port = %mac.name(), remote = %key.0, local = %key.1,
+                len = data.len(), "UI frame received; datagrams are not wired yet (ukza-7fy.6)"
+            );
+        }
     }
 
     /// Call a station, building the link that will carry it.
@@ -810,6 +850,7 @@ mod tests {
     use super::*;
     use crate::port;
     use protocol::ax25::ControlField;
+    use protocol::ax25::Final;
     use protocol::ax25::Frame;
     use protocol::ax25::Modulus;
     use protocol::ax25::state::{NegotiatedParams, WindowSize};
@@ -1679,7 +1720,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.8: the switch answers a stray DISC with silence"]
     fn a_disc_for_a_link_that_does_not_exist_gets_dm_and_builds_nothing() {
         let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
         let (_listener, _calls) = handle.listeners().register(
@@ -1720,7 +1760,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.8: the switch answers a stray DISC with silence"]
     fn a_disc_without_p_for_a_link_that_does_not_exist_gets_dm_without_f() {
         let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
         let disc = Frame::command_u(
@@ -1747,7 +1786,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.8: the switch's own DM always has F set"]
     fn a_call_nobody_serves_is_refused_with_f_copied_from_p() {
         let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
         // Nobody is listening for NJ7P.
@@ -1775,7 +1813,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.8: a UI frame for a station with a link is sent into the link"]
     fn a_ui_frame_belongs_to_no_link() {
         let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
         let (_listener, _calls) = handle.listeners().register(

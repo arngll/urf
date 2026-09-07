@@ -458,6 +458,17 @@ the link would refuse is refused with nothing built and nobody told;
 refusing is only honest while the peer has not been told otherwise.
 The model has the transition as `PeerSabmeRefused`.
 
+Every frame the switch will not build a link for is answered the same
+way, by `Link::answer_disconnected`: the Disconnected state's own
+handling, run once, with no machine kept.  A SABM or SABME that is
+refused, for want of a listener, of room, or of a v2.2 link, gets DM
+with F copied from P; so does a DISC for a link that has already
+gone, whether or not P is set (the SDL's state 0, as Direwolf has
+it, answers either way).  A UI frame belongs to no link and is never
+sent into one: its poll is answered and its data delivered, to
+nowhere until the datagram table (ukza-7fy.6).  The switch composes
+no frames itself.
+
 ##### XID Parameter Negotiation (`ax25::xid`)
 
 XID frames carry operational parameters in ISO 8885 TLV encoding:

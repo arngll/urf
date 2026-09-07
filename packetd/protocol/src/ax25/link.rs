@@ -88,8 +88,17 @@ impl Link {
     /// gets the Disconnected state's own handling.  No machine is kept:
     /// the effects are the whole answer.
     pub fn answer_disconnected(ctx: &mut LinkContext, frame: Frame) -> Effects {
-        let _ = (ctx, frame);
-        todo!("ukza-7fy.9.8")
+        if let ControlField::U {
+            kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme,
+            ..
+        } = frame.control
+        {
+            return Disconnected.refuse_connection(ctx, &frame).1;
+        }
+        let mut w = ctx.params.windows();
+        Link::Disconnected(Disconnected)
+            .handle(ctx, Event::FrameReceived(frame), &mut w)
+            .1
     }
 
     pub fn handle(self, ctx: &mut LinkContext, event: Event, w: &mut Windows) -> (Link, Effects) {
@@ -112,7 +121,7 @@ impl Link {
                     kind: UnnumberedKind::Sabme,
                     ..
                 } if !ctx.version_override.speaks_v22() => {
-                    let (next, out) = s.refuse_sabme(ctx, &frame);
+                    let (next, out) = s.refuse_connection(ctx, &frame);
                     (Link::Disconnected(next), out)
                 }
                 ControlField::U {
@@ -217,7 +226,7 @@ impl Link {
                         kind: UnnumberedKind::Sabme,
                         ..
                     } if !ctx.version_override.speaks_v22() => {
-                        let (next, out) = s.refuse_sabme(ctx, &frame);
+                        let (next, out) = s.refuse_connection(ctx, &frame);
                         (Link::Disconnected(next), out)
                     }
                     ControlField::U {
@@ -302,7 +311,7 @@ impl Link {
                         kind: UnnumberedKind::Sabme,
                         ..
                     } if !ctx.version_override.speaks_v22() => {
-                        let (next, out) = tr.inner.refuse_sabme(ctx, &frame);
+                        let (next, out) = tr.inner.refuse_connection(ctx, &frame);
                         (Link::Disconnected(next), out)
                     }
                     _ => (Link::TimerRecovery(tr), Effects::EMPTY),
@@ -854,7 +863,6 @@ mod tests {
     // --- A frame for a station with no link ---
 
     #[test]
-    #[ignore = "ukza-7fy.9.8: the Disconnected state's answer is not yet offered without a machine"]
     fn a_sabm_nobody_will_take_is_refused_with_f_copied_from_p() {
         let mut ctx = test_ctx();
         let sabm = Frame::command_u(local_id(), remote_id(), UnnumberedKind::Sabm, Poll::NoPoll);
@@ -872,7 +880,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.8: the Disconnected state's answer is not yet offered without a machine"]
     fn a_disc_with_no_link_is_answered_dm_with_f_copied_from_p() {
         let mut ctx = test_ctx();
         let effects = Link::answer_disconnected(&mut ctx, inbound_command(UnnumberedKind::Disc));
@@ -881,7 +888,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.8: the Disconnected state's answer is not yet offered without a machine"]
     fn a_ui_frame_with_no_link_is_delivered_and_its_poll_answered() {
         let mut ctx = test_ctx();
         let mut ui = inbound_command(UnnumberedKind::Ui);
