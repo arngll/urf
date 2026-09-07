@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-//! ARNGLL between two ukza over the ether: a datagram sent by
-//! `call --msg` from B reaches `call --recv` on A with the exact text,
-//! and B's node is acknowledged by A's at the MAC on the first try.
+//! ARNGLL between ukza over the ether: a datagram sent by `call
+//! --msg` from B reaches `call --recv` on A with the exact text, and
+//! B's node is acknowledged by A's at the MAC on the first try;
+//! sent through C as relay, it reaches A sent on by C, and is
+//! acknowledged on the first try.
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md), datagrams.
 
@@ -53,8 +55,8 @@ fn wait_for_line(log: &Path, text: &str, for_at_most: Duration) -> bool {
 }
 
 #[test]
-fn an_arngll_message_from_one_ukza_reaches_the_other_and_is_acknowledged() {
-    let [ether_port, a_port, b_port] = free_ports::<3>();
+fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_relay() {
+    let [ether_port, a_port, b_port, c_port] = free_ports::<4>();
     let ether_addr = format!("127.0.0.1:{ether_port}");
     let dir = log_dir();
 
@@ -67,6 +69,7 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_and_is_acknowledged() {
 
     let a_config = write_file(&dir, "a.kdl", &ukza_config("N7LEM"));
     let b_config = write_file(&dir, "b.kdl", &ukza_config("VK2DOT"));
+    let c_config = write_file(&dir, "c.kdl", &ukza_config("VK3XX"));
     let a_sessions = format!("http://127.0.0.1:{a_port}");
     let b_sessions = format!("http://127.0.0.1:{b_port}");
     let _a = spawn(
@@ -91,8 +94,20 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_and_is_acknowledged() {
         ],
         &dir.join("b.log"),
     );
+    let _c = spawn(
+        Path::new(env!("CARGO_BIN_EXE_ukza")),
+        &[
+            c_config.to_str().unwrap(),
+            "--address",
+            &format!("http://{ether_addr}"),
+            "--sessions",
+            &format!("127.0.0.1:{c_port}"),
+        ],
+        &dir.join("c.log"),
+    );
     wait_for_port("A", a_port, Duration::from_secs(10));
     wait_for_port("B", b_port, Duration::from_secs(10));
+    wait_for_port("C", c_port, Duration::from_secs(10));
 
     // A listens for ARNGLL datagrams, and says so before B sends.
     let recv_log = dir.join("a-recv.log");
@@ -105,7 +120,7 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_and_is_acknowledged() {
             "--port",
             "1",
             "--seconds",
-            "10",
+            "20",
             "--sessions",
             &a_sessions,
         ],
@@ -136,7 +151,7 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_and_is_acknowledged() {
         .expect("run call");
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(
-        output.status.success() && stderr.contains("acknowledged by N7LEM on port 1"),
+        output.status.success() && stderr.contains("acknowledged by N7LEM on port 1, try 1"),
         "B's message was not acknowledged:\nstderr: {stderr}\nA:\n{}\nB:\n{}",
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))
@@ -159,5 +174,45 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_and_is_acknowledged() {
         b_log.contains("ARNGLL: acknowledged") && b_log.contains("tries=1"),
         "B's node was not acknowledged on the first try:\n{}",
         tail(&dir.join("b.log"))
+    );
+
+    // B sends another through C as relay: C acknowledges it in A's
+    // name on the first try, and sends it on, so A hears it sent on
+    // by C.
+    let output = Command::new(env!("CARGO_BIN_EXE_call"))
+        .args([
+            "N7LEM",
+            "--from",
+            "VK2DOT",
+            "--protocol",
+            "arngll",
+            "--port",
+            "1",
+            "--relay",
+            "VK3XX",
+            "--msg",
+            "hello via C",
+            "--sessions",
+            &b_sessions,
+        ])
+        .output()
+        .expect("run call");
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        output.status.success() && stderr.contains("acknowledged by N7LEM on port 1, try 1"),
+        "B's message through C was not acknowledged:\nstderr: {stderr}\nB:\n{}\nC:\n{}",
+        tail(&dir.join("b.log")),
+        tail(&dir.join("c.log"))
+    );
+    assert!(
+        wait_for_line(
+            &recv_log,
+            "ARNGLL VK2DOT > N7LEM via VK3XX outbound on port 1: hello via C",
+            Duration::from_secs(5)
+        ),
+        "the message did not reach A's receiver through C: {}\nA:\n{}\nC:\n{}",
+        tail(&recv_log),
+        tail(&dir.join("a.log")),
+        tail(&dir.join("c.log"))
     );
 }

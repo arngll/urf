@@ -2085,10 +2085,15 @@ nor its own echo off the ether.  A data frame to all nodes or to a
 multicast group is heard like one for us, and acknowledged by
 nobody; such an address is sent once, unacknowledged, when the
 interface can name one, which it cannot yet, its HAM-64 address
-being a callsign.  The interface has no field for a relay, for
-whether an acknowledgment is wanted, or for how the send fared (a
-usession follow-up).  `call --msg` sends one datagram, over AX.25 or
-ARNGLL, and `call --recv` prints those the node hears.
+being a callsign.  A send may name a relay station, and the frame
+goes toward it, `Inbound`; and may say whether an acknowledgment is
+wanted at all, one asking for none going once.  The reply says
+whether an acknowledgment came and on which try.  A message heard
+names the relay it came with and which way it was going, `Outbound`
+once the relay has sent it on; on a shared channel the station a
+frame is for hears it both ways.  `call --msg` sends one datagram,
+over AX.25 or ARNGLL (`--relay`, `--no-ack`), and `call --recv`
+prints those the node hears.
 
 **Beacons** (`beacon`).  A port beacons when its `arngll` block says
 how often: a Beacon frame from the port's HAM-64 address to all

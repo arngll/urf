@@ -640,6 +640,7 @@ impl Handle {
                     addressing: crate::datagram::Addressing::Arngll {
                         src: info.src(),
                         dst: info.dst(),
+                        relay: info.relay(),
                     },
                     payload: Bytes::copy_from_slice(payload),
                     at_unix_ms: crate::now_unix_ms(),
@@ -2605,12 +2606,53 @@ mod tests {
             datagram.addressing,
             crate::datagram::Addressing::Arngll {
                 src: them,
-                dst: HamAddr::BROADCAST
+                dst: HamAddr::BROADCAST,
+                relay: None,
             }
         );
         assert!(
             port_rx.try_recv().is_err(),
             "all nodes are acknowledged by nobody"
+        );
+    }
+
+    #[test]
+    fn a_frame_to_us_through_a_relay_is_heard_with_the_relay_and_the_way_it_was_going() {
+        let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        let mut heard = handle.datagrams().subscribe(crate::datagram::Filter {
+            protocols: std::collections::BTreeSet::new(),
+            ports: crate::listener::Ports::Every,
+        });
+        let us = HamAddr::try_from_callsign("NJ7P").unwrap();
+        let them = HamAddr::try_from_callsign("N7LEM").unwrap();
+        let relay = HamAddr::try_from_callsign("W1AW").unwrap();
+
+        // Sent on by the relay: heard, acknowledged in the relay's
+        // name, and not relayed again.
+        let raw = protocol::arngll::FrameInfo::data(
+            us,
+            them,
+            Some((relay, protocol::arngll::Direction::Outbound)),
+        )
+        .with_ack_requested(true)
+        .to_vec(b"relayed");
+        handle.route_frame(VHF, &raw);
+        let datagram = heard.try_recv().expect("heard");
+        assert_eq!(
+            datagram.addressing,
+            crate::datagram::Addressing::Arngll {
+                src: them,
+                dst: us,
+                relay: Some((relay, protocol::arngll::Direction::Outbound)),
+            }
+        );
+        let sent = port_rx.try_recv().expect("an ack");
+        let (ack, _) = protocol::arngll::FrameInfo::parse(&sent).unwrap();
+        assert_eq!(ack.frame_type(), protocol::arngll::FrameType::Ack);
+        assert_eq!(ack.src(), relay);
+        assert!(
+            port_rx.try_recv().is_err(),
+            "the relay's frame goes no further"
         );
     }
 

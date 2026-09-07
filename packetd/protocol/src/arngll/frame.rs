@@ -270,6 +270,12 @@ impl FrameInfo {
         self.ack_requested
     }
 
+    /// The relay station the frame goes through, and which way it
+    /// was going when it was heard, when it names one.
+    pub fn relay(&self) -> Option<(HamAddr, Direction)> {
+        self.relay
+    }
+
     /// The checksum an Ack frame names: that of the frame it answers.
     /// Zero on any other kind of frame.
     pub fn ack_crc(&self) -> u16 {

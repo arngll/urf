@@ -81,6 +81,16 @@ struct Args {
     #[arg(long)]
     pid: Option<u8>,
 
+    /// The relay station an ARNGLL datagram sent with --msg goes
+    /// through.
+    #[arg(long)]
+    relay: Option<String>,
+
+    /// Ask for no acknowledgment of an ARNGLL datagram sent with
+    /// --msg: it goes once.
+    #[arg(long)]
+    no_ack: bool,
+
     /// What to call over.
     #[arg(long, value_enum, default_value_t = Protocol::Ax25)]
     protocol: Protocol,
@@ -147,7 +157,21 @@ fn addressed(addressing: &usession::message::Addressing) -> String {
             let name = |h: &Option<usession::HamAddress>| {
                 h.as_ref().map_or("?".to_owned(), |h| h.address.clone())
             };
-            format!("ARNGLL {} > {}", name(&arngll.src), name(&arngll.dst))
+            let relay = match (
+                &arngll.relay,
+                usession::Direction::try_from(arngll.direction),
+            ) {
+                (Some(relay), Ok(usession::Direction::Outbound)) => {
+                    format!(" via {} outbound", relay.address)
+                }
+                (Some(relay), _) => format!(" via {} inbound", relay.address),
+                (None, _) => String::new(),
+            };
+            format!(
+                "ARNGLL {} > {}{relay}",
+                name(&arngll.src),
+                name(&arngll.dst)
+            )
         }
     }
 }
@@ -180,6 +204,8 @@ async fn send_msg(
             usession::send_msg_request::Addressing::Arngll(usession::ArngllDatagram {
                 src: Some(ham(from)?),
                 dst: Some(ham(station)?),
+                relay: args.relay.as_deref().map(ham).transpose()?,
+                direction: usession::Direction::Unspecified as i32,
             })
         }
         Protocol::Netrom | Protocol::Inp3 | Protocol::Rose => {
@@ -192,15 +218,22 @@ async fn send_msg(
             port,
             addressing: Some(addressing),
             payload: text.as_bytes().to_vec(),
+            ack: args.no_ack.then_some(false),
         })
         .await
     {
-        Ok(_) => {
-            let how = match args.protocol {
-                Protocol::Arngll => "acknowledged by",
-                _ => "sent to",
-            };
-            eprintln!("{how} {station} on port {port}");
+        Ok(reply) => {
+            let reply = reply.into_inner();
+            if reply.acknowledged {
+                eprintln!(
+                    "acknowledged by {station} on port {port}, try {}",
+                    reply.tries
+                );
+            } else if args.protocol == Protocol::Arngll {
+                eprintln!("sent to {station} on port {port}, unacknowledged");
+            } else {
+                eprintln!("sent to {station} on port {port}");
+            }
             Ok(())
         }
         Err(status) => {

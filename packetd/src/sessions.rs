@@ -405,7 +405,7 @@ fn wire_message(d: crate::datagram::Datagram) -> Message {
                 pid: Some(u32::from(pid.to_byte())),
             })
         }
-        crate::datagram::Addressing::Arngll { src, dst } => {
+        crate::datagram::Addressing::Arngll { src, dst, relay } => {
             usession::message::Addressing::Arngll(usession::ArngllDatagram {
                 src: Some(usession::HamAddress {
                     address: src.to_callsign(),
@@ -413,6 +413,15 @@ fn wire_message(d: crate::datagram::Datagram) -> Message {
                 dst: Some(usession::HamAddress {
                     address: dst.to_callsign(),
                 }),
+                relay: relay.map(|(relay, _)| usession::HamAddress {
+                    address: relay.to_callsign(),
+                }),
+                direction: relay.map_or(usession::Direction::Unspecified, |(_, direction)| {
+                    match direction {
+                        protocol::arngll::Direction::Inbound => usession::Direction::Inbound,
+                        protocol::arngll::Direction::Outbound => usession::Direction::Outbound,
+                    }
+                }) as i32,
             })
         }
     };
@@ -636,22 +645,24 @@ impl Service {
     /// times, while none comes within `policy.ack_timeout`; unanswered
     /// after that, the send fails as unavailable.  Broadcast and
     /// multicast go once and are not acknowledged.
+    /// Send an ARNGLL data frame as `info` has it, and when it asks
+    /// for an acknowledgment, wait for one, sending the frame again
+    /// as `policy` says while none comes.
     async fn send_arngll(
         &self,
         port_id: port::Id,
         policy: &crate::config::PortArngll,
-        dst: HamAddr,
-        src: HamAddr,
+        info: &protocol::arngll::FrameInfo,
         payload: &[u8],
     ) -> Result<Response<SendMsgReply>, Status> {
-        let unicast = dst.is_unicast();
-        let frame: Bytes = protocol::arngll::FrameInfo::data(dst, src, None)
-            .with_ack_requested(unicast)
-            .to_vec(payload)
-            .into();
-        if !unicast {
+        let dst = info.dst();
+        let frame: Bytes = info.to_vec(payload).into();
+        if !info.ack_requested() {
             self.switch.transmit_on_port(port_id, frame);
-            return Ok(Response::new(SendMsgReply {}));
+            return Ok(Response::new(SendMsgReply {
+                acknowledged: false,
+                tries: 1,
+            }));
         }
         let crc = protocol::arngll::relay::acknowledgment(&frame);
         let tries = u32::from(policy.retries) + 1;
@@ -662,7 +673,10 @@ impl Service {
                 Ok(Ok(from)) => {
                     info!(port = %port_id, to = %dst.to_callsign(), from = %from.to_callsign(),
                         tries = attempt, "ARNGLL: acknowledged");
-                    return Ok(Response::new(SendMsgReply {}));
+                    return Ok(Response::new(SendMsgReply {
+                        acknowledged: true,
+                        tries: attempt,
+                    }));
                 }
                 Ok(Err(_)) | Err(_) => {
                     self.switch.acks().forget(port_id, crc);
@@ -1207,14 +1221,28 @@ impl Sessions for Service {
                     )));
                 }
                 let dst = ham_of(arngll.dst.as_ref(), "dst")?;
+                let relay = arngll
+                    .relay
+                    .as_ref()
+                    .map(|relay| ham_of(Some(relay), "relay"))
+                    .transpose()?
+                    .map(|relay| (relay, protocol::arngll::Direction::Inbound));
+                // Unset asks one station for an acknowledgment, and
+                // all stations for none.
+                let ack = request.ack.unwrap_or(dst.is_unicast());
+                let info =
+                    protocol::arngll::FrameInfo::data(dst, src, relay).with_ack_requested(ack);
                 return self
-                    .send_arngll(port_id, mac.arngll(), dst, src, &request.payload)
+                    .send_arngll(port_id, mac.arngll(), &info, &request.payload)
                     .await;
             }
             None => return Err(Status::invalid_argument("no addressing")),
         };
         self.switch.transmit_on_port(port_id, frame);
-        Ok(Response::new(SendMsgReply {}))
+        Ok(Response::new(SendMsgReply {
+            acknowledged: false,
+            tries: 1,
+        }))
     }
 
     type RecvMsgStream = Pin<Box<dyn Stream<Item = Result<Message, Status>> + Send>>;
@@ -3500,6 +3528,7 @@ mod tests {
                     },
                 )),
                 payload: b"hello".to_vec(),
+                ack: None,
             })
             .await
             .unwrap();
@@ -3532,6 +3561,7 @@ mod tests {
                     },
                 )),
                 payload: b"\xffMYNODE".to_vec(),
+                ack: None,
             })
             .await
             .unwrap();
@@ -3555,6 +3585,7 @@ mod tests {
                     },
                 )),
                 payload: b"hello".to_vec(),
+                ack: None,
             })
             .await
             .unwrap_err();
@@ -3573,6 +3604,7 @@ mod tests {
                     },
                 )),
                 payload: b"hello".to_vec(),
+                ack: None,
             })
             .await
             .unwrap_err();
@@ -3595,6 +3627,7 @@ mod tests {
                     },
                 )),
                 payload: vec![],
+                ack: None,
             })
             .await
             .unwrap_err();
@@ -3628,6 +3661,8 @@ mod tests {
                     dst: Some(usession::HamAddress {
                         address: "NJ7P".into()
                     }),
+                    relay: None,
+                    direction: usession::Direction::Unspecified as i32,
                 }
             ))
         );
@@ -3642,13 +3677,86 @@ mod tests {
         let (sent, _, raw) = arngll_on_wire(&engine.wire);
         let ack = protocol::arngll::relay::generate_ack(&sent, &raw).unwrap();
         engine.switch.route_frame(VHF, &ack.to_vec(&[]));
-        sending.await.unwrap().expect("acknowledged");
+        let reply = sending.await.unwrap().expect("acknowledged").into_inner();
+        assert_eq!(
+            reply,
+            SendMsgReply {
+                acknowledged: true,
+                tries: 1
+            }
+        );
         assert_eq!(
             raw.as_ref(),
             &protocol::arngll::FrameInfo::data(them, us, None)
                 .with_ack_requested(true)
                 .to_vec(b"reply")[..]
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_arngll_message_names_its_relay_and_a_send_may_ask_for_no_acknowledgment() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let mut heard = hearing(&mut client, vec![usession::Datagram::Arngll as i32]).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let us = HamAddr::try_from_callsign("NJ7P").unwrap();
+        let them = HamAddr::try_from_callsign("N7LEM").unwrap();
+        let relay = HamAddr::try_from_callsign("W1AW").unwrap();
+
+        // Heard once the relay has sent it on: the message says so.
+        let data = protocol::arngll::FrameInfo::data(
+            us,
+            them,
+            Some((relay, protocol::arngll::Direction::Outbound)),
+        )
+        .to_vec(b"relayed");
+        engine.switch.route_frame(VHF, &data);
+        let message = next_message(&mut heard).await;
+        assert_eq!(
+            message.addressing,
+            Some(usession::message::Addressing::Arngll(
+                usession::ArngllDatagram {
+                    src: Some(usession::HamAddress {
+                        address: "N7LEM".into()
+                    }),
+                    dst: Some(usession::HamAddress {
+                        address: "NJ7P".into()
+                    }),
+                    relay: Some(usession::HamAddress {
+                        address: "W1AW".into()
+                    }),
+                    direction: usession::Direction::Outbound as i32,
+                }
+            ))
+        );
+
+        // Sent through the relay asking for no acknowledgment: once,
+        // toward the relay, and the reply says nobody answered.
+        let mut request = arngll_send("N7LEM", b"through");
+        if let Some(usession::send_msg_request::Addressing::Arngll(arngll)) =
+            &mut request.addressing
+        {
+            arngll.relay = Some(usession::HamAddress {
+                address: "W1AW".into(),
+            });
+        }
+        request.ack = Some(false);
+        let reply = client.send_msg(request).await.unwrap().into_inner();
+        assert_eq!(
+            reply,
+            SendMsgReply {
+                acknowledged: false,
+                tries: 1
+            }
+        );
+        let (sent, payload, _) = arngll_on_wire(&engine.wire);
+        assert_eq!(
+            sent.relay(),
+            Some((relay, protocol::arngll::Direction::Inbound))
+        );
+        assert!(!sent.ack_requested());
+        assert_eq!(payload, b"through");
+        assert!(engine.wire.try_recv().is_err(), "sent once");
     }
 
     /// The next ARNGLL frame on the wire, parsed, with its bytes.
@@ -3673,9 +3781,12 @@ mod tests {
                     dst: Some(usession::HamAddress {
                         address: dst.into(),
                     }),
+                    relay: None,
+                    direction: usession::Direction::Unspecified as i32,
                 },
             )),
             payload: payload.to_vec(),
+            ack: None,
         }
     }
 
@@ -3704,7 +3815,14 @@ mod tests {
         assert_eq!(raw_again, raw, "the same frame goes again");
         let ack = protocol::arngll::relay::generate_ack(&again, &raw).unwrap();
         engine.switch.route_frame(VHF, &ack.to_vec(&[]));
-        sending.await.unwrap().expect("acknowledged");
+        let reply = sending.await.unwrap().expect("acknowledged").into_inner();
+        assert_eq!(
+            reply,
+            SendMsgReply {
+                acknowledged: true,
+                tries: 2
+            }
+        );
         assert!(
             engine.wire.try_recv().is_err(),
             "nothing more after the ack"
@@ -3801,6 +3919,7 @@ mod tests {
                     },
                 )),
                 payload: b"hello".to_vec(),
+                ack: None,
             })
             .await
             .unwrap();

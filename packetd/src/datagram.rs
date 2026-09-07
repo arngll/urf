@@ -12,6 +12,7 @@
 use std::collections::BTreeSet;
 
 use bytes::Bytes;
+use protocol::arngll::Direction;
 use protocol::ax25::Pid;
 use protocol::hamaddr::HamAddr;
 use protocol::station;
@@ -32,6 +33,10 @@ pub(crate) enum Addressing {
     Arngll {
         src: HamAddr,
         dst: HamAddr,
+        /// The relay station the frame goes through, and which way
+        /// it was going when heard: `Outbound` once the relay has
+        /// sent it on.
+        relay: Option<(HamAddr, Direction)>,
     },
 }
 
