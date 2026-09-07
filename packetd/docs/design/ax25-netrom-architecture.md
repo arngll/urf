@@ -2107,8 +2107,11 @@ allows.
 and every one it transmits (`transmit_on_port` is the one place
 everything goes out) is an event for whoever asked to watch, with
 its addresses, the bytes as they appeared and the time; a received
-AX.25 frame is also its source station heard, digipeated or not.  A
-watcher's filter names ports, protocols and stations; both tables
+AX.25 frame is also its source station heard, digipeated or not.
+Each frame says what it belongs to (`FrameProtocol`: AX.25 with no
+network layer, NET/ROM, ROSE, or ARNGLL, which has frames but no
+circuits), and a watcher's filter names ports, those protocols and
+stations; both tables
 publish through `subscribers`, without waiting, and describe a frame
 only when someone is watching.
 

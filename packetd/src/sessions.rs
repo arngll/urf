@@ -432,6 +432,7 @@ fn wire_event(event: crate::monitor::Event) -> usession::Event {
                 frame: f.raw.to_vec(),
                 at_unix_ms: f.at_unix_ms,
                 transmitted: f.transmitted,
+                protocol: wire_frame_protocol(f.protocol) as i32,
             })
         }
         crate::monitor::Event::Heard(h) => usession::event::Event::Heard(usession::Heard {
@@ -448,6 +449,16 @@ fn wire_event(event: crate::monitor::Event) -> usession::Event {
 fn x121_of(x: &usession::X121, field: &str) -> Result<RoseAddress, Status> {
     RoseAddress::parse_str(&x.address)
         .map_err(|e| Status::invalid_argument(format!("{field}: {e}")))
+}
+
+/// What a monitored frame belongs to, on the wire.
+fn wire_frame_protocol(protocol: crate::monitor::Protocol) -> usession::FrameProtocol {
+    match protocol {
+        crate::monitor::Protocol::Ax25 => usession::FrameProtocol::Ax25,
+        crate::monitor::Protocol::Netrom => usession::FrameProtocol::Netrom,
+        crate::monitor::Protocol::Rose => usession::FrameProtocol::Rose,
+        crate::monitor::Protocol::Arngll => usession::FrameProtocol::Arngll,
+    }
 }
 
 /// The protocol a listener's kind is on the wire.
@@ -744,11 +755,6 @@ impl Sessions for Service {
                 };
                 (Kind::Rose, address, Ports::Every)
             }
-            usession::listen_request::Listen::Arngll(_) => {
-                return Err(Status::invalid_argument(
-                    "ARNGLL has no connected mode; use SendMsg and RecvMsg",
-                ));
-            }
         };
 
         let (id, calls) = self
@@ -994,15 +1000,6 @@ impl Sessions for Service {
                         requests,
                     )
                     .await;
-            }
-            Some(other) => {
-                return refused(
-                    FailureReason::NotSupported,
-                    format!(
-                        "this engine speaks AX.25 only; {} is not wired yet",
-                        endpoint_name(&other)
-                    ),
-                );
             }
             None => return Err(Status::invalid_argument("address names no protocol")),
         };
@@ -1256,16 +1253,14 @@ impl Sessions for Service {
         let protocols = request
             .protocols
             .iter()
-            .map(|&p| match usession::Protocol::try_from(p) {
-                Ok(usession::Protocol::Ax25) => Ok(crate::monitor::Protocol::Ax25),
-                Ok(usession::Protocol::Netrom | usession::Protocol::Inp3) => {
-                    Ok(crate::monitor::Protocol::Netrom)
-                }
-                Ok(usession::Protocol::Rose) => Ok(crate::monitor::Protocol::Rose),
-                Ok(usession::Protocol::Arngll) => Ok(crate::monitor::Protocol::Arngll),
-                Ok(usession::Protocol::Unspecified) | Err(_) => {
-                    Err(Status::invalid_argument(format!("{p} is not a protocol")))
-                }
+            .map(|&p| match usession::FrameProtocol::try_from(p) {
+                Ok(usession::FrameProtocol::Ax25) => Ok(crate::monitor::Protocol::Ax25),
+                Ok(usession::FrameProtocol::Netrom) => Ok(crate::monitor::Protocol::Netrom),
+                Ok(usession::FrameProtocol::Rose) => Ok(crate::monitor::Protocol::Rose),
+                Ok(usession::FrameProtocol::Arngll) => Ok(crate::monitor::Protocol::Arngll),
+                Ok(usession::FrameProtocol::Unspecified) | Err(_) => Err(Status::invalid_argument(
+                    format!("{p} is not a frame protocol"),
+                )),
             })
             .collect::<Result<_, _>>()?;
         let stations = request
@@ -1519,16 +1514,6 @@ fn outbound_data(
         Ok(_) => None,
         Err(e) => Some(Err(e)),
     }))
-}
-
-fn endpoint_name(endpoint: &usession::endpoint::Endpoint) -> &'static str {
-    match endpoint {
-        usession::endpoint::Endpoint::Ax25(_) => "AX.25",
-        usession::endpoint::Endpoint::Netrom(_) => "NET/ROM",
-        usession::endpoint::Endpoint::Inp3(_) => "INP3",
-        usession::endpoint::Endpoint::Rose(_) => "ROSE",
-        usession::endpoint::Endpoint::Arngll(_) => "ARNGLL",
-    }
 }
 
 /// The session server, ready to be given its connections.
@@ -2792,24 +2777,6 @@ mod tests {
             status.listeners[0].address, None,
             "a wildcard names no address"
         );
-
-        let refused = client
-            .listen(ListenRequest {
-                listen: Some(usession::listen_request::Listen::Arngll(
-                    usession::ArngllListen {
-                        address: None,
-                        ports: vec![],
-                    },
-                )),
-                backlog: None,
-            })
-            .await
-            .unwrap_err();
-        assert_eq!(refused.code(), tonic::Code::InvalidArgument);
-        assert_eq!(
-            refused.message(),
-            "ARNGLL has no connected mode; use SendMsg and RecvMsg"
-        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -3747,6 +3714,7 @@ mod tests {
                     _ => 0,
                 },
                 transmitted: false,
+                protocol: usession::FrameProtocol::Ax25 as i32,
             }))
         );
         let event = tokio::time::timeout(Duration::from_secs(5), watching.message())
