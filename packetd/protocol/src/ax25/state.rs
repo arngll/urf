@@ -1520,7 +1520,8 @@ impl AwaitingConnection {
         }
     }
 
-    /// DM received — v2.0 fallback (if Mod128) or give up (if Mod8).
+    /// DM received — v2.0 fallback (if Mod128) or the peer refusing
+    /// (if Mod8): a disconnect the peer began, not an error.
     pub fn on_dm(self, ctx: &mut LinkContext, _frame: &Frame) -> AwaitingConnectionDmResult {
         match self.modulus {
             Modulus::Mod128 => {
@@ -1538,9 +1539,12 @@ impl AwaitingConnection {
                 AwaitingConnectionDmResult::Fallback(next, effects)
             }
             Modulus::Mod8 => {
-                // Peer rejected SABM too — give up.
+                // Peer refused SABM too: T1 stops, nothing more is sent.
                 let effects = Effects {
-                    indication: Some(Indication::Error { code: ErrorCode::G }),
+                    timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+                    indication: Some(Indication::Disconnect {
+                        remote: ctx.remote_id,
+                    }),
                     ..Effects::EMPTY
                 };
                 AwaitingConnectionDmResult::Disconnected(Disconnected, effects)
@@ -2396,7 +2400,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.18: a DM to our SABM is reported as an N2 error, not the peer's refusal"]
     fn a_dm_to_our_sabm_is_the_peer_refusing() {
         let mut ctx = test_ctx();
         let state = AwaitingConnection {

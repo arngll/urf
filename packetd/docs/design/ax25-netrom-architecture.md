@@ -1547,7 +1547,16 @@ gRPC (`sessions`, tonic, on the process runtime): `Listen`,
 gRPC stream, and its window is the backpressure boundary — when the
 application is slow the stream's window fills, the link thread sees
 pressure, and the protocol machinery (RNR) propagates it to the peer
-(see Backpressure Summary).
+(see Backpressure Summary).  A client's Disconnect ends its request
+stream, as the stream's own end does: the pump takes the link down
+and the client hears Close.  Where the proto has a reason, a circuit
+that cannot be opened is a `Failed` on the stream, not a gRPC
+status: `NotSupported` for a protocol the engine does not speak,
+`NoSuchListener` for an Accept on a listener that is gone,
+`Refused` when the peer answers our SABM with DM, `Timeout` when it
+answers nothing, `NoSuchPort` for a source no port answers to, and
+`Busy` when this engine has no room for the link or already has
+one.
 
 ```
 ukza ←gRPC (usession)→ usrv (node shell, BBS, services)

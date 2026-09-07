@@ -50,24 +50,14 @@ struct Args {
     seconds: u64,
 }
 
-/// Split "CALL-N" into the two things the wire wants.
-fn station(text: &str) -> Station {
-    match text.rsplit_once('-') {
-        Some((call, ssid)) => match ssid.parse::<u32>() {
-            Ok(n) => Station {
-                callsign: call.to_owned(),
-                ssid: n,
-            },
-            Err(_) => Station {
-                callsign: text.to_owned(),
-                ssid: 0,
-            },
-        },
-        None => Station {
-            callsign: text.to_owned(),
-            ssid: 0,
-        },
-    }
+/// A station as the operator typed it, checked before it goes on
+/// the wire.
+fn station(text: &str) -> Result<Station, protocol::station::ParseError> {
+    let id = protocol::station::Id::try_from(text)?;
+    Ok(Station {
+        callsign: id.callsign().to_string(),
+        ssid: u32::from(id.ssid().get()),
+    })
 }
 
 #[tokio::main]
@@ -84,8 +74,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .send(Outbound {
             message: Some(outbound::Message::Endpoint(Endpoint {
                 endpoint: Some(endpoint::Endpoint::Ax25(Ax25Endpoint {
-                    dst: Some(station(&args.station)),
-                    src: Some(station(&args.from)),
+                    dst: Some(station(&args.station)?),
+                    src: Some(station(&args.from)?),
                     via: vec![],
                     port: args.port,
                 })),

@@ -1214,13 +1214,14 @@ mod tests {
                 poll_final: PollFinal::Poll(Poll::Poll),
             }
         );
-        // Second DM when already in Mod8 → give up, go Disconnected.
+        // Second DM when already in Mod8: the peer has refused, and
+        // that is a disconnect the peer began.
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()), &mut w);
         assert!(matches!(link, Link::Disconnected(_)));
         assert_eq!(
             effects.indication,
-            Some(Indication::Error {
-                code: super::super::state::ErrorCode::G,
+            Some(Indication::Disconnect {
+                remote: remote_id()
             })
         );
     }

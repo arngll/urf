@@ -40,6 +40,13 @@ impl std::error::Error for SsidError {}
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Ssid(pub(crate) u8);
 
+impl Ssid {
+    /// The value, 0–15.
+    pub fn get(self) -> u8 {
+        self.0
+    }
+}
+
 impl TryFrom<u8> for Ssid {
     type Error = SsidError;
 
@@ -101,6 +108,16 @@ pub struct Id {
 impl Id {
     pub fn new(call: Callsign, ssid: Ssid) -> Self {
         Self { call, ssid }
+    }
+
+    /// The callsign, without the SSID.
+    pub fn callsign(&self) -> Callsign {
+        self.call
+    }
+
+    /// The SSID.
+    pub fn ssid(&self) -> Ssid {
+        self.ssid
     }
 }
 

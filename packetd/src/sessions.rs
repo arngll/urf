@@ -72,8 +72,9 @@ const WINDOW: u32 = 16 * 1024;
 use tonic::{Request, Response, Status, Streaming};
 use tracing::{debug, info, warn};
 
+use protocol::Callsign;
 use protocol::ax25::Pid;
-use protocol::station;
+use protocol::station::{self, Ssid};
 
 use crate::listener;
 use crate::port;
@@ -304,34 +305,19 @@ impl Inner {
 
 /// Parse a station from the wire, saying which field was wrong.
 fn station_of(s: &usession::Station, field: &str) -> Result<station::Id, Status> {
-    let text = if s.ssid == 0 {
-        s.callsign.clone()
-    } else {
-        format!("{}-{}", s.callsign, s.ssid)
-    };
-    station::Id::try_from(text.as_str())
-        .map_err(|e| Status::invalid_argument(format!("{field}: {e:?}")))
+    let call = Callsign::try_from(s.callsign.as_str())
+        .map_err(|e| Status::invalid_argument(format!("{field}: {e}")))?;
+    let ssid = u8::try_from(s.ssid)
+        .ok()
+        .and_then(|n| Ssid::try_from(n).ok())
+        .ok_or_else(|| Status::invalid_argument(format!("{field}: SSID {} is not 0-15", s.ssid)))?;
+    Ok(station::Id::new(call, ssid))
 }
 
 fn wire_station(id: &station::Id) -> usession::Station {
-    // station::Id has no accessors for its parts, so its Display form
-    // is the only way to recover them; it omits an SSID of zero.
-    let text = id.to_string();
-    match text.rsplit_once('-') {
-        Some((call, ssid)) => match ssid.parse::<u32>() {
-            Ok(n) => usession::Station {
-                callsign: call.to_owned(),
-                ssid: n,
-            },
-            Err(_) => usession::Station {
-                callsign: text,
-                ssid: 0,
-            },
-        },
-        None => usession::Station {
-            callsign: text,
-            ssid: 0,
-        },
+    usession::Station {
+        callsign: id.callsign().to_string(),
+        ssid: u32::from(id.ssid().get()),
     }
 }
 
@@ -339,6 +325,16 @@ fn wire_address(id: &station::Id) -> usession::Address {
     usession::Address {
         address: Some(usession::address::Address::Station(wire_station(id))),
     }
+}
+
+/// A circuit that could not be opened: the stream says why, and ends.
+fn refused(
+    reason: FailureReason,
+    detail: impl Into<String>,
+) -> Result<Response<CircuitStream>, Status> {
+    Ok(Response::new(
+        Box::pin(tokio_stream::once(Ok(failed(reason, detail)))) as CircuitStream,
+    ))
 }
 
 fn failed(reason: FailureReason, detail: impl Into<String>) -> FromEngine {
@@ -385,19 +381,35 @@ fn from_engine(received: Received) -> FromEngine {
 /// serve it.
 fn pump_into_link<S>(mut requests: S, writer: session::Writer) -> tokio::task::JoinHandle<()>
 where
-    S: Stream<Item = Result<Bytes, Status>> + Send + Unpin + 'static,
+    S: Stream<Item = Result<FromClient, Status>> + Send + Unpin + 'static,
 {
     tokio::spawn(async move {
         while let Some(item) = requests.next().await {
-            let Ok(data) = item else { break };
-            let writer = writer.clone();
-            let sent = tokio::task::spawn_blocking(move || writer.send(Pid::NoLayer3, data)).await;
-            match sent {
-                Ok(Ok(())) => {}
-                // The link is gone, or the blocking thread was taken
-                // down with the runtime.  Either way there is nowhere
-                // left to put the data.
-                Ok(Err(_)) | Err(_) => break,
+            match item {
+                Ok(FromClient::Data(data)) => {
+                    let writer = writer.clone();
+                    let sent =
+                        tokio::task::spawn_blocking(move || writer.send(Pid::NoLayer3, data)).await;
+                    match sent {
+                        Ok(Ok(())) => {}
+                        // The link is gone, or the blocking thread was
+                        // taken down with the runtime.  Either way there
+                        // is nowhere left to put the data.
+                        Ok(Err(_)) | Err(_) => break,
+                    }
+                }
+                // The client is done with the circuit and says so
+                // before it ends its stream.  The link comes down now;
+                // the stream is held open until the client ends it,
+                // since dropping it would reset the RPC before the
+                // client hears Close.
+                Ok(FromClient::Done) => {
+                    let writer = writer.clone();
+                    let _ = tokio::task::spawn_blocking(move || writer.disconnect()).await;
+                    while requests.next().await.is_some() {}
+                    return;
+                }
+                Err(_) => break,
             }
         }
         // The client stopped sending: it is done with the circuit.
@@ -568,10 +580,15 @@ impl Sessions for Service {
 
         let calls = {
             let table = self.lock_listeners();
-            let entry = table
-                .get(&(connection, take.listener))
-                .ok_or_else(|| Status::not_found(format!("no such listener: {}", take.listener)))?;
-            entry.calls.clone()
+            match table.get(&(connection, take.listener)) {
+                Some(entry) => entry.calls.clone(),
+                None => {
+                    return refused(
+                        FailureReason::NoSuchListener,
+                        format!("no such listener: {}", take.listener),
+                    );
+                }
+            }
         };
 
         debug!(listener = take.listener, "waiting for a caller");
@@ -663,10 +680,13 @@ impl Sessions for Service {
         let ax25 = match endpoint.endpoint {
             Some(usession::endpoint::Endpoint::Ax25(ax25)) => ax25,
             Some(other) => {
-                return Err(Status::unimplemented(format!(
-                    "this engine speaks AX.25 only; {} is not wired yet",
-                    endpoint_name(&other)
-                )));
+                return refused(
+                    FailureReason::NotSupported,
+                    format!(
+                        "this engine speaks AX.25 only; {} is not wired yet",
+                        endpoint_name(&other)
+                    ),
+                );
             }
             None => return Err(Status::invalid_argument("address names no protocol")),
         };
@@ -694,24 +714,18 @@ impl Sessions for Service {
                 Some(n) => format!("port {n} does not answer to {src}"),
                 None => format!("no port answers to {src}"),
             };
-            return Ok(Response::new(Box::pin(tokio_stream::once(Ok(failed(
-                FailureReason::NoSuchPort,
-                detail,
-            )))) as CircuitStream));
+            return refused(FailureReason::NoSuchPort, detail);
         };
         let port_id = local.port();
 
         let session = match self.switch.call(dst, local) {
             Ok(session) => session,
-            Err(refused) => {
-                let detail = match refused {
+            Err(why) => {
+                let detail = match why {
                     switch::CallRefused::AlreadyLinked => format!("already linked to {dst}"),
                     switch::CallRefused::AtCapacity => "no room for another link".to_string(),
                 };
-                return Ok(Response::new(Box::pin(tokio_stream::once(Ok(failed(
-                    FailureReason::Busy,
-                    detail,
-                )))) as CircuitStream));
+                return refused(FailureReason::Busy, detail);
             }
         };
 
@@ -734,10 +748,10 @@ impl Sessions for Service {
                 // has no word for that -- see ukza-7fy -- and guessing
                 // between "refused" and "timed out" would tell the
                 // operator something we do not know.
-                return Ok(Response::new(Box::pin(tokio_stream::once(Ok(failed(
+                return refused(
                     FailureReason::Unspecified,
                     "the link ended before it came up",
-                )))) as CircuitStream));
+                );
             }
         }
 
@@ -863,27 +877,42 @@ fn now_unix_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// The data messages of an accept stream, with everything else ending it.
+/// What a client's stream says to the link: data, or that the client
+/// is done.
+enum FromClient {
+    Data(Bytes),
+    Done,
+}
+
+/// The data messages of an accept stream, and the client's Disconnect
+/// as `Done`.  The stream itself ends only when the client ends it.
 fn inbound_data(
     requests: Streaming<Inbound>,
-) -> impl Stream<Item = Result<Bytes, Status>> + Send + Unpin {
+) -> impl Stream<Item = Result<FromClient, Status>> + Send + Unpin {
     Box::pin(requests.filter_map(|item| match item {
         Ok(Inbound {
             message: Some(usession::inbound::Message::Data(data)),
-        }) => Some(Ok(Bytes::from(data))),
+        }) => Some(Ok(FromClient::Data(Bytes::from(data)))),
+        Ok(Inbound {
+            message: Some(usession::inbound::Message::Disconnect(_)),
+        }) => Some(Ok(FromClient::Done)),
         Ok(_) => None,
         Err(e) => Some(Err(e)),
     }))
 }
 
-/// The data messages of a connect stream.
+/// The data messages of a connect stream, and the client's Disconnect
+/// as `Done`, as `inbound_data` has them.
 fn outbound_data(
     requests: Streaming<Outbound>,
-) -> impl Stream<Item = Result<Bytes, Status>> + Send + Unpin {
+) -> impl Stream<Item = Result<FromClient, Status>> + Send + Unpin {
     Box::pin(requests.filter_map(|item| match item {
         Ok(Outbound {
             message: Some(usession::outbound::Message::Data(data)),
-        }) => Some(Ok(Bytes::from(data))),
+        }) => Some(Ok(FromClient::Data(Bytes::from(data)))),
+        Ok(Outbound {
+            message: Some(usession::outbound::Message::Disconnect(_)),
+        }) => Some(Ok(FromClient::Done)),
         Ok(_) => None,
         Err(e) => Some(Err(e)),
     }))
@@ -966,6 +995,43 @@ mod tests {
 
     fn id(call: &str) -> station::Id {
         station::Id::try_from(call).unwrap()
+    }
+
+    #[test]
+    fn a_station_crosses_the_wire_by_its_parts() {
+        assert_eq!(
+            wire_station(&id("NJ7P-15")),
+            usession::Station {
+                callsign: "NJ7P".into(),
+                ssid: 15
+            }
+        );
+        assert_eq!(
+            wire_station(&id("NJ7P")),
+            usession::Station {
+                callsign: "NJ7P".into(),
+                ssid: 0
+            }
+        );
+        let back = station_of(
+            &usession::Station {
+                callsign: "NJ7P".into(),
+                ssid: 15,
+            },
+            "dst",
+        )
+        .unwrap();
+        assert_eq!(back, id("NJ7P-15"));
+        let bad = station_of(
+            &usession::Station {
+                callsign: "NJ7P".into(),
+                ssid: 16,
+            },
+            "dst",
+        )
+        .unwrap_err();
+        assert_eq!(bad.code(), tonic::Code::InvalidArgument);
+        assert_eq!(bad.message(), "dst: SSID 16 is not 0-15");
     }
 
     fn test_mac(tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
@@ -1598,11 +1664,20 @@ mod tests {
             })
             .await
             .unwrap();
-        let accepted = other
+        let mut accepted = other
             .accept(tokio_stream::wrappers::ReceiverStream::new(from_client))
             .await
-            .expect_err("another connection's listener is not ours to accept on");
-        assert_eq!(accepted.code(), tonic::Code::NotFound);
+            .unwrap()
+            .into_inner();
+        let first = tokio::time::timeout(Duration::from_secs(5), accepted.message())
+            .await
+            .expect("another connection's listener is not ours to accept on")
+            .unwrap()
+            .expect("Failed");
+        let Some(usession::from_engine::Message::Failed(failed)) = first.message else {
+            panic!("expected Failed, got {:?}", first.message);
+        };
+        assert_eq!(failed.reason, FailureReason::NoSuchListener as i32);
 
         // Its owner still has it.
         owner
@@ -1902,7 +1977,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "ukza-7fy.9.18: an unknown listener is a gRPC NotFound, not the Failed the proto has for it"]
     async fn accepting_on_a_listener_that_does_not_exist_fails_as_no_such_listener() {
         let engine = engine().await;
         let mut client = client(&engine).await;
@@ -1937,7 +2011,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "ukza-7fy.9.18: a protocol the engine does not speak is a gRPC Unimplemented, not the Failed the proto has for it"]
     async fn a_call_on_a_protocol_the_engine_does_not_speak_fails_as_not_supported() {
         let engine = engine().await;
         let mut client = client(&engine).await;
@@ -1976,7 +2049,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "ukza-7fy.9.18: a DM to our SABM is reported as a timeout"]
     async fn a_call_the_peer_refuses_fails_as_refused() {
         let engine = engine().await;
         let mut client = client(&engine).await;
@@ -2021,7 +2093,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "ukza-7fy.9.18: the client's Disconnect is filtered out and the circuit stays open"]
     async fn a_client_that_says_disconnect_hears_close() {
         let engine = engine().await;
         let mut client = client(&engine).await;
