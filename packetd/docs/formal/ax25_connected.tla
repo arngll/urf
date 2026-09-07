@@ -21,6 +21,10 @@
 \*
 \* I-frames carry piggybacked N(R) that acknowledges peer frames.
 \*
+\* Version negotiation is outside this model: Modulus is a constant.
+\* A SABME the link will not take is a transition to Disconnected
+\* (PeerSabmeRefused), never a change of modulus.
+\*
 \* To check: tlc -deadlock -config ax25_connected.cfg ax25_connected
 
 EXTENDS Integers, FiniteSets
@@ -686,6 +690,24 @@ PeerDiscWhileConnected ==
                     compression_resets, peer_in_batch,
                     delivered>>
 
+\* Connected or TimerRecovery: peer sends a SABME this link does not
+\* speak -> DM, link down (Indication::ConnectRefused).  What the link
+\* held goes with it, as for DISC.
+PeerSabmeRefused ==
+    /\ link_state \in {"Connected", "TimerRecovery"}
+    /\ total_events < MaxFrames
+    /\ link_state' = "Disconnected"
+    /\ decompress_buf' = 0
+    /\ total_events' = total_events + 1
+    /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
+                    outbox_i, outbox_rr, outbox_other,
+                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    window_size, flow_state, reject_exception,
+                    retry_count,
+                    peer_vs, peer_va,
+                    compression_resets, peer_in_batch,
+                    delivered>>
+
 \* Connected: peer sends SABM — link reset (Error F).
 \* Creates a new Connected with fresh state (potentially different modulus/window).
 PeerSabmWhileConnected ==
@@ -745,6 +767,7 @@ Next ==
     \/ DisconnectRequest
     \/ PeerDiscWhileConnected
     \/ PeerSabmWhileConnected
+    \/ PeerSabmeRefused
     \/ PeerResponseWhileRelease
 
 \* ================================================================

@@ -543,6 +543,13 @@ impl LinkThread {
                 info!(port = %self.port_name, %r, %local, "link disconnected");
                 self.close_session(session::Closed::Normal);
             }
+            Indication::ConnectRefused => {
+                info!(
+                    port = %self.port_name, %remote, %local,
+                    "peer asked for v2.2, which this link does not speak — refused"
+                );
+                self.close_session(session::Closed::LinkFailure);
+            }
             Indication::DisconnectConfirm => {
                 info!(port = %self.port_name, %remote, %local, "disconnect confirmed");
                 self.close_session(session::Closed::Normal);
@@ -1602,7 +1609,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.7: a v2.0-only link takes a SABME and switches modulus under the session"]
     fn a_peer_asking_for_v22_on_a_v20_only_link_ends_it_and_the_session_hears() {
         let params = LinkParams {
             version_override: VersionOverride::ForceV20,

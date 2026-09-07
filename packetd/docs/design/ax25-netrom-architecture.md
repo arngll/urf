@@ -426,6 +426,18 @@ Connection establishment flow:
 Per-link state: each data-link instance tracks its negotiated parameters
 independently.  Some peers may be v2.2, others v2.0 simultaneously.
 
+A SABME from a peer this station speaks v2.0 to (`force-v20` for that
+peer, and the daemon's default until ukza-06m moves the parse
+boundary) is refused with DM in every state, F echoing P, and nothing
+is renegotiated.  `VersionOverride::speaks_v22` is the one rule.
+Where the link was up, Connected or TimerRecovery, it comes down: T1
+and T3 stop, the machine reports `Indication::ConnectRefused`, and
+the link thread closes the session with `LinkFailure`.  The switch
+asks the same rule before it offers a call to a listener, so a caller
+the link would refuse is refused with nothing built and nobody told;
+refusing is only honest while the peer has not been told otherwise.
+The model has the transition as `PeerSabmeRefused`.
+
 ##### XID Parameter Negotiation (`ax25::xid`)
 
 XID frames carry operational parameters in ISO 8885 TLV encoding:

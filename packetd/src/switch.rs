@@ -36,6 +36,17 @@ fn is_connection_request(frame: &protocol::ax25::Frame) -> bool {
     )
 }
 
+/// Whether `frame` asks for a v2.2 link.
+fn asks_for_v22(frame: &protocol::ax25::Frame) -> bool {
+    matches!(
+        frame.control(),
+        ControlField::U {
+            kind: UnnumberedKind::Sabme,
+            ..
+        }
+    )
+}
+
 /// Key for AX.25 link state machines: (remote, local) station IDs.
 pub(crate) type LinkKey = (station::Id, station::Id);
 
@@ -392,6 +403,25 @@ impl Handle {
                 port = %mac.name(), remote = %key.0, local = %key.1,
                 "frame for a link that does not exist"
             );
+            return;
+        }
+
+        // Nor may a call be offered that the link would refuse.  A
+        // SABME from a peer this station speaks v2.0 to gets its DM
+        // here, before any listener is told of a call and before a
+        // thread is built to refuse it.  The rule is the link's; the
+        // switch only asks it early.
+        if asks_for_v22(&frame)
+            && !self
+                .link_params_for(mac, &key)
+                .version_override
+                .speaks_v22()
+        {
+            tracing::debug!(
+                port = %mac.name(), remote = %key.0, local = %key.1,
+                "SABME from a peer we speak v2.0 to — refusing"
+            );
+            self.refuse(port_id, &key);
             return;
         }
 
@@ -1548,7 +1578,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.7: the call is offered and a link built before the version rule is applied"]
     fn a_caller_asking_for_v22_of_a_v20_only_station_is_refused_before_anyone_is_offered_it() {
         let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
         let (_listener, calls) = handle

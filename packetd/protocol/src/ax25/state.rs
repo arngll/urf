@@ -206,6 +206,10 @@ pub enum Indication {
     /// DL-DATA Request rejected: window full or peer busy.
     /// Returns the data to the caller for retry or buffering.
     DataRequestRejected { data: Bytes },
+    /// The peer sent a SABME this link will not take, and was
+    /// answered DM.  Where the link was up it is down: the peer
+    /// asked to continue in a version this link does not speak.
+    ConnectRefused,
 }
 
 impl Indication {
@@ -215,7 +219,7 @@ impl Indication {
     /// with terminal codes (G, H, I).
     pub fn is_terminal(&self) -> bool {
         match self {
-            Self::Disconnect { .. } | Self::DisconnectConfirm => true,
+            Self::Disconnect { .. } | Self::DisconnectConfirm | Self::ConnectRefused => true,
             Self::Error { code } => code.is_terminal(),
             _ => false,
         }
@@ -1011,6 +1015,26 @@ impl Connected {
         (Disconnected, effects)
     }
 
+    /// SABME received while connected on a link that does not speak
+    /// v2.2 — refuse it and come down.
+    ///
+    /// The peer has asked to continue in a version this link cannot
+    /// read, and what it had is gone with the reset it asked for:
+    /// DM says so, and the link is disconnected rather than left
+    /// pretending.
+    pub fn refuse_sabme(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+        let dm = response_u_echoing(ctx, UnnumberedKind::Dm, frame);
+        let effects = Effects {
+            transmit: Transmit::Send(dm),
+            timers: Timers::Two(
+                TimerControl::Stop(TimerId::T1),
+                TimerControl::Stop(TimerId::T3),
+            ),
+            indication: Some(Indication::ConnectRefused),
+        };
+        (Disconnected, effects)
+    }
+
     /// SABM(E) received while connected — link reset (error F).
     pub fn on_sabm_while_connected(
         self,
@@ -1260,6 +1284,15 @@ pub enum VersionOverride {
     NoXid,
 }
 
+impl VersionOverride {
+    /// Whether a link under this override speaks v2.2, and so may take
+    /// a SABME.  The one rule for the state machine and for the switch
+    /// that decides whether to offer a call at all.
+    pub fn speaks_v22(self) -> bool {
+        !matches!(self, Self::ForceV20)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -1338,6 +1371,7 @@ impl Disconnected {
             Disconnected,
             Effects {
                 transmit: Transmit::Send(dm),
+                indication: Some(Indication::ConnectRefused),
                 ..Effects::EMPTY
             },
         )
@@ -1802,6 +1836,7 @@ mod tests {
         let id = station::Id::try_from("NJ7P").unwrap();
         assert!(Indication::Disconnect { remote: id }.is_terminal());
         assert!(Indication::DisconnectConfirm.is_terminal());
+        assert!(Indication::ConnectRefused.is_terminal());
         for code in [
             ErrorCode::G,
             ErrorCode::H,

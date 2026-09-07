@@ -1194,12 +1194,19 @@ mod tests {
         })
     }
 
-    /// A stream on the engine's connection with the server's settings
-    /// already applied, as h2 sees it.
+    /// An Accept stream on the engine's connection, as h2 sees it.
+    ///
+    /// The response future is returned with the stream: the caller
+    /// keeps it, so that h2 has no reason to give the stream up.
     async fn raw_stream(
-        h2: &mut h2::client::SendRequest<Bytes>,
+        h2: h2::client::SendRequest<Bytes>,
         engine: &Engine,
-    ) -> h2::SendStream<Bytes> {
+    ) -> (
+        h2::client::SendRequest<Bytes>,
+        h2::client::ResponseFuture,
+        h2::SendStream<Bytes>,
+    ) {
+        let mut h2 = h2.ready().await.unwrap();
         let request = tonic::codegen::http::Request::builder()
             .method("POST")
             .uri(format!("{}/usession.Sessions/Accept", engine.address))
@@ -1207,8 +1214,8 @@ mod tests {
             .header("te", "trailers")
             .body(())
             .unwrap();
-        let (_response, stream) = h2.send_request(request, false).unwrap();
-        stream
+        let (response, stream) = h2.send_request(request, false).unwrap();
+        (h2, response, stream)
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1241,8 +1248,8 @@ mod tests {
 
         // Two circuits, each with a window of its own: the window is
         // per stream, and the connection holds more than one of them.
-        let mut first = raw_stream(&mut h2, &engine).await;
-        let mut second = raw_stream(&mut h2, &engine).await;
+        let (h2, _first_answer, mut first) = raw_stream(h2, &engine).await;
+        let (_h2, _second_answer, mut second) = raw_stream(h2, &engine).await;
         for stream in [&mut first, &mut second] {
             stream.reserve_capacity(1 << 20);
             tokio::time::timeout(
@@ -1252,7 +1259,7 @@ mod tests {
             .await
             .expect("capacity should be assigned")
             .expect("the stream is open")
-            .unwrap();
+            .unwrap_or_else(|e| panic!("the stream is open: {e:?}"));
             assert_eq!(stream.capacity(), WINDOW as usize);
         }
     }

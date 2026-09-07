@@ -13,7 +13,7 @@ use bytes::Bytes;
 use super::state::{
     AwaitingConnection, AwaitingConnectionDmResult, AwaitingConnectionT1Result, AwaitingRelease,
     AwaitingReleaseT1Result, Connected, Disconnected, Effects, Indication, LinkContext,
-    TimerRecovery, TimerRecoveryT1Result, VersionOverride, Windows,
+    TimerRecovery, TimerRecoveryT1Result, Windows,
 };
 use super::{ControlField, Frame, UnnumberedKind};
 
@@ -100,7 +100,7 @@ impl Link {
                 ControlField::U {
                     kind: UnnumberedKind::Sabme,
                     ..
-                } if ctx.version_override == VersionOverride::ForceV20 => {
+                } if !ctx.version_override.speaks_v22() => {
                     let (next, out) = s.refuse_sabme(ctx, &frame);
                     (Link::Disconnected(next), out)
                 }
@@ -203,6 +203,13 @@ impl Link {
                         (Link::Disconnected(next), out)
                     }
                     ControlField::U {
+                        kind: UnnumberedKind::Sabme,
+                        ..
+                    } if !ctx.version_override.speaks_v22() => {
+                        let (next, out) = s.refuse_sabme(ctx, &frame);
+                        (Link::Disconnected(next), out)
+                    }
+                    ControlField::U {
                         kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme,
                         ..
                     } => {
@@ -280,6 +287,13 @@ impl Link {
                         let (next, out) = tr.inner.on_disc(ctx, &frame);
                         (Link::Disconnected(next), out)
                     }
+                    ControlField::U {
+                        kind: UnnumberedKind::Sabme,
+                        ..
+                    } if !ctx.version_override.speaks_v22() => {
+                        let (next, out) = tr.inner.refuse_sabme(ctx, &frame);
+                        (Link::Disconnected(next), out)
+                    }
                     _ => (Link::TimerRecovery(tr), Effects::EMPTY),
                 }
             }
@@ -304,8 +318,8 @@ mod tests {
 
     use super::super::Modulus;
     use super::super::state::{
-        Effects, Indication, NegotiatedParams, TimerControl, TimerId, Timers, Transmit, WindowSize,
-        Windows,
+        Effects, Indication, NegotiatedParams, TimerControl, TimerId, Timers, Transmit,
+        VersionOverride, WindowSize, Windows,
     };
     use super::super::{ControlField, Final, Poll, PollFinal, SupervisoryKind, UnnumberedKind};
     use super::*;
@@ -814,7 +828,6 @@ mod tests {
     // --- A SABME the link will not take ---
 
     #[test]
-    #[ignore = "ukza-7fy.9.7: the refusal is not reported to the daemon"]
     fn a_v20_only_link_refuses_a_sabme_while_disconnected_and_says_so() {
         let mut ctx = v20_only_ctx();
         let mut w = stub_windows();
@@ -823,8 +836,9 @@ mod tests {
         assert!(matches!(link, Link::Disconnected(_)));
         assert_eq!(effects.transmit, Transmit::Send(dm_refusing()));
         assert_eq!(effects.timers, Timers::None);
-        assert_ne!(
-            effects.indication, None,
+        assert_eq!(
+            effects.indication,
+            Some(Indication::ConnectRefused),
             "the daemon must hear that the call was refused"
         );
         assert_eq!(
@@ -835,7 +849,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.7: a connected v2.0-only link still takes a SABME"]
     fn a_v20_only_link_refuses_a_sabme_while_connected_and_comes_down() {
         let mut ctx = v20_only_ctx();
         let (link, mut w) = connected_v20_link(&mut ctx);
@@ -852,15 +865,15 @@ mod tests {
                 TimerControl::Stop(TimerId::T3)
             )
         );
-        assert_ne!(
-            effects.indication, None,
+        assert_eq!(
+            effects.indication,
+            Some(Indication::ConnectRefused),
             "the daemon must hear that the link was refused a reset"
         );
         assert_eq!(ctx.params.modulus, Modulus::Mod8);
     }
 
     #[test]
-    #[ignore = "ukza-7fy.9.7: a recovering v2.0-only link ignores a SABME"]
     fn a_v20_only_link_refuses_a_sabme_while_recovering_and_comes_down() {
         let mut ctx = v20_only_ctx();
         let (link, mut w) = connected_v20_link(&mut ctx);
@@ -876,7 +889,7 @@ mod tests {
                 TimerControl::Stop(TimerId::T3)
             )
         );
-        assert_ne!(effects.indication, None);
+        assert_eq!(effects.indication, Some(Indication::ConnectRefused));
         assert_eq!(ctx.params.modulus, Modulus::Mod8);
     }
 
