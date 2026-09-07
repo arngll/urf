@@ -341,7 +341,9 @@ mod tests {
         Effects, Indication, NegotiatedParams, TimerControl, TimerId, Timers, Transmit,
         VersionOverride, WindowSize, Windows,
     };
-    use super::super::{ControlField, Final, Poll, PollFinal, SupervisoryKind, UnnumberedKind};
+    use super::super::{
+        ControlField, Final, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
+    };
     use super::*;
     use crate::station;
 
@@ -793,25 +795,81 @@ mod tests {
         assert_eq!(effects, Effects::EMPTY);
     }
 
-    // --- Unknown frame type → no-op ---
+    // --- A command with no link to act on (SDL state 0) ---
+
+    fn stray(frame: Frame) -> Effects {
+        let mut ctx = test_ctx();
+        Link::answer_disconnected(&mut ctx, frame)
+    }
+
+    fn dm_with(f: Final) -> Transmit {
+        Transmit::Send(Frame::response_u(
+            remote_id(),
+            local_id(),
+            UnnumberedKind::Dm,
+            f,
+        ))
+    }
+
+    fn stray_s(kind: SupervisoryKind, poll: Poll) -> Frame {
+        Frame::command_s(
+            local_id(),
+            remote_id(),
+            kind,
+            Seq::zero(Modulus::Mod8),
+            poll,
+        )
+    }
 
     #[test]
-    fn unknown_frame_in_disconnected_is_noop() {
-        let mut ctx = test_ctx();
-        let mut w = stub_windows();
-        let link = Link::Disconnected(Disconnected);
+    #[ignore = "ukza-7fy.9.28: Disconnected is silent to I, RR, RNR and REJ commands"]
+    fn a_stray_rr_command_is_answered_dm_with_f_copied_from_p() {
+        let effects = stray(stray_s(SupervisoryKind::Rr, Poll::Poll));
+        assert_eq!(effects.transmit, dm_with(Final::Final));
+        assert_eq!(effects.indication, None);
+        let effects = stray(stray_s(SupervisoryKind::Rr, Poll::NoPoll));
+        assert_eq!(effects.transmit, dm_with(Final::NotFinal));
+    }
 
-        // RR S-frame sent to a Disconnected link → catch-all no-op.
-        let rr = Frame::command_s(
-            station::Id::try_from("NJ7P").unwrap(),
-            station::Id::try_from("N7LEM").unwrap(),
-            super::super::SupervisoryKind::Rr,
-            super::super::Seq::zero(super::super::Modulus::Mod8),
+    #[test]
+    #[ignore = "ukza-7fy.9.28: Disconnected is silent to I, RR, RNR and REJ commands"]
+    fn stray_rnr_and_rej_commands_are_answered_dm_too() {
+        for kind in [SupervisoryKind::Rnr, SupervisoryKind::Rej] {
+            let effects = stray(stray_s(kind, Poll::Poll));
+            assert_eq!(effects.transmit, dm_with(Final::Final), "{kind:?}");
+        }
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.28: Disconnected is silent to I, RR, RNR and REJ commands"]
+    fn a_stray_i_frame_is_answered_dm_with_f_copied_from_p() {
+        let i_frame = Frame::command_i(
+            local_id(),
+            remote_id(),
+            Seq::zero(Modulus::Mod8),
+            Seq::zero(Modulus::Mod8),
             Poll::NoPoll,
+            super::super::Pid::NoLayer3,
+            b"lost",
         );
-        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr), &mut w);
-        assert!(matches!(link, Link::Disconnected(_)));
-        assert_eq!(effects, Effects::EMPTY);
+        let effects = stray(i_frame);
+        assert_eq!(effects.transmit, dm_with(Final::NotFinal));
+        assert_eq!(
+            effects.indication, None,
+            "nothing is delivered from a link that does not exist"
+        );
+    }
+
+    #[test]
+    fn a_stray_response_or_srej_gets_no_answer() {
+        assert_eq!(stray(rr_response(Final::Final)), Effects::EMPTY);
+        assert_eq!(stray(ua_response()), Effects::EMPTY);
+        assert_eq!(stray(dm_response()), Effects::EMPTY);
+        assert_eq!(
+            stray(stray_s(SupervisoryKind::Srej, Poll::Poll)),
+            Effects::EMPTY,
+            "an SREJ's P bit is not a poll"
+        );
     }
 
     #[test]
