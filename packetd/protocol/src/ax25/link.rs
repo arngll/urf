@@ -246,7 +246,13 @@ impl Link {
                         kind: UnnumberedKind::Xid,
                         ..
                     } => {
-                        let out = s.on_xid_response(ctx, w, &frame);
+                        // A command is the peer's proposal, answered;
+                        // a response is the answer to ours.
+                        let out = if frame.dst.c_or_h && !frame.src.c_or_h {
+                            s.on_xid_command(ctx, w, &frame)
+                        } else {
+                            s.on_xid_response(ctx, w, &frame)
+                        };
                         (Link::Connected(s), out)
                     }
                     ControlField::U {

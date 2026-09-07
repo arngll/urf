@@ -69,6 +69,12 @@ pub(crate) struct LinkThread {
     dcd_since: Option<Instant>,
     /// The session using this link, once one is attached.
     session: Option<session::Attachment>,
+    /// The router's end of this link, for NET/ROM: made with the
+    /// first NET/ROM frame tapped off the link, or given when the
+    /// router placed the link.  Its writes go down the link like the
+    /// session's; what it hears is that the link is up or gone, since
+    /// frames reach it by the tap.
+    netrom: Option<session::Attachment>,
     /// What the session wrote, compressed and segmented as the link
     /// agreed, waiting for the transmit window: the window takes one
     /// piece at a time and refuses the rest until the peer
@@ -81,6 +87,9 @@ pub(crate) struct LinkThread {
     compression: CompressSession,
     /// Where NET/ROM and ROSE frames go; text goes to the session.
     taps: switch::Taps,
+    /// Where a session, or the router, arrives for a link that already
+    /// exists: a call to a station this link reaches.
+    attach_rx: crossbeam_channel::Receiver<switch::Served>,
     /// Text put together from segments or decompressed while the
     /// session had no room for it.  The drain stops here until it
     /// does.
@@ -102,7 +111,7 @@ impl LinkThread {
         key: LinkKey,
         port_id: crate::port::Id,
         port_name: String,
-        frame_rx: crossbeam_channel::Receiver<Addressed>,
+        inbox: switch::Inbox,
         link_params: LinkParams,
         switch: switch::Handle,
     ) -> Self {
@@ -117,7 +126,8 @@ impl LinkThread {
             link: Link::Disconnected(Disconnected),
             windows,
             ctx,
-            frame_rx,
+            frame_rx: inbox.frames,
+            attach_rx: inbox.attach,
             taps: switch.taps(),
             switch,
             timers: BTreeMap::new(),
@@ -127,6 +137,7 @@ impl LinkThread {
             dcd_active: false,
             dcd_since: None,
             session: None,
+            netrom: None,
             held: VecDeque::new(),
             segments: SegmentSession::new(),
             compression: CompressSession::disabled(),
@@ -146,6 +157,39 @@ impl LinkThread {
             self.tell_connected();
         }
         self.drain_to_session();
+    }
+
+    /// Someone to serve on a link that already exists: a session or
+    /// the router's end, each of which the link has one of.  A second
+    /// is told the link is busy.
+    pub(crate) fn serve(&mut self, served: switch::Served) {
+        match served {
+            switch::Served::Nobody => {}
+            switch::Served::Session(session) => {
+                if self.session.is_none() {
+                    self.attach(session);
+                } else {
+                    session.send_closed(session::Closed::Busy);
+                }
+            }
+            switch::Served::Router(router) => {
+                if self.netrom.is_none() {
+                    self.attach_netrom(router);
+                } else {
+                    router.send_closed(session::Closed::Busy);
+                }
+            }
+        }
+    }
+
+    /// Give this link the router's end, for a link placed to a
+    /// neighbour node.  Told the link is up as a session would be.
+    pub(crate) fn attach_netrom(&mut self, router: session::Attachment) {
+        let up = !matches!(self.link, Link::Disconnected(_));
+        self.netrom = Some(router);
+        if up {
+            self.tell_router_connected();
+        }
     }
 
     /// Call the station at the far end.
@@ -210,7 +254,17 @@ impl LinkThread {
                 Some(attached) if self.held.is_empty() => attached.requests().clone(),
                 _ => crossbeam_channel::never(),
             };
+            let router_rx = match &self.netrom {
+                Some(router) if self.held.is_empty() => router.requests().clone(),
+                _ => crossbeam_channel::never(),
+            };
+            let attach_rx = self.attach_rx.clone();
             crossbeam_channel::select! {
+                recv(attach_rx) -> result => {
+                    if let Ok(served) = result {
+                        self.serve(served);
+                    }
+                }
                 recv(frame_rx) -> result => {
                     match result {
                         Ok(frame) => self.handle_frame(frame),
@@ -231,6 +285,16 @@ impl LinkThread {
                             self.session = None;
                             self.graceful_shutdown();
                             break;
+                        }
+                    }
+                }
+                recv(router_rx) -> result => {
+                    match result {
+                        Ok(request) => self.handle_request(request),
+                        Err(_) => {
+                            if self.router_gone() {
+                                break;
+                            }
                         }
                     }
                 }
@@ -442,6 +506,9 @@ impl LinkThread {
             self.session_gone();
             return;
         }
+        if self.netrom.as_ref().is_some_and(session::Attachment::gone) && self.router_gone() {
+            return;
+        }
         loop {
             if let Some((pid, data)) = self.pending_text.take() {
                 match self.text_room() {
@@ -462,9 +529,12 @@ impl LinkThread {
                 return;
             };
             // Text is taken only when the session has room for it.
+            // On a link the router uses, text nobody serves is taken
+            // and dropped, so what follows it is not held up.
             let slot = match head {
                 Pid::NoLayer3 => match self.text_room() {
                     Room::Slot(slot) => Some(slot),
+                    Room::Gone if self.text_is_dropped() => None,
                     Room::None | Room::Gone => return,
                 },
                 _ => None,
@@ -527,11 +597,18 @@ impl LinkThread {
                             self.pending_text = Some((pid, data));
                             return;
                         }
+                        Room::Gone if self.text_is_dropped() => {
+                            crate::metrics::record_frame_dropped("no_session");
+                            debug!(
+                                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                                len = data.len(), "text nobody serves dropped; the router uses the link"
+                            );
+                        }
                         Room::Gone => return,
                     },
                 },
-                Pid::NetRom => self.tap(&self.taps.netrom, "netrom", data),
-                Pid::X25Plp => self.tap(&self.taps.rose, "rose", data),
+                Pid::NetRom => self.tap_netrom(data),
+                Pid::X25Plp => self.tap_rose(data),
                 other => {
                     crate::metrics::record_frame_dropped("no_consumer");
                     debug!(
@@ -575,6 +652,15 @@ impl LinkThread {
                 self.tell_connected();
                 true
             }
+            Err(_) if self.netrom.is_some() => {
+                // The router uses this link: it stays, and the text
+                // nobody serves is dropped.
+                warn!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    "text arrived and nobody will take a session for it — dropped; the router uses the link"
+                );
+                false
+            }
             Err(_) => {
                 warn!(
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
@@ -584,6 +670,13 @@ impl LinkThread {
                 false
             }
         }
+    }
+
+    /// Whether text nobody serves is dropped rather than ending the
+    /// link: on a link the router uses, the link is worth more than
+    /// the text.
+    fn text_is_dropped(&self) -> bool {
+        self.session.is_none() && self.netrom.is_some()
     }
 
     /// A slot in the session's channel, if the session has room.
@@ -618,25 +711,54 @@ impl LinkThread {
         slot.send(session::Received::Data { pid, data });
     }
 
-    /// Hand a frame to a tap without waiting on it.
-    fn tap(
-        &self,
-        tap: &Option<crossbeam_channel::Sender<switch::Tapped>>,
-        name: &str,
-        data: Bytes,
-    ) {
-        let Some(tap) = tap else {
-            crate::metrics::record_frame_dropped("no_tap");
-            debug!(
-                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                tap = name, len = data.len(), "no tap for this PID yet"
-            );
+    /// A NET/ROM frame to the router.  The first one off a link the
+    /// router did not place brings the router its end of the link.
+    fn tap_netrom(&mut self, data: Bytes) {
+        let Some(tap) = self.taps.netrom.clone() else {
+            self.no_tap("netrom", data.len());
             return;
         };
+        let session = if self.netrom.is_none() {
+            let (router, session) = session::attach();
+            self.netrom = Some(router);
+            self.tell_router_connected();
+            Some(session)
+        } else {
+            None
+        };
+        self.hand_to_tap(&tap, "netrom", data, session);
+    }
+
+    /// A ROSE frame to its tap, which nothing serves yet.
+    fn tap_rose(&mut self, data: Bytes) {
+        let Some(tap) = self.taps.rose.clone() else {
+            self.no_tap("rose", data.len());
+            return;
+        };
+        self.hand_to_tap(&tap, "rose", data, None);
+    }
+
+    fn no_tap(&self, name: &str, len: usize) {
+        crate::metrics::record_frame_dropped("no_tap");
+        debug!(
+            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            tap = name, len, "no tap for this PID yet"
+        );
+    }
+
+    /// Hand a frame to a tap without waiting on it.
+    fn hand_to_tap(
+        &self,
+        tap: &crossbeam_channel::Sender<switch::Tapped>,
+        name: &str,
+        data: Bytes,
+        session: Option<session::Session>,
+    ) {
         let tapped = switch::Tapped {
             key: self.key,
             port: self.port_id,
             data,
+            session,
         };
         if tap.try_send(tapped).is_err() {
             crate::metrics::record_frame_dropped("tap_full");
@@ -644,6 +766,40 @@ impl LinkThread {
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                 tap = name, "tap full or gone; frame lost"
             );
+        }
+    }
+
+    /// The router let go of the link.  With no session either, the
+    /// link comes down: there is nobody left to move anything for.
+    /// Returns whether it did.
+    fn router_gone(&mut self) -> bool {
+        self.netrom = None;
+        if self.session.is_some() {
+            return false;
+        }
+        info!(
+            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            "router gone and no session — disconnecting"
+        );
+        self.handle_event(Event::DisconnectRequest);
+        true
+    }
+
+    /// Tell the router the link is up, if it has room to hear it.  A
+    /// router that has gone is noticed here.
+    fn tell_router_connected(&mut self) {
+        let slot = match &self.netrom {
+            Some(router) => router.room(),
+            None => return,
+        };
+        match slot {
+            Ok(Some(slot)) => {
+                slot.send(session::Received::Connected);
+            }
+            Ok(None) => {}
+            Err(session::Gone) => {
+                self.router_gone();
+            }
         }
     }
 
@@ -655,6 +811,7 @@ impl LinkThread {
     /// it has no room to be told; the interface has no word for a
     /// reset yet (ukza-7fy.9.23), so the link thread logs and moves on.
     fn tell_connected(&mut self) {
+        self.tell_router_connected();
         let slot = match &self.session {
             Some(attached) => attached.room(),
             None => return,
@@ -843,10 +1000,13 @@ impl LinkThread {
         }
     }
 
-    /// Tell the session the link is down, once.
+    /// Tell the session, and the router, the link is down, once.
     fn close_session(&mut self, why: session::Closed) {
         if let Some(attached) = self.session.take() {
             attached.send_closed(why);
+        }
+        if let Some(router) = self.netrom.take() {
+            router.send_closed(why);
         }
         // Nothing left to send it to.
         self.held.clear();
@@ -1121,7 +1281,17 @@ mod tests {
         let frame_tx = FrameTx(frame_tx);
         let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
 
-        let lt = LinkThread::new(key, port::num(1), "vhf".into(), frame_rx, params, switch);
+        let lt = LinkThread::new(
+            key,
+            port::num(1),
+            "vhf".into(),
+            switch::Inbox {
+                frames: frame_rx,
+                attach: crossbeam_channel::never(),
+            },
+            params,
+            switch,
+        );
         (lt, frame_tx, port_rx, mgmt_rx)
     }
 
@@ -1131,6 +1301,15 @@ mod tests {
             test_id("NJ7P"),
             test_id("N7LEM"),
             UnnumberedKind::Sabm,
+            Poll::Poll,
+        )
+    }
+
+    fn disc_frame() -> Frame {
+        Frame::command_u(
+            test_id("NJ7P"),
+            test_id("N7LEM"),
+            UnnumberedKind::Disc,
             Poll::Poll,
         )
     }
@@ -1147,7 +1326,10 @@ mod tests {
             key,
             port::num(1),
             "vhf".into(),
-            frame_rx,
+            switch::Inbox {
+                frames: frame_rx,
+                attach: crossbeam_channel::never(),
+            },
             test_link_params(),
             switch,
         );
@@ -2193,13 +2375,18 @@ mod tests {
             .send(i_frame_with(0, Pid::NetRom, b"nodes"))
             .unwrap();
         assert!(lt.process_one());
+        let tapped = netrom_rx.try_recv().expect("tapped");
         assert_eq!(
-            netrom_rx.try_recv(),
-            Ok(switch::Tapped {
-                key: (test_id("N7LEM"), test_id("NJ7P")),
-                port: port::num(1),
-                data: Bytes::from_static(b"nodes"),
-            })
+            (tapped.key, tapped.port, &tapped.data[..]),
+            (
+                (test_id("N7LEM"), test_id("NJ7P")),
+                port::num(1),
+                &b"nodes"[..]
+            )
+        );
+        assert!(
+            tapped.session.is_some(),
+            "the first NET/ROM frame brings the router its end of the link"
         );
 
         // Text follows: two fit the room the session made, four fill
@@ -2215,6 +2402,150 @@ mod tests {
             assert_eq!(session.try_recv(), data_x());
         }
         assert_eq!(session.try_recv(), None);
+    }
+
+    #[test]
+    fn the_first_netrom_frame_brings_the_router_an_end_that_writes_down_the_link() {
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+        let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
+        lt.taps.netrom = Some(netrom_tx);
+        frame_tx.send(sabm_frame()).unwrap();
+        assert!(lt.process_one());
+        port_rx.try_recv().expect("UA for the SABM");
+
+        frame_tx
+            .send(i_frame_with(0, Pid::NetRom, b"first"))
+            .unwrap();
+        assert!(lt.process_one());
+        let first = netrom_rx.try_recv().expect("tapped");
+        let mut router = first.session.expect("the router's end");
+        assert_eq!(router.try_recv(), Some(Received::Connected));
+        frame_tx
+            .send(i_frame_with(1, Pid::NetRom, b"second"))
+            .unwrap();
+        assert!(lt.process_one());
+        let second = netrom_rx.try_recv().expect("tapped");
+        assert!(second.session.is_none(), "made once per link");
+        assert_eq!(&second.data[..], b"second");
+
+        // The router writes down the link under PID 0xCF, and text is
+        // still nobody's: no session was offered for it.
+        router
+            .send(Pid::NetRom, Bytes::from_static(b"reply"))
+            .unwrap();
+        lt.process_requests();
+        let _ = controls(&port_rx);
+        let sent = i_frames_of(&port_rx);
+        assert!(sent.is_empty(), "frames were read above");
+        // process_requests reads the router's channel only through the
+        // session's; drive the router's requests the way run() does.
+        lt.handle_request(session::Request::Data {
+            pid: Pid::NetRom,
+            data: Bytes::from_static(b"reply"),
+        });
+        lt.offer_held();
+        assert_eq!(
+            i_frames_of(&port_rx),
+            vec![(Pid::NetRom, Bytes::from_static(b"reply"))]
+        );
+
+        // The router lets go: with no session, the link comes down,
+        // and the router's end hears it.
+        drop(router);
+        lt.drain_to_session();
+        assert!(controls(&port_rx).iter().any(|c| matches!(
+            c,
+            ControlField::U {
+                kind: UnnumberedKind::Disc,
+                ..
+            }
+        )));
+    }
+
+    fn i_frames_of(port_rx: &crossbeam_channel::Receiver<Bytes>) -> Vec<(Pid, Bytes)> {
+        i_frames(port_rx, Modulus::Mod8)
+    }
+
+    #[test]
+    fn a_session_served_on_a_running_link_is_told_it_is_up_and_a_second_is_told_busy() {
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+        frame_tx.send(sabm_frame()).unwrap();
+        assert!(lt.process_one());
+        port_rx.try_recv().expect("UA");
+
+        let (first, mut first_session) = session::attach();
+        lt.serve(switch::Served::Session(first));
+        assert_eq!(first_session.try_recv(), Some(Received::Connected));
+        let (second, mut second_session) = session::attach();
+        lt.serve(switch::Served::Session(second));
+        assert_eq!(
+            second_session.try_recv(),
+            Some(Received::Closed(session::Closed::Busy))
+        );
+        // The router's end is its own slot.
+        let (router, mut router_session) = session::attach();
+        lt.serve(switch::Served::Router(router));
+        assert_eq!(router_session.try_recv(), Some(Received::Connected));
+        let (again, mut again_session) = session::attach();
+        lt.serve(switch::Served::Router(again));
+        assert_eq!(
+            again_session.try_recv(),
+            Some(Received::Closed(session::Closed::Busy))
+        );
+        assert_eq!(first_session.try_recv(), None, "the first is still served");
+    }
+
+    #[test]
+    fn text_nobody_serves_on_a_link_the_router_uses_is_dropped_and_the_link_stays() {
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+        let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
+        lt.taps.netrom = Some(netrom_tx);
+        frame_tx.send(sabm_frame()).unwrap();
+        assert!(lt.process_one());
+        port_rx.try_recv().expect("UA");
+        frame_tx
+            .send(i_frame_with(0, Pid::NetRom, b"nodes"))
+            .unwrap();
+        assert!(lt.process_one());
+        let _router = netrom_rx.try_recv().expect("tapped").session;
+
+        // Text with no listener: dropped, and what follows it still
+        // reaches the router; no DISC.
+        frame_tx.send(i_frame(1, b"hello?")).unwrap();
+        assert!(lt.process_one());
+        frame_tx
+            .send(i_frame_with(2, Pid::NetRom, b"more"))
+            .unwrap();
+        assert!(lt.process_one());
+        assert_eq!(&netrom_rx.try_recv().expect("tapped").data[..], b"more");
+        assert!(!controls(&port_rx).iter().any(|c| matches!(
+            c,
+            ControlField::U {
+                kind: UnnumberedKind::Disc,
+                ..
+            }
+        )));
+        assert!(matches!(lt.link, Link::Connected(_)));
+    }
+
+    #[test]
+    fn a_link_placed_for_netrom_tells_the_router_it_is_up_and_that_it_is_gone() {
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+        let (router, mut session) = session::attach();
+        lt.attach_netrom(router);
+        assert_eq!(session.try_recv(), None, "not up yet");
+        // The far end opens the link; the router hears it come up.
+        frame_tx.send(sabm_frame()).unwrap();
+        assert!(lt.process_one());
+        port_rx.try_recv().expect("UA");
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+        // The far end takes it down; the router hears that too.
+        frame_tx.send(disc_frame()).unwrap();
+        assert!(lt.process_one());
+        assert_eq!(
+            session.try_recv(),
+            Some(Received::Closed(session::Closed::Normal))
+        );
     }
 
     #[test]
@@ -2247,7 +2578,10 @@ mod tests {
             .expect("the first text frame offers the session");
         let crate::listener::Incoming::Link {
             key, mut session, ..
-        } = call;
+        } = call
+        else {
+            panic!("a link, not a circuit");
+        };
         assert_eq!(key, (test_id("N7LEM"), test_id("NJ7P")));
         assert_eq!(session.try_recv(), Some(Received::Connected));
         assert_eq!(

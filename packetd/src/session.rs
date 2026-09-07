@@ -82,6 +82,10 @@ pub(crate) enum Closed {
     LinkFailure,
     /// The engine is shutting down and took the link with it.
     EngineShutdown,
+    /// No way to the node: a circuit that could not be placed.
+    NoRoute,
+    /// The link already serves a session, and has room for one.
+    Busy,
 }
 
 /// The link thread's end of a session.
@@ -217,6 +221,18 @@ impl Reader {
     pub(crate) async fn recv(&mut self) -> Option<Received> {
         self.0.recv().await
     }
+
+    /// Whatever the link has already said, without waiting: `Ok(None)`
+    /// is nothing yet.  For a reader on a thread of its own, which
+    /// polls between the things it waits on.
+    pub(crate) fn try_recv(&mut self) -> Result<Option<Received>, Gone> {
+        use tokio::sync::mpsc::error::TryRecvError;
+        match self.0.try_recv() {
+            Ok(received) => Ok(Some(received)),
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => Err(Gone),
+        }
+    }
 }
 
 impl Writer {
@@ -230,10 +246,32 @@ impl Writer {
         self.0.send(Request::Data { pid, data }).map_err(|_| Gone)
     }
 
+    /// Ask the link to put `data` on the wire, or have it back at
+    /// once when the link is not ready for it.  For a writer that
+    /// must never wait on a link: a router with other links to serve.
+    pub(crate) fn try_send(&self, pid: Pid, data: Bytes) -> Result<(), NotTaken> {
+        use crossbeam_channel::TrySendError;
+        match self.0.try_send(Request::Data { pid, data }) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(Request::Data { data, .. })) => Err(NotTaken::Full(data)),
+            Err(TrySendError::Full(Request::Disconnect)) => unreachable!("data was offered"),
+            Err(TrySendError::Disconnected(_)) => Err(NotTaken::Gone),
+        }
+    }
+
     /// Ask the link to come down.
     pub(crate) fn disconnect(&self) -> Result<(), Gone> {
         self.0.send(Request::Disconnect).map_err(|_| Gone)
     }
+}
+
+/// Why a write was not taken without waiting.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NotTaken {
+    /// The link has all it can hold; here is the data back.
+    Full(Bytes),
+    /// The link is gone.
+    Gone,
 }
 
 /// The link is gone.

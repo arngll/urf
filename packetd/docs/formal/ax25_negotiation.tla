@@ -11,7 +11,8 @@
 \*
 \* Matches protocol/src/ax25/state.rs: on_connect_request, on_ua,
 \* on_dm, on_t1_expired (AwaitingConnection), on_xid_response,
-\* on_frmr, on_sabm, on_sabme, refuse_sabme, on_sabm_while_connected.
+\* on_xid_command, on_frmr, on_sabm, on_sabme, refuse_sabme,
+\* on_sabm_while_connected.
 \*
 \* The peer is unconstrained: at every step it may answer anything a
 \* peer could, or nothing, so every interleaving the code can meet is
@@ -132,6 +133,15 @@ PeerXid ==
         /\ agreed' = m
     /\ UNCHANGED <<override, state, attempt, retries, fell_back>>
 
+\* on_xid_command on a connected link: the peer's proposal, answered
+\* with what both agree on.  The modulus is not reopened: SABM(E)
+\* settled it, so nothing the model tracks changes, and our own XID,
+\* if out, is still awaited.
+PeerXidCommand ==
+    /\ state = "Connected"
+    /\ Tick
+    /\ UNCHANGED <<override, state, attempt, modulus, agreed, retries, fell_back, xid_pending>>
+
 \* on_frmr while our XID is out: the peer does not do XID, so default
 \* parameters apply, at the modulus it agreed to by taking SABME.
 PeerFrmrToXid ==
@@ -192,6 +202,7 @@ Next ==
     \/ PeerDm
     \/ T1Expired
     \/ PeerXid
+    \/ PeerXidCommand
     \/ PeerFrmrToXid
     \/ PeerSabmWhileDisconnected
     \/ PeerCommandWhileDisconnected

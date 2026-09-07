@@ -11,6 +11,8 @@ use std::time::Duration;
 
 use protocol::Callsign;
 use protocol::hamaddr::HamAddr;
+use protocol::netrom::routing::{Alias, Quality};
+use protocol::netrom::transport::Window;
 use protocol::station;
 
 use crate::port;
@@ -252,7 +254,9 @@ impl Default for Ax25Params {
 pub(crate) struct NodeConfig {
     pub(crate) callsign: Callsign,
     pub(crate) hamaddr: HamAddr,
-    pub(crate) alias: Option<String>,
+    /// The node's NET/ROM alias: what its NODES broadcasts say it is
+    /// called.  A node with none is known by its callsign alone.
+    pub(crate) alias: Option<Alias>,
     /// Enable OpenTelemetry metrics export.  Default false.
     pub(crate) telemetry: bool,
     /// Maximum number of concurrent AX.25 links.  Default 1024.
@@ -279,19 +283,66 @@ pub(crate) struct PortConfig {
     pub(crate) default_framing: Framing,
     pub(crate) ax25: Ax25Params,
     pub(crate) digipeat_aliases: Vec<station::Id>,
+    /// How the port does NET/ROM.
+    pub(crate) netrom: PortNetrom,
+}
+
+/// A port's NET/ROM policy: the `netrom` block in a port block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PortNetrom {
+    /// Whether NODES broadcasts go out on this port and neighbours are
+    /// learned on it.  Default true where the node does NET/ROM.
+    pub(crate) enabled: bool,
+    /// What a neighbour first heard on this port is worth; the node's
+    /// `quality` when unset.
+    pub(crate) quality: Option<Quality>,
+    /// Whether routes heard on this port are rescaled by what the far
+    /// end thinks of its link to us.  Default false.
+    pub(crate) normalize: bool,
+}
+
+impl Default for PortNetrom {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            quality: None,
+            normalize: false,
+        }
+    }
+}
+
+/// A configured neighbour: `route "CALL" port=N quality=Q` in the
+/// `netrom` block.  Locked: never aged out, derated, or replaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StaticRoute {
+    pub(crate) neighbor: station::Id,
+    pub(crate) port: port::Id,
+    pub(crate) quality: Quality,
 }
 
 /// NET/ROM layer-3 parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NetromConfig {
-    pub(crate) quality: u8,
+    /// What a neighbour first heard is worth, on a port that does not
+    /// say otherwise.
+    pub(crate) quality: Quality,
     /// NODES broadcast interval (config value is in seconds, not ms like AX.25 timers).
     pub(crate) broadcast_interval: Duration,
     pub(crate) ttl: u8,
     pub(crate) min_quality: u8,
     pub(crate) max_destinations: u16,
     pub(crate) obsolescence_init: u8,
-    pub(crate) window_size: u8,
+    /// The window proposed for a circuit, and the most accepted.
+    pub(crate) window: Window,
+    /// The most information in one circuit frame.  Default 236.
+    pub(crate) paclen: u16,
+    /// T1 expiries before a circuit is given up.  Default 5.
+    pub(crate) n2: u8,
+    /// How long a circuit's acknowledgment waits for a frame to ride
+    /// on.  Default 1000 ms.
+    pub(crate) ack_delay: Duration,
+    /// Configured neighbours.
+    pub(crate) routes: Vec<StaticRoute>,
 }
 
 /// Bridge configuration — pairs of port names to link.
@@ -376,6 +427,19 @@ fn opt_int(doc: &kdl::KdlDocument, field: &str) -> Option<i128> {
 }
 
 /// Convert an i128 to a bounded u8.
+/// A NET/ROM quality: 1 to 255.
+fn to_quality(value: i128, parent: &str, field: &'static str) -> Result<Quality, ConfigError> {
+    u8::try_from(value)
+        .ok()
+        .and_then(Quality::new)
+        .ok_or(ConfigError::OutOfRange {
+            node: parent.to_owned(),
+            field,
+            value,
+            range: "1..=255",
+        })
+}
+
 fn to_u8(value: i128, parent: &str, field: &'static str) -> Result<u8, ConfigError> {
     u8::try_from(value).map_err(|_| ConfigError::OutOfRange {
         node: parent.to_owned(),
@@ -545,7 +609,15 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
             reason: e.to_string(),
         })?;
 
-    let alias = opt_str_arg(children, "alias").map(String::from);
+    let alias = match opt_str_arg(children, "alias") {
+        Some(text) => Some(Alias::new(text).ok_or_else(|| ConfigError::InvalidValue {
+            node: "node".into(),
+            field: "alias",
+            value: text.to_owned(),
+            reason: "an alias is 1 to 6 characters".into(),
+        })?),
+        None => None,
+    };
 
     let telemetry = children
         .get("telemetry")
@@ -693,6 +765,8 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
 
     let digipeat_aliases = parse_digipeat_aliases(children, &port_label)?;
 
+    let netrom = parse_port_netrom(children, &port_label)?;
+
     Ok(PortConfig {
         name,
         number,
@@ -704,7 +778,40 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
         default_framing,
         ax25,
         digipeat_aliases,
+        netrom,
     })
+}
+
+fn parse_port_netrom(doc: &kdl::KdlDocument, parent: &str) -> Result<PortNetrom, ConfigError> {
+    let Some(node) = doc.get("netrom") else {
+        return Ok(PortNetrom::default());
+    };
+    let label = format!("{parent} netrom");
+    let mut policy = PortNetrom::default();
+    if let Some(children) = node.children() {
+        if let Some(enabled) = children.get("enabled").and_then(|n| n.get(0)) {
+            policy.enabled = enabled.as_bool().ok_or_else(|| ConfigError::InvalidValue {
+                node: label.clone(),
+                field: "enabled",
+                value: enabled.to_string(),
+                reason: "expected #true or #false".into(),
+            })?;
+        }
+        if let Some(v) = opt_int(children, "quality") {
+            policy.quality = Some(to_quality(v, &label, "quality")?);
+        }
+        if let Some(normalize) = children.get("normalize").and_then(|n| n.get(0)) {
+            policy.normalize = normalize
+                .as_bool()
+                .ok_or_else(|| ConfigError::InvalidValue {
+                    node: label.clone(),
+                    field: "normalize",
+                    value: normalize.to_string(),
+                    reason: "expected #true or #false".into(),
+                })?;
+        }
+    }
+    Ok(policy)
 }
 
 fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params, ConfigError> {
@@ -886,7 +993,7 @@ fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, ConfigEr
     })?;
 
     let quality_val = require_int(children, "netrom", "quality")?;
-    let quality = to_u8(quality_val, "netrom", "quality")?;
+    let quality = to_quality(quality_val, "netrom", "quality")?;
 
     let interval_val = require_int(children, "netrom", "broadcast-interval")?;
     let broadcast_interval =
@@ -912,7 +1019,80 @@ fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, ConfigEr
     let obsolescence_init = to_u8(obs_val, "netrom", "obsolescence-init")?;
 
     let ws_val = require_int(children, "netrom", "window-size")?;
-    let window_size = to_u8(ws_val, "netrom", "window-size")?;
+    let window =
+        u8::try_from(ws_val)
+            .ok()
+            .and_then(Window::new)
+            .ok_or(ConfigError::OutOfRange {
+                node: "netrom".into(),
+                field: "window-size",
+                value: ws_val,
+                range: "1..=127",
+            })?;
+
+    let paclen = match opt_int(children, "paclen") {
+        Some(v) => to_u16(v, "netrom", "paclen")?,
+        None => 236,
+    };
+    let n2 = match opt_int(children, "n2") {
+        Some(v) => to_u8(v, "netrom", "n2")?,
+        None => 5,
+    };
+    let ack_delay = match opt_int(children, "ack-delay") {
+        Some(v) => to_duration_ms(v, "netrom", "ack-delay")?,
+        None => Duration::from_millis(1000),
+    };
+
+    let mut routes = Vec::new();
+    for route in children
+        .nodes()
+        .iter()
+        .filter(|n| n.name().value() == "route")
+    {
+        let call =
+            route
+                .get(0)
+                .and_then(|v| v.as_string())
+                .ok_or_else(|| ConfigError::MissingField {
+                    node: "netrom route".into(),
+                    field: "callsign (first argument)",
+                })?;
+        let neighbor = station::Id::try_from(call).map_err(|e| ConfigError::InvalidValue {
+            node: "netrom route".into(),
+            field: "callsign",
+            value: call.to_owned(),
+            reason: e.to_string(),
+        })?;
+        let label = format!("netrom route \"{call}\"");
+        let port_val = route
+            .get("port")
+            .and_then(|v| v.as_integer())
+            .ok_or_else(|| ConfigError::MissingField {
+                node: label.clone(),
+                field: "port",
+            })?;
+        let port = u16::try_from(port_val).ok().and_then(port::Id::new).ok_or(
+            ConfigError::OutOfRange {
+                node: label.clone(),
+                field: "port",
+                value: port_val,
+                range: "1..=65535",
+            },
+        )?;
+        let quality_val = route
+            .get("quality")
+            .and_then(|v| v.as_integer())
+            .ok_or_else(|| ConfigError::MissingField {
+                node: label.clone(),
+                field: "quality",
+            })?;
+        let quality = to_quality(quality_val, &label, "quality")?;
+        routes.push(StaticRoute {
+            neighbor,
+            port,
+            quality,
+        });
+    }
 
     Ok(Some(NetromConfig {
         quality,
@@ -921,7 +1101,11 @@ fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, ConfigEr
         min_quality,
         max_destinations,
         obsolescence_init,
-        window_size,
+        window,
+        paclen,
+        n2,
+        ack_delay,
+        routes,
     }))
 }
 
@@ -1008,6 +1192,10 @@ port "vhf" {
     max-frame-size 256
     window-size 7
     digipeat-aliases "RELAY" "WIDE1-1"
+    netrom {
+        quality 192
+        normalize #true
+    }
 }
 
 port "uhf" {
@@ -1026,6 +1214,8 @@ netrom {
     max-destinations 200
     obsolescence-init 6
     window-size 4
+    route "VK2RZA" port=1 quality=200
+    route "VK3ABC" port=2 quality=150
 }
 
 bridge {
@@ -1045,6 +1235,8 @@ bridge {
             HamAddr::try_from_callsign("VK3XX").unwrap()
         );
         assert_eq!(cfg.node.alias, None);
+        let vhf = cfg.ports.get("vhf").unwrap();
+        assert_eq!(vhf.netrom, PortNetrom::default());
 
         assert_eq!(cfg.ports.len(), 1);
         let vhf = &cfg.ports["vhf"];
@@ -1072,7 +1264,7 @@ bridge {
             cfg.node.hamaddr,
             HamAddr::try_from_callsign("VK3XX").unwrap()
         );
-        assert_eq!(cfg.node.alias.as_deref(), Some("MELB"));
+        assert_eq!(cfg.node.alias, Alias::new("MELB"));
 
         // Ports.
         assert_eq!(cfg.ports.len(), 2);
@@ -1115,13 +1307,40 @@ bridge {
 
         // NET/ROM.
         let netrom = cfg.netrom.as_ref().unwrap();
-        assert_eq!(netrom.quality, 200);
+        assert_eq!(netrom.quality, Quality::new(200).unwrap());
         assert_eq!(netrom.broadcast_interval, Duration::from_secs(3600));
         assert_eq!(netrom.ttl, 7);
         assert_eq!(netrom.min_quality, 10);
         assert_eq!(netrom.max_destinations, 200);
         assert_eq!(netrom.obsolescence_init, 6);
-        assert_eq!(netrom.window_size, 4);
+        assert_eq!(netrom.window, Window::new(4).unwrap());
+        assert_eq!(netrom.paclen, 236);
+        assert_eq!(netrom.n2, 5);
+        assert_eq!(netrom.ack_delay, Duration::from_millis(1000));
+        assert_eq!(
+            netrom.routes,
+            vec![
+                StaticRoute {
+                    neighbor: station::Id::try_from("VK2RZA").unwrap(),
+                    port: port::num(1),
+                    quality: Quality::new(200).unwrap(),
+                },
+                StaticRoute {
+                    neighbor: station::Id::try_from("VK3ABC").unwrap(),
+                    port: port::num(2),
+                    quality: Quality::new(150).unwrap(),
+                },
+            ]
+        );
+        assert_eq!(
+            vhf.netrom,
+            PortNetrom {
+                enabled: true,
+                quality: Quality::new(192),
+                normalize: true,
+            }
+        );
+        assert_eq!(uhf.netrom, PortNetrom::default());
 
         // Bridge.
         let bridge = cfg.bridge.as_ref().unwrap();

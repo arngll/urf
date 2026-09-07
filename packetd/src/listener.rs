@@ -53,10 +53,6 @@ pub(crate) enum Kind {
 }
 
 /// A call that arrived for a listener and is waiting to be taken.
-///
-/// A circuit of a protocol above the links (NET/ROM, INP3, ROSE)
-/// arrives as its own variant once its engine exists to offer one
-/// (ukza-nft.1); the table already answers by `Kind` and `Address`.
 pub(crate) enum Incoming {
     /// An AX.25 link a peer opened, offered when its first text frame
     /// arrived.
@@ -72,12 +68,25 @@ pub(crate) enum Incoming {
         /// The session's end of the link, already connected.
         session: Session,
     },
+    /// A NET/ROM circuit a node asked for, above the links and on no
+    /// port, offered before it is accepted: taking it is accepting.
+    Circuit {
+        /// The node asking.
+        node: station::Id,
+        /// The operator at that node the circuit is for.
+        user: station::Id,
+        /// What was dialled: our node, or an application it advertises.
+        dialled: station::Id,
+        /// The session's end of the circuit.
+        session: Session,
+    },
 }
 
 impl Incoming {
     fn kind(&self) -> Kind {
         match self {
             Self::Link { .. } => Kind::Ax25,
+            Self::Circuit { .. } => Kind::Netrom,
         }
     }
 
@@ -85,13 +94,15 @@ impl Incoming {
     fn dialled(&self) -> Address {
         match self {
             Self::Link { key, .. } => Address::Station(key.1),
+            Self::Circuit { dialled, .. } => Address::Station(*dialled),
         }
     }
 
-    /// The port it arrived on.
-    fn port(&self) -> port::Id {
+    /// The port it arrived on; none for a circuit above the links.
+    fn port(&self) -> Option<port::Id> {
         match self {
-            Self::Link { port, .. } => *port,
+            Self::Link { port, .. } => Some(*port),
+            Self::Circuit { .. } => None,
         }
     }
 }
@@ -284,7 +295,7 @@ impl Listeners {
         let table = self.registered.read().unwrap_or_else(|e| e.into_inner());
         table
             .values()
-            .any(|l| l.matches(Kind::Ax25, &Address::Station(*dialled), port))
+            .any(|l| l.matches(Kind::Ax25, &Address::Station(*dialled), Some(port)))
     }
 
     /// Hand a connected call to whoever is listening for it.
@@ -322,8 +333,10 @@ impl Listeners {
 impl Registered {
     /// Whether this listener answers a call of `kind` to `dialled` on
     /// `port`.
-    fn matches(&self, kind: Kind, dialled: &Address, port: port::Id) -> bool {
-        self.kind == kind && self.address.answers(dialled) && self.ports.answer_on(port)
+    fn matches(&self, kind: Kind, dialled: &Address, port: Option<port::Id>) -> bool {
+        self.kind == kind
+            && self.address.answers(dialled)
+            && port.is_none_or(|port| self.ports.answer_on(port))
     }
 
     /// How much this listener says: a named address counts for more
@@ -364,12 +377,16 @@ mod tests {
     }
 
     fn key_of(call: Incoming) -> LinkKey {
-        let Incoming::Link { key, .. } = call;
+        let Incoming::Link { key, .. } = call else {
+            panic!("a link");
+        };
         key
     }
 
     fn port_of(call: Incoming) -> port::Id {
-        let Incoming::Link { port, .. } = call;
+        let Incoming::Link { port, .. } = call else {
+            panic!("a link");
+        };
         port
     }
 

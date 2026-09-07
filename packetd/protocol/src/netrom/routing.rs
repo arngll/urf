@@ -511,6 +511,37 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         });
     }
 
+    /// A frame from `node` came in through `via`, so that is a way
+    /// to it: a neighbour at the port's quality if not one already,
+    /// and a route to the node through it, as LinBPQ's CHECKL3TABLES
+    /// makes sure a node that spoke to us can be answered.  A locked
+    /// destination is left as configured.
+    pub fn learn(&mut self, node: station::Id, via: Via<P>, port: Port) {
+        if via.id == self.params.node || self.is_local(node) {
+            return;
+        }
+        let neighbor = self
+            .neighbors
+            .entry(via)
+            .or_insert_with(|| Neighbor::new(via, port.quality));
+        let quality = neighbor.quality;
+        let obsolescence = self.params.obsolescence_init;
+        if let Some(d) = reach(
+            &mut self.destinations,
+            node,
+            Alias::BLANK,
+            self.params.max_destinations,
+        ) && !d.locked
+        {
+            d.offer(Route {
+                via,
+                quality,
+                obsolescence,
+                locked: false,
+            });
+        }
+    }
+
     /// A NODES broadcast heard from `from` on a port with this policy.
     /// A sender not yet a neighbour becomes one at the port's quality;
     /// a sender is always a destination reachable through itself.  Our
@@ -1529,6 +1560,41 @@ mod tests {
         t.withdraw(id("NJ7P-2"));
         assert!(!t.is_local(id("NJ7P-2")));
         assert_eq!(parse_all(&t.nodes_for(1, 236)).len(), 2);
+    }
+
+    #[test]
+    fn a_frame_from_a_node_teaches_the_way_it_came() {
+        let mut t = table();
+        let from = via("VK2RZA", 1);
+        t.learn(
+            id("W1AW"),
+            from,
+            Port {
+                quality: q(150),
+                normalize: false,
+            },
+        );
+        assert_eq!(t.neighbors().next().unwrap().quality, q(150));
+        assert_eq!(qualities(&t, "W1AW"), vec![(from, 150)]);
+        // Heard again: refreshed, not doubled; a known neighbour keeps
+        // its quality.
+        t.age();
+        t.learn(
+            id("W1AW"),
+            from,
+            Port {
+                quality: q(10),
+                normalize: false,
+            },
+        );
+        assert_eq!(qualities(&t, "W1AW"), vec![(from, 150)]);
+        assert_eq!(t.best(id("W1AW")).unwrap().obsolescence, 6);
+        // Not ourselves, not our applications, not a locked destination.
+        t.learn(id("NJ7P"), from, PORT);
+        assert!(t.find("NJ7P").is_none());
+        t.lock(via("K1A", 2), q(200));
+        t.learn(id("K1A"), from, PORT);
+        assert_eq!(qualities(&t, "K1A"), vec![(via("K1A", 2), 200)]);
     }
 
     #[test]

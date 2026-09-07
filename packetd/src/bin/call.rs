@@ -17,7 +17,18 @@ use clap::Parser;
 use tokio_stream::StreamExt;
 
 use usession::sessions_client::SessionsClient;
-use usession::{Ax25Endpoint, Endpoint, Outbound, Station, endpoint, from_engine, outbound};
+use usession::{
+    Ax25Endpoint, Endpoint, NetromEndpoint, Outbound, Station, endpoint, from_engine, outbound,
+};
+
+/// What the call is placed over.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Protocol {
+    /// An AX.25 link to a station within reach.
+    Ax25,
+    /// A NET/ROM circuit to a node the network knows a route to.
+    Netrom,
+}
 
 #[derive(Parser)]
 #[command(
@@ -36,9 +47,14 @@ struct Args {
     #[arg(long, default_value = "http://127.0.0.1:50052")]
     sessions: String,
 
-    /// The port to transmit on.  Unset lets the node choose.
+    /// The port to transmit on.  Unset lets the node choose.  AX.25
+    /// only: a circuit rides whatever link its next hop is on.
     #[arg(long)]
     port: Option<u32>,
+
+    /// What to call over.
+    #[arg(long, value_enum, default_value_t = Protocol::Ax25)]
+    protocol: Protocol,
 
     /// Send this line once connected, then read until the far end
     /// stops or the timeout expires.
@@ -70,15 +86,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut sessions = SessionsClient::new(channel);
 
     let (to_engine, from_us) = tokio::sync::mpsc::channel(8);
+    let endpoint = match args.protocol {
+        Protocol::Ax25 => endpoint::Endpoint::Ax25(Ax25Endpoint {
+            dst: Some(station(&args.station)?),
+            src: Some(station(&args.from)?),
+            via: vec![],
+            port: args.port,
+        }),
+        Protocol::Netrom => endpoint::Endpoint::Netrom(NetromEndpoint {
+            dst: Some(station(&args.station)?),
+            user: Some(station(&args.from)?),
+        }),
+    };
     to_engine
         .send(Outbound {
             message: Some(outbound::Message::Endpoint(Endpoint {
-                endpoint: Some(endpoint::Endpoint::Ax25(Ax25Endpoint {
-                    dst: Some(station(&args.station)?),
-                    src: Some(station(&args.from)?),
-                    via: vec![],
-                    port: args.port,
-                })),
+                endpoint: Some(endpoint),
             })),
         })
         .await?;

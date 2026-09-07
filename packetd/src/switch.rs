@@ -68,11 +68,25 @@ impl Identity {
 /// A frame delivered off a link to a consumer that is not the text
 /// session: NET/ROM or ROSE, which have their own flow control and
 /// are never waited on.
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Tapped {
     pub(crate) key: LinkKey,
     pub(crate) port: port::Id,
     pub(crate) data: Bytes,
+    /// With the first frame tapped off a link, the consumer's end of
+    /// it: how the consumer writes back down the link and hears it
+    /// close.  Made once per link, so later frames bring none.
+    pub(crate) session: Option<session::Session>,
+}
+
+impl std::fmt::Debug for Tapped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tapped")
+            .field("key", &self.key)
+            .field("port", &self.port)
+            .field("len", &self.data.len())
+            .field("session", &self.session.is_some())
+            .finish()
+    }
 }
 
 /// Where each PID that is not text goes, if anywhere yet.
@@ -88,16 +102,44 @@ pub(crate) struct Taps {
 /// Why a call was not placed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CallRefused {
-    /// There is already a link between these two stations.
-    AlreadyLinked,
     /// The switch has no room for another link.
     AtCapacity,
 }
 
 /// Per-link entry in the switch's routing table.
+#[derive(Clone)]
 pub(crate) struct LinkEntry {
     /// Send frames to this link's thread.
     pub(crate) tx: Sender<protocol::ax25::Addressed>,
+    /// Give this link's thread someone to serve: a session, or the
+    /// router, for a call to a station the link already reaches.  A
+    /// link serves one of each; a second is told the link is busy.
+    attach: Sender<Served>,
+}
+
+/// What a link's thread receives on: frames the switch routes to it,
+/// and attachments for a call to a station it already reaches.
+pub(crate) struct Inbox {
+    pub(crate) frames: crossbeam_channel::Receiver<protocol::ax25::Addressed>,
+    pub(crate) attach: crossbeam_channel::Receiver<Served>,
+}
+
+impl LinkEntry {
+    /// Give the link's thread someone to serve.  A thread that is
+    /// gone, or has four waiting already, drops it, and the attachment
+    /// dropped tells its session so.
+    fn attach(&self, served: Served) {
+        let _ = self.attach.try_send(served);
+    }
+
+    /// An entry for a link fed by `tx`, and the receiver its thread
+    /// takes attachments on.
+    pub(crate) fn new(
+        tx: Sender<protocol::ax25::Addressed>,
+    ) -> (Self, crossbeam_channel::Receiver<Served>) {
+        let (attach, attach_rx) = crossbeam_channel::bounded(4);
+        (Self { tx, attach }, attach_rx)
+    }
 }
 
 /// How a link came to exist.
@@ -110,6 +152,21 @@ pub(crate) enum Origin {
     Inbound,
     /// We are calling out.
     Outbound,
+}
+
+/// Who a new link is made for.
+///
+/// A link this station places is a session's or the router's from
+/// birth.  A link a peer opened is nobody's yet: its text session is
+/// made when its first text frame arrives, the router's end when its
+/// first NET/ROM frame does, and a link that only ever moves NET/ROM
+/// never has a text session.
+pub(crate) enum Served {
+    Nobody,
+    /// The session that placed the call.
+    Session(crate::session::Attachment),
+    /// The router, which placed the link to a neighbour node.
+    Router(crate::session::Attachment),
 }
 
 /// Parameters in [`Command::NewLink`] for link thread construction.
@@ -130,15 +187,12 @@ pub(crate) enum Command {
     NewLink {
         key: LinkKey,
         port: port::Id,
-        frame_rx: crossbeam_channel::Receiver<protocol::ax25::Addressed>,
+        inbox: Inbox,
         link_params: LinkParams,
         /// Whether the link answers a call or places one.
         origin: Origin,
-        /// The session that will serve it, for a link this station
-        /// places.  A link a peer opened has none yet: its text session
-        /// is made when its first text frame arrives, and a link that
-        /// only ever moves NET/ROM never has one.
-        session: Option<crate::session::Attachment>,
+        /// Who it is made for.
+        served: Served,
     },
     /// A link has been torn down.
     LinkDown { key: LinkKey },
@@ -177,7 +231,7 @@ pub(crate) const DEFAULT_MAX_LINKS: usize = 1024;
 /// Result of [`Handle::get_or_insert_link`].
 pub(crate) enum InsertOutcome {
     /// Key already existed — cloned sender returned.
-    Existing(Sender<protocol::ax25::Addressed>),
+    Existing(LinkEntry),
     /// Inserted a new entry.
     Inserted,
     /// Link table is at `max_links` capacity — entry not inserted.
@@ -268,6 +322,13 @@ impl Handle {
         self.taps.clone()
     }
 
+    /// Where links will send what is not text.  Set before any link is
+    /// built: every link is given a copy when it is.
+    pub(crate) fn with_taps(mut self, taps: Taps) -> Self {
+        self.taps = taps;
+        self
+    }
+
     /// The listener table this switch consults before answering a call.
     pub(crate) fn listeners(&self) -> &Listeners {
         &self.listeners
@@ -296,7 +357,7 @@ impl Handle {
     pub(crate) fn get_or_insert_link(&self, key: LinkKey, entry: LinkEntry) -> InsertOutcome {
         let mut table = self.links.write().unwrap_or_else(|e| e.into_inner());
         if table.contains_key(&key) {
-            return InsertOutcome::Existing(table[&key].tx.clone());
+            return InsertOutcome::Existing(table[&key].clone());
         }
         if table.len() >= self.max_links {
             return InsertOutcome::AtCapacity;
@@ -582,9 +643,14 @@ impl Handle {
         // Ask before answering.  ukza speaks the protocols; whether a
         // callsign is served is the session daemon's to say, and a
         // caller nobody serves is better refused now than connected to
-        // a node with nothing to offer.
+        // a node with nothing to offer.  A node that does NET/ROM is
+        // the exception for its own callsign: a neighbour node's link
+        // arrives as a SABM to it, before anything says what the link
+        // is for, and text arriving on it with nobody to take a
+        // session disconnects it then.
         let dialled = key.1;
-        if !self.listeners.answers(&dialled, port_id) {
+        let for_netrom = self.taps.netrom.is_some() && dialled == mac.local_id();
+        if !for_netrom && !self.listeners.answers(&dialled, port_id) {
             tracing::debug!(
                 port = %mac.name(), remote = %key.0, local = %dialled,
                 "no listener — refusing"
@@ -594,14 +660,12 @@ impl Handle {
         }
 
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        let entry = LinkEntry {
-            tx: link_tx.clone(),
-        };
+        let (entry, attach_rx) = LinkEntry::new(link_tx.clone());
 
         match self.get_or_insert_link(key, entry) {
-            InsertOutcome::Existing(existing_tx) => {
+            InsertOutcome::Existing(existing) => {
                 // Lost the insert race — another port created it first.
-                if let Err(e) = existing_tx.try_send(frame) {
+                if let Err(e) = existing.tx.try_send(frame) {
                     warn!(port = %mac.name(), error = %e, "link channel full or disconnected");
                 }
                 return;
@@ -626,10 +690,13 @@ impl Handle {
         self.request_new_link(
             key,
             port_id,
-            link_rx,
+            Inbox {
+                frames: link_rx,
+                attach: attach_rx,
+            },
             self.link_params_for(mac, &key),
             Origin::Inbound,
-            None,
+            Served::Nobody,
         );
     }
 
@@ -698,20 +765,66 @@ impl Handle {
         let mac = &self.ports[&port_id];
         let key = (remote, local.id());
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        let entry = LinkEntry { tx: link_tx };
+        let (entry, attach_rx) = LinkEntry::new(link_tx);
+        let (attachment, session) = session::attach();
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Inserted => {}
-            InsertOutcome::Existing(_) => return Err(CallRefused::AlreadyLinked),
+            InsertOutcome::Existing(existing) => {
+                // One link per pair of stations: the session rides the
+                // link there is, which tells it whether it may.
+                existing.attach(Served::Session(attachment));
+                return Ok(session);
+            }
             InsertOutcome::AtCapacity => return Err(CallRefused::AtCapacity),
         }
-        let (attachment, session) = session::attach();
         self.request_new_link(
             key,
             port_id,
-            link_rx,
+            Inbox {
+                frames: link_rx,
+                attach: attach_rx,
+            },
             self.link_params_for(mac, &key),
             Origin::Outbound,
-            Some(attachment),
+            Served::Session(attachment),
+        );
+        Ok(session)
+    }
+
+    /// Place a link to a neighbour node for the router: no text session
+    /// (text arriving on it is offered to listeners as on any link),
+    /// and the router's end for NET/ROM.  What comes back tells the
+    /// router the link is up, and later that it is gone; NET/ROM frames
+    /// arrive by the tap.
+    pub(crate) fn call_for_netrom(
+        &self,
+        remote: station::Id,
+        local: Identity,
+    ) -> Result<session::Session, CallRefused> {
+        let port_id = local.port();
+        let mac = &self.ports[&port_id];
+        let key = (remote, local.id());
+        let (link_tx, link_rx) = crossbeam_channel::bounded(64);
+        let (entry, attach_rx) = LinkEntry::new(link_tx);
+        let (attachment, session) = session::attach();
+        match self.get_or_insert_link(key, entry) {
+            InsertOutcome::Inserted => {}
+            InsertOutcome::Existing(existing) => {
+                existing.attach(Served::Router(attachment));
+                return Ok(session);
+            }
+            InsertOutcome::AtCapacity => return Err(CallRefused::AtCapacity),
+        }
+        self.request_new_link(
+            key,
+            port_id,
+            Inbox {
+                frames: link_rx,
+                attach: attach_rx,
+            },
+            self.link_params_for(mac, &key),
+            Origin::Outbound,
+            Served::Router(attachment),
         );
         Ok(session)
     }
@@ -726,18 +839,18 @@ impl Handle {
         &self,
         key: LinkKey,
         port: port::Id,
-        frame_rx: crossbeam_channel::Receiver<protocol::ax25::Addressed>,
+        inbox: Inbox,
         link_params: LinkParams,
         origin: Origin,
-        session: Option<session::Attachment>,
+        served: Served,
     ) {
         if let Err(e) = self.mgmt.try_send(Command::NewLink {
             key,
             port,
-            frame_rx,
+            inbox,
             link_params,
             origin,
-            session,
+            served,
         }) {
             warn!(remote = %key.0, local = %key.1, error = %e,
                 "management channel full or disconnected");
@@ -873,10 +986,10 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
             Command::NewLink {
                 key,
                 port: port_id,
-                frame_rx,
+                inbox,
                 link_params,
                 origin,
-                session,
+                served,
             } => {
                 let port_name = mgmt
                     .ports
@@ -894,12 +1007,14 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
                                 key,
                                 port_id,
                                 spawn_name,
-                                frame_rx,
+                                inbox,
                                 link_params,
                                 switch.clone(),
                             );
-                            if let Some(session) = session {
-                                lt.attach(session);
+                            match served {
+                                Served::Nobody => {}
+                                Served::Session(session) => lt.attach(session),
+                                Served::Router(router) => lt.attach_netrom(router),
                             }
                             if origin == Origin::Outbound {
                                 lt.call();
@@ -1081,7 +1196,7 @@ mod tests {
 
         // Insert a link entry.
         let (link_tx, link_rx) = crossbeam_channel::unbounded();
-        handle.insert_link(key, LinkEntry { tx: link_tx });
+        handle.insert_link(key, LinkEntry::new(link_tx).0);
 
         // Lookup returns a cloned sender.
         let sender = handle.lookup_link(&key).expect("link should exist");
@@ -1154,12 +1269,7 @@ mod tests {
 
         // Create a placeholder link entry (as dispatch_to_link does).
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        handle.insert_link(
-            key,
-            LinkEntry {
-                tx: link_tx.clone(),
-            },
-        );
+        handle.insert_link(key, LinkEntry::new(link_tx.clone()).0);
 
         // Send a SABM into the link channel before the thread spawns.
         let sabm = Frame::command_u(
@@ -1183,10 +1293,13 @@ mod tests {
         handle.request_new_link(
             key,
             VHF,
-            link_rx,
+            Inbox {
+                frames: link_rx,
+                attach: crossbeam_channel::never(),
+            },
             test_link_params(),
             Origin::Inbound,
-            Some(attachment),
+            Served::Session(attachment),
         );
 
         // The spawned link thread should process the SABM and emit UA
@@ -1234,10 +1347,13 @@ mod tests {
         handle.request_new_link(
             key,
             VHF,
-            link_rx,
+            Inbox {
+                frames: link_rx,
+                attach: crossbeam_channel::never(),
+            },
             test_link_params(),
             Origin::Inbound,
-            Some(attachment),
+            Served::Session(attachment),
         );
 
         let cmd = mgmt_rx
@@ -1296,7 +1412,7 @@ mod tests {
 
         // Pre-insert a link entry so there is something to remove.
         let (link_tx, _link_rx) = crossbeam_channel::unbounded();
-        handle.insert_link(key, LinkEntry { tx: link_tx });
+        handle.insert_link(key, LinkEntry::new(link_tx).0);
         assert!(links.read().unwrap().contains_key(&key));
 
         // Run management in a background thread.
@@ -1396,7 +1512,7 @@ mod tests {
 
         let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
         let (link_tx, _link_rx) = crossbeam_channel::unbounded();
-        handle.insert_link(key, LinkEntry { tx: link_tx });
+        handle.insert_link(key, LinkEntry::new(link_tx).0);
         assert_eq!(handle.link_count(), 1);
 
         handle.remove_link(&key);
@@ -1408,7 +1524,7 @@ mod tests {
 
         // New link at the same key should succeed.
         let (link_tx2, _link_rx2) = crossbeam_channel::unbounded();
-        handle.insert_link(key, LinkEntry { tx: link_tx2 });
+        handle.insert_link(key, LinkEntry::new(link_tx2).0);
         assert_eq!(handle.link_count(), 1);
     }
 
@@ -1443,12 +1559,7 @@ mod tests {
 
         // Create a placeholder link entry (as dispatch_to_link does).
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        handle.insert_link(
-            key,
-            LinkEntry {
-                tx: link_tx.clone(),
-            },
-        );
+        handle.insert_link(key, LinkEntry::new(link_tx.clone()).0);
 
         // Send a SABM so the link thread has something to process.
         let sabm = Frame::command_u(
@@ -1473,10 +1584,13 @@ mod tests {
         handle.request_new_link(
             key,
             VHF,
-            link_rx,
+            Inbox {
+                frames: link_rx,
+                attach: crossbeam_channel::never(),
+            },
             test_link_params(),
             Origin::Inbound,
-            Some(attachment),
+            Served::Session(attachment),
         );
 
         // Wait for the link thread to respond with UA.
@@ -1526,7 +1640,7 @@ mod tests {
         assert!(handle.has_no_links());
 
         let (link_tx, _link_rx) = crossbeam_channel::unbounded();
-        handle.insert_link(key, LinkEntry { tx: link_tx });
+        handle.insert_link(key, LinkEntry::new(link_tx).0);
         assert!(handle.lookup_link(&key).is_some());
         handle.remove_link(&key);
         assert!(handle.has_no_links());
@@ -1763,6 +1877,43 @@ mod tests {
     }
 
     #[test]
+    fn a_node_that_does_netrom_answers_a_sabm_to_its_own_callsign_with_no_listener() {
+        let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
+        let (tap, _router) = crossbeam_channel::bounded(1);
+        let handle = handle.with_taps(Taps {
+            netrom: Some(tap),
+            rose: None,
+        });
+        let sabm = |dialled: &str| {
+            Frame::command_u(
+                test_id(dialled),
+                test_id("N7LEM"),
+                protocol::ax25::frame::UnnumberedKind::Sabm,
+                protocol::ax25::Poll::Poll,
+            )
+        };
+        // The port's own callsign: a link is built for whatever the
+        // neighbour will say on it.
+        handle.route_frame(VHF, &sabm("NJ7P").encode());
+        assert!(port_rx.try_recv().is_err(), "no DM");
+        assert!(
+            matches!(mgmt_rx.try_recv(), Ok(Command::NewLink { .. })),
+            "a link thread is asked for"
+        );
+        // An alias the port digipeats as is not the node: refused as
+        // before when nobody listens for it.
+        handle.route_frame(VHF, &sabm("RELAY").encode());
+        let raw = port_rx.try_recv().expect("a DM refusing the call");
+        assert!(matches!(
+            Frame::parse(&raw).unwrap().control(),
+            ControlField::U {
+                kind: UnnumberedKind::Dm,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn a_call_to_a_callsign_nobody_serves_is_refused() {
         let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
         // No listener registered.
@@ -1944,7 +2095,7 @@ mod tests {
         );
         handle.route_frame(VHF, &sabm.encode());
         let frame_rx = match mgmt_rx.try_recv().expect("a NewLink for the call") {
-            Command::NewLink { frame_rx, .. } => frame_rx,
+            Command::NewLink { inbox, .. } => inbox.frames,
             other => panic!("expected NewLink, got {other:?}"),
         };
         assert!(frame_rx.try_recv().is_ok(), "the SABM is the link's");
@@ -2032,9 +2183,12 @@ mod tests {
         // listener for RELAY that its first text frame will be offered
         // to; nothing is offered at SABM.
         match mgmt_rx.try_recv().expect("a NewLink for the call") {
-            Command::NewLink { key, session, .. } => {
+            Command::NewLink { key, served, .. } => {
                 assert_eq!(key, (test_id("N7LEM"), test_id("RELAY")));
-                assert!(session.is_none(), "the text session waits for text");
+                assert!(
+                    matches!(served, Served::Nobody),
+                    "the text session waits for text"
+                );
             }
             other => panic!("expected NewLink, got {other:?}"),
         }
@@ -2042,18 +2196,25 @@ mod tests {
     }
 
     #[test]
-    fn calling_a_station_we_are_already_linked_to_is_refused() {
-        let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    fn calling_a_station_we_are_already_linked_to_rides_the_link_there_is() {
+        let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
         let local = handle.identity(test_id("NJ7P"), None).unwrap();
 
         let first = handle.call(test_id("W1AW"), local).expect("the first call");
-        assert!(
-            matches!(
-                handle.call(test_id("W1AW"), local),
-                Err(CallRefused::AlreadyLinked)
-            ),
-            "one link per pair of stations"
-        );
+        let Command::NewLink { inbox, .. } = mgmt_rx.try_recv().expect("one link thread") else {
+            panic!("a NewLink");
+        };
+        let attach_rx = inbox.attach;
+        // The second call builds no link: its session is handed to the
+        // link there is, and so is the router's end.
+        let _second = handle.call(test_id("W1AW"), local).expect("attached");
+        let _router = handle
+            .call_for_netrom(test_id("W1AW"), local)
+            .expect("attached");
+        assert!(mgmt_rx.try_recv().is_err(), "one link per pair of stations");
+        assert_eq!(handle.link_count(), 1);
+        assert!(matches!(attach_rx.try_recv(), Ok(Served::Session(_))));
+        assert!(matches!(attach_rx.try_recv(), Ok(Served::Router(_))));
         drop(first);
     }
 
@@ -2172,7 +2333,7 @@ mod tests {
 
         // Pre-insert a link.
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        handle.insert_link(key, LinkEntry { tx: link_tx });
+        handle.insert_link(key, LinkEntry::new(link_tx).0);
 
         // Send a frame for existing link.
         let frame = Frame::command_u(

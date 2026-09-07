@@ -18,6 +18,7 @@ mod metrics;
 mod modem_adapter;
 mod monitor;
 mod port;
+mod router;
 mod session;
 mod sessions;
 mod subscribers;
@@ -145,14 +146,44 @@ fn main() -> anyhow::Result<()> {
         .values()
         .map(|(id, mac, _)| (*id, Arc::clone(mac)))
         .collect();
+    // NET/ROM: every link sends the router what it taps, so the tap is
+    // given to the switch before any link is built.
+    let (netrom_tap_tx, netrom_tap_rx) = crossbeam_channel::bounded(1024);
     let switch =
-        switch::Handle::with_max_links(Arc::new(switch_ports), mgmt_tx, config.node.max_links);
+        switch::Handle::with_max_links(Arc::new(switch_ports), mgmt_tx, config.node.max_links)
+            .with_taps(switch::Taps {
+                netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
+                rose: None,
+            });
+    let router = match &config.netrom {
+        Some(netrom) => {
+            let ports = config
+                .ports
+                .values()
+                .map(|p| (p.number, p.netrom.clone()))
+                .collect();
+            Some(router::start(router::Setup {
+                switch: switch.clone(),
+                node: node_id,
+                alias: config.node.alias,
+                config: netrom.clone(),
+                ports,
+                tap: netrom_tap_rx,
+            })?)
+        }
+        None => None,
+    };
 
     // Serve the session interface.  Started before the ports, so a
     // daemon that is already waiting can register its listeners before
     // the first frame arrives.
-    sessions::serve(runtime.handle(), args.sessions, switch.clone())
-        .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", args.sessions))?;
+    sessions::serve(
+        runtime.handle(),
+        args.sessions,
+        switch.clone(),
+        router.as_ref().map(|(handle, _)| handle.clone()),
+    )
+    .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", args.sessions))?;
 
     // Spawn the switch management thread.
     let mgmt_switch = switch.clone();
@@ -200,6 +231,16 @@ fn main() -> anyhow::Result<()> {
         }
     }
     info!("all port threads exited");
+
+    // The router lets its circuits and neighbour links go before the
+    // switch takes the links down.
+    if let Some((handle, thread)) = router {
+        handle.shutdown();
+        if let Err(e) = thread.join() {
+            tracing::error!("router thread panicked: {e:?}");
+            had_panic = true;
+        }
+    }
 
     // Tell the management thread to shut down, then drop our switch
     // handle so the management channel closes after all link threads exit.

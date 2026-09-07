@@ -2147,6 +2147,7 @@ dependencies = [
  "prost 0.13.5",
  "protocol",
  "signal-hook",
+ "tempfile",
  "tokio",
  "tokio-stream",
  "tonic 0.12.3",

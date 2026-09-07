@@ -488,6 +488,15 @@ sent into one: its poll is answered and its data delivered, to
 nowhere until the datagram table (ukza-7fy.6).  The switch composes
 no frames itself.
 
+An XID command received on a connected link, from the caller once
+its SABME is taken or from either end later, is answered
+(`on_xid_command`): what both proposals agree on is applied and the
+response says what was applied, so the peer applies the same.  The
+modulus is not reopened by it: SABM(E) settled it, and a proposal
+that disagrees with it, or cannot be read, gets the defaults at it.
+Two ukza connecting to each other hang here without this: the caller
+retries XID until T1 gives up on it.
+
 ##### XID Parameter Negotiation (`ax25::xid`)
 
 XID frames hold operational parameters in ISO 8885 TLV encoding:
@@ -1144,24 +1153,86 @@ is stored; effects are processed (transmit, timers, indications).
 
 #### `router`
 
-Not built yet: the session interface's `Routes` answers
-Unimplemented; a NODES broadcast heard reaches datagram subscribers
-as any UI frame does, and nothing here acts on it.  The design is a
-NET/ROM routing thread.  AX.25 only (NET/ROM is an AX.25 Layer 3
-protocol).  Owns:
-- The routing table (`netrom::routing::Table`).
-- NET/ROM transport circuits.
-- Periodic broadcast timer.
+One OS thread (`src/router.rs`) that owns everything NET/ROM in the
+daemon: the routing table (`netrom::routing::Table<port::Id>`), the
+circuits (`netrom::transport::Circuits`), the node's links to its
+neighbours, and the timers.  The node does NET/ROM when the config
+has a `netrom` block; without one there is no router, `Listen::Netrom`
+still registers (a listener is a statement of what is served), and
+`Connect` over NET/ROM and `Routes` say so.
 
-Receives NET/ROM frames (PID=0xCF) from AX.25 port threads.  For each:
-1. Parse network header.  Decrement TTL.
-2. If destination is us → pass to circuit manager.
-3. If destination is elsewhere → find route, forward to appropriate
-   port thread.
-4. If TTL=0 → discard.
+**Inputs.**  NET/ROM frames come off links as `switch::Tapped`,
+through the tap every link is given at birth.  NODES broadcasts come
+by the datagram table, as any UI frame does.  The session server
+sends commands through `router::Handle`: a circuit to place, an
+application to advertise or withdraw, the table to read, shutdown.
+Circuit sessions' requests come on their attachments.  The router
+selects on the tap, the commands, and every served circuit's
+requests while that circuit has room; the neighbour links' readers
+and the NODES heard are polled every 200 ms.
 
-NODES broadcasts: on timer expiry, generate broadcast payloads and
-send as UI frames (destination "NODES", PID=0xCF) on all AX.25 ports.
+**A frame off a link** first teaches the table the way it came
+(`Table::learn`, LinBPQ's CHECKL3TABLES), then `Table::route` says
+where it goes: `Local` to its circuit by `Circuits::on_frame`,
+`Forward` one hop older down the link to the next neighbour,
+`Expired` or `NoRoute` dropped and counted.
+
+**Neighbour links.**  A link is named by `Via { id, port }`.  The
+first NET/ROM frame tapped off a link a neighbour opened brings the
+router its end of that link; a frame for a neighbour the router has
+no link to has one placed (`Handle::call_for_netrom`, no text
+session) and waits, queued up to 64 frames, until the link says it
+is up.  Writes never wait: a link that has all it can hold has the
+frame queued, and NET/ROM's own retransmission covers what is lost.
+A link that closes, or lets go, derates its routes
+(`Table::link_lost`).
+
+**Circuits.**  What a circuit produces (`Effects`) is applied here:
+its frames go to its node by the best route, under a network header
+from this node with the configured TTL; its timers T1 and T2 are
+kept by circuit; its indications go to its session.  An inbound
+`ConnectRequest` is offered to the listeners as `Incoming::Circuit`
+(node, user, what was dialled, the session's end) before it is
+accepted: taken, `accept` sends the acknowledgment and the session is
+told `Connected`; not, `refuse` sends the acknowledgment with choke.
+Data is written to the session while it has room, and kept, with the
+circuit choked, while it has none; a session that catches up unchokes
+it.  A session that lets go brings its circuit down.  `Closed` ends
+the session with why: `Timeout` as such, the rest as `Normal`.  The
+router takes a circuit's session's writes only while the circuit
+has fewer than 8 pieces waiting for its window.
+
+**NODES.**  Two seconds after start and every `broadcast-interval`
+after, the table is aged and `Table::nodes_for` goes out on every
+port whose `netrom` policy is enabled, as UI frames from the port's
+callsign to NODES under PID 0xCF.  NODES heard on such a port teach
+the table at the port's quality (its own, or the node's), normalized
+where the port says so.
+
+**Config.**  `node.alias` is the node's NET/ROM alias.  The `netrom`
+block: `quality`, `broadcast-interval`, `ttl`, `min-quality`,
+`max-destinations`, `obsolescence-init`, `window-size` (1 to 127),
+optional `paclen` (236), `n2` (5), `ack-delay` (1000 ms), and `route
+"CALL" port=N quality=Q` children for configured neighbours, which
+are locked.  A port block's `netrom { enabled; quality; normalize }`
+is the port's policy.
+
+**The session interface.**  `Listen::Netrom` registers, and each
+advertisement makes the station an application of the node under
+that alias at that quality, withdrawn with the listener.  `Accept`
+reports a circuit with protocol NET/ROM, no port, the asking node as
+remote and what it dialled as local.  `Connect` with a NET/ROM
+endpoint places a circuit through the router and reports the node
+called as remote and the user as local; `no route` is `NoRoute`, a
+choked acknowledgment is `Refused`, N2 is `Timeout`.  `Routes` is
+the table: one row per route, and the neighbours.  `call --protocol
+netrom` places such a call.
+
+**Links a neighbour opens.**  A NET/ROM neighbour's link arrives as
+a SABM to the port's callsign, before anything says what it is for,
+so a node that does NET/ROM answers a SABM to its own callsign
+whether or not an AX.25 listener would take a text session on it;
+text arriving with nobody to take it disconnects the link, as before.
 
 #### `bridge`
 
@@ -1745,6 +1816,29 @@ waits, since those protocols have flow control of their own; a PID
 nobody consumes is dropped and counted.  Text put together from
 segments or decompressed while the session had no room waits in one
 slot, and the drain stops there until it does.
+
+The router's end of a link (`Tapped.session`, and the link thread's
+`netrom` attachment): the first NET/ROM frame tapped off a link the
+router did not place brings the router a `session::Session` for that
+link, made once, on which it writes NET/ROM back down the link and
+hears the link come up or go; a link the router places for a
+neighbour (`Handle::call_for_netrom`) is given the router's end at
+birth and no text session, so text arriving on it is offered to
+listeners as on any link.  The router's writes go through the link
+thread like a session's, and never block the router: `Writer::try_send`
+hands data back when the link has all it can hold.  When the router
+lets go of a link that has no text session, the link comes down.
+
+One link per pair of stations, shared: a call to a station a link
+already reaches does not build another.  The switch hands the
+caller's session, or the router's end, to the link there is
+(`LinkEntry::attach`, `Served`, the link thread's `Inbox`), which
+tells it the link is up, or that the link is busy (`Closed::Busy`,
+`FailureReason::Busy`) when it already serves one of that kind.  The
+far end sees the text on the shared link as any link's first text
+frame: a session is offered to its listeners.  Text nobody takes on a
+link the router uses is dropped and the link kept; on any other link
+it still brings the link down.
 
 The sequence number space is shared across all PIDs on a link.
 A slow consumer on any PID blocks the entire link (RNR is per-link,

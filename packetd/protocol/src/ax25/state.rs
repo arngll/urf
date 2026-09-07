@@ -1133,6 +1133,37 @@ impl Connected {
         }
     }
 
+    /// XID command received: the peer proposes parameters, as the
+    /// caller does once its SABME is taken, or as either end may on a
+    /// link that is up.  What both proposals agree on is applied here,
+    /// and the answer says what was applied, so the peer applies the
+    /// same.  The modulus is not reopened: SABM(E) settled it, and a
+    /// proposal that disagrees with it, or cannot be read, gets the
+    /// defaults at it.
+    pub fn on_xid_command(
+        &mut self,
+        ctx: &mut LinkContext,
+        w: &mut Windows,
+        frame: &Frame,
+    ) -> Effects {
+        let modulus = ctx.params.modulus;
+        let our_xid = super::xid::XidParams::from_params(&ctx.params);
+        ctx.params = match super::xid::XidParams::parse(&frame.info) {
+            Ok(peer_xid) => match our_xid.negotiate(&peer_xid) {
+                agreed if agreed.modulus == modulus => agreed,
+                _ => NegotiatedParams::defaults_at(modulus),
+            },
+            Err(_) => NegotiatedParams::defaults_at(modulus),
+        };
+        self.apply_negotiated_params(w, &ctx.params);
+        let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
+        answer.info = Bytes::from(super::xid::XidParams::from_params(&ctx.params).encode());
+        Effects {
+            transmit: Transmit::Send(answer),
+            ..Effects::EMPTY
+        }
+    }
+
     /// FRMR received — peer doesn't understand our frame (e.g., XID).
     /// If XID was pending, default parameters apply, at the modulus
     /// the peer agreed to by taking SABME.
@@ -3979,6 +4010,62 @@ mod tests {
     }
 
     // --- XID integration ---
+
+    #[test]
+    fn an_xid_command_is_answered_with_what_both_agree_on() {
+        // A link taken at v2.2 with our defaults; the peer proposes a
+        // window of 2 and a smaller I-field.
+        let mut ctx = LinkContext::new(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            NegotiatedParams::defaults_at(Modulus::Mod128),
+            std::num::NonZeroU32::new(1200).unwrap(),
+        );
+        let (mut conn, mut w) =
+            Connected::initial(Modulus::Mod128, RejectMode::Rej, ctx.params.window_size);
+        let mut proposed = NegotiatedParams::from_config(
+            WindowSize::new(2, Modulus::Mod128).unwrap(),
+            128,
+            Duration::from_millis(3000),
+            Duration::from_millis(500),
+            Duration::from_secs(180),
+            10,
+        );
+        proposed.modulus = Modulus::Mod128;
+        let mut xid = Frame::command_u(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            UnnumberedKind::Xid,
+            Poll::Poll,
+        );
+        xid.info = Bytes::from(super::super::xid::XidParams::from_params(&proposed).encode());
+
+        let effects = conn.on_xid_command(&mut ctx, &mut w, &xid);
+        assert_eq!(ctx.params.window_size.get(), 2, "the smaller window");
+        assert_eq!(ctx.params.max_info_len, 128, "the smaller I-field");
+        assert_eq!(ctx.params.modulus, Modulus::Mod128);
+        let Transmit::Send(answer) = effects.transmit else {
+            panic!("an XID response");
+        };
+        assert_eq!(
+            answer.control,
+            ControlField::U {
+                kind: UnnumberedKind::Xid,
+                poll_final: PollFinal::Final(Final::Final),
+            }
+        );
+        assert_eq!(answer.src.id, station::Id::try_from("NJ7P").unwrap());
+        assert_eq!(answer.dst.id, station::Id::try_from("N7LEM").unwrap());
+        let said = super::super::xid::XidParams::parse(&answer.info).unwrap();
+        assert_eq!(
+            said.negotiate(&super::super::xid::XidParams::from_params(&proposed))
+                .window_size
+                .get(),
+            2
+        );
+        assert_eq!(effects.indication, None, "the link was already up");
+        assert!(!conn.xid_pending);
+    }
 
     #[test]
     fn xid_response_negotiates_params() {

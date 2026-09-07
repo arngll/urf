@@ -420,6 +420,7 @@ mod tests {
             default_framing: Framing::Hdlc,
             ax25: Ax25Params::default(),
             digipeat_aliases: vec![test_id("RELAY")],
+            netrom: crate::config::PortNetrom::default(),
         }
     }
 
@@ -550,6 +551,7 @@ mod tests {
             default_framing: Framing::Hdlc,
             ax25: Ax25Params::default(),
             digipeat_aliases: vec![test_id("RELAY")],
+            netrom: crate::config::PortNetrom::default(),
         };
 
         let mac = Arc::new(Mac::from_config(
@@ -636,6 +638,7 @@ mod tests {
             default_framing: Framing::Hdlc,
             ax25: Ax25Params::default(),
             digipeat_aliases: vec![],
+            netrom: crate::config::PortNetrom::default(),
         };
 
         let mac = Arc::new(Mac::from_config(
@@ -682,6 +685,7 @@ mod tests {
             default_framing: Framing::Hdlc,
             ax25: Ax25Params::default(),
             digipeat_aliases: vec![],
+            netrom: crate::config::PortNetrom::default(),
         };
 
         let mac = Arc::new(Mac::from_config(

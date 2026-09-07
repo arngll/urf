@@ -74,10 +74,12 @@ use tracing::{debug, info, warn};
 
 use protocol::Callsign;
 use protocol::ax25::Pid;
+use protocol::netrom::routing::{Alias, Quality};
 use protocol::station::{self, Ssid};
 
 use crate::listener::{self, Address, Kind, Ports};
 use crate::port;
+use crate::router;
 use crate::session::{self, Received};
 use crate::switch;
 use protocol::hamaddr::HamAddr;
@@ -226,6 +228,8 @@ pub(crate) struct Service {
 
 pub(crate) struct Inner {
     switch: switch::Handle,
+    /// The NET/ROM router, where the node does NET/ROM.
+    router: Option<router::Handle>,
     /// Listener ids handed out, by the connection that owns each, so
     /// `CloseListener` and `Accept` find only their own and `Status`
     /// names them all.  The queue each one delivers to lives here
@@ -239,6 +243,8 @@ pub(crate) struct Inner {
 struct ListenerEntry {
     id: listener::Id,
     calls: listener::Calls,
+    /// The applications it advertises, withdrawn with it.
+    advertised: Vec<station::Id>,
 }
 
 /// How many calls a listener holds when the client does not say, or
@@ -246,10 +252,11 @@ struct ListenerEntry {
 const DEFAULT_BACKLOG: NonZeroUsize = NonZeroUsize::new(8).unwrap();
 
 impl Service {
-    pub(crate) fn new(switch: switch::Handle) -> Self {
+    pub(crate) fn new(switch: switch::Handle, router: Option<router::Handle>) -> Self {
         Self {
             inner: Arc::new(Inner {
                 switch,
+                router,
                 listeners: std::sync::Mutex::new(BTreeMap::new()),
                 circuits: std::sync::Mutex::new(BTreeMap::new()),
                 next_connection: AtomicU64::new(1),
@@ -286,6 +293,7 @@ impl Inner {
         };
         for entry in gone {
             self.switch.listeners().remove(entry.id);
+            self.withdraw(&entry);
             info!(
                 connection = connection.0,
                 listener = entry.id.0,
@@ -296,6 +304,28 @@ impl Inner {
 
     fn lock_circuits(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, Live>> {
         self.circuits.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A listener's advertisements go with it.
+    fn withdraw(&self, entry: &ListenerEntry) {
+        if let Some(router) = &self.router {
+            for callsign in &entry.advertised {
+                router.withdraw(*callsign);
+            }
+        }
+    }
+}
+
+/// Why a circuit could not be opened, as the client is told.
+fn failure_of(why: session::Closed) -> (FailureReason, &'static str) {
+    match why {
+        session::Closed::Timeout => (FailureReason::Timeout, "no answer"),
+        session::Closed::Normal => (FailureReason::Refused, "refused"),
+        session::Closed::LinkFailure => (FailureReason::NoRoute, "link failed"),
+        session::Closed::NoRoute => (FailureReason::NoRoute, "no route"),
+        session::Closed::Busy => (FailureReason::Busy, "the link already has a session"),
+        // No reason names a shutdown; the detail does.
+        session::Closed::EngineShutdown => (FailureReason::Unspecified, "engine shutting down"),
     }
 }
 
@@ -452,7 +482,10 @@ fn from_engine(received: Received) -> FromEngine {
                 reason: match why {
                     session::Closed::Normal => usession::CloseReason::Normal,
                     session::Closed::Timeout => usession::CloseReason::Timeout,
-                    session::Closed::LinkFailure => usession::CloseReason::LinkFailure,
+                    session::Closed::LinkFailure | session::Closed::NoRoute => {
+                        usession::CloseReason::LinkFailure
+                    }
+                    session::Closed::Busy => usession::CloseReason::RemoteBusy,
                     session::Closed::EngineShutdown => usession::CloseReason::EngineShutdown,
                 } as i32,
                 detail: String::new(),
@@ -594,6 +627,7 @@ impl Sessions for Service {
                 None => Address::Any,
             })
         };
+        let mut advertise = Vec::new();
         let (kind, address, ports) = match what {
             usession::listen_request::Listen::Ax25(ax25) => {
                 let ports = ax25
@@ -607,11 +641,38 @@ impl Sessions for Service {
                     Ports::named(ports),
                 )
             }
-            usession::listen_request::Listen::Netrom(netrom) => (
-                Kind::Netrom,
-                station_or_any(netrom.station.as_ref())?,
-                Ports::Every,
-            ),
+            usession::listen_request::Listen::Netrom(netrom) => {
+                let address = station_or_any(netrom.station.as_ref())?;
+                if !netrom.advertise.is_empty() {
+                    let Address::Station(callsign) = address else {
+                        return Err(Status::invalid_argument(
+                            "an advertisement needs a station to advertise",
+                        ));
+                    };
+                    if self.router.is_none() {
+                        return Err(Status::invalid_argument("this node does no NET/ROM"));
+                    }
+                    for a in &netrom.advertise {
+                        let text = a.alias.as_ref().map_or("", |a| a.alias.as_str());
+                        let alias = Alias::new(text).ok_or_else(|| {
+                            Status::invalid_argument(format!(
+                                "{text:?} is not an alias (1 to 6 characters)"
+                            ))
+                        })?;
+                        let quality = u8::try_from(a.quality)
+                            .ok()
+                            .and_then(Quality::new)
+                            .ok_or_else(|| {
+                                Status::invalid_argument(format!(
+                                    "{} is not a quality (1-255)",
+                                    a.quality
+                                ))
+                            })?;
+                        advertise.push((callsign, alias, quality));
+                    }
+                }
+                (Kind::Netrom, address, Ports::Every)
+            }
             usession::listen_request::Listen::Inp3(inp3) => (
                 Kind::Inp3,
                 station_or_any(inp3.station.as_ref())?,
@@ -636,8 +697,20 @@ impl Sessions for Service {
             .listeners()
             .register(kind, address, ports, backlog);
         let key = id.0;
-        self.lock_listeners()
-            .insert((connection, key), ListenerEntry { id, calls });
+        if let Some(router) = &self.router {
+            for (callsign, alias, quality) in &advertise {
+                router.advertise(*callsign, *alias, *quality);
+            }
+        }
+        let advertised = advertise.iter().map(|(c, _, _)| *c).collect();
+        self.lock_listeners().insert(
+            (connection, key),
+            ListenerEntry {
+                id,
+                calls,
+                advertised,
+            },
+        );
         info!(
             connection = connection.0,
             listener = key,
@@ -657,6 +730,7 @@ impl Sessions for Service {
         match entry {
             Some(entry) => {
                 self.switch.listeners().remove(entry.id);
+                self.withdraw(&entry);
                 info!(listener = key, "listener closed");
                 Ok(Response::new(CloseListenerReply {}))
             }
@@ -723,15 +797,32 @@ impl Sessions for Service {
         };
 
         let circuit_id = self.next_circuit.fetch_add(1, Ordering::Relaxed);
-        // A circuit above the links, with no port, arrives as its own
-        // variant with the engine that offers one (ukza-nft.1).
-        let listener::Incoming::Link { key, port, session } = call;
-        let (protocol, remote, local, port) = (
-            usession::Protocol::Ax25,
-            Address::Station(key.0),
-            Address::Station(key.1),
-            Some(port),
-        );
+        let (protocol, remote, local, port, session) = match call {
+            listener::Incoming::Link { key, port, session } => (
+                usession::Protocol::Ax25,
+                Address::Station(key.0),
+                Address::Station(key.1),
+                Some(port),
+                session,
+            ),
+            // A circuit above the links has no port; the remote is the
+            // node that asked, and what it dialled is ours.
+            listener::Incoming::Circuit {
+                node,
+                user,
+                dialled,
+                session,
+            } => {
+                info!(%node, %user, %dialled, "circuit taken");
+                (
+                    usession::Protocol::Netrom,
+                    Address::Station(node),
+                    Address::Station(dialled),
+                    None,
+                    session,
+                )
+            }
+        };
         let (mut reader, writer) = session.split();
 
         // The link is already up -- a call is offered only once it is
@@ -794,6 +885,9 @@ impl Sessions for Service {
         };
         let ax25 = match endpoint.endpoint {
             Some(usession::endpoint::Endpoint::Ax25(ax25)) => ax25,
+            Some(usession::endpoint::Endpoint::Netrom(netrom)) => {
+                return self.connect_netrom(netrom, requests).await;
+            }
             Some(other) => {
                 return refused(
                     FailureReason::NotSupported,
@@ -837,7 +931,6 @@ impl Sessions for Service {
             Ok(session) => session,
             Err(why) => {
                 let detail = match why {
-                    switch::CallRefused::AlreadyLinked => format!("already linked to {dst}"),
                     switch::CallRefused::AtCapacity => "no room for another link".to_string(),
                 };
                 return refused(FailureReason::Busy, detail);
@@ -849,15 +942,7 @@ impl Sessions for Service {
         match reader.recv().await {
             Some(Received::Connected) => {}
             Some(Received::Closed(why)) => {
-                let (reason, detail) = match why {
-                    session::Closed::Timeout => (FailureReason::Timeout, "no answer"),
-                    session::Closed::Normal => (FailureReason::Refused, "refused"),
-                    session::Closed::LinkFailure => (FailureReason::NoRoute, "link failed"),
-                    // No reason names a shutdown; the detail does.
-                    session::Closed::EngineShutdown => {
-                        (FailureReason::Unspecified, "engine shutting down")
-                    }
-                };
+                let (reason, detail) = failure_of(why);
                 return Ok(Response::new(
                     Box::pin(tokio_stream::once(Ok(failed(reason, detail)))) as CircuitStream,
                 ));
@@ -1091,9 +1176,113 @@ impl Sessions for Service {
     }
 
     async fn routes(&self, _: Request<RoutesRequest>) -> Result<Response<RoutesReply>, Status> {
-        Err(Status::unimplemented(
-            "this engine runs no NET/ROM routing yet",
-        ))
+        let Some(router) = &self.router else {
+            return Err(Status::unimplemented("this node does no NET/ROM"));
+        };
+        let table = router
+            .routes()
+            .await
+            .map_err(|router::NoRouter| Status::unavailable("the router is gone"))?;
+        Ok(Response::new(RoutesReply {
+            destinations: table
+                .destinations
+                .into_iter()
+                .map(|d| usession::Destination {
+                    station: Some(wire_station(&d.station)),
+                    alias: Some(usession::Alias {
+                        alias: d.alias.to_string(),
+                    }),
+                    neighbour: Some(wire_station(&d.neighbour)),
+                    quality: u32::from(d.quality.get()),
+                    obsolescence: u32::from(d.obsolescence),
+                    port: u32::from(d.port.get()),
+                })
+                .collect(),
+            neighbours: table
+                .neighbours
+                .into_iter()
+                .map(|n| usession::Neighbour {
+                    station: Some(wire_station(&n.station)),
+                    port: u32::from(n.port.get()),
+                    quality: u32::from(n.quality.get()),
+                    locked: n.locked,
+                })
+                .collect(),
+        }))
+    }
+}
+
+impl Service {
+    /// A NET/ROM circuit to a node for an operator, through the router.
+    async fn connect_netrom(
+        &self,
+        netrom: usession::NetromEndpoint,
+        requests: Streaming<Outbound>,
+    ) -> Result<Response<CircuitStream>, Status> {
+        let Some(router) = &self.router else {
+            return refused(FailureReason::NotSupported, "this node does no NET/ROM");
+        };
+        let dst = station_of(
+            netrom
+                .dst
+                .as_ref()
+                .ok_or_else(|| Status::invalid_argument("no node called"))?,
+            "dst",
+        )?;
+        let user = station_of(
+            netrom
+                .user
+                .as_ref()
+                .ok_or_else(|| Status::invalid_argument("no user the circuit is for"))?,
+            "user",
+        )?;
+        let session = match router.connect(dst, user) {
+            Ok(session) => session,
+            Err(router::NoRouter) => {
+                return refused(FailureReason::Unspecified, "the router is gone");
+            }
+        };
+        let (mut reader, writer) = session.split();
+        // The router sends the connect request; wait for the answer.
+        match reader.recv().await {
+            Some(Received::Connected) => {}
+            Some(Received::Closed(why)) => {
+                let (reason, detail) = failure_of(why);
+                return Ok(Response::new(
+                    Box::pin(tokio_stream::once(Ok(failed(reason, detail)))) as CircuitStream,
+                ));
+            }
+            Some(Received::Data { .. }) | None => {
+                return refused(
+                    FailureReason::Unspecified,
+                    "the circuit ended before it came up",
+                );
+            }
+        }
+
+        let circuit_id = self.next_circuit.fetch_add(1, Ordering::Relaxed);
+        let established = FromEngine {
+            message: Some(usession::from_engine::Message::Established(Established {
+                circuit_id,
+                protocol: usession::Protocol::Netrom as i32,
+                port: None,
+                remote: Some(wire_address(&Address::Station(dst))),
+                local: Some(wire_address(&Address::Station(user))),
+            })),
+        };
+        let live = Live {
+            protocol: usession::Protocol::Netrom,
+            remote: Address::Station(dst),
+            local: Address::Station(user),
+            port: None,
+            opened_unix_ms: crate::now_unix_ms(),
+            inbound: false,
+        };
+        info!(circuit = circuit_id, node = %dst, %user, "circuit placed");
+
+        let pump = pump_into_link(outbound_data(requests), writer);
+        let circuit = Circuit::open(Arc::clone(&self.inner), circuit_id, live, pump);
+        Ok(Response::new(circuit_stream(established, reader, circuit)))
     }
 }
 
@@ -1176,9 +1365,10 @@ pub(crate) fn serve(
     runtime: &tokio::runtime::Handle,
     addr: std::net::SocketAddr,
     switch: switch::Handle,
+    router: Option<router::Handle>,
 ) -> std::io::Result<()> {
     let listener = runtime.block_on(tokio::net::TcpListener::bind(addr))?;
-    let service = Service::new(switch);
+    let service = Service::new(switch, router);
     let server = server(service.clone());
     runtime.spawn(async move {
         info!(%addr, "serving sessions");
@@ -1253,10 +1443,14 @@ mod tests {
     }
 
     fn test_mac(tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
+        test_mac_of("NJ7P", tx)
+    }
+
+    fn test_mac_of(call: &str, tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
         Arc::new(port::Mac::new(
             "vhf".into(),
-            id("NJ7P"),
-            vec![HamAddr::try_from_callsign("NJ7P").unwrap()],
+            id(call),
+            vec![HamAddr::try_from_callsign(call).unwrap()],
             vec![id("RELAY")],
             NegotiatedParams::from_config(
                 WindowSize::new(4, Modulus::Mod8).unwrap(),
@@ -1293,7 +1487,7 @@ mod tests {
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
-        let service = Service::new(switch.clone());
+        let service = Service::new(switch.clone(), None);
         let server = server(service.clone());
         tokio::spawn(async move { server.serve_with_incoming(service.incoming(listener)).await });
 
@@ -1301,6 +1495,72 @@ mod tests {
             switch,
             wire,
             address,
+        }
+    }
+
+    /// An engine that does NET/ROM as `call`: its router broadcasts
+    /// NODES every second, and its wire is what it sends.
+    async fn netrom_engine(call: &str) -> Engine {
+        let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
+        let (wire_tx, wire) = crossbeam_channel::unbounded();
+        let mut ports = Map::new();
+        ports.insert(VHF, test_mac_of(call, wire_tx));
+        let (tap_tx, tap_rx) = crossbeam_channel::bounded(1024);
+        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx).with_taps(switch::Taps {
+            netrom: Some(tap_tx),
+            rose: None,
+        });
+        let mgmt = switch.clone();
+        std::thread::spawn(move || switch::run_management(mgmt_rx, mgmt));
+        let (router, _thread) = crate::router::start(crate::router::Setup {
+            switch: switch.clone(),
+            node: id(call),
+            alias: protocol::netrom::routing::Alias::new(call),
+            config: crate::config::NetromConfig {
+                quality: Quality::new(200).unwrap(),
+                broadcast_interval: Duration::from_secs(1),
+                ttl: 7,
+                min_quality: 10,
+                max_destinations: 200,
+                obsolescence_init: 6,
+                window: protocol::netrom::transport::Window::new(4).unwrap(),
+                paclen: 236,
+                n2: 3,
+                ack_delay: Duration::from_millis(200),
+                routes: vec![],
+            },
+            ports: [(VHF, crate::config::PortNetrom::default())]
+                .into_iter()
+                .collect(),
+            tap: tap_rx,
+        })
+        .unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let service = Service::new(switch.clone(), Some(router));
+        let server = server(service.clone());
+        tokio::spawn(async move { server.serve_with_incoming(service.incoming(listener)).await });
+
+        Engine {
+            switch,
+            wire,
+            address,
+        }
+    }
+
+    /// Everything one engine sends, the other hears, both ways.  The
+    /// wires are taken: a frame goes to one receiver, so a receiver
+    /// left behind would swallow half of them.
+    fn wire_together(a: &mut Engine, b: &mut Engine) {
+        let a_wire = std::mem::replace(&mut a.wire, crossbeam_channel::never());
+        let b_wire = std::mem::replace(&mut b.wire, crossbeam_channel::never());
+        for (from, to) in [(a_wire, b.switch.clone()), (b_wire, a.switch.clone())] {
+            std::thread::spawn(move || {
+                for bytes in from {
+                    to.route_frame(VHF, &bytes);
+                }
+            });
         }
     }
 
@@ -2249,6 +2509,231 @@ mod tests {
         );
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_netrom_circuit_between_two_nodes_is_learned_placed_accepted_and_spoken_on() {
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .with_test_writer()
+            .try_init();
+        let mut a = netrom_engine("N7LEM").await;
+        let mut b = netrom_engine("VK2DOT").await;
+        wire_together(&mut a, &mut b);
+        let mut on_a = client(&a).await;
+        let mut on_b = client(&b).await;
+
+        // A serves N7LEM over NET/ROM and advertises it as NODEA.
+        let listener = on_a
+            .listen(ListenRequest {
+                listen: Some(usession::listen_request::Listen::Netrom(
+                    usession::NetromListen {
+                        station: Some(wire_station(&id("N7LEM"))),
+                        advertise: vec![usession::Advertisement {
+                            alias: Some(usession::Alias {
+                                alias: "NODEA".into(),
+                            }),
+                            quality: 255,
+                        }],
+                    },
+                )),
+                backlog: None,
+            })
+            .await
+            .unwrap()
+            .into_inner()
+            .listener;
+
+        // B learns of N7LEM from A's NODES, within a few intervals.
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        let learned = loop {
+            let routes = on_b.routes(RoutesRequest {}).await.unwrap().into_inner();
+            if let Some(d) = routes
+                .destinations
+                .iter()
+                .find(|d| d.station == Some(wire_station(&id("N7LEM"))))
+            {
+                break d.clone();
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "B never learned N7LEM: {routes:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        };
+        assert_eq!(learned.neighbour, Some(wire_station(&id("N7LEM"))));
+        assert_eq!(learned.port, 1);
+        assert_eq!(learned.alias.map(|a| a.alias), Some("N7LEM".into()));
+        // (200 * 255 + 128) / 256 = 199: A's own entry for N7LEM is
+        // not in its broadcast; B's route is the neighbour's own.
+        assert_eq!(learned.quality, 200);
+
+        // B calls N7LEM over NET/ROM for VK2DOT-5.
+        let (to_b, from_client) = tokio::sync::mpsc::channel(4);
+        to_b.send(usession::Outbound {
+            message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
+                endpoint: Some(usession::endpoint::Endpoint::Netrom(
+                    usession::NetromEndpoint {
+                        dst: Some(wire_station(&id("N7LEM"))),
+                        user: Some(wire_station(&id("VK2DOT-5"))),
+                    },
+                )),
+            })),
+        })
+        .await
+        .unwrap();
+        let mut placed = on_b
+            .connect(tokio_stream::wrappers::ReceiverStream::new(from_client))
+            .await
+            .unwrap()
+            .into_inner();
+
+        // A takes it.
+        let (to_a, from_a_client) = tokio::sync::mpsc::channel(4);
+        to_a.send(Inbound {
+            message: Some(usession::inbound::Message::Take(usession::Take {
+                listener,
+            })),
+        })
+        .await
+        .unwrap();
+        let mut taken = on_a
+            .accept(tokio_stream::wrappers::ReceiverStream::new(from_a_client))
+            .await
+            .unwrap()
+            .into_inner();
+        let established_a = tokio::time::timeout(Duration::from_secs(20), taken.message())
+            .await
+            .expect("the circuit should be taken")
+            .unwrap()
+            .expect("Established");
+        let Some(usession::from_engine::Message::Established(e)) = established_a.message else {
+            panic!("expected Established on A, got {:?}", established_a.message);
+        };
+        assert_eq!(e.protocol, usession::Protocol::Netrom as i32);
+        assert_eq!(e.port, None, "a circuit above the links has no port");
+        assert_eq!(
+            e.remote,
+            Some(wire_address(&Address::Station(id("VK2DOT"))))
+        );
+        assert_eq!(e.local, Some(wire_address(&Address::Station(id("N7LEM")))));
+
+        let established_b = tokio::time::timeout(Duration::from_secs(20), placed.message())
+            .await
+            .expect("the circuit should come up")
+            .unwrap()
+            .expect("Established");
+        let Some(usession::from_engine::Message::Established(e)) = established_b.message else {
+            panic!("expected Established on B, got {:?}", established_b.message);
+        };
+        assert_eq!(e.protocol, usession::Protocol::Netrom as i32);
+        assert_eq!(e.port, None);
+        assert_eq!(e.remote, Some(wire_address(&Address::Station(id("N7LEM")))));
+        assert_eq!(
+            e.local,
+            Some(wire_address(&Address::Station(id("VK2DOT-5"))))
+        );
+
+        // Data both ways.
+        to_b.send(usession::Outbound {
+            message: Some(usession::outbound::Message::Data(
+                b"hello from B\r".to_vec(),
+            )),
+        })
+        .await
+        .unwrap();
+        let heard = tokio::time::timeout(Duration::from_secs(20), taken.message())
+            .await
+            .expect("data should arrive on A")
+            .unwrap()
+            .expect("Data");
+        assert_eq!(
+            heard.message,
+            Some(usession::from_engine::Message::Data(
+                b"hello from B\r".to_vec()
+            ))
+        );
+        to_a.send(Inbound {
+            message: Some(usession::inbound::Message::Data(b"hi from A\r".to_vec())),
+        })
+        .await
+        .unwrap();
+        let heard = tokio::time::timeout(Duration::from_secs(20), placed.message())
+            .await
+            .expect("data should arrive on B")
+            .unwrap()
+            .expect("Data");
+        assert_eq!(
+            heard.message,
+            Some(usession::from_engine::Message::Data(
+                b"hi from A\r".to_vec()
+            ))
+        );
+
+        // Both show the circuit, on no port.
+        let status = on_a.status(StatusRequest {}).await.unwrap().into_inner();
+        assert_eq!(status.circuits.len(), 1);
+        assert_eq!(
+            status.circuits[0].protocol,
+            usession::Protocol::Netrom as i32
+        );
+        assert_eq!(status.circuits[0].port, None);
+        assert!(status.circuits[0].inbound);
+
+        // B hangs up; A hears the close.
+        to_b.send(usession::Outbound {
+            message: Some(usession::outbound::Message::Disconnect(
+                usession::Disconnect {},
+            )),
+        })
+        .await
+        .unwrap();
+        let last = tokio::time::timeout(Duration::from_secs(20), taken.message())
+            .await
+            .expect("A should hear the close")
+            .unwrap()
+            .expect("Close");
+        let Some(usession::from_engine::Message::Close(close)) = last.message else {
+            panic!("expected Close on A, got {:?}", last.message);
+        };
+        assert_eq!(close.reason, usession::CloseReason::Normal as i32);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_netrom_call_to_a_node_nobody_has_heard_of_fails_as_no_route() {
+        let a = netrom_engine("N7LEM").await;
+        let mut on_a = client(&a).await;
+        let (to_a, from_client) = tokio::sync::mpsc::channel(1);
+        to_a.send(usession::Outbound {
+            message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
+                endpoint: Some(usession::endpoint::Endpoint::Netrom(
+                    usession::NetromEndpoint {
+                        dst: Some(wire_station(&id("NOBODY"))),
+                        user: Some(wire_station(&id("N7LEM-1"))),
+                    },
+                )),
+            })),
+        })
+        .await
+        .unwrap();
+        let mut circuit = on_a
+            .connect(tokio_stream::wrappers::ReceiverStream::new(from_client))
+            .await
+            .unwrap()
+            .into_inner();
+        let first = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("Failed should arrive at once")
+            .unwrap()
+            .expect("Failed");
+        let Some(usession::from_engine::Message::Failed(failed)) = first.message else {
+            panic!("expected Failed, got {:?}", first.message);
+        };
+        assert_eq!(failed.reason, FailureReason::NoRoute as i32);
+        assert_eq!(failed.detail, "no route");
+        // And the table says so too.
+        let routes = on_a.routes(RoutesRequest {}).await.unwrap().into_inner();
+        assert!(routes.destinations.is_empty());
+    }
+
     async fn hearing(
         client: &mut SessionsClient<tonic::transport::Channel>,
         protocols: Vec<i32>,
@@ -2776,10 +3261,7 @@ mod tests {
             panic!("expected Failed, got {:?}", first.message);
         };
         assert_eq!(failed.reason, FailureReason::NotSupported as i32);
-        assert_eq!(
-            failed.detail,
-            "this engine speaks AX.25 only; NET/ROM is not wired yet"
-        );
+        assert_eq!(failed.detail, "this node does no NET/ROM");
     }
 
     #[tokio::test(flavor = "multi_thread")]
