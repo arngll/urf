@@ -1531,6 +1531,16 @@ join thread), `Shutdown` (drop internal sender, drain remaining
 `LinkDown` messages, join threads).  Uses `MgmtHandle` (no mgmt
 sender) to prevent self-referential keepalive on the channel.
 
+**Shutdown order** is what keeps it prompt: the port threads end,
+then the management thread clears the link table, so every link
+thread sees its frame channel close, sends DISC and exits, dropping
+its attachment; a writer blocked on that link's request channel (the
+session server's pump, on a blocking thread) returns `Gone` at that
+moment.  Only then does `main` stop the runtime, and it bounds that
+to a second, since nothing is left for the runtime to wait on.  The
+session server's spec `shutting_down_with_a_stalled_circuit_does_not_wait_for_the_link`
+holds this order to account.
+
 The link thread pushes to the session and never waits on it; see
 Session consumption above for the drain and the RR that clears
 busy.

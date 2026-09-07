@@ -1851,6 +1851,46 @@ mod tests {
         assert!(engine.wire.try_recv().is_err(), "nothing goes out");
     }
 
+    #[test]
+    fn shutting_down_with_a_stalled_circuit_does_not_wait_for_the_link() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (engine, to_engine, circuit) = runtime.block_on(async {
+            let engine = engine().await;
+            let mut client = client(&engine).await;
+            let (to_engine, circuit) = accepted_circuit(&engine, &mut client).await;
+            (engine, to_engine, circuit)
+        });
+
+        // The peer never acknowledges, and the client writes until
+        // the engine stops it: a pump's writer is now blocked on the
+        // link's full request channel, on a blocking thread.
+        runtime.block_on(async {
+            let chunk = vec![0x42; 1024];
+            while tokio::time::timeout(
+                Duration::from_millis(250),
+                to_engine.send(Inbound {
+                    message: Some(usession::inbound::Message::Data(chunk.clone())),
+                }),
+            )
+            .await
+            .is_ok()
+            {}
+        });
+
+        // Shutdown as main does it: the links come down first, so
+        // their attachments drop and every blocked writer returns.
+        // The runtime then has nothing to wait for.
+        engine.switch.shutdown();
+        let started = std::time::Instant::now();
+        runtime.shutdown_timeout(Duration::from_secs(10));
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "the runtime waited {:?} on a writer the link should have released",
+            started.elapsed()
+        );
+        drop((to_engine, circuit, engine));
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_circuit_whose_client_went_away_is_no_longer_reported() {
         let engine = engine().await;

@@ -199,8 +199,11 @@ fn main() -> anyhow::Result<()> {
     }
     info!("management thread exited");
 
-    // Modem handle dropped here — runtime shuts down.
+    // The links are down, so nothing is left blocked on one of them;
+    // the runtime has only the modem client and the session server to
+    // stop, and a second is more than they need.
     drop(modem);
+    runtime.shutdown_timeout(std::time::Duration::from_secs(1));
 
     if had_panic {
         std::process::exit(1);
