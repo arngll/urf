@@ -228,7 +228,6 @@ decision, rationale, target architecture, examples.
 ## Tools
 
 **Always use `tools/` scripts, never raw cargo commands.**
-`bd recall cargo-structured-output` for format details.
 
 | Need | Script |
 |------|--------|

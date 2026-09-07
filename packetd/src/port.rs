@@ -57,7 +57,9 @@ impl Id {
 
 /// The port numbered `n`, for a number known not to be zero.
 ///
-/// A literal zero here is a compile error, which is the point.
+/// A zero panics.  Where the compiler evaluates the call -- a const
+/// context -- that panic is a compile error; anywhere else it is the
+/// test failing at the call, which is the point either way.
 #[cfg(test)]
 pub(crate) const fn num(n: u16) -> Id {
     match Id::new(n) {
