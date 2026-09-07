@@ -48,6 +48,7 @@
 #![allow(clippy::result_large_err)]
 
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -235,12 +236,13 @@ struct ListenerEntry {
     id: listener::Id,
     address: Option<station::Id>,
     ports: Vec<port::Id>,
-    backlog: u32,
-    calls: crossbeam_channel::Receiver<listener::Incoming>,
+    backlog: NonZeroUsize,
+    calls: listener::Calls,
 }
 
-/// How many calls a listener holds when the client does not say.
-const DEFAULT_BACKLOG: usize = 8;
+/// How many calls a listener holds when the client does not say, or
+/// says none.
+const DEFAULT_BACKLOG: NonZeroUsize = NonZeroUsize::new(8).unwrap();
 
 impl Service {
     pub(crate) fn new(switch: switch::Handle) -> Self {
@@ -446,10 +448,11 @@ impl Sessions for Service {
     ) -> Result<Response<ListenReply>, Status> {
         let connection = connection_of(&request)?;
         let request = request.into_inner();
-        let backlog = match request.backlog {
-            Some(0) | None => DEFAULT_BACKLOG,
-            Some(n) => n as usize,
-        };
+        let backlog = request
+            .backlog
+            .and_then(|n| usize::try_from(n).ok())
+            .and_then(NonZeroUsize::new)
+            .unwrap_or(DEFAULT_BACKLOG);
         let Some(what) = request.listen else {
             return Err(Status::invalid_argument("listen names no protocol"));
         };
@@ -487,7 +490,7 @@ impl Sessions for Service {
                 id,
                 address,
                 ports,
-                backlog: backlog as u32,
+                backlog,
                 calls,
             },
         );
@@ -546,13 +549,29 @@ impl Sessions for Service {
         };
 
         debug!(listener = take.listener, "waiting for a caller");
-        // Wait for a caller.  Blocking, because the queue the switch
-        // fills is a sync one -- the link machinery is threads, not
-        // tasks.
-        let call = tokio::task::spawn_blocking(move || calls.recv())
-            .await
-            .map_err(|e| Status::internal(format!("accept interrupted: {e}")))?
-            .map_err(|_| Status::unavailable("listener closed"))?;
+        // Wait for a caller, or for the client to stop waiting.  A
+        // handler is not cancelled when its client gives the RPC up:
+        // it runs on, and the give-up reaches it as the end of the
+        // request stream, so that is watched here.  Nothing may come
+        // on it before Established, so anything on it, its end
+        // included, means this Accept is over, and the next call stays
+        // where it is for the next Accept.  Taking is cancel-safe, so
+        // giving it up here loses nothing.
+        let call = tokio::select! {
+            call = calls.take() => {
+                call.ok_or_else(|| Status::unavailable("listener closed"))?
+            }
+            over = requests.next() => {
+                debug!(listener = take.listener, "accept given up before a call came");
+                return Err(match over {
+                    Some(Ok(_)) => {
+                        Status::failed_precondition("nothing may be sent before Established")
+                    }
+                    Some(Err(status)) => status,
+                    None => Status::cancelled("accept given up"),
+                });
+            }
+        };
 
         let circuit_id = self.next_circuit.fetch_add(1, Ordering::Relaxed);
         let (mut reader, writer) = call.session.split();
@@ -747,8 +766,8 @@ impl Sessions for Service {
                 protocol: usession::Protocol::Ax25 as i32,
                 address: e.address.as_ref().map(wire_address),
                 ports: e.ports.iter().map(|p| u32::from(p.get())).collect(),
-                backlog: e.backlog,
-                pending: e.calls.len() as u32,
+                backlog: e.backlog.get() as u32,
+                pending: e.calls.waiting() as u32,
             })
             .collect();
         let circuits = self
@@ -1575,7 +1594,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "ukza-7fy.9.4: a cancelled Accept goes on waiting on a blocking thread and eats the next call"]
     async fn an_accept_that_is_given_up_leaves_the_next_call_for_the_next_accept() {
         let engine = engine().await;
         let mut client = client(&engine).await;
@@ -1604,6 +1622,10 @@ mod tests {
         .await;
         assert!(given_up.is_err(), "no call has come, so the accept waits");
         drop(to_engine);
+        // The give-up reaches the engine as a stream reset, a moment
+        // after the client drops it.  A call in that moment is a real
+        // race; this spec is about a call that comes after.
+        tokio::time::sleep(Duration::from_millis(100)).await;
 
         // Now a call comes.  Nobody is accepting, so it waits in the
         // backlog; the accept that was given up must not take it.

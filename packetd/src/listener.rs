@@ -2,7 +2,7 @@
 
 //! Who answers an incoming call.
 //!
-//! ukza carries the protocols; it does not decide what a connection
+//! ukza speaks the protocols; it does not decide what a connection
 //! means.  The session daemon says which callsigns it serves by
 //! registering listeners here, and a call to a callsign nobody is
 //! listening for is refused rather than answered by a node with
@@ -11,13 +11,17 @@
 //! peer would have been told the connection succeeded before anyone
 //! knew whether it could.
 //!
-//! Design: usrv's `docs/design/session-interface.md`.
+//! The switch consults this table and offers answered calls into it;
+//! the session server registers listeners and takes calls from them,
+//! one `Accept` at a time.  A call waits in its listener's `Calls`
+//! until an `Accept` takes it, and an `Accept` that is given up on
+//! takes nothing: the call stays for the next.
 //!
-//! The switch consults this table; the session server (ukza-7fy) is
-//! what writes to it, and is one commit away.
-#![allow(dead_code)]
+//! Design: usrv's `docs/design/session-interface.md`, and
+//! [ax25-netrom-architecture](/docs/design/ax25-netrom-architecture.md).
 
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::sync::{Arc, RwLock};
 
 use protocol::station;
@@ -50,6 +54,37 @@ pub(crate) struct Incoming {
     pub(crate) session: Session,
 }
 
+/// Where a listener's calls wait to be taken.
+///
+/// Shared by every `Accept` outstanding on the listener.  Taking is
+/// cancel-safe: an `Accept` given up on while it waits leaves the next
+/// call where it was, for the next `Accept`.  The queue is async on
+/// the taking side because that is where the waiting happens; the
+/// switch, on its threads, only ever offers without waiting.
+#[derive(Clone)]
+pub(crate) struct Calls(Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<Incoming>>>);
+
+impl Calls {
+    /// Wait for the next call.  `None` once the listener is gone.
+    pub(crate) async fn take(&self) -> Option<Incoming> {
+        self.0.lock().await.recv().await
+    }
+
+    /// How many calls are waiting.
+    ///
+    /// Zero while an `Accept` holds the queue, which is when it is
+    /// empty: a waiting `Accept` takes a call as it arrives.
+    pub(crate) fn waiting(&self) -> usize {
+        self.0.try_lock().map_or(0, |calls| calls.len())
+    }
+
+    /// The next call, if one is waiting.
+    #[cfg(test)]
+    pub(crate) fn try_take(&self) -> Option<Incoming> {
+        self.0.try_lock().ok()?.try_recv().ok()
+    }
+}
+
 /// What a listener answers, and where its calls queue up.
 struct Registered {
     /// The callsign it answers.  `None` answers whatever is dialled,
@@ -61,7 +96,7 @@ struct Registered {
     /// Calls waiting to be taken.  Bounded: a backlog that grew
     /// without limit would accept callers the far end will never
     /// serve, and they would sit connected to nobody.
-    waiting: crossbeam_channel::Sender<Incoming>,
+    waiting: tokio::sync::mpsc::Sender<Incoming>,
 }
 
 /// Every listener the session daemon has registered.
@@ -89,10 +124,10 @@ impl Listeners {
         &self,
         address: Option<station::Id>,
         ports: Vec<port::Id>,
-        backlog: usize,
-    ) -> (Id, crossbeam_channel::Receiver<Incoming>) {
+        backlog: NonZeroUsize,
+    ) -> (Id, Calls) {
         let id = Id(self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-        let (waiting, calls) = crossbeam_channel::bounded(backlog);
+        let (waiting, calls) = tokio::sync::mpsc::channel(backlog.get());
         let mut table = self.registered.write().unwrap_or_else(|e| e.into_inner());
         table.insert(
             id,
@@ -102,7 +137,7 @@ impl Listeners {
                 waiting,
             },
         );
-        (id, calls)
+        (id, Calls(Arc::new(tokio::sync::Mutex::new(calls))))
     }
 
     /// Drop a listener.  Calls already taken are unaffected; calls
@@ -113,6 +148,7 @@ impl Listeners {
     }
 
     /// How many listeners are registered.
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         let table = self.registered.read().unwrap_or_else(|e| e.into_inner());
         table.len()
@@ -143,8 +179,8 @@ impl Listeners {
                 Ok(()) => return Ok(()),
                 // A full backlog is this listener refusing; another
                 // listener may still want it.
-                Err(crossbeam_channel::TrySendError::Full(returned))
-                | Err(crossbeam_channel::TrySendError::Disconnected(returned)) => {
+                Err(tokio::sync::mpsc::error::TrySendError::Full(returned))
+                | Err(tokio::sync::mpsc::error::TrySendError::Closed(returned)) => {
                     call = returned;
                 }
             }
@@ -173,6 +209,10 @@ mod tests {
         station::Id::try_from(call).unwrap()
     }
 
+    fn backlog(n: usize) -> NonZeroUsize {
+        NonZeroUsize::new(n).unwrap()
+    }
+
     fn call_to(dialled: &str, port: port::Id) -> Incoming {
         let (_attachment, session) = session::attach();
         Incoming {
@@ -186,7 +226,7 @@ mod tests {
     #[test]
     fn nobody_answers_a_call_to_a_callsign_no_one_registered() {
         let listeners = Listeners::new();
-        listeners.register(Some(id("NJ7P")), vec![], 4);
+        listeners.register(Some(id("NJ7P")), vec![], backlog(4));
         assert!(!listeners.answers(&id("W1AW"), port::num(1)));
         assert!(listeners.offer(call_to("W1AW", port::num(1))).is_err());
     }
@@ -194,25 +234,25 @@ mod tests {
     #[test]
     fn a_listener_answers_the_callsign_it_registered() {
         let listeners = Listeners::new();
-        let (_id, calls) = listeners.register(Some(id("NJ7P")), vec![], 4);
+        let (_id, calls) = listeners.register(Some(id("NJ7P")), vec![], backlog(4));
         assert!(listeners.answers(&id("NJ7P"), port::num(1)));
         assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
-        assert_eq!(calls.try_recv().map(|c| c.dialled), Ok(id("NJ7P")));
+        assert_eq!(calls.try_take().map(|c| c.dialled), Some(id("NJ7P")));
     }
 
     #[test]
     fn a_wildcard_listener_answers_whatever_is_dialled() {
         let listeners = Listeners::new();
-        let (_id, calls) = listeners.register(None, vec![], 4);
+        let (_id, calls) = listeners.register(None, vec![], backlog(4));
         assert!(listeners.answers(&id("W1AW"), port::num(4)));
         assert!(listeners.offer(call_to("W1AW", port::num(4))).is_ok());
-        assert_eq!(calls.try_recv().map(|c| c.dialled), Ok(id("W1AW")));
+        assert_eq!(calls.try_take().map(|c| c.dialled), Some(id("W1AW")));
     }
 
     #[test]
     fn a_listener_bound_to_a_port_ignores_the_others() {
         let listeners = Listeners::new();
-        listeners.register(Some(id("NJ7P")), vec![port::num(2)], 4);
+        listeners.register(Some(id("NJ7P")), vec![port::num(2)], backlog(4));
         assert!(listeners.answers(&id("NJ7P"), port::num(2)));
         assert!(!listeners.answers(&id("NJ7P"), port::num(1)));
     }
@@ -220,7 +260,7 @@ mod tests {
     #[test]
     fn a_full_backlog_refuses_rather_than_queueing_without_bound() {
         let listeners = Listeners::new();
-        let (_id, _calls) = listeners.register(Some(id("NJ7P")), vec![], 1);
+        let (_id, _calls) = listeners.register(Some(id("NJ7P")), vec![], backlog(1));
         assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
         // The one slot is taken and nobody has accepted it yet.
         assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_err());
@@ -229,7 +269,7 @@ mod tests {
     #[test]
     fn a_removed_listener_stops_answering() {
         let listeners = Listeners::new();
-        let (listener, _calls) = listeners.register(Some(id("NJ7P")), vec![], 4);
+        let (listener, _calls) = listeners.register(Some(id("NJ7P")), vec![], backlog(4));
         assert!(listeners.answers(&id("NJ7P"), port::num(1)));
         assert!(listeners.remove(listener));
         assert!(!listeners.answers(&id("NJ7P"), port::num(1)));

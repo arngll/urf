@@ -1161,9 +1161,11 @@ mod tests {
         let mut ports = BTreeMap::new();
         ports.insert(VHF, test_mac("vhf", port_tx));
         let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1);
-        let (_listener, _calls) = handle
-            .listeners()
-            .register(Some(test_id("NJ7P")), vec![], 4);
+        let (_listener, _calls) = handle.listeners().register(
+            Some(test_id("NJ7P")),
+            vec![],
+            std::num::NonZeroUsize::new(4).unwrap(),
+        );
 
         // First SABM: should create a link.
         let sabm1 = Frame::command_u(
@@ -1498,9 +1500,11 @@ mod tests {
     #[test]
     fn route_frame_ax25_for_us_creates_link() {
         let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-        let (_listener, _calls) = handle
-            .listeners()
-            .register(Some(test_id("NJ7P")), vec![], 4);
+        let (_listener, _calls) = handle.listeners().register(
+            Some(test_id("NJ7P")),
+            vec![],
+            std::num::NonZeroUsize::new(4).unwrap(),
+        );
 
         // SABM from N7LEM to NJ7P — should create a link.
         let sabm = Frame::command_u(
@@ -1638,9 +1642,11 @@ mod tests {
     #[test]
     fn a_caller_asking_for_v22_of_a_v20_only_station_is_refused_before_anyone_is_offered_it() {
         let (handle, mgmt_rx, port_rx) = test_handle_speaking_v20_to("NJ7P", "N7LEM");
-        let (_listener, calls) = handle
-            .listeners()
-            .register(Some(test_id("NJ7P")), vec![], 4);
+        let (_listener, calls) = handle.listeners().register(
+            Some(test_id("NJ7P")),
+            vec![],
+            std::num::NonZeroUsize::new(4).unwrap(),
+        );
 
         // The operator has said to speak v2.0 only to N7LEM.
         let sabme = Frame::command_u(
@@ -1667,7 +1673,7 @@ mod tests {
         assert_eq!(handle.link_count(), 0, "a refused call builds no link");
         assert!(mgmt_rx.try_recv().is_err(), "and asks for no link thread");
         assert!(
-            calls.try_recv().is_err(),
+            calls.try_take().is_none(),
             "the listener is not offered a call that has been refused"
         );
     }
@@ -1675,9 +1681,11 @@ mod tests {
     #[test]
     fn a_frame_for_a_link_that_does_not_exist_builds_nothing() {
         let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-        let (_listener, _calls) = handle
-            .listeners()
-            .register(Some(test_id("NJ7P")), vec![], 4);
+        let (_listener, _calls) = handle.listeners().register(
+            Some(test_id("NJ7P")),
+            vec![],
+            std::num::NonZeroUsize::new(4).unwrap(),
+        );
 
         // A DISC for a link that has already gone.  Answering it with a
         // whole state machine would leave a thread sitting in
@@ -1735,9 +1743,11 @@ mod tests {
         // alias RELAY. After marking H, path is complete and dst is us
         // — deliver without retransmitting.
         let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
-        let (_listener, _calls) = handle
-            .listeners()
-            .register(Some(test_id("NJ7P")), vec![], 4);
+        let (_listener, _calls) = handle.listeners().register(
+            Some(test_id("NJ7P")),
+            vec![],
+            std::num::NonZeroUsize::new(4).unwrap(),
+        );
 
         let frame = Frame::command_u(
             test_id("NJ7P"),

@@ -1464,6 +1464,20 @@ socket before it starts, so an address it cannot listen on stops the
 daemon rather than leaving it running with nobody able to reach it;
 the server ends with the runtime on shutdown.
 
+An `Accept` waits on its listener's queue of answered calls.  Its
+handler is not cancelled when the client gives the RPC up: hyper
+lets it run on, and the give-up reaches it as the end of the request
+stream (a reset, once the client has dropped its side).  The handler
+waits on both the queue and the request stream, and a give-up that
+arrives before a call returns without taking one, so the call stays
+queued for the next `Accept`, and `Status` reports it as pending.  A
+call that arrives in the same moment as the give-up is taken by the
+ending `Accept` and ends with it; that window is the time the reset
+takes to reach the engine.  The queue is a bounded tokio channel, its bound the
+listener's backlog (a `NonZeroUsize`: a request that says none gets
+the default), and the switch offers into it without waiting, so a
+full backlog is that listener refusing.
+
 ### PID Multiplexing and Head-of-Line Blocking
 
 AX.25 PID is per-frame, not per-link.  A single connected-mode link
