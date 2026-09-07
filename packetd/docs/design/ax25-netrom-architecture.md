@@ -2035,8 +2035,17 @@ ack or a read may have made progress).  Nothing further is taken
 from the session meanwhile -- the goodbye was the last thing it had
 to say -- and the wait is bounded by the retry machinery: a peer
 that never acknowledges ends the link as a timeout, which is what
-LinBPQ does by waiting for the window to drain.  The NET/ROM
-circuit's own disconnect is not yet held this way (ukza-7fy.11).
+LinBPQ does by waiting for the window to drain.
+
+A NET/ROM circuit's disconnect waits the same way, one layer up.
+`Circuit::disconnect` with anything owed (`owed_to_the_far_end`: the
+outbox plus the frames the far end has not acknowledged) stays in
+`Connected { goodbye: true }` rather than sending DISCONNECT
+REQUEST, and `pump` sends it when the last acknowledgment arrives.
+The goodbye is part of the state, not a flag beside it, so it cannot
+outlive the connection, and `send` after it is refused.  T1 and N2
+bound this wait too.  ROSE clears abruptly, which is X.25's own
+semantics for an SVC; whether it should wait is ukza-5nd.6.
 
 **Management thread** (`run_management`): handles `NewLink` (spawn
 link thread in named OS thread), `LinkDown` (remove from table,

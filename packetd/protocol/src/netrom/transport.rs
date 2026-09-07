@@ -249,7 +249,13 @@ enum State {
     AwaitingAccept {
         proposed: Window,
     },
-    Connected,
+    Connected {
+        /// Set when the session has said it is done and the far end
+        /// has not yet taken everything the session wrote.  The
+        /// disconnect request waits for it, since the far end would
+        /// never see what it had not acknowledged.
+        goodbye: bool,
+    },
     /// Our disconnect request is out.
     AwaitingDisconnectAck,
     Closed,
@@ -385,7 +391,7 @@ impl Circuit {
     }
 
     pub fn is_connected(&self) -> bool {
-        self.state == State::Connected
+        matches!(self.state, State::Connected { .. })
     }
 
     /// Gone: a `Closed` indication was given.
@@ -426,7 +432,7 @@ impl Circuit {
             return effects;
         };
         self.window = proposed;
-        self.state = State::Connected;
+        self.state = State::Connected { goodbye: false };
         self.send_ack_of_request(&mut effects);
         effects
     }
@@ -455,7 +461,9 @@ impl Circuit {
     /// allows, the rest queued.
     pub fn send(&mut self, now: Instant, data: Bytes) -> Effects {
         let mut effects = Effects::default();
-        if self.state != State::Connected || data.is_empty() {
+        // Nothing after the session's goodbye: that was the last
+        // thing it had to say.
+        if !matches!(self.state, State::Connected { goodbye: false }) || data.is_empty() {
             return effects;
         }
         let paclen = self.params.paclen.max(1);
@@ -477,7 +485,7 @@ impl Circuit {
             return effects;
         }
         self.choked = !has_room;
-        if self.state == State::Connected {
+        if self.is_connected() {
             self.send_ack(&mut effects, false);
         }
         effects
@@ -487,13 +495,10 @@ impl Circuit {
     pub fn disconnect(&mut self) -> Effects {
         let mut effects = Effects::default();
         match self.state {
-            State::Connected => {
-                self.state = State::AwaitingDisconnectAck;
-                self.retries = 0;
-                self.stop_t2(&mut effects);
-                self.send_disconnect_request(&mut effects);
-                self.restart_t1(&mut effects, self.rto());
+            State::Connected { .. } if self.owed_to_the_far_end() > 0 => {
+                self.state = State::Connected { goodbye: true };
             }
+            State::Connected { .. } => self.ask_to_disconnect(&mut effects),
             State::AwaitingAck => self.close(&mut effects, Closed::Local),
             State::AwaitingAccept { .. } => return self.refuse(),
             State::AwaitingDisconnectAck | State::Closed => {}
@@ -519,15 +524,15 @@ impl Circuit {
                     .and_then(|ack| Window::new(ack.window))
                     .map_or(self.params.window, |w| w.min(self.params.window));
                 self.window = window;
-                self.state = State::Connected;
+                self.state = State::Connected { goodbye: false };
                 self.request = None;
                 effects.tell(Indication::Connected { window });
             }
-            (State::Connected, Opcode::ConnectRequest) => {
+            (State::Connected { .. }, Opcode::ConnectRequest) => {
                 // Our acknowledgment was lost: the same answer again.
                 self.send_ack_of_request(&mut effects);
             }
-            (State::Connected, Opcode::Information) => {
+            (State::Connected { .. }, Opcode::Information) => {
                 // Its data first, so what its acknowledgment makes us
                 // send acknowledges it in turn.
                 self.on_data(&mut effects, header.tx_seq(), header.more_follows(), info);
@@ -539,7 +544,7 @@ impl Circuit {
                     header.choke(),
                 );
             }
-            (State::Connected, Opcode::InformationAck) => {
+            (State::Connected { .. }, Opcode::InformationAck) => {
                 self.on_ack(
                     now,
                     &mut effects,
@@ -549,7 +554,9 @@ impl Circuit {
                 );
             }
             (
-                State::Connected | State::AwaitingAccept { .. } | State::AwaitingDisconnectAck,
+                State::Connected { .. }
+                | State::AwaitingAccept { .. }
+                | State::AwaitingDisconnectAck,
                 Opcode::DisconnectRequest,
             ) => {
                 let by_us = self.state == State::AwaitingDisconnectAck;
@@ -585,7 +592,7 @@ impl Circuit {
                 }
                 self.start_t1(&mut effects);
             }
-            State::Connected => {
+            State::Connected { .. } => {
                 self.retries += 1;
                 // A choke that was never withdrawn is not waited on
                 // for ever.
@@ -613,13 +620,34 @@ impl Circuit {
     pub fn t2_expired(&mut self) -> Effects {
         let mut effects = Effects::default();
         self.t2_running = false;
-        if self.state == State::Connected {
+        if self.is_connected() {
             self.send_ack(&mut effects, false);
         }
         effects
     }
 
     // --- sending ---
+
+    /// Pieces the session wrote that the far end has not taken: those
+    /// still waiting for the window, and those in it that the far end
+    /// has not acknowledged.
+    ///
+    /// A disconnect request would leave both behind, so a session's
+    /// disconnect waits for this to reach zero.  T1 and N2 bound the
+    /// wait: a far end that never acknowledges closes the circuit as
+    /// a timeout instead.
+    fn owed_to_the_far_end(&self) -> usize {
+        self.outbox.len() + usize::from(self.outstanding())
+    }
+
+    /// Ask the far end to bring the circuit down.
+    fn ask_to_disconnect(&mut self, effects: &mut Effects) {
+        self.state = State::AwaitingDisconnectAck;
+        self.retries = 0;
+        self.stop_t2(effects);
+        self.send_disconnect_request(effects);
+        self.restart_t1(effects, self.rto());
+    }
 
     /// Send what the window and the far end's choke allow.
     fn pump(&mut self, now: Instant, effects: &mut Effects) {
@@ -642,6 +670,10 @@ impl Circuit {
         }
         if was_idle && !self.hold.is_empty() {
             self.restart_t1(effects, self.rto());
+        }
+        // The last acknowledgment the session's goodbye was waiting on.
+        if self.state == (State::Connected { goodbye: true }) && self.owed_to_the_far_end() == 0 {
+            self.ask_to_disconnect(effects);
         }
     }
 
@@ -1604,6 +1636,72 @@ mod tests {
     }
 
     // --- disconnecting ---
+
+    #[test]
+    fn a_disconnect_waits_for_what_the_session_wrote_to_be_acknowledged() {
+        let mut c = connected(params());
+
+        // The session says a greeting and is done with the circuit.
+        let effects = c.send(t0(), Bytes::from_static(b"greeting"));
+        assert_eq!(
+            sent(&effects),
+            vec![(0, 0, Opcode::Information, &b"greeting"[..])]
+        );
+        let effects = c.disconnect();
+        assert_eq!(
+            sent(&effects),
+            vec![],
+            "the far end has not said it has the greeting"
+        );
+        assert!(c.is_connected());
+        assert_eq!(c.outstanding(), 1);
+
+        // The far end acknowledges it: the disconnect request goes now.
+        let effects = c.on_frame(t0(), &iack(1), Bytes::new());
+        assert_eq!(
+            sent(&effects),
+            vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]
+        );
+        assert!(!c.is_connected());
+    }
+
+    #[test]
+    fn a_disconnect_waits_for_what_the_far_end_choked() {
+        let mut c = connected(params());
+
+        // The far end chokes us, so nothing the session writes goes.
+        let choke = iack(0).with_flags(false, false, true);
+        let _ = c.on_frame(t0(), &choke, Bytes::new());
+        let effects = c.send(t0(), Bytes::from_static(b"greeting"));
+        assert_eq!(sent(&effects), vec![], "the far end is choked");
+        let effects = c.disconnect();
+        assert_eq!(sent(&effects), vec![]);
+        assert_eq!(c.queued(), 1, "the greeting is still waiting");
+
+        // The choke lifts: the greeting goes, and the disconnect
+        // request waits for its acknowledgment.
+        let effects = c.on_frame(t0(), &iack(0), Bytes::new());
+        assert_eq!(
+            sent(&effects),
+            vec![(0, 0, Opcode::Information, &b"greeting"[..])]
+        );
+        let effects = c.on_frame(t0(), &iack(1), Bytes::new());
+        assert_eq!(
+            sent(&effects),
+            vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]
+        );
+    }
+
+    #[test]
+    fn nothing_the_session_writes_after_its_goodbye_is_taken() {
+        let mut c = connected(params());
+        let _ = c.send(t0(), Bytes::from_static(b"greeting"));
+        let _ = c.disconnect();
+
+        let effects = c.send(t0(), Bytes::from_static(b"too late"));
+        assert_eq!(sent(&effects), vec![]);
+        assert_eq!(c.queued(), 0, "the goodbye was the last thing it said");
+    }
 
     #[test]
     fn disconnect_asks_and_the_ack_closes_and_t1_asks_again() {
