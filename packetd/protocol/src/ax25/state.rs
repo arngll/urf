@@ -1673,6 +1673,127 @@ mod tests {
         )
     }
 
+    // --- T2, the acknowledgment the session's reading owes the peer ---
+
+    fn rr_response(ctx: &LinkContext, nr: u8) -> Frame {
+        Frame::response_s(
+            ctx.remote_id,
+            ctx.local_id,
+            SupervisoryKind::Rr,
+            Seq::new(nr, Modulus::Mod8).unwrap(),
+            Final::NotFinal,
+        )
+    }
+
+    fn t2_restart(ctx: &LinkContext) -> Timers {
+        Timers::One(TimerControl::Restart(TimerId::T2, ctx.params.resp_delay))
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.29: nothing starts T2"]
+    fn a_frame_taken_by_the_session_starts_t2_and_one_in_the_window_does_not() {
+        let ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+
+        // In the window is not delivered, and N(R) does not cover it.
+        let effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 0, b"a"));
+        assert_eq!(effects.timers, Timers::None);
+        assert!(!conn.ack_pending);
+
+        // Taken is delivered: the peer is owed N(R) 1, and T2 says when.
+        let (_pid, _data, effects) = conn.take_rx_data(&ctx, &mut w).expect("the frame");
+        assert_eq!(effects.timers, t2_restart(&ctx));
+        assert!(conn.ack_pending);
+    }
+
+    #[test]
+    fn t2_acknowledges_what_the_session_has_taken() {
+        let ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+        conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 0, b"a"));
+        conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(1, 0, b"b"));
+        conn.take_rx_data(&ctx, &mut w).expect("a");
+        conn.take_rx_data(&ctx, &mut w).expect("b");
+
+        let effects = conn.on_t2_expired(&ctx, &mut w);
+        assert_eq!(effects.transmit, Transmit::Ready);
+        assert_eq!(conn.take_frames(&mut w), vec![rr_response(&ctx, 2)]);
+        assert!(!conn.ack_pending);
+
+        // Nothing more is owed, so T2 again says nothing.
+        let effects = conn.on_t2_expired(&ctx, &mut w);
+        assert_eq!(effects, Effects::EMPTY);
+        assert_eq!(conn.take_frames(&mut w), vec![]);
+    }
+
+    #[test]
+    fn an_i_frame_out_satisfies_the_acknowledgment_t2_was_waiting_to_send() {
+        let ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+        conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 0, b"a"));
+        conn.take_rx_data(&ctx, &mut w).expect("a");
+        assert!(conn.ack_pending);
+
+        conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"x"),
+        )
+        .expect("room to send");
+        assert!(
+            !conn.ack_pending,
+            "the I-frame's N(R) is the acknowledgment"
+        );
+        let frames = conn.take_frames(&mut w);
+        assert_eq!(frames.len(), 1);
+        assert!(matches!(frames[0].control, ControlField::I { nr, .. } if nr.value() == 1));
+        assert_eq!(conn.on_t2_expired(&ctx, &mut w), Effects::EMPTY);
+    }
+
+    #[test]
+    #[ignore = "ukza-7fy.9.29: nothing starts T2"]
+    fn the_rr_that_clears_busy_acknowledges_only_what_it_names() {
+        let ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+        // The window (4) fills, and the next frame is refused: RNR
+        // with N(R) 0, since nothing has been delivered.  RNR names
+        // N(R), so nothing is pending.
+        for n in 0..4u8 {
+            conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(n, 0, b"x"));
+        }
+        conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(4, 0, b"x"));
+        assert_eq!(
+            conn.take_frames(&mut w),
+            vec![Frame::response_s(
+                ctx.remote_id,
+                ctx.local_id,
+                SupervisoryKind::Rnr,
+                Seq::new(0, Modulus::Mod8).unwrap(),
+                Final::NotFinal,
+            )]
+        );
+        assert!(!conn.ack_pending);
+
+        // The first take clears busy and says so at once, with N(R) 1:
+        // that acknowledges the one frame delivered, and no more is
+        // pending than that.
+        let (_pid, _data, effects) = conn.take_rx_data(&ctx, &mut w).expect("first");
+        assert_eq!(effects.transmit, Transmit::Ready);
+        assert_eq!(effects.timers, t2_restart(&ctx));
+        assert_eq!(conn.take_frames(&mut w), vec![rr_response(&ctx, 1)]);
+        assert!(!conn.ack_pending);
+
+        // The other three are delivered, and T2 acknowledges them.
+        for _ in 0..3 {
+            let (_pid, _data, effects) = conn.take_rx_data(&ctx, &mut w).expect("more");
+            assert_eq!(effects.timers, t2_restart(&ctx));
+            assert!(conn.ack_pending);
+        }
+        conn.on_t2_expired(&ctx, &mut w);
+        assert_eq!(conn.take_frames(&mut w), vec![rr_response(&ctx, 4)]);
+    }
+
     // --- WindowSize ---
 
     #[test]
