@@ -20,7 +20,7 @@
 //! Design: usrv's `docs/design/session-interface.md`, and
 //! [ax25-netrom-architecture](/docs/design/ax25-netrom-architecture.md).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::{Arc, RwLock};
 
@@ -85,18 +85,89 @@ impl Calls {
     }
 }
 
+/// The address a listener answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Address {
+    /// One callsign.
+    Station(station::Id),
+    /// Whatever is dialled: how a station that serves everything says
+    /// so once instead of enumerating.
+    Any,
+}
+
+impl Address {
+    fn answers(&self, dialled: &station::Id) -> bool {
+        match self {
+            Self::Station(own) => own == dialled,
+            Self::Any => true,
+        }
+    }
+
+    /// The station named, if one is.
+    pub(crate) fn station(&self) -> Option<&station::Id> {
+        match self {
+            Self::Station(id) => Some(id),
+            Self::Any => None,
+        }
+    }
+}
+
+/// The ports a listener answers on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Ports {
+    /// Every port the engine has.
+    Every,
+    /// Only these.
+    Only(BTreeSet<port::Id>),
+}
+
+impl Ports {
+    /// `Only` the ports named, or `Every` when none are.
+    pub(crate) fn named(ports: impl IntoIterator<Item = port::Id>) -> Self {
+        let set: BTreeSet<port::Id> = ports.into_iter().collect();
+        if set.is_empty() {
+            Self::Every
+        } else {
+            Self::Only(set)
+        }
+    }
+
+    fn answer_on(&self, port: port::Id) -> bool {
+        match self {
+            Self::Every => true,
+            Self::Only(set) => set.contains(&port),
+        }
+    }
+
+    /// The ports named, in order; none for `Every`.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = port::Id> + '_ {
+        match self {
+            Self::Every => None,
+            Self::Only(set) => Some(set.iter().copied()),
+        }
+        .into_iter()
+        .flatten()
+    }
+}
+
 /// What a listener answers, and where its calls queue up.
 struct Registered {
-    /// The callsign it answers.  `None` answers whatever is dialled,
-    /// which is how a station that serves everything says so once
-    /// instead of enumerating.
-    address: Option<station::Id>,
-    /// The ports it answers on.  Empty answers on all of them.
-    ports: Vec<port::Id>,
-    /// Calls waiting to be taken.  Bounded: a backlog that grew
-    /// without limit would accept callers the far end will never
-    /// serve, and they would sit connected to nobody.
+    address: Address,
+    ports: Ports,
+    /// How many calls may wait.  Bounded: a backlog that grew without
+    /// limit would accept callers the far end will never serve, and
+    /// they would sit connected to nobody.
+    backlog: NonZeroUsize,
+    /// Calls waiting to be taken.
     waiting: tokio::sync::mpsc::Sender<Incoming>,
+}
+
+/// A listener as `Status` reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Description {
+    pub(crate) address: Address,
+    pub(crate) ports: Ports,
+    pub(crate) backlog: NonZeroUsize,
 }
 
 /// Every listener the session daemon has registered.
@@ -117,13 +188,10 @@ impl Listeners {
 
     /// Register a listener, returning its id and the queue its calls
     /// arrive on.
-    ///
-    /// `address` of `None` answers whatever is dialled; `ports` empty
-    /// answers on every port.
     pub(crate) fn register(
         &self,
-        address: Option<station::Id>,
-        ports: Vec<port::Id>,
+        address: Address,
+        ports: Ports,
         backlog: NonZeroUsize,
     ) -> (Id, Calls) {
         let id = Id(self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
@@ -134,10 +202,21 @@ impl Listeners {
             Registered {
                 address,
                 ports,
+                backlog,
                 waiting,
             },
         );
         (id, Calls(Arc::new(tokio::sync::Mutex::new(calls))))
+    }
+
+    /// What a listener answers, for `Status`; `None` once it is gone.
+    pub(crate) fn describe(&self, id: Id) -> Option<Description> {
+        let table = self.registered.read().unwrap_or_else(|e| e.into_inner());
+        table.get(&id).map(|l| Description {
+            address: l.address,
+            ports: l.ports.clone(),
+            backlog: l.backlog,
+        })
     }
 
     /// Drop a listener.  Calls already taken are unaffected; calls
@@ -165,16 +244,22 @@ impl Listeners {
 
     /// Hand a connected call to whoever is listening for it.
     ///
-    /// Returns the call back when nobody is listening or the listener
-    /// that would take it has a full backlog, so the caller can refuse
-    /// it rather than leave the peer connected to nothing.
+    /// The most specific listener is asked first: one that names the
+    /// address before one that answers anything, and one that names
+    /// the port before one on every port, so a wildcard never shadows
+    /// a service registered for one callsign.  Returns the call back
+    /// when nobody is listening or every listener that would take it
+    /// has a full backlog, so the caller can refuse it rather than
+    /// leave the peer connected to nothing.
     pub(crate) fn offer(&self, call: Incoming) -> Result<(), Incoming> {
         let table = self.registered.read().unwrap_or_else(|e| e.into_inner());
+        let mut answering: Vec<&Registered> = table
+            .values()
+            .filter(|l| l.matches(&call.key.1, call.port))
+            .collect();
+        answering.sort_by_key(|l| std::cmp::Reverse(l.specificity()));
         let mut call = call;
-        for listener in table.values() {
-            if !listener.matches(&call.key.1, call.port) {
-                continue;
-            }
+        for listener in answering {
             match listener.waiting.try_send(call) {
                 Ok(()) => return Ok(()),
                 // A full backlog is this listener refusing; another
@@ -191,12 +276,21 @@ impl Listeners {
 
 impl Registered {
     fn matches(&self, dialled: &station::Id, port: port::Id) -> bool {
-        let address_matches = match self.address {
-            Some(ref own) => own == dialled,
-            None => true,
+        self.address.answers(dialled) && self.ports.answer_on(port)
+    }
+
+    /// How much this listener says: a named address counts for more
+    /// than named ports, and either for more than neither.
+    fn specificity(&self) -> u8 {
+        let address = match self.address {
+            Address::Station(_) => 2,
+            Address::Any => 0,
         };
-        let port_matches = self.ports.is_empty() || self.ports.contains(&port);
-        address_matches && port_matches
+        let ports = match self.ports {
+            Ports::Only(_) => 1,
+            Ports::Every => 0,
+        };
+        address + ports
     }
 }
 
@@ -225,7 +319,7 @@ mod tests {
     #[test]
     fn nobody_answers_a_call_to_a_callsign_no_one_registered() {
         let listeners = Listeners::new();
-        listeners.register(Some(id("NJ7P")), vec![], backlog(4));
+        listeners.register(Address::Station(id("NJ7P")), Ports::Every, backlog(4));
         assert!(!listeners.answers(&id("W1AW"), port::num(1)));
         assert!(listeners.offer(call_to("W1AW", port::num(1))).is_err());
     }
@@ -233,7 +327,8 @@ mod tests {
     #[test]
     fn a_listener_answers_the_callsign_it_registered() {
         let listeners = Listeners::new();
-        let (_id, calls) = listeners.register(Some(id("NJ7P")), vec![], backlog(4));
+        let (_id, calls) =
+            listeners.register(Address::Station(id("NJ7P")), Ports::Every, backlog(4));
         assert!(listeners.answers(&id("NJ7P"), port::num(1)));
         assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
         assert_eq!(calls.try_take().map(|c| c.key.1), Some(id("NJ7P")));
@@ -242,7 +337,7 @@ mod tests {
     #[test]
     fn a_wildcard_listener_answers_whatever_is_dialled() {
         let listeners = Listeners::new();
-        let (_id, calls) = listeners.register(None, vec![], backlog(4));
+        let (_id, calls) = listeners.register(Address::Any, Ports::Every, backlog(4));
         assert!(listeners.answers(&id("W1AW"), port::num(4)));
         assert!(listeners.offer(call_to("W1AW", port::num(4))).is_ok());
         assert_eq!(calls.try_take().map(|c| c.key.1), Some(id("W1AW")));
@@ -251,15 +346,65 @@ mod tests {
     #[test]
     fn a_listener_bound_to_a_port_ignores_the_others() {
         let listeners = Listeners::new();
-        listeners.register(Some(id("NJ7P")), vec![port::num(2)], backlog(4));
+        listeners.register(
+            Address::Station(id("NJ7P")),
+            Ports::named([port::num(2)]),
+            backlog(4),
+        );
         assert!(listeners.answers(&id("NJ7P"), port::num(2)));
         assert!(!listeners.answers(&id("NJ7P"), port::num(1)));
     }
 
     #[test]
+    fn a_listener_that_names_the_address_is_offered_the_call_before_one_that_answers_anything() {
+        let listeners = Listeners::new();
+        let (_any, any) = listeners.register(Address::Any, Ports::Every, backlog(4));
+        let (_own, own) =
+            listeners.register(Address::Station(id("NJ7P")), Ports::Every, backlog(4));
+        assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
+        assert_eq!(own.try_take().map(|c| c.key.1), Some(id("NJ7P")));
+        assert!(
+            any.try_take().is_none(),
+            "the wildcard registered first does not shadow it"
+        );
+        // What nobody names goes to the wildcard.
+        assert!(listeners.offer(call_to("W1AW", port::num(1))).is_ok());
+        assert_eq!(any.try_take().map(|c| c.key.1), Some(id("W1AW")));
+    }
+
+    #[test]
+    fn a_listener_that_names_the_port_is_offered_the_call_before_one_on_every_port() {
+        let listeners = Listeners::new();
+        let (_every, every) =
+            listeners.register(Address::Station(id("NJ7P")), Ports::Every, backlog(4));
+        let (_only, only) = listeners.register(
+            Address::Station(id("NJ7P")),
+            Ports::named([port::num(2)]),
+            backlog(4),
+        );
+        assert!(listeners.offer(call_to("NJ7P", port::num(2))).is_ok());
+        assert_eq!(only.try_take().map(|c| c.port), Some(port::num(2)));
+        assert!(every.try_take().is_none());
+        assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
+        assert_eq!(every.try_take().map(|c| c.port), Some(port::num(1)));
+    }
+
+    #[test]
+    fn no_ports_named_is_every_port() {
+        assert_eq!(Ports::named([]), Ports::Every);
+        assert_eq!(
+            Ports::named([port::num(2), port::num(1)])
+                .iter()
+                .collect::<Vec<_>>(),
+            vec![port::num(1), port::num(2)]
+        );
+    }
+
+    #[test]
     fn a_full_backlog_refuses_rather_than_queueing_without_bound() {
         let listeners = Listeners::new();
-        let (_id, _calls) = listeners.register(Some(id("NJ7P")), vec![], backlog(1));
+        let (_id, _calls) =
+            listeners.register(Address::Station(id("NJ7P")), Ports::Every, backlog(1));
         assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
         // The one slot is taken and nobody has accepted it yet.
         assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_err());
@@ -268,7 +413,8 @@ mod tests {
     #[test]
     fn a_removed_listener_stops_answering() {
         let listeners = Listeners::new();
-        let (listener, _calls) = listeners.register(Some(id("NJ7P")), vec![], backlog(4));
+        let (listener, _calls) =
+            listeners.register(Address::Station(id("NJ7P")), Ports::Every, backlog(4));
         assert!(listeners.answers(&id("NJ7P"), port::num(1)));
         assert!(listeners.remove(listener));
         assert!(!listeners.answers(&id("NJ7P"), port::num(1)));

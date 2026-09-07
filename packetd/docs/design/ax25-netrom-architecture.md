@@ -1434,9 +1434,15 @@ port (see `config`), not by name strings.  Names are for logs and
   (each port's callsign and digipeat aliases) and the port that owns
   it; what decides a frame is for us, and what `identity` proves.
 - `listeners: Listeners` — the table the session server registers
-  into (`listener`).  Consulted before a call is answered: a call to
-  an address nobody listens for is refused, not connected to a node
-  with nothing to say.
+  into (`listener`), and the one place a listener's address, ports
+  and backlog live; the server keeps only which connection owns
+  which id.  A listener answers an `Address` (`Station` or `Any`) on
+  `Ports` (`Only` a set, or `Every`), with a `NonZeroUsize` backlog.
+  Consulted before a call is answered: a call to an address nobody
+  listens for is refused, not connected to a node with nothing to
+  say.  A call is offered most-specific-first, a named address before
+  `Any` and named ports before `Every`, so a wildcard never shadows
+  a service registered for one callsign.
 - `mgmt: Sender<Command>` — private; callers use typed methods.
 
 **Typed methods** (callers never construct `Command` variants):

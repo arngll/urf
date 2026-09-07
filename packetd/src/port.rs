@@ -698,8 +698,8 @@ mod tests {
         let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
         // The node answers only calls a listener registered for.
         let (_listener, _calls) = switch.listeners().register(
-            Some(test_id("VK3XX-1")),
-            vec![],
+            crate::listener::Address::Station(test_id("VK3XX-1")),
+            crate::listener::Ports::Every,
             std::num::NonZeroUsize::new(4).unwrap(),
         );
 

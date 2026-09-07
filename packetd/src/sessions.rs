@@ -76,7 +76,7 @@ use protocol::Callsign;
 use protocol::ax25::Pid;
 use protocol::station::{self, Ssid};
 
-use crate::listener;
+use crate::listener::{self, Address, Ports};
 use crate::port;
 use crate::session::{self, Received};
 use crate::switch;
@@ -95,7 +95,7 @@ type CircuitStream = Pin<Box<dyn Stream<Item = Result<FromEngine, Status>> + Sen
 /// A circuit that is up, as `Status` reports it.
 #[derive(Clone)]
 struct Live {
-    protocol: i32,
+    protocol: usession::Protocol,
     remote: station::Id,
     local: station::Id,
     port: port::Id,
@@ -235,9 +235,6 @@ pub(crate) struct Inner {
 
 struct ListenerEntry {
     id: listener::Id,
-    address: Option<station::Id>,
-    ports: Vec<port::Id>,
-    backlog: NonZeroUsize,
     calls: listener::Calls,
 }
 
@@ -498,17 +495,16 @@ impl Sessions for Service {
 
         let (address, ports) = match what {
             usession::listen_request::Listen::Ax25(ax25) => {
-                let address = ax25
-                    .station
-                    .as_ref()
-                    .map(|s| station_of(s, "station"))
-                    .transpose()?;
+                let address = match ax25.station.as_ref() {
+                    Some(s) => Address::Station(station_of(s, "station")?),
+                    None => Address::Any,
+                };
                 let ports = ax25
                     .ports
                     .iter()
                     .map(|&p| port_number(p))
                     .collect::<Result<Vec<_>, _>>()?;
-                (address, ports)
+                (address, Ports::named(ports))
             }
             other => {
                 return Err(Status::unimplemented(format!(
@@ -518,25 +514,14 @@ impl Sessions for Service {
             }
         };
 
-        let (id, calls) = self
-            .switch
-            .listeners()
-            .register(address, ports.clone(), backlog);
+        let (id, calls) = self.switch.listeners().register(address, ports, backlog);
         let key = id.0;
-        self.lock_listeners().insert(
-            (connection, key),
-            ListenerEntry {
-                id,
-                address,
-                ports,
-                backlog,
-                calls,
-            },
-        );
+        self.lock_listeners()
+            .insert((connection, key), ListenerEntry { id, calls });
         info!(
             connection = connection.0,
             listener = key,
-            address = ?address.map(|a| a.to_string()),
+            address = ?address,
             "listening"
         );
         Ok(Response::new(ListenReply { listener: key }))
@@ -645,7 +630,7 @@ impl Sessions for Service {
         };
 
         let live = Live {
-            protocol: usession::Protocol::Ax25 as i32,
+            protocol: usession::Protocol::Ax25,
             remote: call.key.0,
             local: call.key.1,
             port: call.port,
@@ -771,7 +756,7 @@ impl Sessions for Service {
             })),
         };
         let live = Live {
-            protocol: usession::Protocol::Ax25 as i32,
+            protocol: usession::Protocol::Ax25,
             remote: dst,
             local: src,
             port: port_id,
@@ -801,16 +786,20 @@ impl Sessions for Service {
     }
 
     async fn status(&self, _: Request<StatusRequest>) -> Result<Response<StatusReply>, Status> {
+        let table = self.switch.listeners();
         let listeners = self
             .lock_listeners()
             .values()
-            .map(|e| ListenerStatus {
-                listener: e.id.0,
-                protocol: usession::Protocol::Ax25 as i32,
-                address: e.address.as_ref().map(wire_address),
-                ports: e.ports.iter().map(|p| u32::from(p.get())).collect(),
-                backlog: e.backlog.get() as u32,
-                pending: e.calls.waiting() as u32,
+            .filter_map(|e| {
+                let described = table.describe(e.id)?;
+                Some(ListenerStatus {
+                    listener: e.id.0,
+                    protocol: usession::Protocol::Ax25 as i32,
+                    address: described.address.station().map(wire_address),
+                    ports: described.ports.iter().map(|p| u32::from(p.get())).collect(),
+                    backlog: described.backlog.get() as u32,
+                    pending: e.calls.waiting() as u32,
+                })
             })
             .collect();
         let circuits = self
@@ -818,7 +807,7 @@ impl Sessions for Service {
             .iter()
             .map(|(id, live)| CircuitStatus {
                 circuit_id: *id,
-                protocol: live.protocol,
+                protocol: live.protocol as i32,
                 remote: Some(wire_address(&live.remote)),
                 local: Some(wire_address(&live.local)),
                 port: Some(u32::from(live.port.get())),
