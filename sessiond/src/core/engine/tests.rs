@@ -847,6 +847,8 @@ async fn the_routing_tables_are_read_from_the_engine() {
             quality: 192,
             obsolescence: 6,
             port: 1,
+            hops: None,
+            rtt_ms: None,
         }],
         neighbours: vec![usession::Neighbour {
             station: Some(wire("VK2DOT", 2)),
@@ -865,7 +867,7 @@ async fn the_routing_tables_are_read_from_the_engine() {
                 alias: Some(netrom::Alias::parse("MELB").expect("an alias")),
                 neighbour: id("VK2DOT-2"),
                 quality: netrom::routing::Quality::new(192).expect("a quality"),
-                obsolescence: 6,
+                word: netrom::routing::Word::Netrom { obsolescence: 6 },
                 port: port::Num::new(1).expect("port 1"),
             }],
             neighbours: vec![netrom::routing::Neighbour {

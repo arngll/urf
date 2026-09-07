@@ -70,6 +70,8 @@ pub enum Error {
     Quality(u32),
     #[error("obsolescence count {0} is out of range (0-255)")]
     Obsolescence(u32),
+    #[error("hop count {0} is out of range (0-255)")]
+    Hops(u32),
     #[error("\"{address}\" is not an X.121 address: {source}")]
     NotAnX121 { address: String, source: rose::Error },
     #[error("\"{address}\" is not a HAM-64 address: {source}")]
@@ -260,13 +262,24 @@ impl TryFrom<&Destination> for routing::Destination {
             ),
             None => None,
         };
+        let word = match (dest.hops, dest.rtt_ms) {
+            (None, None) => routing::Word::Netrom {
+                obsolescence: u8::try_from(dest.obsolescence)
+                    .map_err(|_| Error::Obsolescence(dest.obsolescence))?,
+            },
+            (Some(hops), Some(ms)) => routing::Word::Inp3 {
+                hops: u8::try_from(hops).map_err(|_| Error::Hops(hops))?,
+                rtt: std::time::Duration::from_millis(u64::from(ms)),
+            },
+            (Some(_), None) => return Err(Error::Absent("round trip time")),
+            (None, Some(_)) => return Err(Error::Absent("hops")),
+        };
         Ok(Self {
             station: dest.station.as_ref().ok_or(Error::Absent("destination"))?.try_into()?,
             alias,
             neighbour: dest.neighbour.as_ref().ok_or(Error::Absent("neighbour"))?.try_into()?,
             quality: quality(dest.quality)?,
-            obsolescence: u8::try_from(dest.obsolescence)
-                .map_err(|_| Error::Obsolescence(dest.obsolescence))?,
+            word,
             port: port_named(dest.port)?,
         })
     }
@@ -674,6 +687,18 @@ mod tests {
                     quality: 192,
                     obsolescence: 6,
                     port: 1,
+                    hops: None,
+                    rtt_ms: None,
+                },
+                usession::Destination {
+                    station: Some(station("VK4QQQ", 0)),
+                    alias: Some(usession::Alias { alias: String::new() }),
+                    neighbour: Some(station("VK2DOT", 2)),
+                    quality: 250,
+                    obsolescence: 0,
+                    port: 1,
+                    hops: Some(2),
+                    rtt_ms: Some(1230),
                 },
                 usession::Destination {
                     station: Some(station("VK2ABC", 0)),
@@ -682,6 +707,8 @@ mod tests {
                     quality: 0,
                     obsolescence: 6,
                     port: 1,
+                    hops: None,
+                    rtt_ms: None,
                 },
             ],
             neighbours: vec![
@@ -697,14 +724,27 @@ mod tests {
         assert_eq!(
             tables(&reply),
             routing::Tables {
-                destinations: vec![routing::Destination {
-                    station: id("VK3XYZ"),
-                    alias: Some(netrom::Alias::parse("MELB").unwrap()),
-                    neighbour: id("VK2DOT-2"),
-                    quality: routing::Quality::new(192).unwrap(),
-                    obsolescence: 6,
-                    port: port(1),
-                }],
+                destinations: vec![
+                    routing::Destination {
+                        station: id("VK3XYZ"),
+                        alias: Some(netrom::Alias::parse("MELB").unwrap()),
+                        neighbour: id("VK2DOT-2"),
+                        quality: routing::Quality::new(192).unwrap(),
+                        word: routing::Word::Netrom { obsolescence: 6 },
+                        port: port(1),
+                    },
+                    routing::Destination {
+                        station: id("VK4QQQ"),
+                        alias: None,
+                        neighbour: id("VK2DOT-2"),
+                        quality: routing::Quality::new(250).unwrap(),
+                        word: routing::Word::Inp3 {
+                            hops: 2,
+                            rtt: std::time::Duration::from_millis(1230),
+                        },
+                        port: port(1),
+                    },
+                ],
                 neighbours: vec![routing::Neighbour {
                     station: id("VK2DOT-2"),
                     port: port(1),
@@ -712,6 +752,32 @@ mod tests {
                     locked: true,
                 }],
             }
+        );
+    }
+
+    #[test]
+    fn an_inp3_route_says_both_its_hops_and_its_time_or_is_not_one() {
+        let route = |hops: Option<u32>, rtt_ms: Option<u32>| usession::Destination {
+            station: Some(station("VK4QQQ", 0)),
+            alias: None,
+            neighbour: Some(station("VK2DOT", 2)),
+            quality: 250,
+            obsolescence: 0,
+            port: 1,
+            hops,
+            rtt_ms,
+        };
+        assert_eq!(
+            routing::Destination::try_from(&route(Some(2), None)).unwrap_err(),
+            Error::Absent("round trip time")
+        );
+        assert_eq!(
+            routing::Destination::try_from(&route(None, Some(1230))).unwrap_err(),
+            Error::Absent("hops")
+        );
+        assert_eq!(
+            routing::Destination::try_from(&route(Some(300), Some(1230))).unwrap_err(),
+            Error::Hops(300)
         );
     }
 

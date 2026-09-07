@@ -194,7 +194,7 @@ mod tests {
             alias: alias.map(|a| Alias::parse(a).unwrap()),
             neighbour: id(via),
             quality: quality(q),
-            obsolescence: 6,
+            word: routing::Word::Netrom { obsolescence: 6 },
             port: port(on),
         }
     }
@@ -313,6 +313,19 @@ mod tests {
         assert_eq!(
             ask(Arc::new(Knowing(tables(), Status::default())), "NODES VK9NON").await,
             "Not found\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn nodes_says_how_far_and_how_slow_an_inp3_route_is() {
+        let mut tables = tables();
+        tables.destinations.push(routing::Destination {
+            word: routing::Word::Inp3 { hops: 2, rtt: std::time::Duration::from_millis(1230) },
+            ..dest("VK3XYZ", Some("MELB"), "VK2DOT-2", 250, 1)
+        });
+        assert_eq!(
+            ask(Arc::new(Knowing(tables, Status::default())), "NODES MELB").await,
+            "Routes to MELB:VK3XYZ\n> 250 - 1 VK2DOT-2 INP3 hops 2 rtt 1230 ms\n  192 6 1 VK2DOT-2\n  100 6 2 VK2ABC\n"
         );
     }
 

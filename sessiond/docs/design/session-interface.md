@@ -121,7 +121,9 @@ port, by protocol, and by station, so a monitor of one frequency
 does not report every frame the station sees.
 
 **`Routes`** reads ukza's routing tables for the node's NODES and
-ROUTES commands.
+ROUTES commands.  A route says whose word it is: a NET/ROM route
+has its obsolescence count, an INP3 route its hops and round-trip
+time, which `NODES <node>` prints after the neighbour.
 
 **`Status`** reports what ukza is doing: its listeners and its live
 circuits, with their addresses, ports, and age.  This is netstat for

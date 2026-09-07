@@ -57,8 +57,14 @@ pub struct Destination {
     pub alias: Option<Alias>,
     pub neighbour: station::Id,
     pub quality: Quality,
-    pub obsolescence: u8,
+    pub word: Word,
     pub port: port::Num,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Word {
+    Netrom { obsolescence: u8 },
+    Inp3 { hops: u8, rtt: std::time::Duration },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -285,9 +285,17 @@ impl ResponseFormat for command::NodeRoutes {
         let mut out = format!("Routes to {}\n", self.node);
         for (i, route) in self.routes.iter().enumerate() {
             let mark = if i == 0 { '>' } else { ' ' };
+            let (count, measured) = match route.word {
+                crate::types::netrom::routing::Word::Netrom { obsolescence } => {
+                    (obsolescence.to_string(), String::new())
+                }
+                crate::types::netrom::routing::Word::Inp3 { hops, rtt } => {
+                    ("-".to_owned(), format!(" INP3 hops {hops} rtt {} ms", rtt.as_millis()))
+                }
+            };
             out.push_str(&format!(
-                "{mark} {} {} {} {}\n",
-                route.quality, route.obsolescence, route.port, route.neighbour
+                "{mark} {} {count} {} {}{measured}\n",
+                route.quality, route.port, route.neighbour
             ));
         }
         out
