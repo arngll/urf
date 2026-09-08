@@ -197,6 +197,19 @@ impl Link {
                         (Link::Disconnected(next), out)
                     }
                 },
+                // A peer refusing what it cannot read: the same answer
+                // as DM, from an implementation that says it that way.
+                ControlField::U {
+                    kind: UnnumberedKind::Frmr,
+                    ..
+                } => match s.on_frmr(ctx, &frame) {
+                    AwaitingConnectionDmResult::Fallback(next, out) => {
+                        (Link::AwaitingConnection(next), out)
+                    }
+                    AwaitingConnectionDmResult::Disconnected(next, out) => {
+                        (Link::Disconnected(next), out)
+                    }
+                },
                 _ => (Link::AwaitingConnection(s), Effects::EMPTY),
             },
             (Link::AwaitingConnection(s), Event::T1Expired) => match s.on_t1_expired(ctx) {

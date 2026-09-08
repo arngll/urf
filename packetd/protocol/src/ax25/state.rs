@@ -1782,6 +1782,18 @@ impl AwaitingConnection {
 
     /// DM received — v2.0 fallback (if Mod128) or the peer refusing
     /// (if Mod8): a disconnect the peer began, not an error.
+    /// FRMR received while our SABM(E) is out.
+    ///
+    /// An older implementation's way of refusing what it cannot read:
+    /// LinBPQ answers a SABME it will not take with FRMR where the
+    /// specification has DM.  It refuses the same thing, so the link
+    /// does the same with it -- fall back to v2.0, or take a refused
+    /// SABM as the peer saying no -- rather than send SABMEs until
+    /// the retry limit at a peer that will never take one.
+    pub fn on_frmr(self, ctx: &mut LinkContext, frame: &Frame) -> AwaitingConnectionDmResult {
+        self.on_dm(ctx, frame)
+    }
+
     pub fn on_dm(self, ctx: &mut LinkContext, _frame: &Frame) -> AwaitingConnectionDmResult {
         match self.modulus {
             Modulus::Mod128 => {
@@ -2765,6 +2777,59 @@ mod tests {
             effects.timers,
             Timers::One(TimerControl::Restart(TimerId::T1, t1))
         );
+    }
+
+    #[test]
+    fn a_frmr_to_our_sabme_falls_back_as_a_dm_does() {
+        let mut ctx = test_ctx();
+        let t1 = ctx.rtt.t1();
+        let state = AwaitingConnection {
+            modulus: Modulus::Mod128,
+            retry_count: 0,
+        };
+
+        // LinBPQ answers a SABME it will not take with FRMR where the
+        // specification has DM.  It refuses the same thing, so it
+        // falls back the same way, rather than costing four T1
+        // expiries of SABMEs the peer will never take.
+        let frmr = Frame::response_u(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            UnnumberedKind::Frmr,
+            Final::Final,
+        );
+        let AwaitingConnectionDmResult::Fallback(next, effects) = state.on_frmr(&mut ctx, &frmr)
+        else {
+            panic!("expected Fallback");
+        };
+        assert_eq!(next.modulus, Modulus::Mod8);
+        assert_eq!(next.retry_count, 0);
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Sabm,
+                poll_final: PollFinal::Poll(Poll::Poll),
+            }
+        );
+        assert_eq!(
+            effects.timers,
+            Timers::One(TimerControl::Restart(TimerId::T1, t1))
+        );
+
+        // A peer that will not take a SABM either has refused the
+        // link, whichever frame it says it with.
+        let state = AwaitingConnection {
+            modulus: Modulus::Mod8,
+            retry_count: 0,
+        };
+        let AwaitingConnectionDmResult::Disconnected(next, _) = state.on_frmr(&mut ctx, &frmr)
+        else {
+            panic!("expected Disconnected");
+        };
+        assert_eq!(next, Disconnected);
     }
 
     #[test]

@@ -538,6 +538,14 @@ and come up at once now
 (`two_inp3_neighbours_come_up_when_the_first_sabme_is_lost`, six
 seconds to a fifth of one).
 
+A peer that will not take a SABME says so with DM, and older
+implementations say it with FRMR: LinBPQ answers a SABME it will not
+take with FRMR reporting the control field it rejected.  Both mean
+the same thing, so both fall back to SABM at once (`on_dm`,
+`on_frmr`), rather than sending SABMEs to the retry limit at a
+station that will never take one, which cost four T1 expiries
+against LinBPQ.
+
 Our XID out and unanswered, the peer's I or S frame, a T1 expiry,
 or the peer's SABM(E) starting the link over settles it: the
 defaults apply at the modulus and the link is confirmed
@@ -1717,9 +1725,9 @@ without it the tests do nothing, as usrv's live tests treat
 `UKZA_BIN`.  The test generates LinBPQ's `bpq32.cfg` and drives its
 node over its telnet port, which is how an operator would.  What it
 has found so far is in ukza-7fy.14 (a caller that waits for a
-banner waits for ever), ukza-7fy.15 (a peer's FRMR to our SABME is
-ignored, costing four T1 expiries), and ukza-96k.5 (LinBPQ acts on
-nothing we send on a link it opened).
+banner waits for ever) and ukza-96k.5 (LinBPQ acts on nothing we
+send on a link it opened); the FRMR it found is fixed above, and the
+test that took forty-four seconds takes twenty.
 
 ### Out of Scope
 

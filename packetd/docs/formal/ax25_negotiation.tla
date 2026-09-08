@@ -10,7 +10,7 @@
 \* connected link by the peer's SABM(E).
 \*
 \* Matches protocol/src/ax25/state.rs: on_connect_request, on_ua,
-\* on_dm, on_t1_expired (AwaitingConnection), on_xid_response,
+\* on_dm, on_frmr, on_t1_expired (AwaitingConnection), on_xid_response,
 \* on_xid_command, on_frmr, on_sabm, on_sabme, refuse_sabme,
 \* on_sabm_while_connected, on_peer_sabm, settle_xid_on_traffic.
 \*
@@ -89,6 +89,21 @@ PeerUa ==
     /\ agreed' = attempt
     /\ xid_pending' = (attempt = 128 /\ override # "NoXid")
     /\ UNCHANGED <<override, attempt, retries, fell_back>>
+
+\* on_frmr in AwaitingConnection: a peer that answers our SABM(E)
+\* with FRMR refuses it as a DM does, and is answered the same way.
+\* LinBPQ does this to a SABME it will not take.
+PeerFrmrWhileAwaiting ==
+    /\ state = "AwaitingConnection"
+    /\ Tick
+    /\ IF attempt = 128
+       THEN /\ attempt' = 8
+            /\ retries' = 0
+            /\ fell_back' = TRUE
+            /\ UNCHANGED state
+       ELSE /\ state' = "Disconnected"
+            /\ UNCHANGED <<attempt, retries, fell_back>>
+    /\ UNCHANGED <<override, modulus, agreed, xid_pending>>
 
 \* on_dm: a refused SABME falls back to SABM; a refused SABM gives up.
 PeerDm ==
@@ -229,6 +244,7 @@ Next ==
     \/ ConnectRequest
     \/ PeerUa
     \/ PeerDm
+    \/ PeerFrmrWhileAwaiting
     \/ T1Expired
     \/ PeerXid
     \/ PeerSabmWhileAwaiting
