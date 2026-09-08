@@ -513,6 +513,42 @@ mod tests {
     }
 
     #[test]
+    fn ssid_byte_holds_fifteen_and_leaves_the_other_bits_alone() {
+        // SSID 15 sets every bit the SSID field covers, so it is what
+        // shows the field is bits 1 to 4 and nothing else: 15 << 1 is
+        // 0x1E, the mask itself.
+        let sb = SsidByte::new().with_ssid(15);
+        assert_eq!(sb.into_bits(), 0x1E);
+        assert!(!sb.c_or_h());
+        assert_eq!(sb.reserved(), 0);
+        assert!(!sb.extension());
+
+        // And every bit set is SSID 15 with the rest read off it.
+        let sb = SsidByte::from_bits(0xFF);
+        assert_eq!(sb.ssid(), 15);
+        assert!(sb.c_or_h());
+        assert_eq!(sb.reserved(), 3);
+        assert!(sb.extension());
+
+        // The neighbouring bits are not the SSID.
+        assert_eq!(SsidByte::from_bits(0xE1).ssid(), 0);
+    }
+
+    #[test]
+    fn wireid_roundtrip_ssid15() {
+        // The highest SSID an AX.25 station may have, which is the
+        // only one that rides in all four bits.
+        let wire = WireId::new(Id::try_from("NJ7P-15").unwrap(), true);
+        let bytes = wire.encode(true);
+        assert_eq!(bytes[6], 0x80 | 0x60 | 0x1E | 0x01);
+        let (back, ext) = WireId::decode(&bytes).unwrap();
+        assert!(ext);
+        assert_eq!(back.encode(true), bytes);
+        assert_eq!(back.id.to_string(), "NJ7P-15");
+        assert_eq!(back.id.ssid, Ssid(15));
+    }
+
+    #[test]
     fn ssid_byte_extension_only() {
         // Just extension bit set: 0x01
         let sb = SsidByte::from_bits(0x01);

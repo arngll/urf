@@ -533,6 +533,54 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_sent_again_keeps_the_pid_it_was_sent_with() {
+        // NET/ROM rides on PID 0xCF and text on 0xF0, and one link
+        // has both on it at once.  A frame sent again is the same
+        // frame: were the retransmission to write 0xF0 over 0xCF, a
+        // neighbour's circuit traffic would arrive at the far end's
+        // text service instead of its router.
+        let mut tw = TransmitWindow::new(4, Modulus::Mod8);
+        tw.send(
+            local(),
+            remote(),
+            seq(0),
+            Pid::NetRom,
+            Bytes::from_static(b"circuit"),
+        )
+        .unwrap();
+        tw.send(
+            local(),
+            remote(),
+            seq(0),
+            Pid::NoLayer3,
+            Bytes::from_static(b"text"),
+        )
+        .unwrap();
+        tw.take_frames();
+
+        // REJ from N(R) 0: both go again, each as it was sent.
+        tw.retransmit_from(local(), remote(), seq(0), seq(0));
+        let frames = tw.take_frames();
+        assert_eq!(
+            frames
+                .iter()
+                .map(|f| (f.pid, f.info.clone()))
+                .collect::<std::vec::Vec<_>>(),
+            std::vec![
+                (Some(Pid::NetRom), Bytes::from_static(b"circuit")),
+                (Some(Pid::NoLayer3), Bytes::from_static(b"text")),
+            ]
+        );
+
+        // And the one frame SREJ asks for.
+        tw.retransmit_one(local(), remote(), seq(0), seq(0));
+        let frames = tw.take_frames();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].pid, Some(Pid::NetRom));
+        assert_eq!(frames[0].info, Bytes::from_static(b"circuit"));
+    }
+
+    #[test]
     fn retransmit_one_re_queues_single_frame() {
         let mut tw = TransmitWindow::new(4, Modulus::Mod8);
         tw.send(
