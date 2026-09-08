@@ -783,15 +783,15 @@ impl LinkThread {
     /// is every TNC user, would otherwise wait for ever.
     ///
     /// `ends_it` says whether nobody taking it should end the link.
-    /// A link exists at all because the switch found a listener for
-    /// the address dialled, or because a node that does NET/ROM or
-    /// ROSE takes a call to its own callsign whatever answers it: a
-    /// neighbour's link arrives that way, before anything says what
-    /// it is for.  So the offer at connect fails only for such a
-    /// link, or for a listener that has gone or filled its backlog
-    /// since the SABM was answered, and in both the link stays and
-    /// the first text frame asks again.  It is that ask which ends a
-    /// link nobody serves.
+    /// A link exists at all because something above it was in service
+    /// on the station ID dialled: a text service, which is what this
+    /// offer goes to, or the network layer on this node's own
+    /// callsign, which is how a neighbour's link arrives and has no
+    /// text service behind it.  So the offer at connect finds nobody
+    /// for a neighbour's link, or where the text service has gone or
+    /// filled its backlog since the SABM was answered; in both the
+    /// link stays and the first text frame asks again, and it is that
+    /// ask which ends a link nothing serves.
     fn offer_connection(&mut self, ends_it: bool) -> bool {
         if !matches!(self.link, Link::Connected(_) | Link::TimerRecovery(_)) {
             return false;

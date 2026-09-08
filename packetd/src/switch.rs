@@ -739,14 +739,16 @@ impl Handle {
             return;
         }
 
-        // Ask before answering.  ukza speaks the protocols; whether a
-        // callsign is served is the session daemon's to say, and a
-        // caller nobody serves is better refused now than connected to
-        // a node with nothing to offer.  A node that does NET/ROM or
-        // ROSE is the exception for its own callsign: a neighbour
-        // node's link arrives as a SABM to it, before anything says
-        // what the link is for, and text arriving on it with nobody to
-        // take a session disconnects it then.
+        // Ask before answering.  A link is the transport for whatever
+        // runs over it, so what admits one is whether anything above
+        // is in service on the station ID dialled: a text service,
+        // which a client registers with Listen, or the network layer
+        // -- NET/ROM, INP3, ROSE -- which this node runs on its own
+        // callsign, and which a neighbour reaches by opening a link
+        // to it.  A caller nothing serves is better refused now than
+        // connected to a node with nothing to offer.  Text arriving
+        // on a link admitted for the network layer, with nobody to
+        // take a session, disconnects it then.
         let dialled = key.1;
         let for_owner =
             (self.taps.netrom.is_some() || self.taps.rose.is_some()) && dialled == mac.local_id();
