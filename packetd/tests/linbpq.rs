@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 mod support;
 use support::{
     Node, bpq_config, free_ports, linbpq_bin, listening, log_dir, say_and_hang_up, spawn, station,
-    tail, wait_for_port, write_file,
+    tail, unnumbered, wait_for_port, watch, write_file,
 };
 
 /// A ukza station whose radio is UDP.
@@ -185,6 +185,72 @@ fn a_call_from_ukza_reaches_linbpqs_node_and_its_answer_comes_back() {
         "LinBPQ's node did not answer the command:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\nukza:\n{}",
         tail(&pair.dir.join("linbpq.log")),
         tail(&pair.dir.join("ukza.log"))
+    );
+}
+
+#[test]
+fn linbpq_refuses_our_sabme_with_frmr_and_the_call_falls_back_to_v2_0() {
+    // LinBPQ 6.0.25.39 does not take a SABME, and says so with FRMR
+    // reporting the control field it rejected where the specification
+    // has DM.  Both mean the same thing, so the caller falls back to
+    // SABM at once rather than sending SABMEs to the retry limit,
+    // which cost four T1 expiries before ukza-7fy.15.  This is that
+    // path against the implementation it was written for.
+    let Some(bin) = linbpq_bin() else { return };
+    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-1", None);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut frames = runtime.block_on(watch(&pair.sessions));
+
+    let output = Command::new(env!("CARGO_BIN_EXE_call"))
+        .args([
+            "G8BPQ-1",
+            "--from",
+            "N7LEM",
+            "--protocol",
+            "ax25",
+            "--port",
+            "1",
+            "--sessions",
+            &pair.sessions,
+            "--send",
+            "PORTS",
+            "--seconds",
+            "20",
+        ])
+        .output()
+        .expect("run call");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(
+        stdout.contains("Ports"),
+        "LinBPQ did not answer PORTS:\nstdout: {stdout}\nlinbpq:\n{}\nukza:\n{}",
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("ukza.log"))
+    );
+
+    let mut seen = std::vec::Vec::new();
+    runtime.block_on(async {
+        while let Ok(Some(frame)) =
+            tokio::time::timeout(Duration::from_secs(2), frames.recv()).await
+        {
+            seen.push(frame);
+        }
+    });
+    let u = unnumbered(&seen);
+    assert_eq!(
+        u.iter().take(4).copied().collect::<std::vec::Vec<_>>(),
+        std::vec![
+            (protocol::ax25::UnnumberedKind::Sabme, true),
+            (protocol::ax25::UnnumberedKind::Frmr, false),
+            (protocol::ax25::UnnumberedKind::Sabm, true),
+            (protocol::ax25::UnnumberedKind::Ua, false),
+        ],
+        "SABME, FRMR, SABM, UA is the fallback against LinBPQ: {u:?}\nukza:\n{}",
+        tail(&pair.dir.join("ukza.log"))
+    );
+    assert!(
+        !u.iter()
+            .any(|(kind, _)| *kind == protocol::ax25::UnnumberedKind::Xid),
+        "a v2.0 link negotiates no parameters: {u:?}"
     );
 }
 

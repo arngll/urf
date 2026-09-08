@@ -1763,6 +1763,13 @@ ukza's own `tests/` run two or three ukza against both, one per
 protocol (`ax25.rs`, `netrom.rs`, `inp3.rs`, `arngll.rs`,
 `rose.rs`), with nothing in the environment: the binaries are
 Cargo's, and the logs are kept under `UKZA_TEST_LOGS` when asked.
+`negotiate.rs` reads what two stations settle on off the wire
+through `Monitor`, which reports every frame in and out with its
+bytes: SABME, the UA, the XID each way and what it proposes, and the
+mod-128 I-frames that follow, against the same line read as mod 8,
+which does not find it.  A station told its caller is v2.0 refuses
+the SABME with DM there, and LinBPQ refuses it with FRMR in
+`linbpq.rs`; both fall back to SABM and negotiate nothing.
 A `Listen` is answered against what this engine runs as well as what
 it already has: a listen for NET/ROM, INP3 or ROSE on a node
 configured without a router or ROSE is refused `Unimplemented`, since

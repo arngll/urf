@@ -13,6 +13,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use protocol::ax25::{CommandResponse, ControlField, Frame, Modulus, UnnumberedKind};
 use tokio_stream::StreamExt;
 use usession::sessions_client::SessionsClient;
 
@@ -109,6 +110,53 @@ pub fn free_ports<const N: usize>() -> [u16; N] {
         };
     }
     ports
+}
+
+/// The frames one station saw, in the order they went by.
+pub async fn watch(sessions: &str) -> tokio::sync::mpsc::Receiver<usession::MonitoredFrame> {
+    let mut client = client_at(sessions).await;
+    let mut events = client
+        .monitor(usession::MonitorRequest {
+            heard: false,
+            frames: true,
+            ports: std::vec![],
+            protocols: std::vec![],
+            stations: std::vec![],
+        })
+        .await
+        .expect("the monitor should take a subscription")
+        .into_inner();
+    let (tx, rx) = tokio::sync::mpsc::channel(256);
+    tokio::spawn(async move {
+        while let Ok(Some(event)) = events.message().await {
+            if let Some(usession::event::Event::Frame(frame)) = event.event
+                && tx.send(frame).await.is_err() {
+                    return;
+                }
+        }
+    });
+    rx
+}
+
+/// Every frame the monitor reported, parsed at `modulus`.
+pub fn parsed(seen: &[usession::MonitoredFrame], modulus: Modulus) -> std::vec::Vec<Frame> {
+    seen.iter()
+        .filter_map(|f| Frame::parse_with_modulus(&f.frame, modulus).ok())
+        .collect()
+}
+
+/// The unnumbered frames in order, as the monitor saw them, each with
+/// whether it was a command.
+pub fn unnumbered(seen: &[usession::MonitoredFrame]) -> std::vec::Vec<(UnnumberedKind, bool)> {
+    parsed(seen, Modulus::Mod8)
+        .iter()
+        .filter_map(|f| match f.control() {
+            ControlField::U { kind, .. } => {
+                Some((*kind, f.command_response() == CommandResponse::Command))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// Wait until something answers on `port`.
