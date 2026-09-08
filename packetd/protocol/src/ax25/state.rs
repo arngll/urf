@@ -1693,16 +1693,22 @@ impl AwaitingConnection {
     /// to ours completes the link at that modulus for both; at another
     /// it is refused with DM, so the peer falls back or gives up and
     /// its next request is answered from Disconnected.  Ours stays out.
-    pub fn on_peer_sabm(&self, ctx: &LinkContext, frame: &Frame, asked: Modulus) -> Effects {
-        let answer = if asked == self.modulus {
-            UnnumberedKind::Ua
-        } else {
-            UnnumberedKind::Dm
-        };
-        Effects {
-            transmit: Transmit::Send(response_u_echoing(ctx, answer, frame)),
-            ..Effects::EMPTY
+    pub fn on_peer_sabm(
+        self,
+        ctx: &mut LinkContext,
+        frame: &Frame,
+        asked: Modulus,
+    ) -> AwaitingConnectionSabmResult {
+        if asked != self.modulus {
+            let effects = Effects {
+                transmit: Transmit::Send(response_u_echoing(ctx, UnnumberedKind::Dm, frame)),
+                ..Effects::EMPTY
+            };
+            return AwaitingConnectionSabmResult::Refused(self, effects);
         }
+        let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
+        let (connected, windows, effects) = self.came_up(ctx, Some(ua));
+        AwaitingConnectionSabmResult::Adopted(connected, windows, effects)
     }
 
     /// UA received — connection established.
@@ -1710,13 +1716,34 @@ impl AwaitingConnection {
     /// For v2.2 (Mod128): sends XID command to negotiate parameters and
     /// sets `xid_pending`.  For v2.0 (Mod8): connection is fully established.
     pub fn on_ua(self, ctx: &mut LinkContext, _frame: &Frame) -> (Connected, Windows, Effects) {
+        self.came_up(ctx, None)
+    }
+
+    /// The link is up at our modulus: the windows and, on a v2.2 link
+    /// that does XID, the XID command whose answer settles the
+    /// parameters.  `answer` goes out ahead of it, for a link that
+    /// came up by the peer's request rather than its UA.
+    fn came_up(
+        self,
+        ctx: &mut LinkContext,
+        answer: Option<Frame>,
+    ) -> (Connected, Windows, Effects) {
         let reject_mode = match self.modulus {
             Modulus::Mod128 => ctx.params.reject_mode,
             Modulus::Mod8 => RejectMode::Rej,
         };
         ctx.params.modulus = self.modulus;
-        let (mut connected, windows) =
+        let (mut connected, mut windows) =
             Connected::initial(self.modulus, reject_mode, ctx.params.window_size);
+        let answering = answer.is_some();
+        if let Some(answer) = answer {
+            windows.tx.push(answer);
+        }
+        let transmit = if answering {
+            Transmit::Ready
+        } else {
+            Transmit::None
+        };
 
         let skip_xid = ctx.version_override == VersionOverride::NoXid;
         if self.modulus == Modulus::Mod128 && !skip_xid {
@@ -1727,8 +1754,14 @@ impl AwaitingConnection {
                 Frame::command_u(ctx.remote_id, ctx.local_id, UnnumberedKind::Xid, Poll::Poll);
             xid_frame.info = Bytes::from(xid_info);
             connected.xid_pending = true;
+            let transmit = if answering {
+                windows.tx.push(xid_frame);
+                Transmit::Ready
+            } else {
+                Transmit::Send(xid_frame)
+            };
             let effects = Effects {
-                transmit: Transmit::Send(xid_frame),
+                transmit,
                 timers: Timers::Two(
                     TimerControl::Stop(TimerId::T1),
                     TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
@@ -1739,9 +1772,9 @@ impl AwaitingConnection {
         } else {
             // v2.0: connection fully established, no XID needed.
             let effects = Effects {
+                transmit,
                 timers: Timers::One(TimerControl::Stop(TimerId::T1)),
                 indication: Some(Indication::ConnectConfirm),
-                ..Effects::EMPTY
             };
             (connected, windows, effects)
         }
@@ -1824,6 +1857,22 @@ impl AwaitingConnection {
         };
         AwaitingConnectionT1Result::Retry(next, effects)
     }
+}
+
+/// Result of the peer's SABM(E) while our own request is out.
+///
+/// Both ends called at once.  At the modulus we asked for, the
+/// request we answer with UA is the link: we take it and stop
+/// retransmitting ours, which is the only behaviour that brings the
+/// pair up after a lost SABM(E) without waiting out a T1, and which
+/// invents no reset the SDL's own behaviour does not already admit.
+/// Checked in [docs/formal/ax25_collision.tla].
+pub enum AwaitingConnectionSabmResult {
+    /// At another modulus: refused with DM, and our request stays out.
+    Refused(AwaitingConnection, Effects),
+    /// At the modulus we asked for: answered with UA, and that is the
+    /// link.
+    Adopted(Connected, Windows, Effects),
 }
 
 /// Result of receiving DM in AwaitingConnection: either fallback or disconnect.
@@ -4408,8 +4457,8 @@ mod tests {
     }
 
     #[test]
-    fn a_peers_sabm_while_ours_is_out_is_taken_at_our_modulus_and_refused_at_another() {
-        let ctx = LinkContext::new(
+    fn a_peers_sabm_at_our_modulus_is_the_link_and_another_modulus_is_refused() {
+        let mut ctx = LinkContext::new(
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
             NegotiatedParams::defaults_at(Modulus::Mod128),
@@ -4425,33 +4474,114 @@ mod tests {
             UnnumberedKind::Sabme,
             Poll::Poll,
         );
-        let Transmit::Send(answer) = awaiting
-            .on_peer_sabm(&ctx, &sabme, Modulus::Mod128)
-            .transmit
+
+        // Both called at once, at the same modulus: the request we
+        // answer is the link, so our own is abandoned rather than
+        // retransmitted into a station that is already up.
+        let AwaitingConnectionSabmResult::Adopted(connected, mut windows, effects) =
+            awaiting.on_peer_sabm(&mut ctx, &sabme, Modulus::Mod128)
         else {
-            panic!("an answer");
+            panic!("the request we answer is the link");
         };
-        assert_eq!(
-            answer.control,
-            ControlField::U {
-                kind: UnnumberedKind::Ua,
-                poll_final: PollFinal::Final(Final::Final),
-            }
+        assert_eq!(effects.transmit, Transmit::Ready);
+        assert!(
+            connected.xid_pending,
+            "a v2.2 link negotiates as it would have on the peer's UA"
         );
+        assert_eq!(
+            effects.indication, None,
+            "ConnectConfirm waits for the XID, as on_ua has it"
+        );
+        let frames = windows.tx.take_frames();
+        assert_eq!(
+            frames
+                .iter()
+                .map(|f| f.control)
+                .collect::<std::vec::Vec<_>>(),
+            std::vec![
+                ControlField::U {
+                    kind: UnnumberedKind::Ua,
+                    poll_final: PollFinal::Final(Final::Final),
+                },
+                ControlField::U {
+                    kind: UnnumberedKind::Xid,
+                    poll_final: PollFinal::Poll(Poll::Poll),
+                },
+            ],
+            "the UA answers the caller, and the XID follows it"
+        );
+
+        // At another modulus it is refused, and our own request stays
+        // out: nothing has agreed on anything.
+        let awaiting = AwaitingConnection {
+            modulus: Modulus::Mod128,
+            retry_count: 0,
+        };
         let sabm = Frame::command_u(
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
             UnnumberedKind::Sabm,
             Poll::Poll,
         );
-        let Transmit::Send(answer) = awaiting.on_peer_sabm(&ctx, &sabm, Modulus::Mod8).transmit
+        let AwaitingConnectionSabmResult::Refused(still_awaiting, effects) =
+            awaiting.on_peer_sabm(&mut ctx, &sabm, Modulus::Mod8)
         else {
+            panic!("a request at another modulus is refused");
+        };
+        assert_eq!(still_awaiting.modulus, Modulus::Mod128);
+        let Transmit::Send(answer) = effects.transmit else {
             panic!("an answer");
         };
         assert_eq!(
             answer.control,
             ControlField::U {
                 kind: UnnumberedKind::Dm,
+                poll_final: PollFinal::Final(Final::Final),
+            }
+        );
+    }
+
+    #[test]
+    fn a_v20_link_that_takes_the_peers_sabm_is_up_at_once() {
+        let mut ctx = LinkContext::new(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            NegotiatedParams::defaults_at(Modulus::Mod8),
+            std::num::NonZeroU32::new(1200).unwrap(),
+        );
+        let awaiting = AwaitingConnection {
+            modulus: Modulus::Mod8,
+            retry_count: 1,
+        };
+        let sabm = Frame::command_u(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            UnnumberedKind::Sabm,
+            Poll::Poll,
+        );
+
+        let AwaitingConnectionSabmResult::Adopted(connected, mut windows, effects) =
+            awaiting.on_peer_sabm(&mut ctx, &sabm, Modulus::Mod8)
+        else {
+            panic!("the request we answer is the link");
+        };
+        assert!(!connected.xid_pending, "v2.0 has no XID to wait for");
+        assert_eq!(
+            effects.indication,
+            Some(Indication::ConnectConfirm),
+            "the call we placed is confirmed, by their request"
+        );
+        assert_eq!(
+            effects.timers,
+            Timers::One(TimerControl::Stop(TimerId::T1)),
+            "nothing of ours is outstanding any more"
+        );
+        let frames = windows.tx.take_frames();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(
+            frames[0].control,
+            ControlField::U {
+                kind: UnnumberedKind::Ua,
                 poll_final: PollFinal::Final(Final::Final),
             }
         );

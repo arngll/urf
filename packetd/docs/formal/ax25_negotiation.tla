@@ -134,13 +134,22 @@ PeerXid ==
     /\ UNCHANGED <<override, state, attempt, retries, fell_back>>
 
 \* on_peer_sabm: the peer's SABM(E) while ours is out.  At the modulus
-\* we asked for it is taken with UA, and the peer's UA to ours brings
-\* the link up at that modulus (PeerUa); at another it is refused with
-\* DM.  Nothing the model tracks changes.
+\* we asked for it is answered with UA and is the link: ours is
+\* abandoned rather than retransmitted, which ax25_collision.tla
+\* decided (ukza-7fy.9.31).  A v2.2 link negotiates from there as it
+\* would have on the peer's UA.  At another modulus it is refused with
+\* DM and nothing changes.
 PeerSabmWhileAwaiting ==
     /\ state = "AwaitingConnection"
     /\ Tick
-    /\ UNCHANGED <<override, state, attempt, modulus, agreed, retries, fell_back, xid_pending>>
+    /\ \E m \in Moduli :
+        IF m = attempt
+        THEN /\ state' = "Connected"
+             /\ modulus' = attempt
+             /\ agreed' = attempt
+             /\ xid_pending' = (attempt = 128 /\ override # "NoXid")
+        ELSE UNCHANGED <<state, modulus, agreed, xid_pending>>
+    /\ UNCHANGED <<override, attempt, retries, fell_back>>
 
 \* on_xid_command on a connected link: the peer's proposal, answered
 \* with what both agree on.  The modulus is not reopened: SABM(E)

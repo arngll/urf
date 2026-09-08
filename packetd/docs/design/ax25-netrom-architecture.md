@@ -516,16 +516,34 @@ with us.  Both bring the link down now (`on_disconnect_request` from
 recovery too, `Connected::on_peer_dm`, the SDL's error E).
 
 Both ends calling at once: the peer's SABM(E) while ours is out is
-taken with UA at the modulus we asked for and refused with DM at
-another, and ours stays out (`AwaitingConnection::on_peer_sabm`,
-the SDL's state 2).  Our XID out and unanswered, the peer's I or S
-frame, a T1 expiry, or the peer's SABM(E) starting the link over
-settles it: the defaults apply at the modulus and the link is
-confirmed (`settle_xid_on_traffic`, `on_sabm_while_connected`).  A
+answered with UA at the modulus we asked for, and that request is
+the link.  Ours is abandoned rather than retransmitted
+(`AwaitingConnection::on_peer_sabm` returning `Adopted`), and a
+v2.2 link negotiates from there exactly as it would have on the
+peer's UA, XID and all.  At another modulus the request is refused
+with DM and ours stays out.
+
+Taking the peer's request departs from the SDL's state 2, which
+keeps our own request outstanding, so the three candidate
+behaviours were compared in
+[ax25_collision.tla](/docs/formal/ax25_collision.tla) before the
+code changed: keep ours out and let T1 send it again, take the
+request we answered, or take it at T1 instead.  All three are safe,
+in that neither end ever runs at a modulus the other did not agree
+to.  Only taking it brings the pair up after a lost SABM(E) with no
+T1 expiry, and none of the three invents a reset: in every trace a
+reset follows a loss or a T1.  Two ukza whose first SABME is lost
+took a full T1 to come up, one's link waiting on the other's retry,
+and come up at once now
+(`two_inp3_neighbours_come_up_when_the_first_sabme_is_lost`, six
+seconds to a fifth of one).
+
+Our XID out and unanswered, the peer's I or S frame, a T1 expiry,
+or the peer's SABM(E) starting the link over settles it: the
+defaults apply at the modulus and the link is confirmed
+(`settle_xid_on_traffic`, `on_sabm_while_connected`).  A
 SABM(E) to a link that was up reports the reset (error F) and stops
-T1, nothing being outstanding on the new link.  Two ukza whose
-first SABME is lost meet all of this at start: one's link comes up
-by the other's retry.
+T1, nothing being outstanding on the new link.
 
 The link thread turns either reset -- error F, or the link
 confirmed a second time under a session -- into

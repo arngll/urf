@@ -11,9 +11,10 @@ use std::fmt;
 use bytes::Bytes;
 
 use super::state::{
-    AwaitingConnection, AwaitingConnectionDmResult, AwaitingConnectionT1Result, AwaitingRelease,
-    AwaitingReleaseT1Result, Connected, Disconnected, Effects, Indication, LinkContext,
-    TimerControl, TimerId, TimerRecovery, TimerRecoveryT1Result, Timers, Windows,
+    AwaitingConnection, AwaitingConnectionDmResult, AwaitingConnectionSabmResult,
+    AwaitingConnectionT1Result, AwaitingRelease, AwaitingReleaseT1Result, Connected, Disconnected,
+    Effects, Indication, LinkContext, TimerControl, TimerId, TimerRecovery, TimerRecoveryT1Result,
+    Timers, Windows,
 };
 use super::{CommandResponse, ControlField, Frame, Modulus, SupervisoryKind, UnnumberedKind};
 
@@ -164,7 +165,8 @@ impl Link {
                     *w = new_w;
                     (Link::Connected(next), out)
                 }
-                // Both called at once.
+                // Both called at once: at our modulus the request we
+                // answer is the link, at another it is refused.
                 ControlField::U {
                     kind: kind @ (UnnumberedKind::Sabm | UnnumberedKind::Sabme),
                     ..
@@ -174,8 +176,15 @@ impl Link {
                     } else {
                         Modulus::Mod8
                     };
-                    let out = s.on_peer_sabm(ctx, &frame, asked);
-                    (Link::AwaitingConnection(s), out)
+                    match s.on_peer_sabm(ctx, &frame, asked) {
+                        AwaitingConnectionSabmResult::Refused(next, out) => {
+                            (Link::AwaitingConnection(next), out)
+                        }
+                        AwaitingConnectionSabmResult::Adopted(next, new_w, out) => {
+                            *w = new_w;
+                            (Link::Connected(next), out)
+                        }
+                    }
                 }
                 ControlField::U {
                     kind: UnnumberedKind::Dm,
@@ -1591,7 +1600,7 @@ mod tests {
             super::super::Pid::NoLayer3,
             b"recovery-data",
         );
-        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame), &mut w);
+        let (link, _) = link.handle(&mut ctx, Event::FrameReceived(i_frame), &mut w);
         assert!(matches!(link, Link::TimerRecovery(_)));
         // Data is in the receive window, where the session reads it.
         assert_eq!(w.rx.occupancy(), 1);
