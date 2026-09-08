@@ -322,8 +322,11 @@ impl Call {
         self.unacked.clear();
         self.goodbye = false;
         self.state = State::AwaitingClearConfirmation;
-        out.transmit
-            .push(self.packet(PacketBody::ClearRequest { cause, diagnostic }));
+        out.transmit.push(self.packet(PacketBody::ClearRequest {
+            cause,
+            diagnostic,
+            facilities: Bytes::new(),
+        }));
         out.timers.timer = Some(TimerChange::Start(self.params.t3));
         out.timers.idle = Some(TimerChange::Stop);
     }
@@ -371,7 +374,9 @@ impl Call {
                     out.timers.idle = self.idle_start();
                     out.tell(Indication::Connected);
                 }
-                PacketBody::ClearRequest { cause, diagnostic } => {
+                PacketBody::ClearRequest {
+                    cause, diagnostic, ..
+                } => {
                     self.confirm_clear(&mut out);
                     self.end(
                         &mut out,
@@ -399,7 +404,9 @@ impl Call {
                     self.reset_done(&mut out);
                 }
                 PacketBody::ResetConfirmation => self.reset_done(&mut out),
-                PacketBody::ClearRequest { cause, diagnostic } => {
+                PacketBody::ClearRequest {
+                    cause, diagnostic, ..
+                } => {
                     self.confirm_clear(&mut out);
                     self.end(
                         &mut out,
@@ -412,7 +419,10 @@ impl Call {
                 _ => {}
             },
             State::DeferredCallAcceptance => {
-                if let PacketBody::ClearRequest { cause, diagnostic } = &packet.body {
+                if let PacketBody::ClearRequest {
+                    cause, diagnostic, ..
+                } = &packet.body
+                {
                     self.confirm_clear(&mut out);
                     self.end(
                         &mut out,
@@ -441,7 +451,9 @@ impl Call {
                 out.timers.timer = Some(TimerChange::Stop);
                 out.timers.idle = self.idle_start();
             }
-            PacketBody::ClearRequest { cause, diagnostic } => {
+            PacketBody::ClearRequest {
+                cause, diagnostic, ..
+            } => {
                 self.confirm_clear(out);
                 self.end(
                     out,
@@ -514,6 +526,7 @@ impl Call {
                 out.transmit.push(self.packet(PacketBody::ClearRequest {
                     cause: Cause::DteOriginated,
                     diagnostic: 0,
+                    facilities: Bytes::new(),
                 }));
                 out.timers.timer = Some(TimerChange::Start(self.params.t3));
             }
@@ -864,7 +877,8 @@ mod tests {
             clearing.transmit[0].body,
             PacketBody::ClearRequest {
                 cause: Cause::DteOriginated,
-                diagnostic: 0
+                diagnostic: 0,
+                facilities: Bytes::new(),
             }
         );
         assert_eq!(a.state(), State::AwaitingClearConfirmation);
@@ -921,7 +935,8 @@ mod tests {
             clearing.transmit[0].body,
             PacketBody::ClearRequest {
                 cause: Cause::DteOriginated,
-                diagnostic: 0
+                diagnostic: 0,
+                facilities: Bytes::new(),
             }
         );
     }
@@ -934,7 +949,8 @@ mod tests {
             clearing.transmit[0].body,
             PacketBody::ClearRequest {
                 cause: Cause::DteOriginated,
-                diagnostic: 0
+                diagnostic: 0,
+                facilities: Bytes::new(),
             }
         );
         assert_eq!(a.state(), State::AwaitingClearConfirmation);
@@ -1051,7 +1067,8 @@ mod tests {
             refused.transmit[0].body,
             PacketBody::ClearRequest {
                 cause: Cause::AccessBarred,
-                diagnostic: 0
+                diagnostic: 0,
+                facilities: Bytes::new(),
             }
         );
         // The far end, still awaiting acceptance, is refused.

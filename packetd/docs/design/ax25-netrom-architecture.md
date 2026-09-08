@@ -1650,6 +1650,21 @@ prefix's digits unless `mask=` says; and the call's timers in seconds,
 `t1`, `t2`, `t3`, `hold-back`, `idle` (0 for none) and `window` (1 to
 7), Linux's defaults when unset.
 
+A node that refuses a call says where it failed.  A CLEAR REQUEST it
+sends for a call it cannot take -- facilities it cannot read, an
+address that is not ours, or nobody listening -- has the national
+family's fail callsign and fail address in its facility field, naming
+this node and this node's X.121 address, after an address-lengths byte
+of zero, where a call request has its facilities after the addresses
+(`refused_here`, `Failed::encode`).  A caller told only a cause learns
+nothing about how far the call got.  A reader that wants only the
+cause reads the clear's first five bytes and is unbothered, which is
+what Linux does with one, and a clear an end simply hangs up with is
+those five bytes as before.  A clear that arrives saying where it
+failed is reported, and `Failed::parse` is what reads it, since a
+clear's block names no parties and the call parser refuses one that
+does not.
+
 There is no ROSE callsign of its own.  A node's ROSE identity is its
 X.121 address; the callsign it is known by at the link layer is the
 port's, set with `port { callsign }`, and that is what a link to a

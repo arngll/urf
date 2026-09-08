@@ -720,21 +720,22 @@ impl Config {
             })
             .collect();
         if let Some(id) = netrom.as_ref().and_then(|n| n.callsign)
-            && !answered.contains(&id) {
-                return Err(ConfigError::InvalidValue {
-                    node: "netrom".into(),
-                    field: "callsign",
-                    value: id.to_string(),
-                    reason: format!(
-                        "no port answers on it; the ports answer on {}",
-                        answered
-                            .iter()
-                            .map(station::Id::to_string)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ),
-                });
-            }
+            && !answered.contains(&id)
+        {
+            return Err(ConfigError::InvalidValue {
+                node: "netrom".into(),
+                field: "callsign",
+                value: id.to_string(),
+                reason: format!(
+                    "no port answers on it; the ports answer on {}",
+                    answered
+                        .iter()
+                        .map(station::Id::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            });
+        }
 
         Ok(Config {
             node,

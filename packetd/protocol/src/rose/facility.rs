@@ -233,6 +233,58 @@ impl Facilities {
     }
 }
 
+impl Failed {
+    /// Where a call failed, from the facility block of a CLEAR
+    /// REQUEST, or `None` where the block does not say.
+    ///
+    /// A clear's block is not a call's: it names no parties, the call
+    /// having got no further than the node that says this, so
+    /// [`Facilities::parse`] would refuse it and does not read it.
+    pub fn parse(bytes: &[u8]) -> Result<Option<Self>, Error> {
+        let Some((&length, rest)) = bytes.split_first() else {
+            return Err(Error::BadLength(0));
+        };
+        let length = usize::from(length);
+        if length == 0 || length > rest.len() {
+            return Err(Error::BadLength(length));
+        }
+        let mut input = &rest[..length];
+        let mut national = National::default();
+        while input.len() >= 2 && input[0] == 0 {
+            let family = input[1];
+            input = &input[2..];
+            while !input.is_empty() && input[0] != 0 {
+                let (code, value, rest) = item(input, family)?;
+                input = rest;
+                if family == NATIONAL {
+                    national.item(code, value)?;
+                }
+            }
+        }
+        Ok(match (national.fail_call, national.fail_address) {
+            (Some(call), Some(address)) => Some(Self { call, address }),
+            _ => None,
+        })
+    }
+
+    /// The facility block a node clearing a call sends to say where the
+    /// call failed: the national family with the callsign and the
+    /// address, and nothing else.  There are no parties to describe,
+    /// the call having got no further than here.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = vec![0, 0x00, NATIONAL];
+        out.push(NATIONAL_FAIL_CALL);
+        out.push(7);
+        out.extend(WireId::new(self.call, false).encode(false));
+        out.push(NATIONAL_FAIL_ADD);
+        out.push(1 + 5);
+        out.push(0x0A);
+        out.extend(self.address.as_bytes());
+        out[0] = (out.len() - 1) as u8;
+        out
+    }
+}
+
 impl National {
     fn item(&mut self, code: u8, value: &[u8]) -> Result<(), Error> {
         match code {
@@ -458,6 +510,30 @@ mod tests {
         });
         let bytes = with.encode();
         assert_eq!(Facilities::parse(&bytes), Ok((with, &[][..])));
+    }
+
+    #[test]
+    fn a_clears_own_block_says_where_the_call_failed_and_names_nobody_else() {
+        // A clear names no parties, the call having got no further
+        // than the node that clears it, so the call parser refuses the
+        // block and Failed::parse is what reads it.
+        let failed = Failed {
+            call: id("VK2XYZ"),
+            address: x121("2080999999"),
+        };
+        let bytes = failed.encode();
+        assert_eq!(Failed::parse(&bytes), Ok(Some(failed)));
+        assert_eq!(Facilities::parse(&bytes), Err(Error::NoParty));
+
+        // A call's block says it too, and a block that does not say it
+        // is not an error.
+        let mut with = plain();
+        with.failed = Some(Failed {
+            call: id("VK2XYZ"),
+            address: x121("2080999999"),
+        });
+        assert_eq!(Failed::parse(&with.encode()), Ok(with.failed));
+        assert_eq!(Failed::parse(&plain().encode()), Ok(None));
     }
 
     #[test]

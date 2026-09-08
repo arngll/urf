@@ -180,6 +180,7 @@ fn main() -> anyhow::Result<()> {
         Some(rose_config) => Some(rose::start(rose::Setup {
             switch: switch.clone(),
             address: rose_config.address,
+            node: node_id,
             routes: rose_config.routes(),
             params: rose_config.params,
             tap: rose_tap_rx,

@@ -170,7 +170,14 @@ pub enum PacketBody {
     /// Call Accepted: accept an incoming call.
     CallAccepted,
     /// Clear Request: tear down a virtual call.
-    ClearRequest { cause: Cause, diagnostic: u8 },
+    ClearRequest {
+        cause: Cause,
+        diagnostic: u8,
+        /// What the node clearing the call says about it, encoded:
+        /// where the call failed, where it does.  Empty for a call an
+        /// end simply hangs up.
+        facilities: Bytes,
+    },
     /// Clear Confirmation: acknowledge clear.
     ClearConfirmation,
     /// Reset Request: reset a virtual circuit.
@@ -316,7 +323,19 @@ impl Packet {
                     Cause::DteOriginated
                 };
                 let diagnostic = if data.len() > 4 { data[4] } else { 0 };
-                PacketBody::ClearRequest { cause, diagnostic }
+                // Byte 5 is the address lengths, zero, and the
+                // facilities follow it, as a call request has them
+                // after the addresses.
+                let facilities = if data.len() > 6 {
+                    Bytes::copy_from_slice(&data[6..])
+                } else {
+                    Bytes::new()
+                };
+                PacketBody::ClearRequest {
+                    cause,
+                    diagnostic,
+                    facilities,
+                }
             }
 
             CLEAR_CONFIRMATION => PacketBody::ClearConfirmation,
@@ -421,12 +440,20 @@ impl Packet {
                 out.push(0x00);
             }
 
-            PacketBody::ClearRequest { cause, diagnostic } => {
+            PacketBody::ClearRequest {
+                cause,
+                diagnostic,
+                facilities,
+            } => {
                 out.push(GFI | lci_hi);
                 out.push(lci_lo);
                 out.push(CLEAR_REQUEST);
                 out.push(cause.to_byte());
                 out.push(*diagnostic);
+                if !facilities.is_empty() {
+                    out.push(0x00);
+                    out.extend_from_slice(facilities);
+                }
             }
 
             PacketBody::ClearConfirmation => {
@@ -652,6 +679,7 @@ mod tests {
             PacketBody::ClearRequest {
                 cause: Cause::NetworkCongestion,
                 diagnostic: 0x42,
+                facilities: Bytes::new(),
             }
         );
     }
@@ -797,11 +825,48 @@ mod tests {
             body: PacketBody::ClearRequest {
                 cause: Cause::NotObtainable,
                 diagnostic: 0xFF,
+                facilities: Bytes::new(),
             },
         };
         let encoded = pkt.encode();
         let parsed = Packet::parse(&encoded).unwrap();
         assert_eq!(parsed, pkt);
+    }
+
+    #[test]
+    fn a_clear_says_where_the_call_failed_and_a_plain_one_stays_five_bytes() {
+        // A node refusing a call says where it failed, in the clear's
+        // facility field after an address-lengths byte, where a call
+        // request has its facilities after the addresses.  A reader
+        // that wants only the cause reads the first five bytes and is
+        // unbothered, which is what Linux does with a clear.
+        let failed = crate::rose::facility::Failed {
+            call: crate::station::Id::try_from("VK2XYZ").unwrap(),
+            address: crate::rose::address::RoseAddress::parse_str("2080999999").unwrap(),
+        };
+        let pkt = Packet {
+            lci: Lci::try_from(100).unwrap(),
+            body: PacketBody::ClearRequest {
+                cause: Cause::NotObtainable,
+                diagnostic: 0,
+                facilities: Bytes::from(failed.encode()),
+            },
+        };
+        let encoded = pkt.encode();
+        assert_eq!(&encoded[..5], &[0x10, 0x64, CLEAR_REQUEST, 0x0D, 0x00]);
+        assert_eq!(encoded[5], 0x00, "no addresses");
+        assert_eq!(Packet::parse(&encoded), Ok(pkt));
+
+        // And what a plain clear puts on the wire is unchanged.
+        let plain = Packet {
+            lci: Lci::try_from(100).unwrap(),
+            body: PacketBody::ClearRequest {
+                cause: Cause::NotObtainable,
+                diagnostic: 0,
+                facilities: Bytes::new(),
+            },
+        };
+        assert_eq!(plain.encode().len(), 5);
     }
 
     #[test]

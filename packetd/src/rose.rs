@@ -24,7 +24,7 @@ use bytes::Bytes;
 use protocol::ax25::Pid;
 use protocol::netrom::routing::Via;
 use protocol::rose::address::RoseAddress;
-use protocol::rose::facility::{Facilities, Party};
+use protocol::rose::facility::{Facilities, Failed, Party};
 use protocol::rose::neighbour::Neighbour;
 use protocol::rose::packet::{Cause, Lci, Packet, PacketBody};
 use protocol::rose::route::Routes;
@@ -101,6 +101,8 @@ pub(crate) struct Setup {
     pub(crate) switch: switch::Handle,
     /// This node's X.121 address.
     pub(crate) address: RoseAddress,
+    /// This node's callsign, which a clear says the call failed at.
+    pub(crate) node: station::Id,
     pub(crate) routes: Routes<Via<port::Id>>,
     pub(crate) params: state::Params,
     /// Where links send ROSE.
@@ -210,6 +212,7 @@ impl Timers {
 struct Rose {
     switch: switch::Handle,
     address: RoseAddress,
+    node: station::Id,
     routes: Routes<Via<port::Id>>,
     params: state::Params,
     tap: crossbeam_channel::Receiver<Tapped>,
@@ -231,6 +234,7 @@ impl Rose {
         Self {
             switch: setup.switch,
             address: setup.address,
+            node: setup.node,
             routes: setup.routes,
             params: setup.params,
             tap: setup.tap,
@@ -359,6 +363,22 @@ impl Rose {
             return;
         }
         let key = (via, packet.lci);
+        if let PacketBody::ClearRequest { facilities, .. } = &packet.body
+            && !facilities.is_empty()
+        {
+            match Failed::parse(facilities) {
+                Ok(Some(failed)) => {
+                    info!(neighbour = %via.id, lci = %packet.lci,
+                        at = %failed.call, address = %failed.address,
+                        "ROSE: the call failed there");
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    debug!(neighbour = %via.id, lci = %packet.lci, error = %e,
+                        "ROSE: a clear with facilities that do not parse")
+                }
+            }
+        }
         if self.calls.contains_key(&key) {
             if let PacketBody::CallRequest { .. } = packet.body {
                 // A new call on a channel we had one on: the old one
@@ -392,6 +412,19 @@ impl Rose {
         }
     }
 
+    /// A CLEAR REQUEST that says the call failed here, this node
+    /// being the one refusing it.
+    fn refusal(&self, lci: Lci, cause: Cause) -> Packet {
+        refused_here(
+            lci,
+            cause,
+            Failed {
+                call: self.node,
+                address: self.address,
+            },
+        )
+    }
+
     /// A CALL REQUEST on a free channel: for us, offered to the
     /// listeners; for anyone else, not obtainable.
     fn on_call_request(&mut self, key: CallKey, facilities: &[u8]) {
@@ -400,13 +433,13 @@ impl Rose {
             Ok((facilities, _)) => facilities,
             Err(e) => {
                 warn!(neighbour = %via.id, %lci, error = %e, "ROSE: CALL REQUEST with facilities that do not parse");
-                self.send_on(via, clear(lci, Cause::InvalidFacility));
+                self.send_on(via, self.refusal(lci, Cause::InvalidFacility));
                 return;
             }
         };
         if facilities.called.address != self.address {
             info!(neighbour = %via.id, %lci, called = %facilities.called.address, "ROSE: a call for another node; not obtainable");
-            self.send_on(via, clear(lci, Cause::NotObtainable));
+            self.send_on(via, self.refusal(lci, Cause::NotObtainable));
             return;
         }
         let (attachment, session) = session::attach();
@@ -435,7 +468,7 @@ impl Rose {
             }
             Err(_) => {
                 info!(neighbour = %via.id, %lci, "ROSE: nobody listens; cleared");
-                self.send_on(via, clear(lci, Cause::NotObtainable));
+                self.send_on(via, self.refusal(lci, Cause::NotObtainable));
             }
         }
     }
@@ -821,6 +854,59 @@ fn clear(lci: Lci, cause: Cause) -> Packet {
         body: PacketBody::ClearRequest {
             cause,
             diagnostic: 0,
+            facilities: Bytes::new(),
         },
+    }
+}
+
+/// A CLEAR REQUEST that says where the call failed: this node, since
+/// it is this node refusing it.  A caller that hears it knows how far
+/// the call got, which a cause alone does not say.
+fn refused_here(lci: Lci, cause: Cause, at: Failed) -> Packet {
+    Packet {
+        lci,
+        body: PacketBody::ClearRequest {
+            cause,
+            diagnostic: 0,
+            facilities: Bytes::from(at.encode()),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use protocol::rose::facility::Failed;
+
+    use super::{Cause, Lci, Packet, PacketBody, RoseAddress, refused_here, station};
+
+    /// A node that refuses a call says where it failed: itself.  A
+    /// caller told only the cause learns nothing about how far the call
+    /// got.
+    #[test]
+    fn a_refusal_says_the_call_failed_at_this_node() {
+        let at = Failed {
+            call: station::Id::try_from("NJ7P-3").expect("a station"),
+            address: RoseAddress::parse_str("2043651001").expect("an address"),
+        };
+        let packet = refused_here(
+            Lci::try_from(9).expect("a channel"),
+            Cause::NotObtainable,
+            at.clone(),
+        );
+        let PacketBody::ClearRequest {
+            cause,
+            diagnostic,
+            facilities,
+        } = &packet.body
+        else {
+            panic!("a clear, got {:?}", packet.body);
+        };
+        assert_eq!(*cause, Cause::NotObtainable);
+        assert_eq!(*diagnostic, 0);
+        assert_eq!(Failed::parse(facilities), Ok(Some(at)));
+
+        // And it survives the wire.
+        let there = Packet::parse(&packet.encode()).expect("our own packet");
+        assert_eq!(there, packet);
     }
 }
