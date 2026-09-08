@@ -1,0 +1,337 @@
+---- MODULE ax25_collision ----
+\* Two stations calling each other at once, over a channel that loses.
+\*
+\* ax25_negotiation models one station's negotiation against an
+\* unconstrained peer, which cannot say what a collision costs: the
+\* peer there is not running the state machine.  Here both stations
+\* are, so the question the audit asks (ukza-7fy.9.31) can be put to
+\* the model instead of argued.
+\*
+\* Matches protocol/src/ax25/state.rs and link.rs: on_connect_request,
+\* on_peer_sabm, on_ua, on_dm, on_t1_expired (AwaitingConnection),
+\* on_sabm / on_sabme (Disconnected), on_sabm_while_connected,
+\* Connected::on_peer_dm.  Both stations are Auto, which is what two
+\* ukza are, so SABME goes first and SABM follows a fallback.  XID is
+\* ax25_negotiation's subject and is left to it: what matters here is
+\* that a reset happens, not what it destroys.
+\*
+\* Policy names the behaviour under test when a station in
+\* AwaitingConnection hears the peer's SABM(E) at the modulus it asked
+\* for.  All three answer it with UA, per the SDL:
+\*
+\*   "Sdl"        our request stays out and T1 sends it again.  This is
+\*                the code today.
+\*   "Adopt"      the request we answered is the link: connect at once
+\*                and stop retransmitting ours.  What LinBPQ appears
+\*                to do, and what the audit suggested.
+\*   "AdoptOnT1"  our request stays out, and T1 takes the request we
+\*                answered as the link instead of sending ours again.
+\*
+\* Counters make the cost visible: t1s is every T1 expiry, resets is
+\* every SABM(E) that arrived at a connected station, losses is every
+\* frame the channel dropped.
+\*
+\* What the model said, at MaxRetries 3, SabmeMaxRetries 2,
+\* MaxEvents 14, MaxAir 2:
+\*
+\*                                        Sdl   Adopt  AdoptOnT1
+\*   both up, no T1, no reset              yes    yes     yes
+\*   a reset is reachable                  yes    yes     yes
+\*   a reset with nothing lost             yes    yes     yes
+\*   a reset with nothing lost and no T1   no     no      no
+\*   after a loss, both up with no T1      no     yes     no
+\*   after a loss, up with no T1, no reset no     yes     no
+\*
+\* So adopting is the only one that recovers a lost SABM(E) without a
+\* T1, and it invents no reset: under all three, every reset follows
+\* a loss or a T1.  That is what decided ukza-7fy.9.31 in favour of
+\* Adopt.
+\*
+\* Raising MaxAir to 3 breaks AgreeOnModulus under all three, by a
+\* hazard that is none of their doing: a UA left over from an attempt
+\* that gave up completes a later SABM(E), and the ends run at
+\* different moduli.  That is ukza-7fy.13.
+\*
+\* To check: tlc -deadlock -config ax25_collision_sdl.cfg ax25_collision
+\*           (and the adopt and adopt_on_t1 configs)
+
+EXTENDS Integers, Sequences
+
+CONSTANTS
+    MaxRetries,         \* N2: attempts before giving up
+    SabmeMaxRetries,    \* unanswered SABMEs before falling back to SABM
+    MaxEvents,          \* bound on total events, for a finite model
+    MaxAir,             \* frames one station may have in flight
+    Policy
+
+Policies == {"Sdl", "Adopt", "AdoptOnT1"}
+
+ASSUME MaxRetries >= 1
+ASSUME SabmeMaxRetries >= 1
+ASSUME MaxEvents >= 1
+ASSUME MaxAir >= 1
+ASSUME Policy \in Policies
+
+Stations == {"A", "B"}
+Moduli == {8, 128}
+States == {"Disconnected", "AwaitingConnection", "Connected"}
+Kinds == {"Sabm", "Ua", "Dm"}
+Frames == [kind: Kinds, m: Moduli]
+
+VARIABLES
+    state,      \* per station: link state
+    attempt,    \* per station: modulus of the SABM(E) out, in AwaitingConnection
+    modulus,    \* per station: the link's modulus, in Connected
+    agreed,     \* per station: the modulus the far end agreed to
+    retries,    \* per station: T1 retries of the outstanding SABM(E)
+    fell_back,  \* per station: a SABME was given up on
+    answered,   \* per station: modulus of a peer SABM(E) we answered with UA, 0 for none
+    air,        \* per station: what it has sent and the far end has not taken, in order
+    resets,     \* SABM(E)s that arrived at a connected station
+    t1s,        \* T1 expiries
+    losses,     \* frames the channel dropped
+    events
+
+vars == <<state, attempt, modulus, agreed, retries, fell_back, answered, air,
+          resets, t1s, losses, events>>
+
+Other(x) == IF x = "A" THEN "B" ELSE "A"
+
+Sabm(m) == [kind |-> "Sabm", m |-> m]
+Ua(m) == [kind |-> "Ua", m |-> m]
+Dm(m) == [kind |-> "Dm", m |-> m]
+
+Init ==
+    /\ state = [x \in Stations |-> "Disconnected"]
+    /\ attempt = [x \in Stations |-> 128]
+    /\ modulus = [x \in Stations |-> 8]
+    /\ agreed = [x \in Stations |-> 8]
+    /\ retries = [x \in Stations |-> 0]
+    /\ fell_back = [x \in Stations |-> FALSE]
+    /\ answered = [x \in Stations |-> 0]
+    /\ air = [x \in Stations |-> << >>]
+    /\ resets = 0
+    /\ t1s = 0
+    /\ losses = 0
+    /\ events = 0
+
+Tick == events' = events + 1 /\ events < MaxEvents
+
+\* on_connect_request: SABME first, both stations being Auto.
+Call(x) ==
+    /\ state[x] = "Disconnected"
+    /\ Len(air[x]) < MaxAir
+    /\ Tick
+    /\ state' = [state EXCEPT ![x] = "AwaitingConnection"]
+    /\ attempt' = [attempt EXCEPT ![x] = 128]
+    /\ retries' = [retries EXCEPT ![x] = 0]
+    /\ fell_back' = [fell_back EXCEPT ![x] = FALSE]
+    /\ answered' = [answered EXCEPT ![x] = 0]
+    /\ air' = [air EXCEPT ![x] = Append(@, Sabm(128))]
+    /\ UNCHANGED <<modulus, agreed, resets, t1s, losses>>
+
+\* The channel drops what a station sent.
+Lose(x) ==
+    /\ Len(air[x]) > 0
+    /\ Tick
+    /\ air' = [air EXCEPT ![x] = Tail(@)]
+    /\ losses' = losses + 1
+    /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back, answered,
+                   resets, t1s>>
+
+\* The far end takes the oldest frame in flight.
+Deliver(x) ==
+    LET y == Other(x)
+        f == Head(air[x])
+        taken == [air EXCEPT ![x] = Tail(@)]
+        answer(g) == [taken EXCEPT ![y] = Append(@, g)]
+    IN
+    /\ Len(air[x]) > 0
+    /\ Tick
+    /\ \/ \* on_sabm / on_sabme: a station with no link takes the request.
+          /\ state[y] = "Disconnected" /\ f.kind = "Sabm"
+          /\ Len(air[y]) < MaxAir
+          /\ state' = [state EXCEPT ![y] = "Connected"]
+          /\ modulus' = [modulus EXCEPT ![y] = f.m]
+          /\ agreed' = [agreed EXCEPT ![y] = f.m]
+          /\ air' = answer(Ua(f.m))
+          /\ UNCHANGED <<attempt, retries, fell_back, answered, resets, t1s, losses>>
+       \/ \* An answer to a request this station no longer has.
+          /\ state[y] = "Disconnected" /\ f.kind \in {"Ua", "Dm"}
+          /\ air' = taken
+          /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back,
+                         answered, resets, t1s, losses>>
+       \/ \* on_peer_sabm at the modulus we asked for: UA, and what
+          \* becomes of our own request is the Policy's answer.
+          /\ state[y] = "AwaitingConnection" /\ f.kind = "Sabm" /\ f.m = attempt[y]
+          /\ Len(air[y]) < MaxAir
+          /\ answered' = [answered EXCEPT ![y] = f.m]
+          /\ air' = answer(Ua(f.m))
+          /\ IF Policy = "Adopt"
+             THEN /\ state' = [state EXCEPT ![y] = "Connected"]
+                  /\ modulus' = [modulus EXCEPT ![y] = f.m]
+                  /\ agreed' = [agreed EXCEPT ![y] = f.m]
+             ELSE UNCHANGED <<state, modulus, agreed>>
+          /\ UNCHANGED <<attempt, retries, fell_back, resets, t1s, losses>>
+       \/ \* on_peer_sabm at another modulus: refused with DM.
+          /\ state[y] = "AwaitingConnection" /\ f.kind = "Sabm" /\ f.m # attempt[y]
+          /\ Len(air[y]) < MaxAir
+          /\ air' = answer(Dm(f.m))
+          /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back,
+                         answered, resets, t1s, losses>>
+       \/ \* on_ua: our request was taken.
+          /\ state[y] = "AwaitingConnection" /\ f.kind = "Ua" /\ f.m = attempt[y]
+          /\ state' = [state EXCEPT ![y] = "Connected"]
+          /\ modulus' = [modulus EXCEPT ![y] = attempt[y]]
+          /\ agreed' = [agreed EXCEPT ![y] = attempt[y]]
+          /\ air' = taken
+          /\ UNCHANGED <<attempt, retries, fell_back, answered, resets, t1s, losses>>
+       \/ \* A UA for something else: nothing to do with the request out.
+          /\ state[y] = "AwaitingConnection" /\ f.kind = "Ua" /\ f.m # attempt[y]
+          /\ air' = taken
+          /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back,
+                         answered, resets, t1s, losses>>
+       \/ \* on_dm: a refused SABME falls back to SABM, a refused SABM gives up.
+          /\ state[y] = "AwaitingConnection" /\ f.kind = "Dm"
+          /\ IF attempt[y] = 128
+             THEN /\ attempt' = [attempt EXCEPT ![y] = 8]
+                  /\ retries' = [retries EXCEPT ![y] = 0]
+                  /\ fell_back' = [fell_back EXCEPT ![y] = TRUE]
+                  /\ UNCHANGED state
+             ELSE /\ state' = [state EXCEPT ![y] = "Disconnected"]
+                  /\ UNCHANGED <<attempt, retries, fell_back>>
+          /\ air' = taken
+          /\ UNCHANGED <<modulus, agreed, answered, resets, t1s, losses>>
+       \/ \* on_sabm_while_connected: the link starts over at the
+          \* modulus asked for, and is answered UA.
+          /\ state[y] = "Connected" /\ f.kind = "Sabm"
+          /\ Len(air[y]) < MaxAir
+          /\ modulus' = [modulus EXCEPT ![y] = f.m]
+          /\ agreed' = [agreed EXCEPT ![y] = f.m]
+          /\ air' = answer(Ua(f.m))
+          /\ resets' = resets + 1
+          /\ UNCHANGED <<state, attempt, retries, fell_back, answered, t1s, losses>>
+       \/ \* An unexpected UA on a link that is up: error C, recoverable.
+          /\ state[y] = "Connected" /\ f.kind = "Ua"
+          /\ air' = taken
+          /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back,
+                         answered, resets, t1s, losses>>
+       \/ \* Connected::on_peer_dm: the link comes down.
+          /\ state[y] = "Connected" /\ f.kind = "Dm"
+          /\ state' = [state EXCEPT ![y] = "Disconnected"]
+          /\ air' = taken
+          /\ UNCHANGED <<attempt, modulus, agreed, retries, fell_back, answered,
+                         resets, t1s, losses>>
+
+\* on_t1_expired in AwaitingConnection: give up at N2, fall back to
+\* SABM after SabmeMaxRetries unanswered SABMEs, or send the same
+\* request again.  Under AdoptOnT1 a station that has answered the
+\* peer's request takes that as the link instead.
+T1(x) ==
+    /\ state[x] = "AwaitingConnection"
+    /\ Tick
+    /\ t1s' = t1s + 1
+    /\ IF Policy = "AdoptOnT1" /\ answered[x] # 0
+       THEN /\ state' = [state EXCEPT ![x] = "Connected"]
+            /\ modulus' = [modulus EXCEPT ![x] = answered[x]]
+            /\ agreed' = [agreed EXCEPT ![x] = answered[x]]
+            /\ UNCHANGED <<attempt, retries, fell_back, answered, air>>
+       ELSE IF retries[x] >= MaxRetries
+       THEN /\ state' = [state EXCEPT ![x] = "Disconnected"]
+            /\ UNCHANGED <<attempt, modulus, agreed, retries, fell_back, answered, air>>
+       ELSE IF attempt[x] = 128 /\ retries[x] >= SabmeMaxRetries
+       THEN /\ attempt' = [attempt EXCEPT ![x] = 8]
+            /\ retries' = [retries EXCEPT ![x] = 0]
+            /\ fell_back' = [fell_back EXCEPT ![x] = TRUE]
+            /\ Len(air[x]) < MaxAir
+            /\ air' = [air EXCEPT ![x] = Append(@, Sabm(8))]
+            /\ UNCHANGED <<state, modulus, agreed, answered>>
+       ELSE /\ retries' = [retries EXCEPT ![x] = retries[x] + 1]
+            /\ Len(air[x]) < MaxAir
+            /\ air' = [air EXCEPT ![x] = Append(@, Sabm(attempt[x]))]
+            /\ UNCHANGED <<state, attempt, modulus, agreed, fell_back, answered>>
+    /\ UNCHANGED <<resets, losses>>
+
+Next ==
+    \E x \in Stations :
+        \/ Call(x)
+        \/ Lose(x)
+        \/ Deliver(x)
+        \/ T1(x)
+
+Spec == Init /\ [][Next]_vars
+
+\* ================================================================
+\* Safety
+\* ================================================================
+
+TypeOK ==
+    /\ state \in [Stations -> States]
+    /\ attempt \in [Stations -> Moduli]
+    /\ modulus \in [Stations -> Moduli]
+    /\ agreed \in [Stations -> Moduli]
+    /\ retries \in [Stations -> 0..MaxRetries]
+    /\ fell_back \in [Stations -> BOOLEAN]
+    /\ answered \in [Stations -> {0} \cup Moduli]
+    /\ resets \in 0..MaxEvents
+    /\ t1s \in 0..MaxEvents
+    /\ losses \in 0..MaxEvents
+
+BothUp == state["A"] = "Connected" /\ state["B"] = "Connected"
+
+\* Neither station runs at a modulus the far end did not agree to.
+ConnectedAtTheAgreedModulus ==
+    \A x \in Stations : state[x] = "Connected" => modulus[x] = agreed[x]
+
+\* Two stations that are both up are up at the same modulus.  A
+\* collision that left them disagreeing would put an I-frame's control
+\* field at one width on the air and read it at another.
+AgreeOnModulus == BothUp => modulus["A"] = modulus["B"]
+
+\* Refuted by the model, and worth keeping refuted: a station that
+\* answered the peer's request with UA has not necessarily asked for
+\* that modulus any more.  Answer B's SABME with UA, then fall back to
+\* SABM after two unanswered SABMEs of our own, and what we answered
+\* is 128 while what we ask is 8.  Anything that adopts what it
+\* answered adopts a modulus its own outstanding request contradicts,
+\* which is why AgreeOnModulus is the invariant that decides this.
+AnsweredWhatWeAsked ==
+    \A x \in Stations : answered[x] # 0 => answered[x] = attempt[x]
+
+SafetyInvariant ==
+    /\ TypeOK
+    /\ ConnectedAtTheAgreedModulus
+    /\ AgreeOnModulus
+
+\* ================================================================
+\* Questions, asked as invariants that a reachable answer breaks
+\* ================================================================
+
+\* Can the pair come up with no T1 expiry and no reset?
+IdealIsUnreachable == ~(BothUp /\ t1s = 0 /\ resets = 0)
+
+\* Can a reset happen at all?
+NoResetHappens == resets = 0
+
+\* Can a reset happen when the channel lost nothing?  This is the
+\* cost of adopting a request whose answer is still on the air: our
+\* own request arrives at a station that is already up.
+NoResetWithoutLoss == ~(BothUp /\ losses = 0 /\ resets > 0)
+
+\* Can the pair come up with no T1 expiry after the channel lost
+\* something?  This is what adopting is meant to buy.
+NoRecoveryWithoutT1 == ~(BothUp /\ losses > 0 /\ t1s = 0)
+
+\* Can the pair come up after a loss without any reset?
+NoRecoveryWithoutReset == ~(BothUp /\ losses > 0 /\ resets = 0)
+
+\* Can a reset happen with nothing lost and no T1 expiry?  This
+\* separates a reset that only a retransmission can cause from one
+\* that adopting a request causes on its own.
+NoResetWithoutLossOrT1 == ~(BothUp /\ losses = 0 /\ t1s = 0 /\ resets > 0)
+
+\* Can the pair come up after a loss with neither a T1 expiry nor a
+\* reset?  This is what adopting would have to buy to be worth it.
+NoQuietRecovery == ~(BothUp /\ losses > 0 /\ t1s = 0 /\ resets = 0)
+
+====
