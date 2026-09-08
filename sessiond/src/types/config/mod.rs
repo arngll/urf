@@ -380,6 +380,8 @@ pub struct IdentityConfig {
     /// NET/ROM routing callsign (defaults to `node_id` if not set).
     #[builder(default)]
     pub netrom_id: Option<station::Id>,
+    #[builder(default)]
+    pub ax25_id: Option<station::Id>,
 }
 
 impl Default for IdentityConfig {

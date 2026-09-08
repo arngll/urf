@@ -121,7 +121,12 @@ static FTP: Section = Section {
 
 static IDENTITY: Section = Section {
     name: "identity",
-    keys: &[("node_id", Type::Value), ("node_alias", Type::Value), ("netrom_id", Type::Value)],
+    keys: &[
+        ("node_id", Type::Value),
+        ("node_alias", Type::Value),
+        ("netrom_id", Type::Value),
+        ("ax25_id", Type::Value),
+    ],
 };
 
 static ENGINE: Section = Section { name: "engine", keys: &[("address", Type::Value)] };

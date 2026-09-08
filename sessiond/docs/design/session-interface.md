@@ -362,6 +362,19 @@ them:
   names no operator for is an X.121 number and nothing else, so the
   router declines the circuit rather than run a session under a name
   that is not theirs.
+* **A link this node places may name a station ID of its own.**
+  `identity.ax25_id` is the source callsign of an AX.25 link the
+  `CONNECT` command places, the node's own when unset, and it is the
+  sibling of `identity.netrom_id`, which is the callsign NET/ROM
+  circuits are addressed to.  The far end decides what an arriving
+  link is for by the callsign that sent it: LinBPQ takes a link from a
+  station it knows as a node, from a NODES broadcast, to be an
+  inter-node link and expects NET/ROM on it, so a node whose only
+  callsign is its NET/ROM one cannot reach LinBPQ's node prompt over
+  AX.25 at all.  The engine checks the source: ukza refuses a
+  `Connect` whose `src` no port answers on, since replies to any
+  other would never route back, so a station ID named here is one a
+  port of the engine answers on.
 * **The node's own alias is ukza's.**  A NET/ROM listener advertises
   the aliases the services configure, each with its configured
   quality, and not `identity.node_alias`.  The node's alias is the

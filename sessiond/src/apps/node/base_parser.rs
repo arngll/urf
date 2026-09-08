@@ -60,6 +60,10 @@ impl BaseParser {
         Self { my_id, my_alias, config, monitor_log, started_at, sessions, mheard }
     }
 
+    fn calling_as(&self) -> station::Id {
+        self.config.identity.ax25_id.clone().unwrap_or_else(|| self.my_id.clone())
+    }
+
     /// Compute uptime from wall-clock time.
     fn uptime(&self) -> jiff::SignedDuration {
         let secs = Timestamp::now().as_second() - self.started_at.as_second();
@@ -176,7 +180,7 @@ impl CommandParser for BaseParser {
                         Endpoint::Netrom { dst, user: state.id.clone() }
                     }
                     ConnectTarget::Ax25 { port, dst, via } => {
-                        Endpoint::Ax25 { port, dst, via, src: self.my_id.clone() }
+                        Endpoint::Ax25 { port, dst, via, src: self.calling_as() }
                     }
                     ConnectTarget::Rose { dst, called } => {
                         Endpoint::Rose { dst, user: state.id.clone(), called }
@@ -360,6 +364,48 @@ mod tests {
                 if port == &crate::types::port::Num::try_from(1u32).unwrap()
                     && dst == &crate::types::station::Id::parse("VK2DOT").unwrap()
                     && via.is_empty()
+        ));
+    }
+
+    #[tokio::test]
+    async fn connect_l2_names_the_configured_source() {
+        let mut config = crate::test_util::test_config();
+        config.identity.ax25_id = Some(crate::types::station::Id::parse("N7LEM-5").unwrap());
+        let config: &'static _ = Box::leak(Box::new(config));
+        let (_profiles, _wp, _hadr, mheard, _messages) =
+            crate::store::open_stores(config).expect("open test stores");
+        let sessions = crate::core::sessions::Sessions::new();
+        let monitor_log: crate::core::monitor::MonitorLog =
+            std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+        let mut parser = BaseParser::new(
+            crate::types::station::Id::parse("N7LEM").unwrap(),
+            "TEST".to_string(),
+            config,
+            monitor_log,
+            jiff::Timestamp::now(),
+            sessions.view(),
+            mheard,
+        );
+        let mut state = test_state();
+        let tokens = vec![Token::Connect, Token::Digits("1".into()), Token::Ident("VK2DOT".into())];
+        let result = parser.dispatch(&tokens, "connect 1 VK2DOT", &mut state).await.unwrap();
+        assert!(matches!(
+            &result[1],
+            Response::Transition(Next::Call(Endpoint::Ax25 { src, .. }))
+                if src == &crate::types::station::Id::parse("N7LEM-5").unwrap()
+        ));
+    }
+
+    #[tokio::test]
+    async fn connect_l2_names_the_node_when_no_source_is_configured() {
+        let mut parser = make_base_parser();
+        let mut state = test_state();
+        let tokens = vec![Token::Connect, Token::Digits("1".into()), Token::Ident("VK2DOT".into())];
+        let result = parser.dispatch(&tokens, "connect 1 VK2DOT", &mut state).await.unwrap();
+        assert!(matches!(
+            &result[1],
+            Response::Transition(Next::Call(Endpoint::Ax25 { src, .. }))
+                if src == &crate::types::station::Id::parse("N7LEM").unwrap()
         ));
     }
 

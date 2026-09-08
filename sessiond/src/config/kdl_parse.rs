@@ -486,6 +486,7 @@ fn parse_identity_config(doc: &KdlDocument) -> Result<config::IdentityConfig, Co
     bset_station_id!(doc, b, node_id);
     bset_str!(doc, b, node_alias);
     bset_station_id!(doc, b, netrom_id);
+    bset_station_id!(doc, b, ax25_id);
     Ok(b.build()?)
 }
 
@@ -1275,6 +1276,22 @@ mod tests {
         let cfg = parse_station_config(&doc).unwrap();
         assert!(cfg.identity.node_id.is_none());
         assert!(cfg.mail.is_none());
+    }
+
+    #[test]
+    fn the_identity_section_takes_a_source_for_links_this_node_places() {
+        let doc: KdlDocument =
+            "identity {\n    node_id \"N7LEM\"\n    ax25_id \"N7LEM-5\"\n}\n".parse().unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        assert_eq!(cfg.identity.node_id, Some(station::Id::parse("N7LEM").unwrap()));
+        assert_eq!(cfg.identity.ax25_id, Some(station::Id::parse("N7LEM-5").unwrap()));
+    }
+
+    #[test]
+    fn an_identity_with_no_link_source_leaves_it_unset() {
+        let doc: KdlDocument = "identity {\n    node_id \"N7LEM\"\n}\n".parse().unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        assert_eq!(cfg.identity.ax25_id, None);
     }
 
     /// Naming the engine is what attaches the station to it.
