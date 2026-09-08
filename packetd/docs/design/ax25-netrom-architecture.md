@@ -2039,7 +2039,8 @@ forwards them to the modem.
       only when the link would take it (the version rule) and a
       listener answers the dialled address; the link thread is built
       with `Origin::Inbound`, the SABM waiting in its queue and no
-      session yet.  The link offers the connection to the listener as
+      session yet; the way the request came is the way the link's
+      frames go back, digipeaters and all, in reverse.  The link offers the connection to the listener as
       soon as it is up: a connection is what `Accept` takes, and what
       the client makes of it -- an interactive session, a mail
       transport that says nothing until spoken to -- is the client's
@@ -2051,6 +2052,15 @@ forwards them to the modem.
       Anything else is answered by `Link::answer_disconnected`.
    d. Self-test case (dst is us, we are also a digipeater in the
       path): deliver without retransmitting.
+
+   Where a repeated frame goes next is the port the operator said
+   this one repeats to (`digipeat-to`, BPQ's cross-port
+   digipeating), else the port answering to the callsign it was
+   addressed through, which may be another, else back out the one
+   that heard it.  A station between two radios, or between two
+   point-to-point links, needs the first: what it hears on one it
+   repeats on the other, and the reverse path comes back the same
+   way because each port names the other.
 3. ARNGLL path: `relay(info, mac.hamaddrs())` → transmit on port.
    `generate_ack(info, raw)` → transmit on port.
 

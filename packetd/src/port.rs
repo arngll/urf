@@ -88,6 +88,9 @@ pub(crate) struct Mac {
     hamaddrs: Vec<HamAddr>,
     /// Digipeat aliases for this port.
     digipeat_ids: Vec<station::Id>,
+    /// The port a frame this one digipeats leaves by, when the
+    /// operator said it is another.
+    digipeat_to: Option<Id>,
     /// Default negotiated params for new links.
     default_params: NegotiatedParams,
     /// Physical link baud rate.
@@ -125,6 +128,7 @@ impl Mac {
             local_id: config.callsign.unwrap_or(node_id),
             hamaddrs: vec![config.hamaddr.unwrap_or(node_hamaddr)],
             digipeat_ids: config.digipeat_aliases.clone(),
+            digipeat_to: config.digipeat_to,
             default_params: NegotiatedParams::from_config(
                 WindowSize::new(config.ax25.window_size, Modulus::Mod8)
                     .expect("configured window_size out of range"),
@@ -152,6 +156,7 @@ impl Mac {
         local_id: station::Id,
         hamaddrs: Vec<HamAddr>,
         digipeat_ids: Vec<station::Id>,
+        digipeat_to: Option<Id>,
         default_params: NegotiatedParams,
         baud_rate: NonZeroU32,
         kill_timeout: Duration,
@@ -163,6 +168,7 @@ impl Mac {
             local_id,
             hamaddrs,
             digipeat_ids,
+            digipeat_to,
             default_params,
             baud_rate,
             kill_timeout,
@@ -234,6 +240,13 @@ impl Mac {
     /// Digipeat aliases for this port.
     pub(crate) fn digipeat_ids(&self) -> &[station::Id] {
         &self.digipeat_ids
+    }
+
+    /// The port a frame this one digipeats leaves by, when the
+    /// operator said it is another: a station between two radios
+    /// repeats from one to the other.
+    pub(crate) fn digipeat_to(&self) -> Option<Id> {
+        self.digipeat_to
     }
 
     /// Default negotiated params for new links.
@@ -570,6 +583,7 @@ mod tests {
 
     fn test_port_config(name: &str, callsign: Option<&str>) -> PortConfig {
         PortConfig {
+            digipeat_to: None,
             name: name.into(),
             number: num(1),
             channel: "ch".into(),
@@ -615,6 +629,7 @@ mod tests {
             test_id("VK3XX-1"),
             vec![ham("VK3XX")],
             vec![test_id("RELAY")],
+            None,
             NegotiatedParams::from_config(
                 WindowSize::new(7, Modulus::Mod8).unwrap(),
                 256,
@@ -662,6 +677,7 @@ mod tests {
             test_id("VK3XX"),
             vec![],
             vec![],
+            None,
             NegotiatedParams::from_config(
                 WindowSize::new(7, Modulus::Mod8).unwrap(),
                 256,
@@ -697,6 +713,7 @@ mod tests {
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
 
         let config = PortConfig {
+            digipeat_to: None,
             name: "test".into(),
             number: num(1),
             channel: "test-ch".into(),
@@ -786,6 +803,7 @@ mod tests {
         let switch = switch::Handle::new(Arc::new(BTreeMap::new()), mgmt_tx);
 
         let config = PortConfig {
+            digipeat_to: None,
             name: "fallback".into(),
             number: num(1),
             channel: "ch".into(),
@@ -835,6 +853,7 @@ mod tests {
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
 
         let config = PortConfig {
+            digipeat_to: None,
             name: "run-test".into(),
             number: num(1),
             channel: "ch".into(),

@@ -594,14 +594,11 @@ fn trio(bin: &Path, digi: &str) -> Trio {
     }
 }
 
-/// Ignored until ukza can place a call through a digipeater: the
-/// session interface answers a Connect that names one with
-/// Unimplemented (ukza-7fy.17).  LinBPQ is the digipeater here
-/// because AXIP resolves each destination callsign to its own peer,
-/// so one port reaches both stations; a point-to-point transport
-/// cannot give ukza the shared channel its own digipeating needs.
+/// LinBPQ digipeats here because AXIP resolves each destination
+/// callsign to its own peer, so one port of its reaches both
+/// stations.  ukza between two of them is the other way round: two
+/// ports, each with the other named as where a repeat goes.
 #[test]
-#[ignore = "ukza-7fy.17: ukza cannot place a call through a digipeater yet"]
 fn a_call_linbpq_digipeats_reaches_the_station_behind_it() {
     let Some(bin) = linbpq_bin() else { return };
     let trio = trio(&bin, "G8BPQ-4");

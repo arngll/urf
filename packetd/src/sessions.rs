@@ -1042,9 +1042,6 @@ impl Sessions for Service {
                 .ok_or_else(|| Status::invalid_argument("no source address"))?,
             "src",
         )?;
-        if !ax25.via.is_empty() {
-            return Err(Status::unimplemented("digipeated calls are not wired yet"));
-        }
         let named = ax25.port.map(port_number).transpose()?;
         // The source must be an address of the port the call goes out
         // on: replies to any other would never route back.
@@ -1057,7 +1054,12 @@ impl Sessions for Service {
         };
         let port_id = local.port();
 
-        let session = match self.switch.call(dst, local) {
+        let via = ax25
+            .via
+            .iter()
+            .map(|v| station_of(v, "via"))
+            .collect::<Result<std::vec::Vec<_>, _>>()?;
+        let session = match self.switch.call(dst, local, via) {
             Ok(session) => session,
             Err(why) => {
                 let detail = match why {
@@ -1692,6 +1694,7 @@ mod tests {
             id(call),
             vec![HamAddr::try_from_callsign(call).unwrap()],
             vec![id("RELAY")],
+            None,
             NegotiatedParams::from_config(
                 WindowSize::new(4, Modulus::Mod8).unwrap(),
                 256,

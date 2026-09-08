@@ -777,6 +777,15 @@ pub struct Frame {
 }
 
 impl Frame {
+    /// Address this frame through `path`, in the order it visits the
+    /// digipeaters.
+    ///
+    /// Every hop is unrepeated: the H bit belongs to whoever repeats
+    /// it.
+    pub fn through(&mut self, path: &[station::Id]) {
+        self.digipeaters = path.iter().map(|id| WireId::new(*id, false)).collect();
+    }
+
     /// Parse raw bytes (after HDLC deframing) as a mod-8 frame.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         Self::parse_with_modulus(bytes, Modulus::Mod8)
@@ -986,7 +995,7 @@ impl Frame {
     }
 
     pub fn with_digipeaters(mut self, ids: &[station::Id]) -> Self {
-        self.digipeaters = ids.iter().map(|id| WireId::new(*id, false)).collect();
+        self.through(ids);
         self
     }
 

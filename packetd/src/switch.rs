@@ -147,12 +147,26 @@ impl LinkEntry {
 ///
 /// An inbound link already has the caller's SABM queued and answers
 /// it.  An outbound link has nothing queued and must send its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Origin {
-    /// A peer called us.
-    Inbound,
-    /// We are calling out.
-    Outbound,
+    /// A peer called us, through these digipeaters if any: the path
+    /// its frames took, which ours take back in reverse.
+    Inbound { via: Vec<station::Id> },
+    /// We are calling out, through these digipeaters if any.
+    Outbound { via: Vec<station::Id> },
+}
+
+impl Origin {
+    /// The digipeaters our frames on this link go through, in the
+    /// order they visit them.
+    pub(crate) fn path(&self) -> Vec<station::Id> {
+        match self {
+            // A peer's path is the way its frames came, so ours go
+            // back along it the other way about.
+            Self::Inbound { via } => via.iter().rev().copied().collect(),
+            Self::Outbound { via } => via.clone(),
+        }
+    }
 }
 
 /// Who a new link is made for.
@@ -511,14 +525,25 @@ impl Handle {
     ///
     /// Checks all ports' identities for digipeat matches (cross-port
     /// digipeating).  Consecutive hops that belong to us are consumed
-    /// without intermediate RF transmission.  The output port tracks
-    /// to the last port whose identity matched a consumed hop.
+    /// without intermediate RF transmission.
+    ///
+    /// Where the frame goes next: the port the operator said this one
+    /// repeats to, if any, which is what a station between two radios
+    /// wants; else the port answering to the callsign it was
+    /// addressed through, which may be another; else back out the one
+    /// that heard it.
     fn route_ax25(&self, port_id: port::Id, mut frame: protocol::ax25::Addressed) {
         // Consume all consecutive hops that belong to any of our ports.
-        let mut output_port = port_id;
+        let mut output_port = self
+            .ports
+            .get(&port_id)
+            .and_then(|hearing| hearing.digipeat_to())
+            .unwrap_or(port_id);
         let mut digipeated = false;
         while let Some(matched_id) = protocol::ax25::digipeat::digipeat(&mut frame, &self.all_ids) {
-            if let Some(&pid) = self.id_to_port.get(&matched_id) {
+            if output_port == port_id
+                && let Some(&pid) = self.id_to_port.get(&matched_id)
+            {
                 output_port = pid;
             }
             digipeated = true;
@@ -734,6 +759,8 @@ impl Handle {
             return;
         }
 
+        // The way the request came is the way our frames go back.
+        let via = frame.digipeaters();
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
         let (entry, attach_rx) = LinkEntry::new(link_tx.clone());
 
@@ -770,7 +797,7 @@ impl Handle {
                 attach: attach_rx,
             },
             self.link_params_for(mac, &key),
-            Origin::Inbound,
+            Origin::Inbound { via },
             Served::Nobody,
         );
     }
@@ -835,6 +862,7 @@ impl Handle {
         &self,
         remote: station::Id,
         local: Identity,
+        via: Vec<station::Id>,
     ) -> Result<session::Session, CallRefused> {
         let port_id = local.port();
         let mac = &self.ports[&port_id];
@@ -860,7 +888,7 @@ impl Handle {
                 attach: attach_rx,
             },
             self.link_params_for(mac, &key),
-            Origin::Outbound,
+            Origin::Outbound { via: via.clone() },
             Served::Session(attachment),
         );
         Ok(session)
@@ -876,6 +904,7 @@ impl Handle {
         remote: station::Id,
         local: Identity,
     ) -> Result<session::Session, CallRefused> {
+        let via = std::vec::Vec::new();
         let port_id = local.port();
         let mac = &self.ports[&port_id];
         let key = (remote, local.id());
@@ -898,7 +927,7 @@ impl Handle {
                 attach: attach_rx,
             },
             self.link_params_for(mac, &key),
-            Origin::Outbound,
+            Origin::Outbound { via: via.clone() },
             Served::Router(attachment),
         );
         Ok(session)
@@ -912,6 +941,7 @@ impl Handle {
         remote: station::Id,
         local: Identity,
     ) -> Result<session::Session, CallRefused> {
+        let via = std::vec::Vec::new();
         let port_id = local.port();
         let mac = &self.ports[&port_id];
         let key = (remote, local.id());
@@ -934,7 +964,7 @@ impl Handle {
                 attach: attach_rx,
             },
             self.link_params_for(mac, &key),
-            Origin::Outbound,
+            Origin::Outbound { via: via.clone() },
             Served::Rose(attachment),
         );
         Ok(session)
@@ -1130,6 +1160,7 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
                                 inbox,
                                 link_params,
                                 switch.clone(),
+                                origin.path(),
                             );
                             match served {
                                 Served::Nobody => {}
@@ -1137,7 +1168,7 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
                                 Served::Router(router) => lt.attach_netrom(router),
                                 Served::Rose(rose) => lt.attach_rose(rose),
                             }
-                            if origin == Origin::Outbound {
+                            if matches!(origin, Origin::Outbound { .. }) {
                                 lt.call();
                             }
                             lt.run();
@@ -1251,6 +1282,7 @@ mod tests {
             test_id("NJ7P"),
             vec![HamAddr::try_from_callsign("NJ7P").unwrap()],
             vec![],
+            None,
             NegotiatedParams::from_config(
                 WindowSize::new(4, Modulus::Mod8).unwrap(),
                 256,
@@ -1419,7 +1451,7 @@ mod tests {
                 attach: crossbeam_channel::never(),
             },
             test_link_params(),
-            Origin::Inbound,
+            Origin::Inbound { via: vec![] },
             Served::Session(attachment),
         );
 
@@ -1473,7 +1505,7 @@ mod tests {
                 attach: crossbeam_channel::never(),
             },
             test_link_params(),
-            Origin::Inbound,
+            Origin::Inbound { via: vec![] },
             Served::Session(attachment),
         );
 
@@ -1710,7 +1742,7 @@ mod tests {
                 attach: crossbeam_channel::never(),
             },
             test_link_params(),
-            Origin::Inbound,
+            Origin::Inbound { via: vec![] },
             Served::Session(attachment),
         );
 
@@ -1812,11 +1844,23 @@ mod tests {
         aliases: &[&str],
         tx: crossbeam_channel::Sender<Bytes>,
     ) -> Arc<port::Mac> {
+        test_mac_digipeating_to(name, local, aliases, None, tx)
+    }
+
+    /// The same, for a port that repeats out another.
+    fn test_mac_digipeating_to(
+        name: &str,
+        local: &str,
+        aliases: &[&str],
+        digipeat_to: Option<port::Id>,
+        tx: crossbeam_channel::Sender<Bytes>,
+    ) -> Arc<port::Mac> {
         Arc::new(port::Mac::new(
             name.into(),
             test_id(local),
             vec![HamAddr::try_from_callsign(local).unwrap()],
             aliases.iter().map(|a| test_id(a)).collect(),
+            digipeat_to,
             NegotiatedParams::from_config(
                 WindowSize::new(4, Modulus::Mod8).unwrap(),
                 256,
@@ -1867,6 +1911,7 @@ mod tests {
             test_id(local),
             vec![HamAddr::try_from_callsign(local).unwrap()],
             vec![],
+            None,
             NegotiatedParams::from_config(
                 WindowSize::new(4, Modulus::Mod8).unwrap(),
                 256,
@@ -1963,6 +2008,46 @@ mod tests {
         assert!(retx.path_complete(), "H-bit should be set on RELAY");
         // Not for us, so no link created.
         assert!(handle.has_no_links());
+    }
+
+    #[test]
+    fn a_port_that_repeats_to_another_sends_the_frame_out_that_one() {
+        // A station between two radios: what it hears on one it
+        // repeats on the other, which is BPQ's cross-port digipeating
+        // and what a digipeater in the middle of two point-to-point
+        // links has to do.
+        let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+        let (vhf_tx, vhf_rx) = crossbeam_channel::unbounded();
+        let (uhf_tx, uhf_rx) = crossbeam_channel::unbounded();
+        let uhf = port::num(2);
+        let mut ports = BTreeMap::new();
+        ports.insert(
+            VHF,
+            test_mac_digipeating_to("vhf", "NJ7P", &["RELAY"], Some(uhf), vhf_tx),
+        );
+        ports.insert(
+            uhf,
+            test_mac_digipeating_to("uhf", "NJ7P-2", &[], Some(VHF), uhf_tx),
+        );
+        let handle = Handle::new(Arc::new(ports), mgmt_tx);
+
+        let frame = Frame::command_u(
+            test_id("VK3XX"),
+            test_id("N7LEM"),
+            protocol::ax25::frame::UnnumberedKind::Ui,
+            protocol::ax25::Poll::NoPoll,
+        )
+        .with_digipeaters(&[test_id("RELAY")]);
+        handle.route_frame(VHF, &frame.encode());
+
+        assert!(
+            vhf_rx.try_recv().is_err(),
+            "not back out the radio that heard it"
+        );
+        let out = uhf_rx.try_recv().expect("repeated on the other radio");
+        let retx = Frame::parse(&out).unwrap();
+        assert!(retx.path_complete(), "and marked repeated");
+        assert_eq!(retx.dst_id(), &test_id("VK3XX"));
     }
 
     #[test]
@@ -2267,13 +2352,17 @@ mod tests {
             .expect("NJ7P is the port's own address");
 
         let session = handle
-            .call(test_id("W1AW"), local)
+            .call(test_id("W1AW"), local, vec![])
             .expect("a session for the call");
         assert_eq!(handle.link_count(), 1);
 
         match mgmt_rx.try_recv().expect("a NewLink for the outbound call") {
             Command::NewLink { origin, key, .. } => {
-                assert_eq!(origin, Origin::Outbound, "we are placing this call");
+                assert_eq!(
+                    origin,
+                    Origin::Outbound { via: vec![] },
+                    "we are placing this call"
+                );
                 assert_eq!(key, (test_id("W1AW"), test_id("NJ7P")));
             }
             other => panic!("expected NewLink, got {other:?}"),
@@ -2321,14 +2410,18 @@ mod tests {
         let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
         let local = handle.identity(test_id("NJ7P"), None).unwrap();
 
-        let first = handle.call(test_id("W1AW"), local).expect("the first call");
+        let first = handle
+            .call(test_id("W1AW"), local, vec![])
+            .expect("the first call");
         let Command::NewLink { inbox, .. } = mgmt_rx.try_recv().expect("one link thread") else {
             panic!("a NewLink");
         };
         let attach_rx = inbox.attach;
         // The second call builds no link: its session is handed to the
         // link there is, and so is the router's end.
-        let _second = handle.call(test_id("W1AW"), local).expect("attached");
+        let _second = handle
+            .call(test_id("W1AW"), local, vec![])
+            .expect("attached");
         let _router = handle
             .call_for_netrom(test_id("W1AW"), local)
             .expect("attached");
@@ -2424,10 +2517,10 @@ mod tests {
         let local = handle.identity(test_id("NJ7P"), None).unwrap();
 
         let _first = handle
-            .call(test_id("W1AW"), local)
+            .call(test_id("W1AW"), local, vec![])
             .expect("the one link there is room for");
         assert!(matches!(
-            handle.call(test_id("K7ABC"), local),
+            handle.call(test_id("K7ABC"), local, vec![]),
             Err(CallRefused::AtCapacity)
         ));
     }

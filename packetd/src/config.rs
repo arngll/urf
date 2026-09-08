@@ -286,6 +286,13 @@ pub(crate) struct PortConfig {
     pub(crate) default_framing: Framing,
     pub(crate) ax25: Ax25Params,
     pub(crate) digipeat_aliases: Vec<station::Id>,
+    /// The port a frame this port digipeats leaves by, when that is
+    /// not this one: BPQ's cross-port digipeating, where a station
+    /// repeats between two radios rather than back out the one it
+    /// heard.  Unset means the frame goes out the way it came, or by
+    /// the port that answers to the callsign it was addressed
+    /// through, if that is another.
+    pub(crate) digipeat_to: Option<port::Id>,
     /// How the port does NET/ROM.
     pub(crate) netrom: PortNetrom,
     /// How the port acknowledges ARNGLL.
@@ -901,6 +908,17 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
     let ax25 = parse_ax25_params(children, &port_label)?;
 
     let digipeat_aliases = parse_digipeat_aliases(children, &port_label)?;
+    let digipeat_to = match opt_int(children, "digipeat-to") {
+        Some(n) => Some(u16::try_from(n).ok().and_then(port::Id::new).ok_or(
+            ConfigError::OutOfRange {
+                node: port_label.clone(),
+                field: "digipeat-to",
+                value: n,
+                range: "1..=65535",
+            },
+        )?),
+        None => None,
+    };
 
     let netrom = parse_port_netrom(children, &port_label)?;
     let arngll = parse_port_arngll(children, &port_label)?;
@@ -917,6 +935,7 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
         default_framing,
         ax25,
         digipeat_aliases,
+        digipeat_to,
         netrom,
         arngll,
     })

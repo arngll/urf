@@ -112,6 +112,9 @@ pub(crate) struct LinkThread {
     /// what the old link took for the session, before what the new
     /// link takes.
     pending_reset: Option<session::Reset>,
+    /// The digipeaters this link's frames go through, in the order
+    /// they visit them.  Empty for a link with nobody in between.
+    path: Vec<protocol::station::Id>,
     /// The piece the state machine handed back, because the transmit
     /// window is full or the peer is busy.  `offer_held` puts it at
     /// the front of `held` and stops offering.
@@ -137,6 +140,7 @@ impl LinkThread {
         inbox: switch::Inbox,
         link_params: LinkParams,
         switch: switch::Handle,
+        path: Vec<protocol::station::Id>,
     ) -> Self {
         let windows = link_params.params.windows();
         let ctx = LinkContext::new(key.1, key.0, link_params.params, link_params.baud_rate)
@@ -170,6 +174,18 @@ impl LinkThread {
             pending_text: None,
             session_connected: false,
             pending_reset: None,
+            path,
+        }
+    }
+
+    /// Address a frame through the digipeaters this link goes by.
+    ///
+    /// The path is where the link's frames go: what the caller named,
+    /// or, for a link a peer opened, the way its request came, the
+    /// other way about.
+    fn address_through_path(&self, frame: &mut protocol::ax25::Frame) {
+        if !self.path.is_empty() && frame.digipeaters().is_empty() {
+            frame.through(&self.path);
         }
     }
 
@@ -1076,13 +1092,15 @@ impl LinkThread {
     fn process_effects(&mut self, effects: Effects) {
         match effects.transmit {
             Transmit::Ready => {
-                for frame in self.link.take_frames(&mut self.windows) {
+                for mut frame in self.link.take_frames(&mut self.windows) {
+                    self.address_through_path(&mut frame);
                     crate::metrics::record_frame_transmitted(&self.port_name);
                     self.switch
                         .transmit_on_port(self.port_id, frame.encode().into());
                 }
             }
-            Transmit::Send(frame) => {
+            Transmit::Send(mut frame) => {
+                self.address_through_path(&mut frame);
                 // Bypass: lifecycle U-frames (no tx_window available).
                 crate::metrics::record_frame_transmitted(&self.port_name);
                 self.switch
@@ -1407,6 +1425,7 @@ mod tests {
             test_id("NJ7P"),
             vec![HamAddr::try_from_callsign("NJ7P").unwrap()],
             vec![],
+            None,
             NegotiatedParams::from_config(
                 WindowSize::new(4, Modulus::Mod8).unwrap(),
                 256,
@@ -1489,6 +1508,7 @@ mod tests {
             },
             params,
             switch,
+            std::vec::Vec::new(),
         );
         (lt, frame_tx, port_rx, mgmt_rx)
     }
@@ -1530,6 +1550,7 @@ mod tests {
             },
             test_link_params(),
             switch,
+            std::vec::Vec::new(),
         );
 
         assert_eq!(lt.port_name(), "vhf");
@@ -3158,6 +3179,68 @@ mod tests {
             .unwrap();
         assert!(lt.process_one());
         assert_eq!(session.try_recv(), Some(Received::Connected));
+    }
+
+    #[test]
+    fn a_call_through_a_digipeater_is_addressed_through_it() {
+        let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+        let (port_tx, port_rx) = crossbeam_channel::unbounded();
+        let mut ports = BTreeMap::new();
+        ports.insert(port::num(1), test_mac(port_tx));
+        let switch = switch::Handle::new(Arc::new(ports), mgmt_tx);
+        let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
+        let frame_tx = FrameTx(frame_tx);
+        let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+        let mut lt = LinkThread::new(
+            key,
+            port::num(1),
+            "vhf".into(),
+            switch::Inbox {
+                frames: frame_rx,
+                attach: crossbeam_channel::never(),
+            },
+            LinkParams {
+                version_override: VersionOverride::ForceV20,
+                ..test_link_params()
+            },
+            switch,
+            std::vec![test_id("VK3XX"), test_id("VK2DOT")],
+        );
+        let (attachment, mut session) = session::attach();
+        lt.attach(attachment);
+
+        // The SABM goes out addressed through the digipeaters, in the
+        // order it visits them, none of them repeated yet.
+        lt.call();
+        let raw = port_rx.try_recv().expect("the SABM");
+        let sabm = Frame::parse(&raw).expect("valid AX.25 frame");
+        assert_eq!(
+            sabm.digipeaters(),
+            std::vec![test_id("VK3XX"), test_id("VK2DOT")]
+        );
+
+        // The answer comes back the way it went, and what we send on
+        // the link takes the same road.
+        frame_tx
+            .send(Frame::response_u(
+                test_id("NJ7P"),
+                test_id("N7LEM"),
+                UnnumberedKind::Ua,
+                Final::Final,
+            ))
+            .unwrap();
+        assert!(lt.process_one());
+        assert_eq!(session.try_recv(), Some(Received::Connected));
+        session
+            .send(Pid::NoLayer3, Bytes::from_static(b"through the digi"))
+            .unwrap();
+        lt.process_requests();
+        let raw = port_rx.try_recv().expect("the I frame");
+        let i = Frame::parse(&raw).expect("valid AX.25 frame");
+        assert_eq!(
+            i.digipeaters(),
+            std::vec![test_id("VK3XX"), test_id("VK2DOT")]
+        );
     }
 
     #[test]
