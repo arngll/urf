@@ -486,3 +486,33 @@ unrelated engine-session routing hook, formerly also named
 with `core::session::Info` (`local`/`remote` endpoints) and
 `core::session::Kind`; its placeholder implementation is
 `apps::session_router::InteractiveRouter`.
+
+## Update: a connection attempt is abandonable (2026-09-08)
+
+`Maker::place_call` awaited the engine's `Connect` with nothing
+reading the terminal, so an operator who mistyped a callsign waited
+out the engine's whole retry schedule with no way out but dropping the
+session.  It now takes the session's `Io` and races the connect
+against a watch for the interrupt byte, 0x03: the first to finish
+decides.  On the interrupt the attempt is dropped, which ends the
+`Connect` call and with it the link the engine was placing, the
+operator is told `Connect cancelled`, and the mode falls back to the
+node.  Anything typed before the interrupt is put back with `unread`,
+so nothing the operator sent is lost.
+
+The watch reads raw bytes, so the terminal goes to raw for the length
+of the attempt and back afterwards.  A read that finds the stream
+finished does not abandon the attempt: the watch simply never
+completes, and the connect decides alone.  The select is biased on
+the connect, so an engine that answers at once is never made to wait
+and nothing typed ahead is touched.  What the watch has read lives
+outside it, in the caller, since a future that loses a race is
+dropped where it stands: whoever wins, those bytes go back with
+`unread` and nothing the operator sent is lost.  The notice names CRLF
+itself rather than relying on the line-ending conversion, which
+`TtyIo::set_raw` leaves switched off until the next read (usrv-5zx).
+
+The interrupt means this only while the attempt is outstanding.  Once
+the connection is up the watch is gone, the gateway relays lines, and
+0x03 is data like any other byte -- which is what an operator wants
+when the far end is a node that has its own use for it.

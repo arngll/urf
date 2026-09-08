@@ -325,6 +325,24 @@ pub struct Maker {
 /// Channel capacity for session event streams created during connect.
 const SESSION_EVENT_CHANNEL_CAPACITY: usize = 64;
 
+const INTERRUPT: u8 = 0x03;
+
+async fn wait_for_interrupt<I: Io>(io: &mut I, typed: &mut Vec<u8>) {
+    let mut buf = [0u8; 64];
+    loop {
+        match io.read_raw_bytes(&mut buf).await {
+            Ok(0) | Err(_) => std::future::pending::<()>().await,
+            Ok(n) => match buf[..n].iter().position(|b| *b == INTERRUPT) {
+                Some(at) => {
+                    typed.extend_from_slice(&buf[at + 1..n]);
+                    return;
+                }
+                None => typed.extend_from_slice(&buf[..n]),
+            },
+        }
+    }
+}
+
 impl Maker {
     /// Create a `Maker` from daemon-side sub-structs.
     pub fn new(station: StationView, engine: EngineHandles) -> Self {
@@ -337,11 +355,11 @@ impl Maker {
     /// session, and spawns a bridge task between the adapter and
     /// the mode's event/command channels.  Returns an [`ErrorStub`]
     /// if the call fails.
-    pub async fn gateway<I: Io>(&self, endpoint: Endpoint) -> Box<dyn Mode<I>> {
-        self.place_call(endpoint).await
+    pub async fn gateway<I: Io>(&self, endpoint: Endpoint, io: &mut I) -> Box<dyn Mode<I>> {
+        self.place_call(endpoint, io).await
     }
 
-    async fn place_call<I: Io>(&self, endpoint: Endpoint) -> Box<dyn Mode<I>> {
+    async fn place_call<I: Io>(&self, endpoint: Endpoint, io: &mut I) -> Box<dyn Mode<I>> {
         use self::gateway::{GatewayCmd, GatewayMode};
 
         let (local, remote) = match &endpoint {
@@ -349,7 +367,20 @@ impl Maker {
             Endpoint::Netrom { user, dst } => (user.clone(), Address::Station(dst.clone())),
             Endpoint::Rose { user, dst, .. } => (user.clone(), Address::X121(dst.clone())),
         };
-        let established = match self.engine.connector.connect(endpoint).await {
+        let connecting = self.engine.connector.connect(endpoint);
+        let mut typed = Vec::new();
+        io.set_raw(true);
+        let answered = tokio::select! {
+            biased;
+            answer = connecting => Some(answer),
+            () = wait_for_interrupt(io, &mut typed) => None,
+        };
+        io.set_raw(false);
+        io.unread(&typed);
+        let Some(answered) = answered else {
+            return Box::new(ErrorStub::new("Connect cancelled\r\n".into(), Some(Next::Node)));
+        };
+        let established = match answered {
             Ok(established) => established,
             Err(ConnectError::NoBackend) => {
                 return Box::new(ErrorStub::new(
@@ -506,6 +537,7 @@ impl<I: Io> Cache<I> {
         app_modes: &AppModes<I>,
         state: &State,
         fallback: Option<Next>,
+        io: &mut I,
     ) -> &mut dyn Mode<I> {
         match next.kind() {
             Some(kind) => {
@@ -524,7 +556,7 @@ impl<I: Io> Cache<I> {
                 // Ephemeral mode: always create fresh, stored in the
                 // ephemeral slot (overwrites any previous ephemeral).
                 let mode = match next {
-                    Next::Call(endpoint) => maker.gateway(endpoint.clone()).await,
+                    Next::Call(endpoint) => maker.gateway(endpoint.clone(), io).await,
                     Next::FbbRelay => maker.fbb_relay(),
                     Next::Spawn(cmd) => maker.spawn(cmd),
                     Next::Abtp => maker.abtp(),
@@ -687,6 +719,38 @@ mod tests {
     // ── Cache tests ─────────────────────────────────────────
 
     #[tokio::test]
+    async fn an_interrupt_ends_the_wait_and_keeps_what_followed_it() {
+        let mut io = MockIo::with_input(vec!["\u{3}rest"]);
+        let mut typed = Vec::new();
+        wait_for_interrupt(&mut io, &mut typed).await;
+        assert_eq!(typed, b"rest".to_vec());
+    }
+
+    #[tokio::test]
+    async fn ordinary_typing_does_not_end_the_wait() {
+        let mut io = MockIo::with_input(vec!["hello", "again"]);
+        let mut typed = Vec::new();
+        assert!(
+            tokio::time::timeout(
+                std::time::Duration::from_millis(50),
+                wait_for_interrupt(&mut io, &mut typed)
+            )
+            .await
+            .is_err(),
+            "only an interrupt ends it"
+        );
+        assert_eq!(typed, b"helloagain".to_vec(), "and what was typed is kept for whoever wins");
+    }
+
+    #[tokio::test]
+    async fn typing_before_the_interrupt_is_kept() {
+        let mut io = MockIo::with_input(vec!["typed", "\u{3}"]);
+        let mut kept = Vec::new();
+        wait_for_interrupt(&mut io, &mut kept).await;
+        assert_eq!(kept, b"typed".to_vec());
+    }
+
+    #[tokio::test]
     async fn cache_returns_same_mode_on_reentry() {
         let mut cache = Cache::<MockIo>::new();
         let (maker, modes) = make_station();
@@ -694,11 +758,15 @@ mod tests {
         let mut state = test_state();
 
         // First access creates the mode.
-        let mode = cache.get_or_create(&Next::Node, &maker, &modes, &state, None).await;
+        let mode = cache
+            .get_or_create(&Next::Node, &maker, &modes, &state, None, &mut MockIo::new())
+            .await;
         mode.run(&mut io, &mut state).await;
 
         // Second access returns the same cached object.
-        let mode = cache.get_or_create(&Next::Node, &maker, &modes, &state, None).await;
+        let mode = cache
+            .get_or_create(&Next::Node, &maker, &modes, &state, None, &mut MockIo::new())
+            .await;
         mode.run(&mut io, &mut state).await;
 
         // The mode was created once — verify through cache size.
@@ -713,7 +781,9 @@ mod tests {
         let mut io = MockIo::new();
         let mut state = test_state();
 
-        let mode = cache.get_or_create(&Next::Bbs, &maker, &modes, &state, Some(Next::Node)).await;
+        let mode = cache
+            .get_or_create(&Next::Bbs, &maker, &modes, &state, Some(Next::Node), &mut MockIo::new())
+            .await;
         let result = mode.run(&mut io, &mut state).await;
 
         // Error stub writes message and returns the fallback.
@@ -729,7 +799,9 @@ mod tests {
         let mut io = MockIo::new();
         let mut state = test_state();
 
-        let mode = cache.get_or_create(&Next::Chat, &maker, &modes, &state, None).await;
+        let mode = cache
+            .get_or_create(&Next::Chat, &maker, &modes, &state, None, &mut MockIo::new())
+            .await;
         let result = mode.run(&mut io, &mut state).await;
 
         assert_eq!(result, None);
@@ -741,7 +813,9 @@ mod tests {
         let (maker, modes) = make_station();
         let state = test_state();
 
-        let _mode = cache.get_or_create(&Next::FbbRelay, &maker, &modes, &state, None).await;
+        let _mode = cache
+            .get_or_create(&Next::FbbRelay, &maker, &modes, &state, None, &mut MockIo::new())
+            .await;
 
         // FBB should not appear in the cached map.
         assert!(cache.cached.is_empty());
@@ -759,7 +833,9 @@ mod tests {
             program: "/bin/sh".into(),
             args: vec!["-c".into(), "echo hello".into()],
         };
-        let mode = cache.get_or_create(&Next::Spawn(cmd), &maker, &modes, &state, None).await;
+        let mode = cache
+            .get_or_create(&Next::Spawn(cmd), &maker, &modes, &state, None, &mut MockIo::new())
+            .await;
         let result = mode.run(&mut io, &mut state).await;
 
         assert_eq!(result, Some(Next::Node));
@@ -777,11 +853,15 @@ mod tests {
         let state = test_state();
 
         // First access: BBS unconfigured → error stub cached.
-        let _mode = cache.get_or_create(&Next::Bbs, &maker, &modes, &state, Some(Next::Node)).await;
+        let _mode = cache
+            .get_or_create(&Next::Bbs, &maker, &modes, &state, Some(Next::Node), &mut MockIo::new())
+            .await;
         assert_eq!(cache.cached.len(), 1);
 
         // Re-entry returns the same cached stub.
-        let _mode = cache.get_or_create(&Next::Bbs, &maker, &modes, &state, Some(Next::Node)).await;
+        let _mode = cache
+            .get_or_create(&Next::Bbs, &maker, &modes, &state, Some(Next::Node), &mut MockIo::new())
+            .await;
         assert_eq!(cache.cached.len(), 1);
     }
 
@@ -804,7 +884,9 @@ mod tests {
         let (maker, modes) = make_station();
         let state = test_state();
 
-        let _mode = cache.get_or_create(&Next::Abtp, &maker, &modes, &state, None).await;
+        let _mode = cache
+            .get_or_create(&Next::Abtp, &maker, &modes, &state, None, &mut MockIo::new())
+            .await;
 
         // ABTP is ephemeral — stored in ephemeral slot, not cached.
         assert!(cache.cached.is_empty());

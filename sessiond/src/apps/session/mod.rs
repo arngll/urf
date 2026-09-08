@@ -204,7 +204,14 @@ impl<T: Io> Session<T> {
             log::debug!("session loop: entering mode {:?}", next);
             let fallback = next.kind().map(|_| mode::Next::Node);
             let mode = cache
-                .get_or_create(&next, &self.maker, &self.app_modes, &self.state, fallback)
+                .get_or_create(
+                    &next,
+                    &self.maker,
+                    &self.app_modes,
+                    &self.state,
+                    fallback,
+                    &mut self.io,
+                )
                 .await;
             match mode.run(&mut self.io, &mut self.state).await {
                 Some(n) => {
