@@ -6,9 +6,11 @@
 #![allow(dead_code)]
 
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio_stream::StreamExt;
@@ -65,14 +67,46 @@ pub fn log_dir() -> LogDir {
     }
 }
 
-/// Ask the kernel for `N` distinct free ports.
+/// `N` distinct ports the test's processes may bind.
+///
+/// Not from the ephemeral range.  A port the kernel gives for
+/// `127.0.0.1:0` is free again as soon as this returns, and another
+/// test asking at the same moment is readily given the same one,
+/// which is an address in use at whichever process binds second --
+/// the flake that failed two ether tests in one run and passed on
+/// its own.  Each test is its own process under nextest, so the walk
+/// starts at the slice this process's id names, a slice wider than
+/// any test asks for, since two tests running at once have
+/// neighbouring ids and neighbouring walks would collide as readily
+/// as the ephemeral range does.  A port something else holds is
+/// stepped over, on UDP as well as TCP, a caller wanting either.
+///
+/// A port is not reserved, only found free a moment before it is
+/// named, so two walks that meet on one at the same instant still
+/// collide; what makes that rare is the spread.
 pub fn free_ports<const N: usize>() -> [u16; N] {
-    let listeners: Vec<TcpListener> = (0..N)
-        .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
-        .collect();
+    const FIRST: u32 = 20_000;
+    const AFTER: u32 = 60_000;
+    const SLICE: u32 = 32;
+    const TRIES: usize = 400;
+    static NEXT: OnceLock<AtomicU32> = OnceLock::new();
+    let next = NEXT.get_or_init(|| {
+        let slices = (AFTER - FIRST) / SLICE;
+        AtomicU32::new(std::process::id() % slices * SLICE)
+    });
     let mut ports = [0u16; N];
-    for (port, listener) in ports.iter_mut().zip(&listeners) {
-        *port = listener.local_addr().unwrap().port();
+    for port in &mut ports {
+        let mut tried = 0;
+        *port = loop {
+            let candidate = (FIRST + next.fetch_add(1, Ordering::Relaxed) % (AFTER - FIRST)) as u16;
+            let tcp = TcpListener::bind(("127.0.0.1", candidate));
+            let udp = UdpSocket::bind(("127.0.0.1", candidate));
+            if tcp.is_ok() && udp.is_ok() {
+                break candidate;
+            }
+            tried += 1;
+            assert!(tried < TRIES, "no free port in {TRIES} tries from {FIRST}");
+        };
     }
     ports
 }
