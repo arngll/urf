@@ -408,6 +408,13 @@ struct Trio {
 }
 
 fn trio(bin: &Path, digi: &str) -> Trio {
+    trio_with(bin, digi, None)
+}
+
+/// The same three, with `netrom_answerer` naming the neighbour the
+/// station behind the digipeater does NET/ROM with, which is what
+/// makes LinBPQ know it as a node rather than a user.
+fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
     let dir = log_dir();
     let [
         bpq_udp,
@@ -458,7 +465,11 @@ fn trio(bin: &Path, digi: &str) -> Trio {
         let config = write_file(
             &dir,
             &format!("{name}.kdl"),
-            &ukza_config(call, &format!("NODE{}", name.to_uppercase()), None),
+            &ukza_config(
+                call,
+                &format!("NODE{}", name.to_uppercase()),
+                if name == "b" { netrom_answerer } else { None },
+            ),
         );
         children.push(spawn(
             Path::new(env!("CARGO_BIN_EXE_ukza")),
@@ -486,6 +497,77 @@ fn trio(bin: &Path, digi: &str) -> Trio {
 /// callsign to its own peer, so one port of its reaches both
 /// stations.  ukza between two of them is the other way round: two
 /// ports, each with the other named as where a repeat goes.
+#[test]
+fn a_call_linbpq_digipeats_reaches_a_node_behind_it() {
+    // The same geometry as the digipeat above, with the station behind
+    // the digipeater a NET/ROM node, which every LinBPQ test but this
+    // one has switched off.  It is a different path through ukza: a
+    // link dialled to the callsign a node answers on is admitted for
+    // the layer above the link rather than offered a session at once,
+    // since that is how a neighbour's link arrives, and it is the
+    // caller's first text frame that finds the listener.  Digipeated,
+    // that path was never put to a real repeater.
+    let Some(bin) = linbpq_bin() else { return };
+    let trio = trio_with(&bin, "G8BPQ-4", Some("G8BPQ-4"));
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime.block_on(listening(
+        &trio.answerer,
+        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+            station: Some(station("VK2DOT")),
+            ports: std::vec![],
+        }),
+    ));
+    let server = runtime.spawn(say_and_hang_up(listener, "the node behind the digi"));
+
+    let output = Command::new(env!("CARGO_BIN_EXE_call"))
+        .args([
+            "VK2DOT",
+            "--from",
+            "N7LEM",
+            "--protocol",
+            "ax25",
+            "--port",
+            "1",
+            "--via",
+            "G8BPQ-4",
+            "--sessions",
+            &trio.caller,
+            "--send",
+            "hello through the digi",
+            "--seconds",
+            "30",
+        ])
+        .output()
+        .expect("run call");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let logs = || {
+        format!(
+            "linbpq:\n{}\nA:\n{}\nB:\n{}",
+            tail(&trio.dir.join("linbpq.log")),
+            tail(&trio.dir.join("ukza-a.log")),
+            tail(&trio.dir.join("ukza-b.log"))
+        )
+    };
+    assert!(
+        stderr.contains("connected to VK2DOT"),
+        "the digipeated call to a node did not come up:\nstdout: {stdout}\nstderr: {stderr}\n{}",
+        logs()
+    );
+    assert!(
+        stdout.contains("the node behind the digi"),
+        "the listener behind the node's own callsign never answered:\nstdout: {stdout}\nstderr: {stderr}\n{}",
+        logs()
+    );
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(30), server)
+            .await
+            .expect("the listener should finish")
+            .unwrap();
+    });
+}
+
 #[test]
 fn a_netrom_circuit_from_linbpq_reaches_a_listener_on_ukza() {
     // The other way about from the circuit ukza places: LinBPQ's
