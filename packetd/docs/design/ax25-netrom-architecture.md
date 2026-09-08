@@ -1723,11 +1723,15 @@ under test is the protocol rather than the medium.  LinBPQ is not
 built here, and `LINBPQ_BIN` names the directory holding one;
 without it the tests do nothing, as usrv's live tests treat
 `UKZA_BIN`.  The test generates LinBPQ's `bpq32.cfg` and drives its
-node over its telnet port, which is how an operator would.  What it
-has found so far is in ukza-7fy.14 (a caller that waits for a
-banner waits for ever) and ukza-96k.5 (LinBPQ acts on nothing we
-send on a link it opened); the FRMR it found is fixed above, and the
-test that took forty-four seconds takes twenty.
+node over its telnet port, which is how an operator would.  It has found, so far: that a caller which waits
+for a banner waits for ever (ukza-7fy.14); that a peer's FRMR to our
+SABME was ignored, at four T1 expiries a call, which is fixed above;
+and that holding N(R) back for what the session has not read reads
+as lost frames to a peer, after which LinBPQ stops accepting our
+data altogether (ukza-7fy.16, and ukza-96k.5 with it).  What crosses
+today is an AX.25 call to LinBPQ's node with its answer to a
+command, LinBPQ learning our node from our NODES broadcasts, and a
+NET/ROM circuit placed to it with its greeting coming back down.
 
 ### Out of Scope
 

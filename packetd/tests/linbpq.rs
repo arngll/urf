@@ -40,10 +40,11 @@ fn linbpq_bin() -> Option<PathBuf> {
 /// heard in a NODES broadcast is a node to it, and a link from a node
 /// is an inter-node link where it expects NET/ROM rather than a user
 /// at its node prompt, so the AX.25 tests here are quiet.
-fn ukza_config(callsign: &str, alias: &str, netrom: bool) -> String {
-    let netrom = if netrom {
-        r#"
-netrom {
+fn ukza_config(callsign: &str, alias: &str, netrom: Option<&str>) -> String {
+    let netrom = match netrom {
+        Some(neighbour) => format!(
+            r#"
+netrom {{
     quality 200
     broadcast-interval 1
     ttl 7
@@ -51,10 +52,11 @@ netrom {
     max-destinations 200
     obsolescence-init 6
     window-size 4
-}
+    route "{neighbour}" port=1 quality=200
+}}
 "#
-    } else {
-        ""
+        ),
+        None => String::new(),
     };
     format!(
         r#"
@@ -78,7 +80,10 @@ port "udp" {{
 ///
 /// Every global here is one LinBPQ refuses to start without.  The
 /// AXIP port maps ukza's callsign to the UDP address its `axudp`
-/// listens on, which is how LinBPQ answers it.
+/// listens on, which is how LinBPQ answers it.  `B` on that entry
+/// and `BROADCAST NODES` are what send its NODES broadcasts there:
+/// a broadcast has no station to resolve to an address, so AXIP
+/// needs telling where one goes.
 fn bpq_config(
     nodecall: &str,
     alias: &str,
@@ -139,7 +144,8 @@ PORT
  CHANNEL=A
  CONFIG
   UDP {udp}
-  MAP {ukza_call} 127.0.0.1 UDP {ukza_udp}
+  BROADCAST NODES
+  MAP {ukza_call} 127.0.0.1 UDP {ukza_udp} B
 ENDPORT
 
 PORT
@@ -197,6 +203,24 @@ impl Node {
         self.stream.flush().unwrap();
     }
 
+    /// A command, and what the node said within `window`.
+    fn ask(&mut self, line: &str, window: Duration) -> String {
+        self.say(line);
+        let until = Instant::now() + window;
+        while Instant::now() < until {
+            let mut buf = [0u8; 4096];
+            match self.stream.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => self.seen.push_str(&String::from_utf8_lossy(&buf[..n])),
+                Err(ref e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(e) => panic!("reading LinBPQ: {e}"),
+            }
+        }
+        std::mem::take(&mut self.seen)
+    }
+
     /// Read until `text` arrives, or say what did arrive instead.
     fn wait_for(&mut self, text: &str, timeout: Duration) -> String {
         let deadline = Instant::now() + timeout;
@@ -228,7 +252,13 @@ struct Pair {
     children: Vec<support::ChildGuard>,
 }
 
-fn pair(bin: &Path, ukza_call: &str, ukza_alias: &str, nodecall: &str, netrom: bool) -> Pair {
+fn pair(
+    bin: &Path,
+    ukza_call: &str,
+    ukza_alias: &str,
+    nodecall: &str,
+    netrom: Option<&str>,
+) -> Pair {
     let dir = log_dir();
     let [bpq_udp, ukza_udp, telnet, modem, sessions] = free_ports::<5>();
     let mut children = Vec::new();
@@ -286,7 +316,7 @@ fn pair(bin: &Path, ukza_call: &str, ukza_alias: &str, nodecall: &str, netrom: b
 #[test]
 fn a_call_from_ukza_reaches_linbpqs_node_and_its_answer_comes_back() {
     let Some(bin) = linbpq_bin() else { return };
-    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-1", false);
+    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-1", None);
 
     // ukza calls LinBPQ's node and asks it something only LinBPQ can
     // answer: the ports it was configured with.
@@ -332,7 +362,7 @@ fn a_call_from_ukza_reaches_linbpqs_node_and_its_answer_comes_back() {
 #[ignore = "ukza-96k.5: LinBPQ ignores what ukza sends on a link it opened"]
 fn a_call_from_linbpq_reaches_a_listener_on_ukza() {
     let Some(bin) = linbpq_bin() else { return };
-    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-2", false);
+    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-2", None);
 
     // ukza listens for its own callsign, and answers the first caller
     // with a line before hanging up.
@@ -377,4 +407,99 @@ fn a_call_from_linbpq_reaches_a_listener_on_ukza() {
             .expect("the listener should finish")
             .unwrap();
     });
+}
+
+#[test]
+fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
+    let Some(bin) = linbpq_bin() else { return };
+    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-3", Some("G8BPQ-3"));
+
+    // Each broadcasts NODES on the link between them, and each must
+    // read the other's: ukza every second, LinBPQ every minute.
+    let mut node = Node::login(pair.telnet);
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let heard = loop {
+        let heard = node.ask("NODES", Duration::from_secs(2));
+        if heard.contains("NODEA") || heard.contains("N7LEM") {
+            break heard;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "LinBPQ never learned ukza's node: {heard}\nlinbpq:\n{}\nukza:\n{}",
+            tail(&pair.dir.join("linbpq.log")),
+            tail(&pair.dir.join("ukza.log"))
+        );
+    };
+    assert!(
+        heard.contains("NODEA"),
+        "LinBPQ learned the station but not its alias: {heard}"
+    );
+
+    // ukza is given the route to LinBPQ rather than waiting on its
+    // NODES broadcasts, which come once a minute at the shortest BPQ
+    // allows; that it reads them is worth its own test.  What matters
+    // here is that a circuit crosses.
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let mut client = support::client_at(&pair.sessions).await;
+        let deadline = Instant::now() + Duration::from_secs(180);
+        loop {
+            let routes = client
+                .routes(usession::RoutesRequest {})
+                .await
+                .unwrap()
+                .into_inner();
+            if routes
+                .destinations
+                .iter()
+                .any(|d| d.station == Some(station("G8BPQ-3")))
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "ukza never learned LinBPQ's node: {routes:?}\nlinbpq:\n{}\nukza:\n{}",
+                tail(&pair.dir.join("linbpq.log")),
+                tail(&pair.dir.join("ukza.log"))
+            );
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    });
+
+    // A NET/ROM circuit from ukza to LinBPQ's node, which greets it.
+    // The command after the greeting goes unanswered, because ukza
+    // holds back N(R) for what its session has not read and LinBPQ
+    // stops accepting data from a station that appears to have lost
+    // its frames (ukza-7fy.16), so what is asserted here is the
+    // greeting: the circuit was placed, accepted and spoken on.
+    let output = Command::new(env!("CARGO_BIN_EXE_call"))
+        .args([
+            "G8BPQ-3",
+            "--from",
+            "N7LEM",
+            "--protocol",
+            "netrom",
+            "--sessions",
+            &pair.sessions,
+            "--send",
+            "PORTS",
+            "--seconds",
+            "30",
+        ])
+        .output()
+        .expect("run call");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        stderr.contains("connected to G8BPQ-3") && stderr.contains("over PROTOCOL_NETROM"),
+        "no NET/ROM circuit to LinBPQ:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\nukza:\n{}",
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("ukza.log"))
+    );
+    assert!(
+        stdout.contains("LinBPQ node here"),
+        "LinBPQ's greeting did not come down the circuit:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\nukza:\n{}",
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("ukza.log"))
+    );
 }
