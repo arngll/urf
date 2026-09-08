@@ -1645,10 +1645,23 @@ running out `Timeout`.  `call --protocol rose <x121>` places one,
 `--to-call` naming the callsign called there.
 
 **Config.**  The `rose` block: `address`, the node's X.121 address;
-optional `callsign`; `route "<prefix>" via="CALL" port=N` lines,
-the mask being the prefix's digits unless `mask=` says; and the
-call's timers in seconds, `t1`, `t2`, `t3`, `hold-back`, `idle` (0
-for none) and `window` (1 to 7), Linux's defaults when unset.
+`route "<prefix>" via="CALL" port=N` lines, the mask being the
+prefix's digits unless `mask=` says; and the call's timers in seconds,
+`t1`, `t2`, `t3`, `hold-back`, `idle` (0 for none) and `window` (1 to
+7), Linux's defaults when unset.
+
+There is no ROSE callsign of its own.  A node's ROSE identity is its
+X.121 address; the callsign it is known by at the link layer is the
+port's, set with `port { callsign }`, and that is what a link to a
+ROSE neighbour goes out as.  The block took an optional `callsign`
+that was parsed, resolved and logged and did nothing else, and there
+was nothing for it to do: an AX.25 link's source must be a callsign
+its port answers on, so a callsign meant for ROSE has to be a port's
+own, and then it is the port's callsign that says it.  A caller's own
+callsign is a different thing again, and it is the client's: it is the
+calling party of the call, beside this node's address (`connect_rose`,
+`--from`).  NET/ROM's `callsign` is not the same case, since that one
+is advertised to the network rather than only used at the link.
 
 ```kdl
 rose {

@@ -1803,7 +1803,6 @@ mod tests {
         let (rose, _thread) = crate::rose::start(crate::rose::Setup {
             switch: switch.clone(),
             address: protocol::rose::address::RoseAddress::parse_str(address).unwrap(),
-            callsign: id(call),
             routes: table,
             params: protocol::rose::state::Params::default(),
             tap: tap_rx,

@@ -101,8 +101,6 @@ pub(crate) struct Setup {
     pub(crate) switch: switch::Handle,
     /// This node's X.121 address.
     pub(crate) address: RoseAddress,
-    /// The callsign this node calls as.
-    pub(crate) callsign: station::Id,
     pub(crate) routes: Routes<Via<port::Id>>,
     pub(crate) params: state::Params,
     /// Where links send ROSE.
@@ -212,7 +210,6 @@ impl Timers {
 struct Rose {
     switch: switch::Handle,
     address: RoseAddress,
-    callsign: station::Id,
     routes: Routes<Via<port::Id>>,
     params: state::Params,
     tap: crossbeam_channel::Receiver<Tapped>,
@@ -234,7 +231,6 @@ impl Rose {
         Self {
             switch: setup.switch,
             address: setup.address,
-            callsign: setup.callsign,
             routes: setup.routes,
             params: setup.params,
             tap: setup.tap,
@@ -246,7 +242,7 @@ impl Rose {
     }
 
     fn run(mut self) {
-        info!(address = %self.address, callsign = %self.callsign, "rose started");
+        info!(address = %self.address, "rose started");
         loop {
             self.poll_links();
             self.deliver_pending();

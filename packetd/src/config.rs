@@ -445,8 +445,6 @@ pub(crate) struct NetromConfig {
 pub(crate) struct RoseConfig {
     /// This node's X.121 address.
     pub(crate) address: RoseAddress,
-    /// The callsign the node calls as; the node's when unset.
-    pub(crate) callsign: Option<station::Id>,
     /// The static routes, in the order given.
     pub(crate) routes: Vec<RoseRoute>,
     /// The call's timers and window.
@@ -712,21 +710,21 @@ impl Config {
         // The NET/ROM node's callsign must be one a port answers on:
         // it goes out in the NODES broadcasts, and a neighbour reaches
         // the node by placing an AX.25 link to the callsign it was
-        // advertised at.  A callsign no port answers on would be
-        // advertised to the whole network and take no link.
-        if let Some(chosen) = netrom.as_ref().and_then(|n| n.callsign) {
-            let answered: Vec<station::Id> = ports
-                .values()
-                .flat_map(|p| {
-                    std::iter::once(p.callsign.unwrap_or(station::Id::from(node.callsign)))
-                        .chain(p.digipeat_aliases.iter().copied())
-                })
-                .collect();
-            if !answered.contains(&chosen) {
+        // advertised at, so one no port answers on would be advertised
+        // to the whole network and take no link.
+        let answered: Vec<station::Id> = ports
+            .values()
+            .flat_map(|p| {
+                std::iter::once(p.callsign.unwrap_or(station::Id::from(node.callsign)))
+                    .chain(p.digipeat_aliases.iter().copied())
+            })
+            .collect();
+        if let Some(id) = netrom.as_ref().and_then(|n| n.callsign)
+            && !answered.contains(&id) {
                 return Err(ConfigError::InvalidValue {
                     node: "netrom".into(),
                     field: "callsign",
-                    value: chosen.to_string(),
+                    value: id.to_string(),
                     reason: format!(
                         "no port answers on it; the ports answer on {}",
                         answered
@@ -737,7 +735,6 @@ impl Config {
                     ),
                 });
             }
-        }
 
         Ok(Config {
             node,
@@ -1252,17 +1249,6 @@ fn parse_rose(doc: &kdl::KdlDocument) -> Result<Option<RoseConfig>, ConfigError>
         value: address_str.to_owned(),
         reason: e.to_string(),
     })?;
-    let callsign = match opt_str_arg(children, "callsign") {
-        Some(s) => Some(
-            station::Id::try_from(s).map_err(|e| ConfigError::InvalidValue {
-                node: "rose".into(),
-                field: "callsign",
-                value: s.to_owned(),
-                reason: e.to_string(),
-            })?,
-        ),
-        None => None,
-    };
     let mut routes = Vec::new();
     for route in children
         .nodes()
@@ -1372,7 +1358,6 @@ fn parse_rose(doc: &kdl::KdlDocument) -> Result<Option<RoseConfig>, ConfigError>
     }
     Ok(Some(RoseConfig {
         address,
-        callsign,
         routes,
         params,
     }))
@@ -1700,7 +1685,6 @@ netrom {
 
 rose {
     address "2080931214"
-    callsign "VK3XX-8"
     route "2080" via="VK2RZA" port=1
     route "3020123456" mask=6 via="VK3ABC" port=2
     t1 30
@@ -1863,10 +1847,103 @@ bridge {
         // ROSE.
         let rose = cfg.rose.as_ref().unwrap();
         assert_eq!(rose.address, RoseAddress::parse_str("2080931214").unwrap());
+        assert_eq!(vhf.default_modulation, Modulation::Afsk1200);
+        assert_eq!(vhf.default_framing, Framing::Hdlc);
+        assert_eq!(vhf.ax25.t1, Duration::from_millis(3000));
+        assert_eq!(vhf.ax25.t2, Duration::from_millis(1000));
+        assert_eq!(vhf.ax25.t3, Duration::from_millis(30000));
+        assert_eq!(vhf.ax25.n2, 10);
+        assert_eq!(vhf.ax25.max_frame_size, 256);
+        assert_eq!(vhf.ax25.window_size, 7);
         assert_eq!(
-            rose.callsign,
-            Some(station::Id::try_from("VK3XX-8").unwrap())
+            vhf.digipeat_aliases,
+            vec![
+                station::Id::try_from("RELAY").unwrap(),
+                station::Id::try_from("WIDE1-1").unwrap(),
+            ]
         );
+
+        let uhf = &cfg.ports["uhf"];
+        assert_eq!(uhf.name, "uhf");
+        assert_eq!(uhf.channel, "70cm");
+        assert_eq!(
+            uhf.callsign,
+            Some(station::Id::try_from("VK3XX-2").unwrap())
+        );
+        assert_eq!(uhf.default_modulation, Modulation::G3ruh9600);
+        assert_eq!(uhf.default_framing, Framing::Hdlc);
+        // UHF port uses defaults for AX.25 params.
+        assert_eq!(uhf.ax25, Ax25Params::default());
+        assert!(uhf.digipeat_aliases.is_empty());
+
+        // NET/ROM.
+        let netrom = cfg.netrom.as_ref().unwrap();
+        assert_eq!(netrom.callsign, None, "the node's own, unless said");
+        assert_eq!(netrom.quality, Quality::new(200).unwrap());
+        assert_eq!(netrom.broadcast_interval, Duration::from_secs(3600));
+        assert_eq!(netrom.ttl, 7);
+        assert_eq!(netrom.min_quality, 10);
+        assert_eq!(netrom.max_destinations, 200);
+        assert_eq!(netrom.obsolescence_init, 6);
+        assert_eq!(netrom.window, Window::new(4).unwrap());
+        assert_eq!(netrom.paclen, 236);
+        assert_eq!(netrom.n2, 5);
+        assert_eq!(netrom.ack_delay, Duration::from_millis(1000));
+        assert_eq!(
+            netrom.routes,
+            vec![
+                StaticRoute {
+                    neighbor: station::Id::try_from("VK2RZA").unwrap(),
+                    port: port::num(1),
+                    quality: Quality::new(200).unwrap(),
+                    inp3: false,
+                },
+                StaticRoute {
+                    neighbor: station::Id::try_from("VK3ABC").unwrap(),
+                    port: port::num(2),
+                    quality: Quality::new(150).unwrap(),
+                    inp3: true,
+                },
+            ]
+        );
+        assert_eq!(
+            netrom.inp3,
+            Some(Inp3Config {
+                max_hops: 3,
+                rtt_interval: Duration::from_secs(30),
+                ..Inp3Config::default()
+            })
+        );
+        assert_eq!(
+            vhf.netrom,
+            PortNetrom {
+                enabled: true,
+                quality: Quality::new(192),
+                normalize: true,
+            }
+        );
+        assert_eq!(uhf.netrom, PortNetrom::default());
+        assert_eq!(
+            vhf.arngll,
+            PortArngll {
+                ack_timeout: Duration::from_millis(500),
+                retries: 1,
+                beacon_interval: Some(Duration::from_secs(600)),
+                protocol: 90,
+                network_name: Some("9AM-TALK".into()),
+                netid: Some(0x1337),
+            }
+        );
+        assert_eq!(uhf.arngll, PortArngll::default());
+        assert_eq!(vhf.hamaddr, None);
+        assert_eq!(
+            uhf.hamaddr,
+            Some(HamAddr::try_from_callsign("VK3XX-2").unwrap())
+        );
+
+        // ROSE.
+        let rose = cfg.rose.as_ref().unwrap();
+        assert_eq!(rose.address, RoseAddress::parse_str("2080931214").unwrap());
         assert_eq!(
             rose.routes,
             vec![
