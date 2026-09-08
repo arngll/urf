@@ -371,8 +371,9 @@ fn a_call_from_linbpq_reaches_a_listener_on_ukza() {
     let Some(bin) = linbpq_bin() else { return };
     let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-2", None);
 
-    // ukza listens for its own callsign, and answers the first caller
-    // with a line before hanging up.
+    // ukza listens for its own callsign and greets whoever calls,
+    // without waiting to be spoken to first: a caller expects the
+    // banner on connect, and LinBPQ's operator is one (ukza-7fy.14).
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &pair.sessions,
@@ -386,21 +387,13 @@ fn a_call_from_linbpq_reaches_a_listener_on_ukza() {
     // LinBPQ's operator calls it from the node prompt.
     let mut node = Node::login(pair.telnet);
     node.say("C 1 N7LEM");
-    let heard = node.wait_for("Connected to N7LEM", Duration::from_secs(30));
+    let heard = node.wait_for("ukza answering LinBPQ", Duration::from_secs(30));
     assert!(
         heard.contains("Connected to N7LEM"),
         "LinBPQ did not report the link:\n{heard}\nlinbpq:\n{}\nukza:\n{}",
         tail(&pair.dir.join("linbpq.log")),
         tail(&pair.dir.join("ukza.log"))
     );
-
-    // The operator types a line, which is what makes ukza offer the
-    // session: a link's first text frame is what says someone wants
-    // text rather than NET/ROM or ROSE (ukza-7fy.14).  The listener
-    // answers it and hangs up, and the answer must reach LinBPQ
-    // before the link comes down.
-    node.say("hello from LinBPQ");
-    let heard = node.wait_for("ukza answering LinBPQ", Duration::from_secs(30));
     assert!(
         heard.contains("ukza answering LinBPQ"),
         "the listener's answer did not reach LinBPQ:\n{heard}\nlinbpq:\n{}\nukza:\n{}",

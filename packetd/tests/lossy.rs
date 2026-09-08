@@ -20,7 +20,7 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    free_ports, listening, log_dir, say_and_hang_up, serve_circuit, spawn, station, tail,
+    free_ports, hear_then_say_and_hang_up, listening, log_dir, serve_circuit, spawn, station, tail,
     wait_for_port, write_file,
 };
 
@@ -213,9 +213,11 @@ fn a_greeting_the_channel_loses_still_reaches_a_caller_the_listener_hung_up_on()
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
-    // A's service says one line and ends its stream at once.  The
-    // greeting is the engine's to deliver before the link comes down,
-    // however many times the channel loses it.
+    // A's service answers the caller with one line and ends its
+    // stream at once.  The greeting is the engine's to deliver before
+    // the link comes down, however many times the channel loses it.
+    // It waits to be spoken to so that the caller is established:
+    // greeting on connect is its own case, in tests/linbpq.rs.
     let listener = runtime.block_on(listening(
         &a_sessions,
         usession::listen_request::Listen::Ax25(usession::Ax25Listen {
@@ -223,7 +225,7 @@ fn a_greeting_the_channel_loses_still_reaches_a_caller_the_listener_hung_up_on()
             ports: vec![],
         }),
     ));
-    let server = runtime.spawn(say_and_hang_up(listener, "hello and goodbye"));
+    let server = runtime.spawn(hear_then_say_and_hang_up(listener, "hello and goodbye"));
 
     let output = Command::new(env!("CARGO_BIN_EXE_call"))
         .args([

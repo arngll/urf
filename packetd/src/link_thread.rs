@@ -757,12 +757,21 @@ impl LinkThread {
         self.compression = CompressSession::new(self.ctx.compression(), self.ctx.max_info_len());
     }
 
-    /// Make the text session, on the first text frame of a link a
-    /// peer opened: offered to whoever listens for the address the
-    /// peer dialled.  Nobody taking it, or a backlog with no room,
-    /// ends the link, since the peer would otherwise be connected to
-    /// nothing.
-    fn offer_text_session(&mut self) -> bool {
+    /// Offer the connection to whoever listens for the address the
+    /// peer dialled.
+    ///
+    /// A connection is what is offered, and what Accept takes; what
+    /// the client makes of it is its own business.  So it is offered
+    /// when the link comes up, not when the first text frame proves
+    /// somebody wants text: a caller that waits for a banner, which
+    /// is every TNC user, would otherwise wait for ever.
+    ///
+    /// `ends_it` says whether nobody taking it should end the link.
+    /// At connect nobody knows yet what the link is for -- a NET/ROM
+    /// neighbour's link is claimed by its first frame, not by a
+    /// listener -- so the link stays and the first text frame asks
+    /// again, and it is that ask which ends a link nobody serves.
+    fn offer_connection(&mut self, ends_it: bool) -> bool {
         if !matches!(self.link, Link::Connected(_) | Link::TimerRecovery(_)) {
             return false;
         }
@@ -776,11 +785,10 @@ impl LinkThread {
             Ok(()) => {
                 info!(
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                    "text arrived: session offered"
+                    "connection offered"
                 );
                 self.session = Some(attachment);
                 self.session_connected = false;
-                self.tell_connected();
                 true
             }
             Err(_) if self.has_owner() => {
@@ -792,7 +800,7 @@ impl LinkThread {
                 );
                 false
             }
-            Err(_) => {
+            Err(_) if ends_it => {
                 warn!(
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                     "text arrived and nobody will take a session for it — disconnecting"
@@ -800,6 +808,9 @@ impl LinkThread {
                 self.handle_event(Event::DisconnectRequest);
                 false
             }
+            // Nobody is listening for the address the peer dialled,
+            // and what the link is for is not settled yet.
+            Err(_) => false,
         }
     }
 
@@ -817,8 +828,11 @@ impl LinkThread {
 
     /// A slot in the session's channel, if the session has room.
     fn text_room(&mut self) -> Room {
-        if self.session.is_none() && !self.offer_text_session() {
-            return Room::Gone;
+        if self.session.is_none() {
+            if !self.offer_connection(true) {
+                return Room::Gone;
+            }
+            self.tell_connected();
         }
         let Some(attached) = &self.session else {
             return Room::Gone;
@@ -1116,7 +1130,14 @@ impl LinkThread {
             Indication::Connect { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "link connected");
                 self.last_data = Some(Instant::now());
+                // The peer opened this: offer the connection now, so
+                // that whoever serves the address it dialled can greet
+                // it without waiting to be spoken to first.
+                if self.session.is_none() {
+                    self.offer_connection(false);
+                }
                 self.tell_connected();
+                self.drain_to_session();
             }
             Indication::ConnectConfirm => {
                 info!(port = %self.port_name, %remote, %local, "connection confirmed");
@@ -2848,7 +2869,7 @@ mod tests {
     }
 
     #[test]
-    fn a_link_a_peer_opened_offers_a_session_on_its_first_text_frame() {
+    fn a_link_a_peer_opened_offers_the_connection_when_it_comes_up() {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
         let (_listener, calls) = lt.switch.listeners().register(
             crate::listener::Kind::Ax25,
@@ -2856,25 +2877,14 @@ mod tests {
             crate::listener::Ports::Every,
             std::num::NonZeroUsize::new(4).unwrap(),
         );
+
+        // The peer's SABM is answered, and the connection is offered
+        // to whoever listens for the address it dialled.  A caller
+        // that says nothing until it is greeted is every TNC user.
         frame_tx.send(sabm_frame()).unwrap();
         assert!(lt.process_one());
         port_rx.try_recv().expect("UA for the SABM");
-        assert!(calls.try_take().is_none(), "nothing is offered at SABM");
-
-        // A NET/ROM frame first makes no session: it is not text.
-        frame_tx
-            .send(i_frame_with(0, Pid::NetRom, b"nodes"))
-            .unwrap();
-        assert!(lt.process_one());
-        assert!(calls.try_take().is_none(), "NET/ROM is not the session's");
-
-        // The first text frame is: the listener is offered a session
-        // that is already up, with the text behind Connected.
-        frame_tx.send(i_frame(1, b"hello")).unwrap();
-        assert!(lt.process_one());
-        let call = calls
-            .try_take()
-            .expect("the first text frame offers the session");
+        let call = calls.try_take().expect("the link offers the connection");
         let crate::listener::Incoming::Link {
             key, mut session, ..
         } = call
@@ -2883,6 +2893,12 @@ mod tests {
         };
         assert_eq!(key, (test_id("N7LEM"), test_id("NJ7P")));
         assert_eq!(session.try_recv(), Some(Received::Connected));
+        assert_eq!(session.try_recv(), None);
+
+        // What the peer says afterwards reaches it, and nothing else
+        // is offered: one connection, offered once.
+        frame_tx.send(i_frame(0, b"hello")).unwrap();
+        assert!(lt.process_one());
         assert_eq!(
             session.try_recv(),
             Some(Received::Data {
@@ -2890,6 +2906,30 @@ mod tests {
                 data: Bytes::from_static(b"hello")
             })
         );
+        assert!(calls.try_take().is_none(), "offered once");
+    }
+
+    #[test]
+    fn a_link_nobody_listens_for_waits_for_its_first_frame_to_say_what_it_is() {
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+        let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
+        lt.taps.netrom = Some(netrom_tx);
+
+        // Nobody is listening for the address the peer dialled, and
+        // the link stays: a NET/ROM neighbour's link is claimed by its
+        // first frame, not by a listener.
+        frame_tx.send(sabm_frame()).unwrap();
+        assert!(lt.process_one());
+        port_rx.try_recv().expect("UA for the SABM");
+        assert_eq!(controls(&port_rx), vec![], "the link stays up");
+
+        // Its first frame says NET/ROM, and the router takes it.
+        frame_tx
+            .send(i_frame_with(0, Pid::NetRom, b"nodes"))
+            .unwrap();
+        assert!(lt.process_one());
+        assert!(netrom_rx.try_recv().is_ok(), "the router's frame");
+        assert_eq!(controls(&port_rx), vec![], "and the link stays up");
     }
 
     #[test]

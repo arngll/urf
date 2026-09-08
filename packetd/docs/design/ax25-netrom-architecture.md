@@ -1987,8 +1987,8 @@ port (see `config`), not by name strings.  Names are for logs and
   `Ports` (`Only` a set, or `Every`), with a `NonZeroUsize` backlog.
   Asked before a call is answered whether anyone listens for the
   address dialled, so a call nobody serves is refused, not connected
-  to a node with nothing to say; offered the text session when the
-  link's first text frame arrives.  A call is offered
+  to a node with nothing to say; offered the connection when the link
+  comes up.  A call is offered
   most-specific-first, a named address before
   `Any` and named ports before `Every`, so a wildcard never shadows
   a service registered for one callsign.
@@ -2039,11 +2039,16 @@ forwards them to the modem.
       only when the link would take it (the version rule) and a
       listener answers the dialled address; the link thread is built
       with `Origin::Inbound`, the SABM waiting in its queue and no
-      session yet.  The link offers a text session to the listener
-      when its first text frame arrives, already up, with the text
-      behind `Connected`, and ends the link if nobody will take it;
-      a link that only moves NET/ROM never has one.  Anything else is
-      answered by `Link::answer_disconnected`.
+      session yet.  The link offers the connection to the listener as
+      soon as it is up: a connection is what `Accept` takes, and what
+      the client makes of it -- an interactive session, a mail
+      transport that says nothing until spoken to -- is the client's
+      business, so a caller that waits to be greeted is greeted.  If
+      nobody listens for the address dialled the link stays anyway,
+      since what it is for is not settled: a NET/ROM neighbour's link
+      is claimed by its first frame, not by a listener, and it is the
+      first text frame with nobody to take it that ends a link.
+      Anything else is answered by `Link::answer_disconnected`.
    d. Self-test case (dst is us, we are also a digipeater in the
       path): deliver without retransmitting.
 3. ARNGLL path: `relay(info, mac.hamaddrs())` → transmit on port.

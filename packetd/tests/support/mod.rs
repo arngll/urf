@@ -265,6 +265,25 @@ pub async fn say_and_hang_up(listening: Listening, greeting: &str) {
     while let Some(Ok(_)) = taken.circuit.next().await {}
 }
 
+/// Wait for the caller to say something, answer with `greeting`, and
+/// end the request stream at once.
+///
+/// A listener may greet a caller the moment the connection arrives
+/// (ukza-7fy.14), but a test about what happens to the greeting wants
+/// the caller established first, or a lossy channel will still be
+/// retrying its SABM when the link comes down.
+pub async fn hear_then_say_and_hang_up(listening: Listening, greeting: &str) {
+    let mut taken = listening.accept().await;
+    while let Some(Ok(msg)) = taken.circuit.next().await {
+        if matches!(msg.message, Some(usession::from_engine::Message::Data(_))) {
+            break;
+        }
+    }
+    taken.say(greeting).await;
+    drop(taken.to_engine);
+    while let Some(Ok(_)) = taken.circuit.next().await {}
+}
+
 /// Answer the first NET/ROM circuit `listening` takes with `greeting`,
 /// and stay until the caller hangs up.
 pub async fn serve_netrom(listening: Listening, greeting: &str, user: &str) {
