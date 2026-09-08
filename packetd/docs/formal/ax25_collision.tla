@@ -50,10 +50,47 @@
 \* Raising MaxAir to 3 breaks AgreeOnModulus under all three, by a
 \* hazard that is none of their doing: a UA left over from an attempt
 \* that gave up completes a later SABM(E), and the ends run at
-\* different moduli.  That is ukza-7fy.13.
+\* different moduli.  That is ukza-7fy.13, and MaxDelay and StaleGuard
+\* are what the model gained to answer it.
+\*
+\* MaxDelay is how many T1 expiries a frame may outlive before the
+\* channel is out of the question: every expiry ages what is in
+\* flight, and a frame at MaxDelay can only be lost.  0 is a channel
+\* that may hold a frame for ever, which is what the model had.
+\*
+\* StaleGuard is the guard the bug proposed, put to the model rather
+\* than argued: a station refuses an answer to a request it abandoned
+\* -- one a fallback or a give-up left unanswered -- and asks again at
+\* once, since a peer that came up on the request we abandoned is
+\* reset by the request we do want.  The doubt is discharged by the
+\* next T1 expiry, T1 being longer than the round trip.
+\*
+\* At MaxRetries 3, SabmeMaxRetries 2, MaxEvents 18, MaxAir 3, Policy
+\* Adopt, AgreeOnModulus says:
+\*
+\*   MaxDelay      0    2    3    4    5
+\*   guard off    no   yes   no   no   no
+\*   guard on     no   yes   no   no   no
+\*
+\* The guard changes nothing, so it does not earn a place in the code.
+\* What decides the property is the channel: a pair whose frames
+\* outlive two T1 expiries never disagrees, and one whose frames
+\* outlive three can.
+\*
+\* The guard cannot work, and the counterexample says why.  It is not
+\* only an answer that goes stale: a station that abandons a SABME and
+\* falls back to SABM leaves the SABME on the air, and a station with
+\* no link takes it -- correctly, that being how every connection
+\* starts -- and comes up at 128 while the sender is at 8.  Nothing
+\* the receiver knows tells a request its sender has given up on from
+\* one it still wants, and AX.25 gives a U frame no identifier and a
+\* connection no incarnation number.  So no guard at either end closes
+\* this; what closes it is confirming the modulus after coming up, at
+\* the cost of an exchange on every connection, which is what
+\* ukza-7fy.13 now holds.
 \*
 \* To check: tlc -deadlock -config ax25_collision_sdl.cfg ax25_collision
-\*           (and the adopt and adopt_on_t1 configs)
+\*           (and the adopt, adopt_on_t1, timely and stale configs)
 
 EXTENDS Integers, Sequences
 
@@ -62,6 +99,10 @@ CONSTANTS
     SabmeMaxRetries,    \* unanswered SABMEs before falling back to SABM
     MaxEvents,          \* bound on total events, for a finite model
     MaxAir,             \* frames one station may have in flight
+    MaxDelay,           \* T1 expiries a frame in flight may outlive, 0 for
+                        \* a channel that may hold one for ever
+    StaleGuard,         \* whether a station refuses an answer to a request
+                        \* it abandoned, which is the guard under test
     Policy
 
 Policies == {"Sdl", "Adopt", "AdoptOnT1"}
@@ -70,13 +111,15 @@ ASSUME MaxRetries >= 1
 ASSUME SabmeMaxRetries >= 1
 ASSUME MaxEvents >= 1
 ASSUME MaxAir >= 1
+ASSUME MaxDelay >= 0
+ASSUME StaleGuard \in BOOLEAN
 ASSUME Policy \in Policies
 
 Stations == {"A", "B"}
 Moduli == {8, 128}
 States == {"Disconnected", "AwaitingConnection", "Connected"}
 Kinds == {"Sabm", "Ua", "Dm"}
-Frames == [kind: Kinds, m: Moduli]
+Frames == [kind: Kinds, m: Moduli, age: 0..MaxDelay]
 
 VARIABLES
     state,      \* per station: link state
@@ -86,20 +129,30 @@ VARIABLES
     retries,    \* per station: T1 retries of the outstanding SABM(E)
     fell_back,  \* per station: a SABME was given up on
     answered,   \* per station: modulus of a peer SABM(E) we answered with UA, 0 for none
+    doubt,      \* per station: a request of ours went unanswered and we stopped
+                \* standing behind it, so an answer may still arrive for it
     air,        \* per station: what it has sent and the far end has not taken, in order
     resets,     \* SABM(E)s that arrived at a connected station
     t1s,        \* T1 expiries
     losses,     \* frames the channel dropped
     events
 
-vars == <<state, attempt, modulus, agreed, retries, fell_back, answered, air,
-          resets, t1s, losses, events>>
+vars == <<state, attempt, modulus, agreed, retries, fell_back, answered, doubt,
+          air, resets, t1s, losses, events>>
 
 Other(x) == IF x = "A" THEN "B" ELSE "A"
 
-Sabm(m) == [kind |-> "Sabm", m |-> m]
-Ua(m) == [kind |-> "Ua", m |-> m]
-Dm(m) == [kind |-> "Dm", m |-> m]
+Sabm(m) == [kind |-> "Sabm", m |-> m, age |-> 0]
+Ua(m) == [kind |-> "Ua", m |-> m, age |-> 0]
+Dm(m) == [kind |-> "Dm", m |-> m, age |-> 0]
+
+\* A T1 expiry ages everything in flight.  A frame at MaxDelay has
+\* outlived what the channel may hold it for and can only be lost,
+\* which is what lets the model say how long an answer must survive
+\* for a station to take it for one it is waiting on.
+Older(f) == IF f.age < MaxDelay THEN [f EXCEPT !.age = @ + 1] ELSE f
+Aged(a) == [y \in Stations |-> [i \in 1..Len(a[y]) |-> Older(a[y][i])]]
+Timely(f) == MaxDelay = 0 \/ f.age < MaxDelay
 
 Init ==
     /\ state = [x \in Stations |-> "Disconnected"]
@@ -109,6 +162,7 @@ Init ==
     /\ retries = [x \in Stations |-> 0]
     /\ fell_back = [x \in Stations |-> FALSE]
     /\ answered = [x \in Stations |-> 0]
+    /\ doubt = [x \in Stations |-> FALSE]
     /\ air = [x \in Stations |-> << >>]
     /\ resets = 0
     /\ t1s = 0
@@ -128,7 +182,9 @@ Call(x) ==
     /\ fell_back' = [fell_back EXCEPT ![x] = FALSE]
     /\ answered' = [answered EXCEPT ![x] = 0]
     /\ air' = [air EXCEPT ![x] = Append(@, Sabm(128))]
-    /\ UNCHANGED <<modulus, agreed, resets, t1s, losses>>
+    \* doubt is not cleared here: a request abandoned before this call
+    \* may still be answered, which is what the guard is about.
+    /\ UNCHANGED <<modulus, agreed, doubt, resets, t1s, losses>>
 
 \* The channel drops what a station sent.
 Lose(x) ==
@@ -136,7 +192,7 @@ Lose(x) ==
     /\ Tick
     /\ air' = [air EXCEPT ![x] = Tail(@)]
     /\ losses' = losses + 1
-    /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back, answered,
+    /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back, answered, doubt,
                    resets, t1s>>
 
 \* The far end takes the oldest frame in flight.
@@ -147,6 +203,7 @@ Deliver(x) ==
         answer(g) == [taken EXCEPT ![y] = Append(@, g)]
     IN
     /\ Len(air[x]) > 0
+    /\ Timely(f)
     /\ Tick
     /\ \/ \* on_sabm / on_sabme: a station with no link takes the request.
           /\ state[y] = "Disconnected" /\ f.kind = "Sabm"
@@ -155,12 +212,13 @@ Deliver(x) ==
           /\ modulus' = [modulus EXCEPT ![y] = f.m]
           /\ agreed' = [agreed EXCEPT ![y] = f.m]
           /\ air' = answer(Ua(f.m))
+          /\ doubt' = [doubt EXCEPT ![y] = FALSE]
           /\ UNCHANGED <<attempt, retries, fell_back, answered, resets, t1s, losses>>
        \/ \* An answer to a request this station no longer has.
           /\ state[y] = "Disconnected" /\ f.kind \in {"Ua", "Dm"}
           /\ air' = taken
           /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back,
-                         answered, resets, t1s, losses>>
+                         answered, doubt, resets, t1s, losses>>
        \/ \* on_peer_sabm at the modulus we asked for: UA, and what
           \* becomes of our own request is the Policy's answer.
           /\ state[y] = "AwaitingConnection" /\ f.kind = "Sabm" /\ f.m = attempt[y]
@@ -171,34 +229,53 @@ Deliver(x) ==
              THEN /\ state' = [state EXCEPT ![y] = "Connected"]
                   /\ modulus' = [modulus EXCEPT ![y] = f.m]
                   /\ agreed' = [agreed EXCEPT ![y] = f.m]
-             ELSE UNCHANGED <<state, modulus, agreed>>
+                  /\ doubt' = [doubt EXCEPT ![y] = FALSE]
+             ELSE UNCHANGED <<state, modulus, agreed, doubt>>
           /\ UNCHANGED <<attempt, retries, fell_back, resets, t1s, losses>>
        \/ \* on_peer_sabm at another modulus: refused with DM.
           /\ state[y] = "AwaitingConnection" /\ f.kind = "Sabm" /\ f.m # attempt[y]
           /\ Len(air[y]) < MaxAir
           /\ air' = answer(Dm(f.m))
           /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back,
-                         answered, resets, t1s, losses>>
+                         answered, doubt, resets, t1s, losses>>
+       \/ \* An answer to a request we abandoned says nothing about what
+          \* the peer is doing now, and AX.25 gives a U frame no
+          \* identifier to tell one from the answer we wait on.  The
+          \* guard discards it and asks again at once: a peer that came
+          \* up on the request we abandoned is reset by the request we
+          \* do want, and so ends at the modulus we ask for.
+          /\ state[y] = "AwaitingConnection" /\ f.kind \in {"Ua", "Dm"}
+          /\ StaleGuard /\ doubt[y]
+          /\ Len(air[y]) < MaxAir
+          /\ air' = [taken EXCEPT ![y] = Append(@, Sabm(attempt[y]))]
+          /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back,
+                         answered, doubt, resets, t1s, losses>>
        \/ \* on_ua: our request was taken.
           /\ state[y] = "AwaitingConnection" /\ f.kind = "Ua" /\ f.m = attempt[y]
+          /\ ~(StaleGuard /\ doubt[y])
           /\ state' = [state EXCEPT ![y] = "Connected"]
           /\ modulus' = [modulus EXCEPT ![y] = attempt[y]]
           /\ agreed' = [agreed EXCEPT ![y] = attempt[y]]
           /\ air' = taken
+          /\ doubt' = [doubt EXCEPT ![y] = FALSE]
           /\ UNCHANGED <<attempt, retries, fell_back, answered, resets, t1s, losses>>
        \/ \* A UA for something else: nothing to do with the request out.
           /\ state[y] = "AwaitingConnection" /\ f.kind = "Ua" /\ f.m # attempt[y]
+          /\ ~(StaleGuard /\ doubt[y])
           /\ air' = taken
           /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back,
-                         answered, resets, t1s, losses>>
+                         answered, doubt, resets, t1s, losses>>
        \/ \* on_dm: a refused SABME falls back to SABM, a refused SABM gives up.
           /\ state[y] = "AwaitingConnection" /\ f.kind = "Dm"
+          /\ ~(StaleGuard /\ doubt[y])
           /\ IF attempt[y] = 128
              THEN /\ attempt' = [attempt EXCEPT ![y] = 8]
                   /\ retries' = [retries EXCEPT ![y] = 0]
                   /\ fell_back' = [fell_back EXCEPT ![y] = TRUE]
+                  /\ doubt' = [doubt EXCEPT ![y] = retries[y] > 0]
                   /\ UNCHANGED state
              ELSE /\ state' = [state EXCEPT ![y] = "Disconnected"]
+                  /\ doubt' = [doubt EXCEPT ![y] = retries[y] > 0]
                   /\ UNCHANGED <<attempt, retries, fell_back>>
           /\ air' = taken
           /\ UNCHANGED <<modulus, agreed, answered, resets, t1s, losses>>
@@ -210,23 +287,28 @@ Deliver(x) ==
           /\ agreed' = [agreed EXCEPT ![y] = f.m]
           /\ air' = answer(Ua(f.m))
           /\ resets' = resets + 1
-          /\ UNCHANGED <<state, attempt, retries, fell_back, answered, t1s, losses>>
+          /\ UNCHANGED <<state, attempt, retries, fell_back, answered, doubt, t1s, losses>>
        \/ \* An unexpected UA on a link that is up: error C, recoverable.
           /\ state[y] = "Connected" /\ f.kind = "Ua"
           /\ air' = taken
           /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back,
-                         answered, resets, t1s, losses>>
+                         answered, doubt, resets, t1s, losses>>
        \/ \* Connected::on_peer_dm: the link comes down.
           /\ state[y] = "Connected" /\ f.kind = "Dm"
           /\ state' = [state EXCEPT ![y] = "Disconnected"]
           /\ air' = taken
-          /\ UNCHANGED <<attempt, modulus, agreed, retries, fell_back, answered,
+          /\ UNCHANGED <<attempt, modulus, agreed, retries, fell_back, answered, doubt,
                          resets, t1s, losses>>
 
 \* on_t1_expired in AwaitingConnection: give up at N2, fall back to
 \* SABM after SabmeMaxRetries unanswered SABMEs, or send the same
 \* request again.  Under AdoptOnT1 a station that has answered the
 \* peer's request takes that as the link instead.
+\*
+\* Every T1 expiry ages what is in flight, and doubt moves with the
+\* request: a fallback and a give-up both leave a request of ours
+\* unanswered and no longer asked for, and the next expiry discharges
+\* the doubt, T1 being longer than the round trip.
 T1(x) ==
     /\ state[x] = "AwaitingConnection"
     /\ Tick
@@ -235,20 +317,26 @@ T1(x) ==
        THEN /\ state' = [state EXCEPT ![x] = "Connected"]
             /\ modulus' = [modulus EXCEPT ![x] = answered[x]]
             /\ agreed' = [agreed EXCEPT ![x] = answered[x]]
-            /\ UNCHANGED <<attempt, retries, fell_back, answered, air>>
+            /\ doubt' = [doubt EXCEPT ![x] = FALSE]
+            /\ air' = Aged(air)
+            /\ UNCHANGED <<attempt, retries, fell_back, answered>>
        ELSE IF retries[x] >= MaxRetries
        THEN /\ state' = [state EXCEPT ![x] = "Disconnected"]
-            /\ UNCHANGED <<attempt, modulus, agreed, retries, fell_back, answered, air>>
+            /\ doubt' = [doubt EXCEPT ![x] = TRUE]
+            /\ air' = Aged(air)
+            /\ UNCHANGED <<attempt, modulus, agreed, retries, fell_back, answered>>
        ELSE IF attempt[x] = 128 /\ retries[x] >= SabmeMaxRetries
        THEN /\ attempt' = [attempt EXCEPT ![x] = 8]
             /\ retries' = [retries EXCEPT ![x] = 0]
             /\ fell_back' = [fell_back EXCEPT ![x] = TRUE]
+            /\ doubt' = [doubt EXCEPT ![x] = TRUE]
             /\ Len(air[x]) < MaxAir
-            /\ air' = [air EXCEPT ![x] = Append(@, Sabm(8))]
+            /\ air' = [Aged(air) EXCEPT ![x] = Append(@, Sabm(8))]
             /\ UNCHANGED <<state, modulus, agreed, answered>>
        ELSE /\ retries' = [retries EXCEPT ![x] = retries[x] + 1]
+            /\ doubt' = [doubt EXCEPT ![x] = FALSE]
             /\ Len(air[x]) < MaxAir
-            /\ air' = [air EXCEPT ![x] = Append(@, Sabm(attempt[x]))]
+            /\ air' = [Aged(air) EXCEPT ![x] = Append(@, Sabm(attempt[x]))]
             /\ UNCHANGED <<state, attempt, modulus, agreed, fell_back, answered>>
     /\ UNCHANGED <<resets, losses>>
 
@@ -273,6 +361,7 @@ TypeOK ==
     /\ retries \in [Stations -> 0..MaxRetries]
     /\ fell_back \in [Stations -> BOOLEAN]
     /\ answered \in [Stations -> {0} \cup Moduli]
+    /\ doubt \in [Stations -> BOOLEAN]
     /\ resets \in 0..MaxEvents
     /\ t1s \in 0..MaxEvents
     /\ losses \in 0..MaxEvents

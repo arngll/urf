@@ -538,6 +538,26 @@ and come up at once now
 (`two_inp3_neighbours_come_up_when_the_first_sabme_is_lost`, six
 seconds to a fifth of one).
 
+What the same model says the pair cannot have is agreement on the
+modulus over a channel that holds a frame past three T1 expiries.
+A station that abandons its SABME and falls back to SABM leaves the
+SABME on the air; a station with no link takes it, as every
+connection begins, and comes up at 128 while the sender runs at 8.
+The answers go stale the same way: a UA left over from an attempt
+that gave up completes a later request.  AX.25 gives a U frame no
+identifier and a connection no incarnation number, so neither end
+can tell a request or an answer its sender has given up on from the
+one it waits for, and the guard that refuses an answer to an
+abandoned request was put to the model and changed nothing
+(`StaleGuard` in [ax25_collision.tla](/docs/formal/ax25_collision.tla),
+and the `timely` and `stale` configurations either side of the
+bound).  What holds the modulus together is the channel: T1 is
+longer than the round trip, which is the assumption every
+retransmission here rests on, and a frame that outlives two T1
+expiries is gone.  Confirming the modulus after coming up would
+close it, at an exchange on every connection, and ukza-7fy.13 holds
+that question.
+
 A peer that will not take a SABME says so with DM, and older
 implementations say it with FRMR: LinBPQ answers a SABME it will not
 take with FRMR reporting the control field it rejected.  Both mean
