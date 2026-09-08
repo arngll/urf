@@ -115,6 +115,11 @@ pub(crate) struct LinkThread {
     /// The digipeaters this link's frames go through, in the order
     /// they visit them.  Empty for a link with nobody in between.
     path: Vec<protocol::station::Id>,
+    /// Whether a text service is what admitted this link, and so
+    /// whether it is offered one when the link comes up.  A
+    /// neighbour's link was admitted by the network layer and is
+    /// nobody's until its first frame says whose.
+    admitted_by_a_text_service: bool,
     /// The piece the state machine handed back, because the transmit
     /// window is full or the peer is busy.  `offer_held` puts it at
     /// the front of `held` and stops offering.
@@ -140,7 +145,7 @@ impl LinkThread {
         inbox: switch::Inbox,
         link_params: LinkParams,
         switch: switch::Handle,
-        path: Vec<protocol::station::Id>,
+        origin: &switch::Origin,
     ) -> Self {
         let windows = link_params.params.windows();
         let ctx = LinkContext::new(key.1, key.0, link_params.params, link_params.baud_rate)
@@ -174,7 +179,8 @@ impl LinkThread {
             pending_text: None,
             session_connected: false,
             pending_reset: None,
-            path,
+            path: origin.path(),
+            admitted_by_a_text_service: origin.admitted_by_a_text_service(),
         }
     }
 
@@ -216,6 +222,20 @@ impl LinkThread {
     pub(crate) fn serve(&mut self, served: switch::Served) {
         match served {
             switch::Served::Nobody => {}
+            switch::Served::Offer => {
+                // A text service registered after the link came up.
+                // A link it would have been offered at connect is
+                // offered now, so a caller waiting to be greeted is
+                // not stranded by the order the two arrived in.
+                if self.session.is_none()
+                    && self.admitted_by_a_text_service
+                    && self.is_up()
+                    && self.offer_connection(false)
+                {
+                    self.tell_connected();
+                    self.drain_to_session();
+                }
+            }
             switch::Served::Session(session) => {
                 if self.session.is_none() {
                     self.attach(session);
@@ -1153,10 +1173,13 @@ impl LinkThread {
             Indication::Connect { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "link connected");
                 self.last_data = Some(Instant::now());
-                // The peer opened this: offer the connection now, so
-                // that whoever serves the address it dialled can greet
-                // it without waiting to be spoken to first.
-                if self.session.is_none() {
+                // The peer opened this, and a text service is what let
+                // it: offer the connection now, so that whoever serves
+                // the address it dialled can greet the caller without
+                // waiting to be spoken to first.  A neighbour's link
+                // was admitted by the network layer and waits for its
+                // first frame to say whose it is.
+                if self.session.is_none() && self.admitted_by_a_text_service {
                     self.offer_connection(false);
                 }
                 self.tell_connected();
@@ -1513,7 +1536,10 @@ mod tests {
             },
             params,
             switch,
-            std::vec::Vec::new(),
+            &switch::Origin::Inbound {
+                via: std::vec::Vec::new(),
+                admitted: switch::Admitted::TextService,
+            },
         );
         (lt, frame_tx, port_rx, mgmt_rx)
     }
@@ -1555,7 +1581,10 @@ mod tests {
             },
             test_link_params(),
             switch,
-            std::vec::Vec::new(),
+            &switch::Origin::Inbound {
+                via: std::vec::Vec::new(),
+                admitted: switch::Admitted::TextService,
+            },
         );
 
         assert_eq!(lt.port_name(), "vhf");
@@ -3209,7 +3238,9 @@ mod tests {
                 ..test_link_params()
             },
             switch,
-            std::vec![test_id("VK3XX"), test_id("VK2DOT")],
+            &switch::Origin::Outbound {
+                via: std::vec![test_id("VK3XX"), test_id("VK2DOT")],
+            },
         );
         let (attachment, mut session) = session::attach();
         lt.attach(attachment);

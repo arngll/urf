@@ -1720,13 +1720,21 @@ ukza's own `tests/` run two or three ukza against both, one per
 protocol (`ax25.rs`, `netrom.rs`, `inp3.rs`, `arngll.rs`,
 `rose.rs`), with nothing in the environment: the binaries are
 Cargo's, and the logs are kept under `UKZA_TEST_LOGS` when asked.
-usrv's interop tests run ukza the same way.  A third, `axudp`, is a
-modem whose radio is the Internet: each
-channel is one UDP peer, and a frame goes to it as LinBPQ and
-ax25ipd send one, its bytes then a CRC-16/X.25 trailer, low byte
-first, checked and stripped on receipt so ukza sees what was on the
-air; AX.25 and ARNGLL bytes go through alike, which is what ARNGLL
-over UDP means, neither specification defining an encapsulation.
+A `Listen` is answered against what this engine runs as well as what
+it already has: a listen for NET/ROM, INP3 or ROSE on a node
+configured without a router or ROSE is refused `Unimplemented`, since
+nothing above the link layer could be in service on that station ID
+and the client should hear so at once rather than wait for calls that
+cannot come; a client registering several listeners keeps the rest,
+which is what usrv does.  A listen that is taken is offered the links
+already up with nobody serving them.  usrv's interop tests run ukza
+the same way.  A third, `axudp`, is a modem whose radio is the
+Internet: each channel is one UDP peer, and a frame goes to it as
+LinBPQ and ax25ipd send one, its bytes then a CRC-16/X.25 trailer,
+low byte first, checked and stripped on receipt so ukza sees what
+was on the air; AX.25 and ARNGLL bytes go through alike, which is
+what ARNGLL over UDP means, neither specification defining an
+encapsulation.
 
 That shared wire form is what lets `tests/linbpq.rs` put ukza
 against LinBPQ itself, the switch these protocols came from: ukza's
@@ -2051,17 +2059,20 @@ forwards them to the modem.
       queue and no session yet; the way the request came is the way
       the link's frames go back, digipeaters and all, in reverse.
 
-      The link offers the connection to the text service as soon as it
+      A link a text service admitted is offered to it as soon as it
       is up: a connection is what `Accept` takes, and what is made of
       it -- an interactive session, a mail transport that says nothing
       until spoken to -- belongs to the layer above, so a caller that
-      waits to be greeted is greeted.  The offer finds nobody where
-      the link was admitted for the network layer instead, which is a
-      neighbour's, or where the text service has gone or filled its
-      backlog since the SABM was answered.  The link stays then, and
-      its first text frame asks again; it is that ask which ends a
-      link nothing serves.  Anything else is answered by
-      `Link::answer_disconnected`.
+      waits to be greeted is greeted.  A link the network layer
+      admitted is nobody's until its first frame says whose: a
+      neighbour's NET/ROM goes to the tap, and text on it asks the
+      listeners then, as it always did.  The offer at connect can
+      still find nobody, where the service has gone or filled its
+      backlog since the SABM was answered; the link stays, and the
+      next `Listen` is asked whether it takes it, since a connection
+      outlives the moment it arrived in.  It is the first text frame
+      with nobody to take it that ends a link.  Anything else is
+      answered by `Link::answer_disconnected`.
    d. Self-test case (dst is us, we are also a digipeater in the
       path): deliver without retransmitting.
 

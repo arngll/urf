@@ -783,6 +783,25 @@ impl Sessions for Service {
             }
         };
 
+        // A listen is a client saying what it serves, so it is
+        // answered against what this engine runs and what it already
+        // has: a protocol the node does not do cannot be served, and
+        // a link that is up and waiting for such a service is offered
+        // it now rather than at whatever it says next.
+        match kind {
+            Kind::Netrom | Kind::Inp3 if self.router.is_none() => {
+                return Err(Status::unimplemented(
+                    "this engine does not do NET/ROM: no router is configured",
+                ));
+            }
+            Kind::Rose if self.rose.is_none() => {
+                return Err(Status::unimplemented(
+                    "this engine does not do ROSE: no ROSE is configured",
+                ));
+            }
+            _ => {}
+        }
+
         let (id, calls) = self
             .switch
             .listeners()
@@ -792,6 +811,9 @@ impl Sessions for Service {
             for (callsign, alias, quality) in &advertise {
                 router.advertise(*callsign, *alias, *quality);
             }
+        }
+        if kind == Kind::Ax25 {
+            self.switch.offer_links_again();
         }
         let advertised = advertise.iter().map(|(c, _, _)| *c).collect();
         self.lock_listeners().insert(
@@ -2831,7 +2853,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_netrom_listener_is_reported_with_its_protocol_and_no_port() {
-        let engine = engine().await;
+        let engine = netrom_engine("NJ7P").await;
         let mut client = client(&engine).await;
         let listener = client
             .listen(ListenRequest {
@@ -2860,9 +2882,141 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_listen_for_a_protocol_the_engine_does_not_run_is_refused() {
+        // A listen says what the client serves, and it is answered
+        // against what this engine runs: nothing above the link layer
+        // can be in service on a station ID for a protocol the node
+        // does not do, so the client is told at once rather than left
+        // waiting for calls that cannot arrive.
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let refused = client
+            .listen(ListenRequest {
+                listen: Some(usession::listen_request::Listen::Netrom(
+                    usession::NetromListen {
+                        station: Some(wire_station(&id("NJ7P"))),
+                        advertise: std::vec![],
+                    },
+                )),
+                backlog: None,
+            })
+            .await
+            .expect_err("no router, so no NET/ROM");
+        assert_eq!(refused.code(), tonic::Code::Unimplemented);
+        assert!(refused.message().contains("NET/ROM"), "{refused:?}");
+
+        let refused = client
+            .listen(ListenRequest {
+                listen: Some(usession::listen_request::Listen::Rose(
+                    usession::RoseListen { address: None },
+                )),
+                backlog: None,
+            })
+            .await
+            .expect_err("no ROSE either");
+        assert_eq!(refused.code(), tonic::Code::Unimplemented);
+        assert!(refused.message().contains("ROSE"), "{refused:?}");
+
+        // And nothing was registered on the way to being refused.
+        let status = client.status(StatusRequest {}).await.unwrap().into_inner();
+        assert!(status.listeners.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_listen_takes_a_connection_the_backlog_had_no_room_for() {
+        // A link is admitted because a text service answers the
+        // address, and offered to it -- but a service whose backlog is
+        // full cannot take it, and the link waits with nobody.  The
+        // next listen is what says who takes it, so serving a listen
+        // asks what is already connected, not only what arrives next.
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let _full = client
+            .listen(ListenRequest {
+                backlog: Some(1),
+                ..ax25_listen("NJ7P")
+            })
+            .await
+            .unwrap()
+            .into_inner()
+            .listener;
+
+        // Two callers: the first fills that backlog, the second finds
+        // no room and stays up unserved.
+        engine.switch.route_frame(VHF, &sabm());
+        wait_for(&engine.wire, |f| {
+            matches!(
+                f.control(),
+                ControlField::U {
+                    kind: UnnumberedKind::Ua,
+                    ..
+                }
+            ) && f.dst_id() == &id("N7LEM")
+        });
+        engine.switch.route_frame(
+            VHF,
+            &protocol::ax25::Frame::command_u(
+                id("NJ7P"),
+                id("VK2DOT"),
+                UnnumberedKind::Sabm,
+                Poll::Poll,
+            )
+            .encode(),
+        );
+        wait_for(&engine.wire, |f| {
+            matches!(
+                f.control(),
+                ControlField::U {
+                    kind: UnnumberedKind::Ua,
+                    ..
+                }
+            ) && f.dst_id() == &id("VK2DOT")
+        });
+
+        // A second service registers, and the link that had nobody is
+        // offered to it.
+        let listener = client
+            .listen(ax25_listen("NJ7P"))
+            .await
+            .unwrap()
+            .into_inner()
+            .listener;
+        let (to_engine, from_client) = tokio::sync::mpsc::channel(4);
+        to_engine
+            .send(Inbound {
+                message: Some(usession::inbound::Message::Take(usession::Take {
+                    listener,
+                })),
+            })
+            .await
+            .unwrap();
+        let mut circuit = tokio::time::timeout(
+            Duration::from_secs(5),
+            client.accept(tokio_stream::wrappers::ReceiverStream::new(from_client)),
+        )
+        .await
+        .expect("the waiting link is offered to the new listener")
+        .unwrap()
+        .into_inner();
+        let first = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("Established should arrive")
+            .unwrap()
+            .expect("Established");
+        let Some(usession::from_engine::Message::Established(established)) = first.message else {
+            panic!("expected Established, got {:?}", first.message);
+        };
+        assert_eq!(
+            established.remote,
+            Some(wire_address(&Address::Station(id("VK2DOT")))),
+            "the caller nobody had room for"
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_rose_wildcard_listener_registers_and_arngll_has_no_connected_mode() {
-        let engine = engine().await;
+        let engine = rose_engine("NJ7P", "2043651001", std::vec![]).await;
         let mut client = client(&engine).await;
         client
             .listen(ListenRequest {

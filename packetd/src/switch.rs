@@ -150,10 +150,28 @@ impl LinkEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Origin {
     /// A peer called us, through these digipeaters if any: the path
-    /// its frames took, which ours take back in reverse.
-    Inbound { via: Vec<station::Id> },
+    /// its frames took, which ours take back in reverse.  `admitted`
+    /// says what above the link layer was in service on the station
+    /// ID it dialled, since that is what let the link exist.
+    Inbound {
+        via: Vec<station::Id>,
+        admitted: Admitted,
+    },
     /// We are calling out, through these digipeaters if any.
     Outbound { via: Vec<station::Id> },
+}
+
+/// What was in service on the station ID a peer dialled, which is
+/// what admitted its link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Admitted {
+    /// A text service, which a client registered with `Listen`.  The
+    /// link is offered to it as soon as it is up.
+    TextService,
+    /// The network layer -- NET/ROM, INP3, ROSE -- which this node
+    /// runs on its own callsign.  A neighbour's link arrives this
+    /// way, and is nobody's until its first frame says whose.
+    NetworkLayer,
 }
 
 impl Origin {
@@ -163,9 +181,22 @@ impl Origin {
         match self {
             // A peer's path is the way its frames came, so ours go
             // back along it the other way about.
-            Self::Inbound { via } => via.iter().rev().copied().collect(),
+            Self::Inbound { via, .. } => via.iter().rev().copied().collect(),
             Self::Outbound { via } => via.clone(),
         }
+    }
+
+    /// Whether a text service is what admitted this link, and so
+    /// whether it is offered one when it comes up.  A link we placed
+    /// has its session from birth and is offered to nobody.
+    pub(crate) fn admitted_by_a_text_service(&self) -> bool {
+        matches!(
+            self,
+            Self::Inbound {
+                admitted: Admitted::TextService,
+                ..
+            }
+        )
     }
 }
 
@@ -178,6 +209,9 @@ impl Origin {
 /// never has a text session.
 pub(crate) enum Served {
     Nobody,
+    /// A text service has registered since this link came up: offer
+    /// the connection again, in case it is one this link waited for.
+    Offer,
     /// The session that placed the call.
     Session(crate::session::Attachment),
     /// The router, which placed the link to a neighbour node.
@@ -799,7 +833,14 @@ impl Handle {
                 attach: attach_rx,
             },
             self.link_params_for(mac, &key),
-            Origin::Inbound { via },
+            Origin::Inbound {
+                via,
+                admitted: if for_owner {
+                    Admitted::NetworkLayer
+                } else {
+                    Admitted::TextService
+                },
+            },
             Served::Nobody,
         );
     }
@@ -1000,6 +1041,20 @@ impl Handle {
         }
     }
 
+    /// Tell every link that a text service has registered, so that
+    /// one waiting for the address it answers is offered now.
+    ///
+    /// A connection outlives the service that would take it: a link
+    /// may come up before its client says `Listen`, and asking every
+    /// link costs nothing, since each knows whether it has a session
+    /// already and the listeners decide whose an offer is.
+    pub(crate) fn offer_links_again(&self) {
+        let links = self.links.read().unwrap_or_else(|e| e.into_inner());
+        for entry in links.values() {
+            entry.attach(Served::Offer);
+        }
+    }
+
     /// Notify the switch that a link has been torn down.
     pub(crate) fn link_down(&self, key: LinkKey) {
         let _ = self.mgmt.try_send(Command::LinkDown { key });
@@ -1162,10 +1217,12 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
                                 inbox,
                                 link_params,
                                 switch.clone(),
-                                origin.path(),
+                                &origin,
                             );
                             match served {
-                                Served::Nobody => {}
+                                // A link is never born owing an offer:
+                                // it makes its own when it comes up.
+                                Served::Nobody | Served::Offer => {}
                                 Served::Session(session) => lt.attach(session),
                                 Served::Router(router) => lt.attach_netrom(router),
                                 Served::Rose(rose) => lt.attach_rose(rose),
@@ -1453,7 +1510,10 @@ mod tests {
                 attach: crossbeam_channel::never(),
             },
             test_link_params(),
-            Origin::Inbound { via: vec![] },
+            Origin::Inbound {
+                via: vec![],
+                admitted: Admitted::TextService,
+            },
             Served::Session(attachment),
         );
 
@@ -1507,7 +1567,10 @@ mod tests {
                 attach: crossbeam_channel::never(),
             },
             test_link_params(),
-            Origin::Inbound { via: vec![] },
+            Origin::Inbound {
+                via: vec![],
+                admitted: Admitted::TextService,
+            },
             Served::Session(attachment),
         );
 
@@ -1744,7 +1807,10 @@ mod tests {
                 attach: crossbeam_channel::never(),
             },
             test_link_params(),
-            Origin::Inbound { via: vec![] },
+            Origin::Inbound {
+                via: vec![],
+                admitted: Admitted::TextService,
+            },
             Served::Session(attachment),
         );
 
