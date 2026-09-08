@@ -1555,7 +1555,17 @@ listener's: a node serving over INP3 does not refuse a caller whose
 way back it has only just heard of by NET/ROM.
 
 **Config.**  `node.alias` is the node's NET/ROM alias.  The `netrom`
-block: `quality`, `broadcast-interval`, `ttl`, `min-quality`,
+block: an optional `callsign`, the station ID the node's circuits and
+broadcasts name and that a circuit to it is dialled at, the node's own
+when unset, as ROSE has it; a far end decides what an arriving AX.25
+link is for by the callsign that sent it, and LinBPQ takes a link from
+a station it knows as a node to be an inter-node link and expects
+NET/ROM on it, so a node that is also to be reachable as a plain
+station keeps the two apart.  A `callsign` no port answers on is
+refused at start: it goes out in the NODES broadcasts, and a
+neighbour reaches the node by placing a link to the callsign it was
+advertised at, so the alternative is telling the whole network to
+reach us where nothing would take a link.  Then `quality`, `broadcast-interval`, `ttl`, `min-quality`,
 `max-destinations`, `obsolescence-init`, `window-size` (1 to 127),
 optional `paclen` (236), `n2` (5), `ack-delay` (1000 ms), and `route
 "CALL" port=N quality=Q inp3=#true` children for configured

@@ -167,7 +167,7 @@ fn main() -> anyhow::Result<()> {
                 .collect();
             Some(router::start(router::Setup {
                 switch: switch.clone(),
-                node: node_id,
+                node: netrom.callsign.unwrap_or(node_id),
                 alias: config.node.alias,
                 config: netrom.clone(),
                 ports,

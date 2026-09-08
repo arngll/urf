@@ -1453,6 +1453,7 @@ mod tests {
             node: station::Id::try_from("NJ7P-1").expect("a station"),
             alias: None,
             config: NetromConfig {
+                callsign: None,
                 quality: Quality::new(192).expect("a quality"),
                 broadcast_interval: Duration::from_secs(300),
                 ttl: 7,

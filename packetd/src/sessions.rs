@@ -1849,6 +1849,7 @@ mod tests {
             node: id(call),
             alias: protocol::netrom::routing::Alias::new(call),
             config: crate::config::NetromConfig {
+                callsign: None,
                 quality: Quality::new(200).unwrap(),
                 broadcast_interval: Duration::from_secs(1),
                 ttl: 7,

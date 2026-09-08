@@ -408,6 +408,14 @@ impl Default for Inp3Config {
 /// NET/ROM layer-3 parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NetromConfig {
+    /// The station ID this node's circuits and broadcasts name, and
+    /// that a circuit to it is dialled at; the node's callsign when
+    /// unset, as ROSE has it.  A far end decides what an arriving
+    /// AX.25 link is for by the callsign that sent it -- LinBPQ takes
+    /// a link from a station it knows as a node to be an inter-node
+    /// link and expects NET/ROM on it -- so a node that is also to be
+    /// reachable as a plain station wants the two kept apart.
+    pub(crate) callsign: Option<station::Id>,
     /// What a neighbour first heard is worth, on a port that does not
     /// say otherwise.
     pub(crate) quality: Quality,
@@ -700,6 +708,36 @@ impl Config {
         }
 
         let peers = parse_peers(doc)?;
+
+        // The NET/ROM node's callsign must be one a port answers on:
+        // it goes out in the NODES broadcasts, and a neighbour reaches
+        // the node by placing an AX.25 link to the callsign it was
+        // advertised at.  A callsign no port answers on would be
+        // advertised to the whole network and take no link.
+        if let Some(chosen) = netrom.as_ref().and_then(|n| n.callsign) {
+            let answered: Vec<station::Id> = ports
+                .values()
+                .flat_map(|p| {
+                    std::iter::once(p.callsign.unwrap_or(station::Id::from(node.callsign)))
+                        .chain(p.digipeat_aliases.iter().copied())
+                })
+                .collect();
+            if !answered.contains(&chosen) {
+                return Err(ConfigError::InvalidValue {
+                    node: "netrom".into(),
+                    field: "callsign",
+                    value: chosen.to_string(),
+                    reason: format!(
+                        "no port answers on it; the ports answer on {}",
+                        answered
+                            .iter()
+                            .map(station::Id::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                });
+            }
+        }
 
         Ok(Config {
             node,
@@ -1351,6 +1389,17 @@ fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, ConfigEr
         field: "children block",
     })?;
 
+    let callsign = match opt_str_arg(children, "callsign") {
+        Some(s) => Some(
+            station::Id::try_from(s).map_err(|e| ConfigError::InvalidValue {
+                node: "netrom".into(),
+                field: "callsign",
+                value: s.to_owned(),
+                reason: e.to_string(),
+            })?,
+        ),
+        None => None,
+    };
     let quality_val = require_int(children, "netrom", "quality")?;
     let quality = to_quality(quality_val, "netrom", "quality")?;
 
@@ -1498,6 +1547,7 @@ fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, ConfigEr
     };
 
     Ok(Some(NetromConfig {
+        callsign,
         quality,
         broadcast_interval,
         ttl,
@@ -1747,6 +1797,7 @@ bridge {
 
         // NET/ROM.
         let netrom = cfg.netrom.as_ref().unwrap();
+        assert_eq!(netrom.callsign, None, "the node's own, unless said");
         assert_eq!(netrom.quality, Quality::new(200).unwrap());
         assert_eq!(netrom.broadcast_interval, Duration::from_secs(3600));
         assert_eq!(netrom.ttl, 7);
@@ -2318,6 +2369,89 @@ port "vhf" {{
         let err = Config::parse(&config_with_ax25("n2 0")).unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("n2"), "error should mention field: {msg}");
+    }
+
+    #[test]
+    fn the_netrom_node_may_answer_on_a_callsign_of_its_own() {
+        // A far end decides what an arriving link is for by the
+        // callsign that sent it, so a node that is also to be reached
+        // as a plain station keeps the two apart.  The callsign must
+        // be one a port answers on, here the second port's own.
+        let input = r#"
+node {
+    callsign "N7LEM"
+    hamaddr "N7LEM"
+}
+
+port "vhf" {
+    number 1
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+
+port "uhf" {
+    number 2
+    callsign "N7LEM-7"
+    channel "70cm"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+
+netrom {
+    callsign "N7LEM-7"
+    quality 200
+    broadcast-interval 3600
+    ttl 7
+    min-quality 10
+    max-destinations 200
+    obsolescence-init 6
+    window-size 4
+}
+"#;
+        let cfg = Config::parse(input).unwrap();
+        assert_eq!(
+            cfg.netrom.as_ref().unwrap().callsign,
+            Some(station::Id::try_from("N7LEM-7").unwrap())
+        );
+    }
+
+    #[test]
+    fn a_netrom_callsign_no_port_answers_on_is_refused() {
+        // Advertised to the network and unreachable is worse than
+        // refused at start.
+        let input = r#"
+node {
+    callsign "N7LEM"
+    hamaddr "N7LEM"
+}
+
+port "vhf" {
+    number 1
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+
+netrom {
+    callsign "VK2DOT-3"
+    quality 200
+    broadcast-interval 3600
+    ttl 7
+    min-quality 10
+    max-destinations 200
+    obsolescence-init 6
+    window-size 4
+}
+"#;
+        let err = Config::parse(input).expect_err("no port answers on VK2DOT-3");
+        let said = err.to_string();
+        assert!(said.contains("VK2DOT-3"), "{said}");
+        assert!(said.contains("no port answers on it"), "{said}");
+        assert!(
+            said.contains("N7LEM"),
+            "it says what they do answer on: {said}"
+        );
     }
 
     #[test]
