@@ -1157,7 +1157,7 @@ fn parse_peers(
 
     let mut peers = BTreeMap::new();
     for entry in children.nodes() {
-        let callsign = entry.name().to_string();
+        let callsign = entry.name().value().to_string();
         let id =
             station::Id::try_from(callsign.as_str()).map_err(|e| ConfigError::InvalidValue {
                 node: "peers".into(),
@@ -2444,6 +2444,7 @@ port "vhf" {
 peers {
     N7LEM "force-v20"
     NJ7P "no-xid"
+    "VK2DOT-3" "force-v20"
 }
 "#;
         let cfg = Config::parse(input).unwrap();
@@ -2455,6 +2456,12 @@ peers {
         assert_eq!(
             cfg.peers[&station::Id::try_from("NJ7P").unwrap()],
             VersionOverride::NoXid
+        );
+        // The quoted form the doc shows, which a callsign with an SSID
+        // wants: the name is what is inside the quotes.
+        assert_eq!(
+            cfg.peers[&station::Id::try_from("VK2DOT-3").unwrap()],
+            VersionOverride::ForceV20
         );
     }
 
