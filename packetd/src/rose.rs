@@ -314,7 +314,7 @@ impl Rose {
                             self.drive(key, |c| c.send(data, false));
                         }
                         Some(Ok(Request::Disconnect)) => {
-                            self.drive(key, |c| c.clear(Cause::DteOriginated, 0));
+                            self.drive(key, Call::goodbye);
                         }
                         Some(Err(crossbeam_channel::TryRecvError::Disconnected)) => {
                             self.session_gone(key);

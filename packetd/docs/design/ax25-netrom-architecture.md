@@ -1265,6 +1265,23 @@ ends it as `Refused` (in state 1) or `Peer`, and its confirmation
 of ours as `Local`.  Defaults are Linux's: T1 200 s, T2 and T3
 180 s, hold-back 5 s, window 7, no idle timeout.
 
+The session's goodbye is `goodbye`, not `clear`, and it waits: the
+CLEAR REQUEST goes when the far end has acknowledged everything the
+session wrote, queued and sent alike, and nothing the session writes
+after it is taken, or the clear would wait for ever.  X.25 clears an
+SVC abruptly and says undelivered data may go with it, which is what
+the D bit is for and what Linux and FPAC do; the session interface
+promises the other thing, that a goodbye follows what was written, as
+it does on an AX.25 link (`disconnect_when_sent`) and a NET/ROM
+circuit (`Connected { goodbye }`), and a client cannot see which of
+the three protocols is under its session.  The interface's promise
+wins.  Every other reason to clear -- a refused call, an invalid
+N(R), a timer, the idle timeout -- is `clear` and is abrupt, as X.25
+has it.  What bounds the wait is what bounds the rest of an X.25
+call, PLP not retransmitting data itself: the idle timer where the
+operator set one, and the neighbour's restart when the link comes
+back.
+
 ##### `rose::neighbour`
 
 The link to one neighbour, `Neighbour`: nothing goes on it until it
@@ -1290,7 +1307,9 @@ with TLC: the window holds; a piece waits only when the window is
 full or the far end is busy; the state's timer runs exactly in the
 states that have one, and the hold-back exactly while an
 acknowledgment is owed; data goes only in Data Transfer; a closed
-call has no timer and nothing queued.
+call has no timer and nothing queued; and a goodbye waits only while
+a call is up, taking nothing further from the session, so what it
+waits on only shrinks and the CLEAR REQUEST is reached.
 
 ### Daemon Crate Design
 

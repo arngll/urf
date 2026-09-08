@@ -180,6 +180,9 @@ pub struct Call {
     outbox: VecDeque<(Bytes, bool)>,
     /// Data sent and not yet acknowledged, oldest first.
     unacked: VecDeque<(Bytes, bool)>,
+    /// The session has said goodbye and the CLEAR REQUEST is waiting
+    /// on what it wrote; see `goodbye`.
+    goodbye: bool,
 }
 
 impl Call {
@@ -234,6 +237,7 @@ impl Call {
             own_busy: false,
             outbox: VecDeque::new(),
             unacked: VecDeque::new(),
+            goodbye: false,
         }
     }
 
@@ -276,29 +280,62 @@ impl Call {
         out
     }
 
+    /// The session has said goodbye: the CLEAR REQUEST waits on what
+    /// the session wrote, and goes when the far end has acknowledged
+    /// it all.
+    ///
+    /// X.25 clears an SVC abruptly and says undelivered data may go
+    /// with it, which is why the D bit exists; the session interface
+    /// promises instead that a goodbye follows what was written, as it
+    /// does on an AX.25 link and a NET/ROM circuit, and a client
+    /// cannot see which of the three it is on.  What bounds the wait
+    /// is what bounds the rest of the call, PLP not retransmitting
+    /// data itself: the idle timer where the operator set one, and the
+    /// restart when the link comes back.
+    pub fn goodbye(&mut self) -> Effects {
+        if self.state == State::DataTransfer && self.owed() > 0 {
+            self.goodbye = true;
+            return Effects::default();
+        }
+        self.clear(Cause::DteOriginated, 0)
+    }
+
+    /// What the far end has yet to acknowledge, queued and sent alike.
+    fn owed(&self) -> usize {
+        self.outbox.len() + self.unacked.len()
+    }
+
     /// Refuse a deferred call, or clear one, for `cause`: CLEAR
     /// REQUEST goes, T3 runs, and what is queued is dropped.
     pub fn clear(&mut self, cause: Cause, diagnostic: u8) -> Effects {
         let mut out = Effects::default();
+        self.clear_now(cause, diagnostic, &mut out);
+        out
+    }
+
+    fn clear_now(&mut self, cause: Cause, diagnostic: u8, out: &mut Effects) {
         match self.state {
-            State::Ready | State::AwaitingClearConfirmation => return out,
+            State::Ready | State::AwaitingClearConfirmation => return,
             _ => {}
         }
         self.outbox.clear();
         self.unacked.clear();
+        self.goodbye = false;
         self.state = State::AwaitingClearConfirmation;
         out.transmit
             .push(self.packet(PacketBody::ClearRequest { cause, diagnostic }));
         out.timers.timer = Some(TimerChange::Start(self.params.t3));
         out.timers.idle = Some(TimerChange::Stop);
-        out
     }
 
     /// Data to send, in one packet when it fits: queued, and sent
     /// while the window has room and the far end is not busy.
     pub fn send(&mut self, data: Bytes, qualified: bool) -> Effects {
         let mut out = Effects::default();
-        if self.state == State::Ready || self.state == State::AwaitingClearConfirmation {
+        if self.goodbye
+            || self.state == State::Ready
+            || self.state == State::AwaitingClearConfirmation
+        {
             return out;
         }
         self.outbox.push_back((data, qualified));
@@ -388,6 +425,9 @@ impl Call {
             }
         }
         self.kick(&mut out);
+        if self.goodbye && self.owed() == 0 {
+            self.clear_now(Cause::DteOriginated, 0, &mut out);
+        }
         out
     }
 
@@ -677,7 +717,11 @@ mod tests {
 
     /// A call placed by A and taken by B at once.
     fn connected() -> (Call, Call) {
-        let (mut a, asked) = Call::request(lci(1), facilities(), Params::default());
+        connected_with(Params::default())
+    }
+
+    fn connected_with(params: Params) -> (Call, Call) {
+        let (mut a, asked) = Call::request(lci(1), facilities(), params);
         assert_eq!(a.state(), State::AwaitingCallAccepted);
         assert_eq!(
             asked.timers.timer,
@@ -690,7 +734,7 @@ mod tests {
             panic!("a CALL REQUEST");
         };
         let (parsed, _) = Facilities::parse(fac).unwrap();
-        let (mut b, accepted) = Call::incoming(lci(1), parsed, Params::default(), false);
+        let (mut b, accepted) = Call::incoming(lci(1), parsed, params, false);
         assert_eq!(b.state(), State::DataTransfer);
         assert_eq!(accepted.transmit[0].body, PacketBody::CallAccepted);
         let up = deliver(&accepted, &mut a);
@@ -779,6 +823,121 @@ mod tests {
         assert_eq!(done.indications, vec![Indication::Closed(Closed::Local)]);
         assert_eq!(done.timers.timer, Some(TimerChange::Stop));
         assert!(a.is_closed());
+    }
+
+    #[test]
+    fn a_goodbye_waits_for_what_the_session_wrote_to_be_acknowledged() {
+        let (mut a, mut b) = connected();
+        let sent = a.send(Bytes::from_static(b"73"), false);
+        assert!(matches!(
+            sent.transmit[0].body,
+            PacketBody::Data { ns: 0, .. }
+        ));
+        let heard = deliver(&sent, &mut b);
+        assert_eq!(
+            heard.indications,
+            vec![Indication::Data {
+                data: Bytes::from_static(b"73"),
+                qualified: false,
+                more: false
+            }]
+        );
+
+        // The session hangs up with the far end yet to acknowledge it.
+        let goodbye = a.goodbye();
+        assert!(
+            goodbye.transmit.is_empty(),
+            "the CLEAR REQUEST waits: {goodbye:?}"
+        );
+        assert_eq!(a.state(), State::DataTransfer);
+
+        // What the session writes after its goodbye is not taken, or
+        // the clear would wait on it for ever.
+        let after = a.send(Bytes::from_static(b"and one more thing"), false);
+        assert!(after.transmit.is_empty(), "{after:?}");
+
+        // The acknowledgment arrives and the clear goes on it.
+        let ack = b.timer_expired();
+        assert_eq!(ack.transmit[0].body, PacketBody::Rr { nr: 1 });
+        let clearing = deliver(&ack, &mut a);
+        assert_eq!(
+            clearing.transmit[0].body,
+            PacketBody::ClearRequest {
+                cause: Cause::DteOriginated,
+                diagnostic: 0
+            }
+        );
+        assert_eq!(a.state(), State::AwaitingClearConfirmation);
+        assert_eq!(
+            clearing.timers.timer,
+            Some(TimerChange::Start(Duration::from_secs(180)))
+        );
+    }
+
+    #[test]
+    fn a_goodbye_waits_for_the_window_to_hand_over_what_it_holds() {
+        let (mut a, mut b) = connected_with(Params {
+            window: 1,
+            ..Params::default()
+        });
+        let first = a.send(Bytes::from_static(b"one"), false);
+        assert_eq!(first.transmit.len(), 1, "the window holds one");
+        let second = a.send(Bytes::from_static(b"two"), false);
+        assert!(second.transmit.is_empty(), "the second waits its turn");
+
+        let goodbye = a.goodbye();
+        assert!(goodbye.transmit.is_empty(), "{goodbye:?}");
+
+        // The first is acknowledged, so the second goes, and only when
+        // that is acknowledged too does the clear go.  A window of one
+        // is full on one packet, so the acknowledgment goes at once
+        // rather than waiting for data to ride on.
+        let ack = deliver(&first, &mut b);
+        assert_eq!(ack.transmit[0].body, PacketBody::Rr { nr: 1 });
+        let next = deliver(&ack, &mut a);
+        assert_eq!(
+            next.transmit[0].body,
+            PacketBody::Data {
+                ns: 1,
+                nr: 0,
+                q: false,
+                more: false,
+                data: Bytes::from_static(b"two")
+            },
+            "what the window held goes before the clear"
+        );
+        assert_eq!(next.transmit.len(), 1, "and the clear is not with it");
+        let told = deliver(&next, &mut b);
+        assert_eq!(
+            told.indications,
+            vec![Indication::Data {
+                data: Bytes::from_static(b"two"),
+                qualified: false,
+                more: false
+            }]
+        );
+        let clearing = deliver(&told, &mut a);
+        assert_eq!(
+            clearing.transmit[0].body,
+            PacketBody::ClearRequest {
+                cause: Cause::DteOriginated,
+                diagnostic: 0
+            }
+        );
+    }
+
+    #[test]
+    fn a_goodbye_with_nothing_owed_clears_at_once() {
+        let (mut a, _b) = connected();
+        let clearing = a.goodbye();
+        assert_eq!(
+            clearing.transmit[0].body,
+            PacketBody::ClearRequest {
+                cause: Cause::DteOriginated,
+                diagnostic: 0
+            }
+        );
+        assert_eq!(a.state(), State::AwaitingClearConfirmation);
     }
 
     #[test]

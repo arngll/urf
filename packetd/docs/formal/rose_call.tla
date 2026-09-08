@@ -3,7 +3,8 @@
 \* anything a far end can, and timers that may run out.
 \*
 \* Matches protocol/src/rose/state.rs: request, incoming, accept,
-\* clear, send, room, on_packet, timer_expired, idle_expired.  The
+\* clear, goodbye, send, room, on_packet, timer_expired,
+\* idle_expired.  The
 \* states are Linux's six.  Sequence numbers are naturals here and
 \* go on the wire mod 8; the far end sends in order and its
 \* acknowledgments name something we sent or the next number, since
@@ -15,7 +16,15 @@
 \* timer runs exactly in the states that have one, and the hold-back
 \* exactly while an acknowledgment is owed; data goes only in Data
 \* Transfer; a closed call has no timer and nothing queued; a reset
-\* leaves nothing unacknowledged.
+\* leaves nothing unacknowledged; and what the session wrote before
+\* its goodbye is never added to, so the CLEAR REQUEST the goodbye
+\* waits on is reached.
+\*
+\* The goodbye's own clear is an action of its own here, where the
+\* code sends it in the same step as the acknowledgment that empties
+\* the window (the tail of on_packet).  So the model admits one state
+\* the code passes straight through, a goodbye waiting on nothing,
+\* which costs the safety questions nothing.
 \*
 \* To check: tlc -deadlock -config rose_call.cfg rose_call
 
@@ -39,21 +48,26 @@ VARIABLES
     peer_busy,      \* the far end said RNR
     own_busy,       \* we said RNR
     ack_pending,    \* an acknowledgment waits for data to ride on
+    goodbye,        \* the session has said goodbye and the clear waits
     timer,          \* the state's timer runs: T1, T2, T3 or the hold-back
     vr,             \* V(R): the next expected from the far end
     peer_vs,        \* the far end has sent 0..peer_vs-1
     events
 
 vars == <<state, vs, va, outbox, peer_busy, own_busy, ack_pending, timer,
-          vr, peer_vs, events>>
+          goodbye, vr, peer_vs, events>>
 
 Hold == vs - va
+
+\* What the far end has yet to acknowledge, queued and sent alike.
+Owed == outbox + Hold
 
 Init ==
     /\ state \in {"AwaitingCallAccepted", "DataTransfer", "DeferredCallAcceptance"}
     /\ vs = 0 /\ va = 0 /\ outbox = 0
     /\ peer_busy = FALSE /\ own_busy = FALSE /\ ack_pending = FALSE
     /\ timer = (state = "AwaitingCallAccepted")
+    /\ goodbye = FALSE
     /\ vr = 0 /\ peer_vs = 0
     /\ events = 0
 
@@ -64,6 +78,15 @@ End ==
     /\ state' = "Ready"
     /\ outbox' = 0 /\ vs' = va /\ ack_pending' = FALSE
     /\ timer' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
+    /\ goodbye' = FALSE
+
+\* CLEAR REQUEST goes, T3 runs, and what is queued is dropped.
+Clearing ==
+    /\ state' = "AwaitingClearConfirmation"
+    /\ outbox' = 0 /\ vs' = va /\ ack_pending' = FALSE
+    /\ timer' = TRUE
+    /\ goodbye' = FALSE
+    /\ UNCHANGED <<va, peer_busy, own_busy, vr, peer_vs>>
 
 \* Send from the outbox while the window has room (kick), in state
 \* `st` with the far end busy or not as `pb`, from `queued` pieces
@@ -87,21 +110,39 @@ Accept ==
     /\ Tick
     /\ state' = "DataTransfer"
     /\ KickIn("DataTransfer", peer_busy, outbox, Hold)
-    /\ UNCHANGED <<va, peer_busy, own_busy, vr, peer_vs>>
+    /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, vr, peer_vs>>
 
 Clear ==
     /\ state \in {"AwaitingCallAccepted", "DataTransfer", "AwaitingResetConfirmation", "DeferredCallAcceptance"}
     /\ Tick
-    /\ state' = "AwaitingClearConfirmation"
-    /\ outbox' = 0 /\ vs' = va /\ ack_pending' = FALSE
-    /\ timer' = TRUE
-    /\ UNCHANGED <<va, peer_busy, own_busy, vr, peer_vs>>
+    /\ Clearing
+
+\* The session's goodbye: the clear waits on what it wrote, and goes
+\* at once when the far end owes nothing.
+Goodbye ==
+    /\ ~goodbye
+    /\ state \in {"AwaitingCallAccepted", "DataTransfer", "AwaitingResetConfirmation", "DeferredCallAcceptance"}
+    /\ Tick
+    /\ IF state = "DataTransfer" /\ Owed > 0
+       THEN /\ goodbye' = TRUE
+            /\ UNCHANGED <<state, vs, va, outbox, peer_busy, own_busy,
+                           ack_pending, timer, vr, peer_vs>>
+       ELSE Clearing
+
+\* The far end has acknowledged what the goodbye waited on.
+GoodbyeClears ==
+    /\ goodbye
+    /\ state \in {"DataTransfer", "AwaitingResetConfirmation"}
+    /\ Owed = 0
+    /\ Tick
+    /\ Clearing
 
 SessionSend ==
+    /\ ~goodbye
     /\ state \in {"AwaitingCallAccepted", "DataTransfer", "AwaitingResetConfirmation", "DeferredCallAcceptance"}
     /\ Tick
     /\ KickIn(state, peer_busy, outbox + 1, Hold)
-    /\ UNCHANGED <<state, va, peer_busy, own_busy, vr, peer_vs>>
+    /\ UNCHANGED <<state, va, peer_busy, own_busy, goodbye, vr, peer_vs>>
 
 Room ==
     /\ state = "DataTransfer"
@@ -111,7 +152,7 @@ Room ==
         /\ own_busy' = ~has_room
     /\ ack_pending' = FALSE
     /\ timer' = FALSE
-    /\ UNCHANGED <<state, vs, va, outbox, peer_busy, vr, peer_vs>>
+    /\ UNCHANGED <<state, vs, va, outbox, peer_busy, goodbye, vr, peer_vs>>
 
 \* --- the far end ---
 
@@ -120,7 +161,7 @@ PeerAccept ==
     /\ Tick
     /\ state' = "DataTransfer"
     /\ KickIn("DataTransfer", peer_busy, outbox, Hold)
-    /\ UNCHANGED <<va, peer_busy, own_busy, vr, peer_vs>>
+    /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, vr, peer_vs>>
 
 PeerClear ==
     /\ state # "Ready"
@@ -149,7 +190,7 @@ PeerAck ==
                 /\ ack_pending' = (ack_pending /\ n = 0)
                 /\ timer' = (ack_pending /\ n = 0)
            ELSE UNCHANGED <<vs, outbox, ack_pending, timer>>
-    /\ UNCHANGED <<state, own_busy, vr, peer_vs>>
+    /\ UNCHANGED <<state, own_busy, goodbye, vr, peer_vs>>
 
 \* The far end's next frame, in order, with an acknowledgment on it.
 PeerData ==
@@ -168,7 +209,7 @@ PeerData ==
        LET n == IF outbox < room THEN outbox ELSE room IN
        /\ vs' = vs + n
        /\ outbox' = outbox - n
-    /\ UNCHANGED <<state, own_busy>>
+    /\ UNCHANGED <<state, own_busy, goodbye>>
 
 \* An N(R) that acknowledges nothing: our reset, T2.
 BadNr ==
@@ -178,7 +219,7 @@ BadNr ==
     /\ outbox' = outbox + Hold /\ vs' = va
     /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
     /\ timer' = TRUE
-    /\ UNCHANGED <<va, vr, peer_vs>>
+    /\ UNCHANGED <<va, goodbye, vr, peer_vs>>
 
 \* The far end's reset while we are in Data Transfer: confirmed,
 \* everything unacknowledged goes again, at once as far as the
@@ -192,7 +233,7 @@ PeerReset ==
        /\ outbox' = queued - n
     /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
     /\ timer' = FALSE
-    /\ UNCHANGED <<state, va, vr, peer_vs>>
+    /\ UNCHANGED <<state, va, goodbye, vr, peer_vs>>
 
 \* Our reset is confirmed, or the far end resets too: Data Transfer,
 \* and what waited goes.
@@ -205,7 +246,7 @@ PeerResetConfirm ==
        /\ outbox' = outbox - n
     /\ ack_pending' = FALSE
     /\ timer' = FALSE
-    /\ UNCHANGED <<va, peer_busy, own_busy, vr, peer_vs>>
+    /\ UNCHANGED <<va, peer_busy, own_busy, goodbye, vr, peer_vs>>
 
 \* --- the timers ---
 
@@ -214,21 +255,21 @@ TimerExpired ==
     /\ timer
     /\ Tick
     /\ CASE state \in {"AwaitingCallAccepted", "AwaitingResetConfirmation"} ->
-            /\ state' = "AwaitingClearConfirmation"
-            /\ outbox' = 0 /\ vs' = va /\ ack_pending' = FALSE
-            /\ timer' = TRUE
-            /\ UNCHANGED <<va, peer_busy, own_busy, vr, peer_vs>>
+            Clearing
          [] state = "AwaitingClearConfirmation" ->
             /\ End
             /\ UNCHANGED <<va, vr, peer_vs>>
          [] state = "DataTransfer" ->
             /\ ack_pending' = FALSE
             /\ timer' = FALSE
-            /\ UNCHANGED <<state, vs, va, outbox, peer_busy, own_busy, vr, peer_vs>>
+            /\ UNCHANGED <<state, vs, va, outbox, peer_busy, own_busy, goodbye,
+                           vr, peer_vs>>
 
 Next ==
     \/ Accept
     \/ Clear
+    \/ Goodbye
+    \/ GoodbyeClears
     \/ SessionSend
     \/ Room
     \/ PeerAccept
@@ -252,6 +293,7 @@ TypeOK ==
     /\ vr \in Nat /\ peer_vs \in Nat /\ vr = peer_vs
     /\ peer_busy \in BOOLEAN /\ own_busy \in BOOLEAN
     /\ ack_pending \in BOOLEAN /\ timer \in BOOLEAN
+    /\ goodbye \in BOOLEAN
 
 WindowHolds == Hold <= Window
 
@@ -271,8 +313,18 @@ TimerFitsState ==
 
 ClosedIsFinal == state = "Ready" => (outbox = 0 /\ Hold = 0 /\ ~timer)
 
+\* A goodbye waits only where there is something to wait for.
+GoodbyeOnlyWhileACallIsUp ==
+    goodbye => state \in {"DataTransfer", "AwaitingResetConfirmation"}
+
+\* Nothing the session writes after its goodbye is taken, so what the
+\* clear waits on only shrinks and the CLEAR REQUEST is reached.
+NothingIsTakenAfterAGoodbye ==
+    [][goodbye => outbox' + (vs' - va') <= Owed]_vars
+
 SafetyInvariant ==
     /\ TypeOK
+    /\ GoodbyeOnlyWhileACallIsUp
     /\ WindowHolds
     /\ DataOnlyInTransfer
     /\ QueueOnlyWhenBlocked
