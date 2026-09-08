@@ -130,9 +130,10 @@ pub async fn watch(sessions: &str) -> tokio::sync::mpsc::Receiver<usession::Moni
     tokio::spawn(async move {
         while let Ok(Some(event)) = events.message().await {
             if let Some(usession::event::Event::Frame(frame)) = event.event
-                && tx.send(frame).await.is_err() {
-                    return;
-                }
+                && tx.send(frame).await.is_err()
+            {
+                return;
+            }
         }
     });
     rx

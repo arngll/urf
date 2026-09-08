@@ -1667,6 +1667,28 @@ impl Disconnected {
         )
     }
 
+    /// An XID command with no link: the peer is asking what this
+    /// station can do before it opens one, which is what AX.25 2.2
+    /// has XID for and how LinBPQ opens a link to a node it has
+    /// heard.  The answer says what we would bring to a link and
+    /// settles nothing, there being no link to apply it to; the
+    /// SABM(E) that follows is what makes one, and what that asks for
+    /// is what the link runs.  Ignoring it, as this did, leaves such
+    /// a station sending XID to its retry limit and never connecting.
+    pub fn on_xid_command(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+        let ours =
+            super::xid::XidParams::capabilities(&ctx.params, ctx.version_override.speaks_v22());
+        let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
+        answer.info = Bytes::from(ours.encode());
+        (
+            Disconnected,
+            Effects {
+                transmit: Transmit::Send(answer),
+                ..Effects::EMPTY
+            },
+        )
+    }
+
     /// Peer sends UI while disconnected — deliver payload.
     pub fn on_ui(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         let transmit = if frame.poll_final() {

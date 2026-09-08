@@ -23,8 +23,8 @@ use std::time::{Duration, Instant};
 
 mod support;
 use support::{
-    Node, bpq_config, free_ports, linbpq_bin, listening, log_dir, say_and_hang_up, spawn, station,
-    tail, unnumbered, wait_for_port, watch, write_file,
+    Node, bpq_config, free_ports, linbpq_bin, listening, log_dir, netrom_listen, say_and_hang_up,
+    serve_netrom, spawn, station, tail, unnumbered, wait_for_port, watch, write_file,
 };
 
 /// A ukza station whose radio is UDP.
@@ -486,6 +486,67 @@ fn trio(bin: &Path, digi: &str) -> Trio {
 /// callsign to its own peer, so one port of its reaches both
 /// stations.  ukza between two of them is the other way round: two
 /// ports, each with the other named as where a repeat goes.
+#[test]
+fn a_netrom_circuit_from_linbpq_reaches_a_listener_on_ukza() {
+    // The other way about from the circuit ukza places: LinBPQ's
+    // operator types the connect, its node is the one that asks, and
+    // what answers is a listener on ukza that never heard of LinBPQ
+    // until the circuit arrived.
+    let Some(bin) = linbpq_bin() else { return };
+    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-3", Some("G8BPQ-3"));
+
+    // ukza listens over NET/ROM for its own node and greets whoever
+    // calls, and says so in its broadcasts.
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime.block_on(listening(&pair.sessions, netrom_listen("N7LEM", "NODEA")));
+    let server = runtime.spawn(serve_netrom(listener, "hello from N7LEM", "VK3XX-1"));
+
+    // LinBPQ must learn ukza's node before it can be asked for it.
+    let mut node = Node::login(pair.telnet);
+    let deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        let heard = node.ask("NODES", Duration::from_secs(2));
+        if heard.contains("NODEA") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "LinBPQ never learned ukza's node: {heard}\nlinbpq:\n{}\nukza:\n{}",
+            tail(&pair.dir.join("linbpq.log")),
+            tail(&pair.dir.join("ukza.log"))
+        );
+    }
+
+    // The operator connects to the alias, and the greeting comes back
+    // up the circuit to the telnet session.
+    let answer = node.ask("C NODEA", Duration::from_secs(30));
+    assert!(
+        answer.contains("Connected to NODEA:N7LEM"),
+        "LinBPQ did not place the circuit: {answer}\nlinbpq:\n{}\nukza:\n{}",
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("ukza.log"))
+    );
+    assert!(
+        answer.contains("hello from N7LEM"),
+        "the listener's greeting did not come up the circuit: {answer}\nlinbpq:\n{}\nukza:\n{}",
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("ukza.log"))
+    );
+
+    // The operator types a line, which goes down the circuit to the
+    // listener, and then goes away, which LinBPQ turns into a
+    // disconnect (DisconnectOnClose) that ends the circuit.
+    node.say("hello from the caller");
+    std::thread::sleep(Duration::from_secs(2));
+    drop(node);
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(60), server)
+            .await
+            .expect("the listener should finish when the circuit goes")
+            .unwrap();
+    });
+}
+
 #[test]
 fn a_call_linbpq_digipeats_reaches_the_station_behind_it() {
     let Some(bin) = linbpq_bin() else { return };

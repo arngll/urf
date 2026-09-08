@@ -483,10 +483,23 @@ refused, for want of a listener, of room, or of a v2.2 link, gets DM
 with F copied from P; so does a DISC for a link that has already
 gone, whether or not P is set (the SDL's state 0, as Direwolf has
 it, answers either way), and so does an I, RR, RNR or REJ command; a
-response, or an SREJ, gets nothing.  A UI frame belongs to no link and is never
-sent into one: its poll is answered and its data delivered, to
-nowhere until the datagram table (ukza-7fy.6).  The switch composes
+response, or an SREJ, gets nothing.  A UI frame belongs to no link and
+is never sent into one: its poll is answered and its data delivered,
+to nowhere until the datagram table (ukza-7fy.6).  The switch composes
 no frames itself.
+
+An XID command with no link is the exception that is answered rather
+than refused (`Disconnected::on_xid_command`).  AX.25 2.2 has XID
+before a connection as well as on one, for a station to learn what
+the far end can do before it asks for anything, and that is how
+LinBPQ opens a link to a node it has heard: XID first, then SABM.
+The answer says what this station would bring to a link, modulo 128
+where the peer is one we would take a v2.2 link with, and settles
+nothing -- there is no link to apply it to, and the SABM(E) that
+follows is what makes one at the modulus it asks for.  Ignoring it,
+as this did, left LinBPQ asking every five seconds to its retry limit
+and no link was ever made, so LinBPQ could place no circuit to us at
+all once it had heard our NODES.
 
 An XID command received on a connected link, from the caller once
 its SABME is taken or from either end later, is answered

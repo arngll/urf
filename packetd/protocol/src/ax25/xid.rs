@@ -117,6 +117,19 @@ impl XidParams {
         }
     }
 
+    /// What this station can do, rather than what a link is running.
+    ///
+    /// The answer to an XID command that arrives with no link: the
+    /// peer is asking what we would agree to before it opens one, and
+    /// the modulus is not settled until its SABM(E) says so.  `v22`
+    /// is whether we would take a v2.2 link with this peer at all.
+    pub(crate) fn capabilities(params: &NegotiatedParams, v22: bool) -> Self {
+        Self::from_params(&NegotiatedParams {
+            modulus: if v22 { Modulus::Mod128 } else { Modulus::Mod8 },
+            ..*params
+        })
+    }
+
     /// Whether this station advertises modulo-128 capability.
     pub(crate) fn supports_mod128(&self) -> bool {
         self.classes & CLASS_MOD128 != 0

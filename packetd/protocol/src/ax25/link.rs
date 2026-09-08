@@ -141,6 +141,13 @@ impl Link {
                     (Link::Disconnected(next), out)
                 }
                 ControlField::U {
+                    kind: UnnumberedKind::Xid,
+                    ..
+                } if matches!(frame.command_response(), CommandResponse::Command) => {
+                    let (next, out) = s.on_xid_command(ctx, &frame);
+                    (Link::Disconnected(next), out)
+                }
+                ControlField::U {
                     kind: UnnumberedKind::Disc,
                     ..
                 }
@@ -1266,6 +1273,87 @@ mod tests {
         let (link, _) = link.handle(ctx, Event::T1Expired, &mut w);
         assert!(matches!(link, Link::TimerRecovery(_)));
         (link, w)
+    }
+
+    // --- Disconnected + XID: what this station can do ---
+
+    #[test]
+    fn an_xid_command_with_no_link_is_answered_with_what_this_station_can_do() {
+        // LinBPQ opens a link to a node it has heard by asking with
+        // XID before any SABM, which is what AX.25 2.2 has XID for.
+        // Ignoring it left LinBPQ asking to its retry limit and no
+        // link was ever made.
+        let mut ctx = test_ctx();
+        let mut w = stub_windows();
+        let link = Link::Disconnected(Disconnected);
+
+        let (link, effects) = link.handle(
+            &mut ctx,
+            Event::FrameReceived(inbound_command(UnnumberedKind::Xid)),
+            &mut w,
+        );
+        assert!(matches!(link, Link::Disconnected(_)), "no link is made");
+        let Transmit::Send(answer) = effects.transmit else {
+            panic!("an XID response, got {:?}", effects.transmit);
+        };
+        assert_eq!(
+            answer.control,
+            ControlField::U {
+                kind: UnnumberedKind::Xid,
+                poll_final: PollFinal::Final(Final::Final),
+            }
+        );
+        assert_eq!(answer.command_response(), CommandResponse::Response);
+
+        // What it says is what we would bring to a link, not what the
+        // port's defaults happen to run at: this station opens with
+        // SABME, so it says modulo 128.
+        let said = super::super::xid::XidParams::parse(&answer.info).expect("our own XID");
+        assert!(said.supports_mod128(), "we would take a v2.2 link");
+        assert_eq!(said.window_size_rx, ctx.params.window_size.get());
+        assert_eq!(said.i_field_length_rx, ctx.params.max_info_len);
+
+        // And nothing is settled by it: the modulus is still what the
+        // SABM(E) that follows will say.
+        assert_eq!(ctx.params.modulus, Modulus::Mod8);
+        assert_eq!(effects.indication, None);
+    }
+
+    #[test]
+    fn an_xid_command_with_no_link_says_v2_0_where_that_is_all_we_speak() {
+        let mut ctx = v20_only_ctx();
+        let mut w = stub_windows();
+        let link = Link::Disconnected(Disconnected);
+
+        let (_link, effects) = link.handle(
+            &mut ctx,
+            Event::FrameReceived(inbound_command(UnnumberedKind::Xid)),
+            &mut w,
+        );
+        let Transmit::Send(answer) = effects.transmit else {
+            panic!("an XID response, got {:?}", effects.transmit);
+        };
+        let said = super::super::xid::XidParams::parse(&answer.info).expect("our own XID");
+        assert!(
+            !said.supports_mod128(),
+            "a peer we speak v2.0 to is not offered v2.2"
+        );
+    }
+
+    #[test]
+    fn an_xid_response_with_no_link_is_answered_with_nothing() {
+        // Nothing asked for it, so there is nothing to say.
+        let mut ctx = test_ctx();
+        let mut w = stub_windows();
+        let link = Link::Disconnected(Disconnected);
+
+        let (link, effects) = link.handle(
+            &mut ctx,
+            Event::FrameReceived(inbound_response(UnnumberedKind::Xid, Final::Final)),
+            &mut w,
+        );
+        assert!(matches!(link, Link::Disconnected(_)));
+        assert_eq!(effects, Effects::EMPTY);
     }
 
     // --- Arm 1: Disconnected + SABME received → Connected ---
