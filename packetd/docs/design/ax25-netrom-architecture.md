@@ -1744,11 +1744,15 @@ data altogether (ukza-7fy.16, and ukza-96k.5 with it).  What crosses
 today is an AX.25 call to LinBPQ's node with its answer to a
 command, LinBPQ learning our node from our NODES broadcasts, and a
 NET/ROM circuit placed to it with its greeting coming back down.
-The digipeat case is written and waits on ukza-7fy.17, a call
-through a digipeater being unwired: LinBPQ repeats there, since AXIP
-resolves each destination callsign to its own peer and so reaches
-both stations from one port, where a point-to-point transport cannot
-give ukza the shared channel its own digipeating wants.
+`tests/digipeat.rs` puts three stations in a row and calls from one
+end to the other through the middle, in every arrangement of the
+two implementations: ukza through ukza, LinBPQ through ukza both
+ways round, ukza through ukza to LinBPQ, and LinBPQ through ukza to
+ukza; ukza through LinBPQ is in `linbpq.rs` with the rest of its
+configuration.  The two repeat differently, which is the point:
+LinBPQ resolves each destination callsign to its own AXIP peer and
+so reaches both stations from one port, while ukza has a port per
+neighbour and each repeats to the other.
 
 ### Out of Scope
 

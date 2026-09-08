@@ -17,22 +17,15 @@
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
 
-use std::io::{Read, Write};
-use std::net::TcpStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 mod support;
 use support::{
-    free_ports, listening, log_dir, say_and_hang_up, spawn, station, tail, wait_for_port,
-    write_file,
+    Node, bpq_config, free_ports, linbpq_bin, listening, log_dir, say_and_hang_up, spawn, station,
+    tail, wait_for_port, write_file,
 };
-
-/// Where a built LinBPQ lives, if the operator said.
-fn linbpq_bin() -> Option<PathBuf> {
-    std::env::var_os("LINBPQ_BIN").map(PathBuf::from)
-}
 
 /// A ukza station whose radio is UDP.
 ///
@@ -74,177 +67,6 @@ port "udp" {{
 }}
 {netrom}"#
     )
-}
-
-/// LinBPQ with one AXIP port to ukza and a telnet port to drive it.
-///
-/// Every global here is one LinBPQ refuses to start without.  The
-/// AXIP port maps ukza's callsign to the UDP address its `axudp`
-/// listens on, which is how LinBPQ answers it.  `B` on that entry
-/// and `BROADCAST NODES` are what send its NODES broadcasts there:
-/// a broadcast has no station to resolve to an address, so AXIP
-/// needs telling where one goes.
-fn bpq_config(
-    nodecall: &str,
-    alias: &str,
-    peers: &[(&str, u16)],
-    udp: u16,
-    telnet: u16,
-    digipeat: bool,
-) -> String {
-    let digiflag = u8::from(digipeat);
-    let maps: String = peers
-        .iter()
-        .map(|(call, at)| format!("  MAP {call} 127.0.0.1 UDP {at} B\n"))
-        .collect();
-    format!(
-        r#"; LinBPQ against ukza, over AXIP in UDP.
-LOCATOR=IO91
-NODECALL={nodecall}
-NODEALIAS={alias}
-OBSINIT=5
-OBSMIN=4
-NODESINTERVAL=1
-L3TIMETOLIVE=25
-L4RETRIES=3
-L4TIMEOUT=60
-PACLEN=236
-T3=180
-IDLETIME=900
-BBS=0
-NODE=1
-MAXLINKS=64
-MAXNODES=200
-MAXROUTES=100
-MAXCIRCUITS=64
-IDINTERVAL=0
-MINQUAL=10
-HIDENODES=0
-L4DELAY=10
-L4WINDOW=4
-BTINTERVAL=0
-ENABLE_LINKED=0
-FULL_CTEXT=0
-IDMSG:
-LinBPQ under test
-***
-INFOMSG:
-LinBPQ under test
-***
-CTEXT:
-LinBPQ node here
-***
-
-PORT
- PORTNUM=1
- ID=AXIP
- TYPE=EXTERNAL
- DLLNAME=BPQAXIP
- QUALITY=192
- MAXFRAME=4
- FRACK=5000
- RESPTIME=1000
- RETRIES=10
- PACLEN=236
- CHANNEL=A
- DIGIFLAG={digiflag}
- CONFIG
-  UDP {udp}
-  BROADCAST NODES
-{maps}ENDPORT
-
-PORT
- PORTNUM=2
- ID=Telnet
- TYPE=EXTERNAL
- DLLNAME=TELNET
- CONFIG
-  TCPPORT={telnet}
-  FBBPORT=0
-  HTTPPORT=0
-  LOGGING=1
-  DisconnectOnClose=1
-  CMS=0
-  USER=test,test,VK3XX-1,,SYSOP
-ENDPORT
-"#
-    )
-}
-
-/// A session on LinBPQ's node, over its telnet port.
-///
-/// The operator's way in: the login, then commands at the node
-/// prompt, which is how a call is placed from LinBPQ's side.
-struct Node {
-    stream: TcpStream,
-    seen: String,
-}
-
-impl Node {
-    /// Log in and wait for the node prompt.
-    fn login(telnet: u16) -> Self {
-        let stream = TcpStream::connect(("127.0.0.1", telnet)).expect("LinBPQ's telnet port");
-        stream
-            .set_read_timeout(Some(Duration::from_millis(500)))
-            .unwrap();
-        let mut node = Self {
-            stream,
-            seen: String::new(),
-        };
-        node.wait_for("user:", Duration::from_secs(10));
-        node.say("test");
-        node.wait_for("password:", Duration::from_secs(10));
-        node.say("test");
-        // The node prompt comes with the answer to the first command,
-        // so the login is over once the server says who it is.
-        node.wait_for("Telnet Server", Duration::from_secs(10));
-        node
-    }
-
-    /// A line to the node, as an operator types it.
-    fn say(&mut self, line: &str) {
-        self.stream.write_all(line.as_bytes()).unwrap();
-        self.stream.write_all(b"\r\n").unwrap();
-        self.stream.flush().unwrap();
-    }
-
-    /// A command, and what the node said within `window`.
-    fn ask(&mut self, line: &str, window: Duration) -> String {
-        self.say(line);
-        let until = Instant::now() + window;
-        while Instant::now() < until {
-            let mut buf = [0u8; 4096];
-            match self.stream.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => self.seen.push_str(&String::from_utf8_lossy(&buf[..n])),
-                Err(ref e)
-                    if e.kind() == std::io::ErrorKind::WouldBlock
-                        || e.kind() == std::io::ErrorKind::TimedOut => {}
-                Err(e) => panic!("reading LinBPQ: {e}"),
-            }
-        }
-        std::mem::take(&mut self.seen)
-    }
-
-    /// Read until `text` arrives, or say what did arrive instead.
-    fn wait_for(&mut self, text: &str, timeout: Duration) -> String {
-        let deadline = Instant::now() + timeout;
-        while !self.seen.contains(text) {
-            if Instant::now() > deadline {
-                panic!("LinBPQ never said {text:?}; it said {:?}", self.seen);
-            }
-            let mut buf = [0u8; 4096];
-            match self.stream.read(&mut buf) {
-                Ok(0) => panic!("LinBPQ closed the session; it said {:?}", self.seen),
-                Ok(n) => self.seen.push_str(&String::from_utf8_lossy(&buf[..n])),
-                Err(ref e)
-                    if e.kind() == std::io::ErrorKind::WouldBlock
-                        || e.kind() == std::io::ErrorKind::TimedOut => {}
-                Err(e) => panic!("reading LinBPQ: {e}"),
-            }
-        }
-        std::mem::take(&mut self.seen)
-    }
 }
 
 /// Both stations, wired to each other by UDP: LinBPQ, ukza, and the
