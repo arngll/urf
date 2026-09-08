@@ -769,7 +769,8 @@ const MAX_LINE: usize = 4096;
 /// Compatibility adapter implementing [`session::Io`] over a TTY.
 ///
 /// Bridges the sync `set_raw` / `unread` methods to the TTY's async
-/// channel interface by deferring state changes to the next read.
+/// channel interface by deferring state changes to the next read or
+/// write.
 /// Enables incremental transport migration: each transport can switch
 /// to the TTY while sessions still use the [`session::Io`] trait.
 pub struct TtyIo {
@@ -838,10 +839,12 @@ impl session::Io for TtyIo {
     }
 
     async fn send(&mut self, text: &str) -> Result<(), session::Error> {
+        self.sync_mode().await?;
         self.writer.write_str(text).await.map_err(map_write_err)
     }
 
     async fn send_raw(&mut self, bytes: &[u8]) -> Result<(), session::Error> {
+        self.sync_mode().await?;
         self.writer.write(Bytes::copy_from_slice(bytes)).await.map_err(map_write_err)
     }
 
@@ -1716,6 +1719,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn tty_io_sends_in_the_mode_the_session_asked_for() {
+        let (net, writes, raw_flag) = MockNetwork::new();
+        let (reader, writer, feed_tx) =
+            spawn(Config { echo: None, line_ending: LineEnding::CrLf, mode: Mode::Cooked }, net);
+        let mut io = TtyIo::new(reader, writer, None);
+
+        session::Io::set_raw(&mut io, true);
+        feed_tx.send(Bytes::from_static(b"\x01")).await.unwrap();
+        let mut buf = [0u8; 10];
+        let _ = session::Io::read_raw_bytes(&mut io, &mut buf).await.unwrap();
+        assert!(*raw_flag.lock().unwrap());
+        writes.lock().unwrap().clear();
+
+        // Back to cooked, then written to with no read in between: the
+        // line ending is converted, which it is not in raw mode.
+        session::Io::set_raw(&mut io, false);
+        session::Io::send(&mut io, "cancelled\n").await.unwrap();
+        tokio::task::yield_now().await;
+        tokio::task::yield_now().await;
+        assert_eq!(all_writes(&writes), b"cancelled\r\n");
+        assert!(!*raw_flag.lock().unwrap());
+    }
+
+    #[tokio::test]
     async fn tty_io_set_raw_deferred() {
         let (net, _writes, raw_flag) = MockNetwork::new();
         let (reader, writer, feed_tx) =
@@ -1724,7 +1751,7 @@ mod tests {
         let mut io = TtyIo::new(reader, writer, None);
 
         // set_raw is sync and deferred — the network handle isn't
-        // notified until the next read.
+        // notified until the next read or write.
         session::Io::set_raw(&mut io, true);
         assert!(!*raw_flag.lock().unwrap());
 

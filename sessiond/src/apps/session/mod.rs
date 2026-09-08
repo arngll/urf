@@ -97,7 +97,10 @@ pub trait Io: Send {
     ///
     /// Also switches the transport level where applicable (e.g.,
     /// telnet suppresses IAC negotiation in raw mode; SSH suppresses
-    /// echo; radio is already raw and this is a no-op).
+    /// echo; radio is already raw and this is a no-op).  An
+    /// implementation whose transport is asynchronous may defer that
+    /// switch to the next read or write, so the mode a caller asks for
+    /// is the mode the next of either happens in.
     fn set_raw(&mut self, raw: bool);
 
     /// Push unconsumed bytes back into the input stream.

@@ -378,7 +378,7 @@ impl Maker {
         io.set_raw(false);
         io.unread(&typed);
         let Some(answered) = answered else {
-            return Box::new(ErrorStub::new("Connect cancelled\r\n".into(), Some(Next::Node)));
+            return Box::new(ErrorStub::new("Connect cancelled\n".into(), Some(Next::Node)));
         };
         let established = match answered {
             Ok(established) => established,

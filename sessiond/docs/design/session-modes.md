@@ -508,9 +508,10 @@ the connect, so an engine that answers at once is never made to wait
 and nothing typed ahead is touched.  What the watch has read lives
 outside it, in the caller, since a future that loses a race is
 dropped where it stands: whoever wins, those bytes go back with
-`unread` and nothing the operator sent is lost.  The notice names CRLF
-itself rather than relying on the line-ending conversion, which
-`TtyIo::set_raw` leaves switched off until the next read (usrv-5zx).
+`unread` and nothing the operator sent is lost.  `TtyIo` brings the
+terminal to the mode the session asked for at the next read *or*
+write, so the notice is written as any other line is and the line
+ending is converted (usrv-5zx).
 
 The interrupt means this only while the attempt is outstanding.  Once
 the connection is up the watch is gone, the gateway relays lines, and
