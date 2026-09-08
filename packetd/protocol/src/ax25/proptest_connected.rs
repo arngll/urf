@@ -186,7 +186,7 @@ fn apply_event(
 // =========================================================================
 
 fn recv_window_extent(w: &Windows) -> usize {
-    w.rx.high().distance_from(w.rx.low()) as usize
+    w.rx.high().distance_from(w.rx.read()) as usize
 }
 
 /// TLA+ PendingCountMatchesWindow: ModSub(vs, va) = pending_count
@@ -235,10 +235,10 @@ fn rx_busy_only_when_full(conn: &Connected, w: &Windows) {
 
 /// TLA+ EmptyImpliesClear: RecvWindowEmpty => all slots FALSE.
 fn empty_implies_clear(w: &Windows, occupancy: usize) {
-    if w.rx.low() == w.rx.high() {
+    if w.rx.read() == w.rx.high() {
         assert_eq!(
             occupancy, 0,
-            "EmptyImpliesClear: window empty (low==high) but occupancy={occupancy}",
+            "EmptyImpliesClear: window empty (read==high) but occupancy={occupancy}",
         );
     }
 }
@@ -910,7 +910,7 @@ proptest! {
 
         // Invariants must hold immediately after reset.
         assert_eq!(conn.vs(&w).value(), 0);
-        assert_eq!(w.rx.low().value(), 0);
+        assert_eq!(w.rx.read().value(), 0);
         assert_eq!(conn.va(&w).value(), 0);
         assert_eq!(w.tx.outstanding() as usize, 0);
         assert!(!conn.flow.rx_busy());

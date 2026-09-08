@@ -3,6 +3,15 @@
 //! Buffers out-of-order I-frames and delivers contiguous runs when
 //! gaps are filled.  O(1) insert and drain via modular indexing.
 //!
+//! Two cursors, and the difference between them matters.  `vr` is
+//! V(R), one past the last frame received in sequence: what N(R)
+//! reports, so a frame is acknowledged when it arrives, not when the
+//! session gets round to it.  `read` is where the session is up to.
+//! What lies between them is what the session has not taken, and when
+//! that fills the buffer the link says RNR, which is what AX.25 has
+//! for a receiver that cannot take more.  Acknowledging late instead
+//! is indistinguishable, to the far end, from having lost the frame.
+//!
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
 use bytes::Bytes;
@@ -15,9 +24,10 @@ use super::frame::Seq;
 /// deliverable frames one at a time via `take_next`.  When the buffer
 /// fills, the link should assert own_busy and send RNR.
 ///
-/// `low` and `high` form a half-open range `[low, high)` of sequence
-/// numbers the window knows about.  When `low == high`, the window
-/// is empty.
+/// `read` and `high` form a half-open range `[read, high)` of
+/// sequence numbers the window knows about.  When `read == high`, the
+/// window is empty.  `vr` sits between them: at `high` when nothing
+/// is missing, and at the hole when something is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReceiveWindow {
     /// Ring buffer slots, sized to window_size.
@@ -25,11 +35,18 @@ pub(crate) struct ReceiveWindow {
     /// Buffer index of the `low` slot.  Increments modulo capacity
     /// independently of the sequence modulus, avoiding aliasing.
     head: usize,
-    /// First unconsumed sequence number (== V(R)).
-    low: Seq,
+    /// First sequence number the session has not taken.
+    read: Seq,
+    /// V(R): one past the last frame received in sequence, which is
+    /// what N(R) reports.
+    vr: Seq,
     /// One past the highest received sequence number.
-    /// When `low == high`, the window is empty.
+    /// When `read == high`, the window is empty.
     high: Seq,
+    /// How many slots hold a frame.  A window with a hole in it has
+    /// room for the frame that fills the hole, however far its extent
+    /// reaches, so what says the receiver is full is this.
+    held: usize,
 }
 
 impl ReceiveWindow {
@@ -38,14 +55,16 @@ impl ReceiveWindow {
         Self {
             buf: vec![None; window_size as usize].into_boxed_slice(),
             head: 0,
-            low: initial_vr,
+            read: initial_vr,
+            vr: initial_vr,
             high: initial_vr,
+            held: 0,
         }
     }
 
     /// Buffer index for a sequence number.
     fn slot(&self, ns: Seq) -> usize {
-        (self.head + ns.distance_from(self.low) as usize) % self.buf.len()
+        (self.head + ns.distance_from(self.read) as usize) % self.buf.len()
     }
 
     /// Insert a frame at its sequence number.
@@ -54,7 +73,7 @@ impl ReceiveWindow {
     /// Returns `false` if the slot was already occupied (duplicate) or
     /// the sequence number is outside the window.
     pub(crate) fn insert(&mut self, ns: Seq, pid: super::frame::Pid, data: Bytes) -> bool {
-        let distance = ns.distance_from(self.low) as usize;
+        let distance = ns.distance_from(self.read) as usize;
         if distance >= self.buf.len() {
             return false; // outside window
         }
@@ -63,35 +82,44 @@ impl ReceiveWindow {
             return false; // duplicate
         }
         *slot = Some((pid, data));
+        self.held += 1;
         // high is one past the highest received.
         let new_high = ns.next();
-        if new_high.distance_from(self.low) > self.high.distance_from(self.low) {
+        if new_high.distance_from(self.read) > self.high.distance_from(self.read) {
             self.high = new_high;
+        }
+        // V(R) follows the run that has no hole in it: what arrived
+        // in sequence is received, and is acknowledged as such.
+        while self.vr != self.high && self.buf[self.slot(self.vr)].is_some() {
+            self.vr = self.vr.next();
         }
         true
     }
 
-    /// Take the next deliverable frame from the low end.
+    /// Take the next deliverable frame from the read end.
     ///
-    /// Returns `Some((pid, data))` if the slot at `low` is occupied,
-    /// advancing `low` (== V(R)) by one.  The caller loops until
-    /// `None` to drain all contiguous frames.
+    /// Returns `Some((pid, data))` if the slot the session is up to is
+    /// occupied, advancing `read` by one.  The caller loops until
+    /// `None` to drain all contiguous frames.  V(R) does not move:
+    /// the frame was acknowledged when it arrived.
     pub(crate) fn take_next(&mut self) -> Option<(super::frame::Pid, Bytes)> {
         let pair = self.buf[self.head].take()?;
+        self.held -= 1;
         self.head = (self.head + 1) % self.buf.len();
-        self.low = self.low.next();
+        self.read = self.read.next();
         Some(pair)
     }
 
     /// How many slots are occupied.
     #[cfg(test)]
     pub(crate) fn occupancy(&self) -> usize {
-        self.buf.iter().filter(|s| s.is_some()).count()
+        self.held
     }
 
-    /// True if all slots are occupied (link should send RNR).
+    /// True if there is no room for another frame, which is what RNR
+    /// tells the peer.
     pub(crate) fn is_full(&self) -> bool {
-        self.high.distance_from(self.low) as usize == self.buf.len()
+        self.held == self.buf.len()
     }
 
     /// The PID of the frame at the head, if the head is occupied:
@@ -101,9 +129,15 @@ impl ReceiveWindow {
         self.buf[self.head].as_ref().map(|(pid, _)| *pid)
     }
 
-    /// The current low sequence (== V(R)).
-    pub(crate) fn low(&self) -> Seq {
-        self.low
+    /// Where the session is up to: the oldest frame it has not taken.
+    pub(crate) fn read(&self) -> Seq {
+        self.read
+    }
+
+    /// V(R): what N(R) reports, one past the last frame received in
+    /// sequence, whether or not the session has read it.
+    pub(crate) fn vr(&self) -> Seq {
+        self.vr
     }
 
     /// One past the highest received sequence number.
@@ -111,9 +145,11 @@ impl ReceiveWindow {
         self.high
     }
 
-    /// True if any slot in `[low, high)` is empty.
+    /// True if any slot in `[read, high)` is empty: something between
+    /// what the session is up to and the highest frame received has
+    /// not arrived.
     pub(crate) fn has_gap(&self) -> bool {
-        let len = self.high.distance_from(self.low) as usize;
+        let len = self.high.distance_from(self.read) as usize;
         (0..len).any(|k| self.buf[(self.head + k) % self.buf.len()].is_none())
     }
 
@@ -137,9 +173,9 @@ mod tests {
         std::iter::from_fn(|| w.take_next()).collect()
     }
 
-    /// First contiguous gap in `[low, high)` (test helper).
+    /// First contiguous gap in `[read, high)` (test helper).
     fn gap(w: &ReceiveWindow) -> Option<(Seq, Seq)> {
-        let len = w.high.distance_from(w.low) as usize;
+        let len = w.high.distance_from(w.read) as usize;
         let mut gap_start = None;
         for k in 0..len {
             let idx = (w.head + k) % w.buf.len();
@@ -148,10 +184,10 @@ mod tests {
                     gap_start = Some(k);
                 }
             } else if let Some(s) = gap_start {
-                return Some((w.low.advance(s as u8), w.low.advance(k as u8)));
+                return Some((w.read.advance(s as u8), w.read.advance(k as u8)));
             }
         }
-        gap_start.map(|s| (w.low.advance(s as u8), w.high))
+        gap_start.map(|s| (w.read.advance(s as u8), w.high))
     }
 
     #[test]
@@ -161,7 +197,7 @@ mod tests {
         let delivered = drain_all(&mut w);
         assert_eq!(delivered.len(), 1);
         assert_eq!(&delivered[0].1[..], b"a");
-        assert_eq!(w.low(), seq(1));
+        assert_eq!(w.read(), seq(1));
     }
 
     #[test]
@@ -177,7 +213,7 @@ mod tests {
         assert_eq!(delivered.len(), 2);
         assert_eq!(&delivered[0].1[..], b"a");
         assert_eq!(&delivered[1].1[..], b"b");
-        assert_eq!(w.low(), seq(2));
+        assert_eq!(w.read(), seq(2));
     }
 
     #[test]
@@ -213,7 +249,7 @@ mod tests {
         let delivered = drain_all(&mut w);
         assert_eq!(delivered.len(), 1);
         assert_eq!(&delivered[0].1[..], b"a");
-        assert_eq!(w.low(), seq(1));
+        assert_eq!(w.read(), seq(1));
         // Frame 2 is still buffered.
         assert_eq!(w.occupancy(), 1);
     }
@@ -227,7 +263,7 @@ mod tests {
         assert!(w.insert(seq(0), Pid::NoLayer3, Bytes::from_static(b"c"))); // wrapped
         let delivered = drain_all(&mut w);
         assert_eq!(delivered.len(), 3);
-        assert_eq!(w.low(), seq(1));
+        assert_eq!(w.read(), seq(1));
     }
 
     #[test]
@@ -246,7 +282,7 @@ mod tests {
         let mut w = ReceiveWindow::new(4, seq(0));
         // Empty: high == low.
         assert_eq!(w.high(), seq(0));
-        assert_eq!(w.low(), seq(0));
+        assert_eq!(w.read(), seq(0));
 
         w.insert(seq(0), Pid::NoLayer3, Bytes::from_static(b"a"));
         assert_eq!(w.high(), seq(1)); // one past 0
@@ -258,7 +294,7 @@ mod tests {
     #[test]
     fn empty_window_has_no_gaps() {
         let w = ReceiveWindow::new(4, seq(0));
-        assert_eq!(w.low(), w.high());
+        assert_eq!(w.read(), w.high());
         assert!(!w.has_gap());
     }
 
@@ -346,7 +382,7 @@ mod tests {
         assert_eq!(&delivered[0].1[..], b"seven");
         assert_eq!(&delivered[1].1[..], b"zero");
         assert_eq!(&delivered[2].1[..], b"one");
-        assert_eq!(w.low(), seq(2));
+        assert_eq!(w.read(), seq(2));
     }
 
     #[test]
@@ -364,7 +400,7 @@ mod tests {
         let delivered = drain_all(&mut w);
         assert_eq!(delivered.len(), 1);
         assert_eq!(&delivered[0].1[..], b"six");
-        assert_eq!(w.low(), seq(7));
+        assert_eq!(w.read(), seq(7));
         // Fill the gap.
         w.insert(seq(7), Pid::NoLayer3, Bytes::from_static(b"seven"));
         assert!(!w.has_gap());
@@ -373,7 +409,7 @@ mod tests {
         assert_eq!(delivered.len(), 2);
         assert_eq!(&delivered[0].1[..], b"seven");
         assert_eq!(&delivered[1].1[..], b"zero");
-        assert_eq!(w.low(), seq(1));
+        assert_eq!(w.read(), seq(1));
     }
 
     #[test]

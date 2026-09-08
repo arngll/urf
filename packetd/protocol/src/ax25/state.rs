@@ -637,7 +637,7 @@ impl Connected {
 
     /// Operational modulus.
     pub(crate) fn modulus(&self, w: &Windows) -> Modulus {
-        w.rx.low().modulus()
+        w.rx.vr().modulus()
     }
 
     /// V(S): next sequence number to assign (delegates to tx_window).
@@ -666,7 +666,7 @@ impl Connected {
     /// names N(R), so nothing is owed after it.
     fn enter_rx_busy(&mut self, ctx: &LinkContext, w: &mut Windows) -> Effects {
         self.flow = self.flow.set_rx_busy();
-        w.tx.push(response_s(ctx, SupervisoryKind::Rnr, w.rx.low()));
+        w.tx.push(response_s(ctx, SupervisoryKind::Rnr, w.rx.vr()));
         self.ack_pending = false;
         Effects {
             transmit: Transmit::Ready,
@@ -696,35 +696,34 @@ impl Connected {
     /// Advances V(R).  The caller (or a compression layer above) interprets
     /// the PID to handle compressed batches.
     ///
-    /// Delivered is acknowledged: N(R) now covers this frame, and the
-    /// peer is owed word of it.  The effects restart T2, which sends
-    /// that word unless a frame with N(R) goes out first.  If the flow
-    /// state is `RxBusy` and the window is no longer full, transitions
-    /// to non-busy and produces an RR effect to resume flow; that RR
-    /// names N(R) as of this take, so nothing is owed after it.
+    /// The frame was acknowledged when it arrived, so taking it says
+    /// nothing to the peer -- except where the buffer was full and
+    /// this made room, which is the RNR withdrawn: an RR at the same
+    /// N(R) tells the peer it may send again.
     pub fn take_rx_data(
         &mut self,
         ctx: &LinkContext,
         w: &mut Windows,
     ) -> Option<(super::Pid, Bytes, Effects)> {
         let (pid, data) = w.rx.take_next()?;
-        self.ack_pending = true;
 
         let transmit = if self.flow.rx_busy() && !w.rx.is_full() {
             self.flow = self.flow.clear_rx_busy();
-            w.tx.push(response_s(ctx, SupervisoryKind::Rr, w.rx.low()));
+            w.tx.push(response_s(ctx, SupervisoryKind::Rr, w.rx.vr()));
             self.ack_pending = false;
             Transmit::Ready
         } else {
             Transmit::None
         };
-        let effects = Effects {
-            transmit,
-            timers: Timers::One(TimerControl::Restart(TimerId::T2, ctx.params.resp_delay)),
-            indication: None,
-        };
 
-        Some((pid, data, effects))
+        Some((
+            pid,
+            data,
+            Effects {
+                transmit,
+                ..Effects::EMPTY
+            },
+        ))
     }
 
     /// Whether SREJ mode is enabled for this link.
@@ -750,7 +749,7 @@ impl Connected {
                 ctx.remote_id,
                 ctx.local_id,
                 SupervisoryKind::Rr,
-                w.rx.low(),
+                w.rx.vr(),
                 Final::NotFinal,
             ));
             return Effects {
@@ -772,7 +771,7 @@ impl Connected {
             ctx.remote_id,
             ctx.local_id,
             SupervisoryKind::Rr,
-            w.rx.low(),
+            w.rx.vr(),
             Poll::Poll,
         );
         w.tx.push(rr);
@@ -808,7 +807,7 @@ impl Connected {
             return Err(data);
         }
         let was_idle = w.tx.outstanding() == 0;
-        w.tx.send(ctx.local_id, ctx.remote_id, w.rx.low(), pid, data)?;
+        w.tx.send(ctx.local_id, ctx.remote_id, w.rx.vr(), pid, data)?;
         self.ack_pending = false;
 
         // Start T1 if this is the first outstanding frame.
@@ -870,7 +869,7 @@ impl Connected {
             ctx.remote_id,
             ctx.local_id,
             kind,
-            w.rx.low(),
+            w.rx.vr(),
             Final::Final,
         ));
     }
@@ -903,14 +902,14 @@ impl Connected {
             SupervisoryKind::Rej => {
                 self.exit_tx_busy();
                 self.reject_exception = false;
-                w.tx.retransmit_from(ctx.local_id, ctx.remote_id, w.rx.low(), nr);
+                w.tx.retransmit_from(ctx.local_id, ctx.remote_id, w.rx.vr(), nr);
                 Effects {
                     transmit: Transmit::Ready,
                     ..Effects::EMPTY
                 }
             }
             SupervisoryKind::Srej => {
-                w.tx.retransmit_one(ctx.local_id, ctx.remote_id, w.rx.low(), nr);
+                w.tx.retransmit_one(ctx.local_id, ctx.remote_id, w.rx.vr(), nr);
                 Effects {
                     transmit: Transmit::Ready,
                     ..Effects::EMPTY
@@ -965,9 +964,10 @@ impl Connected {
             };
         }
 
-        // Check N(S) against the receive window.
-        let low = w.rx.low();
-        let distance = ns.distance_from(low) as usize;
+        // Check N(S) against the receive window, whose room is
+        // measured from what the session has not taken.
+        let read = w.rx.read();
+        let distance = ns.distance_from(read) as usize;
         let window_size = w.rx.capacity();
 
         // Window full — cannot accept.  Check before the distance
@@ -983,8 +983,9 @@ impl Connected {
             // of already-consumed frame) from above-window.
             let modulus = self.modulus(w).value() as usize;
             if distance >= modulus / 2 {
-                // Below low — already consumed.  Reaffirm position.
-                w.tx.push(response_s(ctx, SupervisoryKind::Rr, low));
+                // Below the read cursor — already taken.  Reaffirm
+                // where we are.
+                w.tx.push(response_s(ctx, SupervisoryKind::Rr, w.rx.vr()));
                 return Effects {
                     transmit: Transmit::Ready,
                     ..Effects::EMPTY
@@ -995,7 +996,7 @@ impl Connected {
             // recovery (REJ per §4.3.2.4), not RxBusy.
             if !self.reject_exception {
                 self.reject_exception = true;
-                w.tx.push(response_s(ctx, SupervisoryKind::Rej, low));
+                w.tx.push(response_s(ctx, SupervisoryKind::Rej, w.rx.vr()));
                 return Effects {
                     transmit: Transmit::Ready,
                     indication: Some(Indication::Error { code: ErrorCode::P }),
@@ -1017,18 +1018,40 @@ impl Connected {
             return Effects::EMPTY;
         }
 
+        // Received is acknowledged: V(R) has moved, and the peer is
+        // owed word of it, which T2 sends unless a frame with N(R)
+        // goes out first.  Acknowledging only what the session has
+        // read would look, to the peer, exactly like the frame having
+        // been lost.
+        self.ack_pending = true;
+
         // Check for gaps requiring reject.
-        self.reject_response(ctx, w, ns, old_high)
+        let out = self.reject_response(ctx, w, ns, old_high);
+
+        // Nowhere to put another: that is what RNR says, and it is
+        // how a session that has stopped reading stops the peer.
+        if w.rx.is_full() {
+            return self.enter_rx_busy(ctx, w);
+        }
+
+        Effects {
+            timers: Timers::One(TimerControl::Restart(TimerId::T2, ctx.params.resp_delay)),
+            ..out
+        }
     }
 
     /// Compute reject response after inserting a frame into the window.
     ///
-    /// In REJ mode: send REJ(low) if any gap exists and no REJ is
+    /// In REJ mode: send REJ(V(R)) if any gap exists and no REJ is
     /// already outstanding.
     ///
     /// In SREJ mode: send SREJ for each sequence in the newly revealed
     /// gap range `old_high..ns` (half-open).  If the gap is large
-    /// (more than half the window or > 8), fall back to REJ(low).
+    /// (more than half the window or > 8), fall back to REJ(V(R)).
+    ///
+    /// The extent arithmetic is measured from the read cursor, which
+    /// is what the buffer is indexed by; V(R) is what the frames it
+    /// sends name, since that is the first one missing.
     fn reject_response(
         &mut self,
         ctx: &LinkContext,
@@ -1036,13 +1059,13 @@ impl Connected {
         ns: Seq,
         old_high: Seq,
     ) -> Effects {
-        let low = w.rx.low();
+        let read = w.rx.read();
 
         match self.reject_mode {
             RejectMode::Rej => {
                 if !self.reject_exception && w.rx.has_gap() {
                     self.reject_exception = true;
-                    w.tx.push(response_s(ctx, SupervisoryKind::Rej, low));
+                    w.tx.push(response_s(ctx, SupervisoryKind::Rej, w.rx.vr()));
                     Effects {
                         transmit: Transmit::Ready,
                         ..Effects::EMPTY
@@ -1055,9 +1078,8 @@ impl Connected {
                 // Only SREJ for newly revealed gaps (old_high..ns).
                 // If ns didn't extend high, this is a gap-fill — the
                 // missing frame was already requested.
-                let low = w.rx.low();
                 let new_high = ns.next();
-                let gap_len = if new_high.distance_from(low) > old_high.distance_from(low) {
+                let gap_len = if new_high.distance_from(read) > old_high.distance_from(read) {
                     ns.distance_from(old_high) as usize
                 } else {
                     0
@@ -1071,7 +1093,7 @@ impl Connected {
                 let window_size = w.rx.capacity();
                 if gap_len > window_size / 2 || gap_len > 8 {
                     self.reject_exception = true;
-                    w.tx.push(response_s(ctx, SupervisoryKind::Rej, low));
+                    w.tx.push(response_s(ctx, SupervisoryKind::Rej, w.rx.vr()));
                     return Effects {
                         transmit: Transmit::Ready,
                         ..Effects::EMPTY
@@ -1362,7 +1384,7 @@ impl TimerRecovery {
             ctx.remote_id,
             ctx.local_id,
             SupervisoryKind::Rr,
-            w.rx.low(),
+            w.rx.vr(),
             Poll::Poll,
         );
         let effects = Effects {
@@ -1409,7 +1431,7 @@ impl TimerRecovery {
             );
         }
         let from = self.inner.va(w);
-        w.tx.retransmit_from(ctx.local_id, ctx.remote_id, w.rx.low(), from);
+        w.tx.retransmit_from(ctx.local_id, ctx.remote_id, w.rx.vr(), from);
         (
             self.inner,
             Effects {
@@ -2064,37 +2086,36 @@ mod tests {
         assert_eq!(effects, Effects::EMPTY, "an I-frame is not an S-frame");
         let effects = conn.on_i_frame(&ctx, &mut w, &frame);
         assert_eq!(effects.transmit, Transmit::Ready);
-        // The frame is in the window, not yet taken, so V(R) is still 0.
+        // The frame is ours, whether or not the session has taken it,
+        // so V(R) is 1 and the answer says so.
         assert_eq!(
             conn.take_frames(&mut w),
-            vec![final_response(&ctx, SupervisoryKind::Rr, 0)]
+            vec![final_response(&ctx, SupervisoryKind::Rr, 1)]
         );
     }
 
     #[test]
-    fn a_frame_taken_by_the_session_starts_t2_and_one_in_the_window_does_not() {
+    fn a_frame_that_arrives_starts_t2_and_taking_it_says_nothing() {
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
 
-        // In the window is not delivered, and N(R) does not cover it.
+        // Received is acknowledged: the peer is owed N(R) 1, and T2
+        // says when that word goes if no frame takes it first.
         let effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 0, b"a"));
-        assert_eq!(effects.timers, Timers::None);
-        assert!(!conn.ack_pending);
-
-        // Taken is delivered: the peer is owed N(R) 1, and T2 says when.
-        let (_pid, _data, effects) = conn.take_rx_data(&ctx, &mut w).expect("the frame");
         assert_eq!(effects.timers, t2_restart(&ctx));
         assert!(conn.ack_pending);
+
+        // Taking it tells the peer nothing it does not know.
+        let (_pid, _data, effects) = conn.take_rx_data(&ctx, &mut w).expect("the frame");
+        assert_eq!(effects, Effects::EMPTY);
     }
 
     #[test]
-    fn t2_acknowledges_what_the_session_has_taken() {
+    fn t2_acknowledges_what_the_window_holds() {
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
         conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 0, b"a"));
         conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(1, 0, b"b"));
-        conn.take_rx_data(&ctx, &mut w).expect("a");
-        conn.take_rx_data(&ctx, &mut w).expect("b");
 
         let effects = conn.on_t2_expired(&ctx, &mut w);
         assert_eq!(effects.transmit, Transmit::Ready);
@@ -2136,42 +2157,38 @@ mod tests {
     fn the_rr_that_clears_busy_acknowledges_only_what_it_names() {
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
-        // The window (4) fills, and the next frame is refused: RNR
-        // with N(R) 0, since nothing has been delivered.  RNR names
-        // N(R), so nothing is pending.
+        // The window (4) fills, and the next frame is refused.  All
+        // four are acknowledged -- they arrived -- and RNR says there
+        // is no room for a fifth.  RNR names N(R), so nothing is
+        // pending after it.
         for n in 0..4u8 {
             conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(n, 0, b"x"));
         }
         conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(4, 0, b"x"));
-        assert_eq!(
-            conn.take_frames(&mut w),
-            vec![Frame::response_s(
-                ctx.remote_id,
-                ctx.local_id,
-                SupervisoryKind::Rnr,
-                Seq::new(0, Modulus::Mod8).unwrap(),
-                Final::NotFinal,
-            )]
+        let rnr = Frame::response_s(
+            ctx.remote_id,
+            ctx.local_id,
+            SupervisoryKind::Rnr,
+            Seq::new(4, Modulus::Mod8).unwrap(),
+            Final::NotFinal,
         );
+        assert_eq!(conn.take_frames(&mut w), vec![rnr.clone(), rnr]);
         assert!(!conn.ack_pending);
 
-        // The first take clears busy and says so at once, with N(R) 1:
-        // that acknowledges the one frame delivered, and no more is
-        // pending than that.
+        // The first take makes room and withdraws the RNR at once,
+        // with the same N(R): the peer may send again.
         let (_pid, _data, effects) = conn.take_rx_data(&ctx, &mut w).expect("first");
         assert_eq!(effects.transmit, Transmit::Ready);
-        assert_eq!(effects.timers, t2_restart(&ctx));
-        assert_eq!(conn.take_frames(&mut w), vec![rr_response(&ctx, 1)]);
+        assert_eq!(conn.take_frames(&mut w), vec![rr_response(&ctx, 4)]);
         assert!(!conn.ack_pending);
 
-        // The other three are delivered, and T2 acknowledges them.
+        // The rest are read in silence: the peer knows we have them.
         for _ in 0..3 {
             let (_pid, _data, effects) = conn.take_rx_data(&ctx, &mut w).expect("more");
-            assert_eq!(effects.timers, t2_restart(&ctx));
-            assert!(conn.ack_pending);
+            assert_eq!(effects, Effects::EMPTY);
         }
         conn.on_t2_expired(&ctx, &mut w);
-        assert_eq!(conn.take_frames(&mut w), vec![rr_response(&ctx, 4)]);
+        assert_eq!(conn.take_frames(&mut w), vec![]);
     }
 
     // --- WindowSize ---
@@ -2238,7 +2255,7 @@ mod tests {
     fn connected_initial_sequences_are_zero() {
         let (conn, w) = default_connected();
         assert_eq!(conn.vs(&w).value(), 0);
-        assert_eq!(w.rx.low().value(), 0);
+        assert_eq!(w.rx.vr().value(), 0);
         assert_eq!(conn.va(&w).value(), 0);
         assert_eq!(conn.modulus(&w), Modulus::Mod8);
         assert_eq!(conn.reject_mode, RejectMode::Rej);
@@ -2550,7 +2567,7 @@ mod tests {
 
         // Connected in mod-8 mode
         assert_eq!(state.vs(&w).value(), 0);
-        assert_eq!(w.rx.low().value(), 0);
+        assert_eq!(w.rx.vr().value(), 0);
         assert_eq!(state.va(&w).value(), 0);
         assert_eq!(state.modulus(&w), Modulus::Mod8);
         assert_eq!(state.reject_mode, RejectMode::Rej);
@@ -2704,7 +2721,7 @@ mod tests {
 
         assert_eq!(connected.modulus(&w), Modulus::Mod128);
         assert_eq!(connected.vs(&w).value(), 0);
-        assert_eq!(w.rx.low().value(), 0);
+        assert_eq!(w.rx.vr().value(), 0);
         assert_eq!(ctx.params.modulus, Modulus::Mod128);
 
         // v2.2: XID command sent, stop T1 + restart T1.
@@ -3032,6 +3049,15 @@ mod tests {
 
     // --- Connected I-frame send/receive ---
 
+    /// An I-frame from the peer that polls: it wants an answer now.
+    fn poll_i_frame(ns: u8, nr: u8, data: &[u8]) -> Frame {
+        let mut frame = inbound_i_frame(ns, nr, data);
+        if let ControlField::I { ref mut poll, .. } = frame.control {
+            *poll = Poll::Poll;
+        }
+        frame
+    }
+
     fn inbound_i_frame(ns: u8, nr: u8, data: &[u8]) -> Frame {
         Frame {
             dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), true),
@@ -3164,14 +3190,14 @@ mod tests {
     fn connected_receive_i_frame() {
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
-        let effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 0, b"payload"));
+        let _ = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 0, b"payload"));
 
         // Data leaves through the window, which is where it is now.
         let (_pid, data) = w.rx.take_next().expect("frame should be in window");
         assert_eq!(data, Bytes::from_static(b"payload"));
         assert!(
-            !conn.ack_pending,
-            "nothing is owed for a frame the session has not taken"
+            conn.ack_pending,
+            "the peer is owed word of a frame we have, read or not"
         );
     }
 
@@ -3197,7 +3223,7 @@ mod tests {
         );
 
         // V(R) unchanged.
-        assert_eq!(w.rx.low().value(), 0);
+        assert_eq!(w.rx.vr().value(), 0);
 
         // No data delivered.
         assert_eq!(effects.indication, None);
@@ -3375,8 +3401,8 @@ mod tests {
         let (_pid, data) = w.rx.take_next().expect("frame should be in window");
         assert_eq!(data, Bytes::from_static(b"hello"));
         assert!(
-            !conn.ack_pending,
-            "nothing is owed for a frame the session has not taken"
+            conn.ack_pending,
+            "the peer is owed word of a frame we have, read or not"
         );
     }
 
@@ -3450,18 +3476,92 @@ mod tests {
         // Next frame can't fit.
         let _effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(3, 0, b"d"));
 
+        // Two RNRs: the one the third frame's arrival prompted, since
+        // it filled the window, and the one that refuses the fourth.
+        // Both name three received.
         let frames = conn.take_frames(&mut w);
-        assert_eq!(frames.len(), 1);
-        let frame = &frames[0];
         assert_eq!(
-            frame.control,
-            ControlField::S {
-                kind: SupervisoryKind::Rnr,
-                nr: Seq::zero(Modulus::Mod8),
-                poll_final: PollFinal::Final(Final::NotFinal),
-            }
+            frames
+                .iter()
+                .map(|f| f.control)
+                .collect::<std::vec::Vec<_>>(),
+            std::vec![
+                ControlField::S {
+                    kind: SupervisoryKind::Rnr,
+                    nr: Seq::new(3, Modulus::Mod8).unwrap(),
+                    poll_final: PollFinal::Final(Final::NotFinal),
+                };
+                2
+            ]
         );
         assert!(conn.flow.rx_busy());
+    }
+
+    #[test]
+    fn a_frame_the_window_holds_is_acknowledged_before_the_session_reads_it() {
+        let ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+
+        // The peer sends one, and polls with the next.  What we
+        // acknowledge is what we have, not what the session has read:
+        // a peer cannot tell a frame we are holding from one it lost.
+        let _ = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 0, b"a"));
+        let _ = conn.on_i_frame(&ctx, &mut w, &poll_i_frame(1, 0, b"b"));
+        let frames = conn.take_frames(&mut w);
+        assert_eq!(
+            frames.last().map(|f| f.control),
+            Some(ControlField::S {
+                kind: SupervisoryKind::Rr,
+                nr: Seq::new(2, Modulus::Mod8).unwrap(),
+                poll_final: PollFinal::Final(Final::Final),
+            }),
+            "both are ours, and N(R) says so"
+        );
+        assert!(!conn.flow.rx_busy(), "two of four slots is not busy");
+
+        // The session reads them at its own pace, and that changes
+        // nothing on the wire: they were acknowledged when they came.
+        assert!(conn.take_rx_data(&ctx, &mut w).is_some());
+        assert!(conn.take_rx_data(&ctx, &mut w).is_some());
+        assert!(conn.take_rx_data(&ctx, &mut w).is_none());
+    }
+
+    #[test]
+    fn a_window_the_session_has_not_emptied_says_so_with_rnr() {
+        let ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+
+        // Four frames fill the window, and all four are acknowledged.
+        // The last says the receiver cannot take more: that is what
+        // RNR is for, and the peer waits rather than retransmitting.
+        for ns in 0u8..4 {
+            let _ = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(ns, 0, b"x"));
+        }
+        let frames = conn.take_frames(&mut w);
+        assert_eq!(
+            frames.last().map(|f| f.control),
+            Some(ControlField::S {
+                kind: SupervisoryKind::Rnr,
+                nr: Seq::new(4, Modulus::Mod8).unwrap(),
+                poll_final: PollFinal::Final(Final::NotFinal),
+            }),
+            "four received, four acknowledged, and no room for a fifth"
+        );
+        assert!(conn.flow.rx_busy());
+
+        // The session takes one: there is room again, and the peer is
+        // told with an RR at the same N(R).
+        assert!(conn.take_rx_data(&ctx, &mut w).is_some());
+        let frames = conn.take_frames(&mut w);
+        assert_eq!(
+            frames.last().map(|f| f.control),
+            Some(ControlField::S {
+                kind: SupervisoryKind::Rr,
+                nr: Seq::new(4, Modulus::Mod8).unwrap(),
+                poll_final: PollFinal::Final(Final::NotFinal),
+            })
+        );
+        assert!(!conn.flow.rx_busy());
     }
 
     /// Window=4 (Mod8 default, = modulus/2): the is_full() guard must
@@ -3483,18 +3583,19 @@ mod tests {
         let _effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(4, 0, b"y"));
 
         let frames = conn.take_frames(&mut w);
-        assert_eq!(frames.len(), 1);
-        let frame = &frames[0];
         assert!(
-            matches!(
-                frame.control,
+            frames.iter().all(|f| matches!(
+                f.control,
                 ControlField::S {
                     kind: SupervisoryKind::Rnr,
                     ..
                 }
-            ),
-            "expected RNR, got {:?}",
-            frame.control
+            )),
+            "expected RNRs, got {:?}",
+            frames
+                .iter()
+                .map(|f| f.control)
+                .collect::<std::vec::Vec<_>>()
         );
         assert!(conn.flow.rx_busy());
     }
@@ -3574,17 +3675,10 @@ mod tests {
             .take_rx_data(&ctx, &mut w)
             .expect("data should be available");
         assert_eq!(&data[..], b"hello");
-        assert_eq!(w.rx.low().value(), 1);
-        // Not rx-busy, so no RR; the take is owed an acknowledgment,
-        // which T2 will send.
-        assert_eq!(
-            effects,
-            Effects {
-                transmit: Transmit::None,
-                timers: t2_restart(&ctx),
-                indication: None,
-            }
-        );
+        assert_eq!(w.rx.vr().value(), 1, "acknowledged when it arrived");
+        // Not busy, and nothing is owed by the taking: the peer was
+        // told what we had when we had it.
+        assert_eq!(effects, Effects::EMPTY);
     }
 
     #[test]
@@ -3605,16 +3699,18 @@ mod tests {
         let _ = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(3, 0, b"d"));
         assert!(conn.flow.rx_busy());
 
-        // Drain the RNR pushed by the RxBusy transition.
+        // Drain the RNRs the busy condition pushed.
         let _ = conn.take_frames(&mut w);
 
         // Consume one frame — clears RxBusy, produces RR.
         let (_pid, data, effects) = conn.take_rx_data(&ctx, &mut w).expect("data available");
         assert_eq!(&data[..], b"a");
+        assert_eq!(effects.transmit, Transmit::Ready);
         assert!(!conn.flow.rx_busy());
         assert_eq!(conn.flow, FlowState::Ready);
 
-        // RR pushed to tx_window.
+        // The RR names the three we have, which is what it named
+        // before: what changed is that there is room again.
         let frames = conn.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
         let frame = &frames[0];
@@ -3622,7 +3718,7 @@ mod tests {
             frame.control,
             ControlField::S {
                 kind: SupervisoryKind::Rr,
-                nr: Seq::new(1, Modulus::Mod8).unwrap(),
+                nr: Seq::new(3, Modulus::Mod8).unwrap(),
                 poll_final: PollFinal::Final(Final::NotFinal),
             }
         );
@@ -4123,7 +4219,7 @@ mod tests {
 
         // All sequence numbers reset to zero.
         assert_eq!(reset.vs(&new_w).value(), 0);
-        assert_eq!(new_w.rx.low().value(), 0);
+        assert_eq!(new_w.rx.vr().value(), 0);
         assert_eq!(reset.va(&new_w).value(), 0);
 
         // UA sent (in the new connection's tx_window).
@@ -4386,8 +4482,8 @@ mod tests {
         let (_pid, data) = w.rx.take_next().expect("frame should be in window");
         assert_eq!(data, Bytes::from_static(b"during_recovery"));
         assert!(
-            !tr.inner.ack_pending,
-            "nothing is owed for a frame the session has not taken"
+            tr.inner.ack_pending,
+            "the peer is owed word of a frame we have, read or not"
         );
     }
 
@@ -4765,7 +4861,7 @@ mod tests {
         assert_eq!(ctx.params.modulus, Modulus::Mod128);
         assert_eq!(conn.modulus(&w), Modulus::Mod128);
         assert_eq!(conn.vs(&w).modulus(), Modulus::Mod128);
-        assert_eq!(w.rx.low().modulus(), Modulus::Mod128);
+        assert_eq!(w.rx.vr().modulus(), Modulus::Mod128);
         assert_eq!(
             ctx.params.window_size.get(),
             32,
@@ -4787,7 +4883,7 @@ mod tests {
         assert_eq!(ctx.params.modulus, Modulus::Mod128);
         assert_eq!(conn.modulus(&w), Modulus::Mod128);
         assert_eq!(conn.vs(&w).modulus(), Modulus::Mod128);
-        assert_eq!(w.rx.low().modulus(), Modulus::Mod128);
+        assert_eq!(w.rx.vr().modulus(), Modulus::Mod128);
         assert_eq!(
             ctx.params.window_size.get(),
             32,
@@ -5218,7 +5314,7 @@ mod tests {
             .send(
                 tx_ctx.local_id,
                 tx_ctx.remote_id,
-                tx_w.rx.low(),
+                tx_w.rx.vr(),
                 pid,
                 payload,
             )

@@ -806,14 +806,26 @@ where DCD pausing is unnecessary.  Following Direwolf's approach
 (`pause_t1` / `resume_t1` in `ax25_link.c`).
 
 **T2, the response delay** (`resp_delay`, 500 ms by default): the
-acknowledgment the session's reading owes the peer.  N(R) advances
-on delivery, not receipt — `take_next` moves V(R) — so a frame in
-the receive window is not acknowledged until the session has it,
-which is what lets RNR mean what it says.  Each take restarts T2;
-any frame with N(R) that goes out first (an I-frame, the RNR that
-enters busy, the RR that clears it) satisfies it; on expiry the link
-sends RR with V(R).  The RR that clears busy names N(R) as of the
-take that cleared it, and T2 acknowledges the rest of the drain.
+acknowledgment a received frame owes the peer.  N(R) advances on
+receipt — `insert` moves V(R) over the run with no hole in it — so a
+frame is acknowledged when it arrives, whether or not the session
+has read it.  A peer cannot tell an acknowledgment withheld from a
+frame lost, and answers both the same way, which is how LinBPQ came
+to stop accepting anything from us (ukza-7fy.16).
+
+The receive window has two cursors and the difference between them
+is what the session has not read.  When that fills the buffer the
+link says RNR, which is what AX.25 has for a receiver that cannot
+take more, and the peer waits rather than retransmitting.  A window
+with a hole in it has room for the frame that fills the hole,
+however far its extent reaches, so what says the receiver is full is
+what it holds, not what it spans.
+
+Each frame received restarts T2; any frame with N(R) that goes out
+first (an I-frame, the RNR that enters busy, the RR that clears it)
+satisfies it; on expiry the link sends RR with V(R).  Taking a frame
+tells the peer nothing it does not know, except where it made room:
+that withdraws the RNR with an RR at the same N(R).
 
 **T2 over-sampling:** T2 fires at 6–8x its nominal resolution for
 tighter RTT measurement and faster delayed-ack response.
@@ -2325,4 +2337,6 @@ App     Session channel     Per-circuit, each direction
 Each layer manages its own flow control independently.  The daemon
 bridges them in both directions: IPC backpressure → own_busy/choke →
 peer stops, and a full transmit window → session channel → stream
-window → client stops.
+window → client stops.  At L2 that bridge is RNR and nothing else: a
+frame is acknowledged when it arrives, so a peer never mistakes a
+slow session for a lost frame.

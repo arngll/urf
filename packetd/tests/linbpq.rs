@@ -366,12 +366,7 @@ fn a_call_from_ukza_reaches_linbpqs_node_and_its_answer_comes_back() {
     );
 }
 
-/// Ignored: LinBPQ acts on nothing ukza sends on a link LinBPQ
-/// opened, once it has answered the UA, and why is ukza-96k.5.  The
-/// frames cross with valid CRCs, addresses, command bits and control
-/// fields; the same frames are accepted on a link ukza opened.
 #[test]
-#[ignore = "ukza-96k.5: LinBPQ ignores what ukza sends on a link it opened"]
 fn a_call_from_linbpq_reaches_a_listener_on_ukza() {
     let Some(bin) = linbpq_bin() else { return };
     let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-2", None);
@@ -478,12 +473,8 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
         }
     });
 
-    // A NET/ROM circuit from ukza to LinBPQ's node, which greets it.
-    // The command after the greeting goes unanswered, because ukza
-    // holds back N(R) for what its session has not read and LinBPQ
-    // stops accepting data from a station that appears to have lost
-    // its frames (ukza-7fy.16), so what is asserted here is the
-    // greeting: the circuit was placed, accepted and spoken on.
+    // A NET/ROM circuit from ukza to LinBPQ's node, which greets it
+    // and answers what is asked down it.
     let output = Command::new(env!("CARGO_BIN_EXE_call"))
         .args([
             "G8BPQ-3",
@@ -511,6 +502,12 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
     assert!(
         stdout.contains("LinBPQ node here"),
         "LinBPQ's greeting did not come down the circuit:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\nukza:\n{}",
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("ukza.log"))
+    );
+    assert!(
+        stdout.contains("AXIP"),
+        "LinBPQ did not answer the command down the circuit:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\nukza:\n{}",
         tail(&pair.dir.join("linbpq.log")),
         tail(&pair.dir.join("ukza.log"))
     );

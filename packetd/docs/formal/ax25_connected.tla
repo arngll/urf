@@ -105,7 +105,7 @@ VARIABLES
     outbox_rr,      \* 0 or 1 RR in outbox (at most one)
     outbox_other,   \* Count of non-I, non-RR frames (REJ, RNR, SREJ)
     \* Receive window
-    vr, recv_buf, recv_head, recv_high,
+    recv_read, recv_buf, recv_head, recv_high,
     recv_pid,               \* [0..ws-1 -> PidTypes]: PID per recv slot
     window_size,            \* Negotiated window size (variable)
     flow_state,             \* FlowState enum
@@ -124,7 +124,7 @@ outbox_vars == <<outbox_i, outbox_rr, outbox_other>>
 
 vars == <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
           outbox_i, outbox_rr, outbox_other,
-          vr, recv_buf, recv_head, recv_high, recv_pid,
+          recv_read, recv_buf, recv_head, recv_high, recv_pid,
           window_size,
           flow_state, reject_exception,
           link_state, retry_count,
@@ -164,16 +164,32 @@ TxAckUpTo(nr) ==
 \* ================================================================
 
 RxSlotIndex(ns) ==
-    (recv_head + ModSub(ns, vr)) % window_size
+    (recv_head + ModSub(ns, recv_read)) % window_size
 
-RecvWindowExtent == ModSub(recv_high, vr)
-RecvWindowFull == RecvWindowExtent = window_size
-RecvWindowEmpty == recv_high = vr
+RecvWindowExtent == ModSub(recv_high, recv_read)
+RecvWindowEmpty == recv_high = recv_read
+
+\* What the buffer holds: a full one is what RNR tells the peer
+\* about, and a window with a hole in it has room for the frame that
+\* fills the hole however far its extent reaches.
+RecvWindowFull == \A i \in 0..(window_size - 1) : recv_buf[i] = TRUE
+
+\* V(R): the read cursor plus the run of frames with no hole in it.
+\* A frame is acknowledged when it arrives, not when the session
+\* reads it, so this is what N(R) reports.
+RunOf(buf, head) ==
+    CHOOSE k \in 0..window_size :
+        /\ \A j \in 0..(k - 1) : buf[(head + j) % window_size] = TRUE
+        /\ (k = window_size \/ buf[(head + k) % window_size] = FALSE)
+
+VrOf(buf, head, read) == (read + RunOf(buf, head)) % Modulus
+
+Vr == VrOf(recv_buf, recv_head, recv_read)
 
 \* Insert I-frame into receive window (shared by Connected and TimerRecovery).
 \* pid \in PidTypes: the PID of this I-frame.
 InsertIFrame(ns, pid) ==
-    LET distance == ModSub(ns, vr) IN
+    LET distance == ModSub(ns, recv_read) IN
     \* In-window, not full, slot empty.
     IF ~IsRxBusy(flow_state) /\ ~RecvWindowFull
        /\ distance < window_size
@@ -182,9 +198,13 @@ InsertIFrame(ns, pid) ==
         /\ recv_buf' = [recv_buf EXCEPT ![RxSlotIndex(ns)] = TRUE]
         /\ recv_pid' = [recv_pid EXCEPT ![RxSlotIndex(ns)] = pid]
         /\ recv_high' =
-            IF ModSub(ModNext(ns), vr) > ModSub(recv_high, vr)
+            IF ModSub(ModNext(ns), recv_read) > ModSub(recv_high, recv_read)
             THEN ModNext(ns)
             ELSE recv_high
+        \* Received is acknowledged, and the peer's V(A) follows the
+        \* word we owe it, which some frame of ours takes out.
+        /\ peer_va' = VrOf([recv_buf EXCEPT ![RxSlotIndex(ns)] = TRUE],
+                           recv_head, recv_read)
         /\ reject_exception' =
             IF distance > 0 /\ ~reject_exception
             THEN TRUE
@@ -211,7 +231,7 @@ InsertIFrame(ns, pid) ==
 \* ================================================================
 
 Init ==
-    /\ vr = 0
+    /\ recv_read = 0
     /\ window_size \in 1..MaxWindowSize
     /\ tx_pending = [i \in 0..(window_size - 1) |-> FALSE]
     /\ tx_pid = [i \in 0..(window_size - 1) |-> "Normal"]
@@ -249,7 +269,7 @@ SendData ==
     /\ outbox_rr' = 0   \* I-frame suppresses queued RR
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_head, tx_low, outbox_other,
-                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
                     peer_vs, peer_va,
@@ -268,7 +288,7 @@ PeerAcks ==
         /\ flow_state' = ClearTxBusy(flow_state)
         /\ total_events' = total_events + 1
         /\ UNCHANGED <<tx_high, outbox_i, outbox_rr, outbox_other,
-                        vr, recv_buf, recv_pid, recv_head, recv_high,
+                        recv_read, recv_buf, recv_pid, recv_head, recv_high,
                         window_size, reject_exception,
                         link_state, retry_count,
                         peer_vs, peer_va,
@@ -283,7 +303,7 @@ PeerSendsRnr ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, reject_exception,
                     link_state, retry_count,
                     peer_vs, peer_va,
@@ -302,7 +322,7 @@ PeerPolls ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_other,
-                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
                     peer_vs, peer_va,
@@ -331,7 +351,7 @@ PeerSendsIFrame ==
              [] pid = "Normal"          -> peer_in_batch
        /\ total_events' = total_events + 1
        /\ UNCHANGED <<tx_high, outbox_i, outbox_rr, outbox_other,
-                       vr, recv_head, window_size,
+                       recv_read, recv_head, window_size,
                        link_state, retry_count,
                        peer_va, decompress_buf, compression_resets,
                        delivered>>
@@ -343,7 +363,7 @@ PeerLosesFrame ==
     /\ link_state \in {"Connected", "TimerRecovery"}
     /\ total_events < MaxFrames
     /\ ~IsRxBusy(flow_state)
-    /\ ModSub(ModNext(peer_vs), vr) < Modulus \div 2
+    /\ ModSub(ModNext(peer_vs), recv_read) < Modulus \div 2
     /\ peer_vs' = ModNext(peer_vs)
     /\ \E lost_was_final \in BOOLEAN :
         peer_in_batch' =
@@ -352,13 +372,15 @@ PeerLosesFrame ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
                     peer_va, decompress_buf, compression_resets,
                     delivered>>
 
-\* take_data: consume from head, sync vr, clear RxBusy if space.
+\* take_data: consume from the read cursor.  V(R) does not move
+\* with it: the frame was acknowledged when it arrived, and what
+\* taking it changes is that there is room for another.
 \* Compression-aware: PID determines whether data is delivered,
 \* accumulated (CompressedMore), or triggers batch completion
 \* (CompressedFinal).  Interleaving (Normal while decompress_buf > 0)
@@ -368,16 +390,15 @@ SessionConsumes ==
     /\ recv_buf[recv_head] = TRUE
     /\ LET pid == recv_pid[recv_head]
            next_head == (recv_head + 1) % window_size
-           next_vr == ModNext(vr)
-           \* Common: clear slot, advance head and vr.
+           next_read == ModNext(recv_read)
+           \* Common: clear slot, advance head and the read cursor.
            AdvanceRecv ==
                /\ recv_buf' = [recv_buf EXCEPT ![recv_head] = FALSE]
                /\ recv_head' = next_head
-               /\ vr' = next_vr
-               /\ peer_va' = next_vr
+               /\ recv_read' = next_read
+               /\ UNCHANGED peer_va
                /\ flow_state' =
-                   IF IsRxBusy(flow_state) /\
-                      ModSub(recv_high, next_vr) < window_size
+                   IF IsRxBusy(flow_state)
                    THEN ClearRxBusy(flow_state)
                    ELSE flow_state
                /\ reject_exception' =
@@ -397,7 +418,7 @@ SessionConsumes ==
         [] pid = "Normal" /\ decompress_buf > 0 ->
                /\ recv_buf' = [recv_buf EXCEPT ![recv_head] = FALSE]
                /\ recv_head' = next_head
-               /\ vr' = next_vr
+               /\ recv_read' = next_read
                /\ compression_resets' = compression_resets + 1
                /\ decompress_buf' = 0
                /\ link_state' = "Disconnected"
@@ -415,7 +436,7 @@ SessionConsumes ==
         [] pid = "CompressedMore" /\ decompress_buf >= MaxDecompressBuf ->
                /\ recv_buf' = [recv_buf EXCEPT ![recv_head] = FALSE]
                /\ recv_head' = next_head
-               /\ vr' = next_vr
+               /\ recv_read' = next_read
                /\ compression_resets' = compression_resets + 1
                /\ decompress_buf' = 0
                /\ link_state' = "Disconnected"
@@ -447,7 +468,7 @@ PushRR ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_other,
-                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
                     peer_vs, peer_va,
@@ -463,7 +484,7 @@ PushREJ ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i,
-                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
                     peer_vs, peer_va,
@@ -478,7 +499,7 @@ DrainOutbox ==
     /\ outbox_other' = 0
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
-                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     link_state, retry_count,
                     peer_vs, peer_va,
@@ -498,7 +519,7 @@ T3Expired ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
@@ -521,7 +542,7 @@ T1Expired ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     peer_vs, peer_va,
                     compression_resets, peer_in_batch,
@@ -547,7 +568,7 @@ FinalResponse ==
     /\ retry_count' = 0
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_high, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, reject_exception,
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
@@ -558,12 +579,12 @@ FinalResponse ==
 \* ================================================================
 
 \* XID changes window size (and potentially other params).
-\* Precondition: connection just established (tx_low=vr=tx_high=0, window empty).
+\* Precondition: connection just established (tx_low=recv_read=tx_high=0, window empty).
 \* This models apply_negotiated_params in the Rust code.
 XidNegotiate ==
     /\ link_state = "Connected"
     /\ total_events < MaxFrames
-    /\ tx_high = 0  /\ vr = 0  /\ tx_low = 0
+    /\ tx_high = 0  /\ recv_read = 0  /\ tx_low = 0
     /\ RecvWindowEmpty
     /\ TxOutstanding = 0
     /\ \E new_ws \in 1..MaxWindowSize :
@@ -583,7 +604,7 @@ XidNegotiate ==
     /\ outbox_other' = 0
     /\ decompress_buf' = 0
     /\ total_events' = total_events + 1
-    /\ UNCHANGED <<vr, flow_state, reject_exception,
+    /\ UNCHANGED <<recv_read, flow_state, reject_exception,
                     link_state, retry_count,
                     peer_vs, peer_va,
                     compression_resets, peer_in_batch,
@@ -599,7 +620,7 @@ ResetConnectedState(ws) ==
     /\ tx_pid' = [i \in 0..(ws - 1) |-> "Normal"]
     /\ tx_head' = 0  /\ tx_low' = 0  /\ tx_high' = 0
     /\ outbox_i' = 0  /\ outbox_rr' = 0  /\ outbox_other' = 0
-    /\ vr' = 0
+    /\ recv_read' = 0
     /\ window_size' = ws
     /\ recv_buf' = [i \in 0..(ws - 1) |-> FALSE]
     /\ recv_pid' = [i \in 0..(ws - 1) |-> "Normal"]
@@ -618,7 +639,7 @@ ConnectRequest ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
@@ -656,7 +677,7 @@ PeerDmWhileAwaiting ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     retry_count,
                     peer_vs, peer_va,
@@ -675,7 +696,7 @@ AwaitingT1Expired ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     peer_vs, peer_va,
                     decompress_buf, compression_resets, peer_in_batch,
@@ -692,7 +713,7 @@ DisconnectRequest ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     peer_vs, peer_va,
                     compression_resets, peer_in_batch,
@@ -708,7 +729,7 @@ PeerDiscWhileConnected ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     retry_count,
                     peer_vs, peer_va,
@@ -725,7 +746,7 @@ PeerDmWhileConnected ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     retry_count,
                     peer_vs, peer_va,
@@ -743,7 +764,7 @@ PeerSabmeRefused ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     retry_count,
                     peer_vs, peer_va,
@@ -771,7 +792,7 @@ PeerResponseWhileRelease ==
     /\ total_events' = total_events + 1
     /\ UNCHANGED <<tx_pending, tx_pid, tx_head, tx_low, tx_high,
                     outbox_i, outbox_rr, outbox_other,
-                    vr, recv_buf, recv_pid, recv_head, recv_high,
+                    recv_read, recv_buf, recv_pid, recv_head, recv_high,
                     window_size, flow_state, reject_exception,
                     retry_count,
                     peer_vs, peer_va,
@@ -825,7 +846,7 @@ TypeOK ==
     /\ outbox_i >= 0
     /\ outbox_rr \in {0, 1}
     /\ outbox_other >= 0
-    /\ vr \in 0..(Modulus - 1)
+    /\ recv_read \in 0..(Modulus - 1)
     /\ recv_high \in 0..(Modulus - 1)
     /\ recv_head \in 0..(window_size - 1)
     /\ window_size \in 1..MaxWindowSize
@@ -881,8 +902,8 @@ RxBusyOnlyWhenFull ==
 RxNoAliasing ==
     ActiveLink =>
         \A ns1, ns2 \in 0..(Modulus - 1) :
-            /\ ModInRange(ns1, vr, recv_high)
-            /\ ModInRange(ns2, vr, recv_high)
+            /\ ModInRange(ns1, recv_read, recv_high)
+            /\ ModInRange(ns2, recv_read, recv_high)
             /\ ns1 # ns2
             /\ recv_buf[RxSlotIndex(ns1)]
             /\ recv_buf[RxSlotIndex(ns2)]

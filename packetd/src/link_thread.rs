@@ -2126,10 +2126,11 @@ mod tests {
         assert_eq!(session.try_recv(), Some(Received::Connected));
 
         // The session reads nothing from here on.  Its channel takes
-        // UP_CAPACITY frames and the receive window WINDOW more, in
-        // silence: nothing is acknowledged until the session has it,
-        // and the link is not yet busy.
-        for n in 0..(UP_CAPACITY + WINDOW) {
+        // UP_CAPACITY frames and the receive window WINDOW more.  Each
+        // is acknowledged as it arrives, and T2 is what says so, so
+        // nothing goes out while there is still room.
+        let fills = UP_CAPACITY + WINDOW - 1;
+        for n in 0..fills {
             frame_tx.send(i_frame((n % 8) as u8, b"x")).unwrap();
             assert!(lt.process_one());
             assert_eq!(
@@ -2139,13 +2140,17 @@ mod tests {
             );
         }
 
-        // The next frame finds the window full and is refused with
-        // RNR.  N(R) is where the session left off: what sits in the
-        // window is not acknowledged until the session has it.
-        for n in (UP_CAPACITY + WINDOW)..(UP_CAPACITY + WINDOW + 2) {
+        // The one that fills the window says so, and says it before a
+        // frame has to be refused.  N(R) counts everything received,
+        // read or not: what the peer must not do is send more.
+        for n in fills..(fills + 3) {
             frame_tx.send(i_frame((n % 8) as u8, b"x")).unwrap();
             assert!(lt.process_one());
-            assert_eq!(controls(&port_rx), vec![rnr(0)], "frame {n} draws RNR");
+            assert_eq!(
+                controls(&port_rx),
+                vec![rnr(((fills + 1) % 8) as u8)],
+                "frame {n} draws RNR"
+            );
         }
         assert_eq!(
             session.try_recv(),
@@ -2158,11 +2163,12 @@ mod tests {
     fn a_session_that_starts_reading_again_lets_the_peer_continue() {
         let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
         assert_eq!(session.try_recv(), Some(Received::Connected));
-        for n in 0..=(UP_CAPACITY + WINDOW) {
+        let fills = UP_CAPACITY + WINDOW - 1;
+        for n in 0..=fills {
             frame_tx.send(i_frame((n % 8) as u8, b"x")).unwrap();
             assert!(lt.process_one());
         }
-        assert_eq!(controls(&port_rx), vec![rnr(0)]);
+        assert_eq!(controls(&port_rx), vec![rnr(((fills + 1) % 8) as u8)]);
 
         // The session reads what its channel holds: UP_CAPACITY
         // frames, no more.
@@ -2172,10 +2178,10 @@ mod tests {
         assert_eq!(session.try_recv(), None);
 
         // The link drains the window into the room that made.  The
-        // first frame out clears busy, and the peer is told at once,
-        // with N(R) as of that frame; the rest follow to the session.
+        // first frame out withdraws the RNR, at the N(R) the RNR
+        // named: what changed is that there is room, not what we have.
         lt.drain_to_session();
-        assert_eq!(controls(&port_rx), vec![rr(1)]);
+        assert_eq!(controls(&port_rx), vec![rr(((fills + 1) % 8) as u8)]);
         for _ in 0..WINDOW {
             assert_eq!(session.try_recv(), data_x());
         }
@@ -2183,23 +2189,26 @@ mod tests {
     }
 
     #[test]
-    fn the_rest_of_the_window_is_acknowledged_when_t2_expires() {
+    fn what_arrives_is_acknowledged_when_t2_expires() {
         let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
         assert_eq!(session.try_recv(), Some(Received::Connected));
-        for n in 0..=(UP_CAPACITY + WINDOW) {
-            frame_tx.send(i_frame((n % 8) as u8, b"x")).unwrap();
+
+        // Two frames arrive and reach the session.  Nothing goes back
+        // at once: T2 is the wait that lets the acknowledgment ride
+        // with whatever we send next.
+        for n in 0..2u8 {
+            frame_tx.send(i_frame(n, b"x")).unwrap();
             assert!(lt.process_one());
         }
-        for _ in 0..UP_CAPACITY {
-            session.try_recv();
-        }
-        lt.drain_to_session();
-        assert_eq!(controls(&port_rx), vec![rnr(0), rr(1)]);
+        assert_eq!(controls(&port_rx), vec![]);
+        assert_eq!(session.try_recv(), data_x());
+        assert_eq!(session.try_recv(), data_x());
 
-        // T2 (500 ms in test_link_params) acknowledges what the RR
-        // that cleared busy did not.
+        // Nothing was sent, so T2 says it alone, and once.
         lt.fire_expired_timers_at(Instant::now() + Duration::from_secs(1));
-        assert_eq!(controls(&port_rx), vec![rr(4)]);
+        assert_eq!(controls(&port_rx), vec![rr(2)]);
+        lt.fire_expired_timers_at(Instant::now() + Duration::from_secs(2));
+        assert_eq!(controls(&port_rx), vec![]);
     }
 
     #[test]
@@ -2676,14 +2685,17 @@ mod tests {
             "the first NET/ROM frame brings the router its end of the link"
         );
 
-        // Text follows: two fit the room the session made, four fill
-        // the window, and the frame the window cannot hold draws RNR
-        // with N(R) where delivery stopped.
+        // Text follows: what the session's channel has room for goes
+        // to it, the rest fills the window, and the one that fills it
+        // draws RNR -- as does the one after, which there is no room
+        // for.  N(R) counts every frame received, the NET/ROM one at
+        // sequence zero included.
         for n in 1..=(3 + WINDOW) as u8 {
             frame_tx.send(i_frame(n, b"x")).unwrap();
             assert!(lt.process_one());
         }
-        assert_eq!(controls(&port_rx), vec![rnr(3)]);
+        let rnrs = vec![rnr((4 + WINDOW as u8 - 1) % 8); 2];
+        assert_eq!(controls(&port_rx), rnrs);
         assert!(netrom_rx.try_recv().is_err(), "text is not the tap's");
         for _ in 0..UP_CAPACITY {
             assert_eq!(session.try_recv(), data_x());
