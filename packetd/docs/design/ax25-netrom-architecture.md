@@ -2041,18 +2041,24 @@ forwards them to the modem.
       gets the frame and reads its control field under the link's
       modulus.  Otherwise only a SABM or SABME may build a link, and
       only when the link would take it (the version rule) and a
-      listener answers the dialled address; the link thread is built
-      with `Origin::Inbound`, the SABM waiting in its queue and no
-      session yet; the way the request came is the way the link's
-      frames go back, digipeaters and all, in reverse.  The link offers the connection to the listener as
-      soon as it is up: a connection is what `Accept` takes, and what
-      the client makes of it -- an interactive session, a mail
-      transport that says nothing until spoken to -- is the client's
-      business, so a caller that waits to be greeted is greeted.  If
-      nobody listens for the address dialled the link stays anyway,
-      since what it is for is not settled: a NET/ROM neighbour's link
-      is claimed by its first frame, not by a listener, and it is the
-      first text frame with nobody to take it that ends a link.
+      listener answers the dialled address -- or, on a node that does
+      NET/ROM or ROSE, when the call is to its own callsign, which is
+      how a neighbour's link arrives before anything says what it is
+      for.  The link thread is built with `Origin::Inbound`, the SABM
+      waiting in its queue and no session yet; the way the request
+      came is the way the link's frames go back, digipeaters and all,
+      in reverse.
+
+      The link offers the connection to the listener as soon as it is
+      up: a connection is what `Accept` takes, and what the client
+      makes of it -- an interactive session, a mail transport that
+      says nothing until spoken to -- is the client's business, so a
+      caller that waits to be greeted is greeted.  The offer finds
+      nobody only for a link that exists without a listener behind
+      it: a neighbour's, by the exception above, or one whose
+      listener has gone or filled its backlog since the SABM was
+      answered.  The link stays then, and its first text frame asks
+      again; it is that ask which ends a link nobody serves.
       Anything else is answered by `Link::answer_disconnected`.
    d. Self-test case (dst is us, we are also a digipeater in the
       path): deliver without retransmitting.
