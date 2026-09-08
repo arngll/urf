@@ -81,9 +81,6 @@ const POLL: Duration = Duration::from_millis(200);
 /// ports are up to send it.
 const FIRST_BROADCAST: Duration = Duration::from_secs(2);
 
-/// The most information in a NODES broadcast frame.
-const NODES_PACLEN: usize = 236;
-
 /// T1's floor and ceiling for a circuit.
 const MIN_RTO: Duration = Duration::from_secs(3);
 const MAX_RTO: Duration = Duration::from_secs(600);
@@ -778,9 +775,24 @@ impl Router {
         }
     }
 
+    /// What a broadcast on `port` is framed at: the smaller of what
+    /// the port may hold in one frame and what NET/ROM was told to
+    /// use, a broadcast being neither's to exceed.  An operator who
+    /// lowers a slow or noisy port's frame size means it for these
+    /// most of all, a broadcast being the frame most likely to be
+    /// lost there.  A port that has gone leaves NET/ROM's own.
+    fn broadcast_paclen(&self, port: port::Id) -> usize {
+        let netrom = self.params.paclen;
+        self.switch.mac(port).map_or(netrom, |mac| {
+            usize::from(mac.default_params().max_info_len()).min(netrom)
+        })
+    }
+
     /// Tell a neighbour what the table has for it.
     fn tell_rifs(&mut self, via: Via<port::Id>, telling: Telling) {
-        let rifs = self.table.rifs_for(via, telling, NODES_PACLEN);
+        let rifs = self
+            .table
+            .rifs_for(via, telling, self.broadcast_paclen(via.port));
         for rif in rifs {
             debug!(neighbour = %via.id, ?telling, rips = rif.rips.len(), "RIF sent");
             self.send_via(via, Bytes::from(rif.encode()));
@@ -1334,7 +1346,7 @@ impl Router {
             let Some(src) = self.switch.mac(port).map(|mac| mac.local_id()) else {
                 continue;
             };
-            for body in self.table.nodes_for(port, NODES_PACLEN) {
+            for body in self.table.nodes_for(port, self.broadcast_paclen(port)) {
                 let frame =
                     protocol::ax25::Frame::ui(self.nodes_call, src, &[], Pid::NetRom, &body);
                 self.switch
@@ -1385,6 +1397,138 @@ mod tests {
 
     fn id(s: &str) -> CircuitId {
         CircuitId::new(s.len() as u8, 1)
+    }
+
+    fn test_mac(
+        name: &str,
+        max_info_len: u16,
+    ) -> (
+        std::sync::Arc<port::Mac>,
+        crossbeam_channel::Receiver<Bytes>,
+    ) {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let mac = std::sync::Arc::new(port::Mac::new(
+            name.into(),
+            station::Id::try_from("NJ7P-1").expect("a station"),
+            std::vec![],
+            std::vec![],
+            None,
+            protocol::ax25::state::NegotiatedParams::from_config(
+                protocol::ax25::state::WindowSize::new(4, protocol::ax25::Modulus::Mod8).unwrap(),
+                max_info_len,
+                Duration::from_millis(3000),
+                Duration::from_millis(500),
+                Duration::from_secs(180),
+                10,
+            ),
+            std::num::NonZeroU32::new(1200).unwrap(),
+            Duration::from_secs(600),
+            BTreeMap::new(),
+            tx,
+        ));
+        (mac, rx)
+    }
+
+    /// A router whose two ports hold 60 and 500 bytes of information,
+    /// with NET/ROM told 236, and four neighbours on the small port so
+    /// that what it has to say will not fit one frame.
+    fn test_router() -> (
+        Router,
+        port::Id,
+        port::Id,
+        crossbeam_channel::Receiver<Bytes>,
+    ) {
+        let small = port::Id::new(1).expect("a port");
+        let large = port::Id::new(2).expect("a port");
+        let (small_mac, small_rx) = test_mac("hf", 60);
+        let (large_mac, _large_rx) = test_mac("vhf", 500);
+        let ports: BTreeMap<port::Id, std::sync::Arc<port::Mac>> =
+            BTreeMap::from([(small, small_mac), (large, large_mac)]);
+        let (mgmt, _mgmt_rx) = crossbeam_channel::unbounded();
+        let switch = switch::Handle::new(std::sync::Arc::new(ports), mgmt);
+        let (_commands, commands_rx) = crossbeam_channel::unbounded();
+        let (_nodes, nodes_rx) = tokio::sync::mpsc::channel(1);
+        let setup = Setup {
+            switch,
+            node: station::Id::try_from("NJ7P-1").expect("a station"),
+            alias: None,
+            config: NetromConfig {
+                quality: Quality::new(192).expect("a quality"),
+                broadcast_interval: Duration::from_secs(300),
+                ttl: 7,
+                min_quality: 10,
+                max_destinations: 400,
+                obsolescence_init: 6,
+                window: protocol::netrom::transport::Window::new(4).expect("a window"),
+                paclen: 236,
+                n2: 5,
+                ack_delay: Duration::from_millis(1000),
+                routes: ["VK2AAA", "VK2BBB", "VK2CCC", "VK2DDD"]
+                    .into_iter()
+                    .map(|call| crate::config::StaticRoute {
+                        neighbor: station::Id::try_from(call).expect("a station"),
+                        port: small,
+                        quality: Quality::new(200).expect("a quality"),
+                        inp3: false,
+                    })
+                    .collect(),
+                inp3: None,
+            },
+            ports: BTreeMap::from([
+                (small, PortNetrom::default()),
+                (large, PortNetrom::default()),
+            ]),
+            tap: crossbeam_channel::never(),
+        };
+        (
+            Router::new(setup, commands_rx, nodes_rx),
+            small,
+            large,
+            small_rx,
+        )
+    }
+
+    #[test]
+    fn a_broadcast_is_framed_at_the_smaller_of_the_ports_room_and_netroms() {
+        // A NODES or RIF frame is neither the port's to overrun nor
+        // NET/ROM's, so it is framed at whichever says less.  The
+        // splitters honour what they are given, which routing.rs
+        // asserts; this is what they are given.
+        let (router, small, large, _frames) = test_router();
+        assert_eq!(router.broadcast_paclen(small), 60, "the port says less");
+        assert_eq!(router.broadcast_paclen(large), 236, "NET/ROM says less");
+        let gone = port::Id::new(9).expect("a port");
+        assert_eq!(
+            router.broadcast_paclen(gone),
+            236,
+            "a port that has gone leaves NET/ROM's own"
+        );
+    }
+
+    #[test]
+    fn a_nodes_broadcast_is_split_to_fit_the_port_it_goes_out_on() {
+        // What the port says beats what NET/ROM says, and it is the
+        // frames on the air that must fit, not only the number the
+        // splitter was handed.
+        let (mut router, small, _large, frames) = test_router();
+        router.broadcast();
+        let sent: std::vec::Vec<protocol::ax25::Frame> = frames
+            .try_iter()
+            .map(|bytes| protocol::ax25::Frame::parse(&bytes).expect("a frame"))
+            .collect();
+        assert!(
+            sent.len() > 1,
+            "four neighbours do not fit one 60-byte frame: {} frames",
+            sent.len()
+        );
+        for frame in &sent {
+            assert_eq!(frame.pid(), Some(Pid::NetRom));
+            assert!(
+                frame.info().len() <= router.broadcast_paclen(small),
+                "a NODES frame of {} bytes on a port that holds 60",
+                frame.info().len()
+            );
+        }
     }
 
     #[test]

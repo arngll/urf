@@ -369,6 +369,13 @@ impl NegotiatedParams {
     /// Default SABME retry limit before falling back to SABM.
     pub(crate) const DEFAULT_SABME_MAX_RETRIES: u8 = 3;
 
+    /// The most information one frame may hold under these
+    /// parameters, which is what a UI frame on the port keeps to as
+    /// much as an I-frame on a link does.
+    pub fn max_info_len(&self) -> u16 {
+        self.max_info_len
+    }
+
     /// Default parameters for AX.25 v2.0 operation.
     pub(crate) fn v2_0_defaults() -> Self {
         Self {

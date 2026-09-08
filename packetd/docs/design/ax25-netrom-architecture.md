@@ -1503,9 +1503,13 @@ has fewer than 8 pieces waiting for its window.
 **NODES.**  Two seconds after start and every `broadcast-interval`
 after, the table is aged and `Table::nodes_for` goes out on every
 port whose `netrom` policy is enabled, as UI frames from the port's
-callsign to NODES under PID 0xCF.  NODES heard on such a port teach
-the table at the port's quality (its own, or the node's), normalized
-where the port says so.
+callsign to NODES under PID 0xCF.  A broadcast, NODES or RIF alike,
+is split at the smaller of what the port holds in one frame and the
+`netrom` `paclen`, since it is neither's to overrun: an operator who
+lowers a slow or noisy port's frame size means it for these most of
+all, a broadcast being the frame most likely to be lost there.  NODES
+heard on such a port teach the table at the port's quality, its own
+or the node's, normalized where the port says so.
 
 **INP3.**  With an `inp3` block the node does INP3 with the
 configured neighbours marked `inp3=#true`.  Each has its interlink
