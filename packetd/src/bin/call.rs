@@ -81,6 +81,11 @@ struct Args {
     #[arg(long)]
     pid: Option<u8>,
 
+    /// The digipeaters an AX.25 call or datagram goes through, in
+    /// the order the frame visits them, as `--via A --via B`.
+    #[arg(long = "via")]
+    digipeaters: Vec<String>,
+
     /// The relay station an ARNGLL datagram sent with --msg goes
     /// through.
     #[arg(long)]
@@ -118,6 +123,12 @@ fn station(text: &str) -> Result<Station, protocol::station::ParseError> {
         callsign: id.callsign().to_string(),
         ssid: u32::from(id.ssid().get()),
     })
+}
+
+/// The digipeaters as the operator typed them, in the order a frame
+/// visits them.
+fn digipeaters(texts: &[String]) -> Result<Vec<Station>, protocol::station::ParseError> {
+    texts.iter().map(|text| station(text)).collect()
 }
 
 /// An X.121 address as the operator typed it, ten digits.
@@ -202,7 +213,7 @@ async fn send_msg(
         Protocol::Ax25 => usession::send_msg_request::Addressing::Ax25(usession::Ax25Datagram {
             src: Some(self::station(from)?),
             dst: Some(self::station(station)?),
-            via: vec![],
+            via: digipeaters(&args.digipeaters)?,
             pid: args.pid.map(u32::from),
         }),
         Protocol::Arngll => {
@@ -317,7 +328,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Protocol::Ax25 => endpoint::Endpoint::Ax25(Ax25Endpoint {
             dst: Some(station(station_name)?),
             src: Some(station(from)?),
-            via: vec![],
+            via: digipeaters(&args.digipeaters)?,
             port: args.port,
         }),
         Protocol::Netrom => endpoint::Endpoint::Netrom(NetromEndpoint {

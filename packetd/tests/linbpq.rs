@@ -87,11 +87,16 @@ port "udp" {{
 fn bpq_config(
     nodecall: &str,
     alias: &str,
-    ukza_call: &str,
+    peers: &[(&str, u16)],
     udp: u16,
-    ukza_udp: u16,
     telnet: u16,
+    digipeat: bool,
 ) -> String {
+    let digiflag = u8::from(digipeat);
+    let maps: String = peers
+        .iter()
+        .map(|(call, at)| format!("  MAP {call} 127.0.0.1 UDP {at} B\n"))
+        .collect();
     format!(
         r#"; LinBPQ against ukza, over AXIP in UDP.
 LOCATOR=IO91
@@ -142,11 +147,11 @@ PORT
  RETRIES=10
  PACLEN=236
  CHANNEL=A
+ DIGIFLAG={digiflag}
  CONFIG
   UDP {udp}
   BROADCAST NODES
-  MAP {ukza_call} 127.0.0.1 UDP {ukza_udp} B
-ENDPORT
+{maps}ENDPORT
 
 PORT
  PORTNUM=2
@@ -263,7 +268,14 @@ fn pair(
     let [bpq_udp, ukza_udp, telnet, modem, sessions] = free_ports::<5>();
     let mut children = Vec::new();
 
-    let cfg = bpq_config(nodecall, "BPQNOD", ukza_call, bpq_udp, ukza_udp, telnet);
+    let cfg = bpq_config(
+        nodecall,
+        "BPQNOD",
+        &[(ukza_call, ukza_udp)],
+        bpq_udp,
+        telnet,
+        false,
+    );
     write_file(&dir, "bpq32.cfg", &cfg);
     let at = dir.to_str().unwrap();
     children.push(spawn(
@@ -502,4 +514,166 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
         tail(&pair.dir.join("linbpq.log")),
         tail(&pair.dir.join("ukza.log"))
     );
+}
+
+/// Two ukza either side of LinBPQ, which repeats for them.
+///
+/// AXIP resolves each destination callsign to its own UDP address, so
+/// one port reaches both stations and a frame LinBPQ repeats goes to
+/// the station it names.
+struct Trio {
+    dir: support::LogDir,
+    caller: String,
+    answerer: String,
+    #[allow(dead_code)]
+    children: Vec<support::ChildGuard>,
+}
+
+fn trio(bin: &Path, digi: &str) -> Trio {
+    let dir = log_dir();
+    let [
+        bpq_udp,
+        telnet,
+        a_udp,
+        a_modem,
+        a_sessions,
+        b_udp,
+        b_modem,
+        b_sessions,
+    ] = free_ports::<8>();
+    let mut children = Vec::new();
+
+    let cfg = bpq_config(
+        digi,
+        "BPQNOD",
+        &[("N7LEM", a_udp), ("VK2DOT", b_udp)],
+        bpq_udp,
+        telnet,
+        true,
+    );
+    write_file(&dir, "bpq32.cfg", &cfg);
+    let at = dir.to_str().unwrap();
+    children.push(spawn(
+        &bin.join("linbpq"),
+        &["-c", at, "-l", at, "-d", at],
+        &dir.join("linbpq.log"),
+    ));
+    wait_for_port("linbpq", telnet, Duration::from_secs(20));
+
+    for (call, udp, modem, sessions, name) in [
+        ("N7LEM", a_udp, a_modem, a_sessions, "a"),
+        ("VK2DOT", b_udp, b_modem, b_sessions, "b"),
+    ] {
+        children.push(spawn(
+            Path::new(env!("CARGO_BIN_EXE_axudp")),
+            &[
+                "--listen",
+                &format!("127.0.0.1:{modem}"),
+                "--bind",
+                &format!("127.0.0.1:{udp}"),
+                "--peer",
+                &format!("2m=127.0.0.1:{bpq_udp}"),
+            ],
+            &dir.join(format!("axudp-{name}.log")),
+        ));
+        wait_for_port("axudp", modem, Duration::from_secs(10));
+        let config = write_file(
+            &dir,
+            &format!("{name}.kdl"),
+            &ukza_config(call, &format!("NODE{}", name.to_uppercase()), None),
+        );
+        children.push(spawn(
+            Path::new(env!("CARGO_BIN_EXE_ukza")),
+            &[
+                config.to_str().unwrap(),
+                "--address",
+                &format!("http://127.0.0.1:{modem}"),
+                "--sessions",
+                &format!("127.0.0.1:{sessions}"),
+            ],
+            &dir.join(format!("ukza-{name}.log")),
+        ));
+        wait_for_port("ukza", sessions, Duration::from_secs(20));
+    }
+
+    Trio {
+        dir,
+        caller: format!("http://127.0.0.1:{a_sessions}"),
+        answerer: format!("http://127.0.0.1:{b_sessions}"),
+        children,
+    }
+}
+
+/// Ignored until ukza can place a call through a digipeater: the
+/// session interface answers a Connect that names one with
+/// Unimplemented (ukza-7fy.17).  LinBPQ is the digipeater here
+/// because AXIP resolves each destination callsign to its own peer,
+/// so one port reaches both stations; a point-to-point transport
+/// cannot give ukza the shared channel its own digipeating needs.
+#[test]
+#[ignore = "ukza-7fy.17: ukza cannot place a call through a digipeater yet"]
+fn a_call_linbpq_digipeats_reaches_the_station_behind_it() {
+    let Some(bin) = linbpq_bin() else { return };
+    let trio = trio(&bin, "G8BPQ-4");
+
+    // The station behind the digipeater answers whoever calls it.
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime.block_on(listening(
+        &trio.answerer,
+        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+            station: Some(station("VK2DOT")),
+            ports: vec![],
+        }),
+    ));
+    let server = runtime.spawn(say_and_hang_up(listener, "VK2DOT behind the digi"));
+
+    // The caller names LinBPQ as the digipeater, and speaks first so
+    // that a session is offered on the other side (ukza-7fy.14).
+    let output = Command::new(env!("CARGO_BIN_EXE_call"))
+        .args([
+            "VK2DOT",
+            "--from",
+            "N7LEM",
+            "--protocol",
+            "ax25",
+            "--port",
+            "1",
+            "--via",
+            "G8BPQ-4",
+            "--sessions",
+            &trio.caller,
+            "--send",
+            "hello through the digi",
+            "--seconds",
+            "30",
+        ])
+        .output()
+        .expect("run call");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let logs = || {
+        format!(
+            "linbpq:\n{}\nA:\n{}\nB:\n{}",
+            tail(&trio.dir.join("linbpq.log")),
+            tail(&trio.dir.join("ukza-a.log")),
+            tail(&trio.dir.join("ukza-b.log"))
+        )
+    };
+    assert!(
+        stderr.contains("connected to VK2DOT"),
+        "the digipeated call did not come up:\nstdout: {stdout}\nstderr: {stderr}\n{}",
+        logs()
+    );
+    assert!(
+        stdout.contains("VK2DOT behind the digi"),
+        "the answer did not come back through the digipeater:\nstdout: {stdout}\nstderr: {stderr}\n{}",
+        logs()
+    );
+
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(30), server)
+            .await
+            .expect("the listener should finish")
+            .unwrap();
+    });
 }
