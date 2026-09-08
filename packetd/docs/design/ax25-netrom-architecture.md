@@ -1708,6 +1708,19 @@ first, checked and stripped on receipt so ukza sees what was on the
 air; AX.25 and ARNGLL bytes go through alike, which is what ARNGLL
 over UDP means, neither specification defining an encapsulation.
 
+That shared wire form is what lets `tests/linbpq.rs` put ukza
+against LinBPQ itself, the switch these protocols came from: ukza's
+`axudp` talks to LinBPQ's BPQAXIP port over loopback, so what is
+under test is the protocol rather than the medium.  LinBPQ is not
+built here, and `LINBPQ_BIN` names the directory holding one;
+without it the tests do nothing, as usrv's live tests treat
+`UKZA_BIN`.  The test generates LinBPQ's `bpq32.cfg` and drives its
+node over its telnet port, which is how an operator would.  What it
+has found so far is in ukza-7fy.14 (a caller that waits for a
+banner waits for ever), ukza-7fy.15 (a peer's FRMR to our SABME is
+ignored, costing four T1 expiries), and ukza-96k.5 (LinBPQ acts on
+nothing we send on a link it opened).
+
 ### Out of Scope
 
 - User-facing application layer (BBS gateway, node shell, program spawning)
