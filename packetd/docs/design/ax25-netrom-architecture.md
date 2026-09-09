@@ -551,8 +551,27 @@ and come up at once now
 (`two_inp3_neighbours_come_up_when_the_first_sabme_is_lost`, six
 seconds to a fifth of one).
 
-The modulus a link runs at is not trusted until the far end is shown
-to be at it.  A SABM(E) settles it and a UA answers, but neither says
+Agreement on the modulus is mutual and positive, and the specification
+never mixes them: 4.3.3.2 has the UA to a SABME be acceptance of
+modulo 128, a station that cannot take one answering DM, or FRMR if it
+is older than 2.2.  What mixes them here is ours: opening with SABME
+and falling back to SABM puts two candidate moduli in one session, and
+a stale answer can complete the wrong one.
+
+When to negotiate is a question the two editions answer differently.
+The 1998 text has parameter negotiation occur "at any time", which
+agrees with appendix C5.3, where the initiator sends its XID after the
+UA, and that is the order here and in Direwolf.  The 2017 revision
+tightened the body to "only before the connection is made" and left
+C5.3 as it was, so that edition contradicts itself; LinBPQ follows its
+body, sending XID before its SABM and refusing a SABME outright.
+Negotiating first would leave one modulus per session and nothing to
+defend against, since there would be no fallback for a stale answer to
+complete.  ukza-uug holds that question and what it would let go.
+
+Until then the modulus a link runs at is not trusted until the far end
+is shown to be at it.  A SABM(E) settles it and a UA answers, but
+neither says
 the station that sent it still wants what it asked for: over a channel
 that holds a frame past a few T1 expiries, a request or an answer that
 outlived what asked for it brings one end up alone, and AX.25 gives a

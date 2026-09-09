@@ -78,6 +78,17 @@
 \* outlive three can.
 \*
 \* The guard cannot work, and the counterexample says why.  It is not
+\* All of which is downstream of the fallback, which no edition of the
+\* specification prescribes.  Agreement is mutual and positive there:
+\* the UA to a SABME is acceptance of modulo 128.  Opening with SABME
+\* and falling back to SABM is what puts two moduli in one session for
+\* a stale answer to choose between, and it is what this module has in
+\* it because it is what the code does.  When to negotiate differs by
+\* edition: 1998 says at any time, which agrees with appendix C5.3 and
+\* with the code; 2017 says only before the connection is made, which
+\* would leave one modulus per session and nothing here to check.
+\* That is ukza-uug.
+\*
 \* What the code does instead, since no guard closes it: a station does
 \* not trust the modulus its SABM(E) settled until a sequenced frame
 \* from the far end reads at it, or the XID exchange says so.  Until
