@@ -152,8 +152,9 @@ PeerXid ==
 \* we asked for it is answered with UA and is the link: ours is
 \* abandoned rather than retransmitted, which ax25_collision.tla
 \* decided (ukza-7fy.9.31).  A v2.2 link negotiates from there as it
-\* would have on the peer's UA.  At another modulus it is refused with
-\* DM and nothing changes.
+\* would have on the peer's UA.  At another modulus the two asked each
+\* other for different things, and section 6.3.6.2 has both ends enter
+\* the disconnected state and send DM, so ours goes with it.
 PeerSabmWhileAwaiting ==
     /\ state = "AwaitingConnection"
     /\ Tick
@@ -163,7 +164,8 @@ PeerSabmWhileAwaiting ==
              /\ modulus' = attempt
              /\ agreed' = attempt
              /\ xid_pending' = (attempt = 128 /\ override # "NoXid")
-        ELSE UNCHANGED <<state, modulus, agreed, xid_pending>>
+        ELSE /\ state' = "Disconnected"
+             /\ UNCHANGED <<modulus, agreed, xid_pending>>
     /\ UNCHANGED <<override, attempt, retries, fell_back>>
 
 \* on_xid_command on a connected link: the peer's proposal, answered

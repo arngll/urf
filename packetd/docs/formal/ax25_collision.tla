@@ -27,6 +27,13 @@
 \*   "AdoptOnT1"  our request stays out, and T1 takes the request we
 \*                answered as the link instead of sending ours again.
 \*
+\* Policy says nothing about a collision at another modulus, section
+\* 6.3.6.2 leaving no choice there: sent and received the same, both
+\* send UA and enter the indicated state, and different, both enter the
+\* disconnected state and send DM.  So a station that asked for 128 and
+\* is asked for 8 answers DM and gives up its own request, under every
+\* policy.
+\*
 \* Counters make the cost visible: t1s is every T1 expiry, resets is
 \* every SABM(E) that arrived at a connected station, losses is every
 \* frame the channel dropped.
@@ -69,15 +76,21 @@
 \* Adopt, AgreeOnModulus says:
 \*
 \*   MaxDelay      0    2    3    4    5
-\*   guard off    no   yes   no   no   no
-\*   guard on     no   yes   no   no   no
+\*   guard off    no    no   no   no   no
+\*   guard on     no    no   no   no   no
 \*
 \* The guard changes nothing, so it does not earn a place in the code.
-\* What decides the property is the channel: a pair whose frames
-\* outlive two T1 expiries never disagrees, and one whose frames
-\* outlive three can.
+\* Nor does the channel: bounding how long it holds a frame bought
+\* agreement at MaxDelay 2 while a mismatched collision left our own
+\* request outstanding, and buys nothing once section 6.3.6.2 is
+\* obeyed.  Two stations that asked each other for different things
+\* both enter the disconnected state, and a station there may call
+\* again at a modulus whose earlier answer is still in the channel:
+\* the fallback's stale UA completes the new request, and the ends run
+\* at different widths one round trip later.  Agreement is not an
+\* invariant at any delay, which is why NoFrameIsReadAtTheWrongWidth
+\* is the one this module ends on.
 \*
-\* The guard cannot work, and the counterexample says why.  It is not
 \* All of which is downstream of the fallback, which no edition of the
 \* specification prescribes.  Agreement is mutual and positive there:
 \* the UA to a SABME is acceptance of modulo 128 (4.3.3.2).  Opening
@@ -143,7 +156,10 @@
 \* ukza-7fy.13 now holds.
 \*
 \* To check: tlc -deadlock -config ax25_collision_sdl.cfg ax25_collision
-\*           (and the adopt, adopt_on_t1, timely and stale configs)
+\*           (and the adopt, adopt_on_t1, timely, stale, unconfirmed,
+\*           confirmed and strict configs; sdl, adopt, adopt_on_t1 and
+\*           strict hold, and the other four are the counterexamples
+\*           this header reads)
 
 EXTENDS Integers, Sequences
 
@@ -317,12 +333,17 @@ Deliver(x) ==
           /\ shown' =
               IF Policy = "Adopt" THEN [shown EXCEPT ![y] = FALSE] ELSE shown
           /\ UNCHANGED <<attempt, retries, fell_back, resets, t1s, losses, misread>>
-       \/ \* on_peer_sabm at another modulus: refused with DM.
+       \/ \* on_peer_sabm at another modulus: section 6.3.6.2 has both
+          \* ends enter the disconnected state and send DM, so our own
+          \* request goes with it.  An answer to it may still arrive,
+          \* which is what doubt records.
           /\ state[y] = "AwaitingConnection" /\ f.kind = "Sabm" /\ f.m # attempt[y]
           /\ Len(air[y]) < MaxAir
           /\ air' = answer(Dm(f.m))
-          /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back,
-                         answered, doubt, resets, t1s, losses>>
+          /\ state' = [state EXCEPT ![y] = "Disconnected"]
+          /\ doubt' = [doubt EXCEPT ![y] = TRUE]
+          /\ UNCHANGED <<attempt, modulus, agreed, retries, fell_back,
+                         answered, resets, t1s, losses>>
           /\ UNCHANGED <<shown, misread>>
        \/ \* An answer to a request we abandoned says nothing about what
           \* the peer is doing now, and AX.25 gives a U frame no

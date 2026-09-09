@@ -173,7 +173,8 @@ impl Link {
                     (Link::Connected(next), out)
                 }
                 // Both called at once: at our modulus the request we
-                // answer is the link, at another it is refused.
+                // answer is the link; at another, section 6.3.6.2 has
+                // both ends refuse with DM and start over.
                 ControlField::U {
                     kind: kind @ (UnnumberedKind::Sabm | UnnumberedKind::Sabme),
                     ..
@@ -185,7 +186,7 @@ impl Link {
                     };
                     match s.on_peer_sabm(ctx, &frame, asked) {
                         AwaitingConnectionSabmResult::Refused(next, out) => {
-                            (Link::AwaitingConnection(next), out)
+                            (Link::Disconnected(next), out)
                         }
                         AwaitingConnectionSabmResult::Adopted(next, new_w, out) => {
                             *w = new_w;

@@ -546,23 +546,38 @@ answered with UA at the modulus we asked for, and that request is
 the link.  Ours is abandoned rather than retransmitted
 (`AwaitingConnection::on_peer_sabm` returning `Adopted`), and a
 v2.2 link negotiates from there exactly as it would have on the
-peer's UA, XID and all.  At another modulus the request is refused
-with DM and ours stays out.
+peer's UA, XID and all.  At another modulus the two asked each other
+for different things, and 6.3.6.2 leaves no choice: both ends enter
+the disconnected state and send DM, so ours goes with it
+(`AwaitingConnection::on_peer_sabm` returning `Refused`, whose next
+state is `Disconnected`).  The session hears the disconnect and may
+call again.
 
 Taking the peer's request departs from the SDL's state 2, which
 keeps our own request outstanding, so the three candidate
 behaviours were compared in
 [ax25_collision.tla](/docs/formal/ax25_collision.tla) before the
 code changed: keep ours out and let T1 send it again, take the
-request we answered, or take it at T1 instead.  All three are safe,
-in that neither end ever runs at a modulus the other did not agree
-to.  Only taking it brings the pair up after a lost SABM(E) with no
-T1 expiry, and none of the three invents a reset: in every trace a
+request we answered, or take it at T1 instead.  Only taking it
+brings the pair up after a lost SABM(E) with no T1 expiry, and none of the three invents a reset: in every trace a
 reset follows a loss or a T1.  Two ukza whose first SABME is lost
 took a full T1 to come up, one's link waiting on the other's retry,
 and come up at once now
 (`two_inp3_neighbours_come_up_when_the_first_sabme_is_lost`, six
 seconds to a fifth of one).
+
+Disconnecting on the mismatched collision has a price the model can
+state.  Bounding the channel to two T1 expiries used to buy agreement
+on the modulus outright, our own request staying out; it buys nothing
+now, because a station in the disconnected state may call again at 128
+while the UA to the SABME it abandoned is still in the channel, take
+that UA for the answer to the new request, and come up at 128 against a
+far end the fallback's SABM reset to 8.  So agreement is not an
+invariant at any delay (the `timely` configuration is now a
+counterexample rather than a proof), and what closes the harm is the
+same thing that closed it before: the modulus is not trusted until a
+sequenced frame reads at it, and nothing outside the window is
+tolerated once it is (the `strict` configuration, ukza-gbq).
 
 Agreement on the modulus is mutual and positive, and the specification
 never mixes them: 4.3.3.2 has the UA to a SABME be acceptance of

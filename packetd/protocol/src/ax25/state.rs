@@ -1789,11 +1789,19 @@ impl AwaitingConnection {
         asked: Modulus,
     ) -> AwaitingConnectionSabmResult {
         if asked != self.modulus {
+            // Section 6.3.6.2: where the sent and received commands
+            // differ, both ends enter the disconnected state and send
+            // DM.  Ours does not stay out: two stations that asked each
+            // other for different things have nothing to agree on yet,
+            // and starting over is what the specification has them do.
             let effects = Effects {
                 transmit: Transmit::Send(response_u_echoing(ctx, UnnumberedKind::Dm, frame)),
-                ..Effects::EMPTY
+                timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+                indication: Some(Indication::Disconnect {
+                    remote: ctx.remote_id,
+                }),
             };
-            return AwaitingConnectionSabmResult::Refused(self, effects);
+            return AwaitingConnectionSabmResult::Refused(Disconnected, effects);
         }
         let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
         let (connected, windows, effects) = self.came_up(ctx, Some(ua));
@@ -1962,15 +1970,18 @@ impl AwaitingConnection {
 
 /// Result of the peer's SABM(E) while our own request is out.
 ///
-/// Both ends called at once.  At the modulus we asked for, the
-/// request we answer with UA is the link: we take it and stop
-/// retransmitting ours, which is the only behaviour that brings the
-/// pair up after a lost SABM(E) without waiting out a T1, and which
-/// invents no reset the SDL's own behaviour does not already admit.
+/// Both ends called at once, which section 6.3.6.2 answers in two
+/// sentences.  Sent and received the same: both send UA and both
+/// enter the indicated state, so the request we answer is the link
+/// and we stop retransmitting ours -- which also brings the pair up
+/// after a lost SABM(E) without waiting out a T1.  Sent and received
+/// different: both enter the disconnected state and send DM, so our
+/// own request goes with it.
 /// Checked in [docs/formal/ax25_collision.tla].
 pub enum AwaitingConnectionSabmResult {
-    /// At another modulus: refused with DM, and our request stays out.
-    Refused(AwaitingConnection, Effects),
+    /// The two asked each other for different things: refused with DM,
+    /// and both ends start over, which is section 6.3.6.2's answer.
+    Refused(Disconnected, Effects),
     /// At the modulus we asked for: answered with UA, and that is the
     /// link.
     Adopted(Connected, Windows, Effects),
@@ -4819,8 +4830,9 @@ mod tests {
             "the UA answers the caller, and the XID follows it"
         );
 
-        // At another modulus it is refused, and our own request stays
-        // out: nothing has agreed on anything.
+        // At another modulus the two asked each other for different
+        // things: section 6.3.6.2 has both ends enter the disconnected
+        // state and send DM, so our own request goes with it.
         let awaiting = AwaitingConnection {
             modulus: Modulus::Mod128,
             retry_count: 0,
@@ -4831,12 +4843,11 @@ mod tests {
             UnnumberedKind::Sabm,
             Poll::Poll,
         );
-        let AwaitingConnectionSabmResult::Refused(still_awaiting, effects) =
+        let AwaitingConnectionSabmResult::Refused(Disconnected, effects) =
             awaiting.on_peer_sabm(&mut ctx, &sabm, Modulus::Mod8)
         else {
             panic!("a request at another modulus is refused");
         };
-        assert_eq!(still_awaiting.modulus, Modulus::Mod128);
         let Transmit::Send(answer) = effects.transmit else {
             panic!("an answer");
         };
@@ -4846,6 +4857,18 @@ mod tests {
                 kind: UnnumberedKind::Dm,
                 poll_final: PollFinal::Final(Final::Final),
             }
+        );
+        assert_eq!(
+            effects.timers,
+            Timers::One(TimerControl::Stop(TimerId::T1)),
+            "our own request is no longer outstanding"
+        );
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Disconnect {
+                remote: station::Id::try_from("N7LEM").unwrap(),
+            }),
+            "the call we placed did not come up"
         );
     }
 
