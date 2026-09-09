@@ -98,7 +98,7 @@ pub(crate) struct Mac {
     /// Kill timer duration for new links.
     kill_timeout: Duration,
     /// Per-peer version overrides.
-    peer_overrides: BTreeMap<station::Id, protocol::ax25::VersionOverride>,
+    peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
     /// Transmit channel (hidden — use [`Mac::transmit`]).
     tx: crossbeam_channel::Sender<Bytes>,
     /// Current DCD state for this port.  Updated by the modem adapter's
@@ -120,7 +120,7 @@ impl Mac {
         config: &PortConfig,
         node_id: station::Id,
         node_hamaddr: HamAddr,
-        peer_overrides: BTreeMap<station::Id, protocol::ax25::VersionOverride>,
+        peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
         tx: crossbeam_channel::Sender<Bytes>,
     ) -> Self {
         Self {
@@ -140,7 +140,7 @@ impl Mac {
             ),
             baud_rate: config.default_modulation.baud_rate(),
             kill_timeout: Duration::from_secs(config.ax25.kill_timeout_secs.into()),
-            peer_overrides,
+            peer_versions,
             tx,
             dcd: std::sync::atomic::AtomicBool::new(false),
             beacons: crate::beacon::Beacons::new(&config.arngll, Instant::now()),
@@ -160,7 +160,7 @@ impl Mac {
         default_params: NegotiatedParams,
         baud_rate: NonZeroU32,
         kill_timeout: Duration,
-        peer_overrides: BTreeMap<station::Id, protocol::ax25::VersionOverride>,
+        peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
         tx: crossbeam_channel::Sender<Bytes>,
     ) -> Self {
         Self {
@@ -172,7 +172,7 @@ impl Mac {
             default_params,
             baud_rate,
             kill_timeout,
-            peer_overrides,
+            peer_versions,
             tx,
             dcd: std::sync::atomic::AtomicBool::new(false),
             beacons: crate::beacon::Beacons::new(&PortArngll::default(), Instant::now()),
@@ -265,8 +265,8 @@ impl Mac {
     }
 
     /// Per-peer version overrides.
-    pub(crate) fn peer_overrides(&self) -> &BTreeMap<station::Id, protocol::ax25::VersionOverride> {
-        &self.peer_overrides
+    pub(crate) fn peer_versions(&self) -> &BTreeMap<station::Id, protocol::ax25::Version> {
+        &self.peer_versions
     }
 }
 
@@ -658,7 +658,7 @@ mod tests {
         assert_eq!(mac.digipeat_ids(), &[test_id("RELAY")]);
         assert_eq!(mac.baud_rate().get(), 1200);
         assert_eq!(mac.kill_timeout(), Duration::from_secs(600));
-        assert!(mac.peer_overrides().is_empty());
+        assert!(mac.peer_versions().is_empty());
     }
 
     #[test]

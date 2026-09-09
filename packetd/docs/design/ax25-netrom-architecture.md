@@ -477,10 +477,10 @@ which the state machine must keep agreeing with; the data transfer it
 leads to is `ax25_connected.tla`, checked at both moduli
 (`ax25_connected.cfg`, `ax25_connected_mod128.cfg`).
 
-The daemon's default is `Auto`: SABME first, falling back to SABM, as
-above.  A SABME from a peer this station speaks v2.0 to (`force-v20`
-for that peer) is refused with DM in every state, F echoing P, and
-nothing is renegotiated.  `VersionOverride::speaks_v22` is the one rule.
+The daemon's default is `auto`: SABME first, falling back to SABM, as
+above.  A SABME from a peer this station speaks v2.0 to (`v20` for that
+peer) is refused with DM in every state, F echoing P, and nothing is
+renegotiated.  `Version::speaks_v22` is the one rule.
 Where the link was up, Connected or TimerRecovery, it comes down: T1
 and T3 stop, the machine reports `Indication::ConnectRefused`, and
 the link thread closes the session with `LinkFailure`.  The switch
@@ -1875,21 +1875,44 @@ Bridging applies to:
 Version detection and fallback is per-link, handled entirely within
 the state machine types.  The daemon does not need to know which version
 a peer uses; it simply delivers events and executes output actions.
-An operator may pin a peer with `force-v20` (`peer_overrides` on the
-port's Mac, `VersionOverride::ForceV20`): SABM only, and a SABME from
-that peer refused.  For part of September 2026 the daemon's default
-was `ForceV20`, because v2.2 frames were misread while the switch
-parsed control fields at a fixed modulus; ukza-06m moved the parse to
-the link, which knows its modulus, and restored `Auto`.
+An operator names the version a station speaks in the `peers` block
+(`peer_versions` on the port's Mac, `protocol::ax25::Version`).  Four
+values, each with a station behind it:
 
-| Peer | Detection | Mode |
-|------|-----------|------|
-| LinBPQ/BPQ32 | Responds UA to SABME, XID succeeds | Full v2.2 |
-| Linux kernel | Responds DM to SABME | Fall back to SABM → v2.0 |
-| JNOS2 | Varies; XID may or may not succeed | v2.2 or v2.0 per negotiation |
-| TM-D710/silent TNCs | No response to SABME (timeout) | Fall back to SABM after sabme_max_retries |
-| Old TNCs | Both C-bits = 0 | Pre-v2.0 compatible mode |
-| ARNGLL nodes | N/A (different protocol) | ARNGLL relay/bridge only |
+| value | XID first | opens with | who it is for |
+|-------|-----------|------------|---------------|
+| `auto` | yes | what the answer says | anyone unknown; the default |
+| `v20` | no | SABM | a TNC that ignores or chokes on SABME |
+| `v20+` | no | SABME | a station that takes a SABME and answers no XID |
+| `v22` | yes | SABME | a station known to negotiate |
+
+For part of September 2026 the daemon's default was v2.0 only, because
+v2.2 frames were misread while the switch parsed control fields at a
+fixed modulus; ukza-06m moved the parse to the link, which knows its
+modulus, and restored `auto`.
+
+What the stations actually do, read from source or measured on the
+wire rather than assumed:
+
+| Peer | XID command | SABME | so |
+|------|-------------|-------|-----|
+| LinBPQ 6.0.25.39 | FRMR | FRMR | `auto`: one exchange to v2.0.  It sends its own XID before its SABM, which is the 2017 order |
+| Linux `net/ax25` | DM (no XID code exists) | UA at modulo 128, unconditionally | `v20+`: asking costs the modulus it would have given |
+| JNOS2 2.0q | answers it | UA at modulo 128; never sends one | `auto` reaches v2.2 |
+| TM-D710, silent TNCs | silence | silence | `v20`: no exchange, no timeout |
+| Old TNCs | both C-bits 0 | -- | pre-v2.0 compatible mode |
+| ARNGLL nodes | N/A (different protocol) | N/A | ARNGLL relay/bridge only |
+
+Linux is the case that earns `v20+` its place.  `ax25_in.c` sets modulo
+128 and the extended window on any SABME that arrives, with no version
+gate and no way to refuse, while `AX25_XID` is defined in
+`include/net/ax25.h` and referenced nowhere in the tree -- so an XID
+command falls into the state-0 arm that answers anything but SABM(E)
+and DM with a DM.  Negotiating with it would be answered honestly and
+land us at modulo 8 with a station that would have given us 128.  Its
+window defaults, 2 at modulo 8 and 32 at modulo 128, are the same
+values `NegotiatedParams::defaults_at` uses, so a `v20+` link agrees on
+the window without negotiating it.
 
 ### Testing Strategy
 

@@ -149,7 +149,7 @@ impl LinkThread {
     ) -> Self {
         let windows = link_params.params.windows();
         let ctx = LinkContext::new(key.1, key.0, link_params.params, link_params.baud_rate)
-            .with_version_override(link_params.version_override);
+            .with_version(link_params.version);
 
         Self {
             key,
@@ -1433,7 +1433,7 @@ mod tests {
     use protocol::ax25::frame::UnnumberedKind;
     use protocol::ax25::state::{NegotiatedParams, WindowSize};
     use protocol::ax25::{
-        ControlField, Final, Modulus, Poll, PollFinal, Seq, SupervisoryKind, VersionOverride,
+        ControlField, Final, Modulus, Poll, PollFinal, Seq, SupervisoryKind, Version,
     };
     use protocol::hamaddr::HamAddr;
     use protocol::station;
@@ -1482,7 +1482,7 @@ mod tests {
             ),
             baud_rate: NonZeroU32::new(1200).unwrap(),
             kill_timeout: Duration::from_secs(600),
-            version_override: VersionOverride::Auto,
+            version: Version::Auto,
         }
     }
 
@@ -3057,7 +3057,7 @@ mod tests {
     #[test]
     fn a_peer_asking_for_v22_on_a_v20_only_link_ends_it_and_the_session_hears() {
         let params = LinkParams {
-            version_override: VersionOverride::ForceV20,
+            version: Version::V20,
             ..test_link_params()
         };
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
@@ -3188,7 +3188,7 @@ mod tests {
         // v2.0, so the peer's UA is the whole answer: a v2.2 link
         // defers its confirmation until XID settles.
         let params = LinkParams {
-            version_override: VersionOverride::ForceV20,
+            version: Version::V20,
             ..test_link_params()
         };
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
@@ -3234,7 +3234,7 @@ mod tests {
                 attach: crossbeam_channel::never(),
             },
             LinkParams {
-                version_override: VersionOverride::ForceV20,
+                version: Version::V20,
                 ..test_link_params()
             },
             switch,

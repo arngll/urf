@@ -252,7 +252,7 @@ fn a_station_that_will_not_take_a_sabme_is_called_again_with_sabm() {
     // A is told the caller is v2.0, so it refuses the SABME with DM
     // as a v2.0 station does, and the caller falls back rather than
     // asking again until the retry limit.
-    let (seen, stdout, _stderr) = call_between("peers {\n    \"VK2DOT\" \"force-v20\"\n}", "");
+    let (seen, stdout, _stderr) = call_between("peers {\n    \"VK2DOT\" \"v20\"\n}", "");
 
     let u = unnumbered(&seen);
     assert_eq!(

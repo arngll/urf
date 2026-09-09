@@ -121,7 +121,7 @@ impl Link {
                 ControlField::U {
                     kind: UnnumberedKind::Sabme,
                     ..
-                } if !ctx.version_override.speaks_v22() => {
+                } if !ctx.version.speaks_v22() => {
                     let (next, out) = s.refuse_connection(ctx, &frame);
                     (Link::Disconnected(next), out)
                 }
@@ -289,7 +289,7 @@ impl Link {
                     ControlField::U {
                         kind: UnnumberedKind::Sabme,
                         ..
-                    } if !ctx.version_override.speaks_v22() => {
+                    } if !ctx.version.speaks_v22() => {
                         let (next, out) = s.refuse_connection(ctx, &frame);
                         (Link::Disconnected(next), out)
                     }
@@ -433,7 +433,7 @@ impl Link {
                     ControlField::U {
                         kind: UnnumberedKind::Sabme,
                         ..
-                    } if !ctx.version_override.speaks_v22() => {
+                    } if !ctx.version.speaks_v22() => {
                         let (next, out) = tr.inner.refuse_connection(ctx, &frame);
                         (Link::Disconnected(next), out)
                     }
@@ -507,8 +507,8 @@ mod tests {
 
     use super::super::Modulus;
     use super::super::state::{
-        Effects, Indication, NegotiatedParams, TimerControl, TimerId, Timers, Transmit,
-        VersionOverride, WindowSize, Windows,
+        Effects, Indication, NegotiatedParams, TimerControl, TimerId, Timers, Transmit, Version,
+        WindowSize, Windows,
     };
     use super::super::{
         ControlField, Final, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
@@ -1140,7 +1140,7 @@ mod tests {
 
     /// A context for a link that speaks v2.0 only.
     fn v20_only_ctx() -> LinkContext {
-        test_ctx().with_version_override(VersionOverride::ForceV20)
+        test_ctx().with_version(Version::V20)
     }
 
     /// Drive a v2.0-only link from Disconnected to Connected: SABM, UA.

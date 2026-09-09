@@ -225,7 +225,7 @@ pub(crate) struct LinkParams {
     pub(crate) params: protocol::ax25::state::NegotiatedParams,
     pub(crate) baud_rate: NonZeroU32,
     pub(crate) kill_timeout: std::time::Duration,
-    pub(crate) version_override: protocol::ax25::VersionOverride,
+    pub(crate) version: protocol::ax25::Version,
 }
 
 /// Commands for the switch management channel (rare operations).
@@ -759,12 +759,7 @@ impl Handle {
         // here, before any listener is told of a call and before a
         // thread is built to refuse it.  The rule is the link's; the
         // switch only asks it early.
-        if asks_for_v22(&frame)
-            && !self
-                .link_params_for(mac, &key)
-                .version_override
-                .speaks_v22()
-        {
+        if asks_for_v22(&frame) && !self.link_params_for(mac, &key).version.speaks_v22() {
             tracing::debug!(
                 port = %mac.name(), remote = %key.0, local = %key.1,
                 "SABME from a peer we speak v2.0 to — refusing"
@@ -853,11 +848,7 @@ impl Handle {
             kill_timeout: mac.kill_timeout(),
             // v2.2 first, falling back to v2.0, unless the operator
             // says otherwise for this peer.
-            version_override: mac
-                .peer_overrides()
-                .get(&key.0)
-                .copied()
-                .unwrap_or_default(),
+            version: mac.peer_versions().get(&key.0).copied().unwrap_or_default(),
         }
     }
 
@@ -878,7 +869,7 @@ impl Handle {
     ) {
         let params = self.link_params_for(mac, &key);
         let mut ctx = LinkContext::new(key.1, key.0, params.params, params.baud_rate)
-            .with_version_override(params.version_override);
+            .with_version(params.version);
         let frame = match frame.into_frame(ctx.modulus()) {
             Ok(frame) => frame,
             Err(e) => {
@@ -1453,7 +1444,7 @@ mod tests {
     // -- management thread --
 
     fn test_link_params() -> LinkParams {
-        use protocol::ax25::VersionOverride;
+        use protocol::ax25::Version;
         use protocol::ax25::state::NegotiatedParams;
         use std::time::Duration;
 
@@ -1468,7 +1459,7 @@ mod tests {
             ),
             baud_rate: NonZeroU32::new(1200).unwrap(),
             kill_timeout: Duration::from_secs(600),
-            version_override: VersionOverride::Auto,
+            version: Version::Auto,
         }
     }
 
@@ -1973,7 +1964,7 @@ mod tests {
         let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
         let mut overrides = BTreeMap::new();
-        overrides.insert(test_id(peer), protocol::ax25::VersionOverride::ForceV20);
+        overrides.insert(test_id(peer), protocol::ax25::Version::V20);
         let mac = Arc::new(port::Mac::new(
             "vhf".into(),
             test_id(local),

@@ -22,4 +22,4 @@ pub use frame::{
     Addressed, CommandResponse, ControlDecodeError, ControlField, Error, Final, Frame, Modulus,
     Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
 };
-pub use state::VersionOverride;
+pub use state::Version;

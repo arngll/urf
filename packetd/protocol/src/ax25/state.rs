@@ -1525,7 +1525,7 @@ pub struct LinkContext {
     /// Adaptive T1 timer estimator (baud-rate floor + EWMA RTT).
     pub(crate) rtt: super::timer::RttEstimator,
     /// Per-peer version override.
-    pub(crate) version_override: VersionOverride,
+    pub(crate) version: Version,
 }
 
 impl LinkContext {
@@ -1549,7 +1549,7 @@ impl LinkContext {
             remote_id,
             params,
             rtt,
-            version_override: VersionOverride::Auto,
+            version: Version::Auto,
         }
     }
 
@@ -1572,33 +1572,50 @@ impl LinkContext {
         self.params.compression
     }
 
-    pub fn with_version_override(mut self, ovr: VersionOverride) -> Self {
-        self.version_override = ovr;
+    pub fn with_version(mut self, version: Version) -> Self {
+        self.version = version;
         self
     }
 }
 
-/// Per-peer AX.25 version negotiation override.
+/// What version of AX.25 a peer is taken to speak, and so how a call
+/// to it opens.
 ///
-/// Operators can pre-configure this for peers known to have broken or
-/// partial v2.2 support, avoiding wasted round-trips.
+/// The operator names this per station where they know the answer, and
+/// each variant has a real station behind it.  Negotiating costs an
+/// exchange and asking the wrong station costs a capability, so the
+/// setting is worth having.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum VersionOverride {
-    /// Try v2.2 first (SABME), fall back to v2.0 automatically (default).
+pub enum Version {
+    /// Unknown: negotiate first, and let the answer decide (default).
     #[default]
     Auto,
-    /// Force v2.0 only — send SABM directly, never try SABME.
-    ForceV20,
-    /// Try v2.2 (SABME) but skip XID parameter negotiation.
-    NoXid,
+    /// v2.0 only: SABM at modulo 8, and no XID.  For a TNC that
+    /// ignores a SABME or chokes on one.
+    V20,
+    /// A station that takes a SABME but answers no XID: open with
+    /// SABME and ask nothing.  Linux `net/ax25` is the case -- it sets
+    /// modulo 128 on any SABME it receives (`ax25_in.c`) and has no
+    /// XID code at all, so it answers an XID command with DM.  Asking
+    /// it to negotiate would cost the modulus it would have given.
+    V20Plus,
+    /// A station known to negotiate: XID first, then SABME.
+    V22,
 }
 
-impl VersionOverride {
-    /// Whether a link under this override speaks v2.2, and so may take
+impl Version {
+    /// Whether a link under this version speaks v2.2, and so may take
     /// a SABME.  The one rule for the state machine and for the switch
     /// that decides whether to offer a call at all.
     pub fn speaks_v22(self) -> bool {
-        !matches!(self, Self::ForceV20)
+        !matches!(self, Self::V20)
+    }
+
+    /// Whether a call to this station opens with an XID command, which
+    /// is what the 2017 revision of section 6.3.2 has a station do:
+    /// parameter negotiation before the connection is made.
+    pub fn negotiates_first(self) -> bool {
+        matches!(self, Self::Auto | Self::V22)
     }
 }
 
@@ -1638,14 +1655,14 @@ fn response_u_echoing(ctx: &LinkContext, kind: UnnumberedKind, frame: &Frame) ->
 // ---------------------------------------------------------------------------
 
 impl Disconnected {
-    /// Upper layer requests connection.  Respects `version_override`:
+    /// Upper layer requests connection.  Respects `version`:
     /// - `Auto`: send SABME P=1 (try v2.2 first).
-    /// - `ForceV20`: send SABM P=1 directly (skip SABME).
-    /// - `NoXid`: send SABME P=1 (XID skipped later in on_ua).
+    /// - `V20`: send SABM P=1 directly (skip SABME).
+    /// - `V20Plus`: send SABME P=1 (XID skipped later in on_ua).
     pub fn on_connect_request(self, ctx: &mut LinkContext) -> (AwaitingConnection, Effects) {
-        let (kind, modulus) = match ctx.version_override {
-            VersionOverride::ForceV20 => (UnnumberedKind::Sabm, Modulus::Mod8),
-            VersionOverride::Auto | VersionOverride::NoXid => {
+        let (kind, modulus) = match ctx.version {
+            Version::V20 => (UnnumberedKind::Sabm, Modulus::Mod8),
+            Version::Auto | Version::V20Plus | Version::V22 => {
                 (UnnumberedKind::Sabme, Modulus::Mod128)
             }
         };
@@ -1714,8 +1731,7 @@ impl Disconnected {
     /// is what the link runs.  Ignoring it, as this did, leaves such
     /// a station sending XID to its retry limit and never connecting.
     pub fn on_xid_command(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
-        let ours =
-            super::xid::XidParams::capabilities(&ctx.params, ctx.version_override.speaks_v22());
+        let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
         let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
         answer.info = Bytes::from(ours.encode());
         (
@@ -1842,7 +1858,7 @@ impl AwaitingConnection {
             Transmit::None
         };
 
-        let skip_xid = ctx.version_override == VersionOverride::NoXid;
+        let skip_xid = ctx.version == Version::V20Plus;
         if self.modulus == Modulus::Mod128 && !skip_xid {
             // v2.2: send XID command to negotiate parameters.
             // ConnectConfirm is deferred until on_xid_response completes.
@@ -2578,7 +2594,7 @@ mod tests {
     #[test]
     fn connect_request_force_v20_sends_sabm() {
         let mut ctx = test_ctx();
-        ctx.version_override = VersionOverride::ForceV20;
+        ctx.version = Version::V20;
         let (state, effects) = Disconnected.on_connect_request(&mut ctx);
 
         assert_eq!(state.modulus, Modulus::Mod8);
@@ -2597,7 +2613,7 @@ mod tests {
     #[test]
     fn connect_request_noxid_sends_sabme() {
         let mut ctx = test_ctx();
-        ctx.version_override = VersionOverride::NoXid;
+        ctx.version = Version::V20Plus;
         let (state, effects) = Disconnected.on_connect_request(&mut ctx);
 
         assert_eq!(state.modulus, Modulus::Mod128);
@@ -2615,10 +2631,10 @@ mod tests {
 
     #[test]
     fn noxid_ua_skips_xid_exchange() {
-        // With NoXid override, UA after SABME should complete connection
+        // With V20Plus override, UA after SABME should complete connection
         // immediately (ConnectConfirm) without sending XID.
         let mut ctx = test_ctx();
-        ctx.version_override = VersionOverride::NoXid;
+        ctx.version = Version::V20Plus;
         let state = AwaitingConnection {
             modulus: Modulus::Mod128,
             retry_count: 0,

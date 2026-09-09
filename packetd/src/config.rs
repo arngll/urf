@@ -496,7 +496,7 @@ pub(crate) struct Config {
     pub(crate) rose: Option<RoseConfig>,
     pub(crate) bridge: Option<BridgeConfig>,
     /// Per-peer AX.25 version overrides.
-    pub(crate) peers: BTreeMap<station::Id, protocol::ax25::VersionOverride>,
+    pub(crate) peers: BTreeMap<station::Id, protocol::ax25::Version>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1168,18 +1168,25 @@ fn parse_digipeat_aliases(
     Ok(aliases)
 }
 
-/// Parse the optional `peers {}` block for per-station version overrides.
+/// Parse the optional `peers {}` block, which names the AX.25 version
+/// a station is taken to speak.
+///
+/// `auto` negotiates first and is the default for a station with no
+/// entry; `v20` opens with SABM and asks nothing; `v20+` opens with
+/// SABME and asks nothing, which is what Linux `net/ax25` wants; `v22`
+/// negotiates and will not settle for less.
 ///
 /// ```kdl
 /// peers {
-///     "TM-D710" "force-v20"
-///     "BROKEN-1" "no-xid"
+///     "TM-D710" "v20"
+///     "LINUX-1" "v20+"
+///     "NJ7P" "v22"
 /// }
 /// ```
 fn parse_peers(
     doc: &kdl::KdlDocument,
-) -> Result<BTreeMap<station::Id, protocol::ax25::VersionOverride>, ConfigError> {
-    use protocol::ax25::VersionOverride;
+) -> Result<BTreeMap<station::Id, protocol::ax25::Version>, ConfigError> {
+    use protocol::ax25::Version;
 
     let node = match doc.get("peers") {
         Some(n) => n,
@@ -1212,15 +1219,16 @@ fn parse_peers(
                 })?;
 
         let mode = match mode_str {
-            "force-v20" => VersionOverride::ForceV20,
-            "no-xid" => VersionOverride::NoXid,
-            "auto" => VersionOverride::Auto,
+            "v20" => Version::V20,
+            "v20+" => Version::V20Plus,
+            "v22" => Version::V22,
+            "auto" => Version::Auto,
             other => {
                 return Err(ConfigError::InvalidValue {
                     node: "peers".into(),
                     field: "mode",
                     value: other.to_string(),
-                    reason: "expected force-v20, no-xid, or auto".into(),
+                    reason: "expected v20, v20+, v22, or auto".into(),
                 });
             }
         };
@@ -2654,26 +2662,26 @@ port "vhf" {
 }
 
 peers {
-    N7LEM "force-v20"
-    NJ7P "no-xid"
-    "VK2DOT-3" "force-v20"
+    N7LEM "v20"
+    NJ7P "v20+"
+    "VK2DOT-3" "v22"
 }
 "#;
         let cfg = Config::parse(input).unwrap();
-        use protocol::ax25::VersionOverride;
+        use protocol::ax25::Version;
         assert_eq!(
             cfg.peers[&station::Id::try_from("N7LEM").unwrap()],
-            VersionOverride::ForceV20
+            Version::V20
         );
         assert_eq!(
             cfg.peers[&station::Id::try_from("NJ7P").unwrap()],
-            VersionOverride::NoXid
+            Version::V20Plus
         );
         // The quoted form the doc shows, which a callsign with an SSID
         // wants: the name is what is inside the quotes.
         assert_eq!(
             cfg.peers[&station::Id::try_from("VK2DOT-3").unwrap()],
-            VersionOverride::ForceV20
+            Version::V22
         );
     }
 
@@ -2717,7 +2725,7 @@ peers {
         let err = Config::parse(input).unwrap_err();
         let msg = err.to_string();
         assert!(
-            msg.contains("force-v20"),
+            msg.contains("v20, v20+, v22, or auto"),
             "error should list valid modes: {msg}"
         );
     }
