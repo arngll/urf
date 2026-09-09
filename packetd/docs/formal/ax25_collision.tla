@@ -80,14 +80,25 @@
 \* The guard cannot work, and the counterexample says why.  It is not
 \* All of which is downstream of the fallback, which no edition of the
 \* specification prescribes.  Agreement is mutual and positive there:
-\* the UA to a SABME is acceptance of modulo 128.  Opening with SABME
-\* and falling back to SABM is what puts two moduli in one session for
-\* a stale answer to choose between, and it is what this module has in
-\* it because it is what the code does.  When to negotiate differs by
-\* edition: 1998 says at any time, which agrees with appendix C5.3 and
-\* with the code; 2017 says only before the connection is made, which
-\* would leave one modulus per session and nothing here to check.
-\* That is ukza-uug.
+\* the UA to a SABME is acceptance of modulo 128 (4.3.3.2).  Opening
+\* with SABME and falling back to SABM is what puts two moduli in one
+\* session for a stale answer to choose between, and it is what this
+\* module has in it because it is what the code does.
+\*
+\* When to negotiate is not the contradiction it first looks like.
+\* 1998 says parameter negotiation occurs at any time; 2017 says only
+\* before the connection is made, which reads against appendix C5.3
+\* until one takes it to mean before the connection is in use rather
+\* than before the UA.  On that reading the XID after the UA and before
+\* any data is within it, which is what the code and Direwolf do, and
+\* LinBPQ's XID before its SABM is the unusual one (owner, 2026-09-09).
+\*
+\* A duplicate is not an inconsistency.  A UA on a link that is already
+\* the answer to a request is reported, error C being exactly
+\* "unexpected UA in states 3, 4 or 5" in both editions, and nothing
+\* else follows from it: the link is not renumbered and nothing is
+\* established twice.  This module said error C where the code said
+\* nothing at all, and the code was the one that was wrong.
 \*
 \* What the code does instead, since no guard closes it: a station does
 \* not trust the modulus its SABM(E) settled until a sequenced frame
@@ -369,7 +380,11 @@ Deliver(x) ==
           /\ shown' = [shown EXCEPT ![y] = FALSE]
           /\ UNCHANGED <<state, attempt, retries, fell_back, answered, doubt, t1s, losses,
                          misread>>
-       \/ \* An unexpected UA on a link that is up: error C, recoverable.
+       \/ \* An unexpected UA on a link that is up: error C, reported
+          \* and nothing else.  A packet-switched network duplicates
+          \* and reorders, so the link is not renumbered and nothing is
+          \* established that is established already, which is what
+          \* takes JNOS2 into the firestorm its own lapb.c describes.
           /\ state[y] = "Connected" /\ f.kind = "Ua"
           /\ air' = taken
           /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back,

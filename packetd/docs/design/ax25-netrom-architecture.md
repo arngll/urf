@@ -558,16 +558,26 @@ is older than 2.2.  What mixes them here is ours: opening with SABME
 and falling back to SABM puts two candidate moduli in one session, and
 a stale answer can complete the wrong one.
 
-When to negotiate is a question the two editions answer differently.
-The 1998 text has parameter negotiation occur "at any time", which
-agrees with appendix C5.3, where the initiator sends its XID after the
-UA, and that is the order here and in Direwolf.  The 2017 revision
-tightened the body to "only before the connection is made" and left
-C5.3 as it was, so that edition contradicts itself; LinBPQ follows its
-body, sending XID before its SABM and refusing a SABME outright.
-Negotiating first would leave one modulus per session and nothing to
-defend against, since there would be no fallback for a stale answer to
-complete.  ukza-uug holds that question and what it would let go.
+When to negotiate is not the contradiction it first looks like.  The
+1998 text has parameter negotiation occur "at any time"; the 2017
+revision says "only before the connection is made" and leaves appendix
+C5.3 saying the initiator sends its XID after the UA.  Read as before
+the connection is in use rather than before the UA, the two agree, and
+the XID after the UA and before any data is within it.  That is what
+this does and what Direwolf does; LinBPQ's XID before its SABM is the
+unusual one, and it is also the most common software on the air, so
+what matters is answering its XID and taking its FRMR, which this
+does.
+
+A duplicate is not an inconsistency, but it is worth saying so out
+loud.  Packet-switched networks duplicate and reorder, so a UA arriving
+on a link that is already the answer to a request is reported as error
+C, which is what both editions call it -- "unexpected UA in states 3, 4
+or 5" -- and nothing else follows: the numbers stand, nothing is sent,
+and no connection is established that is established already, which is
+what takes JNOS2 into the firestorm its own `lapb.c` describes.  This
+was silently discarded until the collision model was read against the
+specification and turned out to be the one that had it right.
 
 Until then the modulus a link runs at is not trusted until the far end
 is shown to be at it.  A SABM(E) settles it and a UA answers, but

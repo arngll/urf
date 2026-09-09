@@ -13,8 +13,8 @@ use bytes::Bytes;
 use super::state::{
     AwaitingConnection, AwaitingConnectionDmResult, AwaitingConnectionSabmResult,
     AwaitingConnectionT1Result, AwaitingRelease, AwaitingReleaseT1Result, Connected, Disconnected,
-    Effects, Indication, LinkContext, TimerControl, TimerId, TimerRecovery, TimerRecoveryT1Result,
-    Timers, Windows,
+    Effects, ErrorCode, Indication, LinkContext, TimerControl, TimerId, TimerRecovery,
+    TimerRecoveryT1Result, Timers, Windows,
 };
 use super::{CommandResponse, ControlField, Frame, Modulus, SupervisoryKind, UnnumberedKind};
 
@@ -320,6 +320,29 @@ impl Link {
                         let out = s.on_frmr(ctx, w);
                         (Link::Connected(s), out)
                     }
+                    // A UA on a link that is already the answer to a
+                    // request: error C, "unexpected UA in states 3, 4 or
+                    // 5", which is reported and nothing else.  A
+                    // packet-switched network duplicates and reorders,
+                    // so the link is not renumbered and no connection is
+                    // established that is established already -- acting
+                    // on the duplicate is what takes JNOS2 into the
+                    // firestorm its own lapb.c describes.  What a
+                    // repeated UA cannot show is a material difference,
+                    // since it says nothing but yes; the difference that
+                    // matters shows up as the first frame that will not
+                    // read at this modulus, which is error J (see
+                    // `modulus_confirmed`).
+                    ControlField::U {
+                        kind: UnnumberedKind::Ua,
+                        ..
+                    } => (
+                        Link::Connected(s),
+                        Effects {
+                            indication: Some(Indication::Error { code: ErrorCode::C }),
+                            ..Effects::EMPTY
+                        },
+                    ),
                     _ => (Link::Connected(s), Effects::EMPTY),
                 }
             }
@@ -434,6 +457,18 @@ impl Link {
                         };
                         (Link::TimerRecovery(tr), out)
                     }
+                    // As in Connected, and state 4 is named in the same
+                    // error: reported, and nothing acted on.
+                    ControlField::U {
+                        kind: UnnumberedKind::Ua,
+                        ..
+                    } => (
+                        Link::TimerRecovery(tr),
+                        Effects {
+                            indication: Some(Indication::Error { code: ErrorCode::C }),
+                            ..Effects::EMPTY
+                        },
+                    ),
                     _ => (Link::TimerRecovery(tr), Effects::EMPTY),
                 }
             }
@@ -1356,6 +1391,59 @@ mod tests {
         assert_eq!(effects, Effects::EMPTY);
     }
 
+    /// A UA that arrives on a link it is already the answer to is
+    /// reported as error C, "unexpected UA in states 3, 4 or 5", and
+    /// nothing else happens: the numbers stand, nothing is sent, and no
+    /// connection is established that is established already.  A
+    /// packet-switched network duplicates and reorders, and JNOS2's own
+    /// lapb.c records what acting on the duplicate costs.
+    #[test]
+    fn a_second_ua_on_a_link_that_is_up_is_reported_and_changes_nothing() {
+        fn numbers(link: &Link, w: &Windows) -> (u8, u8) {
+            match link {
+                Link::Connected(c) => (c.vs(w).value(), c.va(w).value()),
+                _ => panic!("expected a link that is up"),
+            }
+        }
+
+        let mut ctx = test_ctx();
+        let (link, mut w) = connected_link(&mut ctx);
+        let before = numbers(&link, &w);
+
+        let (link, effects) = link.handle(
+            &mut ctx,
+            Event::FrameReceived(inbound_response(UnnumberedKind::Ua, Final::Final)),
+            &mut w,
+        );
+        assert!(matches!(link, Link::Connected(_)), "still the same link");
+        assert_eq!(
+            effects,
+            Effects {
+                indication: Some(Indication::Error { code: ErrorCode::C }),
+                ..Effects::EMPTY
+            },
+            "reported, and nothing sent"
+        );
+        assert_eq!(numbers(&link, &w), before, "and nothing renumbered");
+        assert!(w.tx.take_frames().is_empty(), "and nothing asked again");
+
+        // The same during timer recovery, where a duplicate is likeliest.
+        let (link, mut w) = timer_recovery_link(&mut ctx);
+        let (link, effects) = link.handle(
+            &mut ctx,
+            Event::FrameReceived(inbound_response(UnnumberedKind::Ua, Final::Final)),
+            &mut w,
+        );
+        assert!(matches!(link, Link::TimerRecovery(_)));
+        assert_eq!(
+            effects,
+            Effects {
+                indication: Some(Indication::Error { code: ErrorCode::C }),
+                ..Effects::EMPTY
+            }
+        );
+    }
+
     // --- Arm 1: Disconnected + SABME received → Connected ---
 
     #[test]
@@ -1671,8 +1759,14 @@ mod tests {
         let mut ctx = test_ctx();
         let (link, mut w) = connected_link(&mut ctx);
 
-        // A UA response in Connected is not handled by any specific arm → catch-all.
-        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()), &mut w);
+        // A TEST response in Connected is not handled by any specific
+        // arm and reaches the catch-all.  A UA does not: it is error C
+        // (see a_second_ua_on_a_link_that_is_up_is_reported_and_changes_nothing).
+        let (link, effects) = link.handle(
+            &mut ctx,
+            Event::FrameReceived(inbound_response(UnnumberedKind::Test, Final::NotFinal)),
+            &mut w,
+        );
         assert!(matches!(link, Link::Connected(_)));
         assert_eq!(effects, Effects::EMPTY);
     }
@@ -1880,8 +1974,12 @@ mod tests {
         let mut ctx = test_ctx();
         let (link, mut w) = timer_recovery_link(&mut ctx);
 
-        // UA in TimerRecovery → catch-all no-op.
-        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()), &mut w);
+        // TEST in TimerRecovery reaches the catch-all; a UA is error C.
+        let (link, effects) = link.handle(
+            &mut ctx,
+            Event::FrameReceived(inbound_response(UnnumberedKind::Test, Final::NotFinal)),
+            &mut w,
+        );
         assert!(matches!(link, Link::TimerRecovery(_)));
         assert_eq!(effects, Effects::EMPTY);
     }
