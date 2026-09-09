@@ -655,32 +655,34 @@ what takes JNOS2 into the firestorm its own `lapb.c` describes.  This
 was silently discarded until the collision model was read against the
 specification and turned out to be the one that had it right.
 
-The modulus a link runs at is not trusted until the far end is shown to
-be at it.  A SABM(E) settles it and a UA answers, but neither says the
-station that sent it still wants what it asked for: over a channel that
-holds a frame past a few T1 expiries, a request or an answer that
-outlived what asked for it brings one end up alone, and AX.25 gives a U
-frame no identifier to tell a fresh one from a stale one.  So a link
-comes up unconfirmed (`Connected::modulus_confirmed`), and what confirms
-it is the first sequenced frame from the far end that reads at this
-modulus.  Until then an N(R) outside the window is not tolerated: on a
-mod-128 link that is exactly what a mod-8 peer's I-frame looks like, its
-PID landing where the second control octet is read, so the N(R) comes
-out around 120 and nothing else explains it.  After it, tolerance is
-back, which LinBPQ needs.
+The modulus a link runs at needs no confirming, because the type of the
+state it came up from is what says it.  `Connected` is reached from
+`SabmSent`, from `SabmeSent`, or by answering a peer's SABM or SABME,
+and each of those four settles one modulus and one only; the windows
+are built at it and every sequence number is read at it.  There is no
+second candidate to be wrong about.
 
-Negotiating first has made this redundant, and the model says so: with
-no fallback, `NoFrameIsReadAtTheWrongWidth` holds with confirmation off,
-the stale guard off and every N(R) let by
-(`ax25_collision_negotiated.cfg`).  A station that asks for one thing
-leaves no second modulus in the session for a stale answer to complete.
-The confirmation stays for now and comes out under ukza-uug; what it
-guards against is a peer reset behind our back by something the model
-does not hold.  No other implementation confirms either: Direwolf's
-caller applies whatever its XID answer says and its own comment reads
-"Disaster if aren't agreeing on this", Linux's `net/ax25` has no XID at
-all and takes the modulus from the SABM(E), and LinBPQ never runs mod
-128 to begin with.
+It was not always so.  While a station opened with SABME and fell back
+to SABM, a request or an answer that outlived what asked for it could
+bring one end up alone at a modulus the other was not at -- AX.25 gives
+a U frame no identifier and a connection no incarnation number -- so a
+link came up unconfirmed and would not tolerate an N(R) outside the
+window until a sequenced frame had read at its modulus.  Negotiating
+first removed the second candidate, and the model measured what that
+was worth: with `Fallback` FALSE,
+`NoFrameIsReadAtTheWrongWidth` holds with `Confirm` FALSE, the stale
+guard off and every N(R) let by (`ax25_collision_negotiated.cfg`).  So
+the flag was carrying nothing and came out; `Confirm` stays in the model
+as the record of what was tried.  No other implementation confirms
+either: Direwolf's caller applies whatever its XID answer says and its
+own comment reads "Disaster if aren't agreeing on this", Linux's
+`net/ax25` has no XID at all and takes the modulus from the SABM(E), and
+LinBPQ never runs mod 128 to begin with.
+
+What tolerance still decides is what a link does with an N(R) it cannot
+account for once one arrives anyway: `tolerant_nr` lets it by, as
+Direwolf and ubpq do, and a strict link reports error J.  That is a
+question about buggy TNCs rather than about the modulus now (ukza-gbq).
 
 An XID command that arrives on a link with frames outstanding no
 longer applies the parameters, because applying them resizes the

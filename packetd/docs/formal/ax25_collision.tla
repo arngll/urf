@@ -138,7 +138,10 @@
 \* say whether that works.  A station with a link may send a sequenced
 \* frame, written at the modulus its own link runs; the far end reads
 \* it at the modulus its link runs, and taking one written at another
-\* is the harm.  Confirm is the code's rule, Tolerant is whether an
+\* is the harm.  Confirm was the code's rule until negotiating first
+\* made it unnecessary, and is kept here as the record of what was
+\* tried: the negotiated configuration has it FALSE.  Tolerant is
+\* whether an
 \* N(R) it cannot account for is let by once the modulus is settled,
 \* which LinBPQ needs.  NoFrameIsReadAtTheWrongWidth is the invariant
 \* AgreeOnModulus cannot be, at MaxRetries 2, SabmeMaxRetries 1,

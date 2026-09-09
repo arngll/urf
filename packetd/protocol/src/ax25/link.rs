@@ -404,8 +404,7 @@ impl Link {
                     // repeated UA cannot show is a material difference,
                     // since it says nothing but yes; the difference that
                     // matters shows up as the first frame that will not
-                    // read at this modulus, which is error J (see
-                    // `modulus_confirmed`).
+                    // read at this modulus, which is error J.
                     ControlField::U {
                         kind: UnnumberedKind::Ua,
                         ..
@@ -1402,8 +1401,8 @@ mod tests {
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabme_command()), &mut w);
         assert!(matches!(link, Link::Connected(_)));
         // The UA, and nothing else: the station that answered a SABME
-        // asks nothing, since what would settle the modulus is the
-        // first frame that reads at it (`modulus_confirmed`).
+        // asks nothing, 4.3.3.2 making its UA the acceptance of modulo
+        // 128 and the defaults standing for the rest.
         assert_eq!(effects.transmit, Transmit::Ready);
         let frames = link.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
@@ -1414,8 +1413,6 @@ mod tests {
                 poll_final: PollFinal::Final(Final::Final),
             }
         );
-        assert!(matches!(link, Link::Connected(ref c) if !c.modulus_confirmed));
-
         assert_eq!(
             effects.indication,
             Some(Indication::Connect {

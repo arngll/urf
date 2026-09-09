@@ -637,19 +637,6 @@ pub struct Connected {
     pub(crate) reject_exception: bool,
     /// Retransmission attempt count.
     pub(crate) retry_count: u8,
-    /// Whether the far end has been shown to be at this link's
-    /// modulus, rather than only to have asked for it or answered a
-    /// request for it.
-    ///
-    /// A SABM(E) or a UA that outlives what asked for it can bring one
-    /// end up at a modulus the other is not at, and AX.25 gives a U
-    /// frame no identifier to tell a fresh one from a stale one
-    /// ([ax25_collision.tla](/docs/formal/ax25_collision.tla),
-    /// ukza-7fy.13).  What settles it is the first sequenced frame
-    /// that reads at this modulus, or the XID exchange where there is
-    /// one.  Until then an N(R) outside the window is not tolerated:
-    /// on a mod-128 link it is what a mod-8 peer's frame looks like.
-    pub(crate) modulus_confirmed: bool,
 }
 
 // In-state operations use `&mut self` rather than consume-and-produce because
@@ -669,7 +656,6 @@ impl Connected {
             ack_pending: false,
             reject_exception: false,
             retry_count: 0,
-            modulus_confirmed: false,
         };
         let windows = Windows::new(window_size, modulus);
         (conn, windows)
@@ -884,7 +870,7 @@ impl Connected {
 
         // Validate and advance V(A), drain acknowledged frames.
         if !nr.in_window(self.va(w), self.vs(w)) {
-            if ctx.params.tolerant_nr && self.modulus_confirmed {
+            if ctx.params.tolerant_nr {
                 return Effects::EMPTY;
             }
             return Effects {
@@ -892,7 +878,6 @@ impl Connected {
                 ..Effects::EMPTY
             };
         }
-        self.modulus_confirmed = true;
         self.acknowledge_up_to(w, nr);
 
         let out = self.on_s_kind(ctx, w, kind, nr);
@@ -1007,9 +992,8 @@ impl Connected {
 
         // Process N(R): acknowledge our frames up to N(R).
         if nr.in_window(self.va(w), self.vs(w)) {
-            self.modulus_confirmed = true;
             self.acknowledge_up_to(w, nr);
-        } else if ctx.params.tolerant_nr && self.modulus_confirmed {
+        } else if ctx.params.tolerant_nr {
             // Silently ignore invalid N(R) — matches Direwolf/ubpq behavior.
         } else {
             return Effects {
@@ -2805,10 +2789,6 @@ mod tests {
                 poll_final: PollFinal::Final(Final::Final),
             }
         );
-        assert!(
-            !state.modulus_confirmed,
-            "taking a SABME is not being shown the far end is still at it"
-        );
         assert_eq!(
             effects.indication,
             Some(Indication::Connect {
@@ -3580,13 +3560,10 @@ mod tests {
     fn connected_receive_invalid_nr_tolerant() {
         // Default: tolerant_nr=true. Invalid N(R) is silently ignored,
         // frame is still inserted (matching Direwolf/ubpq behavior).
-        // Tolerance waits on the modulus being shown to be right, which
-        // the first frame that reads does, so one goes first.
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
         let _ = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 0, b"first"));
         let (_pid, _first) = w.rx.take_next().expect("the first frame");
-        assert!(conn.modulus_confirmed);
 
         let effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(1, 5, b"bad_nr"));
 
@@ -4224,16 +4201,9 @@ mod tests {
     #[test]
     fn connected_s_frame_invalid_nr_tolerant() {
         // S-frame with N(R) outside [V(A), V(S)] is silently ignored
-        // when tolerant_nr=true (the default), once the modulus has
-        // been shown to be right by a frame that reads at it.
+        // when tolerant_nr=true (the default).
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
-        let _ = conn.on_s_frame(
-            &ctx,
-            &mut w,
-            &inbound_s_frame(SupervisoryKind::Rr, 0, false),
-        );
-        assert!(conn.modulus_confirmed);
 
         // V(A)=0, V(S)=0.  N(R)=5 is outside [0, 0].
         let effects = conn.on_s_frame(
@@ -4296,35 +4266,32 @@ mod tests {
         }
     }
 
-    /// A mod-128 link that comes up beside a mod-8 peer is what
-    /// ukza-7fy.13 leaves standing, and the peer's first I-frame is
-    /// where it shows: its PID lands where a mod-128 N(R) is read, so
-    /// the N(R) is far outside the window.  Tolerated, the two limp on
-    /// misreading each other; until the modulus is shown to be right,
-    /// it is not tolerated.
+    /// What a mod-8 peer's I-frame looks like on a mod-128 link, which
+    /// is the shape ukza-7fy.13 was about: its PID lands where the
+    /// second control octet is read, so the N(R) comes out around 120
+    /// and nothing else explains it.  Tolerance lets it by, which is
+    /// what LinBPQ and Direwolf do and what ukza-gbq holds the question
+    /// about; what keeps it from arising is that no such link is made,
+    /// the negotiation having settled the modulus before either end
+    /// asked for a connection (ax25_collision_negotiated.cfg).
     #[test]
-    fn an_impossible_nr_is_not_tolerated_until_the_modulus_is_shown_to_be_right() {
+    fn an_impossible_nr_is_tolerated_and_a_strict_link_reports_it() {
         let (mut conn, mut ctx, mut w) = connected_mod128();
-        assert!(!conn.modulus_confirmed, "a UA is not proof");
-        assert!(ctx.params.tolerant_nr, "and tolerance is the default");
+        assert!(ctx.params.tolerant_nr, "tolerance is the default");
 
-        // What a mod-8 peer's I-frame reads as here: N(R) 120, from a
-        // PID of 0xF0 where the second control octet should be.
         let out_of_window = inbound_i_frame_mod128(0, 120);
         let effects = conn.on_i_frame(&ctx, &mut w, &out_of_window);
+        assert_eq!(effects.indication, None, "let by");
+
+        // Nothing let by, and the disagreement is reported instead.
+        ctx.params.tolerant_nr = false;
+        let (mut strict, _ctx, mut sw) = connected_mod128();
+        let effects = strict.on_i_frame(&ctx, &mut sw, &inbound_i_frame_mod128(0, 120));
         assert_eq!(
             effects.indication,
             Some(Indication::Error { code: ErrorCode::J }),
             "the disagreement is reported, not swallowed"
         );
-
-        // A frame that reads here settles it, and after that an odd
-        // N(R) is tolerated again, as LinBPQ needs.
-        let good = inbound_i_frame_mod128(0, 0);
-        let _ = conn.on_i_frame(&ctx, &mut w, &good);
-        assert!(conn.modulus_confirmed);
-        let effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame_mod128(1, 120));
-        assert_eq!(effects.indication, None, "tolerated now");
     }
 
     #[test]
