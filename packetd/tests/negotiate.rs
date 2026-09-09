@@ -218,10 +218,16 @@ fn two_ukza_negotiate_first_and_come_up_at_mod_128() {
     // the HDLC optional functions, a 2048-bit I field, a window of
     // seven, T1 3000 ms and N2 10.  Both ends propose the same, so
     // both agree to it.
+    // Figure 4.5 says what every bit of these two fields must be: the
+    // classes of procedure are balanced ABM at bit 0 and half duplex at
+    // bit 5, and nothing else; the HDLC optional functions have the
+    // four always-one bits (extended address 7, TEST 13, 16-bit FCS 15,
+    // synchronous transmit 17), implicit reject at bit 1, and modulo 128
+    // at bit 11 with modulo 8 at bit 10 reset.
     let expected: &[u8] = &[
         0x82, 0x80, 0x00, 0x1b, // FI, GI, and the group's length
-        0x02, 0x02, 0x02, 0x21, // classes of procedure: ABM, half duplex, mod 128
-        0x03, 0x03, 0xa0, 0x8d, 0x02, // HDLC optional functions
+        0x02, 0x02, 0x00, 0x21, // classes of procedure: ABM, half duplex
+        0x03, 0x03, 0x02, 0xa8, 0x82, // HDLC optional functions, mod 128
         0x06, 0x04, 0x00, 0x00, 0x08, 0x00, // I field length we receive: 2048 bits
         0x08, 0x01, 0x07, // window we receive: 7
         0x09, 0x04, 0x00, 0x00, 0x0b, 0xb8, // acknowledgment timer: 3000 ms

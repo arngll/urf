@@ -735,6 +735,29 @@ recover a lost frame themselves.
 
 ##### XID Parameter Negotiation (`ax25::xid`)
 
+Figure 4.5 says what every bit of the two negotiable bit fields must
+be, and it is worth reading rather than guessing: the classes of
+procedure (PI 2) are balanced ABM at bit 0 and one of half duplex at
+bit 5 or full duplex at bit 6, with bits 1-4 and 7-15 always zero --
+the modulus is not in this field.  The HDLC optional functions (PI 3)
+have four bits always at one, extended address at 7, TEST at 13, the
+16-bit FCS at 15 and synchronous transmit at 17; implicit reject at
+bit 1 and selective reject at bit 2, never both clear; and modulo 8 at
+bit 10 or modulo 128 at bit 11, never both.  Everything else is always
+zero.  So a mod-128 link proposing implicit reject sends 0x02 0xA8 0x82
+and its classes are 0x00 0x21.
+
+Getting these wrong is invisible between two stations that read the
+same table, which is how ukza ran for months with the modulus in the
+classes field, TEST where modulo 8 belongs and the 16-bit FCS where
+modulo 128 belongs (ukza-7fy.22).  LinBPQ reads the right table and
+answered FRMR, which was read here as LinBPQ being older than v2.2 --
+it is not; it negotiates at modulo 8 and its `ProcessXIDCommand` is
+real.  Note also that figure 4.6's worked example transmits the three
+octets least significant first, where LinBPQ and this both transmit
+most significant first; the octet order is not negotiable and nothing
+observed follows the figure.
+
 XID frames hold operational parameters in ISO 8885 TLV encoding:
 FI (0x82) + GI (0x80) + 2-byte group length + PI/PL/PV tuples.
 
