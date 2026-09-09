@@ -78,16 +78,36 @@
 \* outlive three can.
 \*
 \* The guard cannot work, and the counterexample says why.  It is not
-\* What the code does instead, since this model showed that no guard
-\* closes it: a station does not trust the modulus its SABM(E) settled
-\* until a sequenced frame from the far end reads at it, or the XID
-\* exchange says so.  Until then an N(R) outside the window is not
-\* tolerated, which is what a mod-8 peer's frame looks like on a
-\* mod-128 link.  This module cannot show that: it has no sequenced
-\* frame in it, so it cannot say what is read at which width, and the
-\* invariant that matters there is not AgreeOnModulus but that no
-\* frame is taken at a width it was not written at.  Extending it that
-\* way is ukza-lvs.
+\* What the code does instead, since no guard closes it: a station does
+\* not trust the modulus its SABM(E) settled until a sequenced frame
+\* from the far end reads at it, or the XID exchange says so.  Until
+\* then an N(R) outside the window is not tolerated, which is what a
+\* mod-8 peer's frame looks like on a mod-128 link.
+\*
+\* Data, shown, misread, Confirm and Tolerant are what let this module
+\* say whether that works.  A station with a link may send a sequenced
+\* frame, written at the modulus its own link runs; the far end reads
+\* it at the modulus its link runs, and taking one written at another
+\* is the harm.  Confirm is the code's rule, Tolerant is whether an
+\* N(R) it cannot account for is let by once the modulus is settled,
+\* which LinBPQ needs.  NoFrameIsReadAtTheWrongWidth is the invariant
+\* AgreeOnModulus cannot be, at MaxRetries 2, SabmeMaxRetries 1,
+\* MaxEvents 18, MaxAir 3, MaxDelay 3, Policy Adopt:
+\*
+\*   Confirm  Tolerant   no frame read at the wrong width
+\*   off      on         no
+\*   on       on         no
+\*   on       off        yes
+\*
+\* So confirming closes the hazard this bug named, where a station
+\* comes up alone and the first thing it hears is written at another
+\* width.  What it does not close is a peer whose modulus moves after
+\* the confirmation: a stale SABM we abandoned arrives at the far end
+\* and resets it, we never hear that, and our confirmation is now of
+\* something that has changed.  The counterexample is that and nothing
+\* else.  The residue is exactly what is let by: with nothing let by
+\* the invariant holds, so the price of tolerating an N(R) we cannot
+\* account for is stated here rather than guessed at (ukza-gbq).
 \*
 \* It is not only an answer that goes stale: a station that abandons a SABME and
 \* falls back to SABM leaves the SABME on the air, and a station with
@@ -113,7 +133,11 @@ CONSTANTS
     MaxDelay,           \* T1 expiries a frame in flight may outlive, 0 for
                         \* a channel that may hold one for ever
     StaleGuard,         \* whether a station refuses an answer to a request
-                        \* it abandoned, which is the guard under test
+                        \* it abandoned, a guard this refuted
+    Confirm,            \* whether a station reads a sequenced frame at the
+                        \* modulus its link runs before it trusts one
+    Tolerant,           \* whether an N(R) it cannot account for is let by on
+                        \* a link whose modulus is settled, as LinBPQ needs
     Policy
 
 Policies == {"Sdl", "Adopt", "AdoptOnT1"}
@@ -124,12 +148,14 @@ ASSUME MaxEvents >= 1
 ASSUME MaxAir >= 1
 ASSUME MaxDelay >= 0
 ASSUME StaleGuard \in BOOLEAN
+ASSUME Confirm \in BOOLEAN
+ASSUME Tolerant \in BOOLEAN
 ASSUME Policy \in Policies
 
 Stations == {"A", "B"}
 Moduli == {8, 128}
 States == {"Disconnected", "AwaitingConnection", "Connected"}
-Kinds == {"Sabm", "Ua", "Dm"}
+Kinds == {"Sabm", "Ua", "Dm", "Data"}
 Frames == [kind: Kinds, m: Moduli, age: 0..MaxDelay]
 
 VARIABLES
@@ -140,6 +166,9 @@ VARIABLES
     retries,    \* per station: T1 retries of the outstanding SABM(E)
     fell_back,  \* per station: a SABME was given up on
     answered,   \* per station: modulus of a peer SABM(E) we answered with UA, 0 for none
+    shown,      \* per station: a sequenced frame has been read at the modulus
+                \* this link runs, so the far end is known to be at it
+    misread,    \* sequenced frames taken at a width they were not written at
     doubt,      \* per station: a request of ours went unanswered and we stopped
                 \* standing behind it, so an answer may still arrive for it
     air,        \* per station: what it has sent and the far end has not taken, in order
@@ -149,13 +178,19 @@ VARIABLES
     events
 
 vars == <<state, attempt, modulus, agreed, retries, fell_back, answered, doubt,
-          air, resets, t1s, losses, events>>
+          shown, air, resets, t1s, losses, misread, events>>
 
 Other(x) == IF x = "A" THEN "B" ELSE "A"
 
 Sabm(m) == [kind |-> "Sabm", m |-> m, age |-> 0]
 Ua(m) == [kind |-> "Ua", m |-> m, age |-> 0]
 Dm(m) == [kind |-> "Dm", m |-> m, age |-> 0]
+
+\* A sequenced frame, written at the modulus the sender's link runs.
+\* What it is read as depends on the modulus the far end's link runs,
+\* which is the whole point: an I-frame written at one width and read
+\* at another is the harm a stale request or answer leads to.
+Data(m) == [kind |-> "Data", m |-> m, age |-> 0]
 
 \* A T1 expiry ages everything in flight.  A frame at MaxDelay has
 \* outlived what the channel may hold it for and can only be lost,
@@ -174,6 +209,8 @@ Init ==
     /\ fell_back = [x \in Stations |-> FALSE]
     /\ answered = [x \in Stations |-> 0]
     /\ doubt = [x \in Stations |-> FALSE]
+    /\ shown = [x \in Stations |-> FALSE]
+    /\ misread = 0
     /\ air = [x \in Stations |-> << >>]
     /\ resets = 0
     /\ t1s = 0
@@ -193,9 +230,10 @@ Call(x) ==
     /\ fell_back' = [fell_back EXCEPT ![x] = FALSE]
     /\ answered' = [answered EXCEPT ![x] = 0]
     /\ air' = [air EXCEPT ![x] = Append(@, Sabm(128))]
+    /\ shown' = [shown EXCEPT ![x] = FALSE]
     \* doubt is not cleared here: a request abandoned before this call
     \* may still be answered, which is what the guard is about.
-    /\ UNCHANGED <<modulus, agreed, doubt, resets, t1s, losses>>
+    /\ UNCHANGED <<modulus, agreed, doubt, resets, t1s, losses, misread>>
 
 \* The channel drops what a station sent.
 Lose(x) ==
@@ -204,7 +242,16 @@ Lose(x) ==
     /\ air' = [air EXCEPT ![x] = Tail(@)]
     /\ losses' = losses + 1
     /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back, answered, doubt,
-                   resets, t1s>>
+                   shown, resets, t1s, misread>>
+
+\* A station with a link sends on it, at the modulus its own link runs.
+Send(x) ==
+    /\ state[x] = "Connected"
+    /\ Len(air[x]) < MaxAir
+    /\ Tick
+    /\ air' = [air EXCEPT ![x] = Append(@, Data(modulus[x]))]
+    /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back, answered, doubt,
+                   shown, resets, t1s, losses, misread>>
 
 \* The far end takes the oldest frame in flight.
 Deliver(x) ==
@@ -224,12 +271,15 @@ Deliver(x) ==
           /\ agreed' = [agreed EXCEPT ![y] = f.m]
           /\ air' = answer(Ua(f.m))
           /\ doubt' = [doubt EXCEPT ![y] = FALSE]
-          /\ UNCHANGED <<attempt, retries, fell_back, answered, resets, t1s, losses>>
+          /\ shown' = [shown EXCEPT ![y] = FALSE]
+          /\ UNCHANGED <<attempt, retries, fell_back, answered, resets, t1s, losses,
+                         misread>>
        \/ \* An answer to a request this station no longer has.
           /\ state[y] = "Disconnected" /\ f.kind \in {"Ua", "Dm"}
           /\ air' = taken
           /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back,
                          answered, doubt, resets, t1s, losses>>
+          /\ UNCHANGED <<shown, misread>>
        \/ \* on_peer_sabm at the modulus we asked for: UA, and what
           \* becomes of our own request is the Policy's answer.
           /\ state[y] = "AwaitingConnection" /\ f.kind = "Sabm" /\ f.m = attempt[y]
@@ -242,13 +292,16 @@ Deliver(x) ==
                   /\ agreed' = [agreed EXCEPT ![y] = f.m]
                   /\ doubt' = [doubt EXCEPT ![y] = FALSE]
              ELSE UNCHANGED <<state, modulus, agreed, doubt>>
-          /\ UNCHANGED <<attempt, retries, fell_back, resets, t1s, losses>>
+          /\ shown' =
+              IF Policy = "Adopt" THEN [shown EXCEPT ![y] = FALSE] ELSE shown
+          /\ UNCHANGED <<attempt, retries, fell_back, resets, t1s, losses, misread>>
        \/ \* on_peer_sabm at another modulus: refused with DM.
           /\ state[y] = "AwaitingConnection" /\ f.kind = "Sabm" /\ f.m # attempt[y]
           /\ Len(air[y]) < MaxAir
           /\ air' = answer(Dm(f.m))
           /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back,
                          answered, doubt, resets, t1s, losses>>
+          /\ UNCHANGED <<shown, misread>>
        \/ \* An answer to a request we abandoned says nothing about what
           \* the peer is doing now, and AX.25 gives a U frame no
           \* identifier to tell one from the answer we wait on.  The
@@ -261,6 +314,7 @@ Deliver(x) ==
           /\ air' = [taken EXCEPT ![y] = Append(@, Sabm(attempt[y]))]
           /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back,
                          answered, doubt, resets, t1s, losses>>
+          /\ UNCHANGED <<shown, misread>>
        \/ \* on_ua: our request was taken.
           /\ state[y] = "AwaitingConnection" /\ f.kind = "Ua" /\ f.m = attempt[y]
           /\ ~(StaleGuard /\ doubt[y])
@@ -269,13 +323,16 @@ Deliver(x) ==
           /\ agreed' = [agreed EXCEPT ![y] = attempt[y]]
           /\ air' = taken
           /\ doubt' = [doubt EXCEPT ![y] = FALSE]
-          /\ UNCHANGED <<attempt, retries, fell_back, answered, resets, t1s, losses>>
+          /\ shown' = [shown EXCEPT ![y] = FALSE]
+          /\ UNCHANGED <<attempt, retries, fell_back, answered, resets, t1s, losses,
+                         misread>>
        \/ \* A UA for something else: nothing to do with the request out.
           /\ state[y] = "AwaitingConnection" /\ f.kind = "Ua" /\ f.m # attempt[y]
           /\ ~(StaleGuard /\ doubt[y])
           /\ air' = taken
           /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back,
                          answered, doubt, resets, t1s, losses>>
+          /\ UNCHANGED <<shown, misread>>
        \/ \* on_dm: a refused SABME falls back to SABM, a refused SABM gives up.
           /\ state[y] = "AwaitingConnection" /\ f.kind = "Dm"
           /\ ~(StaleGuard /\ doubt[y])
@@ -289,7 +346,7 @@ Deliver(x) ==
                   /\ doubt' = [doubt EXCEPT ![y] = retries[y] > 0]
                   /\ UNCHANGED <<attempt, retries, fell_back>>
           /\ air' = taken
-          /\ UNCHANGED <<modulus, agreed, answered, resets, t1s, losses>>
+          /\ UNCHANGED <<modulus, agreed, answered, shown, resets, t1s, losses, misread>>
        \/ \* on_sabm_while_connected: the link starts over at the
           \* modulus asked for, and is answered UA.
           /\ state[y] = "Connected" /\ f.kind = "Sabm"
@@ -298,18 +355,47 @@ Deliver(x) ==
           /\ agreed' = [agreed EXCEPT ![y] = f.m]
           /\ air' = answer(Ua(f.m))
           /\ resets' = resets + 1
-          /\ UNCHANGED <<state, attempt, retries, fell_back, answered, doubt, t1s, losses>>
+          /\ shown' = [shown EXCEPT ![y] = FALSE]
+          /\ UNCHANGED <<state, attempt, retries, fell_back, answered, doubt, t1s, losses,
+                         misread>>
        \/ \* An unexpected UA on a link that is up: error C, recoverable.
           /\ state[y] = "Connected" /\ f.kind = "Ua"
           /\ air' = taken
           /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back,
-                         answered, doubt, resets, t1s, losses>>
+                         answered, doubt, shown, resets, t1s, losses, misread>>
        \/ \* Connected::on_peer_dm: the link comes down.
           /\ state[y] = "Connected" /\ f.kind = "Dm"
           /\ state' = [state EXCEPT ![y] = "Disconnected"]
           /\ air' = taken
           /\ UNCHANGED <<attempt, modulus, agreed, retries, fell_back, answered, doubt,
-                         resets, t1s, losses>>
+                         shown, resets, t1s, losses, misread>>
+       \/ \* A sequenced frame at the modulus this link runs: read, and
+          \* the far end is known to be at it from here on.
+          /\ state[y] = "Connected" /\ f.kind = "Data" /\ f.m = modulus[y]
+          /\ air' = taken
+          /\ shown' = [shown EXCEPT ![y] = TRUE]
+          /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back, answered,
+                         doubt, resets, t1s, losses, misread>>
+       \/ \* A sequenced frame at another modulus, which is the harm a
+          \* stale request or answer leads to.  Confirm refuses it while
+          \* the far end has not been shown to be at this modulus, which
+          \* is what not tolerating an impossible N(R) comes to; without
+          \* that it is taken, and taken at the wrong width.
+          /\ state[y] = "Connected" /\ f.kind = "Data" /\ f.m # modulus[y]
+          /\ air' = taken
+          \* Seen for what it is when nothing is let by, or while the
+          \* far end has not been shown to be at this modulus; taken
+          \* otherwise, which is the harm.
+          /\ IF ~Tolerant \/ (Confirm /\ ~shown[y])
+             THEN UNCHANGED misread
+             ELSE misread' = misread + 1
+          /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back, answered,
+                         doubt, shown, resets, t1s, losses>>
+       \/ \* A sequenced frame for a station with no link: nothing takes it.
+          /\ state[y] # "Connected" /\ f.kind = "Data"
+          /\ air' = taken
+          /\ UNCHANGED <<state, attempt, modulus, agreed, retries, fell_back, answered,
+                         doubt, shown, resets, t1s, losses, misread>>
 
 \* on_t1_expired in AwaitingConnection: give up at N2, fall back to
 \* SABM after SabmeMaxRetries unanswered SABMEs, or send the same
@@ -349,11 +435,16 @@ T1(x) ==
             /\ Len(air[x]) < MaxAir
             /\ air' = [Aged(air) EXCEPT ![x] = Append(@, Sabm(attempt[x]))]
             /\ UNCHANGED <<state, attempt, modulus, agreed, fell_back, answered>>
-    /\ UNCHANGED <<resets, losses>>
+    /\ shown' =
+        IF Policy = "AdoptOnT1" /\ answered[x] # 0
+        THEN [shown EXCEPT ![x] = FALSE]
+        ELSE shown
+    /\ UNCHANGED <<resets, losses, misread>>
 
 Next ==
     \E x \in Stations :
         \/ Call(x)
+        \/ Send(x)
         \/ Lose(x)
         \/ Deliver(x)
         \/ T1(x)
@@ -373,6 +464,8 @@ TypeOK ==
     /\ fell_back \in [Stations -> BOOLEAN]
     /\ answered \in [Stations -> {0} \cup Moduli]
     /\ doubt \in [Stations -> BOOLEAN]
+    /\ shown \in [Stations -> BOOLEAN]
+    /\ misread \in 0..MaxEvents
     /\ resets \in 0..MaxEvents
     /\ t1s \in 0..MaxEvents
     /\ losses \in 0..MaxEvents
@@ -397,6 +490,11 @@ AgreeOnModulus == BothUp => modulus["A"] = modulus["B"]
 \* which is why AgreeOnModulus is the invariant that decides this.
 AnsweredWhatWeAsked ==
     \A x \in Stations : answered[x] # 0 => answered[x] = attempt[x]
+
+\* The harm, and the invariant that is achievable where AgreeOnModulus
+\* is not: whatever the two ends believe, neither takes a sequenced
+\* frame at a width it was not written at.
+NoFrameIsReadAtTheWrongWidth == misread = 0
 
 SafetyInvariant ==
     /\ TypeOK

@@ -579,6 +579,17 @@ longer owns.  What a new frame is built from lives in the context and
 takes effect either way.  The N(R) that showed this up had been
 tolerated, so the loss was invisible.
 
+The model says what that buys, now that it has sequenced frames in it
+and can ask what is read at which width rather than only what the two
+believe.  Confirming closes the hazard: a station that comes up alone
+does not take the first thing it hears when that was written at
+another width.  What confirming does not close is a peer whose modulus
+moves after the confirmation, when a SABM we abandoned reaches it and
+resets it and we never hear so; there the residue is exactly the
+tolerated N(R), since the invariant holds when nothing is let by.
+That is ukza-gbq, and it is a question about what LinBPQ needs rather
+than about this hazard.
+
 What the same model says the pair cannot have is agreement on the
 modulus over a channel that holds a frame past three T1 expiries.
 A station that abandons its SABME and falls back to SABM leaves the
