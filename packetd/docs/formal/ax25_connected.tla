@@ -28,6 +28,20 @@
 \* A SABME the link will not take is a transition to Disconnected
 \* (PeerSabmeRefused), never a change of modulus.
 \*
+\* A frame is acknowledged when it arrives, not when the session
+\* reads it (4.2.2.4: V(R) is updated on the reception of an
+\* error-free I frame; 6.4.2.1: a TNC that is not busy accepts the
+\* frame and increments its receive state variable).  peer_va is that
+\* number tracked, Vr is it derived from the buffer, and
+\* AcknowledgedOnArrival says they are the same.  When the code moved
+\* to it, peer_va was left in the UNCHANGED of the one action that
+\* sets it, which made every arrival that advanced V(R) unreachable:
+\* nothing was ever delivered, the window never filled, RNR could not
+\* be reached, and TLC reported three and a half million states of
+\* nothing.  TLC says so out loud -- "the variable peer_va was changed
+\* while it is specified as UNCHANGED" -- and that warning is worth
+\* more than the state count under it (ukza-7fy.20).
+\*
 \* To check: tlc -deadlock -config ax25_connected.cfg ax25_connected
 
 EXTENDS Integers, FiniteSets
@@ -214,17 +228,18 @@ InsertIFrame(ns, pid) ==
     ELSE IF ~IsRxBusy(flow_state) /\ RecvWindowFull
     THEN
         /\ flow_state' = SetRxBusy(flow_state)
-        /\ UNCHANGED <<recv_buf, recv_pid, recv_high, reject_exception>>
+        /\ UNCHANGED <<recv_buf, recv_pid, recv_high, reject_exception, peer_va>>
     \* Above window: reject (not RxBusy).
     ELSE IF ~IsRxBusy(flow_state) /\ ~RecvWindowFull
             /\ distance >= window_size /\ distance < Modulus \div 2
     THEN
         /\ reject_exception' =
             IF ~reject_exception THEN TRUE ELSE reject_exception
-        /\ UNCHANGED <<recv_buf, recv_pid, recv_high, flow_state>>
+        /\ UNCHANGED <<recv_buf, recv_pid, recv_high, flow_state, peer_va>>
     \* Already RxBusy or below-window retransmit: no-op.
     ELSE
-        /\ UNCHANGED <<recv_buf, recv_pid, recv_high, flow_state, reject_exception>>
+        /\ UNCHANGED <<recv_buf, recv_pid, recv_high, flow_state, reject_exception,
+                       peer_va>>
 
 \* ================================================================
 \* Init
@@ -353,7 +368,7 @@ PeerSendsIFrame ==
        /\ UNCHANGED <<tx_high, outbox_i, outbox_rr, outbox_other,
                        recv_read, recv_head, window_size,
                        link_state, retry_count,
-                       peer_va, decompress_buf, compression_resets,
+                       decompress_buf, compression_resets,
                        delivered>>
 
 \* Peer loses a frame (skips a sequence number).
@@ -894,6 +909,12 @@ EmptyImpliesClear ==
         (RecvWindowEmpty =>
             \A i \in 0..(window_size - 1) : recv_buf[i] = FALSE)
 
+\* What we owe the peer is what has arrived, not what the session has
+\* read: the tracked V(A) and the one derived from the buffer are the
+\* same number, which is what acknowledging on arrival means.
+AcknowledgedOnArrival ==
+    ActiveLink => peer_va = Vr
+
 \* RxBusy only when window extent == capacity.
 RxBusyOnlyWhenFull ==
     ActiveLink => (IsRxBusy(flow_state) => RecvWindowFull)
@@ -954,6 +975,7 @@ SafetyInvariant ==
     /\ TxNoSlotAliasing
     /\ RecvWindowBounded
     /\ EmptyImpliesClear
+    /\ AcknowledgedOnArrival
     /\ RxBusyOnlyWhenFull
     /\ RxNoAliasing
     /\ RetryBounded

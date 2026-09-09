@@ -950,6 +950,18 @@ with a hole in it has room for the frame that fills the hole,
 however far its extent reaches, so what says the receiver is full is
 what it holds, not what it spans.
 
+The model says so too, now.  When the split was written into
+[ax25_connected.tla](/docs/formal/ax25_connected.tla), the variable
+that stands for what we owe the peer was left in the `UNCHANGED` of
+the one action that sets it, and TLA+ reads that as a contradiction:
+every arrival that advanced V(R) became unreachable, so nothing was
+delivered, the buffer never filled, RNR could not be reached, and
+every receive-side invariant was true of nothing.  TLC prints a
+warning naming the variable, and three and a half million states were
+reported as a clean check over it.  `AcknowledgedOnArrival` is what
+the model asserts instead: the tracked V(A) and the one derived from
+the buffer are the same number (ukza-7fy.20).
+
 Each frame received restarts T2; any frame with N(R) that goes out
 first (an I-frame, the RNR that enters busy, the RR that clears it)
 satisfies it; on expiry the link sends RR with V(R).  Taking a frame
