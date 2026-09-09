@@ -54,6 +54,46 @@ const HDLC_SYNC_TX: u32 = 1 << 17;
 /// The four bits figure 4.5 has at one in every XID.
 const HDLC_ALWAYS: u32 = HDLC_EXTENDED_ADDRESS | HDLC_TEST | HDLC_FCS16 | HDLC_SYNC_TX;
 
+/// A bit field's octets go out with the lowest-numbered bits first,
+/// which is how figure 4.6's worked example reads and what Direwolf
+/// does.  So a mod-128 link proposing implicit reject sends
+/// 0x82 0xA8 0x02: extended address and reject in the first octet, the
+/// 16-bit FCS, TEST and modulo 128 in the second, synchronous transmit
+/// in the third.
+fn bits_to_octets(value: u32, octets: usize) -> Vec<u8> {
+    (0..octets).map(|i| (value >> (8 * i)) as u8).collect()
+}
+
+/// The reverse, and tolerant of the other order.
+///
+/// LinBPQ reverses these octets: it reads them into one integer
+/// most-significant first and then uses figure 4.5's bit numbers on
+/// that, so its own field decodes to nonsense under the figure -- no
+/// extended address, no synchronous transmit, and two bits the figure
+/// has at zero.  Reading either way costs nothing and is the only way
+/// to make sense of the XID it sends before its SABM.  What decides is
+/// the extended address bit, which figure 4.5 has at one always: it is
+/// in the first octet one way round and the last the other.
+fn octets_to_bits(pv: &[u8]) -> u32 {
+    let forward = pv
+        .iter()
+        .enumerate()
+        .fold(0u32, |acc, (i, b)| acc | (u32::from(*b) << (8 * i)));
+    if pv.len() < 3 || forward & HDLC_EXTENDED_ADDRESS != 0 {
+        return forward;
+    }
+    let reversed = pv
+        .iter()
+        .rev()
+        .enumerate()
+        .fold(0u32, |acc, (i, b)| acc | (u32::from(*b) << (8 * i)));
+    if reversed & HDLC_EXTENDED_ADDRESS != 0 {
+        reversed
+    } else {
+        forward
+    }
+}
+
 /// Error returned when XID info bytes cannot be parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -192,10 +232,10 @@ impl XidParams {
 
             match pi {
                 PI_CLASSES if pl >= 2 => {
-                    params.classes = u16::from_be_bytes([pv[0], pv[1]]);
+                    params.classes = u16::from_le_bytes([pv[0], pv[1]]);
                 }
                 PI_HDLC_OPTIONS if pl >= 3 => {
-                    params.hdlc_options = u32::from_be_bytes([0, pv[0], pv[1], pv[2]]);
+                    params.hdlc_options = octets_to_bits(&pv[..3]);
                 }
                 PI_I_FIELD_LENGTH_RX if pl >= 4 => {
                     let bits = u32::from_be_bytes([pv[0], pv[1], pv[2], pv[3]]);
@@ -226,12 +266,11 @@ impl XidParams {
 
         // PI 0x02: Classes of Procedures.
         params_buf.extend_from_slice(&[PI_CLASSES, 2]);
-        params_buf.extend_from_slice(&self.classes.to_be_bytes());
+        params_buf.extend_from_slice(&self.classes.to_le_bytes());
 
         // PI 0x03: HDLC Optional Functions (3 bytes).
         params_buf.extend_from_slice(&[PI_HDLC_OPTIONS, 3]);
-        let hdlc_bytes = self.hdlc_options.to_be_bytes();
-        params_buf.extend_from_slice(&hdlc_bytes[1..4]); // 3 bytes
+        params_buf.extend_from_slice(&bits_to_octets(self.hdlc_options, 3));
 
         // PI 0x06: I Field Length Receive (in bits).
         params_buf.extend_from_slice(&[PI_I_FIELD_LENGTH_RX, 4]);
@@ -467,6 +506,53 @@ mod tests {
                 params.hdlc_options
             );
         }
+    }
+
+    /// Figure 4.6's worked example, read as the figure reads it: the
+    /// lowest-numbered bits are in the first octet.  Getting this
+    /// backwards is a separate mistake from getting the bit numbers
+    /// wrong, and this is the assertion that catches it (ukza-7fy.22).
+    #[test]
+    fn the_octets_go_out_lowest_bits_first() {
+        let ours = XidParams::from_params(&NegotiatedParams {
+            modulus: Modulus::Mod128,
+            reject_mode: RejectMode::Rej,
+            ..v22_negotiated()
+        });
+        let encoded = ours.encode();
+        let at = encoded
+            .windows(2)
+            .position(|w| w == [PI_HDLC_OPTIONS, 3])
+            .expect("the HDLC optional functions are in there");
+        assert_eq!(
+            &encoded[at + 2..at + 5],
+            &[0x82, 0xA8, 0x02],
+            "extended address and reject first, then FCS, TEST and modulo 128, then sync"
+        );
+        let classes_at = encoded
+            .windows(2)
+            .position(|w| w == [PI_CLASSES, 2])
+            .expect("the classes are in there");
+        assert_eq!(&encoded[classes_at + 2..classes_at + 4], &[0x21, 0x00]);
+
+        // The figure's own example: SREJ/REJ and modulo 128.
+        let figure =
+            XidParams::parse(&[0x82, 0x80, 0x00, 0x05, PI_HDLC_OPTIONS, 3, 0x86, 0xA8, 0x02])
+                .expect("figure 4.6's field");
+        assert!(figure.supports_mod128());
+        assert!(figure.supports_srej());
+
+        // LinBPQ reverses the octets.  Read either way, since it sends
+        // an XID before its SABM and nothing else makes sense of it.
+        let linbpq =
+            XidParams::parse(&[0x82, 0x80, 0x00, 0x05, PI_HDLC_OPTIONS, 3, 0x22, 0xA4, 0x80])
+                .expect("what LinBPQ sends");
+        assert!(!linbpq.supports_mod128(), "it offers modulo 8");
+        assert_eq!(
+            linbpq.hdlc_options & HDLC_ALWAYS,
+            HDLC_ALWAYS,
+            "and read the other way round it is well formed"
+        );
     }
 
     #[test]

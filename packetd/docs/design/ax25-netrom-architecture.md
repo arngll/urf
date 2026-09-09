@@ -744,8 +744,11 @@ have four bits always at one, extended address at 7, TEST at 13, the
 16-bit FCS at 15 and synchronous transmit at 17; implicit reject at
 bit 1 and selective reject at bit 2, never both clear; and modulo 8 at
 bit 10 or modulo 128 at bit 11, never both.  Everything else is always
-zero.  So a mod-128 link proposing implicit reject sends 0x02 0xA8 0x82
-and its classes are 0x00 0x21.
+zero.  Figure 4.6 says what order the octets go in: the lowest-numbered
+bits first.  So a mod-128 link proposing implicit reject sends
+0x82 0xA8 0x02 -- extended address and reject, then the 16-bit FCS, TEST
+and modulo 128, then synchronous transmit -- and its classes are
+0x21 0x00.
 
 Getting these wrong is invisible between two stations that read the
 same table, which is how ukza ran for months with the modulus in the
@@ -755,8 +758,14 @@ answered FRMR, which was read here as LinBPQ being older than v2.2 --
 it is not; it negotiates at modulo 8 and its `ProcessXIDCommand` is
 real.  Note also that figure 4.6's worked example transmits the three
 octets least significant first, where LinBPQ and this both transmit
-most significant first; the octet order is not negotiable and nothing
-observed follows the figure.
+most significant first, and Direwolf's `xid.c` reasons the same way the
+figure does.  Two agreeing readings beat one, so this follows the figure
+and Direwolf.  LinBPQ's own field then decodes to nonsense -- no extended
+address, no synchronous transmit, and two bits the figure has at zero --
+so `octets_to_bits` reads either order, deciding on the extended address
+bit, which is at one always and lands in the first octet one way round
+and the last the other.  That matters because LinBPQ sends an XID before
+its SABM, and nothing else makes sense of it.
 
 XID frames hold operational parameters in ISO 8885 TLV encoding:
 FI (0x82) + GI (0x80) + 2-byte group length + PI/PL/PV tuples.
