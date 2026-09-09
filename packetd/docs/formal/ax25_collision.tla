@@ -78,7 +78,18 @@
 \* outlive three can.
 \*
 \* The guard cannot work, and the counterexample says why.  It is not
-\* only an answer that goes stale: a station that abandons a SABME and
+\* What the code does instead, since this model showed that no guard
+\* closes it: a station does not trust the modulus its SABM(E) settled
+\* until a sequenced frame from the far end reads at it, or the XID
+\* exchange says so.  Until then an N(R) outside the window is not
+\* tolerated, which is what a mod-8 peer's frame looks like on a
+\* mod-128 link.  This module cannot show that: it has no sequenced
+\* frame in it, so it cannot say what is read at which width, and the
+\* invariant that matters there is not AgreeOnModulus but that no
+\* frame is taken at a width it was not written at.  Extending it that
+\* way is ukza-lvs.
+\*
+\* It is not only an answer that goes stale: a station that abandons a SABME and
 \* falls back to SABM leaves the SABME on the air, and a station with
 \* no link takes it -- correctly, that being how every connection
 \* starts -- and comes up at 128 while the sender is at 8.  Nothing

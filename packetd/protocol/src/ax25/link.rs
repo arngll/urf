@@ -941,10 +941,10 @@ mod tests {
         );
     }
 
-    // --- Connected: FRMR received with xid_pending → v2.0 fallback ---
+    // --- Connected: FRMR received with an XID owed → v2.0 fallback ---
 
     #[test]
-    fn connected_frmr_with_xid_pending_confirms_the_connection() {
+    fn connected_frmr_with_an_xid_owed_confirms_the_connection() {
         let mut ctx = test_ctx();
         let mut w = stub_windows();
 
@@ -954,7 +954,7 @@ mod tests {
         let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()), &mut w);
         assert!(matches!(link, Link::Connected(_)));
 
-        // At this point xid_pending is true.  FRMR: defaults apply.
+        // At this point an XID is owed.  FRMR: defaults apply.
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frmr_response()), &mut w);
         assert!(matches!(link, Link::Connected(_)));
         // ConnectConfirm emitted once the exchange is over.
@@ -1366,19 +1366,22 @@ mod tests {
 
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabme_command()), &mut w);
         assert!(matches!(link, Link::Connected(_)));
-        // UA sent via tx_window, signalled by Transmit::Ready.
+        // The UA, and nothing else: the station that answered a SABME
+        // asks nothing, since what would settle the modulus is the
+        // first frame that reads at it (`modulus_confirmed`).
         assert_eq!(effects.transmit, Transmit::Ready);
         let frames = link.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
-        let frame = &frames[0];
         assert_eq!(
-            frame.control,
+            frames[0].control,
             ControlField::U {
                 kind: UnnumberedKind::Ua,
                 poll_final: PollFinal::Final(Final::Final),
             }
         );
-        // Connect indication with remote callsign.
+        assert!(matches!(link, Link::Connected(ref c) if !c.xid_pending));
+        assert!(matches!(link, Link::Connected(ref c) if !c.modulus_confirmed));
+
         assert_eq!(
             effects.indication,
             Some(Indication::Connect {
@@ -1390,6 +1393,31 @@ mod tests {
             effects.timers,
             Timers::One(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout))
         );
+    }
+
+    /// A v2.0 link has no XID to send, so a SABM is answered with the
+    /// UA and nothing else.
+    #[test]
+    fn disconnected_sabm_received_sends_only_the_ua() {
+        let mut ctx = test_ctx();
+        let mut w = stub_windows();
+        let link = Link::Disconnected(Disconnected);
+
+        let (link, _effects) = link.handle(
+            &mut ctx,
+            Event::FrameReceived(inbound_command(UnnumberedKind::Sabm)),
+            &mut w,
+        );
+        let frames = link.take_frames(&mut w);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(
+            frames[0].control,
+            ControlField::U {
+                kind: UnnumberedKind::Ua,
+                poll_final: PollFinal::Final(Final::Final),
+            }
+        );
+        assert!(matches!(link, Link::Connected(ref c) if !c.xid_pending));
     }
 
     // --- Arm 2: Disconnected + DISC received → stays Disconnected, DM sent ---

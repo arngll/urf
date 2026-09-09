@@ -551,6 +551,34 @@ and come up at once now
 (`two_inp3_neighbours_come_up_when_the_first_sabme_is_lost`, six
 seconds to a fifth of one).
 
+The modulus a link runs at is not trusted until the far end is shown
+to be at it.  A SABM(E) settles it and a UA answers, but neither says
+the station that sent it still wants what it asked for: over a channel
+that holds a frame past a few T1 expiries, a request or an answer that
+outlived what asked for it brings one end up alone, and AX.25 gives a
+U frame no identifier to tell a fresh one from a stale one.  So a link
+comes up unconfirmed (`Connected::modulus_confirmed`), and what
+confirms it is the first sequenced frame from the far end that reads
+at this modulus, or the XID exchange where there is one -- the caller
+always has one, the SDL having it ask once its SABME is taken.  Until
+then an N(R) outside the window is not tolerated: on a mod-128 link
+that is exactly what a mod-8 peer's I-frame looks like, its PID
+landing where the second control octet is read, so the N(R) comes out
+around 120 and nothing else explains it.  After it, tolerance is back,
+which LinBPQ needs.  No other implementation confirms: Direwolf's
+caller applies whatever its XID answer says and its own comment reads
+"Disaster if aren't agreeing on this", Linux's `net/ax25` has no XID
+at all and takes the modulus from the SABM(E), and LinBPQ never runs
+mod 128 to begin with.
+
+An XID command that arrives on a link with frames outstanding no
+longer applies the parameters, because applying them resizes the
+windows, which starts the sequence numbers over and drops what is
+outstanding; the acknowledgment would then name a frame the link no
+longer owns.  What a new frame is built from lives in the context and
+takes effect either way.  The N(R) that showed this up had been
+tolerated, so the loss was invisible.
+
 What the same model says the pair cannot have is agreement on the
 modulus over a channel that holds a frame past three T1 expiries.
 A station that abandons its SABME and falls back to SABM leaves the

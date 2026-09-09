@@ -193,33 +193,20 @@ fn call_between(
 fn two_ukza_come_up_at_mod_128_with_an_xid_after_the_ua() {
     let (seen, stdout, _stderr) = call_between("", "");
 
-    // The caller asks with SABME, the answer is UA, and the XID that
-    // settles the parameters follows it as a command with its own
-    // response, before anything is said.
-    let mut u = unnumbered(&seen).into_iter();
+    // The caller asks with SABME, is answered UA, and asks again with
+    // the XID the SDL has it send once its SABME is taken; the answer
+    // to that is what settles the parameters, and what shows the far
+    // end is at the modulus the SABME asked for.
+    let u = unnumbered(&seen);
     assert_eq!(
-        u.next(),
-        Some((UnnumberedKind::Sabme, true)),
-        "the call opens with SABME: {:?}",
-        unnumbered(&seen)
-    );
-    assert_eq!(
-        u.next(),
-        Some((UnnumberedKind::Ua, false)),
-        "answered UA: {:?}",
-        unnumbered(&seen)
-    );
-    assert_eq!(
-        u.next(),
-        Some((UnnumberedKind::Xid, true)),
-        "then the XID command: {:?}",
-        unnumbered(&seen)
-    );
-    assert_eq!(
-        u.next(),
-        Some((UnnumberedKind::Xid, false)),
-        "and its response: {:?}",
-        unnumbered(&seen)
+        u.iter().take(4).copied().collect::<std::vec::Vec<_>>(),
+        std::vec![
+            (UnnumberedKind::Sabme, true),
+            (UnnumberedKind::Ua, false),
+            (UnnumberedKind::Xid, true),
+            (UnnumberedKind::Xid, false),
+        ],
+        "the call, its answer, and the XID each way: {u:?}"
     );
 
     // The link then runs at mod 128: the caller's line is on the air

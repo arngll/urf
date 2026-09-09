@@ -611,6 +611,19 @@ pub struct Connected {
     pub(crate) retry_count: u8,
     /// XID exchange pending (v2.2 parameter negotiation in progress).
     pub(crate) xid_pending: bool,
+    /// Whether the far end has been shown to be at this link's
+    /// modulus, rather than only to have asked for it or answered a
+    /// request for it.
+    ///
+    /// A SABM(E) or a UA that outlives what asked for it can bring one
+    /// end up at a modulus the other is not at, and AX.25 gives a U
+    /// frame no identifier to tell a fresh one from a stale one
+    /// ([ax25_collision.tla](/docs/formal/ax25_collision.tla),
+    /// ukza-7fy.13).  What settles it is the first sequenced frame
+    /// that reads at this modulus, or the XID exchange where there is
+    /// one.  Until then an N(R) outside the window is not tolerated:
+    /// on a mod-128 link it is what a mod-8 peer's frame looks like.
+    pub(crate) modulus_confirmed: bool,
 }
 
 // In-state operations use `&mut self` rather than consume-and-produce because
@@ -631,6 +644,7 @@ impl Connected {
             reject_exception: false,
             retry_count: 0,
             xid_pending: false,
+            modulus_confirmed: false,
         };
         let windows = Windows::new(window_size, modulus);
         (conn, windows)
@@ -810,6 +824,12 @@ impl Connected {
         pid: super::Pid,
         data: Bytes,
     ) -> Result<Effects, Bytes> {
+        // A caller holds its data until the answer settles the window
+        // and the I field it may fill.  The station that answered a
+        // SABME holds nothing: its own defaults are what a v2.0 link
+        // would use, and its XID only asks whether the far end agrees
+        // about the modulus, so waiting would cost a round trip on
+        // every inbound link, and a T1 where the far end does no XID.
         if self.flow.tx_busy() || self.xid_pending {
             return Err(data);
         }
@@ -839,7 +859,7 @@ impl Connected {
 
         // Validate and advance V(A), drain acknowledged frames.
         if !nr.in_window(self.va(w), self.vs(w)) {
-            if ctx.params.tolerant_nr {
+            if ctx.params.tolerant_nr && self.modulus_confirmed {
                 return Effects::EMPTY;
             }
             return Effects {
@@ -847,6 +867,7 @@ impl Connected {
                 ..Effects::EMPTY
             };
         }
+        self.modulus_confirmed = true;
         self.acknowledge_up_to(w, nr);
 
         let out = self.on_s_kind(ctx, w, kind, nr);
@@ -961,8 +982,9 @@ impl Connected {
 
         // Process N(R): acknowledge our frames up to N(R).
         if nr.in_window(self.va(w), self.vs(w)) {
+            self.modulus_confirmed = true;
             self.acknowledge_up_to(w, nr);
-        } else if ctx.params.tolerant_nr {
+        } else if ctx.params.tolerant_nr && self.modulus_confirmed {
             // Silently ignore invalid N(R) — matches Direwolf/ubpq behavior.
         } else {
             return Effects {
@@ -1252,8 +1274,10 @@ impl Connected {
         if !self.xid_pending {
             return Effects::EMPTY;
         }
+        let confirms = self.xid_pending;
         self.xid_pending = false;
 
+        self.modulus_confirmed = true;
         let our_xid = super::xid::XidParams::from_params(&ctx.params);
         match super::xid::XidParams::parse(&frame.info) {
             Ok(peer_xid) => {
@@ -1266,10 +1290,12 @@ impl Connected {
             }
         }
         self.apply_negotiated_params(w, &ctx.params);
-        // XID exchange complete — connection is now fully established.
+        // The exchange is over.  The caller's link is up for the
+        // session now; the answerer's already was, and this only
+        // confirmed what its SABME settled.
         Effects {
             timers: Timers::One(TimerControl::Stop(TimerId::T1)),
-            indication: Some(Indication::ConnectConfirm),
+            indication: confirms.then_some(Indication::ConnectConfirm),
             ..Effects::EMPTY
         }
     }
@@ -1296,7 +1322,16 @@ impl Connected {
             },
             Err(_) => NegotiatedParams::defaults_at(modulus),
         };
-        self.apply_negotiated_params(w, &ctx.params);
+        // Applying them resizes the windows, which starts the sequence
+        // numbers over and drops what is outstanding.  That is right
+        // for a link coming up and wrong for one that is up: a peer
+        // asking while our own frames are unacknowledged would take
+        // them with it, and the acknowledgment would then arrive
+        // naming a frame we no longer own.  What a new frame is built
+        // from lives in ctx and takes effect either way.
+        if w.tx.outstanding() == 0 {
+            self.apply_negotiated_params(w, &ctx.params);
+        }
         let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
         answer.info = Bytes::from(super::xid::XidParams::from_params(&ctx.params).encode());
         Effects {
@@ -1313,10 +1348,11 @@ impl Connected {
         if !self.xid_pending {
             return false;
         }
+        let confirms = self.xid_pending;
         self.xid_pending = false;
         ctx.params = NegotiatedParams::defaults_at(ctx.params.modulus);
         self.apply_negotiated_params(w, &ctx.params);
-        true
+        confirms
     }
 
     /// FRMR received — peer doesn't understand our frame (e.g., XID).
@@ -1324,14 +1360,16 @@ impl Connected {
     /// the peer agreed to by taking SABME.
     pub fn on_frmr(&mut self, ctx: &mut LinkContext, w: &mut Windows) -> Effects {
         if self.xid_pending {
+            let confirms = self.xid_pending;
             self.xid_pending = false;
             // Peer doesn't support XID — defaults at the agreed modulus.
             ctx.params = NegotiatedParams::defaults_at(ctx.params.modulus);
             self.apply_negotiated_params(w, &ctx.params);
-            // Fallback complete — connection established with defaults.
+            // Fallback complete — the defaults apply at the modulus
+            // the peer agreed to, and the caller's link is up now.
             Effects {
                 timers: Timers::One(TimerControl::Stop(TimerId::T1)),
-                indication: Some(Indication::ConnectConfirm),
+                indication: confirms.then_some(Indication::ConnectConfirm),
                 ..Effects::EMPTY
             }
         } else {
@@ -1765,7 +1803,7 @@ impl AwaitingConnection {
     /// UA received — connection established.
     ///
     /// For v2.2 (Mod128): sends XID command to negotiate parameters and
-    /// sets `xid_pending`.  For v2.0 (Mod8): connection is fully established.
+    /// says an XID is owed.  For v2.0 (Mod8): fully established.
     pub fn on_ua(self, ctx: &mut LinkContext, _frame: &Frame) -> (Connected, Windows, Effects) {
         self.came_up(ctx, None)
     }
@@ -2647,6 +2685,16 @@ mod tests {
                 poll_final: PollFinal::Final(Final::Final),
             }
         );
+        assert!(
+            !state.modulus_confirmed,
+            "taking a SABME is not being shown the far end is still at it"
+        );
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Connect {
+                remote: ctx.remote_id
+            })
+        );
     }
 
     #[test]
@@ -3387,10 +3435,15 @@ mod tests {
     fn connected_receive_invalid_nr_tolerant() {
         // Default: tolerant_nr=true. Invalid N(R) is silently ignored,
         // frame is still inserted (matching Direwolf/ubpq behavior).
+        // Tolerance waits on the modulus being shown to be right, which
+        // the first frame that reads does, so one goes first.
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
+        let _ = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 0, b"first"));
+        let (_pid, _first) = w.rx.take_next().expect("the first frame");
+        assert!(conn.modulus_confirmed);
 
-        let effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 5, b"bad_nr"));
+        let effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(1, 5, b"bad_nr"));
 
         // Frame is in the window despite invalid N(R).
         let (_pid, data) = w.rx.take_next().expect("frame should be in window");
@@ -4026,9 +4079,16 @@ mod tests {
     #[test]
     fn connected_s_frame_invalid_nr_tolerant() {
         // S-frame with N(R) outside [V(A), V(S)] is silently ignored
-        // when tolerant_nr=true (the default).
+        // when tolerant_nr=true (the default), once the modulus has
+        // been shown to be right by a frame that reads at it.
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
+        let _ = conn.on_s_frame(
+            &ctx,
+            &mut w,
+            &inbound_s_frame(SupervisoryKind::Rr, 0, false),
+        );
+        assert!(conn.modulus_confirmed);
 
         // V(A)=0, V(S)=0.  N(R)=5 is outside [0, 0].
         let effects = conn.on_s_frame(
@@ -4062,6 +4122,64 @@ mod tests {
             Some(Indication::Error { code: ErrorCode::J })
         );
         assert_eq!(conn.va(&w).value(), 0);
+    }
+
+    fn connected_mod128() -> (Connected, LinkContext, Windows) {
+        let ctx = LinkContext::new(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            NegotiatedParams::defaults_at(Modulus::Mod128),
+            std::num::NonZeroU32::new(1200).unwrap(),
+        );
+        let (conn, w) =
+            Connected::initial(Modulus::Mod128, RejectMode::Rej, ctx.params.window_size);
+        (conn, ctx, w)
+    }
+
+    fn inbound_i_frame_mod128(ns: u8, nr: u8) -> Frame {
+        Frame {
+            dst: WireId::new(station::Id::try_from("NJ7P").unwrap(), true),
+            src: WireId::new(station::Id::try_from("N7LEM").unwrap(), false),
+            digipeaters: vec![],
+            control: ControlField::I {
+                ns: Seq::new(ns, Modulus::Mod128).unwrap(),
+                nr: Seq::new(nr, Modulus::Mod128).unwrap(),
+                poll: Poll::NoPoll,
+            },
+            pid: Some(super::super::Pid::NoLayer3),
+            info: Bytes::from_static(b"x"),
+        }
+    }
+
+    /// A mod-128 link that comes up beside a mod-8 peer is what
+    /// ukza-7fy.13 leaves standing, and the peer's first I-frame is
+    /// where it shows: its PID lands where a mod-128 N(R) is read, so
+    /// the N(R) is far outside the window.  Tolerated, the two limp on
+    /// misreading each other; until the modulus is shown to be right,
+    /// it is not tolerated.
+    #[test]
+    fn an_impossible_nr_is_not_tolerated_until_the_modulus_is_shown_to_be_right() {
+        let (mut conn, mut ctx, mut w) = connected_mod128();
+        assert!(!conn.modulus_confirmed, "a UA is not proof");
+        assert!(ctx.params.tolerant_nr, "and tolerance is the default");
+
+        // What a mod-8 peer's I-frame reads as here: N(R) 120, from a
+        // PID of 0xF0 where the second control octet should be.
+        let out_of_window = inbound_i_frame_mod128(0, 120);
+        let effects = conn.on_i_frame(&ctx, &mut w, &out_of_window);
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Error { code: ErrorCode::J }),
+            "the disagreement is reported, not swallowed"
+        );
+
+        // A frame that reads here settles it, and after that an odd
+        // N(R) is tolerated again, as LinBPQ needs.
+        let good = inbound_i_frame_mod128(0, 0);
+        let _ = conn.on_i_frame(&ctx, &mut w, &good);
+        assert!(conn.modulus_confirmed);
+        let effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame_mod128(1, 120));
+        assert_eq!(effects.indication, None, "tolerated now");
     }
 
     #[test]
