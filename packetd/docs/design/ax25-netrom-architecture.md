@@ -99,6 +99,19 @@ The session interface's proto is not here: it is the `usession` crate,
 shared with usrv, and usrv's `docs/design/session-interface.md`
 governs it.
 
+**What a model is for.**  The models in `docs/formal` are checked
+against the specification, not against the code.  Where a model and
+the code disagree, the specification says which one is wrong, and it
+is usually the code: a model changed to agree with the code asserts
+nothing and hides what it was written to catch.  Reading
+`ax25_collision.tla` this way is what found that an unexpected UA on a
+live link went unreported where both editions call it error C
+(ukza-skc).  Where the code departs from the specification on purpose,
+the model says so in the same breath, names what decided it, and keeps
+checking the rest: the request we answer being the link rather than
+staying outstanding is one such departure, and `ax25_collision.tla`
+holds the evidence that decided it.
+
 ### Crate Boundaries
 
 **`protocol`** — pure library, no async, no I/O, no network dependencies.
