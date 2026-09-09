@@ -223,6 +223,11 @@ pub(crate) struct Ax25Params {
     pub(crate) t3: Duration,
     /// N2: maximum retransmission count.
     pub(crate) n2: u8,
+    /// How many times an unanswered XID command goes again before the
+    /// station is taken for v2.0 and the connection made with SABM.
+    /// Section 6.3.2 gives the negotiation no retry count of its own;
+    /// this is what a station that answers none costs.  Default 1.
+    pub(crate) xid_retries: u8,
     /// Maximum frame information-field size in octets.
     pub(crate) max_frame_size: u16,
     /// Maximum outstanding I-frames (k).
@@ -239,6 +244,7 @@ impl Default for Ax25Params {
             t2: Duration::from_millis(1000),
             t3: Duration::from_secs(30),
             n2: 10,
+            xid_retries: 1,
             max_frame_size: 256,
             window_size: 7,
             kill_timeout_secs: 600,
@@ -1078,6 +1084,9 @@ fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params,
     }
     if let Some(v) = opt_int(doc, "n2") {
         params.n2 = to_u8(v, parent, "n2")?;
+    }
+    if let Some(v) = opt_int(doc, "xid-retries") {
+        params.xid_retries = to_u8(v, parent, "xid-retries")?;
     }
     if let Some(v) = opt_int(doc, "max-frame-size") {
         params.max_frame_size = to_u16(v, parent, "max-frame-size")?;

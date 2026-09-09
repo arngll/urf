@@ -369,7 +369,16 @@ pub struct NegotiatedParams {
 
 impl NegotiatedParams {
     /// Default SABME retry limit before falling back to SABM.
-    pub(crate) const DEFAULT_XID_MAX_RETRIES: u8 = 3;
+    /// How many times an unanswered XID goes again.
+    ///
+    /// One, not the three a SABM(E) fallback used to take.  Section
+    /// 6.3.2 gives the negotiation no retry count, and what asking
+    /// costs falls on the station that answers none -- LinBPQ ignores an
+    /// XID for a station it already holds a link with, which is every
+    /// node it exchanges NET/ROM with (ukza-7fy.23).  A lost XID costs
+    /// the capability, not the call: the connection is still made, at
+    /// modulo 8.
+    pub const DEFAULT_XID_MAX_RETRIES: u8 = 1;
 
     /// The most information one frame may hold under these
     /// parameters, which is what a UI frame on the port keeps to as
@@ -437,6 +446,7 @@ impl NegotiatedParams {
         resp_delay: Duration,
         idle_timeout: Duration,
         max_retries: u8,
+        xid_max_retries: u8,
     ) -> Self {
         Self {
             modulus: Modulus::Mod8,
@@ -446,7 +456,7 @@ impl NegotiatedParams {
             resp_delay,
             idle_timeout,
             max_retries,
-            xid_max_retries: Self::DEFAULT_XID_MAX_RETRIES,
+            xid_max_retries,
             reject_mode: RejectMode::Rej,
             tolerant_nr: true,
             compression: false,
@@ -4933,6 +4943,7 @@ mod tests {
             Duration::from_millis(500),
             Duration::from_secs(180),
             10,
+            NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
         );
         proposed.modulus = Modulus::Mod128;
         let mut xid = Frame::command_u(

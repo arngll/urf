@@ -52,7 +52,7 @@ CONSTANTS
     MaxEvents           \* Bound on total events (for a finite model)
 
 ASSUME MaxRetries >= 1
-ASSUME XidMaxRetries >= 1
+ASSUME XidMaxRetries >= 0
 ASSUME MaxEvents >= 1
 
 Versions == {"Auto", "V20", "V20Plus", "V22"}

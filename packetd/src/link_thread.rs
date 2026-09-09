@@ -1461,6 +1461,7 @@ mod tests {
                 Duration::from_millis(500),
                 Duration::from_secs(180),
                 10,
+                NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             ),
             NonZeroU32::new(1200).unwrap(),
             Duration::from_secs(600),
@@ -1479,6 +1480,7 @@ mod tests {
                 Duration::from_millis(500),
                 Duration::from_secs(180),
                 10,
+                NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             ),
             baud_rate: NonZeroU32::new(1200).unwrap(),
             kill_timeout: Duration::from_secs(600),
@@ -2543,6 +2545,7 @@ mod tests {
             Duration::from_millis(500),
             Duration::from_secs(180),
             10,
+            NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
         )
         .with_compression(compression);
         params

@@ -1724,6 +1724,7 @@ mod tests {
                 Duration::from_millis(500),
                 Duration::from_secs(180),
                 10,
+                NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             ),
             std::num::NonZeroU32::new(1200).unwrap(),
             Duration::from_secs(600),

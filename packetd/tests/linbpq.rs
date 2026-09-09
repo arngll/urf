@@ -188,6 +188,95 @@ fn a_call_from_ukza_reaches_linbpqs_node_and_its_answer_comes_back() {
     );
 }
 
+/// A second call to LinBPQ lands, and asking costs a bounded number of
+/// XIDs however it answers.
+///
+/// Which way it answers depends on whether it holds a link for the
+/// caller: XID is handled only in its `L2FORUS`, the path for a frame
+/// with no session, so an XID for a station it already has a link with
+/// is dropped in silence, where a station it has none for draws FRMR.
+/// A call that hangs up cleanly leaves it none, so this sees the FRMR;
+/// a node it exchanges NET/ROM with always has one, and there the XIDs
+/// go unanswered and the SABM that follows resets the link.  What bounds
+/// the cost either way is xid-retries, which is why its default is one
+/// and not three (ukza-7fy.23).
+#[test]
+fn a_second_call_to_linbpq_lands_and_asks_at_most_twice() {
+    let Some(bin) = linbpq_bin() else { return };
+    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-1", None);
+
+    let ask = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_call"))
+            .args([
+                "G8BPQ-1",
+                "--from",
+                "N7LEM",
+                "--protocol",
+                "ax25",
+                "--port",
+                "1",
+                "--sessions",
+                &pair.sessions,
+                "--send",
+                "PORTS",
+                "--seconds",
+                "30",
+            ])
+            .output()
+            .expect("run call");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+
+    let first = ask();
+    assert!(
+        first.contains("AXIP"),
+        "the first call did not reach LinBPQ's node: {first}
+linbpq:
+{}
+ukza:
+{}",
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("ukza.log"))
+    );
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut frames = runtime.block_on(watch(&pair.sessions));
+    let second = ask();
+    assert!(
+        second.contains("AXIP"),
+        "the second call did not reach LinBPQ's node: {second}
+linbpq:
+{}
+ukza:
+{}",
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("ukza.log"))
+    );
+
+    let mut seen = std::vec::Vec::new();
+    runtime.block_on(async {
+        while let Ok(Some(frame)) =
+            tokio::time::timeout(Duration::from_secs(2), frames.recv()).await
+        {
+            seen.push(frame);
+        }
+    });
+    let u = unnumbered(&seen);
+    let xids = u
+        .iter()
+        .filter(|(kind, _)| *kind == protocol::ax25::UnnumberedKind::Xid)
+        .count();
+    assert!(
+        xids > 0 && xids <= 2,
+        "the XID is asked once and retried once, and no more: {u:?}"
+    );
+    assert!(
+        u.iter()
+            .any(|(kind, _)| *kind == protocol::ax25::UnnumberedKind::Sabm),
+        "and the SABM that follows is what makes the link: {u:?}"
+    );
+}
+
 #[test]
 fn linbpq_frmrs_our_xid_and_the_call_is_made_with_sabm() {
     // LinBPQ 6.0.25.39 answers an XID command with FRMR, reporting the

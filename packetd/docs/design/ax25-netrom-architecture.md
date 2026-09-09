@@ -488,10 +488,19 @@ type says which of the two is out.
    has no XID in it at all.  Section 6.3.2's default set stands, modulo
    8 among it, and the connection is made with SABM.  LinBPQ says it
    with FRMR; Linux `net/ax25` says it with DM.
-5. The XID unanswered `xid_max_retries` times (default 3) → silence is
-   not refusal, so under `auto` the connection is made with SABM, the
-   least a station can be asked for.  Under `v22` the operator said this
-   station negotiates, so failing to is a failed call.
+5. The XID unanswered `xid_max_retries` times (default 1, `xid-retries`
+   in the port's `ax25` block) → silence is not refusal, so under `auto`
+   the connection is made with SABM, the least a station can be asked
+   for.  Under `v22` the operator said this station negotiates, so
+   failing to is a failed call.  One retry, not the three the SABM(E)
+   fallback used to take: section 6.3.2 gives the negotiation no retry
+   count, and what asking costs falls on the station that answers none.
+   LinBPQ ignores an XID for a station it already holds a link with --
+   which is every node it exchanges NET/ROM with, and any station called
+   twice inside its `IDLETIME` -- so two T1 expiries is what that peer
+   costs, measured at twenty-four seconds before this (ukza-7fy.23).  A
+   lost XID costs the capability, not the call: the link is still made,
+   at modulo 8.
 6. DM or FRMR to the SABM(E) → the peer refuses the *call*.  Nothing
    falls back: either the negotiation said this station takes what was
    asked for, or the operator said so with `v20+` and was wrong.  Asking
