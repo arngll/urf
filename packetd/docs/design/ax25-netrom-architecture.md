@@ -544,14 +544,24 @@ recovery too, `Connected::on_peer_dm`, the SDL's error E).
 Both ends calling at once: the peer's SABM(E) while ours is out is
 answered with UA at the modulus we asked for, and that request is
 the link.  Ours is abandoned rather than retransmitted
-(`AwaitingConnection::on_peer_sabm` returning `Adopted`), and a
+(`SabmeSent::on_peer_sabme`, `SabmSent::on_peer_sabm`), and a
 v2.2 link negotiates from there exactly as it would have on the
 peer's UA, XID and all.  At another modulus the two asked each other
 for different things, and 6.3.6.2 leaves no choice: both ends enter
 the disconnected state and send DM, so ours goes with it
-(`AwaitingConnection::on_peer_sabm` returning `Refused`, whose next
+(`SabmeSent::on_peer_sabm` and `SabmSent::on_peer_sabme`, whose next
 state is `Disconnected`).  The session hears the disconnect and may
 call again.
+
+Which request is out is the state's type rather than a field in it.
+`SabmSent` and `SabmeSent` are separate, so a UA answering a SABM
+cannot be read as agreement to modulo 128, the two sentences of
+6.3.6.2 are two arms of a match rather than a comparison of moduli,
+and the fallback is a transition someone has to write on purpose --
+`SabmeSent::on_dm` and `SabmeSentT1Result::FellBack` are the only two
+places it can happen.  Before this the two were one struct with a
+mutable `modulus` field, and rewriting that field in place is what
+put two candidate moduli in one session.
 
 Taking the peer's request departs from the SDL's state 2, which
 keeps our own request outstanding, so the three candidate

@@ -11,17 +11,18 @@ use std::fmt;
 use bytes::Bytes;
 
 use super::state::{
-    AwaitingConnection, AwaitingConnectionDmResult, AwaitingConnectionSabmResult,
-    AwaitingConnectionT1Result, AwaitingRelease, AwaitingReleaseT1Result, Connected, Disconnected,
-    Effects, ErrorCode, Indication, LinkContext, TimerControl, TimerId, TimerRecovery,
-    TimerRecoveryT1Result, Timers, Windows,
+    AwaitingRelease, AwaitingReleaseT1Result, ConnectRequestResult, Connected, Disconnected,
+    Effects, ErrorCode, Indication, LinkContext, SabmSent, SabmSentT1Result, SabmeSent,
+    SabmeSentT1Result, TimerControl, TimerId, TimerRecovery, TimerRecoveryT1Result, Timers,
+    Windows,
 };
-use super::{CommandResponse, ControlField, Frame, Modulus, SupervisoryKind, UnnumberedKind};
+use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
 
 /// Runtime state of an AX.25 data link.
 pub enum Link {
     Disconnected(Disconnected),
-    AwaitingConnection(AwaitingConnection),
+    SabmSent(SabmSent),
+    SabmeSent(SabmeSent),
     AwaitingRelease(AwaitingRelease),
     Connected(Connected),
     TimerRecovery(TimerRecovery),
@@ -49,7 +50,8 @@ impl fmt::Display for Link {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Disconnected(_) => f.write_str("Disconnected"),
-            Self::AwaitingConnection(_) => f.write_str("AwaitingConnection"),
+            Self::SabmSent(_) => f.write_str("SabmSent"),
+            Self::SabmeSent(_) => f.write_str("SabmeSent"),
             Self::AwaitingRelease(_) => f.write_str("AwaitingRelease"),
             Self::Connected(_) => f.write_str("Connected"),
             Self::TimerRecovery(_) => f.write_str("TimerRecovery"),
@@ -105,10 +107,10 @@ impl Link {
     pub fn handle(self, ctx: &mut LinkContext, event: Event, w: &mut Windows) -> (Link, Effects) {
         match (self, event) {
             // --- Disconnected ---
-            (Link::Disconnected(s), Event::ConnectRequest) => {
-                let (next, out) = s.on_connect_request(ctx);
-                (Link::AwaitingConnection(next), out)
-            }
+            (Link::Disconnected(s), Event::ConnectRequest) => match s.on_connect_request(ctx) {
+                ConnectRequestResult::Sabm(next, out) => (Link::SabmSent(next), out),
+                ConnectRequestResult::Sabme(next, out) => (Link::SabmeSent(next), out),
+            },
             (Link::Disconnected(s), Event::FrameReceived(frame)) => match frame.control {
                 ControlField::U {
                     kind: UnnumberedKind::Sabm,
@@ -162,8 +164,8 @@ impl Link {
                 _ => (Link::Disconnected(s), Effects::EMPTY),
             },
 
-            // --- AwaitingConnection ---
-            (Link::AwaitingConnection(s), Event::FrameReceived(frame)) => match frame.control {
+            // --- SabmSent (state 1) ---
+            (Link::SabmSent(s), Event::FrameReceived(frame)) => match frame.control {
                 ControlField::U {
                     kind: UnnumberedKind::Ua,
                     ..
@@ -172,59 +174,92 @@ impl Link {
                     *w = new_w;
                     (Link::Connected(next), out)
                 }
-                // Both called at once: at our modulus the request we
-                // answer is the link; at another, section 6.3.6.2 has
-                // both ends refuse with DM and start over.
+                // Both called at once, and asked for the same thing:
+                // the request we answer is the link (6.3.6.2).
                 ControlField::U {
-                    kind: kind @ (UnnumberedKind::Sabm | UnnumberedKind::Sabme),
+                    kind: UnnumberedKind::Sabm,
                     ..
                 } => {
-                    let asked = if kind == UnnumberedKind::Sabme {
-                        Modulus::Mod128
-                    } else {
-                        Modulus::Mod8
-                    };
-                    match s.on_peer_sabm(ctx, &frame, asked) {
-                        AwaitingConnectionSabmResult::Refused(next, out) => {
-                            (Link::Disconnected(next), out)
-                        }
-                        AwaitingConnectionSabmResult::Adopted(next, new_w, out) => {
-                            *w = new_w;
-                            (Link::Connected(next), out)
-                        }
-                    }
+                    let (next, new_w, out) = s.on_peer_sabm(ctx, &frame);
+                    *w = new_w;
+                    (Link::Connected(next), out)
+                }
+                // Different things: both ends start over (6.3.6.2).
+                ControlField::U {
+                    kind: UnnumberedKind::Sabme,
+                    ..
+                } => {
+                    let (next, out) = s.on_peer_sabme(ctx, &frame);
+                    (Link::Disconnected(next), out)
                 }
                 ControlField::U {
                     kind: UnnumberedKind::Dm,
                     ..
-                } => match s.on_dm(ctx, &frame) {
-                    AwaitingConnectionDmResult::Fallback(next, out) => {
-                        (Link::AwaitingConnection(next), out)
-                    }
-                    AwaitingConnectionDmResult::Disconnected(next, out) => {
-                        (Link::Disconnected(next), out)
-                    }
-                },
+                } => {
+                    let (next, out) = s.on_dm(ctx, &frame);
+                    (Link::Disconnected(next), out)
+                }
                 // A peer refusing what it cannot read: the same answer
                 // as DM, from an implementation that says it that way.
                 ControlField::U {
                     kind: UnnumberedKind::Frmr,
                     ..
-                } => match s.on_frmr(ctx, &frame) {
-                    AwaitingConnectionDmResult::Fallback(next, out) => {
-                        (Link::AwaitingConnection(next), out)
-                    }
-                    AwaitingConnectionDmResult::Disconnected(next, out) => {
-                        (Link::Disconnected(next), out)
-                    }
-                },
-                _ => (Link::AwaitingConnection(s), Effects::EMPTY),
-            },
-            (Link::AwaitingConnection(s), Event::T1Expired) => match s.on_t1_expired(ctx) {
-                AwaitingConnectionT1Result::Retry(next, out) => {
-                    (Link::AwaitingConnection(next), out)
+                } => {
+                    let (next, out) = s.on_frmr(ctx, &frame);
+                    (Link::Disconnected(next), out)
                 }
-                AwaitingConnectionT1Result::GiveUp(next, out) => (Link::Disconnected(next), out),
+                _ => (Link::SabmSent(s), Effects::EMPTY),
+            },
+            (Link::SabmSent(s), Event::T1Expired) => match s.on_t1_expired(ctx) {
+                SabmSentT1Result::Retry(next, out) => (Link::SabmSent(next), out),
+                SabmSentT1Result::GiveUp(next, out) => (Link::Disconnected(next), out),
+            },
+
+            // --- SabmeSent (state 5) ---
+            (Link::SabmeSent(s), Event::FrameReceived(frame)) => match frame.control {
+                ControlField::U {
+                    kind: UnnumberedKind::Ua,
+                    ..
+                } => {
+                    let (next, new_w, out) = s.on_ua(ctx, &frame);
+                    *w = new_w;
+                    (Link::Connected(next), out)
+                }
+                ControlField::U {
+                    kind: UnnumberedKind::Sabme,
+                    ..
+                } => {
+                    let (next, new_w, out) = s.on_peer_sabme(ctx, &frame);
+                    *w = new_w;
+                    (Link::Connected(next), out)
+                }
+                ControlField::U {
+                    kind: UnnumberedKind::Sabm,
+                    ..
+                } => {
+                    let (next, out) = s.on_peer_sabm(ctx, &frame);
+                    (Link::Disconnected(next), out)
+                }
+                ControlField::U {
+                    kind: UnnumberedKind::Dm,
+                    ..
+                } => {
+                    let (next, out) = s.on_dm(ctx, &frame);
+                    (Link::SabmSent(next), out)
+                }
+                ControlField::U {
+                    kind: UnnumberedKind::Frmr,
+                    ..
+                } => {
+                    let (next, out) = s.on_frmr(ctx, &frame);
+                    (Link::SabmSent(next), out)
+                }
+                _ => (Link::SabmeSent(s), Effects::EMPTY),
+            },
+            (Link::SabmeSent(s), Event::T1Expired) => match s.on_t1_expired(ctx) {
+                SabmeSentT1Result::Retry(next, out) => (Link::SabmeSent(next), out),
+                SabmeSentT1Result::FellBack(next, out) => (Link::SabmSent(next), out),
+                SabmeSentT1Result::GiveUp(next, out) => (Link::Disconnected(next), out),
             },
 
             // --- AwaitingRelease ---
@@ -635,9 +670,9 @@ mod tests {
         // 1. Start disconnected.
         let link = Link::Disconnected(Disconnected);
 
-        // 2. Connect request → AwaitingConnection, SABME sent.
+        // 2. Connect request → SabmeSent.
         let (link, effects) = link.handle(&mut ctx, Event::ConnectRequest, &mut w);
-        assert!(matches!(link, Link::AwaitingConnection(_)));
+        assert!(matches!(link, Link::SabmeSent(_)));
         let Transmit::Send(ref frame) = effects.transmit else {
             panic!("expected Send");
         };
@@ -746,7 +781,7 @@ mod tests {
             Final::Final,
         );
         let (link, _) = link.handle(ctx, Event::FrameReceived(dm), &mut w);
-        // Now in AwaitingConnection(Mod8). UA → Connected with v2.0 params.
+        // Now in SabmSent.  UA → Connected with v2.0 params.
         let (link, effects) = link.handle(ctx, Event::FrameReceived(ua_response()), &mut w);
         assert!(matches!(link, Link::Connected(_)));
         // v2.0: ConnectConfirm emitted immediately (no XID).
@@ -754,23 +789,23 @@ mod tests {
         (link, w)
     }
 
-    // --- AwaitingConnection: T1 expired → retry ---
+    // --- SabmeSent: T1 expired → retry ---
 
     #[test]
-    fn awaiting_connection_t1_expired_retry() {
+    fn a_t1_with_the_sabme_out_asks_again() {
         let mut ctx = test_ctx();
         let mut w = stub_windows();
         let link = Link::Disconnected(Disconnected);
         let (link, _) = link.handle(&mut ctx, Event::ConnectRequest, &mut w);
-        assert!(matches!(link, Link::AwaitingConnection(_)));
+        assert!(matches!(link, Link::SabmeSent(_)));
 
-        // T1 expired with retries remaining → stays in AwaitingConnection.
+        // T1 expired with retries remaining → the SABME again.
         let (link, effects) = link.handle(&mut ctx, Event::T1Expired, &mut w);
-        assert!(matches!(link, Link::AwaitingConnection(_)));
+        assert!(matches!(link, Link::SabmeSent(_)));
         let Transmit::Send(ref frame) = effects.transmit else {
             panic!("expected Send");
         };
-        // Retransmits SABME (or SABM after fallback).
+        // Retransmits the SABME.
         assert!(matches!(
             frame.control,
             ControlField::U {
@@ -1105,14 +1140,14 @@ mod tests {
     }
 
     #[test]
-    fn unhandled_frame_in_awaiting_connection_is_noop() {
+    fn unhandled_frame_while_a_sabme_is_out_is_noop() {
         let mut ctx = test_ctx();
         let mut w = stub_windows();
         let link = Link::Disconnected(Disconnected);
         let (link, _) = link.handle(&mut ctx, Event::ConnectRequest, &mut w);
-        assert!(matches!(link, Link::AwaitingConnection(_)));
+        assert!(matches!(link, Link::SabmeSent(_)));
 
-        // An I-frame in AwaitingConnection → catch-all no-op.
+        // An I-frame with no link → catch-all no-op.
         let i_frame = Frame::command_i(
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
@@ -1123,7 +1158,7 @@ mod tests {
             b"stray",
         );
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame), &mut w);
-        assert!(matches!(link, Link::AwaitingConnection(_)));
+        assert!(matches!(link, Link::SabmeSent(_)));
         assert_eq!(effects, Effects::EMPTY);
     }
 
@@ -1583,18 +1618,18 @@ mod tests {
         );
     }
 
-    // --- Arm 4: AwaitingConnection + DM → Disconnected path (Mod8 rejection) ---
+    // --- Arm 4: a DM to the SABME falls back, and a DM to the SABM refuses ---
 
     #[test]
     fn awaiting_connection_dm_mod8_disconnects() {
         let mut ctx = test_ctx();
         let mut w = stub_windows();
         let link = Link::Disconnected(Disconnected);
-        // ConnectRequest → SABME sent (Mod128).
+        // ConnectRequest → the SABME.
         let (link, _) = link.handle(&mut ctx, Event::ConnectRequest, &mut w);
-        // DM → falls back to SABM (Mod8), stays AwaitingConnection.
+        // DM → falls back to the SABM.
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()), &mut w);
-        assert!(matches!(link, Link::AwaitingConnection(_)));
+        assert!(matches!(link, Link::SabmSent(_)));
         // SABM fallback command sent.
         let Transmit::Send(ref frame) = effects.transmit else {
             panic!("expected Send");
@@ -1618,7 +1653,7 @@ mod tests {
         );
     }
 
-    // --- Arm 5: AwaitingConnection + T1 → GiveUp path ---
+    // --- Arm 5: T1 to the retry limit → GiveUp ---
 
     #[test]
     fn awaiting_connection_t1_expired_gives_up_after_max_retries() {
@@ -1626,24 +1661,24 @@ mod tests {
         let mut w = stub_windows();
         let link = Link::Disconnected(Disconnected);
         let (mut link, _) = link.handle(&mut ctx, Event::ConnectRequest, &mut w);
-        assert!(matches!(link, Link::AwaitingConnection(_)));
+        assert!(matches!(link, Link::SabmeSent(_)));
 
-        // Phase 1: SABME retries until sabme_max_retries triggers fallback.
+        // Phase 1: SABME retries until sabme_max_retries falls back.
         let sabme_retries = ctx.params.sabme_max_retries;
         for _ in 0..sabme_retries {
             let (next, _) = link.handle(&mut ctx, Event::T1Expired, &mut w);
-            assert!(matches!(next, Link::AwaitingConnection(_)));
+            assert!(matches!(next, Link::SabmeSent(_)));
             link = next;
         }
-        // Fallback: next T1 expiry switches to Mod8/SABM, resets retry_count.
+        // The fallback: the next expiry asks with SABM instead.
         let (next, _) = link.handle(&mut ctx, Event::T1Expired, &mut w);
-        assert!(matches!(next, Link::AwaitingConnection(_)));
+        assert!(matches!(next, Link::SabmSent(_)));
         link = next;
 
         // Phase 2: SABM retries until max_retries.
         for _ in 0..ctx.params.max_retries {
             let (next, _) = link.handle(&mut ctx, Event::T1Expired, &mut w);
-            assert!(matches!(next, Link::AwaitingConnection(_)));
+            assert!(matches!(next, Link::SabmSent(_)));
             link = next;
         }
 

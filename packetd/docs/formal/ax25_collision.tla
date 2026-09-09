@@ -8,9 +8,11 @@
 \* the model instead of argued.
 \*
 \* Matches protocol/src/ax25/state.rs and link.rs: on_connect_request,
-\* on_peer_sabm, on_ua, on_dm, on_t1_expired (AwaitingConnection),
-\* on_sabm / on_sabme (Disconnected), on_sabm_while_connected,
-\* Connected::on_peer_dm.  Both stations are Auto, which is what two
+\* and on_peer_sabm, on_peer_sabme, on_ua, on_dm, on_t1_expired on
+\* SabmSent and SabmeSent; on_sabm / on_sabme (Disconnected),
+\* on_sabm_while_connected, Connected::on_peer_dm.  The code says with
+\* two types what this says with the state AwaitingConnection and the
+\* variable attempt: which request is out.  Both stations are Auto, which is what two
 \* ukza are, so SABME goes first and SABM follows a fallback.  XID is
 \* ax25_negotiation's subject and is left to it: what matters here is
 \* that a reset happens, not what it destroys.

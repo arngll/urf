@@ -475,13 +475,23 @@ pub struct PendingIframe {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Disconnected;
 
-/// States 1/5: SABM or SABME sent, awaiting UA or DM.
+/// State 1: SABM sent, awaiting UA or DM.
 ///
-/// State 1 = Mod8 (SABM sent), state 5 = Mod128 (SABME sent).
+/// A link that comes up from here runs modulo 8.  There is no field
+/// saying so: the type is what says it, and a UA answering a SABM
+/// cannot be read as agreement to anything else.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AwaitingConnection {
-    /// Modulus attempted: Mod128 for SABME, Mod8 for SABM fallback.
-    pub(crate) modulus: Modulus,
+pub struct SabmSent {
+    /// Connection attempts so far.
+    pub(crate) retry_count: u8,
+}
+
+/// State 5: SABME sent, awaiting UA or DM.
+///
+/// A link that comes up from here runs modulo 128, by 4.3.3.2: the UA
+/// to a SABME is acceptance of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SabmeSent {
     /// Connection attempts so far.
     pub(crate) retry_count: u8,
 }
@@ -1659,24 +1669,22 @@ impl Disconnected {
     /// - `Auto`: send SABME P=1 (try v2.2 first).
     /// - `V20`: send SABM P=1 directly (skip SABME).
     /// - `V20Plus`: send SABME P=1 (XID skipped later in on_ua).
-    pub fn on_connect_request(self, ctx: &mut LinkContext) -> (AwaitingConnection, Effects) {
-        let (kind, modulus) = match ctx.version {
-            Version::V20 => (UnnumberedKind::Sabm, Modulus::Mod8),
-            Version::Auto | Version::V20Plus | Version::V22 => {
-                (UnnumberedKind::Sabme, Modulus::Mod128)
-            }
+    pub fn on_connect_request(self, ctx: &mut LinkContext) -> ConnectRequestResult {
+        let kind = match ctx.version {
+            Version::V20 => UnnumberedKind::Sabm,
+            Version::Auto | Version::V20Plus | Version::V22 => UnnumberedKind::Sabme,
         };
-        let frame = command_u(ctx, kind);
         let effects = Effects {
-            transmit: Transmit::Send(frame),
+            transmit: Transmit::Send(command_u(ctx, kind)),
             timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
             ..Effects::EMPTY
         };
-        let next = AwaitingConnection {
-            modulus,
-            retry_count: 0,
-        };
-        (next, effects)
+        match kind {
+            UnnumberedKind::Sabm => {
+                ConnectRequestResult::Sabm(SabmSent { retry_count: 0 }, effects)
+            }
+            _ => ConnectRequestResult::Sabme(SabmeSent { retry_count: 0 }, effects),
+        }
     }
 
     /// Peer sends SABM — accept v2.0 connection.
@@ -1692,7 +1700,7 @@ impl Disconnected {
     /// Peer sends SABME but this link does not do v2.2 — respond DM.
     ///
     /// DM is how a station says it cannot take the connection as
-    /// offered, and the caller's [`AwaitingConnection::on_dm`] falls
+    /// offered, and the caller's [`SabmeSent::on_dm`] falls
     /// back to SABM for it.  Accepting a SABME and then failing to
     /// speak mod-128 would be worse than refusing it: the peer would
     /// believe it had a v2.2 link.
@@ -1766,6 +1774,18 @@ impl Disconnected {
     }
 }
 
+/// What a connect request put on the air.
+///
+/// Which of the two it is decides what a UA back from the peer means,
+/// so the caller holds one or the other and never a modulus it could
+/// mistake.
+pub enum ConnectRequestResult {
+    /// SABM sent: a v2.0 link, at modulo 8.
+    Sabm(SabmSent, Effects),
+    /// SABME sent: a v2.2 link, at modulo 128 if the peer takes it.
+    Sabme(SabmeSent, Effects),
+}
+
 /// Accept an incoming connection (shared by on_sabm and on_sabme).
 fn accept_connection(
     ctx: &mut LinkContext,
@@ -1789,233 +1809,259 @@ fn accept_connection(
 }
 
 // ---------------------------------------------------------------------------
-// AwaitingConnection transitions (spec Appendix C4, states 1/5)
+// SabmSent and SabmeSent transitions (spec Appendix C4, states 1 and 5)
 // ---------------------------------------------------------------------------
 
-impl AwaitingConnection {
-    /// The peer's SABM(E) while ours is out: both called at once.  At
-    /// the modulus we asked for it is taken with UA, and the peer's UA
-    /// to ours completes the link at that modulus for both; at another
-    /// it is refused with DM, so the peer falls back or gives up and
-    /// its next request is answered from Disconnected.  Ours stays out.
+/// The link is up at `modulus`: the windows and, on a v2.2 link that
+/// does XID, the XID command whose answer settles the parameters.
+/// `answer` goes out ahead of it, for a link that came up by the
+/// peer's request rather than its UA.
+fn came_up(
+    ctx: &mut LinkContext,
+    modulus: Modulus,
+    answer: Option<Frame>,
+) -> (Connected, Windows, Effects) {
+    let reject_mode = match modulus {
+        Modulus::Mod128 => ctx.params.reject_mode,
+        Modulus::Mod8 => RejectMode::Rej,
+    };
+    ctx.params.modulus = modulus;
+    let (mut connected, mut windows) =
+        Connected::initial(modulus, reject_mode, ctx.params.window_size);
+    let answering = answer.is_some();
+    if let Some(answer) = answer {
+        windows.tx.push(answer);
+    }
+    let transmit = if answering {
+        Transmit::Ready
+    } else {
+        Transmit::None
+    };
+
+    let skip_xid = ctx.version == Version::V20Plus;
+    if modulus == Modulus::Mod128 && !skip_xid {
+        // v2.2: send XID command to negotiate parameters.
+        // ConnectConfirm is deferred until on_xid_response completes.
+        let xid_info = super::xid::XidParams::from_params(&ctx.params).encode();
+        let mut xid_frame =
+            Frame::command_u(ctx.remote_id, ctx.local_id, UnnumberedKind::Xid, Poll::Poll);
+        xid_frame.info = Bytes::from(xid_info);
+        connected.xid_pending = true;
+        let transmit = if answering {
+            windows.tx.push(xid_frame);
+            Transmit::Ready
+        } else {
+            Transmit::Send(xid_frame)
+        };
+        let effects = Effects {
+            transmit,
+            timers: Timers::Two(
+                TimerControl::Stop(TimerId::T1),
+                TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
+            ),
+            ..Effects::EMPTY
+        };
+        (connected, windows, effects)
+    } else {
+        // v2.0, or a station that answers no XID: fully established.
+        let effects = Effects {
+            transmit,
+            timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+            indication: Some(Indication::ConnectConfirm),
+        };
+        (connected, windows, effects)
+    }
+}
+
+/// Both ends called at once and asked each other for different things.
+///
+/// Section 6.3.6.2: "If sent and received SABM(E) or DISC commands are
+/// different, both TNCs enter the disconnected state and transmit a DM
+/// frame at the earliest opportunity."  Our own request goes with it:
+/// two stations that asked each other for different things have
+/// nothing to agree on yet, and starting over is what the
+/// specification has them do.  Checked in
+/// [ax25_collision.tla](/docs/formal/ax25_collision.tla).
+fn collided_differently(ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+    let effects = Effects {
+        transmit: Transmit::Send(response_u_echoing(ctx, UnnumberedKind::Dm, frame)),
+        timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+        indication: Some(Indication::Disconnect {
+            remote: ctx.remote_id,
+        }),
+    };
+    (Disconnected, effects)
+}
+
+/// Both ends called at once and asked each other for the same thing.
+///
+/// Section 6.3.6.2: "both TNCs send a UA response at the earliest
+/// opportunity, and both devices enter the indicated state."  So the
+/// request we answer is the link and our own is abandoned rather than
+/// retransmitted, which also brings the pair up after a lost SABM(E)
+/// without waiting out a T1 (ukza-7fy.9.31).
+fn collided_alike(
+    ctx: &mut LinkContext,
+    frame: &Frame,
+    modulus: Modulus,
+) -> (Connected, Windows, Effects) {
+    let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
+    came_up(ctx, modulus, Some(ua))
+}
+
+/// Retransmit `kind`, restarting T1.
+fn ask_again(ctx: &LinkContext, kind: UnnumberedKind) -> Effects {
+    Effects {
+        transmit: Transmit::Send(command_u(ctx, kind)),
+        timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
+        ..Effects::EMPTY
+    }
+}
+
+/// N2 attempts and no answer: the SDL's error G.
+fn gave_up() -> (Disconnected, Effects) {
+    (
+        Disconnected,
+        Effects {
+            indication: Some(Indication::Error { code: ErrorCode::G }),
+            ..Effects::EMPTY
+        },
+    )
+}
+
+impl SabmSent {
+    /// The peer's SABM while ours is out, at the same modulus.
     pub fn on_peer_sabm(
         self,
         ctx: &mut LinkContext,
         frame: &Frame,
-        asked: Modulus,
-    ) -> AwaitingConnectionSabmResult {
-        if asked != self.modulus {
-            // Section 6.3.6.2: where the sent and received commands
-            // differ, both ends enter the disconnected state and send
-            // DM.  Ours does not stay out: two stations that asked each
-            // other for different things have nothing to agree on yet,
-            // and starting over is what the specification has them do.
-            let effects = Effects {
-                transmit: Transmit::Send(response_u_echoing(ctx, UnnumberedKind::Dm, frame)),
-                timers: Timers::One(TimerControl::Stop(TimerId::T1)),
-                indication: Some(Indication::Disconnect {
-                    remote: ctx.remote_id,
-                }),
-            };
-            return AwaitingConnectionSabmResult::Refused(Disconnected, effects);
-        }
-        let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
-        let (connected, windows, effects) = self.came_up(ctx, Some(ua));
-        AwaitingConnectionSabmResult::Adopted(connected, windows, effects)
+    ) -> (Connected, Windows, Effects) {
+        collided_alike(ctx, frame, Modulus::Mod8)
     }
 
-    /// UA received — connection established.
-    ///
-    /// For v2.2 (Mod128): sends XID command to negotiate parameters and
-    /// says an XID is owed.  For v2.0 (Mod8): fully established.
+    /// The peer's SABME while our SABM is out: different commands.
+    pub fn on_peer_sabme(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+        collided_differently(ctx, frame)
+    }
+
+    /// UA received — the link is up at modulo 8.
     pub fn on_ua(self, ctx: &mut LinkContext, _frame: &Frame) -> (Connected, Windows, Effects) {
-        self.came_up(ctx, None)
+        came_up(ctx, Modulus::Mod8, None)
     }
 
-    /// The link is up at our modulus: the windows and, on a v2.2 link
-    /// that does XID, the XID command whose answer settles the
-    /// parameters.  `answer` goes out ahead of it, for a link that
-    /// came up by the peer's request rather than its UA.
-    fn came_up(
+    /// DM received — the peer refuses the connection.  A SABM is the
+    /// least a station can be asked for, so there is nothing to fall
+    /// back to.
+    pub fn on_dm(self, ctx: &LinkContext, _frame: &Frame) -> (Disconnected, Effects) {
+        let effects = Effects {
+            timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+            indication: Some(Indication::Disconnect {
+                remote: ctx.remote_id,
+            }),
+            ..Effects::EMPTY
+        };
+        (Disconnected, effects)
+    }
+
+    /// FRMR received — an older implementation's way of saying DM.
+    pub fn on_frmr(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+        self.on_dm(ctx, frame)
+    }
+
+    /// T1 expired — ask again, or give up at N2.
+    pub fn on_t1_expired(self, ctx: &LinkContext) -> SabmSentT1Result {
+        if self.retry_count >= ctx.params.max_retries {
+            let (next, effects) = gave_up();
+            return SabmSentT1Result::GiveUp(next, effects);
+        }
+        let next = SabmSent {
+            retry_count: self.retry_count + 1,
+        };
+        SabmSentT1Result::Retry(next, ask_again(ctx, UnnumberedKind::Sabm))
+    }
+}
+
+impl SabmeSent {
+    /// The peer's SABME while ours is out, at the same modulus.
+    pub fn on_peer_sabme(
         self,
         ctx: &mut LinkContext,
-        answer: Option<Frame>,
+        frame: &Frame,
     ) -> (Connected, Windows, Effects) {
-        let reject_mode = match self.modulus {
-            Modulus::Mod128 => ctx.params.reject_mode,
-            Modulus::Mod8 => RejectMode::Rej,
-        };
-        ctx.params.modulus = self.modulus;
-        let (mut connected, mut windows) =
-            Connected::initial(self.modulus, reject_mode, ctx.params.window_size);
-        let answering = answer.is_some();
-        if let Some(answer) = answer {
-            windows.tx.push(answer);
-        }
-        let transmit = if answering {
-            Transmit::Ready
-        } else {
-            Transmit::None
-        };
-
-        let skip_xid = ctx.version == Version::V20Plus;
-        if self.modulus == Modulus::Mod128 && !skip_xid {
-            // v2.2: send XID command to negotiate parameters.
-            // ConnectConfirm is deferred until on_xid_response completes.
-            let xid_info = super::xid::XidParams::from_params(&ctx.params).encode();
-            let mut xid_frame =
-                Frame::command_u(ctx.remote_id, ctx.local_id, UnnumberedKind::Xid, Poll::Poll);
-            xid_frame.info = Bytes::from(xid_info);
-            connected.xid_pending = true;
-            let transmit = if answering {
-                windows.tx.push(xid_frame);
-                Transmit::Ready
-            } else {
-                Transmit::Send(xid_frame)
-            };
-            let effects = Effects {
-                transmit,
-                timers: Timers::Two(
-                    TimerControl::Stop(TimerId::T1),
-                    TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
-                ),
-                ..Effects::EMPTY
-            };
-            (connected, windows, effects)
-        } else {
-            // v2.0: connection fully established, no XID needed.
-            let effects = Effects {
-                transmit,
-                timers: Timers::One(TimerControl::Stop(TimerId::T1)),
-                indication: Some(Indication::ConnectConfirm),
-            };
-            (connected, windows, effects)
-        }
+        collided_alike(ctx, frame, Modulus::Mod128)
     }
 
-    /// DM received — v2.0 fallback (if Mod128) or the peer refusing
-    /// (if Mod8): a disconnect the peer began, not an error.
-    /// FRMR received while our SABM(E) is out.
+    /// The peer's SABM while our SABME is out: different commands.
+    pub fn on_peer_sabm(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
+        collided_differently(ctx, frame)
+    }
+
+    /// UA received — the link is up at modulo 128, 4.3.3.2 making the
+    /// UA acceptance of it.
+    pub fn on_ua(self, ctx: &mut LinkContext, _frame: &Frame) -> (Connected, Windows, Effects) {
+        came_up(ctx, Modulus::Mod128, None)
+    }
+
+    /// DM received — the peer will not take a SABME, so ask for the
+    /// v2.0 connection instead.
+    pub fn on_dm(self, ctx: &LinkContext, _frame: &Frame) -> (SabmSent, Effects) {
+        let effects = Effects {
+            transmit: Transmit::Send(command_u(ctx, UnnumberedKind::Sabm)),
+            timers: Timers::One(TimerControl::Restart(TimerId::T1, ctx.rtt.t1())),
+            ..Effects::EMPTY
+        };
+        (SabmSent { retry_count: 0 }, effects)
+    }
+
+    /// FRMR received while our SABME is out.
     ///
     /// An older implementation's way of refusing what it cannot read:
     /// LinBPQ answers a SABME it will not take with FRMR where the
     /// specification has DM.  It refuses the same thing, so the link
-    /// does the same with it -- fall back to v2.0, or take a refused
-    /// SABM as the peer saying no -- rather than send SABMEs until
-    /// the retry limit at a peer that will never take one.
-    pub fn on_frmr(self, ctx: &mut LinkContext, frame: &Frame) -> AwaitingConnectionDmResult {
+    /// does the same with it rather than send SABMEs until the retry
+    /// limit at a peer that will never take one.
+    pub fn on_frmr(self, ctx: &LinkContext, frame: &Frame) -> (SabmSent, Effects) {
         self.on_dm(ctx, frame)
     }
 
-    pub fn on_dm(self, ctx: &mut LinkContext, _frame: &Frame) -> AwaitingConnectionDmResult {
-        match self.modulus {
-            Modulus::Mod128 => {
-                // Peer rejected SABME — fall back to SABM (v2.0).
-                let sabm = command_u(ctx, UnnumberedKind::Sabm);
-                let effects = Effects {
-                    transmit: Transmit::Send(sabm),
-                    timers: Timers::One(TimerControl::Restart(TimerId::T1, ctx.rtt.t1())),
-                    ..Effects::EMPTY
-                };
-                let next = AwaitingConnection {
-                    modulus: Modulus::Mod8,
-                    retry_count: 0,
-                };
-                AwaitingConnectionDmResult::Fallback(next, effects)
-            }
-            Modulus::Mod8 => {
-                // Peer refused SABM too: T1 stops, nothing more is sent.
-                let effects = Effects {
-                    timers: Timers::One(TimerControl::Stop(TimerId::T1)),
-                    indication: Some(Indication::Disconnect {
-                        remote: ctx.remote_id,
-                    }),
-                    ..Effects::EMPTY
-                };
-                AwaitingConnectionDmResult::Disconnected(Disconnected, effects)
-            }
-        }
-    }
-
-    /// T1 expired — retry, fall back to v2.0, or give up.
+    /// T1 expired — ask again, fall back to v2.0 after
+    /// `sabme_max_retries` unanswered SABMEs, or give up at N2.
     ///
-    /// If attempting Mod128 (SABME) and we've hit `sabme_max_retries`
-    /// unanswered, fall back to SABM (v2.0) instead of giving up.
-    /// This handles TNCs like the TM-D710 that silently ignore SABME.
-    pub fn on_t1_expired(self, ctx: &LinkContext) -> AwaitingConnectionT1Result {
+    /// The fallback handles TNCs like the TM-D710 that ignore a SABME
+    /// in silence.
+    pub fn on_t1_expired(self, ctx: &LinkContext) -> SabmeSentT1Result {
         if self.retry_count >= ctx.params.max_retries {
-            let effects = Effects {
-                indication: Some(Indication::Error { code: ErrorCode::G }),
-                ..Effects::EMPTY
-            };
-            return AwaitingConnectionT1Result::GiveUp(Disconnected, effects);
+            let (next, effects) = gave_up();
+            return SabmeSentT1Result::GiveUp(next, effects);
         }
-
-        // Fall back to SABM after exhausting SABME retries on silent peers.
-        if self.modulus == Modulus::Mod128 && self.retry_count >= ctx.params.sabme_max_retries {
-            let frame = command_u(ctx, UnnumberedKind::Sabm);
-            let effects = Effects {
-                transmit: Transmit::Send(frame),
-                timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
-                ..Effects::EMPTY
-            };
-            let next = AwaitingConnection {
-                modulus: Modulus::Mod8,
-                retry_count: 0,
-            };
-            return AwaitingConnectionT1Result::Retry(next, effects);
+        if self.retry_count >= ctx.params.sabme_max_retries {
+            let next = SabmSent { retry_count: 0 };
+            return SabmeSentT1Result::FellBack(next, ask_again(ctx, UnnumberedKind::Sabm));
         }
-
-        let kind = match self.modulus {
-            Modulus::Mod128 => UnnumberedKind::Sabme,
-            Modulus::Mod8 => UnnumberedKind::Sabm,
-        };
-        let frame = command_u(ctx, kind);
-        let effects = Effects {
-            transmit: Transmit::Send(frame),
-            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
-            ..Effects::EMPTY
-        };
-        let next = AwaitingConnection {
-            modulus: self.modulus,
+        let next = SabmeSent {
             retry_count: self.retry_count + 1,
         };
-        AwaitingConnectionT1Result::Retry(next, effects)
+        SabmeSentT1Result::Retry(next, ask_again(ctx, UnnumberedKind::Sabme))
     }
 }
 
-/// Result of the peer's SABM(E) while our own request is out.
-///
-/// Both ends called at once, which section 6.3.6.2 answers in two
-/// sentences.  Sent and received the same: both send UA and both
-/// enter the indicated state, so the request we answer is the link
-/// and we stop retransmitting ours -- which also brings the pair up
-/// after a lost SABM(E) without waiting out a T1.  Sent and received
-/// different: both enter the disconnected state and send DM, so our
-/// own request goes with it.
-/// Checked in [docs/formal/ax25_collision.tla].
-pub enum AwaitingConnectionSabmResult {
-    /// The two asked each other for different things: refused with DM,
-    /// and both ends start over, which is section 6.3.6.2's answer.
-    Refused(Disconnected, Effects),
-    /// At the modulus we asked for: answered with UA, and that is the
-    /// link.
-    Adopted(Connected, Windows, Effects),
+/// Result of T1 expiry with a SABM out: ask again or give up.
+pub enum SabmSentT1Result {
+    /// Retry: the same SABM again.
+    Retry(SabmSent, Effects),
+    /// Give up: N2 attempts and no answer.
+    GiveUp(Disconnected, Effects),
 }
 
-/// Result of receiving DM in AwaitingConnection: either fallback or disconnect.
-pub enum AwaitingConnectionDmResult {
-    /// Fall back to v2.0: send SABM, stay in AwaitingConnection(Mod8).
-    Fallback(AwaitingConnection, Effects),
-    /// Give up: peer rejected both SABME and SABM.
-    Disconnected(Disconnected, Effects),
-}
-
-/// Result of T1 expiry in AwaitingConnection: retry or give up.
-pub enum AwaitingConnectionT1Result {
-    /// Retry: resend SABME/SABM, stay in AwaitingConnection.
-    Retry(AwaitingConnection, Effects),
-    /// Give up: N2 retries exceeded.
+/// Result of T1 expiry with a SABME out: ask again, fall back to the
+/// v2.0 connection, or give up.
+pub enum SabmeSentT1Result {
+    /// Retry: the same SABME again.
+    Retry(SabmeSent, Effects),
+    /// The peer has ignored `sabme_max_retries` of them: ask for the
+    /// v2.0 connection instead.
+    FellBack(SabmSent, Effects),
+    /// Give up: N2 attempts and no answer.
     GiveUp(Disconnected, Effects),
 }
 
@@ -2559,15 +2605,11 @@ mod tests {
     fn disconnected_connect_request() {
         let mut ctx = test_ctx();
         let t1 = ctx.rtt.t1();
-        let (state, effects) = Disconnected.on_connect_request(&mut ctx);
-
-        assert_eq!(
-            state,
-            AwaitingConnection {
-                modulus: Modulus::Mod128,
-                retry_count: 0,
-            }
-        );
+        let ConnectRequestResult::Sabme(state, effects) = Disconnected.on_connect_request(&mut ctx)
+        else {
+            panic!("Auto opens with SABME");
+        };
+        assert_eq!(state, SabmeSent { retry_count: 0 });
 
         // SABME P=1, command (dst C=1, src C=0)
         let Transmit::Send(ref frame) = effects.transmit else {
@@ -2592,12 +2634,15 @@ mod tests {
     }
 
     #[test]
-    fn connect_request_force_v20_sends_sabm() {
+    fn connect_request_v20_sends_sabm() {
         let mut ctx = test_ctx();
         ctx.version = Version::V20;
-        let (state, effects) = Disconnected.on_connect_request(&mut ctx);
+        let ConnectRequestResult::Sabm(state, effects) = Disconnected.on_connect_request(&mut ctx)
+        else {
+            panic!("v20 opens with SABM");
+        };
 
-        assert_eq!(state.modulus, Modulus::Mod8);
+        assert_eq!(state, SabmSent { retry_count: 0 });
         let Transmit::Send(ref frame) = effects.transmit else {
             panic!("expected Send");
         };
@@ -2611,12 +2656,15 @@ mod tests {
     }
 
     #[test]
-    fn connect_request_noxid_sends_sabme() {
+    fn connect_request_v20_plus_sends_sabme() {
         let mut ctx = test_ctx();
         ctx.version = Version::V20Plus;
-        let (state, effects) = Disconnected.on_connect_request(&mut ctx);
+        let ConnectRequestResult::Sabme(state, effects) = Disconnected.on_connect_request(&mut ctx)
+        else {
+            panic!("v20+ opens with SABME");
+        };
 
-        assert_eq!(state.modulus, Modulus::Mod128);
+        assert_eq!(state, SabmeSent { retry_count: 0 });
         let Transmit::Send(ref frame) = effects.transmit else {
             panic!("expected Send");
         };
@@ -2630,15 +2678,12 @@ mod tests {
     }
 
     #[test]
-    fn noxid_ua_skips_xid_exchange() {
-        // With V20Plus override, UA after SABME should complete connection
-        // immediately (ConnectConfirm) without sending XID.
+    fn v20_plus_ua_skips_the_xid_exchange() {
+        // A v20+ station takes a SABME and answers no XID, so the UA
+        // is the whole of it: ConnectConfirm at once and nothing asked.
         let mut ctx = test_ctx();
         ctx.version = Version::V20Plus;
-        let state = AwaitingConnection {
-            modulus: Modulus::Mod128,
-            retry_count: 0,
-        };
+        let state = SabmeSent { retry_count: 0 };
         let ua = Frame::response_u(
             ctx.local_id,
             ctx.remote_id,
@@ -2804,7 +2849,7 @@ mod tests {
         );
     }
 
-    // --- AwaitingConnection transitions ---
+    // --- SabmSent and SabmeSent transitions ---
 
     fn ua_frame() -> Frame {
         inbound_u_frame(UnnumberedKind::Ua, true)
@@ -2817,10 +2862,7 @@ mod tests {
     #[test]
     fn awaiting_mod128_on_ua_connects() {
         let mut ctx = test_ctx();
-        let state = AwaitingConnection {
-            modulus: Modulus::Mod128,
-            retry_count: 0,
-        };
+        let state = SabmeSent { retry_count: 0 };
         let (connected, w, effects) = state.on_ua(&mut ctx, &ua_frame());
 
         assert_eq!(connected.modulus(&w), Modulus::Mod128);
@@ -2855,10 +2897,7 @@ mod tests {
     #[test]
     fn awaiting_mod8_on_ua_connects() {
         let mut ctx = test_ctx();
-        let state = AwaitingConnection {
-            modulus: Modulus::Mod8,
-            retry_count: 2,
-        };
+        let state = SabmSent { retry_count: 2 };
         let (connected, w, effects) = state.on_ua(&mut ctx, &ua_frame());
 
         assert_eq!(connected.modulus(&w), Modulus::Mod8);
@@ -2868,20 +2907,13 @@ mod tests {
     }
 
     #[test]
-    fn awaiting_mod128_on_dm_falls_back_to_sabm() {
-        let mut ctx = test_ctx();
+    fn a_dm_to_our_sabme_falls_back_to_the_sabm() {
+        let ctx = test_ctx();
         let t1 = ctx.rtt.t1();
-        let state = AwaitingConnection {
-            modulus: Modulus::Mod128,
-            retry_count: 0,
-        };
-        let result = state.on_dm(&mut ctx, &dm_frame());
+        let state = SabmeSent { retry_count: 0 };
 
-        let AwaitingConnectionDmResult::Fallback(next, effects) = result else {
-            panic!("expected Fallback");
-        };
-        assert_eq!(next.modulus, Modulus::Mod8);
-        assert_eq!(next.retry_count, 0);
+        let (next, effects) = state.on_dm(&ctx, &dm_frame());
+        assert_eq!(next, SabmSent { retry_count: 0 });
 
         // SABM P=1 (command)
         let Transmit::Send(ref frame) = effects.transmit else {
@@ -2904,10 +2936,7 @@ mod tests {
     fn a_frmr_to_our_sabme_falls_back_as_a_dm_does() {
         let mut ctx = test_ctx();
         let t1 = ctx.rtt.t1();
-        let state = AwaitingConnection {
-            modulus: Modulus::Mod128,
-            retry_count: 0,
-        };
+        let state = SabmeSent { retry_count: 0 };
 
         // LinBPQ answers a SABME it will not take with FRMR where the
         // specification has DM.  It refuses the same thing, so it
@@ -2919,12 +2948,12 @@ mod tests {
             UnnumberedKind::Frmr,
             Final::Final,
         );
-        let AwaitingConnectionDmResult::Fallback(next, effects) = state.on_frmr(&mut ctx, &frmr)
-        else {
-            panic!("expected Fallback");
-        };
-        assert_eq!(next.modulus, Modulus::Mod8);
-        assert_eq!(next.retry_count, 0);
+        let (next, effects) = state.on_frmr(&mut ctx, &frmr);
+        assert_eq!(
+            next,
+            SabmSent { retry_count: 0 },
+            "the SABM is what is out now"
+        );
         let Transmit::Send(ref frame) = effects.transmit else {
             panic!("expected Send");
         };
@@ -2942,31 +2971,20 @@ mod tests {
 
         // A peer that will not take a SABM either has refused the
         // link, whichever frame it says it with.
-        let state = AwaitingConnection {
-            modulus: Modulus::Mod8,
-            retry_count: 0,
-        };
-        let AwaitingConnectionDmResult::Disconnected(next, _) = state.on_frmr(&mut ctx, &frmr)
-        else {
-            panic!("expected Disconnected");
-        };
+        let state = SabmSent { retry_count: 0 };
+        let (next, _) = state.on_frmr(&mut ctx, &frmr);
         assert_eq!(next, Disconnected);
     }
 
     #[test]
     fn a_dm_to_our_sabm_is_the_peer_refusing() {
         let mut ctx = test_ctx();
-        let state = AwaitingConnection {
-            modulus: Modulus::Mod8,
-            retry_count: 0,
-        };
+        let state = SabmSent { retry_count: 0 };
         let result = state.on_dm(&mut ctx, &dm_frame());
 
         // The peer said no.  That is a disconnect the peer began, not
         // a timeout: nothing more is sent and T1 stops.
-        let AwaitingConnectionDmResult::Disconnected(next, effects) = result else {
-            panic!("expected Disconnected");
-        };
+        let (next, effects) = result;
         assert_eq!(next, Disconnected);
         assert_eq!(
             effects,
@@ -2984,16 +3002,12 @@ mod tests {
     fn awaiting_t1_retries_when_under_n2() {
         let ctx = test_ctx();
         let t1 = ctx.rtt.t1();
-        let state = AwaitingConnection {
-            modulus: Modulus::Mod128,
-            retry_count: 0,
-        };
+        let state = SabmeSent { retry_count: 0 };
         let result = state.on_t1_expired(&ctx);
 
-        let AwaitingConnectionT1Result::Retry(next, effects) = result else {
+        let SabmeSentT1Result::Retry(next, effects) = result else {
             panic!("expected Retry");
         };
-        assert_eq!(next.modulus, Modulus::Mod128);
         assert_eq!(next.retry_count, 1);
 
         let Transmit::Send(ref frame) = effects.transmit else {
@@ -3018,16 +3032,14 @@ mod tests {
         // instead of continuing SABME retries (handles silent TNCs like TM-D710).
         let ctx = test_ctx();
         let t1 = ctx.rtt.t1();
-        let state = AwaitingConnection {
-            modulus: Modulus::Mod128,
+        let state = SabmeSent {
             retry_count: ctx.params.sabme_max_retries,
         };
         let result = state.on_t1_expired(&ctx);
 
-        let AwaitingConnectionT1Result::Retry(next, effects) = result else {
-            panic!("expected Retry (fallback to SABM)");
+        let SabmeSentT1Result::FellBack(next, effects) = result else {
+            panic!("expected the fallback to SABM");
         };
-        assert_eq!(next.modulus, Modulus::Mod8, "should fall back to Mod8");
         assert_eq!(next.retry_count, 0, "retry count resets on fallback");
 
         let Transmit::Send(ref frame) = effects.transmit else {
@@ -3050,28 +3062,26 @@ mod tests {
     fn awaiting_mod8_t1_does_not_fall_back() {
         // Mod8 retries should continue as SABM (no further fallback).
         let ctx = test_ctx();
-        let state = AwaitingConnection {
-            modulus: Modulus::Mod8,
+        let state = SabmSent {
             retry_count: ctx.params.sabme_max_retries,
         };
         let result = state.on_t1_expired(&ctx);
 
-        let AwaitingConnectionT1Result::Retry(next, _) = result else {
+        let SabmSentT1Result::Retry(next, _) = result else {
             panic!("expected Retry");
         };
-        assert_eq!(next.modulus, Modulus::Mod8, "stays Mod8");
+        assert_eq!(next.retry_count, ctx.params.sabme_max_retries + 1);
     }
 
     #[test]
     fn awaiting_t1_gives_up_at_n2() {
         let ctx = test_ctx();
-        let state = AwaitingConnection {
-            modulus: Modulus::Mod128,
+        let state = SabmeSent {
             retry_count: ctx.params.max_retries,
         };
         let result = state.on_t1_expired(&ctx);
 
-        let AwaitingConnectionT1Result::GiveUp(next, effects) = result else {
+        let SabmeSentT1Result::GiveUp(next, effects) = result else {
             panic!("expected GiveUp");
         };
         assert_eq!(next, Disconnected);
@@ -4799,10 +4809,7 @@ mod tests {
             NegotiatedParams::defaults_at(Modulus::Mod128),
             std::num::NonZeroU32::new(1200).unwrap(),
         );
-        let awaiting = AwaitingConnection {
-            modulus: Modulus::Mod128,
-            retry_count: 0,
-        };
+        let awaiting = SabmeSent { retry_count: 0 };
         let sabme = Frame::command_u(
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
@@ -4813,11 +4820,7 @@ mod tests {
         // Both called at once, at the same modulus: the request we
         // answer is the link, so our own is abandoned rather than
         // retransmitted into a station that is already up.
-        let AwaitingConnectionSabmResult::Adopted(connected, mut windows, effects) =
-            awaiting.on_peer_sabm(&mut ctx, &sabme, Modulus::Mod128)
-        else {
-            panic!("the request we answer is the link");
-        };
+        let (connected, mut windows, effects) = awaiting.on_peer_sabme(&mut ctx, &sabme);
         assert_eq!(effects.transmit, Transmit::Ready);
         assert!(
             connected.xid_pending,
@@ -4849,21 +4852,14 @@ mod tests {
         // At another modulus the two asked each other for different
         // things: section 6.3.6.2 has both ends enter the disconnected
         // state and send DM, so our own request goes with it.
-        let awaiting = AwaitingConnection {
-            modulus: Modulus::Mod128,
-            retry_count: 0,
-        };
+        let awaiting = SabmeSent { retry_count: 0 };
         let sabm = Frame::command_u(
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
             UnnumberedKind::Sabm,
             Poll::Poll,
         );
-        let AwaitingConnectionSabmResult::Refused(Disconnected, effects) =
-            awaiting.on_peer_sabm(&mut ctx, &sabm, Modulus::Mod8)
-        else {
-            panic!("a request at another modulus is refused");
-        };
+        let (Disconnected, effects) = awaiting.on_peer_sabm(&ctx, &sabm);
         let Transmit::Send(answer) = effects.transmit else {
             panic!("an answer");
         };
@@ -4896,10 +4892,7 @@ mod tests {
             NegotiatedParams::defaults_at(Modulus::Mod8),
             std::num::NonZeroU32::new(1200).unwrap(),
         );
-        let awaiting = AwaitingConnection {
-            modulus: Modulus::Mod8,
-            retry_count: 1,
-        };
+        let awaiting = SabmSent { retry_count: 1 };
         let sabm = Frame::command_u(
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
@@ -4907,11 +4900,7 @@ mod tests {
             Poll::Poll,
         );
 
-        let AwaitingConnectionSabmResult::Adopted(connected, mut windows, effects) =
-            awaiting.on_peer_sabm(&mut ctx, &sabm, Modulus::Mod8)
-        else {
-            panic!("the request we answer is the link");
-        };
+        let (connected, mut windows, effects) = awaiting.on_peer_sabm(&mut ctx, &sabm);
         assert!(!connected.xid_pending, "v2.0 has no XID to wait for");
         assert_eq!(
             effects.indication,
