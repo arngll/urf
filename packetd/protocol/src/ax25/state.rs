@@ -350,9 +350,11 @@ pub struct NegotiatedParams {
     pub(crate) max_retries: u8,
     /// Maximum SABME retries before falling back to SABM.
     ///
-    /// Handles TNCs (e.g. TM-D710) that silently ignore SABME.
-    /// After this many unanswered SABMEs, switch to SABM (v2.0).
-    pub(crate) sabme_max_retries: u8,
+    /// After this many unanswered XID commands, a station that
+    /// answers none is taken for v2.0 and the connection is made with
+    /// SABM.  Section 6.3.2 has no timeout in it; this is what a
+    /// station that says nothing at all costs.
+    pub(crate) xid_max_retries: u8,
     /// Reject recovery mode.
     pub(crate) reject_mode: RejectMode,
     /// Tolerate invalid N(R) values instead of triggering Error J.
@@ -367,7 +369,7 @@ pub struct NegotiatedParams {
 
 impl NegotiatedParams {
     /// Default SABME retry limit before falling back to SABM.
-    pub(crate) const DEFAULT_SABME_MAX_RETRIES: u8 = 3;
+    pub(crate) const DEFAULT_XID_MAX_RETRIES: u8 = 3;
 
     /// The most information one frame may hold under these
     /// parameters, which is what a UI frame on the port keeps to as
@@ -386,7 +388,7 @@ impl NegotiatedParams {
             resp_delay: Duration::from_millis(500),
             idle_timeout: Duration::from_secs(180),
             max_retries: 10,
-            sabme_max_retries: Self::DEFAULT_SABME_MAX_RETRIES,
+            xid_max_retries: Self::DEFAULT_XID_MAX_RETRIES,
             reject_mode: RejectMode::Rej,
             tolerant_nr: true,
             compression: false,
@@ -444,7 +446,7 @@ impl NegotiatedParams {
             resp_delay,
             idle_timeout,
             max_retries,
-            sabme_max_retries: Self::DEFAULT_SABME_MAX_RETRIES,
+            xid_max_retries: Self::DEFAULT_XID_MAX_RETRIES,
             reject_mode: RejectMode::Rej,
             tolerant_nr: true,
             compression: false,
@@ -474,6 +476,22 @@ pub struct PendingIframe {
 /// State 0: no connection exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Disconnected;
+
+/// XID sent, awaiting the response that says what the peer can do.
+///
+/// The 2017 revision of section 6.3.2: "Parameter negotiation occurs
+/// only before the connection is made.  It is accomplished by sending
+/// the XID command frame and receiving the XID response frame...  The
+/// receipt of an XID response from the other station establishes that
+/// both stations are using AX.25 version 2.2 or higher."  Nothing is
+/// committed to here: no SABM(E) is out, so there is no request a
+/// stale answer could complete and no second modulus for one to
+/// choose between.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XidSent {
+    /// XID commands sent so far.
+    pub(crate) retry_count: u8,
+}
 
 /// State 1: SABM sent, awaiting UA or DM.
 ///
@@ -619,8 +637,6 @@ pub struct Connected {
     pub(crate) reject_exception: bool,
     /// Retransmission attempt count.
     pub(crate) retry_count: u8,
-    /// XID exchange pending (v2.2 parameter negotiation in progress).
-    pub(crate) xid_pending: bool,
     /// Whether the far end has been shown to be at this link's
     /// modulus, rather than only to have asked for it or answered a
     /// request for it.
@@ -653,7 +669,6 @@ impl Connected {
             ack_pending: false,
             reject_exception: false,
             retry_count: 0,
-            xid_pending: false,
             modulus_confirmed: false,
         };
         let windows = Windows::new(window_size, modulus);
@@ -840,7 +855,7 @@ impl Connected {
         // would use, and its XID only asks whether the far end agrees
         // about the modulus, so waiting would cost a round trip on
         // every inbound link, and a T1 where the far end does no XID.
-        if self.flow.tx_busy() || self.xid_pending {
+        if self.flow.tx_busy() {
             return Err(data);
         }
         let was_idle = w.tx.outstanding() == 0;
@@ -1236,10 +1251,7 @@ impl Connected {
     }
 
     /// SABM(E) received while connected: the peer starts the link over
-    /// at the modulus it asks for.  A link that was up reports the
-    /// reset (error F).  One whose XID was still out had nothing yet
-    /// to lose and is confirmed by it instead, with the defaults at
-    /// that modulus, as when the peer's traffic settles the XID.
+    /// at the modulus it asks for, and the reset is reported (error F).
     pub fn on_sabm_while_connected(
         self,
         ctx: &mut LinkContext,
@@ -1252,13 +1264,7 @@ impl Connected {
             } => Modulus::Mod128,
             _ => Modulus::Mod8,
         };
-        let indication = if self.xid_pending {
-            ctx.params = NegotiatedParams::defaults_at(modulus);
-            Indication::ConnectConfirm
-        } else {
-            ctx.params.modulus = modulus;
-            Indication::Error { code: ErrorCode::F }
-        };
+        ctx.params.modulus = modulus;
         let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
         let (connected, mut windows) =
             Connected::initial(modulus, RejectMode::Rej, ctx.params.window_size);
@@ -1269,45 +1275,9 @@ impl Connected {
                 TimerControl::Stop(TimerId::T1),
                 TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
             ),
-            indication: Some(indication),
+            indication: Some(Indication::Error { code: ErrorCode::F }),
         };
         (connected, windows, effects)
-    }
-
-    /// XID response received — negotiate parameters with peer.
-    pub fn on_xid_response(
-        &mut self,
-        ctx: &mut LinkContext,
-        w: &mut Windows,
-        frame: &Frame,
-    ) -> Effects {
-        if !self.xid_pending {
-            return Effects::EMPTY;
-        }
-        let confirms = self.xid_pending;
-        self.xid_pending = false;
-
-        self.modulus_confirmed = true;
-        let our_xid = super::xid::XidParams::from_params(&ctx.params);
-        match super::xid::XidParams::parse(&frame.info) {
-            Ok(peer_xid) => {
-                ctx.params = our_xid.negotiate(&peer_xid);
-            }
-            Err(_) => {
-                // Unreadable XID: default parameters, at the modulus
-                // the peer agreed to by taking SABME.
-                ctx.params = NegotiatedParams::defaults_at(ctx.params.modulus);
-            }
-        }
-        self.apply_negotiated_params(w, &ctx.params);
-        // The exchange is over.  The caller's link is up for the
-        // session now; the answerer's already was, and this only
-        // confirmed what its SABME settled.
-        Effects {
-            timers: Timers::One(TimerControl::Stop(TimerId::T1)),
-            indication: confirms.then_some(Indication::ConnectConfirm),
-            ..Effects::EMPTY
-        }
     }
 
     /// XID command received: the peer proposes parameters, as the
@@ -1347,43 +1317,6 @@ impl Connected {
         Effects {
             transmit: Transmit::Send(answer),
             ..Effects::EMPTY
-        }
-    }
-
-    /// Our XID is out and the peer's ordinary traffic arrives, or T1
-    /// runs out: the peer is up and running without XID, so the
-    /// defaults apply at this modulus and the link is up, as LinBPQ
-    /// takes it.  Whether an XID was pending.
-    pub fn settle_xid_on_traffic(&mut self, ctx: &mut LinkContext, w: &mut Windows) -> bool {
-        if !self.xid_pending {
-            return false;
-        }
-        let confirms = self.xid_pending;
-        self.xid_pending = false;
-        ctx.params = NegotiatedParams::defaults_at(ctx.params.modulus);
-        self.apply_negotiated_params(w, &ctx.params);
-        confirms
-    }
-
-    /// FRMR received — peer doesn't understand our frame (e.g., XID).
-    /// If XID was pending, default parameters apply, at the modulus
-    /// the peer agreed to by taking SABME.
-    pub fn on_frmr(&mut self, ctx: &mut LinkContext, w: &mut Windows) -> Effects {
-        if self.xid_pending {
-            let confirms = self.xid_pending;
-            self.xid_pending = false;
-            // Peer doesn't support XID — defaults at the agreed modulus.
-            ctx.params = NegotiatedParams::defaults_at(ctx.params.modulus);
-            self.apply_negotiated_params(w, &ctx.params);
-            // Fallback complete — the defaults apply at the modulus
-            // the peer agreed to, and the caller's link is up now.
-            Effects {
-                timers: Timers::One(TimerControl::Stop(TimerId::T1)),
-                indication: confirms.then_some(Indication::ConnectConfirm),
-                ..Effects::EMPTY
-            }
-        } else {
-            Effects::EMPTY
         }
     }
 }
@@ -1670,20 +1603,23 @@ impl Disconnected {
     /// - `V20`: send SABM P=1 directly (skip SABME).
     /// - `V20Plus`: send SABME P=1 (XID skipped later in on_ua).
     pub fn on_connect_request(self, ctx: &mut LinkContext) -> ConnectRequestResult {
-        let kind = match ctx.version {
-            Version::V20 => UnnumberedKind::Sabm,
-            Version::Auto | Version::V20Plus | Version::V22 => UnnumberedKind::Sabme,
-        };
-        let effects = Effects {
-            transmit: Transmit::Send(command_u(ctx, kind)),
-            timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
-            ..Effects::EMPTY
-        };
-        match kind {
-            UnnumberedKind::Sabm => {
-                ConnectRequestResult::Sabm(SabmSent { retry_count: 0 }, effects)
+        match ctx.version {
+            // Negotiate before the connection is made, which is what
+            // the 2017 revision of 6.3.2 has a station do.  What comes
+            // back decides which request follows.
+            Version::Auto | Version::V22 => {
+                ConnectRequestResult::Xid(XidSent { retry_count: 0 }, ask_xid(ctx))
             }
-            _ => ConnectRequestResult::Sabme(SabmeSent { retry_count: 0 }, effects),
+            // The operator has already said what this station speaks,
+            // so there is nothing to ask it.
+            Version::V20 => ConnectRequestResult::Sabm(
+                SabmSent { retry_count: 0 },
+                ask(ctx, UnnumberedKind::Sabm),
+            ),
+            Version::V20Plus => ConnectRequestResult::Sabme(
+                SabmeSent { retry_count: 0 },
+                ask(ctx, UnnumberedKind::Sabme),
+            ),
         }
     }
 
@@ -1780,6 +1716,9 @@ impl Disconnected {
 /// so the caller holds one or the other and never a modulus it could
 /// mistake.
 pub enum ConnectRequestResult {
+    /// XID sent: what the peer answers decides which of the other two
+    /// follows, and nothing is committed to until it does.
+    Xid(XidSent, Effects),
     /// SABM sent: a v2.0 link, at modulo 8.
     Sabm(SabmSent, Effects),
     /// SABME sent: a v2.2 link, at modulo 128 if the peer takes it.
@@ -1812,10 +1751,10 @@ fn accept_connection(
 // SabmSent and SabmeSent transitions (spec Appendix C4, states 1 and 5)
 // ---------------------------------------------------------------------------
 
-/// The link is up at `modulus`: the windows and, on a v2.2 link that
-/// does XID, the XID command whose answer settles the parameters.
-/// `answer` goes out ahead of it, for a link that came up by the
-/// peer's request rather than its UA.
+/// The link is up at `modulus`.  Nothing is negotiated here: whatever
+/// was to be settled was settled before the request went out, which is
+/// what section 6.3.2 has a station do.  `answer` is the UA, for a
+/// link that came up by the peer's request rather than its own.
 fn came_up(
     ctx: &mut LinkContext,
     modulus: Modulus,
@@ -1826,51 +1765,20 @@ fn came_up(
         Modulus::Mod8 => RejectMode::Rej,
     };
     ctx.params.modulus = modulus;
-    let (mut connected, mut windows) =
-        Connected::initial(modulus, reject_mode, ctx.params.window_size);
-    let answering = answer.is_some();
-    if let Some(answer) = answer {
-        windows.tx.push(answer);
-    }
-    let transmit = if answering {
-        Transmit::Ready
-    } else {
-        Transmit::None
-    };
-
-    let skip_xid = ctx.version == Version::V20Plus;
-    if modulus == Modulus::Mod128 && !skip_xid {
-        // v2.2: send XID command to negotiate parameters.
-        // ConnectConfirm is deferred until on_xid_response completes.
-        let xid_info = super::xid::XidParams::from_params(&ctx.params).encode();
-        let mut xid_frame =
-            Frame::command_u(ctx.remote_id, ctx.local_id, UnnumberedKind::Xid, Poll::Poll);
-        xid_frame.info = Bytes::from(xid_info);
-        connected.xid_pending = true;
-        let transmit = if answering {
-            windows.tx.push(xid_frame);
+    let (connected, mut windows) = Connected::initial(modulus, reject_mode, ctx.params.window_size);
+    let transmit = match answer {
+        Some(answer) => {
+            windows.tx.push(answer);
             Transmit::Ready
-        } else {
-            Transmit::Send(xid_frame)
-        };
-        let effects = Effects {
-            transmit,
-            timers: Timers::Two(
-                TimerControl::Stop(TimerId::T1),
-                TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
-            ),
-            ..Effects::EMPTY
-        };
-        (connected, windows, effects)
-    } else {
-        // v2.0, or a station that answers no XID: fully established.
-        let effects = Effects {
-            transmit,
-            timers: Timers::One(TimerControl::Stop(TimerId::T1)),
-            indication: Some(Indication::ConnectConfirm),
-        };
-        (connected, windows, effects)
-    }
+        }
+        None => Transmit::None,
+    };
+    let effects = Effects {
+        transmit,
+        timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+        indication: Some(Indication::ConnectConfirm),
+    };
+    (connected, windows, effects)
 }
 
 /// Both ends called at once and asked each other for different things.
@@ -1909,13 +1817,141 @@ fn collided_alike(
     came_up(ctx, modulus, Some(ua))
 }
 
-/// Retransmit `kind`, restarting T1.
-fn ask_again(ctx: &LinkContext, kind: UnnumberedKind) -> Effects {
+/// Send `kind` as a command with P=1, and start T1 on it.
+fn ask(ctx: &LinkContext, kind: UnnumberedKind) -> Effects {
     Effects {
         transmit: Transmit::Send(command_u(ctx, kind)),
         timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
         ..Effects::EMPTY
     }
+}
+
+/// The XID command that opens a negotiated call: what this station can
+/// do, rather than what any link is running.
+fn ask_xid(ctx: &LinkContext) -> Effects {
+    let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
+    let mut frame = command_u(ctx, UnnumberedKind::Xid);
+    frame.info = Bytes::from(ours.encode());
+    Effects {
+        transmit: Transmit::Send(frame),
+        timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
+        ..Effects::EMPTY
+    }
+}
+
+/// What an unanswered, refused or unreadable negotiation leaves: the
+/// v2.0 defaults of section 6.3.2, and the connection made with SABM.
+fn no_negotiation(ctx: &mut LinkContext) -> ConnectRequestResult {
+    ctx.params = NegotiatedParams {
+        modulus: Modulus::Mod8,
+        ..NegotiatedParams::v2_0_defaults()
+    };
+    ConnectRequestResult::Sabm(SabmSent { retry_count: 0 }, ask(ctx, UnnumberedKind::Sabm))
+}
+
+impl XidSent {
+    /// The XID response: both stations are v2.2 (6.3.2), and what they
+    /// agree to is what the link is made with.  A response that asks
+    /// for modulo 8 gets a SABM; one that agrees to 128 gets a SABME.
+    pub fn on_xid_response(self, ctx: &mut LinkContext, frame: &Frame) -> ConnectRequestResult {
+        let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
+        let Ok(peer) = super::xid::XidParams::parse(&frame.info) else {
+            // An answer we cannot read settles nothing, and 6.3.2's
+            // default set is what a station uses when it does not.
+            return no_negotiation(ctx);
+        };
+        ctx.params = ours.negotiate(&peer);
+        match ctx.params.modulus {
+            Modulus::Mod128 => ConnectRequestResult::Sabme(
+                SabmeSent { retry_count: 0 },
+                ask(ctx, UnnumberedKind::Sabme),
+            ),
+            Modulus::Mod8 => ConnectRequestResult::Sabm(
+                SabmSent { retry_count: 0 },
+                ask(ctx, UnnumberedKind::Sabm),
+            ),
+        }
+    }
+
+    /// FRMR to our XID: the station is older than v2.2 (4.3.3.2), so
+    /// 6.3.2's default set stands and the connection is made with
+    /// SABM.  LinBPQ answers this way.
+    pub fn on_frmr(self, ctx: &mut LinkContext, _frame: &Frame) -> ConnectRequestResult {
+        no_negotiation(ctx)
+    }
+
+    /// DM to our XID: a station with no XID in it, answering a command
+    /// it has no state for.  Linux `net/ax25` answers this way, having
+    /// no XID code at all.  The same conclusion as a FRMR.
+    pub fn on_dm(self, ctx: &mut LinkContext, _frame: &Frame) -> ConnectRequestResult {
+        no_negotiation(ctx)
+    }
+
+    /// The peer's own XID command, both having asked at once.  The
+    /// answer says what we would bring to a link; ours is still out,
+    /// and its response is what settles this.
+    pub fn on_xid_command(&self, ctx: &LinkContext, frame: &Frame) -> Effects {
+        let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
+        let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
+        answer.info = Bytes::from(ours.encode());
+        Effects {
+            transmit: Transmit::Send(answer),
+            ..Effects::EMPTY
+        }
+    }
+
+    /// The peer opened a link while we were still asking.  Nothing of
+    /// ours is out to collide with it, so it is taken as it stands and
+    /// at the modulus it asks for.
+    pub fn on_peer_sabm(
+        self,
+        ctx: &mut LinkContext,
+        frame: &Frame,
+    ) -> (Connected, Windows, Effects) {
+        collided_alike(ctx, frame, Modulus::Mod8)
+    }
+
+    /// The peer opened a v2.2 link while we were still asking.
+    pub fn on_peer_sabme(
+        self,
+        ctx: &mut LinkContext,
+        frame: &Frame,
+    ) -> (Connected, Windows, Effects) {
+        collided_alike(ctx, frame, Modulus::Mod128)
+    }
+
+    /// T1 expired — ask again, or take silence for v2.0.
+    ///
+    /// A station that answers nothing is not a station that refuses:
+    /// under `auto` the connection is made with SABM, which is the
+    /// least it could be asked for, and under `v22` the operator said
+    /// it negotiates, so failing to is a failure to connect.
+    pub fn on_t1_expired(self, ctx: &mut LinkContext) -> XidSentT1Result {
+        if self.retry_count < ctx.params.xid_max_retries {
+            let next = XidSent {
+                retry_count: self.retry_count + 1,
+            };
+            return XidSentT1Result::Retry(next, ask_xid(ctx));
+        }
+        match ctx.version {
+            Version::V22 => {
+                let (next, effects) = gave_up();
+                XidSentT1Result::GiveUp(next, effects)
+            }
+            _ => XidSentT1Result::Asked(no_negotiation(ctx)),
+        }
+    }
+}
+
+/// Result of T1 expiry with an XID out.
+pub enum XidSentT1Result {
+    /// Retry: the same XID again.
+    Retry(XidSent, Effects),
+    /// Enough asking: the connection is made with what is left.
+    Asked(ConnectRequestResult),
+    /// Give up: the operator said this station negotiates, and it did
+    /// not.
+    GiveUp(Disconnected, Effects),
 }
 
 /// N2 attempts and no answer: the SDL's error G.
@@ -1977,7 +2013,7 @@ impl SabmSent {
         let next = SabmSent {
             retry_count: self.retry_count + 1,
         };
-        SabmSentT1Result::Retry(next, ask_again(ctx, UnnumberedKind::Sabm))
+        SabmSentT1Result::Retry(next, ask(ctx, UnnumberedKind::Sabm))
     }
 }
 
@@ -2002,46 +2038,42 @@ impl SabmeSent {
         came_up(ctx, Modulus::Mod128, None)
     }
 
-    /// DM received — the peer will not take a SABME, so ask for the
-    /// v2.0 connection instead.
-    pub fn on_dm(self, ctx: &LinkContext, _frame: &Frame) -> (SabmSent, Effects) {
+    /// DM received — the peer refuses the connection.
+    ///
+    /// There is nothing to fall back to.  Either the XID response said
+    /// this station takes a SABME, in which case a DM to one is the
+    /// station refusing the call rather than the version, or the
+    /// operator said so with `v20+` and was wrong.  Asking again with
+    /// SABM would put a second modulus into a session that has already
+    /// settled one, which is what the fallback used to do
+    /// ([ax25_collision.tla](/docs/formal/ax25_collision.tla)).
+    pub fn on_dm(self, ctx: &LinkContext, _frame: &Frame) -> (Disconnected, Effects) {
         let effects = Effects {
-            transmit: Transmit::Send(command_u(ctx, UnnumberedKind::Sabm)),
-            timers: Timers::One(TimerControl::Restart(TimerId::T1, ctx.rtt.t1())),
+            timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+            indication: Some(Indication::Disconnect {
+                remote: ctx.remote_id,
+            }),
             ..Effects::EMPTY
         };
-        (SabmSent { retry_count: 0 }, effects)
+        (Disconnected, effects)
     }
 
-    /// FRMR received while our SABME is out.
-    ///
-    /// An older implementation's way of refusing what it cannot read:
-    /// LinBPQ answers a SABME it will not take with FRMR where the
-    /// specification has DM.  It refuses the same thing, so the link
-    /// does the same with it rather than send SABMEs until the retry
-    /// limit at a peer that will never take one.
-    pub fn on_frmr(self, ctx: &LinkContext, frame: &Frame) -> (SabmSent, Effects) {
+    /// FRMR received while our SABME is out: an older implementation's
+    /// way of refusing what it cannot read, and the same answer.
+    pub fn on_frmr(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         self.on_dm(ctx, frame)
     }
 
-    /// T1 expired — ask again, fall back to v2.0 after
-    /// `sabme_max_retries` unanswered SABMEs, or give up at N2.
-    ///
-    /// The fallback handles TNCs like the TM-D710 that ignore a SABME
-    /// in silence.
+    /// T1 expired — ask again, or give up at N2.
     pub fn on_t1_expired(self, ctx: &LinkContext) -> SabmeSentT1Result {
         if self.retry_count >= ctx.params.max_retries {
             let (next, effects) = gave_up();
             return SabmeSentT1Result::GiveUp(next, effects);
         }
-        if self.retry_count >= ctx.params.sabme_max_retries {
-            let next = SabmSent { retry_count: 0 };
-            return SabmeSentT1Result::FellBack(next, ask_again(ctx, UnnumberedKind::Sabm));
-        }
         let next = SabmeSent {
             retry_count: self.retry_count + 1,
         };
-        SabmeSentT1Result::Retry(next, ask_again(ctx, UnnumberedKind::Sabme))
+        SabmeSentT1Result::Retry(next, ask(ctx, UnnumberedKind::Sabme))
     }
 }
 
@@ -2053,14 +2085,10 @@ pub enum SabmSentT1Result {
     GiveUp(Disconnected, Effects),
 }
 
-/// Result of T1 expiry with a SABME out: ask again, fall back to the
-/// v2.0 connection, or give up.
+/// Result of T1 expiry with a SABME out: ask again or give up.
 pub enum SabmeSentT1Result {
     /// Retry: the same SABME again.
     Retry(SabmeSent, Effects),
-    /// The peer has ignored `sabme_max_retries` of them: ask for the
-    /// v2.0 connection instead.
-    FellBack(SabmSent, Effects),
     /// Give up: N2 attempts and no answer.
     GiveUp(Disconnected, Effects),
 }
@@ -2602,16 +2630,20 @@ mod tests {
     }
 
     #[test]
-    fn disconnected_connect_request() {
+    fn a_call_to_an_unknown_station_asks_before_it_connects() {
+        // The 2017 revision of 6.3.2: parameter negotiation happens
+        // before the connection is made.  So a call under auto opens
+        // with the XID, not with a SABM(E), and nothing is committed to
+        // until the answer comes back.
         let mut ctx = test_ctx();
         let t1 = ctx.rtt.t1();
-        let ConnectRequestResult::Sabme(state, effects) = Disconnected.on_connect_request(&mut ctx)
+        let ConnectRequestResult::Xid(state, effects) = Disconnected.on_connect_request(&mut ctx)
         else {
-            panic!("Auto opens with SABME");
+            panic!("auto negotiates first");
         };
-        assert_eq!(state, SabmeSent { retry_count: 0 });
+        assert_eq!(state, XidSent { retry_count: 0 });
 
-        // SABME P=1, command (dst C=1, src C=0)
+        // XID P=1, command (dst C=1, src C=0), holding what we can do.
         let Transmit::Send(ref frame) = effects.transmit else {
             panic!("expected Send");
         };
@@ -2622,10 +2654,12 @@ mod tests {
         assert_eq!(
             frame.control,
             ControlField::U {
-                kind: UnnumberedKind::Sabme,
+                kind: UnnumberedKind::Xid,
                 poll_final: PollFinal::Poll(Poll::Poll),
             }
         );
+        let said = super::super::xid::XidParams::parse(&frame.info).unwrap();
+        assert!(said.supports_mod128(), "we say we can do modulo 128");
 
         assert_eq!(
             effects.timers,
@@ -2678,21 +2712,35 @@ mod tests {
     }
 
     #[test]
-    fn v20_plus_ua_skips_the_xid_exchange() {
-        // A v20+ station takes a SABME and answers no XID, so the UA
-        // is the whole of it: ConnectConfirm at once and nothing asked.
+    fn v20_plus_asks_a_station_that_answers_no_xid_nothing() {
+        // Linux net/ax25 takes a SABME and would answer an XID with DM,
+        // so v20+ sends none: the SABME, its UA, and the link is up.
         let mut ctx = test_ctx();
         ctx.version = Version::V20Plus;
-        let state = SabmeSent { retry_count: 0 };
+        let ConnectRequestResult::Sabme(state, effects) = Disconnected.on_connect_request(&mut ctx)
+        else {
+            panic!("v20+ opens with SABME");
+        };
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Sabme,
+                poll_final: PollFinal::Poll(Poll::Poll),
+            }
+        );
+
         let ua = Frame::response_u(
             ctx.local_id,
             ctx.remote_id,
             UnnumberedKind::Ua,
             Final::Final,
         );
-        let (connected, _w, effects) = state.on_ua(&mut ctx, &ua);
-
-        assert!(!connected.xid_pending, "XID should be skipped");
+        let (connected, w, effects) = state.on_ua(&mut ctx, &ua);
+        assert_eq!(connected.modulus(&w), Modulus::Mod128);
+        assert_eq!(effects.transmit, Transmit::None, "no XID follows the UA");
         assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
     }
 
@@ -2870,28 +2918,12 @@ mod tests {
         assert_eq!(w.rx.vr().value(), 0);
         assert_eq!(ctx.params.modulus, Modulus::Mod128);
 
-        // v2.2: XID command sent, stop T1 + restart T1.
-        // ConnectConfirm deferred until XID response.
-        let Transmit::Send(ref xid) = effects.transmit else {
-            panic!("expected XID Send");
-        };
-        assert_eq!(
-            xid.control,
-            ControlField::U {
-                kind: UnnumberedKind::Xid,
-                poll_final: PollFinal::Poll(Poll::Poll),
-            }
-        );
-        assert!(!xid.info.is_empty()); // XID info field present.
-        assert_eq!(
-            effects.timers,
-            Timers::Two(
-                TimerControl::Stop(TimerId::T1),
-                TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
-            )
-        );
-        assert_eq!(effects.indication, None);
-        assert!(connected.xid_pending);
+        // The UA is the whole of it.  Whatever was to be negotiated
+        // was negotiated before the SABME went out, so nothing is
+        // asked here and the link is up at once.
+        assert_eq!(effects.transmit, Transmit::None);
+        assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
+        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
     }
 
     #[test]
@@ -2907,72 +2939,39 @@ mod tests {
     }
 
     #[test]
-    fn a_dm_to_our_sabme_falls_back_to_the_sabm() {
-        let ctx = test_ctx();
-        let t1 = ctx.rtt.t1();
-        let state = SabmeSent { retry_count: 0 };
+    fn a_dm_or_frmr_to_our_sabme_is_the_peer_refusing_the_call() {
+        let mut ctx = test_ctx();
 
-        let (next, effects) = state.on_dm(&ctx, &dm_frame());
-        assert_eq!(next, SabmSent { retry_count: 0 });
-
-        // SABM P=1 (command)
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected Send");
-        };
+        // Nothing falls back here.  Either the XID response said this
+        // station takes a SABME, so a DM to one refuses the call rather
+        // than the version, or the operator said v20+ and was wrong.
+        let (next, effects) = SabmeSent { retry_count: 0 }.on_dm(&ctx, &dm_frame());
+        assert_eq!(next, Disconnected);
         assert_eq!(
-            frame.control,
-            ControlField::U {
-                kind: UnnumberedKind::Sabm,
-                poll_final: PollFinal::Poll(Poll::Poll),
+            effects,
+            Effects {
+                transmit: Transmit::None,
+                timers: Timers::One(TimerControl::Stop(TimerId::T1)),
+                indication: Some(Indication::Disconnect {
+                    remote: ctx.remote_id
+                }),
             }
         );
-        assert_eq!(
-            effects.timers,
-            Timers::One(TimerControl::Restart(TimerId::T1, t1))
-        );
-    }
 
-    #[test]
-    fn a_frmr_to_our_sabme_falls_back_as_a_dm_does() {
-        let mut ctx = test_ctx();
-        let t1 = ctx.rtt.t1();
-        let state = SabmeSent { retry_count: 0 };
-
-        // LinBPQ answers a SABME it will not take with FRMR where the
-        // specification has DM.  It refuses the same thing, so it
-        // falls back the same way, rather than costing four T1
-        // expiries of SABMEs the peer will never take.
+        // LinBPQ says it with FRMR where the specification has DM, and
+        // it refuses the same thing.
         let frmr = Frame::response_u(
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
             UnnumberedKind::Frmr,
             Final::Final,
         );
-        let (next, effects) = state.on_frmr(&mut ctx, &frmr);
-        assert_eq!(
-            next,
-            SabmSent { retry_count: 0 },
-            "the SABM is what is out now"
-        );
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected Send");
-        };
-        assert_eq!(
-            frame.control,
-            ControlField::U {
-                kind: UnnumberedKind::Sabm,
-                poll_final: PollFinal::Poll(Poll::Poll),
-            }
-        );
-        assert_eq!(
-            effects.timers,
-            Timers::One(TimerControl::Restart(TimerId::T1, t1))
-        );
+        let (next, from_frmr) = SabmeSent { retry_count: 0 }.on_frmr(&mut ctx, &frmr);
+        assert_eq!(next, Disconnected);
+        assert_eq!(from_frmr, effects, "the same answer, said another way");
 
-        // A peer that will not take a SABM either has refused the
-        // link, whichever frame it says it with.
-        let state = SabmSent { retry_count: 0 };
-        let (next, _) = state.on_frmr(&mut ctx, &frmr);
+        // And a peer that will not take a SABM has refused it too.
+        let (next, _) = SabmSent { retry_count: 0 }.on_frmr(&mut ctx, &frmr);
         assert_eq!(next, Disconnected);
     }
 
@@ -3027,21 +3026,40 @@ mod tests {
     }
 
     #[test]
-    fn awaiting_mod128_t1_falls_back_to_sabm_after_threshold() {
-        // After sabme_max_retries unanswered SABMEs, fall back to SABM
-        // instead of continuing SABME retries (handles silent TNCs like TM-D710).
-        let ctx = test_ctx();
-        let t1 = ctx.rtt.t1();
-        let state = SabmeSent {
-            retry_count: ctx.params.sabme_max_retries,
-        };
-        let result = state.on_t1_expired(&ctx);
+    fn a_silent_peer_costs_xid_commands_and_then_a_sabm() {
+        // A station that answers nothing is not a station that refuses,
+        // so under auto the connection is made with SABM, which is the
+        // least it could be asked for.  The XIDs are what asking cost.
+        let mut ctx = test_ctx();
+        let mut state = XidSent { retry_count: 0 };
+        for _ in 0..ctx.params.xid_max_retries {
+            let XidSentT1Result::Retry(next, effects) = state.on_t1_expired(&mut ctx) else {
+                panic!("expected another XID");
+            };
+            let Transmit::Send(ref frame) = effects.transmit else {
+                panic!("expected Send");
+            };
+            assert_eq!(
+                frame.control,
+                ControlField::U {
+                    kind: UnnumberedKind::Xid,
+                    poll_final: PollFinal::Poll(Poll::Poll),
+                }
+            );
+            state = next;
+        }
 
-        let SabmeSentT1Result::FellBack(next, effects) = result else {
-            panic!("expected the fallback to SABM");
+        let XidSentT1Result::Asked(ConnectRequestResult::Sabm(next, effects)) =
+            state.on_t1_expired(&mut ctx)
+        else {
+            panic!("expected the SABM");
         };
-        assert_eq!(next.retry_count, 0, "retry count resets on fallback");
-
+        assert_eq!(next, SabmSent { retry_count: 0 });
+        assert_eq!(
+            ctx.params.modulus,
+            Modulus::Mod8,
+            "6.3.2's default set, modulo 8 among it"
+        );
         let Transmit::Send(ref frame) = effects.transmit else {
             panic!("expected Send");
         };
@@ -3052,25 +3070,115 @@ mod tests {
                 poll_final: PollFinal::Poll(Poll::Poll),
             }
         );
+    }
+
+    #[test]
+    fn a_silent_peer_the_operator_called_v22_is_a_failed_call() {
+        let mut ctx = test_ctx();
+        ctx.version = Version::V22;
+        let state = XidSent {
+            retry_count: ctx.params.xid_max_retries,
+        };
+        let XidSentT1Result::GiveUp(next, effects) = state.on_t1_expired(&mut ctx) else {
+            panic!("v22 does not settle for less");
+        };
+        assert_eq!(next, Disconnected);
         assert_eq!(
-            effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, t1))
+            effects.indication,
+            Some(Indication::Error { code: ErrorCode::G })
         );
     }
 
     #[test]
-    fn awaiting_mod8_t1_does_not_fall_back() {
-        // Mod8 retries should continue as SABM (no further fallback).
-        let ctx = test_ctx();
-        let state = SabmSent {
-            retry_count: ctx.params.sabme_max_retries,
-        };
-        let result = state.on_t1_expired(&ctx);
+    fn a_frmr_or_dm_to_our_xid_makes_the_v2_0_connection() {
+        // LinBPQ answers an XID with FRMR; Linux net/ax25 has no XID
+        // code at all and answers DM.  Both mean the same thing, and
+        // 6.3.2 says what to do with it: the default set, modulo 8
+        // among it, and the connection made with SABM.
+        for kind in [UnnumberedKind::Frmr, UnnumberedKind::Dm] {
+            let mut ctx = test_ctx();
+            ctx.params.modulus = Modulus::Mod128;
+            let answer = Frame::response_u(
+                station::Id::try_from("NJ7P").unwrap(),
+                station::Id::try_from("N7LEM").unwrap(),
+                kind,
+                Final::Final,
+            );
+            let state = XidSent { retry_count: 0 };
+            let result = match kind {
+                UnnumberedKind::Frmr => state.on_frmr(&mut ctx, &answer),
+                _ => state.on_dm(&mut ctx, &answer),
+            };
+            let ConnectRequestResult::Sabm(next, effects) = result else {
+                panic!("expected the SABM for {kind:?}");
+            };
+            assert_eq!(next, SabmSent { retry_count: 0 });
+            assert_eq!(ctx.params.modulus, Modulus::Mod8);
+            let Transmit::Send(ref frame) = effects.transmit else {
+                panic!("expected Send");
+            };
+            assert_eq!(
+                frame.control,
+                ControlField::U {
+                    kind: UnnumberedKind::Sabm,
+                    poll_final: PollFinal::Poll(Poll::Poll),
+                }
+            );
+        }
+    }
 
-        let SabmSentT1Result::Retry(next, _) = result else {
-            panic!("expected Retry");
+    #[test]
+    fn an_xid_response_that_agrees_to_mod_128_makes_the_v2_2_connection() {
+        let mut ctx = test_ctx();
+        let peer = super::super::xid::XidParams::capabilities(&ctx.params, true);
+        let mut answer = Frame::response_u(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            UnnumberedKind::Xid,
+            Final::Final,
+        );
+        answer.info = Bytes::from(peer.encode());
+
+        let ConnectRequestResult::Sabme(next, effects) =
+            XidSent { retry_count: 0 }.on_xid_response(&mut ctx, &answer)
+        else {
+            panic!("both said modulo 128, so the connection is made with SABME");
         };
-        assert_eq!(next.retry_count, ctx.params.sabme_max_retries + 1);
+        assert_eq!(next, SabmeSent { retry_count: 0 });
+        assert_eq!(ctx.params.modulus, Modulus::Mod128);
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Sabme,
+                poll_final: PollFinal::Poll(Poll::Poll),
+            }
+        );
+    }
+
+    #[test]
+    fn an_xid_response_that_asks_for_mod_8_makes_the_v2_0_connection() {
+        // A v2.2 station may still want modulo 8, and what both agree
+        // to is what the link is made with.
+        let mut ctx = test_ctx();
+        let peer = super::super::xid::XidParams::capabilities(&ctx.params, false);
+        let mut answer = Frame::response_u(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            UnnumberedKind::Xid,
+            Final::Final,
+        );
+        answer.info = Bytes::from(peer.encode());
+
+        let ConnectRequestResult::Sabm(next, _) =
+            XidSent { retry_count: 0 }.on_xid_response(&mut ctx, &answer)
+        else {
+            panic!("modulo 8 is what they agreed to");
+        };
+        assert_eq!(next, SabmSent { retry_count: 0 });
+        assert_eq!(ctx.params.modulus, Modulus::Mod8);
     }
 
     #[test]
@@ -4384,93 +4492,6 @@ mod tests {
     }
 
     #[test]
-    fn connected_sabm_while_connected_resets() {
-        let mut ctx = test_ctx();
-        let (mut conn, mut w) = default_connected();
-
-        // Advance sequence state.
-        let _ = conn.on_data_request(
-            &ctx,
-            &mut w,
-            super::super::Pid::NoLayer3,
-            Bytes::from_static(b"data"),
-        );
-        assert_eq!(conn.vs(&w).value(), 1);
-
-        // SABM received while connected → link reset.
-        let (reset, mut new_w, effects) =
-            conn.on_sabm_while_connected(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabm, true));
-
-        // All sequence numbers reset to zero.
-        assert_eq!(reset.vs(&new_w).value(), 0);
-        assert_eq!(new_w.rx.vr().value(), 0);
-        assert_eq!(reset.va(&new_w).value(), 0);
-
-        // UA sent (in the new connection's tx_window).
-        let frames = new_w.tx.take_frames();
-        assert_eq!(frames.len(), 1);
-        let ua = &frames[0];
-        assert_eq!(
-            ua.control,
-            ControlField::U {
-                kind: UnnumberedKind::Ua,
-                poll_final: PollFinal::Final(Final::Final),
-            }
-        );
-
-        // Error F indication; nothing is outstanding, so T1 stops.
-        assert_eq!(
-            effects.indication,
-            Some(Indication::Error { code: ErrorCode::F })
-        );
-        assert_eq!(
-            effects.timers,
-            Timers::Two(
-                TimerControl::Stop(TimerId::T1),
-                TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
-            )
-        );
-    }
-
-    #[test]
-    fn a_reset_while_our_xid_is_out_confirms_the_link_with_defaults() {
-        let mut ctx = test_ctx();
-        ctx.params.modulus = Modulus::Mod128;
-        let (mut conn, _w) = Connected::initial(
-            Modulus::Mod128,
-            RejectMode::Rej,
-            WindowSize::new(4, Modulus::Mod128).unwrap(),
-        );
-        conn.xid_pending = true;
-
-        let (reset, mut new_w, effects) =
-            conn.on_sabm_while_connected(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabme, true));
-
-        assert!(!reset.xid_pending);
-        assert_eq!(ctx.params, NegotiatedParams::defaults_at(Modulus::Mod128));
-        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
-        assert_eq!(effects.transmit, Transmit::Ready);
-        assert_eq!(
-            effects.timers,
-            Timers::Two(
-                TimerControl::Stop(TimerId::T1),
-                TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
-            )
-        );
-        let frames = new_w.tx.take_frames();
-        assert_eq!(frames.len(), 1);
-        assert_eq!(
-            frames[0].control,
-            ControlField::U {
-                kind: UnnumberedKind::Ua,
-                poll_final: PollFinal::Final(Final::Final),
-            }
-        );
-    }
-
-    // --- TimerRecovery ---
-
-    #[test]
     fn recovery_with_frames_still_unacknowledged_sends_them_again_from_va() {
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
@@ -4767,41 +4788,54 @@ mod tests {
     // --- XID integration ---
 
     #[test]
-    fn traffic_before_the_xid_answer_settles_the_link_with_defaults() {
-        let mut ctx = LinkContext::new(
-            station::Id::try_from("NJ7P").unwrap(),
-            station::Id::try_from("N7LEM").unwrap(),
-            NegotiatedParams::from_config(
-                WindowSize::new(2, Modulus::Mod128).unwrap(),
-                128,
-                Duration::from_millis(3000),
-                Duration::from_millis(500),
-                Duration::from_secs(180),
-                10,
-            ),
-            std::num::NonZeroU32::new(1200).unwrap(),
+    fn connected_sabm_while_connected_resets() {
+        let mut ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+
+        // Advance sequence state.
+        let _ = conn.on_data_request(
+            &ctx,
+            &mut w,
+            super::super::Pid::NoLayer3,
+            Bytes::from_static(b"data"),
         );
-        ctx.params.modulus = Modulus::Mod128;
-        let (mut conn, mut w) = Connected::initial(
-            Modulus::Mod128,
-            RejectMode::Rej,
-            WindowSize::new(2, Modulus::Mod128).unwrap(),
+        assert_eq!(conn.vs(&w).value(), 1);
+
+        // SABM received while connected → link reset.
+        let (reset, mut new_w, effects) =
+            conn.on_sabm_while_connected(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabm, true));
+
+        // All sequence numbers reset to zero.
+        assert_eq!(reset.vs(&new_w).value(), 0);
+        assert_eq!(new_w.rx.vr().value(), 0);
+        assert_eq!(reset.va(&new_w).value(), 0);
+
+        // UA sent (in the new connection's tx_window).
+        let frames = new_w.tx.take_frames();
+        assert_eq!(frames.len(), 1);
+        let ua = &frames[0];
+        assert_eq!(
+            ua.control,
+            ControlField::U {
+                kind: UnnumberedKind::Ua,
+                poll_final: PollFinal::Final(Final::Final),
+            }
         );
-        assert!(
-            !conn.settle_xid_on_traffic(&mut ctx, &mut w),
-            "nothing pending"
+
+        // Error F indication; nothing is outstanding, so T1 stops.
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Error { code: ErrorCode::F })
         );
-        conn.xid_pending = true;
-        assert!(conn.settle_xid_on_traffic(&mut ctx, &mut w));
-        assert!(!conn.xid_pending);
-        assert_eq!(ctx.params, NegotiatedParams::defaults_at(Modulus::Mod128));
-        assert!(
-            !conn.settle_xid_on_traffic(&mut ctx, &mut w),
-            "settled once"
+        assert_eq!(
+            effects.timers,
+            Timers::Two(
+                TimerControl::Stop(TimerId::T1),
+                TimerControl::Start(TimerId::T3, ctx.params.idle_timeout),
+            )
         );
     }
 
-    #[test]
     fn a_peers_sabm_at_our_modulus_is_the_link_and_another_modulus_is_refused() {
         let mut ctx = LinkContext::new(
             station::Id::try_from("NJ7P").unwrap(),
@@ -4820,15 +4854,12 @@ mod tests {
         // Both called at once, at the same modulus: the request we
         // answer is the link, so our own is abandoned rather than
         // retransmitted into a station that is already up.
-        let (connected, mut windows, effects) = awaiting.on_peer_sabme(&mut ctx, &sabme);
+        let (_connected, mut windows, effects) = awaiting.on_peer_sabme(&mut ctx, &sabme);
         assert_eq!(effects.transmit, Transmit::Ready);
-        assert!(
-            connected.xid_pending,
-            "a v2.2 link negotiates as it would have on the peer's UA"
-        );
         assert_eq!(
-            effects.indication, None,
-            "ConnectConfirm waits for the XID, as on_ua has it"
+            effects.indication,
+            Some(Indication::ConnectConfirm),
+            "the call we placed is confirmed, by their request"
         );
         let frames = windows.tx.take_frames();
         assert_eq!(
@@ -4836,17 +4867,11 @@ mod tests {
                 .iter()
                 .map(|f| f.control)
                 .collect::<std::vec::Vec<_>>(),
-            std::vec![
-                ControlField::U {
-                    kind: UnnumberedKind::Ua,
-                    poll_final: PollFinal::Final(Final::Final),
-                },
-                ControlField::U {
-                    kind: UnnumberedKind::Xid,
-                    poll_final: PollFinal::Poll(Poll::Poll),
-                },
-            ],
-            "the UA answers the caller, and the XID follows it"
+            std::vec![ControlField::U {
+                kind: UnnumberedKind::Ua,
+                poll_final: PollFinal::Final(Final::Final),
+            }],
+            "the UA answers the caller, and nothing else is asked"
         );
 
         // At another modulus the two asked each other for different
@@ -4900,8 +4925,7 @@ mod tests {
             Poll::Poll,
         );
 
-        let (connected, mut windows, effects) = awaiting.on_peer_sabm(&mut ctx, &sabm);
-        assert!(!connected.xid_pending, "v2.0 has no XID to wait for");
+        let (_connected, mut windows, effects) = awaiting.on_peer_sabm(&mut ctx, &sabm);
         assert_eq!(
             effects.indication,
             Some(Indication::ConnectConfirm),
@@ -4976,95 +5000,6 @@ mod tests {
             2
         );
         assert_eq!(effects.indication, None, "the link was already up");
-        assert!(!conn.xid_pending);
-    }
-
-    #[test]
-    fn xid_response_negotiates_params() {
-        let mut ctx = test_ctx();
-        ctx.params.modulus = Modulus::Mod128;
-        ctx.params.window_size = WindowSize::new(7, Modulus::Mod128).unwrap();
-        let (mut conn, mut w) = Connected::initial(
-            Modulus::Mod128,
-            RejectMode::Rej,
-            WindowSize::new(32, Modulus::Mod128).unwrap(),
-        );
-        conn.xid_pending = true;
-
-        // Peer XID response with smaller window.
-        let mut peer_xid = super::super::xid::XidParams::from_params(&ctx.params);
-        peer_xid.window_size_rx = 2;
-        let xid_info = peer_xid.encode();
-
-        let mut xid_frame = inbound_u_frame(UnnumberedKind::Xid, false);
-        xid_frame.info = Bytes::from(xid_info);
-
-        let effects = conn.on_xid_response(&mut ctx, &mut w, &xid_frame);
-
-        assert!(!conn.xid_pending);
-        assert_eq!(ctx.params.window_size.get(), 2); // Negotiated to peer's smaller value.
-        // recv_window must be rebuilt with the negotiated capacity,
-        // even when modulus is unchanged (both sides Mod128).
-        assert_eq!(w.rx.capacity(), 2);
-        assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
-    }
-
-    /// A link the peer took at modulo 128 by answering SABME with UA,
-    /// with our XID out.
-    fn v22_link_with_xid_out() -> (LinkContext, Connected, Windows) {
-        let mut ctx = test_ctx();
-        ctx.params.modulus = Modulus::Mod128;
-        ctx.params.window_size = WindowSize::new(32, Modulus::Mod128).unwrap();
-        let (mut conn, w) = Connected::initial(
-            Modulus::Mod128,
-            RejectMode::Rej,
-            WindowSize::new(32, Modulus::Mod128).unwrap(),
-        );
-        conn.xid_pending = true;
-        (ctx, conn, w)
-    }
-
-    #[test]
-    fn a_frmr_to_our_xid_keeps_the_modulus_the_peer_agreed() {
-        let (mut ctx, mut conn, mut w) = v22_link_with_xid_out();
-
-        // The peer took SABME, so it is at modulo 128 whatever it
-        // makes of XID.  Default parameters apply, at that modulus.
-        let effects = conn.on_frmr(&mut ctx, &mut w);
-
-        assert!(!conn.xid_pending);
-        assert_eq!(ctx.params.modulus, Modulus::Mod128);
-        assert_eq!(conn.modulus(&w), Modulus::Mod128);
-        assert_eq!(conn.vs(&w).modulus(), Modulus::Mod128);
-        assert_eq!(w.rx.vr().modulus(), Modulus::Mod128);
-        assert_eq!(
-            ctx.params.window_size.get(),
-            32,
-            "the modulo-128 default window"
-        );
-        assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
-        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
-    }
-
-    #[test]
-    fn an_unreadable_xid_reply_keeps_the_modulus_the_peer_agreed() {
-        let (mut ctx, mut conn, mut w) = v22_link_with_xid_out();
-
-        let mut xid_frame = inbound_u_frame(UnnumberedKind::Xid, false);
-        xid_frame.info = Bytes::from_static(b"\xff\xff\xff");
-        let effects = conn.on_xid_response(&mut ctx, &mut w, &xid_frame);
-
-        assert!(!conn.xid_pending);
-        assert_eq!(ctx.params.modulus, Modulus::Mod128);
-        assert_eq!(conn.modulus(&w), Modulus::Mod128);
-        assert_eq!(conn.vs(&w).modulus(), Modulus::Mod128);
-        assert_eq!(w.rx.vr().modulus(), Modulus::Mod128);
-        assert_eq!(
-            ctx.params.window_size.get(),
-            32,
-            "the modulo-128 default window"
-        );
-        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
     }
 
     #[test]
@@ -5084,15 +5019,6 @@ mod tests {
             WindowSize::new(32, Modulus::Mod128).unwrap(),
         );
         assert_eq!(conn128.modulus(&w128), Modulus::Mod128);
-    }
-
-    #[test]
-    fn frmr_ignored_when_no_xid_pending() {
-        let mut ctx = test_ctx();
-        let (mut conn, mut w) = default_connected();
-
-        let effects = conn.on_frmr(&mut ctx, &mut w);
-        assert_eq!(effects, Effects::EMPTY);
     }
 
     // ================================================================

@@ -2,23 +2,45 @@
 \* AX.25 version negotiation: how a link comes to be at a modulus.
 \*
 \* ax25_connected models data transfer at a constant modulus.  This
-\* module models how that modulus is agreed: SABME first and SABM on
-\* fallback (or SABM only under ForceV20), the peer's UA or DM, T1
-\* retries with the SABME retry limit, the XID exchange on a v2.2 link
-\* and the peer's FRMR to it, an incoming SABM or SABME and the
-\* refusal of a SABME the link will not take, and the reset of a
-\* connected link by the peer's SABM(E).
+\* module models how that modulus is agreed, and the order it is agreed
+\* in.  Section 6.3.2 of the 2017 revision: "Parameter negotiation
+\* occurs only before the connection is made.  It is accomplished by
+\* sending the XID command frame and receiving the XID response
+\* frame...  The receipt of an XID response from the other station
+\* establishes that both stations are using AX.25 version 2.2 or
+\* higher...  A version 2.2 connection is made."  So the XID goes
+\* first, and what it settles is what the SABM(E) asks for.
 \*
-\* Matches protocol/src/ax25/state.rs: on_connect_request, on_ua,
-\* on_dm, on_frmr, on_t1_expired (AwaitingConnection), on_xid_response,
-\* on_xid_command, on_frmr, on_sabm, on_sabme, refuse_sabme,
-\* on_sabm_while_connected, on_peer_sabm, settle_xid_on_traffic.
+\* The station a call goes to decides how much of that is worth doing,
+\* which is what the operator's word for a peer says (ukza-uug):
+\*
+\*   "Auto"     negotiate, and let the answer decide.  The default.
+\*   "V20"      SABM at modulo 8, no XID.  A TNC that ignores a SABME.
+\*   "V20Plus"  SABME, no XID.  Linux net/ax25, which takes any SABME
+\*              and answers an XID with DM, having no XID code at all.
+\*   "V22"      negotiate, and settle for nothing less.
+\*
+\* Matches protocol/src/ax25/state.rs: on_connect_request; XidSent's
+\* on_xid_response, on_frmr, on_dm, on_xid_command, on_peer_sabm,
+\* on_peer_sabme and on_t1_expired; SabmSent's and SabmeSent's on_ua,
+\* on_dm, on_frmr, on_peer_sabm, on_peer_sabme and on_t1_expired;
+\* Disconnected's on_sabm, on_sabme, refuse_connection, on_xid_command
+\* and answer_command; Connected's on_sabm_while_connected and
+\* on_xid_command.
+\*
+\* Which request is out is the state here, as it is the type there:
+\* XidSent, SabmSent and SabmeSent, rather than one state with the
+\* modulus in a field.  There is no fallback: a station asks for one
+\* thing, and a DM to it refuses the call rather than the version.
+\* That is what ax25_collision.tla's negotiated configuration says
+\* closes the modulus hazard.
 \*
 \* The peer is unconstrained: at every step it may answer anything a
 \* peer could, or nothing, so every interleaving the code can meet is
 \* explored.  What is checked is safety: the link never runs at a
-\* modulus the peer did not agree to, ForceV20 never tries or takes
-\* v2.2, a fallback is never undone, and retries are bounded.
+\* modulus the peer did not agree to, V20 never asks for or takes v2.2,
+\* a station that negotiates never has a SABM(E) out that its
+\* negotiation did not ask for, and retries are bounded.
 \*
 \* To check: tlc -deadlock -config ax25_negotiation.cfg ax25_negotiation
 
@@ -26,236 +48,246 @@ EXTENDS Integers
 
 CONSTANTS
     MaxRetries,         \* N2: attempts before giving up
-    SabmeMaxRetries,    \* unanswered SABMEs before falling back to SABM
+    XidMaxRetries,      \* unanswered XIDs before a station is taken for v2.0
     MaxEvents           \* Bound on total events (for a finite model)
 
 ASSUME MaxRetries >= 1
-ASSUME SabmeMaxRetries >= 1
+ASSUME XidMaxRetries >= 1
 ASSUME MaxEvents >= 1
 
-Overrides == {"Auto", "ForceV20", "NoXid"}
+Versions == {"Auto", "V20", "V20Plus", "V22"}
 Moduli == {8, 128}
-States == {"Disconnected", "AwaitingConnection", "Connected"}
+States == {"Disconnected", "XidSent", "SabmSent", "SabmeSent", "Connected"}
 
 VARIABLES
-    override,       \* the operator's word for this peer, fixed for a run
-    state,          \* link state
-    attempt,        \* modulus of the outstanding SABM(E), in AwaitingConnection
+    version,        \* the operator's word for this peer, fixed for a run
+    state,          \* link state: which request, if any, is out
     modulus,        \* the link's modulus, in Connected
-    agreed,         \* the modulus the peer agreed to by UA, or we accepted from its SABM(E)
-    retries,        \* T1 retries of the outstanding SABM(E)
-    fell_back,      \* a SABME was given up on and SABM sent instead
-    xid_pending,    \* our XID is out, unanswered
+    agreed,         \* the modulus the peer agreed to by UA, or we took
+                    \* from its SABM(E)
+    settled,        \* the modulus the negotiation settled on, 0 for a
+                    \* call that has not negotiated
+    retries,        \* T1 retries of whatever is out
     events
 
-vars == <<override, state, attempt, modulus, agreed, retries, fell_back, xid_pending, events>>
+vars == <<version, state, modulus, agreed, settled, retries, events>>
 
-\* What a connect request tries first.
-FirstAttempt(o) == IF o = "ForceV20" THEN 8 ELSE 128
+\* Whether a link under `v` speaks v2.2 (Version::speaks_v22).
+SpeaksV22(v) == v # "V20"
 
-\* Whether a link under `o` speaks v2.2 (VersionOverride::speaks_v22).
-SpeaksV22(o) == o # "ForceV20"
+\* Whether a call under `v` opens with an XID (Version::negotiates_first).
+NegotiatesFirst(v) == v \in {"Auto", "V22"}
 
 Init ==
-    /\ override \in Overrides
+    /\ version \in Versions
     /\ state = "Disconnected"
-    /\ attempt = 8
     /\ modulus = 8
     /\ agreed = 8
+    /\ settled = 0
     /\ retries = 0
-    /\ fell_back = FALSE
-    /\ xid_pending = FALSE
     /\ events = 0
 
 Tick == events' = events + 1 /\ events < MaxEvents
 
-\* on_connect_request: SABME under Auto and NoXid, SABM under ForceV20.
+\* on_connect_request: the XID under Auto and V22, and under the other
+\* two the request the operator has already chosen.
 ConnectRequest ==
     /\ state = "Disconnected"
     /\ Tick
-    /\ state' = "AwaitingConnection"
-    /\ attempt' = FirstAttempt(override)
     /\ retries' = 0
-    /\ fell_back' = FALSE
-    /\ UNCHANGED <<override, modulus, agreed, xid_pending>>
+    /\ IF NegotiatesFirst(version)
+       THEN /\ state' = "XidSent"
+            /\ settled' = 0
+       ELSE /\ state' = IF version = "V20" THEN "SabmSent" ELSE "SabmeSent"
+            /\ settled' = IF version = "V20" THEN 8 ELSE 128
+    /\ UNCHANGED <<version, modulus, agreed>>
 
-\* on_ua: the peer took what we sent; XID follows on a v2.2 link
-\* unless the operator said NoXid.
-PeerUa ==
-    /\ state = "AwaitingConnection"
+\* XidSent::on_xid_response: both stations are v2.2, and what they
+\* agree to is what the connection is made with.  A response asking for
+\* modulo 8 gets a SABM; one agreeing to 128 gets a SABME.
+XidAnswered ==
+    /\ state = "XidSent"
     /\ Tick
-    /\ state' = "Connected"
-    /\ modulus' = attempt
-    /\ agreed' = attempt
-    /\ xid_pending' = (attempt = 128 /\ override # "NoXid")
-    /\ UNCHANGED <<override, attempt, retries, fell_back>>
-
-\* on_frmr in AwaitingConnection: a peer that answers our SABM(E)
-\* with FRMR refuses it as a DM does, and is answered the same way.
-\* LinBPQ does this to a SABME it will not take.
-PeerFrmrWhileAwaiting ==
-    /\ state = "AwaitingConnection"
-    /\ Tick
-    /\ IF attempt = 128
-       THEN /\ attempt' = 8
-            /\ retries' = 0
-            /\ fell_back' = TRUE
-            /\ UNCHANGED state
-       ELSE /\ state' = "Disconnected"
-            /\ UNCHANGED <<attempt, retries, fell_back>>
-    /\ UNCHANGED <<override, modulus, agreed, xid_pending>>
-
-\* on_dm: a refused SABME falls back to SABM; a refused SABM gives up.
-PeerDm ==
-    /\ state = "AwaitingConnection"
-    /\ Tick
-    /\ IF attempt = 128
-       THEN /\ attempt' = 8
-            /\ retries' = 0
-            /\ fell_back' = TRUE
-            /\ UNCHANGED state
-       ELSE /\ state' = "Disconnected"
-            /\ UNCHANGED <<attempt, retries, fell_back>>
-    /\ UNCHANGED <<override, modulus, agreed, xid_pending>>
-
-\* on_t1_expired in AwaitingConnection: give up at N2; otherwise a
-\* SABME that has gone unanswered SabmeMaxRetries times becomes a
-\* SABM, else the same frame goes out again.
-T1Expired ==
-    /\ state = "AwaitingConnection"
-    /\ Tick
-    /\ IF retries >= MaxRetries
-       THEN /\ state' = "Disconnected"
-            /\ UNCHANGED <<attempt, retries, fell_back>>
-       ELSE IF attempt = 128 /\ retries >= SabmeMaxRetries
-            THEN /\ attempt' = 8
-                 /\ retries' = 0
-                 /\ fell_back' = TRUE
-                 /\ UNCHANGED state
-            ELSE /\ retries' = retries + 1
-                 /\ UNCHANGED <<state, attempt, fell_back>>
-    /\ UNCHANGED <<override, modulus, agreed, xid_pending>>
-
-\* on_xid_response: parameters are negotiated, the modulus among
-\* them, and both sides apply what the exchange says, so what it says
-\* is agreed.
-PeerXid ==
-    /\ state = "Connected" /\ xid_pending
-    /\ Tick
-    /\ xid_pending' = FALSE
     /\ \E m \in Moduli :
+        /\ settled' = m
+        /\ state' = IF m = 128 THEN "SabmeSent" ELSE "SabmSent"
+    /\ retries' = 0
+    /\ UNCHANGED <<version, modulus, agreed>>
+
+\* XidSent::on_frmr and on_dm: a station older than v2.2 (4.3.3.2), or
+\* one with no XID in it at all.  Section 6.3.2's default set stands,
+\* modulo 8 among it, and the connection is made with SABM.  LinBPQ
+\* says it with FRMR; Linux net/ax25 says it with DM.
+XidRefused ==
+    /\ state = "XidSent"
+    /\ Tick
+    /\ state' = "SabmSent"
+    /\ settled' = 8
+    /\ retries' = 0
+    /\ UNCHANGED <<version, modulus, agreed>>
+
+\* XidSent::on_t1_expired: ask again, or take silence for v2.0.  A
+\* station the operator called V22 and that will not negotiate is a
+\* failed call, not a v2.0 link.
+XidT1Expired ==
+    /\ state = "XidSent"
+    /\ Tick
+    /\ IF retries < XidMaxRetries
+       THEN /\ retries' = retries + 1
+            /\ UNCHANGED <<state, settled>>
+       ELSE IF version = "V22"
+       THEN /\ state' = "Disconnected"
+            /\ retries' = 0
+            /\ UNCHANGED settled
+       ELSE /\ state' = "SabmSent"
+            /\ settled' = 8
+            /\ retries' = 0
+    /\ UNCHANGED <<version, modulus, agreed>>
+
+\* SabmSent::on_ua and SabmeSent::on_ua.  4.3.3.2: the UA to a SABME is
+\* acceptance of modulo 128.
+PeerUa ==
+    /\ state \in {"SabmSent", "SabmeSent"}
+    /\ Tick
+    /\ LET m == IF state = "SabmeSent" THEN 128 ELSE 8 IN
         /\ modulus' = m
         /\ agreed' = m
-    /\ UNCHANGED <<override, state, attempt, retries, fell_back>>
+    /\ state' = "Connected"
+    /\ retries' = 0
+    /\ UNCHANGED <<version, settled>>
 
-\* on_peer_sabm: the peer's SABM(E) while ours is out.  At the modulus
-\* we asked for it is answered with UA and is the link: ours is
-\* abandoned rather than retransmitted, which ax25_collision.tla
-\* decided (ukza-7fy.9.31).  A v2.2 link negotiates from there as it
-\* would have on the peer's UA.  At another modulus the two asked each
-\* other for different things, and section 6.3.6.2 has both ends enter
-\* the disconnected state and send DM, so ours goes with it.
-PeerSabmWhileAwaiting ==
-    /\ state = "AwaitingConnection"
+\* SabmSent::on_dm, on_frmr and SabmeSent's: the peer refuses the call.
+\* Nothing falls back.  Either the negotiation said this station takes
+\* what was asked for, so a DM to it refuses the call rather than the
+\* version, or the operator said so and was wrong.
+PeerDm ==
+    /\ state \in {"SabmSent", "SabmeSent"}
+    /\ Tick
+    /\ state' = "Disconnected"
+    /\ retries' = 0
+    /\ UNCHANGED <<version, modulus, agreed, settled>>
+
+\* on_t1_expired with a SABM(E) out: ask again, or give up at N2.
+T1Expired ==
+    /\ state \in {"SabmSent", "SabmeSent"}
+    /\ Tick
+    /\ IF retries < MaxRetries
+       THEN /\ retries' = retries + 1
+            /\ UNCHANGED state
+       ELSE /\ state' = "Disconnected"
+            /\ retries' = 0
+    /\ UNCHANGED <<version, modulus, agreed, settled>>
+
+\* XidSent::on_xid_command: both asked at once.  The answer says what
+\* we would bring to a link; ours is still out, and its response is
+\* what settles this.
+PeerXidWhileAsking ==
+    /\ state = "XidSent"
+    /\ Tick
+    /\ UNCHANGED <<version, state, modulus, agreed, settled, retries>>
+
+\* XidSent::on_peer_sabm and on_peer_sabme: the peer opened a link
+\* while we were still asking.  Nothing of ours is out to collide with
+\* it, so it is taken as it stands and at the modulus it asks for.
+PeerSabmWhileAsking ==
+    /\ state = "XidSent"
     /\ Tick
     /\ \E m \in Moduli :
-        IF m = attempt
+        /\ m = 128 => SpeaksV22(version)
+        /\ state' = "Connected"
+        /\ modulus' = m
+        /\ agreed' = m
+    /\ retries' = 0
+    /\ UNCHANGED <<version, settled>>
+
+\* SabmSent::on_peer_sabm and SabmeSent::on_peer_sabme, and the two
+\* crossed pairs.  Section 6.3.6.2: sent and received the same, both
+\* send UA and enter the indicated state; different, both enter the
+\* disconnected state and send DM.
+PeerSabmWhileAwaiting ==
+    /\ state \in {"SabmSent", "SabmeSent"}
+    /\ Tick
+    /\ \E m \in Moduli :
+        LET ours == IF state = "SabmeSent" THEN 128 ELSE 8 IN
+        IF m = ours
         THEN /\ state' = "Connected"
-             /\ modulus' = attempt
-             /\ agreed' = attempt
-             /\ xid_pending' = (attempt = 128 /\ override # "NoXid")
+             /\ modulus' = m
+             /\ agreed' = m
         ELSE /\ state' = "Disconnected"
-             /\ UNCHANGED <<modulus, agreed, xid_pending>>
-    /\ UNCHANGED <<override, attempt, retries, fell_back>>
-
-\* on_xid_command on a connected link: the peer's proposal, answered
-\* with what both agree on.  The modulus is not reopened: SABM(E)
-\* settled it, so nothing the model tracks changes, and our own XID,
-\* if out, is still awaited.
-PeerXidCommand ==
-    /\ state = "Connected"
-    /\ Tick
-    /\ UNCHANGED <<override, state, attempt, modulus, agreed, retries, fell_back, xid_pending>>
-
-\* settle_xid_on_traffic: the peer's I- or S-frame while our XID is
-\* out, or T1 running out on it, says the peer runs without XID; the
-\* defaults apply at the modulus it agreed to by taking SABME, and the
-\* link is up.
-PeerTrafficWhileXidPending ==
-    /\ state = "Connected" /\ xid_pending
-    /\ Tick
-    /\ xid_pending' = FALSE
-    /\ UNCHANGED <<override, state, attempt, modulus, agreed, retries, fell_back>>
-
-\* on_frmr while our XID is out: the peer does not do XID, so default
-\* parameters apply, at the modulus it agreed to by taking SABME.
-PeerFrmrToXid ==
-    /\ state = "Connected" /\ xid_pending
-    /\ Tick
-    /\ xid_pending' = FALSE
-    /\ UNCHANGED <<override, state, attempt, modulus, agreed, retries, fell_back>>
+             /\ UNCHANGED <<modulus, agreed>>
+    /\ retries' = 0
+    /\ UNCHANGED <<version, settled>>
 
 \* on_sabm / on_sabme while Disconnected: the peer's request sets the
 \* modulus, unless it asks for v2.2 of a link that will not speak it,
-\* which is refused (refuse_sabme) and changes nothing.
+\* which is refused (refuse_connection) and changes nothing.  Nothing
+\* is negotiated: 4.3.3.2 has the SABM(E) settle the modulus, and the
+\* defaults stand for the rest.
 PeerSabmWhileDisconnected ==
     /\ state = "Disconnected"
     /\ Tick
     /\ \E m \in Moduli :
-        IF m = 128 /\ ~SpeaksV22(override)
+        IF m = 128 /\ ~SpeaksV22(version)
         THEN UNCHANGED <<state, modulus, agreed>>
         ELSE /\ state' = "Connected"
              /\ modulus' = m
              /\ agreed' = m
-    /\ xid_pending' = FALSE
-    /\ UNCHANGED <<override, attempt, retries, fell_back>>
+    /\ UNCHANGED <<version, settled, retries>>
 
-\* answer_command: a command with no link to act on (DISC, or an I,
-\* RR, RNR or REJ command) is answered with DM and changes nothing.
+\* Disconnected::on_xid_command and answer_command: the peer asking
+\* what we can do before it opens a link, which is how LinBPQ opens
+\* one, and any other command with no link to act on.  Both are
+\* answered and settle nothing.
 PeerCommandWhileDisconnected ==
     /\ state = "Disconnected"
     /\ Tick
-    /\ UNCHANGED <<override, state, attempt, modulus, agreed, retries, fell_back, xid_pending>>
+    /\ UNCHANGED <<version, state, modulus, agreed, settled, retries>>
 
-\* on_sabm_while_connected: a reset, at the modulus the peer asks
-\* for, which settles an XID still out (the link is confirmed by
-\* the reset, with the defaults at that modulus); a SABME the link
-\* will not take brings it down instead (refuse_sabme in Connected).
+\* on_sabm_while_connected: a reset, at the modulus the peer asks for
+\* (error F); a SABME the link will not take brings it down instead.
 PeerSabmWhileConnected ==
     /\ state = "Connected"
     /\ Tick
     /\ \E m \in Moduli :
-        IF m = 128 /\ ~SpeaksV22(override)
+        IF m = 128 /\ ~SpeaksV22(version)
         THEN /\ state' = "Disconnected"
              /\ UNCHANGED <<modulus, agreed>>
         ELSE /\ modulus' = m
              /\ agreed' = m
              /\ UNCHANGED state
-    /\ xid_pending' = FALSE
-    /\ UNCHANGED <<override, attempt, retries, fell_back>>
+    /\ UNCHANGED <<version, settled, retries>>
+
+\* Connected::on_xid_command: the peer's proposal on a live link,
+\* answered.  The modulus is not reopened, the SABM(E) having settled
+\* it, and nothing of ours is ever out here.
+PeerXidWhileConnected ==
+    /\ state = "Connected"
+    /\ Tick
+    /\ UNCHANGED <<version, state, modulus, agreed, settled, retries>>
 
 \* Either side ends the link.
 Disconnect ==
     /\ state = "Connected"
     /\ Tick
     /\ state' = "Disconnected"
-    /\ xid_pending' = FALSE
-    /\ UNCHANGED <<override, attempt, modulus, agreed, retries, fell_back>>
+    /\ retries' = 0
+    /\ UNCHANGED <<version, modulus, agreed, settled>>
 
 Next ==
     \/ ConnectRequest
+    \/ XidAnswered
+    \/ XidRefused
+    \/ XidT1Expired
     \/ PeerUa
     \/ PeerDm
-    \/ PeerFrmrWhileAwaiting
     \/ T1Expired
-    \/ PeerXid
+    \/ PeerXidWhileAsking
+    \/ PeerSabmWhileAsking
     \/ PeerSabmWhileAwaiting
-    \/ PeerXidCommand
-    \/ PeerTrafficWhileXidPending
-    \/ PeerFrmrToXid
     \/ PeerSabmWhileDisconnected
     \/ PeerCommandWhileDisconnected
     \/ PeerSabmWhileConnected
+    \/ PeerXidWhileConnected
     \/ Disconnect
 
 Spec == Init /\ [][Next]_vars
@@ -265,43 +297,44 @@ Spec == Init /\ [][Next]_vars
 \* ================================================================
 
 TypeOK ==
-    /\ override \in Overrides
+    /\ version \in Versions
     /\ state \in States
-    /\ attempt \in Moduli
     /\ modulus \in Moduli
     /\ agreed \in Moduli
+    /\ settled \in {0} \cup Moduli
     /\ retries \in 0..MaxRetries
-    /\ fell_back \in BOOLEAN
-    /\ xid_pending \in BOOLEAN
 
 \* A connected link runs at the modulus the peer agreed to.  A peer
 \* that took SABME is at 128 whatever it thinks of XID.
 ConnectedAtTheAgreedModulus ==
     state = "Connected" => modulus = agreed
 
-\* ForceV20 never tries v2.2 and never takes it.
-ForceV20IsV20 ==
-    override = "ForceV20" =>
-        /\ (state = "AwaitingConnection" => attempt = 8)
+\* V20 never asks for v2.2 and never takes it.
+V20IsV20 ==
+    version = "V20" =>
+        /\ state # "SabmeSent"
         /\ (state = "Connected" => modulus = 8)
 
-\* Once a SABME has been given up on, SABME is not tried again
-\* without a new connect request.
-FallbackIsOneWay ==
-    (state = "AwaitingConnection" /\ fell_back) => attempt = 8
+\* The property this module exists for.  A station that negotiates
+\* never has a SABM(E) out that its negotiation did not ask for: the
+\* request matches what was settled, so one modulus is in the session
+\* and not two, and no stale answer has a second one to complete.
+\* This is what ax25_collision.tla's negotiated configuration measures
+\* the worth of.
+AsksForWhatWasSettled ==
+    /\ (state = "SabmSent" => settled = 8)
+    /\ (state = "SabmeSent" => settled = 128)
 
-\* XID is only ever out on a v2.2 link, and never under NoXid.
-XidOnlyOnV22 ==
-    xid_pending => (state = "Connected" /\ agreed = 128 /\ override # "NoXid")
-
-RetriesBounded == retries <= MaxRetries
+\* Retries are bounded by N2, and the XID's by its own limit.
+RetriesBounded ==
+    /\ (state = "XidSent" => retries <= XidMaxRetries)
+    /\ (state \in {"SabmSent", "SabmeSent"} => retries <= MaxRetries)
 
 SafetyInvariant ==
     /\ TypeOK
     /\ ConnectedAtTheAgreedModulus
-    /\ ForceV20IsV20
-    /\ FallbackIsOneWay
-    /\ XidOnlyOnV22
+    /\ V20IsV20
+    /\ AsksForWhatWasSettled
     /\ RetriesBounded
 
 ====

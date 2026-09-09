@@ -189,13 +189,14 @@ fn a_call_from_ukza_reaches_linbpqs_node_and_its_answer_comes_back() {
 }
 
 #[test]
-fn linbpq_refuses_our_sabme_with_frmr_and_the_call_falls_back_to_v2_0() {
-    // LinBPQ 6.0.25.39 does not take a SABME, and says so with FRMR
-    // reporting the control field it rejected where the specification
-    // has DM.  Both mean the same thing, so the caller falls back to
-    // SABM at once rather than sending SABMEs to the retry limit,
-    // which cost four T1 expiries before ukza-7fy.15.  This is that
-    // path against the implementation it was written for.
+fn linbpq_frmrs_our_xid_and_the_call_is_made_with_sabm() {
+    // LinBPQ 6.0.25.39 answers an XID command with FRMR, reporting the
+    // control field it rejected.  Section 4.3.3.2 says a station older
+    // than v2.2 answers that way, and 6.3.2 says what follows: the
+    // default set of parameters, modulo 8 among them, and a version 2.0
+    // connection.  So the call is made with SABM and no SABME ever goes
+    // out to be refused.  One exchange, as before, and no second
+    // modulus in the session for a stale answer to complete.
     let Some(bin) = linbpq_bin() else { return };
     let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-1", None);
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -239,18 +240,18 @@ fn linbpq_refuses_our_sabme_with_frmr_and_the_call_falls_back_to_v2_0() {
     assert_eq!(
         u.iter().take(4).copied().collect::<std::vec::Vec<_>>(),
         std::vec![
-            (protocol::ax25::UnnumberedKind::Sabme, true),
+            (protocol::ax25::UnnumberedKind::Xid, true),
             (protocol::ax25::UnnumberedKind::Frmr, false),
             (protocol::ax25::UnnumberedKind::Sabm, true),
             (protocol::ax25::UnnumberedKind::Ua, false),
         ],
-        "SABME, FRMR, SABM, UA is the fallback against LinBPQ: {u:?}\nukza:\n{}",
+        "XID, FRMR, SABM, UA is what LinBPQ gives: {u:?}\nukza:\n{}",
         tail(&pair.dir.join("ukza.log"))
     );
     assert!(
         !u.iter()
-            .any(|(kind, _)| *kind == protocol::ax25::UnnumberedKind::Xid),
-        "a v2.0 link negotiates no parameters: {u:?}"
+            .any(|(kind, _)| *kind == protocol::ax25::UnnumberedKind::Sabme),
+        "nothing asked LinBPQ for modulo 128, so nothing had to refuse it: {u:?}"
     );
 }
 

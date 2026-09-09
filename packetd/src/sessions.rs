@@ -4425,14 +4425,15 @@ mod tests {
         let engine = engine().await;
         let mut client = client(&engine).await;
 
-        // SABME first; the peer says DM; SABM next; DM again.  That
-        // is the peer refusing, and the caller is told so.  Connect
-        // answers only once the link has, so the peer is a thread.
+        // The XID first; the peer says DM, which is a station with no
+        // XID in it, so the SABM follows; DM again, and that is the
+        // peer refusing the link.  Connect answers only once the link
+        // has, so the peer is a thread.
         let peer = {
             let wire = engine.wire.clone();
             let switch = engine.switch.clone();
             std::thread::spawn(move || {
-                for kind in [UnnumberedKind::Sabme, UnnumberedKind::Sabm] {
+                for kind in [UnnumberedKind::Xid, UnnumberedKind::Sabm] {
                     wait_for(
                         &wire,
                         |f| matches!(f.control(), ControlField::U { kind: k, .. } if *k == kind),

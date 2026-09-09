@@ -93,6 +93,19 @@
 \* invariant at any delay, which is why NoFrameIsReadAtTheWrongWidth
 \* is the one this module ends on.
 \*
+\* Fallback is that fallback, made a knob so this module keeps the
+\* evidence for taking it out of the code.  FALSE is negotiating before
+\* the connection is made: what the XID exchange settled is what the
+\* station asks for, it asks for one thing only, and no second modulus
+\* is ever in the session for a stale answer to complete.  At
+\* MaxRetries 2, SabmeMaxRetries 1, MaxEvents 18, MaxAir 3, MaxDelay 3,
+\* Policy Adopt, with the guard off, confirmation off and an N(R) we
+\* cannot account for let by -- every knob at its least helpful --
+\* SafetyInvariant and NoFrameIsReadAtTheWrongWidth both hold
+\* (ax25_collision_negotiated.cfg, ukza-uug).  So it is not the guard,
+\* not the channel and not confirming the modulus that closes this.  It
+\* is not asking two questions.
+\*
 \* All of which is downstream of the fallback, which no edition of the
 \* specification prescribes.  Agreement is mutual and positive there:
 \* the UA to a SABME is acceptance of modulo 128 (4.3.3.2).  Opening
@@ -159,9 +172,11 @@
 \*
 \* To check: tlc -deadlock -config ax25_collision_sdl.cfg ax25_collision
 \*           (and the adopt, adopt_on_t1, timely, stale, unconfirmed,
-\*           confirmed and strict configs; sdl, adopt, adopt_on_t1 and
-\*           strict hold, and the other four are the counterexamples
-\*           this header reads)
+\*           confirmed, strict and negotiated configs; sdl, adopt,
+\*           adopt_on_t1, strict and negotiated hold, and the other four
+\*           are the counterexamples this header reads.  The first eight
+\*           all set Fallback TRUE: they are what the code did, kept as
+\*           the evidence for what it does now.)
 
 EXTENDS Integers, Sequences
 
@@ -178,6 +193,9 @@ CONSTANTS
                         \* modulus its link runs before it trusts one
     Tolerant,           \* whether an N(R) it cannot account for is let by on
                         \* a link whose modulus is settled, as LinBPQ needs
+    Fallback,           \* whether a station that gives up on SABME asks with
+                        \* SABM instead, which is what puts two moduli in one
+                        \* session; FALSE is negotiating before connecting
     Policy
 
 Policies == {"Sdl", "Adopt", "AdoptOnT1"}
@@ -190,6 +208,7 @@ ASSUME MaxDelay >= 0
 ASSUME StaleGuard \in BOOLEAN
 ASSUME Confirm \in BOOLEAN
 ASSUME Tolerant \in BOOLEAN
+ASSUME Fallback \in BOOLEAN
 ASSUME Policy \in Policies
 
 Stations == {"A", "B"}
@@ -381,7 +400,7 @@ Deliver(x) ==
        \/ \* on_dm: a refused SABME falls back to SABM, a refused SABM gives up.
           /\ state[y] = "AwaitingConnection" /\ f.kind = "Dm"
           /\ ~(StaleGuard /\ doubt[y])
-          /\ IF attempt[y] = 128
+          /\ IF Fallback /\ attempt[y] = 128
              THEN /\ attempt' = [attempt EXCEPT ![y] = 8]
                   /\ retries' = [retries EXCEPT ![y] = 0]
                   /\ fell_back' = [fell_back EXCEPT ![y] = TRUE]
@@ -471,7 +490,7 @@ T1(x) ==
             /\ doubt' = [doubt EXCEPT ![x] = TRUE]
             /\ air' = Aged(air)
             /\ UNCHANGED <<attempt, modulus, agreed, retries, fell_back, answered>>
-       ELSE IF attempt[x] = 128 /\ retries[x] >= SabmeMaxRetries
+       ELSE IF Fallback /\ attempt[x] = 128 /\ retries[x] >= SabmeMaxRetries
        THEN /\ attempt' = [attempt EXCEPT ![x] = 8]
             /\ retries' = [retries EXCEPT ![x] = 0]
             /\ fell_back' = [fell_back EXCEPT ![x] = TRUE]

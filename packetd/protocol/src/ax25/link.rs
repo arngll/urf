@@ -13,14 +13,24 @@ use bytes::Bytes;
 use super::state::{
     AwaitingRelease, AwaitingReleaseT1Result, ConnectRequestResult, Connected, Disconnected,
     Effects, ErrorCode, Indication, LinkContext, SabmSent, SabmSentT1Result, SabmeSent,
-    SabmeSentT1Result, TimerControl, TimerId, TimerRecovery, TimerRecoveryT1Result, Timers,
-    Windows,
+    SabmeSentT1Result, TimerRecovery, TimerRecoveryT1Result, Windows, XidSent, XidSentT1Result,
 };
 use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
+
+/// What a connect request, or a negotiation that ended one way or
+/// another, put on the air.
+fn asked(result: ConnectRequestResult) -> (Link, Effects) {
+    match result {
+        ConnectRequestResult::Xid(next, out) => (Link::XidSent(next), out),
+        ConnectRequestResult::Sabm(next, out) => (Link::SabmSent(next), out),
+        ConnectRequestResult::Sabme(next, out) => (Link::SabmeSent(next), out),
+    }
+}
 
 /// Runtime state of an AX.25 data link.
 pub enum Link {
     Disconnected(Disconnected),
+    XidSent(XidSent),
     SabmSent(SabmSent),
     SabmeSent(SabmeSent),
     AwaitingRelease(AwaitingRelease),
@@ -50,6 +60,7 @@ impl fmt::Display for Link {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Disconnected(_) => f.write_str("Disconnected"),
+            Self::XidSent(_) => f.write_str("XidSent"),
             Self::SabmSent(_) => f.write_str("SabmSent"),
             Self::SabmeSent(_) => f.write_str("SabmeSent"),
             Self::AwaitingRelease(_) => f.write_str("AwaitingRelease"),
@@ -107,10 +118,7 @@ impl Link {
     pub fn handle(self, ctx: &mut LinkContext, event: Event, w: &mut Windows) -> (Link, Effects) {
         match (self, event) {
             // --- Disconnected ---
-            (Link::Disconnected(s), Event::ConnectRequest) => match s.on_connect_request(ctx) {
-                ConnectRequestResult::Sabm(next, out) => (Link::SabmSent(next), out),
-                ConnectRequestResult::Sabme(next, out) => (Link::SabmeSent(next), out),
-            },
+            (Link::Disconnected(s), Event::ConnectRequest) => asked(s.on_connect_request(ctx)),
             (Link::Disconnected(s), Event::FrameReceived(frame)) => match frame.control {
                 ControlField::U {
                     kind: UnnumberedKind::Sabm,
@@ -245,21 +253,70 @@ impl Link {
                     ..
                 } => {
                     let (next, out) = s.on_dm(ctx, &frame);
-                    (Link::SabmSent(next), out)
+                    (Link::Disconnected(next), out)
                 }
                 ControlField::U {
                     kind: UnnumberedKind::Frmr,
                     ..
                 } => {
                     let (next, out) = s.on_frmr(ctx, &frame);
-                    (Link::SabmSent(next), out)
+                    (Link::Disconnected(next), out)
                 }
                 _ => (Link::SabmeSent(s), Effects::EMPTY),
             },
             (Link::SabmeSent(s), Event::T1Expired) => match s.on_t1_expired(ctx) {
                 SabmeSentT1Result::Retry(next, out) => (Link::SabmeSent(next), out),
-                SabmeSentT1Result::FellBack(next, out) => (Link::SabmSent(next), out),
                 SabmeSentT1Result::GiveUp(next, out) => (Link::Disconnected(next), out),
+            },
+
+            // --- XidSent: negotiating, with nothing yet committed to ---
+            (Link::XidSent(s), Event::FrameReceived(frame)) => match frame.control {
+                ControlField::U {
+                    kind: UnnumberedKind::Xid,
+                    ..
+                } if matches!(frame.command_response(), CommandResponse::Response) => {
+                    asked(s.on_xid_response(ctx, &frame))
+                }
+                // Both asked at once: the answer says what we would
+                // bring, and ours is still out.
+                ControlField::U {
+                    kind: UnnumberedKind::Xid,
+                    ..
+                } => {
+                    let out = s.on_xid_command(ctx, &frame);
+                    (Link::XidSent(s), out)
+                }
+                ControlField::U {
+                    kind: UnnumberedKind::Frmr,
+                    ..
+                } => asked(s.on_frmr(ctx, &frame)),
+                ControlField::U {
+                    kind: UnnumberedKind::Dm,
+                    ..
+                } => asked(s.on_dm(ctx, &frame)),
+                // The peer opened a link while we were still asking.
+                ControlField::U {
+                    kind: UnnumberedKind::Sabm,
+                    ..
+                } => {
+                    let (next, new_w, out) = s.on_peer_sabm(ctx, &frame);
+                    *w = new_w;
+                    (Link::Connected(next), out)
+                }
+                ControlField::U {
+                    kind: UnnumberedKind::Sabme,
+                    ..
+                } if ctx.version.speaks_v22() => {
+                    let (next, new_w, out) = s.on_peer_sabme(ctx, &frame);
+                    *w = new_w;
+                    (Link::Connected(next), out)
+                }
+                _ => (Link::XidSent(s), Effects::EMPTY),
+            },
+            (Link::XidSent(s), Event::T1Expired) => match s.on_t1_expired(ctx) {
+                XidSentT1Result::Retry(next, out) => (Link::XidSent(next), out),
+                XidSentT1Result::Asked(result) => asked(result),
+                XidSentT1Result::GiveUp(next, out) => (Link::Disconnected(next), out),
             },
 
             // --- AwaitingRelease ---
@@ -288,24 +345,13 @@ impl Link {
             // --- Connected ---
             (Link::Connected(mut s), Event::FrameReceived(frame)) => {
                 match frame.control {
-                    // The peer's I- or S-frame while our XID is out
-                    // says it runs without XID: the link is up with
-                    // the defaults, and the frame is taken as usual.
                     ControlField::I { .. } => {
-                        let settled = s.settle_xid_on_traffic(ctx, w);
                         let out = s.on_i_frame(ctx, w, &frame);
-                        (
-                            Link::Connected(s),
-                            if settled { up_by_traffic(out) } else { out },
-                        )
+                        (Link::Connected(s), out)
                     }
                     ControlField::S { .. } => {
-                        let settled = s.settle_xid_on_traffic(ctx, w);
                         let out = s.on_s_frame(ctx, w, &frame);
-                        (
-                            Link::Connected(s),
-                            if settled { up_by_traffic(out) } else { out },
-                        )
+                        (Link::Connected(s), out)
                     }
                     ControlField::U {
                         kind: UnnumberedKind::Disc,
@@ -339,21 +385,12 @@ impl Link {
                     ControlField::U {
                         kind: UnnumberedKind::Xid,
                         ..
-                    } => {
-                        // A command is the peer's proposal, answered;
-                        // a response is the answer to ours.
-                        let out = if frame.dst.c_or_h && !frame.src.c_or_h {
-                            s.on_xid_command(ctx, w, &frame)
-                        } else {
-                            s.on_xid_response(ctx, w, &frame)
-                        };
-                        (Link::Connected(s), out)
-                    }
-                    ControlField::U {
-                        kind: UnnumberedKind::Frmr,
-                        ..
-                    } => {
-                        let out = s.on_frmr(ctx, w);
+                    } if frame.dst.c_or_h && !frame.src.c_or_h => {
+                        // The peer's proposal on a live link, answered.
+                        // Nothing of ours is ever out here: 6.3.2 has
+                        // the negotiation happen before the connection
+                        // is made, and XidSent is where it happens.
+                        let out = s.on_xid_command(ctx, w, &frame);
                         (Link::Connected(s), out)
                     }
                     // A UA on a link that is already the answer to a
@@ -404,19 +441,9 @@ impl Link {
                 let (next, out) = tr.inner.on_disconnect_request(ctx);
                 (Link::AwaitingRelease(next), out)
             }
-            // T1 with our XID out: the peer took SABME but says nothing
-            // to XID, so the defaults apply and the link is up.  T1 is
-            // otherwise an unanswered I-frame or poll: recovery.
-            (Link::Connected(mut s), Event::T1Expired) if s.xid_pending => {
-                s.settle_xid_on_traffic(ctx, w);
-                (
-                    Link::Connected(s),
-                    Effects {
-                        indication: Some(Indication::ConnectConfirm),
-                        ..Effects::EMPTY
-                    },
-                )
-            }
+            // T1 on a live link is an unanswered I-frame or poll:
+            // recovery.  There is no other kind here, the negotiation
+            // being over before the link was made.
             (Link::Connected(s), Event::T1Expired) => {
                 let tr = TimerRecovery { inner: s };
                 handle_timer_recovery_t1(tr, ctx, w)
@@ -486,11 +513,7 @@ impl Link {
                         kind: UnnumberedKind::Xid,
                         ..
                     } => {
-                        let out = if frame.dst.c_or_h && !frame.src.c_or_h {
-                            tr.inner.on_xid_command(ctx, w, &frame)
-                        } else {
-                            tr.inner.on_xid_response(ctx, w, &frame)
-                        };
+                        let out = tr.inner.on_xid_command(ctx, w, &frame);
                         (Link::TimerRecovery(tr), out)
                     }
                     // As in Connected, and state 4 is named in the same
@@ -514,19 +537,6 @@ impl Link {
             (state, _) => (state, Effects::EMPTY),
         }
     }
-}
-
-/// The effects of a frame that also settled a pending XID: the link
-/// is up, and the T1 that waited on the XID is stopped unless the frame
-/// itself set timers enough to need both slots.
-fn up_by_traffic(mut out: Effects) -> Effects {
-    out.indication = out.indication.or(Some(Indication::ConnectConfirm));
-    out.timers = match out.timers {
-        Timers::None => Timers::One(TimerControl::Stop(TimerId::T1)),
-        Timers::One(t) => Timers::Two(TimerControl::Stop(TimerId::T1), t),
-        two => two,
-    };
-    out
 }
 
 fn handle_timer_recovery_t1(tr: TimerRecovery, ctx: &LinkContext, w: &Windows) -> (Link, Effects) {
@@ -587,6 +597,16 @@ mod tests {
         Windows::new(WindowSize::new(4, Modulus::Mod8).unwrap(), Modulus::Mod8)
     }
 
+    /// A peer's XID response agreeing to everything we can do, which
+    /// is what takes a call from XidSent to SabmeSent.
+    fn xid_response(ctx: &LinkContext) -> Frame {
+        let peer = super::super::xid::XidParams::capabilities(&ctx.params, true);
+        let mut frame =
+            Frame::response_u(local_id(), remote_id(), UnnumberedKind::Xid, Final::Final);
+        frame.info = Bytes::from(peer.encode());
+        frame
+    }
+
     fn ua_response() -> Frame {
         inbound_response(UnnumberedKind::Ua, Final::Final)
     }
@@ -595,73 +615,6 @@ mod tests {
         inbound_command(UnnumberedKind::Disc)
     }
 
-    /// A peer that answers our SABME but not our XID, and says nothing
-    /// at all: T1 brings the link up with the defaults, and does not
-    /// start recovery.
-    #[test]
-    fn t1_while_our_xid_is_out_brings_the_link_up_with_defaults() {
-        let mut ctx = test_ctx();
-        let mut w = ctx.params.windows();
-        let link = Link::Disconnected(Disconnected);
-        let (link, _) = link.handle(&mut ctx, Event::ConnectRequest, &mut w);
-        let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()), &mut w);
-        assert!(matches!(link, Link::Connected(ref c) if c.xid_pending));
-        let (link, effects) = link.handle(&mut ctx, Event::T1Expired, &mut w);
-        assert!(matches!(link, Link::Connected(ref c) if !c.xid_pending));
-        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
-        assert_eq!(
-            effects.transmit,
-            Transmit::None,
-            "no poll: nothing was outstanding"
-        );
-        assert_eq!(ctx.params.modulus, Modulus::Mod128);
-    }
-
-    /// A peer that answers our SABME but not our XID, and polls: the
-    /// link comes up with the defaults on its poll, which is answered.
-    #[test]
-    fn a_poll_while_our_xid_is_out_brings_the_link_up_with_defaults() {
-        let mut ctx = test_ctx();
-        let mut w = ctx.params.windows();
-        let link = Link::Disconnected(Disconnected);
-        let (link, _) = link.handle(&mut ctx, Event::ConnectRequest, &mut w);
-        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()), &mut w);
-        assert!(matches!(link, Link::Connected(ref c) if c.xid_pending));
-        assert_ne!(effects.indication, Some(Indication::ConnectConfirm));
-
-        let poll = Frame::command_s(
-            local_id(),
-            remote_id(),
-            SupervisoryKind::Rr,
-            super::super::frame::Seq::zero(Modulus::Mod128),
-            super::super::Poll::Poll,
-        );
-        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll), &mut w);
-        assert!(matches!(link, Link::Connected(ref c) if !c.xid_pending));
-        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
-        assert_eq!(ctx.params.modulus, Modulus::Mod128);
-        // The answer goes by the transmit window.
-        assert_eq!(effects.transmit, Transmit::Ready);
-        let frames = link.take_frames(&mut w);
-        assert!(
-            frames.iter().any(|f| matches!(
-                f.control,
-                ControlField::S {
-                    kind: SupervisoryKind::Rr,
-                    poll_final: PollFinal::Final(Final::Final),
-                    ..
-                }
-            )),
-            "the poll is answered: {frames:?}"
-        );
-        assert!(matches!(
-            effects.timers,
-            Timers::One(TimerControl::Stop(TimerId::T1))
-                | Timers::Two(TimerControl::Stop(TimerId::T1), _)
-        ));
-    }
-
-    /// Full connection lifecycle: connect → data → disconnect.
     #[test]
     fn lifecycle_connect_send_disconnect() {
         let mut ctx = test_ctx();
@@ -670,8 +623,23 @@ mod tests {
         // 1. Start disconnected.
         let link = Link::Disconnected(Disconnected);
 
-        // 2. Connect request → SabmeSent.
+        // 2. Connect request → XidSent: negotiation comes first.
         let (link, effects) = link.handle(&mut ctx, Event::ConnectRequest, &mut w);
+        assert!(matches!(link, Link::XidSent(_)));
+        let Transmit::Send(ref frame) = effects.transmit else {
+            panic!("expected Send");
+        };
+        assert_eq!(
+            frame.control,
+            ControlField::U {
+                kind: UnnumberedKind::Xid,
+                poll_final: PollFinal::Poll(Poll::Poll),
+            }
+        );
+
+        // 2a. The answer says modulo 128, so the SABME follows it.
+        let answer = xid_response(&ctx);
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(answer), &mut w);
         assert!(matches!(link, Link::SabmeSent(_)));
         let Transmit::Send(ref frame) = effects.transmit else {
             panic!("expected Send");
@@ -688,33 +656,11 @@ mod tests {
             Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1()))
         );
 
-        // 3. UA received → Connected (v2.2: XID pending, ConnectConfirm deferred).
+        // 3. UA received → Connected, and the link is up: there is
+        // nothing left to ask, the negotiation being over.
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(ua_response()), &mut w);
         assert!(matches!(link, Link::Connected(_)));
-        // XID command sent, ConnectConfirm NOT yet emitted.
-        let Transmit::Send(ref frame) = effects.transmit else {
-            panic!("expected Send");
-        };
-        assert_eq!(
-            frame.control,
-            ControlField::U {
-                kind: UnnumberedKind::Xid,
-                poll_final: PollFinal::Poll(Poll::Poll),
-            }
-        );
-        assert_ne!(effects.indication, Some(Indication::ConnectConfirm));
-
-        // 3b. XID response → ConnectConfirm now emitted.
-        let xid_params = crate::ax25::xid::XidParams::from_params(&ctx.params);
-        let mut xid_resp = Frame::response_u(
-            station::Id::try_from("NJ7P").unwrap(),
-            station::Id::try_from("N7LEM").unwrap(),
-            UnnumberedKind::Xid,
-            Final::Final,
-        );
-        xid_resp.info = Bytes::from(xid_params.encode());
-        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(xid_resp), &mut w);
-        assert!(matches!(link, Link::Connected(_)));
+        assert_eq!(effects.transmit, Transmit::None);
         assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
 
         // 4. Send data → I-frame transmitted via tx_window.
@@ -773,7 +719,7 @@ mod tests {
         let mut w = stub_windows();
         let link = Link::Disconnected(Disconnected);
         let (link, _) = link.handle(ctx, Event::ConnectRequest, &mut w);
-        // After SABME: fallback to SABM via DM.
+        // The XID draws a DM, so the v2.0 connection is asked for.
         let dm = Frame::response_u(
             station::Id::try_from("NJ7P").unwrap(),
             station::Id::try_from("N7LEM").unwrap(),
@@ -794,6 +740,7 @@ mod tests {
     #[test]
     fn a_t1_with_the_sabme_out_asks_again() {
         let mut ctx = test_ctx();
+        ctx.version = Version::V20Plus;
         let mut w = stub_windows();
         let link = Link::Disconnected(Disconnected);
         let (link, _) = link.handle(&mut ctx, Event::ConnectRequest, &mut w);
@@ -1012,43 +959,6 @@ mod tests {
         );
     }
 
-    // --- Connected: FRMR received with an XID owed → v2.0 fallback ---
-
-    #[test]
-    fn connected_frmr_with_an_xid_owed_confirms_the_connection() {
-        let mut ctx = test_ctx();
-        let mut w = stub_windows();
-
-        // Go through the v2.2 path: connect → UA → XID pending.
-        let link = Link::Disconnected(Disconnected);
-        let (link, _) = link.handle(&mut ctx, Event::ConnectRequest, &mut w);
-        let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()), &mut w);
-        assert!(matches!(link, Link::Connected(_)));
-
-        // At this point an XID is owed.  FRMR: defaults apply.
-        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frmr_response()), &mut w);
-        assert!(matches!(link, Link::Connected(_)));
-        // ConnectConfirm emitted once the exchange is over.
-        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
-        // T1 stopped (XID timer no longer needed).
-        assert_eq!(effects.timers, Timers::One(TimerControl::Stop(TimerId::T1)));
-    }
-
-    #[test]
-    fn a_v22_link_whose_xid_is_refused_stays_at_modulus_128() {
-        let mut ctx = test_ctx();
-        let mut w = stub_windows();
-        let link = Link::Disconnected(Disconnected);
-        let (link, _) = link.handle(&mut ctx, Event::ConnectRequest, &mut w);
-        let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()), &mut w);
-        assert_eq!(ctx.modulus(), Modulus::Mod128, "the peer took SABME");
-
-        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frmr_response()), &mut w);
-        assert!(matches!(link, Link::Connected(_)));
-        assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
-        assert_eq!(ctx.modulus(), Modulus::Mod128, "and is still there");
-    }
-
     // --- DataRequest when not Connected → no-op ---
 
     #[test]
@@ -1142,6 +1052,7 @@ mod tests {
     #[test]
     fn unhandled_frame_while_a_sabme_is_out_is_noop() {
         let mut ctx = test_ctx();
+        ctx.version = Version::V20Plus;
         let mut w = stub_windows();
         let link = Link::Disconnected(Disconnected);
         let (link, _) = link.handle(&mut ctx, Event::ConnectRequest, &mut w);
@@ -1503,7 +1414,6 @@ mod tests {
                 poll_final: PollFinal::Final(Final::Final),
             }
         );
-        assert!(matches!(link, Link::Connected(ref c) if !c.xid_pending));
         assert!(matches!(link, Link::Connected(ref c) if !c.modulus_confirmed));
 
         assert_eq!(
@@ -1519,8 +1429,7 @@ mod tests {
         );
     }
 
-    /// A v2.0 link has no XID to send, so a SABM is answered with the
-    /// UA and nothing else.
+    /// A SABM is answered with the UA and nothing else.
     #[test]
     fn disconnected_sabm_received_sends_only_the_ua() {
         let mut ctx = test_ctx();
@@ -1541,7 +1450,6 @@ mod tests {
                 poll_final: PollFinal::Final(Final::Final),
             }
         );
-        assert!(matches!(link, Link::Connected(ref c) if !c.xid_pending));
     }
 
     // --- Arm 2: Disconnected + DISC received → stays Disconnected, DM sent ---
@@ -1656,21 +1564,20 @@ mod tests {
     // --- Arm 5: T1 to the retry limit → GiveUp ---
 
     #[test]
-    fn awaiting_connection_t1_expired_gives_up_after_max_retries() {
+    fn a_silent_peer_costs_xid_commands_and_then_sabms_and_then_gives_up() {
         let mut ctx = test_ctx();
         let mut w = stub_windows();
         let link = Link::Disconnected(Disconnected);
         let (mut link, _) = link.handle(&mut ctx, Event::ConnectRequest, &mut w);
-        assert!(matches!(link, Link::SabmeSent(_)));
+        assert!(matches!(link, Link::XidSent(_)));
 
-        // Phase 1: SABME retries until sabme_max_retries falls back.
-        let sabme_retries = ctx.params.sabme_max_retries;
-        for _ in 0..sabme_retries {
+        // Phase 1: the XID, asked xid_max_retries times over.
+        for _ in 0..ctx.params.xid_max_retries {
             let (next, _) = link.handle(&mut ctx, Event::T1Expired, &mut w);
-            assert!(matches!(next, Link::SabmeSent(_)));
+            assert!(matches!(next, Link::XidSent(_)));
             link = next;
         }
-        // The fallback: the next expiry asks with SABM instead.
+        // Silence is not refusal: the next expiry asks with SABM.
         let (next, _) = link.handle(&mut ctx, Event::T1Expired, &mut w);
         assert!(matches!(next, Link::SabmSent(_)));
         link = next;

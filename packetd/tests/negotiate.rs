@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 
 //! What two stations settle on before they speak, read off the wire:
-//! SABME, the XID that follows the UA, and the modulus the link then
-//! runs at; and the fallback to SABM at a station that will not take a
-//! SABME.  The state machine's own tests put the negotiation to a
-//! hand-built peer; these put it to another ukza over a port, and read
-//! the frames through the monitor, which is where the law lives.
+//! the XID exchange, the SABM(E) that asks for what it settled, and the
+//! modulus the link then runs at.  The state machine's own tests put
+//! the negotiation to a hand-built peer; these put it to another ukza
+//! over a port, and read the frames through the monitor, which is where
+//! the law lives.
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
 
@@ -190,23 +190,23 @@ fn call_between(
 }
 
 #[test]
-fn two_ukza_come_up_at_mod_128_with_an_xid_after_the_ua() {
+fn two_ukza_negotiate_first_and_come_up_at_mod_128() {
     let (seen, stdout, _stderr) = call_between("", "");
 
-    // The caller asks with SABME, is answered UA, and asks again with
-    // the XID the SDL has it send once its SABME is taken; the answer
-    // to that is what settles the parameters, and what shows the far
-    // end is at the modulus the SABME asked for.
+    // Section 6.3.2 of the 2017 revision: the negotiation happens
+    // before the connection is made.  So the XID goes first, its answer
+    // settles the parameters and says both stations are v2.2, and the
+    // SABME that follows asks for what they agreed to.
     let u = unnumbered(&seen);
     assert_eq!(
         u.iter().take(4).copied().collect::<std::vec::Vec<_>>(),
         std::vec![
-            (UnnumberedKind::Sabme, true),
-            (UnnumberedKind::Ua, false),
             (UnnumberedKind::Xid, true),
             (UnnumberedKind::Xid, false),
+            (UnnumberedKind::Sabme, true),
+            (UnnumberedKind::Ua, false),
         ],
-        "the call, its answer, and the XID each way: {u:?}"
+        "the XID each way, then the call and its answer: {u:?}"
     );
 
     // The link then runs at mod 128: the caller's line is on the air
@@ -248,26 +248,27 @@ fn two_ukza_come_up_at_mod_128_with_an_xid_after_the_ua() {
 }
 
 #[test]
-fn a_station_that_will_not_take_a_sabme_is_called_again_with_sabm() {
-    // A is told the caller is v2.0, so it refuses the SABME with DM
-    // as a v2.0 station does, and the caller falls back rather than
-    // asking again until the retry limit.
+fn a_station_that_answers_at_mod_8_is_called_with_sabm() {
+    // A is told the caller is v2.0, so it answers the XID saying it can
+    // do modulo 8 and nothing more.  What both agree to is modulo 8, so
+    // the caller asks for it with SABM: no refusal is needed, and no
+    // SABME goes out to be refused.
     let (seen, stdout, _stderr) = call_between("peers {\n    \"VK2DOT\" \"v20\"\n}", "");
 
     let u = unnumbered(&seen);
     assert_eq!(
         u.iter().take(4).copied().collect::<std::vec::Vec<_>>(),
         std::vec![
-            (UnnumberedKind::Sabme, true),
-            (UnnumberedKind::Dm, false),
+            (UnnumberedKind::Xid, true),
+            (UnnumberedKind::Xid, false),
             (UnnumberedKind::Sabm, true),
             (UnnumberedKind::Ua, false),
         ],
-        "the fallback is SABME, DM, SABM, UA: {u:?}"
+        "the XID each way, then the SABM and its answer: {u:?}"
     );
     assert!(
-        !u.iter().any(|(kind, _)| *kind == UnnumberedKind::Xid),
-        "a v2.0 link negotiates no parameters: {u:?}"
+        !u.iter().any(|(kind, _)| *kind == UnnumberedKind::Sabme),
+        "nothing asked for modulo 128, so nothing had to refuse it: {u:?}"
     );
 
     // And the link runs at mod 8, the other way round from the pair
