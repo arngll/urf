@@ -20,6 +20,9 @@ pub struct RttEstimator {
     srtt: Duration,
     /// Minimum T1 derived from baud rate (physical floor).
     t1_min: Duration,
+    /// The link's speed, for timing a frame that is not the longest
+    /// one.
+    baud_rate: NonZeroU32,
     /// Number of samples received.
     nsamples: usize,
 }
@@ -45,6 +48,7 @@ impl RttEstimator {
         Self {
             srtt: initial_t1,
             t1_min,
+            baud_rate: NonZeroU32::new(baud_rate as u32).expect("a rate that came from one"),
             nsamples: 0,
         }
     }
@@ -81,6 +85,26 @@ impl RttEstimator {
     /// The baud-rate-derived minimum T1.
     pub fn t1_min(&self) -> Duration {
         self.t1_min
+    }
+
+    /// How long to wait for the answer to a question of `octets`,
+    /// allowing `turnaround` for the far end to compose it.
+    ///
+    /// T1 is the time a longest frame takes to go and come back, which
+    /// is right for data and far too long for a small question.  An XID
+    /// is some fifty octets; waiting a maximum-size exchange for it
+    /// costs seconds on a slow channel and buys nothing, because
+    /// failing to negotiate costs a capability rather than the call.
+    /// So a question is timed by its own size, and by what the link
+    /// already allows a peer for answering.
+    ///
+    /// Never longer than T1: a channel so slow that a small frame takes
+    /// as long as a large one has nothing better to offer.
+    pub fn t1_for(&self, octets: u32, turnaround: Duration) -> Duration {
+        let bits = u64::from(octets) * 8;
+        let both_ways =
+            Duration::from_nanos((bits * 2 * 1_000_000_000) / u64::from(self.baud_rate.get()));
+        (both_ways + turnaround).min(self.t1())
     }
 }
 
@@ -334,5 +358,49 @@ mod tests {
         // SRTT should converge near 100ms.
         let srtt = jk.srtt().as_millis();
         assert!(srtt >= 95 && srtt <= 105, "SRTT={srtt}ms");
+    }
+
+    /// A question is timed by its own size, not by a longest frame's.
+    ///
+    /// At 1200 baud a 256-octet frame takes 3.4 seconds to go and come
+    /// back, and T1 on a fresh link is twice the configured 3 seconds,
+    /// so six.  An XID of some fifty octets takes two thirds of a
+    /// second, and waiting six for it is what made negotiating expensive
+    /// on a slow channel (ukza-7fy.28).
+    #[test]
+    fn a_small_question_is_not_waited_for_as_long_as_a_longest_frame() {
+        let rtt = RttEstimator::new(
+            Duration::from_millis(3000),
+            NonZeroU32::new(1200).unwrap(),
+            256,
+        );
+        assert_eq!(rtt.t1(), Duration::from_millis(6000));
+
+        // Fifty octets each way at 1200 baud is 667 ms, and the link
+        // allows the peer 500 ms to answer.
+        let asked = rtt.t1_for(50, Duration::from_millis(500));
+        assert_eq!(asked, Duration::from_nanos(666_666_666 + 500_000_000));
+        assert!(asked < rtt.t1() / 4);
+
+        // A question as long as a longest frame is timed as one, and
+        // never longer: T1 is what a link with nothing better falls
+        // back to.
+        assert_eq!(
+            rtt.t1_for(4096, Duration::from_millis(500)),
+            rtt.t1(),
+            "a frame too big for the channel gets T1 and no more"
+        );
+
+        // And it scales with the channel: ten times the speed, a tenth
+        // of the air time, with the turnaround allowance unchanged.
+        let fast = RttEstimator::new(
+            Duration::from_millis(3000),
+            NonZeroU32::new(12000).unwrap(),
+            256,
+        );
+        assert_eq!(
+            fast.t1_for(50, Duration::from_millis(500)),
+            Duration::from_nanos(66_666_666 + 500_000_000)
+        );
     }
 }

@@ -500,7 +500,15 @@ type says which of the two is out.
    twice inside its `IDLETIME` -- so two T1 expiries is what that peer
    costs, measured at twenty-four seconds before this (ukza-7fy.23).  A
    lost XID costs the capability, not the call: the link is still made,
-   at modulo 8.
+   at modulo 8.  It is waited for by its own size rather than by T1:
+   `RttEstimator::t1_for` times a question as long as it and its answer
+   take on the channel, plus the response delay the link already allows
+   a peer for answering, and never longer than T1.  T1 is what a
+   longest frame costs -- at 1200 baud with 256-octet frames it is six
+   seconds on a fresh link, twice the configured three -- and waiting
+   that for a fifty-octet question buys nothing when failing costs only
+   the negotiation.  The same exchange that took twelve seconds to give
+   up on takes a little over two (ukza-7fy.28).
 6. DM or FRMR to the SABM(E) → the peer refuses the *call*.  Nothing
    falls back: either the negotiation said this station takes what was
    asked for, or the operator said so with `v20+` and was wrong.  Asking

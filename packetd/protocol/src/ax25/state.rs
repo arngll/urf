@@ -1811,6 +1811,10 @@ fn collided_alike(
     came_up(ctx, modulus, Some(ua))
 }
 
+/// What an unnumbered frame costs on the air beside its information:
+/// two addresses, the control octet and the frame check sequence.
+const U_FRAME_OCTETS: u32 = 7 + 7 + 1 + 2;
+
 /// Send `kind` as a command with P=1, and start T1 on it.
 fn ask(ctx: &LinkContext, kind: UnnumberedKind) -> Effects {
     Effects {
@@ -1826,9 +1830,14 @@ fn ask_xid(ctx: &LinkContext) -> Effects {
     let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
     let mut frame = command_u(ctx, UnnumberedKind::Xid);
     frame.info = Bytes::from(ours.encode());
+    // Timed by its own size rather than by a longest frame's: the
+    // answer is an XID too, and what the link allows a peer for
+    // answering is its response delay.
+    let octets = U_FRAME_OCTETS + frame.info.len() as u32;
+    let wait = ctx.rtt.t1_for(octets, ctx.params.resp_delay);
     Effects {
         transmit: Transmit::Send(frame),
-        timers: Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1())),
+        timers: Timers::One(TimerControl::Start(TimerId::T1, wait)),
         ..Effects::EMPTY
     }
 }
@@ -2655,10 +2664,21 @@ mod tests {
         let said = super::super::xid::XidParams::parse(&frame.info).unwrap();
         assert!(said.supports_mod128(), "we say we can do modulo 128");
 
+        // Waited for as long as an XID and its answer take on this
+        // channel, not as long as a longest frame: T1 is what data
+        // costs, and this is a question whose failure costs a
+        // capability (ukza-7fy.28).
+        let Timers::One(TimerControl::Start(TimerId::T1, waited)) = effects.timers else {
+            panic!("T1 runs on the XID");
+        };
         assert_eq!(
-            effects.timers,
-            Timers::One(TimerControl::Start(TimerId::T1, t1))
+            waited,
+            ctx.rtt.t1_for(
+                U_FRAME_OCTETS + frame.info.len() as u32,
+                ctx.params.resp_delay
+            )
         );
+        assert!(waited < t1 / 4, "and it is a fraction of T1: {waited:?}");
     }
 
     #[test]

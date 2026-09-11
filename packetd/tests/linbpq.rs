@@ -263,6 +263,8 @@ fn a_second_call_to_linbpq_lands_and_asks_at_most_twice() {
     let Some(bin) = linbpq_bin() else { return };
     let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-1", None);
 
+    // B is the node's bye: LinBPQ acts on the frame and disconnects,
+    // so each call ends when its exchange does rather than on a timer.
     let ask = || {
         let output = Command::new(env!("CARGO_BIN_EXE_call"))
             .args([
@@ -276,18 +278,18 @@ fn a_second_call_to_linbpq_lands_and_asks_at_most_twice() {
                 "--sessions",
                 &pair.sessions,
                 "--send",
-                "PORTS",
+                "B",
                 "--seconds",
-                "30",
+                "60",
             ])
             .output()
             .expect("run call");
-        String::from_utf8_lossy(&output.stdout).into_owned()
+        String::from_utf8_lossy(&output.stderr).into_owned()
     };
 
     let first = ask();
     assert!(
-        first.contains("AXIP"),
+        first.contains("CLOSE_REASON_NORMAL"),
         "the first call did not reach LinBPQ's node: {first}
 linbpq:
 {}
@@ -301,7 +303,7 @@ ukza:
     let mut frames = runtime.block_on(watch(&pair.sessions));
     let second = ask();
     assert!(
-        second.contains("AXIP"),
+        second.contains("CLOSE_REASON_NORMAL"),
         "the second call did not reach LinBPQ's node: {second}
 linbpq:
 {}
