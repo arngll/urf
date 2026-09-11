@@ -543,6 +543,8 @@ ENDPORT
 pub struct Node {
     stream: TcpStream,
     seen: String,
+    /// The port to log in on again if LinBPQ drops the session.
+    telnet: u16,
 }
 
 impl Node {
@@ -555,6 +557,7 @@ impl Node {
         let mut node = Self {
             stream,
             seen: String::new(),
+            telnet,
         };
         node.wait_for("user:", Duration::from_secs(10));
         node.say("test");
@@ -567,10 +570,25 @@ impl Node {
     }
 
     /// A line to the node, as an operator types it.
+    ///
+    /// LinBPQ may have dropped the session -- it closes the operator's
+    /// socket when a session it was carrying ends, and it will end one
+    /// of its own accord -- so an operator who finds the line dead logs
+    /// in again and says it, which is what one would do.  Reported, so
+    /// that a test whose failure follows a reconnection can be read.
     pub fn say(&mut self, line: &str) {
-        self.stream.write_all(line.as_bytes()).unwrap();
-        self.stream.write_all(b"\r\n").unwrap();
-        self.stream.flush().unwrap();
+        if self.write(line).is_err() {
+            eprintln!("LinBPQ dropped the operator's session; logging in again");
+            *self = Self::login(self.telnet);
+            self.write(line)
+                .expect("LinBPQ's telnet after logging in again");
+        }
+    }
+
+    fn write(&mut self, line: &str) -> std::io::Result<()> {
+        self.stream.write_all(line.as_bytes())?;
+        self.stream.write_all(b"\r\n")?;
+        self.stream.flush()
     }
 
     /// A command, and what the node said within `window`.
@@ -580,7 +598,14 @@ impl Node {
         while Instant::now() < until {
             let mut buf = [0u8; 4096];
             match self.stream.read(&mut buf) {
-                Ok(0) => break,
+                // The far end has gone.  Saying so here rather than
+                // leaving the next `say` to fail on a broken pipe is
+                // the difference between a diagnosable test and a
+                // mystifying one (ukza-7fy.29).
+                Ok(0) => {
+                    eprintln!("LinBPQ closed the operator's session mid-command");
+                    break;
+                }
                 Ok(n) => self.seen.push_str(&String::from_utf8_lossy(&buf[..n])),
                 Err(ref e)
                     if e.kind() == std::io::ErrorKind::WouldBlock
