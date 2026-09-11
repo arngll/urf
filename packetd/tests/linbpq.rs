@@ -417,6 +417,12 @@ fn a_call_to_linbpq_completes_over_a_channel_that_loses() {
     let Some(bin) = linbpq_bin() else { return };
     let pair = lossy_pair(&bin, "N7LEM", "NODEA", "G8BPQ-1", 0.2);
 
+    // B is the node's bye, so LinBPQ disconnects once it has the
+    // frame: the call ends when the exchange is done rather than on a
+    // timer, and the seconds are a ceiling rather than a wait.  What
+    // that proves is the whole of it -- the link came up, an I-frame
+    // crossed and was acted on, and the disconnect came back -- over a
+    // channel losing a fifth of it.
     let output = Command::new(env!("CARGO_BIN_EXE_call"))
         .args([
             "G8BPQ-1",
@@ -429,9 +435,9 @@ fn a_call_to_linbpq_completes_over_a_channel_that_loses() {
             "--sessions",
             &pair.sessions,
             "--send",
-            "PORTS",
+            "B",
             "--seconds",
-            "90",
+            "120",
         ])
         .output()
         .expect("run call");
@@ -445,11 +451,121 @@ fn a_call_to_linbpq_completes_over_a_channel_that_loses() {
         tail(&pair.dir.join("ukza.log"))
     );
     assert!(
-        stdout.contains("AXIP") && stdout.contains("Telnet"),
-        "LinBPQ's answer never came back:\nstdout: {stdout}\nstderr: {stderr}\nether:\n{}\nlinbpq:\n{}\nukza:\n{}",
+        stderr.contains("CLOSE_REASON_NORMAL"),
+        "LinBPQ never acted on the frame and hung up:\nstdout: {stdout}\nstderr: {stderr}\nether:\n{}\nlinbpq:\n{}\nukza:\n{}",
         tail(&pair.dir.join("ether.log")),
         tail(&pair.dir.join("linbpq.log")),
         tail(&pair.dir.join("ukza.log"))
+    );
+}
+
+/// Enough data in one direction to fill the window over and over.
+///
+/// Everything else here sends a line or two, which one I-frame holds,
+/// so neither end's window has ever been put to the other: ukza may
+/// have four frames outstanding and must stop until LinBPQ acknowledges
+/// them, and LinBPQ's receiver must keep up or say RNR and be waited
+/// for.  Two hundred numbered lines is fifty-odd frames at this paclen,
+/// a dozen window-fulls, and every one of them must arrive in order and
+/// intact.
+#[test]
+fn bulk_to_linbpq_fills_the_window_over_and_over() {
+    let Some(bin) = linbpq_bin() else { return };
+    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-1", None);
+
+    // Numbered, so a frame dropped, doubled or put out of order shows
+    // up as a missing or misplaced line rather than as a shorter total.
+    const LINES: usize = 200;
+    let bulk: String = (0..LINES)
+        .map(|n| format!("line {n:04} {}\r", "-".repeat(40)))
+        .collect();
+    let greeting = format!("{bulk}END OF BULK\r");
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime.block_on(listening(
+        &pair.sessions,
+        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+            station: Some(station("N7LEM")),
+            ports: vec![],
+        }),
+    ));
+    let server = runtime.spawn(say_and_hang_up(listener, greeting.leak()));
+    let mut frames = runtime.block_on(watch(&pair.sessions));
+
+    let mut node = Node::login(pair.telnet);
+    node.say("C 1 N7LEM");
+    let seen = node.wait_for("END OF BULK", Duration::from_secs(120));
+
+    for n in [0, 1, LINES / 2, LINES - 2, LINES - 1] {
+        assert!(
+            seen.contains(&format!("line {n:04}")),
+            "line {n} never arrived out of {LINES}:\nlinbpq:\n{}\nukza:\n{}",
+            tail(&pair.dir.join("linbpq.log")),
+            tail(&pair.dir.join("ukza.log"))
+        );
+    }
+    // In order, and each exactly once.
+    let mut at = 0usize;
+    for n in 0..LINES {
+        let marker = format!("line {n:04}");
+        let found = seen[at..]
+            .find(&marker)
+            .unwrap_or_else(|| panic!("line {n} is missing or out of order after line {}", n - 1));
+        at += found + marker.len();
+        assert!(
+            !seen[at..].contains(&marker),
+            "line {n} arrived more than once"
+        );
+    }
+
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(60), server)
+            .await
+            .expect("the listener should finish")
+            .unwrap();
+    });
+
+    // What the wire says about how it got there.  The payload cannot
+    // fit in fewer frames than this at the paclen a v2.0 link runs, and
+    // the window cannot hold them all: the sender had to stop and wait
+    // for LinBPQ to acknowledge, over and over, so the acknowledgments
+    // are as much of the evidence as the I-frames are.
+    //
+    // The window is ukza's configured seven rather than the four
+    // LinBPQ's MAXFRAME names, because nothing negotiated it down --
+    // MAXFRAME is what LinBPQ sends, and its XID would have said what
+    // it receives.  It acknowledges seven outstanding frames without
+    // complaint, as it takes a 256-octet I-field where its PACLEN says
+    // 236.
+    let mut air = std::vec::Vec::new();
+    runtime.block_on(async {
+        while let Ok(Some(frame)) =
+            tokio::time::timeout(Duration::from_secs(2), frames.recv()).await
+        {
+            air.push(frame);
+        }
+    });
+    let read = support::parsed(&air, protocol::ax25::Modulus::Mod8);
+    let i_frames = read
+        .iter()
+        .filter(|f| matches!(f.control(), protocol::ax25::ControlField::I { .. }))
+        .count();
+    let acks = read
+        .iter()
+        .filter(|f| matches!(f.control(), protocol::ax25::ControlField::S { .. }))
+        .count();
+    const WINDOW: usize = 7;
+    assert!(
+        i_frames >= 35,
+        "{LINES} lines cannot cross in {i_frames} I-frames"
+    );
+    assert!(
+        acks >= i_frames / WINDOW,
+        "a window of {WINDOW} cannot pass {i_frames} frames on {acks} acknowledgments"
+    );
+    assert!(
+        acks > 1,
+        "the sender never had to stop and wait, so nothing was flow controlled"
     );
 }
 

@@ -2044,8 +2044,18 @@ ukza and ukza for LinBPQ, cross-port and same-port; a call over a
 channel losing a fifth of what crosses it and delaying the rest, where
 two implementations' retransmission must recover together; two links at
 once, one each way on one port, with separate windows and sequence
-numbers neither end may confuse; and LinBPQ hanging up first, which is
-the only place `Connected::on_disc` answers a real peer's DISC.
+numbers neither end may confuse; two hundred numbered lines in one
+direction, which is a dozen window-fulls and proves both ends' flow
+control by the acknowledgments it takes to pass them; and LinBPQ hanging
+up first, which is the only place `Connected::on_disc` answers a real
+peer's DISC.
+
+Two things a test asks LinBPQ for it does not hold itself to, and it
+takes both without complaint: a 256-octet I-field where its `PACLEN`
+says 236, and seven outstanding frames where its `MAXFRAME` says four.
+Neither is negotiated, since its FRMR to the XID leaves the v2.0
+defaults standing, and `MAXFRAME` and `PACLEN` are what it sends rather
+than what it will receive.
 A `Listen` is answered against what this engine runs as well as what
 it already has: a listen for NET/ROM, INP3 or ROSE on a node
 configured without a router or ROSE is refused `Unimplemented`, since
