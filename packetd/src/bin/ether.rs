@@ -90,6 +90,92 @@ struct Args {
     /// the air.
     #[arg(long, default_value_t = 0)]
     delay: u64,
+
+    /// A pair of AXIP peers to relay between, losing and delaying as
+    /// this channel does: `channel=listen,a,b`, each of the three a
+    /// `host:port`.  A datagram from either peer goes to the other.
+    ///
+    /// A station that speaks AXIP over UDP rather than this modem --
+    /// LinBPQ is the one that matters -- cannot be put on a channel
+    /// any other way, so its links are exercised over a clean channel
+    /// and nowhere else.  This is how it reaches a channel that loses.
+    #[arg(long = "udp", value_parser = parse_udp)]
+    udp: Vec<Relay>,
+}
+
+/// Two AXIP peers and the socket between them, on a named channel.
+#[derive(Clone, Debug)]
+struct Relay {
+    channel: String,
+    listen: std::net::SocketAddr,
+    peers: [std::net::SocketAddr; 2],
+}
+
+fn parse_udp(text: &str) -> Result<Relay, String> {
+    let (channel, rest) = text
+        .split_once('=')
+        .ok_or_else(|| format!("'{text}' is not channel=listen,a,b"))?;
+    let addrs: Vec<&str> = rest.split(',').collect();
+    let [listen, a, b] = addrs.as_slice() else {
+        return Err(format!("'{rest}' is not listen,a,b"));
+    };
+    let parse = |what: &str, at: &str| {
+        at.parse::<std::net::SocketAddr>()
+            .map_err(|e| format!("'{at}' is not the {what} address: {e}"))
+    };
+    Ok(Relay {
+        channel: channel.to_owned(),
+        listen: parse("listen", listen)?,
+        peers: [parse("first peer", a)?, parse("second peer", b)?],
+    })
+}
+
+/// Relay datagrams between a pair of AXIP peers, losing and delaying
+/// them as the channel does.
+///
+/// One task, so the order a peer sent in is the order the other sees,
+/// delay and all.  Nothing here decodes a frame: what crosses is what
+/// arrived, and whether it crosses at all is the same seeded function
+/// that decides it for the modem's own channels.
+async fn relay(relay: Relay, index: u64, loss: f64, seed: u64, delay: Duration) {
+    let socket = match tokio::net::UdpSocket::bind(relay.listen).await {
+        Ok(socket) => socket,
+        Err(e) => {
+            tracing::error!(listen = %relay.listen, "cannot bind the relay: {e}");
+            return;
+        }
+    };
+    tracing::info!(
+        channel = %relay.channel, listen = %relay.listen,
+        peers = ?relay.peers, loss, "relaying AXIP"
+    );
+    let mut buf = vec![0u8; 4096];
+    let mut nth = 0u64;
+    loop {
+        let (len, from) = match socket.recv_from(&mut buf).await {
+            Ok(got) => got,
+            Err(e) => {
+                tracing::warn!("the relay's socket: {e}");
+                continue;
+            }
+        };
+        let to = if from == relay.peers[0] {
+            relay.peers[1]
+        } else {
+            relay.peers[0]
+        };
+        nth += 1;
+        if lost(seed, index, nth, loss) {
+            tracing::debug!(nth, %from, %to, "lost");
+            continue;
+        }
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        if let Err(e) = socket.send_to(&buf[..len], to).await {
+            tracing::warn!(%to, "the relay could not send: {e}");
+        }
+    }
 }
 
 fn parse_loss(text: &str) -> Result<(String, f64), String> {
@@ -474,6 +560,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         delay_ms = args.delay,
         "delivering frames"
     );
+    for wanted in &args.udp {
+        if !args.channels.contains(&wanted.channel) {
+            return Err(format!("no channel '{}' to relay on", wanted.channel).into());
+        }
+        let channel = channels
+            .named(&wanted.channel)
+            .expect("the channel was just checked");
+        let (index, loss) = (channel.index, channel.loss);
+        tokio::spawn(relay(
+            wanted.clone(),
+            index,
+            loss,
+            args.seed,
+            Duration::from_millis(args.delay),
+        ));
+    }
+
     let ether = Ether::new(
         channels,
         queues,

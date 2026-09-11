@@ -2017,7 +2017,11 @@ of the seed and the frame's number, so a run repeats exactly;
 `--link a:b` makes two channels hear each other, for partitions and
 hidden terminals; `--delay ms` delivers through one ordered queue per
 channel, with carrier detect up on the channel while a frame is on
-the air), and `call`, a client of the session
+the air; and `--udp channel=listen,a,b` relays AXIP datagrams between
+two UDP peers on a channel, losing and delaying them as that channel
+does, which is the only way a station that speaks AXIP rather than
+this modem -- LinBPQ -- can be put on a channel that loses), and
+`call`, a client of the session
 interface that dials a node, sends a datagram, or prints those heard.
 ukza's own `tests/` run two or three ukza against both, one per
 protocol (`ax25.rs`, `netrom.rs`, `inp3.rs`, `arngll.rs`,
@@ -2027,9 +2031,21 @@ Cargo's, and the logs are kept under `UKZA_TEST_LOGS` when asked.
 through `Monitor`, which reports every frame in and out with its
 bytes: SABME, the UA, the XID each way and what it proposes, and the
 mod-128 I-frames that follow, against the same line read as mod 8,
-which does not find it.  A station told its caller is v2.0 refuses
-the SABME with DM there, and LinBPQ refuses it with FRMR in
-`linbpq.rs`; both fall back to SABM and negotiate nothing.
+which does not find it.  A station told its caller is v2.0 answers the XID saying
+it can do modulo 8 and nothing more, so the call is made with SABM and
+no SABME goes out to be refused; LinBPQ sends FRMR to the XID in
+`linbpq.rs` and the SABM follows that.
+
+What `linbpq.rs` and `digipeat.rs` put to a real LinBPQ, fifteen tests:
+a call each way and the node's answer; a second call, which asks at
+most twice however LinBPQ answers; version negotiation; a NET/ROM
+circuit each way; all five digipeat geometries, LinBPQ repeating for
+ukza and ukza for LinBPQ, cross-port and same-port; a call over a
+channel losing a fifth of what crosses it and delaying the rest, where
+two implementations' retransmission must recover together; two links at
+once, one each way on one port, with separate windows and sequence
+numbers neither end may confuse; and LinBPQ hanging up first, which is
+the only place `Connected::on_disc` answers a real peer's DISC.
 A `Listen` is answered against what this engine runs as well as what
 it already has: a listen for NET/ROM, INP3 or ROSE on a node
 configured without a router or ROSE is refused `Unimplemented`, since

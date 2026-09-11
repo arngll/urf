@@ -348,6 +348,26 @@ pub async fn say_and_hang_up(listening: Listening, greeting: &str) {
     while let Some(Ok(_)) = taken.circuit.next().await {}
 }
 
+/// Answer the first circuit `listening` takes with `greeting` and then
+/// hold it open until the far end hangs up, saying whether it did.
+///
+/// The other way round from [`say_and_hang_up`]: this is the listener a
+/// test wants when the question is what the peer's disconnect does.
+/// True if the circuit ended because the peer closed it, false if the
+/// stream ran out any other way.
+pub async fn greet_and_wait(listening: Listening, greeting: &str) -> bool {
+    let mut taken = listening.accept().await;
+    taken.say(greeting).await;
+    let mut closed = false;
+    while let Some(Ok(msg)) = taken.circuit.next().await {
+        if matches!(msg.message, Some(usession::from_engine::Message::Close(_))) {
+            closed = true;
+            break;
+        }
+    }
+    closed
+}
+
 /// Wait for the caller to say something, answer with `greeting`, and
 /// end the request stream at once.
 ///

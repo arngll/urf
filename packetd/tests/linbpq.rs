@@ -23,8 +23,9 @@ use std::time::{Duration, Instant};
 
 mod support;
 use support::{
-    Node, bpq_config, free_ports, linbpq_bin, listening, log_dir, netrom_listen, say_and_hang_up,
-    serve_netrom, spawn, station, tail, unnumbered, wait_for_port, watch, write_file,
+    Node, bpq_config, free_ports, greet_and_wait, linbpq_bin, listening, log_dir, netrom_listen,
+    say_and_hang_up, serve_netrom, spawn, station, tail, unnumbered, wait_for_port, watch,
+    write_file,
 };
 
 /// A ukza station whose radio is UDP.
@@ -86,14 +87,51 @@ fn pair(
     nodecall: &str,
     netrom: Option<&str>,
 ) -> Pair {
+    pair_over(bin, ukza_call, ukza_alias, nodecall, netrom, None)
+}
+
+/// The same, over a channel that loses the given share of what crosses
+/// it and delays the rest by 20 ms.
+///
+/// LinBPQ speaks AXIP over UDP and cannot reach `ether` any other way,
+/// so `ether --udp` relays between it and the modem, losing and
+/// delaying as one of its own channels does.  Both stations' AXIP
+/// addresses point at the relay, and each hears the other through it.
+fn lossy_pair(bin: &Path, ukza_call: &str, ukza_alias: &str, nodecall: &str, loss: f64) -> Pair {
+    pair_over(bin, ukza_call, ukza_alias, nodecall, None, Some(loss))
+}
+
+fn pair_over(
+    bin: &Path,
+    ukza_call: &str,
+    ukza_alias: &str,
+    nodecall: &str,
+    netrom: Option<&str>,
+    loss: Option<f64>,
+) -> Pair {
     let dir = log_dir();
-    let [bpq_udp, ukza_udp, telnet, modem, sessions] = free_ports::<5>();
+    let [
+        bpq_udp,
+        ukza_udp,
+        telnet,
+        modem,
+        sessions,
+        ether_udp,
+        ether_grpc,
+    ] = free_ports::<7>();
     let mut children = Vec::new();
+
+    // What each station sends to: the relay where there is one, and
+    // each other where there is not.
+    let (ukza_sends_to, bpq_sends_to) = match loss {
+        Some(_) => (ether_udp, ether_udp),
+        None => (bpq_udp, ukza_udp),
+    };
 
     let cfg = bpq_config(
         nodecall,
         "BPQNOD",
-        &[(ukza_call, ukza_udp)],
+        &[(ukza_call, bpq_sends_to)],
         bpq_udp,
         telnet,
         false,
@@ -107,6 +145,26 @@ fn pair(
     ));
     wait_for_port("linbpq", telnet, Duration::from_secs(20));
 
+    if let Some(share) = loss {
+        children.push(spawn(
+            Path::new(env!("CARGO_BIN_EXE_ether")),
+            &[
+                "--listen",
+                &format!("127.0.0.1:{ether_grpc}"),
+                "--channel",
+                "2m",
+                "--loss",
+                &format!("2m={share}"),
+                "--delay",
+                "20",
+                "--udp",
+                &format!("2m=127.0.0.1:{ether_udp},127.0.0.1:{ukza_udp},127.0.0.1:{bpq_udp}"),
+            ],
+            &dir.join("ether.log"),
+        ));
+        wait_for_port("ether", ether_grpc, Duration::from_secs(10));
+    }
+
     children.push(spawn(
         Path::new(env!("CARGO_BIN_EXE_axudp")),
         &[
@@ -115,7 +173,7 @@ fn pair(
             "--bind",
             &format!("127.0.0.1:{ukza_udp}"),
             "--peer",
-            &format!("2m=127.0.0.1:{bpq_udp}"),
+            &format!("2m=127.0.0.1:{ukza_sends_to}"),
         ],
         &dir.join("axudp.log"),
     ));
@@ -341,6 +399,195 @@ fn linbpq_frmrs_our_xid_and_the_call_is_made_with_sabm() {
         !u.iter()
             .any(|(kind, _)| *kind == protocol::ax25::UnnumberedKind::Sabme),
         "nothing asked LinBPQ for modulo 128, so nothing had to refuse it: {u:?}"
+    );
+}
+
+/// A call to LinBPQ over a channel that loses a fifth of what crosses
+/// it and delays the rest.
+///
+/// Everything else here runs over a channel that never loses anything,
+/// so AX.25's retransmission has only ever been put to another ukza
+/// (`tests/lossy.rs`).  Two independent implementations recovering from
+/// loss at the same time is where interop usually breaks: T1 on each
+/// side is measuring a round trip that now includes a retransmission,
+/// and the two must not spend the channel arguing.  The link must still
+/// come up and the node's answer still come back.
+#[test]
+fn a_call_to_linbpq_completes_over_a_channel_that_loses() {
+    let Some(bin) = linbpq_bin() else { return };
+    let pair = lossy_pair(&bin, "N7LEM", "NODEA", "G8BPQ-1", 0.2);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_call"))
+        .args([
+            "G8BPQ-1",
+            "--from",
+            "N7LEM",
+            "--protocol",
+            "ax25",
+            "--port",
+            "1",
+            "--sessions",
+            &pair.sessions,
+            "--send",
+            "PORTS",
+            "--seconds",
+            "90",
+        ])
+        .output()
+        .expect("run call");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        stderr.contains("connected to G8BPQ-1"),
+        "the link never came up over the lossy channel:\nstdout: {stdout}\nstderr: {stderr}\nether:\n{}\nlinbpq:\n{}\nukza:\n{}",
+        tail(&pair.dir.join("ether.log")),
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("ukza.log"))
+    );
+    assert!(
+        stdout.contains("AXIP") && stdout.contains("Telnet"),
+        "LinBPQ's answer never came back:\nstdout: {stdout}\nstderr: {stderr}\nether:\n{}\nlinbpq:\n{}\nukza:\n{}",
+        tail(&pair.dir.join("ether.log")),
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("ukza.log"))
+    );
+}
+
+/// Two links to LinBPQ at once, one each way.
+///
+/// A port carries as many links as there are stations on it, and the
+/// two directions share nothing but the channel: ukza's call to
+/// LinBPQ's node and LinBPQ's call to ukza's listener are separate
+/// links with separate windows, sequence numbers and timers, and
+/// neither end may confuse them.  Both are up at the same time here,
+/// and each must answer for itself.
+#[test]
+fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
+    let Some(bin) = linbpq_bin() else { return };
+    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-1", None);
+
+    // ukza's side of the inbound link: a listener that greets and
+    // holds, so it is still up while the outbound link runs.  Hanging
+    // up here would end LinBPQ's session and, with DisconnectOnClose,
+    // the operator's socket with it.
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime.block_on(listening(
+        &pair.sessions,
+        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+            station: Some(station("N7LEM")),
+            ports: vec![],
+        }),
+    ));
+    let held = runtime.spawn(greet_and_wait(listener, "ukza answering LinBPQ"));
+
+    // LinBPQ calls in.  Its operator stays on the session.
+    let mut node = Node::login(pair.telnet);
+    let answered = node.ask("C 1 N7LEM", Duration::from_secs(20));
+    assert!(
+        answered.contains("ukza answering LinBPQ"),
+        "the inbound link never reached the listener: {answered:?}\nlinbpq:\n{}\nukza:\n{}",
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("ukza.log"))
+    );
+
+    // With that one up, ukza calls out on the same port.
+    let output = Command::new(env!("CARGO_BIN_EXE_call"))
+        .args([
+            "G8BPQ-1",
+            "--from",
+            "N7LEM",
+            "--protocol",
+            "ax25",
+            "--port",
+            "1",
+            "--sessions",
+            &pair.sessions,
+            "--send",
+            "PORTS",
+            "--seconds",
+            "30",
+        ])
+        .output()
+        .expect("run call");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        stderr.contains("connected to G8BPQ-1"),
+        "the outbound link did not come up beside the inbound one:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\nukza:\n{}",
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("ukza.log"))
+    );
+    assert!(
+        stdout.contains("AXIP"),
+        "the outbound link's answer did not come back:\nstdout: {stdout}\nlinbpq:\n{}\nukza:\n{}",
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("ukza.log"))
+    );
+
+    // The inbound link was up throughout -- the outbound call ran
+    // while the operator's session was open -- and ends when the
+    // operator goes.
+    drop(node);
+    let closed = runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(30), held)
+            .await
+            .expect("the inbound session should end with the operator")
+            .unwrap()
+    });
+    assert!(
+        closed,
+        "the inbound session outlived the outbound call and then closed:\nlinbpq:\n{}\nukza:\n{}",
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("ukza.log"))
+    );
+}
+
+/// LinBPQ hangs up first, and ukza's session hears it as a close.
+///
+/// Every other test here has ukza end the link, so `Connected::on_disc`
+/// has never been answered to a real peer's DISC.  LinBPQ is configured
+/// with `DisconnectOnClose`, so dropping the operator's telnet socket is
+/// what makes it send one.  The listener must see the session end
+/// normally rather than time out.
+#[test]
+fn linbpq_hangs_up_first_and_the_session_ends() {
+    let Some(bin) = linbpq_bin() else { return };
+    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-1", None);
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime.block_on(listening(
+        &pair.sessions,
+        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+            station: Some(station("N7LEM")),
+            ports: vec![],
+        }),
+    ));
+    // A listener that greets and then waits to be hung up on.
+    let held = runtime.spawn(greet_and_wait(listener, "ukza waiting to be hung up on"));
+
+    let mut node = Node::login(pair.telnet);
+    let answered = node.ask("C 1 N7LEM", Duration::from_secs(20));
+    assert!(
+        answered.contains("ukza waiting to be hung up on"),
+        "the link never reached the listener: {answered:?}\nlinbpq:\n{}\nukza:\n{}",
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("ukza.log"))
+    );
+
+    // Dropping the operator's socket is what makes LinBPQ send DISC.
+    drop(node);
+
+    let ended = runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(30), held)
+            .await
+            .expect("the session should end once LinBPQ disconnects")
+            .unwrap()
+    });
+    assert!(
+        ended,
+        "the session should have ended by the peer's disconnect, not by a timeout:\nlinbpq:\n{}\nukza:\n{}",
+        tail(&pair.dir.join("linbpq.log")),
+        tail(&pair.dir.join("ukza.log"))
     );
 }
 
