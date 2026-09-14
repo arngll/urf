@@ -386,11 +386,14 @@ static FORWARD_REMOTE: Section = Section {
         ("fwd_times", Type::ValueItems),
         ("connect_script", Type::ValueItems),
         ("ax25", Type::Value),
+        ("abtp", Type::Value),
     ],
 };
 
 /// `services { mail { … } }` — where the BBS answers, and its
 /// protocol services.
+static ABTP: Section = Section { name: "abtp", keys: &[("address", Type::Block(&ADDRESS))] };
+
 static SERVICES_MAIL: Section = Section {
     name: "mail",
     keys: &[
@@ -400,6 +403,7 @@ static SERVICES_MAIL: Section = Section {
         ("nntp", Type::Block(&LISTENER)),
         ("imap", Type::Block(&LISTENER)),
         ("ftp", Type::Block(&FTP)),
+        ("abtp", Type::Block(&ABTP)),
     ],
 };
 

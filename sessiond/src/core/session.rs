@@ -115,6 +115,9 @@ impl Destinations {
 
         if let Some(mail) = &services.mail {
             table.add("the BBS", &mail.address, Service::Bbs)?;
+            if let Some(abtp) = &mail.abtp {
+                table.add("ABTP", &abtp.address, Service::Abtp)?;
+            }
         }
         if let Some(chat) = &services.chat {
             table.add("chat", &chat.address, Service::Chat)?;
@@ -244,22 +247,21 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_caller_at_the_abtp_callsign_reaches_abtp() {
         let mut config = configured();
         let services = config.services.as_mut().unwrap();
         services.mail.as_mut().unwrap().abtp = Some(AbtpService {
             address: vec![
-                Address::Ax25(id("N7LEM-3")),
+                Address::Ax25(id("N7LEM-5")),
                 Address::Netrom { alias: alias("LEMABT"), quality: quality(200) },
             ],
         });
         let destinations = Destinations::from_config(&config).unwrap();
 
-        assert_eq!(destinations.service_for(&at("N7LEM-3")), Service::Abtp);
+        assert_eq!(destinations.service_for(&at("N7LEM-5")), Service::Abtp);
         assert_eq!(destinations.service_for(&at("LEMABT")), Service::Abtp);
         assert_eq!(destinations.service_for(&at("N7LEM-1")), Service::Bbs);
-        assert!(destinations.callsigns().any(|c| *c == id("N7LEM-3")));
+        assert!(destinations.callsigns().any(|c| *c == id("N7LEM-5")));
     }
 
     /// A station whose BBS, chat and one spawn service each answer

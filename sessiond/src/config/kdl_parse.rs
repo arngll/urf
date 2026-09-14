@@ -668,7 +668,9 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
     bset_bool!(doc, b, override_unsent);
     bset_bool!(doc, b, suppress_maint_email);
     bset_bool!(doc, b, generate_traffic_report);
-    let fwds = kdl_collect_singular(doc, "forward_remote", parse_forward_remote_config);
+    let fwds = kdl_collect_singular(doc, "forward_remote", parse_forward_remote_config)
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
     if !fwds.is_empty() {
         b.forward_remotes(fwds);
     }
@@ -929,8 +931,50 @@ fn parse_forward_via(doc: &KdlDocument) -> ForwardVia {
     ForwardVia::Ax25 { port, via }
 }
 
-fn parse_forward_remote_config(doc: &KdlDocument) -> ForwardRemoteConfig {
-    let mut cfg = ForwardRemoteConfig { via: parse_forward_via(doc), ..Default::default() };
+fn parse_abtp_partner(doc: &KdlDocument) -> Result<Option<config::AbtpPartner>, ConfigError> {
+    let Some(node) = kdl_node(doc, "abtp") else {
+        return Ok(None);
+    };
+    let named = |name: &str| {
+        node.entries()
+            .iter()
+            .find(|e| e.name().is_some_and(|n| n.value() == name))
+            .and_then(|e| e.value().as_string())
+    };
+    let invalid = |key: &str, value: &str, reason: String| ConfigError::InvalidValue {
+        key: key.to_string(),
+        value: value.to_string(),
+        reason,
+    };
+    let key = match named("key") {
+        Some(hex) => hex.parse().map_err(|e: crate::types::abtp::KeyError| {
+            invalid("forward_remote > abtp key", hex, e.to_string())
+        })?,
+        None => {
+            let id = kdl_str(doc, "id").unwrap_or_default();
+            return Err(invalid(
+                "forward_remote > abtp",
+                &id,
+                "an abtp block names the key".into(),
+            ));
+        }
+    };
+    let call = match named("call") {
+        Some(call) => Some(
+            station::Id::parse(call)
+                .map_err(|e| invalid("forward_remote > abtp call", call, e.to_string()))?,
+        ),
+        None => None,
+    };
+    Ok(Some(config::AbtpPartner { key, call }))
+}
+
+fn parse_forward_remote_config(doc: &KdlDocument) -> Result<ForwardRemoteConfig, ConfigError> {
+    let mut cfg = ForwardRemoteConfig {
+        via: parse_forward_via(doc),
+        abtp: parse_abtp_partner(doc)?,
+        ..Default::default()
+    };
     set_station_id!(doc, cfg, id);
     set_bool!(doc, cfg, enabled);
     set_string_list!(doc, cfg, to_calls);
@@ -952,7 +996,7 @@ fn parse_forward_remote_config(doc: &KdlDocument) -> ForwardRemoteConfig {
     set_str!(doc, cfg, bbsha);
     set_string_list!(doc, cfg, fwd_times);
     set_string_list!(doc, cfg, connect_script);
-    cfg
+    Ok(cfg)
 }
 
 fn parse_fbb_filter_config(doc: &KdlDocument) -> FbbFilterConfig {
@@ -1177,12 +1221,17 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
             Some(d) => parse_address_block(d)?,
             None => Vec::new(),
         };
+        let abtp = match mail_doc.and_then(|d| kdl_children(d, "abtp")) {
+            Some(d) => Some(config::services::AbtpService { address: parse_address_block(d)? }),
+            None => None,
+        };
         if !address.is_empty()
             || smtp.is_some()
             || pop3.is_some()
             || nntp.is_some()
             || imap.is_some()
             || ftp.is_some()
+            || abtp.is_some()
         {
             svc.mail = Some(config::services::MailProtocols {
                 address,
@@ -1191,7 +1240,7 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
                 nntp,
                 imap,
                 ftp,
-                abtp: None,
+                abtp,
             });
             has_services = true;
         }
@@ -1910,7 +1959,6 @@ mail {
     }
 
     #[test]
-    #[ignore]
     fn a_partner_may_be_reached_by_abtp_with_a_shared_key() {
         let hex = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
         let doc: KdlDocument = format!(
@@ -1949,7 +1997,6 @@ mail {{
     }
 
     #[test]
-    #[ignore]
     fn an_abtp_key_that_is_not_a_key_is_refused() {
         let err = parse(
             r#"
@@ -1984,7 +2031,6 @@ mail {
     }
 
     #[test]
-    #[ignore]
     fn the_bbs_answers_abtp_at_its_own_address() {
         let cfg = parse(
             r#"

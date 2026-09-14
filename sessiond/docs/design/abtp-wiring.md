@@ -112,3 +112,40 @@ key) is used for development.
 4. Wire outbound message sending (build TX queue → send transfers).
 5. SRP-6a key exchange (replace PSK).
 6. Config: ABTP port/SSID, PSK/SRP credentials.
+
+## Configuration
+
+ABTP answers at a callsign of its own, the ax25d model every other
+service follows, so no banner, prompt or line discipline touches the
+binary stream:
+
+```kdl
+services {
+    mail {
+        abtp {
+            address { ax25 "N7LEM-3"; netrom "LEMABT" quality=200 }
+        }
+    }
+}
+```
+
+`Destinations` answers `Service::Abtp` for those callsigns and the
+router starts the session in `Next::Abtp`.
+
+The key is a per-partner secret, 32 bytes as 64 hex digits, written
+beside the partner's callsign; `call` is the callsign to dial when it
+is not the partner's own:
+
+```kdl
+mail {
+    forward_remote {
+        id "VK2DOT"
+        abtp key="000102…1e1f" call="VK2DOT-3"
+    }
+}
+```
+
+Both stations name each other with the same key.  The answering side
+finds the caller's key through `ForwardHandle::abtp_partner`; a caller
+with no partner block is disconnected.  `types::abtp::Key` never
+prints its bytes.  SRP-6a (usrv-ruv.8) will replace the shared key.
