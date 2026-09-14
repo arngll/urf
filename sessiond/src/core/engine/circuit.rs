@@ -98,10 +98,13 @@ pub(crate) fn requests<M: FromClient>(
             match phase {
                 Phase::Opening(first) => Some((first, (Phase::Open, rx, closed))),
                 Phase::Open => {
-                    // Both arms are cancel-safe, so nothing sent is lost.
+                    // Both arms are cancel-safe, and what is queued
+                    // goes out ahead of the disconnect, so nothing
+                    // sent is lost.
                     let next = tokio::select! {
-                        () = closed.cancelled() => None,
+                        biased;
                         data = rx.recv() => data,
+                        () = closed.cancelled() => None,
                     };
                     match next {
                         Some(data) => Some((M::data(data), (Phase::Open, rx, closed))),
@@ -225,4 +228,33 @@ fn ended(close: &Close) -> Received {
 fn engine_failed(detail: String) -> Received {
     log::warn!("circuit stream failed: {detail}");
     Received::Closed(transport::Close { reason: transport::Reason::EngineFailure, detail })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::StreamExt;
+
+    #[tokio::test]
+    async fn what_a_session_wrote_before_hanging_up_goes_out_ahead_of_the_disconnect() {
+        let (tx, rx) = mpsc::channel(QUEUE);
+        let closed = CancellationToken::new();
+        let first = Outbound { message: Some(outbound::Message::Disconnect(Disconnect {})) };
+        let stream = requests(first, rx, closed.clone());
+
+        tx.send(Bytes::from_static(b"body")).await.unwrap();
+        tx.send(Bytes::from_static(b"FQ\r")).await.unwrap();
+        closed.cancel();
+
+        let sent: Vec<Outbound> = stream.collect().await;
+        let messages: Vec<_> = sent.iter().skip(1).map(|m| m.message.clone().unwrap()).collect();
+        assert_eq!(
+            messages,
+            vec![
+                outbound::Message::Data(b"body".to_vec()),
+                outbound::Message::Data(b"FQ\r".to_vec()),
+                outbound::Message::Disconnect(Disconnect {}),
+            ]
+        );
+    }
 }
