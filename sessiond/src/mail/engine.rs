@@ -176,8 +176,22 @@ impl ForwardEngine {
         proposals: &[Proposal],
         store: &dyn message_store::Store,
     ) -> Vec<Disposition> {
-        let _ = (proposals, store);
-        todo!()
+        proposals
+            .iter()
+            .map(|prop| {
+                if prop.bid.is_empty() {
+                    return Disposition::Accept;
+                }
+                match store.has_bid(&prop.bid) {
+                    Ok(true) => Disposition::Reject,
+                    Ok(false) => Disposition::Accept,
+                    Err(e) => {
+                        log::warn!("BID check failed for {}: {e}, accepting", prop.bid);
+                        Disposition::Accept
+                    }
+                }
+            })
+            .collect()
     }
 
     /// Receive a message from a forward partner. Creates it in the store.
@@ -657,7 +671,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_known_bid_is_declined_and_the_rest_accepted() {
         let dir = TempDir::new().unwrap();
         let engine = ForwardEngine::new(vec![], "TEST".into());

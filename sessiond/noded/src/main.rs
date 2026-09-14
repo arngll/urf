@@ -435,7 +435,6 @@ async fn main() -> anyhow::Result<()> {
             format!("Relay server on port {}", relay_cfg.port),
             usrv::apps::relay::start_relay_server(
                 relay_cfg.clone(),
-                messages.clone(),
                 Some(forward_handle.clone()),
                 cancel.clone()
             )

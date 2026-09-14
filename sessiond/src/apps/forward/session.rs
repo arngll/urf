@@ -440,7 +440,7 @@ mod tests {
         let partner = tokio::spawn(async move {
             partner
                 .send(Bytes::from_static(
-                    b"[FBB-7.0.10-FHB$]\rFB P VK2DOT NOAM N7LEM BID456 4 0\rF> 00\r",
+                    b"[FBB-7.0.10-FHB$]\rFB P VK2DOT NOAM N7LEM BID456 4 0\rF> 21\r",
                 ))
                 .await
                 .unwrap();

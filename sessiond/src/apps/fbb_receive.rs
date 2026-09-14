@@ -13,8 +13,10 @@
 //!
 //! 1. Caller has already exchanged SIDs before calling [`run_fbb_receive`].
 //! 2. We send `FF` (no outgoing proposals).
-//! 3. Remote sends proposal lines (`FB`/`FA`/`FC`) followed by `F>`.
-//! 4. We reply with `FS` containing `+` (accept) or `-` (reject/duplicate BID).
+//! 3. Remote sends proposal lines (`FB`/`FA`/`FC`) followed by `F>`,
+//!    whose checksum must cancel the sum of the lines ([`Checksum`]).
+//! 4. We reply with `FS`: the forward task decides
+//!    ([`ForwardHandle::dispositions`]), declining a known BID.
 //! 5. Remote sends message bodies (FBB binary framing) for accepted proposals.
 //! 6. We store each received message via [`ForwardHandle::receive_message`].
 //! 7. Repeat from step 2 until remote sends `FF` or `FQ`.
@@ -22,10 +24,9 @@
 use std::io;
 
 use crate::core::services::forward::ForwardHandle;
-use crate::mail::fbb::proposal::{self, Disposition, Proposal};
+use crate::mail::fbb::proposal::{self, Checksum, Disposition, Proposal};
 use crate::mail::fbb::transfer;
 use crate::mail::fbb::{HANGUP_WAIT, take_line};
-use crate::store::message as message_store;
 
 /// Outcome of an FBB receive session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,7 +76,6 @@ pub async fn run_fbb_receive(
     io: &mut impl FbbIo,
     label: &str,
     remote_call: &str,
-    messages: &message_store::Handle,
     forward: Option<&ForwardHandle>,
 ) -> io::Result<FbbOutcome> {
     let mut buf = Vec::new();
@@ -85,6 +85,7 @@ pub async fn run_fbb_receive(
 
         // Read proposals from the remote.
         let mut proposals: Vec<Proposal> = Vec::new();
+        let mut checksum = Checksum::default();
         let batch_done = loop {
             let line = match read_line(io, &mut buf).await? {
                 Some(l) => l,
@@ -98,6 +99,10 @@ pub async fn run_fbb_receive(
                 break BatchEnd::Quit;
             }
             if line.starts_with("F>") {
+                if let Err(e) = checksum.verify(&line) {
+                    io.send_line("*** Proposal Checksum Error").await?;
+                    return Err(io::Error::other(e.to_string()));
+                }
                 break BatchEnd::ChecksumReceived;
             }
 
@@ -111,6 +116,7 @@ pub async fn run_fbb_receive(
                         prop.to,
                         prop.bid,
                     );
+                    checksum.add_line(&line);
                     proposals.push(prop);
                 }
                 Err(e) => {
@@ -139,15 +145,24 @@ pub async fn run_fbb_receive(
             return Ok(FbbOutcome::Done);
         }
 
-        // Decide accept/reject for each proposal via BID deduplication.
-        let dispositions = compute_dispositions(&proposals, messages);
-        let accepted_count =
-            dispositions.iter().filter(|d| matches!(d, Disposition::Accept)).count();
+        let dispositions = match forward {
+            Some(fwd) => fwd
+                .dispositions(proposals.clone())
+                .await
+                .map_err(|e| io::Error::other(e.to_string()))?,
+            None => vec![Disposition::Reject; proposals.len()],
+        };
+        let accepted: Vec<Proposal> = proposals
+            .into_iter()
+            .zip(&dispositions)
+            .filter(|(_, d)| matches!(d, Disposition::Accept))
+            .map(|(p, _)| p)
+            .collect();
 
         log::info!(
             "{label}: {remote_call} batch: {} proposals, {} accepted",
-            proposals.len(),
-            accepted_count,
+            dispositions.len(),
+            accepted.len(),
         );
 
         // Send FS response.
@@ -155,9 +170,8 @@ pub async fn run_fbb_receive(
         io.send_line(&fs_line).await?;
 
         // Receive bodies for accepted proposals using FBB binary framing.
-        if accepted_count > 0 {
-            receive_bodies(io, &mut buf, label, remote_call, &proposals, &dispositions, forward)
-                .await?;
+        if let Some(fwd) = forward {
+            receive_bodies(io, &mut buf, label, remote_call, &accepted, fwd).await?;
         }
     }
 }
@@ -187,51 +201,17 @@ async fn quit(io: &mut impl FbbIo, buf: &mut Vec<u8>) -> io::Result<()> {
     Ok(())
 }
 
-/// Check each proposal's BID against the message store and return
-/// accept/reject dispositions.
-fn compute_dispositions(
-    proposals: &[Proposal],
-    messages: &message_store::Handle,
-) -> Vec<Disposition> {
-    proposals
-        .iter()
-        .map(|prop| {
-            if prop.bid.is_empty() {
-                return Disposition::Accept;
-            }
-            match messages.has_bid(&prop.bid) {
-                Ok(true) => Disposition::Reject,
-                Ok(false) => Disposition::Accept,
-                Err(e) => {
-                    log::warn!("BID check failed for {}: {e}, accepting", prop.bid);
-                    Disposition::Accept
-                }
-            }
-        })
-        .collect()
-}
-
-/// Receive FBB binary-framed message bodies for all accepted proposals
+/// Receive FBB binary-framed message bodies for the accepted proposals
 /// and store them via the forward handle.
 async fn receive_bodies(
     io: &mut impl FbbIo,
     buf: &mut Vec<u8>,
     label: &str,
     remote_call: &str,
-    proposals: &[Proposal],
-    dispositions: &[Disposition],
-    forward: Option<&ForwardHandle>,
+    accepted: &[Proposal],
+    fwd: &ForwardHandle,
 ) -> io::Result<()> {
-    let accepted: Vec<usize> = dispositions
-        .iter()
-        .enumerate()
-        .filter(|(_, d)| matches!(d, Disposition::Accept))
-        .map(|(i, _)| i)
-        .collect();
-
-    for &prop_idx in &accepted {
-        let prop = &proposals[prop_idx];
-
+    for prop in accepted {
         let (body, title) = read_binary_message(io, buf).await?;
 
         log::debug!(
@@ -240,35 +220,30 @@ async fn receive_bodies(
             body.len(),
         );
 
-        // Store the message via the forward handle.
-        if let Some(fwd) = forward {
-            match fwd
-                .receive_message(
-                    prop.msg_type,
-                    prop.from.clone(),
-                    prop.to.clone(),
-                    prop.at_bbs.clone(),
-                    prop.bid.clone(),
-                    title,
-                    body,
-                    Vec::new(),
-                )
-                .await
-            {
-                Ok(msg_id) => {
-                    log::info!(
-                        "{label}: {remote_call} stored msg #{msg_id} from {} to {} (bid={})",
-                        prop.from,
-                        prop.to,
-                        prop.bid,
-                    );
-                }
-                Err(e) => {
-                    log::warn!("{label}: {remote_call} store rejected bid={}: {e}", prop.bid);
-                }
+        match fwd
+            .receive_message(
+                prop.msg_type,
+                prop.from.clone(),
+                prop.to.clone(),
+                prop.at_bbs.clone(),
+                prop.bid.clone(),
+                title,
+                body,
+                Vec::new(),
+            )
+            .await
+        {
+            Ok(msg_id) => {
+                log::info!(
+                    "{label}: {remote_call} stored msg #{msg_id} from {} to {} (bid={})",
+                    prop.from,
+                    prop.to,
+                    prop.bid,
+                );
             }
-        } else {
-            log::warn!("{label}: {remote_call} forwarding disabled, discarding message");
+            Err(e) => {
+                log::warn!("{label}: {remote_call} store rejected bid={}: {e}", prop.bid);
+            }
         }
     }
 
@@ -378,12 +353,6 @@ mod tests {
         }
     }
 
-    fn store() -> (tempfile::TempDir, message_store::Handle) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
-        (dir, store)
-    }
-
     #[tokio::test]
     async fn a_chunk_of_cr_ended_lines_reads_back_one_line_at_a_time() {
         let mut io = ScriptedIo::new(&[]);
@@ -434,9 +403,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_known_bid_is_declined_and_no_body_is_expected_for_it() {
-        let (_dir, store) = store();
         let (forward, stored) = recording_forward(vec![Disposition::Reject, Disposition::Accept]);
         let mut io = ScriptedIo::new(&[
             "FB P N7LEM VK2DOT VK2DOT KNOWN 3",
@@ -446,8 +413,7 @@ mod tests {
         io.chunk(transfer::encode_binary_message("Two", b"two", 0, 256).unwrap());
         io.chunk(b"FQ\r".to_vec());
 
-        let outcome =
-            run_fbb_receive(&mut io, "test", "N7LEM", &store, Some(&forward)).await.unwrap();
+        let outcome = run_fbb_receive(&mut io, "test", "N7LEM", Some(&forward)).await.unwrap();
         drop(forward);
 
         assert_eq!(outcome, FbbOutcome::Quit);
@@ -459,14 +425,11 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_wrong_proposal_checksum_is_refused() {
-        let (_dir, store) = store();
         let (forward, _stored) = recording_forward(vec![Disposition::Accept]);
         let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F> 00"]);
 
-        let err =
-            run_fbb_receive(&mut io, "test", "N7LEM", &store, Some(&forward)).await.unwrap_err();
+        let err = run_fbb_receive(&mut io, "test", "N7LEM", Some(&forward)).await.unwrap_err();
 
         assert_eq!(err.to_string(), "proposal checksum mismatch: lines sum to A7, trailer 00");
         assert_eq!(io.output, vec!["FF", "*** Proposal Checksum Error"]);
@@ -474,14 +437,12 @@ mod tests {
 
     #[tokio::test]
     async fn the_partners_checksum_trailer_is_checked() {
-        let (_dir, store) = store();
         let (forward, stored) = recording_forward(vec![Disposition::Accept]);
         let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F> 59"]);
         io.chunk(transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap());
         io.chunk(b"FQ\r".to_vec());
 
-        let outcome =
-            run_fbb_receive(&mut io, "test", "N7LEM", &store, Some(&forward)).await.unwrap();
+        let outcome = run_fbb_receive(&mut io, "test", "N7LEM", Some(&forward)).await.unwrap();
         drop(forward);
 
         assert_eq!(outcome, FbbOutcome::Quit);
@@ -490,14 +451,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_received_bodys_subject_is_its_transfer_title() {
-        let (_dir, store) = store();
         let (forward, stored) = recording_forward(vec![Disposition::Accept]);
         let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F>"]);
         io.chunk(transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap());
         io.chunk(b"FQ\r".to_vec());
 
-        let outcome =
-            run_fbb_receive(&mut io, "test", "N7LEM", &store, Some(&forward)).await.unwrap();
+        let outcome = run_fbb_receive(&mut io, "test", "N7LEM", Some(&forward)).await.unwrap();
         drop(forward);
 
         assert_eq!(outcome, FbbOutcome::Quit);
@@ -510,15 +469,13 @@ mod tests {
 
     #[tokio::test]
     async fn the_partners_ff_in_the_same_chunk_as_the_last_body_is_heard() {
-        let (_dir, store) = store();
         let (forward, stored) = recording_forward(vec![Disposition::Accept]);
         let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F>"]);
         let mut chunk = transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap();
         chunk.extend_from_slice(b"FF\r");
         io.chunk(chunk);
 
-        let outcome =
-            run_fbb_receive(&mut io, "test", "N7LEM", &store, Some(&forward)).await.unwrap();
+        let outcome = run_fbb_receive(&mut io, "test", "N7LEM", Some(&forward)).await.unwrap();
         drop(forward);
 
         assert_eq!(outcome, FbbOutcome::Done);
@@ -528,10 +485,9 @@ mod tests {
 
     #[tokio::test]
     async fn the_partners_fq_is_not_answered() {
-        let (_dir, store) = store();
         let mut io = ScriptedIo::new(&["FQ"]);
 
-        let outcome = run_fbb_receive(&mut io, "test", "N7LEM", &store, None).await.unwrap();
+        let outcome = run_fbb_receive(&mut io, "test", "N7LEM", None).await.unwrap();
 
         assert_eq!(outcome, FbbOutcome::Quit);
         assert_eq!(io.output, vec!["FF"]);
@@ -539,10 +495,9 @@ mod tests {
 
     #[tokio::test]
     async fn after_saying_fq_the_receiver_waits_for_the_partner_to_hang_up() {
-        let (_dir, store) = store();
         let mut io = ScriptedIo::new(&["FF"]);
 
-        let outcome = run_fbb_receive(&mut io, "test", "N7LEM", &store, None).await.unwrap();
+        let outcome = run_fbb_receive(&mut io, "test", "N7LEM", None).await.unwrap();
 
         assert_eq!(outcome, FbbOutcome::Done);
         assert_eq!(io.output, vec!["FF", "FQ"]);
@@ -551,12 +506,11 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_partner_that_never_hangs_up_is_given_up_on_after_thirty_seconds() {
-        let (_dir, store) = store();
         let mut io = ScriptedIo::new(&["FF"]);
         io.stalls = true;
         let t0 = tokio::time::Instant::now();
 
-        let outcome = run_fbb_receive(&mut io, "test", "N7LEM", &store, None).await.unwrap();
+        let outcome = run_fbb_receive(&mut io, "test", "N7LEM", None).await.unwrap();
 
         assert_eq!(outcome, FbbOutcome::Done);
         assert_eq!(io.output, vec!["FF", "FQ"]);

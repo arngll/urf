@@ -37,7 +37,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::core::services::forward::ForwardHandle;
 use crate::mail::fbb::sid::{self, SidFlags};
-use crate::store::message as message_store;
 use crate::types::config::RelayConfig;
 use crate::types::station;
 
@@ -75,7 +74,6 @@ pub fn parse_pat_password(password: &str) -> Option<(String, String)> {
 /// Start the relay server as a background tokio task.
 pub async fn start_relay_server(
     config: RelayConfig,
-    messages: message_store::Handle,
     forward: Option<ForwardHandle>,
     cancel: CancellationToken,
 ) -> Result<JoinHandle<()>, io::Error> {
@@ -89,18 +87,11 @@ pub async fn start_relay_server(
     };
 
     Ok(util::tcp_accept_loop(listener, "RELAY", cancel, move |stream, addr, permit| {
-        let messages = messages.clone();
         let forward = forward.clone();
         let fallback_msg = fallback_msg.clone();
         async move {
-            if let Err(e) = handle_connection(
-                stream,
-                addr,
-                &messages,
-                forward.as_ref(),
-                fallback_msg.as_deref(),
-            )
-            .await
+            if let Err(e) =
+                handle_connection(stream, addr, forward.as_ref(), fallback_msg.as_deref()).await
             {
                 log::debug!("Relay {addr}: {e}");
             }
@@ -145,7 +136,6 @@ impl FbbIo for FramedFbbIo<'_> {
 async fn handle_connection(
     stream: TcpStream,
     addr: SocketAddr,
-    messages: &message_store::Handle,
     forward: Option<&ForwardHandle>,
     fallback_msg: Option<&str>,
 ) -> io::Result<()> {
@@ -192,7 +182,7 @@ async fn handle_connection(
         framed.get_mut().write_all(msg.as_bytes()).await?;
     }
 
-    run_incoming_fbb(&mut framed, addr, &call, messages, forward).await
+    run_incoming_fbb(&mut framed, addr, &call, forward).await
 }
 
 /// Run an incoming FBB forwarding session over a framed TCP connection.
@@ -204,7 +194,6 @@ async fn run_incoming_fbb(
     framed: &mut Framed<TcpStream, LinesCodec>,
     addr: SocketAddr,
     remote_call: &station::Id,
-    messages: &message_store::Handle,
     forward: Option<&ForwardHandle>,
 ) -> io::Result<()> {
     // Build and send our SID.
@@ -236,14 +225,9 @@ async fn run_incoming_fbb(
     // Delegate to shared FBB receive logic.
     let label = format!("Relay {addr}");
     let mut fbb_io = FramedFbbIo { framed };
-    let _outcome = fbb_receive::run_fbb_receive(
-        &mut fbb_io,
-        &label,
-        &remote_call.to_string(),
-        messages,
-        forward,
-    )
-    .await?;
+    let _outcome =
+        fbb_receive::run_fbb_receive(&mut fbb_io, &label, &remote_call.to_string(), forward)
+            .await?;
 
     Ok(())
 }
@@ -346,9 +330,10 @@ mod tests {
             // Send two proposals.
             let prop1 = "FB P VK2DOT N7LEM OCEANA 11111_VK2DOT 100 50";
             let prop2 = "FB B W1AW ARRL AMPR 22222_W1AW 200 100";
-            let lines = vec![prop1.to_string(), prop2.to_string()];
-            let checksum = proposal::compute_checksum(&lines);
-            let checksum_line = format!("F> {:02X}", checksum);
+            let mut sum = proposal::Checksum::default();
+            sum.add_line(prop1);
+            sum.add_line(prop2);
+            let checksum_line = sum.trailer();
 
             stream.write_all(format!("{prop1}\r\n").as_bytes()).await.unwrap();
             stream.write_all(format!("{prop2}\r\n").as_bytes()).await.unwrap();

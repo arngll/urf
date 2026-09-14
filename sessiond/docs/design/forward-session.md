@@ -97,6 +97,8 @@ If a connect script completes successfully, `ScriptFlags` may include a
 `ForwardHandle` is a cloneable command-channel wrapper following the
 standard Handle pattern:
 
+- `dispositions(proposals)` — decide a partner's proposals: a BID the
+  store knows is declined (`ForwardEngine::dispositions`)
 - `receive_message(...)` — store inbound messages
 - `confirm_sent(msg_id, remote)` — mark outgoing message as delivered
 - `run_housekeeping()` — trigger manual housekeeping
@@ -117,7 +119,13 @@ protocol as typestate phases.
   (DIDADIT).
 - `ReceivingProposals` — the partner's turn: its `FA`/`FB`/`FC` lines,
   then `F>`, or `FF`/`FQ`.  Its first line is the receipt for the
-  bodies we sent (`MarkForwarded`).
+  bodies we sent (`MarkForwarded`).  The `F>` trailer must cancel the
+  byte sum of the proposal lines with their CRs (`proposal::Checksum`,
+  LinBPQ's rule); a mismatch is answered with
+  `*** Proposal Checksum Error` and ends the session.
+- `Deciding` — the proposals are in; the shell answers
+  `decide(dispositions)`, which sends `FS` and expects bodies for what
+  was accepted, or `FF` when nothing was.
 - `ReceivingBodies` — bodies for the proposals we accepted, FBB
   binary or DIDADIT.
 - `SendingBodies` — DIDADIT block transfer of our accepted bodies.
@@ -129,8 +137,10 @@ AwaitingSid::new_outgoing(tx_queue: Vec<TxEntry>) -> AwaitingSid
 AwaitingSid::on_connected(&self) -> Vec<FwdAction>
 LinePhase::process_line(self, line: &str) -> (Vec<FwdAction>, Transition)
 BinaryPhase::process_data(self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition)
+Deciding::proposals(&self) -> &[Proposal]
+Deciding::decide(self, dispositions: Vec<Disposition>) -> (Vec<FwdAction>, Transition)
 
-enum Transition { Line(LinePhase), Binary(Box<BinaryPhase>), Done(End) }
+enum Transition { Line(LinePhase), Binary(Box<BinaryPhase>), Decide(Deciding), Done(End) }
 enum End { Disconnect, PartnerDisconnects }
 ```
 
@@ -160,6 +170,8 @@ circuit and dispatches to the current phase:
 - `Received::Data` → appended to the buffer, then the phase runs
   until it wants more input
 - `Received::Reset` / `Received::Closed` → `End::Disconnect`
+- `Transition::Decide(deciding)` → `fwd_handle.dispositions(...)`,
+  then `deciding.decide(...)` before reading more
 - `Transition::Done(end)` → `hang_up`: on `PartnerDisconnects` wait
   up to `HANGUP_WAIT` for the partner to close, then disconnect
 
@@ -173,7 +185,10 @@ Actions are dispatched via handles:
 ## Message Confirmation Flow
 
 1. State machine receives remote's "FS" (accept/reject) for a proposal
-2. If accepted, emits `FwdAction::MarkForwarded { msg_id }`
+   and sends the accepted bodies
+2. The partner's next line (its proposals, `FF` or `FQ`) is the
+   receipt: the state machine emits `FwdAction::MarkForwarded { msg_id }`
+   for each body sent (usrv-43f)
 3. Session runner calls `fwd_handle.confirm_sent(msg_id, remote)`
 4. ForwardTask receives `ForwardCommand::ConfirmSent`
 5. Task calls `messages.confirm_sent(msg_id, &remote)` to update store

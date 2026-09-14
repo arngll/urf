@@ -92,7 +92,6 @@ impl<I: Io> Mode<I> for FbbRelayMode {
                 &mut bridge,
                 &label,
                 &remote,
-                &self.mail.messages,
                 Some(&self.mail.forward),
             )
             .await;

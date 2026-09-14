@@ -18,8 +18,9 @@
 //! character per proposal: `+` (accept), `-` (reject), `=` (defer/already have),
 //! or `!` (error).
 //!
-//! After all proposals, the sender emits a checksum line `F> XX` where `XX` is
-//! a two-digit hex checksum computed over all proposal line bytes.
+//! After all proposals, the sender emits a checksum line `F> XX` where `XX`
+//! is the negated byte sum of the proposal lines, each with its CR
+//! ([`Checksum`]).
 
 use crate::types::message;
 
@@ -174,19 +175,27 @@ pub struct Checksum(u8);
 impl Checksum {
     /// Add one proposal line, as written on the wire without its CR.
     pub fn add_line(&mut self, line: &str) {
-        let _ = line;
-        todo!()
+        self.0 = line.bytes().chain(*b"\r").fold(self.0, u8::wrapping_add);
     }
 
     /// The `F> XX` line that ends the batch.
     pub fn trailer(&self) -> String {
-        todo!()
+        format!("F> {:02X}", 0u8.wrapping_sub(self.0))
     }
 
     /// Check the partner's `F>` line.  A bare `F>` is not checked.
     pub fn verify(&self, trailer: &str) -> Result<(), ProposalError> {
-        let _ = trailer;
-        todo!()
+        let value = trailer.trim().strip_prefix("F>").unwrap_or(trailer).trim();
+        if value.is_empty() {
+            return Ok(());
+        }
+        let trailer =
+            u8::from_str_radix(value, 16).map_err(|_| ProposalError::BadChecksum(value.into()))?;
+        if self.0.wrapping_add(trailer) == 0 {
+            Ok(())
+        } else {
+            Err(ProposalError::ChecksumMismatch { sum: self.0, trailer })
+        }
     }
 }
 
@@ -399,26 +408,17 @@ pub fn encode_fs_line(dispositions: &[Disposition]) -> String {
     s
 }
 
-/// Compute the FBB proposal-batch checksum.
-///
-/// The checksum is the sum of all bytes across all proposal lines (each line
-/// as it appears on the wire, without trailing CRLF), modulo 256, XOR'd with
-/// `0xFF`.
-pub fn compute_checksum(proposal_lines: &[String]) -> u8 {
-    let sum: u8 =
-        proposal_lines.iter().flat_map(|line| line.bytes()).fold(0u8, |acc, b| acc.wrapping_add(b));
-    sum ^ 0xFF
-}
-
 /// Encode a batch of proposals into wire-format lines plus a checksum trailer.
 ///
 /// Returns `(lines, checksum_line)` where `lines` contains one string per
 /// proposal and `checksum_line` is the `F> XX` checksum line.
 pub fn encode_proposals(proposals: &[Proposal]) -> (Vec<String>, String) {
     let lines: Vec<String> = proposals.iter().map(encode_proposal_line).collect();
-    let cksum = compute_checksum(&lines);
-    let cksum_line = format!("F> {cksum:02X}");
-    (lines, cksum_line)
+    let mut sum = Checksum::default();
+    for line in &lines {
+        sum.add_line(line);
+    }
+    (lines, sum.trailer())
 }
 
 #[cfg(test)]
@@ -638,7 +638,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn the_trailer_is_the_negated_sum_of_the_lines_with_their_cr() {
         let mut sum = Checksum::default();
         sum.add_line("FB P F6FBB NOAM N7LEM BID1 100");
@@ -651,13 +650,11 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_empty_batch_has_the_trailer_00() {
         assert_eq!(Checksum::default().trailer(), "F> 00");
     }
 
     #[test]
-    #[ignore]
     fn the_partners_trailer_must_cancel_the_sum() {
         let mut sum = Checksum::default();
         sum.add_line("FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4");
@@ -669,27 +666,6 @@ mod tests {
             Err(ProposalError::ChecksumMismatch { sum: 0xA7, trailer: 0x00 })
         );
         assert_eq!(sum.verify("F> zz"), Err(ProposalError::BadChecksum("zz".into())));
-    }
-
-    #[test]
-    fn checksum_single_line() {
-        let lines = vec!["FB P F6FBB N7LEM NOAM 12345_F6FBB 1234 567".to_string()];
-        let cksum = compute_checksum(&lines);
-        // Verify it's the XOR-inverted byte sum.
-        let expected: u8 = lines[0].bytes().fold(0u8, |a, b| a.wrapping_add(b)) ^ 0xFF;
-        assert_eq!(cksum, expected);
-    }
-
-    #[test]
-    fn checksum_multiple_lines() {
-        let lines = vec![
-            "FB P F6FBB N7LEM NOAM BID1 100 50".to_string(),
-            "FA B W1AW ARRL AMPR BID2 200 0".to_string(),
-        ];
-        let cksum = compute_checksum(&lines);
-        let expected: u8 =
-            lines.iter().flat_map(|l| l.bytes()).fold(0u8, |a, b| a.wrapping_add(b)) ^ 0xFF;
-        assert_eq!(cksum, expected);
     }
 
     #[test]
@@ -720,20 +696,14 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0], "FB P F6FBB NOAM N7LEM BID1 100");
         assert_eq!(lines[1], "FA B W1AW AMPR ARRL BID2 200");
-        assert!(cksum_line.starts_with("F> "));
-        assert_eq!(cksum_line.len(), 5); // "F> XX"
-
-        // Verify checksum value.
-        let cksum = compute_checksum(&lines);
-        assert_eq!(cksum_line, format!("F> {:02X}", cksum));
+        assert_eq!(cksum_line, "F> 4C");
     }
 
     #[test]
     fn encode_proposals_empty_batch() {
         let (lines, cksum_line) = encode_proposals(&[]);
         assert!(lines.is_empty());
-        // Empty checksum: 0 ^ 0xFF = 0xFF.
-        assert_eq!(cksum_line, "F> FF");
+        assert_eq!(cksum_line, "F> 00");
     }
 
     // --- FC (B2/encapsulated) proposal tests ---
@@ -835,9 +805,12 @@ mod tests {
         assert!(lines[0].starts_with("FB "));
         assert!(lines[1].starts_with("FC EM "));
         assert!(lines[2].starts_with("FA "));
-        // Verify checksum covers all lines
-        let cksum = compute_checksum(&lines);
-        assert_eq!(cksum_line, format!("F> {:02X}", cksum));
+        let mut sum = Checksum::default();
+        for line in &lines {
+            sum.add_line(line);
+        }
+        assert_eq!(cksum_line, sum.trailer());
+        assert_eq!(sum.verify(&cksum_line), Ok(()));
     }
 
     #[test]
