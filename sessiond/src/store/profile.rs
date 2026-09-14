@@ -24,7 +24,7 @@ use crate::store::schema;
 /// Uses a `get`/`put` pattern instead of interior mutability: callers retrieve
 /// an owned [`user::Profile`], mutate it, then store it back.
 pub trait Store: Send + Sync {
-    /// Insert or replace a profile.
+    /// Insert or update a profile.
     fn put(&self, profile: user::Profile) -> Result<(), StoreError>;
 
     /// Retrieve the profile for `call`, creating a default if absent.
@@ -388,7 +388,7 @@ fn do_get_or_create(
 
 fn upsert_profile(conn: &Connection, p: &user::Profile) -> Result<(), StoreError> {
     conn.execute(
-        "INSERT OR REPLACE INTO profiles (\
+        "INSERT INTO profiles (\
             call, name, homebbs, qth, zip, password_hash, flags, page_len, \
             last_listed, last_connected, created, rms_ssid_bits, \
             msgs_received_p, msgs_received_b, msgs_received_t, msgs_received_all, \
@@ -401,7 +401,29 @@ fn upsert_profile(conn: &Connection, p: &user::Profile) -> Result<(), StoreError
             ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, \
             ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, \
             ?29, ?30, ?31, ?32\
-        )",
+        ) ON CONFLICT(call) DO UPDATE SET \
+            name = excluded.name, homebbs = excluded.homebbs, qth = excluded.qth, \
+            zip = excluded.zip, password_hash = excluded.password_hash, \
+            flags = excluded.flags, page_len = excluded.page_len, \
+            last_listed = excluded.last_listed, last_connected = excluded.last_connected, \
+            created = excluded.created, rms_ssid_bits = excluded.rms_ssid_bits, \
+            msgs_received_p = excluded.msgs_received_p, \
+            msgs_received_b = excluded.msgs_received_b, \
+            msgs_received_t = excluded.msgs_received_t, \
+            msgs_received_all = excluded.msgs_received_all, \
+            msgs_sent_p = excluded.msgs_sent_p, msgs_sent_b = excluded.msgs_sent_b, \
+            msgs_sent_t = excluded.msgs_sent_t, msgs_sent_all = excluded.msgs_sent_all, \
+            msgs_rejected_in_p = excluded.msgs_rejected_in_p, \
+            msgs_rejected_in_b = excluded.msgs_rejected_in_b, \
+            msgs_rejected_in_t = excluded.msgs_rejected_in_t, \
+            msgs_rejected_in_all = excluded.msgs_rejected_in_all, \
+            msgs_rejected_out_p = excluded.msgs_rejected_out_p, \
+            msgs_rejected_out_b = excluded.msgs_rejected_out_b, \
+            msgs_rejected_out_t = excluded.msgs_rejected_out_t, \
+            msgs_rejected_out_all = excluded.msgs_rejected_out_all, \
+            bytes_forwarded_in = excluded.bytes_forwarded_in, \
+            bytes_forwarded_out = excluded.bytes_forwarded_out, \
+            connects_in = excluded.connects_in, connects_out = excluded.connects_out",
         params![
             p.call,
             p.name,
@@ -712,7 +734,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn put_leaves_the_identity_columns_alone() {
         let store = open_memory();
         let mut profile = store.get_or_create("N7LEM", now()).unwrap();
