@@ -142,7 +142,7 @@ pub struct Frame {
 }
 
 /// Frame encoding/decoding error.
-#[derive(Debug, Clone, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FrameError {
     /// Frame is too short to contain a valid header + HMAC.
     #[error("frame too short: {0} bytes (minimum {min})", min = HEADER_LEN + HMAC_TAG_LEN)]

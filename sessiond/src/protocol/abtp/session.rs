@@ -122,6 +122,18 @@ struct BufferedFrame {
     is_eot: bool,
 }
 
+pub const WINDOW: u16 = 64;
+
+pub const RETX_CACHE: usize = 2 * WINDOW as usize;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Frame(#[from] frame::FrameError),
+    #[error("the session is {actual:?}, not {expected:?}")]
+    WrongState { expected: State, actual: State },
+}
+
 /// An action the session wants the caller to perform.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -217,8 +229,8 @@ impl AbtpSession {
     /// Encodes the transfer metadata and queues an INIT-flagged frame
     /// as [`Action::SendFrame`].  The session remains in [`State::Ready`]
     /// until [`begin_send`](Self::begin_send) is called.
-    pub fn send_init(&mut self, transfer: &Transfer) {
-        assert_eq!(self.state, State::Ready, "must be Ready to send init");
+    pub fn send_init(&mut self, transfer: &Transfer) -> Result<(), Error> {
+        self.expect(State::Ready)?;
         let payload = transfer.encode();
         let header = FrameHeader {
             flags: flags::INIT,
@@ -231,24 +243,26 @@ impl AbtpSession {
         let frame = Frame { header, payload };
         let encoded = frame.encode(&self.session_key);
         self.actions.push(Action::SendFrame(encoded));
+        Ok(())
     }
 
     /// Begin a new transfer as the sender.
-    pub fn begin_send(&mut self, transfer: Transfer) {
-        assert_eq!(self.state, State::Ready, "must be Ready to begin send");
+    pub fn begin_send(&mut self, transfer: Transfer) -> Result<(), Error> {
+        self.expect(State::Ready)?;
         self.transfer = transfer;
         self.state = State::Sending;
         self.next_seq = 0;
         self.sent_frames.clear();
         self.tx_crc = crc32fast::Hasher::new();
+        Ok(())
     }
 
     /// Enqueue a data payload for transmission.
     ///
     /// The payload is split into frames, HMAC-signed, and queued as
     /// [`Action::SendFrame`] actions.  Returns the number of frames produced.
-    pub fn send_data(&mut self, data: &[u8], is_last: bool) -> usize {
-        assert_eq!(self.state, State::Sending, "must be Sending to send data");
+    pub fn send_data(&mut self, data: &[u8], is_last: bool) -> Result<usize, Error> {
+        self.expect(State::Sending)?;
 
         self.tx_crc.update(data);
         let mut count = 0;
@@ -290,7 +304,7 @@ impl AbtpSession {
             self.state = State::Ready;
         }
 
-        count
+        Ok(count)
     }
 
     // -----------------------------------------------------------------------
@@ -298,20 +312,21 @@ impl AbtpSession {
     // -----------------------------------------------------------------------
 
     /// Begin receiving a transfer.
-    pub fn begin_receive(&mut self, transfer: Transfer) {
-        assert_eq!(self.state, State::Ready, "must be Ready to begin receive");
+    pub fn begin_receive(&mut self, transfer: Transfer) -> Result<(), Error> {
+        self.expect(State::Ready)?;
         self.transfer = transfer;
         self.state = State::Receiving;
         self.next_expected_seq = 0;
         self.received_frames.clear();
         self.rx_crc = crc32fast::Hasher::new();
+        Ok(())
     }
 
     /// Process a received frame (raw bytes, after COBS decoding).
     ///
     /// Verifies the HMAC, delivers in-order payloads via
     /// [`Action::DeliverPayload`], and buffers out-of-order frames.
-    pub fn receive_frame(&mut self, data: &[u8]) -> Result<(), frame::FrameError> {
+    pub fn receive_frame(&mut self, data: &[u8]) -> Result<(), Error> {
         let decoded = Frame::decode(data, &self.session_key)?;
 
         // Handle retransmit requests.
@@ -413,6 +428,14 @@ impl AbtpSession {
     // Internal helpers
     // -----------------------------------------------------------------------
 
+    fn expect(&self, expected: State) -> Result<(), Error> {
+        if self.state == expected {
+            Ok(())
+        } else {
+            Err(Error::WrongState { expected, actual: self.state })
+        }
+    }
+
     fn deliver_payload(&mut self, payload: &[u8]) {
         if !payload.is_empty() {
             self.rx_crc.update(payload);
@@ -462,10 +485,10 @@ mod tests {
     #[test]
     fn send_single_frame() {
         let mut session = AbtpSession::new(test_key());
-        session.begin_send(make_transfer());
+        session.begin_send(make_transfer()).unwrap();
         assert_eq!(session.state(), State::Sending);
 
-        let count = session.send_data(b"hello", true);
+        let count = session.send_data(b"hello", true).unwrap();
         assert_eq!(count, 1);
         assert_eq!(session.state(), State::Ready);
 
@@ -477,12 +500,12 @@ mod tests {
     #[test]
     fn send_multiple_frames_returns_to_ready() {
         let mut session = AbtpSession::new(test_key());
-        session.begin_send(make_transfer());
+        session.begin_send(make_transfer()).unwrap();
 
-        session.send_data(b"chunk1", false);
+        session.send_data(b"chunk1", false).unwrap();
         assert_eq!(session.state(), State::Sending);
 
-        session.send_data(b"chunk2", true);
+        session.send_data(b"chunk2", true).unwrap();
         assert_eq!(session.state(), State::Ready);
 
         let actions = session.drain_actions();
@@ -495,12 +518,12 @@ mod tests {
         let mut sender = AbtpSession::new(key);
         let mut receiver = AbtpSession::new(key);
 
-        sender.begin_send(make_transfer());
-        sender.send_data(b"data1", false);
-        sender.send_data(b"data2", true);
+        sender.begin_send(make_transfer()).unwrap();
+        sender.send_data(b"data1", false).unwrap();
+        sender.send_data(b"data2", true).unwrap();
         let send_actions = sender.drain_actions();
 
-        receiver.begin_receive(make_transfer());
+        receiver.begin_receive(make_transfer()).unwrap();
         for action in &send_actions {
             if let Action::SendFrame(frame_data) = action {
                 receiver.receive_frame(frame_data).unwrap();
@@ -528,13 +551,13 @@ mod tests {
         let mut sender = AbtpSession::new(key);
         let mut receiver = AbtpSession::new(key);
 
-        sender.begin_send(make_transfer());
-        sender.send_data(b"frame0", false);
-        sender.send_data(b"frame1", false);
-        sender.send_data(b"frame2", true);
+        sender.begin_send(make_transfer()).unwrap();
+        sender.send_data(b"frame0", false).unwrap();
+        sender.send_data(b"frame1", false).unwrap();
+        sender.send_data(b"frame2", true).unwrap();
         let send_actions = sender.drain_actions();
 
-        receiver.begin_receive(make_transfer());
+        receiver.begin_receive(make_transfer()).unwrap();
 
         // Deliver frame2 first (out of order).
         if let Action::SendFrame(ref data) = send_actions[2] {
@@ -573,14 +596,14 @@ mod tests {
         let mut sender = AbtpSession::new(key);
         let mut receiver = AbtpSession::new(key);
 
-        sender.begin_send(make_transfer());
-        sender.send_data(b"f0", false);
-        sender.send_data(b"f1", false);
-        sender.send_data(b"f2", false);
-        sender.send_data(b"f3", true);
+        sender.begin_send(make_transfer()).unwrap();
+        sender.send_data(b"f0", false).unwrap();
+        sender.send_data(b"f1", false).unwrap();
+        sender.send_data(b"f2", false).unwrap();
+        sender.send_data(b"f3", true).unwrap();
         let _ = sender.drain_actions();
 
-        receiver.begin_receive(make_transfer());
+        receiver.begin_receive(make_transfer()).unwrap();
         let missing = receiver.request_retransmit(4);
         assert_eq!(missing, vec![0, 1, 2, 3]);
 
@@ -595,9 +618,9 @@ mod tests {
         let key = test_key();
         let mut sender = AbtpSession::new(key);
 
-        sender.begin_send(make_transfer());
-        sender.send_data(b"f0", false);
-        sender.send_data(b"f1", true);
+        sender.begin_send(make_transfer()).unwrap();
+        sender.send_data(b"f0", false).unwrap();
+        sender.send_data(b"f1", true).unwrap();
         let _ = sender.drain_actions();
 
         // Build a retransmit request for seq 0.
@@ -636,12 +659,12 @@ mod tests {
             hasher.finalize()
         };
 
-        sender.begin_send(make_transfer());
-        sender.send_data(data, true);
+        sender.begin_send(make_transfer()).unwrap();
+        sender.send_data(data, true).unwrap();
         assert_eq!(sender.transfer().crc32, expected_crc);
 
         let send_actions = sender.drain_actions();
-        receiver.begin_receive(make_transfer());
+        receiver.begin_receive(make_transfer()).unwrap();
         for action in &send_actions {
             if let Action::SendFrame(frame_data) = action {
                 receiver.receive_frame(frame_data).unwrap();
@@ -666,11 +689,11 @@ mod tests {
         let mut sender = AbtpSession::new(key_a);
         let mut receiver = AbtpSession::new(key_b);
 
-        sender.begin_send(make_transfer());
-        sender.send_data(b"mismatch", true);
+        sender.begin_send(make_transfer()).unwrap();
+        sender.send_data(b"mismatch", true).unwrap();
         let send_actions = sender.drain_actions();
 
-        receiver.begin_receive(make_transfer());
+        receiver.begin_receive(make_transfer()).unwrap();
         if let Action::SendFrame(ref data) = send_actions[0] {
             let result = receiver.receive_frame(data);
             assert!(result.is_err());
@@ -692,11 +715,11 @@ mod tests {
         let mut sender = AbtpSession::new(key);
         let mut receiver = AbtpSession::new(key);
 
-        sender.begin_send(make_transfer());
-        sender.send_data(b"data", true);
+        sender.begin_send(make_transfer()).unwrap();
+        sender.send_data(b"data", true).unwrap();
         let send_actions = sender.drain_actions();
 
-        receiver.begin_receive(make_transfer());
+        receiver.begin_receive(make_transfer()).unwrap();
 
         // Deliver same frame twice.
         if let Action::SendFrame(ref data) = send_actions[0] {
@@ -720,8 +743,8 @@ mod tests {
             direction: Direction::Bidirectional,
             ..Transfer::default()
         };
-        session.begin_send(transfer);
-        session.send_data(b"command", true);
+        session.begin_send(transfer).unwrap();
+        session.send_data(b"command", true).unwrap();
 
         let actions = session.drain_actions();
         assert_eq!(actions.len(), 1);
@@ -736,8 +759,8 @@ mod tests {
         let mut sender = AbtpSession::new(key);
         let mut receiver = AbtpSession::new(key);
         // Sender produces frames.
-        sender.begin_send(make_transfer());
-        sender.send_data(b"hello ABTP", true);
+        sender.begin_send(make_transfer()).unwrap();
+        sender.send_data(b"hello ABTP", true).unwrap();
         let send_actions = sender.drain_actions();
 
         // COBS-encode and transmit over the "wire".
@@ -749,7 +772,7 @@ mod tests {
         }
 
         // Receiver deframes and processes.
-        receiver.begin_receive(make_transfer());
+        receiver.begin_receive(make_transfer()).unwrap();
         let mut buf = bytes::BytesMut::new();
         buf.extend_from_slice(&wire_bytes);
         let mut dec = framing::CobsFrameDecoder;
@@ -771,6 +794,212 @@ mod tests {
             .unwrap();
         assert_eq!(payload, b"hello ABTP");
         assert!(rx_actions.iter().any(|a| matches!(a, Action::TransferComplete { .. })));
+    }
+
+    // ── usrv-ruv.1 ─────────────────────────────────────────────
+
+    fn frames_of(actions: &[Action], key: &[u8; 32]) -> Vec<Frame> {
+        actions
+            .iter()
+            .filter_map(|a| match a {
+                Action::SendFrame(data) => Some(Frame::decode(data, key).unwrap()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn receive_all(receiver: &mut AbtpSession, actions: &[Action]) -> Vec<Action> {
+        for action in actions {
+            if let Action::SendFrame(data) = action {
+                receiver.receive_frame(data).unwrap();
+            }
+        }
+        receiver.drain_actions()
+    }
+
+    fn payloads(actions: &[Action]) -> Vec<u8> {
+        actions
+            .iter()
+            .filter_map(|a| match a {
+                Action::DeliverPayload(p) => Some(p.as_slice()),
+                _ => None,
+            })
+            .flatten()
+            .copied()
+            .collect()
+    }
+
+    fn completions(actions: &[Action]) -> usize {
+        actions.iter().filter(|a| matches!(a, Action::TransferComplete { .. })).count()
+    }
+
+    #[test]
+    #[ignore]
+    fn eot_is_set_on_the_last_chunk_only() {
+        let key = test_key();
+        let mut sender = AbtpSession::new(key);
+        let data = vec![0x5A; 2 * frame::MAX_PAYLOAD_LEN + 10];
+        sender.begin_send(make_transfer()).unwrap();
+        assert_eq!(sender.send_data(&data, true).unwrap(), 3);
+        let actions = sender.drain_actions();
+
+        let eots: Vec<bool> =
+            frames_of(&actions, &key).iter().map(|f| f.header.flags & flags::EOT != 0).collect();
+        assert_eq!(eots, vec![false, false, true]);
+
+        let mut receiver = AbtpSession::new(key);
+        receiver.begin_receive(make_transfer()).unwrap();
+        let received = receive_all(&mut receiver, &actions);
+        assert_eq!(payloads(&received), data);
+        assert_eq!(completions(&received), 1);
+        assert_eq!(receiver.state(), State::Ready);
+    }
+
+    #[test]
+    #[ignore]
+    fn an_empty_last_send_still_ends_the_transfer() {
+        let key = test_key();
+        let mut sender = AbtpSession::new(key);
+        sender.begin_send(make_transfer()).unwrap();
+        sender.send_data(b"body", false).unwrap();
+        assert_eq!(sender.send_data(b"", true).unwrap(), 1);
+        let actions = sender.drain_actions();
+        let frames = frames_of(&actions, &key);
+        assert_eq!(frames.len(), 2);
+        assert!(frames[1].payload.is_empty());
+        assert_eq!(frames[1].header.flags & flags::EOT, flags::EOT);
+
+        let mut receiver = AbtpSession::new(key);
+        receiver.begin_receive(make_transfer()).unwrap();
+        let received = receive_all(&mut receiver, &actions);
+        assert_eq!(payloads(&received), b"body");
+        assert_eq!(completions(&received), 1);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_call_in_the_wrong_state_is_an_error_not_a_panic() {
+        let mut session = AbtpSession::new(test_key());
+        assert_eq!(
+            session.send_data(b"x", true),
+            Err(Error::WrongState { expected: State::Sending, actual: State::Ready })
+        );
+        session.begin_send(make_transfer()).unwrap();
+        assert_eq!(
+            session.begin_send(make_transfer()),
+            Err(Error::WrongState { expected: State::Ready, actual: State::Sending })
+        );
+        assert_eq!(
+            session.begin_receive(make_transfer()),
+            Err(Error::WrongState { expected: State::Ready, actual: State::Sending })
+        );
+        assert_eq!(
+            session.send_init(&make_transfer()),
+            Err(Error::WrongState { expected: State::Ready, actual: State::Sending })
+        );
+        assert_eq!(session.state(), State::Sending);
+    }
+
+    #[test]
+    #[ignore]
+    fn an_init_frame_mid_transfer_is_an_error() {
+        let key = test_key();
+        let mut sender = AbtpSession::new(key);
+        sender.send_init(&make_transfer()).unwrap();
+        let init = sender.drain_actions();
+        let mut receiver = AbtpSession::new(key);
+        receiver.begin_receive(make_transfer()).unwrap();
+        let Action::SendFrame(data) = &init[0] else { panic!() };
+        assert_eq!(
+            receiver.receive_frame(data),
+            Err(Error::WrongState { expected: State::Ready, actual: State::Receiving })
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn the_retransmit_cache_holds_only_the_last_frames() {
+        let key = test_key();
+        let mut sender = AbtpSession::new(key);
+        sender.begin_send(make_transfer()).unwrap();
+        for i in 0..RETX_CACHE + 5 {
+            sender.send_data(&[i as u8], i == RETX_CACHE + 4).unwrap();
+        }
+        let _ = sender.drain_actions();
+
+        let request = |seqs: &[u16]| {
+            Frame {
+                header: FrameHeader {
+                    flags: flags::RETRANSMIT,
+                    version: PROTOCOL_VERSION,
+                    direction: Direction::Pull,
+                    transfer_type: TransferType::File,
+                    seq: 0,
+                    retx_index: 0,
+                },
+                payload: frame::encode_retransmit_request(seqs),
+            }
+            .encode(&key)
+        };
+        sender.receive_frame(&request(&[0, 4])).unwrap();
+        assert_eq!(sender.drain_actions(), vec![]);
+        sender.receive_frame(&request(&[5, RETX_CACHE as u16 + 4])).unwrap();
+        let resent = frames_of(&sender.drain_actions(), &key);
+        assert_eq!(resent.len(), 2);
+        assert_eq!(resent[0].header.seq, 5);
+        assert_eq!(resent[1].header.seq, RETX_CACHE as u16 + 4);
+    }
+
+    #[test]
+    #[ignore]
+    fn an_out_of_order_eot_asks_for_what_is_missing() {
+        let key = test_key();
+        let mut sender = AbtpSession::new(key);
+        sender.begin_send(make_transfer()).unwrap();
+        sender.send_data(b"f0", false).unwrap();
+        sender.send_data(b"f1", false).unwrap();
+        sender.send_data(b"f2", true).unwrap();
+        let sent = sender.drain_actions();
+
+        let mut receiver = AbtpSession::new(key);
+        receiver.begin_receive(make_transfer()).unwrap();
+        let Action::SendFrame(last) = &sent[2] else { panic!() };
+        receiver.receive_frame(last).unwrap();
+        let asked = frames_of(&receiver.drain_actions(), &key);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].header.flags, flags::RETRANSMIT);
+        assert_eq!(frame::decode_retransmit_request(&asked[0].payload), vec![0, 1]);
+
+        let received = receive_all(&mut receiver, &sent[..2]);
+        assert_eq!(payloads(&received), b"f0f1f2");
+        assert_eq!(completions(&received), 1);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_frame_too_far_ahead_is_dropped_and_the_gap_requested() {
+        let key = test_key();
+        let mut sender = AbtpSession::new(key);
+        sender.begin_send(make_transfer()).unwrap();
+        for i in 0..=WINDOW + 1 {
+            sender.send_data(&[i as u8], i == WINDOW + 1).unwrap();
+        }
+        let sent = sender.drain_actions();
+
+        let mut receiver = AbtpSession::new(key);
+        receiver.begin_receive(make_transfer()).unwrap();
+        let Action::SendFrame(far) = &sent[WINDOW as usize + 1] else { panic!() };
+        receiver.receive_frame(far).unwrap();
+        let asked = frames_of(&receiver.drain_actions(), &key);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(
+            frame::decode_retransmit_request(&asked[0].payload),
+            (0..=WINDOW + 1).collect::<Vec<u16>>()
+        );
+
+        let received = receive_all(&mut receiver, &sent);
+        assert_eq!(payloads(&received), (0..=WINDOW + 1).map(|i| i as u8).collect::<Vec<u8>>());
+        assert_eq!(completions(&received), 1);
     }
 
     // ── Transfer encode/decode ─────────────────────────────────
@@ -830,7 +1059,7 @@ mod tests {
         let mut session = AbtpSession::new(key);
         let transfer = make_transfer();
 
-        session.send_init(&transfer);
+        session.send_init(&transfer).unwrap();
         let actions = session.drain_actions();
         assert_eq!(actions.len(), 1);
         assert!(matches!(&actions[0], Action::SendFrame(_)));
@@ -846,7 +1075,7 @@ mod tests {
         let transfer = make_transfer();
 
         // Sender sends INIT frame.
-        sender.send_init(&transfer);
+        sender.send_init(&transfer).unwrap();
         let init_actions = sender.drain_actions();
         let init_frame = match &init_actions[0] {
             Action::SendFrame(data) => data,
@@ -878,11 +1107,11 @@ mod tests {
         let transfer = make_transfer();
 
         // Step 1: Sender sends INIT.
-        sender.send_init(&transfer);
+        sender.send_init(&transfer).unwrap();
 
         // Step 2: Sender sends data.
-        sender.begin_send(transfer.clone());
-        sender.send_data(b"mail body", true);
+        sender.begin_send(transfer.clone()).unwrap();
+        sender.send_data(b"mail body", true).unwrap();
         let all_actions = sender.drain_actions();
 
         // COBS-encode everything onto the wire.
@@ -904,7 +1133,7 @@ mod tests {
                 match action {
                     Action::TransferRequested(t) => {
                         // Accept the transfer.
-                        receiver.begin_receive(t);
+                        receiver.begin_receive(t).unwrap();
                     }
                     Action::DeliverPayload(data) => {
                         payloads.push(data);

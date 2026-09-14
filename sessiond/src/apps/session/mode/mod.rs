@@ -945,9 +945,9 @@ mod tests {
         };
 
         // Build wire data: INIT frame + data frame.
-        sender.send_init(&transfer);
-        sender.begin_send(transfer);
-        sender.send_data(b"mail body", true);
+        sender.send_init(&transfer).unwrap();
+        sender.begin_send(transfer).unwrap();
+        sender.send_data(b"mail body", true).unwrap();
         let actions = sender.drain_actions();
 
         let mut wire = Vec::new();

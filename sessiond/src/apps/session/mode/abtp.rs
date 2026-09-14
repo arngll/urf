@@ -80,7 +80,10 @@ impl AbtpMode {
                                         transfer.transfer_type, transfer.total_size
                                     );
                                     payload_acc.clear();
-                                    session.begin_receive(transfer);
+                                    if let Err(e) = session.begin_receive(transfer) {
+                                        warn!("ABTP: {e}");
+                                        return None;
+                                    }
                                 }
                                 Action::DeliverPayload(data) => {
                                     debug!("ABTP payload chunk: {} bytes", data.len());
