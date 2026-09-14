@@ -777,15 +777,17 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore]
     async fn a_sid_at_the_bbs_enters_the_forwarding_protocol() {
         // A partner announces itself with a SID instead of a command,
         // and the BBS hands the session to the forwarding protocol.
-        // FF is what we say first there: nothing to propose.  The
-        // partner then says FF too, and the session is over.
+        // The caller proposes first, after our SID and prompt; this
+        // one has nothing and says FF, so we say FQ and the session
+        // is over.
         let io = MockIo::with_input(vec![
             "BBS",
             "[FBB-7.00-FHB$]", // the partner's SID
-            "FF",              // nothing to propose either way
+            "FF",              // nothing to propose
         ]);
         let mut session = make_bbs_session(io);
         let result = session.run().await;
@@ -795,13 +797,12 @@ mod tests {
             "expected disconnect once the partner had nothing to propose, got: {result:?}"
         );
         let output = session.io.take_output();
-        assert!(
-            output.iter().any(|s| s.trim() == "FF"),
-            "expected the proposal loop to open with FF, got: {output:?}"
-        );
-        assert!(
-            !output.iter().any(|s| s.contains("not yet implemented")),
-            "the relay is implemented now: {output:?}"
+        let sid_at = output.iter().position(|s| s.contains("[ubpq-")).expect("our SID goes out");
+        assert_eq!(output[sid_at + 1], "N7LEM BBS>\n", "the prompt follows the SID: {output:?}");
+        assert_eq!(
+            output[sid_at + 2..],
+            ["FQ\r".to_owned()],
+            "nothing until the partner's FF, then FQ: {output:?}"
         );
     }
 

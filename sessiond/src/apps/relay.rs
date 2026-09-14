@@ -297,6 +297,36 @@ mod tests {
         assert!(prop.bid.is_empty());
     }
 
+    #[tokio::test]
+    #[ignore]
+    async fn the_relay_prompts_after_its_sid_and_the_caller_proposes_first() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let local_addr = listener.local_addr().unwrap();
+        let caller = tokio::spawn(async move {
+            let stream = TcpStream::connect(local_addr).await.unwrap();
+            let mut framed = Framed::new(stream, LinesCodec::new());
+            let sid = read_line(&mut framed).await.unwrap();
+            assert!(sid.starts_with("[ubpq-"), "{sid}");
+            assert_eq!(read_line(&mut framed).await.unwrap(), ">\r");
+            send_line(&mut framed, "[FBB-7.00-FHB$]").await.unwrap();
+            send_line(&mut framed, "FF").await.unwrap();
+            assert_eq!(read_line(&mut framed).await.unwrap(), "FQ\r");
+        });
+        let (stream, addr) = listener.accept().await.unwrap();
+        let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));
+        let call = station::Id::parse("VK2DOT").unwrap();
+
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            run_incoming_fbb(&mut framed, addr, &call, None),
+        )
+        .await
+        .expect("the relay must not wait on a caller that is waiting on it")
+        .unwrap();
+
+        caller.await.unwrap();
+    }
+
     /// Simulate an incoming FBB session using a TCP socket pair.
     ///
     /// The "remote" side sends a SID, proposals, and binary-framed
