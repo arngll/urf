@@ -8,7 +8,9 @@
 //! - [`task`]: the long-lived forward engine task (timer loop, command
 //!   processing, session spawning, housekeeping).
 
+mod abtp;
 mod session;
 pub mod task;
 
+pub use abtp::run_abtp_session;
 pub use session::run_forward_session;

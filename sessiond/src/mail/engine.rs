@@ -126,13 +126,14 @@ impl ForwardEngine {
         wp: Option<&dyn wp::Store>,
         profiles: Option<&dyn profile::Store>,
         store: &dyn message_store::Store,
-    ) -> Result<(), StoreError> {
+    ) -> Result<Vec<station::Id>, StoreError> {
         let remote_ids =
             routing::route_message_with_profiles(msg, &self.partners, &self.local, wp, profiles);
         // Queued and marked together, even where it is for nobody: a
         // message considered and found local is as done as one queued,
         // and either way the scan must not weigh it again.
-        store.enqueue_and_mark_routed(msg.id, remote_ids)
+        store.enqueue_and_mark_routed(msg.id, remote_ids.clone())?;
+        Ok(remote_ids)
     }
 
     /// Build the transmit queue for a remote. Reads bodies from the store.
@@ -756,6 +757,24 @@ mod tests {
             &store,
         );
         assert_eq!(result, Err(Rejection::DuplicateBid("BID123".to_owned())));
+    }
+
+    #[test]
+    fn routing_names_the_partners_a_message_was_queued_for() {
+        let dir = TempDir::new().unwrap();
+        let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
+        let mut partner = make_partner("W1AW", 60);
+        partner.to_calls = vec!["N7LEM".into()];
+        let engine = ForwardEngine::new(vec![partner, make_partner("VK2DOT", 60)], "TEST".into());
+        let hdr = make_header(message::Id(0), "N7LEM", "", message::Type::Personal);
+        let msg_id = store.create_message(hdr, "body").unwrap();
+        let msg = store.get_header(msg_id).unwrap().unwrap().clone();
+
+        let queued: Vec<station::Id> =
+            engine.route_new_message_with_profiles(&msg, None, None, &store).unwrap();
+
+        assert_eq!(queued, vec![id("W1AW")]);
+        assert_eq!(store.pending_for_remote(&id("W1AW")).unwrap(), vec![msg_id]);
     }
 
     #[test]
