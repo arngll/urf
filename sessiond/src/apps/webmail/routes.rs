@@ -55,15 +55,17 @@ const PAGE_SIZE: usize = 35;
 /// Returns a `Router` with all WebMail routes. The caller should mount this
 /// at the appropriate path prefix.
 pub fn router(http_state: crate::apps::http::HttpState) -> Router {
-    let state = WebMailState {
+    routes(WebMailState {
         node_id: http_state.node_id_str,
         data_dir: http_state.station.config.storage.data_dir.clone(),
         messages: http_state.stores.messages,
         auth: http_state.auth,
         forward: http_state.services.forward,
         sessions: Arc::new(Mutex::new(SessionStore::new())),
-    };
+    })
+}
 
+fn routes(state: WebMailState) -> Router {
     Router::new()
         .route("/", get(handle_root))
         .route("/login", get(handle_login_page).post(handle_login_submit))
@@ -874,9 +876,135 @@ async fn handle_template_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tower::ServiceExt;
 
     fn ts(secs: i64) -> jiff::Timestamp {
         jiff::Timestamp::from_second(secs).unwrap()
+    }
+
+    fn webmail_as(caller: &str, sysop: bool) -> (Router, String) {
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+        let header = |msg_type, to: &str, subject: &str| message::Header {
+            id: message::Id(0),
+            msg_type,
+            from: "N7LEM".into(),
+            to: to.into(),
+            at: String::new(),
+            bid: String::new(),
+            subject: subject.into(),
+            body_length: 0,
+            created: jiff::Timestamp::UNIX_EPOCH,
+            read_at: None,
+            forwarded_at: None,
+            attachments: vec![message::Attachment {
+                name: "note.txt".into(),
+                content_type: "text/plain".into(),
+                size: 4,
+            }],
+            read: false,
+            killed: false,
+            held: false,
+            delivered: false,
+        };
+        let personal = ts
+            .messages
+            .create_message_with_attachments(
+                header(message::Type::Personal, "W1AW", "For W1AW only"),
+                "the private body",
+                &[b"note".to_vec()],
+            )
+            .unwrap();
+        assert_eq!(personal, message::Id(1));
+        let bulletin = ts
+            .messages
+            .create_message_with_attachments(
+                header(message::Type::Bulletin, "ALL", "For everyone"),
+                "the public body",
+                &[b"note".to_vec()],
+            )
+            .unwrap();
+        assert_eq!(bulletin, message::Id(2));
+
+        let sessions = Arc::new(Mutex::new(SessionStore::new()));
+        let key = sessions.lock().unwrap().create(caller, sysop);
+        let auth = crate::apps::auth::AuthService::new(
+            crate::apps::auth::Config::from(ts.config),
+            ts.profiles.clone(),
+        );
+        let router = routes(WebMailState {
+            node_id: "N7LEM".into(),
+            data_dir: String::new(),
+            messages: ts.messages.clone(),
+            auth,
+            forward: None,
+            sessions,
+        });
+        (router, format!("webmail_session={key}"))
+    }
+
+    async fn request(
+        router: &Router,
+        method: &str,
+        uri: &str,
+        cookie: &str,
+    ) -> (StatusCode, String) {
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("cookie", cookie)
+            .body(Body::empty())
+            .unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_stranger_cannot_read_anothers_personal_message() {
+        let (webmail, cookie) = webmail_as("VK2DOT", false);
+        for uri in ["/read/1", "/reply/1", "/forward/1"] {
+            let (status, body) = request(&webmail, "GET", uri, &cookie).await;
+            assert_eq!(status, StatusCode::OK, "{uri}");
+            assert!(body.contains("Not authorized to read this message"), "{uri}: {body}");
+            assert!(!body.contains("the private body"), "{uri}: {body}");
+        }
+        for uri in ["/display-text/1", "/attachment/1/0"] {
+            let (status, body) = request(&webmail, "GET", uri, &cookie).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {body}");
+        }
+        let (_, body) = request(&webmail, "GET", "/list", &cookie).await;
+        assert!(!body.contains("For W1AW only"), "{body}");
+        assert!(body.contains("For everyone"), "{body}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_recipient_and_the_sysop_read_a_personal_message() {
+        for (caller, sysop) in [("W1AW", false), ("N7LEM", false), ("VK2DOT", true)] {
+            let (webmail, cookie) = webmail_as(caller, sysop);
+            let (status, body) = request(&webmail, "GET", "/read/1", &cookie).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(body.contains("the private body"), "{caller}: {body}");
+            let (status, body) = request(&webmail, "GET", "/display-text/1", &cookie).await;
+            assert_eq!(status, StatusCode::OK, "{caller}: {body}");
+            let (status, _) = request(&webmail, "GET", "/attachment/1/0", &cookie).await;
+            assert_eq!(status, StatusCode::OK, "{caller}");
+            let (_, body) = request(&webmail, "GET", "/list", &cookie).await;
+            assert!(body.contains("For W1AW only"), "{caller}: {body}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn anyone_reads_a_bulletin() {
+        let (webmail, cookie) = webmail_as("VK2DOT", false);
+        let (status, body) = request(&webmail, "GET", "/read/2", &cookie).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("the public body"), "{body}");
+        let (status, _) = request(&webmail, "GET", "/attachment/2/0", &cookie).await;
+        assert_eq!(status, StatusCode::OK);
     }
 
     #[test]
