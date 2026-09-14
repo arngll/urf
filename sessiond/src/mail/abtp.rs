@@ -6,7 +6,8 @@ use std::collections::VecDeque;
 use serde::{Deserialize, Serialize};
 
 use crate::mail::session::TxEntry;
-use crate::protocol::abtp::session::{self, AbtpSession};
+use crate::protocol::abtp::frame::{Direction, TransferType};
+use crate::protocol::abtp::session::{self, AbtpSession, Action, Transfer};
 use crate::types::message;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +65,8 @@ pub enum Error {
     WrongCrc { sent: u32, acknowledged: u32 },
     #[error("unexpected from the peer: {0}")]
     Unexpected(String),
+    #[error("no transfer is waiting to be answered")]
+    NothingToAnswer,
 }
 
 pub mod outbound {
@@ -93,15 +96,75 @@ pub mod outbound {
             Self { session: AbtpSession::new(key), queue: queue.into(), in_flight: None }
         }
 
-        pub fn start(&mut self) -> Vec<Step> {
-            let _ =
-                (&self.session, &self.queue, self.in_flight.as_ref().map(|f| (f.msg_id, f.crc32)));
-            Vec::new()
+        pub fn start(&mut self) -> Result<Vec<Step>, Error> {
+            let mut steps = Vec::new();
+            self.next(&mut steps)?;
+            Ok(steps)
         }
 
         pub fn on_frame(&mut self, frame: &[u8]) -> Result<Vec<Step>, Error> {
-            let _ = frame;
-            Ok(Vec::new())
+            self.session.receive_frame(frame)?;
+            let mut steps = Vec::new();
+            self.collect(&mut steps)?;
+            Ok(steps)
+        }
+
+        fn next(&mut self, steps: &mut Vec<Step>) -> Result<(), Error> {
+            let Some(entry) = self.queue.pop_front() else {
+                steps.push(Step::Done);
+                return Ok(());
+            };
+            let payload = Envelope::of(&entry).encode(&entry.body);
+            let crc32 = crc32fast::hash(&payload);
+            let transfer = Transfer {
+                transfer_type: TransferType::Mail,
+                direction: Direction::Push,
+                filename: entry.proposal.bid.clone(),
+                total_size: payload.len() as u64,
+                crc32,
+                compressed: false,
+            };
+            self.session.send_init(&transfer)?;
+            self.session.begin_send(transfer)?;
+            self.session.send_data(&payload, true)?;
+            self.in_flight = Some(InFlight { msg_id: entry.msg_id, crc32 });
+            self.collect(steps)
+        }
+
+        fn collect(&mut self, steps: &mut Vec<Step>) -> Result<(), Error> {
+            for action in self.session.drain_actions() {
+                match action {
+                    Action::SendFrame(frame) => steps.push(Step::Send(frame)),
+                    Action::Acknowledged { crc32 } => {
+                        let in_flight = self.in_flight.take().ok_or_else(|| {
+                            Error::Unexpected("an acknowledgement with nothing in flight".into())
+                        })?;
+                        if crc32 != in_flight.crc32 {
+                            return Err(Error::WrongCrc {
+                                sent: in_flight.crc32,
+                                acknowledged: crc32,
+                            });
+                        }
+                        steps.push(Step::MarkForwarded(in_flight.msg_id));
+                        self.next(steps)?;
+                    }
+                    Action::Refused(reason) => {
+                        let in_flight = self.in_flight.take().ok_or_else(|| {
+                            Error::Unexpected("a refusal with nothing in flight".into())
+                        })?;
+                        steps.push(Step::Refused { msg_id: in_flight.msg_id, reason });
+                        self.next(steps)?;
+                    }
+                    Action::TransferRequested(_) => {
+                        return Err(Error::Unexpected("an INIT frame from the receiver".into()));
+                    }
+                    Action::DeliverPayload(_) | Action::TransferComplete { .. } => {
+                        return Err(Error::Unexpected("data from the receiver".into()));
+                    }
+                    Action::Close(_) => {}
+                }
+            }
+            Ok(())
         }
     }
 }
@@ -133,13 +196,73 @@ pub mod inbound {
         }
 
         pub fn on_frame(&mut self, frame: &[u8]) -> Result<Vec<Step>, Error> {
-            let _ = (frame, &self.session, &self.body, self.expected_crc32, self.complete_crc32);
-            Ok(Vec::new())
+            self.session.receive_frame(frame)?;
+            let mut steps = Vec::new();
+            loop {
+                let actions = self.session.drain_actions();
+                if actions.is_empty() {
+                    return Ok(steps);
+                }
+                for action in actions {
+                    match action {
+                        Action::SendFrame(frame) => steps.push(Step::Send(frame)),
+                        Action::TransferRequested(transfer) => {
+                            if transfer.transfer_type == TransferType::Mail {
+                                self.expected_crc32 = transfer.crc32;
+                                self.body.clear();
+                                self.session.begin_receive(transfer)?;
+                            } else {
+                                self.session.refuse("only mail is accepted here")?;
+                            }
+                        }
+                        Action::DeliverPayload(data) => self.body.extend_from_slice(&data),
+                        Action::TransferComplete { crc32 } => {
+                            self.complete(crc32, &mut steps)?;
+                            self.body.clear();
+                        }
+                        Action::Acknowledged { .. } | Action::Refused(_) => {
+                            return Err(Error::Unexpected("an answer from the sender".into()));
+                        }
+                        Action::Close(_) => {}
+                    }
+                }
+            }
+        }
+
+        fn complete(&mut self, crc32: u32, steps: &mut Vec<Step>) -> Result<(), Error> {
+            if crc32 != self.expected_crc32 {
+                let reason = format!(
+                    "CRC-32 {:#010x} was announced, {crc32:#010x} arrived",
+                    self.expected_crc32
+                );
+                self.session.refuse(&reason)?;
+                return Ok(());
+            }
+            match Envelope::decode(&self.body) {
+                Ok((envelope, body)) => {
+                    self.complete_crc32 = Some(crc32);
+                    steps.push(Step::Store { envelope, body: body.to_vec() });
+                }
+                Err(e) => self.session.refuse(&e.to_string())?,
+            }
+            Ok(())
         }
 
         pub fn stored(&mut self, outcome: Result<(), String>) -> Result<Vec<Step>, Error> {
-            let _ = outcome;
-            Ok(Vec::new())
+            let crc32 = self.complete_crc32.take().ok_or(Error::NothingToAnswer)?;
+            match outcome {
+                Ok(()) => self.session.acknowledge(crc32)?,
+                Err(reason) => self.session.refuse(&reason)?,
+            }
+            Ok(self
+                .session
+                .drain_actions()
+                .into_iter()
+                .filter_map(|action| match action {
+                    Action::SendFrame(frame) => Some(Step::Send(frame)),
+                    _ => None,
+                })
+                .collect())
         }
     }
 }
@@ -153,8 +276,8 @@ mod tests {
     use super::outbound;
     use super::*;
     use crate::mail::fbb::proposal::{Proposal, ProposalFormat};
-    use crate::protocol::abtp::frame::{Direction, Frame, TransferType, flags};
-    use crate::protocol::abtp::session::{Action, State, Transfer};
+    use crate::protocol::abtp::frame::{Frame, flags};
+    use crate::protocol::abtp::session::State;
     use jiff::Timestamp;
 
     const KEY: [u8; 32] = [0xAA; 32];
@@ -279,13 +402,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn two_messages_travel_and_each_is_marked_forwarded_when_acknowledged() {
         let mut outbound =
             Outbound::new(KEY, vec![entry(1, "1_N7LEM", b"first"), entry(2, "2_N7LEM", b"second")]);
         let mut inbound = Inbound::new(KEY);
 
-        let first = outbound.start();
+        let first = outbound.start().unwrap();
         assert_eq!(sends(&first).len(), 2, "INIT and one data frame: {first:?}");
         let (kept, back) = receive(&mut inbound, &sends(&first), Ok(()));
         assert_eq!(kept.len(), 1);
@@ -303,20 +425,18 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_empty_queue_is_done_at_once() {
         let mut outbound = Outbound::new(KEY, vec![]);
-        assert_eq!(outbound.start(), vec![outbound::Step::Done]);
+        assert_eq!(outbound.start().unwrap(), vec![outbound::Step::Done]);
     }
 
     #[test]
-    #[ignore]
     fn a_refused_message_is_not_marked_and_the_next_is_sent() {
         let mut outbound =
             Outbound::new(KEY, vec![entry(1, "1_N7LEM", b"first"), entry(2, "2_N7LEM", b"second")]);
         let mut inbound = Inbound::new(KEY);
 
-        let first = outbound.start();
+        let first = outbound.start().unwrap();
         let (_, back) = receive(&mut inbound, &sends(&first), Err("no room".into()));
 
         let second = reply(&mut outbound, &back);
@@ -329,10 +449,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_acknowledgement_for_another_crc_is_an_error() {
         let mut outbound = Outbound::new(KEY, vec![entry(1, "1_N7LEM", b"first")]);
-        let sent = sends(&outbound.start());
+        let sent = sends(&outbound.start().unwrap());
         let data = Frame::decode(&sent[1], &KEY).unwrap();
         let mut liar = AbtpSession::new(KEY);
         liar.acknowledge(0xDEAD_BEEF).unwrap();
@@ -351,7 +470,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_transfer_whose_crc_is_not_the_one_announced_is_refused() {
         let mut sender = AbtpSession::new(KEY);
         let payload = envelope().encode(b"hello world");
@@ -391,7 +509,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn only_mail_is_accepted() {
         let mut sender = AbtpSession::new(KEY);
         let transfer = Transfer {
@@ -413,7 +530,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_payload_that_is_not_an_envelope_is_refused() {
         let mut sender = AbtpSession::new(KEY);
         let transfer = Transfer {
@@ -445,10 +561,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_data_frame_reaching_the_sender_is_unexpected() {
         let mut outbound = Outbound::new(KEY, vec![entry(1, "1_N7LEM", b"first")]);
-        let sent = sends(&outbound.start());
+        let sent = sends(&outbound.start().unwrap());
         assert_eq!(
             outbound.on_frame(&sent[0]),
             Err(Error::Unexpected("an INIT frame from the receiver".into()))

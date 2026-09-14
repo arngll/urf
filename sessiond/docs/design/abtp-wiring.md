@@ -54,8 +54,9 @@ Mirrors `forward/session.rs`:
 
 ### Message Framing over ABTP
 
-Each mail message is one ABTP transfer (type = `TransferType::Mail`).
-The payload is a structured envelope:
+Each mail message is one ABTP transfer (type = `TransferType::Mail`)
+whose INIT names the BID as the filename and the CRC-32 of the whole
+payload.  The payload is a structured envelope:
 
 ```text
 [envelope header: JSON metadata]
@@ -64,7 +65,31 @@ The payload is a structured envelope:
 ```
 
 Envelope header fields: `from`, `to`, `at`, `bid`, `subject`,
-`msg_type`, `body_length`.
+`msg_type` (`P`, `B` or `T`).  The body's length is the payload's
+minus the header and the NUL; nothing repeats it.  A NUL cannot occur
+inside JSON, so the first NUL is the separator (`mail::abtp::Envelope`).
+
+### Acknowledgement
+
+The receiver answers every transfer.  Once the message is in the
+store, or the store already knew its BID, it sends a frame flagged
+`ACK` whose payload is the CRC-32 of what it kept; when it cannot keep
+the message (a transfer of another type, a CRC that is not the one
+announced, a payload that is not an envelope, a store error) it sends
+`NAK` with the reason.  The sender marks a message forwarded only on
+an `ACK` naming the CRC it sent; a refused message stays queued.
+
+### Sequencers
+
+`mail::abtp::Outbound` takes the transmit queue and sends one message
+at a time, moving to the next on `ACK` or `NAK`; it yields
+`Step::Send` (a frame to write), `Step::MarkForwarded`, `Step::Refused`
+and `Step::Done`.  `mail::abtp::Inbound` accepts `Mail` transfers and
+yields `Step::Send` and `Step::Store { envelope, body }`; the shell
+answers `stored(Ok(()))` or `stored(Err(reason))` and sends what comes
+back.  Both are sans-IO over `AbtpSession`; the shells only move bytes
+and call handles, as `apps::forward::session` does over
+`mail::session`.
 
 ### SRP-6a Key Exchange
 
