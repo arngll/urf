@@ -61,6 +61,11 @@ pub fn extract_basic_auth_password(headers: &HeaderMap) -> Option<String> {
     Some(password.to_string())
 }
 
+/// Whether an offered password is the configured sysop password.
+fn password_matches(offered: &str, configured: &str) -> bool {
+    offered == configured
+}
+
 /// Build a 401 Unauthorized response with a `WWW-Authenticate` header.
 pub fn unauthorized_response(realm: &str, node_id: &str) -> Response {
     let mut headers = HeaderMap::new();
@@ -106,7 +111,7 @@ where
         let sysop_pw = state.sysop_password().to_string();
 
         match extract_basic_auth_password(&parts.headers) {
-            Some(password) if password == sysop_pw => Ok(SysopAuth { node_id }),
+            Some(password) if password_matches(&password, &sysop_pw) => Ok(SysopAuth { node_id }),
             _ => Err(unauthorized_response("ubpq config", &node_id)),
         }
     }
@@ -165,6 +170,68 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Clone)]
+    struct Configured(&'static str);
+
+    impl HasAuthContext for Configured {
+        fn node_id(&self) -> &str {
+            "N7LEM"
+        }
+
+        fn sysop_password(&self) -> &str {
+            self.0
+        }
+    }
+
+    /// What the sysop extractor answers a request that offers
+    /// `authorization` to a station whose password is `configured`.
+    async fn sysop_status(configured: &'static str, authorization: Option<&str>) -> StatusCode {
+        let mut request = axum::http::Request::builder().uri("/");
+        if let Some(value) = authorization {
+            request = request.header("authorization", value);
+        }
+        let (mut parts, ()) = request.body(()).unwrap().into_parts();
+        match SysopAuth::from_request_parts(&mut parts, &Configured(configured)).await {
+            Ok(_) => StatusCode::OK,
+            Err(response) => response.status(),
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_configured_password_is_accepted() {
+        // "sysop:secret"
+        assert_eq!(sysop_status("secret", Some("Basic c3lzb3A6c2VjcmV0")).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_wrong_or_missing_password_is_refused() {
+        // "sysop:wrong"
+        assert_eq!(
+            sysop_status("secret", Some("Basic c3lzb3A6d3Jvbmc=")).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(sysop_status("secret", None).await, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_empty_configured_password_disables_sysop_access() {
+        // "user:" — an empty password offered to a station with none.
+        assert_eq!(sysop_status("", Some("Basic dXNlcjo=")).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(sysop_status("", None).await, StatusCode::UNAUTHORIZED);
+    }
+
+    #[test]
+    #[ignore]
+    fn nothing_matches_an_empty_configured_password() {
+        assert!(!password_matches("", ""));
+        assert!(password_matches("secret", "secret"));
+        assert!(!password_matches("secre", "secret"));
+        assert!(!password_matches("secret!", "secret"));
+    }
 
     #[test]
     fn extract_valid_basic_auth() {
