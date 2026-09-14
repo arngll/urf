@@ -909,7 +909,7 @@ mod tests {
         match &actions[0] {
             FwdAction::Send(data) => {
                 let s = String::from_utf8_lossy(data);
-                assert!(s.contains("FB P N7LEM VK2DOT"));
+                assert!(s.contains("FB P N7LEM NOAM VK2DOT"));
             }
             _ => panic!("expected Send with proposals"),
         }
@@ -1237,7 +1237,7 @@ mod tests {
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
         let rx = expect_line(next);
 
-        let (_, next) = step_line(rx, "FB P VK2DOT N7LEM NOAM BID456 100 50");
+        let (_, next) = step_line(rx, "FB P VK2DOT NOAM N7LEM BID456 100 50");
         let rx = expect_line(next);
         let (_, next) = step_line(rx, "F> 00");
         let binary_phase = match next {

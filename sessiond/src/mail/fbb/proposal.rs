@@ -157,8 +157,8 @@ impl std::error::Error for ProposalError {}
 
 /// Parse a proposal line into a [`Proposal`].
 ///
-/// FA/FB proposals have 8 space-separated fields:
-/// `format msg_type from to at_bbs bid size compressed_size`
+/// FA/FB proposals have 7 space-separated fields:
+/// `format msg_type from at_bbs to bid size`
 ///
 /// FC (B2/encapsulated) proposals have 6 fields:
 /// `FC EM bid uncompressed_size compressed_size 0`
@@ -181,10 +181,10 @@ pub fn parse_proposal_line(line: &str) -> Result<Proposal, ProposalError> {
     }
 }
 
-/// Parse an FA or FB proposal line (8 fields).
+/// Parse an FA or FB proposal line (7 fields).
 fn parse_fa_fb_proposal(parts: &[&str]) -> Result<Proposal, ProposalError> {
-    if parts.len() < 8 {
-        return Err(ProposalError::MissingField(format!("expected 8 fields, got {}", parts.len())));
+    if parts.len() < 7 {
+        return Err(ProposalError::MissingField(format!("expected 7 fields, got {}", parts.len())));
     }
 
     let format = match parts[0] {
@@ -203,16 +203,19 @@ fn parse_fa_fb_proposal(parts: &[&str]) -> Result<Proposal, ProposalError> {
     let size = parts[6]
         .parse::<usize>()
         .map_err(|_| ProposalError::MissingField("size (not a number)".into()))?;
-    let compressed_size = parts[7]
-        .parse::<usize>()
-        .map_err(|_| ProposalError::MissingField("compressed_size (not a number)".into()))?;
+    let compressed_size = match parts.get(7) {
+        Some(field) => field
+            .parse::<usize>()
+            .map_err(|_| ProposalError::MissingField("compressed_size (not a number)".into()))?,
+        None => 0,
+    };
 
     Ok(Proposal {
         format,
         msg_type,
         from: parts[2].to_string(),
-        to: parts[3].to_string(),
-        at_bbs: parts[4].to_string(),
+        at_bbs: parts[3].to_string(),
+        to: parts[4].to_string(),
         bid: parts[5].to_string(),
         size,
         compressed_size,
@@ -270,15 +273,14 @@ pub fn encode_proposal_line(p: &Proposal) -> String {
         ProposalFormat::Encapsulated => encode_fc_proposal(&p.bid, p.size, p.compressed_size),
         _ => {
             format!(
-                "{} {} {} {} {} {} {} {}",
+                "{} {} {} {} {} {} {}",
                 p.format.as_str(),
                 p.msg_type.as_char(),
                 p.from,
-                p.to,
                 p.at_bbs,
+                p.to,
                 p.bid,
                 p.size,
-                p.compressed_size,
             )
         }
     }
@@ -387,8 +389,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_proposal_is_the_line_linbpq_writes() {
+        // FBBRoutines.c:1026 -- "%s %c %s %s %s %s %d\r" over
+        // FA/FB, type, From, ATBBS, To, BID, Size.
+        let p = Proposal {
+            format: ProposalFormat::Binary,
+            msg_type: message::Type::Personal,
+            from: "N7LEM".into(),
+            to: "VK2DOT".into(),
+            at_bbs: "VK2DOT-4".into(),
+            bid: "1_N7LEM".into(),
+            size: 62,
+            compressed_size: 0,
+        };
+        assert_eq!(encode_proposal_line(&p), "FB P N7LEM VK2DOT-4 VK2DOT 1_N7LEM 62");
+        assert_eq!(parse_proposal_line(&encode_proposal_line(&p)).unwrap(), p);
+    }
+
+    #[test]
+    fn a_proposal_with_a_compressed_size_still_reads() {
+        // What we used to write, and what a peer may append.
+        let p = parse_proposal_line("FB P F6FBB NOAM N7LEM 12345_F6FBB 1234 567").unwrap();
+        assert_eq!((p.from.as_str(), p.at_bbs.as_str(), p.to.as_str()), ("F6FBB", "NOAM", "N7LEM"));
+        assert_eq!((p.size, p.compressed_size), (1234, 567));
+    }
+
+    #[test]
     fn parse_fb_proposal() {
-        let p = parse_proposal_line("FB P F6FBB N7LEM NOAM 12345_F6FBB 1234 567").unwrap();
+        let p = parse_proposal_line("FB P F6FBB NOAM N7LEM 12345_F6FBB 1234 567").unwrap();
         assert_eq!(p.format, ProposalFormat::Binary);
         assert_eq!(p.msg_type, message::Type::Personal);
         assert_eq!(p.from, "F6FBB");
@@ -401,7 +429,7 @@ mod tests {
 
     #[test]
     fn parse_fa_bulletin() {
-        let p = parse_proposal_line("FA B W1AW ARRL AMPR 99_W1AW 500 0").unwrap();
+        let p = parse_proposal_line("FA B W1AW AMPR ARRL 99_W1AW 500 0").unwrap();
         assert_eq!(p.format, ProposalFormat::Ascii);
         assert_eq!(p.msg_type, message::Type::Bulletin);
         assert_eq!(p.from, "W1AW");
@@ -428,7 +456,7 @@ mod tests {
             at_bbs: "NOAM".into(),
             bid: "12345_F6FBB".into(),
             size: 1234,
-            compressed_size: 567,
+            compressed_size: 0,
         };
         let line = encode_proposal_line(&original);
         let parsed = parse_proposal_line(&line).unwrap();
@@ -619,8 +647,8 @@ mod tests {
         ];
         let (lines, cksum_line) = encode_proposals(&proposals);
         assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0], "FB P F6FBB N7LEM NOAM BID1 100 50");
-        assert_eq!(lines[1], "FA B W1AW ARRL AMPR BID2 200 0");
+        assert_eq!(lines[0], "FB P F6FBB NOAM N7LEM BID1 100");
+        assert_eq!(lines[1], "FA B W1AW AMPR ARRL BID2 200");
         assert!(cksum_line.starts_with("F> "));
         assert_eq!(cksum_line.len(), 5); // "F> XX"
 

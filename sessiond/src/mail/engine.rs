@@ -146,7 +146,7 @@ impl ForwardEngine {
                 msg_type: header.msg_type,
                 from: header.from.clone(),
                 to: header.to.clone(),
-                at_bbs: header.at.clone(),
+                at_bbs: if header.at.is_empty() { remote.to_string() } else { header.at.clone() },
                 bid: if header.bid.is_empty() {
                     format!("{}_{}", msg_id, header.from)
                 } else {
@@ -531,6 +531,30 @@ mod tests {
 
         assert!(store.pending_for_remote(&id("W1AW")).unwrap().contains(&msg_id));
         assert!(store.pending_for_remote(&id("VK2DOT")).unwrap().contains(&msg_id));
+    }
+
+    #[test]
+    fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
+        let dir = TempDir::new().unwrap();
+        let partners = vec![ForwardRemoteConfig {
+            to_calls: vec!["VK2DOT".into()],
+            ..make_partner("W1AW", 60)
+        }];
+        let engine = ForwardEngine::new(partners, "TEST".into());
+
+        let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
+        let hdr = make_header(message::Id(0), "VK2DOT", "", message::Type::Personal);
+        let msg_id = store.create_message(hdr, "body").unwrap();
+        let msg = store.get_header(msg_id).unwrap().unwrap().clone();
+        engine.route_new_message(&msg, &store).unwrap();
+
+        let queue = engine.build_tx_queue(&id("W1AW"), &store).unwrap();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(
+            crate::mail::fbb::proposal::encode_proposal_line(&queue[0].proposal),
+            "FB P N7LEM W1AW VK2DOT 1_N7LEM 4",
+            "an empty field would collapse the line"
+        );
     }
 
     #[test]
