@@ -13,7 +13,7 @@ use tokio::time::{Duration, sleep};
 use std::sync::Arc;
 
 use crate::core::services::forward::ForwardHandle;
-use crate::core::transport::Connector;
+use crate::core::transport::{Connector, Endpoint};
 use crate::mail::script::executor::{ScriptAction, ScriptState};
 use crate::mail::script::{ScriptExecutor, ScriptFlags, parse_script};
 use crate::mail::session::{
@@ -24,18 +24,18 @@ use crate::types::station;
 
 /// Run an outgoing forward session to a remote.
 ///
-/// Connects to `dst` through the protocol engine, optionally runs a
-/// connect script for multi-hop routing, then exchanges FBB protocol
+/// Connects to `endpoint` through the protocol engine, optionally runs
+/// a connect script for multi-hop routing, then exchanges FBB protocol
 /// and disconnects.  Store mutations go through the `ForwardHandle`.
 pub async fn run_forward_session(
     connector: Arc<dyn Connector>,
-    my_id: station::Id,
     fwd: ForwardHandle,
     remote: station::Id,
-    dst: String,
+    endpoint: Endpoint,
     tx_queue: Vec<TxEntry>,
     connect_script: Vec<String>,
 ) {
+    let dst = endpoint.to_string();
     log::info!(
         "Forward[{}]: connecting to {} ({} messages queued, script={} lines)",
         remote,
@@ -44,20 +44,8 @@ pub async fn run_forward_session(
         connect_script.len(),
     );
 
-    // Parse destination callsign at the boundary
-    let dst_id = match station::Id::parse(&dst) {
-        Ok(id) => id,
-        Err(e) => {
-            log::warn!("Forward[{remote}]: invalid dst callsign '{dst}': {e}");
-            return;
-        }
-    };
-
     // Open the connection through the protocol engine.
-    let adapter = match connector
-        .connect(crate::core::transport::Endpoint::Netrom { dst: dst_id, user: my_id })
-        .await
-    {
+    let adapter = match connector.connect(endpoint).await {
         Ok(established) => {
             log::info!("Forward[{remote}]: connected to {dst}");
             established.adapter

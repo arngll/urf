@@ -27,10 +27,11 @@ use tokio_util::sync::CancellationToken;
 use std::sync::Arc;
 
 use crate::core::services::forward::{FORWARD_CMD_CAPACITY, ForwardCommand, ForwardHandle};
-use crate::core::transport::Connector;
+use crate::core::transport::{Connector, Endpoint};
 use crate::mail::{ForwardEngine, HousekeepingConfig};
 use crate::store::wp::Store as _;
 use crate::store::{message as message_store, profile, wp};
+use crate::types::config::ForwardVia;
 use crate::types::{message, station};
 
 /// Spawn the forward engine task.  Returns a handle for sending commands.
@@ -223,13 +224,13 @@ fn spawn_outgoing_session(
     fwd_handle: &ForwardHandle,
     remote: &station::Id,
 ) {
-    // Verify the remote is still configured.
-    if engine.remote_id(remote).is_none() {
+    // Verify the remote is still configured, and take how it is
+    // reached from the same place its callsign comes from.
+    let Some(config) = engine.remote_config(remote) else {
         log::warn!("Forward: unknown remote {remote}");
         return;
-    }
-
-    let mut dst = remote.to_string();
+    };
+    let mut dst = remote.clone();
 
     // Build the TX queue for this remote.
     let tx_queue = match engine.build_tx_queue(remote, messages) {
@@ -250,23 +251,39 @@ fn spawn_outgoing_session(
         let commands = crate::mail::script::parse_script(&connect_script);
         let executor = crate::mail::script::ScriptExecutor::new(commands);
         if let Some(first_call) = executor.first_connect_call() {
-            log::info!("Forward[{remote}]: script overrides L4 target: {dst} → {first_call}");
-            dst = first_call.to_string();
+            match station::Id::parse(first_call) {
+                Ok(id) => {
+                    log::info!("Forward[{remote}]: script overrides L4 target: {dst} → {id}");
+                    dst = id;
+                }
+                Err(e) => {
+                    log::warn!(
+                        "Forward[{remote}]: script names an invalid call '{first_call}': {e}"
+                    );
+                    return;
+                }
+            }
         }
     }
 
     log::info!("Forward[{}]: initiating session to {} ({} messages)", remote, dst, tx_queue.len());
 
+    // How the partner is reached is its own configuration: a BBS on
+    // the same channel is an AX.25 link, one the network knows a route
+    // to is a NET/ROM circuit (usrv-bdz).
+    let endpoint = match config.via.clone() {
+        ForwardVia::Netrom => Endpoint::Netrom { dst, user: my_id.clone() },
+        ForwardVia::Ax25 { port, via } => Endpoint::Ax25 { port, dst, via, src: my_id.clone() },
+    };
+
     let connector = connector.clone();
-    let my_id = my_id.clone();
     let fwd_handle = fwd_handle.clone();
     let remote = remote.clone();
     tokio::spawn(super::run_forward_session(
         connector,
-        my_id,
         fwd_handle,
         remote,
-        dst,
+        endpoint,
         tx_queue,
         connect_script,
     ));

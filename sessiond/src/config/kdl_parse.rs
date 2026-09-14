@@ -25,9 +25,9 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use crate::types::config;
 use crate::types::config::{
-    AprsPathAlias, ChatLinkConfig, FbbFilterConfig, ForwardRemoteConfig, GpsSourceConfig,
-    IspConfig, LifetimeOverride, MailConfig, MqttConfig, Passcode, RelayConfig, TncEmuPortConfig,
-    UpnpMapping,
+    AprsPathAlias, ChatLinkConfig, FbbFilterConfig, ForwardRemoteConfig, ForwardVia,
+    GpsSourceConfig, IspConfig, LifetimeOverride, MailConfig, MqttConfig, Passcode, RelayConfig,
+    TncEmuPortConfig, UpnpMapping,
 };
 use crate::types::netrom;
 use crate::types::station;
@@ -898,8 +898,39 @@ fn parse_upnp_mapping(doc: &KdlDocument) -> UpnpMapping {
     cfg
 }
 
+/// `ax25 port=N` beside a partner's callsign, with `via="A,B"` for
+/// digipeaters.  Absent, the partner is reached by NET/ROM.
+fn parse_forward_via(doc: &KdlDocument) -> ForwardVia {
+    let Some(node) = doc.get("ax25") else {
+        return ForwardVia::Netrom;
+    };
+    // A port number that is not one is not a port, and a partner that
+    // names one is misconfigured rather than reachable on port 1.
+    let port = match node
+        .get("port")
+        .and_then(|v| v.as_integer())
+        .map_or(Some(1), |n| u8::try_from(n).ok())
+        .and_then(crate::types::port::Num::new)
+    {
+        Some(port) => port,
+        None => return ForwardVia::Netrom,
+    };
+    let via = node
+        .get("via")
+        .and_then(|v| v.as_string())
+        .map(|s| {
+            s.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .filter_map(|call| station::Id::try_from(call).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    ForwardVia::Ax25 { port, via }
+}
+
 fn parse_forward_remote_config(doc: &KdlDocument) -> ForwardRemoteConfig {
-    let mut cfg = ForwardRemoteConfig::default();
+    let mut cfg = ForwardRemoteConfig { via: parse_forward_via(doc), ..Default::default() };
     set_station_id!(doc, cfg, id);
     set_bool!(doc, cfg, enabled);
     set_string_list!(doc, cfg, to_calls);
@@ -1787,6 +1818,48 @@ services {
         )
         .expect_err("an unparseable callsign is an error");
         assert!(err.to_string().contains("address > ax25"), "got: {err}");
+    }
+
+    /// How a partner is reached sits beside its callsign, and a
+    /// partner that says nothing is reached by NET/ROM (usrv-bdz).
+    #[test]
+    fn a_forward_remote_says_how_it_is_reached() {
+        let doc: KdlDocument = r#"
+mail {
+    forward_remote {
+        id "W1AW"
+        ax25 port=2 via="G8BPQ-1, RELAY-7"
+    }
+    forward_remote {
+        id "VK2DOT"
+    }
+    forward_remote {
+        id "NOSUCH"
+        ax25 port=0
+    }
+}
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        let remotes = &cfg.mail.as_ref().unwrap().forward_remotes;
+
+        assert_eq!(
+            remotes[0].via,
+            ForwardVia::Ax25 {
+                port: crate::types::port::Num::new(2).unwrap(),
+                via: vec![
+                    station::Id::try_from("G8BPQ-1").unwrap(),
+                    station::Id::try_from("RELAY-7").unwrap(),
+                ],
+            }
+        );
+        assert_eq!(remotes[1].via, ForwardVia::Netrom, "said nothing, so NET/ROM");
+        assert_eq!(
+            remotes[2].via,
+            ForwardVia::Netrom,
+            "port 0 is not a port, and is not quietly read as port 1"
+        );
     }
 
     #[test]

@@ -230,12 +230,35 @@ pub enum GpsSourceConfig {
     Serial { device: String, baud: u32 },
 }
 
+/// How a forwarding session reaches its partner.
+///
+/// A BBS on the same channel is an AX.25 link; one the network knows a
+/// route to is a NET/ROM circuit.  Which it is belongs beside the
+/// partner's callsign, not in the code that dials (usrv-bdz).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ForwardVia {
+    /// A NET/ROM circuit, routed by the engine.  What a partner with no
+    /// address of its own is assumed to be.
+    #[default]
+    Netrom,
+    /// A connected-mode AX.25 link on a port, through digipeaters where
+    /// there are any.
+    Ax25 {
+        /// The port to call on.
+        port: crate::types::port::Num,
+        /// Digipeaters to route through, in order.
+        via: Vec<station::Id>,
+    },
+}
+
 /// Configuration for a mail forwarding remote.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ForwardRemoteConfig {
     /// Remote station identifier (required for routing).
     pub id: Option<station::Id>,
+    /// How to reach the partner when it is time to forward.
+    pub via: ForwardVia,
     /// Whether forwarding to this remote is enabled.
     pub enabled: bool,
     /// Callsigns to forward TO (personal messages).
@@ -283,6 +306,7 @@ impl Default for ForwardRemoteConfig {
     fn default() -> Self {
         Self {
             id: None,
+            via: ForwardVia::default(),
             enabled: true,
             to_calls: Vec::new(),
             at_calls: Vec::new(),

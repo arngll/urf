@@ -383,6 +383,7 @@ static FORWARD_REMOTE: Section = Section {
         ("bbsha", Type::Value),
         ("fwd_times", Type::ValueItems),
         ("connect_script", Type::ValueItems),
+        ("ax25", Type::Value),
     ],
 };
 
