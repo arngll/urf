@@ -22,7 +22,7 @@ use crate::store::profile::Store as _;
 use crate::store::wp::Store as _;
 use crate::types::{message, user};
 
-use crate::apps::http::auth::MailAdminAuth;
+use crate::apps::http::auth::SysopAuth;
 
 use super::pages;
 
@@ -79,7 +79,7 @@ pub fn mail_admin_router(state: HttpState) -> Router {
         .with_state(state)
 }
 
-async fn handle_index(_auth: MailAdminAuth, State(state): State<HttpState>) -> Response {
+async fn handle_index(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
     let bbs_id = bbs_id(&state);
     store_query_response((|| -> Result<String, StoreError> {
         let msg_count = state.stores.messages.message_count()?;
@@ -88,7 +88,7 @@ async fn handle_index(_auth: MailAdminAuth, State(state): State<HttpState>) -> R
     })())
 }
 
-async fn handle_status(_auth: MailAdminAuth, State(state): State<HttpState>) -> Response {
+async fn handle_status(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
     // Get forward data from the forward task.
     let fwd_queue_text = match state.services.forward.as_ref() {
         Some(fwd) => fwd.fwd_queue().await.unwrap_or_default(),
@@ -123,7 +123,7 @@ fn default_page() -> usize {
 }
 
 async fn handle_msg_list(
-    _auth: MailAdminAuth,
+    _auth: SysopAuth,
     State(state): State<HttpState>,
     Query(params): Query<MsgListQuery>,
 ) -> Response {
@@ -173,7 +173,7 @@ async fn handle_msg_list(
 }
 
 async fn handle_msg_detail(
-    _auth: MailAdminAuth,
+    _auth: SysopAuth,
     State(state): State<HttpState>,
     Path(msg_id): Path<message::Id>,
 ) -> Response {
@@ -220,7 +220,7 @@ struct MsgActionForm {
 }
 
 async fn handle_msg_action(
-    _auth: MailAdminAuth,
+    _auth: SysopAuth,
     State(state): State<HttpState>,
     Path(msg_id): Path<message::Id>,
     axum::Form(form): axum::Form<MsgActionForm>,
@@ -279,7 +279,7 @@ async fn handle_msg_action(
 
 /// Download message as text file.
 async fn handle_msg_download(
-    _auth: MailAdminAuth,
+    _auth: SysopAuth,
     State(state): State<HttpState>,
     Path(msg_id): Path<message::Id>,
 ) -> Response {
@@ -321,7 +321,7 @@ async fn handle_msg_download(
 
 /// Download attachment.
 async fn handle_msg_attachment(
-    _auth: MailAdminAuth,
+    _auth: SysopAuth,
     State(state): State<HttpState>,
     Path((msg_id, idx)): Path<(message::Id, usize)>,
 ) -> Response {
@@ -355,7 +355,7 @@ async fn handle_msg_attachment(
         .unwrap()
 }
 
-async fn handle_user_list(_auth: MailAdminAuth, State(state): State<HttpState>) -> Response {
+async fn handle_user_list(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
     let bbs_id = bbs_id(&state);
     store_query_response((|| -> Result<String, StoreError> {
         let profiles = state.stores.profiles.all_profiles()?;
@@ -375,7 +375,7 @@ async fn handle_user_list(_auth: MailAdminAuth, State(state): State<HttpState>) 
 }
 
 async fn handle_user_detail(
-    _auth: MailAdminAuth,
+    _auth: SysopAuth,
     State(state): State<HttpState>,
     Path(call): Path<String>,
 ) -> Response {
@@ -436,7 +436,7 @@ struct UserSaveForm {
 }
 
 async fn handle_user_save(
-    _auth: MailAdminAuth,
+    _auth: SysopAuth,
     State(state): State<HttpState>,
     Path(call): Path<String>,
     axum::Form(form): axum::Form<UserSaveForm>,
@@ -492,7 +492,7 @@ async fn handle_user_save(
     PreEscaped(pages::page_saved("User profile", &bbs_id).into_string()).into_response()
 }
 
-async fn handle_fwd_list(_auth: MailAdminAuth, State(state): State<HttpState>) -> Response {
+async fn handle_fwd_list(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
     let bbs_id = bbs_id(&state);
     let remotes = match state.services.forward.as_ref() {
         Some(fwd) => fwd.remotes().await.unwrap_or_default(),
@@ -514,7 +514,7 @@ async fn handle_fwd_list(_auth: MailAdminAuth, State(state): State<HttpState>) -
 }
 
 async fn handle_fwd_detail(
-    _auth: MailAdminAuth,
+    _auth: SysopAuth,
     State(state): State<HttpState>,
     Path(call): Path<String>,
 ) -> Response {
@@ -586,7 +586,7 @@ struct FwdSaveForm {
 }
 
 async fn handle_fwd_save(
-    _auth: MailAdminAuth,
+    _auth: SysopAuth,
     State(state): State<HttpState>,
     Path(call): Path<String>,
     axum::Form(_form): axum::Form<FwdSaveForm>,
@@ -599,7 +599,7 @@ async fn handle_fwd_save(
         .into_response()
 }
 
-async fn handle_wp_list(_auth: MailAdminAuth, State(state): State<HttpState>) -> Response {
+async fn handle_wp_list(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
     let bbs_id = bbs_id(&state);
     store_query_response((|| -> Result<String, StoreError> {
         let all_records = state.stores.wp.all_records()?;
@@ -620,7 +620,7 @@ async fn handle_wp_list(_auth: MailAdminAuth, State(state): State<HttpState>) ->
 }
 
 async fn handle_wp_detail(
-    _auth: MailAdminAuth,
+    _auth: SysopAuth,
     State(state): State<HttpState>,
     Path(call): Path<String>,
 ) -> Response {
@@ -653,7 +653,7 @@ async fn handle_wp_detail(
     })())
 }
 
-async fn handle_housekeeping(_auth: MailAdminAuth, State(state): State<HttpState>) -> Response {
+async fn handle_housekeeping(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
     let bbs_id = bbs_id(&state);
     let cfg = state.station.config;
     let html = match cfg.mail.as_ref() {
@@ -698,7 +698,7 @@ struct HkSaveForm {
 }
 
 async fn handle_housekeeping_save(
-    _auth: MailAdminAuth,
+    _auth: SysopAuth,
     State(state): State<HttpState>,
     axum::Form(form): axum::Form<HkSaveForm>,
 ) -> Response {
@@ -714,7 +714,7 @@ async fn handle_housekeeping_save(
 /// Welcome message editor.
 ///
 /// Reads/writes `WelcomeMsg.txt` in the mail data directory.
-async fn handle_welcome(_auth: MailAdminAuth, State(state): State<HttpState>) -> Response {
+async fn handle_welcome(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
     let bbs_id = bbs_id(&state);
     let data_dir = state.station.config.mail.as_ref().map(|m| m.data_dir.as_str()).unwrap_or("");
     let welcome_path = std::path::Path::new(data_dir).join("WelcomeMsg.txt");
@@ -728,7 +728,7 @@ struct WelcomeSaveForm {
 }
 
 async fn handle_welcome_save(
-    _auth: MailAdminAuth,
+    _auth: SysopAuth,
     State(state): State<HttpState>,
     axum::Form(form): axum::Form<WelcomeSaveForm>,
 ) -> Response {

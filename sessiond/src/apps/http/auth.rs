@@ -4,14 +4,11 @@
 
 //! Shared HTTP Basic auth extractors for sysop-protected routes.
 //!
-//! Provides two axum `FromRequestParts` extractors:
+//! Provides the axum `FromRequestParts` extractor [`SysopAuth`], which
+//! requires a matching sysop password (webconfig, editor, logviewer,
+//! terminal, mail_admin).
 //!
-//! - [`SysopAuth`] — requires a matching sysop password (webconfig, editor,
-//!   logviewer, terminal).
-//! - [`MailAdminAuth`] — allows unauthenticated access when no password is
-//!   configured (mail_admin).
-//!
-//! Both extractors query the sysop password through the [`HasAuthContext`]
+//! The extractor queries the sysop password through the [`HasAuthContext`]
 //! trait, which provides just the node ID and sysop password.
 
 use axum::extract::FromRequestParts;
@@ -19,6 +16,7 @@ use axum::http::StatusCode;
 use axum::http::header::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
+use subtle::ConstantTimeEq;
 
 // ---------------------------------------------------------------------------
 // HasAuthContext trait
@@ -61,9 +59,8 @@ pub fn extract_basic_auth_password(headers: &HeaderMap) -> Option<String> {
     Some(password.to_string())
 }
 
-/// Whether an offered password is the configured sysop password.
 fn password_matches(offered: &str, configured: &str) -> bool {
-    offered == configured
+    !configured.is_empty() && bool::from(offered.as_bytes().ct_eq(configured.as_bytes()))
 }
 
 /// Build a 401 Unauthorized response with a `WWW-Authenticate` header.
@@ -118,52 +115,6 @@ where
 }
 
 // ---------------------------------------------------------------------------
-// MailAdminAuth extractor
-// ---------------------------------------------------------------------------
-
-/// Axum extractor for mail admin routes.
-///
-/// Like [`SysopAuth`], but allows unauthenticated access when no password is
-/// configured (empty string).
-#[allow(dead_code)]
-pub struct MailAdminAuth {
-    /// The node's station ID.
-    pub node_id: String,
-}
-
-impl<S> FromRequestParts<S> for MailAdminAuth
-where
-    S: HasAuthContext + Clone + Send + Sync + 'static,
-{
-    type Rejection = Response;
-
-    async fn from_request_parts(
-        parts: &mut axum::http::request::Parts,
-        state: &S,
-    ) -> Result<Self, Self::Rejection> {
-        let node_id = state.node_id().to_string();
-        let password = state.sysop_password().to_string();
-
-        // No password configured — allow unauthenticated access.
-        if password.is_empty() {
-            return Ok(MailAdminAuth { node_id });
-        }
-
-        match extract_basic_auth_password(&parts.headers) {
-            Some(pw) if pw == password => Ok(MailAdminAuth { node_id }),
-            _ => {
-                let resp = Response::builder()
-                    .status(StatusCode::UNAUTHORIZED)
-                    .header("www-authenticate", "Basic realm=\"BBS Admin\"")
-                    .body(axum::body::Body::from("Authentication required"))
-                    .unwrap();
-                Err(resp)
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -184,8 +135,6 @@ mod tests {
         }
     }
 
-    /// What the sysop extractor answers a request that offers
-    /// `authorization` to a station whose password is `configured`.
     async fn sysop_status(configured: &'static str, authorization: Option<&str>) -> StatusCode {
         let mut request = axum::http::Request::builder().uri("/");
         if let Some(value) = authorization {
@@ -199,16 +148,12 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn the_configured_password_is_accepted() {
-        // "sysop:secret"
         assert_eq!(sysop_status("secret", Some("Basic c3lzb3A6c2VjcmV0")).await, StatusCode::OK);
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_wrong_or_missing_password_is_refused() {
-        // "sysop:wrong"
         assert_eq!(
             sysop_status("secret", Some("Basic c3lzb3A6d3Jvbmc=")).await,
             StatusCode::UNAUTHORIZED
@@ -217,15 +162,12 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn an_empty_configured_password_disables_sysop_access() {
-        // "user:" — an empty password offered to a station with none.
         assert_eq!(sysop_status("", Some("Basic dXNlcjo=")).await, StatusCode::UNAUTHORIZED);
         assert_eq!(sysop_status("", None).await, StatusCode::UNAUTHORIZED);
     }
 
     #[test]
-    #[ignore]
     fn nothing_matches_an_empty_configured_password() {
         assert!(!password_matches("", ""));
         assert!(password_matches("secret", "secret"));
