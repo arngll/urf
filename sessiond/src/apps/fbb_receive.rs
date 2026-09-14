@@ -22,6 +22,7 @@
 use std::io;
 
 use crate::core::services::forward::ForwardHandle;
+use crate::mail::fbb::HANGUP_WAIT;
 use crate::mail::fbb::proposal::{self, Disposition, Proposal};
 use crate::mail::fbb::transfer;
 use crate::store::message as message_store;
@@ -134,14 +135,14 @@ pub async fn run_fbb_receive(
         };
 
         match batch_done {
-            BatchEnd::NoProposals | BatchEnd::Quit => {
+            BatchEnd::Quit => {
                 log::info!("{label}: {remote_call} session complete");
-                let outcome = match batch_done {
-                    BatchEnd::Quit => FbbOutcome::Quit,
-                    _ => FbbOutcome::Done,
-                };
-                io.send_line("FQ").await?;
-                return Ok(outcome);
+                return Ok(FbbOutcome::Quit);
+            }
+            BatchEnd::NoProposals => {
+                log::info!("{label}: {remote_call} session complete");
+                quit(io).await?;
+                return Ok(FbbOutcome::Done);
             }
             BatchEnd::ChecksumReceived => {
                 // Process the proposal batch.
@@ -149,7 +150,7 @@ pub async fn run_fbb_receive(
         }
 
         if proposals.is_empty() {
-            io.send_line("FQ").await?;
+            quit(io).await?;
             return Ok(FbbOutcome::Done);
         }
 
@@ -173,6 +174,16 @@ pub async fn run_fbb_receive(
             receive_bodies(io, label, remote_call, &proposals, &dispositions, forward).await?;
         }
     }
+}
+
+async fn quit(io: &mut impl FbbIo) -> io::Result<()> {
+    io.send_line("FQ").await?;
+    let hung_up = async {
+        while io.read_line().await?.is_some() {}
+        Ok::<(), io::Error>(())
+    };
+    let _ = tokio::time::timeout(HANGUP_WAIT, hung_up).await;
+    Ok(())
 }
 
 /// Check each proposal's BID against the message store and return
@@ -359,7 +370,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn the_partners_fq_is_not_answered() {
         let (_dir, store) = store();
         let mut io = ScriptedIo::new(&["FQ"]);
@@ -371,7 +381,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn after_saying_fq_the_receiver_waits_for_the_partner_to_hang_up() {
         let (_dir, store) = store();
         let mut io = ScriptedIo::new(&["FF"]);
@@ -384,7 +393,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore]
     async fn a_partner_that_never_hangs_up_is_given_up_on_after_thirty_seconds() {
         let (_dir, store) = store();
         let mut io = ScriptedIo::new(&["FF"]);

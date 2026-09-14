@@ -49,8 +49,6 @@ pub enum FwdAction {
     },
     /// Mark a message as forwarded.
     MarkForwarded { msg_id: message::Id },
-    /// Close the session (no more data exchange).
-    Close,
     /// Protocol error.
     Error(String),
 }
@@ -109,12 +107,13 @@ pub struct AwaitingFs {
 
 /// Phase 2b: receiving FA/FB/FC proposal lines from the remote.
 ///
-/// Entered when our TX queue was empty (we sent FF) and the remote
-/// begins proposing messages to us.
+/// Entered once we have nothing left to send (we sent FF, or the
+/// bodies) and the remote begins proposing messages to us.
 #[derive(Debug)]
 pub struct ReceivingProposals {
     ctx: SessionCtx,
     rx_proposals: Vec<Proposal>,
+    sent: Vec<message::Id>,
 }
 
 /// Phase 3a: sending message bodies via DIDADIT block transfer.
@@ -140,6 +139,7 @@ enum ReceiveMode {
 
 /// Phase 3b: receiving message bodies from the remote.
 pub struct ReceivingBodies {
+    ctx: SessionCtx,
     rx_proposals: Vec<Proposal>,
     rx_index: usize,
     mode: ReceiveMode,
@@ -177,15 +177,6 @@ pub enum Transition {
     /// Transition to a binary-input phase.
     Binary(Box<BinaryPhase>),
     /// Session complete — no further input expected.
-    Done(End),
-}
-
-/// Outcome of a binary-phase processing step.
-pub enum BinaryOutcome {
-    /// Continue in a binary-input phase.
-    Continue(Box<BinaryPhase>),
-    Line(LinePhase),
-    /// Session complete.
     Done(End),
 }
 
@@ -235,7 +226,7 @@ impl AwaitingSid {
             if self.tx_queue.is_empty() {
                 // Nothing to send — send FF and wait for reverse proposals.
                 let actions = vec![FwdAction::Send(b"FF\r".to_vec())];
-                let next = ReceivingProposals { ctx, rx_proposals: Vec::new() };
+                let next = ReceivingProposals { ctx, rx_proposals: Vec::new(), sent: Vec::new() };
                 (actions, Transition::Line(LinePhase::ReceivingProposals(next)))
             } else {
                 // If B2, convert TX entries to FC proposals with compressed EM.
@@ -296,13 +287,12 @@ impl AwaitingFs {
                         Transition::Binary(Box::new(BinaryPhase::SendingBodies(Box::new(sending)))),
                     );
                 }
-                // Nothing accepted.
-                let actions = vec![FwdAction::Send(b"FQ\r".to_vec()), FwdAction::Close];
-                return (actions, Transition::Done(End::Disconnect));
+                return (Vec::new(), self.partners_turn(Vec::new()));
             }
 
             // FBB binary send path — bodies are encoded inline.
             let mut actions = Vec::new();
+            let mut sent = Vec::new();
 
             for (i, disp) in disps.iter().enumerate() {
                 let restart_offset = match disp {
@@ -326,7 +316,7 @@ impl AwaitingFs {
                     match transfer::encode_binary_message(title, body_data, offset, 256) {
                         Ok(encoded) => {
                             actions.push(FwdAction::Send(encoded));
-                            actions.push(FwdAction::MarkForwarded { msg_id: entry.msg_id });
+                            sent.push(entry.msg_id);
                         }
                         Err(e) => {
                             actions.push(FwdAction::Error(format!("encode failed: {e:?}")));
@@ -335,13 +325,16 @@ impl AwaitingFs {
                 }
             }
 
-            actions.push(FwdAction::Send(b"FQ\r".to_vec()));
-            actions.push(FwdAction::Close);
-            (actions, Transition::Done(End::Disconnect))
+            (actions, self.partners_turn(sent))
         } else {
             // Not an FS line — ignore, stay in AwaitingFs.
             (Vec::new(), Transition::Line(LinePhase::AwaitingFs(self)))
         }
+    }
+
+    fn partners_turn(self, sent: Vec<message::Id>) -> Transition {
+        let next = ReceivingProposals { ctx: self.ctx, rx_proposals: Vec::new(), sent };
+        Transition::Line(LinePhase::ReceivingProposals(next))
     }
 }
 
@@ -352,8 +345,13 @@ impl AwaitingFs {
 impl ReceivingProposals {
     fn process_line(mut self, line: &str) -> (Vec<FwdAction>, Transition) {
         // FF/FQ means no proposals from remote — session done.
-        if line.eq_ignore_ascii_case("FF") || line.eq_ignore_ascii_case("FQ") {
-            return (vec![FwdAction::Close], Transition::Done(End::Disconnect));
+        if line.eq_ignore_ascii_case("FQ") {
+            return (self.confirmed(), Transition::Done(End::Disconnect));
+        }
+        if line.eq_ignore_ascii_case("FF") {
+            let mut actions = self.confirmed();
+            actions.push(FwdAction::Send(b"FQ\r".to_vec()));
+            return (actions, Transition::Done(End::PartnerDisconnects));
         }
 
         // F> checksum line — proposals complete, send FS response.
@@ -362,11 +360,18 @@ impl ReceivingProposals {
         }
 
         // Try to parse as a proposal.
+        let mut actions = Vec::new();
         if let Ok(prop) = proposal::parse_proposal_line(line) {
             self.rx_proposals.push(prop);
+            actions = self.confirmed();
         }
 
-        (Vec::new(), Transition::Line(LinePhase::ReceivingProposals(self)))
+        (actions, Transition::Line(LinePhase::ReceivingProposals(self)))
+    }
+
+    fn confirmed(&mut self) -> Vec<FwdAction> {
+        let sent = std::mem::take(&mut self.sent);
+        sent.into_iter().map(|msg_id| FwdAction::MarkForwarded { msg_id }).collect()
     }
 
     fn send_fs_response(self) -> (Vec<FwdAction>, Transition) {
@@ -384,7 +389,8 @@ impl ReceivingProposals {
             ReceiveMode::Fbb { rx_body_buf: Vec::new() }
         };
 
-        let next = ReceivingBodies { rx_proposals: self.rx_proposals, rx_index: 0, mode };
+        let next =
+            ReceivingBodies { ctx: self.ctx, rx_proposals: self.rx_proposals, rx_index: 0, mode };
 
         let actions = vec![FwdAction::Send(format!("{fs_line}\r").into_bytes())];
         (actions, Transition::Binary(Box::new(BinaryPhase::ReceivingBodies(next))))
@@ -453,7 +459,7 @@ impl SendingBodies {
         actions
     }
 
-    fn process_data(mut self, data: &[u8]) -> (Vec<FwdAction>, BinaryOutcome) {
+    fn process_data(mut self, data: &[u8]) -> (Vec<FwdAction>, Transition) {
         self.didadit.receive_bytes(data);
         let mut fwd_actions = Vec::new();
 
@@ -494,27 +500,26 @@ impl SendingBodies {
                             fwd_actions.extend(more);
                             return (
                                 fwd_actions,
-                                BinaryOutcome::Continue(Box::new(BinaryPhase::SendingBodies(
-                                    Box::new(self),
-                                ))),
+                                Transition::Binary(Box::new(BinaryPhase::SendingBodies(Box::new(
+                                    self,
+                                )))),
                             );
                         }
 
                         // No more messages.
                         fwd_actions.push(FwdAction::Send(b"FQ\r".to_vec()));
-                        fwd_actions.push(FwdAction::Close);
-                        return (fwd_actions, BinaryOutcome::Done(End::Disconnect));
+                        return (fwd_actions, Transition::Done(End::PartnerDisconnects));
                     }
                     DidaditAction::Error(e) => {
                         fwd_actions.push(FwdAction::Error(format!("DIDADIT send: {e}")));
-                        return (fwd_actions, BinaryOutcome::Done(End::Disconnect));
+                        return (fwd_actions, Transition::Done(End::Disconnect));
                     }
                     _ => {}
                 }
             }
         }
 
-        (fwd_actions, BinaryOutcome::Continue(Box::new(BinaryPhase::SendingBodies(Box::new(self)))))
+        (fwd_actions, Transition::Binary(Box::new(BinaryPhase::SendingBodies(Box::new(self)))))
     }
 }
 
@@ -523,14 +528,19 @@ impl SendingBodies {
 // ---------------------------------------------------------------------------
 
 impl ReceivingBodies {
-    fn process_data(self, data: &[u8]) -> (Vec<FwdAction>, BinaryOutcome) {
+    fn process_data(self, data: &[u8]) -> (Vec<FwdAction>, Transition) {
         match &self.mode {
             ReceiveMode::Fbb { .. } => self.process_fbb_binary(data),
             ReceiveMode::Didadit { .. } => self.process_didadit_rx(data),
         }
     }
 
-    fn process_fbb_binary(mut self, data: &[u8]) -> (Vec<FwdAction>, BinaryOutcome) {
+    fn partners_turn(self) -> Transition {
+        let next = ReceivingProposals { ctx: self.ctx, rx_proposals: Vec::new(), sent: Vec::new() };
+        Transition::Line(LinePhase::ReceivingProposals(next))
+    }
+
+    fn process_fbb_binary(mut self, data: &[u8]) -> (Vec<FwdAction>, Transition) {
         let rx_body_buf = match &mut self.mode {
             ReceiveMode::Fbb { rx_body_buf } => rx_body_buf,
             _ => unreachable!(),
@@ -542,43 +552,45 @@ impl ReceivingBodies {
             Ok((_title, raw_body, _offset)) => {
                 rx_body_buf.clear();
 
-                let actions = if self.rx_index < self.rx_proposals.len() {
-                    let prop = &self.rx_proposals[self.rx_index];
-
-                    if prop.format == ProposalFormat::Encapsulated {
-                        decode_b2_body(&raw_body, prop)
-                    } else {
-                        vec![FwdAction::StoreMessage {
-                            msg_type: prop.msg_type,
-                            from: prop.from.clone(),
-                            to: prop.to.clone(),
-                            at_bbs: prop.at_bbs.clone(),
-                            bid: prop.bid.clone(),
-                            subject: prop.bid.clone(),
-                            body: raw_body,
-                            attachments: Vec::new(),
-                        }]
+                let stored = match self.rx_proposals.get(self.rx_index) {
+                    Some(prop) if prop.format == ProposalFormat::Encapsulated => {
+                        decode_b2_body(&raw_body)
                     }
-                } else {
-                    vec![FwdAction::Error("unexpected body data".into())]
+                    Some(prop) => Ok(FwdAction::StoreMessage {
+                        msg_type: prop.msg_type,
+                        from: prop.from.clone(),
+                        to: prop.to.clone(),
+                        at_bbs: prop.at_bbs.clone(),
+                        bid: prop.bid.clone(),
+                        subject: prop.bid.clone(),
+                        body: raw_body,
+                        attachments: Vec::new(),
+                    }),
+                    None => Err("unexpected body data".into()),
+                };
+                let stored = match stored {
+                    Ok(stored) => stored,
+                    Err(e) => {
+                        return (vec![FwdAction::Error(e)], Transition::Done(End::Disconnect));
+                    }
                 };
 
                 self.rx_index += 1;
 
                 if self.rx_index >= self.rx_proposals.len() {
-                    (actions, BinaryOutcome::Done(End::Disconnect))
+                    (vec![stored, FwdAction::Send(b"FF\r".to_vec())], self.partners_turn())
                 } else {
-                    (actions, BinaryOutcome::Continue(Box::new(BinaryPhase::ReceivingBodies(self))))
+                    (vec![stored], Transition::Binary(Box::new(BinaryPhase::ReceivingBodies(self))))
                 }
             }
             Err(_) => {
                 // Not enough data yet — wait for more.
-                (Vec::new(), BinaryOutcome::Continue(Box::new(BinaryPhase::ReceivingBodies(self))))
+                (Vec::new(), Transition::Binary(Box::new(BinaryPhase::ReceivingBodies(self))))
             }
         }
     }
 
-    fn process_didadit_rx(mut self, data: &[u8]) -> (Vec<FwdAction>, BinaryOutcome) {
+    fn process_didadit_rx(mut self, data: &[u8]) -> (Vec<FwdAction>, Transition) {
         let (didadit, didadit_rx_body) = match &mut self.mode {
             ReceiveMode::Didadit { didadit, didadit_rx_body } => (didadit, didadit_rx_body),
             _ => unreachable!(),
@@ -619,7 +631,8 @@ impl ReceivingBodies {
                         self.rx_index += 1;
 
                         if self.rx_index >= self.rx_proposals.len() {
-                            return (fwd_actions, BinaryOutcome::Done(End::Disconnect));
+                            fwd_actions.push(FwdAction::Send(b"FF\r".to_vec()));
+                            return (fwd_actions, self.partners_turn());
                         }
 
                         // Prepare receiver for the next message.
@@ -628,14 +641,14 @@ impl ReceivingBodies {
                     }
                     DidaditAction::Error(e) => {
                         fwd_actions.push(FwdAction::Error(format!("DIDADIT recv: {e}")));
-                        return (fwd_actions, BinaryOutcome::Done(End::Disconnect));
+                        return (fwd_actions, Transition::Done(End::Disconnect));
                     }
                     _ => {}
                 }
             }
         }
 
-        (fwd_actions, BinaryOutcome::Continue(Box::new(BinaryPhase::ReceivingBodies(self))))
+        (fwd_actions, Transition::Binary(Box::new(BinaryPhase::ReceivingBodies(self))))
     }
 }
 
@@ -656,11 +669,6 @@ impl LinePhase {
             Self::ReceivingProposals(s) => s.process_line(line),
         }
     }
-
-    /// Handle a remote disconnect in any line-input phase.
-    pub fn on_disconnected(self) -> Vec<FwdAction> {
-        vec![FwdAction::Close]
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -672,16 +680,11 @@ impl BinaryPhase {
     ///
     /// Consumes the current phase and returns the produced actions
     /// together with the outcome (continue or done).
-    pub fn process_data(self, data: &[u8]) -> (Vec<FwdAction>, BinaryOutcome) {
+    pub fn process_data(self, data: &[u8]) -> (Vec<FwdAction>, Transition) {
         match self {
             Self::SendingBodies(s) => s.process_data(data),
             Self::ReceivingBodies(s) => s.process_data(data),
         }
-    }
-
-    /// Handle a remote disconnect in any binary-input phase.
-    pub fn on_disconnected(self) -> Vec<FwdAction> {
-        vec![FwdAction::Close]
     }
 }
 
@@ -751,35 +754,27 @@ fn drain_didadit_actions(session: &mut DidaditSession) -> Vec<FwdAction> {
 }
 
 /// Decode a B2 incoming body: LZMA decompress → parse EM container → extract.
-fn decode_b2_body(compressed: &[u8], _prop: &Proposal) -> Vec<FwdAction> {
-    let decompressed = match compress::lzma_decompress(compressed, 10 * 1024 * 1024) {
-        Ok(d) => d,
-        Err(e) => {
-            return vec![FwdAction::Error(format!("B2 decompress failed: {e}"))];
-        }
-    };
+fn decode_b2_body(compressed: &[u8]) -> Result<FwdAction, String> {
+    let decompressed = compress::lzma_decompress(compressed, 10 * 1024 * 1024)
+        .map_err(|e| format!("B2 decompress failed: {e}"))?;
 
     match b2::parse_b2_message(&decompressed) {
-        Ok((header, body, file_data)) => {
-            vec![FwdAction::StoreMessage {
-                msg_type: header.msg_type,
-                from: header.from,
-                to: header.to,
-                at_bbs: String::new(),
-                bid: header.mid,
-                subject: header.subject,
-                body,
-                attachments: header
-                    .files
-                    .into_iter()
-                    .zip(file_data)
-                    .map(|(f, d)| (f.name, String::new(), d))
-                    .collect(),
-            }]
-        }
-        Err(e) => {
-            vec![FwdAction::Error(format!("B2 EM parse failed: {e}"))]
-        }
+        Ok((header, body, file_data)) => Ok(FwdAction::StoreMessage {
+            msg_type: header.msg_type,
+            from: header.from,
+            to: header.to,
+            at_bbs: String::new(),
+            bid: header.mid,
+            subject: header.subject,
+            body,
+            attachments: header
+                .files
+                .into_iter()
+                .zip(file_data)
+                .map(|(f, d)| (f.name, String::new(), d))
+                .collect(),
+        }),
+        Err(e) => Err(format!("B2 EM parse failed: {e}")),
     }
 }
 
@@ -815,16 +810,6 @@ impl std::fmt::Debug for BinaryPhase {
         match self {
             Self::SendingBodies(s) => s.fmt(f),
             Self::ReceivingBodies(r) => r.fmt(f),
-        }
-    }
-}
-
-impl std::fmt::Debug for BinaryOutcome {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Continue(bp) => f.debug_tuple("Continue").field(bp).finish(),
-            Self::Line(lp) => f.debug_tuple("Line").field(lp).finish(),
-            Self::Done(end) => f.debug_tuple("Done").field(end).finish(),
         }
     }
 }
@@ -940,7 +925,6 @@ mod tests {
     // --- FS response ---
 
     #[test]
-    #[ignore]
     fn the_partners_next_line_after_the_bodies_confirms_them() {
         let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
         let (actions, next) = after_fs(vec![entry], "FS +");
@@ -955,7 +939,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_partner_that_quits_after_the_bodies_confirms_them_and_we_hang_up() {
         let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
         let (_, next) = after_fs(vec![entry], "FS +");
@@ -966,7 +949,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_partner_that_proposes_after_the_bodies_confirms_them() {
         let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
         let (_, next) = after_fs(vec![entry], "FS +");
@@ -977,7 +959,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_rejected_message_is_neither_sent_nor_confirmed() {
         let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello");
         let (actions, next) = after_fs(vec![entry], "FS -");
@@ -989,7 +970,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn only_the_accepted_message_goes_out_and_is_confirmed() {
         let e1 = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"msg1");
         let e2 = make_tx_entry(message::Id(2), "W1AW", "BID2", b"msg2");
@@ -1005,7 +985,6 @@ mod tests {
     // --- Receiving proposals ---
 
     #[test]
-    #[ignore]
     fn ff_with_nothing_to_send_is_answered_with_fq_and_the_partner_hangs_up() {
         let session = AwaitingSid::new_outgoing(vec![]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
@@ -1016,7 +995,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn the_partners_fq_ends_the_session_and_we_hang_up() {
         let session = AwaitingSid::new_outgoing(vec![]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
@@ -1027,7 +1005,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn the_last_reverse_body_hands_the_turn_back_with_ff() {
         let session = AwaitingSid::new_outgoing(vec![]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
@@ -1053,7 +1030,7 @@ mod tests {
                 FwdAction::Send(b"FF\r".to_vec()),
             ]
         );
-        assert!(matches!(outcome, BinaryOutcome::Line(LinePhase::ReceivingProposals(_))));
+        assert!(matches!(outcome, Transition::Line(LinePhase::ReceivingProposals(_))));
     }
 
     #[test]
@@ -1083,16 +1060,6 @@ mod tests {
         assert!(
             matches!(next, Transition::Binary(bp) if matches!(*bp, BinaryPhase::ReceivingBodies(_)))
         );
-    }
-
-    // --- Disconnect ---
-
-    #[test]
-    fn disconnected_closes() {
-        let session = AwaitingSid::new_outgoing(vec![]);
-        let phase = LinePhase::AwaitingSid(session);
-        let actions = phase.on_disconnected();
-        assert!(actions.iter().any(|a| matches!(a, FwdAction::Close)));
     }
 
     #[test]
@@ -1190,7 +1157,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn b2_fs_accept_sends_compressed_body() {
         let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID1", b"Hello B2 message");
         let session = AwaitingSid::new_outgoing(vec![entry]);
@@ -1226,7 +1192,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn b2_receive_decompress_and_extract() {
         let session = AwaitingSid::new_outgoing(vec![]);
         session.on_connected();
@@ -1273,7 +1238,7 @@ mod tests {
             other => panic!("expected StoreMessage, got {:?}", other),
         }
         assert_eq!(actions[1], FwdAction::Send(b"FF\r".to_vec()));
-        assert!(matches!(outcome, BinaryOutcome::Line(LinePhase::ReceivingProposals(_))));
+        assert!(matches!(outcome, Transition::Line(LinePhase::ReceivingProposals(_))));
     }
 
     #[test]
@@ -1337,7 +1302,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn b2_mixed_session_flow() {
         let entry =
             make_tx_entry(message::Id(99), "VK2DOT", "MIX_BID", b"Mixed session test body data");
@@ -1488,7 +1452,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn didadit_send_small_message() {
         let body = b"Hello DIDADIT world!";
         let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID_D1", body);
@@ -1535,9 +1498,9 @@ mod tests {
                 }
 
                 match outcome {
-                    BinaryOutcome::Continue(bp) => phase_slot = Some(*bp),
-                    BinaryOutcome::Line(_) => panic!("a DIDADIT sender says FQ itself"),
-                    BinaryOutcome::Done(end) => {
+                    Transition::Binary(bp) => phase_slot = Some(*bp),
+                    Transition::Line(_) => panic!("a DIDADIT sender says FQ itself"),
+                    Transition::Done(end) => {
                         ended = Some(end);
                         break;
                     }
@@ -1570,7 +1533,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_didadit_partner_that_rejects_everything_gets_the_turn() {
         let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"msg");
         let session = AwaitingSid::new_outgoing(vec![entry]);
@@ -1662,8 +1624,8 @@ mod tests {
                             sender.receive_bytes(&reply);
                         }
                         match outcome {
-                            BinaryOutcome::Continue(bp) => phase_slot = Some(*bp),
-                            BinaryOutcome::Done(_) | BinaryOutcome::Line(_) => {
+                            Transition::Binary(bp) => phase_slot = Some(*bp),
+                            Transition::Done(_) | Transition::Line(_) => {
                                 done = true;
                                 break;
                             }
@@ -1719,8 +1681,8 @@ mod tests {
         let handshake_bytes = collect_sends_didadit(&tx);
         let (fwd, outcome) = binary_phase.process_data(&handshake_bytes);
         let binary_phase = match outcome {
-            BinaryOutcome::Continue(bp) => *bp,
-            BinaryOutcome::Done(_) | BinaryOutcome::Line(_) => panic!("should continue"),
+            Transition::Binary(bp) => *bp,
+            Transition::Done(_) | Transition::Line(_) => panic!("should continue"),
         };
         let rx_bytes = collect_sends(&fwd);
         sender.receive_bytes(&rx_bytes);
@@ -1795,8 +1757,8 @@ mod tests {
             }
             let reply_bytes = collect_sends(&fwd);
             match outcome {
-                BinaryOutcome::Continue(bp) => rx_slot = Some(*bp),
-                BinaryOutcome::Done(_) | BinaryOutcome::Line(_) => {}
+                Transition::Binary(bp) => rx_slot = Some(*bp),
+                Transition::Done(_) | Transition::Line(_) => {}
             }
 
             if !reply_bytes.is_empty() {
@@ -1812,8 +1774,8 @@ mod tests {
                 }
                 pending_for_rx = collect_sends(&fwd2);
                 match outcome2 {
-                    BinaryOutcome::Continue(bp) => tx_slot = Some(*bp),
-                    BinaryOutcome::Done(_) | BinaryOutcome::Line(_) => {}
+                    Transition::Binary(bp) => tx_slot = Some(*bp),
+                    Transition::Done(_) | Transition::Line(_) => {}
                 }
             }
         }
@@ -1825,7 +1787,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn didadit_fallback_no_flag() {
         let entry = make_tx_entry(message::Id(1), "VK2DOT", "STD_BID", b"Standard body");
         let (actions, next) = after_fs(vec![entry], "FS +");

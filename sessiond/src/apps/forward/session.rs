@@ -14,10 +14,11 @@ use std::sync::Arc;
 
 use crate::core::services::forward::ForwardHandle;
 use crate::core::transport::{Connector, Endpoint};
+use crate::mail::fbb::HANGUP_WAIT;
 use crate::mail::script::executor::{ScriptAction, ScriptState};
 use crate::mail::script::{ScriptExecutor, ScriptFlags, parse_script};
 use crate::mail::session::{
-    AwaitingSid, BinaryOutcome, BinaryPhase, End, FwdAction, LinePhase, Transition, TxEntry,
+    AwaitingSid, BinaryPhase, End, FwdAction, LinePhase, Transition, TxEntry,
 };
 use crate::protocol::transport::{Adapter, Received};
 use crate::types::station;
@@ -92,117 +93,87 @@ pub async fn run_forward_session(
         return;
     }
 
-    // Enter the line-mode loop (AwaitingSid → AwaitingFs/ReceivingProposals).
     let phase = LinePhase::AwaitingSid(session);
-    let result = line_loop(&fwd, phase, &remote, l4).await;
+    let end = match run_phases(&fwd, phase, &remote, l4).await {
+        Ok(end) => end,
+        Err(e) => {
+            log::warn!("Forward[{remote}]: session error: {e}");
+            End::Disconnect
+        }
+    };
 
-    if let Err(e) = result {
-        log::warn!("Forward[{remote}]: session error: {e}");
-    }
-
-    hang_up(l4, End::Disconnect).await;
+    hang_up(l4, end).await;
     log::info!("Forward[{remote}]: session with {dst} complete");
 }
 
-async fn hang_up(l4: &dyn Adapter, _end: End) {
+async fn hang_up(l4: &dyn Adapter, end: End) {
+    if end == End::PartnerDisconnects {
+        let gone = async { while let Ok(Received::Data(_)) = l4.recv().await {} };
+        let _ = tokio::time::timeout(HANGUP_WAIT, gone).await;
+    }
     l4.disconnect();
 }
 
-/// Line-mode loop: receive data, buffer lines, feed to the line-phase
-/// state machine.  When the phase transitions to binary, hand off to
-/// [`binary_loop`].
-async fn line_loop(
+enum Phase {
+    Line(LinePhase),
+    Binary(BinaryPhase),
+}
+
+async fn run_phases(
     fwd: &ForwardHandle,
-    mut phase: LinePhase,
+    phase: LinePhase,
     remote: &station::Id,
     l4: &dyn Adapter,
-) -> Result<(), String> {
-    let mut line_buf = Vec::new();
+) -> Result<End, String> {
+    let mut phase = Phase::Line(phase);
+    let mut buf: Vec<u8> = Vec::new();
 
     loop {
         match l4.recv().await {
-            Ok(Received::Data(data)) => {
-                line_buf.extend_from_slice(&data);
-
-                while let Some(pos) = line_buf.iter().position(|&b| b == b'\r' || b == b'\n') {
-                    let line_bytes: Vec<u8> = line_buf.drain(..=pos).collect();
-                    let line = String::from_utf8_lossy(&line_bytes);
-                    let line = line.trim();
-                    if line.is_empty() {
-                        continue;
-                    }
-
-                    let (actions, next) = phase.process_line(line);
-                    dispatch_fwd_actions(fwd, &actions, remote, l4).await?;
-
-                    match next {
-                        Transition::Line(lp) => phase = lp,
-                        Transition::Binary(bp) => {
-                            return binary_loop(fwd, *bp, remote, l4, line_buf).await;
-                        }
-                        Transition::Done(_) => return Ok(()),
-                    }
-                }
-            }
+            Ok(Received::Data(data)) => buf.extend_from_slice(&data),
             Ok(Received::Reset(reset)) => {
                 log::warn!("Forward[{remote}]: link reset {reset}; the transfer cannot go on");
-                let actions = phase.on_disconnected();
-                let _ = dispatch_fwd_actions(fwd, &actions, remote, l4).await;
-                return Ok(());
+                return Ok(End::Disconnect);
             }
-            Ok(Received::Closed(_)) | Err(_) => {
-                let actions = phase.on_disconnected();
-                let _ = dispatch_fwd_actions(fwd, &actions, remote, l4).await;
-                return Ok(());
-            }
+            Ok(Received::Closed(_)) | Err(_) => return Ok(End::Disconnect),
+        }
+
+        loop {
+            let (actions, next) = match phase {
+                Phase::Line(lp) => match take_line(&mut buf) {
+                    Some(line) => lp.process_line(&line),
+                    None => {
+                        phase = Phase::Line(lp);
+                        break;
+                    }
+                },
+                Phase::Binary(bp) => {
+                    if buf.is_empty() {
+                        phase = Phase::Binary(bp);
+                        break;
+                    }
+                    bp.process_data(&std::mem::take(&mut buf))
+                }
+            };
+            dispatch_fwd_actions(fwd, &actions, remote, l4).await?;
+            phase = match next {
+                Transition::Line(lp) => Phase::Line(lp),
+                Transition::Binary(bp) => Phase::Binary(*bp),
+                Transition::Done(end) => return Ok(end),
+            };
         }
     }
 }
 
-/// Binary-mode loop: receive raw data, feed to the binary-phase state
-/// machine until done.
-async fn binary_loop(
-    fwd: &ForwardHandle,
-    mut phase: BinaryPhase,
-    remote: &station::Id,
-    l4: &dyn Adapter,
-    initial_buf: Vec<u8>,
-) -> Result<(), String> {
-    // Process any leftover bytes from the line buffer before entering the recv loop.
-    if !initial_buf.is_empty() {
-        let (actions, outcome) = phase.process_data(&initial_buf);
-        dispatch_fwd_actions(fwd, &actions, remote, l4).await?;
-
-        match outcome {
-            BinaryOutcome::Continue(bp) => phase = *bp,
-            BinaryOutcome::Done(_) | BinaryOutcome::Line(_) => return Ok(()),
+fn take_line(buf: &mut Vec<u8>) -> Option<String> {
+    while let Some(pos) = buf.iter().position(|&b| b == b'\r' || b == b'\n') {
+        let line_bytes: Vec<u8> = buf.drain(..=pos).collect();
+        let line = String::from_utf8_lossy(&line_bytes).trim().to_owned();
+        if !line.is_empty() {
+            return Some(line);
         }
     }
-
-    loop {
-        match l4.recv().await {
-            Ok(Received::Data(data)) => {
-                let (actions, outcome) = phase.process_data(&data);
-                dispatch_fwd_actions(fwd, &actions, remote, l4).await?;
-
-                match outcome {
-                    BinaryOutcome::Continue(bp) => phase = *bp,
-                    BinaryOutcome::Done(_) | BinaryOutcome::Line(_) => return Ok(()),
-                }
-            }
-            Ok(Received::Reset(reset)) => {
-                log::warn!("Forward[{remote}]: link reset {reset}; the transfer cannot go on");
-                let actions = phase.on_disconnected();
-                let _ = dispatch_fwd_actions(fwd, &actions, remote, l4).await;
-                return Ok(());
-            }
-            Ok(Received::Closed(_)) | Err(_) => {
-                let actions = phase.on_disconnected();
-                let _ = dispatch_fwd_actions(fwd, &actions, remote, l4).await;
-                return Ok(());
-            }
-        }
-    }
+    None
 }
 
 /// Run the connect script phase. Drives the ScriptExecutor state machine,
@@ -252,18 +223,9 @@ async fn run_script_phase(
                     Ok(Received::Data(data)) => {
                         line_buf.extend_from_slice(&data);
 
-                        while let Some(pos) =
-                            line_buf.iter().position(|&b| b == b'\r' || b == b'\n')
-                        {
-                            let line_bytes: Vec<u8> = line_buf.drain(..=pos).collect();
-                            let line = String::from_utf8_lossy(&line_bytes);
-                            let line = line.trim();
-                            if line.is_empty() {
-                                continue;
-                            }
-
+                        while let Some(line) = take_line(&mut line_buf) {
                             log::debug!("Forward[{remote}]: script rx: {line}");
-                            let actions = executor.on_line_received(line);
+                            let actions = executor.on_line_received(&line);
                             let result =
                                 dispatch_script_actions(&actions, &mut executor, remote, l4)
                                     .await?;
@@ -416,9 +378,6 @@ async fn dispatch_fwd_actions(
             FwdAction::MarkForwarded { msg_id } => {
                 let _ = fwd.confirm_sent(*msg_id, remote.clone()).await;
             }
-            FwdAction::Close => {
-                return Ok(());
-            }
             FwdAction::Error(e) => {
                 log::warn!("Forward[{remote}]: protocol error: {e}");
                 return Err(e.clone());
@@ -434,7 +393,6 @@ mod tests {
     use crate::protocol::transport::{Close, pair};
 
     #[tokio::test(start_paused = true)]
-    #[ignore]
     async fn after_saying_fq_the_session_waits_for_the_partner_to_hang_up() {
         let (ours, partner) = pair(4);
         let t0 = tokio::time::Instant::now();
@@ -451,7 +409,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore]
     async fn a_partner_that_never_hangs_up_is_given_up_on_after_thirty_seconds() {
         let (ours, partner) = pair(4);
         let t0 = tokio::time::Instant::now();
