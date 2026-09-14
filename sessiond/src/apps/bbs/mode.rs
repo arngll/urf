@@ -282,7 +282,6 @@ mod tests {
     // ── First-entry tests ───────────────────────────────────────
 
     #[tokio::test]
-    #[ignore]
     async fn first_run_sends_welcome_and_prompt() {
         let mut mode = make_bbs_mode();
         // User types /B to return to node immediately.
@@ -370,7 +369,6 @@ mod tests {
     // ── Command processing tests ────────────────────────────────
 
     #[tokio::test]
-    #[ignore]
     async fn empty_input_re_prompts() {
         let mut mode = make_bbs_mode();
         // Empty line, then /B to exit.

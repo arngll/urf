@@ -8,8 +8,9 @@
 //! A forwarding partner announces itself by sending a SID as the first
 //! line it writes.  The BBS sees that and transitions here, so by the
 //! time this mode runs the SIDs have been exchanged: ours went out with
-//! the BBS welcome and theirs is the line that brought us here.  What
-//! remains is the proposal and receive loop, which
+//! the BBS welcome, followed by the prompt a LinBPQ caller waits for,
+//! and theirs is the line that brought us here.  What remains is the
+//! proposal and receive loop, which
 //! [`fbb_receive`](crate::apps::fbb_receive) already speaks over its own
 //! [`FbbIo`]; this module is the bridge from a session's [`Io`] to it.
 //!

@@ -187,7 +187,8 @@ async fn handle_connection(
 
 /// Run an incoming FBB forwarding session over a framed TCP connection.
 ///
-/// Exchanges SIDs, then delegates to [`fbb_receive::run_fbb_receive`]
+/// Sends our SID and the `>` prompt a LinBPQ caller waits for, reads
+/// the caller's SID, then delegates to [`fbb_receive::run_fbb_receive`]
 /// for the proposal/receive loop. The relay always disconnects after
 /// the FBB session ends.
 async fn run_incoming_fbb(
@@ -205,6 +206,7 @@ async fn run_incoming_fbb(
     };
     let sid_line = sid::generate_sid("ubpq", "0.1.0", &our_sid);
     send_line(framed, &sid_line).await?;
+    send_line(framed, ">").await?;
 
     // Read remote SID.  Skip empty lines and prompts.
     let _remote_sid = loop {
@@ -298,7 +300,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn the_relay_prompts_after_its_sid_and_the_caller_proposes_first() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local_addr = listener.local_addr().unwrap();
@@ -307,10 +308,10 @@ mod tests {
             let mut framed = Framed::new(stream, LinesCodec::new());
             let sid = read_line(&mut framed).await.unwrap();
             assert!(sid.starts_with("[ubpq-"), "{sid}");
-            assert_eq!(read_line(&mut framed).await.unwrap(), ">\r");
+            assert_eq!(read_line(&mut framed).await.unwrap(), ">");
             send_line(&mut framed, "[FBB-7.00-FHB$]").await.unwrap();
             send_line(&mut framed, "FF").await.unwrap();
-            assert_eq!(read_line(&mut framed).await.unwrap(), "FQ\r");
+            assert_eq!(read_line(&mut framed).await.unwrap(), "FQ");
         });
         let (stream, addr) = listener.accept().await.unwrap();
         let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));

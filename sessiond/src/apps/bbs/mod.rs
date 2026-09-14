@@ -87,9 +87,10 @@ impl TextUi {
         self.bbs.call()
     }
 
-    /// Generate the BBS prompt string.
+    /// Generate the BBS prompt string: a line ending in `>`, which a
+    /// LinBPQ forwarding partner waits for before proposing.
     pub fn prompt(&self) -> String {
-        format!("{} BBS > ", self.bbs.call())
+        format!("{} BBS>\n", self.bbs.call())
     }
 
     /// Generate a welcome message for the user.
@@ -994,7 +995,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for() {
         let ui = make_text_ui();
         assert_eq!(ui.prompt(), "N7LEM BBS>\n");

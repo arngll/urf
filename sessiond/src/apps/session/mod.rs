@@ -777,7 +777,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_sid_at_the_bbs_enters_the_forwarding_protocol() {
         // A partner announces itself with a SID instead of a command,
         // and the BBS hands the session to the forwarding protocol.
@@ -787,7 +786,7 @@ mod tests {
         let io = MockIo::with_input(vec![
             "BBS",
             "[FBB-7.00-FHB$]", // the partner's SID
-            "FF",              // nothing to propose
+            "FF\r",            // nothing to propose, as a raw wire line
         ]);
         let mut session = make_bbs_session(io);
         let result = session.run().await;
@@ -798,7 +797,7 @@ mod tests {
         );
         let output = session.io.take_output();
         let sid_at = output.iter().position(|s| s.contains("[ubpq-")).expect("our SID goes out");
-        assert_eq!(output[sid_at + 1], "N7LEM BBS>\n", "the prompt follows the SID: {output:?}");
+        assert_eq!(output[sid_at + 1], "VK2DOT BBS>\n", "the prompt follows the SID: {output:?}");
         assert_eq!(
             output[sid_at + 2..],
             ["FQ\r".to_owned()],

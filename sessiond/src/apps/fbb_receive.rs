@@ -11,15 +11,18 @@
 //!
 //! ## Protocol flow
 //!
-//! 1. Caller has already exchanged SIDs before calling [`run_fbb_receive`].
-//! 2. We send `FF` (no outgoing proposals).
-//! 3. Remote sends proposal lines (`FB`/`FA`/`FC`) followed by `F>`,
+//! 1. Caller has already exchanged SIDs before calling [`run_fbb_receive`],
+//!    and sent the prompt a LinBPQ caller waits for.  The caller
+//!    proposes first; we say nothing (LinBPQ BBSUtilities.c:12872).
+//! 2. Remote sends proposal lines (`FB`/`FA`/`FC`) followed by `F>`,
 //!    whose checksum must cancel the sum of the lines ([`Checksum`]).
-//! 4. We reply with `FS`: the forward task decides
+//! 3. We reply with `FS`: the forward task decides
 //!    ([`ForwardHandle::dispositions`]), declining a known BID.
-//! 5. Remote sends message bodies (FBB binary framing) for accepted proposals.
-//! 6. We store each received message via [`ForwardHandle::receive_message`].
-//! 7. Repeat from step 2 until remote sends `FF` or `FQ`.
+//! 4. Remote sends message bodies (FBB binary framing) for accepted proposals.
+//! 5. We store each received message via [`ForwardHandle::receive_message`].
+//! 6. Our turn: `FF`, since we have nothing to propose.
+//! 7. Repeat from step 2 until remote sends `FF` (we say `FQ` and wait
+//!    for it to hang up) or `FQ` (we hang up).
 
 use std::io;
 
@@ -80,9 +83,6 @@ pub async fn run_fbb_receive(
 ) -> io::Result<FbbOutcome> {
     let mut buf = Vec::new();
     loop {
-        // Tell the remote we have no outgoing proposals.
-        io.send_line("FF").await?;
-
         // Read proposals from the remote.
         let mut proposals: Vec<Proposal> = Vec::new();
         let mut checksum = Checksum::default();
@@ -173,6 +173,9 @@ pub async fn run_fbb_receive(
         if let Some(fwd) = forward {
             receive_bodies(io, &mut buf, label, remote_call, &accepted, fwd).await?;
         }
+
+        // Our turn: nothing to propose.
+        io.send_line("FF").await?;
     }
 }
 
@@ -403,7 +406,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_known_bid_is_declined_and_no_body_is_expected_for_it() {
         let (forward, stored) = recording_forward(vec![Disposition::Reject, Disposition::Accept]);
         let mut io = ScriptedIo::new(&[
@@ -426,7 +428,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_wrong_proposal_checksum_is_refused() {
         let (forward, _stored) = recording_forward(vec![Disposition::Accept]);
         let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F> 00"]);
@@ -452,7 +453,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_received_bodys_subject_is_its_transfer_title() {
         let (forward, stored) = recording_forward(vec![Disposition::Accept]);
         let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F>"]);
@@ -471,7 +471,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn the_partners_ff_in_the_same_chunk_as_the_last_body_is_heard() {
         let (forward, stored) = recording_forward(vec![Disposition::Accept]);
         let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F>"]);
@@ -488,7 +487,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn the_partners_fq_is_not_answered() {
         let mut io = ScriptedIo::new(&["FQ"]);
 
@@ -499,7 +497,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn after_saying_fq_the_receiver_waits_for_the_partner_to_hang_up() {
         let mut io = ScriptedIo::new(&["FF"]);
 
@@ -511,7 +508,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore]
     async fn a_partner_that_never_hangs_up_is_given_up_on_after_thirty_seconds() {
         let mut io = ScriptedIo::new(&["FF"]);
         io.stalls = true;
