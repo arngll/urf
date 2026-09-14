@@ -8,6 +8,7 @@
 //! commands. The message store itself lives in `usrv-store`.
 //! The BBS interactive UI lives in `ubpq-apps`.
 
+pub mod abtp;
 pub mod bbs_config;
 pub mod engine;
 pub mod fbb;
