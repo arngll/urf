@@ -920,6 +920,13 @@ mod tests {
         }
     }
 
+    fn expect_line_ref(transition: &Transition) -> &LinePhase {
+        match transition {
+            Transition::Line(lp) => lp,
+            other => panic!("expected Line, got {other:?}"),
+        }
+    }
+
     fn expect_line(transition: Transition) -> LinePhase {
         match transition {
             Transition::Line(lp) => lp,
@@ -1478,6 +1485,109 @@ mod tests {
             vec![stored("BID456", "Fifth try", b"body"), FwdAction::Send(b"FF\r".to_vec())]
         );
         assert!(buf.is_empty());
+    }
+
+    fn entries(n: u32) -> Vec<TxEntry> {
+        (1..=n)
+            .map(|i| make_tx_entry(message::Id(i), "VK2DOT", &format!("B{i}"), b"body"))
+            .collect()
+    }
+
+    /// The proposal lines and trailer for `entries`, as sent.
+    fn proposed(entries: &[TxEntry]) -> FwdAction {
+        let proposals: Vec<Proposal> = entries.iter().map(|e| e.proposal.clone()).collect();
+        let (lines, trailer) = proposal::encode_proposals(&proposals);
+        let mut data = String::new();
+        for line in lines.iter().chain([&trailer]) {
+            data.push_str(line);
+            data.push('\r');
+        }
+        FwdAction::Send(data.into_bytes())
+    }
+
+    fn marked(ids: std::ops::RangeInclusive<u32>) -> Vec<FwdAction> {
+        ids.map(|i| FwdAction::MarkForwarded { msg_id: message::Id(i) }).collect()
+    }
+
+    fn sends(actions: &[FwdAction]) -> usize {
+        actions.iter().filter(|a| matches!(a, FwdAction::Send(_))).count()
+    }
+
+    #[test]
+    #[ignore]
+    fn five_messages_are_proposed_at_once_and_the_rest_after_the_partners_ff() {
+        let all = entries(7);
+        let session = AwaitingSid::new_outgoing(entries(7));
+
+        let (actions, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
+        assert_eq!(actions, vec![proposed(&all[..5])]);
+        let LinePhase::AwaitingFs(_) = &expect_line_ref(&next) else { panic!("{next:?}") };
+
+        let (actions, next) = step_line(expect_line(next), "FS +++++");
+        assert_eq!(sends(&actions), 5);
+
+        let (actions, next) = step_line(expect_line(next), "FF");
+        let mut expected = marked(1..=5);
+        expected.push(proposed(&all[5..]));
+        assert_eq!(actions, expected);
+
+        let (actions, next) = step_line(expect_line(next), "FS ++");
+        assert_eq!(sends(&actions), 2);
+
+        let (actions, next) = step_line(expect_line(next), "FF");
+        let mut expected = marked(6..=7);
+        expected.push(fq());
+        assert_eq!(actions, expected);
+        expect_done(next, End::PartnerDisconnects);
+    }
+
+    #[test]
+    #[ignore]
+    fn after_the_partners_bodies_our_turn_is_the_next_batch() {
+        let all = entries(6);
+        let session = AwaitingSid::new_outgoing(entries(6));
+        let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
+        let (_, next) = step_line(expect_line(next), "FS +++++");
+
+        let (actions, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BIDX 4 0");
+        assert_eq!(actions, marked(1..=5));
+        let (_, next) = step_line(expect_line(next), "F>");
+        let (_, next) = expect_decide(next).decide(vec![Disposition::Accept]);
+        let Transition::Binary(receiving) = next else { panic!("expected Binary, got {next:?}") };
+        let mut buf = transfer::encode_binary_message("X", b"body", 0, 256).unwrap();
+
+        let (actions, next) = receiving.process_data(&mut buf);
+
+        assert_eq!(actions, vec![stored("BIDX", "X", b"body"), proposed(&all[5..])]);
+        let LinePhase::AwaitingFs(_) = &expect_line_ref(&next) else { panic!("{next:?}") };
+    }
+
+    #[test]
+    #[ignore]
+    fn rejecting_every_proposal_with_more_to_send_proposes_the_next_batch() {
+        let all = entries(6);
+        let session = AwaitingSid::new_outgoing(entries(6));
+        let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
+        let (_, next) = step_line(expect_line(next), "FS +++++");
+        let (_, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BIDX 4 0");
+        let (_, next) = step_line(expect_line(next), "F>");
+
+        let (actions, next) = expect_decide(next).decide(vec![Disposition::Reject]);
+
+        assert_eq!(actions, vec![FwdAction::Send(b"FS -\r".to_vec()), proposed(&all[5..])]);
+        let LinePhase::AwaitingFs(_) = &expect_line_ref(&next) else { panic!("{next:?}") };
+    }
+
+    #[test]
+    fn when_the_partner_quits_the_rest_waits_for_another_session() {
+        let session = AwaitingSid::new_outgoing(entries(6));
+        let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
+        let (_, next) = step_line(expect_line(next), "FS +++++");
+
+        let (actions, next) = step_line(expect_line(next), "FQ");
+
+        assert_eq!(actions, marked(1..=5));
+        expect_done(next, End::Disconnect);
     }
 
     #[test]
