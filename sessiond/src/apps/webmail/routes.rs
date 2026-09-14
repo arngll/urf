@@ -116,6 +116,13 @@ fn check_session(
     Some(result)
 }
 
+fn may_read(header: &message::Header, caller: &str, sysop: bool) -> bool {
+    sysop
+        || header.msg_type == message::Type::Bulletin
+        || header.from.eq_ignore_ascii_case(caller)
+        || header.to.eq_ignore_ascii_case(caller)
+}
+
 /// Convert a `message::Header` (from the store) to a `MailHeader` (for display).
 fn to_mail_header(h: &message::Header) -> MailHeader {
     MailHeader {
@@ -225,7 +232,7 @@ async fn handle_list(
     headers: HeaderMap,
     Query(params): Query<ListParams>,
 ) -> Result<Markup, StatusCode> {
-    let (caller, _sysop) = match check_session(&state.sessions, &headers) {
+    let (caller, sysop) = match check_session(&state.sessions, &headers) {
         Some(s) => s,
         None => {
             return Ok(pages::page_login(&state.node_id, Some("Session expired")));
@@ -246,7 +253,7 @@ async fn handle_list(
         let visible: Vec<&message::Header> = all
             .iter()
             .rev()
-            .filter(|h| !h.killed)
+            .filter(|h| !h.killed && may_read(h, &caller, sysop))
             .filter(|h| {
                 // Type filter
                 match type_filter.as_str() {
@@ -314,7 +321,7 @@ async fn handle_read(
     headers: HeaderMap,
     Path(id): Path<message::Id>,
 ) -> Result<Markup, StatusCode> {
-    let (caller, _sysop) = match check_session(&state.sessions, &headers) {
+    let (caller, sysop) = match check_session(&state.sessions, &headers) {
         Some(s) => s,
         None => {
             return Ok(pages::page_login(&state.node_id, Some("Session expired")));
@@ -322,28 +329,24 @@ async fn handle_read(
     };
 
     let call = state.node_id.clone();
+    let header = match unwrap_store_result(state.messages.get_header(id))? {
+        Some(h) => h,
+        None => return Ok(pages::page_error(&call, "Message not found")),
+    };
+    if !may_read(&header, &caller, sysop) {
+        return Ok(pages::page_error(&call, "Not authorized to read this message"));
+    }
     let result: Result<String, StoreError> = (|| {
-        let header = match state.messages.get_header(id)? {
-            Some(h) => h.clone(),
-            None => return Ok(pages::page_error(&call, "Message not found").into_string()),
-        };
-
         let body = state.messages.read_body(id)?;
 
         let att_names: Vec<String> = header.attachments.iter().map(|a| a.name.clone()).collect();
 
         // Find prev/next message IDs for navigation
         let all = state.messages.all_headers()?;
-        let caller_upper = caller.to_ascii_uppercase();
         let visible_ids: Vec<message::Id> = all
             .iter()
             .rev()
-            .filter(|h| !h.killed)
-            .filter(|h| {
-                h.msg_type == message::Type::Bulletin
-                    || h.from.to_ascii_uppercase() == caller_upper
-                    || h.to.to_ascii_uppercase() == caller_upper
-            })
+            .filter(|h| !h.killed && may_read(h, &caller, sysop))
             .map(|h| h.id)
             .collect();
 
@@ -369,14 +372,17 @@ async fn handle_attachment(
     headers: HeaderMap,
     Path((id, idx)): Path<(message::Id, usize)>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    if check_session(&state.sessions, &headers).is_none() {
+    let Some((caller, sysop)) = check_session(&state.sessions, &headers) else {
         return Err(StatusCode::UNAUTHORIZED);
-    }
+    };
 
     let header = match unwrap_store_result(state.messages.get_header(id))? {
         Some(h) => h,
         None => return Err(StatusCode::NOT_FOUND),
     };
+    if !may_read(&header, &caller, sysop) {
+        return Err(StatusCode::FORBIDDEN);
+    }
     if idx >= header.attachments.len() {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -613,7 +619,7 @@ async fn handle_reply(
     headers: HeaderMap,
     Path(id): Path<message::Id>,
 ) -> Result<Markup, StatusCode> {
-    let (caller, _sysop) = match check_session(&state.sessions, &headers) {
+    let (caller, sysop) = match check_session(&state.sessions, &headers) {
         Some(s) => s,
         None => {
             return Ok(pages::page_login(&state.node_id, Some("Session expired")));
@@ -626,6 +632,11 @@ async fn handle_reply(
             Some(h) => h.clone(),
             None => return Ok(pages::page_error(&call, "Message not found").into_string()),
         };
+        if !may_read(&header, &caller, sysop) {
+            return Ok(
+                pages::page_error(&call, "Not authorized to read this message").into_string()
+            );
+        }
 
         let body = state.messages.read_body(id)?;
 
@@ -667,7 +678,7 @@ async fn handle_forward(
     headers: HeaderMap,
     Path(id): Path<message::Id>,
 ) -> Result<Markup, StatusCode> {
-    let (_caller, _sysop) = match check_session(&state.sessions, &headers) {
+    let (caller, sysop) = match check_session(&state.sessions, &headers) {
         Some(s) => s,
         None => {
             return Ok(pages::page_login(&state.node_id, Some("Session expired")));
@@ -680,6 +691,11 @@ async fn handle_forward(
             Some(h) => h.clone(),
             None => return Ok(pages::page_error(&call, "Message not found").into_string()),
         };
+        if !may_read(&header, &caller, sysop) {
+            return Ok(
+                pages::page_error(&call, "Not authorized to read this message").into_string()
+            );
+        }
 
         let body = state.messages.read_body(id)?;
 
@@ -708,16 +724,20 @@ async fn handle_display_text(
     headers: HeaderMap,
     Path(id): Path<message::Id>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let (_caller, _sysop) = match check_session(&state.sessions, &headers) {
+    let (caller, sysop) = match check_session(&state.sessions, &headers) {
         Some(s) => s,
         None => return Err(StatusCode::UNAUTHORIZED),
     };
 
+    let header = match unwrap_store_result(state.messages.get_header(id))? {
+        Some(h) => h,
+        None => return Err(StatusCode::NOT_FOUND),
+    };
+    if !may_read(&header, &caller, sysop) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
     let result: Result<String, StoreError> = (|| {
-        let header = match state.messages.get_header(id)? {
-            Some(h) => h.clone(),
-            None => return Ok("Message not found".to_string()),
-        };
         let body = state.messages.read_body(id)?;
 
         Ok(format!(
@@ -753,11 +773,7 @@ async fn handle_delete(
     let header = unwrap_store_result(state.messages.get_header(id))?;
     match header {
         Some(h) => {
-            let caller_upper = caller.to_ascii_uppercase();
-            if sysop
-                || h.from.to_ascii_uppercase() == caller_upper
-                || h.to.to_ascii_uppercase() == caller_upper
-            {
+            if may_read(&h, &caller, sysop) {
                 if let Err(e) = state.messages.kill_by_ids(&[id]) {
                     log::error!("webmail kill_by_ids: {e}");
                 }
@@ -961,7 +977,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_stranger_cannot_read_anothers_personal_message() {
         let (webmail, cookie) = webmail_as("VK2DOT", false);
         for uri in ["/read/1", "/reply/1", "/forward/1"] {
@@ -980,7 +995,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn the_recipient_and_the_sysop_read_a_personal_message() {
         for (caller, sysop) in [("W1AW", false), ("N7LEM", false), ("VK2DOT", true)] {
             let (webmail, cookie) = webmail_as(caller, sysop);
@@ -997,7 +1011,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn anyone_reads_a_bulletin() {
         let (webmail, cookie) = webmail_as("VK2DOT", false);
         let (status, body) = request(&webmail, "GET", "/read/2", &cookie).await;
