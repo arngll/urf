@@ -17,14 +17,17 @@ schedule. The architecture separates concerns into four layers:
 
 ## File Locations
 
-| Component       | Path                                      |
-|-----------------|-------------------------------------------|
-| Task            | `apps/src/forward/task.rs`                |
-| Session runner  | `apps/src/forward/session.rs`             |
-| Module exports  | `apps/src/forward/mod.rs`                 |
-| Command types   | `core/src/tasks/services/forward.rs`      |
-| Engine          | `mail/src/engine.rs`                      |
-| State machine   | `mail/src/session.rs`                     |
+| Component        | Path                                      |
+|------------------|-------------------------------------------|
+| Task             | `src/apps/forward/task.rs`                |
+| Session runner   | `src/apps/forward/session.rs`             |
+| Module exports   | `src/apps/forward/mod.rs`                 |
+| Command types    | `src/core/services/forward.rs`            |
+| Engine           | `src/mail/engine.rs`                      |
+| State machine    | `src/mail/session.rs`                     |
+| Receive loop     | `src/apps/fbb_receive.rs`                 |
+| Receive over a session | `src/apps/session/mode/fbb_relay.rs` |
+| Receive over TCP | `src/apps/relay.rs`                       |
 
 ## Triggering Mechanism
 
@@ -102,57 +105,70 @@ standard Handle pattern:
 
 ## State Machine
 
-`ForwardSession` is pure logic (no I/O). It models the FBB forwarding
-protocol FSM.
+`mail::session` is pure logic (no I/O).  It models the FBB forwarding
+protocol as typestate phases.
 
-### States
+### Phases
 
-- `SendingSid` / `AwaitingSid` — SID exchange
-- `SendingProposals` / `AwaitingFs` — send proposals, wait for
-  accept/reject
-- `SendingBodies` — transmit message bodies
-- `ReceivingProposals` / `ReceivingBodies` — receive remote's messages
-- `Done` — session complete
+- `AwaitingSid` — our SID went out with `on_connected`; the partner's
+  SID line ends the phase and our proposals go out.
+- `AwaitingFs` — waiting for the partner's `FS` line; accepted bodies
+  are encoded inline (FBB binary) or handed to `SendingBodies`
+  (DIDADIT).
+- `ReceivingProposals` — the partner's turn: its `FA`/`FB`/`FC` lines,
+  then `F>`, or `FF`/`FQ`.  Its first line is the receipt for the
+  bodies we sent (`MarkForwarded`).
+- `ReceivingBodies` — bodies for the proposals we accepted, FBB
+  binary or DIDADIT.
+- `SendingBodies` — DIDADIT block transfer of our accepted bodies.
 
 ### Interface
 
 ```rust
-fn new_outgoing(tx_queue: Vec<TxEntry>) -> Self
-fn on_connected() -> Vec<FwdAction>
-fn process_line(&mut self, line: &str) -> Vec<FwdAction>
-fn process_data(&mut self, data: &[u8]) -> Vec<FwdAction>
-fn on_disconnected() -> Vec<FwdAction>
-fn expects_binary() -> bool
-fn state() -> FwdState
+AwaitingSid::new_outgoing(tx_queue: Vec<TxEntry>) -> AwaitingSid
+AwaitingSid::on_connected(&self) -> Vec<FwdAction>
+LinePhase::process_line(self, line: &str) -> (Vec<FwdAction>, Transition)
+BinaryPhase::process_data(self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition)
+
+enum Transition { Line(LinePhase), Binary(Box<BinaryPhase>), Done(End) }
+enum End { Disconnect, PartnerDisconnects }
 ```
+
+The runner owns one receive buffer.  A line phase takes lines off
+its front; a binary phase eats the frames it understands off its
+front and leaves the rest, so a partner's next line that arrives in
+the same chunk as the last body is still there for the line phase
+(usrv-xli).  A frame split across chunks stays in the buffer until
+the rest arrives.
 
 ### Actions
 
 ```rust
 pub enum FwdAction {
     Send(Vec<u8>),
-    StoreMessage { ... },
+    StoreMessage { msg_type, from, to, at_bbs, bid, subject, body, attachments },
     MarkForwarded { msg_id },
-    Close,
     Error(String),
 }
 ```
 
 ## Session Event Loop
 
-The session runner dispatches I/O events to the state machine:
+The session runner (`apps::forward::session::run_phases`) reads the
+circuit and dispatches to the current phase:
 
-- `SessionEvent::Data` → line-buffered or binary dispatch depending on
-  `session.expects_binary()`
-- `SessionEvent::Disconnected` → `session.on_disconnected()`
-- `SessionEvent::ConnectFailed` → error return
+- `Received::Data` → appended to the buffer, then the phase runs
+  until it wants more input
+- `Received::Reset` / `Received::Closed` → `End::Disconnect`
+- `Transition::Done(end)` → `hang_up`: on `PartnerDisconnects` wait
+  up to `HANGUP_WAIT` for the partner to close, then disconnect
 
 Actions are dispatched via handles:
 
-- `Send(data)` → `session_data(session_key, data)`
+- `Send(data)` → the circuit
 - `StoreMessage` → `fwd_handle.receive_message(...)`
 - `MarkForwarded` → `fwd_handle.confirm_sent(msg_id, remote)`
-- `Close` / `Error` → return from loop
+- `Error` → return from the loop
 
 ## Message Confirmation Flow
 

@@ -416,7 +416,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore]
     async fn the_partners_ff_in_the_same_chunk_as_the_last_body_is_heard() {
         let (ours, partner) = pair(8);
         let (fwd, stored) = recording_forward();
@@ -450,7 +449,7 @@ mod tests {
         hang_up(&ours, end).await;
 
         assert_eq!(end, End::PartnerDisconnects);
-        assert_eq!(partner.await.unwrap(), b"FS +\rFF\rFQ\r");
+        assert_eq!(partner.await.unwrap(), b"FF\rFQ\r");
         assert_eq!(stored.await.unwrap(), "BID456");
     }
 

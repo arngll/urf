@@ -147,7 +147,7 @@ pub struct SendingBodies {
 /// Receive mode: FBB binary framing or DIDADIT block transfer.
 enum ReceiveMode {
     /// Standard FBB binary framing (0x01/0x02/0x04 blocks).
-    Fbb { rx_body_buf: Vec<u8> },
+    Fbb,
     /// DIDADIT block transfer protocol.
     Didadit { didadit: Box<DidaditSession>, didadit_rx_body: Vec<u8> },
 }
@@ -401,7 +401,7 @@ impl ReceivingProposals {
                 didadit_rx_body: Vec::new(),
             }
         } else {
-            ReceiveMode::Fbb { rx_body_buf: Vec::new() }
+            ReceiveMode::Fbb
         };
 
         let next =
@@ -543,10 +543,13 @@ impl SendingBodies {
 // ---------------------------------------------------------------------------
 
 impl ReceivingBodies {
-    fn process_data(self, data: &[u8]) -> (Vec<FwdAction>, Transition) {
+    fn process_data(self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition) {
         match &self.mode {
-            ReceiveMode::Fbb { .. } => self.process_fbb_binary(data),
-            ReceiveMode::Didadit { .. } => self.process_didadit_rx(data),
+            ReceiveMode::Fbb => self.process_fbb_binary(buf),
+            ReceiveMode::Didadit { .. } => {
+                let data = std::mem::take(buf);
+                self.process_didadit_rx(&data)
+            }
         }
     }
 
@@ -555,52 +558,52 @@ impl ReceivingBodies {
         Transition::Line(LinePhase::ReceivingProposals(next))
     }
 
-    fn process_fbb_binary(mut self, data: &[u8]) -> (Vec<FwdAction>, Transition) {
-        let rx_body_buf = match &mut self.mode {
-            ReceiveMode::Fbb { rx_body_buf } => rx_body_buf,
-            _ => unreachable!(),
-        };
+    fn process_fbb_binary(mut self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition) {
+        let mut actions = Vec::new();
+        loop {
+            let (title, raw_body, consumed) = match transfer::decode_binary_message_counted(buf) {
+                Ok((title, raw_body, _offset, consumed)) => (title, raw_body, consumed),
+                Err(transfer::TransferError::TruncatedFrame) => {
+                    return (
+                        actions,
+                        Transition::Binary(Box::new(BinaryPhase::ReceivingBodies(self))),
+                    );
+                }
+                Err(e) => {
+                    actions.push(FwdAction::Error(format!("binary transfer: {e}")));
+                    return (actions, Transition::Done(End::Disconnect));
+                }
+            };
+            buf.drain(..consumed);
 
-        rx_body_buf.extend_from_slice(data);
-
-        match transfer::decode_binary_message(rx_body_buf) {
-            Ok((title, raw_body, _offset)) => {
-                rx_body_buf.clear();
-
-                let stored = match self.rx_proposals.get(self.rx_index) {
-                    Some(prop) if prop.format == ProposalFormat::Encapsulated => {
-                        decode_b2_body(&raw_body)
-                    }
-                    Some(prop) => Ok(FwdAction::StoreMessage {
-                        msg_type: prop.msg_type,
-                        from: prop.from.clone(),
-                        to: prop.to.clone(),
-                        at_bbs: prop.at_bbs.clone(),
-                        bid: prop.bid.clone(),
-                        subject: title,
-                        body: raw_body,
-                        attachments: Vec::new(),
-                    }),
-                    None => Err("unexpected body data".into()),
-                };
-                let stored = match stored {
-                    Ok(stored) => stored,
-                    Err(e) => {
-                        return (vec![FwdAction::Error(e)], Transition::Done(End::Disconnect));
-                    }
-                };
-
-                self.rx_index += 1;
-
-                if self.rx_index >= self.rx_proposals.len() {
-                    (vec![stored, FwdAction::Send(b"FF\r".to_vec())], self.partners_turn())
-                } else {
-                    (vec![stored], Transition::Binary(Box::new(BinaryPhase::ReceivingBodies(self))))
+            let stored = match self.rx_proposals.get(self.rx_index) {
+                Some(prop) if prop.format == ProposalFormat::Encapsulated => {
+                    decode_b2_body(&raw_body)
+                }
+                Some(prop) => Ok(FwdAction::StoreMessage {
+                    msg_type: prop.msg_type,
+                    from: prop.from.clone(),
+                    to: prop.to.clone(),
+                    at_bbs: prop.at_bbs.clone(),
+                    bid: prop.bid.clone(),
+                    subject: title,
+                    body: raw_body,
+                    attachments: Vec::new(),
+                }),
+                None => Err("unexpected body data".into()),
+            };
+            match stored {
+                Ok(stored) => actions.push(stored),
+                Err(e) => {
+                    actions.push(FwdAction::Error(e));
+                    return (actions, Transition::Done(End::Disconnect));
                 }
             }
-            Err(_) => {
-                // Not enough data yet — wait for more.
-                (Vec::new(), Transition::Binary(Box::new(BinaryPhase::ReceivingBodies(self))))
+
+            self.rx_index += 1;
+            if self.rx_index >= self.rx_proposals.len() {
+                actions.push(FwdAction::Send(b"FF\r".to_vec()));
+                return (actions, self.partners_turn());
             }
         }
     }
@@ -696,10 +699,12 @@ impl BinaryPhase {
     /// Consumes the current phase and returns the produced actions
     /// together with the outcome (continue or done).
     pub fn process_data(self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition) {
-        let data = std::mem::take(buf);
         match self {
-            Self::SendingBodies(s) => s.process_data(&data),
-            Self::ReceivingBodies(s) => s.process_data(&data),
+            Self::SendingBodies(s) => {
+                let data = std::mem::take(buf);
+                s.process_data(&data)
+            }
+            Self::ReceivingBodies(s) => s.process_data(buf),
         }
     }
 }
@@ -1312,7 +1317,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn bytes_after_the_last_body_are_left_for_the_line_phase() {
         let receiving = receiving_one("BID456");
         let mut buf = transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap();
@@ -1329,7 +1333,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn two_bodies_in_one_chunk_are_both_stored() {
         let session = AwaitingSid::new_outgoing(vec![]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
@@ -1355,7 +1358,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_partial_body_stays_in_the_buffer_until_the_rest_arrives() {
         let receiving = receiving_one("BID456");
         let frame = transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap();

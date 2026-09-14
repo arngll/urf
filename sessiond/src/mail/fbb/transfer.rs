@@ -186,99 +186,7 @@ pub fn encode_binary_message(
 /// Returns [`TransferError`] on malformed data, checksum mismatches, or
 /// truncated frames.
 pub fn decode_binary_message(data: &[u8]) -> Result<(String, Vec<u8>, usize), TransferError> {
-    if data.is_empty() {
-        return Err(TransferError::TruncatedFrame);
-    }
-
-    let mut pos = 0;
-
-    // --- Header frame ---
-    if data[pos] != MARKER_HEADER {
-        return Err(TransferError::InvalidMarker(data[pos]));
-    }
-    pos += 1;
-
-    if pos >= data.len() {
-        return Err(TransferError::TruncatedFrame);
-    }
-    let header_len = data[pos] as usize;
-    pos += 1;
-
-    if pos + header_len > data.len() {
-        return Err(TransferError::TruncatedFrame);
-    }
-
-    // The header payload contains: title (NUL-terminated) + offset (7 bytes: 6 ASCII digits + NUL)
-    let header_payload = &data[pos..pos + header_len];
-
-    // Find the NUL terminator for the title
-    let title_end =
-        header_payload.iter().position(|&b| b == 0).ok_or(TransferError::TruncatedFrame)?;
-    let title = String::from_utf8_lossy(&header_payload[..title_end]).into_owned();
-
-    // After the title NUL, the next 7 bytes are the ASCII offset (6 digits + NUL)
-    let offset_start = title_end + 1;
-    if offset_start + 7 > header_payload.len() {
-        return Err(TransferError::TruncatedFrame);
-    }
-    // Parse the ASCII offset (up to the NUL terminator)
-    let offset_bytes = &header_payload[offset_start..offset_start + 6];
-    let offset_str = std::str::from_utf8(offset_bytes).unwrap_or("0");
-    let offset: usize = offset_str.trim().parse().unwrap_or(0);
-
-    pos += header_len;
-
-    // --- Data blocks ---
-    let mut body = Vec::new();
-    let mut session_checksum: u8 = 0;
-
-    while pos < data.len() {
-        match data[pos] {
-            MARKER_DATA => {
-                pos += 1;
-                if pos >= data.len() {
-                    return Err(TransferError::TruncatedFrame);
-                }
-                // Length byte: 0 means 256
-                let len = if data[pos] == 0 { 256usize } else { data[pos] as usize };
-                pos += 1;
-
-                if pos + len > data.len() {
-                    return Err(TransferError::TruncatedFrame);
-                }
-                let block_data = &data[pos..pos + len];
-                pos += len;
-
-                // Accumulate session-wide checksum
-                for &b in block_data {
-                    session_checksum = session_checksum.wrapping_add(b);
-                }
-
-                body.extend_from_slice(block_data);
-            }
-            MARKER_END => {
-                pos += 1;
-                // Read the checksum byte
-                if pos >= data.len() {
-                    return Err(TransferError::TruncatedFrame);
-                }
-                let cksum_byte = data[pos];
-                session_checksum = session_checksum.wrapping_add(cksum_byte);
-
-                if session_checksum != 0 {
-                    return Err(TransferError::ChecksumMismatch {
-                        expected: 0,
-                        got: session_checksum,
-                    });
-                }
-                break;
-            }
-            other => {
-                return Err(TransferError::InvalidMarker(other));
-            }
-        }
-    }
-
+    let (title, body, offset, _consumed) = decode_binary_message_counted(data)?;
     Ok((title, body, offset))
 }
 
@@ -332,7 +240,10 @@ pub fn decode_binary_message_counted(
     let mut body = Vec::new();
     let mut session_checksum: u8 = 0;
 
-    while pos < data.len() {
+    loop {
+        if pos >= data.len() {
+            return Err(TransferError::TruncatedFrame);
+        }
         match data[pos] {
             MARKER_DATA => {
                 pos += 1;
@@ -497,6 +408,21 @@ mod tests {
         let long_title = "A".repeat(248);
         let err = encode_binary_message(&long_title, b"x", 0, DEFAULT_BLOCK_SIZE).unwrap_err();
         assert_eq!(err, TransferError::TitleTooLong);
+    }
+
+    #[test]
+    fn a_frame_cut_at_a_block_boundary_is_truncated_not_complete() {
+        let body = vec![0x42; 300];
+        let encoded = encode_binary_message("Cut", &body, 0, 256).unwrap();
+        let first_block_end = 2 + 3 + 1 + 7 + 2 + 256;
+        assert_eq!(
+            decode_binary_message(&encoded[..first_block_end]),
+            Err(TransferError::TruncatedFrame)
+        );
+        assert_eq!(
+            decode_binary_message(&encoded[..encoded.len() - 2]),
+            Err(TransferError::TruncatedFrame)
+        );
     }
 
     #[test]

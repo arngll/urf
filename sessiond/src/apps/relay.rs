@@ -126,24 +126,18 @@ struct FramedFbbIo<'a> {
 }
 
 impl FbbIo for FramedFbbIo<'_> {
-    async fn read_line(&mut self) -> Result<Option<String>, io::Error> {
-        match self.framed.next().await {
-            Some(Ok(line)) => Ok(Some(line)),
-            Some(Err(e)) => Err(io::Error::other(e.to_string())),
-            None => Ok(None),
+    async fn read(&mut self, buf: &mut [u8]) -> Result<usize, io::Error> {
+        let pending = self.framed.read_buffer_mut();
+        if !pending.is_empty() {
+            let n = pending.len().min(buf.len());
+            buf[..n].copy_from_slice(&pending.split_to(n));
+            return Ok(n);
         }
+        self.framed.get_mut().read(buf).await
     }
 
     async fn send_line(&mut self, line: &str) -> Result<(), io::Error> {
         self.framed.get_mut().write_all(format!("{line}\r\n").as_bytes()).await
-    }
-
-    async fn read_raw(&mut self, buf: &mut [u8]) -> Result<usize, io::Error> {
-        self.framed.get_mut().read(buf).await
-    }
-
-    fn drain_read_buffer(&mut self) -> Vec<u8> {
-        self.framed.read_buffer_mut().split().to_vec()
     }
 }
 

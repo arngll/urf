@@ -22,9 +22,9 @@
 use std::io;
 
 use crate::core::services::forward::ForwardHandle;
-use crate::mail::fbb::HANGUP_WAIT;
 use crate::mail::fbb::proposal::{self, Disposition, Proposal};
 use crate::mail::fbb::transfer;
+use crate::mail::fbb::{HANGUP_WAIT, take_line};
 use crate::store::message as message_store;
 
 /// Outcome of an FBB receive session.
@@ -49,33 +49,21 @@ enum BatchEnd {
 /// Abstract IO for the FBB forwarding protocol.
 ///
 /// Implementations wrap either a framed TCP stream (relay) or a
-/// session `Io` adapter (BBS), providing line-oriented text IO and
-/// raw byte IO for binary transfer framing.
+/// session `Io` adapter (BBS).  The loop here frames lines and
+/// binary bodies itself out of one buffer, so `read` must hand over
+/// anything the implementation read ahead before the loop started.
 pub trait FbbIo: Send {
-    /// Read one line (without trailing CRLF). Returns `None` on EOF.
-    fn read_line(
-        &mut self,
-    ) -> impl std::future::Future<Output = Result<Option<String>, io::Error>> + Send;
-
-    /// Send a text line (implementation adds CRLF).
-    fn send_line(
-        &mut self,
-        line: &str,
-    ) -> impl std::future::Future<Output = Result<(), io::Error>> + Send;
-
-    /// Read raw bytes for FBB binary transfer framing.
-    ///
-    /// Reads binary data from the transport into `buf`, returning the
-    /// number of bytes read. Returns 0 on EOF.
-    fn read_raw(
+    /// Read raw bytes into `buf`, returning how many.  0 means EOF.
+    fn read(
         &mut self,
         buf: &mut [u8],
     ) -> impl std::future::Future<Output = Result<usize, io::Error>> + Send;
 
-    /// Return any bytes already buffered by the line codec that have
-    /// not yet been consumed. These must be drained before switching
-    /// to raw binary reads. Returns an empty slice if nothing is buffered.
-    fn drain_read_buffer(&mut self) -> Vec<u8>;
+    /// Send a text line (implementation adds the line ending).
+    fn send_line(
+        &mut self,
+        line: &str,
+    ) -> impl std::future::Future<Output = Result<(), io::Error>> + Send;
 }
 
 /// Run the incoming FBB proposal/receive loop.
@@ -90,6 +78,7 @@ pub async fn run_fbb_receive(
     messages: &message_store::Handle,
     forward: Option<&ForwardHandle>,
 ) -> io::Result<FbbOutcome> {
+    let mut buf = Vec::new();
     loop {
         // Tell the remote we have no outgoing proposals.
         io.send_line("FF").await?;
@@ -97,14 +86,10 @@ pub async fn run_fbb_receive(
         // Read proposals from the remote.
         let mut proposals: Vec<Proposal> = Vec::new();
         let batch_done = loop {
-            let line = match io.read_line().await? {
+            let line = match read_line(io, &mut buf).await? {
                 Some(l) => l,
                 None => return Ok(FbbOutcome::Quit),
             };
-            let line = line.trim().to_string();
-            if line.is_empty() {
-                continue;
-            }
 
             if line.eq_ignore_ascii_case("FF") {
                 break BatchEnd::NoProposals;
@@ -141,7 +126,7 @@ pub async fn run_fbb_receive(
             }
             BatchEnd::NoProposals => {
                 log::info!("{label}: {remote_call} session complete");
-                quit(io).await?;
+                quit(io, &mut buf).await?;
                 return Ok(FbbOutcome::Done);
             }
             BatchEnd::ChecksumReceived => {
@@ -150,7 +135,7 @@ pub async fn run_fbb_receive(
         }
 
         if proposals.is_empty() {
-            quit(io).await?;
+            quit(io, &mut buf).await?;
             return Ok(FbbOutcome::Done);
         }
 
@@ -171,15 +156,31 @@ pub async fn run_fbb_receive(
 
         // Receive bodies for accepted proposals using FBB binary framing.
         if accepted_count > 0 {
-            receive_bodies(io, label, remote_call, &proposals, &dispositions, forward).await?;
+            receive_bodies(io, &mut buf, label, remote_call, &proposals, &dispositions, forward)
+                .await?;
         }
     }
 }
 
-async fn quit(io: &mut impl FbbIo) -> io::Result<()> {
+/// The next line, reading more as needed.  `None` at EOF.
+async fn read_line(io: &mut impl FbbIo, buf: &mut Vec<u8>) -> io::Result<Option<String>> {
+    let mut chunk = [0u8; 4096];
+    loop {
+        if let Some(line) = take_line(buf) {
+            return Ok(Some(line));
+        }
+        let n = io.read(&mut chunk).await?;
+        if n == 0 {
+            return Ok(None);
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+}
+
+async fn quit(io: &mut impl FbbIo, buf: &mut Vec<u8>) -> io::Result<()> {
     io.send_line("FQ").await?;
     let hung_up = async {
-        while io.read_line().await?.is_some() {}
+        while read_line(io, buf).await?.is_some() {}
         Ok::<(), io::Error>(())
     };
     let _ = tokio::time::timeout(HANGUP_WAIT, hung_up).await;
@@ -214,6 +215,7 @@ fn compute_dispositions(
 /// and store them via the forward handle.
 async fn receive_bodies(
     io: &mut impl FbbIo,
+    buf: &mut Vec<u8>,
     label: &str,
     remote_call: &str,
     proposals: &[Proposal],
@@ -227,14 +229,10 @@ async fn receive_bodies(
         .map(|(i, _)| i)
         .collect();
 
-    // Drain any bytes already buffered by the line codec before switching
-    // to raw binary mode.
-    let mut raw_buf: Vec<u8> = io.drain_read_buffer();
-
     for &prop_idx in &accepted {
         let prop = &proposals[prop_idx];
 
-        let (body, title) = read_binary_message(io, &mut raw_buf).await?;
+        let (body, title) = read_binary_message(io, buf).await?;
 
         log::debug!(
             "{label}: {remote_call} received body for bid={} ({} bytes)",
@@ -302,7 +300,7 @@ async fn read_binary_message(
             }
         }
 
-        let n = io.read_raw(&mut tmp).await?;
+        let n = io.read(&mut tmp).await?;
         if n == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
@@ -361,24 +359,12 @@ mod tests {
     }
 
     impl FbbIo for ScriptedIo {
-        async fn read_line(&mut self) -> Result<Option<String>, io::Error> {
-            loop {
-                if let Some(line) = crate::mail::fbb::take_line(&mut self.buf) {
-                    return Ok(Some(line));
-                }
-                match self.next_chunk().await {
-                    Some(chunk) => self.buf.extend_from_slice(&chunk),
-                    None => return Ok(None),
-                }
-            }
-        }
-
         async fn send_line(&mut self, line: &str) -> Result<(), io::Error> {
             self.output.push(line.to_owned());
             Ok(())
         }
 
-        async fn read_raw(&mut self, buf: &mut [u8]) -> Result<usize, io::Error> {
+        async fn read(&mut self, buf: &mut [u8]) -> Result<usize, io::Error> {
             if self.buf.is_empty() {
                 match self.next_chunk().await {
                     Some(chunk) => self.buf = chunk,
@@ -390,16 +376,33 @@ mod tests {
             self.buf.drain(..n);
             Ok(n)
         }
-
-        fn drain_read_buffer(&mut self) -> Vec<u8> {
-            std::mem::take(&mut self.buf)
-        }
     }
 
     fn store() -> (tempfile::TempDir, message_store::Handle) {
         let dir = tempfile::tempdir().unwrap();
         let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
         (dir, store)
+    }
+
+    #[tokio::test]
+    async fn a_chunk_of_cr_ended_lines_reads_back_one_line_at_a_time() {
+        let mut io = ScriptedIo::new(&[]);
+        io.chunk(b"FA P N7LEM VK2DOT\rFS Y\r".to_vec());
+        let mut buf = Vec::new();
+
+        assert_eq!(read_line(&mut io, &mut buf).await.unwrap(), Some("FA P N7LEM VK2DOT".into()));
+        assert_eq!(read_line(&mut io, &mut buf).await.unwrap(), Some("FS Y".into()));
+        assert_eq!(read_line(&mut io, &mut buf).await.unwrap(), None, "input is spent");
+    }
+
+    #[tokio::test]
+    async fn a_crlf_pair_ends_one_line() {
+        let mut io = ScriptedIo::new(&[]);
+        io.chunk(b"FF\r\nFQ\r".to_vec());
+        let mut buf = Vec::new();
+
+        assert_eq!(read_line(&mut io, &mut buf).await.unwrap(), Some("FF".into()));
+        assert_eq!(read_line(&mut io, &mut buf).await.unwrap(), Some("FQ".into()));
     }
 
     /// A forward handle whose task records the one message it is given.
@@ -437,7 +440,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn the_partners_ff_in_the_same_chunk_as_the_last_body_is_heard() {
         let (_dir, store) = store();
         let (forward, stored) = recording_forward();
