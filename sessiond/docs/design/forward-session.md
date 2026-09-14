@@ -113,10 +113,11 @@ protocol as typestate phases.
 ### Phases
 
 - `AwaitingSid` — our SID went out with `on_connected`; the partner's
-  SID line ends the phase and our proposals go out.
-- `AwaitingFs` — waiting for the partner's `FS` line; accepted bodies
+  SID line ends the phase and our first batch goes out.
+- `AwaitingFs` — waiting for the partner's `FS` line for a batch of
+  at most five proposals (LinBPQ `FBBHeaders[5]`); accepted bodies
   are encoded inline (FBB binary) or handed to `SendingBodies`
-  (DIDADIT).
+  (DIDADIT).  The rest of the queue waits here for our next turn.
 - `ReceivingProposals` — the partner's turn: its `FA`/`FB`/`FC` lines,
   then `F>`, or `FF`/`FQ`.  Its first line is the receipt for the
   bodies we sent (`MarkForwarded`).  The `F>` trailer must cancel the
@@ -125,7 +126,14 @@ protocol as typestate phases.
   `*** Proposal Checksum Error` and ends the session.
 - `Deciding` — the proposals are in; the shell answers
   `decide(dispositions)`, which sends `FS` and expects bodies for what
-  was accepted, or `FF` when nothing was.
+  was accepted, or takes our turn when nothing was.
+
+Turns (LinBPQ FBBRoutines.c `FBBDoForward` call sites): our turn
+comes after the partner's bodies, after rejecting all of its
+proposals, and after its `FF`.  With more to send we propose the next
+batch; with nothing, we say `FF` after bodies and `FQ` after the
+partner's `FF`.  On the partner's `FQ` what is still queued waits for
+another session.
 - `ReceivingBodies` — bodies for the proposals we accepted, FBB
   binary or DIDADIT.
 - `SendingBodies` — DIDADIT block transfer of our accepted bodies.

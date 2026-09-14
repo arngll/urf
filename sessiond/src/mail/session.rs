@@ -117,7 +117,8 @@ pub struct AwaitingSid {
 #[derive(Debug)]
 pub struct AwaitingFs {
     ctx: SessionCtx,
-    tx_queue: Vec<TxEntry>,
+    batch: Vec<TxEntry>,
+    rest: Vec<TxEntry>,
 }
 
 /// Phase 2b: receiving FA/FB/FC proposal lines from the remote.
@@ -130,6 +131,7 @@ pub struct ReceivingProposals {
     rx_proposals: Vec<Proposal>,
     checksum: Checksum,
     sent: Vec<message::Id>,
+    tx_queue: Vec<TxEntry>,
 }
 
 /// Phase 2c: the partner's proposals are in and the shell decides
@@ -138,6 +140,7 @@ pub struct ReceivingProposals {
 pub struct Deciding {
     ctx: SessionCtx,
     proposals: Vec<Proposal>,
+    tx_queue: Vec<TxEntry>,
 }
 
 impl Deciding {
@@ -148,7 +151,7 @@ impl Deciding {
 
     /// Answer with the `FS` line and expect bodies for what was accepted.
     pub fn decide(self, dispositions: Vec<Disposition>) -> (Vec<FwdAction>, Transition) {
-        let Self { ctx, proposals } = self;
+        let Self { ctx, proposals, tx_queue } = self;
         let fs_line = proposal::encode_fs_line(&dispositions);
         let mut actions = vec![FwdAction::Send(format!("{fs_line}\r").into_bytes())];
         let accepted: Vec<Proposal> = proposals
@@ -158,8 +161,9 @@ impl Deciding {
             .map(|(p, _)| p)
             .collect();
         if accepted.is_empty() {
-            actions.push(FwdAction::Send(b"FF\r".to_vec()));
-            return (actions, ReceivingProposals::new(ctx, Vec::new()).into());
+            let (mut more, next) = our_turn(ctx, tx_queue);
+            actions.append(&mut more);
+            return (actions, next);
         }
 
         let mode = if ctx.use_didadit {
@@ -170,7 +174,7 @@ impl Deciding {
         } else {
             ReceiveMode::Fbb
         };
-        let next = ReceivingBodies { ctx, rx_proposals: accepted, rx_index: 0, mode };
+        let next = ReceivingBodies { ctx, rx_proposals: accepted, rx_index: 0, mode, tx_queue };
         (actions, Transition::Binary(Box::new(BinaryPhase::ReceivingBodies(next))))
     }
 }
@@ -181,8 +185,10 @@ impl Deciding {
 /// reach this phase — `SendingBodies` exists only for DIDADIT sessions
 /// where the sender must exchange ACK/data blocks with the receiver.
 pub struct SendingBodies {
+    ctx: SessionCtx,
     tx_queue: Vec<TxEntry>,
     dispositions: Vec<Disposition>,
+    rest: Vec<TxEntry>,
     didadit: DidaditSession,
     didadit_tx_idx: usize,
     didadit_handshook: bool,
@@ -202,6 +208,7 @@ pub struct ReceivingBodies {
     rx_proposals: Vec<Proposal>,
     rx_index: usize,
     mode: ReceiveMode,
+    tx_queue: Vec<TxEntry>,
 }
 
 // ---------------------------------------------------------------------------
@@ -270,7 +277,7 @@ impl AwaitingSid {
         vec![FwdAction::Send(format!("{sid_str}\r").into_bytes())]
     }
 
-    fn process_line(mut self, line: &str) -> (Vec<FwdAction>, Transition) {
+    fn process_line(self, line: &str) -> (Vec<FwdAction>, Transition) {
         if let Some(flags) = sid::parse_sid(line) {
             // Negotiate B2 — both sides must advertise.
             let mut use_b2 = flags.b2 && self.our_sid.b2;
@@ -284,33 +291,7 @@ impl AwaitingSid {
 
             let ctx = SessionCtx { use_b2, use_didadit };
 
-            if self.tx_queue.is_empty() {
-                // Nothing to send — send FF and wait for reverse proposals.
-                let actions = vec![FwdAction::Send(b"FF\r".to_vec())];
-                (actions, ReceivingProposals::new(ctx, Vec::new()).into())
-            } else {
-                // If B2, convert TX entries to FC proposals with compressed EM.
-                if use_b2 {
-                    prepare_b2_proposals(&mut self.tx_queue);
-                }
-
-                // Build and send proposals.
-                let proposals: Vec<Proposal> =
-                    self.tx_queue.iter().map(|e| e.proposal.clone()).collect();
-                let (lines, checksum_line) = proposal::encode_proposals(&proposals);
-
-                let mut data = String::new();
-                for line in &lines {
-                    data.push_str(line);
-                    data.push('\r');
-                }
-                data.push_str(&checksum_line);
-                data.push('\r');
-
-                let actions = vec![FwdAction::Send(data.into_bytes())];
-                let next = AwaitingFs { ctx, tx_queue: self.tx_queue };
-                (actions, Transition::Line(LinePhase::AwaitingFs(next)))
-            }
+            our_turn(ctx, self.tx_queue)
         } else if line.starts_with('>') || line.is_empty() {
             // Prompt or empty line — ignore, keep waiting for SID.
             (Vec::new(), Transition::Line(LinePhase::AwaitingSid(self)))
@@ -341,7 +322,8 @@ impl AwaitingFs {
             // DIDADIT: start the block transfer session.
             if self.ctx.use_didadit {
                 if find_next_accepted_tx(&disps, 0).is_some() {
-                    let (sending, actions) = SendingBodies::new(self.tx_queue, disps);
+                    let (sending, actions) =
+                        SendingBodies::new(self.ctx, self.batch, disps, self.rest);
                     return (
                         actions,
                         Transition::Binary(Box::new(BinaryPhase::SendingBodies(Box::new(sending)))),
@@ -362,9 +344,9 @@ impl AwaitingFs {
                 };
 
                 if let Some(offset) = restart_offset
-                    && i < self.tx_queue.len()
+                    && i < self.batch.len()
                 {
-                    let entry = &self.tx_queue[i];
+                    let entry = &self.batch[i];
                     let title = entry.title();
 
                     let body_data = if let Some(ref compressed) = entry.compressed_body {
@@ -393,7 +375,7 @@ impl AwaitingFs {
     }
 
     fn partners_turn(self, sent: Vec<message::Id>) -> Transition {
-        ReceivingProposals::new(self.ctx, sent).into()
+        ReceivingProposals::new(self.ctx, sent, self.rest).into()
     }
 }
 
@@ -403,26 +385,36 @@ impl AwaitingFs {
 
 impl ReceivingProposals {
     /// The partner's turn; its first line is the receipt for `sent`.
-    fn new(ctx: SessionCtx, sent: Vec<message::Id>) -> Self {
-        Self { ctx, rx_proposals: Vec::new(), checksum: Checksum::default(), sent }
+    /// `tx_queue` is what we still have to propose when the turn
+    /// comes back.
+    fn new(ctx: SessionCtx, sent: Vec<message::Id>, tx_queue: Vec<TxEntry>) -> Self {
+        Self { ctx, rx_proposals: Vec::new(), checksum: Checksum::default(), sent, tx_queue }
     }
 
     fn process_line(mut self, line: &str) -> (Vec<FwdAction>, Transition) {
-        // FF/FQ means no proposals from remote — session done.
         if line.eq_ignore_ascii_case("FQ") {
             return (self.confirmed(), Transition::Done(End::Disconnect));
         }
         if line.eq_ignore_ascii_case("FF") {
             let mut actions = self.confirmed();
-            actions.push(FwdAction::Send(b"FQ\r".to_vec()));
-            return (actions, Transition::Done(End::PartnerDisconnects));
+            if self.tx_queue.is_empty() {
+                actions.push(FwdAction::Send(b"FQ\r".to_vec()));
+                return (actions, Transition::Done(End::PartnerDisconnects));
+            }
+            let (mut more, next) = propose(self.ctx, self.tx_queue);
+            actions.append(&mut more);
+            return (actions, next);
         }
 
         if line.starts_with("F>") {
             return match self.checksum.verify(line) {
                 Ok(()) => {
                     let actions = self.confirmed();
-                    let deciding = Deciding { ctx: self.ctx, proposals: self.rx_proposals };
+                    let deciding = Deciding {
+                        ctx: self.ctx,
+                        proposals: self.rx_proposals,
+                        tx_queue: self.tx_queue,
+                    };
                     (actions, Transition::Decide(deciding))
                 }
                 Err(e) => (
@@ -467,7 +459,12 @@ impl SendingBodies {
     ///
     /// Returns the constructed phase and the initial DIDADIT actions
     /// (handshake + first data blocks).
-    fn new(tx_queue: Vec<TxEntry>, mut dispositions: Vec<Disposition>) -> (Self, Vec<FwdAction>) {
+    fn new(
+        ctx: SessionCtx,
+        tx_queue: Vec<TxEntry>,
+        mut dispositions: Vec<Disposition>,
+        rest: Vec<TxEntry>,
+    ) -> (Self, Vec<FwdAction>) {
         // Clamp dispositions to TX queue length — a malformed FS response
         // may contain more disposition characters than proposals we sent.
         dispositions.truncate(tx_queue.len());
@@ -484,8 +481,10 @@ impl SendingBodies {
             protocol_version: 1,
         };
         let mut sending = Self {
+            ctx,
             tx_queue,
             dispositions,
+            rest,
             didadit: DidaditSession::new_sender(placeholder_info),
             didadit_tx_idx: idx,
             didadit_handshook: false,
@@ -567,7 +566,11 @@ impl SendingBodies {
                             );
                         }
 
-                        // No more messages.
+                        if !self.rest.is_empty() {
+                            let (mut more, next) = propose(self.ctx, self.rest);
+                            fwd_actions.append(&mut more);
+                            return (fwd_actions, next);
+                        }
                         fwd_actions.push(FwdAction::Send(b"FQ\r".to_vec()));
                         return (fwd_actions, Transition::Done(End::PartnerDisconnects));
                     }
@@ -599,8 +602,10 @@ impl ReceivingBodies {
         }
     }
 
-    fn partners_turn(self) -> Transition {
-        ReceivingProposals::new(self.ctx, Vec::new()).into()
+    /// The bodies are in; propose what we still have, or hand the
+    /// turn back with FF.
+    fn our_turn(self) -> (Vec<FwdAction>, Transition) {
+        our_turn(self.ctx, self.tx_queue)
     }
 
     fn process_fbb_binary(mut self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition) {
@@ -647,8 +652,9 @@ impl ReceivingBodies {
 
             self.rx_index += 1;
             if self.rx_index >= self.rx_proposals.len() {
-                actions.push(FwdAction::Send(b"FF\r".to_vec()));
-                return (actions, self.partners_turn());
+                let (mut more, next) = self.our_turn();
+                actions.append(&mut more);
+                return (actions, next);
             }
         }
     }
@@ -694,8 +700,9 @@ impl ReceivingBodies {
                         self.rx_index += 1;
 
                         if self.rx_index >= self.rx_proposals.len() {
-                            fwd_actions.push(FwdAction::Send(b"FF\r".to_vec()));
-                            return (fwd_actions, self.partners_turn());
+                            let (mut more, next) = self.our_turn();
+                            fwd_actions.append(&mut more);
+                            return (fwd_actions, next);
                         }
 
                         // Prepare receiver for the next message.
@@ -757,6 +764,40 @@ impl BinaryPhase {
 // ---------------------------------------------------------------------------
 // Free helper functions
 // ---------------------------------------------------------------------------
+
+/// How many messages a proposal batch holds (LinBPQ `FBBHeaders[5]`).
+const BATCH: usize = 5;
+
+/// Our turn with something to send: propose the next batch and wait
+/// for the partner's `FS`.  What does not fit waits in `AwaitingFs`.
+fn propose(ctx: SessionCtx, mut tx_queue: Vec<TxEntry>) -> (Vec<FwdAction>, Transition) {
+    let rest = tx_queue.split_off(tx_queue.len().min(BATCH));
+    let mut batch = tx_queue;
+    if ctx.use_b2 {
+        prepare_b2_proposals(&mut batch);
+    }
+
+    let proposals: Vec<Proposal> = batch.iter().map(|e| e.proposal.clone()).collect();
+    let (lines, checksum_line) = proposal::encode_proposals(&proposals);
+    let mut data = String::new();
+    for line in lines.iter().chain([&checksum_line]) {
+        data.push_str(line);
+        data.push('\r');
+    }
+
+    let actions = vec![FwdAction::Send(data.into_bytes())];
+    (actions, Transition::Line(LinePhase::AwaitingFs(AwaitingFs { ctx, batch, rest })))
+}
+
+/// Our turn: propose the next batch, or say `FF` and take the
+/// partner's proposals.
+fn our_turn(ctx: SessionCtx, tx_queue: Vec<TxEntry>) -> (Vec<FwdAction>, Transition) {
+    if tx_queue.is_empty() {
+        let actions = vec![FwdAction::Send(b"FF\r".to_vec())];
+        return (actions, ReceivingProposals::new(ctx, Vec::new(), Vec::new()).into());
+    }
+    propose(ctx, tx_queue)
+}
 
 /// Convert TX entries to B2 (FC) format: wrap in EM container, LZMA compress.
 fn prepare_b2_proposals(tx_queue: &mut [TxEntry]) {
@@ -1202,9 +1243,9 @@ mod tests {
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[WL2K-4.0-B2FH$]");
         match next {
             Transition::Line(LinePhase::AwaitingFs(af)) => {
-                assert!(af.tx_queue[0].compressed_body.is_some());
-                assert_eq!(af.tx_queue[0].proposal.format, ProposalFormat::Encapsulated);
-                assert!(af.tx_queue[0].proposal.compressed_size > 0);
+                assert!(af.batch[0].compressed_body.is_some());
+                assert_eq!(af.batch[0].proposal.format, ProposalFormat::Encapsulated);
+                assert!(af.batch[0].proposal.compressed_size > 0);
             }
             _ => panic!("expected AwaitingFs"),
         }
@@ -1514,7 +1555,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn five_messages_are_proposed_at_once_and_the_rest_after_the_partners_ff() {
         let all = entries(7);
         let session = AwaitingSid::new_outgoing(entries(7));
@@ -1542,7 +1582,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn after_the_partners_bodies_our_turn_is_the_next_batch() {
         let all = entries(6);
         let session = AwaitingSid::new_outgoing(entries(6));
@@ -1563,7 +1602,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn rejecting_every_proposal_with_more_to_send_proposes_the_next_batch() {
         let all = entries(6);
         let session = AwaitingSid::new_outgoing(entries(6));
@@ -1703,8 +1741,8 @@ mod tests {
         match next {
             Transition::Line(LinePhase::AwaitingFs(af)) => {
                 assert!(!af.is_b2());
-                assert_eq!(af.tx_queue[0].proposal.format, ProposalFormat::Binary);
-                assert!(af.tx_queue[0].compressed_body.is_none());
+                assert_eq!(af.batch[0].proposal.format, ProposalFormat::Binary);
+                assert!(af.batch[0].compressed_body.is_none());
             }
             _ => panic!("expected AwaitingFs"),
         }
