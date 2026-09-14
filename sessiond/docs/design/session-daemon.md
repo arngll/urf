@@ -268,8 +268,10 @@ in service of a configuration phase 4 abolishes.
   errors under a second writer process.
 * `seed_sysop_credentials` regenerates the SRP salt every boot and
   writes flags via a three-call RMW; two seeding processes corrupt
-  each other (filed usrv-g9s).  The BID dedup check is TOCTOU even
-  single-process (filed usrv-79p).  `profiles.put()` already wipes
+  each other (filed usrv-g9s).  The BID dedup check was TOCTOU even
+  single-process (usrv-79p, since fixed: the BID row is inserted
+  inside the create transaction and its primary key refuses a
+  duplicate).  `profiles.put()` already wipes
   identity columns (usrv-y21) — cross-process sharing would extend
   that blast radius to the login path.
 

@@ -506,6 +506,21 @@ fn do_create_message(
     let tx =
         conn.unchecked_transaction().map_err(|e| StoreError::Database(format!("begin: {e}")))?;
 
+    if !header.bid.is_empty() {
+        tx.execute(
+            "INSERT INTO msg_bids (bid, created) VALUES (?1, ?2)",
+            params![header.bid, header.created.to_string()],
+        )
+        .map_err(|e| match e {
+            rusqlite::Error::SqliteFailure(f, _)
+                if f.code == rusqlite::ErrorCode::ConstraintViolation =>
+            {
+                StoreError::DuplicateBid(header.bid.clone())
+            }
+            e => StoreError::Database(format!("insert bid: {e}")),
+        })?;
+    }
+
     let id = do_next_id(&tx)?;
     header.id = id;
 
@@ -541,14 +556,6 @@ fn do_create_message(
 
     tx.execute("INSERT INTO message_bodies (msg_id, body) VALUES (?1, ?2)", params![id_val, body])
         .map_err(|e| StoreError::Database(format!("insert body: {e}")))?;
-
-    if !header.bid.is_empty() {
-        tx.execute(
-            "INSERT OR IGNORE INTO msg_bids (bid, created) VALUES (?1, ?2)",
-            params![header.bid, header.created.to_string()],
-        )
-        .map_err(|e| StoreError::Database(format!("insert bid: {e}")))?;
-    }
 
     for (idx, data) in attachment_data.iter().enumerate() {
         let att = header.attachments.get(idx).cloned().unwrap_or(message::Attachment {
@@ -1041,7 +1048,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_second_message_with_the_same_bid_is_refused_and_nothing_is_written() {
         let store = test_store();
         let mut header = make_header("WX", message::Type::Bulletin);

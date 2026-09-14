@@ -184,11 +184,6 @@ impl ForwardEngine {
         attachments: &[(String, String, Vec<u8>)],
         store: &dyn message_store::Store,
     ) -> Result<message::Id, String> {
-        // BID dedup
-        if !bid.is_empty() && store.has_bid(bid).map_err(|e| e.to_string())? {
-            return Err(format!("duplicate BID: {bid}"));
-        }
-
         // Apply message filters to inbound forwarded messages
         let type_char = filters::msg_type_to_char(msg_type);
         let body_str_for_filter = String::from_utf8_lossy(body);
