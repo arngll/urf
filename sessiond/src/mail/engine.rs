@@ -21,6 +21,25 @@ use crate::store::{StoreError, message as message_store, profile, wp};
 use crate::types::config::ForwardRemoteConfig;
 use crate::types::{message, station};
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Rejection {
+    #[error("rejected by filter")]
+    Filtered,
+    #[error("duplicate BID: {0}")]
+    DuplicateBid(String),
+    #[error("{0}")]
+    Store(String),
+}
+
+impl From<StoreError> for Rejection {
+    fn from(e: StoreError) -> Self {
+        match e {
+            StoreError::DuplicateBid(bid) => Self::DuplicateBid(bid),
+            other => Self::Store(other.to_string()),
+        }
+    }
+}
+
 /// The forwarding engine — manages scheduling and remote configuration.
 pub struct ForwardEngine {
     /// Forward remote configurations.
@@ -208,7 +227,7 @@ impl ForwardEngine {
         body: &[u8],
         attachments: &[(String, String, Vec<u8>)],
         store: &dyn message_store::Store,
-    ) -> Result<message::Id, String> {
+    ) -> Result<message::Id, Rejection> {
         // Apply message filters to inbound forwarded messages
         let type_char = filters::msg_type_to_char(msg_type);
         let body_str_for_filter = String::from_utf8_lossy(body);
@@ -226,7 +245,7 @@ impl ForwardEngine {
 
         if filter_result == FilterResult::Reject {
             log::info!("Forwarded message from {from} to {to} rejected by filter");
-            return Err("rejected by filter".into());
+            return Err(Rejection::Filtered);
         }
 
         let now = Timestamp::now();
@@ -272,12 +291,10 @@ impl ForwardEngine {
 
         let body_str = String::from_utf8_lossy(body);
         if attachments.is_empty() {
-            store.create_message(header, &body_str).map_err(|e| e.to_string())
+            Ok(store.create_message(header, &body_str)?)
         } else {
             let att_data: Vec<Vec<u8>> = attachments.iter().map(|(_, _, d)| d.clone()).collect();
-            store
-                .create_message_with_attachments(header, &body_str, &att_data)
-                .map_err(|e| e.to_string())
+            Ok(store.create_message_with_attachments(header, &body_str, &att_data)?)
         }
     }
 
@@ -738,7 +755,7 @@ mod tests {
             &[],
             &store,
         );
-        assert_eq!(result, Err("duplicate BID: BID123".to_owned()));
+        assert_eq!(result, Err(Rejection::DuplicateBid("BID123".to_owned())));
     }
 
     #[test]

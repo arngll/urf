@@ -9,6 +9,7 @@
 
 use tokio::sync::{mpsc, oneshot};
 
+use crate::mail::Rejection;
 use crate::mail::fbb::proposal::{Disposition, Proposal};
 use crate::types::{
     config::{AbtpPartner, ForwardRemoteConfig},
@@ -31,7 +32,7 @@ pub enum ForwardCommand {
         subject: String,
         body: Vec<u8>,
         attachments: Vec<(String, String, Vec<u8>)>,
-        reply: oneshot::Sender<Result<message::Id, String>>,
+        reply: oneshot::Sender<Result<message::Id, Rejection>>,
     },
     /// Decide which of a partner's proposals to accept.
     Dispositions {
@@ -268,7 +269,7 @@ pub enum ForwardError {
     /// The forward task has shut down and is unreachable.
     Gone,
     /// The task rejected the operation (e.g. duplicate BID).
-    Rejected(String),
+    Rejected(Rejection),
 }
 
 impl std::fmt::Display for ForwardError {
@@ -299,8 +300,8 @@ mod tests {
     async fn forward_error_display() {
         assert_eq!(ForwardError::Gone.to_string(), "forward task gone");
         assert_eq!(
-            ForwardError::Rejected("duplicate BID".into()).to_string(),
-            "forward: duplicate BID"
+            ForwardError::Rejected(Rejection::DuplicateBid("X".into())).to_string(),
+            "forward: duplicate BID: X"
         );
     }
 }

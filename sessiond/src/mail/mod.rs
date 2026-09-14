@@ -22,7 +22,7 @@ pub mod wp;
 
 pub use crate::types::config::LifetimeOverride;
 pub use bbs_config::BbsConfig;
-pub use engine::ForwardEngine;
+pub use engine::{ForwardEngine, Rejection};
 pub use filters::{FilterConfig, FilterResult};
 pub use housekeeping::{HousekeepingConfig, HousekeepingResult};
 pub use session::AwaitingSid;
