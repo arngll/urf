@@ -184,6 +184,7 @@ impl SpawnServiceConfigBuilder {
 ///     nntp: None,
 ///     imap: None,
 ///     ftp: None,
+///     abtp: None,
 /// };
 /// assert!(cfg.smtp.is_some());
 /// assert!(cfg.pop3.is_none());
@@ -207,6 +208,13 @@ pub struct MailProtocols {
     /// FTP server (read-only access to message store), if enabled.
     #[serde(default)]
     pub ftp: Option<FtpConfig>,
+    #[serde(default)]
+    pub abtp: Option<AbtpService>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AbtpService {
+    pub address: Vec<Address>,
 }
 
 /// All services offered by this station.
@@ -311,6 +319,7 @@ mod tests {
                 nntp: None,
                 imap: None,
                 ftp: None,
+                abtp: None,
             }),
             chat: Some(ChatConfig { address: Vec::new(), welcome: "Hello".into(), links: vec![] }),
             spawn: vec![
@@ -344,6 +353,7 @@ mod tests {
             }),
             imap: None,
             ftp: None,
+            abtp: None,
         };
         assert_eq!(cfg.smtp.as_ref().unwrap().tcp[0].addr.port(), 25);
         assert_eq!(cfg.pop3.as_ref().unwrap().tcp[0].addr.port(), 110);

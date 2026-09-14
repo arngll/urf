@@ -10,7 +10,10 @@
 use tokio::sync::{mpsc, oneshot};
 
 use crate::mail::fbb::proposal::{Disposition, Proposal};
-use crate::types::{config::ForwardRemoteConfig, message, station};
+use crate::types::{
+    config::{AbtpPartner, ForwardRemoteConfig},
+    message, station,
+};
 
 /// Channel capacity for forward commands.
 pub const FORWARD_CMD_CAPACITY: usize = 64;
@@ -31,26 +34,54 @@ pub enum ForwardCommand {
         reply: oneshot::Sender<Result<message::Id, String>>,
     },
     /// Decide which of a partner's proposals to accept.
-    Dispositions { proposals: Vec<Proposal>, reply: oneshot::Sender<Vec<Disposition>> },
+    Dispositions {
+        proposals: Vec<Proposal>,
+        reply: oneshot::Sender<Vec<Disposition>>,
+    },
     /// Look at every message the engine has not yet considered, and
     /// route it.
-    RoutePending { reply: oneshot::Sender<usize> },
+    RoutePending {
+        reply: oneshot::Sender<usize>,
+    },
     /// Confirm successful delivery of a message to a remote.
-    ConfirmSent { msg_id: message::Id, remote: station::Id },
+    ConfirmSent {
+        msg_id: message::Id,
+        remote: station::Id,
+    },
     /// Run housekeeping immediately and return result stats.
-    RunHousekeeping { reply: oneshot::Sender<String> },
+    RunHousekeeping {
+        reply: oneshot::Sender<String>,
+    },
     /// Query the number of configured remotes.
-    QueryRemoteCount { reply: oneshot::Sender<usize> },
+    QueryRemoteCount {
+        reply: oneshot::Sender<usize>,
+    },
     /// Query remote IDs and their configs.
-    QueryRemotes { reply: oneshot::Sender<Vec<(station::Id, ForwardRemoteConfig)>> },
+    QueryRemotes {
+        reply: oneshot::Sender<Vec<(station::Id, ForwardRemoteConfig)>>,
+    },
     /// Query forward queue summary (per-remote message counts).
-    QueryFwdQueue { reply: oneshot::Sender<String> },
+    QueryFwdQueue {
+        reply: oneshot::Sender<String>,
+    },
     /// Query forward queue detail for a specific BBS.
-    QueryFwdQueueDetail { bbs: String, reply: oneshot::Sender<String> },
+    QueryFwdQueueDetail {
+        bbs: String,
+        reply: oneshot::Sender<String>,
+    },
     /// Show forwarding config for a specific partner.
-    FwdShow { bbs: String, reply: oneshot::Sender<String> },
+    FwdShow {
+        bbs: String,
+        reply: oneshot::Sender<String>,
+    },
     /// Query per-remote queue counts.
-    QueryFwdQueueCounts { reply: oneshot::Sender<std::collections::HashMap<station::Id, usize>> },
+    QueryFwdQueueCounts {
+        reply: oneshot::Sender<std::collections::HashMap<station::Id, usize>>,
+    },
+    AbtpPartner {
+        remote: station::Id,
+        reply: oneshot::Sender<Option<AbtpPartner>>,
+    },
 }
 
 /// Cloneable handle for sending commands to the forward task.
@@ -196,6 +227,18 @@ impl ForwardHandle {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(ForwardCommand::FwdShow { bbs: bbs.to_string(), reply: reply_tx })
+            .await
+            .map_err(|_| ForwardError::Gone)?;
+        reply_rx.await.map_err(|_| ForwardError::Gone)
+    }
+
+    pub async fn abtp_partner(
+        &self,
+        remote: &station::Id,
+    ) -> Result<Option<AbtpPartner>, ForwardError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(ForwardCommand::AbtpPartner { remote: remote.clone(), reply: reply_tx })
             .await
             .map_err(|_| ForwardError::Gone)?;
         reply_rx.await.map_err(|_| ForwardError::Gone)

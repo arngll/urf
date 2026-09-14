@@ -215,6 +215,9 @@ fn process_command(
             let counts = engine.fwd_queue_counts(messages);
             let _ = reply.send(counts);
         }
+        ForwardCommand::AbtpPartner { remote, reply } => {
+            let _ = reply.send(engine.remote_config(&remote).and_then(|cfg| cfg.abtp.clone()));
+        }
     }
 }
 

@@ -508,6 +508,7 @@ fn destinations() -> Destinations {
             nntp: None,
             imap: None,
             ftp: None,
+            abtp: None,
         }),
         ..ServicesConfig::default()
     });

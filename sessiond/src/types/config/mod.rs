@@ -284,6 +284,12 @@ pub enum ForwardVia {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AbtpPartner {
+    pub key: crate::types::abtp::Key,
+    pub call: Option<station::Id>,
+}
+
 /// Configuration for a mail forwarding remote.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -292,6 +298,7 @@ pub struct ForwardRemoteConfig {
     pub id: Option<station::Id>,
     /// How to reach the partner when it is time to forward.
     pub via: ForwardVia,
+    pub abtp: Option<AbtpPartner>,
     /// Whether forwarding to this remote is enabled.
     pub enabled: bool,
     /// Callsigns to forward TO (personal messages).
@@ -340,6 +347,7 @@ impl Default for ForwardRemoteConfig {
         Self {
             id: None,
             via: ForwardVia::default(),
+            abtp: None,
             enabled: true,
             to_calls: Vec::new(),
             at_calls: Vec::new(),

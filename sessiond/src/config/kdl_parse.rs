@@ -1184,8 +1184,15 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
             || imap.is_some()
             || ftp.is_some()
         {
-            svc.mail =
-                Some(config::services::MailProtocols { address, smtp, pop3, nntp, imap, ftp });
+            svc.mail = Some(config::services::MailProtocols {
+                address,
+                smtp,
+                pop3,
+                nntp,
+                imap,
+                ftp,
+                abtp: None,
+            });
             has_services = true;
         }
     }
@@ -1899,6 +1906,111 @@ mail {
             remotes[2].via,
             ForwardVia::Netrom,
             "port 0 is not a port, and is not quietly read as port 1"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn a_partner_may_be_reached_by_abtp_with_a_shared_key() {
+        let hex = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+        let doc: KdlDocument = format!(
+            r#"
+mail {{
+    forward_remote {{
+        id "VK2DOT"
+        abtp key="{hex}" call="VK2DOT-3"
+    }}
+    forward_remote {{
+        id "W1AW"
+        abtp key="{hex}"
+    }}
+    forward_remote {{
+        id "G8BPQ"
+    }}
+}}
+"#
+        )
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        let remotes = &cfg.mail.as_ref().unwrap().forward_remotes;
+        assert_eq!(
+            remotes[0].abtp,
+            Some(config::AbtpPartner {
+                key: hex.parse().unwrap(),
+                call: Some(station::Id::parse("VK2DOT-3").unwrap()),
+            })
+        );
+        assert_eq!(
+            remotes[1].abtp,
+            Some(config::AbtpPartner { key: hex.parse().unwrap(), call: None })
+        );
+        assert_eq!(remotes[2].abtp, None);
+    }
+
+    #[test]
+    #[ignore]
+    fn an_abtp_key_that_is_not_a_key_is_refused() {
+        let err = parse(
+            r#"
+mail {
+    forward_remote {
+        id "VK2DOT"
+        abtp key="abc"
+    }
+}
+"#,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid value for forward_remote > abtp key: 'abc' (an ABTP key is 64 hex digits, not 3)"
+        );
+        let err = parse(
+            r#"
+mail {
+    forward_remote {
+        id "VK2DOT"
+        abtp call="VK2DOT-3"
+    }
+}
+"#,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid value for forward_remote > abtp: 'VK2DOT' (an abtp block names the key)"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn the_bbs_answers_abtp_at_its_own_address() {
+        let cfg = parse(
+            r#"
+services {
+    mail {
+        abtp {
+            address {
+                ax25 "N7LEM-3"
+                netrom "LEMABT" quality=200
+            }
+        }
+    }
+}
+"#,
+        )
+        .unwrap();
+        let abtp = cfg.services.unwrap().mail.unwrap().abtp.unwrap();
+        assert_eq!(
+            abtp.address,
+            vec![
+                config::services::Address::Ax25(station::Id::parse("N7LEM-3").unwrap()),
+                config::services::Address::Netrom {
+                    alias: netrom::Alias::parse("LEMABT").unwrap(),
+                    quality: netrom::routing::Quality::new(200).unwrap(),
+                },
+            ]
         );
     }
 

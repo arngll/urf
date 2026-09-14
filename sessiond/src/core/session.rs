@@ -63,6 +63,7 @@ pub enum Service {
     Chat,
     /// An external program.
     Spawn(Box<config::services::SpawnServiceConfig>),
+    Abtp,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -220,13 +221,14 @@ fn describe(service: &Service) -> String {
         Service::Bbs => "the BBS".to_string(),
         Service::Chat => "chat".to_string(),
         Service::Spawn(cfg) => cfg.name.clone(),
+        Service::Abtp => "ABTP".to_string(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::config::services::{Address, MailProtocols, ServicesConfig};
+    use crate::types::config::services::{AbtpService, Address, MailProtocols, ServicesConfig};
     use crate::types::config::{ChatConfig, services::SpawnServiceConfigBuilder};
 
     fn id(s: &str) -> station::Id {
@@ -239,6 +241,25 @@ mod tests {
 
     fn quality(q: u8) -> netrom::routing::Quality {
         netrom::routing::Quality::new(q).unwrap()
+    }
+
+    #[test]
+    #[ignore]
+    fn a_caller_at_the_abtp_callsign_reaches_abtp() {
+        let mut config = configured();
+        let services = config.services.as_mut().unwrap();
+        services.mail.as_mut().unwrap().abtp = Some(AbtpService {
+            address: vec![
+                Address::Ax25(id("N7LEM-3")),
+                Address::Netrom { alias: alias("LEMABT"), quality: quality(200) },
+            ],
+        });
+        let destinations = Destinations::from_config(&config).unwrap();
+
+        assert_eq!(destinations.service_for(&at("N7LEM-3")), Service::Abtp);
+        assert_eq!(destinations.service_for(&at("LEMABT")), Service::Abtp);
+        assert_eq!(destinations.service_for(&at("N7LEM-1")), Service::Bbs);
+        assert!(destinations.callsigns().any(|c| *c == id("N7LEM-3")));
     }
 
     /// A station whose BBS, chat and one spawn service each answer
@@ -257,6 +278,7 @@ mod tests {
                 nntp: None,
                 imap: None,
                 ftp: None,
+                abtp: None,
             }),
             chat: Some(ChatConfig {
                 address: vec![Address::Ax25(id("N7LEM-4"))],

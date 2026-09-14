@@ -113,6 +113,7 @@ fn mode_for(service: Service) -> Next {
         Service::Node => Next::Node,
         Service::Bbs => Next::Bbs,
         Service::Chat => Next::Chat,
+        Service::Abtp => Next::Abtp,
         Service::Spawn(cfg) => Next::Spawn(SpawnCommand {
             program: cfg.program.clone(),
             args: cfg.args.iter().map(|a| a.to_string_lossy().into_owned()).collect(),
