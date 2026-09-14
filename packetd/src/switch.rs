@@ -469,6 +469,22 @@ impl Handle {
             .collect()
     }
 
+    /// Whether the port answers to `id`: its own callsign, one it
+    /// digipeats as, or one a session is listening on there.
+    ///
+    /// A service has a callsign of its own -- a BBS on an SSID, a
+    /// chat -- that no port is named for, and the station answers
+    /// there for as long as the listener is registered.  Ports are
+    /// frozen at startup and listeners come and go, so the registry
+    /// is asked rather than copied into each port.
+    pub(crate) fn answers_to(&self, port: port::Id, id: &station::Id) -> bool {
+        let named = self
+            .ports
+            .get(&port)
+            .is_some_and(|mac| mac.local_id() == *id || mac.digipeat_ids().contains(id));
+        named || self.listeners.answers(id, port)
+    }
+
     /// `id` as one of this station's addresses: on `named`, when that
     /// port answers to it, or else on the port that does.  `None` when
     /// no port answers to `id`, or `named` does not.  Ports may share a
@@ -476,8 +492,7 @@ impl Handle {
     pub(crate) fn identity(&self, id: station::Id, named: Option<port::Id>) -> Option<Identity> {
         let port = match named {
             Some(n) => {
-                let mac = self.ports.get(&n)?;
-                if !answers_to(mac, &id) {
+                if !self.answers_to(n, &id) {
                     return None;
                 }
                 n
@@ -587,9 +602,10 @@ impl Handle {
         // For us on the port that heard it, when that port answers to
         // the address: ports may share a callsign, and a link is on
         // the port its frames come in on.  Else on whichever port does.
-        let dst_port = match self.ports.get(&port_id) {
-            Some(hearing) if answers_to(hearing, frame.dst_id()) => Some(port_id),
-            _ => self.id_to_port.get(frame.dst_id()).copied(),
+        let dst_port = if self.answers_to(port_id, frame.dst_id()) {
+            Some(port_id)
+        } else {
+            self.id_to_port.get(frame.dst_id()).copied()
         };
         let for_us = dst_port.is_some() && path_done;
 
@@ -1099,12 +1115,6 @@ struct MgmtHandle {
     datagrams: crate::datagram::Subscribers,
     monitor: crate::monitor::Subscribers,
     acks: Arc<crate::acks::Awaited>,
-}
-
-/// Whether a port answers to `id`: its own callsign, or one it
-/// digipeats as.
-fn answers_to(mac: &port::Mac, id: &station::Id) -> bool {
-    mac.local_id() == *id || mac.digipeat_ids().contains(id)
 }
 
 impl MgmtHandle {
@@ -2568,6 +2578,30 @@ mod tests {
             None,
             "our address, but not that port's"
         );
+    }
+
+    #[test]
+    fn a_callsign_a_session_listens_on_is_an_address_of_the_port_it_listens_on() {
+        let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
+
+        assert_eq!(
+            handle.identity(test_id("NJ7P-4"), Some(VHF)),
+            None,
+            "a service SSID nobody has registered"
+        );
+
+        let (_listener, _calls) = handle.listeners().register(
+            crate::listener::Kind::Ax25,
+            crate::listener::Address::Station(test_id("NJ7P-4")),
+            crate::listener::Ports::Every,
+            std::num::NonZeroUsize::new(4).unwrap(),
+        );
+
+        let bbs = handle
+            .identity(test_id("NJ7P-4"), Some(VHF))
+            .expect("the BBS answers on the port it listens on");
+        assert_eq!((bbs.id(), bbs.port()), (test_id("NJ7P-4"), VHF));
+        assert!(handle.answers_to(VHF, &test_id("NJ7P-4")));
     }
 
     #[test]
