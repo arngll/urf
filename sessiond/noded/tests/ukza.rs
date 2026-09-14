@@ -11,10 +11,12 @@
 //! ukza's `call` over AX.25, NET/ROM (to the node, and to a service by
 //! its alias), INP3 (from two hops away) and ROSE must reach noded,
 //! and an ARNGLL datagram sent to noded's station must be
-//! acknowledged by its engine.  The ukza binaries are found where
-//! `UKZA_BIN` points; without it each test says so and does nothing.
+//! acknowledged by its engine.  With a noded on each of two ukza, a
+//! message posted on one BBS must reach the other over ABTP.  The
+//! ukza binaries are found where `UKZA_BIN` points; without it each
+//! test says so and does nothing.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -134,10 +136,36 @@ rose {{
 /// noded attached to the ukza serving sessions on `engine_port`,
 /// with chat answering on N7LEM-2, advertised as LEMCHT.
 fn noded_config(data_dir: &Path, engine_port: u16, telnet_port: u16) -> String {
+    noded_config_for(
+        "N7LEM",
+        data_dir,
+        engine_port,
+        telnet_port,
+        "",
+        r#"
+chat {
+    welcome "Welcome to chat!"
+    address {
+        ax25 "N7LEM-2"
+        netrom "LEMCHT" quality=255
+    }
+}
+"#,
+    )
+}
+
+fn noded_config_for(
+    callsign: &str,
+    data_dir: &Path,
+    engine_port: u16,
+    telnet_port: u16,
+    mail_services: &str,
+    blocks: &str,
+) -> String {
     format!(
         r#"
 identity {{
-    node_id "N7LEM"
+    node_id "{callsign}"
 }}
 engine {{
     address "http://127.0.0.1:{engine_port}"
@@ -149,14 +177,9 @@ services {{
     telnet {{
         tcp "127.0.0.1" {telnet_port}
     }}
+{mail_services}
 }}
-chat {{
-    welcome "Welcome to chat!"
-    address {{
-        ax25 "N7LEM-2"
-        netrom "LEMCHT" quality=255
-    }}
-}}
+{blocks}
 "#,
         data_dir.display()
     )
@@ -203,7 +226,7 @@ struct Stations {
     children: Vec<ChildGuard>,
     /// Each ukza's session port, in the order spawned.
     sessions: Vec<u16>,
-    noded: Option<(ChildGuard, Arc<Mutex<Vec<String>>>)>,
+    nodeds: Vec<(ChildGuard, Arc<Mutex<Vec<String>>>)>,
 }
 
 /// Where the ukza binaries are, or why the test does nothing.
@@ -224,7 +247,7 @@ impl Stations {
             dir: tempfile::tempdir().unwrap(),
             children: Vec::new(),
             sessions: Vec::new(),
-            noded: None,
+            nodeds: Vec::new(),
         }
     }
 
@@ -279,8 +302,30 @@ impl Stations {
             "noded.kdl",
             &noded_config(&data_dir, engine_port, telnet_port),
         );
-        self.noded = Some(spawn_noded(&config));
+        self.nodeds.push(spawn_noded(&config));
         wait_for_port("noded", telnet_port, Duration::from_secs(20));
+        telnet_port
+    }
+
+    /// A noded named `callsign` attached to the ukza on `engine_port`,
+    /// with these mail services and blocks; its telnet port.
+    fn noded_as(
+        &mut self,
+        callsign: &str,
+        engine_port: u16,
+        mail_services: &str,
+        blocks: &str,
+    ) -> u16 {
+        let [telnet_port] = free_ports::<1>();
+        let name = callsign.to_lowercase();
+        let data_dir = self.dir.path().join(format!("{name}-data"));
+        let config = write_file(
+            self.dir.path(),
+            &format!("noded-{name}.kdl"),
+            &noded_config_for(callsign, &data_dir, engine_port, telnet_port, mail_services, blocks),
+        );
+        self.nodeds.push(spawn_noded(&config));
+        wait_for_port(&format!("noded {callsign}"), telnet_port, Duration::from_secs(20));
         telnet_port
     }
 
@@ -327,9 +372,11 @@ impl Stations {
     }
 
     fn noded_log(&self) -> String {
-        self.noded
-            .as_ref()
-            .map_or_else(String::new, |(_, logged)| logged.lock().unwrap().join("\n"))
+        self.nodeds
+            .iter()
+            .map(|(_, logged)| logged.lock().unwrap().join("\n"))
+            .collect::<Vec<_>>()
+            .join("\n----\n")
     }
 
     fn ukza_logs(&self) -> String {
@@ -599,4 +646,169 @@ fn a_call_over_axudp_reaches_the_node_prompt() {
         Duration::from_secs(30),
     );
     assert!(stdout.contains("Unknown command"), "{stdout:?}");
+}
+
+/// A telnet client that keeps what it has read, less the IAC
+/// negotiation, so a failure shows the whole conversation.
+struct Telnet {
+    stream: TcpStream,
+    seen: Vec<u8>,
+}
+
+impl Telnet {
+    fn connect(port: u16) -> Self {
+        let stream = TcpStream::connect(("127.0.0.1", port)).expect("connect to telnet");
+        Self { stream, seen: Vec::new() }
+    }
+
+    fn send(&mut self, line: &str) {
+        self.stream.write_all(format!("{line}\r\n").as_bytes()).expect("write to telnet");
+    }
+
+    /// Read until `needle` has arrived since the last call; what
+    /// arrived, as text.
+    fn expect(&mut self, needle: &str, within: Duration) -> String {
+        let deadline = Instant::now() + within;
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            if String::from_utf8_lossy(&got).contains(needle) {
+                self.seen.extend_from_slice(&got);
+                return String::from_utf8_lossy(&got).into_owned();
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !remaining.is_zero(),
+                "no {needle:?} within {within:?}; so far:\n{}\n{}",
+                String::from_utf8_lossy(&self.seen),
+                String::from_utf8_lossy(&got)
+            );
+            self.stream.set_read_timeout(Some(remaining)).unwrap();
+            match self.stream.read(&mut buf) {
+                Ok(0) => {
+                    panic!("telnet closed before {needle:?}: {}", String::from_utf8_lossy(&got))
+                }
+                Ok(n) => got.extend(strip_iac(&buf[..n])),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(e) => panic!("telnet read: {e}"),
+            }
+        }
+    }
+}
+
+/// The bytes less telnet's three-byte IAC negotiations.
+fn strip_iac(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0xFF && i + 2 < bytes.len() {
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+const ABTP_KEY: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
+
+/// Log in over telnet as `callsign` and enter the BBS.
+fn bbs(port: u16, callsign: &str) -> Telnet {
+    let mut telnet = Telnet::connect(port);
+    telnet.expect("user: ", Duration::from_secs(10));
+    telnet.send(callsign);
+    telnet.expect(&format!("{callsign} > "), Duration::from_secs(10));
+    telnet.send("BBS");
+    telnet.expect(&format!("{callsign} BBS>"), Duration::from_secs(10));
+    telnet
+}
+
+#[test]
+fn a_message_posted_on_one_noded_reaches_another_over_abtp() {
+    let Some(bin) = ukza_bin() else { return };
+    let mut stations = Stations::new(bin);
+    let modem = stations.ether(&["2m"]);
+    let a = stations.ukza("N7LEM", "2m", &modem, "");
+    let b = stations.ukza("VK2DOT", "2m", &modem, "");
+    let a_telnet = stations.noded_as(
+        "N7LEM",
+        a,
+        "",
+        &format!(
+            r#"
+mail {{
+    forward_remote {{
+        id "VK2DOT"
+        to_calls {{
+            - "VK2DOT"
+        }}
+        send_new #true
+        ax25 port=1
+        abtp key="{ABTP_KEY}" call="VK2DOT-3"
+    }}
+}}
+"#
+        ),
+    );
+    let b_telnet = stations.noded_as(
+        "VK2DOT",
+        b,
+        r#"
+    mail {
+        abtp {
+            address {
+                ax25 "VK2DOT-3"
+            }
+        }
+    }
+"#,
+        &format!(
+            r#"
+mail {{
+    forward_remote {{
+        id "N7LEM"
+        abtp key="{ABTP_KEY}"
+    }}
+}}
+"#
+        ),
+    );
+
+    let mut sender = bbs(a_telnet, "N7LEM");
+    sender.send("SP VK2DOT");
+    sender.expect("Subject:", Duration::from_secs(10));
+    sender.send("Hello over ABTP");
+    sender.expect("/EX", Duration::from_secs(10));
+    sender.send("The first message to travel by ABTP.");
+    sender.send("/EX");
+    sender.expect("saved.", Duration::from_secs(10));
+
+    let mut reader = bbs(b_telnet, "VK2DOT");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        reader.send("L");
+        let listing = reader.expect("VK2DOT BBS>", Duration::from_secs(10));
+        if listing.contains("Hello over ABTP") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the message never arrived; last listing:\n{listing}\nnoded said:\n{}\n{}",
+            stations.noded_log(),
+            stations.ukza_logs()
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    reader.send("R 1");
+    let shown = reader.expect("VK2DOT BBS>", Duration::from_secs(10));
+    assert!(shown.contains("From: N7LEM"), "{shown}");
+    assert!(shown.contains("To: VK2DOT"), "{shown}");
+    assert!(shown.contains("The first message to travel by ABTP."), "{shown}");
+    assert!(
+        stations.noded_log().contains("message #1 acknowledged"),
+        "the sender did not hear the acknowledgement:\n{}",
+        stations.noded_log()
+    );
 }
