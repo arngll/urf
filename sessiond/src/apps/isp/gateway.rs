@@ -16,6 +16,7 @@ use crate::types::config::{IspConfig, Security};
 use crate::types::message;
 use crate::types::station;
 use futures_util::StreamExt;
+use rustls_pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
@@ -136,8 +137,14 @@ async fn start_tls(
     host: &str,
     tls: &TlsConnector,
 ) -> Result<Lines, String> {
-    let _ = (what, framed, host, tls);
-    Err("STARTTLS is not implemented".into())
+    let parts = framed.into_parts();
+    if !parts.read_buf.is_empty() {
+        return Err(format!("{what} {host}: bytes arrived before the TLS handshake"));
+    }
+    let name = ServerName::try_from(host.to_string()).map_err(|e| format!("{what} {host}: {e}"))?;
+    let secured =
+        tls.connect(name, parts.io).await.map_err(|e| format!("{what} TLS to {host}: {e}"))?;
+    Ok(lines(Box::new(secured)))
 }
 
 /// Poll POP3 server and return received emails.
@@ -659,7 +666,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn pop3_is_polled_over_tls_from_the_first_byte() {
         let mut script = vec![Tls, Say("+OK ready")];
         script.extend(one_message_after_login());
@@ -676,7 +682,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn pop3_upgrades_with_stls_before_sending_the_password() {
         let mut script = vec![Say("+OK ready"), Expect("STLS"), Say("+OK go ahead"), Tls];
         script.extend(one_message_after_login());
@@ -694,7 +699,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn smtp_upgrades_with_starttls_before_authenticating() {
         let script = vec![
             Say("220 mail ready"),

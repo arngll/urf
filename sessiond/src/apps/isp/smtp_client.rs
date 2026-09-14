@@ -16,6 +16,7 @@ use crate::types::config::Security;
 pub enum State {
     WaitGreeting,
     WaitEhlo,
+    WaitStartTls,
     WaitAuthUser,
     WaitAuthPass,
     WaitMailFrom,
@@ -49,11 +50,12 @@ pub struct Client {
     state: State,
     config: IspConfig,
     email: OutboundEmail,
+    secured: bool,
 }
 
 impl Client {
     pub fn new(config: IspConfig, email: OutboundEmail) -> Self {
-        Self { state: State::WaitGreeting, config, email }
+        Self { state: State::WaitGreeting, config, email, secured: false }
     }
 
     pub fn state(&self) -> &State {
@@ -69,15 +71,21 @@ impl Client {
         match &self.state {
             State::WaitGreeting => {
                 if code_num == 220 {
-                    let ehlo_name = if self.config.ehlo_name.is_empty() {
-                        "ubpq-rs"
-                    } else {
-                        &self.config.ehlo_name
-                    };
                     self.state = State::WaitEhlo;
-                    vec![Action::Send(format!("EHLO {ehlo_name}\r\n"))]
+                    vec![self.ehlo()]
                 } else {
                     self.state = State::Error(format!("Bad greeting: {line}"));
+                    vec![Action::Close]
+                }
+            }
+
+            State::WaitStartTls => {
+                if code_num == 220 {
+                    self.secured = true;
+                    self.state = State::WaitEhlo;
+                    vec![Action::StartTls, self.ehlo()]
+                } else {
+                    self.state = State::Error(format!("STARTTLS refused: {line}"));
                     vec![Action::Close]
                 }
             }
@@ -88,8 +96,9 @@ impl Client {
                     if line.len() > 3 && line.as_bytes()[3] == b'-' {
                         return Vec::new();
                     }
-                    if self.config.smtp_security == Security::StartTls {
-                        return vec![Action::StartTls];
+                    if self.config.smtp_security == Security::StartTls && !self.secured {
+                        self.state = State::WaitStartTls;
+                        return vec![Action::Send("STARTTLS\r\n".into())];
                     }
                     if self.config.auth_needed {
                         self.state = State::WaitAuthUser;
@@ -182,6 +191,12 @@ impl Client {
         }
     }
 
+    fn ehlo(&self) -> Action {
+        let ehlo_name =
+            if self.config.ehlo_name.is_empty() { "ubpq-rs" } else { &self.config.ehlo_name };
+        Action::Send(format!("EHLO {ehlo_name}\r\n"))
+    }
+
     /// Build a MAIL FROM command and transition to WaitMailFrom.
     fn send_mail_from(&mut self) -> Vec<Action> {
         let from = &self.email.from;
@@ -260,7 +275,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn with_starttls_the_ehlo_is_followed_by_starttls_and_a_second_ehlo() {
         let mut config = make_config();
         config.smtp_security = Security::StartTls;
@@ -279,7 +293,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_refused_starttls_ends_the_session_in_the_clear() {
         let mut config = make_config();
         config.smtp_security = Security::StartTls;

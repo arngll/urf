@@ -14,6 +14,7 @@ use super::mime;
 #[derive(Debug, PartialEq)]
 pub enum State {
     WaitGreeting,
+    WaitStls,
     WaitUser,
     WaitPass,
     WaitStat,
@@ -93,12 +94,23 @@ impl Client {
         match &self.state {
             State::WaitGreeting => {
                 if is_ok && self.starttls {
-                    vec![Action::StartTls]
+                    self.state = State::WaitStls;
+                    vec![Action::Send("STLS\r\n".into())]
                 } else if is_ok {
                     self.state = State::WaitUser;
-                    vec![Action::Send(format!("USER {}\r\n", self.username))]
+                    vec![self.user()]
                 } else {
                     self.state = State::Error(format!("Greeting error: {line}"));
+                    vec![Action::Close]
+                }
+            }
+
+            State::WaitStls => {
+                if is_ok {
+                    self.state = State::WaitUser;
+                    vec![Action::StartTls, self.user()]
+                } else {
+                    self.state = State::Error(format!("STLS refused: {line}"));
                     vec![Action::Close]
                 }
             }
@@ -167,6 +179,10 @@ impl Client {
             State::CollectingBody => unreachable!("handled above"),
             State::Done | State::Error(_) => Vec::new(),
         }
+    }
+
+    fn user(&self) -> Action {
+        Action::Send(format!("USER {}\r\n", self.username))
     }
 
     /// Handle a line while collecting a message body.
@@ -284,7 +300,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn with_starttls_the_greeting_is_answered_with_stls_and_user_follows_the_upgrade() {
         let mut c = Client::new("user@example.com", "secret", true);
         assert_eq!(c.process_line("+OK POP3 server ready"), vec![Action::Send("STLS\r\n".into())]);
@@ -296,7 +311,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_refused_stls_ends_the_session_in_the_clear() {
         let mut c = Client::new("user@example.com", "secret", true);
         c.process_line("+OK ready");
