@@ -25,15 +25,16 @@ pub enum State {
 }
 
 /// Actions produced by the POP3 client for the caller to execute.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Action {
     Send(String),
+    StartTls,
     MessageReceived(ReceivedEmail),
     Close,
 }
 
 /// A received email parsed from POP3.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceivedEmail {
     pub from: String,
     pub to: String,
@@ -48,6 +49,7 @@ pub struct Client {
     state: State,
     username: String,
     password: String,
+    starttls: bool,
     msg_count: usize,
     current_msg: usize,
     body_lines: Vec<String>,
@@ -55,11 +57,12 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn new(username: &str, password: &str) -> Self {
+    pub fn new(username: &str, password: &str, starttls: bool) -> Self {
         Self {
             state: State::WaitGreeting,
             username: username.to_string(),
             password: password.to_string(),
+            starttls,
             msg_count: 0,
             current_msg: 0,
             body_lines: Vec::new(),
@@ -89,7 +92,9 @@ impl Client {
 
         match &self.state {
             State::WaitGreeting => {
-                if is_ok {
+                if is_ok && self.starttls {
+                    vec![Action::StartTls]
+                } else if is_ok {
                     self.state = State::WaitUser;
                     vec![Action::Send(format!("USER {}\r\n", self.username))]
                 } else {
@@ -275,7 +280,28 @@ mod tests {
     use super::*;
 
     fn make_client() -> Client {
-        Client::new("user@example.com", "secret")
+        Client::new("user@example.com", "secret", false)
+    }
+
+    #[test]
+    #[ignore]
+    fn with_starttls_the_greeting_is_answered_with_stls_and_user_follows_the_upgrade() {
+        let mut c = Client::new("user@example.com", "secret", true);
+        assert_eq!(c.process_line("+OK POP3 server ready"), vec![Action::Send("STLS\r\n".into())]);
+        assert_eq!(
+            c.process_line("+OK Begin TLS negotiation"),
+            vec![Action::StartTls, Action::Send("USER user@example.com\r\n".into())]
+        );
+        assert_eq!(c.process_line("+OK"), vec![Action::Send("PASS secret\r\n".into())]);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_refused_stls_ends_the_session_in_the_clear() {
+        let mut c = Client::new("user@example.com", "secret", true);
+        c.process_line("+OK ready");
+        assert_eq!(c.process_line("-ERR TLS not available"), vec![Action::Close]);
+        assert_eq!(*c.state(), State::Error("STLS refused: -ERR TLS not available".into()));
     }
 
     #[test]

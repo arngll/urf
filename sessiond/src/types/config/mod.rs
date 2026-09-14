@@ -70,6 +70,35 @@ impl std::fmt::Display for Passcode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Security {
+    None,
+    StartTls,
+    Tls,
+}
+
+impl Security {
+    pub fn for_port(port: u16) -> Self {
+        match port {
+            465 | 995 => Self::Tls,
+            _ => Self::StartTls,
+        }
+    }
+}
+
+impl std::str::FromStr for Security {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "none" => Ok(Self::None),
+            "starttls" => Ok(Self::StartTls),
+            "tls" => Ok(Self::Tls),
+            _ => Err(format!("{s:?} is not one of none, starttls, tls")),
+        }
+    }
+}
+
 /// ISP email gateway configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -80,10 +109,12 @@ pub struct IspConfig {
     pub smtp_host: String,
     /// SMTP server port (typically 25, 465, or 587).
     pub smtp_port: u16,
+    pub smtp_security: Security,
     /// POP3 server hostname for inbound mail.
     pub pop3_host: String,
     /// POP3 server port (typically 110 or 995).
     pub pop3_port: u16,
+    pub pop3_security: Security,
     /// Account username for SMTP/POP3 authentication.
     pub account_name: String,
     /// Account password for SMTP/POP3 authentication.
@@ -110,8 +141,10 @@ impl Default for IspConfig {
             enabled: false,
             smtp_host: String::new(),
             smtp_port: 25,
+            smtp_security: Security::for_port(25),
             pop3_host: String::new(),
             pop3_port: 110,
+            pop3_security: Security::for_port(110),
             account_name: String::new(),
             account_pass: String::new(),
             auth_needed: false,

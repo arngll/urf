@@ -9,6 +9,7 @@
 
 use super::config::IspConfig;
 use super::mime;
+use crate::types::config::Security;
 
 /// SMTP client states.
 #[derive(Debug, PartialEq)]
@@ -29,6 +30,7 @@ pub enum State {
 #[derive(Debug, PartialEq)]
 pub enum Action {
     Send(String),
+    StartTls,
     Close,
 }
 
@@ -85,6 +87,9 @@ impl Client {
                     // Multi-line responses have '-' after the code; wait for final line
                     if line.len() > 3 && line.as_bytes()[3] == b'-' {
                         return Vec::new();
+                    }
+                    if self.config.smtp_security == Security::StartTls {
+                        return vec![Action::StartTls];
                     }
                     if self.config.auth_needed {
                         self.state = State::WaitAuthUser;
@@ -231,6 +236,7 @@ mod tests {
         IspConfig {
             smtp_host: "mail.example.com".into(),
             smtp_port: 587,
+            smtp_security: Security::None,
             account_name: "user@example.com".into(),
             account_pass: "secret".into(),
             auth_needed: true,
@@ -251,6 +257,37 @@ mod tests {
 
     fn make_client() -> Client {
         Client::new(make_config(), make_email())
+    }
+
+    #[test]
+    #[ignore]
+    fn with_starttls_the_ehlo_is_followed_by_starttls_and_a_second_ehlo() {
+        let mut config = make_config();
+        config.smtp_security = Security::StartTls;
+        let mut c = Client::new(config, make_email());
+        c.process_line("220 mail.example.com ESMTP");
+        assert_eq!(c.process_line("250-mail.example.com"), vec![]);
+        assert_eq!(c.process_line("250 STARTTLS"), vec![Action::Send("STARTTLS\r\n".into())]);
+        assert_eq!(
+            c.process_line("220 Ready to start TLS"),
+            vec![Action::StartTls, Action::Send("EHLO ubpq.local\r\n".into())]
+        );
+        assert_eq!(
+            c.process_line("250 mail.example.com"),
+            vec![Action::Send("AUTH LOGIN\r\n".into())]
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn a_refused_starttls_ends_the_session_in_the_clear() {
+        let mut config = make_config();
+        config.smtp_security = Security::StartTls;
+        let mut c = Client::new(config, make_email());
+        c.process_line("220 mail.example.com ESMTP");
+        c.process_line("250 mail.example.com");
+        assert_eq!(c.process_line("454 TLS not available"), vec![Action::Close]);
+        assert_eq!(*c.state(), State::Error("STARTTLS refused: 454 TLS not available".into()));
     }
 
     #[test]

@@ -1033,13 +1033,30 @@ fn parse_mqtt_config(doc: &KdlDocument) -> MqttConfig {
     cfg
 }
 
-fn parse_isp_config(doc: &KdlDocument) -> IspConfig {
+fn parse_security(
+    doc: &KdlDocument,
+    key: &str,
+    port: u16,
+) -> Result<config::Security, ConfigError> {
+    match kdl_str(doc, key) {
+        None => Ok(config::Security::for_port(port)),
+        Some(value) => value.parse().map_err(|reason| ConfigError::InvalidValue {
+            key: format!("isp > {key}"),
+            value,
+            reason,
+        }),
+    }
+}
+
+fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
     let mut cfg = IspConfig::default();
     set_bool!(doc, cfg, enabled);
     set_str!(doc, cfg, smtp_host);
     set_u16!(doc, cfg, smtp_port);
+    cfg.smtp_security = parse_security(doc, "smtp_tls", cfg.smtp_port)?;
     set_str!(doc, cfg, pop3_host);
     set_u16!(doc, cfg, pop3_port);
+    cfg.pop3_security = parse_security(doc, "pop3_tls", cfg.pop3_port)?;
     set_str!(doc, cfg, account_name);
     set_str!(doc, cfg, account_pass);
     set_bool!(doc, cfg, auth_needed);
@@ -1049,7 +1066,7 @@ fn parse_isp_config(doc: &KdlDocument) -> IspConfig {
     set_u64!(doc, cfg, poll_interval_secs);
     set_bool!(doc, cfg, ampr_direct);
     set_str!(doc, cfg, remote_email);
-    cfg
+    Ok(cfg)
 }
 
 /// Parse a `HashMap<String, String>` from KDL children.
@@ -1280,7 +1297,7 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
 
     // ISP.
     if let Some(d) = kdl_children(doc, "isp") {
-        b.isp(parse_isp_config(d));
+        b.isp(parse_isp_config(d)?);
     }
 
     // TNC emulator ports (singularized).
@@ -1460,6 +1477,29 @@ http {
             9000
         );
         assert_eq!(cfg.services.as_ref().unwrap().http.as_ref().unwrap().tcp[0].addr.port(), 9080);
+    }
+
+    #[test]
+    fn the_isp_gateway_is_secured_by_port_unless_told_otherwise() {
+        use config::Security;
+        let parse = |isp: &str| {
+            let doc: KdlDocument = format!("isp {{\n{isp}\n}}").parse().unwrap();
+            parse_station_config(&doc).map(|cfg| (cfg.isp.smtp_security, cfg.isp.pop3_security))
+        };
+        assert_eq!(parse("").unwrap(), (Security::StartTls, Security::StartTls));
+        assert_eq!(parse("smtp_port 465\npop3_port 995").unwrap(), (Security::Tls, Security::Tls));
+        assert_eq!(
+            parse("smtp_port 587\npop3_port 110").unwrap(),
+            (Security::StartTls, Security::StartTls)
+        );
+        assert_eq!(
+            parse("smtp_tls \"none\"\npop3_tls \"tls\"").unwrap(),
+            (Security::None, Security::Tls)
+        );
+        assert_eq!(
+            parse("smtp_tls \"ssl\"").unwrap_err().to_string(),
+            "invalid value for isp > smtp_tls: 'ssl' (\"ssl\" is not one of none, starttls, tls)"
+        );
     }
 
     #[test]

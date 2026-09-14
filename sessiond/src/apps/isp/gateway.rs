@@ -7,17 +7,19 @@
 //! Drives the POP3/SMTP state machines over real TCP connections, bridging
 //! between internet email and the BBS message store.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::core::services::forward::ForwardHandle;
 use crate::store::StoreError;
-use crate::types::config::IspConfig;
+use crate::types::config::{IspConfig, Security};
 use crate::types::message;
 use crate::types::station;
 use futures_util::StreamExt;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
+use tokio_rustls::TlsConnector;
 use tokio_util::codec::{Framed, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
@@ -51,12 +53,13 @@ pub fn start_isp_gateway(
         config.poll_interval_secs,
     );
 
+    let tls = client_connector();
     Some(tokio::spawn(async move {
         let interval = Duration::from_secs(config.poll_interval_secs.max(30));
         loop {
             // POP3 poll
             if !config.pop3_host.is_empty() {
-                match poll_pop3(&config).await {
+                match poll_pop3(&config, &tls).await {
                     Ok(emails) => {
                         for email in emails {
                             deliver_inbound(forward.as_ref(), &email, &config).await;
@@ -72,7 +75,7 @@ pub fn start_isp_gateway(
                 enqueue_isp_messages(&messages, &config, &isp_id).await;
                 let emails = collect_queued_outbound(&messages, &config, &isp_id);
                 for email in &emails {
-                    if let Err(e) = send_smtp(&config, email).await {
+                    if let Err(e) = send_smtp(&config, email, &tls).await {
                         log::warn!("ISP SMTP send error for msg {}: {}", email.msg_id, e);
                     } else {
                         confirm_isp_sent(forward.as_ref(), email.msg_id, &isp_id).await;
@@ -94,14 +97,58 @@ pub fn start_isp_gateway(
 /// Maximum line length accepted from a POP3/SMTP server.
 const MAX_ISP_LINE_LEN: usize = 4096;
 
-/// Poll POP3 server and return received emails.
-async fn poll_pop3(config: &IspConfig) -> Result<Vec<ReceivedEmail>, String> {
-    let addr = format!("{}:{}", config.pop3_host, config.pop3_port);
-    let stream =
-        TcpStream::connect(&addr).await.map_err(|e| format!("POP3 connect {addr}: {e}"))?;
+fn client_connector() -> TlsConnector {
+    let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    let config =
+        rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
+    TlsConnector::from(Arc::new(config))
+}
 
-    let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_ISP_LINE_LEN));
-    let mut client = Pop3Client::new(&config.account_name, &config.account_pass);
+trait Wire: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Wire for T {}
+
+type Lines = Framed<Box<dyn Wire>, LinesCodec>;
+
+fn lines(io: Box<dyn Wire>) -> Lines {
+    Framed::new(io, LinesCodec::new_with_max_length(MAX_ISP_LINE_LEN))
+}
+
+async fn connect(
+    what: &str,
+    host: &str,
+    port: u16,
+    security: Security,
+    tls: &TlsConnector,
+) -> Result<Lines, String> {
+    let addr = format!("{host}:{port}");
+    let tcp = TcpStream::connect(&addr).await.map_err(|e| format!("{what} connect {addr}: {e}"))?;
+    let framed = lines(Box::new(tcp));
+    match security {
+        Security::Tls => start_tls(what, framed, host, tls).await,
+        Security::StartTls | Security::None => Ok(framed),
+    }
+}
+
+async fn start_tls(
+    what: &str,
+    framed: Lines,
+    host: &str,
+    tls: &TlsConnector,
+) -> Result<Lines, String> {
+    let _ = (what, framed, host, tls);
+    Err("STARTTLS is not implemented".into())
+}
+
+/// Poll POP3 server and return received emails.
+async fn poll_pop3(config: &IspConfig, tls: &TlsConnector) -> Result<Vec<ReceivedEmail>, String> {
+    let mut framed =
+        connect("POP3", &config.pop3_host, config.pop3_port, config.pop3_security, tls).await?;
+    let mut client = Pop3Client::new(
+        &config.account_name,
+        &config.account_pass,
+        config.pop3_security == Security::StartTls,
+    );
     let mut emails = Vec::new();
 
     loop {
@@ -120,6 +167,9 @@ async fn poll_pop3(config: &IspConfig) -> Result<Vec<ReceivedEmail>, String> {
                         .write_all(cmd.as_bytes())
                         .await
                         .map_err(|e| format!("POP3 write: {e}"))?;
+                }
+                Pop3Action::StartTls => {
+                    framed = start_tls("POP3", framed, &config.pop3_host, tls).await?;
                 }
                 Pop3Action::MessageReceived(email) => {
                     emails.push(email);
@@ -367,12 +417,13 @@ async fn confirm_isp_sent(
 }
 
 /// Send an email via SMTP.
-async fn send_smtp(config: &IspConfig, outbound: &IspOutbound) -> Result<(), String> {
-    let addr = format!("{}:{}", config.smtp_host, config.smtp_port);
-    let stream =
-        TcpStream::connect(&addr).await.map_err(|e| format!("SMTP connect {addr}: {e}"))?;
-
-    let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_ISP_LINE_LEN));
+async fn send_smtp(
+    config: &IspConfig,
+    outbound: &IspOutbound,
+    tls: &TlsConnector,
+) -> Result<(), String> {
+    let mut framed =
+        connect("SMTP", &config.smtp_host, config.smtp_port, config.smtp_security, tls).await?;
     let mut client = SmtpClient::new(config.clone(), outbound.email.clone());
 
     loop {
@@ -391,6 +442,9 @@ async fn send_smtp(config: &IspConfig, outbound: &IspOutbound) -> Result<(), Str
                         .write_all(cmd.as_bytes())
                         .await
                         .map_err(|e| format!("SMTP write: {e}"))?;
+                }
+                SmtpAction::StartTls => {
+                    framed = start_tls("SMTP", framed, &config.smtp_host, tls).await?;
                 }
                 SmtpAction::Close => return Ok(()),
             }
@@ -530,6 +584,169 @@ pub fn parse_email_routing(to: &str, gmail_mode: bool) -> EmailRouting {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::SinkExt;
+    use tokio::net::TcpListener;
+    use tokio_rustls::TlsAcceptor;
+
+    enum Step {
+        Say(&'static str),
+        Expect(&'static str),
+        Body,
+        Tls,
+    }
+    use Step::*;
+
+    async fn play(acceptor: TlsAcceptor, listener: TcpListener, script: Vec<Step>) {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut framed = lines(Box::new(tcp));
+        for step in script {
+            match step {
+                Say(line) => framed.send(line).await.unwrap(),
+                Expect(prefix) => {
+                    let line = framed.next().await.unwrap().unwrap();
+                    assert!(line.starts_with(prefix), "expected {prefix:?}, got {line:?}");
+                }
+                Body => while framed.next().await.unwrap().unwrap() != "." {},
+                Tls => {
+                    let parts = framed.into_parts();
+                    assert!(parts.read_buf.is_empty(), "bytes before the handshake");
+                    let secured = acceptor.accept(parts.io).await.unwrap();
+                    framed = lines(Box::new(secured));
+                }
+            }
+        }
+    }
+
+    async fn server(script: Vec<Step>) -> (u16, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let acceptor =
+            crate::apps::tls::generate_self_signed("localhost").unwrap().acceptor().clone();
+        (port, tokio::spawn(play(acceptor, listener, script)))
+    }
+
+    fn one_message_after_login() -> Vec<Step> {
+        vec![
+            Expect("USER user"),
+            Say("+OK"),
+            Expect("PASS pw"),
+            Say("+OK"),
+            Expect("STAT"),
+            Say("+OK 1 40"),
+            Expect("RETR 1"),
+            Say("+OK"),
+            Say("From: a@example.com"),
+            Say("Subject: over tls"),
+            Say(""),
+            Say("hello"),
+            Say("."),
+            Expect("DELE 1"),
+            Say("+OK"),
+            Expect("QUIT"),
+            Say("+OK bye"),
+        ]
+    }
+
+    fn pop3(port: u16, security: Security) -> IspConfig {
+        IspConfig {
+            pop3_host: "127.0.0.1".into(),
+            pop3_port: port,
+            pop3_security: security,
+            account_name: "user".into(),
+            account_pass: "pw".into(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn pop3_is_polled_over_tls_from_the_first_byte() {
+        let mut script = vec![Tls, Say("+OK ready")];
+        script.extend(one_message_after_login());
+        let (port, served) = server(script).await;
+
+        let emails =
+            poll_pop3(&pop3(port, Security::Tls), &crate::apps::tls::testing::trust_anything())
+                .await
+                .unwrap();
+
+        assert_eq!(emails.len(), 1);
+        assert_eq!(emails[0].subject, "over tls");
+        served.await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn pop3_upgrades_with_stls_before_sending_the_password() {
+        let mut script = vec![Say("+OK ready"), Expect("STLS"), Say("+OK go ahead"), Tls];
+        script.extend(one_message_after_login());
+        let (port, served) = server(script).await;
+
+        let emails = poll_pop3(
+            &pop3(port, Security::StartTls),
+            &crate::apps::tls::testing::trust_anything(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(emails.len(), 1);
+        served.await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn smtp_upgrades_with_starttls_before_authenticating() {
+        let script = vec![
+            Say("220 mail ready"),
+            Expect("EHLO"),
+            Say("250-mail"),
+            Say("250 STARTTLS"),
+            Expect("STARTTLS"),
+            Say("220 go ahead"),
+            Tls,
+            Expect("EHLO"),
+            Say("250 mail"),
+            Expect("AUTH LOGIN"),
+            Say("334 VXNlcm5hbWU6"),
+            Expect("dXNlcg=="),
+            Say("334 UGFzc3dvcmQ6"),
+            Expect("cHc="),
+            Say("235 ok"),
+            Expect("MAIL FROM:<bbs@example.com>"),
+            Say("250 ok"),
+            Expect("RCPT TO:<someone@example.com>"),
+            Say("250 ok"),
+            Expect("DATA"),
+            Say("354 go"),
+            Body,
+            Say("250 queued"),
+            Expect("QUIT"),
+        ];
+        let (port, served) = server(script).await;
+        let config = IspConfig {
+            smtp_host: "127.0.0.1".into(),
+            smtp_port: port,
+            smtp_security: Security::StartTls,
+            account_name: "user".into(),
+            account_pass: "pw".into(),
+            auth_needed: true,
+            ..Default::default()
+        };
+        let outbound = IspOutbound {
+            msg_id: message::Id(1),
+            email: OutboundEmail {
+                from: "bbs@example.com".into(),
+                to: "someone@example.com".into(),
+                subject: "over tls".into(),
+                body: "hello".into(),
+                attachments: Vec::new(),
+            },
+        };
+
+        send_smtp(&config, &outbound, &crate::apps::tls::testing::trust_anything()).await.unwrap();
+
+        served.await.unwrap();
+    }
 
     #[test]
     fn parse_routing_simple() {

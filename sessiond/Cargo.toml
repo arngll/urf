@@ -62,6 +62,7 @@ usession = { path = "../usession" }
 tracing = "0.1"
 unftp-core = "0.1"
 unicode-width = "0.2"
+webpki-roots = "1"
 winnow = "0.7"
 
 anyhow = "1"

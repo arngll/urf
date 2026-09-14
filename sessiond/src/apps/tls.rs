@@ -200,11 +200,7 @@ mod tests {
         });
 
         // Client: connect with a permissive verifier (self-signed).
-        let client_config = rustls::ClientConfig::builder()
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(NoVerify))
-            .with_no_client_auth();
-        let connector = tokio_rustls::TlsConnector::from(Arc::new(client_config));
+        let connector = testing::trust_anything();
         let domain = rustls_pki_types::ServerName::try_from("localhost").unwrap();
         let mut client_stream = connector.connect(domain, client_io).await.unwrap();
 
@@ -214,6 +210,22 @@ mod tests {
         assert_eq!(&buf[..n], b"world");
 
         server_task.await.unwrap();
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::sync::Arc;
+
+    use rustls_pki_types::CertificateDer;
+    use tokio_rustls::TlsConnector;
+
+    pub(crate) fn trust_anything() -> TlsConnector {
+        let config = rustls::ClientConfig::builder()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(NoVerify))
+            .with_no_client_auth();
+        TlsConnector::from(Arc::new(config))
     }
 
     /// Certificate verifier that accepts all certificates (testing only).
