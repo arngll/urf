@@ -7,12 +7,14 @@
 //! The SID is a bracketed string exchanged at the start of an FBB forwarding
 //! session. It identifies the software and advertises protocol capabilities.
 //!
-//! Format: `[Software-Version-Flags]`
+//! Format: `[Software-Version-Flags$]`
 //!
 //! Example: `[ubpq-2.0.0-FHB$]`
 //!
 //! The flags portion (after the last `-`) contains single-character capability
-//! indicators.
+//! indicators.  The `$` ends it, and is what tells a SID from any other
+//! bracketed line: LinBPQ writes it unconditionally (`MailDataDefs.c`
+//! `BBSSID`) and reads a line as a SID only when it is there.
 
 /// SID capability flags parsed from the SID string.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -23,8 +25,6 @@ pub struct SidFlags {
     pub hierarchical: bool,
     /// `B` — FBB blocked protocol (multi-proposal batches).
     pub fbb_blocked: bool,
-    /// `$` — indicates an MBL-like system.
-    pub mbl_compat: bool,
     /// `1` — B1 (LZH) compression supported.
     pub b1_lzh: bool,
     /// `2` — B2 (Winlink) protocol supported.
@@ -35,19 +35,15 @@ pub struct SidFlags {
 
 /// Parse a SID string like `[ubpq-5.0.0-FHB$]` or `[FBB-7.0.10-FHB$]`.
 ///
-/// Returns `None` if the brackets are missing or the string is empty.
+/// Returns `None` for anything that is not a SID: the brackets or the
+/// `$` that ends the flags missing.  `Some` is proof that the line a
+/// peer sent was its SID.
 pub fn parse_sid(s: &str) -> Option<SidFlags> {
     let s = s.trim();
-    if !s.starts_with('[') || !s.ends_with(']') {
-        return None;
-    }
-    let inner = &s[1..s.len() - 1];
-    if inner.is_empty() {
-        return Some(SidFlags::default());
-    }
+    let inner = s.strip_prefix('[')?.strip_suffix(']')?;
 
-    // The flags are after the last '-'.
-    let flags_str = inner.rsplit('-').next().unwrap_or("");
+    // The flags are after the last '-', and end with the '$'.
+    let flags_str = inner.rsplit('-').next().unwrap_or("").strip_suffix('$')?;
 
     let mut flags = SidFlags::default();
     for c in flags_str.chars() {
@@ -55,7 +51,6 @@ pub fn parse_sid(s: &str) -> Option<SidFlags> {
             'F' => flags.fbb_compressed = true,
             'H' => flags.hierarchical = true,
             'B' => flags.fbb_blocked = true,
-            '$' => flags.mbl_compat = true,
             '1' => flags.b1_lzh = true,
             '2' => flags.b2 = true,
             'D' => flags.didadit = true,
@@ -88,10 +83,7 @@ pub fn generate_sid(software: &str, version: &str, flags: &SidFlags) -> String {
     if flags.didadit {
         flag_str.push('D');
     }
-    if flags.mbl_compat {
-        flag_str.push('$');
-    }
-    format!("[{software}-{version}-{flag_str}]")
+    format!("[{software}-{version}-{flag_str}$]")
 }
 
 #[cfg(test)]
@@ -104,7 +96,6 @@ mod tests {
         assert!(flags.fbb_compressed);
         assert!(flags.hierarchical);
         assert!(flags.fbb_blocked);
-        assert!(flags.mbl_compat);
         assert!(!flags.b1_lzh);
         assert!(!flags.b2);
     }
@@ -115,7 +106,6 @@ mod tests {
         assert!(flags.fbb_compressed);
         assert!(flags.hierarchical);
         assert!(flags.fbb_blocked);
-        assert!(flags.mbl_compat);
     }
 
     #[test]
@@ -126,7 +116,6 @@ mod tests {
         assert!(flags.hierarchical);
         assert!(flags.fbb_blocked);
         assert!(flags.b2);
-        assert!(flags.mbl_compat);
         assert!(!flags.b1_lzh);
     }
 
@@ -138,7 +127,6 @@ mod tests {
         assert!(flags.hierarchical);
         assert!(flags.fbb_blocked);
         assert!(flags.b2);
-        assert!(flags.mbl_compat);
     }
 
     #[test]
@@ -148,7 +136,6 @@ mod tests {
         assert!(flags.hierarchical);
         assert!(flags.fbb_blocked);
         assert!(flags.b1_lzh);
-        assert!(flags.mbl_compat);
     }
 
     #[test]
@@ -160,9 +147,10 @@ mod tests {
     }
 
     #[test]
-    fn empty_brackets() {
-        let flags = parse_sid("[]").unwrap();
-        assert_eq!(flags, SidFlags::default());
+    fn a_bracketed_line_without_the_dollar_is_not_a_sid() {
+        assert!(parse_sid("[]").is_none());
+        assert!(parse_sid("[ubpq-0.1.0-FHB2D]").is_none());
+        assert_eq!(parse_sid("[$]").unwrap(), SidFlags::default());
     }
 
     #[test]
@@ -171,7 +159,6 @@ mod tests {
             fbb_compressed: true,
             hierarchical: true,
             fbb_blocked: true,
-            mbl_compat: true,
             b1_lzh: false,
             b2: false,
             didadit: false,
@@ -189,7 +176,6 @@ mod tests {
             fbb_compressed: true,
             hierarchical: true,
             fbb_blocked: true,
-            mbl_compat: true,
             b1_lzh: true,
             b2: true,
             didadit: true,
@@ -205,7 +191,7 @@ mod tests {
     fn generate_no_flags() {
         let flags = SidFlags::default();
         let sid = generate_sid("Bare", "0.1", &flags);
-        assert_eq!(sid, "[Bare-0.1-]");
+        assert_eq!(sid, "[Bare-0.1-$]");
     }
 
     #[test]
@@ -223,7 +209,6 @@ mod tests {
         assert!(flags.hierarchical);
         assert!(flags.fbb_blocked);
         assert!(flags.didadit);
-        assert!(flags.mbl_compat);
         assert!(!flags.b2);
     }
 
@@ -238,7 +223,7 @@ mod tests {
         };
         let sid = generate_sid("Test", "1.0", &flags);
         assert!(sid.contains('D'));
-        assert_eq!(sid, "[Test-1.0-FHBD]");
+        assert_eq!(sid, "[Test-1.0-FHBD$]");
     }
 
     #[test]
@@ -248,7 +233,6 @@ mod tests {
             hierarchical: true,
             fbb_blocked: true,
             didadit: true,
-            mbl_compat: true,
             ..Default::default()
         };
         let sid = generate_sid("UBPQ64", "0.1", &flags);

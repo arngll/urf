@@ -434,17 +434,14 @@ pub fn our_sid_line() -> String {
         fbb_compressed: true,
         hierarchical: true,
         fbb_blocked: true,
-        mbl_compat: true,
         ..Default::default()
     };
     sid::generate_sid("ubpq", env!("CARGO_PKG_VERSION"), &flags)
 }
 
-/// Check whether a line is a SID (starts with `[` and ends with `]`,
-/// containing a `$` character).
+/// Check whether a line is a SID.
 pub fn is_sid_line(line: &str) -> bool {
-    let trimmed = line.trim();
-    trimmed.starts_with('[') && trimmed.ends_with(']') && trimmed.contains('$')
+    crate::mail::fbb::sid::parse_sid(line).is_some()
 }
 
 // ── Winnow primitives over BbsToken stream ─────────────────────────
@@ -1022,6 +1019,16 @@ mod tests {
     async fn is_sid_line_accepts_minimal_sid() {
         // Minimal valid SID with brackets and dollar sign.
         assert!(is_sid_line("[$]"));
+    }
+
+    #[tokio::test]
+    async fn the_sid_a_forward_session_announces_is_one_we_recognize() {
+        let actions = crate::mail::session::AwaitingSid::new_outgoing(Vec::new()).on_connected();
+        let crate::mail::session::FwdAction::Send(bytes) = &actions[0] else {
+            panic!("the first thing a forward session does is announce itself: {actions:?}");
+        };
+        let sid = String::from_utf8_lossy(bytes);
+        assert!(is_sid_line(sid.trim()), "a peer would not know this for a SID: {sid:?}");
     }
 
     #[tokio::test]
