@@ -48,7 +48,7 @@ pub async fn handle_radio_session(
     // Spawn TTY with radio network handle.
     let network = io::RadioNetworkHandle::new(adapter.clone());
     let interactive = initial == session::mode::Next::Node;
-    let echo = Some(tty::EchoPolicy::Character);
+    let echo = interactive.then_some(tty::EchoPolicy::Character);
     let tty_config =
         tty::Config { echo, line_ending: tty::LineEnding::Cr, mode: tty::Mode::Cooked };
     let (tty_reader, tty_writer, feed_tx) = tty::spawn(tty_config, network);
