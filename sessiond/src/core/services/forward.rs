@@ -29,12 +29,9 @@ pub enum ForwardCommand {
         attachments: Vec<(String, String, Vec<u8>)>,
         reply: oneshot::Sender<Result<message::Id, String>>,
     },
-    /// Store a message this station composed, and route it onward.
-    PostLocal {
-        header: message::Header,
-        body: String,
-        reply: oneshot::Sender<Result<message::Id, String>>,
-    },
+    /// Look at every message the engine has not yet considered, and
+    /// route it.
+    RoutePending { reply: oneshot::Sender<usize> },
     /// Confirm successful delivery of a message to a remote.
     ConfirmSent { msg_id: message::Id, remote: station::Id },
     /// Run housekeeping immediately and return result stats.
@@ -65,25 +62,23 @@ impl ForwardHandle {
         Self { tx }
     }
 
-    /// Store a message composed at this station, and offer it to the
-    /// forward partners it is addressed for.
+    /// Ring the doorbell: something was put in the store, so look at
+    /// what has not been routed yet.  Answers with how many it
+    /// considered.
     ///
-    /// The only way to create a message here.  Creating one without
-    /// offering it is what left locally composed mail sitting in the
-    /// store while the forward timer found nothing to send (usrv-3gx),
-    /// so the two are one operation and the task that owns the engine
-    /// does both.
-    pub async fn post_local(
-        &self,
-        header: message::Header,
-        body: String,
-    ) -> Result<message::Id, ForwardError> {
+    /// Anything that writes a message rings this, and none of them has
+    /// to know how routing works or whether it succeeded.  Forgetting
+    /// to ring costs the delay until the next tick, never the message:
+    /// the task scans on its own timer too, and a message carries
+    /// whether it has been considered, so one stored while the daemon
+    /// was down or dying is picked up when it comes back (usrv-3gx).
+    pub async fn route_pending(&self) -> Result<usize, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
-            .send(ForwardCommand::PostLocal { header, body, reply: reply_tx })
+            .send(ForwardCommand::RoutePending { reply: reply_tx })
             .await
             .map_err(|_| ForwardError::Gone)?;
-        reply_rx.await.map_err(|_| ForwardError::Gone)?.map_err(ForwardError::Rejected)
+        reply_rx.await.map_err(|_| ForwardError::Gone)
     }
 
     /// Receive a forwarded message from a remote station.

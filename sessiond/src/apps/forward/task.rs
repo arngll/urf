@@ -114,6 +114,7 @@ async fn run_forward_task(
                 }
             }
             _ = tick.tick() => {
+                route_pending(&mut engine, &messages, &profiles, &wp);
                 if engine.remote_count() > 0 {
                     let ready = engine.timer_tick(60);
                     for remote in ready {
@@ -171,12 +172,8 @@ fn process_command(
             }
             let _ = reply.send(result);
         }
-        ForwardCommand::PostLocal { header, body, reply } => {
-            let result = messages.create_message(header, &body).map_err(|e| e.to_string());
-            if let Ok(msg_id) = &result {
-                route_new_message(engine, messages, profiles, wp, *msg_id);
-            }
-            let _ = reply.send(result);
+        ForwardCommand::RoutePending { reply } => {
+            let _ = reply.send(route_pending(engine, messages, profiles, wp));
         }
         ForwardCommand::ConfirmSent { msg_id, remote } => {
             if let Err(e) = messages.confirm_sent(msg_id, &remote) {
@@ -317,6 +314,33 @@ fn update_wp_from_message(wp: &wp::Handle, from: &str, to: &str, body: &[u8]) {
             log::warn!("WP update for {}: {e}", entry.callsign);
         }
     }
+}
+
+/// Route everything the engine has not yet considered.
+///
+/// The doorbell and the timer both end here, so a message reaches its
+/// partners whether the thing that stored it thought to ring or not.
+/// Returns how many were considered.
+fn route_pending(
+    engine: &mut ForwardEngine,
+    messages: &message_store::Handle,
+    profiles: &profile::Handle,
+    wp: &wp::Handle,
+) -> usize {
+    let pending = match messages.unrouted() {
+        Ok(ids) => ids,
+        Err(e) => {
+            log::error!("Forward: cannot read what is unrouted: {e}");
+            return 0;
+        }
+    };
+    for msg_id in &pending {
+        route_new_message(engine, messages, profiles, wp, *msg_id);
+    }
+    if !pending.is_empty() {
+        log::debug!("Forward: routed {} message(s)", pending.len());
+    }
+    pending.len()
 }
 
 /// Route a newly received message to forward partners.

@@ -145,6 +145,17 @@ pub trait Store: Send + Sync {
         remotes: Vec<station::Id>,
     ) -> Result<(), StoreError>;
 
+    /// Queue a message for each remote and mark it considered, in one
+    /// transaction.
+    fn enqueue_and_mark_routed(
+        &self,
+        msg_id: message::Id,
+        remotes: Vec<station::Id>,
+    ) -> Result<(), StoreError>;
+
+    /// Messages the forward engine has not yet considered, oldest first.
+    fn unrouted(&self) -> Result<Vec<message::Id>, StoreError>;
+
     /// Confirm successful delivery of a message to a remote.
     ///
     /// Deletes the queue entry.  If no queue entries remain for this message,
@@ -312,6 +323,18 @@ impl Store for Handle {
 
     fn pending_for_remote(&self, remote: &station::Id) -> Result<Vec<message::Id>, StoreError> {
         self.pending_for_remote(remote)
+    }
+
+    fn enqueue_and_mark_routed(
+        &self,
+        msg_id: message::Id,
+        remotes: Vec<station::Id>,
+    ) -> Result<(), StoreError> {
+        self.enqueue_and_mark_routed(msg_id, remotes)
+    }
+
+    fn unrouted(&self) -> Result<Vec<message::Id>, StoreError> {
+        self.unrouted()
     }
 
     fn record_delivery_attempt(

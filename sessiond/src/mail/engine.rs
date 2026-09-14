@@ -110,10 +110,10 @@ impl ForwardEngine {
     ) -> Result<(), StoreError> {
         let remote_ids =
             routing::route_message_with_profiles(msg, &self.partners, &self.local, wp, profiles);
-        if !remote_ids.is_empty() {
-            store.enqueue_for_remotes(msg.id, remote_ids)?;
-        }
-        Ok(())
+        // Queued and marked together, even where it is for nobody: a
+        // message considered and found local is as done as one queued,
+        // and either way the scan must not weigh it again.
+        store.enqueue_and_mark_routed(msg.id, remote_ids)
     }
 
     /// Build the transmit queue for a remote. Reads bodies from the store.

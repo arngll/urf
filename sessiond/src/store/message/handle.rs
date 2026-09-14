@@ -39,7 +39,94 @@ impl Handle {
     /// actor thread that owns the connection.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         let db = DbActor::open(path, MESSAGE_SCHEMA, "msg-store")?;
-        Ok(Self { db })
+        let handle = Self { db };
+        handle.add_routed_at()?;
+        Ok(handle)
+    }
+
+    /// Give a store written before routing was recorded the column for
+    /// it, with every message in it already considered.
+    ///
+    /// `CREATE TABLE IF NOT EXISTS` leaves an older table as it found
+    /// it, so the column has to be added on the way past.  Messages
+    /// that predate it were routed or not under the old rules and
+    /// cannot be reconsidered now -- their partners may have had them
+    /// already -- so they count as done.
+    fn add_routed_at(&self) -> Result<(), StoreError> {
+        self.db.call(|conn| {
+            let present: bool = conn
+                .prepare(
+                    "SELECT 1 FROM pragma_table_info('message_headers') WHERE name = 'routed_at'",
+                )
+                .and_then(|mut stmt| stmt.exists([]))
+                .map_err(|e| StoreError::Database(format!("routed_at check: {e}")))?;
+            if !present {
+                conn.execute_batch(
+                    "ALTER TABLE message_headers ADD COLUMN routed_at TEXT;\n\
+                     UPDATE message_headers SET routed_at = created WHERE routed_at IS NULL;",
+                )
+                .map_err(|e| StoreError::Database(format!("add routed_at: {e}")))?;
+            }
+            // After the column either way: a partial index naming it
+            // cannot be in the schema batch, which runs against a table
+            // that may predate it.
+            conn.execute_batch(
+                "CREATE INDEX IF NOT EXISTS message_headers_unrouted \
+                     ON message_headers (id) WHERE routed_at IS NULL;",
+            )
+            .map_err(|e| StoreError::Database(format!("unrouted index: {e}")))?;
+            Ok(())
+        })?
+    }
+
+    // -- Routing -------------------------------------------------------------
+
+    /// Messages the forward engine has not yet considered, oldest first.
+    pub fn unrouted(&self) -> Result<Vec<message::Id>, StoreError> {
+        self.db.call(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT id FROM message_headers WHERE routed_at IS NULL ORDER BY id")
+                .map_err(|e| StoreError::Database(format!("unrouted: {e}")))?;
+            let ids = stmt
+                .query_map([], |row| row.get::<_, i64>(0))
+                .map_err(|e| StoreError::Database(format!("unrouted: {e}")))?
+                .collect::<Result<Vec<i64>, _>>()
+                .map_err(|e| StoreError::Database(format!("unrouted: {e}")))?;
+            Ok(ids.into_iter().map(|id| message::Id(id as u32)).collect())
+        })?
+    }
+
+    /// Queue a message for each remote and record that it was
+    /// considered, in one transaction.
+    ///
+    /// The two together or neither: a message queued but not marked
+    /// would be queued again on the next scan, and one marked but not
+    /// queued would never be sent (usrv-3gx).
+    pub fn enqueue_and_mark_routed(
+        &self,
+        msg_id: message::Id,
+        remotes: Vec<station::Id>,
+    ) -> Result<(), StoreError> {
+        self.db.call(move |conn| {
+            let tx = conn
+                .unchecked_transaction()
+                .map_err(|e| StoreError::Database(format!("routing transaction: {e}")))?;
+            let now = now_iso8601();
+            for remote in &remotes {
+                tx.execute(
+                    "INSERT OR IGNORE INTO send_queue (remote_id, msg_id, created) \
+                     VALUES (?1, ?2, ?3)",
+                    params![remote.to_string(), msg_id.0 as i64, now],
+                )
+                .map_err(|e| StoreError::Database(format!("enqueue: {e}")))?;
+            }
+            tx.execute(
+                "UPDATE message_headers SET routed_at = ?1 WHERE id = ?2",
+                params![now, msg_id.0 as i64],
+            )
+            .map_err(|e| StoreError::Database(format!("mark routed: {e}")))?;
+            tx.commit().map_err(|e| StoreError::Database(format!("routing commit: {e}")))
+        })?
     }
 
     /// Run periodic maintenance (purge killed messages, expire old BIDs).

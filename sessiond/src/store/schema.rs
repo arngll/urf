@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS message_headers (
     read            INTEGER NOT NULL DEFAULT 0,
     killed          INTEGER NOT NULL DEFAULT 0,
     held            INTEGER NOT NULL DEFAULT 0,
-    delivered       INTEGER NOT NULL DEFAULT 0
+    delivered       INTEGER NOT NULL DEFAULT 0,
+    routed_at       TEXT
 );
 
 CREATE TABLE IF NOT EXISTS message_bodies (

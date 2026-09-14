@@ -321,7 +321,13 @@ impl Bbs {
             delivered: false,
         };
 
-        let id = self.forward.post_local(header, body.to_owned()).await?;
+        let id = self.messages.create_message(header, body)?;
+        // Ring the doorbell rather than route: what routing means is
+        // the forward task's business, and if this call never happens
+        // its own timer finds the message anyway (usrv-3gx).
+        if let Err(e) = self.forward.route_pending().await {
+            log::warn!("BBS: message {id} stored but the forward task did not answer: {e}");
+        }
         if held { Ok(SendResult::Held(id)) } else { Ok(SendResult::Saved(id)) }
     }
 
@@ -716,6 +722,46 @@ mod tests {
             vec![id],
             "the message this station composed is queued for W1AW"
         );
+    }
+
+    /// A message nobody rang the doorbell for is still routed, because
+    /// the store remembers that it has not been considered.
+    ///
+    /// This is what the doorbell buys over routing at the call site: a
+    /// producer that forgets, or a daemon that died between storing and
+    /// routing, costs the delay until the next scan rather than the
+    /// message.
+    #[tokio::test]
+    async fn a_message_stored_behind_the_forward_task_is_routed_on_the_next_scan() {
+        let (messages, profiles, wp) = test_stores();
+        let forward = tests_support::forward_for(&messages, &profiles, &wp);
+        let partner = crate::types::station::Id::try_from("W1AW").unwrap();
+
+        // Straight into the store, as any other producer might, with
+        // nothing told about it.
+        let id = seed_message(
+            &messages,
+            message::Type::Personal,
+            "N7LEM",
+            "W1AW",
+            "",
+            "Unannounced",
+            "body",
+        );
+        assert!(
+            messages.pending_for_remote(&partner).unwrap().is_empty(),
+            "nothing is queued while nobody has looked"
+        );
+
+        assert_eq!(forward.route_pending().await.unwrap(), 1, "one to consider");
+        assert_eq!(
+            messages.pending_for_remote(&partner).unwrap(),
+            vec![id],
+            "the scan found it and queued it"
+        );
+
+        // And it is not weighed twice.
+        assert_eq!(forward.route_pending().await.unwrap(), 0);
     }
 
     /// And one for nobody in particular is stored and queued nowhere.
