@@ -52,9 +52,7 @@ pub mod flags {
     pub const COMPRESSED: u8 = 0x20;
     /// Retransmit request (payload contains missing sequence numbers).
     pub const RETRANSMIT: u8 = 0x10;
-    /// The transfer arrived and was kept (payload is its CRC-32, little-endian).
     pub const ACK: u8 = 0x08;
-    /// The transfer was refused (payload is the reason, UTF-8).
     pub const NAK: u8 = 0x04;
 }
 

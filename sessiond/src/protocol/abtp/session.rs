@@ -144,7 +144,9 @@ pub enum Action {
     /// Deliver received payload data to the application.
     DeliverPayload(Vec<u8>),
     /// Transfer complete — provide the final CRC-32 for verification.
-    TransferComplete { crc32: u32 },
+    TransferComplete {
+        crc32: u32,
+    },
     /// An inbound transfer has been requested (INIT frame received).
     ///
     /// The caller should inspect the transfer metadata and call
@@ -153,9 +155,9 @@ pub enum Action {
     TransferRequested(Transfer),
     /// Session closed (possibly with an error message).
     Close(Option<String>),
-    /// The peer kept the transfer whose CRC-32 this is.
-    Acknowledged { crc32: u32 },
-    /// The peer refused the transfer, and says why.
+    Acknowledged {
+        crc32: u32,
+    },
     Refused(String),
 }
 
@@ -346,6 +348,20 @@ impl AbtpSession {
             return Ok(());
         }
 
+        if decoded.header.flags & flags::ACK != 0 {
+            let crc32 = <[u8; 4]>::try_from(decoded.payload.as_slice()).map_err(|_| {
+                Error::Malformed(format!("ACK holds {} bytes, not a CRC-32", decoded.payload.len()))
+            })?;
+            self.actions.push(Action::Acknowledged { crc32: u32::from_le_bytes(crc32) });
+            return Ok(());
+        }
+
+        if decoded.header.flags & flags::NAK != 0 {
+            let reason = String::from_utf8_lossy(&decoded.payload).into_owned();
+            self.actions.push(Action::Refused(reason));
+            return Ok(());
+        }
+
         // INIT frame in Ready state: decode transfer metadata and
         // notify the caller.  The caller decides whether to accept
         // (by calling `begin_receive`).
@@ -437,13 +453,34 @@ impl AbtpSession {
     }
 
     pub fn acknowledge(&mut self, crc32: u32) -> Result<(), Error> {
-        let _ = crc32;
-        self.expect(State::Ready)
+        self.expect(State::Ready)?;
+        self.answer(flags::ACK, crc32.to_le_bytes().to_vec());
+        Ok(())
     }
 
     pub fn refuse(&mut self, reason: &str) -> Result<(), Error> {
-        let _ = reason;
-        self.expect(State::Ready)
+        if self.state != State::Ready {
+            self.expect(State::Receiving)?;
+            self.received_frames.clear();
+            self.state = State::Ready;
+        }
+        self.answer(flags::NAK, reason.as_bytes().to_vec());
+        Ok(())
+    }
+
+    fn answer(&mut self, flag: u8, payload: Vec<u8>) {
+        let frame = Frame {
+            header: FrameHeader {
+                flags: flag,
+                version: PROTOCOL_VERSION,
+                direction: Direction::Pull,
+                transfer_type: self.transfer.transfer_type,
+                seq: 0,
+                retx_index: 0,
+            },
+            payload,
+        };
+        self.actions.push(Action::SendFrame(frame.encode(&self.session_key)));
     }
 
     /// Close the session.
@@ -1036,7 +1073,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_acknowledgement_names_the_crc_of_what_arrived() {
         let key = test_key();
         let mut sender = AbtpSession::new(key);
@@ -1060,7 +1096,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_refusal_names_its_reason() {
         let key = test_key();
         let mut sender = AbtpSession::new(key);
@@ -1081,7 +1116,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_receiver_may_refuse_mid_transfer_and_is_ready_again() {
         let key = test_key();
         let mut receiver = AbtpSession::new(key);
@@ -1092,7 +1126,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn acknowledging_while_receiving_is_an_error() {
         let mut receiver = AbtpSession::new(test_key());
         receiver.begin_receive(make_transfer()).unwrap();
@@ -1103,7 +1136,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_short_acknowledgement_is_malformed() {
         let key = test_key();
         let mut sender = AbtpSession::new(key);
