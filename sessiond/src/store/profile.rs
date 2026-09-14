@@ -710,4 +710,23 @@ mod tests {
         assert_eq!(loaded.bytes_forwarded_in, 1024);
         assert_eq!(loaded.bytes_forwarded_out, 2048);
     }
+
+    #[test]
+    #[ignore]
+    fn put_leaves_the_identity_columns_alone() {
+        let store = open_memory();
+        let mut profile = store.get_or_create("N7LEM", now()).unwrap();
+        let creds = SrpCredentials { salt: vec![1, 2, 3], verifier: vec![4, 5, 6] };
+        store.set_srp_credentials("N7LEM", &creds).unwrap();
+        store.set_ssh_keys("N7LEM", "ssh-ed25519 AAAA").unwrap();
+        store.set_auth_flags("N7LEM", AuthFlags::KEY_ONLY).unwrap();
+
+        profile.name = "Dan".to_string();
+        store.put(profile).unwrap();
+
+        assert_eq!(store.get("N7LEM").unwrap().unwrap().name, "Dan");
+        assert_eq!(store.get_srp_credentials("N7LEM").unwrap(), Some(creds));
+        assert_eq!(store.get_ssh_keys("N7LEM").unwrap().as_deref(), Some("ssh-ed25519 AAAA"));
+        assert_eq!(store.get_auth_flags("N7LEM").unwrap(), Some(AuthFlags::KEY_ONLY));
+    }
 }
