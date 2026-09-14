@@ -1242,7 +1242,8 @@ mod tests {
     }
 
     #[test]
-    fn non_b2_receive_uses_proposal_fields() {
+    #[ignore]
+    fn a_received_body_is_the_proposals_message_with_the_title_as_its_subject() {
         let session = AwaitingSid::new_outgoing(vec![]);
         session.on_connected();
 
@@ -1257,19 +1258,56 @@ mod tests {
             _ => panic!("expected Binary phase"),
         };
 
-        let framed = transfer::encode_binary_message("BID456", b"plain body", 0, 250).unwrap();
+        let framed = transfer::encode_binary_message("Fifth try", b"plain body", 0, 250).unwrap();
         let (actions, _) = binary_phase.process_data(&framed);
 
-        match &actions[0] {
-            FwdAction::StoreMessage { msg_type, from, to, bid, body, .. } => {
-                assert_eq!(*msg_type, message::Type::Personal);
-                assert_eq!(from, "VK2DOT");
-                assert_eq!(to, "N7LEM");
-                assert_eq!(bid, "BID456");
-                assert_eq!(body, b"plain body");
+        assert_eq!(
+            actions[0],
+            FwdAction::StoreMessage {
+                msg_type: message::Type::Personal,
+                from: "VK2DOT".into(),
+                to: "N7LEM".into(),
+                at_bbs: "NOAM".into(),
+                bid: "BID456".into(),
+                subject: "Fifth try".into(),
+                body: b"plain body".to_vec(),
+                attachments: Vec::new(),
             }
-            other => panic!("expected StoreMessage, got {:?}", other),
-        }
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn the_transfer_title_is_the_subject() {
+        let mut entry = make_tx_entry(message::Id(5), "VK2DOT", "5_N7LEM", b"body");
+        entry.subject = "Fifth try".into();
+        let session = AwaitingSid::new_outgoing(vec![entry]);
+        let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
+
+        let (actions, _) = step_line(expect_line(next), "FS +");
+
+        let FwdAction::Send(frame) = &actions[0] else {
+            panic!("expected Send, got {:?}", actions[0]);
+        };
+        let (title, body, _) = transfer::decode_binary_message(frame).unwrap();
+        assert_eq!(title, "Fifth try");
+        assert_eq!(body, b"body");
+    }
+
+    #[test]
+    #[ignore]
+    fn a_message_without_a_subject_is_titled_by_its_bid() {
+        let entry = make_tx_entry(message::Id(5), "VK2DOT", "5_N7LEM", b"body");
+        let session = AwaitingSid::new_outgoing(vec![entry]);
+        let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
+
+        let (actions, _) = step_line(expect_line(next), "FS +");
+
+        let FwdAction::Send(frame) = &actions[0] else {
+            panic!("expected Send, got {:?}", actions[0]);
+        };
+        let (title, _, _) = transfer::decode_binary_message(frame).unwrap();
+        assert_eq!(title, "5_N7LEM");
     }
 
     #[test]

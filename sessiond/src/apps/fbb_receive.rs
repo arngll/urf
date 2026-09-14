@@ -319,17 +319,24 @@ mod tests {
     use std::collections::VecDeque;
     use std::time::Duration;
 
+    use tokio::sync::mpsc;
+
+    use crate::core::services::forward::ForwardCommand;
+    use crate::types::message;
+
     struct ScriptedIo {
-        input: VecDeque<&'static str>,
+        input: VecDeque<String>,
+        raw: Vec<u8>,
         output: Vec<String>,
         stalls: bool,
         eofs: usize,
     }
 
     impl ScriptedIo {
-        fn new(input: &[&'static str]) -> Self {
+        fn new(input: &[&str]) -> Self {
             Self {
-                input: input.iter().copied().collect(),
+                input: input.iter().map(|line| (*line).to_owned()).collect(),
+                raw: Vec::new(),
                 output: Vec::new(),
                 stalls: false,
                 eofs: 0,
@@ -340,7 +347,7 @@ mod tests {
     impl FbbIo for ScriptedIo {
         async fn read_line(&mut self) -> Result<Option<String>, io::Error> {
             match self.input.pop_front() {
-                Some(line) => Ok(Some(line.to_owned())),
+                Some(line) => Ok(Some(line)),
                 None if self.stalls => std::future::pending().await,
                 None => {
                     self.eofs += 1;
@@ -354,8 +361,11 @@ mod tests {
             Ok(())
         }
 
-        async fn read_raw(&mut self, _buf: &mut [u8]) -> Result<usize, io::Error> {
-            Ok(0)
+        async fn read_raw(&mut self, buf: &mut [u8]) -> Result<usize, io::Error> {
+            let n = self.raw.len().min(buf.len());
+            buf[..n].copy_from_slice(&self.raw[..n]);
+            self.raw.drain(..n);
+            Ok(n)
         }
 
         fn drain_read_buffer(&mut self) -> Vec<u8> {
@@ -367,6 +377,40 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
         (dir, store)
+    }
+
+    /// A forward handle whose task records the one message it is given.
+    fn recording_forward() -> (ForwardHandle, tokio::task::JoinHandle<(String, String, Vec<u8>)>) {
+        let (tx, mut rx) = mpsc::channel(4);
+        let stored = tokio::spawn(async move {
+            match rx.recv().await {
+                Some(ForwardCommand::ReceiveMessage { subject, bid, body, reply, .. }) => {
+                    reply.send(Ok(message::Id(2))).unwrap();
+                    (subject, bid, body)
+                }
+                other => panic!("expected ReceiveMessage, got {other:?}"),
+            }
+        });
+        (ForwardHandle::new(tx), stored)
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_received_bodys_subject_is_its_transfer_title() {
+        let (_dir, store) = store();
+        let (forward, stored) = recording_forward();
+        let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F> 00", "FQ"]);
+        io.raw = transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap();
+
+        let outcome =
+            run_fbb_receive(&mut io, "test", "N7LEM", &store, Some(&forward)).await.unwrap();
+
+        assert_eq!(outcome, FbbOutcome::Quit);
+        assert_eq!(io.output, vec!["FF", "FS +", "FF"]);
+        assert_eq!(
+            stored.await.unwrap(),
+            ("Fifth try".to_owned(), "5_N7LEM".to_owned(), b"body".to_vec())
+        );
     }
 
     #[tokio::test]
