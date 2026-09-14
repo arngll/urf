@@ -35,14 +35,23 @@ Like FBB forwarding, ABTP has two entry paths:
   ABTP mode.
 - **Node command** — `ABTP` command from node mode.
 
+`Maker::abtp(state)` asks the forward task for the caller's partner
+block (`ForwardHandle::abtp_partner`); a caller no block names is
+disconnected.  A radio session that starts in `Next::Abtp` has its
+TTY raw from the first byte, so nothing cooks the caller's frames
+before the mode runs.
+
 `AbtpMode::run`:
 1. `io.set_raw(true)` — raw binary transport.
-2. SRP-6a key exchange (derive 32-byte session key).
-3. Create `AbtpSession::new(session_key)`.
-4. Loop: read raw bytes → COBS decode → `session.receive_frame()` →
-   process actions (deliver payloads to store, send frames via
-   `io.send_raw()`).
-5. On disconnect or close, `io.set_raw(false)`.
+2. Create `mail::abtp::Inbound` with the partner's key.
+3. Loop: read raw bytes → COBS decode → `inbound.on_frame()` →
+   perform the steps: send frames via `io.send_raw()`, and for each
+   complete message call `ForwardHandle::receive_message`, then
+   `inbound.stored(..)` with the outcome — a message stored or
+   already known is acknowledged, one the store cannot keep is
+   refused with the reason — and send what it answers.
+4. On disconnect, a frame under another key, or a protocol error,
+   `io.set_raw(false)` and end the session.
 
 ### Outbound: ABTP Forward Task
 

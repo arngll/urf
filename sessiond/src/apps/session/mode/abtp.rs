@@ -7,7 +7,7 @@
 //!
 //! Handles inbound ABTP connections.  An ABTP session uses raw binary
 //! transport with COBS framing and HMAC-SHA256 authenticated frames.
-//! The sans-IO [`AbtpSession`] state machine drives the protocol;
+//! The sans-IO [`Inbound`] sequencer drives the protocol;
 //! this module wires it to session IO and the message store.
 
 use std::future::Future;
@@ -15,24 +15,19 @@ use std::pin::Pin;
 
 use bytes::BytesMut;
 use tokio_util::codec::Decoder;
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 
-use crate::protocol::abtp::{
-    framing::{self, CobsFrameDecoder},
-    session::{AbtpSession, Action},
-};
+use crate::core::services::forward::ForwardError;
+use crate::mail::Rejection;
+use crate::mail::abtp::Inbound;
+use crate::mail::abtp::inbound::Step;
+use crate::protocol::abtp::framing::{self, CobsFrameDecoder};
 
 use super::{MailHandles, Mode, Next};
 use crate::apps::session::{Io, State};
 
-/// Inbound ABTP session mode.
-///
-/// Ephemeral — created fresh for each ABTP connection, never cached.
-/// Phase 1 uses a pre-shared key; SRP-6a key exchange will replace
-/// this in a later phase.
 pub(super) struct AbtpMode {
     mail: MailHandles,
-    /// 32-byte session key for HMAC frame authentication.
     session_key: [u8; 32],
 }
 
@@ -41,84 +36,98 @@ impl AbtpMode {
         Self { mail, session_key }
     }
 
-    /// Inner run loop — separated so `run` can bracket with raw mode.
-    async fn run_inner<I: Io>(&mut self, io: &mut I, _state: &mut State) -> Option<Next> {
-        let _ = &self.mail;
-        let mut session = AbtpSession::new(self.session_key);
+    async fn run_inner<I: Io>(&mut self, io: &mut I, state: &mut State) -> Option<Next> {
+        let remote = state.id.clone();
+        let mut inbound = Inbound::new(self.session_key);
         let mut decoder = CobsFrameDecoder;
         let mut buf = BytesMut::with_capacity(4096);
-        let mut read_buf = [0u8; 1024];
-        let mut payload_acc: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 4096];
 
         loop {
-            // Read bytes from transport.
-            match io.read_raw_bytes(&mut read_buf).await {
-                Ok(0) => break, // EOF
-                Ok(n) => buf.extend_from_slice(&read_buf[..n]),
-                Err(_) => break,
-            }
+            let n = match io.read_raw_bytes(&mut chunk).await {
+                Ok(0) | Err(_) => return None,
+                Ok(n) => n,
+            };
+            buf.extend_from_slice(&chunk[..n]);
 
-            // Extract and process all complete COBS frames.
             loop {
-                match decoder.decode(&mut buf) {
-                    Ok(Some(frame_data)) => {
-                        if let Err(e) = session.receive_frame(&frame_data) {
-                            warn!("ABTP frame error: {e}");
-                            continue;
-                        }
-
-                        for action in session.drain_actions() {
-                            match action {
-                                Action::SendFrame(data) => {
-                                    let encoded = framing::encode(&data);
-                                    if io.send_raw(&encoded).await.is_err() {
-                                        return None;
-                                    }
-                                }
-                                Action::TransferRequested(transfer) => {
-                                    info!(
-                                        "ABTP transfer requested: type={:?}, size={}",
-                                        transfer.transfer_type, transfer.total_size
-                                    );
-                                    payload_acc.clear();
-                                    if let Err(e) = session.begin_receive(transfer) {
-                                        warn!("ABTP: {e}");
-                                        return None;
-                                    }
-                                }
-                                Action::DeliverPayload(data) => {
-                                    debug!("ABTP payload chunk: {} bytes", data.len());
-                                    payload_acc.extend_from_slice(&data);
-                                }
-                                Action::TransferComplete { crc32 } => {
-                                    info!(
-                                        "ABTP transfer complete: {} bytes, CRC32={crc32:#010x}",
-                                        payload_acc.len()
-                                    );
-                                    // Phase 1: log the completed transfer.
-                                    // Future: deliver to ForwardHandle / message store.
-                                    payload_acc.clear();
-                                }
-                                Action::Close(reason) => {
-                                    if let Some(ref r) = reason {
-                                        info!("ABTP session closed: {r}");
-                                    }
+                let frame = match decoder.decode(&mut buf) {
+                    Ok(Some(frame)) => frame,
+                    Ok(None) => break,
+                    Err(e) => {
+                        warn!("ABTP {remote}: {e}");
+                        return None;
+                    }
+                };
+                let steps = match inbound.on_frame(&frame) {
+                    Ok(steps) => steps,
+                    Err(e) => {
+                        warn!("ABTP {remote}: {e}");
+                        return None;
+                    }
+                };
+                for step in steps {
+                    let frames = match step {
+                        Step::Send(frame) => vec![frame],
+                        Step::Store { envelope, body } => {
+                            let outcome = self.store(&remote, &envelope, body).await;
+                            match inbound.stored(outcome) {
+                                Ok(frames) => frames,
+                                Err(e) => {
+                                    warn!("ABTP {remote}: {e}");
                                     return None;
                                 }
-                                Action::Acknowledged { .. } | Action::Refused(_) => {}
                             }
                         }
-                    }
-                    Ok(None) => break, // Need more data
-                    Err(e) => {
-                        warn!("COBS decode error: {e}");
-                        return None;
+                    };
+                    for frame in frames {
+                        if io.send_raw(&framing::encode(&frame)).await.is_err() {
+                            return None;
+                        }
                     }
                 }
             }
         }
+    }
 
-        None // Disconnect on EOF
+    async fn store(
+        &self,
+        remote: &crate::types::station::Id,
+        envelope: &crate::mail::abtp::Envelope,
+        body: Vec<u8>,
+    ) -> Result<(), String> {
+        let bid = envelope.bid.clone();
+        match self
+            .mail
+            .forward
+            .receive_message(
+                envelope.msg_type,
+                envelope.from.clone(),
+                envelope.to.clone(),
+                envelope.at.clone(),
+                envelope.bid.clone(),
+                envelope.subject.clone(),
+                body,
+                Vec::new(),
+            )
+            .await
+        {
+            Ok(msg_id) => {
+                info!(
+                    "ABTP {remote}: stored message #{msg_id} from {} to {} (bid={bid})",
+                    envelope.from, envelope.to
+                );
+                Ok(())
+            }
+            Err(ForwardError::Rejected(Rejection::DuplicateBid(_))) => {
+                info!("ABTP {remote}: already have bid={bid}");
+                Ok(())
+            }
+            Err(e) => {
+                warn!("ABTP {remote}: store rejected bid={bid}: {e}");
+                Err(e.to_string())
+            }
+        }
     }
 }
 
@@ -250,7 +259,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_message_that_arrives_is_stored_and_acknowledged() {
         let (forward, stored) = recording_forward(Ok(message::Id(9)));
         let (mut outbound, wire) = wire_of(entry("1_N7LEM", b"hello world"));
@@ -278,7 +286,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_message_the_store_already_knows_is_acknowledged_too() {
         let (forward, _stored) = recording_forward(Err(Rejection::DuplicateBid("1_N7LEM".into())));
         let (_, wire) = wire_of(entry("1_N7LEM", b"hello world"));
@@ -289,7 +296,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_message_the_store_cannot_keep_is_refused_with_the_reason() {
         let (forward, _stored) = recording_forward(Err(Rejection::Store("disk full".into())));
         let (_, wire) = wire_of(entry("1_N7LEM", b"hello world"));
@@ -302,7 +308,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_frame_under_another_key_ends_the_session() {
         let (forward, stored) = recording_forward(Ok(message::Id(9)));
         let mut stranger = AbtpSession::new([0x99; 32]);

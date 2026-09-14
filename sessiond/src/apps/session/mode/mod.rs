@@ -937,7 +937,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn abtp_from_a_caller_with_no_partner_block_ends_the_session() {
         use crate::core::services::forward::{ForwardCommand, ForwardHandle};
         let (ts, _cancel) = spawn_station();
