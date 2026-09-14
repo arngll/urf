@@ -173,6 +173,9 @@ fn process_command(
             }
             let _ = reply.send(result);
         }
+        ForwardCommand::Dispositions { proposals, reply } => {
+            let _ = reply.send(engine.dispositions(&proposals, messages));
+        }
         ForwardCommand::RoutePending { reply } => {
             let _ = reply.send(route_pending(engine, messages, profiles, wp));
         }

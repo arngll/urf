@@ -12,7 +12,7 @@
 
 use jiff::Timestamp;
 
-use crate::mail::fbb::proposal::{Proposal, ProposalFormat};
+use crate::mail::fbb::proposal::{Disposition, Proposal, ProposalFormat};
 use crate::mail::filters::{self, FilterConfig, FilterResult};
 use crate::mail::housekeeping::{self, HousekeepingConfig, HousekeepingResult};
 use crate::mail::routing;
@@ -167,6 +167,17 @@ impl ForwardEngine {
         }
 
         Ok(queue)
+    }
+
+    /// Decide a partner's proposals: a BID the store knows is declined,
+    /// everything else accepted.
+    pub fn dispositions(
+        &self,
+        proposals: &[Proposal],
+        store: &dyn message_store::Store,
+    ) -> Vec<Disposition> {
+        let _ = (proposals, store);
+        todo!()
     }
 
     /// Receive a message from a forward partner. Creates it in the store.
@@ -643,6 +654,42 @@ mod tests {
         assert_eq!(hdr.to, "N7LEM");
         assert_eq!(hdr.bid, "BID123");
         assert!(store.has_bid("BID123").unwrap());
+    }
+
+    #[test]
+    #[ignore]
+    fn a_known_bid_is_declined_and_the_rest_accepted() {
+        let dir = TempDir::new().unwrap();
+        let engine = ForwardEngine::new(vec![], "TEST".into());
+        let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
+        engine
+            .receive_message(
+                message::Type::Bulletin,
+                "VK2DOT",
+                "WX",
+                "WW",
+                "KNOWN",
+                "Weather",
+                b"data",
+                &[],
+                &store,
+            )
+            .unwrap();
+        let proposal = |bid: &str| Proposal {
+            format: ProposalFormat::Binary,
+            msg_type: message::Type::Bulletin,
+            from: "VK2DOT".into(),
+            to: "WX".into(),
+            at_bbs: "WW".into(),
+            bid: bid.into(),
+            size: 4,
+            compressed_size: 0,
+        };
+
+        let decided =
+            engine.dispositions(&[proposal("KNOWN"), proposal("NEW"), proposal("")], &store);
+
+        assert_eq!(decided, vec![Disposition::Reject, Disposition::Accept, Disposition::Accept]);
     }
 
     #[test]

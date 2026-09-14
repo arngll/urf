@@ -405,55 +405,125 @@ mod tests {
         assert_eq!(read_line(&mut io, &mut buf).await.unwrap(), Some("FQ".into()));
     }
 
-    /// A forward handle whose task records the one message it is given.
-    fn recording_forward() -> (ForwardHandle, tokio::task::JoinHandle<(String, String, Vec<u8>)>) {
+    type Stored = (String, String, Vec<u8>);
+
+    /// A forward handle whose task answers every proposal batch with
+    /// `dispositions` and records (subject, bid, body) of the messages
+    /// it is given, until the handle is dropped.
+    fn recording_forward(
+        dispositions: Vec<Disposition>,
+    ) -> (ForwardHandle, tokio::task::JoinHandle<Vec<Stored>>) {
         let (tx, mut rx) = mpsc::channel(4);
         let stored = tokio::spawn(async move {
-            match rx.recv().await {
-                Some(ForwardCommand::ReceiveMessage { subject, bid, body, reply, .. }) => {
-                    reply.send(Ok(message::Id(2))).unwrap();
-                    (subject, bid, body)
+            let mut got = Vec::new();
+            while let Some(cmd) = rx.recv().await {
+                match cmd {
+                    ForwardCommand::Dispositions { reply, .. } => {
+                        let _ = reply.send(dispositions.clone());
+                    }
+                    ForwardCommand::ReceiveMessage { subject, bid, body, reply, .. } => {
+                        let _ = reply.send(Ok(message::Id(2)));
+                        got.push((subject, bid, body));
+                    }
+                    other => panic!("unexpected {other:?}"),
                 }
-                other => panic!("expected ReceiveMessage, got {other:?}"),
             }
+            got
         });
         (ForwardHandle::new(tx), stored)
     }
 
     #[tokio::test]
-    async fn a_received_bodys_subject_is_its_transfer_title() {
+    #[ignore]
+    async fn a_known_bid_is_declined_and_no_body_is_expected_for_it() {
         let (_dir, store) = store();
-        let (forward, stored) = recording_forward();
+        let (forward, stored) = recording_forward(vec![Disposition::Reject, Disposition::Accept]);
+        let mut io = ScriptedIo::new(&[
+            "FB P N7LEM VK2DOT VK2DOT KNOWN 3",
+            "FB P N7LEM VK2DOT VK2DOT NEW 3",
+            "F>",
+        ]);
+        io.chunk(transfer::encode_binary_message("Two", b"two", 0, 256).unwrap());
+        io.chunk(b"FQ\r".to_vec());
+
+        let outcome =
+            run_fbb_receive(&mut io, "test", "N7LEM", &store, Some(&forward)).await.unwrap();
+        drop(forward);
+
+        assert_eq!(outcome, FbbOutcome::Quit);
+        assert_eq!(io.output, vec!["FF", "FS -+", "FF"]);
+        assert_eq!(
+            stored.await.unwrap(),
+            vec![("Two".to_owned(), "NEW".to_owned(), b"two".to_vec())]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_wrong_proposal_checksum_is_refused() {
+        let (_dir, store) = store();
+        let (forward, _stored) = recording_forward(vec![Disposition::Accept]);
         let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F> 00"]);
+
+        let err =
+            run_fbb_receive(&mut io, "test", "N7LEM", &store, Some(&forward)).await.unwrap_err();
+
+        assert_eq!(err.to_string(), "proposal checksum mismatch: lines sum to A7, trailer 00");
+        assert_eq!(io.output, vec!["FF", "*** Proposal Checksum Error"]);
+    }
+
+    #[tokio::test]
+    async fn the_partners_checksum_trailer_is_checked() {
+        let (_dir, store) = store();
+        let (forward, stored) = recording_forward(vec![Disposition::Accept]);
+        let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F> 59"]);
         io.chunk(transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap());
         io.chunk(b"FQ\r".to_vec());
 
         let outcome =
             run_fbb_receive(&mut io, "test", "N7LEM", &store, Some(&forward)).await.unwrap();
+        drop(forward);
+
+        assert_eq!(outcome, FbbOutcome::Quit);
+        assert_eq!(stored.await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_received_bodys_subject_is_its_transfer_title() {
+        let (_dir, store) = store();
+        let (forward, stored) = recording_forward(vec![Disposition::Accept]);
+        let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F>"]);
+        io.chunk(transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap());
+        io.chunk(b"FQ\r".to_vec());
+
+        let outcome =
+            run_fbb_receive(&mut io, "test", "N7LEM", &store, Some(&forward)).await.unwrap();
+        drop(forward);
 
         assert_eq!(outcome, FbbOutcome::Quit);
         assert_eq!(io.output, vec!["FF", "FS +", "FF"]);
         assert_eq!(
             stored.await.unwrap(),
-            ("Fifth try".to_owned(), "5_N7LEM".to_owned(), b"body".to_vec())
+            vec![("Fifth try".to_owned(), "5_N7LEM".to_owned(), b"body".to_vec())]
         );
     }
 
     #[tokio::test]
     async fn the_partners_ff_in_the_same_chunk_as_the_last_body_is_heard() {
         let (_dir, store) = store();
-        let (forward, stored) = recording_forward();
-        let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F> 00"]);
+        let (forward, stored) = recording_forward(vec![Disposition::Accept]);
+        let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F>"]);
         let mut chunk = transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap();
         chunk.extend_from_slice(b"FF\r");
         io.chunk(chunk);
 
         let outcome =
             run_fbb_receive(&mut io, "test", "N7LEM", &store, Some(&forward)).await.unwrap();
+        drop(forward);
 
         assert_eq!(outcome, FbbOutcome::Done);
         assert_eq!(io.output, vec!["FF", "FS +", "FF", "FQ"]);
-        assert_eq!(stored.await.unwrap().0, "Fifth try");
+        assert_eq!(stored.await.unwrap()[0].0, "Fifth try");
     }
 
     #[tokio::test]

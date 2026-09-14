@@ -9,6 +9,7 @@
 
 use tokio::sync::{mpsc, oneshot};
 
+use crate::mail::fbb::proposal::{Disposition, Proposal};
 use crate::types::{config::ForwardRemoteConfig, message, station};
 
 /// Channel capacity for forward commands.
@@ -29,6 +30,8 @@ pub enum ForwardCommand {
         attachments: Vec<(String, String, Vec<u8>)>,
         reply: oneshot::Sender<Result<message::Id, String>>,
     },
+    /// Decide which of a partner's proposals to accept.
+    Dispositions { proposals: Vec<Proposal>, reply: oneshot::Sender<Vec<Disposition>> },
     /// Look at every message the engine has not yet considered, and
     /// route it.
     RoutePending { reply: oneshot::Sender<usize> },
@@ -110,6 +113,20 @@ impl ForwardHandle {
             .await
             .map_err(|_| ForwardError::Gone)?;
         reply_rx.await.map_err(|_| ForwardError::Gone)?.map_err(ForwardError::Rejected)
+    }
+
+    /// Decide which of a partner's proposals to accept: a known BID
+    /// is declined.
+    pub async fn dispositions(
+        &self,
+        proposals: Vec<Proposal>,
+    ) -> Result<Vec<Disposition>, ForwardError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(ForwardCommand::Dispositions { proposals, reply: reply_tx })
+            .await
+            .map_err(|_| ForwardError::Gone)?;
+        reply_rx.await.map_err(|_| ForwardError::Gone)
     }
 
     /// Confirm successful delivery of a message to a remote.

@@ -131,6 +131,27 @@ pub struct ReceivingProposals {
     sent: Vec<message::Id>,
 }
 
+/// Phase 2c: the partner's proposals are in and the shell decides
+/// which to take.
+#[derive(Debug)]
+pub struct Deciding {
+    ctx: SessionCtx,
+    proposals: Vec<Proposal>,
+}
+
+impl Deciding {
+    /// What the partner proposed, in order.
+    pub fn proposals(&self) -> &[Proposal] {
+        &self.proposals
+    }
+
+    /// Answer with the `FS` line and expect bodies for what was accepted.
+    pub fn decide(self, dispositions: Vec<Disposition>) -> (Vec<FwdAction>, Transition) {
+        let _ = (self.ctx, dispositions);
+        todo!()
+    }
+}
+
 /// Phase 3a: sending message bodies via DIDADIT block transfer.
 ///
 /// FBB binary bodies are encoded inline during the FS handling and never
@@ -191,6 +212,8 @@ pub enum Transition {
     Line(LinePhase),
     /// Transition to a binary-input phase.
     Binary(Box<BinaryPhase>),
+    /// The shell must decide the partner's proposals before more input.
+    Decide(Deciding),
     /// Session complete — no further input expected.
     Done(End),
 }
@@ -861,6 +884,13 @@ mod tests {
     }
 
     /// Assert that a transition is a `LinePhase` and return it.
+    fn expect_decide(transition: Transition) -> Deciding {
+        match transition {
+            Transition::Decide(d) => d,
+            other => panic!("expected Decide, got {other:?}"),
+        }
+    }
+
     fn expect_line(transition: Transition) -> LinePhase {
         match transition {
             Transition::Line(lp) => lp,
@@ -1317,6 +1347,82 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn the_partners_proposals_are_decided_by_the_shell() {
+        let session = AwaitingSid::new_outgoing(vec![]);
+        let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
+        let (_, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BID1 3 0");
+        let (_, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BID2 3 0");
+        let (actions, next) = step_line(expect_line(next), "F>");
+        assert!(actions.is_empty());
+        let deciding = expect_decide(next);
+        assert_eq!(
+            deciding.proposals().iter().map(|p| p.bid.as_str()).collect::<Vec<_>>(),
+            ["BID1", "BID2"]
+        );
+
+        let (actions, next) = deciding.decide(vec![Disposition::Reject, Disposition::Accept]);
+
+        assert_eq!(actions, vec![FwdAction::Send(b"FS -+\r".to_vec())]);
+        let Transition::Binary(receiving) = next else { panic!("expected Binary, got {next:?}") };
+        let mut buf = transfer::encode_binary_message("Two", b"two", 0, 256).unwrap();
+        let (actions, next) = receiving.process_data(&mut buf);
+        assert_eq!(actions, vec![stored("BID2", "Two", b"two"), FwdAction::Send(b"FF\r".to_vec())]);
+        assert!(matches!(next, Transition::Line(LinePhase::ReceivingProposals(_))));
+    }
+
+    #[test]
+    #[ignore]
+    fn rejecting_every_proposal_hands_the_turn_back() {
+        let session = AwaitingSid::new_outgoing(vec![]);
+        let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
+        let (_, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BID1 3 0");
+        let (_, next) = step_line(expect_line(next), "F>");
+
+        let (actions, next) = expect_decide(next).decide(vec![Disposition::Reject]);
+
+        assert_eq!(
+            actions,
+            vec![FwdAction::Send(b"FS -\r".to_vec()), FwdAction::Send(b"FF\r".to_vec())]
+        );
+        assert!(matches!(next, Transition::Line(LinePhase::ReceivingProposals(_))));
+    }
+
+    #[test]
+    #[ignore]
+    fn the_partners_checksum_trailer_is_checked() {
+        let session = AwaitingSid::new_outgoing(vec![]);
+        let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
+        let (_, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BID456 4 0");
+
+        let (actions, next) = step_line(expect_line(next), "F> 21");
+
+        assert!(actions.is_empty());
+        expect_decide(next);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_wrong_proposal_checksum_ends_the_session() {
+        let session = AwaitingSid::new_outgoing(vec![]);
+        let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
+        let (_, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BID456 4 0");
+
+        let (actions, next) = step_line(expect_line(next), "F> 00");
+
+        assert_eq!(
+            actions,
+            vec![
+                FwdAction::Send(b"*** Proposal Checksum Error\r".to_vec()),
+                FwdAction::Error(
+                    "proposal checksum mismatch: lines sum to DF, trailer 00".to_owned()
+                ),
+            ]
+        );
+        expect_done(next, End::Disconnect);
+    }
+
+    #[test]
     fn bytes_after_the_last_body_are_left_for_the_line_phase() {
         let receiving = receiving_one("BID456");
         let mut buf = transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap();
@@ -1653,7 +1759,9 @@ mod tests {
 
                 match outcome {
                     Transition::Binary(bp) => phase_slot = Some(*bp),
-                    Transition::Line(_) => panic!("a DIDADIT sender says FQ itself"),
+                    Transition::Line(_) | Transition::Decide(_) => {
+                        panic!("a DIDADIT sender says FQ itself")
+                    }
                     Transition::Done(end) => {
                         ended = Some(end);
                         break;
@@ -1779,7 +1887,7 @@ mod tests {
                         }
                         match outcome {
                             Transition::Binary(bp) => phase_slot = Some(*bp),
-                            Transition::Done(_) | Transition::Line(_) => {
+                            Transition::Done(_) | Transition::Line(_) | Transition::Decide(_) => {
                                 done = true;
                                 break;
                             }
@@ -1836,7 +1944,9 @@ mod tests {
         let (fwd, outcome) = binary_phase.process_data(&mut handshake_bytes.to_vec());
         let binary_phase = match outcome {
             Transition::Binary(bp) => *bp,
-            Transition::Done(_) | Transition::Line(_) => panic!("should continue"),
+            Transition::Done(_) | Transition::Line(_) | Transition::Decide(_) => {
+                panic!("should continue")
+            }
         };
         let rx_bytes = collect_sends(&fwd);
         sender.receive_bytes(&rx_bytes);
@@ -1912,7 +2022,7 @@ mod tests {
             let reply_bytes = collect_sends(&fwd);
             match outcome {
                 Transition::Binary(bp) => rx_slot = Some(*bp),
-                Transition::Done(_) | Transition::Line(_) => {}
+                Transition::Done(_) | Transition::Line(_) | Transition::Decide(_) => {}
             }
 
             if !reply_bytes.is_empty() {
@@ -1929,7 +2039,7 @@ mod tests {
                 pending_for_rx = collect_sends(&fwd2);
                 match outcome2 {
                     Transition::Binary(bp) => tx_slot = Some(*bp),
-                    Transition::Done(_) | Transition::Line(_) => {}
+                    Transition::Done(_) | Transition::Line(_) | Transition::Decide(_) => {}
                 }
             }
         }

@@ -139,7 +139,7 @@ async fn run_phases(
         }
 
         loop {
-            let (actions, next) = match phase {
+            let (mut actions, mut next) = match phase {
                 Phase::Line(lp) => match take_line(&mut buf) {
                     Some(line) => lp.process_line(&line),
                     None => {
@@ -155,11 +155,20 @@ async fn run_phases(
                     bp.process_data(&mut buf)
                 }
             };
-            dispatch_fwd_actions(fwd, &actions, remote, l4).await?;
-            phase = match next {
-                Transition::Line(lp) => Phase::Line(lp),
-                Transition::Binary(bp) => Phase::Binary(*bp),
-                Transition::Done(end) => return Ok(end),
+            phase = loop {
+                dispatch_fwd_actions(fwd, &actions, remote, l4).await?;
+                match next {
+                    Transition::Line(lp) => break Phase::Line(lp),
+                    Transition::Binary(bp) => break Phase::Binary(*bp),
+                    Transition::Decide(deciding) => {
+                        let dispositions = fwd
+                            .dispositions(deciding.proposals().to_vec())
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        (actions, next) = deciding.decide(dispositions);
+                    }
+                    Transition::Done(end) => return Ok(end),
+                }
             };
         }
     }
@@ -383,22 +392,30 @@ mod tests {
     use tokio::sync::mpsc;
 
     use crate::core::services::forward::ForwardCommand;
+    use crate::mail::fbb::proposal::Disposition;
     use crate::mail::fbb::transfer;
     use crate::protocol::transport::{Close, pair};
     use crate::types::message;
 
-    /// A forward handle whose task records the BID of the one message
-    /// it is given.
-    fn recording_forward() -> (ForwardHandle, tokio::task::JoinHandle<String>) {
+    /// A forward handle whose task accepts every proposal and records
+    /// the BIDs of the messages it is given, until the handle is dropped.
+    fn recording_forward() -> (ForwardHandle, tokio::task::JoinHandle<Vec<String>>) {
         let (tx, mut rx) = mpsc::channel(4);
         let stored = tokio::spawn(async move {
-            match rx.recv().await {
-                Some(ForwardCommand::ReceiveMessage { bid, reply, .. }) => {
-                    reply.send(Ok(message::Id(2))).unwrap();
-                    bid
+            let mut bids = Vec::new();
+            while let Some(cmd) = rx.recv().await {
+                match cmd {
+                    ForwardCommand::Dispositions { proposals, reply } => {
+                        let _ = reply.send(vec![Disposition::Accept; proposals.len()]);
+                    }
+                    ForwardCommand::ReceiveMessage { bid, reply, .. } => {
+                        let _ = reply.send(Ok(message::Id(2)));
+                        bids.push(bid);
+                    }
+                    other => panic!("unexpected {other:?}"),
                 }
-                other => panic!("expected ReceiveMessage, got {other:?}"),
             }
+            bids
         });
         (ForwardHandle::new(tx), stored)
     }
@@ -447,10 +464,11 @@ mod tests {
                 .expect("the session must not wait for a line it already has")
                 .unwrap();
         hang_up(&ours, end).await;
+        drop(fwd);
 
         assert_eq!(end, End::PartnerDisconnects);
         assert_eq!(partner.await.unwrap(), b"FF\rFQ\r");
-        assert_eq!(stored.await.unwrap(), "BID456");
+        assert_eq!(stored.await.unwrap(), ["BID456"]);
     }
 
     #[tokio::test(start_paused = true)]

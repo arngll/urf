@@ -133,7 +133,7 @@ impl Disposition {
 }
 
 /// Errors that can occur while parsing a proposal line.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum ProposalError {
     /// The format prefix is not `FA` or `FB`.
     InvalidFormat(String),
@@ -141,6 +141,10 @@ pub enum ProposalError {
     MissingField(String),
     /// The message type character is not `P`, `B`, or `T`.
     InvalidType(char),
+    /// The `F>` trailer does not cancel the sum of the proposal lines.
+    ChecksumMismatch { sum: u8, trailer: u8 },
+    /// The `F>` trailer is not a hex byte.
+    BadChecksum(String),
 }
 
 impl std::fmt::Display for ProposalError {
@@ -149,7 +153,40 @@ impl std::fmt::Display for ProposalError {
             ProposalError::InvalidFormat(s) => write!(f, "invalid proposal format: {s}"),
             ProposalError::MissingField(s) => write!(f, "missing field: {s}"),
             ProposalError::InvalidType(c) => write!(f, "invalid message type: {c}"),
+            ProposalError::ChecksumMismatch { sum, trailer } => {
+                write!(
+                    f,
+                    "proposal checksum mismatch: lines sum to {sum:02X}, trailer {trailer:02X}"
+                )
+            }
+            ProposalError::BadChecksum(s) => write!(f, "unreadable proposal checksum: {s}"),
         }
+    }
+}
+
+/// The running sum over a proposal batch, as LinBPQ keeps it: every
+/// byte of every proposal line including its CR.  The batch ends with
+/// `F> XX`, the negation of the sum, so that adding the trailer to the
+/// sum gives zero (FBBRoutines.c:1037-1049, 795-820).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Checksum(u8);
+
+impl Checksum {
+    /// Add one proposal line, as written on the wire without its CR.
+    pub fn add_line(&mut self, line: &str) {
+        let _ = line;
+        todo!()
+    }
+
+    /// The `F> XX` line that ends the batch.
+    pub fn trailer(&self) -> String {
+        todo!()
+    }
+
+    /// Check the partner's `F>` line.  A bare `F>` is not checked.
+    pub fn verify(&self, trailer: &str) -> Result<(), ProposalError> {
+        let _ = trailer;
+        todo!()
     }
 }
 
@@ -598,6 +635,40 @@ mod tests {
                 Disposition::Defer,
             ]
         );
+    }
+
+    #[test]
+    #[ignore]
+    fn the_trailer_is_the_negated_sum_of_the_lines_with_their_cr() {
+        let mut sum = Checksum::default();
+        sum.add_line("FB P F6FBB NOAM N7LEM BID1 100");
+        sum.add_line("FA B W1AW AMPR ARRL BID2 200");
+        assert_eq!(sum.trailer(), "F> 4C");
+
+        let mut one = Checksum::default();
+        one.add_line("FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4");
+        assert_eq!(one.trailer(), "F> 59");
+    }
+
+    #[test]
+    #[ignore]
+    fn an_empty_batch_has_the_trailer_00() {
+        assert_eq!(Checksum::default().trailer(), "F> 00");
+    }
+
+    #[test]
+    #[ignore]
+    fn the_partners_trailer_must_cancel_the_sum() {
+        let mut sum = Checksum::default();
+        sum.add_line("FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4");
+
+        assert_eq!(sum.verify("F> 59"), Ok(()));
+        assert_eq!(sum.verify("F>"), Ok(()), "a bare prompt is not checked");
+        assert_eq!(
+            sum.verify("F> 00"),
+            Err(ProposalError::ChecksumMismatch { sum: 0xA7, trailer: 0x00 })
+        );
+        assert_eq!(sum.verify("F> zz"), Err(ProposalError::BadChecksum("zz".into())));
     }
 
     #[test]
