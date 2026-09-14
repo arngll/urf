@@ -3,15 +3,16 @@
 
 use std::sync::Arc;
 
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use tokio::time::Duration;
+use tokio_util::codec::Decoder;
 
 use crate::core::services::forward::ForwardHandle;
 use crate::core::transport::{Connector, Endpoint};
 use crate::mail::abtp::Outbound;
 use crate::mail::abtp::outbound::Step;
 use crate::mail::session::TxEntry;
-use crate::protocol::abtp::framing;
+use crate::protocol::abtp::framing::{self, CobsFrameDecoder};
 use crate::protocol::transport::{Adapter, Received};
 use crate::types::abtp::Key;
 use crate::types::station;
@@ -50,9 +51,37 @@ async fn exchange(
     l4: &dyn Adapter,
 ) -> Result<(), String> {
     let steps = outbound.start().map_err(|e| e.to_string())?;
-    perform(fwd, remote, l4, steps).await?;
-    let _ = (ANSWER_WAIT, std::mem::size_of::<Received>());
-    Err("not implemented".into())
+    if perform(fwd, remote, l4, steps).await? {
+        return Ok(());
+    }
+    let mut decoder = CobsFrameDecoder;
+    let mut buf = BytesMut::new();
+    loop {
+        let received = tokio::time::timeout(ANSWER_WAIT, l4.recv())
+            .await
+            .map_err(|_| format!("no answer from the partner in {}s", ANSWER_WAIT.as_secs()))?;
+        match received {
+            Ok(Received::Data(data)) => buf.extend_from_slice(&data),
+            Ok(Received::Reset(reset)) => {
+                return Err(format!(
+                    "link reset {reset} with {} message(s) unanswered",
+                    outbound.unanswered()
+                ));
+            }
+            Ok(Received::Closed(_)) | Err(_) => {
+                return Err(format!(
+                    "the partner hung up with {} message(s) unanswered",
+                    outbound.unanswered()
+                ));
+            }
+        }
+        while let Some(frame) = decoder.decode(&mut buf).map_err(|e| e.to_string())? {
+            let steps = outbound.on_frame(&frame).map_err(|e| e.to_string())?;
+            if perform(fwd, remote, l4, steps).await? {
+                return Ok(());
+            }
+        }
+    }
 }
 
 async fn perform(
@@ -171,7 +200,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn every_acknowledged_message_is_confirmed_and_the_session_ends() {
         let (near, far) = pair(8);
         let partner = partner(far, Ok(()));
@@ -190,7 +218,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_refused_message_is_not_confirmed() {
         let (near, far) = pair(8);
         let partner = partner(far, Err("no room".into()));
@@ -206,7 +233,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_partner_that_hangs_up_ends_the_session_with_what_was_confirmed() {
         let (near, far) = pair(8);
         let (fwd, confirmed) = recording_forward();
@@ -225,7 +251,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore]
     async fn a_silent_partner_is_given_up_on() {
         let (near, far) = pair(8);
         let (fwd, _confirmed) = recording_forward();
@@ -240,7 +265,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn an_empty_queue_says_nothing_and_ends() {
         let (near, far) = pair(8);
         let (fwd, _confirmed) = recording_forward();

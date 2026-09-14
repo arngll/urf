@@ -109,6 +109,10 @@ pub mod outbound {
             Ok(steps)
         }
 
+        pub fn unanswered(&self) -> usize {
+            self.queue.len() + usize::from(self.in_flight.is_some())
+        }
+
         fn next(&mut self, steps: &mut Vec<Step>) -> Result<(), Error> {
             let Some(entry) = self.queue.pop_front() else {
                 steps.push(Step::Done);
@@ -427,7 +431,25 @@ mod tests {
     #[test]
     fn an_empty_queue_is_done_at_once() {
         let mut outbound = Outbound::new(KEY, vec![]);
+        assert_eq!(outbound.unanswered(), 0);
         assert_eq!(outbound.start().unwrap(), vec![outbound::Step::Done]);
+    }
+
+    #[test]
+    fn what_is_unanswered_is_the_queue_and_what_is_in_flight() {
+        let mut outbound =
+            Outbound::new(KEY, vec![entry(1, "1_N7LEM", b"first"), entry(2, "2_N7LEM", b"second")]);
+        let mut inbound = Inbound::new(KEY);
+        assert_eq!(outbound.unanswered(), 2);
+
+        let first = outbound.start().unwrap();
+        assert_eq!(outbound.unanswered(), 2);
+        let (_, back) = receive(&mut inbound, &sends(&first), Ok(()));
+        let second = reply(&mut outbound, &back);
+        assert_eq!(outbound.unanswered(), 1);
+        let (_, back) = receive(&mut inbound, &sends(&second), Ok(()));
+        reply(&mut outbound, &back);
+        assert_eq!(outbound.unanswered(), 0);
     }
 
     #[test]

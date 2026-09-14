@@ -14,7 +14,7 @@
 //! All interaction goes through [`ForwardHandle`], which wraps the
 //! command channel.
 //!
-//! This module lives in the apps crate so that [`spawn_outgoing_session`]
+//! This module lives in the apps crate so that [`ForwardTask::spawn_session`]
 //! can directly spawn [`super::run_forward_session`] without callback
 //! indirection — apps can see both core (L4 mux, station handle) and
 //! mail (ForwardEngine, ForwardSession).
@@ -55,244 +55,307 @@ pub fn spawn_forward_task(
     cancel: CancellationToken,
 ) -> ForwardHandle {
     let (tx, rx) = mpsc::channel(FORWARD_CMD_CAPACITY);
-    let fwd_handle = ForwardHandle::new(tx);
-    tokio::spawn(run_forward_task(
+    let handle = ForwardHandle::new(tx);
+    let task = ForwardTask {
         engine,
         hk_config,
         messages,
         profiles,
         wp,
-        maint_interval,
         connector,
         my_id,
-        fwd_handle.clone(),
-        rx,
-        cancel,
-    ));
-    fwd_handle
+        handle: handle.clone(),
+    };
+    tokio::spawn(task.run(maint_interval, rx, cancel));
+    handle
 }
 
-/// The forward task main loop.
-#[allow(clippy::too_many_arguments)]
-async fn run_forward_task(
-    mut engine: ForwardEngine,
+struct ForwardTask {
+    engine: ForwardEngine,
     hk_config: HousekeepingConfig,
     messages: message_store::Handle,
     profiles: profile::Handle,
     wp: wp::Handle,
-    maint_interval: Option<Duration>,
     connector: Arc<dyn Connector>,
     my_id: station::Id,
-    fwd_handle: ForwardHandle,
-    mut rx: mpsc::Receiver<ForwardCommand>,
-    cancel: CancellationToken,
-) {
-    let mut tick = tokio::time::interval(Duration::from_secs(60));
-    tick.tick().await; // consume initial immediate tick
+    handle: ForwardHandle,
+}
 
-    // Housekeeping timer: periodic maintenance, disabled when `None`.
-    let mut maint_tick = maint_interval.map(tokio::time::interval);
-    if let Some(ref mut iv) = maint_tick {
-        iv.tick().await; // consume initial immediate tick
-    }
+impl ForwardTask {
+    /// The forward task main loop.
+    async fn run(
+        mut self,
+        maint_interval: Option<Duration>,
+        mut rx: mpsc::Receiver<ForwardCommand>,
+        cancel: CancellationToken,
+    ) {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        tick.tick().await; // consume initial immediate tick
 
-    loop {
-        tokio::select! {
-            biased;
-            _ = cancel.cancelled() => break,
-            Some(cmd) = rx.recv() => {
-                process_command(&mut engine, &hk_config, &messages, &profiles, &wp, cmd);
-            }
-            _ = async { maint_tick.as_mut().unwrap().tick().await },
-                if maint_tick.is_some() => {
-                let result = engine.run_housekeeping(
-                    &messages,
-                    &hk_config,
-                    Timestamp::now(),
-                );
-                if result.expired > 0 || result.purged > 0 || result.bids_removed > 0 {
-                    log::info!("Housekeeping: {result}");
+        // Housekeeping timer: periodic maintenance, disabled when `None`.
+        let mut maint_tick = maint_interval.map(tokio::time::interval);
+        if let Some(ref mut iv) = maint_tick {
+            iv.tick().await; // consume initial immediate tick
+        }
+
+        loop {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => break,
+                Some(cmd) = rx.recv() => {
+                    self.process(cmd);
                 }
-            }
-            _ = tick.tick() => {
-                route_pending(&mut engine, &messages, &profiles, &wp);
-                if engine.remote_count() > 0 {
-                    let ready = engine.timer_tick(60);
-                    for remote in ready {
-                        spawn_outgoing_session(
-                            &engine,
-                            &messages,
-                            &connector,
-                            &my_id,
-                            &fwd_handle,
-                            &remote,
-                        );
+                _ = async { maint_tick.as_mut().unwrap().tick().await },
+                    if maint_tick.is_some() => {
+                    let result = self.engine.run_housekeeping(
+                        &self.messages,
+                        &self.hk_config,
+                        Timestamp::now(),
+                    );
+                    if result.expired > 0 || result.purged > 0 || result.bids_removed > 0 {
+                        log::info!("Housekeeping: {result}");
+                    }
+                }
+                _ = tick.tick() => {
+                    self.route_pending();
+                    if self.engine.remote_count() > 0 {
+                        for remote in self.engine.timer_tick(60) {
+                            self.spawn_session(&remote);
+                        }
                     }
                 }
             }
         }
+        log::info!("Forward task shutting down");
     }
-    log::info!("Forward task shutting down");
-}
 
-/// Process a single forward command.
-fn process_command(
-    engine: &mut ForwardEngine,
-    hk_config: &HousekeepingConfig,
-    messages: &message_store::Handle,
-    profiles: &profile::Handle,
-    wp: &wp::Handle,
-    cmd: ForwardCommand,
-) {
-    match cmd {
-        ForwardCommand::ReceiveMessage {
-            msg_type,
-            from,
-            to,
-            at_bbs,
-            bid,
-            subject,
-            body,
-            attachments,
-            reply,
-        } => {
-            let result = engine.receive_message(
+    /// Process a single forward command.
+    fn process(&mut self, cmd: ForwardCommand) {
+        match cmd {
+            ForwardCommand::ReceiveMessage {
                 msg_type,
-                &from,
-                &to,
-                &at_bbs,
-                &bid,
-                &subject,
-                &body,
-                &attachments,
-                messages,
-            );
-            if let Ok(msg_id) = &result {
-                update_wp_from_message(wp, &from, &to, &body);
-                route_new_message(engine, messages, profiles, wp, *msg_id);
+                from,
+                to,
+                at_bbs,
+                bid,
+                subject,
+                body,
+                attachments,
+                reply,
+            } => {
+                let result = self.engine.receive_message(
+                    msg_type,
+                    &from,
+                    &to,
+                    &at_bbs,
+                    &bid,
+                    &subject,
+                    &body,
+                    &attachments,
+                    &self.messages,
+                );
+                if let Ok(msg_id) = &result {
+                    update_wp_from_message(&self.wp, &from, &to, &body);
+                    self.route(*msg_id);
+                }
+                let _ = reply.send(result);
             }
-            let _ = reply.send(result);
-        }
-        ForwardCommand::Dispositions { proposals, reply } => {
-            let _ = reply.send(engine.dispositions(&proposals, messages));
-        }
-        ForwardCommand::RoutePending { reply } => {
-            let _ = reply.send(route_pending(engine, messages, profiles, wp));
-        }
-        ForwardCommand::ConfirmSent { msg_id, remote } => {
-            if let Err(e) = messages.confirm_sent(msg_id, &remote) {
-                log::error!("confirm_sent({msg_id}, {remote}): {e}");
+            ForwardCommand::Dispositions { proposals, reply } => {
+                let _ = reply.send(self.engine.dispositions(&proposals, &self.messages));
             }
-        }
-        ForwardCommand::RunHousekeeping { reply } => {
-            let now = Timestamp::now();
-            let result = engine.run_housekeeping(messages, hk_config, now);
-            let _ = reply.send(result.to_string());
-        }
-        ForwardCommand::QueryRemoteCount { reply } => {
-            let _ = reply.send(engine.remote_count());
-        }
-        ForwardCommand::QueryRemotes { reply } => {
-            let remotes: Vec<_> = engine
-                .remote_ids()
-                .filter_map(|id| engine.remote_config(id).map(|cfg| (id.clone(), cfg.clone())))
-                .collect();
-            let _ = reply.send(remotes);
-        }
-        ForwardCommand::QueryFwdQueue { reply } => {
-            let result = engine.fwd_queue(None, messages);
-            let _ = reply.send(result);
-        }
-        ForwardCommand::QueryFwdQueueDetail { bbs, reply } => {
-            let result = engine.fwd_queue(Some(&bbs), messages);
-            let _ = reply.send(result);
-        }
-        ForwardCommand::FwdShow { bbs, reply } => {
-            let result = engine.fwd_show(&bbs);
-            let _ = reply.send(result);
-        }
-        ForwardCommand::QueryFwdQueueCounts { reply } => {
-            let counts = engine.fwd_queue_counts(messages);
-            let _ = reply.send(counts);
-        }
-        ForwardCommand::AbtpPartner { remote, reply } => {
-            let _ = reply.send(engine.remote_config(&remote).and_then(|cfg| cfg.abtp.clone()));
+            ForwardCommand::RoutePending { reply } => {
+                let _ = reply.send(self.route_pending());
+            }
+            ForwardCommand::ConfirmSent { msg_id, remote } => {
+                if let Err(e) = self.messages.confirm_sent(msg_id, &remote) {
+                    log::error!("confirm_sent({msg_id}, {remote}): {e}");
+                }
+            }
+            ForwardCommand::RunHousekeeping { reply } => {
+                let now = Timestamp::now();
+                let result = self.engine.run_housekeeping(&self.messages, &self.hk_config, now);
+                let _ = reply.send(result.to_string());
+            }
+            ForwardCommand::QueryRemoteCount { reply } => {
+                let _ = reply.send(self.engine.remote_count());
+            }
+            ForwardCommand::QueryRemotes { reply } => {
+                let remotes: Vec<_> = self
+                    .engine
+                    .remote_ids()
+                    .filter_map(|id| {
+                        self.engine.remote_config(id).map(|cfg| (id.clone(), cfg.clone()))
+                    })
+                    .collect();
+                let _ = reply.send(remotes);
+            }
+            ForwardCommand::QueryFwdQueue { reply } => {
+                let result = self.engine.fwd_queue(None, &self.messages);
+                let _ = reply.send(result);
+            }
+            ForwardCommand::QueryFwdQueueDetail { bbs, reply } => {
+                let result = self.engine.fwd_queue(Some(&bbs), &self.messages);
+                let _ = reply.send(result);
+            }
+            ForwardCommand::FwdShow { bbs, reply } => {
+                let result = self.engine.fwd_show(&bbs);
+                let _ = reply.send(result);
+            }
+            ForwardCommand::QueryFwdQueueCounts { reply } => {
+                let counts = self.engine.fwd_queue_counts(&self.messages);
+                let _ = reply.send(counts);
+            }
+            ForwardCommand::AbtpPartner { remote, reply } => {
+                let _ =
+                    reply.send(self.engine.remote_config(&remote).and_then(|cfg| cfg.abtp.clone()));
+            }
         }
     }
-}
 
-/// Spawn an outgoing forward session for a ready remote.
-fn spawn_outgoing_session(
-    engine: &ForwardEngine,
-    messages: &message_store::Handle,
-    connector: &Arc<dyn Connector>,
-    my_id: &station::Id,
-    fwd_handle: &ForwardHandle,
-    remote: &station::Id,
-) {
-    // Verify the remote is still configured, and take how it is
-    // reached from the same place its callsign comes from.
-    let Some(config) = engine.remote_config(remote) else {
-        log::warn!("Forward: unknown remote {remote}");
-        return;
-    };
-    let mut dst = remote.clone();
+    /// Spawn an outgoing forward session for a ready remote.
+    fn spawn_session(&self, remote: &station::Id) {
+        // Verify the remote is still configured, and take how it is
+        // reached from the same place its callsign comes from.
+        let Some(config) = self.engine.remote_config(remote) else {
+            log::warn!("Forward: unknown remote {remote}");
+            return;
+        };
+        let mut dst = remote.clone();
 
-    // Build the TX queue for this remote.
-    let tx_queue = match engine.build_tx_queue(remote, messages) {
-        Ok(q) => q,
-        Err(e) => {
-            log::error!("Forward[{remote}]: store error building TX queue: {e}");
+        // Build the TX queue for this remote.
+        let tx_queue = match self.engine.build_tx_queue(remote, &self.messages) {
+            Ok(q) => q,
+            Err(e) => {
+                log::error!("Forward[{remote}]: store error building TX queue: {e}");
+                return;
+            }
+        };
+        if tx_queue.is_empty() {
+            log::debug!("Forward[{remote}]: no messages for {dst}, skipping");
             return;
         }
-    };
-    if tx_queue.is_empty() {
-        log::debug!("Forward[{remote}]: no messages for {dst}, skipping");
-        return;
-    }
 
-    // Get connect script.
-    let connect_script = engine.remote_script(remote);
-    if !connect_script.is_empty() {
-        let commands = crate::mail::script::parse_script(&connect_script);
-        let executor = crate::mail::script::ScriptExecutor::new(commands);
-        if let Some(first_call) = executor.first_connect_call() {
-            match station::Id::parse(first_call) {
-                Ok(id) => {
-                    log::info!("Forward[{remote}]: script overrides L4 target: {dst} → {id}");
-                    dst = id;
-                }
-                Err(e) => {
-                    log::warn!(
-                        "Forward[{remote}]: script names an invalid call '{first_call}': {e}"
-                    );
-                    return;
+        if let Some(abtp) = &config.abtp {
+            let dst = abtp.call.clone().unwrap_or_else(|| remote.clone());
+            log::info!("ABTP[{remote}]: initiating session to {dst} ({} messages)", tx_queue.len());
+            tokio::spawn(super::run_abtp_session(
+                self.connector.clone(),
+                self.handle.clone(),
+                remote.clone(),
+                endpoint(&config.via, dst, &self.my_id),
+                abtp.key.clone(),
+                tx_queue,
+            ));
+            return;
+        }
+
+        // Get connect script.
+        let connect_script = self.engine.remote_script(remote);
+        if !connect_script.is_empty() {
+            let commands = crate::mail::script::parse_script(&connect_script);
+            let executor = crate::mail::script::ScriptExecutor::new(commands);
+            if let Some(first_call) = executor.first_connect_call() {
+                match station::Id::parse(first_call) {
+                    Ok(id) => {
+                        log::info!("Forward[{remote}]: script overrides L4 target: {dst} → {id}");
+                        dst = id;
+                    }
+                    Err(e) => {
+                        log::warn!(
+                            "Forward[{remote}]: script names an invalid call '{first_call}': {e}"
+                        );
+                        return;
+                    }
                 }
             }
         }
+
+        log::info!(
+            "Forward[{}]: initiating session to {} ({} messages)",
+            remote,
+            dst,
+            tx_queue.len()
+        );
+
+        tokio::spawn(super::run_forward_session(
+            self.connector.clone(),
+            self.handle.clone(),
+            remote.clone(),
+            endpoint(&config.via, dst, &self.my_id),
+            tx_queue,
+            connect_script,
+        ));
     }
 
-    log::info!("Forward[{}]: initiating session to {} ({} messages)", remote, dst, tx_queue.len());
+    /// Route everything the engine has not yet considered.
+    ///
+    /// The doorbell and the timer both end here, so a message reaches its
+    /// partners whether the thing that stored it thought to ring or not.
+    /// Returns how many were considered.
+    fn route_pending(&mut self) -> usize {
+        let pending = match self.messages.unrouted() {
+            Ok(ids) => ids,
+            Err(e) => {
+                log::error!("Forward: cannot read what is unrouted: {e}");
+                return 0;
+            }
+        };
+        for msg_id in &pending {
+            self.route(*msg_id);
+        }
+        if !pending.is_empty() {
+            log::debug!("Forward: routed {} message(s)", pending.len());
+        }
+        pending.len()
+    }
 
-    // How the partner is reached is its own configuration: a BBS on
-    // the same channel is an AX.25 link, one the network knows a route
-    // to is a NET/ROM circuit (usrv-bdz).
-    let endpoint = match config.via.clone() {
+    /// Route a newly received message to forward partners.
+    fn route(&mut self, msg_id: message::Id) {
+        let hdr = match self.messages.get_header(msg_id) {
+            Ok(Some(hdr)) => hdr,
+            Ok(None) => return,
+            Err(e) => {
+                log::error!("route_new_message store error: {e}");
+                return;
+            }
+        };
+        let wp_ref: Option<&dyn crate::store::wp::Store> =
+            if self.wp.enabled().unwrap_or_else(|e| {
+                log::error!("WP store error: {e}");
+                false
+            }) {
+                Some(&self.wp)
+            } else {
+                None
+            };
+        let queued = match self.engine.route_new_message_with_profiles(
+            &hdr,
+            wp_ref,
+            Some(&self.profiles),
+            &self.messages,
+        ) {
+            Ok(queued) => queued,
+            Err(e) => {
+                log::error!("route_new_message: {e}");
+                return;
+            }
+        };
+        for remote in queued {
+            if self.engine.remote_config(&remote).is_some_and(|cfg| cfg.send_new) {
+                self.spawn_session(&remote);
+            }
+        }
+    }
+}
+
+/// How the partner is reached is its own configuration: a BBS on
+/// the same channel is an AX.25 link, one the network knows a route
+/// to is a NET/ROM circuit (usrv-bdz).
+fn endpoint(via: &ForwardVia, dst: station::Id, my_id: &station::Id) -> Endpoint {
+    match via.clone() {
         ForwardVia::Netrom => Endpoint::Netrom { dst, user: my_id.clone() },
         ForwardVia::Ax25 { port, via } => Endpoint::Ax25 { port, dst, via, src: my_id.clone() },
-    };
-
-    let connector = connector.clone();
-    let fwd_handle = fwd_handle.clone();
-    let remote = remote.clone();
-    tokio::spawn(super::run_forward_session(
-        connector,
-        fwd_handle,
-        remote,
-        endpoint,
-        tx_queue,
-        connect_script,
-    ));
+    }
 }
 
 /// Update WhitePages from a received message's sender and, if addressed
@@ -336,62 +399,6 @@ fn update_wp_from_message(wp: &wp::Handle, from: &str, to: &str, body: &[u8]) {
         ) {
             log::warn!("WP update for {}: {e}", entry.callsign);
         }
-    }
-}
-
-/// Route everything the engine has not yet considered.
-///
-/// The doorbell and the timer both end here, so a message reaches its
-/// partners whether the thing that stored it thought to ring or not.
-/// Returns how many were considered.
-fn route_pending(
-    engine: &mut ForwardEngine,
-    messages: &message_store::Handle,
-    profiles: &profile::Handle,
-    wp: &wp::Handle,
-) -> usize {
-    let pending = match messages.unrouted() {
-        Ok(ids) => ids,
-        Err(e) => {
-            log::error!("Forward: cannot read what is unrouted: {e}");
-            return 0;
-        }
-    };
-    for msg_id in &pending {
-        route_new_message(engine, messages, profiles, wp, *msg_id);
-    }
-    if !pending.is_empty() {
-        log::debug!("Forward: routed {} message(s)", pending.len());
-    }
-    pending.len()
-}
-
-/// Route a newly received message to forward partners.
-fn route_new_message(
-    engine: &mut ForwardEngine,
-    messages: &message_store::Handle,
-    profiles: &profile::Handle,
-    wp_handle: &wp::Handle,
-    msg_id: message::Id,
-) {
-    let hdr = match messages.get_header(msg_id) {
-        Ok(Some(hdr)) => hdr,
-        Ok(None) => return,
-        Err(e) => {
-            log::error!("route_new_message store error: {e}");
-            return;
-        }
-    };
-    let wp_ref: Option<&dyn crate::store::wp::Store> = if wp_handle.enabled().unwrap_or_else(|e| {
-        log::error!("WP store error: {e}");
-        false
-    }) {
-        Some(wp_handle)
-    } else {
-        None
-    };
-    if let Err(e) = engine.route_new_message_with_profiles(&hdr, wp_ref, Some(profiles), messages) {
-        log::error!("route_new_message: {e}");
     }
 }
 

@@ -2,7 +2,8 @@
 
 ## Status
 
-Phase 1: Mode scaffolding and inbound session support.
+Inbound and outbound mail over a shared key, end to end (usrv-ruv).
+SRP-6a key exchange is usrv-ruv.8.
 
 ## Overview
 
@@ -55,11 +56,23 @@ before the mode runs.
 
 ### Outbound: ABTP Forward Task
 
-Mirrors `forward/session.rs`:
-1. `handle::connect()` to remote.
-2. SRP-6a key exchange over the L4 session.
-3. Build TX queue from message store.
-4. Drive `AbtpSession` in sender mode.
+The forward task spawns `apps::forward::abtp::run_abtp_session`
+instead of the FBB runner when the partner's block has `abtp`,
+dialling `abtp.call` or the partner's own callsign the way `via`
+says.  A partner with `send_new` gets a session the moment a message
+is routed to it; every partner gets one on its `fwd_interval`.
+
+`run_abtp_session` mirrors `forward/session.rs`:
+1. `connector.connect(endpoint)` to the partner.
+2. Build `mail::abtp::Outbound` from the transmit queue with the
+   partner's key.
+3. Send its steps: frames to the circuit, `MarkForwarded` to
+   `ForwardHandle::confirm_sent`, a refusal to the log.
+4. Read the circuit, COBS-decode, `outbound.on_frame()`, perform the
+   steps, until `Done`.  A partner silent for `ANSWER_WAIT` (five
+   minutes), a reset or a hang-up ends the session with what is still
+   unanswered logged; those messages stay queued.
+5. Disconnect.
 
 ### Message Framing over ABTP
 
@@ -110,8 +123,8 @@ before `AbtpSession` is created:
 3. Both sides compute the shared secret.
 4. Session key = first 32 bytes of shared secret.
 
-For Phase 1, SRP exchange is deferred — a test-mode PSK (pre-shared
-key) is used for development.
+Until then the key is the partner's configured secret (see
+Configuration below).
 
 ## Implementation Order
 
