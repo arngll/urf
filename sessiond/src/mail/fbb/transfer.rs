@@ -33,8 +33,9 @@ pub const MARKER_DATA: u8 = 0x02;
 /// Marker byte for end-of-transfer.
 pub const MARKER_END: u8 = 0x04;
 
-/// Maximum title length (limited to what fits in a single `u8`).
-pub const MAX_TITLE_LEN: usize = 255;
+/// Maximum title length (limited to what fits in the header length
+/// byte beside the NUL and the seven offset bytes).
+pub const MAX_TITLE_LEN: usize = 247;
 
 /// Default block size for data frames.
 ///
@@ -493,9 +494,19 @@ mod tests {
 
     #[test]
     fn title_too_long() {
-        let long_title = "A".repeat(256);
+        let long_title = "A".repeat(248);
         let err = encode_binary_message(&long_title, b"x", 0, DEFAULT_BLOCK_SIZE).unwrap_err();
         assert_eq!(err, TransferError::TitleTooLong);
+    }
+
+    #[test]
+    fn the_longest_title_round_trips() {
+        let title = "A".repeat(247);
+        let encoded = encode_binary_message(&title, b"x", 0, DEFAULT_BLOCK_SIZE).unwrap();
+        assert_eq!(encoded[1], 255);
+        let (decoded, body, _) = decode_binary_message(&encoded).unwrap();
+        assert_eq!(decoded, title);
+        assert_eq!(body, b"x");
     }
 
     #[test]

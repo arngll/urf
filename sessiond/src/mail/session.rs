@@ -68,6 +68,21 @@ pub struct TxEntry {
     pub compressed_body: Option<Vec<u8>>,
 }
 
+impl TxEntry {
+    /// The title the transfer header names: the subject, or the BID
+    /// when the message has none.
+    fn title(&self) -> &str {
+        if self.subject.is_empty() {
+            return &self.proposal.bid;
+        }
+        let mut end = self.subject.len().min(transfer::MAX_TITLE_LEN);
+        while !self.subject.is_char_boundary(end) {
+            end -= 1;
+        }
+        &self.subject[..end]
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Shared context (post-SID negotiation)
 // ---------------------------------------------------------------------------
@@ -305,7 +320,7 @@ impl AwaitingFs {
                     && i < self.tx_queue.len()
                 {
                     let entry = &self.tx_queue[i];
-                    let title = &entry.proposal.bid;
+                    let title = entry.title();
 
                     let body_data = if let Some(ref compressed) = entry.compressed_body {
                         compressed.as_slice()
@@ -549,7 +564,7 @@ impl ReceivingBodies {
         rx_body_buf.extend_from_slice(data);
 
         match transfer::decode_binary_message(rx_body_buf) {
-            Ok((_title, raw_body, _offset)) => {
+            Ok((title, raw_body, _offset)) => {
                 rx_body_buf.clear();
 
                 let stored = match self.rx_proposals.get(self.rx_index) {
@@ -562,7 +577,7 @@ impl ReceivingBodies {
                         to: prop.to.clone(),
                         at_bbs: prop.at_bbs.clone(),
                         bid: prop.bid.clone(),
-                        subject: prop.bid.clone(),
+                        subject: title,
                         body: raw_body,
                         attachments: Vec::new(),
                     }),
@@ -701,11 +716,7 @@ fn prepare_b2_proposals(tx_queue: &mut [TxEntry]) {
             msg_type: entry.proposal.msg_type,
             from: entry.proposal.from.clone(),
             to: entry.proposal.to.clone(),
-            subject: if entry.subject.is_empty() {
-                entry.proposal.bid.clone()
-            } else {
-                entry.subject.clone()
-            },
+            subject: entry.title().to_owned(),
             mbo: String::new(),
             body_size: entry.body.len(),
             files: Vec::new(),
@@ -1242,7 +1253,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_received_body_is_the_proposals_message_with_the_title_as_its_subject() {
         let session = AwaitingSid::new_outgoing(vec![]);
         session.on_connected();
@@ -1277,7 +1287,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn the_transfer_title_is_the_subject() {
         let mut entry = make_tx_entry(message::Id(5), "VK2DOT", "5_N7LEM", b"body");
         entry.subject = "Fifth try".into();
@@ -1295,7 +1304,22 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
+    fn a_long_subject_is_cut_to_the_title_limit_on_a_character_boundary() {
+        let mut entry = make_tx_entry(message::Id(5), "VK2DOT", "5_N7LEM", b"body");
+        entry.subject = "é".repeat(200);
+        let session = AwaitingSid::new_outgoing(vec![entry]);
+        let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
+
+        let (actions, _) = step_line(expect_line(next), "FS +");
+
+        let FwdAction::Send(frame) = &actions[0] else {
+            panic!("expected Send, got {:?}", actions[0]);
+        };
+        let (title, _, _) = transfer::decode_binary_message(frame).unwrap();
+        assert_eq!(title, "é".repeat(123));
+    }
+
+    #[test]
     fn a_message_without_a_subject_is_titled_by_its_bid() {
         let entry = make_tx_entry(message::Id(5), "VK2DOT", "5_N7LEM", b"body");
         let session = AwaitingSid::new_outgoing(vec![entry]);

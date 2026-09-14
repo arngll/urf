@@ -234,7 +234,7 @@ async fn receive_bodies(
     for &prop_idx in &accepted {
         let prop = &proposals[prop_idx];
 
-        let (body, _title) = read_binary_message(io, &mut raw_buf).await?;
+        let (body, title) = read_binary_message(io, &mut raw_buf).await?;
 
         log::debug!(
             "{label}: {remote_call} received body for bid={} ({} bytes)",
@@ -251,7 +251,7 @@ async fn receive_bodies(
                     prop.to.clone(),
                     prop.at_bbs.clone(),
                     prop.bid.clone(),
-                    prop.bid.clone(),
+                    title,
                     body,
                     Vec::new(),
                 )
@@ -395,7 +395,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_received_bodys_subject_is_its_transfer_title() {
         let (_dir, store) = store();
         let (forward, stored) = recording_forward();
