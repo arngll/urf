@@ -171,6 +171,13 @@ fn process_command(
             }
             let _ = reply.send(result);
         }
+        ForwardCommand::PostLocal { header, body, reply } => {
+            let result = messages.create_message(header, &body).map_err(|e| e.to_string());
+            if let Ok(msg_id) = &result {
+                route_new_message(engine, messages, profiles, wp, *msg_id);
+            }
+            let _ = reply.send(result);
+        }
         ForwardCommand::ConfirmSent { msg_id, remote } => {
             if let Err(e) = messages.confirm_sent(msg_id, &remote) {
                 log::error!("confirm_sent({msg_id}, {remote}): {e}");

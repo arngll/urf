@@ -229,7 +229,14 @@ async fn main() -> anyhow::Result<()> {
         aprs: aprs_handle.clone(),
         bbs_config: usrv::mail::BbsConfig::from_station_config(sc),
     };
-    let maker = usrv::apps::session::mode::Maker::new(station.clone(), engine.clone());
+    let maker = usrv::apps::session::mode::Maker::with_mail(
+        station.clone(),
+        engine.clone(),
+        usrv::apps::session::mode::MailHandles {
+            messages: messages.clone(),
+            forward: forward_handle.clone(),
+        },
+    );
     let app_modes: Arc<usrv::apps::session::mode::AppModes<usrv::apps::tty::TtyIo>> =
         Arc::new(usrv::apps::app_modes(&station, &engine, &stores, &services));
 

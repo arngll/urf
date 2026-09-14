@@ -109,8 +109,17 @@ pub fn app_modes<I: session::Io>(
 ) -> AppModes<I> {
     let mut modes = AppModes::new();
     modes.register(Kind::Node, node::mode::factory(station, engine, stores, services));
-    if let Some(config) = services.bbs_config.clone() {
-        modes.register(Kind::Bbs, bbs::mode::factory(stores, config));
+    match (services.bbs_config.clone(), services.forward.clone()) {
+        (Some(config), Some(forward)) => {
+            modes.register(Kind::Bbs, bbs::mode::factory(stores, forward, config));
+        }
+        (Some(_), None) => {
+            log::error!(
+                "the BBS is configured but the forward task is not running, so it is not offered: \
+                 a BBS that cannot route what it is given would swallow mail"
+            );
+        }
+        (None, _) => {}
     }
     if let Some(chat) = services.chat.clone() {
         modes.register(Kind::Chat, chat_mode_factory(chat));

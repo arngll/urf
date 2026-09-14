@@ -8,6 +8,7 @@
 //! data.  The controller is unaware of the UI medium; formatting and
 //! command parsing are the responsibility of [`super::Ui`] implementations.
 
+use crate::core::services::forward::{ForwardError, ForwardHandle};
 use crate::mail::BbsConfig;
 use crate::mail::filters::{self, FilterResult};
 use crate::store::profile::Store as _;
@@ -15,6 +16,39 @@ use crate::store::wp::Store as _;
 use crate::store::{StoreError, message as message_store, profile};
 use crate::types::{message, user, wp};
 use jiff::Timestamp;
+
+/// Why a send did not happen.
+///
+/// A message goes to the store through the forward task, so either the
+/// store refused it or the task is gone.
+#[derive(Debug)]
+pub enum SendError {
+    /// The store could not hold it.
+    Store(StoreError),
+    /// The forward task is unreachable, so nothing was stored.
+    Forward(ForwardError),
+}
+
+impl std::fmt::Display for SendError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Store(e) => e.fmt(f),
+            Self::Forward(e) => e.fmt(f),
+        }
+    }
+}
+
+impl From<StoreError> for SendError {
+    fn from(e: StoreError) -> Self {
+        Self::Store(e)
+    }
+}
+
+impl From<ForwardError> for SendError {
+    fn from(e: ForwardError) -> Self {
+        Self::Forward(e)
+    }
+}
 
 /// BBS controller — per-session state plus store handles.
 ///
@@ -40,6 +74,12 @@ pub struct Bbs {
     profiles: profile::Handle,
     /// White Pages store handle (for profile cross-updates).
     wp: crate::store::wp::Handle,
+    /// The forward task, which is how a message gets created.
+    ///
+    /// Not the store: a message this station composes has to be
+    /// offered to the forward partners it is addressed for, and the
+    /// task that owns the forward engine is what does both (usrv-3gx).
+    forward: ForwardHandle,
     /// BBS configuration (sysop calls, filters, etc.).
     config: BbsConfig,
 }
@@ -55,6 +95,7 @@ impl Bbs {
         messages: message_store::Handle,
         profiles: profile::Handle,
         wp: crate::store::wp::Handle,
+        forward: ForwardHandle,
         config: BbsConfig,
     ) -> Self {
         let call_upper = call.to_ascii_uppercase();
@@ -72,6 +113,7 @@ impl Bbs {
             messages,
             profiles,
             wp,
+            forward,
             config,
         }
     }
@@ -228,18 +270,19 @@ impl Bbs {
         Ok(headers)
     }
 
-    /// Create and store a new message.
+    /// Create a new message and offer it to the forward partners it is
+    /// addressed for.
     ///
     /// Runs the message through filters before storing.  Returns
     /// structured information about the outcome.
-    pub fn send(
+    pub async fn send(
         &mut self,
         msg_type: message::Type,
         to: &str,
         at: &str,
         subject: &str,
         body: &str,
-    ) -> Result<SendResult, StoreError> {
+    ) -> Result<SendResult, SendError> {
         let type_char = filters::msg_type_to_char(msg_type);
         let filter_result = filters::check_all_filters(
             &self.config.filter_config,
@@ -278,7 +321,7 @@ impl Bbs {
             delivered: false,
         };
 
-        let id = self.messages.create_message(header, body)?;
+        let id = self.forward.post_local(header, body.to_owned()).await?;
         if held { Ok(SendResult::Held(id)) } else { Ok(SendResult::Saved(id)) }
     }
 
@@ -389,6 +432,41 @@ pub enum SendResult {
     Rejected,
 }
 
+/// A live forward task for tests, with one partner and nothing to
+/// connect to.
+///
+/// The BBS creates messages through the forward task, so a test that
+/// sends needs a real one; `Unattached` refuses the outgoing call it
+/// will eventually try to place, which is all a store-level test needs.
+#[cfg(test)]
+pub(crate) mod tests_support {
+    use super::*;
+
+    pub(crate) fn forward_for(
+        messages: &message_store::Handle,
+        profiles: &profile::Handle,
+        wp: &crate::store::wp::Handle,
+    ) -> ForwardHandle {
+        let remote = crate::types::config::ForwardRemoteConfig {
+            id: Some(crate::types::station::Id::try_from("W1AW").unwrap()),
+            enabled: true,
+            to_calls: vec!["W1AW".to_string()],
+            ..Default::default()
+        };
+        crate::apps::forward::task::spawn_forward_task(
+            crate::mail::ForwardEngine::new(vec![remote], "N7LEM".to_string()),
+            crate::mail::HousekeepingConfig::default(),
+            messages.clone(),
+            profiles.clone(),
+            wp.clone(),
+            None,
+            std::sync::Arc::new(crate::core::transport::Unattached),
+            crate::types::station::Id::try_from("N7LEM").unwrap(),
+            tokio_util::sync::CancellationToken::new(),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,9 +490,15 @@ mod tests {
         }
     }
 
+    /// A BBS with a live forward task behind it, one partner
+    /// configured, and nothing to connect to.
+    ///
+    /// The task is real, so a send goes through the same create-and-route
+    /// the daemon does and a test can ask the store what was queued.
     fn test_bbs(call: &str) -> (Bbs, message_store::Handle) {
         let (messages, profiles, wp) = test_stores();
-        let bbs = Bbs::new(call, messages.clone(), profiles, wp, test_config());
+        let forward = tests_support::forward_for(&messages, &profiles, &wp);
+        let bbs = Bbs::new(call, messages.clone(), profiles, wp, forward, test_config());
         (bbs, messages)
     }
 
@@ -450,35 +534,35 @@ mod tests {
 
     // ── Constructor ──────────────────────────────────────────
 
-    #[test]
-    fn new_uppercases_callsign() {
+    #[tokio::test]
+    async fn new_uppercases_callsign() {
         let (bbs, _) = test_bbs("n7lem");
         assert_eq!(bbs.call(), "N7LEM");
     }
 
-    #[test]
-    fn sysop_detected_case_insensitive() {
+    #[tokio::test]
+    async fn sysop_detected_case_insensitive() {
         let (bbs, _) = test_bbs("sysop");
         assert!(bbs.is_sysop());
     }
 
-    #[test]
-    fn non_sysop() {
+    #[tokio::test]
+    async fn non_sysop() {
         let (bbs, _) = test_bbs("N7LEM");
         assert!(!bbs.is_sysop());
     }
 
     // ── list_all ─────────────────────────────────────────────
 
-    #[test]
-    fn list_all_empty() {
+    #[tokio::test]
+    async fn list_all_empty() {
         let (mut bbs, _) = test_bbs("N7LEM");
         let headers = bbs.list_all(0).unwrap();
         assert!(headers.is_empty());
     }
 
-    #[test]
-    fn list_all_returns_non_killed() {
+    #[tokio::test]
+    async fn list_all_returns_non_killed() {
         let (mut bbs, store) = test_bbs("N7LEM");
         seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Hello", "hi");
         seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "", "Weather", "wx");
@@ -487,8 +571,8 @@ mod tests {
         assert_eq!(headers.len(), 2);
     }
 
-    #[test]
-    fn list_all_with_limit() {
+    #[tokio::test]
+    async fn list_all_with_limit() {
         let (mut bbs, store) = test_bbs("N7LEM");
         for i in 0..5 {
             seed_message(
@@ -509,8 +593,8 @@ mod tests {
 
     // ── list_mine ────────────────────────────────────────────
 
-    #[test]
-    fn list_mine_filters_by_user() {
+    #[tokio::test]
+    async fn list_mine_filters_by_user() {
         let (mut bbs, store) = test_bbs("N7LEM");
         seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "For me", "hi");
         seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Not mine", "hi");
@@ -522,8 +606,8 @@ mod tests {
 
     // ── read ─────────────────────────────────────────────────
 
-    #[test]
-    fn read_message() {
+    #[tokio::test]
+    async fn read_message() {
         let (mut bbs, store) = test_bbs("N7LEM");
         let id = seed_message(
             &store,
@@ -541,15 +625,15 @@ mod tests {
         assert_eq!(content.body, "body text");
     }
 
-    #[test]
-    fn read_nonexistent() {
+    #[tokio::test]
+    async fn read_nonexistent() {
         let (mut bbs, _) = test_bbs("N7LEM");
         let content = bbs.read(message::Id(999)).unwrap();
         assert!(content.header.is_none());
     }
 
-    #[test]
-    fn read_personal_marks_read() {
+    #[tokio::test]
+    async fn read_personal_marks_read() {
         let (mut bbs, store) = test_bbs("N7LEM");
         let id =
             seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Hello", "body");
@@ -561,8 +645,8 @@ mod tests {
 
     // ── kill ─────────────────────────────────────────────────
 
-    #[test]
-    fn kill_own_message() {
+    #[tokio::test]
+    async fn kill_own_message() {
         let (mut bbs, store) = test_bbs("N7LEM");
         let id = seed_message(&store, message::Type::Personal, "N7LEM", "W1AW", "", "Mine", "body");
 
@@ -572,39 +656,87 @@ mod tests {
 
     // ── send ─────────────────────────────────────────────────
 
-    #[test]
-    fn send_personal_accepted() {
+    #[tokio::test]
+    async fn send_personal_accepted() {
         let (mut bbs, _) = test_bbs("N7LEM");
-        let result = bbs.send(message::Type::Personal, "W1AW", "", "Hello", "body text").unwrap();
+        let result =
+            bbs.send(message::Type::Personal, "W1AW", "", "Hello", "body text").await.unwrap();
         assert!(matches!(result, SendResult::Saved(_)));
     }
 
-    #[test]
-    fn send_rejected_by_filter() {
+    #[tokio::test]
+    async fn send_rejected_by_filter() {
         let (messages, profiles, wp) = test_stores();
         let mut config = test_config();
         config.filter_config.rej_to = vec!["BANNED".to_string()];
-        let mut bbs = Bbs::new("N7LEM", messages, profiles, wp, config);
+        let forward = tests_support::forward_for(&messages, &profiles, &wp);
+        let mut bbs = Bbs::new("N7LEM", messages, profiles, wp, forward, config);
 
-        let result = bbs.send(message::Type::Personal, "BANNED", "", "Hello", "body").unwrap();
+        let result =
+            bbs.send(message::Type::Personal, "BANNED", "", "Hello", "body").await.unwrap();
         assert!(matches!(result, SendResult::Rejected));
     }
 
-    #[test]
-    fn send_held_by_filter() {
+    #[tokio::test]
+    async fn send_held_by_filter() {
         let (messages, profiles, wp) = test_stores();
         let mut config = test_config();
         config.filter_config.hold_to = vec!["SUSPECT".to_string()];
-        let mut bbs = Bbs::new("N7LEM", messages, profiles, wp, config);
+        let forward = tests_support::forward_for(&messages, &profiles, &wp);
+        let mut bbs = Bbs::new("N7LEM", messages, profiles, wp, forward, config);
 
-        let result = bbs.send(message::Type::Personal, "SUSPECT", "", "Hello", "body").unwrap();
+        let result =
+            bbs.send(message::Type::Personal, "SUSPECT", "", "Hello", "body").await.unwrap();
         assert!(matches!(result, SendResult::Held(_)));
+    }
+
+    /// A message composed here is offered to the partner it is
+    /// addressed for, not merely stored.
+    ///
+    /// This is what usrv-3gx was: the BBS created the message straight
+    /// in the store, the send queue stayed empty, and the forward timer
+    /// found nothing to send for ever.
+    #[tokio::test]
+    async fn a_message_sent_here_is_queued_for_its_partner() {
+        let (mut bbs, store) = test_bbs("N7LEM");
+        let partner = crate::types::station::Id::try_from("W1AW").unwrap();
+        assert!(
+            store.pending_for_remote(&partner).unwrap().is_empty(),
+            "nothing is queued before the send"
+        );
+
+        let result =
+            bbs.send(message::Type::Personal, "W1AW", "", "Hello", "body text").await.unwrap();
+        let SendResult::Saved(id) = result else {
+            panic!("expected the message to be saved, got {result:?}");
+        };
+
+        assert_eq!(
+            store.pending_for_remote(&partner).unwrap(),
+            vec![id],
+            "the message this station composed is queued for W1AW"
+        );
+    }
+
+    /// And one for nobody in particular is stored and queued nowhere.
+    #[tokio::test]
+    async fn a_message_for_a_local_user_is_queued_for_no_one() {
+        let (mut bbs, store) = test_bbs("N7LEM");
+        let partner = crate::types::station::Id::try_from("W1AW").unwrap();
+
+        let result =
+            bbs.send(message::Type::Personal, "N7LEM", "", "To myself", "body").await.unwrap();
+        assert!(matches!(result, SendResult::Saved(_)));
+        assert!(
+            store.pending_for_remote(&partner).unwrap().is_empty(),
+            "a message for a local user goes to no partner"
+        );
     }
 
     // ── count_new ────────────────────────────────────────────
 
-    #[test]
-    fn count_new_messages() {
+    #[tokio::test]
+    async fn count_new_messages() {
         let (bbs, store) = test_bbs("N7LEM");
         seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Unread", "body");
 
@@ -614,8 +746,8 @@ mod tests {
 
     // ── message_count ────────────────────────────────────────
 
-    #[test]
-    fn message_count() {
+    #[tokio::test]
+    async fn message_count() {
         let (bbs, store) = test_bbs("N7LEM");
         seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Hello", "body");
         seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "", "Weather", "body");
@@ -625,8 +757,8 @@ mod tests {
 
     // ── list_bulletins ───────────────────────────────────────
 
-    #[test]
-    fn list_bulletins_by_category() {
+    #[tokio::test]
+    async fn list_bulletins_by_category() {
         let (mut bbs, store) = test_bbs("N7LEM");
         seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "", "Rain", "body");
         seed_message(&store, message::Type::Bulletin, "W1AW", "DX", "", "DX spot", "body");
@@ -638,8 +770,8 @@ mod tests {
 
     // ── list_from ────────────────────────────────────────────
 
-    #[test]
-    fn list_from_filters_by_sender() {
+    #[tokio::test]
+    async fn list_from_filters_by_sender() {
         let (mut bbs, store) = test_bbs("N7LEM");
         seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "From W1AW", "body");
         seed_message(&store, message::Type::Personal, "K1ABC", "N7LEM", "", "From K1ABC", "body");
@@ -651,8 +783,8 @@ mod tests {
 
     // ── list_to ──────────────────────────────────────────────
 
-    #[test]
-    fn list_to_filters_by_recipient() {
+    #[tokio::test]
+    async fn list_to_filters_by_recipient() {
         let (mut bbs, store) = test_bbs("N7LEM");
         seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "To me", "body");
         seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "To them", "body");
@@ -664,8 +796,8 @@ mod tests {
 
     // ── list_at_bbs ──────────────────────────────────────────
 
-    #[test]
-    fn list_at_bbs() {
+    #[tokio::test]
+    async fn list_at_bbs() {
         let (mut bbs, store) = test_bbs("N7LEM");
         seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "NOAM", "At NOAM", "body");
         seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "EUR", "At EUR", "body");
@@ -677,47 +809,47 @@ mod tests {
 
     // ── profile operations ───────────────────────────────────
 
-    #[test]
-    fn view_profile() {
+    #[tokio::test]
+    async fn view_profile() {
         let (bbs, _) = test_bbs("N7LEM");
         let profile = bbs.view_profile().unwrap();
         assert_eq!(profile.call, "N7LEM");
     }
 
-    #[test]
-    fn set_name() {
+    #[tokio::test]
+    async fn set_name() {
         let (bbs, _) = test_bbs("N7LEM");
         bbs.set_name("Dan Cross").unwrap();
         let profile = bbs.view_profile().unwrap();
         assert_eq!(profile.name, "Dan Cross");
     }
 
-    #[test]
-    fn set_homebbs() {
+    #[tokio::test]
+    async fn set_homebbs() {
         let (bbs, _) = test_bbs("N7LEM");
         bbs.set_homebbs("N7LEM.#WA.USA.NOAM").unwrap();
         let profile = bbs.view_profile().unwrap();
         assert_eq!(profile.homebbs, "N7LEM.#WA.USA.NOAM");
     }
 
-    #[test]
-    fn set_qth() {
+    #[tokio::test]
+    async fn set_qth() {
         let (bbs, _) = test_bbs("N7LEM");
         bbs.set_qth("Seattle, WA").unwrap();
         let profile = bbs.view_profile().unwrap();
         assert_eq!(profile.qth, "Seattle, WA");
     }
 
-    #[test]
-    fn set_zip() {
+    #[tokio::test]
+    async fn set_zip() {
         let (bbs, _) = test_bbs("N7LEM");
         bbs.set_zip("98101").unwrap();
         let profile = bbs.view_profile().unwrap();
         assert_eq!(profile.zip, "98101");
     }
 
-    #[test]
-    fn set_password_and_verify() {
+    #[tokio::test]
+    async fn set_password_and_verify() {
         let (bbs, _) = test_bbs("N7LEM");
         bbs.set_password("hunter2").unwrap();
 

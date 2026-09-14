@@ -26,6 +26,7 @@
 
 mod abtp;
 pub(crate) mod chat;
+mod fbb_relay;
 pub mod gateway;
 mod spawn;
 
@@ -320,6 +321,19 @@ pub struct EngineHandles {
 pub struct Maker {
     pub station: StationView,
     pub engine: EngineHandles,
+    /// The store and the forward task, where mail is configured.
+    ///
+    /// What an FBB relay needs: somewhere to put what arrives, and the
+    /// task that routes it onward.  Absent where mail is not
+    /// configured, and then there is no relay to make.
+    pub mail: Option<MailHandles>,
+}
+
+/// What a mail session needs of the station.
+#[derive(Clone)]
+pub struct MailHandles {
+    pub messages: crate::store::message::Handle,
+    pub forward: crate::core::services::forward::ForwardHandle,
 }
 
 /// Channel capacity for session event streams created during connect.
@@ -346,7 +360,12 @@ async fn wait_for_interrupt<I: Io>(io: &mut I, typed: &mut Vec<u8>) {
 impl Maker {
     /// Create a `Maker` from daemon-side sub-structs.
     pub fn new(station: StationView, engine: EngineHandles) -> Self {
-        Self { station, engine }
+        Self { station, engine, mail: None }
+    }
+
+    /// The same, for a station that carries mail.
+    pub fn with_mail(station: StationView, engine: EngineHandles, mail: MailHandles) -> Self {
+        Self { station, engine, mail: Some(mail) }
     }
 
     /// Construct a Gateway mode for an outbound connect.
@@ -464,9 +483,20 @@ impl Maker {
     }
 
     /// Construct an FBB mail relay mode.
+    /// Construct an FBB relay mode for a station offering us mail.
+    ///
+    /// Reached when the BBS sees a SID in the first line a caller
+    /// sends, which is how a forwarding partner announces itself.  The
+    /// welcome has already sent ours and the BBS has read theirs, so
+    /// the exchange is over and what remains is the proposal loop
+    /// (usrv-227).
     pub fn fbb_relay<I: Io>(&self) -> Box<dyn Mode<I>> {
-        // FBB relay mode not yet implemented as a Mode.
-        Box::new(ErrorStub::new("FBB relay mode not yet implemented.\n".into(), None))
+        match &self.mail {
+            Some(mail) => Box::new(fbb_relay::FbbRelayMode::new(mail.clone())),
+            None => {
+                Box::new(ErrorStub::new("Mail is not configured here.\n".into(), Some(Next::Node)))
+            }
+        }
     }
 
     /// Construct a Spawn mode for an external command.
@@ -703,17 +733,19 @@ mod tests {
 
     // ── Maker tests ─────────────────────────────────────────
 
+    /// A station with no mail configured has no relay to offer, and
+    /// says so rather than pretending to speak the protocol.
     #[tokio::test]
-    async fn maker_fbb_relay_returns_error_stub() {
+    async fn maker_fbb_relay_without_mail_says_so_and_returns_to_the_node() {
         let (maker, _modes) = make_station();
         let mut mode: Box<dyn Mode<MockIo>> = maker.fbb_relay();
         let mut io = MockIo::new();
         let mut state = test_state();
 
         let result = mode.run(&mut io, &mut state).await;
-        assert_eq!(result, None);
+        assert_eq!(result, Some(Next::Node));
         let output = io.take_output();
-        assert_eq!(output, vec!["FBB relay mode not yet implemented.\n"]);
+        assert_eq!(output, vec!["Mail is not configured here.\n"]);
     }
 
     // ── Cache tests ─────────────────────────────────────────

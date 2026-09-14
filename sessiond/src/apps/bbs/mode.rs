@@ -22,6 +22,7 @@ use std::pin::Pin;
 use crate::apps::StoreHandles;
 use crate::apps::session::mode::{AppModeFactory, AppModeFuture, Mode, Next};
 use crate::apps::session::{Io, State};
+use crate::core::services::forward::ForwardHandle;
 use crate::mail::BbsConfig;
 
 use super::{Bbs, Response, TextUi, is_sid_line};
@@ -34,7 +35,11 @@ use super::{Bbs, Response, TextUi, is_sid_line};
 /// Registered only when the BBS is configured — the `config` argument
 /// is the proof.  Each session gets its own [`Bbs`] controller opened
 /// for the authenticated callsign.
-pub(crate) fn factory<I: Io>(stores: &StoreHandles, config: BbsConfig) -> AppModeFactory<I> {
+pub(crate) fn factory<I: Io>(
+    stores: &StoreHandles,
+    forward: ForwardHandle,
+    config: BbsConfig,
+) -> AppModeFactory<I> {
     let messages = stores.messages.clone();
     let profiles = stores.profiles.clone();
     let wp = stores.wp.clone();
@@ -44,6 +49,7 @@ pub(crate) fn factory<I: Io>(stores: &StoreHandles, config: BbsConfig) -> AppMod
             messages.clone(),
             profiles.clone(),
             wp.clone(),
+            forward.clone(),
             config.clone(),
         );
         let mode = BbsMode::new(TextUi::new(bbs));
@@ -98,7 +104,7 @@ impl BbsMode {
         line: &str,
     ) -> Result<(), Option<Next>> {
         let prompt = ui.prompt();
-        let responses = ui.process_line(line);
+        let responses = ui.process_line(line).await;
         for resp in responses {
             match resp {
                 Response::Output(text) => {
@@ -239,7 +245,9 @@ mod tests {
         let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
         let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
         let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
-        let bbs = Bbs::new("N7LEM", messages, profiles, wp, make_bbs_config());
+        let forward =
+            crate::apps::bbs::controller::tests_support::forward_for(&messages, &profiles, &wp);
+        let bbs = Bbs::new("N7LEM", messages, profiles, wp, forward, make_bbs_config());
         TextUi::new(bbs)
     }
 
@@ -252,7 +260,13 @@ mod tests {
     #[tokio::test]
     async fn factory_creates_mode_when_configured() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
-        let make = factory::<MockIo>(&ts.store_handles(), make_bbs_config());
+        let stores = ts.store_handles();
+        let forward = crate::apps::bbs::controller::tests_support::forward_for(
+            &stores.messages,
+            &stores.profiles,
+            &stores.wp,
+        );
+        let make = factory::<MockIo>(&stores, forward, make_bbs_config());
         let mut state = test_state();
 
         let mode = make(&state).await;

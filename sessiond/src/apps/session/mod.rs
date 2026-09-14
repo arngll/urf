@@ -711,8 +711,13 @@ mod tests {
         let config = crate::test_util::test_config_with_bbs();
         let (ts, _cancel) = spawn_station_with_config(config);
         let state = State::new(id("VK2DOT"), false, id("N7LEM"));
+        let stores = ts.store_handles();
         let services = crate::apps::ServiceHandles {
-            forward: None,
+            forward: Some(crate::apps::bbs::controller::tests_support::forward_for(
+                &stores.messages,
+                &stores.profiles,
+                &stores.wp,
+            )),
             chat: None,
             aprs: None,
             bbs_config: Some(make_bbs_config()),
@@ -720,10 +725,20 @@ mod tests {
         let app_modes = Arc::new(crate::apps::app_modes(
             &ts.station_view(),
             &ts.engine_handles(),
-            &ts.store_handles(),
+            &stores,
             &services,
         ));
-        Session::new(io, state, ts.maker(), app_modes, mode::Next::Node)
+        // A Maker that carries mail, so a partner's SID reaches the
+        // forwarding protocol rather than a refusal.
+        let maker = mode::Maker::with_mail(
+            ts.station_view(),
+            ts.engine_handles(),
+            mode::MailHandles {
+                messages: stores.messages.clone(),
+                forward: services.forward.clone().expect("just built one"),
+            },
+        );
+        Session::new(io, state, maker, app_modes, mode::Next::Node)
     }
 
     #[tokio::test]
@@ -762,25 +777,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bbs_sid_triggers_fbb_stub() {
-        // Enter BBS, remote responds with a SID.  FBB relay mode
-        // is not yet implemented — the session should get the
-        // ErrorStub message and disconnect.
+    async fn a_sid_at_the_bbs_enters_the_forwarding_protocol() {
+        // A partner announces itself with a SID instead of a command,
+        // and the BBS hands the session to the forwarding protocol.
+        // FF is what we say first there: nothing to propose.  The
+        // partner then says FF too, and the session is over.
         let io = MockIo::with_input(vec![
             "BBS",
-            "[FBB-7.00-FHB$]", // SID response
+            "[FBB-7.00-FHB$]", // the partner's SID
+            "FF",              // nothing to propose either way
         ]);
         let mut session = make_bbs_session(io);
         let result = session.run().await;
 
         assert!(
             matches!(result, Err(Error::Disconnected)),
-            "expected disconnect after FBB stub, got: {result:?}"
+            "expected disconnect once the partner had nothing to propose, got: {result:?}"
         );
         let output = session.io.take_output();
         assert!(
-            output.iter().any(|s| s.contains("FBB relay mode not yet implemented")),
-            "expected FBB stub message, got: {output:?}"
+            output.iter().any(|s| s.trim() == "FF"),
+            "expected the proposal loop to open with FF, got: {output:?}"
+        );
+        assert!(
+            !output.iter().any(|s| s.contains("not yet implemented")),
+            "the relay is implemented now: {output:?}"
         );
     }
 

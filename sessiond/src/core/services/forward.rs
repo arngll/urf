@@ -29,6 +29,12 @@ pub enum ForwardCommand {
         attachments: Vec<(String, String, Vec<u8>)>,
         reply: oneshot::Sender<Result<message::Id, String>>,
     },
+    /// Store a message this station composed, and route it onward.
+    PostLocal {
+        header: message::Header,
+        body: String,
+        reply: oneshot::Sender<Result<message::Id, String>>,
+    },
     /// Confirm successful delivery of a message to a remote.
     ConfirmSent { msg_id: message::Id, remote: station::Id },
     /// Run housekeeping immediately and return result stats.
@@ -57,6 +63,27 @@ impl ForwardHandle {
     /// Create a handle from a command channel sender.
     pub fn new(tx: mpsc::Sender<ForwardCommand>) -> Self {
         Self { tx }
+    }
+
+    /// Store a message composed at this station, and offer it to the
+    /// forward partners it is addressed for.
+    ///
+    /// The only way to create a message here.  Creating one without
+    /// offering it is what left locally composed mail sitting in the
+    /// store while the forward timer found nothing to send (usrv-3gx),
+    /// so the two are one operation and the task that owns the engine
+    /// does both.
+    pub async fn post_local(
+        &self,
+        header: message::Header,
+        body: String,
+    ) -> Result<message::Id, ForwardError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(ForwardCommand::PostLocal { header, body, reply: reply_tx })
+            .await
+            .map_err(|_| ForwardError::Gone)?;
+        reply_rx.await.map_err(|_| ForwardError::Gone)?.map_err(ForwardError::Rejected)
     }
 
     /// Receive a forwarded message from a remote station.

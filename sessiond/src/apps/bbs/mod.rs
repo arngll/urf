@@ -14,7 +14,7 @@
 //!
 //! Design: [bbs-mvc](/docs/design/bbs-mvc.md)
 
-mod controller;
+pub(crate) mod controller;
 mod format;
 mod lex;
 pub(crate) mod mode;
@@ -109,11 +109,11 @@ impl TextUi {
     }
 
     /// Process one line of input. Returns a Vec of responses.
-    pub fn process_line(&mut self, line: &str) -> Vec<Response> {
+    pub async fn process_line(&mut self, line: &str) -> Vec<Response> {
         match &self.state {
             State::Command => self.process_command(line),
             State::GettingSubject { .. } => self.process_subject(line),
-            State::GettingBody { .. } => self.process_body_line(line),
+            State::GettingBody { .. } => self.process_body_line(line).await,
         }
     }
 
@@ -326,7 +326,7 @@ impl TextUi {
         vec![Response::Output("Enter message body. /EX to send, /ABORT to cancel.\n".into())]
     }
 
-    fn process_body_line(&mut self, line: &str) -> Vec<Response> {
+    async fn process_body_line(&mut self, line: &str) -> Vec<Response> {
         let trimmed = line.trim();
         let upper = trimmed.to_ascii_uppercase();
 
@@ -341,11 +341,11 @@ impl TextUi {
                 };
 
             let body = lines.join("\n");
-            return match self.bbs.send(msg_type, &to, &at, &subject, &body) {
+            return match self.bbs.send(msg_type, &to, &at, &subject, &body).await {
                 Ok(result) => {
                     vec![Response::Output(format::format_send_result(&result)), Response::Prompt]
                 }
-                Err(e) => self.store_error(e),
+                Err(e) => self.send_error(e),
             };
         }
 
@@ -415,6 +415,11 @@ impl TextUi {
 
     fn store_error(&self, e: crate::store::StoreError) -> Vec<Response> {
         log::error!("BBS store error: {e}");
+        vec![Response::Output("*** System error, please try again.\n".into()), Response::Prompt]
+    }
+
+    fn send_error(&self, e: controller::SendError) -> Vec<Response> {
+        log::error!("BBS send error: {e}");
         vec![Response::Output("*** System error, please try again.\n".into()), Response::Prompt]
     }
 }
@@ -566,7 +571,14 @@ mod tests {
         let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
         let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
         let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
-        let bbs = Bbs::new("N7LEM", messages, profiles, wp, make_bbs_config());
+        let bbs = Bbs::new(
+            "N7LEM",
+            messages.clone(),
+            profiles.clone(),
+            wp.clone(),
+            controller::tests_support::forward_for(&messages, &profiles, &wp),
+            make_bbs_config(),
+        );
         TextUi::new(bbs)
     }
 
@@ -576,41 +588,48 @@ mod tests {
         let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
         let mut config = make_bbs_config();
         config.sysop_calls = vec!["N7LEM".into()];
-        let bbs = Bbs::new("N7LEM", messages, profiles, wp, config);
+        let bbs = Bbs::new(
+            "N7LEM",
+            messages.clone(),
+            profiles.clone(),
+            wp.clone(),
+            controller::tests_support::forward_for(&messages, &profiles, &wp),
+            config,
+        );
         TextUi::new(bbs)
     }
 
-    #[test]
-    fn empty_input_gives_prompt() {
+    #[tokio::test]
+    async fn empty_input_gives_prompt() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("");
+        let resp = ui.process_line("").await;
         assert_eq!(resp, vec![Response::Prompt]);
     }
 
-    #[test]
-    fn bye_disconnects() {
+    #[tokio::test]
+    async fn bye_disconnects() {
         let mut ui = make_text_ui();
-        assert_eq!(ui.process_line("B"), vec![Response::Disconnect]);
+        assert_eq!(ui.process_line("B").await, vec![Response::Disconnect]);
         let mut ui = make_text_ui();
-        assert_eq!(ui.process_line("BYE"), vec![Response::Disconnect]);
+        assert_eq!(ui.process_line("BYE").await, vec![Response::Disconnect]);
     }
 
-    #[test]
-    fn slash_b_returns_to_node() {
+    #[tokio::test]
+    async fn slash_b_returns_to_node() {
         let mut ui = make_text_ui();
-        assert_eq!(ui.process_line("/B"), vec![Response::ReturnToNode]);
+        assert_eq!(ui.process_line("/B").await, vec![Response::ReturnToNode]);
     }
 
-    #[test]
-    fn slash_bye_returns_to_node() {
+    #[tokio::test]
+    async fn slash_bye_returns_to_node() {
         let mut ui = make_text_ui();
-        assert_eq!(ui.process_line("/BYE"), vec![Response::ReturnToNode]);
+        assert_eq!(ui.process_line("/BYE").await, vec![Response::ReturnToNode]);
     }
 
-    #[test]
-    fn help_shows_text() {
+    #[tokio::test]
+    async fn help_shows_text() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("H");
+        let resp = ui.process_line("H").await;
         assert_eq!(resp.len(), 2);
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("BBS Commands:")),
@@ -618,22 +637,22 @@ mod tests {
         }
     }
 
-    #[test]
-    fn question_mark_shows_help() {
+    #[tokio::test]
+    async fn question_mark_shows_help() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("?");
+        let resp = ui.process_line("?").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("BBS Commands:")),
             other => panic!("expected Output, got {other:?}"),
         }
     }
 
-    #[test]
-    fn send_personal_flow() {
+    #[tokio::test]
+    async fn send_personal_flow() {
         let mut ui = make_text_ui();
 
         // S VK2DOT
-        let resp = ui.process_line("S VK2DOT");
+        let resp = ui.process_line("S VK2DOT").await;
         assert!(matches!(resp[0], Response::Output(_)));
         assert_eq!(
             ui.state,
@@ -645,7 +664,7 @@ mod tests {
         );
 
         // Enter subject
-        let resp = ui.process_line("Hello there");
+        let resp = ui.process_line("Hello there").await;
         assert!(matches!(resp[0], Response::Output(_)));
         match &ui.state {
             State::GettingBody { subject, .. } => assert_eq!(subject, "Hello there"),
@@ -653,13 +672,13 @@ mod tests {
         }
 
         // Enter body lines
-        let resp = ui.process_line("Line 1");
+        let resp = ui.process_line("Line 1").await;
         assert!(resp.is_empty());
-        let resp = ui.process_line("Line 2");
+        let resp = ui.process_line("Line 2").await;
         assert!(resp.is_empty());
 
         // /EX to send — now returns formatted result directly
-        let resp = ui.process_line("/EX");
+        let resp = ui.process_line("/EX").await;
         assert_eq!(resp.len(), 2);
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("saved"), "got: {text}"),
@@ -668,10 +687,10 @@ mod tests {
         assert_eq!(ui.state, State::Command);
     }
 
-    #[test]
-    fn send_bulletin_flow() {
+    #[tokio::test]
+    async fn send_bulletin_flow() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("SB WX @ NOAM");
+        let resp = ui.process_line("SB WX @ NOAM").await;
         assert!(matches!(resp[0], Response::Output(_)));
         assert_eq!(
             ui.state,
@@ -683,14 +702,14 @@ mod tests {
         );
     }
 
-    #[test]
-    fn send_abort() {
+    #[tokio::test]
+    async fn send_abort() {
         let mut ui = make_text_ui();
-        ui.process_line("S VK2DOT");
-        ui.process_line("Subject");
-        ui.process_line("Some text");
+        ui.process_line("S VK2DOT").await;
+        ui.process_line("Subject").await;
+        ui.process_line("Some text").await;
 
-        let resp = ui.process_line("/ABORT");
+        let resp = ui.process_line("/ABORT").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("aborted")),
             other => panic!("expected Output, got {other:?}"),
@@ -698,11 +717,11 @@ mod tests {
         assert_eq!(ui.state, State::Command);
     }
 
-    #[test]
-    fn empty_subject_rejected() {
+    #[tokio::test]
+    async fn empty_subject_rejected() {
         let mut ui = make_text_ui();
-        ui.process_line("S VK2DOT");
-        let resp = ui.process_line("");
+        ui.process_line("S VK2DOT").await;
+        let resp = ui.process_line("").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("cannot be empty")),
             other => panic!("expected Output, got {other:?}"),
@@ -710,10 +729,10 @@ mod tests {
         assert!(matches!(ui.state, State::GettingSubject { .. }));
     }
 
-    #[test]
-    fn read_command() {
+    #[tokio::test]
+    async fn read_command() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("R 42");
+        let resp = ui.process_line("R 42").await;
         assert_eq!(resp.len(), 2);
         // Message 42 doesn't exist, so we get "not found"
         match &resp[0] {
@@ -722,17 +741,17 @@ mod tests {
         }
     }
 
-    #[test]
-    fn read_existing_message() {
+    #[tokio::test]
+    async fn read_existing_message() {
         let mut ui = make_text_ui();
         // Create a message first
-        ui.process_line("S VK2DOT");
-        ui.process_line("Test subject");
-        ui.process_line("Test body");
-        ui.process_line("/EX");
+        ui.process_line("S VK2DOT").await;
+        ui.process_line("Test subject").await;
+        ui.process_line("Test body").await;
+        ui.process_line("/EX").await;
 
         // Read it
-        let resp = ui.process_line("R 1");
+        let resp = ui.process_line("R 1").await;
         assert_eq!(resp.len(), 2);
         match &resp[0] {
             Response::Output(text) => {
@@ -743,51 +762,51 @@ mod tests {
         }
     }
 
-    #[test]
-    fn read_no_number() {
+    #[tokio::test]
+    async fn read_no_number() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("R");
+        let resp = ui.process_line("R").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("Usage")),
             other => panic!("expected Output, got {other:?}"),
         }
     }
 
-    #[test]
-    fn kill_command() {
+    #[tokio::test]
+    async fn kill_command() {
         let mut ui = make_text_ui();
         // Create a message first
-        ui.process_line("S N7LEM");
-        ui.process_line("Kill test");
-        ui.process_line("body");
-        ui.process_line("/EX");
+        ui.process_line("S N7LEM").await;
+        ui.process_line("Kill test").await;
+        ui.process_line("body").await;
+        ui.process_line("/EX").await;
 
-        let resp = ui.process_line("K 1");
+        let resp = ui.process_line("K 1").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("killed"), "got: {text}"),
             other => panic!("expected Output, got {other:?}"),
         }
     }
 
-    #[test]
-    fn list_commands() {
+    #[tokio::test]
+    async fn list_commands() {
         let mut ui = make_text_ui();
 
         // L — empty list
-        let resp = ui.process_line("L");
+        let resp = ui.process_line("L").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("No messages"), "got: {text}"),
             other => panic!("expected Output, got {other:?}"),
         }
 
         // Create a message
-        ui.process_line("S VK2DOT");
-        ui.process_line("Test");
-        ui.process_line("body");
-        ui.process_line("/EX");
+        ui.process_line("S VK2DOT").await;
+        ui.process_line("Test").await;
+        ui.process_line("body").await;
+        ui.process_line("/EX").await;
 
         // L — should show the message
-        let resp = ui.process_line("L");
+        let resp = ui.process_line("L").await;
         match &resp[0] {
             Response::Output(text) => {
                 assert!(text.contains("ID"), "got: {text}");
@@ -797,36 +816,36 @@ mod tests {
         }
 
         // LM — list mine
-        let resp = ui.process_line("LM");
+        let resp = ui.process_line("LM").await;
         assert!(matches!(resp[0], Response::Output(_)));
 
         // LN — list new
-        let resp = ui.process_line("LN");
+        let resp = ui.process_line("LN").await;
         assert!(matches!(resp[0], Response::Output(_)));
 
         // LB — list bulletins
-        let resp = ui.process_line("LB WX");
+        let resp = ui.process_line("LB WX").await;
         assert!(matches!(resp[0], Response::Output(_)));
 
         // LT — list to
-        let resp = ui.process_line("LT VK2DOT");
+        let resp = ui.process_line("LT VK2DOT").await;
         assert!(matches!(resp[0], Response::Output(_)));
     }
 
-    #[test]
-    fn unknown_command() {
+    #[tokio::test]
+    async fn unknown_command() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("XYZZY");
+        let resp = ui.process_line("XYZZY").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("Unknown command")),
             other => panic!("expected Output, got {other:?}"),
         }
     }
 
-    #[test]
-    fn send_no_args() {
+    #[tokio::test]
+    async fn send_no_args() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("S");
+        let resp = ui.process_line("S").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("Usage")),
             other => panic!("expected Output, got {other:?}"),
@@ -834,179 +853,179 @@ mod tests {
         assert_eq!(ui.state, State::Command);
     }
 
-    #[test]
-    fn case_insensitive_commands() {
+    #[tokio::test]
+    async fn case_insensitive_commands() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("help");
+        let resp = ui.process_line("help").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("BBS Commands:")),
             other => panic!("expected Output, got {other:?}"),
         }
     }
 
-    #[test]
-    fn sp_explicit_personal() {
+    #[tokio::test]
+    async fn sp_explicit_personal() {
         let mut ui = make_text_ui();
-        ui.process_line("SP VK2DOT");
+        ui.process_line("SP VK2DOT").await;
         assert!(matches!(
             ui.state,
             State::GettingSubject { msg_type: message::Type::Personal, .. }
         ));
     }
 
-    #[test]
-    fn name_command() {
+    #[tokio::test]
+    async fn name_command() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("NAME John Smith");
+        let resp = ui.process_line("NAME John Smith").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("Name updated"), "got: {text}"),
             other => panic!("expected Output, got {other:?}"),
         }
     }
 
-    #[test]
-    fn name_prefix() {
+    #[tokio::test]
+    async fn name_prefix() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("NA Test");
+        let resp = ui.process_line("NA Test").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("Name updated"), "got: {text}"),
             other => panic!("expected Output, got {other:?}"),
         }
     }
 
-    #[test]
-    fn name_no_args() {
+    #[tokio::test]
+    async fn name_no_args() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("NAME");
+        let resp = ui.process_line("NAME").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("Usage")),
             other => panic!("expected Output, got {other:?}"),
         }
     }
 
-    #[test]
-    fn homebbs_command() {
+    #[tokio::test]
+    async fn homebbs_command() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("HOMEBBS vk2rza.nsw.aus.oc");
+        let resp = ui.process_line("HOMEBBS vk2rza.nsw.aus.oc").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("HomeBBS updated"), "got: {text}"),
             other => panic!("expected Output, got {other:?}"),
         }
     }
 
-    #[test]
-    fn homebbs_prefix() {
+    #[tokio::test]
+    async fn homebbs_prefix() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("HO W1AW");
+        let resp = ui.process_line("HO W1AW").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("HomeBBS updated"), "got: {text}"),
             other => panic!("expected Output, got {other:?}"),
         }
     }
 
-    #[test]
-    fn qth_command() {
+    #[tokio::test]
+    async fn qth_command() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("QTH New York City");
+        let resp = ui.process_line("QTH New York City").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("QTH updated"), "got: {text}"),
             other => panic!("expected Output, got {other:?}"),
         }
     }
 
-    #[test]
-    fn zip_command() {
+    #[tokio::test]
+    async fn zip_command() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("ZIP 10001");
+        let resp = ui.process_line("ZIP 10001").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("ZIP updated"), "got: {text}"),
             other => panic!("expected Output, got {other:?}"),
         }
     }
 
-    #[test]
-    fn password_command() {
+    #[tokio::test]
+    async fn password_command() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("PA secret123");
+        let resp = ui.process_line("PA secret123").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("Password updated"), "got: {text}"),
             other => panic!("expected Output, got {other:?}"),
         }
     }
 
-    #[test]
-    fn profile_view() {
+    #[tokio::test]
+    async fn profile_view() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("PR");
+        let resp = ui.process_line("PR").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("Call:"), "got: {text}"),
             other => panic!("expected Output, got {other:?}"),
         }
     }
 
-    #[test]
-    fn profile_full_prefix() {
+    #[tokio::test]
+    async fn profile_full_prefix() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("PROFILE");
+        let resp = ui.process_line("PROFILE").await;
         match &resp[0] {
             Response::Output(text) => assert!(text.contains("Call:"), "got: {text}"),
             other => panic!("expected Output, got {other:?}"),
         }
     }
 
-    #[test]
-    fn welcome_message() {
+    #[tokio::test]
+    async fn welcome_message() {
         let ui = make_text_ui();
         let welcome = ui.welcome();
         assert!(welcome.contains("Welcome to the BBS, N7LEM"));
         assert!(welcome.contains("0 messages"));
     }
 
-    #[test]
-    fn welcome_includes_sid() {
+    #[tokio::test]
+    async fn welcome_includes_sid() {
         let ui = make_text_ui();
         let welcome = ui.welcome();
         assert!(welcome.contains("[ubpq-"), "welcome should start with SID, got: {welcome}");
         assert!(welcome.contains("FHB$]"), "SID should include FHB$ flags, got: {welcome}");
     }
 
-    #[test]
-    fn sysop_welcome() {
+    #[tokio::test]
+    async fn sysop_welcome() {
         let ui = make_sysop_ui();
         let welcome = ui.welcome();
         assert!(welcome.contains("[Sysop]"), "got: {welcome}");
     }
 
-    #[test]
-    fn prompt_contains_call() {
+    #[tokio::test]
+    async fn prompt_contains_call() {
         let ui = make_text_ui();
         assert_eq!(ui.prompt(), "N7LEM BBS > ");
     }
 
-    #[test]
-    fn is_sid_line_detects_sids() {
+    #[tokio::test]
+    async fn is_sid_line_detects_sids() {
         assert!(is_sid_line("[FBB-7.00-FHB$]"));
         assert!(is_sid_line("[ubpq-0.1.0-FHB$]"));
         assert!(is_sid_line("  [WL2K-4.0-B2FH$]  "));
         assert!(is_sid_line("[RMS Express-1.5.43.0-B2FHIM$]"));
     }
 
-    #[test]
-    fn is_sid_line_rejects_non_sids() {
+    #[tokio::test]
+    async fn is_sid_line_rejects_non_sids() {
         assert!(!is_sid_line("HELLO"));
         assert!(!is_sid_line("[no dollar sign]"));
         assert!(!is_sid_line("just text $]"));
         assert!(!is_sid_line(""));
     }
 
-    #[test]
-    fn is_sid_line_accepts_minimal_sid() {
+    #[tokio::test]
+    async fn is_sid_line_accepts_minimal_sid() {
         // Minimal valid SID with brackets and dollar sign.
         assert!(is_sid_line("[$]"));
     }
 
-    #[test]
-    fn our_sid_line_format() {
+    #[tokio::test]
+    async fn our_sid_line_format() {
         let sid = our_sid_line();
         assert!(sid.starts_with("[ubpq-"), "got: {sid}");
         assert!(sid.contains("FHB$]"), "expected FHB$ flags, got: {sid}");
