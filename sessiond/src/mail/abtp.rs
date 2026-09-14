@@ -248,7 +248,7 @@ pub mod inbound {
             Ok(())
         }
 
-        pub fn stored(&mut self, outcome: Result<(), String>) -> Result<Vec<Step>, Error> {
+        pub fn stored(&mut self, outcome: Result<(), String>) -> Result<Vec<Vec<u8>>, Error> {
             let crc32 = self.complete_crc32.take().ok_or(Error::NothingToAnswer)?;
             match outcome {
                 Ok(()) => self.session.acknowledge(crc32)?,
@@ -259,7 +259,7 @@ pub mod inbound {
                 .drain_actions()
                 .into_iter()
                 .filter_map(|action| match action {
-                    Action::SendFrame(frame) => Some(Step::Send(frame)),
+                    Action::SendFrame(frame) => Some(frame),
                     _ => None,
                 })
                 .collect())
@@ -386,7 +386,7 @@ mod tests {
             for step in steps {
                 if let inbound::Step::Store { envelope, body } = step {
                     kept.push((envelope, body));
-                    back.extend(answers(&inbound.stored(stored.clone()).unwrap()));
+                    back.extend(inbound.stored(stored.clone()).unwrap());
                 }
             }
         }

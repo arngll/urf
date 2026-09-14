@@ -410,6 +410,7 @@ pub(crate) mod mock_io {
     pub struct MockIo {
         input: VecDeque<String>,
         output: Arc<Mutex<Vec<String>>>,
+        raw_output: Vec<u8>,
         raw: bool,
         unread_buf: Vec<u8>,
     }
@@ -420,6 +421,7 @@ pub(crate) mod mock_io {
             Self {
                 input: VecDeque::new(),
                 output: Arc::new(Mutex::new(Vec::new())),
+                raw_output: Vec::new(),
                 raw: false,
                 unread_buf: Vec::new(),
             }
@@ -430,9 +432,14 @@ pub(crate) mod mock_io {
             Self {
                 input: lines.into_iter().map(String::from).collect(),
                 output: Arc::new(Mutex::new(Vec::new())),
+                raw_output: Vec::new(),
                 raw: false,
                 unread_buf: Vec::new(),
             }
+        }
+
+        pub fn take_raw_output(&mut self) -> Vec<u8> {
+            std::mem::take(&mut self.raw_output)
         }
 
         /// Add an input line to the queue.
@@ -472,6 +479,7 @@ pub(crate) mod mock_io {
         fn send_raw(&mut self, bytes: &[u8]) -> impl Future<Output = Result<(), Error>> + Send {
             let text = String::from_utf8_lossy(bytes).into_owned();
             self.output.lock().unwrap().push(text);
+            self.raw_output.extend_from_slice(bytes);
             async { Ok(()) }
         }
 

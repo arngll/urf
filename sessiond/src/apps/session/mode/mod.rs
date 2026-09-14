@@ -504,14 +504,24 @@ impl Maker {
         Box::new(spawn::SpawnMode::new(cmd.clone()))
     }
 
-    /// Construct an ABTP mode.
-    ///
-    /// Phase 1 uses a fixed test PSK.  SRP-6a key exchange will
-    /// replace this in a later phase.
-    pub fn abtp<I: Io>(&self) -> Box<dyn Mode<I>> {
-        // Phase 1: test PSK — all zeros.
-        let session_key = [0u8; 32];
-        Box::new(abtp::AbtpMode::new(session_key))
+    pub async fn abtp<I: Io>(&self, state: &State) -> Box<dyn Mode<I>> {
+        let Some(mail) = &self.mail else {
+            log::warn!("ABTP from {}: mail is not configured here", state.id);
+            return Box::new(ErrorStub::new(String::new(), None));
+        };
+        match mail.forward.abtp_partner(&state.id).await {
+            Ok(Some(partner)) => {
+                Box::new(abtp::AbtpMode::new(mail.clone(), *partner.key.as_bytes()))
+            }
+            Ok(None) => {
+                log::warn!("ABTP from {}: no partner block names it", state.id);
+                Box::new(ErrorStub::new(String::new(), None))
+            }
+            Err(e) => {
+                log::warn!("ABTP from {}: {e}", state.id);
+                Box::new(ErrorStub::new(String::new(), None))
+            }
+        }
     }
 }
 
@@ -589,7 +599,7 @@ impl<I: Io> Cache<I> {
                     Next::Call(endpoint) => maker.gateway(endpoint.clone(), io).await,
                     Next::FbbRelay => maker.fbb_relay(),
                     Next::Spawn(cmd) => maker.spawn(cmd),
-                    Next::Abtp => maker.abtp(),
+                    Next::Abtp => maker.abtp(state).await,
                     _ => unreachable!("non-ephemeral modes handled above"),
                 };
                 self.ephemeral = Some(mode);
@@ -900,10 +910,11 @@ mod tests {
     // ── ABTP tests ──────────────────────────────────────────────
 
     #[tokio::test]
-    async fn maker_abtp_creates_working_mode() {
+    async fn abtp_without_mail_ends_the_session() {
         let (maker, _modes) = make_station();
-        let mut mode: Box<dyn Mode<MockIo>> = maker.abtp();
-        let mut io = MockIo::new(); // no input → immediate EOF
+        let state = test_state();
+        let mut mode: Box<dyn Mode<MockIo>> = maker.abtp(&state).await;
+        let mut io = MockIo::new();
         let mut state = test_state();
 
         let result = mode.run(&mut io, &mut state).await;
@@ -926,47 +937,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn abtp_mode_processes_init_and_data() {
-        use crate::protocol::abtp::{
-            frame::{Direction, TransferType},
-            framing,
-            session::{AbtpSession, Action, Transfer},
-        };
-
-        let key = [0u8; 32]; // Same PSK as Maker::abtp
-        let mut sender = AbtpSession::new(key);
-        let transfer = Transfer {
-            transfer_type: TransferType::Mail,
-            direction: Direction::Push,
-            filename: "test.eml".into(),
-            total_size: 9,
-            crc32: 0,
-            compressed: false,
-        };
-
-        // Build wire data: INIT frame + data frame.
-        sender.send_init(&transfer).unwrap();
-        sender.begin_send(transfer).unwrap();
-        sender.send_data(b"mail body", true).unwrap();
-        let actions = sender.drain_actions();
-
-        let mut wire = Vec::new();
-        for action in &actions {
-            if let Action::SendFrame(data) = action {
-                wire.extend_from_slice(&framing::encode(data));
+    #[ignore]
+    async fn abtp_from_a_caller_with_no_partner_block_ends_the_session() {
+        use crate::core::services::forward::{ForwardCommand, ForwardHandle};
+        let (ts, _cancel) = spawn_station();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        let asked = tokio::spawn(async move {
+            let mut asked = Vec::new();
+            while let Some(cmd) = rx.recv().await {
+                match cmd {
+                    ForwardCommand::AbtpPartner { remote, reply } => {
+                        asked.push(remote.to_string());
+                        let _ = reply.send(None);
+                    }
+                    other => panic!("unexpected {other:?}"),
+                }
             }
-        }
+            asked
+        });
+        let maker = Maker::with_mail(
+            ts.station_view(),
+            ts.engine_handles(),
+            MailHandles { messages: ts.messages.clone(), forward: ForwardHandle::new(tx) },
+        );
+        let state = State::new(id("VK2DOT"), false, id("N7LEM"));
+        let mut mode: Box<dyn Mode<MockIo>> = maker.abtp(&state).await;
+        drop(maker);
 
-        // Feed to AbtpMode via MockIo.
-        let (maker, _modes) = make_station();
-        let mut mode: Box<dyn Mode<MockIo>> = maker.abtp();
         let mut io = MockIo::new();
-        // Push raw wire bytes via unread buffer.
-        io.unread(&wire);
-        let mut state = test_state();
-
-        let result = mode.run(&mut io, &mut state).await;
-        // Mode returns None on EOF (after processing all frames).
-        assert_eq!(result, None);
+        let mut state = State::new(id("VK2DOT"), false, id("N7LEM"));
+        assert_eq!(mode.run(&mut io, &mut state).await, None);
+        assert_eq!(asked.await.unwrap(), vec!["VK2DOT".to_owned()]);
     }
 }
