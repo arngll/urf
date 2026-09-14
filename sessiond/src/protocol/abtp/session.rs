@@ -14,7 +14,7 @@
 //! The session is sans-IO: it produces [`Action`] values that the caller
 //! must execute (send bytes, write to disk, etc.).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use super::frame::{self, Direction, Frame, FrameHeader, PROTOCOL_VERSION, TransferType, flags};
 
@@ -172,9 +172,9 @@ pub struct AbtpSession {
     /// Next sequence number to send.
     next_seq: u16,
     /// Sent frames keyed by sequence number (for retransmission).
-    sent_frames: HashMap<u16, Vec<u8>>,
+    sent_frames: VecDeque<(u16, Vec<u8>)>,
     /// Received out-of-order frames keyed by sequence number.
-    received_frames: HashMap<u16, BufferedFrame>,
+    received_frames: BTreeMap<u16, BufferedFrame>,
     /// Next expected receive sequence number.
     next_expected_seq: u16,
     /// Running CRC-32 of received data.
@@ -196,8 +196,8 @@ impl AbtpSession {
             session_key,
             transfer: Transfer::default(),
             next_seq: 0,
-            sent_frames: HashMap::new(),
-            received_frames: HashMap::new(),
+            sent_frames: VecDeque::new(),
+            received_frames: BTreeMap::new(),
             next_expected_seq: 0,
             rx_crc: crc32fast::Hasher::new(),
             tx_crc: crc32fast::Hasher::new(),
@@ -267,8 +267,10 @@ impl AbtpSession {
         self.tx_crc.update(data);
         let mut count = 0;
 
-        for chunk in data.chunks(frame::MAX_PAYLOAD_LEN) {
-            let is_final_chunk = is_last && chunk.len() == data.len().min(frame::MAX_PAYLOAD_LEN);
+        let chunks: Vec<&[u8]> =
+            if data.is_empty() { vec![&[]] } else { data.chunks(frame::MAX_PAYLOAD_LEN).collect() };
+        for (index, chunk) in chunks.iter().enumerate() {
+            let is_final_chunk = index + 1 == chunks.len();
             let seq = self.next_seq;
             self.next_seq = self.next_seq.wrapping_add(1);
 
@@ -293,7 +295,10 @@ impl AbtpSession {
             };
 
             let encoded = frame.encode(&self.session_key);
-            self.sent_frames.insert(seq, encoded.clone());
+            self.sent_frames.push_back((seq, encoded.clone()));
+            if self.sent_frames.len() > RETX_CACHE {
+                self.sent_frames.pop_front();
+            }
             self.actions.push(Action::SendFrame(encoded));
             count += 1;
         }
@@ -338,7 +343,8 @@ impl AbtpSession {
         // INIT frame in Ready state: decode transfer metadata and
         // notify the caller.  The caller decides whether to accept
         // (by calling `begin_receive`).
-        if decoded.header.flags & flags::INIT != 0 && self.state == State::Ready {
+        if decoded.header.flags & flags::INIT != 0 {
+            self.expect(State::Ready)?;
             if let Some(transfer) = Transfer::decode_init(&decoded.payload) {
                 self.actions.push(Action::TransferRequested(transfer));
             }
@@ -352,8 +358,9 @@ impl AbtpSession {
 
         let seq = decoded.header.seq;
         let is_eot = decoded.header.flags & flags::EOT != 0;
+        let ahead = seq.wrapping_sub(self.next_expected_seq);
 
-        if seq == self.next_expected_seq {
+        if ahead == 0 {
             // In-order delivery.
             self.deliver_payload(&decoded.payload);
             self.next_expected_seq = self.next_expected_seq.wrapping_add(1);
@@ -374,9 +381,14 @@ impl AbtpSession {
                 self.actions.push(Action::TransferComplete { crc32: crc });
                 self.state = State::Ready;
             }
-        } else if seq > self.next_expected_seq {
+        } else if ahead <= WINDOW {
             // Out-of-order: buffer for later.
             self.received_frames.insert(seq, BufferedFrame { payload: decoded.payload, is_eot });
+            if is_eot {
+                self.request_retransmit(seq);
+            }
+        } else if ahead < 0x8000 {
+            self.request_retransmit(seq.wrapping_add(1));
         }
         // Duplicate (seq < next_expected_seq) — silently ignore.
 
@@ -391,7 +403,7 @@ impl AbtpSession {
     pub fn request_retransmit(&mut self, up_to_seq: u16) -> Vec<u16> {
         let mut missing = Vec::new();
         let mut seq = self.next_expected_seq;
-        while seq < up_to_seq {
+        while seq != up_to_seq {
             if !self.received_frames.contains_key(&seq) {
                 missing.push(seq);
             }
@@ -446,7 +458,7 @@ impl AbtpSession {
     fn handle_retransmit_request(&mut self, payload: &[u8]) {
         let missing_seqs = frame::decode_retransmit_request(payload);
         for seq in missing_seqs {
-            if let Some(frame_data) = self.sent_frames.get(&seq) {
+            if let Some((_, frame_data)) = self.sent_frames.iter().find(|(sent, _)| *sent == seq) {
                 self.actions.push(Action::SendFrame(frame_data.clone()));
             }
         }
@@ -834,7 +846,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn eot_is_set_on_the_last_chunk_only() {
         let key = test_key();
         let mut sender = AbtpSession::new(key);
@@ -856,7 +867,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_empty_last_send_still_ends_the_transfer() {
         let key = test_key();
         let mut sender = AbtpSession::new(key);
@@ -877,7 +887,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_call_in_the_wrong_state_is_an_error_not_a_panic() {
         let mut session = AbtpSession::new(test_key());
         assert_eq!(
@@ -901,7 +910,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_init_frame_mid_transfer_is_an_error() {
         let key = test_key();
         let mut sender = AbtpSession::new(key);
@@ -917,7 +925,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn the_retransmit_cache_holds_only_the_last_frames() {
         let key = test_key();
         let mut sender = AbtpSession::new(key);
@@ -951,7 +958,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_out_of_order_eot_asks_for_what_is_missing() {
         let key = test_key();
         let mut sender = AbtpSession::new(key);
@@ -976,7 +982,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_frame_too_far_ahead_is_dropped_and_the_gap_requested() {
         let key = test_key();
         let mut sender = AbtpSession::new(key);
