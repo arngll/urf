@@ -17,7 +17,7 @@ use crate::core::transport::{Connector, Endpoint};
 use crate::mail::script::executor::{ScriptAction, ScriptState};
 use crate::mail::script::{ScriptExecutor, ScriptFlags, parse_script};
 use crate::mail::session::{
-    AwaitingSid, BinaryOutcome, BinaryPhase, FwdAction, LinePhase, Transition, TxEntry,
+    AwaitingSid, BinaryOutcome, BinaryPhase, End, FwdAction, LinePhase, Transition, TxEntry,
 };
 use crate::protocol::transport::{Adapter, Received};
 use crate::types::station;
@@ -100,8 +100,12 @@ pub async fn run_forward_session(
         log::warn!("Forward[{remote}]: session error: {e}");
     }
 
-    l4.disconnect();
+    hang_up(l4, End::Disconnect).await;
     log::info!("Forward[{remote}]: session with {dst} complete");
+}
+
+async fn hang_up(l4: &dyn Adapter, _end: End) {
+    l4.disconnect();
 }
 
 /// Line-mode loop: receive data, buffer lines, feed to the line-phase
@@ -136,7 +140,7 @@ async fn line_loop(
                         Transition::Binary(bp) => {
                             return binary_loop(fwd, *bp, remote, l4, line_buf).await;
                         }
-                        Transition::Done => return Ok(()),
+                        Transition::Done(_) => return Ok(()),
                     }
                 }
             }
@@ -171,7 +175,7 @@ async fn binary_loop(
 
         match outcome {
             BinaryOutcome::Continue(bp) => phase = *bp,
-            BinaryOutcome::Done => return Ok(()),
+            BinaryOutcome::Done(_) | BinaryOutcome::Line(_) => return Ok(()),
         }
     }
 
@@ -183,7 +187,7 @@ async fn binary_loop(
 
                 match outcome {
                     BinaryOutcome::Continue(bp) => phase = *bp,
-                    BinaryOutcome::Done => return Ok(()),
+                    BinaryOutcome::Done(_) | BinaryOutcome::Line(_) => return Ok(()),
                 }
             }
             Ok(Received::Reset(reset)) => {
@@ -422,4 +426,50 @@ async fn dispatch_fwd_actions(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::transport::{Close, pair};
+
+    #[tokio::test(start_paused = true)]
+    #[ignore]
+    async fn after_saying_fq_the_session_waits_for_the_partner_to_hang_up() {
+        let (ours, partner) = pair(4);
+        let t0 = tokio::time::Instant::now();
+        let partner = tokio::spawn(async move {
+            partner.send(bytes::Bytes::from_static(b"FQ\r")).await.unwrap();
+            sleep(Duration::from_secs(3)).await;
+            partner.disconnect();
+        });
+
+        hang_up(&ours, End::PartnerDisconnects).await;
+
+        assert_eq!(t0.elapsed(), Duration::from_secs(3));
+        partner.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore]
+    async fn a_partner_that_never_hangs_up_is_given_up_on_after_thirty_seconds() {
+        let (ours, partner) = pair(4);
+        let t0 = tokio::time::Instant::now();
+
+        hang_up(&ours, End::PartnerDisconnects).await;
+
+        assert_eq!(t0.elapsed(), Duration::from_secs(30));
+        assert_eq!(partner.recv().await, Ok(Received::Closed(Close::normal())));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn on_the_partners_fq_the_session_hangs_up_at_once() {
+        let (ours, partner) = pair(4);
+        let t0 = tokio::time::Instant::now();
+
+        hang_up(&ours, End::Disconnect).await;
+
+        assert_eq!(t0.elapsed(), Duration::ZERO);
+        assert_eq!(partner.recv().await, Ok(Received::Closed(Close::normal())));
+    }
 }

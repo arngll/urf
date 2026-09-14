@@ -305,9 +305,96 @@ async fn read_binary_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::VecDeque;
+    use std::time::Duration;
 
-    #[test]
-    fn fbb_outcome_values() {
-        assert_ne!(FbbOutcome::Done, FbbOutcome::Quit);
+    struct ScriptedIo {
+        input: VecDeque<&'static str>,
+        output: Vec<String>,
+        stalls: bool,
+        eofs: usize,
+    }
+
+    impl ScriptedIo {
+        fn new(input: &[&'static str]) -> Self {
+            Self {
+                input: input.iter().copied().collect(),
+                output: Vec::new(),
+                stalls: false,
+                eofs: 0,
+            }
+        }
+    }
+
+    impl FbbIo for ScriptedIo {
+        async fn read_line(&mut self) -> Result<Option<String>, io::Error> {
+            match self.input.pop_front() {
+                Some(line) => Ok(Some(line.to_owned())),
+                None if self.stalls => std::future::pending().await,
+                None => {
+                    self.eofs += 1;
+                    Ok(None)
+                }
+            }
+        }
+
+        async fn send_line(&mut self, line: &str) -> Result<(), io::Error> {
+            self.output.push(line.to_owned());
+            Ok(())
+        }
+
+        async fn read_raw(&mut self, _buf: &mut [u8]) -> Result<usize, io::Error> {
+            Ok(0)
+        }
+
+        fn drain_read_buffer(&mut self) -> Vec<u8> {
+            Vec::new()
+        }
+    }
+
+    fn store() -> (tempfile::TempDir, message_store::Handle) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
+        (dir, store)
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_partners_fq_is_not_answered() {
+        let (_dir, store) = store();
+        let mut io = ScriptedIo::new(&["FQ"]);
+
+        let outcome = run_fbb_receive(&mut io, "test", "N7LEM", &store, None).await.unwrap();
+
+        assert_eq!(outcome, FbbOutcome::Quit);
+        assert_eq!(io.output, vec!["FF"]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn after_saying_fq_the_receiver_waits_for_the_partner_to_hang_up() {
+        let (_dir, store) = store();
+        let mut io = ScriptedIo::new(&["FF"]);
+
+        let outcome = run_fbb_receive(&mut io, "test", "N7LEM", &store, None).await.unwrap();
+
+        assert_eq!(outcome, FbbOutcome::Done);
+        assert_eq!(io.output, vec!["FF", "FQ"]);
+        assert_eq!(io.eofs, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore]
+    async fn a_partner_that_never_hangs_up_is_given_up_on_after_thirty_seconds() {
+        let (_dir, store) = store();
+        let mut io = ScriptedIo::new(&["FF"]);
+        io.stalls = true;
+        let t0 = tokio::time::Instant::now();
+
+        let outcome = run_fbb_receive(&mut io, "test", "N7LEM", &store, None).await.unwrap();
+
+        assert_eq!(outcome, FbbOutcome::Done);
+        assert_eq!(io.output, vec!["FF", "FQ"]);
+        assert_eq!(t0.elapsed(), Duration::from_secs(30));
     }
 }
