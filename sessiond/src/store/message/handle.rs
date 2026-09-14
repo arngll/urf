@@ -1041,6 +1041,24 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn a_second_message_with_the_same_bid_is_refused_and_nothing_is_written() {
+        let store = test_store();
+        let mut header = make_header("WX", message::Type::Bulletin);
+        header.bid = "1_N7LEM".into();
+        let first = store.create_message(header.clone(), "first").unwrap();
+
+        let err = store.create_message(header, "second").unwrap_err();
+
+        assert_eq!(err.to_string(), "duplicate BID: 1_N7LEM");
+        assert!(matches!(err, StoreError::DuplicateBid(bid) if bid == "1_N7LEM"));
+        assert_eq!(store.message_count().unwrap(), 1);
+        let mut again = make_header("WX", message::Type::Bulletin);
+        again.bid = "2_N7LEM".into();
+        assert_eq!(store.create_message(again, "third").unwrap(), message::Id(first.0 + 1));
+    }
+
+    #[test]
     fn mark_read_sets_read() {
         let store = test_store();
         let id =

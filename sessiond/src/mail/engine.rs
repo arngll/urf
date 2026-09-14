@@ -683,8 +683,7 @@ mod tests {
             &[],
             &store,
         );
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("duplicate BID"));
+        assert_eq!(result, Err("duplicate BID: BID123".to_owned()));
     }
 
     #[test]

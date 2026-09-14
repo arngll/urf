@@ -531,12 +531,7 @@ mod tests {
                 Vec::new(),
             )
             .await;
-        assert!(result2.is_err());
-        let err = result2.unwrap_err();
-        assert!(
-            err.to_string().contains("duplicate BID"),
-            "expected duplicate BID error, got: {err}"
-        );
+        assert_eq!(result2.unwrap_err().to_string(), "forward: duplicate BID: DUPBID");
 
         cancel.cancel();
     }

@@ -23,6 +23,10 @@ pub enum StoreError {
     /// A database-level error (SQLite, etc.).
     #[error("database error: {0}")]
     Database(String),
+
+    /// A message with this BID is already known.
+    #[error("duplicate BID: {0}")]
+    DuplicateBid(String),
 }
 
 impl StoreError {
