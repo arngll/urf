@@ -7,7 +7,7 @@
 //! Thin wrapper around `lzma-rs`. B2 (Winlink) uses LZMA compression
 //! for message bodies in FC (encapsulated) proposals.
 
-use std::io::Cursor;
+use std::io::{self, Cursor, Write};
 
 /// Compress data using LZMA.
 pub fn lzma_compress(data: &[u8]) -> Result<Vec<u8>, String> {
@@ -19,18 +19,44 @@ pub fn lzma_compress(data: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Decompress LZMA data with a size limit.
 ///
-/// Returns an error if the decompressed size exceeds `max_size` bytes,
-/// or if the data is not valid LZMA.
+/// Decoding stops at the first byte past `max_size`, so neither the
+/// output nor the decoder's dictionary grows beyond the limit.
 pub fn lzma_decompress(data: &[u8], max_size: usize) -> Result<Vec<u8>, String> {
-    let mut output = Vec::new();
-    lzma_rs::lzma_decompress(&mut Cursor::new(data), &mut output)
-        .map_err(|e| format!("LZMA decompress failed: {e}"))?;
+    let mut output = Bounded { out: Vec::new(), limit: max_size, exceeded: false };
+    let options = lzma_rs::decompress::Options {
+        memlimit: Some(max_size),
+        ..lzma_rs::decompress::Options::default()
+    };
+    match lzma_rs::lzma_decompress_with_options(&mut Cursor::new(data), &mut output, &options) {
+        Ok(()) => Ok(output.out),
+        Err(_) if output.exceeded => Err(format!("decompressed size exceeds limit {max_size}")),
+        Err(lzma_rs::error::Error::LzmaError(e)) if e.starts_with("exceeded memory limit") => {
+            Err(format!("decompressed size exceeds limit {max_size}"))
+        }
+        Err(e) => Err(format!("LZMA decompress failed: {e}")),
+    }
+}
 
-    if output.len() > max_size {
-        return Err(format!("decompressed size {} exceeds limit {}", output.len(), max_size));
+/// An output sink that refuses to grow past its limit.
+struct Bounded {
+    out: Vec<u8>,
+    limit: usize,
+    exceeded: bool,
+}
+
+impl Write for Bounded {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.out.len() + buf.len() > self.limit {
+            self.exceeded = true;
+            return Err(io::Error::other("decompressed size exceeds limit"));
+        }
+        self.out.extend_from_slice(buf);
+        Ok(buf.len())
     }
 
-    Ok(output)
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -68,7 +94,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn size_limit_enforced() {
         let data = vec![0x42; 1000];
         let compressed = lzma_compress(&data).unwrap();
@@ -86,7 +111,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_bomb_is_refused_at_the_limit_not_after_inflating() {
         let data = vec![0u8; 4 * 1024 * 1024];
         let compressed = lzma_compress(&data).unwrap();
