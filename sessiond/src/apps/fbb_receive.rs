@@ -325,33 +325,50 @@ mod tests {
     use crate::types::message;
 
     struct ScriptedIo {
-        input: VecDeque<String>,
-        raw: Vec<u8>,
+        chunks: VecDeque<Vec<u8>>,
+        buf: Vec<u8>,
         output: Vec<String>,
         stalls: bool,
         eofs: usize,
     }
 
     impl ScriptedIo {
-        fn new(input: &[&str]) -> Self {
+        /// Each line arrives as its own CR-ended chunk.
+        fn new(lines: &[&str]) -> Self {
             Self {
-                input: input.iter().map(|line| (*line).to_owned()).collect(),
-                raw: Vec::new(),
+                chunks: lines.iter().map(|line| format!("{line}\r").into_bytes()).collect(),
+                buf: Vec::new(),
                 output: Vec::new(),
                 stalls: false,
                 eofs: 0,
+            }
+        }
+
+        fn chunk(&mut self, bytes: Vec<u8>) {
+            self.chunks.push_back(bytes);
+        }
+
+        async fn next_chunk(&mut self) -> Option<Vec<u8>> {
+            match self.chunks.pop_front() {
+                Some(chunk) => Some(chunk),
+                None if self.stalls => std::future::pending().await,
+                None => {
+                    self.eofs += 1;
+                    None
+                }
             }
         }
     }
 
     impl FbbIo for ScriptedIo {
         async fn read_line(&mut self) -> Result<Option<String>, io::Error> {
-            match self.input.pop_front() {
-                Some(line) => Ok(Some(line)),
-                None if self.stalls => std::future::pending().await,
-                None => {
-                    self.eofs += 1;
-                    Ok(None)
+            loop {
+                if let Some(line) = crate::mail::fbb::take_line(&mut self.buf) {
+                    return Ok(Some(line));
+                }
+                match self.next_chunk().await {
+                    Some(chunk) => self.buf.extend_from_slice(&chunk),
+                    None => return Ok(None),
                 }
             }
         }
@@ -362,14 +379,20 @@ mod tests {
         }
 
         async fn read_raw(&mut self, buf: &mut [u8]) -> Result<usize, io::Error> {
-            let n = self.raw.len().min(buf.len());
-            buf[..n].copy_from_slice(&self.raw[..n]);
-            self.raw.drain(..n);
+            if self.buf.is_empty() {
+                match self.next_chunk().await {
+                    Some(chunk) => self.buf = chunk,
+                    None => return Ok(0),
+                }
+            }
+            let n = self.buf.len().min(buf.len());
+            buf[..n].copy_from_slice(&self.buf[..n]);
+            self.buf.drain(..n);
             Ok(n)
         }
 
         fn drain_read_buffer(&mut self) -> Vec<u8> {
-            Vec::new()
+            std::mem::take(&mut self.buf)
         }
     }
 
@@ -398,8 +421,9 @@ mod tests {
     async fn a_received_bodys_subject_is_its_transfer_title() {
         let (_dir, store) = store();
         let (forward, stored) = recording_forward();
-        let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F> 00", "FQ"]);
-        io.raw = transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap();
+        let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F> 00"]);
+        io.chunk(transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap());
+        io.chunk(b"FQ\r".to_vec());
 
         let outcome =
             run_fbb_receive(&mut io, "test", "N7LEM", &store, Some(&forward)).await.unwrap();
@@ -410,6 +434,24 @@ mod tests {
             stored.await.unwrap(),
             ("Fifth try".to_owned(), "5_N7LEM".to_owned(), b"body".to_vec())
         );
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_partners_ff_in_the_same_chunk_as_the_last_body_is_heard() {
+        let (_dir, store) = store();
+        let (forward, stored) = recording_forward();
+        let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F> 00"]);
+        let mut chunk = transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap();
+        chunk.extend_from_slice(b"FF\r");
+        io.chunk(chunk);
+
+        let outcome =
+            run_fbb_receive(&mut io, "test", "N7LEM", &store, Some(&forward)).await.unwrap();
+
+        assert_eq!(outcome, FbbOutcome::Done);
+        assert_eq!(io.output, vec!["FF", "FS +", "FF", "FQ"]);
+        assert_eq!(stored.await.unwrap().0, "Fifth try");
     }
 
     #[tokio::test]

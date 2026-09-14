@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use crate::core::services::forward::ForwardHandle;
 use crate::core::transport::{Connector, Endpoint};
-use crate::mail::fbb::HANGUP_WAIT;
+use crate::mail::fbb::{HANGUP_WAIT, take_line};
 use crate::mail::script::executor::{ScriptAction, ScriptState};
 use crate::mail::script::{ScriptExecutor, ScriptFlags, parse_script};
 use crate::mail::session::{
@@ -152,7 +152,7 @@ async fn run_phases(
                         phase = Phase::Binary(bp);
                         break;
                     }
-                    bp.process_data(&std::mem::take(&mut buf))
+                    bp.process_data(&mut buf)
                 }
             };
             dispatch_fwd_actions(fwd, &actions, remote, l4).await?;
@@ -163,17 +163,6 @@ async fn run_phases(
             };
         }
     }
-}
-
-fn take_line(buf: &mut Vec<u8>) -> Option<String> {
-    while let Some(pos) = buf.iter().position(|&b| b == b'\r' || b == b'\n') {
-        let line_bytes: Vec<u8> = buf.drain(..=pos).collect();
-        let line = String::from_utf8_lossy(&line_bytes).trim().to_owned();
-        if !line.is_empty() {
-            return Some(line);
-        }
-    }
-    None
 }
 
 /// Run the connect script phase. Drives the ScriptExecutor state machine,
@@ -390,7 +379,80 @@ async fn dispatch_fwd_actions(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bytes::Bytes;
+    use tokio::sync::mpsc;
+
+    use crate::core::services::forward::ForwardCommand;
+    use crate::mail::fbb::transfer;
     use crate::protocol::transport::{Close, pair};
+    use crate::types::message;
+
+    /// A forward handle whose task records the BID of the one message
+    /// it is given.
+    fn recording_forward() -> (ForwardHandle, tokio::task::JoinHandle<String>) {
+        let (tx, mut rx) = mpsc::channel(4);
+        let stored = tokio::spawn(async move {
+            match rx.recv().await {
+                Some(ForwardCommand::ReceiveMessage { bid, reply, .. }) => {
+                    reply.send(Ok(message::Id(2))).unwrap();
+                    bid
+                }
+                other => panic!("expected ReceiveMessage, got {other:?}"),
+            }
+        });
+        (ForwardHandle::new(tx), stored)
+    }
+
+    /// Everything the partner reads until the session is closed.
+    async fn read_to_close(partner: &dyn Adapter) -> Vec<u8> {
+        let mut got = Vec::new();
+        loop {
+            match partner.recv().await {
+                Ok(Received::Data(d)) => got.extend_from_slice(&d),
+                Ok(Received::Closed(_)) => return got,
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore]
+    async fn the_partners_ff_in_the_same_chunk_as_the_last_body_is_heard() {
+        let (ours, partner) = pair(8);
+        let (fwd, stored) = recording_forward();
+        let remote = station::Id::parse("VK2DOT").unwrap();
+        let partner = tokio::spawn(async move {
+            partner
+                .send(Bytes::from_static(
+                    b"[FBB-7.0.10-FHB$]\rFB P VK2DOT NOAM N7LEM BID456 4 0\rF> 00\r",
+                ))
+                .await
+                .unwrap();
+            let mut got = Vec::new();
+            while !got.ends_with(b"FS +\r") {
+                match partner.recv().await {
+                    Ok(Received::Data(d)) => got.extend_from_slice(&d),
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+            let mut chunk = transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap();
+            chunk.extend_from_slice(b"FF\r");
+            partner.send(Bytes::from(chunk)).await.unwrap();
+            read_to_close(&partner).await
+        });
+        let phase = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(vec![]));
+
+        let end =
+            tokio::time::timeout(Duration::from_secs(60), run_phases(&fwd, phase, &remote, &ours))
+                .await
+                .expect("the session must not wait for a line it already has")
+                .unwrap();
+        hang_up(&ours, end).await;
+
+        assert_eq!(end, End::PartnerDisconnects);
+        assert_eq!(partner.await.unwrap(), b"FS +\rFF\rFQ\r");
+        assert_eq!(stored.await.unwrap(), "BID456");
+    }
 
     #[tokio::test(start_paused = true)]
     async fn after_saying_fq_the_session_waits_for_the_partner_to_hang_up() {

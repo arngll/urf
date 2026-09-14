@@ -695,10 +695,11 @@ impl BinaryPhase {
     ///
     /// Consumes the current phase and returns the produced actions
     /// together with the outcome (continue or done).
-    pub fn process_data(self, data: &[u8]) -> (Vec<FwdAction>, Transition) {
+    pub fn process_data(self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition) {
+        let data = std::mem::take(buf);
         match self {
-            Self::SendingBodies(s) => s.process_data(data),
-            Self::ReceivingBodies(s) => s.process_data(data),
+            Self::SendingBodies(s) => s.process_data(&data),
+            Self::ReceivingBodies(s) => s.process_data(&data),
         }
     }
 }
@@ -1024,7 +1025,7 @@ mod tests {
         let Transition::Binary(receiving) = next else { panic!("expected Binary, got {next:?}") };
 
         let body = transfer::encode_binary_message("BID456", b"Hello world", 0, 256).unwrap();
-        let (actions, outcome) = receiving.process_data(&body);
+        let (actions, outcome) = receiving.process_data(&mut body.to_vec());
         assert_eq!(
             actions,
             vec![
@@ -1234,7 +1235,7 @@ mod tests {
         let compressed = compress::lzma_compress(&em_container).unwrap();
         let framed = transfer::encode_binary_message("BID_RX", &compressed, 0, 250).unwrap();
 
-        let (actions, outcome) = binary_phase.process_data(&framed);
+        let (actions, outcome) = binary_phase.process_data(&mut framed.to_vec());
 
         assert_eq!(actions.len(), 2);
         match &actions[0] {
@@ -1269,7 +1270,7 @@ mod tests {
         };
 
         let framed = transfer::encode_binary_message("Fifth try", b"plain body", 0, 250).unwrap();
-        let (actions, _) = binary_phase.process_data(&framed);
+        let (actions, _) = binary_phase.process_data(&mut framed.to_vec());
 
         assert_eq!(
             actions[0],
@@ -1284,6 +1285,95 @@ mod tests {
                 attachments: Vec::new(),
             }
         );
+    }
+
+    /// The receive phase after one proposal for `bid`, accepted.
+    fn receiving_one(bid: &str) -> BinaryPhase {
+        let session = AwaitingSid::new_outgoing(vec![]);
+        let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
+        let line = format!("FB P VK2DOT NOAM N7LEM {bid} 4 0");
+        let (_, next) = step_line(expect_line(next), &line);
+        let (_, next) = step_line(expect_line(next), "F> 00");
+        let Transition::Binary(receiving) = next else { panic!("expected Binary, got {next:?}") };
+        *receiving
+    }
+
+    fn stored(bid: &str, subject: &str, body: &[u8]) -> FwdAction {
+        FwdAction::StoreMessage {
+            msg_type: message::Type::Personal,
+            from: "VK2DOT".into(),
+            to: "N7LEM".into(),
+            at_bbs: "NOAM".into(),
+            bid: bid.into(),
+            subject: subject.into(),
+            body: body.to_vec(),
+            attachments: Vec::new(),
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn bytes_after_the_last_body_are_left_for_the_line_phase() {
+        let receiving = receiving_one("BID456");
+        let mut buf = transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap();
+        buf.extend_from_slice(b"FF\r");
+
+        let (actions, next) = receiving.process_data(&mut buf);
+
+        assert_eq!(
+            actions,
+            vec![stored("BID456", "Fifth try", b"body"), FwdAction::Send(b"FF\r".to_vec())]
+        );
+        assert!(matches!(next, Transition::Line(LinePhase::ReceivingProposals(_))));
+        assert_eq!(buf, b"FF\r");
+    }
+
+    #[test]
+    #[ignore]
+    fn two_bodies_in_one_chunk_are_both_stored() {
+        let session = AwaitingSid::new_outgoing(vec![]);
+        let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
+        let (_, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BID1 3 0");
+        let (_, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BID2 3 0");
+        let (_, next) = step_line(expect_line(next), "F> 00");
+        let Transition::Binary(receiving) = next else { panic!("expected Binary, got {next:?}") };
+        let mut buf = transfer::encode_binary_message("One", b"one", 0, 256).unwrap();
+        buf.extend(transfer::encode_binary_message("Two", b"two", 0, 256).unwrap());
+
+        let (actions, next) = receiving.process_data(&mut buf);
+
+        assert_eq!(
+            actions,
+            vec![
+                stored("BID1", "One", b"one"),
+                stored("BID2", "Two", b"two"),
+                FwdAction::Send(b"FF\r".to_vec())
+            ]
+        );
+        assert!(matches!(next, Transition::Line(LinePhase::ReceivingProposals(_))));
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    #[ignore]
+    fn a_partial_body_stays_in_the_buffer_until_the_rest_arrives() {
+        let receiving = receiving_one("BID456");
+        let frame = transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap();
+        let (head, tail) = frame.split_at(frame.len() / 2);
+        let mut buf = head.to_vec();
+
+        let (actions, next) = receiving.process_data(&mut buf);
+        assert!(actions.is_empty());
+        assert_eq!(buf, head);
+        let Transition::Binary(receiving) = next else { panic!("expected Binary, got {next:?}") };
+
+        buf.extend_from_slice(tail);
+        let (actions, _) = receiving.process_data(&mut buf);
+        assert_eq!(
+            actions,
+            vec![stored("BID456", "Fifth try", b"body"), FwdAction::Send(b"FF\r".to_vec())]
+        );
+        assert!(buf.is_empty());
     }
 
     #[test]
@@ -1352,7 +1442,7 @@ mod tests {
 
         let bad_data = vec![0xFF, 0xFE, 0xFD, 0xFC, 0xFB];
         let framed = transfer::encode_binary_message("BAD_BID", &bad_data, 0, 250).unwrap();
-        let (actions, _) = binary_phase.process_data(&framed);
+        let (actions, _) = binary_phase.process_data(&mut framed.to_vec());
 
         assert_eq!(actions.len(), 1);
         match &actions[0] {
@@ -1545,7 +1635,7 @@ mod tests {
 
             if !rx_bytes.is_empty() {
                 let bp = phase_slot.take().expect("phase consumed");
-                let (fwd_actions, outcome) = bp.process_data(&rx_bytes);
+                let (fwd_actions, outcome) = bp.process_data(&mut rx_bytes.to_vec());
                 marked_ids.extend(fwd_actions.iter().filter_map(|a| match a {
                     FwdAction::MarkForwarded { msg_id } => Some(*msg_id),
                     _ => None,
@@ -1675,7 +1765,7 @@ mod tests {
                 match a {
                     DidaditAction::Send(d) => {
                         let bp = phase_slot.take().expect("phase consumed twice");
-                        let (fwd, outcome) = bp.process_data(&d);
+                        let (fwd, outcome) = bp.process_data(&mut d.to_vec());
                         for fa in &fwd {
                             if let FwdAction::StoreMessage { bid, body, .. } = fa {
                                 stored.push((bid.clone(), body.clone()));
@@ -1741,7 +1831,7 @@ mod tests {
 
         let tx = sender.drain_actions();
         let handshake_bytes = collect_sends_didadit(&tx);
-        let (fwd, outcome) = binary_phase.process_data(&handshake_bytes);
+        let (fwd, outcome) = binary_phase.process_data(&mut handshake_bytes.to_vec());
         let binary_phase = match outcome {
             Transition::Binary(bp) => *bp,
             Transition::Done(_) | Transition::Line(_) => panic!("should continue"),
@@ -1754,7 +1844,7 @@ mod tests {
         let abort = crate::protocol::didadit::block::encode_abort();
         let wire = abort.encode();
         let framed = crate::protocol::didadit::framing::encode(&wire);
-        let (fwd, _outcome) = binary_phase.process_data(&framed);
+        let (fwd, _outcome) = binary_phase.process_data(&mut framed.to_vec());
         assert!(
             fwd.iter().any(|a| matches!(a, FwdAction::Error(_))),
             "should produce an error on abort",
@@ -1810,7 +1900,7 @@ mod tests {
                 Some(bp) => bp,
                 None => break,
             };
-            let (fwd, outcome) = rx_bp.process_data(&pending_for_rx);
+            let (fwd, outcome) = rx_bp.process_data(&mut pending_for_rx.to_vec());
             pending_for_rx.clear();
             for a in &fwd {
                 if let FwdAction::StoreMessage { bid, body, .. } = a {
@@ -1828,7 +1918,7 @@ mod tests {
                     Some(bp) => bp,
                     None => break,
                 };
-                let (fwd2, outcome2) = tx_bp.process_data(&reply_bytes);
+                let (fwd2, outcome2) = tx_bp.process_data(&mut reply_bytes.to_vec());
                 for a in &fwd2 {
                     if let FwdAction::MarkForwarded { msg_id } = a {
                         marked.push(*msg_id);

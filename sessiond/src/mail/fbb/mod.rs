@@ -18,3 +18,16 @@ pub mod sid;
 pub mod transfer;
 
 pub const HANGUP_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Take the first non-empty line out of `buf`, CR or LF ended and
+/// trimmed, leaving what follows it.
+pub fn take_line(buf: &mut Vec<u8>) -> Option<String> {
+    while let Some(pos) = buf.iter().position(|&b| b == b'\r' || b == b'\n') {
+        let line_bytes: Vec<u8> = buf.drain(..=pos).collect();
+        let line = String::from_utf8_lossy(&line_bytes).trim().to_owned();
+        if !line.is_empty() {
+            return Some(line);
+        }
+    }
+    None
+}
