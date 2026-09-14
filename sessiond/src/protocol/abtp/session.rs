@@ -132,6 +132,8 @@ pub enum Error {
     Frame(#[from] frame::FrameError),
     #[error("the session is {actual:?}, not {expected:?}")]
     WrongState { expected: State, actual: State },
+    #[error("malformed frame: {0}")]
+    Malformed(String),
 }
 
 /// An action the session wants the caller to perform.
@@ -151,6 +153,10 @@ pub enum Action {
     TransferRequested(Transfer),
     /// Session closed (possibly with an error message).
     Close(Option<String>),
+    /// The peer kept the transfer whose CRC-32 this is.
+    Acknowledged { crc32: u32 },
+    /// The peer refused the transfer, and says why.
+    Refused(String),
 }
 
 // ---------------------------------------------------------------------------
@@ -428,6 +434,16 @@ impl AbtpSession {
         }
 
         missing
+    }
+
+    pub fn acknowledge(&mut self, crc32: u32) -> Result<(), Error> {
+        let _ = crc32;
+        self.expect(State::Ready)
+    }
+
+    pub fn refuse(&mut self, reason: &str) -> Result<(), Error> {
+        let _ = reason;
+        self.expect(State::Ready)
     }
 
     /// Close the session.
@@ -1005,6 +1021,108 @@ mod tests {
         let received = receive_all(&mut receiver, &sent);
         assert_eq!(payloads(&received), (0..=WINDOW + 1).map(|i| i as u8).collect::<Vec<u8>>());
         assert_eq!(completions(&received), 1);
+    }
+
+    // ── usrv-ruv.2 ─────────────────────────────────────────────
+
+    fn completed(actions: &[Action]) -> u32 {
+        actions
+            .iter()
+            .find_map(|a| match a {
+                Action::TransferComplete { crc32 } => Some(*crc32),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    #[ignore]
+    fn an_acknowledgement_names_the_crc_of_what_arrived() {
+        let key = test_key();
+        let mut sender = AbtpSession::new(key);
+        let mut receiver = AbtpSession::new(key);
+        sender.begin_send(make_transfer()).unwrap();
+        sender.send_data(b"mail", true).unwrap();
+        let sent = sender.drain_actions();
+        receiver.begin_receive(make_transfer()).unwrap();
+        let crc = completed(&receive_all(&mut receiver, &sent));
+        assert_eq!(sender.transfer().crc32, crc);
+
+        receiver.acknowledge(crc).unwrap();
+        let ack = receiver.drain_actions();
+        let frames = frames_of(&ack, &key);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].header.flags, flags::ACK);
+        assert_eq!(frames[0].payload, crc.to_le_bytes());
+
+        assert_eq!(receive_all(&mut sender, &ack), vec![Action::Acknowledged { crc32: crc }]);
+        assert_eq!(sender.state(), State::Ready);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_refusal_names_its_reason() {
+        let key = test_key();
+        let mut sender = AbtpSession::new(key);
+        let mut receiver = AbtpSession::new(key);
+        sender.begin_send(make_transfer()).unwrap();
+        sender.send_data(b"mail", true).unwrap();
+        receiver.begin_receive(make_transfer()).unwrap();
+        receive_all(&mut receiver, &sender.drain_actions());
+
+        receiver.refuse("no room").unwrap();
+        let nak = receiver.drain_actions();
+        let frames = frames_of(&nak, &key);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].header.flags, flags::NAK);
+        assert_eq!(frames[0].payload, b"no room");
+
+        assert_eq!(receive_all(&mut sender, &nak), vec![Action::Refused("no room".into())]);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_receiver_may_refuse_mid_transfer_and_is_ready_again() {
+        let key = test_key();
+        let mut receiver = AbtpSession::new(key);
+        receiver.begin_receive(make_transfer()).unwrap();
+        receiver.refuse("no room").unwrap();
+        assert_eq!(receiver.state(), State::Ready);
+        assert_eq!(frames_of(&receiver.drain_actions(), &key)[0].header.flags, flags::NAK);
+    }
+
+    #[test]
+    #[ignore]
+    fn acknowledging_while_receiving_is_an_error() {
+        let mut receiver = AbtpSession::new(test_key());
+        receiver.begin_receive(make_transfer()).unwrap();
+        assert_eq!(
+            receiver.acknowledge(0),
+            Err(Error::WrongState { expected: State::Ready, actual: State::Receiving })
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn a_short_acknowledgement_is_malformed() {
+        let key = test_key();
+        let mut sender = AbtpSession::new(key);
+        let short = Frame {
+            header: FrameHeader {
+                flags: flags::ACK,
+                version: PROTOCOL_VERSION,
+                direction: Direction::Pull,
+                transfer_type: TransferType::File,
+                seq: 0,
+                retx_index: 0,
+            },
+            payload: vec![1, 2],
+        }
+        .encode(&key);
+        assert_eq!(
+            sender.receive_frame(&short),
+            Err(Error::Malformed("ACK holds 2 bytes, not a CRC-32".into()))
+        );
     }
 
     // ── Transfer encode/decode ─────────────────────────────────

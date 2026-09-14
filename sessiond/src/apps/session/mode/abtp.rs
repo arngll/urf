@@ -104,6 +104,7 @@ impl AbtpMode {
                                     }
                                     return None;
                                 }
+                                Action::Acknowledged { .. } | Action::Refused(_) => {}
                             }
                         }
                     }
