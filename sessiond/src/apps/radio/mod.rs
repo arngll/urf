@@ -47,6 +47,7 @@ pub async fn handle_radio_session(
 
     // Spawn TTY with radio network handle.
     let network = io::RadioNetworkHandle::new(adapter.clone());
+    let interactive = initial == session::mode::Next::Node;
     let echo = Some(tty::EchoPolicy::Character);
     let tty_config =
         tty::Config { echo, line_ending: tty::LineEnding::Cr, mode: tty::Mode::Cooked };
@@ -57,14 +58,18 @@ pub async fn handle_radio_session(
 
     let mut io = tty::TtyIo::new(tty_reader, tty_writer, echo);
 
-    // L2 links: CTEXT already sent at L2 on SABM acceptance.
-    // L4 circuits: send CTEXT here (no L2 link to queue it on).
-    if matches!(protocol, Protocol::Netrom | Protocol::Inp3 | Protocol::Rose) && !ctext.is_empty() {
-        session::Io::send(&mut io, &ctext).await?;
-    }
+    if interactive {
+        // L2 links: CTEXT already sent at L2 on SABM acceptance.
+        // L4 circuits: send CTEXT here (no L2 link to queue it on).
+        if matches!(protocol, Protocol::Netrom | Protocol::Inp3 | Protocol::Rose)
+            && !ctext.is_empty()
+        {
+            session::Io::send(&mut io, &ctext).await?;
+        }
 
-    let prompt = state.prompt();
-    session::Io::send(&mut io, &prompt).await?;
+        let prompt = state.prompt();
+        session::Io::send(&mut io, &prompt).await?;
+    }
 
     let mut session = session::Session::new(io, state, maker, app_modes, initial);
 
