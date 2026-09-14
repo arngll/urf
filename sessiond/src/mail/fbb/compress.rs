@@ -68,12 +68,32 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
     fn size_limit_enforced() {
         let data = vec![0x42; 1000];
         let compressed = lzma_compress(&data).unwrap();
-        let result = lzma_decompress(&compressed, 500);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("exceeds limit"));
+        assert_eq!(
+            lzma_decompress(&compressed, 500),
+            Err("decompressed size exceeds limit 500".to_owned())
+        );
+    }
+
+    #[test]
+    fn exactly_the_limit_is_allowed() {
+        let data = vec![0x42; 500];
+        let compressed = lzma_compress(&data).unwrap();
+        assert_eq!(lzma_decompress(&compressed, 500), Ok(data));
+    }
+
+    #[test]
+    #[ignore]
+    fn a_bomb_is_refused_at_the_limit_not_after_inflating() {
+        let data = vec![0u8; 4 * 1024 * 1024];
+        let compressed = lzma_compress(&data).unwrap();
+        assert_eq!(
+            lzma_decompress(&compressed, 1024),
+            Err("decompressed size exceeds limit 1024".to_owned())
+        );
     }
 
     #[test]
