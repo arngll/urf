@@ -76,7 +76,7 @@ fn tail(log: &Path) -> String {
 
 /// A ukza station: its port on `channel`, and whatever `blocks` say
 /// it does besides AX.25.
-fn ukza_config(callsign: &str, channel: &str, blocks: &str) -> String {
+fn ukza_config(modem: &str, callsign: &str, channel: &str, blocks: &str) -> String {
     format!(
         r#"
 node {{
@@ -84,8 +84,13 @@ node {{
     hamaddr "{callsign}"
 }}
 
+modem "tw" {{
+    address "{modem}"
+}}
+
 port "vhf" {{
     number 1
+    modem "tw"
     channel "{channel}"
     modulation "AFSK1200"
     framing "HDLC"
@@ -275,15 +280,13 @@ impl Stations {
         let config = write_file(
             self.dir.path(),
             &format!("{name}.kdl"),
-            &ukza_config(callsign, channel, blocks),
+            &ukza_config(modem, callsign, channel, blocks),
         );
         let log = self.dir.path().join(format!("{name}.log"));
         self.children.push(spawn(
             &self.bin.join("ukza"),
             &[
                 config.to_str().unwrap(),
-                "--address",
-                modem,
                 "--sessions",
                 &format!("127.0.0.1:{port}"),
             ],
@@ -486,8 +489,13 @@ node {{
     hamaddr "VK2DOT"
 }}
 
+modem "tw" {{
+    address "{modem}"
+}}
+
 port "vhf" {{
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -495,6 +503,7 @@ port "vhf" {{
 
 port "uhf" {{
     number 2
+    modem "tw"
     channel "70cm"
     modulation "AFSK1200"
     framing "HDLC"
@@ -513,8 +522,6 @@ port "uhf" {{
         &ukza,
         &[
             config.to_str().unwrap(),
-            "--address",
-            &modem,
             "--sessions",
             &format!("127.0.0.1:{b_port}"),
         ],
