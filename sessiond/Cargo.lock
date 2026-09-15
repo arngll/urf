@@ -4879,6 +4879,7 @@ dependencies = [
  "hmac",
  "http",
  "http-body-util",
+ "hyper-util",
  "igd-next",
  "imap-next",
  "jiff",

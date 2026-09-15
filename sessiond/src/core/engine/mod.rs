@@ -220,10 +220,30 @@ impl Attached {
         monitor: broadcast::Sender<MonitorFrame>,
         datagrams: broadcast::Sender<Datagram>,
     ) -> Self {
-        let channel = tonic::transport::Endpoint::from(address.uri().clone())
-            .connect_timeout(CONNECT_TIMEOUT)
-            .initial_stream_window_size(WINDOW)
-            .connect_lazy();
+        let channel = match address {
+            config::tnc::Address::Tcp(uri) => tonic::transport::Endpoint::from(uri.clone())
+                .connect_timeout(CONNECT_TIMEOUT)
+                .initial_stream_window_size(WINDOW)
+                .connect_lazy(),
+            config::tnc::Address::Unix(path) => {
+                // The URI names nothing the connector uses; HTTP/2
+                // wants an authority all the same.
+                let path = path.clone();
+                tonic::transport::Endpoint::from_static("http://unix.socket")
+                    .connect_timeout(CONNECT_TIMEOUT)
+                    .initial_stream_window_size(WINDOW)
+                    .connect_with_connector_lazy(tower::service_fn(
+                        move |_: tonic::transport::Uri| {
+                            let path = path.clone();
+                            async move {
+                                tokio::net::UnixStream::connect(path)
+                                    .await
+                                    .map(hyper_util::rt::TokioIo::new)
+                            }
+                        },
+                    ))
+            }
+        };
         let sessions = SessionsClient::new(channel);
         let ports = Arc::new(RwLock::new(BTreeMap::new()));
         let (router, waiting) = watch::channel(None);

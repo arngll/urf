@@ -147,7 +147,7 @@ to the station what a TNC was; absent, it runs unattached.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `tnc.address` | string | required | ukza's session interface, `"http://host:port"`. |
+| `tnc.address` | string | required | ukza's session interface: `"unix:/path"` for a socket on this host, `"http://host:port"` for one elsewhere. |
 
 ## `telemetry` (both)
 
