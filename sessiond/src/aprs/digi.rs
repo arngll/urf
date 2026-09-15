@@ -35,7 +35,7 @@ impl Default for DigiConfig {
         Self {
             my_id: String::new(),
             standard_aliases: Vec::new(),
-            trace_aliases: vec![AprsPathAlias { call: "WIDE".to_string(), max_hops: 7 }],
+            trace_aliases: vec![AprsPathAlias { call: "WIDE".to_string(), hops: 7 }],
             flood_aliases: Vec::new(),
             cross_port_map: HashMap::new(),
             cross_port_enabled: false,
@@ -101,7 +101,7 @@ pub fn try_aprs_digi(config: &DigiConfig, path: &[DigiHop], rx_port: u8) -> Digi
     }
 
     // Check trace aliases (WIDEn-N style with call insertion)
-    for AprsPathAlias { call: alias, max_hops: max_n } in &config.trace_aliases {
+    for AprsPathAlias { call: alias, hops: max_n } in &config.trace_aliases {
         if let Some((n, nn)) = parse_n_n(&hop_upper, alias) {
             if n > *max_n || nn == 0 || nn > n {
                 return DigiResult::Skip;
@@ -129,7 +129,7 @@ pub fn try_aprs_digi(config: &DigiConfig, path: &[DigiHop], rx_port: u8) -> Digi
     }
 
     // Check flood aliases (WIDEn-N style without trace — just decrement)
-    for AprsPathAlias { call: alias, max_hops: max_n } in &config.flood_aliases {
+    for AprsPathAlias { call: alias, hops: max_n } in &config.flood_aliases {
         if let Some((n, nn)) = parse_n_n(&hop_upper, alias) {
             if n > *max_n || nn == 0 || nn > n {
                 return DigiResult::Skip;
@@ -183,8 +183,8 @@ mod tests {
         DigiConfig {
             my_id: "N0CALL".to_string(),
             standard_aliases: vec!["RELAY".to_string()],
-            trace_aliases: vec![AprsPathAlias { call: "WIDE".to_string(), max_hops: 7 }],
-            flood_aliases: vec![AprsPathAlias { call: "FLOOD".to_string(), max_hops: 3 }],
+            trace_aliases: vec![AprsPathAlias { call: "WIDE".to_string(), hops: 7 }],
+            flood_aliases: vec![AprsPathAlias { call: "FLOOD".to_string(), hops: 3 }],
             ..Default::default()
         }
     }

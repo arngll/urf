@@ -7,14 +7,14 @@
 //! Generates position beacon strings and status beacon strings
 //! in standard APRS format.
 
-use crate::aprs::config::Config;
+use crate::aprs::config::AprsBeacon;
 
 /// Format a position beacon information field.
 ///
 /// Format: `!ddmm.mmN/dddmm.mmESymbol comment PHG/status`
-pub fn format_position_beacon(config: &Config) -> String {
-    let lat = config.lat;
-    let lon = config.lon;
+pub fn format_position_beacon(beacon: &AprsBeacon) -> String {
+    let lat = beacon.position.lat;
+    let lon = beacon.position.lon;
 
     let ns = if lat >= 0.0 { 'N' } else { 'S' };
     let ew = if lon >= 0.0 { 'E' } else { 'W' };
@@ -32,28 +32,28 @@ pub fn format_position_beacon(config: &Config) -> String {
         lat_deg,
         lat_min,
         ns,
-        config.symbol_table as char,
+        beacon.symbol.table as char,
         lon_deg,
         lon_min,
         ew,
-        config.symbol_code as char,
+        beacon.symbol.code as char,
     );
 
-    if !config.phg.is_empty() {
-        info.push_str(&format!("PHG{}", config.phg));
+    if !beacon.phg.is_empty() {
+        info.push_str(&format!("PHG{}", beacon.phg));
     }
 
-    if !config.status_msg.is_empty() {
+    if !beacon.status.is_empty() {
         info.push(' ');
-        info.push_str(&config.status_msg);
+        info.push_str(&beacon.status);
     }
 
     info
 }
 
 /// Format a status beacon information field.
-pub fn format_status_beacon(config: &Config) -> String {
-    format!(">{}", config.status_msg)
+pub fn format_status_beacon(beacon: &AprsBeacon) -> String {
+    format!(">{}", beacon.status)
 }
 
 /// Build a full TNC2 line for APRS-IS.
@@ -157,17 +157,14 @@ pub fn calculate_smart_beacon_interval(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::aprs::config::{AprsSymbol, Position};
 
     #[test]
     fn test_position_beacon() {
-        let config = Config {
-            lat: 49.08333,
-            lon: -72.075,
-            symbol_table: b'/',
-            symbol_code: b'#',
+        let config = AprsBeacon {
             phg: "5132".to_string(),
-            status_msg: "Test digi".to_string(),
-            ..Default::default()
+            status: "Test digi".to_string(),
+            ..AprsBeacon::new(Position { lat: 49.08333, lon: -72.075 })
         };
         let info = format_position_beacon(&config);
         assert!(info.starts_with("!49"));
@@ -179,12 +176,9 @@ mod tests {
 
     #[test]
     fn test_position_south_east() {
-        let config = Config {
-            lat: -33.86,
-            lon: 151.21,
-            symbol_table: b'/',
-            symbol_code: b'-',
-            ..Default::default()
+        let config = AprsBeacon {
+            symbol: AprsSymbol { table: b'/', code: b'-' },
+            ..AprsBeacon::new(Position { lat: -33.86, lon: 151.21 })
         };
         let info = format_position_beacon(&config);
         assert!(info.contains("S/"));
@@ -193,7 +187,10 @@ mod tests {
 
     #[test]
     fn test_status_beacon() {
-        let config = Config { status_msg: "Operational".to_string(), ..Default::default() };
+        let config = AprsBeacon {
+            status: "Operational".to_string(),
+            ..AprsBeacon::new(Position { lat: 0.0, lon: 0.0 })
+        };
         let info = format_status_beacon(&config);
         assert_eq!(info, ">Operational");
     }

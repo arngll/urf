@@ -537,9 +537,13 @@ mod tests {
     fn test_config() -> Config {
         Config {
             call: "N0CALL-5".to_string(),
-            lat: 42.0,
-            lon: -72.0,
-            beacon_interval: 60,
+            beacon: Some(crate::aprs::config::AprsBeacon {
+                interval: 60,
+                ..crate::aprs::config::AprsBeacon::new(crate::aprs::config::Position {
+                    lat: 42.0,
+                    lon: -72.0,
+                })
+            }),
             ..Default::default()
         }
     }

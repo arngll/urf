@@ -83,14 +83,32 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
             ));
         }
     }
-    if let Some(aprs) = sc.aprs()
-        && let Some(id) = &aprs.id
-    {
-        if aprs.is_host.is_empty() {
-            out.push(format!("aprs: {id}"));
-        } else {
-            out.push(format!("aprs: {id}, APRS-IS at {}:{}", aprs.is_host, aprs.is_port));
+    if let Some(aprs) = sc.aprs() {
+        let mut line = format!("aprs: {}", aprs.id);
+        if !aprs.ports.is_empty() {
+            let ports: Vec<String> = aprs.ports.iter().map(ToString::to_string).collect();
+            line.push_str(&format!(" on ports {}", ports.join(" ")));
         }
+        if let Some(beacon) = &aprs.beacon {
+            line.push_str(&format!(", beacon every {}s", beacon.interval));
+        }
+        if let Some(igate) = &aprs.igate {
+            line.push_str(&format!(", APRS-IS at {}:{}", igate.host, igate.port));
+        }
+        let aliases: Vec<&str> = aprs
+            .digipeat
+            .trace
+            .iter()
+            .chain(&aprs.digipeat.flood)
+            .map(|alias| alias.call.as_str())
+            .collect();
+        if !aliases.is_empty() {
+            line.push_str(&format!(", digipeats {}", aliases.join(" ")));
+        }
+        if aprs.rx_only {
+            line.push_str(", receive only");
+        }
+        out.push(line);
     }
     if sc.isp.enabled {
         out.push(format!(
@@ -190,8 +208,7 @@ tnc {
 services {
     aprs {
         id "N7LEM-9"
-        is_host "noam.aprs2.net"
-        is_port 14580
+        igate { address tcp "noam.aprs2.net" 14580 }
     }
     node { address netrom "LEM" quality=200 }
     upnp {}
@@ -264,7 +281,6 @@ isp {
     }
 
     #[test]
-    #[ignore]
     fn the_aprs_line_says_what_the_service_does() {
         let got = lines(
             r#"
@@ -298,7 +314,7 @@ services {
 "#,
         );
         assert_eq!(
-            got[1],
+            got.iter().find(|line| line.starts_with("aprs:")).unwrap(),
             "aprs: N7LEM-9 on ports 1 2, beacon every 600s, APRS-IS at noam.aprs2.net:14580, digipeats WIDE TEMP"
         );
         let got = lines(
@@ -314,7 +330,10 @@ services {
 }
 "#,
         );
-        assert_eq!(got[1], "aprs: N7LEM-9, receive only");
+        assert_eq!(
+            got.iter().find(|line| line.starts_with("aprs:")).unwrap(),
+            "aprs: N7LEM-9, receive only"
+        );
     }
 
     #[test]

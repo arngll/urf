@@ -13,35 +13,12 @@ pub struct Config {
     pub call: String,
     /// Destination address for our beacons (e.g., "APBPQx").
     pub dst: String,
-    /// APRS-IS server hostname.
-    pub is_host: String,
-    /// APRS-IS server port (default 14580).
-    pub is_port: u16,
-    /// APRS-IS passcode (`None` = receive-only).
-    pub is_passcode: Option<Passcode>,
-    /// APRS-IS server filter string.
-    pub is_filter: String,
-    /// Beacon interval in seconds (0 = disabled).
-    pub beacon_interval: u32,
-    /// Beacon digipeater path (e.g., ["WIDE1-1", "WIDE2-1"]).
-    pub beacon_path: Vec<String>,
-    /// Gated path for IS→RF (e.g., ["WIDE2-1"]).
-    pub gated_path: Vec<String>,
-    /// APRS symbol table and code (e.g., '/' and '#' for digi).
-    pub symbol_table: u8,
-    pub symbol_code: u8,
-    /// Station latitude for beacons.
-    pub lat: f64,
-    /// Station longitude for beacons.
-    pub lon: f64,
-    /// PHG string (e.g., "5132").
-    pub phg: String,
-    /// Status message.
-    pub status_msg: String,
-    /// Port bitmask for RF APRS (which ports to monitor/transmit).
-    pub port_mask: u32,
+    pub ports: Vec<port::Num>,
     /// Receive-only mode (no beacon/TX).
     pub rx_only: bool,
+    pub beacon: Option<AprsBeacon>,
+    /// Gated path for IS→RF (e.g., ["WIDE2-1"]).
+    pub gated_path: Vec<String>,
     /// Digipeater configuration.
     pub digi: DigiConfig,
     /// Maximum stations in the database.
@@ -53,26 +30,18 @@ impl Default for Config {
         Self {
             call: String::new(),
             dst: "APBPQR".to_string(),
-            is_host: "rotate.aprs2.net".to_string(),
-            is_port: 14580,
-            is_passcode: None,
-            is_filter: String::new(),
-            beacon_interval: 1800,
-            beacon_path: vec!["WIDE1-1".to_string(), "WIDE2-1".to_string()],
-            gated_path: Vec::new(),
-            symbol_table: b'/',
-            symbol_code: b'#',
-            lat: 0.0,
-            lon: 0.0,
-            phg: String::new(),
-            status_msg: String::new(),
-            port_mask: 0,
+            ports: Vec::new(),
             rx_only: false,
+            beacon: None,
+            gated_path: Vec::new(),
             digi: DigiConfig::default(),
             max_stations: 5000,
         }
     }
 }
+
+pub use crate::types::config::{AprsBeacon, AprsSymbol, Position};
+use crate::types::port;
 
 pub use crate::types::config::Passcode;
 
@@ -135,8 +104,8 @@ mod tests {
     #[test]
     fn test_default_config() {
         let c = Config::default();
-        assert_eq!(c.is_port, 14580);
-        assert_eq!(c.beacon_interval, 1800);
+        assert_eq!(c.max_stations, 5000);
+        assert!(c.beacon.is_none());
         assert_eq!(c.dst, "APBPQR");
     }
 }

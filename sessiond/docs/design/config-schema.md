@@ -243,6 +243,21 @@ are services.  `isp` stays at the top level: it is a gateway between
 the BBS and Internet mail providers, not something the station
 offers (Dan, 2026-09-15).
 
+## The APRS service (2026-09-15, usrv-s7l)
+
+`services { aprs }` groups what the service does instead of listing
+LinBPQ's flat keys: `beacon { interval; path; symbol; phg; status }`
+sends the position beacon, `igate { address tcp "host" port;
+passcode; filter; path }` gates to APRS-IS, and `digipeat { trace
+"WIDE" hops=7; flood … }` answers path aliases.  Presence means on:
+without `beacon` nothing is beaconed, without `igate` there is no
+uplink (the old default host turned it on silently), and without
+`digipeat` nothing is digipeated (WIDE 7 was on by default).  The
+station's position is a station fact, `station { position lat lon }`
+next to the locator, and a beacon requires it.  `ports 1 2` names
+the ports APRS uses in place of a bit mask.  The APRS-IS server is
+an address like every other: `address tcp "host" port`.
+
 ## Open questions from review (2026-09-03)
 
 Raised against the schema once it made the whole config surface

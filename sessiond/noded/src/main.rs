@@ -174,12 +174,12 @@ async fn main() -> anyhow::Result<()> {
     // APRS engine task, with the optional APRS-IS uplink.
     let aprs_handle = usrv::aprs::engine::Engine::from_station_config(sc).map(|engine| {
         let aprs = sc.aprs().expect("the engine came from the APRS service");
-        let is_config = (!aprs.is_host.is_empty()).then(|| usrv::apps::aprs_is::IsClientConfig {
-            host: aprs.is_host.clone(),
-            port: aprs.is_port,
-            call: aprs.id.as_ref().map_or_else(String::new, |id| id.to_string()),
-            passcode: aprs.is_passcode,
-            filter: aprs.is_filter.clone(),
+        let is_config = aprs.igate.as_ref().map(|igate| usrv::apps::aprs_is::IsClientConfig {
+            host: igate.host.clone(),
+            port: igate.port,
+            call: aprs.id.to_string(),
+            passcode: igate.passcode,
+            filter: igate.filter.clone(),
         });
         let (aprs_is_tx, is_rx) = if is_config.is_some() {
             let (tx, rx) = mpsc::channel(64);

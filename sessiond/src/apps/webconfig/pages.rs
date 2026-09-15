@@ -74,7 +74,7 @@ pub struct NodeConfigView {
     pub l4_window: u16,
     pub id_interval: u16,
     pub min_qual: u8,
-    pub max_hops: u8,
+    pub hops: u8,
     pub ip_enabled: bool,
     pub inp3_enabled: bool,
     pub nrr_enabled: bool,
@@ -144,27 +144,6 @@ pub struct PortConfigView {
     pub tx_delay: u16,
     pub port_id: String,
     pub driver: String,
-}
-
-/// View data for the APRS beacon config page.
-#[derive(Debug, Clone, Default)]
-pub struct BeaconConfigView {
-    pub call: String,
-    pub dst: String,
-    pub beacon_interval: u32,
-    pub beacon_path: String,
-    pub symbol_table: char,
-    pub symbol_code: char,
-    pub lat: f64,
-    pub lon: f64,
-    pub phg: String,
-    pub status_msg: String,
-    pub is_host: String,
-    pub is_port: u16,
-    pub is_passcode: Option<crate::types::config::Passcode>,
-    pub is_filter: String,
-    pub port_mask: u32,
-    pub rx_only: bool,
 }
 
 // -- Page generators --

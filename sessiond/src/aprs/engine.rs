@@ -8,6 +8,8 @@ use std::collections::HashMap;
 
 use crate::aprs::beacon;
 use crate::aprs::config::Config;
+#[cfg(test)]
+use crate::aprs::config::{AprsBeacon, Position};
 use crate::aprs::digi::{self, DigiHop, DigiResult};
 use crate::aprs::dupe::DupeFilter;
 use crate::aprs::gate;
@@ -97,31 +99,19 @@ impl Engine {
     /// Returns `None` if APRS is not configured (no APRS identity set).
     pub fn from_station_config(config: &crate::types::station::Config) -> Option<Self> {
         let a = config.aprs()?;
-        let aprs_id = a.id.as_ref()?;
-        let aprs_call = aprs_id.to_string();
+        let aprs_call = a.id.to_string();
         let aprs_config = Config {
             call: aprs_call.clone(),
             dst: a.dest.clone(),
-            is_host: a.is_host.clone(),
-            is_port: a.is_port,
-            is_passcode: a.is_passcode,
-            is_filter: a.is_filter.clone(),
-            beacon_interval: a.beacon_interval,
-            beacon_path: a.beacon_path.clone(),
-            gated_path: a.gated_path.clone(),
-            symbol_table: a.symbol_table,
-            symbol_code: a.symbol_code,
-            lat: a.lat,
-            lon: a.lon,
-            phg: a.phg.clone(),
-            status_msg: a.status_msg.clone(),
-            port_mask: a.port_mask,
+            ports: a.ports.clone(),
             rx_only: a.rx_only,
+            beacon: a.beacon.clone(),
+            gated_path: a.igate.as_ref().map(|igate| igate.path.clone()).unwrap_or_default(),
             digi: crate::aprs::digi::DigiConfig {
                 my_id: aprs_call,
                 standard_aliases: Vec::new(),
-                trace_aliases: a.trace_calls.clone(),
-                flood_aliases: a.flood_calls.clone(),
+                trace_aliases: a.digipeat.trace.clone(),
+                flood_aliases: a.digipeat.flood.clone(),
                 ..Default::default()
             },
             max_stations: a.max_stations,
@@ -171,8 +161,7 @@ impl Engine {
     ) -> Vec<Action> {
         let mut actions = Vec::new();
 
-        // Check port mask
-        if self.config.port_mask != 0 && (self.config.port_mask & (1 << port)) == 0 {
+        if !self.hears(port) {
             return actions;
         }
 
@@ -466,12 +455,18 @@ impl Engine {
         }
 
         if query_type.starts_with("APRS?") {
-            let info = beacon::format_position_beacon(&self.config);
-            self.transmit_on_all_ports(&mut actions, info.into_bytes());
+            if let Some(beacon) = &self.config.beacon {
+                let info = beacon::format_position_beacon(beacon);
+                self.transmit_on_all_ports(&mut actions, info.into_bytes());
+            }
         } else if query_type.starts_with("WX?") {
-            if let Some(ref report) = self.last_wx_report {
-                let info =
-                    weather::format_wx_position(self.config.lat, self.config.lon, b'/', report);
+            if let (Some(beacon), Some(report)) = (&self.config.beacon, &self.last_wx_report) {
+                let info = weather::format_wx_position(
+                    beacon.position.lat,
+                    beacon.position.lon,
+                    b'/',
+                    report,
+                );
                 self.transmit_on_all_ports(&mut actions, info.into_bytes());
             }
         } else if query_type.starts_with("IGATE?") {
@@ -483,16 +478,18 @@ impl Engine {
         actions
     }
 
+    fn hears(&self, port: u8) -> bool {
+        self.config.ports.is_empty() || self.config.ports.iter().any(|p| u8::from(*p) == port)
+    }
+
     /// Transmit data on all configured APRS ports (shared helper).
     fn transmit_on_all_ports(&self, actions: &mut Vec<Action>, info: Vec<u8>) {
-        for port in 0..32u8 {
-            if self.config.port_mask == 0 || (self.config.port_mask & (1 << port)) != 0 {
-                if port == 0 && self.config.port_mask == 0 {
-                    actions.push(Action::TransmitRf { port: 1, info });
-                    return;
-                }
-                actions.push(Action::TransmitRf { port, info: info.clone() });
-            }
+        if self.config.ports.is_empty() {
+            actions.push(Action::TransmitRf { port: 1, info });
+            return;
+        }
+        for port in &self.config.ports {
+            actions.push(Action::TransmitRf { port: u8::from(*port), info: info.clone() });
         }
     }
 
@@ -520,15 +517,18 @@ impl Engine {
         }
 
         // Beacon timer
-        if self.config.beacon_interval > 0 && !self.config.rx_only {
+        if let Some(beacon) = &self.config.beacon
+            && beacon.interval > 0
+            && !self.config.rx_only
+        {
             self.beacon_timer += 1;
-            if self.beacon_timer >= self.config.beacon_interval {
+            if self.beacon_timer >= beacon.interval {
                 self.beacon_timer = 0;
-                let info = beacon::format_position_beacon(&self.config);
+                let info = beacon::format_position_beacon(beacon);
                 let is_line = beacon::format_tnc2_line(
                     &self.config.call,
                     &self.config.dst,
-                    &self.config.beacon_path,
+                    &beacon.path,
                     &info,
                 );
                 actions.push(Action::SendToIs { line: is_line });
@@ -564,12 +564,9 @@ impl Engine {
                     "<IGATE,MSG_CNT={},LOC_CNT={}",
                     self.msg_gate_count, self.loc_heard_count,
                 );
-                let is_line = beacon::format_tnc2_line(
-                    &self.config.call,
-                    &self.config.dst,
-                    &self.config.beacon_path,
-                    &info,
-                );
+                let path = self.config.beacon.as_ref().map(|b| b.path.as_slice()).unwrap_or(&[]);
+                let is_line =
+                    beacon::format_tnc2_line(&self.config.call, &self.config.dst, path, &info);
                 actions.push(Action::SendToIs { line: is_line });
             }
         }
@@ -637,9 +634,10 @@ mod tests {
     fn test_config() -> Config {
         Config {
             call: "N0CALL-5".to_string(),
-            lat: 42.0,
-            lon: -72.0,
-            beacon_interval: 60,
+            beacon: Some(AprsBeacon {
+                interval: 60,
+                ..AprsBeacon::new(Position { lat: 42.0, lon: -72.0 })
+            }),
             ..Default::default()
         }
     }
@@ -699,9 +697,10 @@ mod tests {
     fn test_engine_tick_beacon() {
         let config = Config {
             call: "N0CALL".to_string(),
-            lat: 42.0,
-            lon: -72.0,
-            beacon_interval: 2,
+            beacon: Some(AprsBeacon {
+                interval: 2,
+                ..AprsBeacon::new(Position { lat: 42.0, lon: -72.0 })
+            }),
             ..Default::default()
         };
         let mut engine = Engine::new(config);
@@ -988,13 +987,7 @@ mod tests {
 
     #[test]
     fn test_status_beacon_hourly() {
-        let config = Config {
-            call: "N0CALL".to_string(),
-            lat: 42.0,
-            lon: -72.0,
-            beacon_interval: 0, // Disable position beacon to isolate status beacon
-            ..Default::default()
-        };
+        let config = Config { call: "N0CALL".to_string(), ..Default::default() };
         let mut engine = Engine::new(config);
         // Tick for STATUS_BEACON_INTERVAL seconds
         let mut found_status = false;

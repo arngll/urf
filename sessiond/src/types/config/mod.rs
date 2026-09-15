@@ -20,7 +20,7 @@ use bitflags::bitflags;
 use derive_builder::Builder;
 use serde::{Deserialize, Serialize};
 
-use crate::types::station;
+use crate::types::{port, station};
 
 /// Per-sender/recipient/BBS lifetime override for bulletin housekeeping.
 ///
@@ -39,7 +39,13 @@ pub struct AprsPathAlias {
     /// Callsign alias (e.g., "WIDE").
     pub call: String,
     /// Maximum hop count.
-    pub max_hops: u8,
+    pub hops: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Position {
+    pub lat: f64,
+    pub lon: f64,
 }
 
 /// APRS-IS authentication passcode (a 15-bit hash, 0-32767).
@@ -397,7 +403,7 @@ impl From<String> for ConfigBuildError {
 // ---------------------------------------------------------------------------
 
 /// Station identity: callsigns, aliases, and unique identifiers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
 #[serde(default)]
 pub struct StationConfig {
@@ -421,6 +427,8 @@ pub struct StationConfig {
     /// The Maidenhead locator.
     #[builder(default)]
     pub locator: String,
+    #[builder(default)]
+    pub position: Option<Position>,
     /// The sysop password; empty disables sysop login everywhere.
     #[builder(default)]
     pub sysop_password: String,
@@ -597,79 +605,65 @@ impl Default for StorageConfig {
 // ---------------------------------------------------------------------------
 
 /// APRS (Automatic Packet Reporting System) configuration.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Builder)]
-#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AprsStationConfig {
-    /// APRS station callsign (`None` = APRS disabled).
-    #[builder(default)]
-    pub id: Option<station::Id>,
+    pub id: station::Id,
     /// Destination address for APRS packets (e.g. "APBPQR").
-    #[builder(default = "String::from(\"APBPQR\")")]
     pub dest: String,
-    /// APRS-IS server hostname.
-    #[builder(default = "String::from(\"rotate.aprs2.net\")")]
-    pub is_host: String,
-    /// APRS-IS server port.
-    #[builder(default = "14580")]
-    pub is_port: u16,
-    /// APRS-IS authentication passcode.
-    #[builder(default)]
-    pub is_passcode: Option<Passcode>,
-    /// APRS-IS server-side filter string.
-    #[builder(default)]
-    pub is_filter: String,
-    /// Beacon interval (seconds).
-    #[builder(default = "1800")]
-    pub beacon_interval: u32,
-    /// Digipeater path for RF beacons.
-    #[builder(default = "vec![String::from(\"WIDE1-1\"), String::from(\"WIDE2-1\")]")]
-    pub beacon_path: Vec<String>,
-    /// Digipeater path for IS-gated packets.
-    #[builder(default)]
-    pub gated_path: Vec<String>,
-    /// Symbol table selector (primary '/' or alternate '\\').
-    #[builder(default = "b'/'")]
-    pub symbol_table: u8,
-    /// Symbol code within the selected table.
-    #[builder(default = "b'#'")]
-    pub symbol_code: u8,
-    /// Station latitude (decimal degrees, positive = north).
-    #[builder(default)]
-    pub lat: f64,
-    /// Station longitude (decimal degrees, positive = east).
-    #[builder(default)]
-    pub lon: f64,
-    /// Power/Height/Gain/Directivity string.
-    #[builder(default)]
-    pub phg: String,
-    /// Status message included in APRS beacons.
-    #[builder(default)]
-    pub status_msg: String,
-    /// Bitmask of port numbers on which to transmit APRS beacons.
-    #[builder(default)]
-    pub port_mask: u32,
+    pub ports: Vec<port::Num>,
     /// Receive-only mode (do not transmit beacons).
-    #[builder(default)]
     pub rx_only: bool,
-    /// TRACE-style alias entries for digipeating.
-    #[builder(default = "vec![AprsPathAlias { call: String::from(\"WIDE\"), max_hops: 7 }]")]
-    pub trace_calls: Vec<AprsPathAlias>,
-    /// FLOOD-style alias entries for digipeating.
-    #[builder(default)]
-    pub flood_calls: Vec<AprsPathAlias>,
     /// Maximum tracked stations in the APRS database.
-    #[builder(default = "5000")]
     pub max_stations: usize,
     /// Filesystem path to an APRS symbol icon sheet (PNG).
-    #[builder(default)]
     pub icon_file: Option<String>,
+    pub beacon: Option<AprsBeacon>,
+    pub igate: Option<AprsIgate>,
+    pub digipeat: AprsDigipeat,
 }
 
-impl Default for AprsStationConfig {
-    fn default() -> Self {
-        AprsStationConfigBuilder::default().build().expect("default AprsStationConfig is valid")
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AprsBeacon {
+    pub interval: u32,
+    pub path: Vec<String>,
+    pub symbol: AprsSymbol,
+    pub position: Position,
+    pub phg: String,
+    pub status: String,
+}
+
+impl AprsBeacon {
+    pub fn new(position: Position) -> Self {
+        Self {
+            interval: 1800,
+            path: vec!["WIDE1-1".to_string(), "WIDE2-1".to_string()],
+            symbol: AprsSymbol { table: b'/', code: b'#' },
+            position,
+            phg: String::new(),
+            status: String::new(),
+        }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AprsSymbol {
+    pub table: u8,
+    pub code: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AprsIgate {
+    pub host: String,
+    pub port: u16,
+    pub passcode: Option<Passcode>,
+    pub filter: String,
+    pub path: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AprsDigipeat {
+    pub trace: Vec<AprsPathAlias>,
+    pub flood: Vec<AprsPathAlias>,
 }
 
 // ---------------------------------------------------------------------------

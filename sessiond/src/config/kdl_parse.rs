@@ -28,6 +28,7 @@ use crate::types::config::{
     LifetimeOverride, MailConfig, MqttConfig, Passcode, RelayConfig, TncEmuPortConfig,
 };
 use crate::types::netrom;
+use crate::types::port;
 use crate::types::station;
 
 use crate::types::config::ConfigBuildError;
@@ -146,14 +147,6 @@ macro_rules! bset_bool {
 }
 
 /// Set a `u16` builder field from KDL if present.
-macro_rules! bset_u16 {
-    ($doc:expr, $b:expr, $field:ident) => {
-        if let Some(v) = kdl_u16($doc, stringify!($field))? {
-            $b.$field(v);
-        }
-    };
-}
-
 /// Set a `u32` builder field from KDL if present.
 macro_rules! bset_u32 {
     ($doc:expr, $b:expr, $field:ident) => {
@@ -164,32 +157,8 @@ macro_rules! bset_u32 {
 }
 
 /// Set a `usize` builder field from KDL if present.
-macro_rules! bset_usize {
-    ($doc:expr, $b:expr, $field:ident) => {
-        if let Some(v) = kdl_usize($doc, stringify!($field))? {
-            $b.$field(v);
-        }
-    };
-}
-
 /// Set an `f64` builder field from KDL if present.
-macro_rules! bset_f64 {
-    ($doc:expr, $b:expr, $field:ident) => {
-        if let Some(v) = kdl_f64($doc, stringify!($field))? {
-            $b.$field(v);
-        }
-    };
-}
-
 /// Set an `Option<station::Id>` builder field from KDL if present.
-macro_rules! bset_station_id {
-    ($doc:expr, $b:expr, $field:ident) => {
-        if let Some(id) = kdl_station_id($doc, stringify!($field))? {
-            $b.$field(Some(id));
-        }
-    };
-}
-
 /// Set an `Option<String>` builder field from KDL if present.
 macro_rules! bset_opt_str {
     ($doc:expr, $b:expr, $field:ident) => {
@@ -300,15 +269,6 @@ fn kdl_u64(doc: &KdlDocument, key: &str) -> Result<Option<u64>, ConfigError> {
 
 fn kdl_usize(doc: &KdlDocument, key: &str) -> Result<Option<usize>, ConfigError> {
     kdl_integer(doc, key)?.map(|n| ranged(key, n, 0, usize::MAX as i128)).transpose()
-}
-
-fn kdl_f64(doc: &KdlDocument, key: &str) -> Result<Option<f64>, ConfigError> {
-    match kdl_value(doc, key)? {
-        None => Ok(None),
-        Some(KdlValue::Float(f)) => Ok(Some(*f)),
-        Some(KdlValue::Integer(n)) => Ok(Some(*n as f64)),
-        Some(other) => Err(invalid(key, shown(other), "expected a number")),
-    }
 }
 
 /// Extract a `char` from a named node.
@@ -467,6 +427,7 @@ fn parse_station_stanza(doc: &KdlDocument) -> Result<config::StationConfig, Conf
     bset_str!(doc, b, ctext);
     bset_str!(doc, b, info);
     bset_str!(doc, b, locator);
+    b.position(parse_position(doc)?);
     bset_str!(doc, b, sysop_password);
     bset_bool!(doc, b, srp_enable_bbs);
     if let Some(d) = kdl_children(doc, "tls") {
@@ -505,56 +466,151 @@ fn parse_tls_config(doc: &KdlDocument) -> Result<config::TlsConfig, ConfigError>
     Ok(b.build()?)
 }
 
-fn parse_aprs_config(doc: &KdlDocument) -> Result<config::AprsStationConfig, ConfigError> {
-    let mut b = config::AprsStationConfigBuilder::default();
-    bset_station_id!(doc, b, id);
-    bset_str!(doc, b, dest);
-    bset_str!(doc, b, is_host);
-    bset_u16!(doc, b, is_port);
-    if let Some(v) = kdl_u16(doc, "is_passcode")? {
-        b.is_passcode(Some(Passcode::new(v)));
-    }
-    bset_str!(doc, b, is_filter);
-    bset_u32!(doc, b, beacon_interval);
-    bset_string_list!(doc, b, beacon_path);
-    bset_string_list!(doc, b, gated_path);
-    if let Some(v) = kdl_u8(doc, "symbol_table")? {
-        b.symbol_table(v);
-    }
-    if let Some(v) = kdl_u8(doc, "symbol_code")? {
-        b.symbol_code(v);
-    }
-    bset_f64!(doc, b, lat);
-    bset_f64!(doc, b, lon);
-    bset_str!(doc, b, phg);
-    bset_str!(doc, b, status_msg);
-    bset_u32!(doc, b, port_mask);
-    bset_bool!(doc, b, rx_only);
-    // trace_calls: try singular nodes first, then dash-children format.
-    let mut trace = kdl_collect_singular(doc, "trace_call", parse_aprs_path_alias)?;
-    if trace.is_empty() || kdl_node(doc, "trace_calls").is_some() {
-        let tc = parse_aprs_path_alias_list(doc, "trace_calls")?;
-        if !tc.is_empty() {
-            trace = tc;
+fn parse_aprs_config(
+    doc: &KdlDocument,
+    position: Option<config::Position>,
+) -> Result<config::AprsStationConfig, ConfigError> {
+    let id = kdl_station_id(doc, "id")?
+        .ok_or_else(|| ConfigError::Missing("services.aprs.id".to_string()))?;
+    let ports = positional_values(doc, "ports")
+        .map(|value| {
+            let n = integer_of("ports", value)?;
+            u8::try_from(n)
+                .ok()
+                .and_then(port::Num::new)
+                .ok_or_else(|| invalid("ports", n, "expected a port number from 1 to 128"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let beacon = match kdl_children(doc, "beacon") {
+        None => None,
+        Some(d) => {
+            let position =
+                position.ok_or_else(|| ConfigError::Missing("station.position".to_string()))?;
+            let mut beacon = config::AprsBeacon::new(position);
+            if let Some(interval) = kdl_u32(d, "interval")? {
+                beacon.interval = interval;
+            }
+            if kdl_node(d, "path").is_some() {
+                beacon.path = positional_strings(d, "path")?;
+            }
+            if let Some(node) = kdl_node(d, "symbol") {
+                let mut chars = node
+                    .entries()
+                    .iter()
+                    .filter(|e| e.name().is_none())
+                    .map(|e| symbol_char(e.value()));
+                let table = chars.next().transpose()?;
+                let code = chars.next().transpose()?;
+                if let (Some(table), Some(code)) = (table, code) {
+                    beacon.symbol = config::AprsSymbol { table, code };
+                }
+            }
+            if let Some(phg) = kdl_str(d, "phg")? {
+                beacon.phg = phg;
+            }
+            if let Some(status) = kdl_str(d, "status")? {
+                beacon.status = status;
+            }
+            Some(beacon)
+        }
+    };
+    let igate = match kdl_children(doc, "igate") {
+        None => None,
+        Some(d) => {
+            let (_, node) = addresses(d)
+                .find(|(kind, _)| *kind == "tcp")
+                .ok_or_else(|| ConfigError::Missing("services.aprs.igate.address".to_string()))?;
+            let mut values = node.entries().iter().filter(|e| e.name().is_none()).skip(1);
+            let host = match values.next().map(|e| e.value()) {
+                Some(value) => string_of("address tcp", value)?,
+                None => return Err(invalid("address tcp", "", "expected a host and a port")),
+            };
+            let port = match values.next().map(|e| e.value()) {
+                Some(value) => ranged::<u16>(
+                    "address tcp",
+                    integer_of("address tcp", value)?,
+                    0,
+                    u16::MAX.into(),
+                )?,
+                None => return Err(invalid("address tcp", host, "expected a host and a port")),
+            };
+            Some(config::AprsIgate {
+                host,
+                port,
+                passcode: kdl_u16(d, "passcode")?.map(Passcode::new),
+                filter: kdl_str(d, "filter")?.unwrap_or_default(),
+                path: positional_strings(d, "path")?,
+            })
+        }
+    };
+    let mut digipeat = config::AprsDigipeat::default();
+    if let Some(d) = kdl_children(doc, "digipeat") {
+        for node in d.nodes() {
+            let name = node.name().value();
+            let aliases = match name {
+                "trace" => &mut digipeat.trace,
+                "flood" => &mut digipeat.flood,
+                _ => continue,
+            };
+            let call = first_positional(node)
+                .ok_or_else(|| invalid(name, "", "expected an alias"))
+                .and_then(|value| string_of(name, value))?;
+            let key = format!("{name} hops");
+            let hops = node
+                .entries()
+                .iter()
+                .find(|e| e.name().is_some_and(|n| n.value() == "hops"))
+                .ok_or_else(|| ConfigError::Missing(format!("hops= on {name} \"{call}\"")))
+                .and_then(|e| {
+                    ranged::<u8>(&key, integer_of(&key, e.value())?, 0, u8::MAX.into())
+                })?;
+            aliases.push(AprsPathAlias { call, hops });
         }
     }
-    if !trace.is_empty() {
-        b.trace_calls(trace);
+    Ok(config::AprsStationConfig {
+        id,
+        dest: kdl_str(doc, "dest")?.unwrap_or_else(|| "APBPQR".to_string()),
+        ports,
+        rx_only: kdl_bool(doc, "rx_only")?.unwrap_or(false),
+        max_stations: kdl_usize(doc, "max_stations")?.unwrap_or(5000),
+        icon_file: kdl_str(doc, "icon_file")?,
+        beacon,
+        igate,
+        digipeat,
+    })
+}
+
+fn symbol_char(value: &KdlValue) -> Result<u8, ConfigError> {
+    let text = string_of("symbol", value)?;
+    match text.as_bytes() {
+        [one] => Ok(*one),
+        _ => Err(invalid("symbol", text, "expected one character")),
     }
-    // flood_calls: same pattern.
-    let mut flood = kdl_collect_singular(doc, "flood_call", parse_aprs_path_alias)?;
-    if flood.is_empty() || kdl_node(doc, "flood_calls").is_some() {
-        let fc = parse_aprs_path_alias_list(doc, "flood_calls")?;
-        if !fc.is_empty() {
-            flood = fc;
-        }
+}
+
+fn positional_values<'a>(doc: &'a KdlDocument, key: &str) -> impl Iterator<Item = &'a KdlValue> {
+    kdl_node(doc, key)
+        .map(|node| node.entries().iter().filter(|e| e.name().is_none()).map(|e| e.value()))
+        .into_iter()
+        .flatten()
+}
+
+fn positional_strings(doc: &KdlDocument, key: &str) -> Result<Vec<String>, ConfigError> {
+    positional_values(doc, key).map(|value| string_of(key, value)).collect()
+}
+
+fn parse_position(doc: &KdlDocument) -> Result<Option<config::Position>, ConfigError> {
+    let Some(node) = kdl_node(doc, "position") else { return Ok(None) };
+    let mut numbers =
+        node.entries().iter().filter(|e| e.name().is_none()).map(|e| match e.value() {
+            KdlValue::Float(f) => Ok(*f),
+            KdlValue::Integer(n) => Ok(*n as f64),
+            other => Err(invalid("position", shown(other), "expected a number")),
+        });
+    match (numbers.next().transpose()?, numbers.next().transpose()?) {
+        (Some(lat), Some(lon)) => Ok(Some(config::Position { lat, lon })),
+        _ => Err(invalid("position", "", "expected a latitude and a longitude")),
     }
-    if !flood.is_empty() {
-        b.flood_calls(flood);
-    }
-    bset_usize!(doc, b, max_stations);
-    bset_opt_str!(doc, b, icon_file);
-    Ok(b.build()?)
 }
 
 fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
@@ -944,21 +1000,6 @@ fn parse_lifetime_override_list(
     dash_items(doc, key).filter_map(|n| n.children().map(parse_lifetime_override)).collect()
 }
 
-fn parse_aprs_path_alias(doc: &KdlDocument) -> Result<AprsPathAlias, ConfigError> {
-    let mut cfg = AprsPathAlias::default();
-    set_str!(doc, cfg, call);
-    set_u8!(doc, cfg, max_hops);
-    Ok(cfg)
-}
-
-/// Parse a list of `AprsPathAlias` from dash-children.
-fn parse_aprs_path_alias_list(
-    doc: &KdlDocument,
-    key: &str,
-) -> Result<Vec<AprsPathAlias>, ConfigError> {
-    dash_items(doc, key).filter_map(|n| n.children().map(parse_aprs_path_alias)).collect()
-}
-
 fn parse_mqtt_config(doc: &KdlDocument) -> Result<MqttConfig, ConfigError> {
     let host = kdl_str(doc, "host")?
         .ok_or_else(|| ConfigError::Missing("services.mqtt.host".to_string()))?;
@@ -1022,6 +1063,7 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         Some(d) => parse_station_stanza(d)?,
         None => config::StationConfig::default(),
     };
+    let position = station.position;
     if let Some(dir) = station_doc.map(|d| kdl_str(d, "storage")).transpose()?.flatten() {
         let mut storage = config::StorageConfigBuilder::default();
         storage.sqlite_data_dir(dir);
@@ -1035,11 +1077,7 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     let mut has_services = services_doc.is_some();
     let mut svc_aprs = None;
     if let Some(d) = services_doc.and_then(|d| kdl_children(d, "aprs")) {
-        let aprs = parse_aprs_config(d)?;
-        if aprs.id.is_none() {
-            return Err(ConfigError::Missing("services.aprs.id".to_string()));
-        }
-        svc_aprs = Some(aprs);
+        svc_aprs = Some(parse_aprs_config(d, position)?);
     }
     if let Some(d) = service("telnet")
         && let Some(tcp) = parse_tcp_bindings(d)?
@@ -1383,6 +1421,7 @@ station {
                 ctext: "Welcome\r".into(),
                 info: "A node in a shed".into(),
                 locator: "FN20xx".into(),
+                position: None,
                 sysop_password: String::new(),
                 srp_enable_bbs: false,
                 tls: config::TlsConfig::default(),
@@ -1437,31 +1476,76 @@ services {
 
     #[test]
     fn the_aprs_service_is_under_services_and_names_its_callsign() {
-        let doc: KdlDocument = r#"
+        let cfg = accept(
+            r#"
 station {
     callsign "N7LEM"
+    position 47.6 -122.3
 }
 services {
     aprs {
         id "N7LEM-9"
-        is_host "noam.aprs2.net"
+        ports 1 2
+        beacon {
+            interval 600
+            path "WIDE1-1"
+            symbol "/" "-"
+            phg "5130"
+            status "N7LEM packet node"
+        }
+        igate {
+            address tcp "noam.aprs2.net" 14580
+            passcode 12345
+            filter "m/50"
+            path "WIDE2-1"
+        }
+        digipeat {
+            trace "WIDE" hops=7
+            flood "TEMP" hops=2
+        }
     }
 }
-"#
-        .parse()
-        .unwrap();
-        let cfg = parse_station_config(&doc).unwrap();
-        let aprs = cfg.aprs().unwrap();
-        assert_eq!(aprs.id.as_ref().unwrap().to_string(), "N7LEM-9");
-        assert_eq!(aprs.is_host, "noam.aprs2.net");
+"#,
+        );
+        let position = config::Position { lat: 47.6, lon: -122.3 };
+        assert_eq!(cfg.station.position, Some(position));
         assert_eq!(
-            value_error("services { aprs { is_host \"noam.aprs2.net\" } }"),
+            cfg.aprs(),
+            Some(&config::AprsStationConfig {
+                id: station::Id::parse("N7LEM-9").unwrap(),
+                dest: "APBPQR".into(),
+                ports: vec![port::Num::new(1).unwrap(), port::Num::new(2).unwrap()],
+                rx_only: false,
+                max_stations: 5000,
+                icon_file: None,
+                beacon: Some(config::AprsBeacon {
+                    interval: 600,
+                    path: vec!["WIDE1-1".into()],
+                    symbol: config::AprsSymbol { table: b'/', code: b'-' },
+                    position,
+                    phg: "5130".into(),
+                    status: "N7LEM packet node".into(),
+                }),
+                igate: Some(config::AprsIgate {
+                    host: "noam.aprs2.net".into(),
+                    port: 14580,
+                    passcode: Some(Passcode::new(12345)),
+                    filter: "m/50".into(),
+                    path: vec!["WIDE2-1".into()],
+                }),
+                digipeat: config::AprsDigipeat {
+                    trace: vec![AprsPathAlias { call: "WIDE".into(), hops: 7 }],
+                    flood: vec![AprsPathAlias { call: "TEMP".into(), hops: 2 }],
+                },
+            })
+        );
+        assert_eq!(
+            value_error("services { aprs { igate { address tcp \"noam.aprs2.net\" 14580 } } }"),
             "missing services.aprs.id"
         );
     }
 
     #[test]
-    #[ignore]
     fn a_beacon_needs_the_station_position_and_an_igate_its_address() {
         let aprs = accept("station { callsign \"N7LEM\" }\nservices { aprs { id \"N7LEM-9\" } }");
         assert!(aprs.aprs().is_some());
@@ -1668,8 +1752,8 @@ services {
             "max_tx_size = \"lots\": expected an integer"
         );
         assert_eq!(
-            value_error("services { aprs { lat \"north\" } }"),
-            "lat = \"north\": expected a number"
+            value_error("station { position \"north\" -122.3 }"),
+            "position = \"north\": expected a number"
         );
         assert_eq!(
             value_error("services { mail { sysop_calls { - 42 } } }"),

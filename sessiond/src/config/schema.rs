@@ -108,6 +108,10 @@ const fn values(n: usize) -> Args {
     Args { positional: Positional::Exactly(n), properties: &[] }
 }
 
+const fn some_values() -> Args {
+    Args { positional: Positional::AtLeast(1), properties: &[] }
+}
+
 /// One section of the configuration file.
 #[derive(Debug)]
 pub struct Section {
@@ -184,6 +188,7 @@ static STATION_STANZA: Section = Section {
         key("ctext", Type::Value),
         key("info", Type::Value),
         key("locator", Type::Value),
+        with("position", Type::Value, values(2)),
         key("storage", Type::Value),
         key("sysop_password", Type::Value),
         key("srp_enable_bbs", Type::Value),
@@ -265,35 +270,57 @@ static TNC_EMU: Section = Section {
 
 static UPNP: Section = Section { name: "upnp", keys: &[] };
 
-static APRS_ALIAS: Section =
-    Section { name: "path alias", keys: &[key("call", Type::Value), key("max_hops", Type::Value)] };
+static PEER_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
+
+static APRS_BEACON: Section = Section {
+    name: "beacon",
+    keys: &[
+        key("interval", Type::Value),
+        with("path", Type::Values, some_values()),
+        with("symbol", Type::Value, values(2)),
+        key("phg", Type::Value),
+        key("status", Type::Value),
+    ],
+};
+
+static APRS_IGATE: Section = Section {
+    name: "igate",
+    keys: &[
+        key("address", Type::Addresses(&PEER_ADDRESS)),
+        key("passcode", Type::Value),
+        key("filter", Type::Value),
+        with("path", Type::Values, some_values()),
+    ],
+};
+
+static APRS_DIGIPEAT: Section = Section {
+    name: "digipeat",
+    keys: &[
+        with(
+            "trace",
+            Type::Values,
+            Args { positional: Positional::Exactly(1), properties: &["hops"] },
+        ),
+        with(
+            "flood",
+            Type::Values,
+            Args { positional: Positional::Exactly(1), properties: &["hops"] },
+        ),
+    ],
+};
 
 static APRS: Section = Section {
     name: "aprs",
     keys: &[
         key("id", Type::Value),
         key("dest", Type::Value),
-        key("is_host", Type::Value),
-        key("is_port", Type::Value),
-        key("is_passcode", Type::Value),
-        key("is_filter", Type::Value),
-        key("beacon_interval", Type::Value),
-        key("beacon_path", Type::ValueItems),
-        key("gated_path", Type::ValueItems),
-        key("symbol_table", Type::Value),
-        key("symbol_code", Type::Value),
-        key("lat", Type::Value),
-        key("lon", Type::Value),
-        key("phg", Type::Value),
-        key("status_msg", Type::Value),
-        key("port_mask", Type::Value),
+        with("ports", Type::Values, some_values()),
         key("rx_only", Type::Value),
-        key("trace_call", Type::Blocks(&APRS_ALIAS)),
-        key("trace_calls", Type::BlockItems(&APRS_ALIAS)),
-        key("flood_call", Type::Blocks(&APRS_ALIAS)),
-        key("flood_calls", Type::BlockItems(&APRS_ALIAS)),
         key("max_stations", Type::Value),
         key("icon_file", Type::Value),
+        key("beacon", Type::Block(&APRS_BEACON)),
+        key("igate", Type::Block(&APRS_IGATE)),
+        key("digipeat", Type::Block(&APRS_DIGIPEAT)),
     ],
 };
 
@@ -1431,7 +1458,6 @@ chat {
     }
 
     #[test]
-    #[ignore]
     fn the_aprs_service_is_a_beacon_an_igate_and_a_digipeater() {
         assert_eq!(
             report(

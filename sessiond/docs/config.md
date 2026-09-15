@@ -36,6 +36,7 @@ tnc_emu_port {
 station {
     callsign "N7LEM"
     sysop_password "hunter2"
+    position 47.6 -122.3
     tls {
         auto_cert #true
     }
@@ -46,9 +47,13 @@ tnc {
 services {
     aprs {
         id "N7LEM-9"
-        is_passcode 12345
-        lat 47.6
-        lon -122.3
+        beacon {
+            status "N7LEM packet node"
+        }
+        igate {
+            address tcp "rotate.aprs2.net" 14580
+            passcode 12345
+        }
     }
     node {
         address netrom "LEM" quality=200
@@ -132,6 +137,7 @@ Each binary refuses a section the other one reads.
 | `station.ctext` | string | `""` | The connect text sent to a caller (noded). |
 | `station.info` | string | `""` | What the `INFO` command shows (noded). |
 | `station.locator` | string | `""` | The Maidenhead locator (noded). |
+| `station.position` | latitude and longitude | none | Where the station is, in decimal degrees; what the APRS beacon reports (noded). |
 | `station.sysop_password` | string | `""` | The sysop password; empty disables sysop login everywhere (noded). |
 | `station.srp_enable_bbs` | bool | `#false` | Offer SRP authentication to BBS callers (noded). |
 | `station.tls` | block | none | The certificate for listeners that do not name their own (noded). |
@@ -373,29 +379,24 @@ The APRS digipeater and IGate; `id` is required.
 | --- | --- | --- | --- |
 | `services.aprs.id` | callsign | required | The station's APRS callsign. |
 | `services.aprs.dest` | string | `"APBPQR"` | The destination (tocall). |
-| `services.aprs.is_host` | string | `"rotate.aprs2.net"` | The APRS-IS server. |
-| `services.aprs.is_port` | integer | `14580` | Its port. |
-| `services.aprs.is_passcode` | integer | none | The APRS-IS passcode. |
-| `services.aprs.is_filter` | string | `""` | The APRS-IS filter. |
-| `services.aprs.beacon_interval` | integer seconds | `1800` | How often to beacon. |
-| `services.aprs.beacon_path` | list of strings | `WIDE1-1`, `WIDE2-1` | The beacon's digipeater path. |
-| `services.aprs.gated_path` | list of strings | none | The path for gated packets. |
-| `services.aprs.symbol_table` | integer 0–255 | `47` (`/`) | The symbol table. |
-| `services.aprs.symbol_code` | integer 0–255 | `35` (`#`) | The symbol. |
-| `services.aprs.lat` | number | `0` | Latitude, decimal degrees. |
-| `services.aprs.lon` | number | `0` | Longitude, decimal degrees. |
-| `services.aprs.phg` | string | `""` | Power, height, gain. |
-| `services.aprs.status_msg` | string | `""` | The status text. |
-| `services.aprs.port_mask` | integer | `0` | Which ports APRS uses. |
-| `services.aprs.rx_only` | bool | `#false` | Receive only. |
-| `services.aprs.trace_call` | blocks | `WIDE`, 7 hops | A path alias that is traced. |
-| `services.aprs.trace_call.call` | string | `""` | The alias. |
-| `services.aprs.trace_call.max_hops` | integer 0–255 | `0` | Its largest hop count. |
-| `services.aprs.trace_calls` | list of blocks | none | The same aliases as dash items. |
-| `services.aprs.flood_call` | blocks | none | A path alias that is flooded; the keys of `services.aprs.trace_call`. |
-| `services.aprs.flood_calls` | list of blocks | none | The same as dash items. |
+| `services.aprs.ports` | port numbers | none | The ports APRS hears and transmits on; none listed means every port is heard and port 1 transmitted on. |
+| `services.aprs.rx_only` | bool | `#false` | Receive only: no beacon, nothing gated to RF. |
 | `services.aprs.max_stations` | integer | `5000` | How many heard stations to remember. |
 | `services.aprs.icon_file` | path | none | The symbol icon sheet the web map uses. |
+| `services.aprs.beacon` | block | none | Send a position beacon; needs `station.position`. |
+| `services.aprs.beacon.interval` | integer seconds | `1800` | How often. |
+| `services.aprs.beacon.path` | strings | `"WIDE1-1" "WIDE2-1"` | The beacon's digipeater path. |
+| `services.aprs.beacon.symbol` | two one-character strings | `"/" "#"` | The symbol table and the symbol. |
+| `services.aprs.beacon.phg` | string | `""` | Power, height, gain. |
+| `services.aprs.beacon.status` | string | `""` | The status text. |
+| `services.aprs.igate` | block | none | Gate to APRS-IS. |
+| `services.aprs.igate.address` | `tcp "host" port` | required | The APRS-IS server. |
+| `services.aprs.igate.passcode` | integer | none | The APRS-IS passcode; without one the uplink is receive-only. |
+| `services.aprs.igate.filter` | string | `""` | The APRS-IS filter. |
+| `services.aprs.igate.path` | strings | none | The path for packets gated to RF. |
+| `services.aprs.digipeat` | block | none | Digipeat these path aliases. |
+| `services.aprs.digipeat.trace` | alias, `hops=` | none | A traced alias, such as `"WIDE" hops=7`; repeats. |
+| `services.aprs.digipeat.flood` | alias, `hops=` | none | A flooded alias; repeats. |
 
 ### `services.mqtt`
 
