@@ -274,19 +274,15 @@ pub(crate) enum ModemAddress {
     Unix(std::path::PathBuf),
 }
 
-impl std::str::FromStr for ModemAddress {
-    type Err = String;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        if let Some(path) = text.strip_prefix("unix:") {
-            return Ok(Self::Unix(path.into()));
-        }
+impl ModemAddress {
+    /// `address url "http://host:port"`: a modem reached over TCP.
+    fn url(text: &str) -> Result<Self, String> {
         let uri = text
             .parse::<tonic::transport::Uri>()
             .map_err(|e| e.to_string())?;
         match uri.scheme_str() {
             Some("http" | "https") => Ok(Self::Tcp(uri)),
-            _ => Err("expected http://host:port, https://host:port or unix:/path".into()),
+            _ => Err("expected http://host:port or https://host:port".into()),
         }
     }
 }
@@ -851,41 +847,85 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
     })
 }
 
-/// `sessions { tcp "host" port }` or `sessions { unix "path" }`: where
-/// the session daemon reaches this node.
+/// The one `address` node of `children`, whose first argument names
+/// its kind.  A second address is refused with `only` as the reason.
+fn address_node<'a>(
+    children: &'a kdl::KdlDocument,
+    label: &str,
+    only: &str,
+) -> Result<&'a kdl::KdlNode, ConfigError> {
+    let mut addresses = children
+        .nodes()
+        .iter()
+        .filter(|n| n.name().value() == "address");
+    let node = addresses.next().ok_or_else(|| ConfigError::MissingField {
+        node: label.to_owned(),
+        field: "address",
+    })?;
+    if let Some(second) = addresses.next() {
+        return Err(ConfigError::InvalidValue {
+            node: label.to_owned(),
+            field: "address",
+            value: address_kind(second).to_owned(),
+            reason: only.to_owned(),
+        });
+    }
+    Ok(node)
+}
+
+/// The kind an `address` node names: its first argument.
+fn address_kind(node: &kdl::KdlNode) -> &str {
+    node.get(0).and_then(|v| v.as_string()).unwrap_or_default()
+}
+
+/// The string after the kind of an `address` node.
+fn address_value<'a>(
+    node: &'a kdl::KdlNode,
+    label: &str,
+    field: &'static str,
+    expected: &'static str,
+) -> Result<&'a str, ConfigError> {
+    node.get(1)
+        .and_then(|v| v.as_string())
+        .ok_or_else(|| ConfigError::WrongType {
+            node: label.to_owned(),
+            field,
+            expected,
+        })
+}
+
+/// `sessions { address tcp "host" port }` or `sessions { address unix
+/// "path" }`: where the session daemon reaches this node.
 fn parse_sessions(doc: &kdl::KdlDocument) -> Result<crate::listen::Listen, ConfigError> {
     let node = require_node(doc, "sessions")?;
     let children = node.children().ok_or_else(|| ConfigError::MissingField {
         node: "sessions".into(),
         field: "children block",
     })?;
-    match (children.get("tcp"), children.get("unix")) {
-        (Some(tcp), None) => {
-            let host =
-                tcp.get(0)
-                    .and_then(|v| v.as_string())
-                    .ok_or_else(|| ConfigError::WrongType {
-                        node: "sessions".into(),
-                        field: "tcp",
-                        expected: "a host",
-                    })?;
-            let port =
-                tcp.get(1)
-                    .and_then(|v| v.as_integer())
-                    .ok_or_else(|| ConfigError::WrongType {
-                        node: "sessions".into(),
-                        field: "tcp",
-                        expected: "a port",
-                    })?;
+    let address = address_node(
+        children,
+        "sessions",
+        "the session interface is served in one place",
+    )?;
+    match address_kind(address) {
+        "tcp" => {
+            let host = address_value(address, "sessions", "address tcp", "a host")?;
+            let port = address.get(2).and_then(|v| v.as_integer()).ok_or_else(|| {
+                ConfigError::WrongType {
+                    node: "sessions".into(),
+                    field: "address tcp",
+                    expected: "a port",
+                }
+            })?;
             let port = u16::try_from(port).map_err(|_| ConfigError::OutOfRange {
                 node: "sessions".into(),
-                field: "tcp",
+                field: "address tcp",
                 value: port,
                 range: "0..=65535",
             })?;
             let ip: std::net::IpAddr = host.parse().map_err(|_| ConfigError::InvalidValue {
                 node: "sessions".into(),
-                field: "tcp",
+                field: "address tcp",
                 value: host.to_owned(),
                 reason: "expected an IP address".into(),
             })?;
@@ -893,26 +933,15 @@ fn parse_sessions(doc: &kdl::KdlDocument) -> Result<crate::listen::Listen, Confi
                 ip, port,
             )))
         }
-        (None, Some(unix)) => {
-            let path =
-                unix.get(0)
-                    .and_then(|v| v.as_string())
-                    .ok_or_else(|| ConfigError::WrongType {
-                        node: "sessions".into(),
-                        field: "unix",
-                        expected: "a path",
-                    })?;
+        "unix" => {
+            let path = address_value(address, "sessions", "address unix", "a path")?;
             Ok(crate::listen::Listen::Unix(path.into()))
         }
-        (Some(_), Some(_)) => Err(ConfigError::InvalidValue {
+        other => Err(ConfigError::InvalidValue {
             node: "sessions".into(),
-            field: "tcp",
-            value: "and unix".into(),
-            reason: "the session interface is served in one place".into(),
-        }),
-        (None, None) => Err(ConfigError::MissingField {
-            node: "sessions".into(),
-            field: "tcp or unix",
+            field: "address",
+            value: other.to_owned(),
+            reason: "expected tcp or unix".into(),
         }),
     }
 }
@@ -933,16 +962,29 @@ fn parse_modems(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, ModemConfig>,
             node: label.clone(),
             field: "children block",
         })?;
-        let address = require_str_arg(children, &label, "address")?;
-        let address =
-            address
-                .parse::<ModemAddress>()
-                .map_err(|reason| ConfigError::InvalidValue {
+        let address = address_node(children, &label, "a modem is at one address")?;
+        let address = match address_kind(address) {
+            "unix" => {
+                ModemAddress::Unix(address_value(address, &label, "address unix", "a path")?.into())
+            }
+            "url" => {
+                let url = address_value(address, &label, "address url", "a URL")?;
+                ModemAddress::url(url).map_err(|reason| ConfigError::InvalidValue {
+                    node: label.clone(),
+                    field: "address url",
+                    value: url.to_owned(),
+                    reason,
+                })?
+            }
+            other => {
+                return Err(ConfigError::InvalidValue {
                     node: label.clone(),
                     field: "address",
-                    value: address.to_owned(),
-                    reason,
-                })?;
+                    value: other.to_owned(),
+                    reason: "expected unix or url".into(),
+                });
+            }
+        };
         if modems.contains_key(&name) {
             return Err(ConfigError::InvalidValue {
                 node: "modem".into(),
@@ -1827,11 +1869,11 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -1849,11 +1891,11 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -1935,13 +1977,13 @@ node {{
     hamaddr "VK3XX"
 }}
 sessions {{
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }}
 modem "tw" {{
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }}
 modem "udp" {{
-    address "http://[::1]:50061"
+    address url "http://[::1]:50061"
 }}
 {ports}
 "#
@@ -1991,36 +2033,6 @@ port \"axip\" {{
     }
 
     #[test]
-    fn the_session_interface_is_served_where_sessions_says() {
-        let at = |line: &str| MINIMAL_CONFIG.replace("tcp \"127.0.0.1\" 50052", line);
-        let cfg = Config::parse(&at("tcp \"::1\" 60052")).unwrap();
-        assert_eq!(
-            cfg.sessions,
-            crate::listen::Listen::Tcp("[::1]:60052".parse().unwrap())
-        );
-        let cfg = Config::parse(&at("unix \"/run/ukza/sessions.sock\"")).unwrap();
-        assert_eq!(
-            cfg.sessions,
-            crate::listen::Listen::Unix("/run/ukza/sessions.sock".into())
-        );
-        let err = Config::parse(
-            &MINIMAL_CONFIG.replace("sessions {\n    tcp \"127.0.0.1\" 50052\n}\n", ""),
-        )
-        .unwrap_err();
-        assert_eq!(err.to_string(), "missing required node: sessions");
-        let err = Config::parse(&at("")).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "missing required field 'tcp or unix' in node 'sessions'"
-        );
-        let err = Config::parse(&at("tcp \"engine\" 60052")).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "invalid value \"engine\" for 'tcp' in node 'sessions': expected an IP address"
-        );
-    }
-
-    #[test]
     fn a_config_without_a_modem_is_refused() {
         let err = Config::parse(
             r#"
@@ -2029,7 +2041,7 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 port "vhf" {
     number 1
@@ -2108,13 +2120,13 @@ node {{
     hamaddr "VK3XX"
 }}
 sessions {{
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }}
 modem "tw" {{
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }}
 modem "tw" {{
-    address "http://127.0.0.1:50052"
+    address url "http://127.0.0.1:50052"
 }}
 {VHF_ON_TW}
 "#
@@ -2135,10 +2147,10 @@ node {{
     hamaddr "VK3XX"
 }}
 sessions {{
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }}
 modem "tw" {{
-    address "127.0.0.1 50051"
+    address url "127.0.0.1 50051"
 }}
 {VHF_ON_TW}
 "#
@@ -2146,12 +2158,11 @@ modem "tw" {{
         .unwrap_err();
         assert_eq!(
             err.to_string(),
-            "invalid value \"127.0.0.1 50051\" for 'address' in node 'modem \"tw\"': invalid uri character"
+            "invalid value \"127.0.0.1 50051\" for 'address url' in node 'modem \"tw\"': invalid uri character"
         );
     }
 
     #[test]
-    #[ignore]
     fn an_address_names_its_kind() {
         let config = |sessions: &str, modem: &str| {
             format!(
@@ -2235,55 +2246,6 @@ modem "tw" {{
                 url
             ),
             "invalid value \"unix\" for 'address' in node 'sessions': the session interface is served in one place"
-        );
-    }
-
-    #[test]
-    fn a_modem_address_is_a_url_or_a_socket_path() {
-        let cfg = Config::parse(&format!(
-            r#"
-node {{
-    callsign "VK3XX"
-    hamaddr "VK3XX"
-}}
-sessions {{
-    tcp "127.0.0.1" 50052
-}}
-modem "tw" {{
-    address "unix:/run/timberwolf/modem.sock"
-}}
-{VHF_ON_TW}
-"#
-        ))
-        .unwrap();
-        assert_eq!(
-            cfg.modems["tw"].address,
-            ModemAddress::Unix("/run/timberwolf/modem.sock".into())
-        );
-        assert_eq!(
-            cfg.modems["tw"].address.to_string(),
-            "unix:/run/timberwolf/modem.sock"
-        );
-
-        let err = Config::parse(&format!(
-            r#"
-node {{
-    callsign "VK3XX"
-    hamaddr "VK3XX"
-}}
-sessions {{
-    tcp "127.0.0.1" 50052
-}}
-modem "tw" {{
-    address "127.0.0.1:50051"
-}}
-{VHF_ON_TW}
-"#
-        ))
-        .unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "invalid value \"127.0.0.1:50051\" for 'address' in node 'modem \"tw\"': expected http://host:port, https://host:port or unix:/path"
         );
     }
 
@@ -2599,11 +2561,11 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -2632,11 +2594,11 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -2665,11 +2627,11 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -2737,7 +2699,7 @@ port "vhf" {
     fn error_missing_node_block() {
         let input = r#"
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -2763,11 +2725,11 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "uhf" {
@@ -2799,11 +2761,11 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -2828,11 +2790,11 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -2858,11 +2820,11 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -2896,11 +2858,11 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -2937,11 +2899,11 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -2974,11 +2936,11 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -3011,11 +2973,11 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -3046,11 +3008,11 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -3078,11 +3040,11 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -3109,11 +3071,11 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -3144,11 +3106,11 @@ node {{
     hamaddr "VK3XX"
 }}
 sessions {{
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }}
 
 modem "tw" {{
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }}
 
 port "vhf" {{
@@ -3202,11 +3164,11 @@ node {
     hamaddr "N7LEM"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -3254,11 +3216,11 @@ node {
     hamaddr "N7LEM"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -3349,11 +3311,11 @@ node {
     telemetry #true
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -3385,11 +3347,11 @@ node {
     max-links 256
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -3420,11 +3382,11 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {
@@ -3469,10 +3431,10 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 "#;
         let err = Config::parse(input).unwrap_err();
@@ -3487,11 +3449,11 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 
 port "vhf" {

@@ -58,7 +58,7 @@ node {{
     hamaddr "{callsign}"
 }}
 modem "tw" {{
-    address "http://127.0.0.1:{modem}"
+    address url "http://127.0.0.1:{modem}"
 }}
 {ports}"#
     )
@@ -74,7 +74,7 @@ node {{
 }}
 
 modem "tw" {{
-    address "http://127.0.0.1:{modem}"
+    address url "http://127.0.0.1:{modem}"
 }}
 
 port "p1" {{
@@ -119,7 +119,7 @@ fn axudp(
 
 /// A ukza on the modem its config names.
 fn ukza(dir: &Path, name: &str, config: &str, sessions: u16) -> support::ChildGuard {
-    let config = format!("{config}\nsessions {{\n    tcp \"127.0.0.1\" {sessions}\n}}\n");
+    let config = format!("{config}\nsessions {{\n    address tcp \"127.0.0.1\" {sessions}\n}}\n");
     let path = write_file(dir, &format!("{name}.kdl"), &config);
     let args = std::vec![path.to_str().unwrap().to_owned()];
     let borrowed: std::vec::Vec<&str> = args.iter().map(String::as_str).collect();

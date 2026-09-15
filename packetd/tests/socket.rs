@@ -24,11 +24,11 @@ node {{
 }}
 
 sessions {{
-    tcp "127.0.0.1" {sessions}
+    address tcp "127.0.0.1" {sessions}
 }}
 
 modem "ether" {{
-    address "unix:{}"
+    address unix "{}"
 }}
 
 port "vhf" {{
@@ -154,10 +154,10 @@ node {{
     hamaddr "N7LEM"
 }}
 sessions {{
-    unix "{}"
+    address unix "{}"
 }}
 modem "ether" {{
-    address "http://127.0.0.1:{ether_port}"
+    address url "http://127.0.0.1:{ether_port}"
 }}
 port "vhf" {{
     number 1

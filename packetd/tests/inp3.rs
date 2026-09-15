@@ -33,11 +33,11 @@ node {{
     hamaddr "{callsign}"
 }}
 sessions {{
-    tcp "127.0.0.1" {sessions}
+    address tcp "127.0.0.1" {sessions}
 }}
 
 modem "tw" {{
-    address "{modem}"
+    address url "{modem}"
 }}
 
 {ports}

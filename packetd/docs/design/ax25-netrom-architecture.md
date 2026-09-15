@@ -1549,11 +1549,11 @@ sessions {
 }
 
 modem "tw" {
-    address "unix:/run/timberwolf/modem.sock"   // a timberwolf, on the sound cards
+    address unix "/run/timberwolf/modem.sock"   // a timberwolf, on the sound cards
 }
 
 modem "udp" {
-    address "http://192.0.2.7:50061"   // an axudp on another host, whose channels are peers
+    address url "http://192.0.2.7:50061"   // an axudp on another host, whose channels are peers
 }
 
 port "vhf" {

@@ -658,13 +658,13 @@ node {
     hamaddr "VK3XX"
 }
 sessions {
-    tcp "127.0.0.1" 50052
+    address tcp "127.0.0.1" 50052
 }
 modem "tw" {
-    address "http://127.0.0.1:50051"
+    address url "http://127.0.0.1:50051"
 }
 modem "udp" {
-    address "http://[::1]:50061"
+    address url "http://[::1]:50061"
 }
 port "vhf" {
     number 1
