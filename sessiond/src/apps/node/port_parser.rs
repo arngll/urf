@@ -70,7 +70,11 @@ fn ports_listing(
     }
     let mut out = String::from("Ports:\n");
     for p in ports.values() {
-        out.push_str(&format!("  {}\n", p.num));
+        let station = p.station.as_ref().map_or_else(|| "-".to_string(), ToString::to_string);
+        out.push_str(&format!(
+            "{:>3} {:<8} {:<9} {}:{}\n",
+            p.num, p.name, station, p.modem, p.channel
+        ));
     }
     out
 }
@@ -164,7 +168,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn ports_lists_each_port_with_its_name_callsign_modem_and_channel() {
         let port = |num: u8, name: &str, station: Option<&str>, modem: &str, channel: &str| {
             (
