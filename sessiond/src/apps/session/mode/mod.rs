@@ -333,6 +333,7 @@ pub struct Maker {
 #[derive(Clone)]
 pub struct MailHandles {
     pub messages: crate::store::message::Handle,
+    pub profiles: crate::store::profile::Handle,
     pub forward: crate::core::services::forward::ForwardHandle,
 }
 
@@ -509,11 +510,9 @@ impl Maker {
             log::warn!("ABTP from {}: mail is not configured here", state.id);
             return Box::new(ErrorStub::new(String::new(), None));
         };
-        match mail.forward.abtp_partner(&state.id).await {
-            Ok(Some(partner)) => {
-                Box::new(abtp::AbtpMode::new(mail.clone(), *partner.key.as_bytes()))
-            }
-            Ok(None) => {
+        match mail.forward.is_partner(&state.id).await {
+            Ok(true) => Box::new(abtp::AbtpMode::new(mail.clone())),
+            Ok(false) => {
                 log::warn!("ABTP from {}: no partner block names it", state.id);
                 Box::new(ErrorStub::new(String::new(), None))
             }
@@ -945,9 +944,9 @@ mod tests {
             let mut asked = Vec::new();
             while let Some(cmd) = rx.recv().await {
                 match cmd {
-                    ForwardCommand::AbtpPartner { remote, reply } => {
+                    ForwardCommand::IsPartner { remote, reply } => {
                         asked.push(remote.to_string());
-                        let _ = reply.send(None);
+                        let _ = reply.send(false);
                     }
                     other => panic!("unexpected {other:?}"),
                 }
@@ -957,7 +956,11 @@ mod tests {
         let maker = Maker::with_mail(
             ts.station_view(),
             ts.engine_handles(),
-            MailHandles { messages: ts.messages.clone(), forward: ForwardHandle::new(tx) },
+            MailHandles {
+                messages: ts.messages.clone(),
+                profiles: ts.profiles.clone(),
+                forward: ForwardHandle::new(tx),
+            },
         );
         let state = State::new(id("VK2DOT"), false, id("N7LEM"));
         let mut mode: Box<dyn Mode<MockIo>> = maker.abtp(&state).await;

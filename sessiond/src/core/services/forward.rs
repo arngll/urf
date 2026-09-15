@@ -11,10 +11,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::mail::Rejection;
 use crate::mail::fbb::proposal::{Disposition, Proposal};
-use crate::types::{
-    config::{AbtpPartner, ForwardRemoteConfig},
-    message, station,
-};
+use crate::types::{config::ForwardRemoteConfig, message, station};
 
 /// Channel capacity for forward commands.
 pub const FORWARD_CMD_CAPACITY: usize = 64;
@@ -79,9 +76,9 @@ pub enum ForwardCommand {
     QueryFwdQueueCounts {
         reply: oneshot::Sender<std::collections::HashMap<station::Id, usize>>,
     },
-    AbtpPartner {
+    IsPartner {
         remote: station::Id,
-        reply: oneshot::Sender<Option<AbtpPartner>>,
+        reply: oneshot::Sender<bool>,
     },
 }
 
@@ -233,13 +230,10 @@ impl ForwardHandle {
         reply_rx.await.map_err(|_| ForwardError::Gone)
     }
 
-    pub async fn abtp_partner(
-        &self,
-        remote: &station::Id,
-    ) -> Result<Option<AbtpPartner>, ForwardError> {
+    pub async fn is_partner(&self, remote: &station::Id) -> Result<bool, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
-            .send(ForwardCommand::AbtpPartner { remote: remote.clone(), reply: reply_tx })
+            .send(ForwardCommand::IsPartner { remote: remote.clone(), reply: reply_tx })
             .await
             .map_err(|_| ForwardError::Gone)?;
         reply_rx.await.map_err(|_| ForwardError::Gone)

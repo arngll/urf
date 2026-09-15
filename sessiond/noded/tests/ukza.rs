@@ -12,7 +12,8 @@
 //! its alias), INP3 (from two hops away) and ROSE must reach noded,
 //! and an ARNGLL datagram sent to noded's station must be
 //! acknowledged by its engine.  With a noded on each of two ukza, a
-//! message posted on one BBS must reach the other over ABTP.  The
+//! message posted on one BBS must reach the other over ABTP, the
+//! caller having proved the password it set there.  The
 //! ukza binaries are found where `UKZA_BIN` points; without it each
 //! test says so and does nothing.
 
@@ -712,14 +713,14 @@ fn strip_iac(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-const ABTP_KEY: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
+const ABTP_PASSWORD: &str = "n7lem-at-vk2dot";
 
-/// Log in over telnet as `callsign` and enter the BBS.
-fn bbs(port: u16, callsign: &str) -> Telnet {
+/// Log in over telnet to the node `node` as `callsign` and enter the BBS.
+fn bbs(port: u16, node: &str, callsign: &str) -> Telnet {
     let mut telnet = Telnet::connect(port);
     telnet.expect("user: ", Duration::from_secs(10));
     telnet.send(callsign);
-    telnet.expect(&format!("{callsign} > "), Duration::from_secs(10));
+    telnet.expect(&format!("{node} > "), Duration::from_secs(10));
     telnet.send("BBS");
     telnet.expect(&format!("{callsign} BBS>"), Duration::from_secs(10));
     telnet
@@ -746,7 +747,7 @@ mail {{
         }}
         send_new #true
         ax25 port=1
-        abtp key="{ABTP_KEY}" call="VK2DOT-3"
+        abtp password="{ABTP_PASSWORD}" call="VK2DOT-3"
     }}
 }}
 "#
@@ -764,19 +765,21 @@ mail {{
         }
     }
 "#,
-        &format!(
-            r#"
-mail {{
-    forward_remote {{
+        r#"
+mail {
+    forward_remote {
         id "N7LEM"
-        abtp key="{ABTP_KEY}"
-    }}
-}}
-"#
-        ),
+    }
+}
+"#,
     );
 
-    let mut sender = bbs(a_telnet, "N7LEM");
+    let mut registrar = bbs(b_telnet, "VK2DOT", "N7LEM");
+    registrar.send(&format!("PASSWORD {ABTP_PASSWORD}"));
+    registrar.expect("Password updated.", Duration::from_secs(10));
+    drop(registrar);
+
+    let mut sender = bbs(a_telnet, "N7LEM", "N7LEM");
     sender.send("SP VK2DOT");
     sender.expect("Subject:", Duration::from_secs(10));
     sender.send("Hello over ABTP");
@@ -785,7 +788,7 @@ mail {{
     sender.send("/EX");
     sender.expect("saved.", Duration::from_secs(10));
 
-    let mut reader = bbs(b_telnet, "VK2DOT");
+    let mut reader = bbs(b_telnet, "VK2DOT", "VK2DOT");
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         reader.send("L");
@@ -806,9 +809,13 @@ mail {{
     assert!(shown.contains("From: N7LEM"), "{shown}");
     assert!(shown.contains("To: VK2DOT"), "{shown}");
     assert!(shown.contains("The first message to travel by ABTP."), "{shown}");
+    let logs = stations.noded_log();
     assert!(
-        stations.noded_log().contains("message #1 acknowledged"),
-        "the sender did not hear the acknowledgement:\n{}",
-        stations.noded_log()
+        logs.contains("ABTP N7LEM: authenticated"),
+        "VK2DOT did not authenticate N7LEM:\n{logs}"
+    );
+    assert!(
+        logs.contains("message #1 acknowledged"),
+        "the sender did not hear the acknowledgement:\n{logs}"
     );
 }

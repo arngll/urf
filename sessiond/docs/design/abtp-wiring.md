@@ -2,8 +2,8 @@
 
 ## Status
 
-Inbound and outbound mail over a shared key, end to end (usrv-ruv).
-SRP-6a key exchange is usrv-ruv.8.
+Inbound and outbound mail end to end over an SRP-6a session key
+(usrv-ruv, usrv-ruv.8).
 
 ## Overview
 
@@ -36,15 +36,16 @@ Like FBB forwarding, ABTP has two entry paths:
   ABTP mode.
 - **Node command** — `ABTP` command from node mode.
 
-`Maker::abtp(state)` asks the forward task for the caller's partner
-block (`ForwardHandle::abtp_partner`); a caller no block names is
+`Maker::abtp(state)` asks the forward task whether the caller is a
+partner (`ForwardHandle::is_partner`); a caller no block names is
 disconnected.  A radio session that starts in `Next::Abtp` has its
 TTY raw from the first byte, so nothing cooks the caller's frames
 before the mode runs.
 
 `AbtpMode::run`:
 1. `io.set_raw(true)` — raw binary transport.
-2. Create `mail::abtp::Inbound` with the partner's key.
+2. The SRP-6a exchange above; then `mail::abtp::Inbound` with the
+   session key.
 3. Loop: read raw bytes → COBS decode → `inbound.on_frame()` →
    perform the steps: send frames via `io.send_raw()`, and for each
    complete message call `ForwardHandle::receive_message`, then
@@ -63,9 +64,10 @@ says.  A partner with `send_new` gets a session the moment a message
 is routed to it; every partner gets one on its `fwd_interval`.
 
 `run_abtp_session` mirrors `forward/session.rs`:
-1. `connector.connect(endpoint)` to the partner.
+1. `connector.connect(endpoint)` to the partner, then the SRP-6a
+   exchange as the caller, with the block's password.
 2. Build `mail::abtp::Outbound` from the transmit queue with the
-   partner's key.
+   session key.
 3. Send its steps: frames to the circuit, `MarkForwarded` to
    `ForwardHandle::confirm_sent`, a refusal to the log.
 4. Read the circuit, COBS-decode, `outbound.on_frame()`, perform the
@@ -115,16 +117,24 @@ and call handles, as `apps::forward::session` does over
 
 ### SRP-6a Key Exchange
 
-The `srp` crate is already in the workspace.  The exchange happens
-before `AbtpSession` is created:
+The exchange (`protocol::abtp::handshake`, sans-IO over
+`types::crypto::srp`) happens on the raw circuit, COBS-framed, before
+the first ABTP frame:
 
-1. **Client** sends username (callsign) + SRP `A` value.
-2. **Server** looks up verifier, sends `salt` + `B` value.
-3. Both sides compute the shared secret.
-4. Session key = first 32 bytes of shared secret.
+1. `0x01` the caller's callsign.
+2. `0x02` the salt and `B`: the answerer looks the caller's SRP
+   verifier up in its profile store, the one the BBS `PASSWORD`
+   command and the sysop's mail admin write.
+3. `0x03` `A` and the caller's proof `M1`.
+4. `0x04` the answerer's proof `M2`; or `0x05` a refusal with its
+   reason, at any step.
 
-Until then the key is the partner's configured secret (see
-Configuration below).
+The session key is SHA-256 of the premaster secret, on both sides.
+The answerer refuses a hello that does not name the session's caller,
+a caller no `forward_remote` block names, and a caller with no
+password here; a wrong password is a bad proof.  No shared secret is
+configured anywhere: the caller holds a password, the answerer a
+verifier.
 
 ## Implementation Order
 
@@ -154,20 +164,21 @@ services {
 `Destinations` answers `Service::Abtp` for those callsigns and the
 router starts the session in `Next::Abtp`.
 
-The key is a per-partner secret, 32 bytes as 64 hex digits, written
-beside the partner's callsign; `call` is the callsign to dial when it
-is not the partner's own:
+The caller's block names the password it proves at that partner and,
+when it is not the partner's own callsign, the callsign to dial:
 
 ```kdl
 mail {
     forward_remote {
         id "VK2DOT"
-        abtp key="000102…1e1f" call="VK2DOT-3"
+        abtp password="…" call="VK2DOT-3"
     }
 }
 ```
 
-Both stations name each other with the same key.  The answering side
-finds the caller's key through `ForwardHandle::abtp_partner`; a caller
-with no partner block is disconnected.  `types::abtp::Key` never
-prints its bytes.  SRP-6a (usrv-ruv.8) will replace the shared key.
+On the answering station the caller is a BBS user who has set a
+password (`PASSWORD` in the BBS, or the sysop in the mail admin) and
+is named by a `forward_remote` block of its own, which is what
+`ForwardHandle::is_partner` checks; a caller no block names is
+disconnected before the handshake.  `types::abtp::Password` and
+`types::abtp::Key` never print their contents.

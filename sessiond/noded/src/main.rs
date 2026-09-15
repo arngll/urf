@@ -234,6 +234,7 @@ async fn main() -> anyhow::Result<()> {
         engine.clone(),
         usrv::apps::session::mode::MailHandles {
             messages: messages.clone(),
+            profiles: profiles.clone(),
             forward: forward_handle.clone(),
         },
     );

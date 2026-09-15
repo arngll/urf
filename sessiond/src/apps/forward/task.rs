@@ -205,9 +205,8 @@ impl ForwardTask {
                 let counts = self.engine.fwd_queue_counts(&self.messages);
                 let _ = reply.send(counts);
             }
-            ForwardCommand::AbtpPartner { remote, reply } => {
-                let _ =
-                    reply.send(self.engine.remote_config(&remote).and_then(|cfg| cfg.abtp.clone()));
+            ForwardCommand::IsPartner { remote, reply } => {
+                let _ = reply.send(self.engine.remote_config(&remote).is_some());
             }
         }
     }
@@ -243,7 +242,8 @@ impl ForwardTask {
                 self.handle.clone(),
                 remote.clone(),
                 endpoint(&config.via, dst, &self.my_id),
-                abtp.key.clone(),
+                self.my_id.clone(),
+                abtp.password.clone(),
                 tx_queue,
             ));
             return;

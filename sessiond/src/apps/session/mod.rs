@@ -743,6 +743,7 @@ mod tests {
             ts.engine_handles(),
             mode::MailHandles {
                 messages: stores.messages.clone(),
+                profiles: stores.profiles.clone(),
                 forward: services.forward.clone().expect("just built one"),
             },
         );

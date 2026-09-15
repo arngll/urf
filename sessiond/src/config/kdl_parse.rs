@@ -946,16 +946,15 @@ fn parse_abtp_partner(doc: &KdlDocument) -> Result<Option<config::AbtpPartner>, 
         value: value.to_string(),
         reason,
     };
-    let key = match named("key") {
-        Some(hex) => hex.parse().map_err(|e: crate::types::abtp::KeyError| {
-            invalid("forward_remote > abtp key", hex, e.to_string())
-        })?,
+    let password = match named("password") {
+        Some(password) => crate::types::abtp::Password::new(password)
+            .map_err(|e| invalid("forward_remote > abtp password", password, e.to_string()))?,
         None => {
             let id = kdl_str(doc, "id").unwrap_or_default();
             return Err(invalid(
                 "forward_remote > abtp",
                 &id,
-                "an abtp block names the key".into(),
+                "an abtp block names the password".into(),
             ));
         }
     };
@@ -966,7 +965,7 @@ fn parse_abtp_partner(doc: &KdlDocument) -> Result<Option<config::AbtpPartner>, 
         ),
         None => None,
     };
-    Ok(Some(config::AbtpPartner { key, call }))
+    Ok(Some(config::AbtpPartner { password, call }))
 }
 
 fn parse_forward_remote_config(doc: &KdlDocument) -> Result<ForwardRemoteConfig, ConfigError> {
@@ -1959,25 +1958,22 @@ mail {
     }
 
     #[test]
-    fn a_partner_may_be_reached_by_abtp_with_a_shared_key() {
-        let hex = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
-        let doc: KdlDocument = format!(
-            r#"
-mail {{
-    forward_remote {{
+    fn a_partner_may_be_reached_by_abtp_with_a_password() {
+        let doc: KdlDocument = r#"
+mail {
+    forward_remote {
         id "VK2DOT"
-        abtp key="{hex}" call="VK2DOT-3"
-    }}
-    forward_remote {{
+        abtp password="s3cret" call="VK2DOT-3"
+    }
+    forward_remote {
         id "W1AW"
-        abtp key="{hex}"
-    }}
-    forward_remote {{
+        abtp password="other"
+    }
+    forward_remote {
         id "G8BPQ"
-    }}
-}}
+    }
+}
 "#
-        )
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
@@ -1985,25 +1981,28 @@ mail {{
         assert_eq!(
             remotes[0].abtp,
             Some(config::AbtpPartner {
-                key: hex.parse().unwrap(),
+                password: crate::types::abtp::Password::new("s3cret").unwrap(),
                 call: Some(station::Id::parse("VK2DOT-3").unwrap()),
             })
         );
         assert_eq!(
             remotes[1].abtp,
-            Some(config::AbtpPartner { key: hex.parse().unwrap(), call: None })
+            Some(config::AbtpPartner {
+                password: crate::types::abtp::Password::new("other").unwrap(),
+                call: None,
+            })
         );
         assert_eq!(remotes[2].abtp, None);
     }
 
     #[test]
-    fn an_abtp_key_that_is_not_a_key_is_refused() {
+    fn an_abtp_block_without_a_password_is_refused() {
         let err = parse(
             r#"
 mail {
     forward_remote {
         id "VK2DOT"
-        abtp key="abc"
+        abtp password=""
     }
 }
 "#,
@@ -2011,7 +2010,7 @@ mail {
         .unwrap_err();
         assert_eq!(
             err.to_string(),
-            "invalid value for forward_remote > abtp key: 'abc' (an ABTP key is 64 hex digits, not 3)"
+            "invalid value for forward_remote > abtp password: '' (an ABTP password is not empty)"
         );
         let err = parse(
             r#"
@@ -2026,7 +2025,7 @@ mail {
         .unwrap_err();
         assert_eq!(
             err.to_string(),
-            "invalid value for forward_remote > abtp: 'VK2DOT' (an abtp block names the key)"
+            "invalid value for forward_remote > abtp: 'VK2DOT' (an abtp block names the password)"
         );
     }
 
