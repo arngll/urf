@@ -187,8 +187,9 @@ impl Adapter for ChannelAdapter {
     async fn recv(&self) -> Result<Received, Error> {
         let mut rx = self.rx.lock().await;
         let data = tokio::select! {
-            _ = self.closed.cancelled() => None,
+            biased;
             data = rx.recv() => data,
+            _ = self.closed.cancelled() => rx.try_recv().ok(),
         };
         Ok(match data {
             Some(data) => Received::Data(data),
@@ -204,6 +205,15 @@ impl Adapter for ChannelAdapter {
 #[cfg(test)]
 mod channel_adapter_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn what_was_sent_before_hanging_up_is_still_read() {
+        let (a, b) = pair(4);
+        a.send(Bytes::from_static(b"goodbye")).await.unwrap();
+        a.disconnect();
+        assert_eq!(b.recv().await, Ok(Received::Data(Bytes::from_static(b"goodbye"))));
+        assert_eq!(b.recv().await, Ok(Received::Closed(Close::normal())));
+    }
 
     #[tokio::test]
     async fn pair_delivers_both_directions() {
