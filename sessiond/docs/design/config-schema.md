@@ -147,16 +147,22 @@ against it.
 
 Out of scope then, filed separately: values are not validated, so an
 unusable value is still ignored silently — including a bad binding
-that drops a whole service (usrv-1ny.5); node arguments and
-properties are not audited (usrv-1ny.6).
+that drops a whole service (usrv-1ny.5).
 
 Landed since (2026-09-15): a key that may appear once and appears
 twice is reported, `"node_id" is already set in identity`, while the
 keys that repeat by design — `tcp` bindings, the `ax25` and `netrom`
 entries of an address block, and repeated blocks — are declared as
 such (`Type::Values`, `Type::ValuesOrBlocks`, `Type::Blocks`) and
-pass (usrv-1ny.7); and the parser matches a node name by its value,
-so a quoted `"node_id"` is the key `node_id` (usrv-1ny.8).
+pass (usrv-1ny.7); the parser matches a node name by its value, so a
+quoted `"node_id"` is the key `node_id` (usrv-1ny.8); and every key
+declares how many values it takes and which properties it accepts —
+one value and no properties unless said otherwise, `tcp` two,
+`netrom` one with `quality=`, a partner's `ax25` and `abtp` none with
+their properties, `spawn` its name, `command` at least the program,
+`passive_ports` two — so `netrom "HUB" qualiti=200` is reported with
+the property intended and `node_id "A" "B"` with the count it takes,
+in the same pass as unknown keys (usrv-1ny.6).
 
 ## Open questions from review (2026-09-03)
 

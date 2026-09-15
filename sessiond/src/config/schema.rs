@@ -57,21 +57,62 @@ pub enum Type {
     FreeForm,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum Positional {
+    Exactly(usize),
+    AtLeast(usize),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Args {
+    pub positional: Positional,
+    pub properties: &'static [&'static str],
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Key {
+    pub name: &'static str,
+    pub ty: Type,
+    pub args: Args,
+}
+
+pub const fn key(name: &'static str, ty: Type) -> Key {
+    let positional = match ty {
+        Type::Value | Type::Values | Type::ValueOrBlock(_) | Type::ValuesOrBlocks(_) => {
+            Positional::Exactly(1)
+        }
+        Type::Block(_)
+        | Type::Blocks(_)
+        | Type::ValueItems
+        | Type::BlockItems(_)
+        | Type::FreeForm => Positional::Exactly(0),
+    };
+    Key { name, ty, args: Args { positional, properties: &[] } }
+}
+
+pub const fn with(name: &'static str, ty: Type, args: Args) -> Key {
+    Key { name, ty, args }
+}
+
+const fn values(n: usize) -> Args {
+    Args { positional: Positional::Exactly(n), properties: &[] }
+}
+
 /// One section of the configuration file.
 #[derive(Debug)]
 pub struct Section {
     /// The section's name in diagnostics.
     pub name: &'static str,
     /// The keys it accepts.
-    pub keys: &'static [(&'static str, Type)],
+    pub keys: &'static [Key],
 }
 
 impl Section {
-    /// The declared spelling and type of `key`, if this section
-    /// accepts it.  The declared spelling is returned because it
-    /// outlives the document being validated.
-    fn key_type(&self, key: &str) -> Option<(&'static str, Type)> {
-        self.keys.iter().find(|(name, _)| *name == key).copied()
+    /// The declared key named `key`, if this section accepts it.
+    /// The declaration is returned because it outlives the document
+    /// being validated.
+    fn key_named(&self, key: &str) -> Option<&'static Key> {
+        self.keys.iter().find(|k| k.name == key)
     }
 }
 
@@ -79,19 +120,20 @@ impl Section {
 
 /// The serde spelling of a duration.
 static DURATION: Section =
-    Section { name: "duration", keys: &[("secs", Type::Value), ("nanos", Type::Value)] };
+    Section { name: "duration", keys: &[key("secs", Type::Value), key("nanos", Type::Value)] };
 
 /// A TLS certificate pair on a TCP binding.
 static TLS_INLINE: Section =
-    Section { name: "tls", keys: &[("cert", Type::Value), ("key", Type::Value)] };
+    Section { name: "tls", keys: &[key("cert", Type::Value), key("key", Type::Value)] };
 
 /// One `tcp "host" port` binding, which may have a TLS pair.
-static TCP_BINDING: Section = Section { name: "tcp", keys: &[("tls", Type::Block(&TLS_INLINE))] };
+static TCP_BINDING: Section =
+    Section { name: "tcp", keys: &[key("tls", Type::Block(&TLS_INLINE))] };
 
 /// The keys every listening service accepts.  A `tcp` binding
 /// takes its host and port as arguments; its block is optional.
-const BINDING_KEYS: [(&str, Type); 2] =
-    [("port", Type::Value), ("tcp", Type::ValuesOrBlocks(&TCP_BINDING))];
+const BINDING_KEYS: [Key; 2] =
+    [key("port", Type::Value), with("tcp", Type::ValuesOrBlocks(&TCP_BINDING), values(2))];
 
 /// A service that only listens (SMTP, POP3, NNTP, IMAP, finger, telnet).
 static LISTENER: Section = Section { name: "service", keys: &BINDING_KEYS };
@@ -99,319 +141,337 @@ static LISTENER: Section = Section { name: "service", keys: &BINDING_KEYS };
 static SSH: Section = Section {
     name: "ssh",
     keys: &[
-        ("port", Type::Value),
-        ("tcp", Type::ValuesOrBlocks(&TCP_BINDING)),
-        ("host_key", Type::Value),
+        key("port", Type::Value),
+        with("tcp", Type::ValuesOrBlocks(&TCP_BINDING), values(2)),
+        key("host_key", Type::Value),
     ],
 };
 
 static HTTP: Section = Section {
     name: "http",
     keys: &[
-        ("port", Type::Value),
-        ("tcp", Type::ValuesOrBlocks(&TCP_BINDING)),
-        ("rhp_enabled", Type::Value),
+        key("port", Type::Value),
+        with("tcp", Type::ValuesOrBlocks(&TCP_BINDING), values(2)),
+        key("rhp_enabled", Type::Value),
     ],
 };
 
 static FTP: Section = Section {
     name: "ftp",
     keys: &[
-        ("port", Type::Value),
-        ("tcp", Type::ValuesOrBlocks(&TCP_BINDING)),
-        ("passive_ports", Type::Value),
+        key("port", Type::Value),
+        with("tcp", Type::ValuesOrBlocks(&TCP_BINDING), values(2)),
+        with("passive_ports", Type::Value, values(2)),
     ],
 };
 
 static IDENTITY: Section = Section {
     name: "identity",
     keys: &[
-        ("node_id", Type::Value),
-        ("node_alias", Type::Value),
-        ("netrom_id", Type::Value),
-        ("ax25_id", Type::Value),
+        key("node_id", Type::Value),
+        key("node_alias", Type::Value),
+        key("netrom_id", Type::Value),
+        key("ax25_id", Type::Value),
     ],
 };
 
-static ENGINE: Section = Section { name: "engine", keys: &[("address", Type::Value)] };
+static ENGINE: Section = Section { name: "engine", keys: &[key("address", Type::Value)] };
 
 static BEACONS: Section = Section {
     name: "beacons",
     keys: &[
-        ("id_interval", Type::ValueOrBlock(&DURATION)),
-        ("bt_interval", Type::ValueOrBlock(&DURATION)),
-        ("id_msg", Type::Value),
-        ("ctext", Type::Value),
-        ("info_msg", Type::Value),
-        ("btext", Type::Value),
-        ("hf_ctext", Type::Value),
-        ("full_ctext", Type::Value),
+        key("id_interval", Type::ValueOrBlock(&DURATION)),
+        key("bt_interval", Type::ValueOrBlock(&DURATION)),
+        key("id_msg", Type::Value),
+        key("ctext", Type::Value),
+        key("info_msg", Type::Value),
+        key("btext", Type::Value),
+        key("hf_ctext", Type::Value),
+        key("full_ctext", Type::Value),
     ],
 };
 
 static TELEMETRY: Section = Section {
     name: "telemetry",
     keys: &[
-        ("otlp_endpoint", Type::Value),
-        ("service_name", Type::Value),
-        ("log_filter", Type::Value),
+        key("otlp_endpoint", Type::Value),
+        key("service_name", Type::Value),
+        key("log_filter", Type::Value),
     ],
 };
 
 static SECURITY: Section = Section {
     name: "security",
     keys: &[
-        ("sysop_password", Type::Value),
-        ("srp_enable_bbs", Type::Value),
-        ("srp_enable_internode", Type::Value),
+        key("sysop_password", Type::Value),
+        key("srp_enable_bbs", Type::Value),
+        key("srp_enable_internode", Type::Value),
     ],
 };
 
 static TLS_FILES: Section = Section {
     name: "tls",
-    keys: &[("cert_path", Type::Value), ("key_path", Type::Value), ("auto_cert", Type::Value)],
+    keys: &[
+        key("cert_path", Type::Value),
+        key("key_path", Type::Value),
+        key("auto_cert", Type::Value),
+    ],
 };
 
 static STORAGE: Section = Section {
     name: "storage",
     keys: &[
-        ("config_file_path", Type::Value),
-        ("data_dir", Type::Value),
-        ("sqlite_data_dir", Type::Value),
+        key("config_file_path", Type::Value),
+        key("data_dir", Type::Value),
+        key("sqlite_data_dir", Type::Value),
     ],
 };
 
 static LOCATION: Section = Section {
     name: "location",
     keys: &[
-        ("locator", Type::Value),
-        ("map_comment", Type::Value),
-        ("node_map_server", Type::Value),
-        ("chat_map_server", Type::Value),
-        ("enable_m0lte_map", Type::Value),
-        ("enable_oarc_api", Type::Value),
+        key("locator", Type::Value),
+        key("map_comment", Type::Value),
+        key("node_map_server", Type::Value),
+        key("chat_map_server", Type::Value),
+        key("enable_m0lte_map", Type::Value),
+        key("enable_oarc_api", Type::Value),
     ],
 };
 
 static WL2K: Section = Section {
     name: "wl2k",
-    keys: &[("enabled", Type::Value), ("id", Type::Value), ("grid", Type::Value)],
+    keys: &[key("enabled", Type::Value), key("id", Type::Value), key("grid", Type::Value)],
 };
 
 static LOGGING: Section = Section {
     name: "logging",
     keys: &[
-        ("log_all_connects", Type::Value),
-        ("log_l4_connects", Type::Value),
-        ("mon_to_file", Type::Value),
-        ("adif_enabled", Type::Value),
-        ("save_mh", Type::Value),
+        key("log_all_connects", Type::Value),
+        key("log_l4_connects", Type::Value),
+        key("mon_to_file", Type::Value),
+        key("adif_enabled", Type::Value),
+        key("save_mh", Type::Value),
     ],
 };
 
 static MQTT: Section = Section {
     name: "mqtt",
     keys: &[
-        ("host", Type::Value),
-        ("port", Type::Value),
-        ("user", Type::Value),
-        ("password", Type::Value),
+        key("host", Type::Value),
+        key("port", Type::Value),
+        key("user", Type::Value),
+        key("password", Type::Value),
     ],
 };
 
 static ISP: Section = Section {
     name: "isp",
     keys: &[
-        ("enabled", Type::Value),
-        ("smtp_host", Type::Value),
-        ("smtp_port", Type::Value),
-        ("smtp_tls", Type::Value),
-        ("pop3_host", Type::Value),
-        ("pop3_port", Type::Value),
-        ("pop3_tls", Type::Value),
-        ("account_name", Type::Value),
-        ("account_pass", Type::Value),
-        ("auth_needed", Type::Value),
-        ("gmail_mode", Type::Value),
-        ("ehlo_name", Type::Value),
-        ("my_domain", Type::Value),
-        ("poll_interval_secs", Type::Value),
-        ("ampr_direct", Type::Value),
-        ("remote_email", Type::Value),
+        key("enabled", Type::Value),
+        key("smtp_host", Type::Value),
+        key("smtp_port", Type::Value),
+        key("smtp_tls", Type::Value),
+        key("pop3_host", Type::Value),
+        key("pop3_port", Type::Value),
+        key("pop3_tls", Type::Value),
+        key("account_name", Type::Value),
+        key("account_pass", Type::Value),
+        key("auth_needed", Type::Value),
+        key("gmail_mode", Type::Value),
+        key("ehlo_name", Type::Value),
+        key("my_domain", Type::Value),
+        key("poll_interval_secs", Type::Value),
+        key("ampr_direct", Type::Value),
+        key("remote_email", Type::Value),
     ],
 };
 
 static RELAY: Section = Section {
     name: "relay",
     keys: &[
-        ("tcp", Type::ValuesOrBlocks(&TCP_BINDING)),
-        ("port", Type::Value),
-        ("fallback_to_relay", Type::Value),
+        with("tcp", Type::ValuesOrBlocks(&TCP_BINDING), values(2)),
+        key("port", Type::Value),
+        key("fallback_to_relay", Type::Value),
     ],
 };
 
 static TNC_EMU: Section = Section {
     name: "tnc_emu_port",
     keys: &[
-        ("enabled", Type::Value),
-        ("mode", Type::Value),
-        ("pty_path", Type::Value),
-        ("streams", Type::Value),
-        ("callsign", Type::Value),
-        ("appl_mask", Type::Value),
+        key("enabled", Type::Value),
+        key("mode", Type::Value),
+        key("pty_path", Type::Value),
+        key("streams", Type::Value),
+        key("callsign", Type::Value),
+        key("appl_mask", Type::Value),
     ],
 };
 
 static UPNP_MAPPING: Section = Section {
     name: "upnp_mapping",
-    keys: &[("protocol", Type::Value), ("lan_port", Type::Value), ("wan_port", Type::Value)],
+    keys: &[
+        key("protocol", Type::Value),
+        key("lan_port", Type::Value),
+        key("wan_port", Type::Value),
+    ],
 };
 
 static UPNP: Section = Section {
     name: "upnp",
-    keys: &[("enabled", Type::Value), ("upnp_mapping", Type::Blocks(&UPNP_MAPPING))],
+    keys: &[key("enabled", Type::Value), key("upnp_mapping", Type::Blocks(&UPNP_MAPPING))],
 };
 
 static GPSD: Section =
-    Section { name: "Gpsd", keys: &[("host", Type::Value), ("port", Type::Value)] };
+    Section { name: "Gpsd", keys: &[key("host", Type::Value), key("port", Type::Value)] };
 
 static BLUE_NMEA: Section =
-    Section { name: "BlueNmea", keys: &[("host", Type::Value), ("port", Type::Value)] };
+    Section { name: "BlueNmea", keys: &[key("host", Type::Value), key("port", Type::Value)] };
 
 static SERIAL: Section =
-    Section { name: "Serial", keys: &[("device", Type::Value), ("baud", Type::Value)] };
+    Section { name: "Serial", keys: &[key("device", Type::Value), key("baud", Type::Value)] };
 
 static GPS_SOURCE: Section = Section {
     name: "gps_source",
     keys: &[
-        ("Gpsd", Type::Block(&GPSD)),
-        ("BlueNmea", Type::Block(&BLUE_NMEA)),
-        ("Serial", Type::Block(&SERIAL)),
+        key("Gpsd", Type::Block(&GPSD)),
+        key("BlueNmea", Type::Block(&BLUE_NMEA)),
+        key("Serial", Type::Block(&SERIAL)),
     ],
 };
 
 static APRS_ALIAS: Section =
-    Section { name: "path alias", keys: &[("call", Type::Value), ("max_hops", Type::Value)] };
+    Section { name: "path alias", keys: &[key("call", Type::Value), key("max_hops", Type::Value)] };
 
 static APRS: Section = Section {
     name: "aprs",
     keys: &[
-        ("id", Type::Value),
-        ("dest", Type::Value),
-        ("is_host", Type::Value),
-        ("is_port", Type::Value),
-        ("is_passcode", Type::Value),
-        ("is_filter", Type::Value),
-        ("beacon_interval", Type::Value),
-        ("beacon_path", Type::ValueItems),
-        ("gated_path", Type::ValueItems),
-        ("symbol_table", Type::Value),
-        ("symbol_code", Type::Value),
-        ("lat", Type::Value),
-        ("lon", Type::Value),
-        ("phg", Type::Value),
-        ("status_msg", Type::Value),
-        ("port_mask", Type::Value),
-        ("rx_only", Type::Value),
-        ("trace_call", Type::Blocks(&APRS_ALIAS)),
-        ("trace_calls", Type::BlockItems(&APRS_ALIAS)),
-        ("flood_call", Type::Blocks(&APRS_ALIAS)),
-        ("flood_calls", Type::BlockItems(&APRS_ALIAS)),
-        ("max_stations", Type::Value),
-        ("icon_file", Type::Value),
-        ("gps_source", Type::Block(&GPS_SOURCE)),
-        ("save_msgs", Type::Value),
+        key("id", Type::Value),
+        key("dest", Type::Value),
+        key("is_host", Type::Value),
+        key("is_port", Type::Value),
+        key("is_passcode", Type::Value),
+        key("is_filter", Type::Value),
+        key("beacon_interval", Type::Value),
+        key("beacon_path", Type::ValueItems),
+        key("gated_path", Type::ValueItems),
+        key("symbol_table", Type::Value),
+        key("symbol_code", Type::Value),
+        key("lat", Type::Value),
+        key("lon", Type::Value),
+        key("phg", Type::Value),
+        key("status_msg", Type::Value),
+        key("port_mask", Type::Value),
+        key("rx_only", Type::Value),
+        key("trace_call", Type::Blocks(&APRS_ALIAS)),
+        key("trace_calls", Type::BlockItems(&APRS_ALIAS)),
+        key("flood_call", Type::Blocks(&APRS_ALIAS)),
+        key("flood_calls", Type::BlockItems(&APRS_ALIAS)),
+        key("max_stations", Type::Value),
+        key("icon_file", Type::Value),
+        key("gps_source", Type::Block(&GPS_SOURCE)),
+        key("save_msgs", Type::Value),
     ],
 };
 
-static LIFETIME: Section =
-    Section { name: "lifetime override", keys: &[("call", Type::Value), ("days", Type::Value)] };
+static LIFETIME: Section = Section {
+    name: "lifetime override",
+    keys: &[key("call", Type::Value), key("days", Type::Value)],
+};
 
 static FBB_FILTER: Section = Section {
     name: "fbb_filter",
     keys: &[
-        ("action", Type::Value),
-        ("msg_type", Type::Value),
-        ("from", Type::Value),
-        ("at", Type::Value),
-        ("to", Type::Value),
-        ("bid", Type::Value),
-        ("max_len", Type::Value),
+        key("action", Type::Value),
+        key("msg_type", Type::Value),
+        key("from", Type::Value),
+        key("at", Type::Value),
+        key("to", Type::Value),
+        key("bid", Type::Value),
+        key("max_len", Type::Value),
     ],
 };
 
 static MAIL_FILTERS: Section = Section {
     name: "filters",
     keys: &[
-        ("rej_from", Type::ValueItems),
-        ("rej_to", Type::ValueItems),
-        ("rej_at", Type::ValueItems),
-        ("rej_bid", Type::ValueItems),
-        ("hold_from", Type::ValueItems),
-        ("hold_to", Type::ValueItems),
-        ("hold_at", Type::ValueItems),
-        ("hold_bid", Type::ValueItems),
-        ("bad_words", Type::ValueItems),
-        ("filter_wp_bulls", Type::Value),
-        ("dont_check_from_call", Type::Value),
-        ("refuse_bulls", Type::Value),
-        ("fbb_filter", Type::Blocks(&FBB_FILTER)),
+        key("rej_from", Type::ValueItems),
+        key("rej_to", Type::ValueItems),
+        key("rej_at", Type::ValueItems),
+        key("rej_bid", Type::ValueItems),
+        key("hold_from", Type::ValueItems),
+        key("hold_to", Type::ValueItems),
+        key("hold_at", Type::ValueItems),
+        key("hold_bid", Type::ValueItems),
+        key("bad_words", Type::ValueItems),
+        key("filter_wp_bulls", Type::Value),
+        key("dont_check_from_call", Type::Value),
+        key("refuse_bulls", Type::Value),
+        key("fbb_filter", Type::Blocks(&FBB_FILTER)),
     ],
 };
 
 static AUTOFWD: Section = Section {
     name: "autofwd",
     keys: &[
-        ("enabled", Type::Value),
-        ("reselect_interval_secs", Type::Value),
-        ("persist", Type::Value),
-        ("file", Type::Value),
+        key("enabled", Type::Value),
+        key("reselect_interval_secs", Type::Value),
+        key("persist", Type::Value),
+        key("file", Type::Value),
     ],
 };
 
 static FORWARD_REMOTE: Section = Section {
     name: "forward_remote",
     keys: &[
-        ("id", Type::Value),
-        ("enabled", Type::Value),
-        ("to_calls", Type::ValueItems),
-        ("at_calls", Type::ValueItems),
-        ("ha_patterns", Type::ValueItems),
-        ("ha_patterns_personal", Type::ValueItems),
-        ("fwd_interval", Type::Value),
-        ("rev_fwd_interval", Type::Value),
-        ("reverse_flag", Type::Value),
-        ("max_fbb_block_size", Type::Value),
-        ("allow_blocked", Type::Value),
-        ("allow_compressed", Type::Value),
-        ("allow_b1", Type::Value),
-        ("allow_b2", Type::Value),
-        ("send_ctrl_z", Type::Value),
-        ("personal_only", Type::Value),
-        ("send_new", Type::Value),
-        ("con_timeout", Type::Value),
-        ("bbsha", Type::Value),
-        ("fwd_times", Type::ValueItems),
-        ("connect_script", Type::ValueItems),
-        ("ax25", Type::Value),
-        ("abtp", Type::Value),
+        key("id", Type::Value),
+        key("enabled", Type::Value),
+        key("to_calls", Type::ValueItems),
+        key("at_calls", Type::ValueItems),
+        key("ha_patterns", Type::ValueItems),
+        key("ha_patterns_personal", Type::ValueItems),
+        key("fwd_interval", Type::Value),
+        key("rev_fwd_interval", Type::Value),
+        key("reverse_flag", Type::Value),
+        key("max_fbb_block_size", Type::Value),
+        key("allow_blocked", Type::Value),
+        key("allow_compressed", Type::Value),
+        key("allow_b1", Type::Value),
+        key("allow_b2", Type::Value),
+        key("send_ctrl_z", Type::Value),
+        key("personal_only", Type::Value),
+        key("send_new", Type::Value),
+        key("con_timeout", Type::Value),
+        key("bbsha", Type::Value),
+        key("fwd_times", Type::ValueItems),
+        key("connect_script", Type::ValueItems),
+        with(
+            "ax25",
+            Type::Value,
+            Args { positional: Positional::Exactly(0), properties: &["port", "via"] },
+        ),
+        with(
+            "abtp",
+            Type::Value,
+            Args { positional: Positional::Exactly(0), properties: &["password", "call"] },
+        ),
     ],
 };
 
 /// `services { mail { … } }` — where the BBS answers, and its
 /// protocol services.
-static ABTP: Section = Section { name: "abtp", keys: &[("address", Type::Block(&ADDRESS))] };
+static ABTP: Section = Section { name: "abtp", keys: &[key("address", Type::Block(&ADDRESS))] };
 
 static SERVICES_MAIL: Section = Section {
     name: "mail",
     keys: &[
-        ("address", Type::Block(&ADDRESS)),
-        ("smtp", Type::Block(&LISTENER)),
-        ("pop3", Type::Block(&LISTENER)),
-        ("nntp", Type::Block(&LISTENER)),
-        ("imap", Type::Block(&LISTENER)),
-        ("ftp", Type::Block(&FTP)),
-        ("abtp", Type::Block(&ABTP)),
+        key("address", Type::Block(&ADDRESS)),
+        key("smtp", Type::Block(&LISTENER)),
+        key("pop3", Type::Block(&LISTENER)),
+        key("nntp", Type::Block(&LISTENER)),
+        key("imap", Type::Block(&LISTENER)),
+        key("ftp", Type::Block(&FTP)),
+        key("abtp", Type::Block(&ABTP)),
     ],
 };
 
@@ -419,114 +479,122 @@ static MAIL: Section = Section {
     name: "mail",
     keys: &[
         // Mail settings.
-        ("data_dir", Type::Value),
-        ("sysop_calls", Type::ValueItems),
-        ("otp_keyphrase", Type::Value),
-        ("wp_enabled", Type::Value),
-        ("personal_lifetime_days", Type::Value),
-        ("bulletin_lifetime_days", Type::Value),
-        ("traffic_lifetime_days", Type::Value),
-        ("bid_lifetime_days", Type::Value),
-        ("maint_interval", Type::ValueOrBlock(&DURATION)),
-        ("ltfrom_entry", Type::Blocks(&LIFETIME)),
-        ("ltfrom", Type::BlockItems(&LIFETIME)),
-        ("ltto_entry", Type::Blocks(&LIFETIME)),
-        ("ltto", Type::BlockItems(&LIFETIME)),
-        ("ltat_entry", Type::Blocks(&LIFETIME)),
-        ("ltat", Type::BlockItems(&LIFETIME)),
-        ("four_char_cont", Type::Value),
-        ("readdress_local", Type::Value),
-        ("readdress_received", Type::Value),
-        ("warn_no_route", Type::Value),
-        ("send_p_to_multiple", Type::Value),
-        ("max_tx_size", Type::Value),
-        ("max_rx_size", Type::Value),
-        ("dont_hold_new_users", Type::Value),
-        ("send_sys_to_sysop_call", Type::Value),
-        ("send_bbs_to_sysop_call", Type::Value),
-        ("send_non_delivery_msgs", Type::Value),
-        ("localtime", Type::Value),
-        ("max_age_days", Type::Value),
-        ("user_lifetime_days", Type::Value),
-        ("fwd_aliases", Type::ValueItems),
-        ("override_unsent", Type::Value),
-        ("suppress_maint_email", Type::Value),
-        ("generate_traffic_report", Type::Value),
-        ("forward_remote", Type::Blocks(&FORWARD_REMOTE)),
-        ("filters", Type::Block(&MAIL_FILTERS)),
-        ("autofwd", Type::Block(&AUTOFWD)),
+        key("data_dir", Type::Value),
+        key("sysop_calls", Type::ValueItems),
+        key("otp_keyphrase", Type::Value),
+        key("wp_enabled", Type::Value),
+        key("personal_lifetime_days", Type::Value),
+        key("bulletin_lifetime_days", Type::Value),
+        key("traffic_lifetime_days", Type::Value),
+        key("bid_lifetime_days", Type::Value),
+        key("maint_interval", Type::ValueOrBlock(&DURATION)),
+        key("ltfrom_entry", Type::Blocks(&LIFETIME)),
+        key("ltfrom", Type::BlockItems(&LIFETIME)),
+        key("ltto_entry", Type::Blocks(&LIFETIME)),
+        key("ltto", Type::BlockItems(&LIFETIME)),
+        key("ltat_entry", Type::Blocks(&LIFETIME)),
+        key("ltat", Type::BlockItems(&LIFETIME)),
+        key("four_char_cont", Type::Value),
+        key("readdress_local", Type::Value),
+        key("readdress_received", Type::Value),
+        key("warn_no_route", Type::Value),
+        key("send_p_to_multiple", Type::Value),
+        key("max_tx_size", Type::Value),
+        key("max_rx_size", Type::Value),
+        key("dont_hold_new_users", Type::Value),
+        key("send_sys_to_sysop_call", Type::Value),
+        key("send_bbs_to_sysop_call", Type::Value),
+        key("send_non_delivery_msgs", Type::Value),
+        key("localtime", Type::Value),
+        key("max_age_days", Type::Value),
+        key("user_lifetime_days", Type::Value),
+        key("fwd_aliases", Type::ValueItems),
+        key("override_unsent", Type::Value),
+        key("suppress_maint_email", Type::Value),
+        key("generate_traffic_report", Type::Value),
+        key("forward_remote", Type::Blocks(&FORWARD_REMOTE)),
+        key("filters", Type::Block(&MAIL_FILTERS)),
+        key("autofwd", Type::Block(&AUTOFWD)),
         // Where the BBS answers callers.
-        ("address", Type::Block(&ADDRESS)),
+        key("address", Type::Block(&ADDRESS)),
         // The protocol services may also be written here.
-        ("smtp", Type::Block(&LISTENER)),
-        ("pop3", Type::Block(&LISTENER)),
-        ("nntp", Type::Block(&LISTENER)),
-        ("imap", Type::Block(&LISTENER)),
-        ("ftp", Type::Block(&FTP)),
+        key("smtp", Type::Block(&LISTENER)),
+        key("pop3", Type::Block(&LISTENER)),
+        key("nntp", Type::Block(&LISTENER)),
+        key("imap", Type::Block(&LISTENER)),
+        key("ftp", Type::Block(&FTP)),
     ],
 };
 
 static CHAT_LINK: Section =
-    Section { name: "link", keys: &[("remote", Type::Value), ("alias", Type::Value)] };
+    Section { name: "link", keys: &[key("remote", Type::Value), key("alias", Type::Value)] };
 
 static CHAT: Section = Section {
     name: "chat",
     keys: &[
-        ("address", Type::Block(&ADDRESS)),
-        ("welcome", Type::Value),
-        ("link", Type::Blocks(&CHAT_LINK)),
-        ("chat_link", Type::Blocks(&CHAT_LINK)),
+        key("address", Type::Block(&ADDRESS)),
+        key("welcome", Type::Value),
+        key("link", Type::Blocks(&CHAT_LINK)),
+        key("chat_link", Type::Blocks(&CHAT_LINK)),
     ],
 };
 
 static ADDRESS: Section = Section {
     name: "address",
     keys: &[
-        ("tcp", Type::ValuesOrBlocks(&TCP_BINDING)),
-        ("ax25", Type::Values),
-        ("netrom", Type::Values),
+        with("tcp", Type::ValuesOrBlocks(&TCP_BINDING), values(2)),
+        key("ax25", Type::Values),
+        with(
+            "netrom",
+            Type::Values,
+            Args { positional: Positional::Exactly(1), properties: &["quality"] },
+        ),
     ],
 };
 
 static SPAWN: Section = Section {
     name: "spawn",
-    keys: &[("command", Type::Value), ("timeout", Type::Value), ("address", Type::Block(&ADDRESS))],
+    keys: &[
+        with("command", Type::Value, Args { positional: Positional::AtLeast(1), properties: &[] }),
+        key("timeout", Type::Value),
+        key("address", Type::Block(&ADDRESS)),
+    ],
 };
 
-static FREE_FORM: Section = Section { name: "embedded_configs", keys: &[("", Type::FreeForm)] };
+static FREE_FORM: Section = Section { name: "embedded_configs", keys: &[key("", Type::FreeForm)] };
 
 /// The services a station may offer, written under `services` or —
 /// the legacy layout — at the top level.
-const SERVICE_KEYS: [(&str, Type); 11] = [
-    ("relay", Type::Block(&RELAY)),
-    ("telnet", Type::Block(&LISTENER)),
-    ("ssh", Type::Block(&SSH)),
-    ("http", Type::Block(&HTTP)),
-    ("finger", Type::Block(&LISTENER)),
-    ("chat", Type::Block(&CHAT)),
-    ("smtp", Type::Block(&LISTENER)),
-    ("pop3", Type::Block(&LISTENER)),
-    ("nntp", Type::Block(&LISTENER)),
-    ("imap", Type::Block(&LISTENER)),
-    ("ftp", Type::Block(&FTP)),
+const SERVICE_KEYS: [Key; 11] = [
+    key("relay", Type::Block(&RELAY)),
+    key("telnet", Type::Block(&LISTENER)),
+    key("ssh", Type::Block(&SSH)),
+    key("http", Type::Block(&HTTP)),
+    key("finger", Type::Block(&LISTENER)),
+    key("chat", Type::Block(&CHAT)),
+    key("smtp", Type::Block(&LISTENER)),
+    key("pop3", Type::Block(&LISTENER)),
+    key("nntp", Type::Block(&LISTENER)),
+    key("imap", Type::Block(&LISTENER)),
+    key("ftp", Type::Block(&FTP)),
 ];
 
 static SERVICES: Section = Section {
     name: "services",
     keys: &[
-        ("telnet", Type::Block(&LISTENER)),
-        ("ssh", Type::Block(&SSH)),
-        ("http", Type::Block(&HTTP)),
-        ("finger", Type::Block(&LISTENER)),
-        ("chat", Type::Block(&CHAT)),
-        ("mail", Type::Block(&SERVICES_MAIL)),
-        ("smtp", Type::Block(&LISTENER)),
-        ("pop3", Type::Block(&LISTENER)),
-        ("nntp", Type::Block(&LISTENER)),
-        ("imap", Type::Block(&LISTENER)),
-        ("ftp", Type::Block(&FTP)),
-        ("relay", Type::Block(&RELAY)),
-        ("spawn", Type::Blocks(&SPAWN)),
+        key("telnet", Type::Block(&LISTENER)),
+        key("ssh", Type::Block(&SSH)),
+        key("http", Type::Block(&HTTP)),
+        key("finger", Type::Block(&LISTENER)),
+        key("chat", Type::Block(&CHAT)),
+        key("mail", Type::Block(&SERVICES_MAIL)),
+        key("smtp", Type::Block(&LISTENER)),
+        key("pop3", Type::Block(&LISTENER)),
+        key("nntp", Type::Block(&LISTENER)),
+        key("imap", Type::Block(&LISTENER)),
+        key("ftp", Type::Block(&FTP)),
+        key("relay", Type::Block(&RELAY)),
+        with("spawn", Type::Blocks(&SPAWN), values(1)),
     ],
 };
 
@@ -534,48 +602,48 @@ static SERVICES: Section = Section {
 pub static STATION: Section = Section {
     name: "the top level",
     keys: &[
-        ("identity", Type::Block(&IDENTITY)),
-        ("engine", Type::Block(&ENGINE)),
-        ("beacons", Type::Block(&BEACONS)),
-        ("services", Type::Block(&SERVICES)),
-        ("telemetry", Type::Block(&TELEMETRY)),
-        ("security", Type::Block(&SECURITY)),
-        ("tls", Type::Block(&TLS_FILES)),
-        ("storage", Type::Block(&STORAGE)),
-        ("aprs", Type::Block(&APRS)),
-        ("mail", Type::Block(&MAIL)),
-        ("location", Type::Block(&LOCATION)),
-        ("wl2k", Type::Block(&WL2K)),
-        ("upnp", Type::Block(&UPNP)),
-        ("logging", Type::Block(&LOGGING)),
-        ("mqtt", Type::Block(&MQTT)),
-        ("isp", Type::Block(&ISP)),
-        ("tnc_emu_port", Type::Blocks(&TNC_EMU)),
-        ("embedded_configs", Type::Block(&FREE_FORM)),
-        ("node_enabled", Type::Value),
-        ("host_cmd_enabled", Type::Value),
-        ("autosave", Type::Value),
-        ("simple", Type::Value),
-        ("buffers", Type::Value),
+        key("identity", Type::Block(&IDENTITY)),
+        key("engine", Type::Block(&ENGINE)),
+        key("beacons", Type::Block(&BEACONS)),
+        key("services", Type::Block(&SERVICES)),
+        key("telemetry", Type::Block(&TELEMETRY)),
+        key("security", Type::Block(&SECURITY)),
+        key("tls", Type::Block(&TLS_FILES)),
+        key("storage", Type::Block(&STORAGE)),
+        key("aprs", Type::Block(&APRS)),
+        key("mail", Type::Block(&MAIL)),
+        key("location", Type::Block(&LOCATION)),
+        key("wl2k", Type::Block(&WL2K)),
+        key("upnp", Type::Block(&UPNP)),
+        key("logging", Type::Block(&LOGGING)),
+        key("mqtt", Type::Block(&MQTT)),
+        key("isp", Type::Block(&ISP)),
+        key("tnc_emu_port", Type::Blocks(&TNC_EMU)),
+        key("embedded_configs", Type::Block(&FREE_FORM)),
+        key("node_enabled", Type::Value),
+        key("host_cmd_enabled", Type::Value),
+        key("autosave", Type::Value),
+        key("simple", Type::Value),
+        key("buffers", Type::Value),
         // The legacy layout writes services at the top level.
-        ("telnet", Type::Block(&LISTENER)),
-        ("ssh", Type::Block(&SSH)),
-        ("http", Type::Block(&HTTP)),
-        ("finger", Type::Block(&LISTENER)),
-        ("chat", Type::Block(&CHAT)),
-        ("smtp", Type::Block(&LISTENER)),
-        ("pop3", Type::Block(&LISTENER)),
-        ("nntp", Type::Block(&LISTENER)),
-        ("imap", Type::Block(&LISTENER)),
-        ("ftp", Type::Block(&FTP)),
-        ("spawn", Type::Blocks(&SPAWN)),
+        key("telnet", Type::Block(&LISTENER)),
+        key("ssh", Type::Block(&SSH)),
+        key("http", Type::Block(&HTTP)),
+        key("finger", Type::Block(&LISTENER)),
+        key("chat", Type::Block(&CHAT)),
+        key("smtp", Type::Block(&LISTENER)),
+        key("pop3", Type::Block(&LISTENER)),
+        key("nntp", Type::Block(&LISTENER)),
+        key("imap", Type::Block(&LISTENER)),
+        key("ftp", Type::Block(&FTP)),
+        with("spawn", Type::Blocks(&SPAWN), values(1)),
     ],
 };
 
 /// Whether `key` names a service, so the legacy top-level spelling
 /// can be reported as superseded rather than unknown.
 pub fn is_service_key(key: &str) -> bool {
-    SERVICE_KEYS.iter().any(|(name, _)| *name == key)
+    SERVICE_KEYS.iter().any(|k| k.name == key)
 }
 
 // ── Audit ────────────────────────────────────────────────────────
@@ -613,18 +681,22 @@ fn walk(
             format!("in {}", path.join(" > "))
         };
 
-        let Some((declared, ty)) = section.key_type(name) else {
-            if matches!(section.keys.first(), Some((_, Type::FreeForm))) {
+        let Some(key) = section.key_named(name) else {
+            if matches!(section.keys.first(), Some(Key { ty: Type::FreeForm, .. })) {
                 if node.children().is_some() {
                     errors.push(format!(
                         "line {line}: \"{name}\" {place} takes a value, not a block"
                     ));
                 }
+                audit_entries(line, node, name, &place, &values(1), false, errors);
                 continue;
             }
             errors.push(unknown_key(line, name, &place, section));
             continue;
         };
+        let (declared, ty) = (key.name, key.ty);
+        let block_instead = matches!(ty, Type::ValueOrBlock(_)) && node.children().is_some();
+        audit_entries(line, node, name, &place, &key.args, block_instead, errors);
 
         let once = !matches!(ty, Type::Values | Type::ValuesOrBlocks(_) | Type::Blocks(_));
         if once {
@@ -674,6 +746,16 @@ fn walk(
                         errors.push(format!(
                             "line {item_line}: item {place} > {name} takes a value, not a block"
                         ));
+                    } else {
+                        audit_entries(
+                            item_line,
+                            item,
+                            "item",
+                            &format!("{place} > {name}"),
+                            &values(1),
+                            false,
+                            errors,
+                        );
                     }
                 }
             }
@@ -688,6 +770,15 @@ fn walk(
                             item.name().value()
                         ));
                     } else if let Some(item_children) = item.children() {
+                        audit_entries(
+                            item_line,
+                            item,
+                            "item",
+                            &format!("{place} > {name}"),
+                            &values(0),
+                            false,
+                            errors,
+                        );
                         path.push(declared);
                         walk(source, item_children, sub, path, errors);
                         path.pop();
@@ -711,6 +802,53 @@ fn descend(
     path.pop();
 }
 
+fn audit_entries(
+    line: usize,
+    node: &KdlNode,
+    name: &str,
+    place: &str,
+    args: &Args,
+    block_instead: bool,
+    errors: &mut Vec<String>,
+) {
+    let what = if name == "item" { "item".to_string() } else { format!("\"{name}\"") };
+    let positional = node.entries().iter().filter(|e| e.name().is_none()).count();
+    let block_instead = block_instead && positional == 0;
+    let fits = match args.positional {
+        Positional::Exactly(n) => positional == n || block_instead,
+        Positional::AtLeast(n) => positional >= n,
+    };
+    if !fits {
+        let takes = match args.positional {
+            Positional::Exactly(0) => "no values".to_string(),
+            Positional::Exactly(1) => "1 value".to_string(),
+            Positional::Exactly(n) => format!("{n} values"),
+            Positional::AtLeast(1) => "at least 1 value".to_string(),
+            Positional::AtLeast(n) => format!("at least {n} values"),
+        };
+        errors.push(format!("line {line}: {what} {place} takes {takes}, got {positional}"));
+    }
+    for entry in node.entries() {
+        let Some(property) = entry.name() else { continue };
+        let property = property.value();
+        if args.properties.contains(&property) {
+            continue;
+        }
+        if args.properties.is_empty() {
+            errors.push(format!(
+                "line {line}: {what} {place} takes no properties, got \"{property}\""
+            ));
+        } else {
+            let hint = nearest(property, args.properties)
+                .map(|near| format!(" (did you mean \"{near}\"?)"))
+                .unwrap_or_default();
+            errors.push(format!(
+                "line {line}: unknown property \"{property}\" on {what} {place}{hint}"
+            ));
+        }
+    }
+}
+
 /// The message for a key no section accepts.
 fn unknown_key(line: usize, name: &str, place: &str, section: &'static Section) -> String {
     let hint = match nearest_key(name, section) {
@@ -728,26 +866,29 @@ fn unknown_key(line: usize, name: &str, place: &str, section: &'static Section) 
 /// The key most plausibly intended: a completion of what was typed,
 /// else the nearest spelling.
 fn nearest_key(name: &str, section: &'static Section) -> Option<&'static str> {
+    let candidates: Vec<&'static str> = section.keys.iter().map(|k| k.name).collect();
+    nearest(name, &candidates)
+}
+
+fn nearest(name: &str, candidates: &[&'static str]) -> Option<&'static str> {
     let lower = name.to_ascii_lowercase();
     // A truncation or an extension of a real key: `telem` for
     // `telemetry`, `sqlite_data_dirs` for `sqlite_data_dir`.
-    let completion = section
-        .keys
+    let completion = candidates
         .iter()
-        .filter(|(key, _)| {
+        .filter(|key| {
             let key = key.to_ascii_lowercase();
             !lower.is_empty()
                 && lower.len() >= 3
                 && (key.starts_with(&lower) || lower.starts_with(&key))
         })
-        .min_by_key(|(key, _)| key.len().abs_diff(name.len()));
-    if let Some((key, _)) = completion {
+        .min_by_key(|key| key.len().abs_diff(name.len()));
+    if let Some(key) = completion {
         return Some(key);
     }
-    section
-        .keys
+    candidates
         .iter()
-        .map(|(key, _)| (distance(&lower, &key.to_ascii_lowercase()), *key))
+        .map(|key| (distance(&lower, &key.to_ascii_lowercase()), *key))
         .filter(|(d, _)| *d <= 2 && *d < name.len())
         .min()
         .map(|(_, key)| key)
@@ -838,7 +979,6 @@ mail {
     }
 
     #[test]
-    #[ignore]
     fn a_misspelled_property_is_reported_with_the_intended_one() {
         let err = report("services { mail { address { netrom \"HUB\" qualiti=200 } } }")
             .expect("bad property");
@@ -855,7 +995,6 @@ mail {
     }
 
     #[test]
-    #[ignore]
     fn the_number_of_values_is_audited() {
         let err = report("identity { node_id \"A\" \"B\" }").expect("extra value");
         assert_eq!(
@@ -895,7 +1034,6 @@ mail {
     }
 
     #[test]
-    #[ignore]
     fn the_forms_the_parser_reads_pass_the_argument_audit() {
         assert_eq!(
             report(
