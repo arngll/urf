@@ -85,11 +85,11 @@ node {{
 }}
 
 sessions {{
-    {sessions}
+    address {sessions}
 }}
 
 modem "tw" {{
-    address "{modem}"
+    address url "{modem}"
 }}
 
 port "vhf" {{
@@ -181,7 +181,7 @@ station {{
     storage "{}"
 }}
 tnc {{
-    address "{engine}"
+    address {engine}
 }}
 services {{
     telnet {{
@@ -318,10 +318,10 @@ impl Stations {
 
     /// noded attached to the ukza on `engine_port`; its telnet port.
     fn noded(&mut self, engine_port: u16) -> u16 {
-        self.noded_over(&format!("http://127.0.0.1:{engine_port}"))
+        self.noded_over(&format!("url \"http://127.0.0.1:{engine_port}\""))
     }
 
-    /// noded attached to the ukza at `engine`, a URL or `unix:` path;
+    /// noded attached to the ukza at `engine`, `url "…"` or `unix "…"`;
     /// its telnet port.
     fn noded_over(&mut self, engine: &str) -> u16 {
         let [telnet_port] = free_ports::<1>();
@@ -351,7 +351,7 @@ impl Stations {
             &noded_config_for(
                 callsign,
                 &data_dir,
-                &format!("http://127.0.0.1:{engine_port}"),
+                &format!("url \"http://127.0.0.1:{engine_port}\""),
                 telnet_port,
                 mail_services,
                 blocks,
@@ -465,7 +465,7 @@ fn noded_attaches_to_its_engine_over_a_socket() {
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
     let socket = stations.ukza_at_socket("N7LEM", "2m", &modem);
-    let telnet = stations.noded_over(&format!("unix:{}", socket.display()));
+    let telnet = stations.noded_over(&format!("unix \"{}\"", socket.display()));
 
     let mut node = Telnet::connect(telnet);
     node.expect("user: ", Duration::from_secs(10));
@@ -551,7 +551,7 @@ sessions {{
 }}
 
 modem "tw" {{
-    address "{modem}"
+    address url "{modem}"
 }}
 
 port "vhf" {{
