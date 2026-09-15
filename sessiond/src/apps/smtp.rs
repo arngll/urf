@@ -120,12 +120,15 @@ impl Session {
         }
 
         if upper.starts_with("MAIL FROM:") {
-            if self.authenticated_call.is_none() {
+            let Some(login) = &self.authenticated_call else {
                 return vec![Response::Reply("530 Authentication required".into())];
-            }
+            };
             let addr = line[10..].trim();
             let call = extract_callsign(addr);
-            self.state = State::MailFrom(call);
+            if !call.eq_ignore_ascii_case(login) {
+                return vec![Response::Reply(format!("553 {call} is not your callsign"))];
+            }
+            self.state = State::MailFrom(login.to_ascii_uppercase());
             return vec![Response::Reply("250 OK".into())];
         }
 
@@ -765,7 +768,7 @@ mod tests {
         session.on_connect();
         session.process_line("EHLO test");
 
-        let actions = session.process_line("MAIL FROM:<n7lem@bbs.local>");
+        let actions = session.process_line("MAIL FROM:<sysop@bbs.local>");
         match &actions[0] {
             Response::Reply(s) => assert!(s.starts_with("530")),
             _ => panic!("expected 530"),
@@ -773,7 +776,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn the_sender_is_the_login_and_no_one_else() {
         let mut session = Session::new("N7LEM");
         session.on_connect();
@@ -805,7 +807,7 @@ mod tests {
         session.process_line("EHLO test");
         do_auth(&mut session);
 
-        let actions = session.process_line("MAIL FROM:<n7lem@bbs.local>");
+        let actions = session.process_line("MAIL FROM:<sysop@bbs.local>");
         match &actions[0] {
             Response::Reply(s) => assert!(s.starts_with("250")),
             _ => panic!("expected 250"),
@@ -818,7 +820,7 @@ mod tests {
         session.on_connect();
         session.process_line("EHLO test");
         do_auth(&mut session);
-        session.process_line("MAIL FROM:<n7lem@bbs.local>");
+        session.process_line("MAIL FROM:<sysop@bbs.local>");
 
         let actions = session.process_line("RCPT TO:<vk2dot@bbs.local>");
         match &actions[0] {
@@ -833,7 +835,7 @@ mod tests {
         session.on_connect();
         session.process_line("EHLO test");
         do_auth(&mut session);
-        session.process_line("MAIL FROM:<n7lem@bbs.local>");
+        session.process_line("MAIL FROM:<sysop@bbs.local>");
 
         session.process_line("RCPT TO:<vk2dot@bbs.local>");
         session.process_line("RCPT TO:<w1aw@bbs.local>");
@@ -854,7 +856,7 @@ mod tests {
         session.on_connect();
         session.process_line("EHLO test");
         do_auth(&mut session);
-        session.process_line("MAIL FROM:<n7lem@bbs.local>");
+        session.process_line("MAIL FROM:<sysop@bbs.local>");
         session.process_line("RCPT TO:<vk2dot@bbs.local>");
 
         let actions = session.process_line("DATA");
@@ -876,7 +878,7 @@ mod tests {
         assert_eq!(actions.len(), 1);
         match &actions[0] {
             Response::StoreMessage { from, to, subject, body } => {
-                assert_eq!(from, "N7LEM");
+                assert_eq!(from, "SYSOP");
                 assert_eq!(to, &["VK2DOT"]);
                 assert_eq!(subject, "Hello World");
                 assert_eq!(body, "This is the body\nSecond line");
@@ -891,7 +893,7 @@ mod tests {
         session.on_connect();
         session.process_line("EHLO test");
         do_auth(&mut session);
-        session.process_line("MAIL FROM:<n7lem@bbs.local>");
+        session.process_line("MAIL FROM:<sysop@bbs.local>");
 
         let actions = session.process_line("RSET");
         match &actions[0] {
@@ -935,7 +937,7 @@ mod tests {
         session.on_connect();
         session.process_line("EHLO client");
         do_auth(&mut session);
-        session.process_line("MAIL FROM:<user1@node.local>");
+        session.process_line("MAIL FROM:<sysop@bbs.local>");
         session.process_line("RCPT TO:<vk2dot@node.local>");
         session.process_line("DATA");
         session.process_line("Subject: Test");
@@ -993,7 +995,7 @@ mod tests {
         session.on_connect();
         session.process_line("EHLO test");
         do_auth(&mut session);
-        session.process_line("MAIL FROM:<user@test>");
+        session.process_line("MAIL FROM:<sysop@bbs.local>");
         session.process_line("RCPT TO:<dst@test>");
         session.process_line("DATA");
         session.process_line("Subject: Dots");
