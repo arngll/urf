@@ -133,8 +133,6 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
             ukza,
             &[
                 config.to_str().unwrap(),
-                "--address",
-                &modem,
                 "--sessions",
                 &format!("127.0.0.1:{sessions}"),
             ],

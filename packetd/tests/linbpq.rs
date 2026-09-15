@@ -198,8 +198,6 @@ fn pair_over(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
         &[
             config.to_str().unwrap(),
-            "--address",
-            &format!("http://127.0.0.1:{modem}"),
             "--sessions",
             &format!("127.0.0.1:{sessions}"),
         ],
@@ -941,8 +939,6 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
             Path::new(env!("CARGO_BIN_EXE_ukza")),
             &[
                 config.to_str().unwrap(),
-                "--address",
-                &format!("http://127.0.0.1:{modem}"),
                 "--sessions",
                 &format!("127.0.0.1:{sessions}"),
             ],

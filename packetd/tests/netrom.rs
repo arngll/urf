@@ -85,8 +85,6 @@ fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
         Path::new(env!("CARGO_BIN_EXE_ukza")),
         &[
             a_config.to_str().unwrap(),
-            "--address",
-            &modem,
             "--sessions",
             &format!("127.0.0.1:{a_port}"),
         ],
@@ -96,8 +94,6 @@ fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
         Path::new(env!("CARGO_BIN_EXE_ukza")),
         &[
             b_config.to_str().unwrap(),
-            "--address",
-            &modem,
             "--sessions",
             &format!("127.0.0.1:{b_port}"),
         ],

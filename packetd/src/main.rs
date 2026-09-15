@@ -1,6 +1,6 @@
 //! Multi-protocol packet radio node daemon.
 //!
-//! Connects to a modem over gRPC, spawns an OS thread per port and per
+//! Connects to each modem over gRPC, spawns an OS thread per port and per
 //! AX.25 link, routes frames through the switch (digipeat, links,
 //! ARNGLL relay), and serves the session interface to usrv on the one
 //! runtime the process owns.  NET/ROM, INP3 and ROSE are parsed in the
@@ -50,10 +50,6 @@ struct Args {
     /// Path to KDL configuration file.
     config: std::path::PathBuf,
 
-    /// Timberwolf modem gRPC address.
-    #[arg(long, default_value = "http://localhost:50051")]
-    address: String,
-
     /// Address to serve the session interface on.
     ///
     /// The session daemon connects here to register listeners and
@@ -88,16 +84,6 @@ fn main() -> anyhow::Result<()> {
     let config_text = std::fs::read_to_string(&args.config)?;
     let config = config::Config::parse(&config_text)?;
 
-    // Build port specifications from config for the modem adapter.
-    let port_specs: Vec<modem_adapter::PortSpec> = config
-        .ports
-        .values()
-        .map(|p| modem_adapter::PortSpec {
-            name: p.name.clone(),
-            channel: p.channel.clone(),
-        })
-        .collect();
-
     // Initialize OTel metrics if enabled.
     let _meter_provider = if config.node.telemetry {
         info!("OpenTelemetry metrics enabled");
@@ -111,8 +97,7 @@ fn main() -> anyhow::Result<()> {
     signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&shutdown))?;
     signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&shutdown))?;
 
-    info!("connecting to timberwolf at {}", args.address);
-    let mut modem = modem_adapter::start(runtime.handle(), &args.address, &port_specs)?;
+    let mut modem = modem_adapter::start(runtime.handle(), &modem_adapter::specs(&config))?;
 
     let node_id = protocol::station::Id::from(config.node.callsign);
 

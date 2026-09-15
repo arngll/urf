@@ -1,8 +1,9 @@
 //! Async/sync bridge for the timberwolf modem gRPC service.
 //!
-//! The `start` function connects to the modem, creates per-port
-//! channel pairs, and spawns background receive/transmit tasks on the
-//! runtime the process owns.  Dropping that runtime cancels them.
+//! The `start` function connects to each modem in the table, creates
+//! per-port channel pairs, and spawns background receive/transmit
+//! tasks on the runtime the process owns.  Dropping that runtime
+//! cancels them.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -97,7 +98,6 @@ pub(crate) struct PortSpec {
 }
 
 /// One modem to connect to, and the ports on its channels.
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ModemSpec {
     pub(crate) name: String,
@@ -106,10 +106,24 @@ pub(crate) struct ModemSpec {
 }
 
 /// The modems in `config`, each with the ports on it.
-#[allow(dead_code)]
 pub(crate) fn specs(config: &crate::config::Config) -> Vec<ModemSpec> {
-    let _ = config;
-    Vec::new()
+    config
+        .modems
+        .values()
+        .map(|modem| ModemSpec {
+            name: modem.name.clone(),
+            address: modem.address.clone(),
+            ports: config
+                .ports
+                .values()
+                .filter(|p| p.modem == modem.name)
+                .map(|p| PortSpec {
+                    name: p.name.clone(),
+                    channel: p.channel.clone(),
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -150,22 +164,44 @@ pub(crate) fn demux_frame(senders: &HashMap<String, Sender<modem::Frame>>, frame
 // Start
 // ---------------------------------------------------------------------------
 
-/// Connect to timberwolf and start the receive/transmit bridge.
+/// Connect to every modem and start the receive/transmit bridges.
 ///
 /// Returns a handle with per-port channel pairs.  Background tasks run
 /// on `runtime`, which the process owns: the session server needs the
 /// same one, and a process wants one runtime, not one per subsystem.
 pub(crate) fn start(
     runtime: &tokio::runtime::Handle,
-    addr: &str,
-    ports: &[PortSpec],
+    modems: &[ModemSpec],
 ) -> anyhow::Result<ModemHandle> {
+    let mut port_handles = HashMap::new();
+    for modem in modems {
+        info!(modem = %modem.name, address = %modem.address, "connecting to modem");
+        port_handles.extend(connect(runtime, modem).map_err(|e| {
+            anyhow::anyhow!(
+                "connecting to modem \"{}\" at {}: {e}",
+                modem.name,
+                modem.address
+            )
+        })?);
+    }
+    Ok(ModemHandle {
+        ports: port_handles,
+    })
+}
+
+/// Connect to one modem and start its bridges: a receive loop for
+/// the modem, and a transmit loop and a DCD watch per port on it.
+fn connect(
+    runtime: &tokio::runtime::Handle,
+    modem: &ModemSpec,
+) -> anyhow::Result<HashMap<String, PortHandle>> {
     // Connect the gRPC client on the runtime.
     // Tighten max_decoding_message_size from tonic's 4 MiB default
     // to match MAX_RAW_FRAME_SIZE — defense in depth against a
     // misbehaving modem server allocating oversized messages.
+    let endpoint = tonic::transport::Endpoint::from(modem.address.clone());
     let client = runtime
-        .block_on(modem::modem_client::ModemClient::connect(addr.to_owned()))?
+        .block_on(modem::modem_client::ModemClient::connect(endpoint))?
         .max_decoding_message_size(MAX_RAW_FRAME_SIZE + 1024);
 
     // Build per-port channels.
@@ -174,7 +210,7 @@ pub(crate) fn start(
     let mut port_handles = HashMap::new();
     let mut demux_senders: HashMap<String, Sender<modem::Frame>> = HashMap::new();
 
-    for spec in ports {
+    for spec in &modem.ports {
         let (in_tx, in_rx) = crossbeam_channel::bounded(CHANNEL_CAPACITY);
         let (out_tx, out_rx) = tokio::sync::mpsc::channel::<TransmitRequest>(CHANNEL_CAPACITY);
         let (dcd_tx, dcd_rx) = crossbeam_channel::bounded(16);
@@ -206,13 +242,12 @@ pub(crate) fn start(
     }
 
     // Spawn the receive (demux) task.
+    let name = modem.name.clone();
     runtime.spawn(async move {
-        receive_loop(client, demux_senders).await;
+        receive_loop(&name, client, demux_senders).await;
     });
 
-    Ok(ModemHandle {
-        ports: port_handles,
-    })
+    Ok(port_handles)
 }
 
 // ---------------------------------------------------------------------------
@@ -224,6 +259,7 @@ pub(crate) fn start(
 /// Reconnects with exponential backoff when the stream dies.  Runs
 /// until the tokio runtime is dropped (ModemHandle dropped).
 async fn receive_loop(
+    modem: &str,
     mut client: modem::modem_client::ModemClient<tonic::transport::Channel>,
     senders: HashMap<String, Sender<modem::Frame>>,
 ) {
@@ -232,7 +268,7 @@ async fn receive_loop(
     loop {
         match client.receive_frames(modem::ReceiveRequest {}).await {
             Ok(resp) => {
-                info!("receive stream connected");
+                info!(modem, "receive stream connected");
                 backoff.reset();
                 let mut stream = resp.into_inner();
 
@@ -240,12 +276,12 @@ async fn receive_loop(
                     match stream.message().await {
                         Ok(Some(frame)) => demux_frame(&senders, frame),
                         Ok(None) => {
-                            warn!("receive stream ended by server");
+                            warn!(modem, "receive stream ended by server");
                             break;
                         }
                         Err(e) => {
                             crate::metrics::record_grpc_error("receive_stream");
-                            error!(error = %e, "receive stream error");
+                            error!(modem, error = %e, "receive stream error");
                             break;
                         }
                     }
@@ -253,12 +289,13 @@ async fn receive_loop(
             }
             Err(e) => {
                 crate::metrics::record_grpc_error("receive_stream_open");
-                error!(error = %e, "failed to open receive stream");
+                error!(modem, error = %e, "failed to open receive stream");
             }
         }
 
         let delay = backoff.next();
         warn!(
+            modem,
             delay_ms = delay.as_millis() as u64,
             "reconnecting receive stream"
         );
@@ -586,7 +623,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_modem_spec_groups_the_ports_on_each_modem() {
         let config = crate::config::Config::parse(
             r#"

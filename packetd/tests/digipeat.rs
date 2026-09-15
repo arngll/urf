@@ -117,13 +117,11 @@ fn axudp(
     child
 }
 
-/// A ukza on the modem given.
-fn ukza(dir: &Path, name: &str, config: &str, modem: u16, sessions: u16) -> support::ChildGuard {
+/// A ukza on the modem its config names.
+fn ukza(dir: &Path, name: &str, config: &str, sessions: u16) -> support::ChildGuard {
     let path = write_file(dir, &format!("{name}.kdl"), config);
     let args = std::vec![
         path.to_str().unwrap().to_owned(),
-        "--address".to_owned(),
-        format!("http://127.0.0.1:{modem}"),
         "--sessions".to_owned(),
         format!("127.0.0.1:{sessions}"),
     ];
@@ -154,25 +152,17 @@ fn a_call_ukza_digipeats_between_two_ukza_reaches_the_far_end() {
             &[("2m", a_udp), ("70cm", b_udp)],
         ),
         axudp(&dir, "b", b_modem, b_udp, &[("70cm", d_udp)]),
-        ukza(
-            &dir,
-            "a",
-            &end_config(a_modem, "N7LEM", "2m"),
-            a_modem,
-            a_sessions
-        ),
+        ukza(&dir, "a", &end_config(a_modem, "N7LEM", "2m"), a_sessions),
         ukza(
             &dir,
             "digi",
             &relay_config(d_modem, "VK3XX", "RELAY", ["2m", "70cm"]),
-            d_modem,
             d_sessions,
         ),
         ukza(
             &dir,
             "b",
             &end_config(b_modem, "VK2DOT", "70cm"),
-            b_modem,
             b_sessions
         ),
     ];
@@ -276,7 +266,6 @@ fn relay(dir: &Path, call: &str, alias: &str, sessions: u16, ends: (u16, u16)) -
             dir,
             "digi",
             &relay_config(modem, call, alias, ["2m", "70cm"]),
-            modem,
             sessions,
         ),
     ];
@@ -350,7 +339,6 @@ fn a_call_from_ukza_through_ukza_reaches_linbpq() {
         &dir,
         "a",
         &end_config(a_modem, "N7LEM", "2m"),
-        a_modem,
         a_sessions,
     ));
     children.push(bpq_end(
@@ -430,7 +418,6 @@ fn a_call_from_linbpq_through_ukza_reaches_ukza() {
         &dir,
         "b",
         &end_config(b_modem, "VK2DOT", "70cm"),
-        b_modem,
         b_sessions,
     ));
 

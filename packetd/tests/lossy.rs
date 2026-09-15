@@ -80,8 +80,6 @@ fn an_ax25_call_completes_over_a_lossy_delayed_channel() {
         Path::new(env!("CARGO_BIN_EXE_ukza")),
         &[
             a_config.to_str().unwrap(),
-            "--address",
-            &modem,
             "--sessions",
             &format!("127.0.0.1:{a_port}"),
         ],
@@ -91,8 +89,6 @@ fn an_ax25_call_completes_over_a_lossy_delayed_channel() {
         Path::new(env!("CARGO_BIN_EXE_ukza")),
         &[
             b_config.to_str().unwrap(),
-            "--address",
-            &modem,
             "--sessions",
             &format!("127.0.0.1:{b_port}"),
         ],
@@ -193,8 +189,6 @@ fn a_greeting_the_channel_loses_still_reaches_a_caller_the_listener_hung_up_on()
         Path::new(env!("CARGO_BIN_EXE_ukza")),
         &[
             a_config.to_str().unwrap(),
-            "--address",
-            &modem,
             "--sessions",
             &format!("127.0.0.1:{a_port}"),
         ],
@@ -204,8 +198,6 @@ fn a_greeting_the_channel_loses_still_reaches_a_caller_the_listener_hung_up_on()
         Path::new(env!("CARGO_BIN_EXE_ukza")),
         &[
             b_config.to_str().unwrap(),
-            "--address",
-            &modem,
             "--sessions",
             &format!("127.0.0.1:{b_port}"),
         ],

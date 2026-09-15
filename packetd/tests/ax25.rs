@@ -78,8 +78,6 @@ fn ether() -> Ether {
         Path::new(env!("CARGO_BIN_EXE_ukza")),
         &[
             a_config.to_str().unwrap(),
-            "--address",
-            &modem,
             "--sessions",
             &format!("127.0.0.1:{a_port}"),
         ],
@@ -89,8 +87,6 @@ fn ether() -> Ether {
         Path::new(env!("CARGO_BIN_EXE_ukza")),
         &[
             b_config.to_str().unwrap(),
-            "--address",
-            &modem,
             "--sessions",
             &format!("127.0.0.1:{b_port}"),
         ],

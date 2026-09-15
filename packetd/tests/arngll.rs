@@ -82,8 +82,6 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
         Path::new(env!("CARGO_BIN_EXE_ukza")),
         &[
             a_config.to_str().unwrap(),
-            "--address",
-            &format!("http://{ether_addr}"),
             "--sessions",
             &format!("127.0.0.1:{a_port}"),
         ],
@@ -93,8 +91,6 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
         Path::new(env!("CARGO_BIN_EXE_ukza")),
         &[
             b_config.to_str().unwrap(),
-            "--address",
-            &format!("http://{ether_addr}"),
             "--sessions",
             &format!("127.0.0.1:{b_port}"),
         ],
@@ -104,8 +100,6 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
         Path::new(env!("CARGO_BIN_EXE_ukza")),
         &[
             c_config.to_str().unwrap(),
-            "--address",
-            &format!("http://{ether_addr}"),
             "--sessions",
             &format!("127.0.0.1:{c_port}"),
         ],
