@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-//! Where a modem serves its interface: a TCP address, or a Unix
-//! domain socket for a client on the same host.  Shared by the modem
-//! binaries, which have no crate of their own to share it through.
+//! Where a service is served: a TCP address, or a Unix domain socket
+//! for a client on the same host.  The modem binaries listen for ukza
+//! this way, and ukza serves the session interface this way; the
+//! binaries have no crate of their own to share it through.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -40,6 +41,7 @@ impl std::fmt::Display for Listen {
 }
 
 /// Serve `router` where `listen` says.
+#[allow(dead_code)]
 pub async fn serve(
     listen: &Listen,
     router: tonic::transport::server::Router,

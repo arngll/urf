@@ -127,13 +127,13 @@ pub(crate) struct Connection(u64);
 /// when the connection ends, whichever end ended it.  That drop is
 /// the engine's word that the client is gone: everything the
 /// connection owned goes with it.
-struct Accepted {
-    io: tokio::net::TcpStream,
+struct Accepted<IO> {
+    io: IO,
     connection: Connection,
     service: Service,
 }
 
-impl tonic::transport::server::Connected for Accepted {
+impl<IO> tonic::transport::server::Connected for Accepted<IO> {
     type ConnectInfo = Connection;
 
     fn connect_info(&self) -> Connection {
@@ -141,13 +141,13 @@ impl tonic::transport::server::Connected for Accepted {
     }
 }
 
-impl Drop for Accepted {
+impl<IO> Drop for Accepted<IO> {
     fn drop(&mut self) {
         self.service.connection_lost(self.connection);
     }
 }
 
-impl tokio::io::AsyncRead for Accepted {
+impl<IO: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Accepted<IO> {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
@@ -157,7 +157,7 @@ impl tokio::io::AsyncRead for Accepted {
     }
 }
 
-impl tokio::io::AsyncWrite for Accepted {
+impl<IO: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Accepted<IO> {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
@@ -194,13 +194,17 @@ impl tokio::io::AsyncWrite for Accepted {
 }
 
 impl Service {
-    /// The connections accepted on `listener`, each knowing itself.
-    fn incoming(
+    /// The connections accepted from `listener`, each knowing itself.
+    fn incoming<IO, S>(
         &self,
-        listener: tokio::net::TcpListener,
-    ) -> impl Stream<Item = std::io::Result<Accepted>> + Send + 'static {
+        listener: S,
+    ) -> impl Stream<Item = std::io::Result<Accepted<IO>>> + Send + 'static
+    where
+        S: Stream<Item = std::io::Result<IO>> + Send + 'static,
+        IO: Send + 'static,
+    {
         let service = self.clone();
-        tokio_stream::wrappers::TcpListenerStream::new(listener).map(move |accepted| {
+        listener.map(move |accepted| {
             accepted.map(|io| Accepted {
                 io,
                 connection: Connection(service.next_connection.fetch_add(1, Ordering::Relaxed)),
@@ -1635,20 +1639,44 @@ fn server(service: Service) -> tonic::transport::server::Router {
 /// listen on is the caller's to refuse to run with.
 pub(crate) fn serve(
     runtime: &tokio::runtime::Handle,
-    addr: std::net::SocketAddr,
+    listen: &crate::listen::Listen,
     switch: switch::Handle,
     router: Option<router::Handle>,
     rose: Option<rose::Handle>,
 ) -> std::io::Result<()> {
-    let listener = runtime.block_on(tokio::net::TcpListener::bind(addr))?;
     let service = Service::new(switch, router, rose);
     let server = server(service.clone());
-    runtime.spawn(async move {
-        info!(%addr, "serving sessions");
-        if let Err(e) = server.serve_with_incoming(service.incoming(listener)).await {
-            warn!(error = %e, "session server stopped");
+    let at = listen.to_string();
+    match listen {
+        crate::listen::Listen::Tcp(addr) => {
+            let listener = runtime.block_on(tokio::net::TcpListener::bind(addr))?;
+            let incoming =
+                service.incoming(tokio_stream::wrappers::TcpListenerStream::new(listener));
+            runtime.spawn(async move {
+                info!(%at, "serving sessions");
+                if let Err(e) = server.serve_with_incoming(incoming).await {
+                    warn!(error = %e, "session server stopped");
+                }
+            });
         }
-    });
+        crate::listen::Listen::Unix(path) => {
+            if path.exists() {
+                std::fs::remove_file(path)?;
+            }
+            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent)?;
+            }
+            let listener = runtime.block_on(async { tokio::net::UnixListener::bind(path) })?;
+            let incoming =
+                service.incoming(tokio_stream::wrappers::UnixListenerStream::new(listener));
+            runtime.spawn(async move {
+                info!(%at, "serving sessions");
+                if let Err(e) = server.serve_with_incoming(incoming).await {
+                    warn!(error = %e, "session server stopped");
+                }
+            });
+        }
+    }
     debug!("session server spawned");
     Ok(())
 }
@@ -1781,7 +1809,13 @@ mod tests {
         let address = format!("http://{}", listener.local_addr().unwrap());
         let service = Service::new(switch.clone(), None, None);
         let server = server(service.clone());
-        tokio::spawn(async move { server.serve_with_incoming(service.incoming(listener)).await });
+        tokio::spawn(async move {
+            server
+                .serve_with_incoming(
+                    service.incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+                )
+                .await
+        });
 
         Engine {
             switch,
@@ -1829,7 +1863,13 @@ mod tests {
         let address = format!("http://{}", listener.local_addr().unwrap());
         let service = Service::new(switch.clone(), None, Some(rose));
         let server = server(service.clone());
-        tokio::spawn(async move { server.serve_with_incoming(service.incoming(listener)).await });
+        tokio::spawn(async move {
+            server
+                .serve_with_incoming(
+                    service.incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+                )
+                .await
+        });
         Engine {
             switch,
             wire,
@@ -1889,7 +1929,13 @@ mod tests {
         let address = format!("http://{}", listener.local_addr().unwrap());
         let service = Service::new(switch.clone(), Some(router), None);
         let server = server(service.clone());
-        tokio::spawn(async move { server.serve_with_incoming(service.incoming(listener)).await });
+        tokio::spawn(async move {
+            server
+                .serve_with_incoming(
+                    service.incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+                )
+                .await
+        });
 
         Engine {
             switch,

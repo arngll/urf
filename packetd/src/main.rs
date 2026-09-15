@@ -15,6 +15,7 @@ mod beacon;
 mod config;
 mod datagram;
 mod link_thread;
+mod listen;
 mod listener;
 mod metrics;
 mod modem_adapter;
@@ -50,14 +51,15 @@ struct Args {
     /// Path to KDL configuration file.
     config: std::path::PathBuf,
 
-    /// Address to serve the session interface on.
+    /// Where to serve the session interface: `host:port`, or a
+    /// socket path.
     ///
     /// The session daemon connects here to register listeners and
     /// place calls.  Without it the node speaks the protocols but
     /// answers nobody, since whether a callsign is served is the
     /// daemon's to say.
     #[arg(long, default_value = "127.0.0.1:50052")]
-    sessions: std::net::SocketAddr,
+    sessions: listen::Listen,
 }
 
 /// The wall clock, in milliseconds since the epoch, as the session
@@ -177,7 +179,7 @@ fn main() -> anyhow::Result<()> {
     // the first frame arrives.
     sessions::serve(
         runtime.handle(),
-        args.sessions,
+        &args.sessions,
         switch.clone(),
         router.as_ref().map(|(handle, _)| handle.clone()),
         rose.as_ref().map(|(handle, _)| handle.clone()),

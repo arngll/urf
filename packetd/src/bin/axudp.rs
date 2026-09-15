@@ -38,9 +38,9 @@ pub mod modem {
     tonic::include_proto!("modem");
 }
 
-#[path = "../modem_listen.rs"]
-mod modem_listen;
-use modem_listen::Listen;
+#[path = "../listen.rs"]
+mod listen;
+use listen::Listen;
 
 use modem::modem_server::{Modem, ModemServer};
 
@@ -340,7 +340,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         mtu = args.mtu,
         "moving frames"
     );
-    modem_listen::serve(
+    listen::serve(
         &args.listen,
         tonic::transport::Server::builder().add_service(ModemServer::new(axudp)),
     )

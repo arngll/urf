@@ -131,7 +131,6 @@ fn a_call_goes_between_two_ukza_on_a_modem_at_a_socket_path() {
 /// The session interface is reached over a socket too: a ukza told
 /// to serve sessions at a path answers a client that dials it.
 #[test]
-#[ignore]
 fn the_session_interface_is_served_on_a_socket_path() {
     let [ether_port] = free_ports::<1>();
     let dir = log_dir();
