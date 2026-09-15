@@ -1054,6 +1054,84 @@ services {
     }
 
     #[test]
+    #[ignore]
+    fn an_address_names_its_kind() {
+        assert_eq!(
+            report(
+                r#"
+services {
+    telnet {
+        address tcp "127.0.0.1" 8010
+        address tcp "*" 8443 { tls { cert "c.pem"; key "k.pem" } }
+    }
+    node {
+        address ax25 "N7LEM-2"
+        address netrom "LEMHUB" quality=200
+        address tcp "127.0.0.1" 8023
+    }
+}
+tnc {
+    address unix "/run/ukza/sessions.sock"
+}
+"#
+            ),
+            None
+        );
+        assert_eq!(report("tnc { address url \"http://127.0.0.1:50052\" }"), None);
+        let err = report("services { telnet { tcp \"127.0.0.1\" 8010 } }").expect("bare tcp");
+        assert!(err.contains("unknown key \"tcp\" in services > telnet"), "{err}");
+        let err = report("services { telnet { port 8010 } }").expect("legacy port");
+        assert!(err.contains("unknown key \"port\" in services > telnet"), "{err}");
+        let err = report("services { node { address { ax25 \"N7LEM-2\" } } }").expect("block");
+        assert!(
+            err.contains(
+                "line 1: \"address\" in services > node takes a kind: ax25, netrom or tcp"
+            ),
+            "{err}"
+        );
+        let err = report("services { telnet { address tpc \"127.0.0.1\" 8010 } }").expect("kind");
+        assert!(
+            err.contains(
+                "line 1: unknown address kind \"tpc\" in services > telnet (did you mean \"tcp\"?)"
+            ),
+            "{err}"
+        );
+        let err = report("services { telnet { address ax25 \"N7LEM\" } }").expect("wrong kind");
+        assert!(
+            err.contains("line 1: unknown address kind \"ax25\" in services > telnet; a telnet address is tcp"),
+            "{err}"
+        );
+        let err = report("services { telnet { address tcp \"127.0.0.1\" } }").expect("short");
+        assert!(
+            err.contains("line 1: \"address tcp\" in services > telnet takes 2 values, got 1"),
+            "{err}"
+        );
+        let err =
+            report("services { mail { address netrom \"HUB\" qualiti=200 } }").expect("property");
+        assert!(
+            err.contains("line 1: unknown property \"qualiti\" on \"address netrom\" in services > mail (did you mean \"quality\"?)"),
+            "{err}"
+        );
+        let err =
+            report("services { node { address ax25 \"N7LEM-2\" { junk 1 } } }").expect("block");
+        assert!(
+            err.contains("line 1: \"address ax25\" in services > node takes a value, not a block"),
+            "{err}"
+        );
+        let err = report("services { telnet { address tcp \"*\" 1 { tls { certt \"c\" } } } }")
+            .expect("tls");
+        assert!(
+            err.contains("unknown key \"certt\" in services > telnet > address > tls"),
+            "{err}"
+        );
+        let err = report("tnc { address tcp \"127.0.0.1\" 50052 }").expect("tnc kind");
+        assert!(
+            err.contains("unknown address kind \"tcp\" in tnc; a tnc address is url or unix"),
+            "{err}"
+        );
+    }
+
+    #[test]
     fn mqtt_is_a_service() {
         let err = report("mqtt { host \"x\"; port 1883 }").expect("mqtt is a service");
         assert!(err.contains("unknown key \"mqtt\" at the top level"), "{err}");

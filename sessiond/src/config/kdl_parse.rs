@@ -1488,6 +1488,66 @@ services {
     }
 
     #[test]
+    #[ignore]
+    fn an_address_is_read_by_its_kind() {
+        let cfg = accept(
+            r#"
+station {
+    callsign "N7LEM"
+}
+tnc {
+    address unix "/run/ukza/sessions.sock"
+}
+services {
+    telnet {
+        address tcp "127.0.0.1" 8010
+        address tcp "*" 8443 { tls { cert "c.pem"; key "k.pem" } }
+    }
+    node {
+        address ax25 "N7LEM-2"
+        address netrom "LEMHUB" quality=200
+        address tcp "127.0.0.1" 8023
+    }
+}
+"#,
+        );
+        assert_eq!(
+            cfg.tnc.unwrap().address,
+            config::tnc::Address::Unix("/run/ukza/sessions.sock".into())
+        );
+        let svc = cfg.services.unwrap();
+        let telnet = svc.telnet.unwrap();
+        assert_eq!(telnet.tcp[0].addr, "127.0.0.1:8010".parse().unwrap());
+        assert_eq!(telnet.tcp[1].addr, "[::]:8443".parse().unwrap());
+        assert_eq!(
+            telnet.tcp[1].tls,
+            Some(config::services::TlsConfig { cert: "c.pem".into(), key: "k.pem".into() })
+        );
+        assert_eq!(
+            svc.node.unwrap().address,
+            vec![
+                config::services::Address::Ax25(station::Id::parse("N7LEM-2").unwrap()),
+                config::services::Address::Netrom {
+                    alias: crate::types::netrom::Alias::parse("LEMHUB").unwrap(),
+                    quality: crate::types::netrom::routing::Quality::new(200).unwrap(),
+                },
+                config::services::Address::Tcp(config::services::TcpBinding {
+                    addr: "127.0.0.1:8023".parse().unwrap(),
+                    tls: None,
+                }),
+            ]
+        );
+        assert_eq!(
+            value_error("tnc { address url \"not an endpoint\" }"),
+            "address url = \"not an endpoint\": not a gRPC endpoint: invalid uri character"
+        );
+        assert_eq!(
+            value_error("services { telnet { address tcp \"not a host\" 1 } }"),
+            "address tcp = \"not a host\": expected an IP address or *"
+        );
+    }
+
+    #[test]
     fn the_node_service_answers_where_its_address_block_says() {
         let doc: KdlDocument = r#"
 station {
