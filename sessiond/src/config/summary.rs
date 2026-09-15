@@ -194,6 +194,7 @@ services {
         is_port 14580
     }
     node { address { netrom "LEM" quality=200 } }
+    upnp {}
     telnet { tcp "127.0.0.1" 8010; tcp "::1" 8010 }
     ssh { tcp "*" 8022 }
     http { tcp "*" 8080 }
@@ -234,9 +235,6 @@ isp {
 mqtt {
     host "mqtt.example.net"
     port 1883
-}
-upnp {
-    enabled #true
 }
 "#,
         );

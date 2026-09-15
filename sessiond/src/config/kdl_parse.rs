@@ -1176,9 +1176,7 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         svc.aprs = Some(aprs);
         has_services = true;
     }
-    if let Some(d) = kdl_children(doc, "upnp")
-        && kdl_bool(d, "enabled")?.unwrap_or(false)
-    {
+    if services_doc.and_then(|d| kdl_children(d, "upnp")).is_some() {
         svc.upnp = Some(config::UpnpConfig {});
         has_services = true;
     }
@@ -1448,7 +1446,6 @@ station {
     }
 
     #[test]
-    #[ignore]
     fn upnp_is_a_service_that_runs_because_it_is_present() {
         let doc: KdlDocument =
             "station {\n    callsign \"N7LEM\"\n}\nservices {\n    upnp {}\n}\n".parse().unwrap();

@@ -7,8 +7,8 @@ binary refuses the sections it does not run.  `usrv --check` and
 print what would run.
 
 **Presence means enabled.**  A service runs when its section is
-present in the file; leaving the section out turns it off.  The two
-exceptions are `isp` and `upnp`, which also need `enabled #true`.
+present in the file; leaving the section out turns it off.  The one
+exception is `isp`, which also needs `enabled #true`.
 
 ## A daemon's config
 
@@ -183,6 +183,7 @@ read the same way when `services` does not also have it.
 | `services.finger` | block | A finger listener; the listener keys. |
 | `services.chat` | block | The chat server. |
 | `services.aprs` | block | The APRS digipeater and IGate. |
+| `services.upnp` | block | Map the configured listeners through the router by UPnP; the block is empty. |
 | `services.mail` | block | Where the BBS answers, and its protocol services. |
 | `services.smtp` | block | The same as `services.mail.smtp`, written flat. |
 | `services.pop3` | block | The same as `services.mail.pop3`, written flat. |
@@ -427,12 +428,6 @@ The APRS digipeater and IGate; `id` is required.
 | `services.aprs.flood_calls` | list of blocks | none | The same as dash items. |
 | `services.aprs.max_stations` | integer | `5000` | How many heard stations to remember. |
 | `services.aprs.icon_file` | path | none | The symbol icon sheet the web map uses. |
-
-## `upnp` (noded)
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `upnp.enabled` | bool | `#false` | Map the configured listeners through the router by UPnP. |
 
 ## `mqtt` (noded)
 

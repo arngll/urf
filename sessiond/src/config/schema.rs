@@ -250,7 +250,7 @@ static TNC_EMU: Section = Section {
     ],
 };
 
-static UPNP: Section = Section { name: "upnp", keys: &[key("enabled", Type::Value)] };
+static UPNP: Section = Section { name: "upnp", keys: &[] };
 
 static APRS_ALIAS: Section =
     Section { name: "path alias", keys: &[key("call", Type::Value), key("max_hops", Type::Value)] };
@@ -475,8 +475,9 @@ static SPAWN: Section = Section {
 
 /// The services a station may offer, written under `services` or —
 /// the legacy layout — at the top level.
-const SERVICE_KEYS: [Key; 12] = [
+const SERVICE_KEYS: [Key; 13] = [
     key("aprs", Type::Block(&APRS)),
+    key("upnp", Type::Block(&UPNP)),
     key("relay", Type::Block(&RELAY)),
     key("telnet", Type::Block(&LISTENER)),
     key("ssh", Type::Block(&SSH)),
@@ -500,6 +501,7 @@ static SERVICES: Section = Section {
         key("node", Type::Block(&NODE)),
         key("chat", Type::Block(&CHAT)),
         key("aprs", Type::Block(&APRS)),
+        key("upnp", Type::Block(&UPNP)),
         key("mail", Type::Block(&SERVICES_MAIL)),
         key("smtp", Type::Block(&LISTENER)),
         key("pop3", Type::Block(&LISTENER)),
@@ -520,7 +522,6 @@ pub static STATION: Section = Section {
         key("services", Type::Block(&SERVICES)),
         key("telemetry", Type::Block(&TELEMETRY)),
         key("mail", Type::Block(&MAIL)),
-        key("upnp", Type::Block(&UPNP)),
         key("mqtt", Type::Block(&MQTT)),
         key("isp", Type::Block(&ISP)),
         key("tnc_emu_port", Type::Blocks(&TNC_EMU)),
@@ -1025,7 +1026,7 @@ services {
             ("simple #true", "simple"),
             ("buffers 500", "buffers"),
             ("embedded_configs { a \"1\" }", "embedded_configs"),
-            ("upnp { upnp_mapping { protocol \"TCP\" } }", "upnp_mapping"),
+            ("services { upnp { upnp_mapping { protocol \"TCP\" } } }", "upnp_mapping"),
             ("tnc_emu_port { appl_mask 1 }", "appl_mask"),
             ("station { srp_enable_internode #true }", "srp_enable_internode"),
             (
@@ -1043,7 +1044,7 @@ services {
             ),
             None
         );
-        assert_eq!(report("upnp { enabled #true }"), None);
+        assert_eq!(report("services { upnp {} }"), None);
     }
 
     #[test]
@@ -1066,13 +1067,12 @@ services {
     }
 
     #[test]
-    #[ignore]
     fn upnp_is_a_service() {
         let err = report("upnp { enabled #true }").expect("upnp is a service");
         assert!(err.contains("unknown key \"upnp\""), "{err}");
         assert_eq!(report("services { upnp {} }"), None);
         let err = report("services { upnp { enabled #true } }").expect("presence is enough");
-        assert!(err.contains("unknown key \"enabled\" in upnp"), "{err}");
+        assert!(err.contains("unknown key \"enabled\" in services > upnp"), "{err}");
     }
 
     #[test]
@@ -1212,8 +1212,8 @@ station {
 
     #[test]
     fn an_empty_block_does_not_hide_the_next_one() {
-        let err = report("upnp { }\nupnp { enabled #true }\n").expect("duplicate");
-        assert!(err.contains(r#""upnp" is already configured"#), "got: {err}");
+        let err = report("mqtt { }\nmqtt { host \"x\" }\n").expect("duplicate");
+        assert!(err.contains(r#""mqtt" is already configured"#), "got: {err}");
     }
 
     #[test]
