@@ -176,8 +176,8 @@ where
 
                     let result = match (|| -> Result<String, StoreError> {
                         let hdr = match messages.get_header(id)? {
-                            Some(h) => h,
-                            None => return Ok("ERR".into()),
+                            Some(h) if groups::is_article(&h) => h,
+                            _ => return Ok("ERR".into()),
                         };
                         let body = messages.read_body(id)?;
                         let (hdrs, body_text) =
@@ -349,7 +349,7 @@ where
                         let since_dt = jiff::Timestamp::from_second(since as i64)
                             .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
                         let mut msg_ids = Vec::new();
-                        for hdr in headers {
+                        for hdr in headers.into_iter().filter(groups::is_article) {
                             // Filter by date
                             if hdr.created >= since_dt {
                                 // Filter by wildmat pattern (simple * matching)

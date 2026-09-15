@@ -28,7 +28,7 @@ pub struct GroupInfo {
 ///
 /// `"WX"` → `"bbs.wx"`
 pub fn is_article(hdr: &message::Header) -> bool {
-    !hdr.killed
+    hdr.msg_type == message::Type::Bulletin && !hdr.killed
 }
 
 pub fn category_to_group(category: &str) -> String {
@@ -91,7 +91,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore]
     fn only_a_live_bulletin_is_an_article() {
         let header = |msg_type, killed| message::Header {
             id: message::Id(1),
