@@ -11,8 +11,8 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
         sc.station.callsign.as_ref().map_or_else(|| "not set".to_string(), |id| id.to_string());
     out.push(format!("station: {node}"));
     out.push(match &sc.tnc {
-        Some(engine) => format!("engine: {}", engine.address),
-        None => "engine: not attached".to_string(),
+        Some(tnc) => format!("tnc: {}", tnc.address),
+        None => "tnc: not attached".to_string(),
     });
     if sc.tls.auto_cert {
         out.push("tls: self-signed certificate".to_string());
@@ -181,7 +181,7 @@ mod tests {
 station {
     callsign "N7LEM"
 }
-engine {
+tnc {
     address "http://127.0.0.1:9100"
 }
 tls {
@@ -244,7 +244,7 @@ upnp {
             got,
             [
                 "station: N7LEM",
-                "engine: http://127.0.0.1:9100",
+                "tnc: http://127.0.0.1:9100",
                 "tls: self-signed certificate",
                 "node: answers at LEM (quality 200)",
                 "telnet: 127.0.0.1:8010, [::1]:8010",
@@ -282,7 +282,7 @@ tnc_emu_port {
         );
         assert_eq!(
             got,
-            ["station: N7LEM", "engine: not attached", "tnc_emu: DED on /dev/ptmx (streams 4)"]
+            ["station: N7LEM", "tnc: not attached", "tnc_emu: DED on /dev/ptmx (streams 4)"]
         );
     }
 }

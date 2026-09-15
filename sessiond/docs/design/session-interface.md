@@ -326,7 +326,7 @@ This document governs the proto.  Change them together.
 3. ukza serves `Sessions`, AX.25 first.
 4. usrv's `Connector` becomes the client.  **Done:**
    `core::engine::Attached` speaks this interface, and noded builds
-   it when the configuration's `engine` section names where ukza is.
+   it when the configuration's `tnc` section names where ukza is.
    `Unattached` does not retire: it is what a station with no engine
    configured runs on, and the local services work there.  Every
    call the interface offers has a consumer: `Listen`, `Accept` and

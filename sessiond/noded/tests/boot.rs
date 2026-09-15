@@ -313,7 +313,7 @@ station {{
     callsign "N7LEM"
     storage "{}"
 }}
-engine {{
+tnc {{
     address "http://127.0.0.1:{engine_port}"
 }}
 services {{
@@ -352,7 +352,7 @@ fn noded_rejects_an_engine_address_that_is_not_an_endpoint() {
 station {
     callsign "N7LEM"
 }
-engine {
+tnc {
     address "not an endpoint"
 }
 "#,
@@ -363,7 +363,7 @@ engine {
     assert!(!output.status.success(), "noded must reject an unusable engine address");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("engine.address: 'not an endpoint' (not a gRPC endpoint"),
+        stderr.contains("tnc.address: 'not an endpoint' (not a gRPC endpoint"),
         "error names what the operator wrote, got: {stderr}"
     );
 }
@@ -389,7 +389,7 @@ services {
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "station: N7LEM\nengine: not attached\ntelnet: 127.0.0.1:8010\n"
+        "station: N7LEM\ntnc: not attached\ntelnet: 127.0.0.1:8010\n"
     );
     assert!(std::net::TcpStream::connect(("127.0.0.1", 8010)).is_err(), "nothing was started");
 }
@@ -421,7 +421,7 @@ fn the_reference_config_passes_check() {
         String::from_utf8_lossy(&output.stdout),
         [
             "station: N7LEM",
-            "engine: http://127.0.0.1:9100",
+            "tnc: http://127.0.0.1:9100",
             "tls: self-signed certificate",
             "node: answers at LEM (quality 200)",
             "telnet: 127.0.0.1:8010",

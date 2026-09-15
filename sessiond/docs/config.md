@@ -16,7 +16,7 @@ exceptions are `isp` and `upnp`, which also need `enabled #true`.
 station {
     callsign "N7LEM"
 }
-engine {
+tnc {
     address "http://127.0.0.1:9100"
 }
 telemetry {
@@ -37,7 +37,7 @@ station {
     callsign "N7LEM"
     sysop_password "hunter2"
 }
-engine {
+tnc {
     address "http://127.0.0.1:9100"
 }
 tls {
@@ -135,14 +135,14 @@ Each binary refuses a section the other one reads.
 | `station.sysop_password` | string | `""` | The sysop password; empty disables sysop login everywhere (noded). |
 | `station.srp_enable_bbs` | bool | `#false` | Offer SRP authentication to BBS callers (noded). |
 
-## `engine` (both)
+## `tnc` (both)
 
-Present, the binary attaches to the protocol engine; absent, it runs
-unattached.
+Present, the binary attaches to the protocol engine, ukza, which is
+to the station what a TNC was; absent, it runs unattached.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `engine.address` | string | required | The engine's gRPC endpoint, `"http://host:port"`. |
+| `tnc.address` | string | required | ukza's session interface, `"http://host:port"`. |
 
 ## `telemetry` (both)
 

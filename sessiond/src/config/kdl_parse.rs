@@ -1185,12 +1185,12 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     // A section that names no address is a configuration error rather
     // than an unattached station: the operator asked for an engine
     // and did not say where it is.
-    if let Some(d) = kdl_children(doc, "engine") {
+    if let Some(d) = kdl_children(doc, "tnc") {
         let address = kdl_str(d, "address")?
-            .ok_or_else(|| ConfigError::Missing("engine.address".to_string()))?;
+            .ok_or_else(|| ConfigError::Missing("tnc.address".to_string()))?;
         let address =
             config::tnc::Address::parse(&address).map_err(|e| ConfigError::InvalidValue {
-                key: "engine.address".to_string(),
+                key: "tnc.address".to_string(),
                 value: address.clone(),
                 reason: format!("not a gRPC endpoint: {e}"),
             })?;
@@ -1262,7 +1262,6 @@ mod tests {
 
     /// Naming the engine is what attaches the station to it.
     #[test]
-    #[ignore]
     fn the_tnc_section_says_where_the_protocol_engine_is() {
         let doc: KdlDocument = "tnc {\n    address \"http://127.0.0.1:9100\"\n}\n".parse().unwrap();
         let cfg = parse_station_config(&doc).unwrap();
@@ -1276,24 +1275,11 @@ mod tests {
     }
 
     #[test]
-    fn the_engine_section_says_where_the_engine_is() {
-        let doc: KdlDocument =
-            "engine {\n    address \"http://127.0.0.1:9100\"\n}\n".parse().unwrap();
-        let cfg = parse_station_config(&doc).unwrap();
-        assert_eq!(
-            cfg.tnc,
-            Some(config::TncConfig {
-                address: config::tnc::Address::parse("http://127.0.0.1:9100").unwrap()
-            })
-        );
-    }
-
-    #[test]
-    fn an_engine_address_that_is_not_an_endpoint_is_a_configuration_error() {
-        let doc: KdlDocument = "engine {\n    address \"not an endpoint\"\n}\n".parse().unwrap();
+    fn a_tnc_address_that_is_not_an_endpoint_is_a_configuration_error() {
+        let doc: KdlDocument = "tnc {\n    address \"not an endpoint\"\n}\n".parse().unwrap();
         assert_eq!(
             parse_station_config(&doc).unwrap_err().to_string(),
-            "invalid value for engine.address: 'not an endpoint' (not a gRPC endpoint: invalid uri character)"
+            "invalid value for tnc.address: 'not an endpoint' (not a gRPC endpoint: invalid uri character)"
         );
     }
 
@@ -1308,11 +1294,11 @@ mod tests {
     /// An engine section that names no address is the operator asking
     /// for an engine without saying where it is.
     #[test]
-    fn an_engine_section_without_an_address_is_rejected() {
-        let doc: KdlDocument = "engine {\n    \n}\n".parse().unwrap();
+    fn a_tnc_section_without_an_address_is_rejected() {
+        let doc: KdlDocument = "tnc {\n    \n}\n".parse().unwrap();
         assert_eq!(
             parse_station_config(&doc).unwrap_err().to_string(),
-            "missing required parameter: engine.address"
+            "missing required parameter: tnc.address"
         );
     }
 

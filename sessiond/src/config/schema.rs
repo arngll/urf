@@ -177,7 +177,7 @@ static STATION_STANZA: Section = Section {
     ],
 };
 
-static ENGINE: Section = Section { name: "engine", keys: &[key("address", Type::Value)] };
+static TNC: Section = Section { name: "tnc", keys: &[key("address", Type::Value)] };
 
 static TELEMETRY: Section = Section {
     name: "telemetry",
@@ -515,7 +515,7 @@ pub static STATION: Section = Section {
     name: "the top level",
     keys: &[
         key("station", Type::Block(&STATION_STANZA)),
-        key("engine", Type::Block(&ENGINE)),
+        key("tnc", Type::Block(&TNC)),
         key("services", Type::Block(&SERVICES)),
         key("telemetry", Type::Block(&TELEMETRY)),
         key("tls", Type::Block(&TLS_FILES)),
@@ -1146,7 +1146,6 @@ telemetryy {
     }
 
     #[test]
-    #[ignore]
     fn the_protocol_engine_is_configured_as_the_tnc() {
         let err =
             report("engine { address \"http://127.0.0.1:9100\" }").expect("engine is not a key");
@@ -1155,11 +1154,11 @@ telemetryy {
     }
 
     #[test]
-    fn a_misspelled_engine_key_is_reported_with_its_line() {
+    fn a_misspelled_tnc_key_is_reported_with_its_line() {
         assert_eq!(
-            report("engine {\n    adress \"http://127.0.0.1:9100\"\n}\n").expect("unknown key"),
+            report("tnc {\n    adress \"http://127.0.0.1:9100\"\n}\n").expect("unknown key"),
             "configuration does not match the schema:\n  line 2: unknown key \"adress\" \
-             in engine (did you mean \"address\"?)"
+             in tnc (did you mean \"address\"?)"
         );
     }
 

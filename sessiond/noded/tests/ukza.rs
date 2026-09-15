@@ -174,7 +174,7 @@ station {{
     callsign "{callsign}"
     storage "{}"
 }}
-engine {{
+tnc {{
     address "http://127.0.0.1:{engine_port}"
 }}
 services {{
