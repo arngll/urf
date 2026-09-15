@@ -184,7 +184,7 @@ impl TextUi {
             BbsToken::Qth => self.parse_freeform_profile(original, "QTH", |bbs, v| bbs.set_qth(v)),
             BbsToken::Zip => self.parse_single_arg_profile(stream, "ZIP", |bbs, v| bbs.set_zip(v)),
             BbsToken::Password => {
-                self.parse_single_arg_profile(stream, "Password", |bbs, v| bbs.set_password(v))
+                self.parse_freeform_profile(original, "Password", |bbs, v| bbs.set_password(v))
             }
             BbsToken::Profile => match self.bbs.view_profile() {
                 Ok(profile) => {
@@ -261,7 +261,7 @@ impl TextUi {
     }
 
     /// Parse a profile command that takes freeform multi-word text
-    /// (NAME, QTH).  Extracts the text from the original line to
+    /// (NAME, QTH, PASSWORD).  Extracts the text from the original line to
     /// preserve spacing.
     fn parse_freeform_profile<F>(&mut self, original: &str, label: &str, f: F) -> Vec<Response>
     where
@@ -272,6 +272,7 @@ impl TextUi {
             let usage = match label {
                 "Name" => "Usage: NA[ME] <your name>\n",
                 "QTH" => "Usage: QT[H] <your location>\n",
+                "Password" => "Usage: PA[SSWORD] <new password>\n",
                 _ => "Missing argument.\n",
             };
             return vec![Response::Output(usage.into()), Response::Prompt];
@@ -280,7 +281,7 @@ impl TextUi {
     }
 
     /// Parse a profile command that takes a single argument
-    /// (HOMEBBS, ZIP, PASSWORD).
+    /// (HOMEBBS, ZIP).
     fn parse_single_arg_profile<F>(
         &mut self,
         stream: &mut &[BbsToken],
@@ -294,7 +295,6 @@ impl TextUi {
             let usage = match label {
                 "HomeBBS" => "Usage: HO[MEBBS] <homebbs>\n",
                 "ZIP" => "Usage: ZI[P] <postal code>\n",
-                "Password" => "Usage: PA[SSWORD] <new password>\n",
                 _ => "Missing argument.\n",
             };
             return vec![Response::Output(usage.into()), Response::Prompt];
@@ -952,7 +952,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_password_is_the_rest_of_the_line_as_typed() {
         let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
         let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
@@ -970,9 +969,9 @@ mod tests {
         let resp = ui.process_line("PASSWORD The quick fox, 2 hops!").await;
         assert_eq!(resp[0], Response::Output("Password updated.\n".into()));
         let verify = |plain: &str| crate::apps::auth::verify_password(&profiles, "N7LEM", plain);
-        assert_eq!(verify("The quick fox, 2 hops!").unwrap(), true);
-        assert_eq!(verify("The").unwrap(), false);
-        assert_eq!(verify("the quick fox, 2 hops!").unwrap(), false);
+        assert!(verify("The quick fox, 2 hops!").unwrap());
+        assert!(!verify("The").unwrap());
+        assert!(!verify("the quick fox, 2 hops!").unwrap());
 
         let resp = ui.process_line("PASSWORD").await;
         assert_eq!(resp[0], Response::Output("Usage: PA[SSWORD] <new password>\n".into()));
