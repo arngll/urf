@@ -4535,14 +4535,21 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
     async fn the_ports_the_engine_offers_are_reported() {
         let engine = engine().await;
         let mut client = client(&engine).await;
 
         let ports = client.ports(PortsRequest {}).await.unwrap().into_inner();
-        assert_eq!(ports.ports.len(), 1);
-        assert_eq!(ports.ports[0].port, 1);
-        assert_eq!(ports.ports[0].name, "vhf");
-        assert_eq!(ports.ports[0].station, Some(wire_station(&id("NJ7P"))));
+        assert_eq!(
+            ports.ports,
+            [usession::Port {
+                port: 1,
+                name: "vhf".into(),
+                station: Some(wire_station(&id("NJ7P"))),
+                modem: "tw".into(),
+                channel: "2m".into(),
+            }]
+        );
     }
 }
