@@ -242,9 +242,7 @@ fn describe(service: &Service) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::config::services::{
-        AbtpService, Address, MailProtocols, NodeService, ServicesConfig,
-    };
+    use crate::types::config::services::{AbtpService, Address, NodeService, ServicesConfig};
     use crate::types::config::{ChatConfig, services::SpawnServiceConfigBuilder};
 
     fn id(s: &str) -> station::Id {
@@ -283,17 +281,12 @@ mod tests {
         let mut config = station::Config::default();
         config.station.callsign = Some(id("N7LEM"));
         config.services = Some(ServicesConfig {
-            mail: Some(MailProtocols {
+            mail: Some(crate::types::config::MailConfig {
                 address: vec![
                     Address::Ax25(id("N7LEM-1")),
                     Address::Netrom { alias: alias("LEMBBS"), quality: quality(200) },
                 ],
-                smtp: None,
-                pop3: None,
-                nntp: None,
-                imap: None,
-                ftp: None,
-                abtp: None,
+                ..Default::default()
             }),
             chat: Some(ChatConfig {
                 address: vec![Address::Ax25(id("N7LEM-4"))],

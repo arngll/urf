@@ -29,7 +29,7 @@ impl BbsConfig {
     ///
     /// Returns `None` if `mail` is `None` (BBS disabled).
     pub fn from_station_config(config: &crate::types::station::Config) -> Option<Self> {
-        let mail = config.mail.as_ref()?;
+        let mail = config.mail()?;
         let filter_config = FilterConfig::from_mail_config(mail);
         Some(Self {
             data_dir: PathBuf::from(&mail.data_dir),

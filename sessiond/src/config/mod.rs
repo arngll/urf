@@ -175,8 +175,7 @@ mail {
         let svc = sc.services.as_ref().unwrap();
         assert_eq!(svc.telnet.as_ref().unwrap().tcp[0].addr.port(), 9000);
         assert_eq!(svc.http.as_ref().unwrap().tcp[0].addr.port(), 9080);
-        // Omitted services default to None
-        assert!(svc.mail.is_none());
+        assert_eq!(svc.mail.as_ref().unwrap().personal_lifetime_days, 60);
 
         // Beacons
         assert_eq!(sc.station.ctext, "Welcome to N7LEM!\r\n");
@@ -196,7 +195,7 @@ mail {
         assert_eq!(sc.storage.sqlite_data_dir, "./data/db");
 
         // Mail with nested autofwd
-        let mail = sc.mail.as_ref().expect("mail section should be Some");
+        let mail = sc.mail().expect("mail section should be Some");
         assert_eq!(mail.personal_lifetime_days, 60);
         assert!(mail.autofwd.enabled);
         assert_eq!(mail.autofwd.reselect_interval_secs, 7200);

@@ -22,10 +22,7 @@ use crate::types::netrom;
 use crate::types::station;
 
 // Re-export parent module types used in ServicesConfig.
-use super::{
-    ChatConfig, FingerConfig, FtpConfig, HttpConfig, ImapConfig, NntpConfig, Pop3Config,
-    SmtpConfig, SshConfig, TelnetConfig,
-};
+use super::{ChatConfig, FingerConfig, HttpConfig, SshConfig, TelnetConfig};
 
 /// A resolved TCP binding, optionally with TLS.
 ///
@@ -166,55 +163,6 @@ impl SpawnServiceConfigBuilder {
     }
 }
 
-/// Mail internet protocols wrapper.
-///
-/// Nesting follows ownership: SMTP, POP3, and NNTP are children of
-/// mail.  Disabling mail disables its internet protocols.
-///
-/// ```
-/// use usrv::types::config::services::{MailProtocols, TcpBinding};
-/// use usrv::types::config::SmtpConfig;
-///
-/// let cfg = MailProtocols {
-///     address: Vec::new(),
-///     smtp: Some(SmtpConfig {
-///         tcp: vec![TcpBinding {
-///             addr: "127.0.0.1:25".parse().unwrap(),
-///             tls: None,
-///         }],
-///     }),
-///     pop3: None,
-///     nntp: None,
-///     imap: None,
-///     ftp: None,
-///     abtp: None,
-/// };
-/// assert!(cfg.smtp.is_some());
-/// assert!(cfg.pop3.is_none());
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MailProtocols {
-    /// Where the BBS answers callers: its own AX.25 callsign, its
-    /// NET/ROM alias, or both.  Empty means the BBS is reachable
-    /// only by command from the node.
-    #[serde(default)]
-    pub address: Vec<Address>,
-    /// SMTP server, if enabled.
-    pub smtp: Option<SmtpConfig>,
-    /// POP3 server, if enabled.
-    pub pop3: Option<Pop3Config>,
-    /// NNTP server, if enabled.
-    pub nntp: Option<NntpConfig>,
-    /// IMAP4 server, if enabled.
-    #[serde(default)]
-    pub imap: Option<ImapConfig>,
-    /// FTP server (read-only access to message store), if enabled.
-    #[serde(default)]
-    pub ftp: Option<FtpConfig>,
-    #[serde(default)]
-    pub abtp: Option<AbtpService>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AbtpService {
     pub address: Vec<Address>,
@@ -254,7 +202,7 @@ pub struct ServicesConfig {
     pub finger: Option<FingerConfig>,
     /// Mail protocols (SMTP/POP3/NNTP).  Nesting follows ownership:
     /// disabling mail disables its internet protocols.
-    pub mail: Option<MailProtocols>,
+    pub mail: Option<super::MailConfig>,
     /// Chat service.  Presence means enabled.
     pub chat: Option<ChatConfig>,
     pub relay: Option<super::RelayConfig>,
@@ -328,14 +276,9 @@ mod tests {
             ssh: Some(SshConfig { tcp: vec![tcp()], host_key: None }),
             http: Some(HttpConfig { tcp: vec![tcp()], rhp_enabled: true }),
             finger: Some(FingerConfig { tcp: vec![tcp()] }),
-            mail: Some(MailProtocols {
-                address: Vec::new(),
-                smtp: Some(SmtpConfig { tcp: vec![tcp()] }),
-                pop3: None,
-                nntp: None,
-                imap: None,
-                ftp: None,
-                abtp: None,
+            mail: Some(crate::types::config::MailConfig {
+                smtp: Some(crate::types::config::SmtpConfig { tcp: vec![tcp()] }),
+                ..Default::default()
             }),
             chat: Some(ChatConfig { address: Vec::new(), welcome: "Hello".into(), links: vec![] }),
             relay: None,
@@ -353,28 +296,6 @@ mod tests {
         assert_eq!(cfg.mail.as_ref().unwrap().smtp.as_ref().unwrap().tcp.len(), 1);
         assert!(cfg.chat.is_some());
         assert_eq!(cfg.spawn.len(), 1);
-    }
-
-    #[test]
-    fn mail_protocols_nesting() {
-        let cfg = MailProtocols {
-            address: Vec::new(),
-            smtp: Some(SmtpConfig {
-                tcp: vec![TcpBinding { addr: "127.0.0.1:25".parse().unwrap(), tls: None }],
-            }),
-            pop3: Some(Pop3Config {
-                tcp: vec![TcpBinding { addr: "127.0.0.1:110".parse().unwrap(), tls: None }],
-            }),
-            nntp: Some(NntpConfig {
-                tcp: vec![TcpBinding { addr: "127.0.0.1:119".parse().unwrap(), tls: None }],
-            }),
-            imap: None,
-            ftp: None,
-            abtp: None,
-        };
-        assert_eq!(cfg.smtp.as_ref().unwrap().tcp[0].addr.port(), 25);
-        assert_eq!(cfg.pop3.as_ref().unwrap().tcp[0].addr.port(), 110);
-        assert_eq!(cfg.nntp.as_ref().unwrap().tcp[0].addr.port(), 119);
     }
 
     #[test]

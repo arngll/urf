@@ -202,7 +202,7 @@ pub struct RelayConfig {
 }
 
 /// FBB-style filter rule from config.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FbbFilterConfig {
     pub action: char,
@@ -256,7 +256,7 @@ pub struct AbtpPartner {
 }
 
 /// Configuration for a mail forwarding remote.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ForwardRemoteConfig {
     /// Remote station identifier (required for routing).
@@ -677,7 +677,7 @@ impl Default for AprsStationConfig {
 // ---------------------------------------------------------------------------
 
 /// BBS and mail subsystem configuration.
-#[derive(Debug, Clone, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
 #[serde(default)]
 pub struct MailConfig {
@@ -780,6 +780,27 @@ pub struct MailConfig {
     /// AutoFWD (dynamic forwarding path selection).
     #[builder(default)]
     pub autofwd: AutofwdConfig,
+    /// Where the BBS answers callers.
+    #[builder(default)]
+    pub address: Vec<services::Address>,
+    /// The SMTP listener.
+    #[builder(default)]
+    pub smtp: Option<SmtpConfig>,
+    /// The POP3 listener.
+    #[builder(default)]
+    pub pop3: Option<Pop3Config>,
+    /// The NNTP listener.
+    #[builder(default)]
+    pub nntp: Option<NntpConfig>,
+    /// The IMAP listener.
+    #[builder(default)]
+    pub imap: Option<ImapConfig>,
+    /// The FTP listener.
+    #[builder(default)]
+    pub ftp: Option<FtpConfig>,
+    /// Where ABTP forwarding partners are answered.
+    #[builder(default)]
+    pub abtp: Option<services::AbtpService>,
 }
 
 impl Default for MailConfig {
@@ -789,7 +810,7 @@ impl Default for MailConfig {
 }
 
 /// Message rejection and hold filters.
-#[derive(Debug, Clone, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
 #[serde(default)]
 pub struct MailFilterConfig {
@@ -841,7 +862,7 @@ impl Default for MailFilterConfig {
 }
 
 /// Automatic forwarding configuration (HADR algorithm).
-#[derive(Debug, Clone, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
 #[serde(default)]
 pub struct AutofwdConfig {

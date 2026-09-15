@@ -1100,6 +1100,10 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
             Some(d) => Some(config::services::AbtpService { address: parse_address_block(d)? }),
             None => None,
         };
+        let mut mail = match kdl_children(doc, "mail") {
+            Some(d) => Some(parse_mail_config(d)?),
+            None => None,
+        };
         if !address.is_empty()
             || smtp.is_some()
             || pop3.is_some()
@@ -1108,15 +1112,17 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
             || ftp.is_some()
             || abtp.is_some()
         {
-            svc.mail = Some(config::services::MailProtocols {
-                address,
-                smtp,
-                pop3,
-                nntp,
-                imap,
-                ftp,
-                abtp,
-            });
+            let m = mail.get_or_insert_with(MailConfig::default);
+            m.address = address;
+            m.smtp = smtp;
+            m.pop3 = pop3;
+            m.nntp = nntp;
+            m.imap = imap;
+            m.ftp = ftp;
+            m.abtp = abtp;
+        }
+        if mail.is_some() {
+            svc.mail = mail;
             has_services = true;
         }
     }
@@ -1200,11 +1206,6 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     if let Some(d) = kdl_children(doc, "telemetry") {
         b.telemetry(parse_telemetry_config(d)?);
     }
-    if kdl_node(doc, "mail").is_some()
-        && let Some(d) = kdl_children(doc, "mail")
-    {
-        b.mail(Some(parse_mail_config(d)?));
-    }
 
     // MQTT.
     if let Some(d) = kdl_children(doc, "mqtt") {
@@ -1234,7 +1235,7 @@ mod tests {
         let doc: KdlDocument = "".parse().unwrap();
         let cfg = parse_station_config(&doc).unwrap();
         assert!(cfg.station.callsign.is_none());
-        assert!(cfg.mail.is_none());
+        assert!(cfg.mail().is_none());
     }
 
     #[test]
@@ -1484,6 +1485,41 @@ services {
     }
 
     #[test]
+    #[ignore]
+    fn the_bbs_is_one_mail_service_with_its_settings_and_its_listeners() {
+        let cfg = accept(
+            r#"
+station {
+    callsign "N7LEM"
+}
+services {
+    mail {
+        personal_lifetime_days 60
+        forward_remote {
+            id "VK2DOT"
+        }
+        address {
+            ax25 "N7LEM-1"
+        }
+        smtp {
+            tcp "127.0.0.1" 2525
+        }
+    }
+}
+"#,
+        );
+        let mail = cfg.mail().unwrap();
+        assert_eq!(mail.personal_lifetime_days, 60);
+        assert_eq!(mail.forward_remotes[0].id.as_ref().unwrap().to_string(), "VK2DOT");
+        assert_eq!(
+            mail.address,
+            vec![config::services::Address::Ax25(station::Id::parse("N7LEM-1").unwrap())]
+        );
+        assert_eq!(mail.smtp.as_ref().unwrap().tcp[0].addr.port(), 2525);
+        assert_eq!(parse("services { telnet { tcp \"*\" 8010 } }").unwrap().mail(), None);
+    }
+
+    #[test]
     fn the_node_service_answers_where_its_address_block_says() {
         let doc: KdlDocument = r#"
 station {
@@ -1535,9 +1571,9 @@ services {
 "#,
         )
         .unwrap();
-        assert_eq!(cfg.station.callsign.unwrap().to_string(), "N7LEM");
-        assert_eq!(cfg.station.netrom_callsign.unwrap().to_string(), "N7LEM-3");
-        let mail = cfg.mail.unwrap();
+        assert_eq!(cfg.station.callsign.as_ref().unwrap().to_string(), "N7LEM");
+        assert_eq!(cfg.station.netrom_callsign.as_ref().unwrap().to_string(), "N7LEM-3");
+        let mail = cfg.mail().unwrap();
         assert_eq!(mail.sysop_calls.iter().map(|c| c.to_string()).collect::<Vec<_>>(), ["N7LEM"]);
         assert_eq!(mail.forward_remotes[0].id.as_ref().unwrap().to_string(), "VK2DOT");
     }
@@ -1724,7 +1760,7 @@ mail {
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        let mail = cfg.mail.as_ref().expect("mail should be Some");
+        let mail = cfg.mail().expect("mail should be Some");
         assert_eq!(mail.personal_lifetime_days, 60);
         assert_eq!(mail.maint_interval, Some(std::time::Duration::from_secs(12 * 3600)));
         assert!(mail.autofwd.enabled);
@@ -1741,7 +1777,7 @@ mail {
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        let mail = cfg.mail.as_ref().expect("mail should be Some");
+        let mail = cfg.mail().expect("mail should be Some");
         assert_eq!(mail.maint_interval, None);
     }
 
@@ -1755,7 +1791,7 @@ mail {
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        let mail = cfg.mail.as_ref().expect("mail should be Some");
+        let mail = cfg.mail().expect("mail should be Some");
         assert_eq!(mail.maint_interval, Some(std::time::Duration::from_secs(36 * 3600)));
     }
 
@@ -1777,7 +1813,7 @@ mail {
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        let mail = cfg.mail.as_ref().unwrap();
+        let mail = cfg.mail().unwrap();
         assert_eq!(mail.forward_remotes.len(), 1);
         assert_eq!(mail.forward_remotes[0].id.as_ref().unwrap().to_string(), "W1AW");
         assert_eq!(mail.forward_remotes[0].to_calls, vec!["N7LEM", "VK2DOT"]);
@@ -1795,7 +1831,7 @@ mail {
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert_eq!(cfg.mail.unwrap().maint_interval, Some(Duration::from_secs(30)));
+        assert_eq!(cfg.mail().unwrap().maint_interval, Some(Duration::from_secs(30)));
     }
 
     #[test]
@@ -1811,7 +1847,7 @@ mail {
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert_eq!(cfg.mail.unwrap().maint_interval, Some(Duration::from_secs(10)));
+        assert_eq!(cfg.mail().unwrap().maint_interval, Some(Duration::from_secs(10)));
     }
 
     #[test]
@@ -1877,7 +1913,7 @@ mail {
         assert_eq!(sc.telemetry.log_filter, "ubpq=debug,tower=warn");
         assert_eq!(sc.station.sysop_password, "s3cret");
         assert_eq!(sc.storage.sqlite_data_dir, "./data/db");
-        let mail = sc.mail.as_ref().expect("mail should be Some");
+        let mail = sc.mail().expect("mail should be Some");
         assert_eq!(mail.personal_lifetime_days, 60);
         assert!(mail.autofwd.enabled);
         assert_eq!(mail.autofwd.reselect_interval_secs, 7200);
@@ -1928,7 +1964,7 @@ smtp {
         );
         let mail = sc.services.as_ref().unwrap().mail.as_ref().unwrap();
         assert_eq!(mail.smtp.as_ref().unwrap().tcp[0].addr.port(), 2525);
-        assert_eq!(sc.mail.as_ref().unwrap().personal_lifetime_days, 60);
+        assert_eq!(sc.mail().unwrap().personal_lifetime_days, 60);
     }
 
     /// A protocol inside the top-level `mail` section is read whether
@@ -2066,7 +2102,7 @@ mail {
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        let remotes = &cfg.mail.as_ref().unwrap().forward_remotes;
+        let remotes = &cfg.mail().unwrap().forward_remotes;
 
         assert_eq!(
             remotes[0].via,
@@ -2106,7 +2142,7 @@ mail {
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        let remotes = &cfg.mail.as_ref().unwrap().forward_remotes;
+        let remotes = &cfg.mail().unwrap().forward_remotes;
         assert_eq!(
             remotes[0].abtp,
             Some(config::AbtpPartner {
@@ -2249,7 +2285,7 @@ mail {
 "#,
         );
         // The singular spelling wins, as it did before the audit.
-        let ltfrom = &sc.mail.as_ref().unwrap().ltfrom;
+        let ltfrom = &sc.mail().unwrap().ltfrom;
         assert_eq!(ltfrom.len(), 1);
         assert_eq!(ltfrom[0].call, "N7LEM");
     }

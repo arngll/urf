@@ -442,7 +442,7 @@ pub fn cmd_fwdstat(cfg: &station::Config, hadr: &crate::store::hadr::Handle) -> 
         Vec::new()
     });
     destinations.sort_by(|a, b| a.dst.cmp(&b.dst));
-    let enabled = cfg.mail.as_ref().is_some_and(|m| m.autofwd.enabled);
+    let enabled = cfg.mail().is_some_and(|m| m.autofwd.enabled);
     FwdStatData { enabled, destinations }
 }
 

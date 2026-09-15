@@ -60,7 +60,7 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
             }
         }
     }
-    if let Some(mail) = &sc.mail {
+    if let Some(mail) = sc.mail() {
         out.extend(mail.forward_remotes.iter().filter(|p| p.enabled).map(partner));
     }
     if let Some(svc) = &sc.services {

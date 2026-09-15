@@ -28,7 +28,7 @@ use super::*;
 use crate::core::session::{Info, Router};
 use crate::core::transport as engine_seam;
 use crate::protocol::transport::{self, Received};
-use crate::types::config::services::{Address as ServiceAddress, MailProtocols, ServicesConfig};
+use crate::types::config::services::{Address as ServiceAddress, ServicesConfig};
 
 /// What the engine greets a caller with, so a test can tell the
 /// engine's bytes from its own.
@@ -501,7 +501,7 @@ fn destinations() -> Destinations {
     let mut config = station::Config::default();
     config.station.callsign = Some(id("N7LEM"));
     config.services = Some(ServicesConfig {
-        mail: Some(MailProtocols {
+        mail: Some(crate::types::config::MailConfig {
             address: vec![
                 ServiceAddress::Ax25(id("N7LEM-1")),
                 ServiceAddress::Netrom {
@@ -509,12 +509,7 @@ fn destinations() -> Destinations {
                     quality: netrom::routing::Quality::new(200).expect("a quality"),
                 },
             ],
-            smtp: None,
-            pop3: None,
-            nntp: None,
-            imap: None,
-            ftp: None,
-            abtp: None,
+            ..Default::default()
         }),
         ..ServicesConfig::default()
     });

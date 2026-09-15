@@ -1067,6 +1067,26 @@ services {
     }
 
     #[test]
+    #[ignore]
+    fn mail_is_one_service_under_services() {
+        let err = report("mail { personal_lifetime_days 60 }").expect("mail is a service");
+        assert!(
+            err.contains(
+                "unknown key \"mail\" at the top level (services belong under `services`)"
+            ),
+            "{err}"
+        );
+        let err = report("services { smtp { tcp \"*\" 25 } }").expect("a protocol is the BBS's");
+        assert!(err.contains("unknown key \"smtp\" in services"), "{err}");
+        assert_eq!(
+            report(
+                "services { mail { personal_lifetime_days 60; address { ax25 \"N7LEM-1\" }; smtp { tcp \"*\" 25 } } }"
+            ),
+            None
+        );
+    }
+
+    #[test]
     fn upnp_is_a_service() {
         let err = report("upnp { enabled #true }").expect("upnp is a service");
         assert!(err.contains("unknown key \"upnp\""), "{err}");

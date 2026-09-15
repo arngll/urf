@@ -48,7 +48,7 @@ pub fn open_stores(
     }
 
     let profiles = profile::Handle::open(&db_path("profiles_node.db"))?;
-    let wp_enabled = config.mail.as_ref().is_some_and(|m| m.wp_enabled);
+    let wp_enabled = config.mail().is_some_and(|m| m.wp_enabled);
     let wp = wp::Handle::open(&db_path("wp.db"), wp_enabled)?;
     let hadr = hadr::Handle::open(&db_path("hadr.db"))?;
     let mheard = mheard::Handle::open(&db_path("mheard.db"))?;

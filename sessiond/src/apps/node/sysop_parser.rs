@@ -116,7 +116,7 @@ impl CommandParser for SysopParser {
                 Some(vec![Response::Output(text), Response::Prompt])
             }
             Token::FwdStat => {
-                let result = if self.config.mail.is_some() {
+                let result = if self.config.mail().is_some() {
                     Ok(crate::apps::commands::cmd_fwdstat(self.config, &self.hadr))
                 } else {
                     Err(crate::apps::command::error::MailDisabled)

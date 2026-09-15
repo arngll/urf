@@ -155,10 +155,10 @@ async fn main() -> anyhow::Result<()> {
 
     // Forward engine task — spawned before the Maker so its handle is
     // available to SMTP, NNTP, the ISP gateway, and session modes.
-    let fwd_remotes = sc.mail.as_ref().map_or_else(Vec::new, |m| m.forward_remotes.clone());
+    let fwd_remotes = sc.mail().map_or_else(Vec::new, |m| m.forward_remotes.clone());
     let forward_engine = usrv::mail::ForwardEngine::new(fwd_remotes, node_id_str.clone());
     let hk_config = usrv::mail::HousekeepingConfig::from_station_config(sc);
-    let maint_interval = sc.mail.as_ref().and_then(|m| m.maint_interval);
+    let maint_interval = sc.mail().and_then(|m| m.maint_interval);
     let forward_handle = usrv::apps::forward::task::spawn_forward_task(
         forward_engine,
         hk_config.unwrap_or_default(),
@@ -504,7 +504,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // Mail maintenance timer.
-    tokio::spawn(mail_timer::run_mail_timer(sc.mail.is_some(), wp.clone(), cancel.child_token()));
+    tokio::spawn(mail_timer::run_mail_timer(sc.mail().is_some(), wp.clone(), cancel.child_token()));
 
     match &sc.tnc {
         Some(engine) => log::info!("noded up: {my_id} ({my_alias}) — engine at {}", engine.address),

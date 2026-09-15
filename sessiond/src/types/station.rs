@@ -528,9 +528,6 @@ pub struct Config {
     /// Storage paths.
     #[builder(default)]
     pub storage: StorageConfig,
-    /// Mail/BBS subsystem (`None` = BBS disabled).
-    #[builder(default)]
-    pub mail: Option<MailConfig>,
     /// MQTT integration.
     #[builder(default)]
     pub mqtt: Option<MqttConfig>,
@@ -544,6 +541,11 @@ pub struct Config {
 }
 
 impl Config {
+    /// The BBS, when the station runs one.
+    pub fn mail(&self) -> Option<&MailConfig> {
+        self.services.as_ref()?.mail.as_ref()
+    }
+
     /// The APRS service, when the station runs one.
     pub fn aprs(&self) -> Option<&config::AprsStationConfig> {
         self.services.as_ref()?.aprs.as_ref()
@@ -581,7 +583,7 @@ mod config_tests {
         assert!(sc.station.sysop_password.is_empty(), "default sysop_password should be empty");
         assert_eq!(sc.storage.sqlite_data_dir, "./data");
         assert!(sc.aprs().is_none());
-        assert!(sc.mail.is_none());
+        assert!(sc.mail().is_none());
     }
 
     #[test]

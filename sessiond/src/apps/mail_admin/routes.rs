@@ -656,7 +656,7 @@ async fn handle_wp_detail(
 async fn handle_housekeeping(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
     let bbs_id = bbs_id(&state);
     let cfg = state.station.config;
-    let html = match cfg.mail.as_ref() {
+    let html = match cfg.mail() {
         Some(m) => {
             let view = pages::HkConfig {
                 personal_read: m.personal_lifetime_days as u64,
@@ -716,7 +716,7 @@ async fn handle_housekeeping_save(
 /// Reads/writes `WelcomeMsg.txt` in the mail data directory.
 async fn handle_welcome(_auth: SysopAuth, State(state): State<HttpState>) -> Response {
     let bbs_id = bbs_id(&state);
-    let data_dir = state.station.config.mail.as_ref().map(|m| m.data_dir.as_str()).unwrap_or("");
+    let data_dir = state.station.config.mail().map(|m| m.data_dir.as_str()).unwrap_or("");
     let welcome_path = std::path::Path::new(data_dir).join("WelcomeMsg.txt");
     let welcome = tokio::fs::read_to_string(&welcome_path).await.unwrap_or_default();
     pages::page_welcome(&bbs_id, &welcome).into_response()
@@ -732,8 +732,7 @@ async fn handle_welcome_save(
     State(state): State<HttpState>,
     axum::Form(form): axum::Form<WelcomeSaveForm>,
 ) -> Response {
-    let data_dir =
-        state.station.config.mail.as_ref().map(|m| m.data_dir.clone()).unwrap_or_default();
+    let data_dir = state.station.config.mail().map(|m| m.data_dir.clone()).unwrap_or_default();
     let welcome_path = std::path::Path::new(&data_dir).join("WelcomeMsg.txt");
     if let Err(e) = tokio::fs::write(&welcome_path, form.welcome.as_bytes()).await {
         log::error!("Failed to write welcome message to {}: {e}", welcome_path.display());

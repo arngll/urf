@@ -60,7 +60,7 @@ fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyho
             foreign.push("chat");
         }
         if svc.mail.is_some() {
-            foreign.push("mail services");
+            foreign.push("mail");
         }
         if !svc.spawn.is_empty() {
             foreign.push("spawn services");
@@ -68,9 +68,6 @@ fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyho
         if svc.relay.is_some() {
             foreign.push("relay");
         }
-    }
-    if sc.mail.is_some() {
-        foreign.push("mail");
     }
     if sc.mqtt.is_some() {
         foreign.push("mqtt");
