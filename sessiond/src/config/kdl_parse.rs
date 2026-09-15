@@ -1536,6 +1536,108 @@ identity {
         assert_eq!(mail.forward_remotes[0].id.as_ref().unwrap().to_string(), "VK2DOT");
     }
 
+    fn value_error(kdl: &str) -> String {
+        match parse(kdl) {
+            Err(crate::config::ConfigError::InvalidValue { key, value, reason }) => {
+                format!("{key} = {value:?}: {reason}")
+            }
+            Err(crate::config::ConfigError::Missing(what)) => format!("missing {what}"),
+            Err(other) => panic!("not a value error: {other}"),
+            Ok(_) => panic!("accepted: {kdl}"),
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn a_value_of_the_wrong_type_is_an_error_not_a_default() {
+        assert_eq!(
+            value_error("identity { node_alias 5 }"),
+            "node_alias = \"5\": expected a string"
+        );
+        assert_eq!(
+            value_error("beacons { full_ctext \"yes\" }"),
+            "full_ctext = \"yes\": expected #true or #false"
+        );
+        assert_eq!(
+            value_error("mail { max_tx_size \"lots\" }"),
+            "max_tx_size = \"lots\": expected an integer"
+        );
+        assert_eq!(value_error("aprs { lat \"north\" }"), "lat = \"north\": expected a number");
+        assert_eq!(
+            value_error("mail { sysop_calls { - 42 } }"),
+            "sysop_calls = \"42\": expected a string"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn a_value_out_of_range_is_an_error() {
+        assert_eq!(
+            value_error("services { telnet { port 70000 } }"),
+            "port = \"70000\": expected an integer from 0 to 65535"
+        );
+        assert_eq!(
+            value_error("tnc_emu_port { streams 300 }"),
+            "streams = \"300\": expected an integer from 0 to 255"
+        );
+        assert_eq!(
+            value_error("mail { forward_remote { id \"VK2DOT\"\n ax25 port=200 } }"),
+            "ax25 port = \"200\": expected a port number from 1 to 128"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn a_value_that_does_not_parse_is_an_error() {
+        assert_eq!(
+            value_error("identity { node_id \"not a call\" }"),
+            "node_id = \"not a call\": not a callsign: invalid character ' '"
+        );
+        assert_eq!(
+            value_error("mail { maint_interval \"soon\" }"),
+            "maint_interval = \"soon\": not a duration such as \"24h\" or \"90m\""
+        );
+        assert_eq!(
+            value_error("services { telnet { tcp \"not a host\" 8010 } }"),
+            "tcp = \"not a host\": expected an IP address or *"
+        );
+        assert_eq!(
+            value_error("services { telnet { tcp \"127.0.0.1\" 70000 } }"),
+            "tcp = \"70000\": expected an integer from 0 to 65535"
+        );
+        assert_eq!(
+            value_error("mail { filters { fbb_filter { action \"\" } } }"),
+            "action = \"\": expected a single character"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn a_link_names_its_remote_and_a_command_its_program() {
+        assert_eq!(
+            value_error("services { chat { link { alias \"X\" } } }"),
+            "missing services > chat > link > remote"
+        );
+        assert_eq!(
+            value_error("services { spawn \"WX\" { command 7 } }"),
+            "command = \"7\": expected a string"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn a_bad_binding_is_an_error_and_a_good_one_a_listener() {
+        assert_eq!(
+            value_error("services { telnet { tcp \"::1\" 8010 { tls { cert 5; key \"k\" } } } }"),
+            "cert = \"5\": expected a string"
+        );
+        let cfg = parse("services { telnet { tcp \"::1\" 8010 } }").unwrap();
+        assert_eq!(
+            cfg.services.unwrap().telnet.unwrap().tcp[0].addr,
+            "[::1]:8010".parse().unwrap()
+        );
+    }
+
     #[test]
     fn the_relay_binds_where_it_is_told() {
         let cfg = parse(
