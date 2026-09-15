@@ -167,7 +167,7 @@ station {{
     callsign "N7LEM"
 }}
 tnc {{
-    address "http://127.0.0.1:{engine_port}"
+    address url "http://127.0.0.1:{engine_port}"
 }}
 "#
         ),
@@ -204,7 +204,7 @@ station {
 }
 services {
     telnet {
-        tcp "127.0.0.1" 0
+        address tcp "127.0.0.1" 0
     }
 }
 "#,

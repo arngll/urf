@@ -65,7 +65,7 @@ services {
     // via getaddrinfo.
 
     telnet {
-        tcp "*" 8010
+        address tcp "*" 8010
     }
 
     ssh {
@@ -73,8 +73,8 @@ services {
     }
 
     http {
-        tcp "*" 8080
-        tcp "*" 8443 {
+        address tcp "*" 8080
+        address tcp "*" 8443 {
             tls { cert "/path/to/cert.pem"; key "/path/to/key.pem" }
         }
         rhp true
@@ -89,7 +89,7 @@ services {
     // network is not trusted.  Only here: there is no top-level
     // relay block.
     relay {
-        tcp "localhost" 8772
+        address tcp "localhost" 8772
         fallback_to_relay false
     }
 
@@ -124,26 +124,20 @@ services {
 
     agw {
         sessions 10
-        address {
-            tcp "localhost" 8000
-            ax25 "N7LEM-7"
-        }
+        address address tcp "localhost" 8000
+        address ax25 "N7LEM-7"
     }
 
     spawn "TIP" {
         command "/usr/local/bin/tip" "--raw"
-        address {
-            ax25 "N7LEM-3"
-            tcp "localhost" 8023
-        }
+        address ax25 "N7LEM-3"
+        address address tcp "localhost" 8023
     }
 
     spawn "WLNK" {
         command "/usr/local/bin/pat" "http"
-        address {
-            ax25 "N7LEM-10"
-            netrom "WLNK" quality=200
-        }
+        address ax25 "N7LEM-10"
+        address netrom "WLNK" quality=200
     }
 }
 ```
@@ -167,17 +161,21 @@ services {
     `address: Vec<Address>` — which includes `tcp`, `ax25`, and
     `netrom` entries.  A spawn service reachable via both radio
     and TCP is a legitimate configuration.
-  - **Built-in services** (mail, chat) have `address` blocks too.
+  - **Built-in services** (mail, chat) have `address` lines too.
     An earlier draft gave them none, routing them "by station
     identity" instead; that left the BBS and chat callsigns and
     aliases sitting in `identity` where nothing read them.  A
     service declares where it answers, whoever implements it.
 
-- **Protocol names are KDL node names.**  `tcp`, `ax25`, `netrom`
-  are the node names everywhere — whether as direct children of an
-  Internet service or inside an `address` block.  This is uniform
-  and extensible: when UDP services arrive (AXUDP is already a
-  port-level transport), `udp` follows the same pattern.
+- **An address names its kind first.**  `address tcp "host" port`,
+  `address ax25 "N7LEM-1"`, `address netrom "LEMBBS" quality=200`,
+  `address unix "/path"`, `address url "http://host:port"` — the
+  same spelling everywhere, whether a listener binding, a service's
+  radio address or the tnc's endpoint.  A bare value was ambiguous
+  (a URL and a socket path were both "a string"); the kind says
+  what the value is and what follows it.  When UDP services arrive
+  (AXUDP is already a port-level transport), `address udp` follows
+  the same pattern.
 
   - `tcp <host> <port>` — host is a name, address, or `"*"` for
     any interface.  Port is a number or `/etc/services` name.
@@ -383,4 +381,4 @@ station refuses to start.
 - **ubpq-49s** (internet services): FTP, SFTP, IMAP4 would be
   additional children of `mail`, same as SMTP/POP3/NNTP.
 - **ubpq-paf.44** (per-subsystem callsign): Subsumed by the
-  `address` block — each service declares its own callsign.
+  `address` lines — each service declares its own callsign.

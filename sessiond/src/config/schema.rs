@@ -42,7 +42,7 @@ pub enum Type {
     /// present: the serde spelling of a setting — `maint_interval "24h"`
     /// written as `maint_interval { secs 86400 }`.
     ValueOrBlock(&'static Section),
-    /// The same, repeating: `tcp "127.0.0.1" 9000 { tls { … } }`
+    /// The same, repeating: `address tcp "127.0.0.1" 9000 { tls { … } }`
     /// `tcp "::1" 9000`.
     ValuesOrBlocks(&'static Section),
     /// A block, which may appear once: `station { … }`.
@@ -53,6 +53,19 @@ pub enum Type {
     ValueItems,
     /// Dash items with blocks: `ltfrom { - { call "N7LEM"; days 30 } }`.
     BlockItems(&'static Section),
+    Addresses(&'static [Kind]),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Kind {
+    pub name: &'static str,
+    pub values: usize,
+    pub properties: &'static [&'static str],
+    pub block: Option<&'static Section>,
+}
+
+const fn kind(name: &'static str, values: usize) -> Kind {
+    Kind { name, values, properties: &[], block: None }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -82,6 +95,7 @@ pub const fn key(name: &'static str, ty: Type) -> Key {
         Type::Block(_) | Type::Blocks(_) | Type::ValueItems | Type::BlockItems(_) => {
             Positional::Exactly(0)
         }
+        Type::Addresses(_) => Positional::AtLeast(1),
     };
     Key { name, ty, args: Args { positional, properties: &[] } }
 }
@@ -122,41 +136,40 @@ static DURATION: Section =
 static TLS_INLINE: Section =
     Section { name: "tls", keys: &[key("cert", Type::Value), key("key", Type::Value)] };
 
-/// One `tcp "host" port` binding, which may have a TLS pair.
-static TCP_BINDING: Section =
-    Section { name: "tcp", keys: &[key("tls", Type::Block(&TLS_INLINE))] };
+static TCP_BLOCK: Section =
+    Section { name: "address", keys: &[key("tls", Type::Block(&TLS_INLINE))] };
 
-/// The keys every listening service accepts.  A `tcp` binding
-/// takes its host and port as arguments; its block is optional.
-const BINDING_KEYS: [Key; 2] =
-    [key("port", Type::Value), with("tcp", Type::ValuesOrBlocks(&TCP_BINDING), values(2))];
+static LISTENER_ADDRESS: [Kind; 1] =
+    [Kind { name: "tcp", values: 2, properties: &[], block: Some(&TCP_BLOCK) }];
+
+static RADIO_ADDRESS: [Kind; 3] = [
+    kind("ax25", 1),
+    Kind { name: "netrom", values: 1, properties: &["quality"], block: None },
+    Kind { name: "tcp", values: 2, properties: &[], block: Some(&TCP_BLOCK) },
+];
+
+static TNC_ADDRESS: [Kind; 2] = [kind("url", 1), kind("unix", 1)];
+
+/// The keys every listening service accepts.
+const BINDING_KEYS: [Key; 1] = [key("address", Type::Addresses(&LISTENER_ADDRESS))];
 
 /// A service that only listens (SMTP, POP3, NNTP, IMAP, finger, telnet).
 static LISTENER: Section = Section { name: "service", keys: &BINDING_KEYS };
 
 static SSH: Section = Section {
     name: "ssh",
-    keys: &[
-        key("port", Type::Value),
-        with("tcp", Type::ValuesOrBlocks(&TCP_BINDING), values(2)),
-        key("host_key", Type::Value),
-    ],
+    keys: &[key("address", Type::Addresses(&LISTENER_ADDRESS)), key("host_key", Type::Value)],
 };
 
 static HTTP: Section = Section {
     name: "http",
-    keys: &[
-        key("port", Type::Value),
-        with("tcp", Type::ValuesOrBlocks(&TCP_BINDING), values(2)),
-        key("rhp_enabled", Type::Value),
-    ],
+    keys: &[key("address", Type::Addresses(&LISTENER_ADDRESS)), key("rhp_enabled", Type::Value)],
 };
 
 static FTP: Section = Section {
     name: "ftp",
     keys: &[
-        key("port", Type::Value),
-        with("tcp", Type::ValuesOrBlocks(&TCP_BINDING), values(2)),
+        key("address", Type::Addresses(&LISTENER_ADDRESS)),
         with("passive_ports", Type::Value, values(2)),
     ],
 };
@@ -178,7 +191,8 @@ static STATION_STANZA: Section = Section {
     ],
 };
 
-static TNC: Section = Section { name: "tnc", keys: &[key("address", Type::Value)] };
+static TNC: Section =
+    Section { name: "tnc", keys: &[key("address", Type::Addresses(&TNC_ADDRESS))] };
 
 static TELEMETRY: Section = Section {
     name: "telemetry",
@@ -233,8 +247,7 @@ static ISP: Section = Section {
 static RELAY: Section = Section {
     name: "relay",
     keys: &[
-        with("tcp", Type::ValuesOrBlocks(&TCP_BINDING), values(2)),
-        key("port", Type::Value),
+        key("address", Type::Addresses(&LISTENER_ADDRESS)),
         key("fallback_to_relay", Type::Value),
     ],
 };
@@ -370,7 +383,8 @@ static FORWARD_REMOTE: Section = Section {
 
 /// `services { mail { … } }` — where the BBS answers, and its
 /// protocol services.
-static ABTP: Section = Section { name: "abtp", keys: &[key("address", Type::Block(&ADDRESS))] };
+static ABTP: Section =
+    Section { name: "abtp", keys: &[key("address", Type::Addresses(&RADIO_ADDRESS))] };
 
 /// `services { mail { … } }` — the BBS: its settings, its forwarding
 /// partners, where it answers, and its listeners.
@@ -413,7 +427,7 @@ static SERVICES_MAIL: Section = Section {
         key("forward_remote", Type::Blocks(&FORWARD_REMOTE)),
         key("filters", Type::Block(&MAIL_FILTERS)),
         key("autofwd", Type::Block(&AUTOFWD)),
-        key("address", Type::Block(&ADDRESS)),
+        key("address", Type::Addresses(&RADIO_ADDRESS)),
         key("smtp", Type::Block(&LISTENER)),
         key("pop3", Type::Block(&LISTENER)),
         key("nntp", Type::Block(&LISTENER)),
@@ -427,28 +441,16 @@ static CHAT_LINK: Section =
     Section { name: "link", keys: &[key("remote", Type::Value), key("alias", Type::Value)] };
 
 /// `services { node { … } }` — where the node's command interface answers.
-static NODE: Section = Section { name: "node", keys: &[key("address", Type::Block(&ADDRESS))] };
+static NODE: Section =
+    Section { name: "node", keys: &[key("address", Type::Addresses(&RADIO_ADDRESS))] };
 
 static CHAT: Section = Section {
     name: "chat",
     keys: &[
-        key("address", Type::Block(&ADDRESS)),
+        key("address", Type::Addresses(&RADIO_ADDRESS)),
         key("welcome", Type::Value),
         key("link", Type::Blocks(&CHAT_LINK)),
         key("chat_link", Type::Blocks(&CHAT_LINK)),
-    ],
-};
-
-static ADDRESS: Section = Section {
-    name: "address",
-    keys: &[
-        with("tcp", Type::ValuesOrBlocks(&TCP_BINDING), values(2)),
-        key("ax25", Type::Values),
-        with(
-            "netrom",
-            Type::Values,
-            Args { positional: Positional::Exactly(1), properties: &["quality"] },
-        ),
     ],
 };
 
@@ -456,7 +458,7 @@ static SPAWN: Section = Section {
     name: "spawn",
     keys: &[
         with("command", Type::Value, Args { positional: Positional::AtLeast(1), properties: &[] }),
-        key("address", Type::Block(&ADDRESS)),
+        key("address", Type::Addresses(&RADIO_ADDRESS)),
     ],
 };
 
@@ -518,6 +520,7 @@ pub fn inventory() -> Vec<String> {
             | Type::Block(s)
             | Type::Blocks(s)
             | Type::BlockItems(s) => Some(s),
+            Type::Addresses(kinds) => kinds.iter().find_map(|k| k.block),
             Type::Value | Type::Values | Type::ValueItems => None,
         }
     }
@@ -591,9 +594,14 @@ fn walk(
         };
         let (declared, ty) = (key.name, key.ty);
         let block_instead = matches!(ty, Type::ValueOrBlock(_)) && node.children().is_some();
-        audit_entries(line, node, name, &place, &key.args, block_instead, errors);
+        if !matches!(ty, Type::Addresses(_)) {
+            audit_entries(line, node, name, &place, &key.args, block_instead, errors);
+        }
 
-        let once = !matches!(ty, Type::Values | Type::ValuesOrBlocks(_) | Type::Blocks(_));
+        let once = !matches!(
+            ty,
+            Type::Values | Type::ValuesOrBlocks(_) | Type::Blocks(_) | Type::Addresses(_)
+        );
         if once {
             if seen.contains(&name) {
                 let what = match ty {
@@ -607,6 +615,9 @@ fn walk(
         }
 
         match ty {
+            Type::Addresses(kinds) => {
+                audit_address(source, node, line, &place, path, kinds, errors)
+            }
             Type::Value | Type::Values => {
                 if node.children().is_some() {
                     errors.push(format!(
@@ -744,6 +755,75 @@ fn audit_entries(
     }
 }
 
+fn audit_address(
+    source: &str,
+    node: &KdlNode,
+    line: usize,
+    place: &str,
+    path: &mut Vec<&'static str>,
+    kinds: &'static [Kind],
+    errors: &mut Vec<String>,
+) {
+    let names: Vec<&str> = kinds.iter().map(|k| k.name).collect();
+    let listed = match names.as_slice() {
+        [one] => one.to_string(),
+        [head @ .., last] => format!("{} or {last}", head.join(", ")),
+        [] => String::new(),
+    };
+    let Some(first) = node.entries().iter().find(|e| e.name().is_none()) else {
+        errors.push(format!("line {line}: \"address\" {place} takes a kind: {listed}"));
+        return;
+    };
+    let Some(kind_name) = first.value().as_string() else {
+        errors.push(format!("line {line}: \"address\" {place} takes a kind: {listed}"));
+        return;
+    };
+    let Some(kind) = kinds.iter().find(|k| k.name == kind_name) else {
+        let whose = path.last().copied().unwrap_or("the");
+        let hint = match nearest(kind_name, &names) {
+            Some(near) => format!(" (did you mean \"{near}\"?)"),
+            None => format!("; a {whose} address is {listed}"),
+        };
+        errors.push(format!("line {line}: unknown address kind \"{kind_name}\" {place}{hint}"));
+        return;
+    };
+    let what = format!("\"address {}\"", kind.name);
+    let positional = node.entries().iter().filter(|e| e.name().is_none()).count() - 1;
+    if positional != kind.values {
+        let takes = match kind.values {
+            1 => "1 value".to_string(),
+            n => format!("{n} values"),
+        };
+        errors.push(format!("line {line}: {what} {place} takes {takes}, got {positional}"));
+    }
+    for entry in node.entries() {
+        let Some(property) = entry.name() else { continue };
+        let property = property.value();
+        if kind.properties.contains(&property) {
+            continue;
+        }
+        if kind.properties.is_empty() {
+            errors.push(format!(
+                "line {line}: {what} {place} takes no properties, got \"{property}\""
+            ));
+        } else {
+            let hint = nearest(property, kind.properties)
+                .map(|near| format!(" (did you mean \"{near}\"?)"))
+                .unwrap_or_default();
+            errors.push(format!(
+                "line {line}: unknown property \"{property}\" on {what} {place}{hint}"
+            ));
+        }
+    }
+    match (node.children(), kind.block) {
+        (Some(children), Some(block)) => descend(source, children, block, "address", path, errors),
+        (Some(_), None) => {
+            errors.push(format!("line {line}: {what} {place} takes a value, not a block"));
+        }
+        (None, _) => {}
+    }
+}
+
 /// The message for a key no section accepts.
 fn unknown_key(line: usize, name: &str, place: &str, section: &'static Section) -> String {
     let hint = match nearest_key(name, section) {
@@ -827,11 +907,10 @@ mod tests {
         assert_eq!(
             listener("services.telnet"),
             [
-                "services.telnet.port",
-                "services.telnet.tcp",
-                "services.telnet.tcp.tls",
-                "services.telnet.tcp.tls.cert",
-                "services.telnet.tcp.tls.key",
+                "services.telnet.address",
+                "services.telnet.address.tls",
+                "services.telnet.address.tls.cert",
+                "services.telnet.address.tls.key",
             ]
         );
         assert_eq!(listener("services.finger"), Vec::<String>::new());
@@ -873,16 +952,14 @@ mod tests {
                 r#"
 services {
     telnet {
-        tcp "127.0.0.1" 8010
-        tcp "::1" 8010
+        address tcp "127.0.0.1" 8010
+        address tcp "::1" 8010
     }
     mail {
-        address {
-            ax25 "N7LEM-1"
-            ax25 "N7LEM-2"
-            netrom "LEMBBS" quality=200
-            netrom "LEMBB2" quality=100
-        }
+        address ax25 "N7LEM-1"
+        address ax25 "N7LEM-2"
+        address netrom "LEMBBS" quality=200
+        address netrom "LEMBB2" quality=100
         forward_remote { id "A" }
         forward_remote { id "B" }
     }
@@ -897,11 +974,11 @@ services {
 
     #[test]
     fn a_misspelled_property_is_reported_with_the_intended_one() {
-        let err = report("services { mail { address { netrom \"HUB\" qualiti=200 } } }")
+        let err = report("services { mail { address netrom \"HUB\" qualiti=200 } }")
             .expect("bad property");
         assert_eq!(
             err.lines().last().unwrap().trim(),
-            "line 1: unknown property \"qualiti\" on \"netrom\" in services > mail > address \
+            "line 1: unknown property \"qualiti\" on \"address netrom\" in services > mail \
              (did you mean \"quality\"?)"
         );
         let err = report("station { callsign \"A\" alias=\"x\" }").expect("bad property");
@@ -918,10 +995,11 @@ services {
             err.lines().last().unwrap().trim(),
             "line 1: \"callsign\" in station takes 1 value, got 2"
         );
-        let err = report("services { telnet { tcp \"127.0.0.1\" } }").expect("short binding");
+        let err =
+            report("services { telnet { address tcp \"127.0.0.1\" } }").expect("short binding");
         assert_eq!(
             err.lines().last().unwrap().trim(),
-            "line 1: \"tcp\" in services > telnet takes 2 values, got 1"
+            "line 1: \"address tcp\" in services > telnet takes 2 values, got 1"
         );
         let err = report("services { mail { forward_remote { id \"A\"\n abtp \"x\" } } }")
             .expect("positional");
@@ -945,8 +1023,9 @@ services {
             err.lines().last().unwrap().trim(),
             "line 1: item in services > mail > sysop_calls takes 1 value, got 2"
         );
-        let err = report("services { mail { ftp { port 21\n passive_ports 50000 } } }")
-            .expect("one port");
+        let err =
+            report("services { mail { ftp { address tcp \"*\" 21\n passive_ports 50000 } } }")
+                .expect("one port");
         assert_eq!(
             err.lines().last().unwrap().trim(),
             "line 2: \"passive_ports\" in services > mail > ftp takes 2 values, got 1"
@@ -969,11 +1048,12 @@ services {
             ax25 port=1 via="A,B"
             abtp password="s3cret" call="VK2DOT-3"
         }
-        address { ax25 "N7LEM-1"; netrom "LEMBBS" quality=200 }
-        ftp { tcp "*" 21; passive_ports 50000 50100 }
+        address ax25 "N7LEM-1"
+        address netrom "LEMBBS" quality=200
+        ftp { address tcp "*" 21; passive_ports 50000 50100 }
     }
-    telnet { tcp "127.0.0.1" 8010 }
-    http { tcp "*" 8443 { tls { cert "c.pem"; key "k.pem" } } }
+    telnet { address tcp "127.0.0.1" 8010 }
+    http { address tcp "*" 8443 { tls { cert "c.pem"; key "k.pem" } } }
     spawn "WX" { command "/usr/local/bin/wx" "--raw" }
 }
 "#
@@ -1043,18 +1123,18 @@ services {
             ),
             "{err}"
         );
-        let err = report("services { smtp { tcp \"*\" 25 } }").expect("a protocol is the BBS's");
+        let err =
+            report("services { smtp { address tcp \"*\" 25 } }").expect("a protocol is the BBS's");
         assert!(err.contains("unknown key \"smtp\" in services"), "{err}");
         assert_eq!(
             report(
-                "services { mail { personal_lifetime_days 60; address { ax25 \"N7LEM-1\" }; smtp { tcp \"*\" 25 } } }"
+                "services { mail { personal_lifetime_days 60; address ax25 \"N7LEM-1\"; smtp { address tcp \"*\" 25 } } }"
             ),
             None
         );
     }
 
     #[test]
-    #[ignore]
     fn an_address_names_its_kind() {
         assert_eq!(
             report(
@@ -1239,7 +1319,7 @@ telemetryy {
         let err =
             report("engine { address \"http://127.0.0.1:9100\" }").expect("engine is not a key");
         assert!(err.contains("unknown key \"engine\""), "{err}");
-        assert_eq!(report("tnc { address \"http://127.0.0.1:9100\" }"), None);
+        assert_eq!(report("tnc { address url \"http://127.0.0.1:9100\" }"), None);
     }
 
     #[test]
@@ -1361,7 +1441,7 @@ chat {
         let err = report(
             r#"services {
     telnet {
-        tcp "127.0.0.1" 9000 {
+        address tcp "127.0.0.1" 9000 {
             tls {
                 certt "/c"
             }
@@ -1372,7 +1452,7 @@ chat {
         )
         .expect("junk in tls");
         assert!(
-            err.contains(r#"unknown key "certt" in services > telnet > tcp > tls"#),
+            err.contains(r#"unknown key "certt" in services > telnet > address > tls"#),
             "got: {err}"
         );
     }

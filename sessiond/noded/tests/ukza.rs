@@ -155,10 +155,8 @@ fn noded_config(data_dir: &Path, engine: &str, telnet_port: u16) -> String {
         r#"
 chat {
     welcome "Welcome to chat!"
-    address {
-        ax25 "N7LEM-2"
-        netrom "LEMCHT" quality=255
-    }
+    address ax25 "N7LEM-2"
+    address netrom "LEMCHT" quality=255
 }
 "#,
     )
@@ -187,7 +185,7 @@ tnc {{
 }}
 services {{
     telnet {{
-        tcp "127.0.0.1" {telnet_port}
+        address tcp "127.0.0.1" {telnet_port}
     }}
 {mail}{blocks}
 }}
@@ -549,7 +547,7 @@ node {{
 }}
 
 sessions {{
-    tcp "127.0.0.1" {b_port}
+    address tcp "127.0.0.1" {b_port}
 }}
 
 modem "tw" {{
@@ -817,9 +815,7 @@ fn a_message_posted_on_one_noded_reaches_another_over_abtp() {
         b,
         r#"
         abtp {
-            address {
-                ax25 "VK2DOT-3"
-            }
+            address ax25 "VK2DOT-3"
         }
         forward_remote {
             id "N7LEM"

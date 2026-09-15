@@ -17,7 +17,7 @@ station {
     callsign "N7LEM"
 }
 tnc {
-    address "http://127.0.0.1:9100"
+    address url "http://127.0.0.1:9100"
 }
 telemetry {
     log_filter "info"
@@ -41,7 +41,7 @@ station {
     }
 }
 tnc {
-    address "http://127.0.0.1:9100"
+    address url "http://127.0.0.1:9100"
 }
 services {
     aprs {
@@ -51,23 +51,19 @@ services {
         lon -122.3
     }
     node {
-        address {
-            netrom "LEM" quality=200
-        }
+        address netrom "LEM" quality=200
     }
-    telnet { tcp "127.0.0.1" 8010 }
-    ssh { tcp "*" 8022 }
-    http { tcp "*" 8080 }
-    finger { tcp "127.0.0.1" 79 }
+    telnet { address tcp "127.0.0.1" 8010 }
+    ssh { address tcp "*" 8022 }
+    http { address tcp "*" 8080 }
+    finger { address tcp "127.0.0.1" 79 }
     mail {
-        address {
-            ax25 "N7LEM-1"
-            netrom "LEMBBS" quality=200
-        }
-        smtp { tcp "127.0.0.1" 2525 }
-        pop3 { tcp "127.0.0.1" 1110 }
-        ftp { tcp "127.0.0.1" 2121; passive_ports 50000 50100 }
-        abtp { address { ax25 "N7LEM-3" } }
+        address ax25 "N7LEM-1"
+        address netrom "LEMBBS" quality=200
+        smtp { address tcp "127.0.0.1" 2525 }
+        pop3 { address tcp "127.0.0.1" 1110 }
+        ftp { address tcp "127.0.0.1" 2121; passive_ports 50000 50100 }
+        abtp { address ax25 "N7LEM-3" }
         data_dir "/var/lib/noded/mail"
         sysop_calls { - "N7LEM" }
         forward_remote {
@@ -82,16 +78,14 @@ services {
         }
     }
     chat {
-        address {
-            ax25 "N7LEM-2"
-            netrom "LEMCHT" quality=255
-        }
+        address ax25 "N7LEM-2"
+        address netrom "LEMCHT" quality=255
         welcome "Welcome to LEM chat"
     }
-    relay { tcp "127.0.0.1" 8772 }
+    relay { address tcp "127.0.0.1" 8772 }
     spawn "WX" {
         command "/usr/local/bin/wx" "--raw"
-        address { ax25 "N7LEM-4" }
+        address ax25 "N7LEM-4"
     }
 }
 ```
@@ -100,8 +94,13 @@ services {
 
 Every key is listed under the section it belongs to, as
 `section.key`.  A section that several places share — the listener
-keys, an `address` block, a `duration` — is described once, under
+keys, the address kinds, a `duration` — is described once, under
 the path it is first reached on, and the other places name it.
+
+An `address` names its kind first: `address tcp "127.0.0.1" 8010`,
+`address ax25 "N7LEM-1"`, `address netrom "LEMBBS" quality=200`,
+`address unix "/run/ukza/sessions.sock"`, `address url
+"http://host:port"`.  Which kinds a section takes is listed with it.
 
 Value types: a *string* is quoted; a *callsign* is a string such as
 `"N7LEM-1"`; a *bool* is `#true` or `#false`; an *integer* has the
@@ -147,7 +146,7 @@ to the station what a TNC was; absent, it runs unattached.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `tnc.address` | string | required | ukza's session interface: `"unix:/path"` for a socket on this host, `"http://host:port"` for one elsewhere. |
+| `tnc.address` | `unix "/path"` or `url "http://host:port"` | required | ukza's session interface: a socket on this host, or an endpoint elsewhere. |
 
 ## `telemetry` (both)
 
@@ -197,7 +196,7 @@ block adds addresses of its own.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.node.address` | block | none | Where the node also answers, and the NET/ROM aliases it is advertised under; the address keys below. An alias here is the node's alias, reaching the callsign NET/ROM circuits are addressed to. |
+| `services.node.address` | an address kind, repeats | none | Where the node also answers, and the NET/ROM aliases it is advertised under; the address kinds below. An alias here is the node's alias, reaching the callsign NET/ROM circuits are addressed to. |
 
 ### The listener keys, `services.telnet`
 
@@ -205,48 +204,46 @@ Every listening service takes these.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.telnet.tcp` | host and port, repeats | none | `tcp "127.0.0.1" 8010`: bind this address; `"*"` is every interface. |
-| `services.telnet.tcp.tls` | block | none | Serve TLS on this binding. |
-| `services.telnet.tcp.tls.cert` | path | required | The certificate. |
-| `services.telnet.tcp.tls.key` | path | required | Its private key. |
-| `services.telnet.port` | integer 0–65535 | none | The legacy spelling: one binding on every interface. |
+| `services.telnet.address` | `tcp "host" port`, repeats | none | Bind this address; `"*"` is every interface. |
+| `services.telnet.address.tls` | block | none | Serve TLS on this binding. |
+| `services.telnet.address.tls.cert` | path | required | The certificate. |
+| `services.telnet.address.tls.key` | path | required | Its private key. |
 
 ### `services.ssh`
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.ssh.tcp` | host and port, repeats | none | As `services.telnet.tcp`. |
-| `services.ssh.port` | integer | none | As `services.telnet.port`. |
+| `services.ssh.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
 | `services.ssh.host_key` | path | `ssh_host_key` under `storage.sqlite_data_dir` | The host key; generated when the file does not exist. |
 
 ### `services.http`
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.http.tcp` | host and port, repeats | none | As `services.telnet.tcp`. |
-| `services.http.port` | integer | none | As `services.telnet.port`. |
+| `services.http.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
 | `services.http.rhp_enabled` | bool | `#true` | Serve the RHP node map. |
 
 ### `services.chat`
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.chat.address` | block | none | Where chat answers; the address keys. |
+| `services.chat.address` | an address kind, repeats | none | Where chat answers; the address kinds. |
 | `services.chat.welcome` | string | `""` | The text shown on joining. |
 | `services.chat.link` | blocks | none | A link to another chat node. |
 | `services.chat.link.remote` | callsign | required | The node to link to. |
 | `services.chat.link.alias` | string | `""` | Its alias. |
 | `services.chat.chat_link` | blocks | none | The legacy spelling of `services.chat.link`. |
 
-### The address keys, `services.node.address`
+### The address kinds, `services.node.address`
 
-Where a service answers callers.  Each key may repeat.
+Where a service answers callers.  Each line is one address, and
+lines may repeat.
 
-| Key | Type | Meaning |
-| --- | --- | --- |
-| `services.node.address.ax25` | callsign | Answer AX.25 calls to this callsign. |
-| `services.node.address.netrom` | alias, `quality=` | Answer NET/ROM calls to this alias, advertised at this quality (1–255). |
-| `services.node.address.tcp` | host and port | Answer TCP connections here. |
+| Form | Meaning |
+| --- | --- |
+| `address ax25 "N7LEM-1"` | Answer AX.25 calls to this callsign. |
+| `address netrom "LEMBBS" quality=200` | Answer NET/ROM calls to this alias, advertised at this quality (1–255). |
+| `address tcp "host" port` | Answer TCP connections here; a `tls` block as under `services.telnet.address`. |
 
 ### `services.mail`
 
@@ -295,17 +292,16 @@ and its listeners.  Present, the BBS runs.
 | `services.mail.forward_remote` | blocks | none | A forwarding partner; below. |
 | `services.mail.filters` | block | none | Message filters; below. |
 | `services.mail.autofwd` | block | none | Automatic route selection; below. |
-| `services.mail.address` | block | none | Where the BBS answers; the address keys. |
+| `services.mail.address` | an address kind, repeats | none | Where the BBS answers; the address kinds. |
 | `services.mail.smtp` | block | none | An SMTP listener; the listener keys. |
 | `services.mail.pop3` | block | none | A POP3 listener; the listener keys. |
 | `services.mail.nntp` | block | none | An NNTP listener; the listener keys. |
 | `services.mail.imap` | block | none | An IMAP listener; the listener keys. |
 | `services.mail.ftp` | block | none | An FTP listener. |
-| `services.mail.ftp.tcp` | host and port, repeats | none | As `services.telnet.tcp`. |
-| `services.mail.ftp.port` | integer | none | As `services.telnet.port`. |
+| `services.mail.ftp.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
 | `services.mail.ftp.passive_ports` | two integers | `49152 65535` | The passive data port range. |
 | `services.mail.abtp` | block | none | Answer ABTP forwarding partners. |
-| `services.mail.abtp.address` | block | none | Where ABTP answers; the address keys. |
+| `services.mail.abtp.address` | an address kind, repeats | none | Where ABTP answers; the address kinds. |
 
 ### `services.mail.forward_remote`
 
@@ -414,8 +410,7 @@ The APRS digipeater and IGate; `id` is required.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.relay.tcp` | host and port, repeats | none | As `services.telnet.tcp`. |
-| `services.relay.port` | integer | none | As `services.telnet.port`. |
+| `services.relay.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
 | `services.relay.fallback_to_relay` | bool | `#false` | Tell a caller whose login fails that relay is available. |
 
 ### `services.spawn`
@@ -423,7 +418,7 @@ The APRS digipeater and IGate; `id` is required.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.spawn.command` | program and arguments | required | `command "/usr/local/bin/wx" "--raw"`. |
-| `services.spawn.address` | block | none | Where the command answers; the address keys. |
+| `services.spawn.address` | an address kind, repeats | none | Where the command answers; the address kinds. |
 
 ## `isp` (noded)
 

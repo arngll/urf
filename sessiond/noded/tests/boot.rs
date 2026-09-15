@@ -136,17 +136,17 @@ station {{
 }}
 services {{
     telnet {{
-        tcp "127.0.0.1" {telnet_port}
+        address tcp "127.0.0.1" {telnet_port}
     }}
     ssh {{
-        tcp "127.0.0.1" {ssh_port}
+        address tcp "127.0.0.1" {ssh_port}
     }}
     http {{
-        tcp "127.0.0.1" {http_port}
+        address tcp "127.0.0.1" {http_port}
     }}
     mail {{
         smtp {{
-            tcp "127.0.0.1" {smtp_port}
+            address tcp "127.0.0.1" {smtp_port}
         }}
     }}
 }}
@@ -230,13 +230,11 @@ station {{
 }}
 services {{
     telnet {{
-        tcp "127.0.0.1" {telnet_port}
+        address tcp "127.0.0.1" {telnet_port}
     }}
     spawn "WX" {{
         command "/bin/cat"
-        address {{
-            ax25 "N7LEM-3"
-        }}
+        address ax25 "N7LEM-3"
     }}
 }}
 "#,
@@ -273,14 +271,10 @@ station {
 }
 services {
     mail {
-        address {
-            ax25 "N7LEM-1"
-        }
+        address ax25 "N7LEM-1"
     }
     chat {
-        address {
-            ax25 "N7LEM-1"
-        }
+        address ax25 "N7LEM-1"
     }
 }
 "#,
@@ -314,11 +308,11 @@ station {{
     storage "{}"
 }}
 tnc {{
-    address "http://127.0.0.1:{engine_port}"
+    address url "http://127.0.0.1:{engine_port}"
 }}
 services {{
     telnet {{
-        tcp "127.0.0.1" {telnet_port}
+        address tcp "127.0.0.1" {telnet_port}
     }}
 }}
 "#,
@@ -353,7 +347,7 @@ station {
     callsign "N7LEM"
 }
 tnc {
-    address "not an endpoint"
+    address url "not an endpoint"
 }
 "#,
     );
@@ -363,7 +357,7 @@ tnc {
     assert!(!output.status.success(), "noded must reject an unusable engine address");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("tnc.address: 'not an endpoint' (not a gRPC endpoint"),
+        stderr.contains("address url: 'not an endpoint' (not a gRPC endpoint"),
         "error names what the operator wrote, got: {stderr}"
     );
 }
@@ -379,7 +373,7 @@ station {
 }
 services {
     telnet {
-        tcp "127.0.0.1" 8010
+        address tcp "127.0.0.1" 8010
     }
 }
 "#,

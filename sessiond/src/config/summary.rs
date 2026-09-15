@@ -185,7 +185,7 @@ station {
     }
 }
 tnc {
-    address "http://127.0.0.1:9100"
+    address url "http://127.0.0.1:9100"
 }
 services {
     aprs {
@@ -193,18 +193,19 @@ services {
         is_host "noam.aprs2.net"
         is_port 14580
     }
-    node { address { netrom "LEM" quality=200 } }
+    node { address netrom "LEM" quality=200 }
     upnp {}
     mqtt { host "mqtt.example.net"; port 1883 }
-    telnet { tcp "127.0.0.1" 8010; tcp "::1" 8010 }
-    ssh { tcp "*" 8022 }
-    http { tcp "*" 8080 }
-    finger { tcp "127.0.0.1" 79 }
+    telnet { address tcp "127.0.0.1" 8010; address tcp "::1" 8010 }
+    ssh { address tcp "*" 8022 }
+    http { address tcp "*" 8080 }
+    finger { address tcp "127.0.0.1" 79 }
     mail {
-        address { ax25 "N7LEM-1"; netrom "LEMBBS" quality=200 }
-        smtp { tcp "127.0.0.1" 2525 }
-        ftp { tcp "127.0.0.1" 2121; passive_ports 50000 50100 }
-        abtp { address { ax25 "N7LEM-3" } }
+        address ax25 "N7LEM-1"
+        address netrom "LEMBBS" quality=200
+        smtp { address tcp "127.0.0.1" 2525 }
+        ftp { address tcp "127.0.0.1" 2121; passive_ports 50000 50100 }
+        abtp { address ax25 "N7LEM-3" }
         forward_remote {
             id "VK2DOT"
             fwd_interval 600
@@ -216,12 +217,13 @@ services {
         }
     }
     chat {
-        address { ax25 "N7LEM-2"; netrom "LEMCHT" quality=255 }
+        address ax25 "N7LEM-2"
+        address netrom "LEMCHT" quality=255
     }
-    relay { tcp "127.0.0.1" 8772 }
+    relay { address tcp "127.0.0.1" 8772 }
     spawn "WX" {
         command "/usr/local/bin/wx" "--raw"
-        address { ax25 "N7LEM-4" }
+        address ax25 "N7LEM-4"
     }
 }
 isp {

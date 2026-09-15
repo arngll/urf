@@ -309,7 +309,7 @@ aliases and qualities sat in `identity` where nothing read them, and
 incoming session went to the node prompt.
 
 Every service now declares where it answers, uniformly — `mail`,
-`chat` and `spawn` all have `address` blocks.  The eight
+`chat` and `spawn` all have `address` lines.  The eight
 `identity.bbs_*`/`chat_*` fields are gone, as is the legacy
 `application` block that wrote them.  `core::session::Destinations`
 reads the services into a table of who answers where, and

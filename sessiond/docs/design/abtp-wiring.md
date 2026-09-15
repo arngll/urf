@@ -155,7 +155,8 @@ binary stream:
 services {
     mail {
         abtp {
-            address { ax25 "N7LEM-3"; netrom "LEMABT" quality=200 }
+            address ax25 "N7LEM-3"
+            address netrom "LEMABT" quality=200
         }
     }
 }

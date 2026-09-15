@@ -65,36 +65,36 @@ transport { /* ... */ }
 
 // Services — presence means enabled, all required fields present
 telnet {
-    port 8010
+    address tcp "*" 8010
 }
 
 ssh {
-    port 8022
+    address tcp "*" 8022
 }
 
 http {
-    port 8080
+    address tcp "*" 8080
 }
 
 smtp {
-    port 25
+    address tcp "*" 25
 }
 
 pop3 {
-    port 110
+    address tcp "*" 110
 }
 
 nntp {
-    port 119
+    address tcp "*" 119
 }
 
 agw {
-    port 8000
+    address tcp "*" 8000
     sessions 10
 }
 
 finger {
-    port 79
+    address tcp "*" 79
 }
 
 tls {

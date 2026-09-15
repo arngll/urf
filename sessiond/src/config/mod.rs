@@ -146,10 +146,10 @@ telemetry {
 }
 services {
     telnet {
-        port 9000
+        address tcp "*" 9000
     }
     http {
-        port 9080
+        address tcp "*" 9080
     }
     chat {
         welcome "Welcome to chat!"
@@ -211,10 +211,10 @@ station {
 }
 services {
     telnet {
-        tcp "127.0.0.1" 18010
+        address tcp "127.0.0.1" 18010
     }
     http {
-        tcp "127.0.0.1" 18080
+        address tcp "127.0.0.1" 18080
     }
 }
 "#;

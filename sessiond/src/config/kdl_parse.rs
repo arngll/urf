@@ -423,18 +423,24 @@ fn node_u16_args(node: &KdlNode, key: &str) -> Result<Vec<u16>, ConfigError> {
 /// - `tcp "host" port` nodes, each with an optional `tls` block.
 ///
 /// Returns `None` if neither format is present.
+fn addresses(doc: &KdlDocument) -> impl Iterator<Item = (&str, &KdlNode)> {
+    doc.nodes().iter().filter(|n| n.name().value() == "address").map(|node| {
+        let kind = node
+            .entries()
+            .iter()
+            .find(|e| e.name().is_none())
+            .and_then(|e| e.value().as_string())
+            .unwrap_or_default();
+        (kind, node)
+    })
+}
+
 fn parse_tcp_bindings(
     doc: &KdlDocument,
 ) -> Result<Option<Vec<config::services::TcpBinding>>, ConfigError> {
-    // Legacy BPQ format: `port <n>`
-    if let Some(port) = kdl_u16(doc, "port")? {
-        return Ok(Some(vec![config::services::TcpBinding::any(port)]));
-    }
-    let bindings = doc
-        .nodes()
-        .iter()
-        .filter(|n| n.name().value() == "tcp")
-        .map(parse_tcp_binding_node)
+    let bindings = addresses(doc)
+        .filter(|(kind, _)| *kind == "tcp")
+        .map(|(_, node)| parse_tcp_binding_node(node))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(if bindings.is_empty() { None } else { Some(bindings) })
 }
@@ -680,7 +686,7 @@ fn parse_autofwd_config(doc: &KdlDocument) -> Result<config::AutofwdConfig, Conf
 // Array-element parsers
 // ---------------------------------------------------------------------------
 
-/// Parse a `spawn "NAME" { command "prog" "arg"; address { ... } }` node.
+/// Parse a `spawn "NAME" { command "prog" "arg"; address ... }` node.
 fn parse_spawn_service(
     name: &str,
     doc: &KdlDocument,
@@ -720,50 +726,39 @@ fn parse_command_node(
 }
 
 fn parse_address_block(doc: &KdlDocument) -> Result<Vec<config::services::Address>, ConfigError> {
-    let children = match kdl_children(doc, "address") {
-        Some(c) => c,
-        None => return Ok(Vec::new()),
-    };
-    let invalid = |key: &str, value: String, reason: &str| ConfigError::InvalidValue {
-        key: key.to_string(),
-        value,
-        reason: reason.to_string(),
-    };
     let mut addrs = Vec::new();
-    for node in children.nodes() {
-        let name = node.name().value();
+    for (kind, node) in addresses(doc) {
         let first = node
             .entries()
             .iter()
-            .find(|e| e.name().is_none())
+            .filter(|e| e.name().is_none())
+            .nth(1)
             .and_then(|e| e.value().as_string())
             .unwrap_or_default();
-        match name {
+        match kind {
             "tcp" => {
                 addrs.push(config::services::Address::Tcp(parse_tcp_binding_node(node)?));
             }
             "ax25" => {
                 let id = station::Id::parse(first)
-                    .map_err(|e| invalid("address > ax25", first.to_string(), &e.to_string()))?;
+                    .map_err(|e| invalid("address ax25", first, e.to_string()))?;
                 addrs.push(config::services::Address::Ax25(id));
             }
             "netrom" => {
                 let alias = netrom::Alias::parse(first)
-                    .map_err(|e| invalid("address > netrom", first.to_string(), &e.to_string()))?;
+                    .map_err(|e| invalid("address netrom", first, e.to_string()))?;
                 let quality = node
                     .entries()
                     .iter()
                     .find(|e| e.name().is_some_and(|n| n.value() == "quality"))
                     .and_then(|e| e.value().as_integer())
                     .ok_or_else(|| {
-                        invalid("address > netrom", alias.to_string(), "needs quality=N (1-255)")
+                        invalid("address netrom", alias.to_string(), "needs quality=N (1-255)")
                     })?;
-                let quality = u8::try_from(quality)
-                    .ok()
-                    .and_then(netrom::routing::Quality::new)
-                    .ok_or_else(|| {
-                        invalid("address > netrom quality", quality.to_string(), "must be 1-255")
-                    })?;
+                let quality =
+                    u8::try_from(quality).ok().and_then(netrom::routing::Quality::new).ok_or_else(
+                        || invalid("address netrom quality", quality.to_string(), "must be 1-255"),
+                    )?;
                 addrs.push(config::services::Address::Netrom { alias, quality });
             }
             _ => {}
@@ -772,23 +767,25 @@ fn parse_address_block(doc: &KdlDocument) -> Result<Vec<config::services::Addres
     Ok(addrs)
 }
 
-/// Parse a single `tcp "host" port` node into a [`TcpBinding`].
+/// Parse an `address tcp "host" port` node into a [`TcpBinding`].
 fn parse_tcp_binding_node(node: &KdlNode) -> Result<config::services::TcpBinding, ConfigError> {
     let entries: Vec<&KdlValue> =
-        node.entries().iter().filter(|e| e.name().is_none()).map(|e| e.value()).collect();
+        node.entries().iter().filter(|e| e.name().is_none()).skip(1).map(|e| e.value()).collect();
     let host = match entries.first() {
         Some(KdlValue::String(s)) => s.as_str(),
-        Some(other) => return Err(invalid("tcp", shown(other), "expected a host")),
-        None => return Err(invalid("tcp", "", "expected a host and a port")),
+        Some(other) => return Err(invalid("address tcp", shown(other), "expected a host")),
+        None => return Err(invalid("address tcp", "", "expected a host and a port")),
     };
     let port = match entries.get(1) {
-        Some(value) => ranged::<u16>("tcp", integer_of("tcp", value)?, 0, u16::MAX.into())?,
-        None => return Err(invalid("tcp", host, "expected a host and a port")),
+        Some(value) => {
+            ranged::<u16>("address tcp", integer_of("address tcp", value)?, 0, u16::MAX.into())?
+        }
+        None => return Err(invalid("address tcp", host, "expected a host and a port")),
     };
     let ip: std::net::IpAddr = if host == "*" {
         std::net::Ipv6Addr::UNSPECIFIED.into()
     } else {
-        host.parse().map_err(|_| invalid("tcp", host, "expected an IP address or *"))?
+        host.parse().map_err(|_| invalid("address tcp", host, "expected an IP address or *"))?
     };
     let addr = std::net::SocketAddr::new(ip, port);
     let tls = match node.children().and_then(|c| kdl_children(c, "tls")) {
@@ -1134,14 +1131,23 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     // than an unattached station: the operator asked for an engine
     // and did not say where it is.
     if let Some(d) = kdl_children(doc, "tnc") {
-        let address = kdl_str(d, "address")?
-            .ok_or_else(|| ConfigError::Missing("tnc.address".to_string()))?;
-        let address =
-            config::tnc::Address::parse(&address).map_err(|e| ConfigError::InvalidValue {
-                key: "tnc.address".to_string(),
-                value: address.clone(),
+        let (kind, node) =
+            addresses(d).next().ok_or_else(|| ConfigError::Missing("tnc.address".to_string()))?;
+        let value = node
+            .entries()
+            .iter()
+            .filter(|e| e.name().is_none())
+            .nth(1)
+            .and_then(|e| e.value().as_string())
+            .unwrap_or_default();
+        let address = match kind {
+            "unix" => config::tnc::Address::Unix(value.into()),
+            _ => config::tnc::Address::parse(value).map_err(|e| ConfigError::InvalidValue {
+                key: "address url".to_string(),
+                value: value.to_string(),
                 reason: format!("not a gRPC endpoint: {e}"),
-            })?;
+            })?,
+        };
         b.tnc(Some(config::TncConfig { address }));
     }
     if let Some(d) = kdl_children(doc, "telemetry") {
@@ -1197,7 +1203,8 @@ mod tests {
     /// Naming the engine is what attaches the station to it.
     #[test]
     fn the_tnc_section_says_where_the_protocol_engine_is() {
-        let doc: KdlDocument = "tnc {\n    address \"http://127.0.0.1:9100\"\n}\n".parse().unwrap();
+        let doc: KdlDocument =
+            "tnc {\n    address url \"http://127.0.0.1:9100\"\n}\n".parse().unwrap();
         let cfg = parse_station_config(&doc).unwrap();
         assert_eq!(
             cfg.tnc,
@@ -1210,10 +1217,10 @@ mod tests {
 
     #[test]
     fn a_tnc_address_that_is_not_an_endpoint_is_a_configuration_error() {
-        let doc: KdlDocument = "tnc {\n    address \"not an endpoint\"\n}\n".parse().unwrap();
+        let doc: KdlDocument = "tnc {\n    address url \"not an endpoint\"\n}\n".parse().unwrap();
         assert_eq!(
             parse_station_config(&doc).unwrap_err().to_string(),
-            "invalid value for tnc.address: 'not an endpoint' (not a gRPC endpoint: invalid uri character)"
+            "invalid value for address url: 'not an endpoint' (not a gRPC endpoint: invalid uri character)"
         );
     }
 
@@ -1264,7 +1271,7 @@ services {
 services {
     mail {
         ftp {
-            tcp "127.0.0.1" 8021
+            address tcp "127.0.0.1" 8021
             passive_ports 60000 60100
         }
     }
@@ -1284,7 +1291,7 @@ services {
         let doc: KdlDocument = r#"
 services {
     ssh {
-        tcp "127.0.0.1" 8022
+        address tcp "127.0.0.1" 8022
         host_key "/etc/usrv/ssh_host_key"
     }
 }
@@ -1422,7 +1429,7 @@ services {
         let cfg = parse_station_config(&doc).unwrap();
         assert_eq!(cfg.services.unwrap().upnp, Some(config::UpnpConfig {}));
         let doc: KdlDocument =
-            "station {\n    callsign \"N7LEM\"\n}\nservices {\n    telnet { tcp \"*\" 8010 }\n}\n"
+            "station {\n    callsign \"N7LEM\"\n}\nservices {\n    telnet { address tcp \"*\" 8010 }\n}\n"
                 .parse()
                 .unwrap();
         assert_eq!(parse_station_config(&doc).unwrap().services.unwrap().upnp, None);
@@ -1466,11 +1473,9 @@ services {
         forward_remote {
             id "VK2DOT"
         }
-        address {
-            ax25 "N7LEM-1"
-        }
+        address ax25 "N7LEM-1"
         smtp {
-            tcp "127.0.0.1" 2525
+            address tcp "127.0.0.1" 2525
         }
     }
 }
@@ -1484,11 +1489,10 @@ services {
             vec![config::services::Address::Ax25(station::Id::parse("N7LEM-1").unwrap())]
         );
         assert_eq!(mail.smtp.as_ref().unwrap().tcp[0].addr.port(), 2525);
-        assert_eq!(parse("services { telnet { tcp \"*\" 8010 } }").unwrap().mail(), None);
+        assert_eq!(parse("services { telnet { address tcp \"*\" 8010 } }").unwrap().mail(), None);
     }
 
     #[test]
-    #[ignore]
     fn an_address_is_read_by_its_kind() {
         let cfg = accept(
             r#"
@@ -1555,10 +1559,8 @@ station {
 }
 services {
     node {
-        address {
-            ax25 "N7LEM-2"
-            netrom "LEMHUB" quality=200
-        }
+        address ax25 "N7LEM-2"
+        address netrom "LEMHUB" quality=200
     }
 }
 "#
@@ -1643,10 +1645,6 @@ services {
     #[test]
     fn a_value_out_of_range_is_an_error() {
         assert_eq!(
-            value_error("services { telnet { port 70000 } }"),
-            "port = \"70000\": expected an integer from 0 to 65535"
-        );
-        assert_eq!(
             value_error("tnc_emu_port { streams 300 }"),
             "streams = \"300\": expected an integer from 0 to 255"
         );
@@ -1668,12 +1666,12 @@ services {
             "maint_interval = \"soon\": not a duration such as \"24h\" or \"90m\""
         );
         assert_eq!(
-            value_error("services { telnet { tcp \"not a host\" 8010 } }"),
-            "tcp = \"not a host\": expected an IP address or *"
+            value_error("services { telnet { address tcp \"not a host\" 8010 } }"),
+            "address tcp = \"not a host\": expected an IP address or *"
         );
         assert_eq!(
-            value_error("services { telnet { tcp \"127.0.0.1\" 70000 } }"),
-            "tcp = \"70000\": expected an integer from 0 to 65535"
+            value_error("services { telnet { address tcp \"127.0.0.1\" 70000 } }"),
+            "address tcp = \"70000\": expected an integer from 0 to 65535"
         );
         assert_eq!(
             value_error("services { mail { filters { fbb_filter { action \"\" } } } }"),
@@ -1696,10 +1694,12 @@ services {
     #[test]
     fn a_bad_binding_is_an_error_and_a_good_one_a_listener() {
         assert_eq!(
-            value_error("services { telnet { tcp \"::1\" 8010 { tls { cert 5; key \"k\" } } } }"),
+            value_error(
+                "services { telnet { address tcp \"::1\" 8010 { tls { cert 5; key \"k\" } } } }"
+            ),
             "cert = \"5\": expected a string"
         );
-        let cfg = parse("services { telnet { tcp \"::1\" 8010 } }").unwrap();
+        let cfg = parse("services { telnet { address tcp \"::1\" 8010 } }").unwrap();
         assert_eq!(
             cfg.services.unwrap().telnet.unwrap().tcp[0].addr,
             "[::1]:8010".parse().unwrap()
@@ -1712,7 +1712,7 @@ services {
             r#"
 services {
     relay {
-        tcp "127.0.0.1" 8772
+        address tcp "127.0.0.1" 8772
         fallback_to_relay #true
     }
 }
@@ -1723,12 +1723,12 @@ services {
         assert_eq!(relay.tcp[0].addr, "127.0.0.1:8772".parse().unwrap());
         assert!(relay.fallback_to_relay);
 
-        let cfg = parse("services { relay { port 8772 } }").unwrap();
+        let cfg = parse("services { relay { address tcp \"*\" 8772 } }").unwrap();
         let relay = cfg.services.unwrap().relay.unwrap();
-        assert_eq!(relay.tcp[0].addr, "0.0.0.0:8772".parse().unwrap());
+        assert_eq!(relay.tcp[0].addr, "[::]:8772".parse().unwrap());
         assert!(!relay.fallback_to_relay);
 
-        let err = parse("relay { port 8772 }").unwrap_err().to_string();
+        let err = parse("relay { address tcp \"*\" 8772 }").unwrap_err().to_string();
         assert!(err.contains(r#"unknown key "relay""#), "{err}");
     }
 
@@ -1737,10 +1737,10 @@ services {
         let doc: KdlDocument = r#"
 services {
     telnet {
-        port 9000
+        address tcp "*" 9000
     }
     http {
-        port 9080
+        address tcp "*" 9080
     }
 }
 "#
@@ -1910,10 +1910,10 @@ telemetry {
 }
 services {
     telnet {
-        port 9000
+        address tcp "*" 9000
     }
     http {
-        port 9080
+        address tcp "*" 9080
     }
     chat {
         welcome "Welcome to chat!"
@@ -1981,28 +1981,13 @@ services {
     }
 
     #[test]
-    fn the_legacy_port_form_wins_over_a_tcp_binding() {
-        let sc = accept(
-            r#"
-services {
-    telnet {
-        port 9000
-        tcp "127.0.0.1" 9001
-    }
-}
-"#,
-        );
-        assert_eq!(sc.services.unwrap().telnet.unwrap().tcp[0].addr.port(), 9000);
-    }
-
-    #[test]
     fn a_tls_pair_missing_its_certificate_is_refused() {
         assert_eq!(
             value_error(
                 r#"
 services {
 telnet {
-    tcp "127.0.0.1" 9000 {
+    address tcp "127.0.0.1" 9000 {
         tls {
             key "/k"
         }
@@ -2030,15 +2015,13 @@ telnet {
 services {
     spawn "WX" {
         command "/usr/local/bin/wx"
-        address {
-            ax25 "not a callsign"
-        }
+        address ax25 "not a callsign"
     }
 }
 "#,
         )
         .expect_err("an unparseable callsign is an error");
-        assert!(err.to_string().contains("address > ax25"), "got: {err}");
+        assert!(err.to_string().contains("address ax25"), "got: {err}");
     }
 
     /// How a partner is reached sits beside its callsign, and a
@@ -2166,10 +2149,8 @@ services {
 services {
     mail {
         abtp {
-            address {
-                ax25 "N7LEM-3"
-                netrom "LEMABT" quality=200
-            }
+            address ax25 "N7LEM-3"
+            address netrom "LEMABT" quality=200
         }
     }
 }
@@ -2196,9 +2177,7 @@ services {
 services {
     spawn "WX" {
         command "/usr/local/bin/wx"
-        address {
-            netrom "WX"
-        }
+        address netrom "WX"
     }
 }
 "#,
@@ -2213,15 +2192,11 @@ services {
             r#"
 services {
     mail {
-        address {
-            ax25 "N7LEM-1"
-            netrom "LEMBBS" quality=200
-        }
+        address ax25 "N7LEM-1"
+        address netrom "LEMBBS" quality=200
     }
     chat {
-        address {
-            ax25 "N7LEM-4"
-        }
+        address ax25 "N7LEM-4"
     }
 }
 "#,
@@ -2278,10 +2253,8 @@ services {
 services {
     spawn "WX" {
         command "/usr/local/bin/wx" "--raw"
-        address {
-            ax25 "N7LEM-3"
-            netrom "WX" quality=200
-        }
+        address ax25 "N7LEM-3"
+        address netrom "WX" quality=200
     }
 }
 "#,
