@@ -182,6 +182,46 @@ impl BbsStorage {
     fn new(messages: message::Handle, node_id: String) -> Self {
         Self { messages, node_id, user_call: None }
     }
+
+    fn served(&self, path: &VPath<'_>, hdr: &crate::types::message::Header) -> bool {
+        match path {
+            VPath::BulletinMessage(category, _) => {
+                hdr.msg_type == crate::types::message::Type::Bulletin
+                    && hdr.to.eq_ignore_ascii_case(category)
+            }
+            VPath::PersonalMessage(_) => {
+                self.user_call.as_deref().is_some_and(|call| hdr.readable_by(call, false))
+            }
+            _ => false,
+        }
+    }
+
+    fn header_at(
+        &self,
+        path: &VPath<'_>,
+        file: &str,
+    ) -> storage::Result<crate::types::message::Header> {
+        let id = parse_msg_id(file).ok_or_else(|| {
+            storage::Error::new(storage::ErrorKind::PermanentFileNotAvailable, "invalid message ID")
+        })?;
+        let hdr = self
+            .messages
+            .get_header(id)
+            .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?
+            .ok_or_else(|| {
+                storage::Error::new(
+                    storage::ErrorKind::PermanentFileNotAvailable,
+                    "message not found",
+                )
+            })?;
+        if !self.served(path, &hdr) {
+            return Err(storage::Error::new(
+                storage::ErrorKind::PermissionDenied,
+                "not yours to read",
+            ));
+        }
+        Ok(hdr)
+    }
 }
 
 /// Sanitize a subject line for use as a filename component.
@@ -311,23 +351,8 @@ impl<U: UserDetail + 'static> StorageBackend<U> for BbsStorage {
             VPath::Root | VPath::Bulletins | VPath::BulletinCategory(_) | VPath::Personal => {
                 Ok(BbsMeta::dir())
             }
-            VPath::BulletinMessage(_, file) | VPath::PersonalMessage(file) => {
-                let id = parse_msg_id(file).ok_or_else(|| {
-                    storage::Error::new(
-                        storage::ErrorKind::PermanentFileNotAvailable,
-                        "invalid message ID",
-                    )
-                })?;
-                let hdr = self
-                    .messages
-                    .get_header(id)
-                    .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?
-                    .ok_or_else(|| {
-                        storage::Error::new(
-                            storage::ErrorKind::PermanentFileNotAvailable,
-                            "message not found",
-                        )
-                    })?;
+            path @ (VPath::BulletinMessage(_, file) | VPath::PersonalMessage(file)) => {
+                let hdr = self.header_at(&path, file)?;
                 Ok(BbsMeta::file(hdr.body_length as u64, hdr.created))
             }
             VPath::NotFound => {
@@ -406,7 +431,8 @@ impl<U: UserDetail + 'static> StorageBackend<U> for BbsStorage {
         path: P,
         start_pos: u64,
     ) -> storage::Result<Box<dyn tokio::io::AsyncRead + Send + Sync + Unpin>> {
-        let file = match classify_path(path.as_ref()) {
+        let path = classify_path(path.as_ref());
+        let file = match &path {
             VPath::BulletinMessage(_, f) | VPath::PersonalMessage(f) => f.to_string(),
             _ => {
                 return Err(storage::Error::new(
@@ -415,22 +441,10 @@ impl<U: UserDetail + 'static> StorageBackend<U> for BbsStorage {
                 ));
             }
         };
-        let id = parse_msg_id(&file).ok_or_else(|| {
-            storage::Error::new(storage::ErrorKind::PermanentFileNotAvailable, "invalid message ID")
-        })?;
-        let hdr = self
-            .messages
-            .get_header(id)
-            .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?
-            .ok_or_else(|| {
-                storage::Error::new(
-                    storage::ErrorKind::PermanentFileNotAvailable,
-                    "message not found",
-                )
-            })?;
+        let hdr = self.header_at(&path, &file)?;
         let body = self
             .messages
-            .read_body(id)
+            .read_body(hdr.id)
             .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?;
 
         let rendered = render_message(&hdr, &body, &self.node_id);
@@ -578,7 +592,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn someone_elses_personal_message_is_not_served_under_any_path() {
         let (storage, theirs, _) = seeded();
         let user = BbsUser { callsign: "N7LEM".into() };
@@ -598,7 +611,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_bulletin_is_served_from_its_category_only() {
         let (storage, _, bulletin) = seeded();
         assert!(
