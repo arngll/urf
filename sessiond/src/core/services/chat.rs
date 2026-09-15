@@ -681,8 +681,11 @@ mod tests {
             Err(ConnectError::NoBackend)
         }
 
-        fn ports(&self) -> std::collections::BTreeSet<crate::types::port::Num> {
-            std::collections::BTreeSet::new()
+        fn ports(
+            &self,
+        ) -> std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port>
+        {
+            std::collections::BTreeMap::new()
         }
 
         async fn routes(
@@ -743,8 +746,11 @@ mod tests {
             Err(ConnectError::NoBackend)
         }
 
-        fn ports(&self) -> std::collections::BTreeSet<crate::types::port::Num> {
-            std::collections::BTreeSet::new()
+        fn ports(
+            &self,
+        ) -> std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port>
+        {
+            std::collections::BTreeMap::new()
         }
 
         async fn routes(

@@ -407,7 +407,7 @@ async fn dispatch_actions(
             }
             Action::TransmitRf { port, info } => {
                 let ports = connector.ports();
-                let Some(port_num) = port::Num::new(port).filter(|p| ports.contains(p)) else {
+                let Some(port_num) = port::Num::new(port).filter(|p| ports.contains_key(p)) else {
                     log::debug!("APRS RF: port {port} not offered by the engine");
                     continue;
                 };

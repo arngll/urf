@@ -16,7 +16,7 @@
 //! can say things usrv cannot name: an SSID above fifteen, an X.121
 //! number where a session vocabulary has only callsigns.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use thiserror::Error;
@@ -427,16 +427,36 @@ impl TryFrom<&Established> for Info {
 /// A port the engine numbers outside usrv's range is dropped with a
 /// warning rather than failing the whole reply: the operator can
 /// still use the ports usrv can name.
-pub fn offered(reply: &PortsReply) -> BTreeSet<port::Num> {
+pub fn offered(reply: &PortsReply) -> BTreeMap<port::Num, transport::Port> {
     reply
         .ports
         .iter()
-        .filter_map(|p| match port::Num::try_from(p.port) {
-            Ok(num) => Some(num),
-            Err(_) => {
-                log::warn!("{}", Error::Port(p.port));
-                None
-            }
+        .filter_map(|p| {
+            let num = match port::Num::try_from(p.port) {
+                Ok(num) => num,
+                Err(_) => {
+                    log::warn!("{}", Error::Port(p.port));
+                    return None;
+                }
+            };
+            let station = match p.station.as_ref().map(station::Id::try_from) {
+                Some(Ok(id)) => Some(id),
+                Some(Err(e)) => {
+                    log::warn!("port {num}: {e}");
+                    None
+                }
+                None => None,
+            };
+            Some((
+                num,
+                transport::Port {
+                    num,
+                    name: p.name.clone(),
+                    station,
+                    modem: p.modem.clone(),
+                    channel: p.channel.clone(),
+                },
+            ))
         })
         .collect()
 }
@@ -1052,14 +1072,36 @@ mod tests {
 
     #[test]
     fn the_ports_the_engine_offers_are_the_ports_usrv_reports() {
+        let wire = |port, name: &str, station| usession::Port {
+            port,
+            name: name.into(),
+            station,
+            modem: "tw".into(),
+            channel: name.into(),
+        };
         let reply = PortsReply {
             ports: vec![
-                usession::Port { port: 2, name: "70cm".into(), station: None },
-                usession::Port { port: 1, name: "2m".into(), station: None },
-                usession::Port { port: 400, name: "unnameable".into(), station: None },
+                wire(2, "70cm", Some(usession::Station { callsign: "N7LEM".into(), ssid: 2 })),
+                wire(1, "2m", None),
+                wire(400, "unnameable", None),
+                wire(3, "bad", Some(usession::Station { callsign: "not a call".into(), ssid: 0 })),
             ],
         };
-        assert_eq!(offered(&reply), BTreeSet::from([port(1), port(2)]));
-        assert_eq!(offered(&PortsReply { ports: Vec::new() }), BTreeSet::new());
+        let described = |num: u8, name: &str, station: Option<&str>| transport::Port {
+            num: port(num),
+            name: name.into(),
+            station: station.map(|s| station::Id::parse(s).unwrap()),
+            modem: "tw".into(),
+            channel: name.into(),
+        };
+        assert_eq!(
+            offered(&reply),
+            BTreeMap::from([
+                (port(1), described(1, "2m", None)),
+                (port(2), described(2, "70cm", Some("N7LEM-2"))),
+                (port(3), described(3, "bad", None)),
+            ])
+        );
+        assert_eq!(offered(&PortsReply { ports: Vec::new() }), BTreeMap::new());
     }
 }

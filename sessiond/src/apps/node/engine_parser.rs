@@ -123,7 +123,6 @@ mod tests {
     use crate::types::netrom::Alias;
     use crate::types::{port, station};
     use bytes::Bytes;
-    use std::collections::BTreeSet;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -173,8 +172,8 @@ mod tests {
             Err(ConnectError::NoBackend)
         }
 
-        fn ports(&self) -> BTreeSet<port::Num> {
-            BTreeSet::new()
+        fn ports(&self) -> std::collections::BTreeMap<port::Num, crate::core::transport::Port> {
+            std::collections::BTreeMap::new()
         }
 
         async fn routes(&self) -> Result<routing::Tables, ReadError> {

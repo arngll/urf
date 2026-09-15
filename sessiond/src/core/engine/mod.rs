@@ -200,7 +200,7 @@ pub struct Attached {
     /// The engine's session interface.
     sessions: Interface,
     /// What the last `Ports` call returned.
-    ports: Arc<RwLock<BTreeSet<port::Num>>>,
+    ports: Arc<RwLock<BTreeMap<port::Num, transport::Port>>>,
     /// Where [`Connector::listen`] hands the router to the task.
     router: watch::Sender<Option<Arc<dyn session::Router>>>,
     /// Ends the task when this handle is dropped.
@@ -225,7 +225,7 @@ impl Attached {
             .initial_stream_window_size(WINDOW)
             .connect_lazy();
         let sessions = SessionsClient::new(channel);
-        let ports = Arc::new(RwLock::new(BTreeSet::new()));
+        let ports = Arc::new(RwLock::new(BTreeMap::new()));
         let (router, waiting) = watch::channel(None);
         let detached = CancellationToken::new();
         let feeds = Feeds { monitor, datagrams };
@@ -340,9 +340,9 @@ impl Connector for Attached {
         transport::Sent::try_from(reply.get_ref()).map_err(|e| ConnectError::Failed(e.to_string()))
     }
 
-    fn ports(&self) -> BTreeSet<port::Num> {
-        // A poisoned lock means a writer panicked mid-update; the set
-        // is still a set, and reporting no ports would be worse.
+    fn ports(&self) -> BTreeMap<port::Num, transport::Port> {
+        // A poisoned lock means a writer panicked mid-update; the map
+        // is still a map, and reporting no ports would be worse.
         self.ports.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
@@ -385,7 +385,7 @@ async fn run(
     sessions: Interface,
     listeners: Listeners,
     feeds: Feeds,
-    ports: Arc<RwLock<BTreeSet<port::Num>>>,
+    ports: Arc<RwLock<BTreeMap<port::Num, transport::Port>>>,
     mut router: watch::Receiver<Option<Arc<dyn session::Router>>>,
     detached: CancellationToken,
 ) {
@@ -416,7 +416,7 @@ async fn attach(
     mut sessions: Interface,
     listeners: &Listeners,
     feeds: &Feeds,
-    ports: &RwLock<BTreeSet<port::Num>>,
+    ports: &RwLock<BTreeMap<port::Num, transport::Port>>,
     router: &mut watch::Receiver<Option<Arc<dyn session::Router>>>,
 ) -> Result<(), Box<tonic::Status>> {
     let reply = sessions.ports(PortsRequest {}).await.map_err(Box::new)?;

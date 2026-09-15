@@ -285,11 +285,7 @@ impl Stations {
         let log = self.dir.path().join(format!("{name}.log"));
         self.children.push(spawn(
             &self.bin.join("ukza"),
-            &[
-                config.to_str().unwrap(),
-                "--sessions",
-                &format!("127.0.0.1:{port}"),
-            ],
+            &[config.to_str().unwrap(), "--sessions", &format!("127.0.0.1:{port}")],
             &log,
         ));
         wait_for_port(&format!("ukza {callsign}"), port, Duration::from_secs(10));
@@ -520,11 +516,7 @@ port "uhf" {{
     let ukza = stations.bin.join("ukza");
     stations.children.push(spawn(
         &ukza,
-        &[
-            config.to_str().unwrap(),
-            "--sessions",
-            &format!("127.0.0.1:{b_port}"),
-        ],
+        &[config.to_str().unwrap(), "--sessions", &format!("127.0.0.1:{b_port}")],
         &log,
     ));
     wait_for_port("ukza VK2DOT", b_port, Duration::from_secs(10));

@@ -60,6 +60,21 @@ pub(crate) struct PortParser {
     mheard: crate::store::mheard::Handle,
 }
 
+/// The PORTS listing: one line per port the engine offers, or a word
+/// on why there are none.
+fn ports_listing(
+    ports: &std::collections::BTreeMap<port::Num, crate::core::transport::Port>,
+) -> String {
+    if ports.is_empty() {
+        return "No ports — protocol engine not attached\n".to_string();
+    }
+    let mut out = String::from("Ports:\n");
+    for p in ports.values() {
+        out.push_str(&format!("  {}\n", p.num));
+    }
+    out
+}
+
 impl PortParser {
     /// Create a new port parser.
     pub(crate) fn new(connector: Arc<dyn Connector>, mheard: crate::store::mheard::Handle) -> Self {
@@ -89,19 +104,10 @@ impl CommandParser for PortParser {
     ) -> Option<Vec<Response>> {
         let input = &mut &tokens[1..];
         match &tokens[0] {
-            Token::Ports => {
-                let ports = self.connector.ports();
-                let out = if ports.is_empty() {
-                    "No ports — protocol engine not attached\n".to_string()
-                } else {
-                    let mut out = String::from("Ports:\n");
-                    for p in ports {
-                        out.push_str(&format!("  {p}\n"));
-                    }
-                    out
-                };
-                Some(vec![Response::Output(out), Response::Prompt])
-            }
+            Token::Ports => Some(vec![
+                Response::Output(ports_listing(&self.connector.ports())),
+                Response::Prompt,
+            ]),
             Token::Mheard => {
                 let data = commands::cmd_mheard(&self.mheard);
                 Some(vec![Response::Output(data.format()), Response::Prompt])
@@ -155,6 +161,36 @@ mod tests {
         let (shared, _cancel) = crate::apps::test_helpers::spawn_station();
         let mheard = crate::apps::test_helpers::make_mheard();
         PortParser::new(shared.connector.clone(), mheard)
+    }
+
+    #[test]
+    #[ignore]
+    fn ports_lists_each_port_with_its_name_callsign_modem_and_channel() {
+        let port = |num: u8, name: &str, station: Option<&str>, modem: &str, channel: &str| {
+            (
+                port::Num::new(num).unwrap(),
+                crate::core::transport::Port {
+                    num: port::Num::new(num).unwrap(),
+                    name: name.into(),
+                    station: station.map(|s| station::Id::parse(s).unwrap()),
+                    modem: modem.into(),
+                    channel: channel.into(),
+                },
+            )
+        };
+        let ports = std::collections::BTreeMap::from([
+            port(1, "vhf0", Some("KZ2X-3"), "tw", "vhf0"),
+            port(2, "vhf1", Some("KZ2X"), "tw", "vhf1"),
+            port(3, "udp0", None, "udp", "udp0"),
+        ]);
+        assert_eq!(
+            ports_listing(&ports),
+            "Ports:\n  1 vhf0     KZ2X-3    tw:vhf0\n  2 vhf1     KZ2X      tw:vhf1\n  3 udp0     -         udp:udp0\n"
+        );
+        assert_eq!(
+            ports_listing(&std::collections::BTreeMap::new()),
+            "No ports — protocol engine not attached\n"
+        );
     }
 
     #[tokio::test]

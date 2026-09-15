@@ -110,7 +110,13 @@ impl Double {
             waiting: Mutex::new(VecDeque::new()),
             ports: ports
                 .iter()
-                .map(|p| Port { port: *p, name: format!("port{p}"), station: None })
+                .map(|p| Port {
+                    port: *p,
+                    name: format!("port{p}"),
+                    station: None,
+                    modem: "tw".into(),
+                    channel: format!("ch{p}"),
+                })
                 .collect(),
             heard,
             listening: Arc::new(Notify::new()),
@@ -991,9 +997,19 @@ async fn the_ports_the_engine_offers_are_read_as_the_attachment_starts() {
     while engine.ports().is_empty() && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    let described = |n: u8| crate::core::transport::Port {
+        num: port::Num::new(n).unwrap(),
+        name: format!("port{n}"),
+        station: None,
+        modem: "tw".into(),
+        channel: format!("ch{n}"),
+    };
     assert_eq!(
         engine.ports(),
-        BTreeSet::from([port::Num::new(1).unwrap(), port::Num::new(3).unwrap()])
+        BTreeMap::from([
+            (port::Num::new(1).unwrap(), described(1)),
+            (port::Num::new(3).unwrap(), described(3)),
+        ])
     );
 }
 

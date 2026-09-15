@@ -17,7 +17,7 @@
 //! and no ports are offered.  Services that render protocol state
 //! show it as absent — never as fabricated zeros.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
@@ -263,8 +263,8 @@ pub trait Connector: Send + Sync {
         payload: Bytes,
     ) -> Result<Sent, ConnectError>;
 
-    /// Ports currently offered by the engine (empty when unattached).
-    fn ports(&self) -> BTreeSet<port::Num>;
+    /// The ports the engine offers, by number (none when unattached).
+    fn ports(&self) -> BTreeMap<port::Num, Port>;
 
     async fn routes(&self) -> Result<netrom::routing::Tables, ReadError>;
 
@@ -277,6 +277,17 @@ pub trait Connector: Send + Sync {
     /// decides which service answers it.  Called once at startup,
     /// before any session can arrive.
     fn listen(&self, router: Arc<dyn session::Router>);
+}
+
+/// A port the engine offers: its number, the operator's name for it,
+/// the callsign it answers on, and the modem and channel it is on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Port {
+    pub num: port::Num,
+    pub name: String,
+    pub station: Option<station::Id>,
+    pub modem: String,
+    pub channel: String,
 }
 
 /// The null backend: no engine attached.
@@ -319,8 +330,8 @@ impl Connector for Unattached {
         Err(ConnectError::NoBackend)
     }
 
-    fn ports(&self) -> BTreeSet<port::Num> {
-        BTreeSet::new()
+    fn ports(&self) -> BTreeMap<port::Num, Port> {
+        BTreeMap::new()
     }
 
     async fn routes(&self) -> Result<netrom::routing::Tables, ReadError> {
