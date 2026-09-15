@@ -535,6 +535,84 @@ pub fn start_ftp_server(
 mod tests {
     use super::*;
 
+    fn seeded() -> (BbsStorage, crate::types::message::Id, crate::types::message::Id) {
+        use crate::types::message::{Header, Id, Type};
+        let store = message::Handle::open(Path::new(":memory:")).unwrap();
+        let header = |msg_type, from: &str, to: &str| Header {
+            id: Id(0),
+            msg_type,
+            from: from.into(),
+            to: to.into(),
+            at: String::new(),
+            bid: String::new(),
+            subject: "x".into(),
+            body_length: 0,
+            created: jiff::Timestamp::UNIX_EPOCH,
+            read_at: None,
+            forwarded_at: None,
+            attachments: Vec::new(),
+            read: false,
+            killed: false,
+            held: false,
+            delivered: false,
+        };
+        let theirs =
+            store.create_message(header(Type::Personal, "W1AW", "K1ABC"), "their secret").unwrap();
+        let bulletin =
+            store.create_message(header(Type::Bulletin, "W1AW", "WX"), "weather").unwrap();
+        let mut storage = BbsStorage::new(store, "N7LEM".into());
+        StorageBackend::<BbsUser>::enter(&mut storage, &BbsUser { callsign: "N7LEM".into() })
+            .unwrap();
+        (storage, theirs, bulletin)
+    }
+
+    async fn fetched(storage: &BbsStorage, path: &str) -> Result<String, storage::ErrorKind> {
+        use tokio::io::AsyncReadExt;
+        let user = BbsUser { callsign: "N7LEM".into() };
+        let mut reader = StorageBackend::<BbsUser>::get(storage, &user, Path::new(path), 0)
+            .await
+            .map_err(|e| e.kind())?;
+        let mut text = String::new();
+        reader.read_to_string(&mut text).await.unwrap();
+        Ok(text)
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn someone_elses_personal_message_is_not_served_under_any_path() {
+        let (storage, theirs, _) = seeded();
+        let user = BbsUser { callsign: "N7LEM".into() };
+        for path in [format!("/personal/{theirs}_x.txt"), format!("/bulletins/WX/{theirs}_x.txt")] {
+            assert_eq!(
+                fetched(&storage, &path).await,
+                Err(storage::ErrorKind::PermissionDenied),
+                "{path}"
+            );
+            let meta = StorageBackend::<BbsUser>::metadata(&storage, &user, Path::new(&path)).await;
+            assert_eq!(
+                meta.map(|_| ()).map_err(|e| e.kind()),
+                Err(storage::ErrorKind::PermissionDenied),
+                "{path}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_bulletin_is_served_from_its_category_only() {
+        let (storage, _, bulletin) = seeded();
+        assert!(
+            fetched(&storage, &format!("/bulletins/WX/{bulletin}_x.txt"))
+                .await
+                .unwrap()
+                .contains("weather")
+        );
+        assert_eq!(
+            fetched(&storage, &format!("/bulletins/DX/{bulletin}_x.txt")).await,
+            Err(storage::ErrorKind::PermissionDenied)
+        );
+    }
+
     #[test]
     fn classify_root() {
         assert!(matches!(classify_path(Path::new("/")), VPath::Root));
