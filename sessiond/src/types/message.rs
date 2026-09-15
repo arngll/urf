@@ -164,7 +164,7 @@ impl<'de> Deserialize<'de> for Status {
 }
 
 /// A file attachment descriptor stored in the message header.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Attachment {
     /// File name.
     pub name: String,
@@ -179,7 +179,7 @@ pub struct Attachment {
 /// Message status is represented as independent boolean attributes rather
 /// than a single overloaded character.  The display status (for BBS protocol
 /// compatibility) is computed by [`Header::status()`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Header {
     pub id: Id,
     pub msg_type: Type,
@@ -219,6 +219,13 @@ pub struct Header {
 }
 
 impl Header {
+    pub fn readable_by(&self, call: &str, sysop: bool) -> bool {
+        sysop
+            || self.msg_type == Type::Bulletin
+            || self.from.eq_ignore_ascii_case(call)
+            || self.to.eq_ignore_ascii_case(call)
+    }
+
     /// Compute the display status from the independent boolean attributes.
     ///
     /// Priority order (highest to lowest): K > H > D > F > Y > N.
@@ -242,6 +249,42 @@ impl Header {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn personal(from: &str, to: &str) -> Header {
+        Header {
+            id: Id(1),
+            msg_type: Type::Personal,
+            from: from.into(),
+            to: to.into(),
+            at: String::new(),
+            bid: String::new(),
+            subject: String::new(),
+            body_length: 0,
+            created: Timestamp::UNIX_EPOCH,
+            read_at: None,
+            forwarded_at: None,
+            attachments: Vec::new(),
+            read: false,
+            killed: false,
+            held: false,
+            delivered: false,
+        }
+    }
+
+    #[test]
+    fn a_personal_message_is_readable_by_its_sender_its_recipient_and_the_sysop() {
+        let msg = personal("W1AW", "K1ABC");
+        assert!(msg.readable_by("w1aw", false));
+        assert!(msg.readable_by("K1ABC", false));
+        assert!(msg.readable_by("N7LEM", true));
+        assert!(!msg.readable_by("N7LEM", false));
+    }
+
+    #[test]
+    fn a_bulletin_is_readable_by_anyone() {
+        let msg = Header { msg_type: Type::Bulletin, ..personal("W1AW", "WX") };
+        assert!(msg.readable_by("N7LEM", false));
+    }
 
     fn ts(secs: i64) -> Timestamp {
         Timestamp::from_second(secs).unwrap()

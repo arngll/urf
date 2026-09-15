@@ -19,7 +19,7 @@ mod format;
 mod lex;
 pub(crate) mod mode;
 
-pub use controller::{Bbs, KillResult, MessageContent, SendResult};
+pub use controller::{Bbs, KillResult, MessageContent, Read, SendResult};
 
 use winnow::prelude::*;
 use winnow::token::any;
@@ -975,6 +975,47 @@ mod tests {
 
         let resp = ui.process_line("PASSWORD").await;
         assert_eq!(resp[0], Response::Output("Usage: PA[SSWORD] <new password>\n".into()));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn reading_someone_elses_message_is_refused_in_words() {
+        let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
+        let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
+        let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
+        let hdr = message::Header {
+            id: message::Id(0),
+            msg_type: message::Type::Personal,
+            from: "W1AW".into(),
+            to: "K1ABC".into(),
+            at: String::new(),
+            bid: String::new(),
+            subject: "Theirs".into(),
+            body_length: 6,
+            created: jiff::Timestamp::UNIX_EPOCH,
+            read_at: None,
+            forwarded_at: None,
+            attachments: Vec::new(),
+            read: false,
+            killed: false,
+            held: false,
+            delivered: false,
+        };
+        messages.create_message(hdr, "secret").unwrap();
+        let bbs = Bbs::new(
+            "N7LEM",
+            messages.clone(),
+            profiles.clone(),
+            wp.clone(),
+            controller::tests_support::forward_for(&messages, &profiles, &wp),
+            make_bbs_config(),
+        );
+        let mut ui = TextUi::new(bbs);
+
+        let resp = ui.process_line("R 1").await;
+        assert_eq!(resp[0], Response::Output("Not authorized to read this message.\n".into()));
+        let resp = ui.process_line("R 2").await;
+        assert_eq!(resp[0], Response::Output("Message not found.\n".into()));
     }
 
     #[tokio::test]

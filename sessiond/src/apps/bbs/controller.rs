@@ -153,11 +153,11 @@ impl Bbs {
     }
 
     /// Read a message by ID.
-    pub fn read(&mut self, id: message::Id) -> Result<MessageContent, StoreError> {
+    pub fn read(&mut self, id: message::Id) -> Result<Read, StoreError> {
         let header = self.messages.get_header(id)?;
         let header = match header {
             Some(h) => h,
-            None => return Ok(MessageContent { header: None, body: String::new() }),
+            None => return Ok(Read::NotFound),
         };
         let body = self.messages.read_body(id)?;
         self.last_read = id;
@@ -168,7 +168,7 @@ impl Bbs {
             let _ = self.messages.mark_read(id);
         }
 
-        Ok(MessageContent { header: Some(header), body })
+        Ok(Read::Message(Box::new(MessageContent { header, body })))
     }
 
     /// Kill (delete) a message by ID.
@@ -412,12 +412,18 @@ impl Bbs {
 }
 
 /// Content of a read message.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MessageContent {
-    /// The message header, or `None` if the message was not found.
-    pub header: Option<message::Header>,
+    pub header: message::Header,
     /// The message body text.
     pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Read {
+    Message(Box<MessageContent>),
+    NotFound,
+    NotYours,
 }
 
 /// Result of a kill operation.
@@ -625,17 +631,48 @@ mod tests {
             "body text",
         );
 
-        let content = bbs.read(id).unwrap();
-        assert!(content.header.is_some());
-        assert_eq!(content.header.as_ref().unwrap().subject, "Hello");
+        let Read::Message(content) = bbs.read(id).unwrap() else { panic!() };
+        assert_eq!(content.header.subject, "Hello");
         assert_eq!(content.body, "body text");
     }
 
     #[tokio::test]
     async fn read_nonexistent() {
         let (mut bbs, _) = test_bbs("N7LEM");
-        let content = bbs.read(message::Id(999)).unwrap();
-        assert!(content.header.is_none());
+        assert_eq!(bbs.read(message::Id(999)).unwrap(), Read::NotFound);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn someone_elses_personal_message_is_neither_shown_nor_listed() {
+        let (mut bbs, store) = test_bbs("N7LEM");
+        let theirs =
+            seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Theirs", "secret");
+        seed_message(&store, message::Type::Personal, "N7LEM", "K1ABC", "", "Mine out", "hi");
+        seed_message(&store, message::Type::Personal, "W1AW", "N7LEM", "", "Mine in", "hi");
+        seed_message(&store, message::Type::Bulletin, "W1AW", "WX", "WW", "Weather", "wx");
+
+        assert_eq!(bbs.read(theirs).unwrap(), Read::NotYours);
+        let subjects = |headers: Vec<message::Header>| {
+            headers.into_iter().map(|h| h.subject).collect::<Vec<_>>()
+        };
+        assert_eq!(subjects(bbs.list_all(0).unwrap()), ["Mine out", "Mine in", "Weather"]);
+        assert_eq!(subjects(bbs.list_to("K1ABC").unwrap()), ["Mine out"]);
+        assert_eq!(subjects(bbs.list_from("W1AW").unwrap()), ["Mine in", "Weather"]);
+        assert_eq!(subjects(bbs.list_at_bbs("WW").unwrap()), ["Weather"]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_sysop_reads_and_lists_everything() {
+        let (mut bbs, store) = test_bbs("sysop");
+        let theirs =
+            seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Theirs", "secret");
+
+        let Read::Message(content) = bbs.read(theirs).unwrap() else { panic!() };
+        assert_eq!(content.body, "secret");
+        assert_eq!(bbs.list_all(0).unwrap().len(), 1);
+        assert_eq!(bbs.list_to("K1ABC").unwrap().len(), 1);
     }
 
     #[tokio::test]

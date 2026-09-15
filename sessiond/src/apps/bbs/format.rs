@@ -8,7 +8,7 @@
 
 use crate::types::{message, user};
 
-use super::{KillResult, MessageContent, SendResult};
+use super::{KillResult, Read, SendResult};
 
 /// Format a list of message headers as a text table.
 pub fn format_message_list(headers: &[message::Header]) -> String {
@@ -32,11 +32,13 @@ pub fn format_message_list(headers: &[message::Header]) -> String {
 }
 
 /// Format a read message (header + body) as text.
-pub fn format_message(content: &MessageContent) -> String {
-    let header = match &content.header {
-        Some(h) => h,
-        None => return "Message not found.\n".into(),
+pub fn format_message(read: &Read) -> String {
+    let content = match read {
+        Read::Message(content) => content,
+        Read::NotFound => return "Message not found.\n".into(),
+        Read::NotYours => return "Not authorized to read this message.\n".into(),
     };
+    let header = &content.header;
 
     if header.killed {
         return format!("Message {} has been killed.\n", header.id);
@@ -122,7 +124,7 @@ mod tests {
 
     #[test]
     fn message_not_found() {
-        let content = MessageContent { header: None, body: String::new() };
+        let content = Read::NotFound;
         assert_eq!(format_message(&content), "Message not found.\n");
     }
 
