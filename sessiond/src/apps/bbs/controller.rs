@@ -131,9 +131,13 @@ impl Bbs {
     /// List all message headers (non-killed), optionally limited.
     ///
     /// Updates `last_listed` to the highest ID returned.
+    fn shown(&self, header: &message::Header) -> bool {
+        !header.killed && header.readable_by(&self.call, self.is_sysop)
+    }
+
     pub fn list_all(&mut self, limit: usize) -> Result<Vec<message::Header>, StoreError> {
         let mut headers: Vec<_> =
-            self.messages.all_headers()?.into_iter().filter(|h| !h.killed).collect();
+            self.messages.all_headers()?.into_iter().filter(|h| self.shown(h)).collect();
         if limit > 0 && headers.len() > limit {
             headers.drain(..headers.len() - limit);
         }
@@ -159,6 +163,9 @@ impl Bbs {
             Some(h) => h,
             None => return Ok(Read::NotFound),
         };
+        if !header.readable_by(&self.call, self.is_sysop) {
+            return Ok(Read::NotYours);
+        }
         let body = self.messages.read_body(id)?;
         self.last_read = id;
 
@@ -214,7 +221,7 @@ impl Bbs {
             .messages
             .all_headers()?
             .into_iter()
-            .filter(|h| !h.killed && h.from.eq_ignore_ascii_case(&from_upper))
+            .filter(|h| self.shown(h) && h.from.eq_ignore_ascii_case(&from_upper))
             .rev()
             .take(100)
             .collect();
@@ -227,7 +234,12 @@ impl Bbs {
 
     /// List messages to a specific callsign.
     pub fn list_to(&mut self, call: &str) -> Result<Vec<message::Header>, StoreError> {
-        let headers = self.messages.list_for_user(call, message::Id(0), 100)?;
+        let headers: Vec<_> = self
+            .messages
+            .list_for_user(call, message::Id(0), 100)?
+            .into_iter()
+            .filter(|h| self.shown(h))
+            .collect();
         if let Some(last) = headers.last() {
             self.last_listed = last.id;
         }
@@ -241,7 +253,7 @@ impl Bbs {
             .messages
             .all_headers()?
             .into_iter()
-            .filter(|h| !h.killed && h.at.eq_ignore_ascii_case(&bbs_upper))
+            .filter(|h| self.shown(h) && h.at.eq_ignore_ascii_case(&bbs_upper))
             .rev()
             .take(100)
             .collect();
@@ -643,7 +655,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn someone_elses_personal_message_is_neither_shown_nor_listed() {
         let (mut bbs, store) = test_bbs("N7LEM");
         let theirs =
@@ -663,7 +674,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn the_sysop_reads_and_lists_everything() {
         let (mut bbs, store) = test_bbs("sysop");
         let theirs =

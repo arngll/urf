@@ -116,13 +116,6 @@ fn check_session(
     Some(result)
 }
 
-fn may_read(header: &message::Header, caller: &str, sysop: bool) -> bool {
-    sysop
-        || header.msg_type == message::Type::Bulletin
-        || header.from.eq_ignore_ascii_case(caller)
-        || header.to.eq_ignore_ascii_case(caller)
-}
-
 /// Convert a `message::Header` (from the store) to a `MailHeader` (for display).
 fn to_mail_header(h: &message::Header) -> MailHeader {
     MailHeader {
@@ -253,7 +246,7 @@ async fn handle_list(
         let visible: Vec<&message::Header> = all
             .iter()
             .rev()
-            .filter(|h| !h.killed && may_read(h, &caller, sysop))
+            .filter(|h| !h.killed && h.readable_by(&caller, sysop))
             .filter(|h| {
                 // Type filter
                 match type_filter.as_str() {
@@ -333,7 +326,7 @@ async fn handle_read(
         Some(h) => h,
         None => return Ok(pages::page_error(&call, "Message not found")),
     };
-    if !may_read(&header, &caller, sysop) {
+    if !header.readable_by(&caller, sysop) {
         return Ok(pages::page_error(&call, "Not authorized to read this message"));
     }
     let result: Result<String, StoreError> = (|| {
@@ -346,7 +339,7 @@ async fn handle_read(
         let visible_ids: Vec<message::Id> = all
             .iter()
             .rev()
-            .filter(|h| !h.killed && may_read(h, &caller, sysop))
+            .filter(|h| !h.killed && h.readable_by(&caller, sysop))
             .map(|h| h.id)
             .collect();
 
@@ -380,7 +373,7 @@ async fn handle_attachment(
         Some(h) => h,
         None => return Err(StatusCode::NOT_FOUND),
     };
-    if !may_read(&header, &caller, sysop) {
+    if !header.readable_by(&caller, sysop) {
         return Err(StatusCode::FORBIDDEN);
     }
     if idx >= header.attachments.len() {
@@ -632,7 +625,7 @@ async fn handle_reply(
             Some(h) => h.clone(),
             None => return Ok(pages::page_error(&call, "Message not found").into_string()),
         };
-        if !may_read(&header, &caller, sysop) {
+        if !header.readable_by(&caller, sysop) {
             return Ok(
                 pages::page_error(&call, "Not authorized to read this message").into_string()
             );
@@ -691,7 +684,7 @@ async fn handle_forward(
             Some(h) => h.clone(),
             None => return Ok(pages::page_error(&call, "Message not found").into_string()),
         };
-        if !may_read(&header, &caller, sysop) {
+        if !header.readable_by(&caller, sysop) {
             return Ok(
                 pages::page_error(&call, "Not authorized to read this message").into_string()
             );
@@ -733,7 +726,7 @@ async fn handle_display_text(
         Some(h) => h,
         None => return Err(StatusCode::NOT_FOUND),
     };
-    if !may_read(&header, &caller, sysop) {
+    if !header.readable_by(&caller, sysop) {
         return Err(StatusCode::FORBIDDEN);
     }
 
@@ -773,7 +766,7 @@ async fn handle_delete(
     let header = unwrap_store_result(state.messages.get_header(id))?;
     match header {
         Some(h) => {
-            if may_read(&h, &caller, sysop) {
+            if h.readable_by(&caller, sysop) {
                 if let Err(e) = state.messages.kill_by_ids(&[id]) {
                     log::error!("webmail kill_by_ids: {e}");
                 }

@@ -978,7 +978,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn reading_someone_elses_message_is_refused_in_words() {
         let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
         let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
