@@ -135,9 +135,9 @@ async fn main() -> anyhow::Result<()> {
 
     // Resolve TLS configuration.
     let tls_state = tls::resolve_tls_config(
-        &sc.tls.cert_path,
-        &sc.tls.key_path,
-        sc.tls.auto_cert,
+        &sc.station.tls.cert_path,
+        &sc.station.tls.key_path,
+        sc.station.tls.auto_cert,
         &node_id_str,
     )
     .map_err(|e| anyhow::anyhow!("TLS configuration error: {e}"))?;

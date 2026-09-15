@@ -14,9 +14,9 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
         Some(tnc) => format!("tnc: {}", tnc.address),
         None => "tnc: not attached".to_string(),
     });
-    if sc.tls.auto_cert {
+    if sc.station.tls.auto_cert {
         out.push("tls: self-signed certificate".to_string());
-    } else if let (Some(cert), Some(key)) = (&sc.tls.cert_path, &sc.tls.key_path) {
+    } else if let (Some(cert), Some(key)) = (&sc.station.tls.cert_path, &sc.station.tls.key_path) {
         out.push(format!("tls: {cert} with key {key}"));
     }
     if let Some(svc) = &sc.services {

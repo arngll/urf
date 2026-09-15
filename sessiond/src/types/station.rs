@@ -23,7 +23,7 @@ use thiserror::Error;
 
 use crate::types::config::{
     self, ConfigBuildError, IspConfig, MailConfig, MqttConfig, StationConfig, StorageConfig,
-    TelemetryConfig, TlsConfig, TncEmuPortConfig, UpnpConfig,
+    TelemetryConfig, TncEmuPortConfig, UpnpConfig,
 };
 
 // ── Error ───────────────────────────────────────────────────────────
@@ -525,9 +525,6 @@ pub struct Config {
     /// OpenTelemetry and logging.
     #[builder(default)]
     pub telemetry: TelemetryConfig,
-    /// TLS certificate configuration.
-    #[builder(default)]
-    pub tls: TlsConfig,
     /// Storage paths.
     #[builder(default)]
     pub storage: StorageConfig,

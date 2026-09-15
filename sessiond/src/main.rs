@@ -78,7 +78,10 @@ fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyho
     if sc.upnp.enabled {
         foreign.push("upnp");
     }
-    if sc.tls.cert_path.is_some() || sc.tls.key_path.is_some() || sc.tls.auto_cert {
+    if sc.station.tls.cert_path.is_some()
+        || sc.station.tls.key_path.is_some()
+        || sc.station.tls.auto_cert
+    {
         foreign.push("tls");
     }
     if !sc.station.sysop_password.is_empty() || sc.station.srp_enable_bbs {

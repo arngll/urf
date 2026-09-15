@@ -996,10 +996,13 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     let mut b = station::ConfigBuilder::default();
 
     let station_doc = kdl_children(doc, "station");
-    let station = match station_doc {
+    let mut station = match station_doc {
         Some(d) => parse_station_stanza(d)?,
         None => config::StationConfig::default(),
     };
+    if let Some(d) = kdl_children(doc, "tls") {
+        station.tls = parse_tls_config(d)?;
+    }
     if let Some(dir) = station_doc.map(|d| kdl_str(d, "storage")).transpose()?.flatten() {
         let mut storage = config::StorageConfigBuilder::default();
         storage.sqlite_data_dir(dir);
@@ -1199,9 +1202,6 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     if let Some(d) = kdl_children(doc, "telemetry") {
         b.telemetry(parse_telemetry_config(d)?);
     }
-    if let Some(d) = kdl_children(doc, "tls") {
-        b.tls(parse_tls_config(d)?);
-    }
     if kdl_node(doc, "mail").is_some()
         && let Some(d) = kdl_children(doc, "mail")
     {
@@ -1378,6 +1378,31 @@ station {
     }
 
     #[test]
+    #[ignore]
+    fn the_station_stanza_holds_the_tls_certificate() {
+        let doc: KdlDocument = r#"
+station {
+    callsign "N7LEM"
+    tls {
+        cert_path "/etc/noded/cert.pem"
+        key_path "/etc/noded/key.pem"
+    }
+}
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        assert_eq!(
+            cfg.station.tls,
+            config::TlsConfig {
+                cert_path: Some("/etc/noded/cert.pem".into()),
+                key_path: Some("/etc/noded/key.pem".into()),
+                auto_cert: false,
+            }
+        );
+    }
+
+    #[test]
     fn the_station_stanza_holds_the_sysop_password() {
         let doc: KdlDocument = r#"
 station {
@@ -1420,6 +1445,7 @@ station {
                 locator: "FN20xx".into(),
                 sysop_password: String::new(),
                 srp_enable_bbs: false,
+                tls: config::TlsConfig::default(),
             }
         );
         assert_eq!(cfg.storage.sqlite_data_dir, "/var/lib/noded");

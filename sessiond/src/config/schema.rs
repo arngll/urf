@@ -1066,6 +1066,14 @@ services {
     }
 
     #[test]
+    #[ignore]
+    fn tls_is_in_the_station_stanza() {
+        let err = report("tls { auto_cert #true }").expect("tls is a station key");
+        assert!(err.contains("unknown key \"tls\""), "{err}");
+        assert_eq!(report("station { callsign \"N7LEM\"; tls { auto_cert #true } }"), None);
+    }
+
+    #[test]
     fn security_is_in_the_station_stanza() {
         let err = report("security { sysop_password \"x\" }").expect("security is a station key");
         assert!(err.contains("unknown key \"security\""), "{err}");

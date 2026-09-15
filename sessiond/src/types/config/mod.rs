@@ -427,6 +427,9 @@ pub struct StationConfig {
     /// Offer SRP authentication to BBS callers.
     #[builder(default)]
     pub srp_enable_bbs: bool,
+    /// The certificate for listeners that do not name their own.
+    #[builder(default)]
+    pub tls: TlsConfig,
 }
 
 impl Default for StationConfig {
@@ -542,7 +545,7 @@ impl Default for TelemetryConfig {
 // ---------------------------------------------------------------------------
 
 /// TLS certificate configuration.
-#[derive(Debug, Clone, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
 #[serde(default)]
 pub struct TlsConfig {
