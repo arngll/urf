@@ -1146,10 +1146,12 @@ impl Sessions for Service {
                 .switch
                 .port_list()
                 .into_iter()
-                .map(|(id, name, station)| Port {
-                    port: u32::from(id.get()),
-                    name,
-                    station: Some(wire_station(&station)),
+                .map(|p| Port {
+                    port: u32::from(p.id.get()),
+                    name: p.name,
+                    station: Some(wire_station(&p.station)),
+                    modem: p.modem,
+                    channel: p.channel,
                 })
                 .collect(),
         }))
@@ -1713,6 +1715,8 @@ mod tests {
     fn bare_mac_of(call: &str, tx: crossbeam_channel::Sender<Bytes>) -> port::Mac {
         port::Mac::new(
             "vhf".into(),
+            "tw".into(),
+            "2m".into(),
             id(call),
             vec![HamAddr::try_from_callsign(call).unwrap()],
             vec![id("RELAY")],
@@ -4535,7 +4539,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore]
     async fn the_ports_the_engine_offers_are_reported() {
         let engine = engine().await;
         let mut client = client(&engine).await;

@@ -460,12 +460,11 @@ impl Handle {
         self.ports.get(&id)
     }
 
-    /// Every port the engine offers: its id, its operator-facing
-    /// name, and the callsign it answers on.
-    pub(crate) fn port_list(&self) -> Vec<(port::Id, String, station::Id)> {
+    /// Every port the engine offers, as `Ports` reports them.
+    pub(crate) fn port_list(&self) -> Vec<port::Description> {
         self.ports
             .iter()
-            .map(|(&id, mac)| (id, mac.name().to_owned(), mac.local_id()))
+            .map(|(&id, mac)| mac.description(id))
             .collect()
     }
 
@@ -1339,6 +1338,8 @@ mod tests {
     fn test_mac(name: &str, tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
         Arc::new(port::Mac::new(
             name.into(),
+            "tw".into(),
+            "2m".into(),
             test_id("NJ7P"),
             vec![HamAddr::try_from_callsign("NJ7P").unwrap()],
             vec![],
@@ -1928,6 +1929,8 @@ mod tests {
     ) -> Arc<port::Mac> {
         Arc::new(port::Mac::new(
             name.into(),
+            "tw".into(),
+            "2m".into(),
             test_id(local),
             vec![HamAddr::try_from_callsign(local).unwrap()],
             aliases.iter().map(|a| test_id(a)).collect(),
@@ -1980,6 +1983,8 @@ mod tests {
         overrides.insert(test_id(peer), protocol::ax25::Version::V20);
         let mac = Arc::new(port::Mac::new(
             "vhf".into(),
+            "tw".into(),
+            "2m".into(),
             test_id(local),
             vec![HamAddr::try_from_callsign(local).unwrap()],
             vec![],

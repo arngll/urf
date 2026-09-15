@@ -1450,6 +1450,8 @@ mod tests {
     fn test_mac(tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
         Arc::new(port::Mac::new(
             "vhf".into(),
+            "tw".into(),
+            "2m".into(),
             test_id("NJ7P"),
             vec![HamAddr::try_from_callsign("NJ7P").unwrap()],
             vec![],

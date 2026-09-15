@@ -74,6 +74,18 @@ impl std::fmt::Display for Id {
     }
 }
 
+/// A port as the session interface reports it: its number, the
+/// operator's name for it, the callsign it answers on, and the modem
+/// and channel it is on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Description {
+    pub(crate) id: Id,
+    pub(crate) name: String,
+    pub(crate) station: station::Id,
+    pub(crate) modem: String,
+    pub(crate) channel: String,
+}
+
 /// The port's typed face to upper layers.
 ///
 /// Holds immutable port identity, configuration, and a hidden transmit
@@ -82,6 +94,10 @@ impl std::fmt::Display for Id {
 pub(crate) struct Mac {
     /// Human-readable port name (from config, for logging).
     name: String,
+    /// The modem the port is on, by its name in the modem table.
+    modem: String,
+    /// The channel of that modem.
+    channel: String,
     /// Our AX.25 station ID on this port.
     local_id: station::Id,
     /// Our ARNGLL addresses.
@@ -125,6 +141,8 @@ impl Mac {
     ) -> Self {
         Self {
             name: config.name.clone(),
+            modem: config.modem.clone(),
+            channel: config.channel.clone(),
             local_id: config.callsign.unwrap_or(node_id),
             hamaddrs: vec![config.hamaddr.unwrap_or(node_hamaddr)],
             digipeat_ids: config.digipeat_aliases.clone(),
@@ -154,6 +172,8 @@ impl Mac {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         name: String,
+        modem: String,
+        channel: String,
         local_id: station::Id,
         hamaddrs: Vec<HamAddr>,
         digipeat_ids: Vec<station::Id>,
@@ -166,6 +186,8 @@ impl Mac {
     ) -> Self {
         Self {
             name,
+            modem,
+            channel,
             local_id,
             hamaddrs,
             digipeat_ids,
@@ -226,6 +248,17 @@ impl Mac {
     /// Human-readable port name.
     pub(crate) fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The port as `Ports` reports it.
+    pub(crate) fn description(&self, id: Id) -> Description {
+        Description {
+            id,
+            name: self.name.clone(),
+            station: self.local_id,
+            modem: self.modem.clone(),
+            channel: self.channel.clone(),
+        }
     }
 
     /// Our AX.25 station ID on this port.
@@ -709,6 +742,8 @@ mod tests {
         let (tx, rx) = crossbeam_channel::unbounded();
         let mac = Mac::new(
             "vhf".into(),
+            "tw".into(),
+            "2m".into(),
             test_id("VK3XX-1"),
             vec![ham("VK3XX")],
             vec![test_id("RELAY")],
@@ -758,6 +793,8 @@ mod tests {
         let (tx, _rx) = crossbeam_channel::bounded(0); // zero-capacity
         let mac = Mac::new(
             "full".into(),
+            "tw".into(),
+            "2m".into(),
             test_id("VK3XX"),
             vec![],
             vec![],
@@ -988,6 +1025,21 @@ mod tests {
     }
 
     // -- Port::new --
+
+    #[test]
+    fn a_mac_says_the_modem_and_channel_it_is_on() {
+        let (port, _ch) = test_port_channels();
+        assert_eq!(
+            port.mac.description(num(1)),
+            Description {
+                id: num(1),
+                name: "test".into(),
+                station: test_id("VK3XX-1"),
+                modem: "tw".into(),
+                channel: "test-ch".into(),
+            }
+        );
+    }
 
     #[test]
     fn port_new_uses_port_callsign() {

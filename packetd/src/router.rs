@@ -1409,6 +1409,8 @@ mod tests {
         let (tx, rx) = crossbeam_channel::unbounded();
         let mac = std::sync::Arc::new(port::Mac::new(
             name.into(),
+            "tw".into(),
+            "2m".into(),
             station::Id::try_from("NJ7P-1").expect("a station"),
             std::vec![],
             std::vec![],
