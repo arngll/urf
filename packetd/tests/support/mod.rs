@@ -17,6 +17,9 @@ use protocol::ax25::{CommandResponse, ControlField, Frame, Modulus, UnnumberedKi
 use tokio_stream::StreamExt;
 use usession::sessions_client::SessionsClient;
 
+#[path = "../../src/dial.rs"]
+mod dial;
+
 /// A spawned child that is killed on drop, so a failing assertion
 /// never leaks a live process.
 pub struct ChildGuard(Child);
@@ -243,12 +246,7 @@ pub fn tail(log: &Path) -> String {
 /// A client of the session interface at `sessions`.  `connect` is
 /// an RPC of the service, so the client is built by hand.
 pub async fn client_at(sessions: &str) -> SessionsClient<tonic::transport::Channel> {
-    let channel = tonic::transport::Endpoint::from_shared(sessions.to_owned())
-        .unwrap()
-        .connect()
-        .await
-        .unwrap();
-    SessionsClient::new(channel)
+    SessionsClient::new(dial::dial(sessions).await.unwrap())
 }
 
 pub fn station(call: &str) -> usession::Station {

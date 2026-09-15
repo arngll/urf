@@ -21,6 +21,9 @@ use clap::Parser;
 use tokio_stream::StreamExt;
 
 use usession::sessions_client::SessionsClient;
+
+#[path = "../dial.rs"]
+mod dial;
 use usession::{
     Ax25Endpoint, Endpoint, Inp3Endpoint, NetromEndpoint, Outbound, RoseEndpoint, Station,
     endpoint, from_engine, outbound,
@@ -307,10 +310,7 @@ async fn recv_msg(
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
 
-    let channel = tonic::transport::Endpoint::from_shared(args.sessions.clone())?
-        .connect()
-        .await?;
-    let mut sessions = SessionsClient::new(channel);
+    let mut sessions = SessionsClient::new(dial::dial(&args.sessions).await?);
 
     if let Some(text) = &args.msg {
         return send_msg(&mut sessions, &args, text).await;

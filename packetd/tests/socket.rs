@@ -10,8 +10,8 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    ChildGuard, free_ports, listening, log_dir, serve_circuit, spawn, station, tail, wait_for_port,
-    wait_for_socket, write_file,
+    ChildGuard, client_at, free_ports, listening, log_dir, serve_circuit, spawn, station, tail,
+    wait_for_port, wait_for_socket, write_file,
 };
 
 /// A ukza station on the ether at `socket`, doing AX.25 alone.
@@ -126,4 +126,80 @@ fn a_call_goes_between_two_ukza_on_a_modem_at_a_socket_path() {
             .expect("the listener should finish")
             .unwrap();
     });
+}
+
+/// The session interface is reached over a socket too: a ukza told
+/// to serve sessions at a path answers a client that dials it.
+#[test]
+#[ignore]
+fn the_session_interface_is_served_on_a_socket_path() {
+    let [ether_port] = free_ports::<1>();
+    let dir = log_dir();
+    let sessions = dir.join("a.sessions.sock");
+
+    let _ether: ChildGuard = spawn(
+        Path::new(env!("CARGO_BIN_EXE_ether")),
+        &[
+            "--listen",
+            &format!("127.0.0.1:{ether_port}"),
+            "--channel",
+            "2m",
+        ],
+        &dir.join("ether.log"),
+    );
+    wait_for_port("ether", ether_port, Duration::from_secs(10));
+
+    let config = write_file(
+        &dir,
+        "a.kdl",
+        &format!(
+            r#"
+node {{
+    callsign "N7LEM"
+    hamaddr "N7LEM"
+}}
+modem "ether" {{
+    address "http://127.0.0.1:{ether_port}"
+}}
+port "vhf" {{
+    number 1
+    modem "ether"
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}}
+"#
+        ),
+    );
+    let _a = spawn(
+        Path::new(env!("CARGO_BIN_EXE_ukza")),
+        &[
+            config.to_str().unwrap(),
+            "--sessions",
+            sessions.to_str().unwrap(),
+        ],
+        &dir.join("a.log"),
+    );
+    wait_for_socket("ukza", &sessions, Duration::from_secs(10));
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let ports = runtime.block_on(async {
+        let mut client = client_at(&format!("unix:{}", sessions.display())).await;
+        client
+            .ports(usession::PortsRequest {})
+            .await
+            .unwrap()
+            .into_inner()
+            .ports
+    });
+    assert_eq!(
+        ports,
+        [usession::Port {
+            port: 1,
+            name: "vhf".into(),
+            station: Some(station("N7LEM")),
+            modem: "ether".into(),
+            channel: "2m".into(),
+        }]
+    );
 }
