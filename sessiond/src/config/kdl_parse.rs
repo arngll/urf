@@ -1133,6 +1133,10 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         svc.upnp = Some(config::UpnpConfig {});
         has_services = true;
     }
+    if let Some(d) = kdl_children(doc, "mqtt") {
+        svc.mqtt = Some(parse_mqtt_config(d)?);
+        has_services = true;
+    }
     if has_services {
         b.services(Some(svc));
     }
@@ -1155,9 +1159,6 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     }
 
     // MQTT.
-    if let Some(d) = kdl_children(doc, "mqtt") {
-        b.mqtt(Some(parse_mqtt_config(d)?));
-    }
 
     // ISP.
     if let Some(d) = kdl_children(doc, "isp") {
@@ -1391,6 +1392,38 @@ station {
             }
         );
         assert_eq!(cfg.storage.sqlite_data_dir, "/var/lib/noded");
+    }
+
+    #[test]
+    #[ignore]
+    fn the_mqtt_bridge_is_a_service_that_names_its_broker() {
+        let cfg = accept(
+            r#"
+station {
+    callsign "N7LEM"
+}
+services {
+    mqtt {
+        host "mqtt.example.net"
+        port 1883
+    }
+}
+"#,
+        );
+        assert_eq!(
+            cfg.mqtt(),
+            Some(&config::MqttConfig {
+                host: "mqtt.example.net".into(),
+                port: 1883,
+                user: String::new(),
+                password: String::new(),
+            })
+        );
+        assert_eq!(value_error("services { mqtt { port 1883 } }"), "missing services.mqtt.host");
+        assert_eq!(
+            value_error("services { mqtt { host \"mqtt.example.net\" } }"),
+            "missing services.mqtt.port"
+        );
     }
 
     #[test]

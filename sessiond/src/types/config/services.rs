@@ -192,6 +192,9 @@ pub struct ServicesConfig {
     /// Map the configured listeners through the router by UPnP.
     #[serde(default)]
     pub upnp: Option<super::UpnpConfig>,
+    /// The MQTT bridge, publishing what the station hears to a broker.
+    #[serde(default)]
+    pub mqtt: Option<super::MqttConfig>,
     /// Telnet service.
     pub telnet: Option<TelnetConfig>,
     /// SSH service.
@@ -272,6 +275,7 @@ mod tests {
             node: None,
             aprs: None,
             upnp: None,
+            mqtt: None,
             telnet: Some(TelnetConfig { tcp: vec![tcp()] }),
             ssh: Some(SshConfig { tcp: vec![tcp()], host_key: None }),
             http: Some(HttpConfig { tcp: vec![tcp()], rhp_enabled: true }),

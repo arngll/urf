@@ -441,9 +441,7 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
-    if let Some(ref mqtt) = sc.mqtt
-        && !mqtt.host.is_empty()
-    {
+    if let Some(mqtt) = sc.mqtt() {
         let h = usrv::apps::mqtt::bridge::start_mqtt_bridge(
             mqtt.clone(),
             monitor_tx.clone(),

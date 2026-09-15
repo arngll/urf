@@ -22,8 +22,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::types::config::{
-    self, ConfigBuildError, IspConfig, MailConfig, MqttConfig, StationConfig, StorageConfig,
-    TelemetryConfig, TncEmuPortConfig,
+    self, ConfigBuildError, IspConfig, MailConfig, StationConfig, StorageConfig, TelemetryConfig,
+    TncEmuPortConfig,
 };
 
 // ── Error ───────────────────────────────────────────────────────────
@@ -528,9 +528,6 @@ pub struct Config {
     /// Storage paths.
     #[builder(default)]
     pub storage: StorageConfig,
-    /// MQTT integration.
-    #[builder(default)]
-    pub mqtt: Option<MqttConfig>,
     /// ISP gateway configuration.
     #[builder(default)]
     pub isp: IspConfig,
@@ -544,6 +541,11 @@ impl Config {
     /// The BBS, when the station runs one.
     pub fn mail(&self) -> Option<&MailConfig> {
         self.services.as_ref()?.mail.as_ref()
+    }
+
+    /// The MQTT bridge, when the station runs one.
+    pub fn mqtt(&self) -> Option<&config::MqttConfig> {
+        self.services.as_ref()?.mqtt.as_ref()
     }
 
     /// The APRS service, when the station runs one.

@@ -1058,6 +1058,14 @@ services {
     }
 
     #[test]
+    #[ignore]
+    fn mqtt_is_a_service() {
+        let err = report("mqtt { host \"x\"; port 1883 }").expect("mqtt is a service");
+        assert!(err.contains("unknown key \"mqtt\" at the top level"), "{err}");
+        assert_eq!(report("services { mqtt { host \"x\"; port 1883 } }"), None);
+    }
+
+    #[test]
     fn upnp_is_a_service() {
         let err = report("upnp { enabled #true }").expect("upnp is a service");
         assert!(err.contains("unknown key \"upnp\""), "{err}");

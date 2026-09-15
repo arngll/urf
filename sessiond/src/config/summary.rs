@@ -103,7 +103,7 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
             security(sc.isp.pop3_security),
         ));
     }
-    if let Some(mqtt) = &sc.mqtt {
+    if let Some(mqtt) = sc.mqtt() {
         out.push(format!("mqtt: {}:{}", mqtt.host, mqtt.port));
     }
     for tnc in sc.tnc_emu.iter().filter(|t| t.enabled) {
