@@ -1066,6 +1066,16 @@ services {
     }
 
     #[test]
+    #[ignore]
+    fn upnp_is_a_service() {
+        let err = report("upnp { enabled #true }").expect("upnp is a service");
+        assert!(err.contains("unknown key \"upnp\""), "{err}");
+        assert_eq!(report("services { upnp {} }"), None);
+        let err = report("services { upnp { enabled #true } }").expect("presence is enough");
+        assert!(err.contains("unknown key \"enabled\" in upnp"), "{err}");
+    }
+
+    #[test]
     fn tls_is_in_the_station_stanza() {
         let err = report("tls { auto_cert #true }").expect("tls is a station key");
         assert!(err.contains("unknown key \"tls\""), "{err}");

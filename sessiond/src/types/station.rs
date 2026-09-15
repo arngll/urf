@@ -23,7 +23,7 @@ use thiserror::Error;
 
 use crate::types::config::{
     self, ConfigBuildError, IspConfig, MailConfig, MqttConfig, StationConfig, StorageConfig,
-    TelemetryConfig, TncEmuPortConfig, UpnpConfig,
+    TelemetryConfig, TncEmuPortConfig,
 };
 
 // ── Error ───────────────────────────────────────────────────────────
@@ -531,9 +531,6 @@ pub struct Config {
     /// Mail/BBS subsystem (`None` = BBS disabled).
     #[builder(default)]
     pub mail: Option<MailConfig>,
-    /// UPnP port forwarding.
-    #[builder(default)]
-    pub upnp: UpnpConfig,
     /// MQTT integration.
     #[builder(default)]
     pub mqtt: Option<MqttConfig>,

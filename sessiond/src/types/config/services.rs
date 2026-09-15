@@ -241,6 +241,9 @@ pub struct ServicesConfig {
     /// The APRS digipeater and IGate.
     #[serde(default)]
     pub aprs: Option<super::AprsStationConfig>,
+    /// Map the configured listeners through the router by UPnP.
+    #[serde(default)]
+    pub upnp: Option<super::UpnpConfig>,
     /// Telnet service.
     pub telnet: Option<TelnetConfig>,
     /// SSH service.
@@ -320,6 +323,7 @@ mod tests {
         let cfg = ServicesConfig {
             node: None,
             aprs: None,
+            upnp: None,
             telnet: Some(TelnetConfig { tcp: vec![tcp()] }),
             ssh: Some(SshConfig { tcp: vec![tcp()], host_key: None }),
             http: Some(HttpConfig { tcp: vec![tcp()], rhp_enabled: true }),

@@ -964,20 +964,8 @@ fn default_true() -> bool {
 // ---------------------------------------------------------------------------
 
 /// UPnP port-forwarding configuration.
-#[derive(Debug, Clone, Serialize, Deserialize, Builder)]
-#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
-#[serde(default)]
-pub struct UpnpConfig {
-    /// Enable UPnP port forwarding.
-    #[builder(default)]
-    pub enabled: bool,
-}
-
-impl Default for UpnpConfig {
-    fn default() -> Self {
-        UpnpConfigBuilder::default().build().expect("default UpnpConfig is valid")
-    }
-}
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpnpConfig {}
 
 // ---------------------------------------------------------------------------
 // Top-level station config

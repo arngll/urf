@@ -650,12 +650,6 @@ fn parse_autofwd_config(doc: &KdlDocument) -> Result<config::AutofwdConfig, Conf
     Ok(b.build()?)
 }
 
-fn parse_upnp_config(doc: &KdlDocument) -> Result<config::UpnpConfig, ConfigError> {
-    let mut b = config::UpnpConfigBuilder::default();
-    bset_bool!(doc, b, enabled);
-    Ok(b.build()?)
-}
-
 // ---------------------------------------------------------------------------
 // Array-element parsers
 // ---------------------------------------------------------------------------
@@ -1182,6 +1176,12 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         svc.aprs = Some(aprs);
         has_services = true;
     }
+    if let Some(d) = kdl_children(doc, "upnp")
+        && kdl_bool(d, "enabled")?.unwrap_or(false)
+    {
+        svc.upnp = Some(config::UpnpConfig {});
+        has_services = true;
+    }
     if has_services {
         b.services(Some(svc));
     }
@@ -1206,9 +1206,6 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         && let Some(d) = kdl_children(doc, "mail")
     {
         b.mail(Some(parse_mail_config(d)?));
-    }
-    if let Some(d) = kdl_children(doc, "upnp") {
-        b.upnp(parse_upnp_config(d)?);
     }
 
     // MQTT.
@@ -1448,6 +1445,20 @@ station {
             }
         );
         assert_eq!(cfg.storage.sqlite_data_dir, "/var/lib/noded");
+    }
+
+    #[test]
+    #[ignore]
+    fn upnp_is_a_service_that_runs_because_it_is_present() {
+        let doc: KdlDocument =
+            "station {\n    callsign \"N7LEM\"\n}\nservices {\n    upnp {}\n}\n".parse().unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        assert_eq!(cfg.services.unwrap().upnp, Some(config::UpnpConfig {}));
+        let doc: KdlDocument =
+            "station {\n    callsign \"N7LEM\"\n}\nservices {\n    telnet { tcp \"*\" 8010 }\n}\n"
+                .parse()
+                .unwrap();
+        assert_eq!(parse_station_config(&doc).unwrap().services.unwrap().upnp, None);
     }
 
     #[test]

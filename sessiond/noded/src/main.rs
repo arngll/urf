@@ -467,7 +467,7 @@ async fn main() -> anyhow::Result<()> {
 
     // UPnP port mappings: add, then re-add at half-lease so the
     // gateway never expires them, and release them on shutdown.
-    if sc.upnp.enabled {
+    if svc.upnp.is_some() {
         let mappings = usrv::apps::upnp::build_mappings(
             svc.http.as_ref().and_then(|c| c.tcp.first()).map_or(0, |b| b.addr.port()),
             svc.telnet.as_ref().and_then(|c| c.tcp.first()).map_or(0, |b| b.addr.port()),

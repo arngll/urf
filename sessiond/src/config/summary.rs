@@ -109,7 +109,7 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
     for tnc in sc.tnc_emu.iter().filter(|t| t.enabled) {
         out.push(format!("tnc_emu: {} on {} (streams {})", tnc.mode, tnc.pty_path, tnc.streams));
     }
-    if sc.upnp.enabled {
+    if sc.services.as_ref().is_some_and(|s| s.upnp.is_some()) {
         out.push("upnp: on".to_string());
     }
     out
