@@ -838,6 +838,95 @@ mail {
     }
 
     #[test]
+    #[ignore]
+    fn a_misspelled_property_is_reported_with_the_intended_one() {
+        let err = report("services { mail { address { netrom \"HUB\" qualiti=200 } } }")
+            .expect("bad property");
+        assert_eq!(
+            err.lines().last().unwrap().trim(),
+            "line 1: unknown property \"qualiti\" on \"netrom\" in services > mail > address \
+             (did you mean \"quality\"?)"
+        );
+        let err = report("identity { node_id \"A\" alias=\"x\" }").expect("bad property");
+        assert_eq!(
+            err.lines().last().unwrap().trim(),
+            "line 1: \"node_id\" in identity takes no properties, got \"alias\""
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn the_number_of_values_is_audited() {
+        let err = report("identity { node_id \"A\" \"B\" }").expect("extra value");
+        assert_eq!(
+            err.lines().last().unwrap().trim(),
+            "line 1: \"node_id\" in identity takes 1 value, got 2"
+        );
+        let err = report("services { telnet { tcp \"127.0.0.1\" } }").expect("short binding");
+        assert_eq!(
+            err.lines().last().unwrap().trim(),
+            "line 1: \"tcp\" in services > telnet takes 2 values, got 1"
+        );
+        let err = report("mail { forward_remote { id \"A\"\n abtp \"x\" } }").expect("positional");
+        assert_eq!(
+            err.lines().last().unwrap().trim(),
+            "line 2: \"abtp\" in mail > forward_remote takes no values, got 1"
+        );
+        let err = report("services { spawn { command \"/bin/a\" } }").expect("no name");
+        assert_eq!(
+            err.lines().last().unwrap().trim(),
+            "line 1: \"spawn\" in services takes 1 value, got 0"
+        );
+        let err = report("services { spawn \"A\" { command } }").expect("no program");
+        assert_eq!(
+            err.lines().last().unwrap().trim(),
+            "line 1: \"command\" in services > spawn takes at least 1 value, got 0"
+        );
+        let err = report("mail { sysop_calls { - \"A\" \"B\" } }").expect("two-value item");
+        assert_eq!(
+            err.lines().last().unwrap().trim(),
+            "line 1: item in mail > sysop_calls takes 1 value, got 2"
+        );
+        let err = report("services { ftp { port 21\n passive_ports 50000 } }").expect("one port");
+        assert_eq!(
+            err.lines().last().unwrap().trim(),
+            "line 2: \"passive_ports\" in services > ftp takes 2 values, got 1"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn the_forms_the_parser_reads_pass_the_argument_audit() {
+        assert_eq!(
+            report(
+                r#"
+identity { node_id "N7LEM" }
+mail {
+    maint_interval "1h"
+    sysop_calls { - "N7LEM" }
+    ltfrom { - { call "W1AW"; days 30 } }
+    forward_remote {
+        id "VK2DOT"
+        ax25 port=1 via="A,B"
+        abtp password="s3cret" call="VK2DOT-3"
+    }
+}
+services {
+    telnet { tcp "127.0.0.1" 8010 }
+    http { tcp "*" 8443 { tls { cert "c.pem"; key "k.pem" } } }
+    ftp { tcp "*" 21; passive_ports 50000 50100 }
+    mail { address { ax25 "N7LEM-1"; netrom "LEMBBS" quality=200 } }
+    spawn "WX" { command "/usr/local/bin/wx" "--raw"; timeout 30 }
+}
+embedded_configs { anything "goes" }
+"#
+            ),
+            None
+        );
+        assert_eq!(report("mail { maint_interval { secs 3600 } }"), None);
+    }
+
+    #[test]
     fn distance_counts_a_transposition_as_one_slip() {
         assert_eq!(distance("tsl", "tls"), 1);
         assert_eq!(distance("node_idd", "node_id"), 1);
