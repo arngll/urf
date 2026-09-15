@@ -215,7 +215,7 @@ impl Attached {
     /// while the engine is still starting and keeps trying if it goes
     /// away.  Dropping the handle ends the attachment.
     pub fn attach(
-        address: &config::engine::Address,
+        address: &config::tnc::Address,
         listeners: Listeners,
         monitor: broadcast::Sender<MonitorFrame>,
         datagrams: broadcast::Sender<Datagram>,

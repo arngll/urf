@@ -443,7 +443,7 @@ async fn attach(double: Arc<Double>) -> Attached {
 }
 
 /// Serve `double` on a loopback port, and give back what to dial.
-async fn serve(double: Arc<Double>) -> config::engine::Address {
+async fn serve(double: Arc<Double>) -> config::tnc::Address {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
     let address = listener.local_addr().expect("the port just bound");
     listener.set_nonblocking(true).expect("a non-blocking listener");
@@ -458,7 +458,7 @@ async fn serve(double: Arc<Double>) -> config::engine::Address {
             .serve_with_incoming(incoming)
             .await;
     });
-    config::engine::Address::parse(&format!("http://{address}")).expect("a well-formed address")
+    config::tnc::Address::parse(&format!("http://{address}")).expect("a well-formed address")
 }
 
 // ── Fixtures ─────────────────────────────────────────────────────

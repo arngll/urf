@@ -96,7 +96,7 @@ async fn main() -> anyhow::Result<()> {
 
     // The protocol-engine interface: attached where the operator says
     // the engine is, and honestly unattached when they name none.
-    let connector: Arc<dyn usrv::core::transport::Connector> = match &sc.engine {
+    let connector: Arc<dyn usrv::core::transport::Connector> = match &sc.tnc {
         Some(engine) => {
             let listeners = usrv::core::engine::Listeners::new(
                 &my_id,
@@ -506,7 +506,7 @@ async fn main() -> anyhow::Result<()> {
     // Mail maintenance timer.
     tokio::spawn(mail_timer::run_mail_timer(sc.mail.is_some(), wp.clone(), cancel.child_token()));
 
-    match &sc.engine {
+    match &sc.tnc {
         Some(engine) => log::info!("noded up: {my_id} ({my_alias}) — engine at {}", engine.address),
         None => log::info!("noded up: {my_id} ({my_alias}) — protocol engine not attached"),
     }

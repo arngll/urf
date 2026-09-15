@@ -10,7 +10,7 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
     let node =
         sc.station.callsign.as_ref().map_or_else(|| "not set".to_string(), |id| id.to_string());
     out.push(format!("station: {node}"));
-    out.push(match &sc.engine {
+    out.push(match &sc.tnc {
         Some(engine) => format!("engine: {}", engine.address),
         None => "engine: not attached".to_string(),
     });

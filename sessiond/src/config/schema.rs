@@ -1146,6 +1146,15 @@ telemetryy {
     }
 
     #[test]
+    #[ignore]
+    fn the_protocol_engine_is_configured_as_the_tnc() {
+        let err =
+            report("engine { address \"http://127.0.0.1:9100\" }").expect("engine is not a key");
+        assert!(err.contains("unknown key \"engine\""), "{err}");
+        assert_eq!(report("tnc { address \"http://127.0.0.1:9100\" }"), None);
+    }
+
+    #[test]
     fn a_misspelled_engine_key_is_reported_with_its_line() {
         assert_eq!(
             report("engine {\n    adress \"http://127.0.0.1:9100\"\n}\n").expect("unknown key"),

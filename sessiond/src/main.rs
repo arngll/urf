@@ -21,7 +21,7 @@ use usrv::core::transport::Unattached;
 use usrv::types::station;
 
 fn engine_state(sc: &station::Config) -> String {
-    match &sc.engine {
+    match &sc.tnc {
         Some(engine) => format!("engine at {}", engine.address),
         None => "protocol engine not attached".to_owned(),
     }
@@ -133,7 +133,7 @@ async fn main() -> anyhow::Result<()> {
         tokio::sync::broadcast::channel(usrv::core::monitor::MONITOR_BROADCAST_CAPACITY);
     let (datagram_tx, _) =
         tokio::sync::broadcast::channel(usrv::core::transport::DATAGRAM_BROADCAST_CAPACITY);
-    let connector: Arc<dyn usrv::core::transport::Connector> = match &sc.engine {
+    let connector: Arc<dyn usrv::core::transport::Connector> = match &sc.tnc {
         Some(engine) => {
             let attached = usrv::core::engine::Attached::attach(
                 &engine.address,

@@ -13,8 +13,8 @@
 //! unified service hierarchy.
 //! Design: [services-config](/docs/design/services-config.md)
 
-pub mod engine;
 pub mod services;
+pub mod tnc;
 
 use bitflags::bitflags;
 use derive_builder::Builder;
@@ -446,9 +446,9 @@ impl Default for StationConfig {
 /// the station unattached: the local services still work, and radio
 /// calls are refused honestly.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EngineConfig {
+pub struct TncConfig {
     /// The gRPC endpoint the engine listens on, `http://host:port`.
-    pub address: engine::Address,
+    pub address: tnc::Address,
 }
 
 // ---------------------------------------------------------------------------

@@ -1189,12 +1189,12 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         let address = kdl_str(d, "address")?
             .ok_or_else(|| ConfigError::Missing("engine.address".to_string()))?;
         let address =
-            config::engine::Address::parse(&address).map_err(|e| ConfigError::InvalidValue {
+            config::tnc::Address::parse(&address).map_err(|e| ConfigError::InvalidValue {
                 key: "engine.address".to_string(),
                 value: address.clone(),
                 reason: format!("not a gRPC endpoint: {e}"),
             })?;
-        b.engine(Some(config::EngineConfig { address }));
+        b.tnc(Some(config::TncConfig { address }));
     }
     if let Some(d) = kdl_children(doc, "telemetry") {
         b.telemetry(parse_telemetry_config(d)?);
@@ -1262,14 +1262,28 @@ mod tests {
 
     /// Naming the engine is what attaches the station to it.
     #[test]
+    #[ignore]
+    fn the_tnc_section_says_where_the_protocol_engine_is() {
+        let doc: KdlDocument = "tnc {\n    address \"http://127.0.0.1:9100\"\n}\n".parse().unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        assert_eq!(
+            cfg.tnc,
+            Some(config::TncConfig {
+                address: config::tnc::Address::parse("http://127.0.0.1:9100").unwrap()
+            })
+        );
+        assert_eq!(value_error("tnc { }"), "missing tnc.address");
+    }
+
+    #[test]
     fn the_engine_section_says_where_the_engine_is() {
         let doc: KdlDocument =
             "engine {\n    address \"http://127.0.0.1:9100\"\n}\n".parse().unwrap();
         let cfg = parse_station_config(&doc).unwrap();
         assert_eq!(
-            cfg.engine,
-            Some(config::EngineConfig {
-                address: config::engine::Address::parse("http://127.0.0.1:9100").unwrap()
+            cfg.tnc,
+            Some(config::TncConfig {
+                address: config::tnc::Address::parse("http://127.0.0.1:9100").unwrap()
             })
         );
     }
@@ -1288,7 +1302,7 @@ mod tests {
     #[test]
     fn a_config_with_no_engine_section_is_unattached() {
         let doc: KdlDocument = "station {\n    callsign \"N7LEM\"\n}\n".parse().unwrap();
-        assert_eq!(parse_station_config(&doc).unwrap().engine, None);
+        assert_eq!(parse_station_config(&doc).unwrap().tnc, None);
     }
 
     /// An engine section that names no address is the operator asking
