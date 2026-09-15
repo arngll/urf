@@ -22,8 +22,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::types::config::{
-    self, ConfigBuildError, IspConfig, MailConfig, MqttConfig, SecurityConfig, StationConfig,
-    StorageConfig, TelemetryConfig, TlsConfig, TncEmuPortConfig, UpnpConfig,
+    self, ConfigBuildError, IspConfig, MailConfig, MqttConfig, StationConfig, StorageConfig,
+    TelemetryConfig, TlsConfig, TncEmuPortConfig, UpnpConfig,
 };
 
 // ── Error ───────────────────────────────────────────────────────────
@@ -525,9 +525,6 @@ pub struct Config {
     /// OpenTelemetry and logging.
     #[builder(default)]
     pub telemetry: TelemetryConfig,
-    /// Security and authentication.
-    #[builder(default)]
-    pub security: SecurityConfig,
     /// TLS certificate configuration.
     #[builder(default)]
     pub tls: TlsConfig,
@@ -587,7 +584,7 @@ mod config_tests {
         // station defaults; the daemon requires the absence).
         assert!(sc.services.is_none());
         assert!(sc.telemetry.otlp_endpoint.is_none());
-        assert!(sc.security.sysop_password.is_empty(), "default sysop_password should be empty");
+        assert!(sc.station.sysop_password.is_empty(), "default sysop_password should be empty");
         assert_eq!(sc.storage.sqlite_data_dir, "./data");
         assert!(sc.aprs().is_none());
         assert!(sc.mail.is_none());
@@ -624,6 +621,6 @@ mod config_tests {
                 .and_then(|s| s.telnet.as_ref())
                 .map(|t| t.tcp[0].addr.port())
         );
-        assert_eq!(from_default.security.sysop_password, from_builder.security.sysop_password);
+        assert_eq!(from_default.station.sysop_password, from_builder.station.sysop_password);
     }
 }

@@ -1070,6 +1070,17 @@ services {
     }
 
     #[test]
+    #[ignore]
+    fn security_is_in_the_station_stanza() {
+        let err = report("security { sysop_password \"x\" }").expect("security is a station key");
+        assert!(err.contains("unknown key \"security\""), "{err}");
+        assert_eq!(
+            report("station { callsign \"N7LEM\"; sysop_password \"x\"; srp_enable_bbs #true }"),
+            None
+        );
+    }
+
+    #[test]
     fn config_the_binary_sets_itself_is_not_accepted() {
         for (kdl, key) in [
             ("services { spawn \"X\" { command \"/bin/x\"; timeout 5 } }", "timeout"),

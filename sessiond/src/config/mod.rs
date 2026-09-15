@@ -193,7 +193,7 @@ mail {
         assert_eq!(sc.telemetry.service_name, "n7lem-node");
 
         // Security
-        assert_eq!(sc.security.sysop_password, "s3cret");
+        assert_eq!(sc.station.sysop_password, "s3cret");
 
         // Storage
         assert_eq!(sc.storage.sqlite_data_dir, "./data/db");

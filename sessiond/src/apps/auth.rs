@@ -185,10 +185,10 @@ impl From<&crate::types::station::Config> for Config {
         use crate::types::crypto::srp;
 
         let node_id = sc.station.callsign.as_ref().map_or(String::new(), |id| id.to_string());
-        let users = if !node_id.is_empty() && !sc.security.sysop_password.is_empty() {
+        let users = if !node_id.is_empty() && !sc.station.sysop_password.is_empty() {
             // Derive SRP-6a verifier at parse time — the plaintext password
             // is never stored in memory beyond this point.
-            let reg = srp::register(node_id.as_bytes(), sc.security.sysop_password.as_bytes());
+            let reg = srp::register(node_id.as_bytes(), sc.station.sysop_password.as_bytes());
             // unwrap: SRP credentials are always non-empty.
             vec![
                 AppUser::new(
@@ -206,7 +206,7 @@ impl From<&crate::types::station::Config> for Config {
             users,
             ctext: sc.station.ctext.clone(),
             node_id,
-            srp_enabled: sc.security.srp_enable_bbs,
+            srp_enabled: sc.station.srp_enable_bbs,
             ..Default::default()
         }
     }
@@ -627,8 +627,8 @@ mod tests {
 
         let mut sc = station::Config::default();
         sc.station.callsign = Some(station::Id::parse("N7LEM").unwrap());
-        sc.security.sysop_password = "s3cret".into();
-        sc.security.srp_enable_bbs = true;
+        sc.station.sysop_password = "s3cret".into();
+        sc.station.srp_enable_bbs = true;
         sc.station.ctext = "Welcome!\r\n".into();
 
         let auth = Config::from(&sc);
@@ -650,7 +650,7 @@ mod tests {
     #[test]
     fn config_from_station_config_no_password() {
         let mut sc = station::Config::default();
-        sc.security.sysop_password = String::new();
+        sc.station.sysop_password = String::new();
 
         let auth = Config::from(&sc);
         assert!(auth.users.is_empty());
@@ -794,7 +794,7 @@ mod tests {
 
         let mut sc = station::Config::default();
         sc.station.callsign = Some(station::Id::parse("N7LEM").unwrap());
-        sc.security.sysop_password = "s3cret".into();
+        sc.station.sysop_password = "s3cret".into();
 
         let auth = Config::from(&sc);
 

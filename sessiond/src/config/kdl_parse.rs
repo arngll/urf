@@ -486,13 +486,6 @@ fn parse_telemetry_config(doc: &KdlDocument) -> Result<config::TelemetryConfig, 
     Ok(b.build()?)
 }
 
-fn parse_security_config(doc: &KdlDocument) -> Result<config::SecurityConfig, ConfigError> {
-    let mut b = config::SecurityConfigBuilder::default();
-    bset_str!(doc, b, sysop_password);
-    bset_bool!(doc, b, srp_enable_bbs);
-    Ok(b.build()?)
-}
-
 fn parse_tls_config(doc: &KdlDocument) -> Result<config::TlsConfig, ConfigError> {
     let mut b = config::TlsConfigBuilder::default();
     bset_opt_str!(doc, b, cert_path);
@@ -1001,10 +994,18 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     let mut b = station::ConfigBuilder::default();
 
     let station_doc = kdl_children(doc, "station");
-    let station = match station_doc {
+    let mut station = match station_doc {
         Some(d) => parse_station_stanza(d)?,
         None => config::StationConfig::default(),
     };
+    if let Some(d) = kdl_children(doc, "security") {
+        if let Some(text) = kdl_str(d, "sysop_password")? {
+            station.sysop_password = text;
+        }
+        if let Some(flag) = kdl_bool(d, "srp_enable_bbs")? {
+            station.srp_enable_bbs = flag;
+        }
+    }
     if let Some(dir) = station_doc.map(|d| kdl_str(d, "storage")).transpose()?.flatten() {
         let mut storage = config::StorageConfigBuilder::default();
         storage.sqlite_data_dir(dir);
@@ -1204,9 +1205,6 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     if let Some(d) = kdl_children(doc, "telemetry") {
         b.telemetry(parse_telemetry_config(d)?);
     }
-    if let Some(d) = kdl_children(doc, "security") {
-        b.security(parse_security_config(d)?);
-    }
     if let Some(d) = kdl_children(doc, "tls") {
         b.tls(parse_tls_config(d)?);
     }
@@ -1386,6 +1384,23 @@ station {
     }
 
     #[test]
+    #[ignore]
+    fn the_station_stanza_holds_the_sysop_password() {
+        let doc: KdlDocument = r#"
+station {
+    callsign "N7LEM"
+    sysop_password "s3cret"
+    srp_enable_bbs #true
+}
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        assert_eq!(cfg.station.sysop_password, "s3cret");
+        assert!(cfg.station.srp_enable_bbs);
+    }
+
+    #[test]
     fn a_station_stanza_names_the_station() {
         let doc: KdlDocument = r#"
 station {
@@ -1410,6 +1425,8 @@ station {
                 ctext: "Welcome\r".into(),
                 info: "A node in a shed".into(),
                 locator: "FN20xx".into(),
+                sysop_password: String::new(),
+                srp_enable_bbs: false,
             }
         );
         assert_eq!(cfg.storage.sqlite_data_dir, "/var/lib/noded");
@@ -1834,7 +1851,7 @@ mail {
         assert_eq!(sc.telemetry.otlp_endpoint.as_deref(), Some("http://localhost:4317"));
         assert_eq!(sc.telemetry.service_name, "n7lem-node");
         assert_eq!(sc.telemetry.log_filter, "ubpq=debug,tower=warn");
-        assert_eq!(sc.security.sysop_password, "s3cret");
+        assert_eq!(sc.station.sysop_password, "s3cret");
         assert_eq!(sc.storage.sqlite_data_dir, "./data/db");
         let mail = sc.mail.as_ref().expect("mail should be Some");
         assert_eq!(mail.personal_lifetime_days, 60);

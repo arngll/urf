@@ -39,7 +39,7 @@ impl HasAuthContext for super::HttpState {
     }
 
     fn sysop_password(&self) -> &str {
-        &self.station.config.security.sysop_password
+        &self.station.config.station.sysop_password
     }
 }
 

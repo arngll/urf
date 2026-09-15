@@ -421,6 +421,12 @@ pub struct StationConfig {
     /// The Maidenhead locator.
     #[builder(default)]
     pub locator: String,
+    /// The sysop password; empty disables sysop login everywhere.
+    #[builder(default)]
+    pub sysop_password: String,
+    /// Offer SRP authentication to BBS callers.
+    #[builder(default)]
+    pub srp_enable_bbs: bool,
 }
 
 impl Default for StationConfig {
@@ -530,25 +536,6 @@ impl Default for TelemetryConfig {
 // ---------------------------------------------------------------------------
 // Security / Authentication
 // ---------------------------------------------------------------------------
-
-/// Security and authentication configuration.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Builder)]
-#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
-#[serde(default)]
-pub struct SecurityConfig {
-    /// Sysop password for privileged access.  Empty means disabled.
-    #[builder(default)]
-    pub sysop_password: String,
-    /// Enable SRP-6a authentication for BBS user login (telnet/SSH).
-    #[builder(default)]
-    pub srp_enable_bbs: bool,
-}
-
-impl Default for SecurityConfig {
-    fn default() -> Self {
-        SecurityConfigBuilder::default().build().expect("default SecurityConfig is valid")
-    }
-}
 
 // ---------------------------------------------------------------------------
 // TLS

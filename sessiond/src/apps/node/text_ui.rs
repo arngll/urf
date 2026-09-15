@@ -417,7 +417,7 @@ impl TextUi {
 
     /// Handle the PASSWORD command (sysop challenge flow).
     fn handle_password(&mut self) -> Vec<Response> {
-        match crate::apps::commands::sysop_challenge(&self.config.security.sysop_password) {
+        match crate::apps::commands::sysop_challenge(&self.config.station.sysop_password) {
             Ok(indices) => {
                 let positions: Vec<String> = indices.iter().map(|i| i.to_string()).collect();
                 let challenge = format!("{}\n", positions.join(" "));
@@ -444,7 +444,7 @@ impl TextUi {
     ) -> Vec<Response> {
         let response = line.trim();
         let verified = crate::apps::commands::verify_challenge_response(
-            &self.config.security.sysop_password,
+            &self.config.station.sysop_password,
             indices,
             response,
         );
