@@ -963,9 +963,11 @@ fn parse_aprs_path_alias_list(
 }
 
 fn parse_mqtt_config(doc: &KdlDocument) -> Result<MqttConfig, ConfigError> {
-    let mut cfg = MqttConfig::default();
-    set_str!(doc, cfg, host);
-    set_u16!(doc, cfg, port);
+    let host = kdl_str(doc, "host")?
+        .ok_or_else(|| ConfigError::Missing("services.mqtt.host".to_string()))?;
+    let port = kdl_u16(doc, "port")?
+        .ok_or_else(|| ConfigError::Missing("services.mqtt.port".to_string()))?;
+    let mut cfg = MqttConfig { host, port, ..MqttConfig::default() };
     set_str!(doc, cfg, user);
     set_str!(doc, cfg, password);
     Ok(cfg)
@@ -1133,7 +1135,7 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         svc.upnp = Some(config::UpnpConfig {});
         has_services = true;
     }
-    if let Some(d) = kdl_children(doc, "mqtt") {
+    if let Some(d) = services_doc.and_then(|d| kdl_children(d, "mqtt")) {
         svc.mqtt = Some(parse_mqtt_config(d)?);
         has_services = true;
     }
@@ -1395,7 +1397,6 @@ station {
     }
 
     #[test]
-    #[ignore]
     fn the_mqtt_bridge_is_a_service_that_names_its_broker() {
         let cfg = accept(
             r#"

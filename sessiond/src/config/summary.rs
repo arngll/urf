@@ -195,6 +195,7 @@ services {
     }
     node { address { netrom "LEM" quality=200 } }
     upnp {}
+    mqtt { host "mqtt.example.net"; port 1883 }
     telnet { tcp "127.0.0.1" 8010; tcp "::1" 8010 }
     ssh { tcp "*" 8022 }
     http { tcp "*" 8080 }
@@ -229,10 +230,6 @@ isp {
     smtp_port 587
     pop3_host "pop.example.net"
     pop3_port 995
-}
-mqtt {
-    host "mqtt.example.net"
-    port 1883
 }
 "#,
         );

@@ -185,6 +185,7 @@ read the same way when `services` does not also have it.
 | `services.chat` | block | The chat server. |
 | `services.aprs` | block | The APRS digipeater and IGate. |
 | `services.upnp` | block | Map the configured listeners through the router by UPnP; the block is empty. |
+| `services.mqtt` | block | Publish what the station hears to an MQTT broker. |
 | `services.mail` | block | The BBS: its settings, where it answers, and its listeners. |
 | `services.relay` | block | The FBB relay port. |
 | `services.spawn` | blocks | `spawn "NAME" { … }`, an external command offered as a service. |
@@ -400,6 +401,15 @@ The APRS digipeater and IGate; `id` is required.
 | `services.aprs.max_stations` | integer | `5000` | How many heard stations to remember. |
 | `services.aprs.icon_file` | path | none | The symbol icon sheet the web map uses. |
 
+### `services.mqtt`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `services.mqtt.host` | string | required | The broker. |
+| `services.mqtt.port` | integer | required | Its port. |
+| `services.mqtt.user` | string | `""` | The user name. |
+| `services.mqtt.password` | string | `""` | The password. |
+
 ### `services.relay`
 
 | Key | Type | Default | Meaning |
@@ -414,15 +424,6 @@ The APRS digipeater and IGate; `id` is required.
 | --- | --- | --- | --- |
 | `services.spawn.command` | program and arguments | required | `command "/usr/local/bin/wx" "--raw"`. |
 | `services.spawn.address` | block | none | Where the command answers; the address keys. |
-
-## `mqtt` (noded)
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `mqtt.host` | string | `""` | The broker. |
-| `mqtt.port` | integer | `0` | Its port. |
-| `mqtt.user` | string | `""` | The user name. |
-| `mqtt.password` | string | `""` | The password. |
 
 ## `isp` (noded)
 

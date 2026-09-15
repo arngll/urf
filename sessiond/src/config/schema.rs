@@ -462,9 +462,10 @@ static SPAWN: Section = Section {
 
 /// The services a station may offer, written under `services` or —
 /// the legacy layout — at the top level.
-const SERVICE_KEYS: [Key; 9] = [
+const SERVICE_KEYS: [Key; 10] = [
     key("aprs", Type::Block(&APRS)),
     key("upnp", Type::Block(&UPNP)),
+    key("mqtt", Type::Block(&MQTT)),
     key("mail", Type::Block(&SERVICES_MAIL)),
     key("relay", Type::Block(&RELAY)),
     key("telnet", Type::Block(&LISTENER)),
@@ -485,6 +486,7 @@ static SERVICES: Section = Section {
         key("chat", Type::Block(&CHAT)),
         key("aprs", Type::Block(&APRS)),
         key("upnp", Type::Block(&UPNP)),
+        key("mqtt", Type::Block(&MQTT)),
         key("mail", Type::Block(&SERVICES_MAIL)),
         key("relay", Type::Block(&RELAY)),
         with("spawn", Type::Blocks(&SPAWN), values(1)),
@@ -499,7 +501,6 @@ pub static STATION: Section = Section {
         key("tnc", Type::Block(&TNC)),
         key("services", Type::Block(&SERVICES)),
         key("telemetry", Type::Block(&TELEMETRY)),
-        key("mqtt", Type::Block(&MQTT)),
         key("isp", Type::Block(&ISP)),
         key("tnc_emu_port", Type::Blocks(&TNC_EMU)),
         // The legacy layout writes services at the top level.
@@ -1058,7 +1059,6 @@ services {
     }
 
     #[test]
-    #[ignore]
     fn mqtt_is_a_service() {
         let err = report("mqtt { host \"x\"; port 1883 }").expect("mqtt is a service");
         assert!(err.contains("unknown key \"mqtt\" at the top level"), "{err}");
@@ -1211,8 +1211,8 @@ station {
 
     #[test]
     fn an_empty_block_does_not_hide_the_next_one() {
-        let err = report("mqtt { }\nmqtt { host \"x\" }\n").expect("duplicate");
-        assert!(err.contains(r#""mqtt" is already configured"#), "got: {err}");
+        let err = report("isp { }\nisp { enabled #true }\n").expect("duplicate");
+        assert!(err.contains(r#""isp" is already configured"#), "got: {err}");
     }
 
     #[test]

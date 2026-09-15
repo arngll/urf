@@ -238,7 +238,10 @@ presence is what turns it on) and mail (usrv-88x: one `services {
 mail { … } }` block holds the BBS's settings, its forwarding
 partners, where it answers and its listeners; the top-level `mail`
 section and the flat `smtp`/`pop3`/`nntp`/`imap`/`ftp` spellings
-are gone) are services.
+are gone) and the MQTT bridge (usrv-36t, `host` and `port` required)
+are services.  `isp` stays at the top level: it is a gateway between
+the BBS and Internet mail providers, not something the station
+offers (Dan, 2026-09-15).
 
 ## Open questions from review (2026-09-03)
 
