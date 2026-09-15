@@ -38,6 +38,10 @@ pub mod modem {
     tonic::include_proto!("modem");
 }
 
+#[path = "../modem_listen.rs"]
+mod modem_listen;
+use modem_listen::Listen;
+
 use modem::modem_server::{Modem, ModemServer};
 
 /// The CRC LinBPQ and ax25ipd put after a frame: CRC-16/X.25.
@@ -82,7 +86,7 @@ fn frame_in(datagram: &[u8]) -> Option<&[u8]> {
 struct Args {
     /// Address to serve the modem interface on.
     #[arg(long, default_value = "127.0.0.1:50051")]
-    listen: SocketAddr,
+    listen: Listen,
 
     /// The UDP address to send from and receive on.
     #[arg(long, default_value = "0.0.0.0:10093")]
@@ -336,10 +340,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         mtu = args.mtu,
         "moving frames"
     );
-    tonic::transport::Server::builder()
-        .add_service(ModemServer::new(axudp))
-        .serve(args.listen)
-        .await?;
+    modem_listen::serve(
+        &args.listen,
+        tonic::transport::Server::builder().add_service(ModemServer::new(axudp)),
+    )
+    .await?;
     Ok(())
 }
 

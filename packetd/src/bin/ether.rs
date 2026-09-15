@@ -49,6 +49,10 @@ pub mod modem {
     tonic::include_proto!("modem");
 }
 
+#[path = "../modem_listen.rs"]
+mod modem_listen;
+use modem_listen::Listen;
+
 use modem::modem_server::{Modem, ModemServer};
 
 /// How many frames a channel holds for a listener that is behind.
@@ -62,7 +66,7 @@ const CHANNEL_DEPTH: usize = 256;
 struct Args {
     /// Address to serve the modem interface on.
     #[arg(long, default_value = "127.0.0.1:50051")]
-    listen: std::net::SocketAddr,
+    listen: Listen,
 
     /// Channels to serve.  Every station naming the same channel
     /// hears every other.
@@ -583,10 +587,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         args.seed,
         Duration::from_millis(args.delay),
     );
-    tonic::transport::Server::builder()
-        .add_service(ModemServer::new(ether))
-        .serve(args.listen)
-        .await?;
+    modem_listen::serve(
+        &args.listen,
+        tonic::transport::Server::builder().add_service(ModemServer::new(ether)),
+    )
+    .await?;
     Ok(())
 }
 

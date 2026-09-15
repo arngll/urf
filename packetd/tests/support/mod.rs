@@ -174,6 +174,23 @@ pub fn wait_for_port(what: &str, port: u16, timeout: Duration) {
     }
 }
 
+/// Wait until something answers at the socket `path`.
+pub fn wait_for_socket(what: &str, path: &Path, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match std::os::unix::net::UnixStream::connect(path) {
+            Ok(_) => return,
+            Err(e) if Instant::now() >= deadline => {
+                panic!(
+                    "{what} is not listening at {} after {timeout:?}: {e}",
+                    path.display()
+                )
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
 pub fn write_file(dir: &Path, name: &str, contents: &str) -> PathBuf {
     let path = dir.join(name);
     std::fs::File::create(&path)

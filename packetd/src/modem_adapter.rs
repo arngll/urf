@@ -101,7 +101,7 @@ pub(crate) struct PortSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ModemSpec {
     pub(crate) name: String,
-    pub(crate) address: tonic::transport::Uri,
+    pub(crate) address: crate::config::ModemAddress,
     pub(crate) ports: Vec<PortSpec>,
 }
 
@@ -189,6 +189,21 @@ pub(crate) fn start(
     })
 }
 
+/// A client for the modem at `address`.
+async fn dial(
+    address: &crate::config::ModemAddress,
+) -> anyhow::Result<modem::modem_client::ModemClient<tonic::transport::Channel>> {
+    match address {
+        crate::config::ModemAddress::Tcp(uri) => {
+            let endpoint = tonic::transport::Endpoint::from(uri.clone());
+            Ok(modem::modem_client::ModemClient::connect(endpoint).await?)
+        }
+        crate::config::ModemAddress::Unix(path) => {
+            anyhow::bail!("cannot dial the socket at {}", path.display())
+        }
+    }
+}
+
 /// Connect to one modem and start its bridges: a receive loop for
 /// the modem, and a transmit loop and a DCD watch per port on it.
 fn connect(
@@ -199,9 +214,8 @@ fn connect(
     // Tighten max_decoding_message_size from tonic's 4 MiB default
     // to match MAX_RAW_FRAME_SIZE — defense in depth against a
     // misbehaving modem server allocating oversized messages.
-    let endpoint = tonic::transport::Endpoint::from(modem.address.clone());
     let client = runtime
-        .block_on(modem::modem_client::ModemClient::connect(endpoint))?
+        .block_on(dial(&modem.address))?
         .max_decoding_message_size(MAX_RAW_FRAME_SIZE + 1024);
 
     // Build per-port channels.

@@ -270,11 +270,37 @@ pub(crate) struct NodeConfig {
     pub(crate) max_links: usize,
 }
 
+/// Where a modem is: a URL to dial over TCP, or a Unix domain socket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ModemAddress {
+    Tcp(tonic::transport::Uri),
+    Unix(std::path::PathBuf),
+}
+
+impl std::str::FromStr for ModemAddress {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.parse::<tonic::transport::Uri>()
+            .map(Self::Tcp)
+            .map_err(|e| e.to_string())
+    }
+}
+
+impl fmt::Display for ModemAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Tcp(uri) => uri.fmt(f),
+            Self::Unix(path) => write!(f, "unix:{}", path.display()),
+        }
+    }
+}
+
 /// A modem: a service speaking `modem.proto` at an address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ModemConfig {
     pub(crate) name: String,
-    pub(crate) address: tonic::transport::Uri,
+    pub(crate) address: ModemAddress,
 }
 
 /// Per-port configuration.
@@ -847,12 +873,12 @@ fn parse_modems(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, ModemConfig>,
         let address = require_str_arg(children, &label, "address")?;
         let address =
             address
-                .parse::<tonic::transport::Uri>()
-                .map_err(|e| ConfigError::InvalidValue {
+                .parse::<ModemAddress>()
+                .map_err(|reason| ConfigError::InvalidValue {
                     node: label.clone(),
                     field: "address",
                     value: address.to_owned(),
-                    reason: e.to_string(),
+                    reason,
                 })?;
         if modems.contains_key(&name) {
             return Err(ConfigError::InvalidValue {
@@ -2011,6 +2037,50 @@ modem "tw" {{
         assert_eq!(
             err.to_string(),
             "invalid value \"127.0.0.1 50051\" for 'address' in node 'modem \"tw\"': invalid uri character"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn a_modem_address_is_a_url_or_a_socket_path() {
+        let cfg = Config::parse(&format!(
+            r#"
+node {{
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}}
+modem "tw" {{
+    address "unix:/run/timberwolf/modem.sock"
+}}
+{VHF_ON_TW}
+"#
+        ))
+        .unwrap();
+        assert_eq!(
+            cfg.modems["tw"].address,
+            ModemAddress::Unix("/run/timberwolf/modem.sock".into())
+        );
+        assert_eq!(
+            cfg.modems["tw"].address.to_string(),
+            "unix:/run/timberwolf/modem.sock"
+        );
+
+        let err = Config::parse(&format!(
+            r#"
+node {{
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}}
+modem "tw" {{
+    address "127.0.0.1:50051"
+}}
+{VHF_ON_TW}
+"#
+        ))
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid value \"127.0.0.1:50051\" for 'address' in node 'modem \"tw\"': expected http://host:port, https://host:port or unix:/path"
         );
     }
 
