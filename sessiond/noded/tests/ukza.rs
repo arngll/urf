@@ -76,12 +76,16 @@ fn tail(log: &Path) -> String {
 
 /// A ukza station: its port on `channel`, and whatever `blocks` say
 /// it does besides AX.25.
-fn ukza_config(modem: &str, callsign: &str, channel: &str, blocks: &str) -> String {
+fn ukza_config(modem: &str, sessions: &str, callsign: &str, channel: &str, blocks: &str) -> String {
     format!(
         r#"
 node {{
     callsign "{callsign}"
     hamaddr "{callsign}"
+}}
+
+sessions {{
+    {sessions}
 }}
 
 modem "tw" {{
@@ -277,18 +281,14 @@ impl Stations {
     /// sessions at a socket path; the path.
     fn ukza_at_socket(&mut self, callsign: &str, channel: &str, modem: &str) -> PathBuf {
         let name = callsign.to_lowercase();
+        let socket = self.dir.path().join(format!("{name}.sessions.sock"));
         let config = write_file(
             self.dir.path(),
             &format!("{name}.kdl"),
-            &ukza_config(modem, callsign, channel, ""),
+            &ukza_config(modem, &format!("unix \"{}\"", socket.display()), callsign, channel, ""),
         );
-        let socket = self.dir.path().join(format!("{name}.sessions.sock"));
         let log = self.dir.path().join(format!("{name}.log"));
-        self.children.push(spawn(
-            &self.bin.join("ukza"),
-            &[config.to_str().unwrap(), "--sessions", socket.to_str().unwrap()],
-            &log,
-        ));
+        self.children.push(spawn(&self.bin.join("ukza"), &[config.to_str().unwrap()], &log));
         let deadline = Instant::now() + Duration::from_secs(10);
         while std::os::unix::net::UnixStream::connect(&socket).is_err() {
             assert!(
@@ -309,14 +309,10 @@ impl Stations {
         let config = write_file(
             self.dir.path(),
             &format!("{name}.kdl"),
-            &ukza_config(modem, callsign, channel, blocks),
+            &ukza_config(modem, &format!("tcp \"127.0.0.1\" {port}"), callsign, channel, blocks),
         );
         let log = self.dir.path().join(format!("{name}.log"));
-        self.children.push(spawn(
-            &self.bin.join("ukza"),
-            &[config.to_str().unwrap(), "--sessions", &format!("127.0.0.1:{port}")],
-            &log,
-        ));
+        self.children.push(spawn(&self.bin.join("ukza"), &[config.to_str().unwrap()], &log));
         wait_for_port(&format!("ukza {callsign}"), port, Duration::from_secs(10));
         self.sessions.push(port);
         port
@@ -544,11 +540,16 @@ fn an_inp3_call_from_two_hops_away_reaches_the_node_prompt() {
         &modem,
         &netrom_block(r#"    route "VK2DOT" port=1 quality=200 inp3=#true"#),
     );
+    let [b_port] = free_ports::<1>();
     let b_config = format!(
         r#"
 node {{
     callsign "VK2DOT"
     hamaddr "VK2DOT"
+}}
+
+sessions {{
+    tcp "127.0.0.1" {b_port}
 }}
 
 modem "tw" {{
@@ -576,15 +577,10 @@ port "uhf" {{
             "    route \"N7LEM\" port=1 quality=200 inp3=#true\n    route \"VK3XX\" port=2 quality=200 inp3=#true"
         )
     );
-    let [b_port] = free_ports::<1>();
     let config = write_file(stations.dir.path(), "vk2dot.kdl", &b_config);
     let log = stations.dir.path().join("vk2dot.log");
     let ukza = stations.bin.join("ukza");
-    stations.children.push(spawn(
-        &ukza,
-        &[config.to_str().unwrap(), "--sessions", &format!("127.0.0.1:{b_port}")],
-        &log,
-    ));
+    stations.children.push(spawn(&ukza, &[config.to_str().unwrap()], &log));
     wait_for_port("ukza VK2DOT", b_port, Duration::from_secs(10));
     stations.sessions.push(b_port);
     stations.ukza(
