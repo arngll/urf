@@ -15,6 +15,7 @@
 
 mod kdl_parse;
 pub mod schema;
+pub mod summary;
 
 use crate::types::config::ConfigBuildError;
 use crate::types::station;

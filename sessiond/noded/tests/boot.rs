@@ -61,8 +61,13 @@ fn write_config(dir: &std::path::Path, contents: &str) -> std::path::PathBuf {
 }
 
 fn spawn_noded(config: &std::path::Path) -> ChildGuard {
+    spawn_noded_with(&[], config)
+}
+
+fn spawn_noded_with(flags: &[&str], config: &std::path::Path) -> ChildGuard {
     ChildGuard(Some(
         Command::new(env!("CARGO_BIN_EXE_noded"))
+            .args(flags)
             .arg(config)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -367,4 +372,46 @@ engine {
         stderr.contains("engine.address: 'not an endpoint' (not a gRPC endpoint"),
         "error names what the operator wrote, got: {stderr}"
     );
+}
+
+#[test]
+#[ignore]
+fn check_says_what_noded_would_run_and_exits() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(
+        dir.path(),
+        r#"
+identity {
+    node_id "N7LEM"
+}
+services {
+    telnet {
+        tcp "127.0.0.1" 8010
+    }
+}
+"#,
+    );
+
+    let output = spawn_noded_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "identity: N7LEM\nengine: not attached\ntelnet: 127.0.0.1:8010\n"
+    );
+    assert!(std::net::TcpStream::connect(("127.0.0.1", 8010)).is_err(), "nothing was started");
+}
+
+#[test]
+#[ignore]
+fn check_reports_a_daemon_section_and_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(
+        dir.path(),
+        "identity {\n    node_id \"N7LEM\"\n}\ntnc_emu_port {\n    pty_path \"/tmp/x\"\n}\n",
+    );
+
+    let output = spawn_noded_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("tnc_emu"), "{stderr}");
 }

@@ -68,8 +68,13 @@ fn write_config(dir: &std::path::Path, contents: &str) -> std::path::PathBuf {
 }
 
 fn spawn_usrv(config: &std::path::Path) -> ChildGuard {
+    spawn_usrv_with(&[], config)
+}
+
+fn spawn_usrv_with(flags: &[&str], config: &std::path::Path) -> ChildGuard {
     ChildGuard(Some(
         Command::new(env!("CARGO_BIN_EXE_usrv"))
+            .args(flags)
             .arg(config)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -242,4 +247,50 @@ services {
         stderr.contains("configures application sections") && stderr.contains("spawn services"),
         "error names spawn services, got: {stderr}"
     );
+}
+
+#[test]
+#[ignore]
+fn check_says_what_the_daemon_would_run_and_exits() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(
+        dir.path(),
+        r#"
+identity {
+    node_id "N7LEM"
+}
+tnc_emu_port {
+    mode "TNC2"
+    pty_path "/tmp/unused-tnc"
+}
+"#,
+    );
+
+    let output = spawn_usrv_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "identity: N7LEM\nengine: not attached\ntnc_emu: TNC2 on /tmp/unused-tnc (streams 1)\n"
+    );
+}
+
+#[test]
+#[ignore]
+fn check_reports_a_bad_config_and_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(dir.path(), "identity {\n    node_idd \"N7LEM\"\n}\n");
+
+    let output = spawn_usrv_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(r#"unknown key "node_idd" in identity (did you mean "node_id"?)"#),
+        "{stderr}"
+    );
+
+    let config = write_config(dir.path(), "identity {\n    node_id \"N7LEM\"\n}\nmail { }\n");
+    let output = spawn_usrv_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("configures application sections (mail)"), "{stderr}");
 }
