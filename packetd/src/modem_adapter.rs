@@ -88,11 +88,28 @@ pub(crate) struct ModemHandle {
 }
 
 /// Port specification for the modem adapter.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PortSpec {
     /// Port name (matches config).
     pub(crate) name: String,
     /// Timberwolf channel name.
     pub(crate) channel: String,
+}
+
+/// One modem to connect to, and the ports on its channels.
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ModemSpec {
+    pub(crate) name: String,
+    pub(crate) address: tonic::transport::Uri,
+    pub(crate) ports: Vec<PortSpec>,
+}
+
+/// The modems in `config`, each with the ports on it.
+#[allow(dead_code)]
+pub(crate) fn specs(config: &crate::config::Config) -> Vec<ModemSpec> {
+    let _ = config;
+    Vec::new()
 }
 
 // ---------------------------------------------------------------------------
@@ -566,6 +583,75 @@ mod tests {
         }
         b.reset();
         assert_eq!(b.next(), Duration::from_millis(100));
+    }
+
+    #[test]
+    #[ignore]
+    fn a_modem_spec_groups_the_ports_on_each_modem() {
+        let config = crate::config::Config::parse(
+            r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+modem "udp" {
+    address "http://[::1]:50061"
+}
+port "vhf" {
+    number 1
+    modem "tw"
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+port "uhf" {
+    number 2
+    modem "tw"
+    channel "70cm"
+    modulation "G3RUH9600"
+    framing "HDLC"
+}
+port "axip" {
+    number 3
+    modem "udp"
+    channel "vk2rza"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+"#,
+        )
+        .unwrap();
+        let ports = |spec: &ModemSpec| {
+            spec.ports
+                .iter()
+                .map(|p| (p.name.clone(), p.channel.clone()))
+                .collect::<Vec<_>>()
+        };
+        let specs = specs(&config);
+        assert_eq!(
+            specs
+                .iter()
+                .map(|m| (m.name.as_str(), m.address.to_string(), ports(m)))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    "tw",
+                    "http://127.0.0.1:50051/".to_owned(),
+                    vec![
+                        ("uhf".to_owned(), "70cm".to_owned()),
+                        ("vhf".to_owned(), "2m".to_owned())
+                    ]
+                ),
+                (
+                    "udp",
+                    "http://[::1]:50061/".to_owned(),
+                    vec![("axip".to_owned(), "vk2rza".to_owned())]
+                ),
+            ]
+        );
     }
 
     #[test]
