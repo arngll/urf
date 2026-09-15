@@ -145,9 +145,7 @@ code reads is dead config, which usrv-1ny.4 audits.  `docs/config.md`
 (usrv-1ny.3) is generated from the schema rather than checked
 against it.
 
-Out of scope then, filed separately: values are not validated, so an
-unusable value is still ignored silently — including a bad binding
-that drops a whole service (usrv-1ny.5).
+Out of scope then and landed since: values (usrv-1ny.5, below).
 
 Landed since (2026-09-15): a key that may appear once and appears
 twice is reported, `"node_id" is already set in identity`, while the
@@ -163,6 +161,19 @@ their properties, `spawn` its name, `command` at least the program,
 `passive_ports` two — so `netrom "HUB" qualiti=200` is reported with
 the property intended and `node_id "A" "B"` with the count it takes,
 in the same pass as unknown keys (usrv-1ny.6).
+
+**Values (usrv-1ny.5).**  Every typed reader in `kdl_parse` answers
+`Result<Option<T>>`: absent keeps the default, present and unusable is
+`ConfigError::InvalidValue { key, value, reason }` — `expected a
+string`, `expected #true or #false`, `expected an integer from 0 to
+65535`, `not a callsign: …`, `not a duration such as "24h" or "90m"`,
+`expected an IP address or *`, `expected a port number from 1 to
+128` — and a required part that is missing is `ConfigError::Missing`
+(`link.remote`, `tls.cert`).  Nothing falls back: a bad host no
+longer drops a whole service, a bad partner port no longer means
+NET/ROM, a chat link without a remote is refused rather than dropped.
+The parse functions that returned plain values return `Result`, and
+the setter macros propagate with `?`.
 
 ## Open questions from review (2026-09-03)
 
