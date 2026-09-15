@@ -300,13 +300,26 @@ pub(crate) struct Port {
     port_rx: crossbeam_channel::Receiver<Bytes>,
     /// Shutdown flag (set by signal handler).
     shutdown: Arc<AtomicBool>,
+    /// How each station was last heard on this port, so that a frame
+    /// to it goes out the same way.
+    heard: BTreeMap<station::Id, Heard>,
+    /// Counts the frames heard, so the oldest entry can be told.
+    heard_seq: u64,
+}
+
+/// How a station was last heard: the modulation and framing the
+/// modem reported (proto i32 values, zero where it did not say), and
+/// when, as a count of frames heard.
+struct Heard {
+    modulation: i32,
+    framing: i32,
+    seq: u64,
 }
 
 /// How often to check the shutdown flag when the select loop is idle.
 const SHUTDOWN_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 /// How many stations a port remembers hearing, and how.
-#[allow(dead_code)]
 const HEARD_STATIONS: usize = 256;
 
 // ---------------------------------------------------------------------------
@@ -356,6 +369,65 @@ impl Port {
             switch: switch_port.switch,
             port_rx: switch_port.port_rx,
             shutdown,
+            heard: BTreeMap::new(),
+            heard_seq: 0,
+        }
+    }
+
+    /// Remember how `frame` was heard, by the station it is from.
+    ///
+    /// A modem that says nothing of how it heard the frame leaves the
+    /// memory alone; a frame that is not AX.25 has no station to
+    /// remember.  The oldest station is forgotten when the memory is
+    /// full.
+    fn note_heard(&mut self, frame: &crate::modem::Frame) {
+        if frame.modulation == 0 && frame.framing == 0 {
+            return;
+        }
+        let Ok(addressed) = protocol::ax25::Addressed::parse(&frame.payload) else {
+            return;
+        };
+        self.heard_seq += 1;
+        self.heard.insert(
+            *addressed.src_id(),
+            Heard {
+                modulation: frame.modulation,
+                framing: frame.framing,
+                seq: self.heard_seq,
+            },
+        );
+        if self.heard.len() > HEARD_STATIONS
+            && let Some(oldest) = self
+                .heard
+                .iter()
+                .min_by_key(|(_, h)| h.seq)
+                .map(|(id, _)| *id)
+        {
+            self.heard.remove(&oldest);
+        }
+    }
+
+    /// How to send `bytes`: the way the station it is addressed to
+    /// was last heard, and the port's own choice for whatever that
+    /// left unsaid or for a station never heard.
+    fn how_to_send(&self, bytes: &[u8]) -> (i32, i32) {
+        let heard = protocol::ax25::Addressed::parse(bytes)
+            .ok()
+            .and_then(|addressed| self.heard.get(addressed.dst_id()));
+        match heard {
+            Some(h) => (
+                if h.modulation == 0 {
+                    self.modulation
+                } else {
+                    h.modulation
+                },
+                if h.framing == 0 {
+                    self.framing
+                } else {
+                    h.framing
+                },
+            ),
+            None => (self.modulation, self.framing),
         }
     }
 }
@@ -380,7 +452,10 @@ impl Port {
             crossbeam_channel::select! {
                 recv(self.handle.rx) -> result => {
                     match result {
-                        Ok(frame) => self.switch.route_frame(self.port_id, &frame.payload),
+                        Ok(frame) => {
+                            self.note_heard(&frame);
+                            self.switch.route_frame(self.port_id, &frame.payload);
+                        }
                         Err(_) => {
                             info!(port = %self.mac.name(), "modem channel disconnected");
                             break;
@@ -410,12 +485,14 @@ impl Port {
         }
     }
 
-    /// Wrap raw bytes in a TransmitRequest and send to the modem.
+    /// Wrap raw bytes in a TransmitRequest and send to the modem,
+    /// the way the station they are addressed to was last heard.
     fn transmit_to_modem(&self, bytes: Bytes) {
         crate::metrics::record_frame_transmitted(self.mac.name());
+        let (modulation, framing) = self.how_to_send(&bytes);
         let req = TransmitRequest {
-            modulation: self.modulation,
-            framing: self.framing,
+            modulation,
+            framing,
             payload: bytes,
         };
         if let Err(e) = self.handle.tx.try_send(req) {
@@ -806,13 +883,18 @@ mod tests {
             .unwrap();
     }
 
+    /// What the port answered the frames it heard with, which is not
+    /// what these tests are about.
+    fn drain(out_rx: &mut tokio::sync::mpsc::Receiver<TransmitRequest>) {
+        while out_rx.try_recv().is_ok() {}
+    }
+
     fn sent(out_rx: &mut tokio::sync::mpsc::Receiver<TransmitRequest>) -> (i32, i32) {
         let req = out_rx.try_recv().expect("a frame was given to the modem");
         (req.modulation, req.framing)
     }
 
     #[test]
-    #[ignore]
     fn a_reply_goes_out_the_way_the_frame_it_answers_came_in() {
         let (mut port, mut ch) = test_port_channels();
         heard(&ch._in_tx, "N7LEM", 1, 3);
@@ -823,6 +905,7 @@ mod tests {
             crossbeam_channel::bounded(1).0,
         ));
         port.run();
+        drain(&mut ch._out_rx);
 
         port.transmit_to_modem(Bytes::from(sabm("N7LEM", "VK3XX-1")));
         assert_eq!(
@@ -845,7 +928,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_modem_that_does_not_say_how_it_heard_leaves_the_port_its_choice() {
         let (mut port, mut ch) = test_port_channels();
         heard(&ch._in_tx, "N7LEM", 0, 0);
@@ -855,6 +937,7 @@ mod tests {
             crossbeam_channel::bounded(1).0,
         ));
         port.run();
+        drain(&mut ch._out_rx);
 
         port.transmit_to_modem(Bytes::from(sabm("N7LEM", "VK3XX-1")));
         assert_eq!(sent(&mut ch._out_rx), (1, 1));
@@ -867,7 +950,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn the_stations_a_port_remembers_hearing_are_bounded() {
         let (mut port, mut ch) = test_port_channels();
         heard(&ch._in_tx, "N7LEM", 1, 3);
@@ -879,6 +961,7 @@ mod tests {
             crossbeam_channel::bounded(1).0,
         ));
         port.run();
+        drain(&mut ch._out_rx);
 
         port.transmit_to_modem(Bytes::from(sabm("N7LEM", "VK3XX-1")));
         assert_eq!(sent(&mut ch._out_rx), (1, 1), "the oldest was forgotten");

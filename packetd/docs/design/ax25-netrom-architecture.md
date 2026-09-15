@@ -1686,15 +1686,20 @@ and handles two channels:
 
 ```
 crossbeam::select! {
-    recv(modem_rx) -> raw => switch.route_frame(port_id, &raw),
-    recv(port_rx)  -> bytes => transmit_to_modem(bytes),
+    recv(modem_rx) -> frame => { note_heard(&frame); switch.route_frame(port_id, &frame.payload) },
+    recv(port_rx)  -> bytes => transmit_to_modem(bytes),   // the way its station was heard
     default(1s) => check_shutdown(),
 }
 ```
 
 All frame classification, digipeating, relay, and link dispatch
 happen in the switch via `route_frame`.  The port's only job is
-modem I/O and shutdown.
+modem I/O and shutdown, and one memory that is the port's own: how
+each AX.25 station was last heard on it (the modem's modulation and
+framing, up to 256 stations, the oldest forgotten), so that
+`transmit_to_modem` sends a frame the way the station it is
+addressed to was heard, and the port's configured modulation and
+framing otherwise.  ARNGLL frames are sent the port's own way.
 
 #### `link_thread`
 
