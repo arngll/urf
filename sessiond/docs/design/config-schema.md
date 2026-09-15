@@ -233,8 +233,12 @@ is `station { tls { cert_path; key_path; auto_cert } }`.  The keys those held th
 enable_m0lte_map; enable_oarc_api }` -- are deleted; an ID beacon,
 if one is ever sent, is a service to add, not text to keep.  The
 node's alias is an endpoint of the node service (usrv-cgn), and APRS
-(usrv-e0f) and UPnP (usrv-cvv, an empty `upnp {}` block, since
-presence is what turns it on) are services.
+(usrv-e0f), UPnP (usrv-cvv, an empty `upnp {}` block, since
+presence is what turns it on) and mail (usrv-88x: one `services {
+mail { … } }` block holds the BBS's settings, its forwarding
+partners, where it answers and its listeners; the top-level `mail`
+section and the flat `smtp`/`pop3`/`nntp`/`imap`/`ftp` spellings
+are gone) are services.
 
 ## Open questions from review (2026-09-03)
 

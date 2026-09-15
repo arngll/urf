@@ -204,6 +204,15 @@ services {
         smtp { tcp "127.0.0.1" 2525 }
         ftp { tcp "127.0.0.1" 2121; passive_ports 50000 50100 }
         abtp { address { ax25 "N7LEM-3" } }
+        forward_remote {
+            id "VK2DOT"
+            fwd_interval 600
+            ax25 port=1
+            abtp password="s3cret" call="VK2DOT-3"
+        }
+        forward_remote {
+            id "W1AW"
+        }
     }
     chat {
         address { ax25 "N7LEM-2"; netrom "LEMCHT" quality=255 }
@@ -212,17 +221,6 @@ services {
     spawn "WX" {
         command "/usr/local/bin/wx" "--raw"
         address { ax25 "N7LEM-4" }
-    }
-}
-mail {
-    forward_remote {
-        id "VK2DOT"
-        fwd_interval 600
-        ax25 port=1
-        abtp password="s3cret" call="VK2DOT-3"
-    }
-    forward_remote {
-        id "W1AW"
     }
 }
 isp {

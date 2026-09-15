@@ -617,6 +617,32 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
     if let Some(autofwd_doc) = kdl_children(doc, "autofwd") {
         b.autofwd(parse_autofwd_config(autofwd_doc)?);
     }
+    b.address(parse_address_block(doc)?);
+    let listener = |name: &str| -> Result<Option<Vec<config::services::TcpBinding>>, ConfigError> {
+        match kdl_children(doc, name) {
+            Some(d) => parse_tcp_bindings(d),
+            None => Ok(None),
+        }
+    };
+    b.smtp(listener("smtp")?.map(|tcp| config::SmtpConfig { tcp }));
+    b.pop3(listener("pop3")?.map(|tcp| config::Pop3Config { tcp }));
+    b.nntp(listener("nntp")?.map(|tcp| config::NntpConfig { tcp }));
+    b.imap(listener("imap")?.map(|tcp| config::ImapConfig { tcp }));
+    if let Some(ftp_doc) = kdl_children(doc, "ftp")
+        && let Some(tcp) = parse_tcp_bindings(ftp_doc)?
+    {
+        let passive_ports = match kdl_node(ftp_doc, "passive_ports") {
+            Some(n) => match node_u16_args(n, "passive_ports")?.as_slice() {
+                [lo, hi] => (*lo, *hi),
+                _ => return Err(invalid("passive_ports", "", "expected a low and a high port")),
+            },
+            None => config::FtpConfig::default_passive_ports(),
+        };
+        b.ftp(Some(config::FtpConfig { tcp, passive_ports }));
+    }
+    if let Some(d) = kdl_children(doc, "abtp") {
+        b.abtp(Some(config::services::AbtpService { address: parse_address_block(d)? }));
+    }
     Ok(b.build()?)
 }
 
@@ -1043,88 +1069,9 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         svc.http = Some(config::HttpConfig { tcp, rhp_enabled });
         has_services = true;
     }
-    // Mail protocols: nested under `mail { smtp { … }; pop3 { … } }`
-    // or flat beside it, for backwards compatibility.
-    {
-        // A protocol may be written under `services { mail }`, flat
-        // beside either, or under the top-level `mail` section.
-        let protocol = |name: &str| -> Option<&KdlDocument> {
-            services_doc
-                .and_then(|d| kdl_children(d, "mail"))
-                .and_then(|m| kdl_children(m, name))
-                .or_else(|| service(name))
-                .or_else(|| kdl_children(doc, "mail").and_then(|m| kdl_children(m, name)))
-        };
-        let bindings =
-            |name: &str| -> Result<Option<Vec<config::services::TcpBinding>>, ConfigError> {
-                match protocol(name) {
-                    Some(d) => parse_tcp_bindings(d),
-                    None => Ok(None),
-                }
-            };
-        let smtp = bindings("smtp")?.map(|tcp| config::SmtpConfig { tcp });
-        let pop3 = bindings("pop3")?.map(|tcp| config::Pop3Config { tcp });
-        let nntp = bindings("nntp")?.map(|tcp| config::NntpConfig { tcp });
-        let imap = bindings("imap")?.map(|tcp| config::ImapConfig { tcp });
-        let ftp = match protocol("ftp") {
-            Some(ftp_doc) => match parse_tcp_bindings(ftp_doc)? {
-                Some(tcp) => {
-                    let passive_ports = match kdl_node(ftp_doc, "passive_ports") {
-                        Some(n) => match node_u16_args(n, "passive_ports")?.as_slice() {
-                            [lo, hi] => (*lo, *hi),
-                            _ => {
-                                return Err(invalid(
-                                    "passive_ports",
-                                    "",
-                                    "expected a low and a high port",
-                                ));
-                            }
-                        },
-                        None => config::FtpConfig::default_passive_ports(),
-                    };
-                    Some(config::FtpConfig { tcp, passive_ports })
-                }
-                None => None,
-            },
-            None => None,
-        };
-        // Where the BBS answers callers, written beside its protocols.
-        let mail_doc = services_doc
-            .and_then(|d| kdl_children(d, "mail"))
-            .or_else(|| kdl_children(doc, "mail"));
-        let address = match mail_doc {
-            Some(d) => parse_address_block(d)?,
-            None => Vec::new(),
-        };
-        let abtp = match mail_doc.and_then(|d| kdl_children(d, "abtp")) {
-            Some(d) => Some(config::services::AbtpService { address: parse_address_block(d)? }),
-            None => None,
-        };
-        let mut mail = match kdl_children(doc, "mail") {
-            Some(d) => Some(parse_mail_config(d)?),
-            None => None,
-        };
-        if !address.is_empty()
-            || smtp.is_some()
-            || pop3.is_some()
-            || nntp.is_some()
-            || imap.is_some()
-            || ftp.is_some()
-            || abtp.is_some()
-        {
-            let m = mail.get_or_insert_with(MailConfig::default);
-            m.address = address;
-            m.smtp = smtp;
-            m.pop3 = pop3;
-            m.nntp = nntp;
-            m.imap = imap;
-            m.ftp = ftp;
-            m.abtp = abtp;
-        }
-        if mail.is_some() {
-            svc.mail = mail;
-            has_services = true;
-        }
+    if let Some(d) = services_doc.and_then(|d| kdl_children(d, "mail")) {
+        svc.mail = Some(parse_mail_config(d)?);
+        has_services = true;
     }
     if let Some(d) = service("finger")
         && let Some(tcp) = parse_tcp_bindings(d)?
@@ -1315,7 +1262,7 @@ services {
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert_eq!(cfg.services.as_ref().and_then(|s| s.mail.as_ref()), None);
+        assert_eq!(cfg.mail().unwrap().ftp, None);
     }
 
     /// A well-formed `ftp` block parses to the exact address and
@@ -1485,7 +1432,6 @@ services {
     }
 
     #[test]
-    #[ignore]
     fn the_bbs_is_one_mail_service_with_its_settings_and_its_listeners() {
         let cfg = accept(
             r#"
@@ -1560,12 +1506,14 @@ services {
     "callsign" "N7LEM"
     "netrom_callsign" "N7LEM-3"
 }
-"mail" {
-    "sysop_calls" {
-        "-" "N7LEM"
-    }
-    "forward_remote" {
-        "id" "VK2DOT"
+"services" {
+    "mail" {
+        "sysop_calls" {
+            "-" "N7LEM"
+        }
+        "forward_remote" {
+            "id" "VK2DOT"
+        }
     }
 }
 "#,
@@ -1593,11 +1541,11 @@ services {
     fn a_value_of_the_wrong_type_is_an_error_not_a_default() {
         assert_eq!(value_error("station { callsign 5 }"), "callsign = \"5\": expected a string");
         assert_eq!(
-            value_error("mail { wp_enabled \"yes\" }"),
+            value_error("services { mail { wp_enabled \"yes\" } }"),
             "wp_enabled = \"yes\": expected #true or #false"
         );
         assert_eq!(
-            value_error("mail { max_tx_size \"lots\" }"),
+            value_error("services { mail { max_tx_size \"lots\" } }"),
             "max_tx_size = \"lots\": expected an integer"
         );
         assert_eq!(
@@ -1605,7 +1553,7 @@ services {
             "lat = \"north\": expected a number"
         );
         assert_eq!(
-            value_error("mail { sysop_calls { - 42 } }"),
+            value_error("services { mail { sysop_calls { - 42 } } }"),
             "sysop_calls = \"42\": expected a string"
         );
     }
@@ -1621,7 +1569,7 @@ services {
             "streams = \"300\": expected an integer from 0 to 255"
         );
         assert_eq!(
-            value_error("mail { forward_remote { id \"VK2DOT\"\n ax25 port=200 } }"),
+            value_error("services { mail { forward_remote { id \"VK2DOT\"\n ax25 port=200 } } }"),
             "ax25 port = \"200\": expected a port number from 1 to 128"
         );
     }
@@ -1634,7 +1582,7 @@ services {
              not a call"
         );
         assert_eq!(
-            value_error("mail { maint_interval \"soon\" }"),
+            value_error("services { mail { maint_interval \"soon\" } }"),
             "maint_interval = \"soon\": not a duration such as \"24h\" or \"90m\""
         );
         assert_eq!(
@@ -1646,7 +1594,7 @@ services {
             "tcp = \"70000\": expected an integer from 0 to 65535"
         );
         assert_eq!(
-            value_error("mail { filters { fbb_filter { action \"\" } } }"),
+            value_error("services { mail { filters { fbb_filter { action \"\" } } } }"),
             "action = \"\": expected a single character"
         );
     }
@@ -1748,12 +1696,14 @@ http {
     #[test]
     fn parse_mail_section() {
         let doc: KdlDocument = r#"
-mail {
-    personal_lifetime_days 60
-    maint_interval "12h"
-    autofwd {
-        enabled #true
-        reselect_interval_secs 7200
+services {
+    mail {
+        personal_lifetime_days 60
+        maint_interval "12h"
+        autofwd {
+            enabled #true
+            reselect_interval_secs 7200
+        }
     }
 }
 "#
@@ -1770,8 +1720,10 @@ mail {
     #[test]
     fn parse_mail_maint_interval_zero_disables() {
         let doc: KdlDocument = r#"
-mail {
-    maint_interval 0
+services {
+    mail {
+        maint_interval 0
+    }
 }
 "#
         .parse()
@@ -1784,8 +1736,10 @@ mail {
     #[test]
     fn parse_mail_maint_interval_compound_duration() {
         let doc: KdlDocument = r#"
-mail {
-    maint_interval "1d12h"
+services {
+    mail {
+        maint_interval "1d12h"
+    }
 }
 "#
         .parse()
@@ -1798,15 +1752,17 @@ mail {
     #[test]
     fn parse_forward_remotes() {
         let doc: KdlDocument = r#"
-mail {
-    forward_remote {
-        id "W1AW"
-        to_calls {
-            - "N7LEM"
-            - "VK2DOT"
+services {
+    mail {
+        forward_remote {
+            id "W1AW"
+            to_calls {
+                - "N7LEM"
+                - "VK2DOT"
+            }
+            fwd_interval 1800
+            allow_b1 #true
         }
-        fwd_interval 1800
-        allow_b1 #true
     }
 }
 "#
@@ -1824,8 +1780,10 @@ mail {
     #[test]
     fn parse_duration_integer_format() {
         let doc: KdlDocument = r#"
-mail {
-    maint_interval 30
+services {
+    mail {
+        maint_interval 30
+    }
 }
 "#
         .parse()
@@ -1837,10 +1795,12 @@ mail {
     #[test]
     fn parse_duration_serde_format() {
         let doc: KdlDocument = r#"
-mail {
-    maint_interval {
-        secs 10
-        nanos 0
+services {
+    mail {
+        maint_interval {
+            secs 10
+            nanos 0
+        }
     }
 }
 "#
@@ -1889,11 +1849,13 @@ telemetry {
     service_name "n7lem-node"
     log_filter "ubpq=debug,tower=warn"
 }
-mail {
-    personal_lifetime_days 60
-    autofwd {
-        enabled #true
-        reselect_interval_secs 7200
+services {
+    mail {
+        personal_lifetime_days 60
+        autofwd {
+            enabled #true
+            reselect_interval_secs 7200
+        }
     }
 }
 "#
@@ -1948,45 +1910,6 @@ mail {
     #[test]
     fn http_rhp_enabled_without_a_binding_is_accepted() {
         accept("services { http { rhp_enabled #false } }");
-    }
-
-    #[test]
-    fn a_flat_mail_protocol_beside_a_mail_block_is_read() {
-        let sc = accept(
-            r#"
-mail {
-    personal_lifetime_days 60
-}
-smtp {
-    port 2525
-}
-"#,
-        );
-        let mail = sc.services.as_ref().unwrap().mail.as_ref().unwrap();
-        assert_eq!(mail.smtp.as_ref().unwrap().tcp[0].addr.port(), 2525);
-        assert_eq!(sc.mail().unwrap().personal_lifetime_days, 60);
-    }
-
-    /// A protocol inside the top-level `mail` section is read whether
-    /// or not an unrelated `services` block exists.
-    #[test]
-    fn a_protocol_inside_the_mail_section_is_read_beside_a_services_block() {
-        let with_services = accept(
-            r#"
-services {
-    telnet {
-        port 8010
-    }
-}
-mail {
-    smtp {
-        port 2525
-    }
-}
-"#,
-        );
-        let mail = with_services.services.as_ref().unwrap().mail.as_ref().unwrap();
-        assert_eq!(mail.smtp.as_ref().unwrap().tcp[0].addr.port(), 2525);
     }
 
     /// A service written at the top level is read even when a
@@ -2089,13 +2012,15 @@ services {
     #[test]
     fn a_forward_remote_says_how_it_is_reached() {
         let doc: KdlDocument = r#"
-mail {
-    forward_remote {
-        id "W1AW"
-        ax25 port=2 via="G8BPQ-1, RELAY-7"
-    }
-    forward_remote {
-        id "VK2DOT"
+services {
+    mail {
+        forward_remote {
+            id "W1AW"
+            ax25 port=2 via="G8BPQ-1, RELAY-7"
+        }
+        forward_remote {
+            id "VK2DOT"
+        }
     }
 }
 "#
@@ -2116,7 +2041,7 @@ mail {
         );
         assert_eq!(remotes[1].via, ForwardVia::Netrom, "said nothing, so NET/ROM");
         assert_eq!(
-            value_error("mail { forward_remote { id \"NOSUCH\"\n ax25 port=0 } }"),
+            value_error("services { mail { forward_remote { id \"NOSUCH\"\n ax25 port=0 } } }"),
             "ax25 port = \"0\": expected a port number from 1 to 128",
             "port 0 is not a port, and is not quietly read as port 1"
         );
@@ -2125,17 +2050,19 @@ mail {
     #[test]
     fn a_partner_may_be_reached_by_abtp_with_a_password() {
         let doc: KdlDocument = r#"
-mail {
-    forward_remote {
-        id "VK2DOT"
-        abtp password="s3cret" call="VK2DOT-3"
-    }
-    forward_remote {
-        id "W1AW"
-        abtp password="other"
-    }
-    forward_remote {
-        id "G8BPQ"
+services {
+    mail {
+        forward_remote {
+            id "VK2DOT"
+            abtp password="s3cret" call="VK2DOT-3"
+        }
+        forward_remote {
+            id "W1AW"
+            abtp password="other"
+        }
+        forward_remote {
+            id "G8BPQ"
+        }
     }
 }
 "#
@@ -2164,10 +2091,12 @@ mail {
     fn an_abtp_block_without_a_password_is_refused() {
         let err = parse(
             r#"
-mail {
-    forward_remote {
-        id "VK2DOT"
-        abtp password=""
+services {
+    mail {
+        forward_remote {
+            id "VK2DOT"
+            abtp password=""
+        }
     }
 }
 "#,
@@ -2179,10 +2108,12 @@ mail {
         );
         let err = parse(
             r#"
-mail {
-    forward_remote {
-        id "VK2DOT"
-        abtp call="VK2DOT-3"
+services {
+    mail {
+        forward_remote {
+            id "VK2DOT"
+            abtp call="VK2DOT-3"
+        }
     }
 }
 "#,
@@ -2270,15 +2201,17 @@ services {
     fn both_lifetime_override_spellings_are_accepted() {
         let sc = accept(
             r#"
-mail {
-    ltfrom_entry {
-        call "N7LEM"
-        days 30
-    }
-    ltfrom {
-        - {
-            call "VK2DOT"
-            days 45
+services {
+    mail {
+        ltfrom_entry {
+            call "N7LEM"
+            days 30
+        }
+        ltfrom {
+            - {
+                call "VK2DOT"
+                days 45
+            }
         }
     }
 }

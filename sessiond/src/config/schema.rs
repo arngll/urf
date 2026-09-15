@@ -372,23 +372,11 @@ static FORWARD_REMOTE: Section = Section {
 /// protocol services.
 static ABTP: Section = Section { name: "abtp", keys: &[key("address", Type::Block(&ADDRESS))] };
 
+/// `services { mail { … } }` — the BBS: its settings, its forwarding
+/// partners, where it answers, and its listeners.
 static SERVICES_MAIL: Section = Section {
     name: "mail",
     keys: &[
-        key("address", Type::Block(&ADDRESS)),
-        key("smtp", Type::Block(&LISTENER)),
-        key("pop3", Type::Block(&LISTENER)),
-        key("nntp", Type::Block(&LISTENER)),
-        key("imap", Type::Block(&LISTENER)),
-        key("ftp", Type::Block(&FTP)),
-        key("abtp", Type::Block(&ABTP)),
-    ],
-};
-
-static MAIL: Section = Section {
-    name: "mail",
-    keys: &[
-        // Mail settings.
         key("data_dir", Type::Value),
         key("sysop_calls", Type::ValueItems),
         key("otp_keyphrase", Type::Value),
@@ -425,14 +413,13 @@ static MAIL: Section = Section {
         key("forward_remote", Type::Blocks(&FORWARD_REMOTE)),
         key("filters", Type::Block(&MAIL_FILTERS)),
         key("autofwd", Type::Block(&AUTOFWD)),
-        // Where the BBS answers callers.
         key("address", Type::Block(&ADDRESS)),
-        // The protocol services may also be written here.
         key("smtp", Type::Block(&LISTENER)),
         key("pop3", Type::Block(&LISTENER)),
         key("nntp", Type::Block(&LISTENER)),
         key("imap", Type::Block(&LISTENER)),
         key("ftp", Type::Block(&FTP)),
+        key("abtp", Type::Block(&ABTP)),
     ],
 };
 
@@ -475,20 +462,16 @@ static SPAWN: Section = Section {
 
 /// The services a station may offer, written under `services` or —
 /// the legacy layout — at the top level.
-const SERVICE_KEYS: [Key; 13] = [
+const SERVICE_KEYS: [Key; 9] = [
     key("aprs", Type::Block(&APRS)),
     key("upnp", Type::Block(&UPNP)),
+    key("mail", Type::Block(&SERVICES_MAIL)),
     key("relay", Type::Block(&RELAY)),
     key("telnet", Type::Block(&LISTENER)),
     key("ssh", Type::Block(&SSH)),
     key("http", Type::Block(&HTTP)),
     key("finger", Type::Block(&LISTENER)),
     key("chat", Type::Block(&CHAT)),
-    key("smtp", Type::Block(&LISTENER)),
-    key("pop3", Type::Block(&LISTENER)),
-    key("nntp", Type::Block(&LISTENER)),
-    key("imap", Type::Block(&LISTENER)),
-    key("ftp", Type::Block(&FTP)),
 ];
 
 static SERVICES: Section = Section {
@@ -503,11 +486,6 @@ static SERVICES: Section = Section {
         key("aprs", Type::Block(&APRS)),
         key("upnp", Type::Block(&UPNP)),
         key("mail", Type::Block(&SERVICES_MAIL)),
-        key("smtp", Type::Block(&LISTENER)),
-        key("pop3", Type::Block(&LISTENER)),
-        key("nntp", Type::Block(&LISTENER)),
-        key("imap", Type::Block(&LISTENER)),
-        key("ftp", Type::Block(&FTP)),
         key("relay", Type::Block(&RELAY)),
         with("spawn", Type::Blocks(&SPAWN), values(1)),
     ],
@@ -521,7 +499,6 @@ pub static STATION: Section = Section {
         key("tnc", Type::Block(&TNC)),
         key("services", Type::Block(&SERVICES)),
         key("telemetry", Type::Block(&TELEMETRY)),
-        key("mail", Type::Block(&MAIL)),
         key("mqtt", Type::Block(&MQTT)),
         key("isp", Type::Block(&ISP)),
         key("tnc_emu_port", Type::Blocks(&TNC_EMU)),
@@ -531,11 +508,6 @@ pub static STATION: Section = Section {
         key("http", Type::Block(&HTTP)),
         key("finger", Type::Block(&LISTENER)),
         key("chat", Type::Block(&CHAT)),
-        key("smtp", Type::Block(&LISTENER)),
-        key("pop3", Type::Block(&LISTENER)),
-        key("nntp", Type::Block(&LISTENER)),
-        key("imap", Type::Block(&LISTENER)),
-        key("ftp", Type::Block(&FTP)),
         with("spawn", Type::Blocks(&SPAWN), values(1)),
     ],
 };
@@ -782,9 +754,7 @@ fn unknown_key(line: usize, name: &str, place: &str, section: &'static Section) 
         Some(near) => format!(" (did you mean \"{near}\"?)"),
         // A service written where services are not read is misplaced
         // rather than misspelled.
-        None if is_service_key(name) => {
-            " (services belong at the top level or under `services`)".to_string()
-        }
+        None if is_service_key(name) => " (services belong under `services`)".to_string(),
         None => String::new(),
     };
     format!("line {line}: unknown key \"{name}\" {place}{hint}")
@@ -891,12 +861,13 @@ mod tests {
             err.lines().last().unwrap().trim(),
             "line 2: \"callsign\" is already set in station"
         );
-        let err = report("mail { maint_interval \"1h\"\n maint_interval { secs 10 } }")
+        let err =
+            report("services { mail { maint_interval \"1h\"\n maint_interval { secs 10 } } }")
+                .expect("duplicate");
+        assert!(err.contains("\"maint_interval\" is already set in services > mail"), "got: {err}");
+        let err = report("services { mail { sysop_calls { - \"A\" }\n sysop_calls { - \"B\" } } }")
             .expect("duplicate");
-        assert!(err.contains("\"maint_interval\" is already set in mail"), "got: {err}");
-        let err = report("mail { sysop_calls { - \"A\" }\n sysop_calls { - \"B\" } }")
-            .expect("duplicate");
-        assert!(err.contains("\"sysop_calls\" is already set in mail"), "got: {err}");
+        assert!(err.contains("\"sysop_calls\" is already set in services > mail"), "got: {err}");
     }
 
     #[test]
@@ -916,13 +887,11 @@ services {
             netrom "LEMBBS" quality=200
             netrom "LEMBB2" quality=100
         }
+        forward_remote { id "A" }
+        forward_remote { id "B" }
     }
     spawn "A" { command "/bin/a" }
     spawn "B" { command "/bin/b" }
-}
-mail {
-    forward_remote { id "A" }
-    forward_remote { id "B" }
 }
 "#
             ),
@@ -958,10 +927,11 @@ mail {
             err.lines().last().unwrap().trim(),
             "line 1: \"tcp\" in services > telnet takes 2 values, got 1"
         );
-        let err = report("mail { forward_remote { id \"A\"\n abtp \"x\" } }").expect("positional");
+        let err = report("services { mail { forward_remote { id \"A\"\n abtp \"x\" } } }")
+            .expect("positional");
         assert_eq!(
             err.lines().last().unwrap().trim(),
-            "line 2: \"abtp\" in mail > forward_remote takes no values, got 1"
+            "line 2: \"abtp\" in services > mail > forward_remote takes no values, got 1"
         );
         let err = report("services { spawn { command \"/bin/a\" } }").expect("no name");
         assert_eq!(
@@ -973,15 +943,17 @@ mail {
             err.lines().last().unwrap().trim(),
             "line 1: \"command\" in services > spawn takes at least 1 value, got 0"
         );
-        let err = report("mail { sysop_calls { - \"A\" \"B\" } }").expect("two-value item");
+        let err =
+            report("services { mail { sysop_calls { - \"A\" \"B\" } } }").expect("two-value item");
         assert_eq!(
             err.lines().last().unwrap().trim(),
-            "line 1: item in mail > sysop_calls takes 1 value, got 2"
+            "line 1: item in services > mail > sysop_calls takes 1 value, got 2"
         );
-        let err = report("services { ftp { port 21\n passive_ports 50000 } }").expect("one port");
+        let err = report("services { mail { ftp { port 21\n passive_ports 50000 } } }")
+            .expect("one port");
         assert_eq!(
             err.lines().last().unwrap().trim(),
-            "line 2: \"passive_ports\" in services > ftp takes 2 values, got 1"
+            "line 2: \"passive_ports\" in services > mail > ftp takes 2 values, got 1"
         );
     }
 
@@ -991,28 +963,28 @@ mail {
             report(
                 r#"
 station { callsign "N7LEM" }
-mail {
-    maint_interval "1h"
-    sysop_calls { - "N7LEM" }
-    ltfrom { - { call "W1AW"; days 30 } }
-    forward_remote {
-        id "VK2DOT"
-        ax25 port=1 via="A,B"
-        abtp password="s3cret" call="VK2DOT-3"
-    }
-}
 services {
+    mail {
+        maint_interval "1h"
+        sysop_calls { - "N7LEM" }
+        ltfrom { - { call "W1AW"; days 30 } }
+        forward_remote {
+            id "VK2DOT"
+            ax25 port=1 via="A,B"
+            abtp password="s3cret" call="VK2DOT-3"
+        }
+        address { ax25 "N7LEM-1"; netrom "LEMBBS" quality=200 }
+        ftp { tcp "*" 21; passive_ports 50000 50100 }
+    }
     telnet { tcp "127.0.0.1" 8010 }
     http { tcp "*" 8443 { tls { cert "c.pem"; key "k.pem" } } }
-    ftp { tcp "*" 21; passive_ports 50000 50100 }
-    mail { address { ax25 "N7LEM-1"; netrom "LEMBBS" quality=200 } }
     spawn "WX" { command "/usr/local/bin/wx" "--raw" }
 }
 "#
             ),
             None
         );
-        assert_eq!(report("mail { maint_interval { secs 3600 } }"), None);
+        assert_eq!(report("services { mail { maint_interval { secs 3600 } } }"), None);
     }
 
     #[test]
@@ -1067,7 +1039,6 @@ services {
     }
 
     #[test]
-    #[ignore]
     fn mail_is_one_service_under_services() {
         let err = report("mail { personal_lifetime_days 60 }").expect("mail is a service");
         assert!(
@@ -1271,21 +1242,24 @@ chat {
 
     #[test]
     fn a_dash_list_says_what_it_takes() {
-        let err = report("mail { sysop_calls { call \"N7LEM\" } }").expect("named key in a list");
+        let err = report("services { mail { sysop_calls { call \"N7LEM\" } } }")
+            .expect("named key in a list");
         assert!(err.contains(r#"this list takes `- "value"` items"#), "got: {err}");
     }
 
     #[test]
     fn a_block_list_says_what_it_takes() {
-        let err = report("mail { ltfrom { call \"N7LEM\" } }").expect("named key in a list");
+        let err =
+            report("services { mail { ltfrom { call \"N7LEM\" } } }").expect("named key in a list");
         assert!(err.contains("this list takes `- { … }` items"), "got: {err}");
     }
 
     #[test]
     fn junk_inside_a_dash_item_is_reported() {
-        let err = report("mail { ltfrom { - { cal \"N7LEM\" } } }").expect("junk in item");
+        let err =
+            report("services { mail { ltfrom { - { cal \"N7LEM\" } } } }").expect("junk in item");
         assert!(
-            err.contains(r#"unknown key "cal" in mail > ltfrom (did you mean "call"?)"#),
+            err.contains(r#"unknown key "cal" in services > mail > ltfrom (did you mean "call"?)"#),
             "got: {err}"
         );
     }
@@ -1293,7 +1267,7 @@ chat {
     #[test]
     fn a_misplaced_service_says_where_services_go() {
         let err = report("mail { telnet { port 8010 } }").expect("service inside mail");
-        assert!(err.contains("services belong at the top level or under `services`"), "got: {err}");
+        assert!(err.contains("services belong under `services`"), "got: {err}");
     }
 
     #[test]

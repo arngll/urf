@@ -160,14 +160,18 @@ chat {
     )
 }
 
+/// `mail` is what goes inside the BBS's block, and `blocks` whatever
+/// other services the station runs.
 fn noded_config_for(
     callsign: &str,
     data_dir: &Path,
     engine_port: u16,
     telnet_port: u16,
-    mail_services: &str,
+    mail: &str,
     blocks: &str,
 ) -> String {
+    let mail =
+        if mail.is_empty() { String::new() } else { format!("    mail {{\n{mail}\n    }}\n") };
     format!(
         r#"
 station {{
@@ -181,9 +185,8 @@ services {{
     telnet {{
         tcp "127.0.0.1" {telnet_port}
     }}
-{mail_services}
+{mail}{blocks}
 }}
-{blocks}
 "#,
         data_dir.display()
     )
@@ -733,42 +736,35 @@ fn a_message_posted_on_one_noded_reaches_another_over_abtp() {
     let a_telnet = stations.noded_as(
         "N7LEM",
         a,
-        "",
         &format!(
             r#"
-mail {{
-    forward_remote {{
-        id "VK2DOT"
-        to_calls {{
-            - "VK2DOT"
+        forward_remote {{
+            id "VK2DOT"
+            to_calls {{
+                - "VK2DOT"
+            }}
+            send_new #true
+            ax25 port=1
+            abtp password="{ABTP_PASSWORD}" call="VK2DOT-3"
         }}
-        send_new #true
-        ax25 port=1
-        abtp password="{ABTP_PASSWORD}" call="VK2DOT-3"
-    }}
-}}
 "#
         ),
+        "",
     );
     let b_telnet = stations.noded_as(
         "VK2DOT",
         b,
         r#"
-    mail {
         abtp {
             address {
                 ax25 "VK2DOT-3"
             }
         }
-    }
+        forward_remote {
+            id "N7LEM"
+        }
 "#,
-        r#"
-mail {
-    forward_remote {
-        id "N7LEM"
-    }
-}
-"#,
+        "",
     );
 
     let mut registrar = bbs(b_telnet, "VK2DOT", "N7LEM");

@@ -104,8 +104,6 @@ tls {
 
 // Subsystems with own config
 chat { /* ... */ }
-mail { /* ... */ }
-aprs { /* ... */ }
 
 // Hardware
 port { /* ... */ }
@@ -137,7 +135,7 @@ pub struct station::Config {
     // Subsystems
     pub tls: Option<TlsConfig>,
     pub chat: Option<ChatConfig>,
-    pub mail: Option<MailConfig>,
+    pub mail: Option<MailConfig>,   // under services: settings, addresses, listeners
     pub aprs: Option<AprsStationConfig>,
 
     // Hardware

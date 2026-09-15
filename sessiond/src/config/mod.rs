@@ -156,12 +156,13 @@ telemetry {
     otlp_endpoint "http://localhost:4317"
     service_name "n7lem-node"
 }
-
-mail {
-    personal_lifetime_days 60
-    autofwd {
-        enabled #true
-        reselect_interval_secs 7200
+services {
+    mail {
+        personal_lifetime_days 60
+        autofwd {
+            enabled #true
+            reselect_interval_secs 7200
+        }
     }
 }
 "#;
