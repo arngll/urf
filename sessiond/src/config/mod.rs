@@ -140,23 +140,20 @@ station {
     sysop_password "s3cret"
 }
 
-telnet {
-    port 9000
-}
-
-http {
-    port 9080
-}
-
-chat {
-    welcome "Welcome to chat!"
-}
-
 telemetry {
     otlp_endpoint "http://localhost:4317"
     service_name "n7lem-node"
 }
 services {
+    telnet {
+        port 9000
+    }
+    http {
+        port 9080
+    }
+    chat {
+        welcome "Welcome to chat!"
+    }
     mail {
         personal_lifetime_days 60
         autofwd {

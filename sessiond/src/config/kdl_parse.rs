@@ -1031,16 +1031,9 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         b.storage(storage.build()?);
     }
     // Per-service blocks → build a ServicesConfig.
-    // Service blocks can appear at the top level (legacy) or inside a
-    // `services { ... }` wrapper (target format from the design doc).
-    // A service may be written under `services` or — the legacy
-    // layout — at the top level.  Both are read, `services` winning,
-    // so a block is never ignored because of where an unrelated
-    // section happens to sit.
     let services_doc = kdl_children(doc, "services");
-    let service = |name: &str| -> Option<&KdlDocument> {
-        services_doc.and_then(|d| kdl_children(d, name)).or_else(|| kdl_children(doc, name))
-    };
+    let service =
+        |name: &str| -> Option<&KdlDocument> { services_doc.and_then(|d| kdl_children(d, name)) };
     let mut svc = config::services::ServicesConfig::default();
     let mut has_services = services_doc.is_some();
     let mut svc_aprs = None;
@@ -1091,14 +1084,9 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     // Decompose legacy application blocks into identity (BBS/CHAT)
     // and spawn services (everything else).
     let repeated = |name: &str| -> Vec<&KdlNode> {
-        let under_services: Vec<&KdlNode> = services_doc
+        services_doc
             .map(|d| d.nodes().iter().filter(|n| n.name().value() == name).collect())
-            .unwrap_or_default();
-        if under_services.is_empty() {
-            doc.nodes().iter().filter(|n| n.name().value() == name).collect()
-        } else {
-            under_services
-        }
+            .unwrap_or_default()
     };
     // Parse `spawn "NAME" { ... }` nodes (target format from design doc).
     for node in repeated("spawn") {
@@ -1687,11 +1675,13 @@ services {
     #[test]
     fn parse_services_with_ports() {
         let doc: KdlDocument = r#"
-telnet {
-    port 9000
-}
-http {
-    port 9080
+services {
+    telnet {
+        port 9000
+    }
+    http {
+        port 9080
+    }
 }
 "#
         .parse()
@@ -1853,37 +1843,21 @@ station {
     storage "./data/db"
     sysop_password "s3cret"
 }
-ax25 {
-    max_links 32
-    paclen 200
-    t3 300
-}
-netrom {
-    obs_init 8
-    min_qual 20
-    max_hops 5
-}
-transport {
-    retries 5
-    window 6
-    max_circuits 64
-}
-telnet {
-    port 9000
-}
-http {
-    port 9080
-}
-chat {
-    enabled #true
-    welcome "Welcome to chat!"
-}
 telemetry {
     otlp_endpoint "http://localhost:4317"
     service_name "n7lem-node"
     log_filter "ubpq=debug,tower=warn"
 }
 services {
+    telnet {
+        port 9000
+    }
+    http {
+        port 9080
+    }
+    chat {
+        welcome "Welcome to chat!"
+    }
     mail {
         personal_lifetime_days 60
         autofwd {
@@ -1946,51 +1920,15 @@ services {
         accept("services { http { rhp_enabled #false } }");
     }
 
-    /// A service written at the top level is read even when a
-    /// `services` block configures something else.
-    #[test]
-    fn a_legacy_top_level_service_is_read_beside_a_services_block() {
-        let sc = accept(
-            r#"
-services {
-    http {
-        port 8080
-    }
-}
-telnet {
-    port 9000
-}
-"#,
-        );
-        let svc = sc.services.as_ref().unwrap();
-        assert_eq!(svc.http.as_ref().unwrap().tcp[0].addr.port(), 8080);
-        assert_eq!(svc.telnet.as_ref().unwrap().tcp[0].addr.port(), 9000);
-    }
-
-    #[test]
-    fn a_services_block_wins_over_the_legacy_spelling() {
-        let sc = accept(
-            r#"
-services {
-    telnet {
-        port 8010
-    }
-}
-telnet {
-    port 9000
-}
-"#,
-        );
-        assert_eq!(sc.services.unwrap().telnet.unwrap().tcp[0].addr.port(), 8010);
-    }
-
     #[test]
     fn the_legacy_port_form_wins_over_a_tcp_binding() {
         let sc = accept(
             r#"
-telnet {
-    port 9000
-    tcp "127.0.0.1" 9001
+services {
+    telnet {
+        port 9000
+        tcp "127.0.0.1" 9001
+    }
 }
 "#,
         );
@@ -2002,12 +1940,14 @@ telnet {
         assert_eq!(
             value_error(
                 r#"
+services {
 telnet {
     tcp "127.0.0.1" 9000 {
         tls {
             key "/k"
         }
     }
+}
 }
 "#,
             ),
@@ -2258,16 +2198,13 @@ services {
     }
 
     #[test]
-    fn chat_configured_in_both_places_takes_the_services_block() {
+    fn chat_is_read_from_services() {
         let sc = accept(
             r#"
 services {
     chat {
         welcome "in services"
     }
-}
-chat {
-    welcome "legacy"
 }
 "#,
         );

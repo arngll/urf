@@ -460,13 +460,15 @@ static SPAWN: Section = Section {
     ],
 };
 
-/// The services a station may offer, written under `services` or —
-/// the legacy layout — at the top level.
-const SERVICE_KEYS: [Key; 10] = [
+/// The services a station may offer, so that one written at the top
+/// level can be reported as belonging under `services`.
+const SERVICE_KEYS: [Key; 12] = [
     key("aprs", Type::Block(&APRS)),
     key("upnp", Type::Block(&UPNP)),
     key("mqtt", Type::Block(&MQTT)),
     key("mail", Type::Block(&SERVICES_MAIL)),
+    key("node", Type::Block(&NODE)),
+    with("spawn", Type::Blocks(&SPAWN), values(1)),
     key("relay", Type::Block(&RELAY)),
     key("telnet", Type::Block(&LISTENER)),
     key("ssh", Type::Block(&SSH)),
@@ -503,13 +505,6 @@ pub static STATION: Section = Section {
         key("telemetry", Type::Block(&TELEMETRY)),
         key("isp", Type::Block(&ISP)),
         key("tnc_emu_port", Type::Blocks(&TNC_EMU)),
-        // The legacy layout writes services at the top level.
-        key("telnet", Type::Block(&LISTENER)),
-        key("ssh", Type::Block(&SSH)),
-        key("http", Type::Block(&HTTP)),
-        key("finger", Type::Block(&LISTENER)),
-        key("chat", Type::Block(&CHAT)),
-        with("spawn", Type::Blocks(&SPAWN), values(1)),
     ],
 };
 
@@ -549,8 +544,8 @@ pub fn inventory() -> Vec<String> {
     out
 }
 
-/// Whether `key` names a service, so the legacy top-level spelling
-/// can be reported as superseded rather than unknown.
+/// Whether `key` names a service, so one written at the top level
+/// can be reported as misplaced rather than unknown.
 pub fn is_service_key(key: &str) -> bool {
     SERVICE_KEYS.iter().any(|k| k.name == key)
 }
@@ -841,7 +836,7 @@ mod tests {
         );
         assert_eq!(listener("services.finger"), Vec::<String>::new());
         assert_eq!(listener("telnet"), Vec::<String>::new());
-        assert_eq!(inventory.iter().filter(|p| p.as_str() == "telnet").count(), 1);
+        assert!(!inventory.iter().any(|p| p.as_str() == "telnet"), "no service at the top level");
     }
 
     use super::*;
@@ -1240,12 +1235,17 @@ tnc_emu_port {
     }
 }
 chat {
-    wecome "legacy"
+    welcome "at the top level"
 }
 "#,
         )
-        .expect("junk in the legacy block");
-        assert!(err.contains(r#"unknown key "wecome" in chat"#), "got: {err}");
+        .expect("a service at the top level");
+        assert!(
+            err.contains(
+                r#"unknown key "chat" at the top level (services belong under `services`)"#
+            ),
+            "got: {err}"
+        );
     }
 
     #[test]

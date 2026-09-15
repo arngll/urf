@@ -66,7 +66,7 @@ mod tests {
     #[test]
     fn every_example_in_the_reference_is_accepted() {
         let examples = examples("");
-        assert_eq!(examples.len(), 4);
+        assert_eq!(examples.len(), 3);
         for example in examples {
             if let Err(e) = parse_kdl_station_config(&example) {
                 panic!("{e}\n{example}");

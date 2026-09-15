@@ -445,17 +445,3 @@ The APRS digipeater and IGate; `id` is required.
 | `isp.poll_interval_secs` | integer seconds | `300` | How often to poll. |
 | `isp.ampr_direct` | bool | `#false` | Deliver to ampr.org addresses directly. |
 | `isp.remote_email` | string | `""` | The address mail is sent from. |
-
-## Legacy top-level services
-
-A service block at the top level of the file is read when `services`
-does not also have it: `telnet`, `ssh`, `http`, `finger`, `chat`,
-`smtp`, `pop3`, `nntp`, `imap`, `ftp` and `spawn` take the same keys
-as under `services`.
-
-```kdl
-station { callsign "N7LEM" }
-telnet { tcp "127.0.0.1" 8010 }
-chat { address { ax25 "N7LEM-2" } }
-spawn "WX" { command "/usr/local/bin/wx" }
-```
