@@ -64,7 +64,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn every_example_in_the_reference_is_accepted() {
         let examples = examples("");
         assert_eq!(examples.len(), 4);
@@ -76,7 +75,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn every_key_the_schema_accepts_is_documented() {
         let documented = documented();
         let missing: Vec<String> =
@@ -85,7 +83,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn every_key_the_reference_names_is_accepted() {
         let inventory: BTreeSet<String> = schema::inventory().into_iter().collect();
         let unknown: Vec<String> = documented()

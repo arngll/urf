@@ -140,8 +140,7 @@ silently discarded — it now starts SMTP.
 the parser's own tests, which set real keys and assert the values
 that come back, are what catch it.  A key the schema accepts but no
 code reads is dead config, which usrv-1ny.4 audits.  `docs/config.md`
-(usrv-1ny.3) is generated from the schema rather than checked
-against it.
+(usrv-1ny.3) is hand-written and checked against the schema, below.
 
 Out of scope then and landed since: values (usrv-1ny.5, below).
 
@@ -203,6 +202,23 @@ The flag and the path may come in either order; the path defaults as
 it does when booting.  `config::summary::summary` renders the lines
 from the finalized `station::Config`, so what `--check` prints is what
 the binary would read, not a second reading of the file.
+
+**The reference (usrv-1ny.3).**  `docs/config.md` is hand-written:
+every section and key with its type, default and meaning, the binary
+that reads each section, the presence-means-enabled rule stated once
+with its two exceptions (`isp` and `upnp` also need `enabled #true`),
+and one complete example config per binary.  A section several
+places share is described once, under the path it is first reached
+on, and every key is named as `section.key`.  Three tests hold it to
+the schema: `schema::inventory` walks the schema as data and yields
+every accepted key as such a path, and the reference must name each
+one (accepted ⊆ documented); every path the reference names must be
+in that inventory (documented ⊆ accepted); and every fenced `kdl`
+example must pass the schema audit and the value parsing, the two
+tagged `kdl usrv` and `kdl noded` by running the binary itself with
+`--check` and comparing what it says would run.  The document is not
+generated, as the 2026-09-03 note above supposed: the drift tests
+give the same no-rot guarantee and the prose stays prose.
 
 ## Open questions from review (2026-09-03)
 

@@ -294,7 +294,6 @@ fn check_reports_a_bad_config_and_fails() {
 }
 
 #[test]
-#[ignore]
 fn the_reference_config_passes_check() {
     let dir = tempfile::tempdir().unwrap();
     let examples = usrv::config::reference::examples("usrv");

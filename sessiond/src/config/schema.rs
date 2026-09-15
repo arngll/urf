@@ -567,7 +567,37 @@ pub static STATION: Section = Section {
 /// Every key the schema accepts, as `section.path.key`, each section
 /// named by the path it is first reached on.
 pub fn inventory() -> Vec<String> {
-    Vec::new()
+    fn block(ty: Type) -> Option<&'static Section> {
+        match ty {
+            Type::ValueOrBlock(s)
+            | Type::ValuesOrBlocks(s)
+            | Type::Block(s)
+            | Type::Blocks(s)
+            | Type::BlockItems(s) => Some(s),
+            Type::Value | Type::Values | Type::ValueItems => None,
+        }
+    }
+    fn walk(
+        section: &'static Section,
+        path: &str,
+        seen: &mut Vec<*const Section>,
+        out: &mut Vec<String>,
+    ) {
+        for key in section.keys {
+            let full =
+                if path.is_empty() { key.name.to_string() } else { format!("{path}.{}", key.name) };
+            out.push(full.clone());
+            if let Some(inner) = block(key.ty)
+                && !seen.contains(&std::ptr::from_ref(inner))
+            {
+                seen.push(std::ptr::from_ref(inner));
+                walk(inner, &full, seen, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&STATION, "", &mut vec![std::ptr::from_ref(&STATION)], &mut out);
+    out
 }
 
 /// Whether `key` names a service, so the legacy top-level spelling
@@ -842,6 +872,31 @@ fn distance(a: &str, b: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_inventory_names_each_section_by_the_path_it_is_first_reached_on() {
+        let inventory = super::inventory();
+        let listener = |name: &str| {
+            inventory
+                .iter()
+                .filter(|p| p.starts_with(&format!("{name}.")))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            listener("services.telnet"),
+            [
+                "services.telnet.port",
+                "services.telnet.tcp",
+                "services.telnet.tcp.tls",
+                "services.telnet.tcp.tls.cert",
+                "services.telnet.tcp.tls.key",
+            ]
+        );
+        assert_eq!(listener("services.finger"), Vec::<String>::new());
+        assert_eq!(listener("telnet"), Vec::<String>::new());
+        assert_eq!(inventory.iter().filter(|p| p.as_str() == "telnet").count(), 1);
+    }
+
     use super::*;
 
     /// Audit a config, returning the report or `None` when accepted.
