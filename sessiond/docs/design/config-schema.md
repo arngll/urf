@@ -145,13 +145,18 @@ code reads is dead config, which usrv-1ny.4 audits.  `docs/config.md`
 (usrv-1ny.3) is generated from the schema rather than checked
 against it.
 
-Out of scope, filed separately: values are not validated, so an
+Out of scope then, filed separately: values are not validated, so an
 unusable value is still ignored silently — including a bad binding
 that drops a whole service (usrv-1ny.5); node arguments and
-properties are not audited (usrv-1ny.6); duplicate keys within a
-section pass silently (usrv-1ny.7); and the parser does not match a
-quoted node identifier against its bare spelling, though the audit
-now reports it under the bare name (usrv-1ny.8).
+properties are not audited (usrv-1ny.6).
+
+Landed since (2026-09-15): a key that may appear once and appears
+twice is reported, `"node_id" is already set in identity`, while the
+keys that repeat by design — `tcp` bindings, the `ax25` and `netrom`
+entries of an address block, and repeated blocks — are declared as
+such (`Type::Values`, `Type::ValuesOrBlocks`, `Type::Blocks`) and
+pass (usrv-1ny.7); and the parser matches a node name by its value,
+so a quoted `"node_id"` is the key `node_id` (usrv-1ny.8).
 
 ## Open questions from review (2026-09-03)
 

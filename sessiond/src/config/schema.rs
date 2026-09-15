@@ -36,11 +36,15 @@ use crate::config::ConfigError;
 pub enum Type {
     /// A value: `key "text"`, `key 10`, `key #true`.
     Value,
+    /// A value that may repeat: `ax25 "N7LEM-1"` `ax25 "N7LEM-2"`.
+    Values,
     /// Values, and children that are a section of their own when
-    /// present: `tcp "127.0.0.1" 9000 { tls { … } }`, or the serde
-    /// spelling of a setting — `maint_interval "24h"` written as
-    /// `maint_interval { secs 86400 }`.
+    /// present: the serde spelling of a setting — `maint_interval "24h"`
+    /// written as `maint_interval { secs 86400 }`.
     ValueOrBlock(&'static Section),
+    /// The same, repeating: `tcp "127.0.0.1" 9000 { tls { … } }`
+    /// `tcp "::1" 9000`.
+    ValuesOrBlocks(&'static Section),
     /// A block, which may appear once: `identity { … }`.
     Block(&'static Section),
     /// A block that may repeat: `spawn "A" { … }` `spawn "B" { … }`.
@@ -87,7 +91,7 @@ static TCP_BINDING: Section = Section { name: "tcp", keys: &[("tls", Type::Block
 /// The keys every listening service accepts.  A `tcp` binding
 /// takes its host and port as arguments; its block is optional.
 const BINDING_KEYS: [(&str, Type); 2] =
-    [("port", Type::Value), ("tcp", Type::ValueOrBlock(&TCP_BINDING))];
+    [("port", Type::Value), ("tcp", Type::ValuesOrBlocks(&TCP_BINDING))];
 
 /// A service that only listens (SMTP, POP3, NNTP, IMAP, finger, telnet).
 static LISTENER: Section = Section { name: "service", keys: &BINDING_KEYS };
@@ -96,7 +100,7 @@ static SSH: Section = Section {
     name: "ssh",
     keys: &[
         ("port", Type::Value),
-        ("tcp", Type::ValueOrBlock(&TCP_BINDING)),
+        ("tcp", Type::ValuesOrBlocks(&TCP_BINDING)),
         ("host_key", Type::Value),
     ],
 };
@@ -105,7 +109,7 @@ static HTTP: Section = Section {
     name: "http",
     keys: &[
         ("port", Type::Value),
-        ("tcp", Type::ValueOrBlock(&TCP_BINDING)),
+        ("tcp", Type::ValuesOrBlocks(&TCP_BINDING)),
         ("rhp_enabled", Type::Value),
     ],
 };
@@ -114,7 +118,7 @@ static FTP: Section = Section {
     name: "ftp",
     keys: &[
         ("port", Type::Value),
-        ("tcp", Type::ValueOrBlock(&TCP_BINDING)),
+        ("tcp", Type::ValuesOrBlocks(&TCP_BINDING)),
         ("passive_ports", Type::Value),
     ],
 };
@@ -240,7 +244,7 @@ static ISP: Section = Section {
 static RELAY: Section = Section {
     name: "relay",
     keys: &[
-        ("tcp", Type::ValueOrBlock(&TCP_BINDING)),
+        ("tcp", Type::ValuesOrBlocks(&TCP_BINDING)),
         ("port", Type::Value),
         ("fallback_to_relay", Type::Value),
     ],
@@ -478,9 +482,9 @@ static CHAT: Section = Section {
 static ADDRESS: Section = Section {
     name: "address",
     keys: &[
-        ("tcp", Type::ValueOrBlock(&TCP_BINDING)),
-        ("ax25", Type::Value),
-        ("netrom", Type::Value),
+        ("tcp", Type::ValuesOrBlocks(&TCP_BINDING)),
+        ("ax25", Type::Values),
+        ("netrom", Type::Values),
     ],
 };
 
@@ -622,30 +626,36 @@ fn walk(
             continue;
         };
 
+        let once = !matches!(ty, Type::Values | Type::ValuesOrBlocks(_) | Type::Blocks(_));
+        if once {
+            if seen.contains(&name) {
+                let what = match ty {
+                    Type::Block(_) => "configured",
+                    _ => "set",
+                };
+                errors.push(format!("line {line}: \"{name}\" is already {what} {place}"));
+                continue;
+            }
+            seen.push(name);
+        }
+
         match ty {
-            Type::Value | Type::FreeForm => {
+            Type::Value | Type::Values | Type::FreeForm => {
                 if node.children().is_some() {
                     errors.push(format!(
                         "line {line}: \"{name}\" {place} takes a value, not a block"
                     ));
                 }
             }
-            Type::ValueOrBlock(sub) => {
+            Type::ValueOrBlock(sub) | Type::ValuesOrBlocks(sub) => {
                 if let Some(children) = node.children() {
                     descend(source, children, sub, declared, path, errors);
                 }
             }
-            Type::Block(sub) => {
-                if seen.contains(&name) {
-                    errors.push(format!("line {line}: \"{name}\" is already configured {place}"));
-                    continue;
-                }
-                seen.push(name);
-                match node.children() {
-                    Some(children) => descend(source, children, sub, declared, path, errors),
-                    None => errors.push(format!("line {line}: \"{name}\" {place} takes a block")),
-                }
-            }
+            Type::Block(sub) => match node.children() {
+                Some(children) => descend(source, children, sub, declared, path, errors),
+                None => errors.push(format!("line {line}: \"{name}\" {place} takes a block")),
+            },
             Type::Blocks(sub) => match node.children() {
                 Some(children) => descend(source, children, sub, declared, path, errors),
                 None => errors.push(format!("line {line}: \"{name}\" {place} takes a block")),
@@ -782,10 +792,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_key_set_twice_in_a_section_is_reported() {
         let err = report("identity { node_id \"A\"\n node_id \"B\" }").expect("duplicate");
-        assert_eq!(err.lines().last().unwrap(), "line 2: \"node_id\" is already set in identity");
+        assert_eq!(
+            err.lines().last().unwrap().trim(),
+            "line 2: \"node_id\" is already set in identity"
+        );
         let err = report("mail { maint_interval \"1h\"\n maint_interval { secs 10 } }")
             .expect("duplicate");
         assert!(err.contains("\"maint_interval\" is already set in mail"), "got: {err}");
@@ -795,7 +807,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn keys_that_repeat_by_design_are_not_duplicates() {
         assert_eq!(
             report(
