@@ -85,11 +85,9 @@ the reference document is the source to transcribe.
 3. `docs/config.md` with its drift tests.
 
 Dead config the strict parser will expose — sections and keys that
-parse into fields nothing reads (wl2k, logging, node_enabled,
-buffers, `upnp.mappings`, `relay.appl`, `tnc_emu.appl_mask`, and
-the unread identity aliases) — gets its own audit task: each is
+parse into fields nothing reads — gets its own audit task: each is
 either wired up, or deleted from the type and the parser so strict
-parsing rejects it honestly.
+parsing rejects it honestly (done; see below).
 
 ## What shipped (2026-09-03, usrv-1ny.1)
 
@@ -161,6 +159,20 @@ their properties, `spawn` its name, `command` at least the program,
 `passive_ports` two — so `netrom "HUB" qualiti=200` is reported with
 the property intended and `node_id "A" "B"` with the count it takes,
 in the same pass as unknown keys (usrv-1ny.6).
+
+**Dead config (usrv-1ny.4).**  Every key the schema accepted but no
+code read was ruled on 2026-09-15: deleted from the type, the parser
+and the schema, so the audit now refuses it as an unknown key — `wl2k`,
+`logging`, the top-level `node_enabled`, `host_cmd_enabled`,
+`autosave`, `simple` and `buffers`, `embedded_configs` (and with it
+the free-form key type), `upnp { upnp_mapping }` (the mappings come
+from the configured listeners), `tnc_emu_port { appl_mask }`,
+`security { srp_enable_internode }` (ABTP always uses SRP),
+`aprs { gps_source; save_msgs }`, and `beacons { full_ctext }` (the
+engine sends the connect text at layer two; if it is ever suppressed
+per alias, that is ukza's setting).  Kept, because something reads
+them: `identity { netrom_id }` (the NET/ROM listener) and
+`aprs { icon_file }` (the HTTP icon sheet).
 
 **Values (usrv-1ny.5).**  Every typed reader in `kdl_parse` answers
 `Result<Option<T>>`: absent keeps the default, present and unusable is

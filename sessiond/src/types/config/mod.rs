@@ -158,18 +158,6 @@ impl Default for IspConfig {
     }
 }
 
-/// UPnP port mapping entry.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct UpnpMapping {
-    /// Protocol ("TCP" or "UDP").
-    pub protocol: String,
-    /// Internal (LAN) port.
-    pub lan_port: u16,
-    /// External (WAN) port (defaults to lan_port if not specified).
-    pub wan_port: u16,
-}
-
 /// TNC emulator port configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -184,8 +172,6 @@ pub struct TncEmuPortConfig {
     pub streams: u8,
     /// Station ID for TNC identification.
     pub callsign: Option<station::Id>,
-    /// Application mask for connections.
-    pub appl_mask: u32,
 }
 
 impl Default for TncEmuPortConfig {
@@ -196,7 +182,6 @@ impl Default for TncEmuPortConfig {
             pty_path: String::new(),
             streams: 1,
             callsign: None,
-            appl_mask: 0,
         }
     }
 }
@@ -243,14 +228,6 @@ impl Default for FbbFilterConfig {
             max_len: 0,
         }
     }
-}
-
-/// GPS source configuration for APRS beaconing.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum GpsSourceConfig {
-    Gpsd { host: String, port: u16 },
-    BlueNmea { host: String, port: u16 },
-    Serial { device: String, baud: u32 },
 }
 
 /// How a forwarding session reaches its partner.
@@ -503,9 +480,6 @@ pub struct BeaconConfig {
     /// Short connect text for HF ports (to reduce traffic).
     #[builder(default)]
     pub hf_ctext: String,
-    /// Send full CTEXT on every connect (not just the first).
-    #[builder(default)]
-    pub full_ctext: bool,
 }
 
 impl Default for BeaconConfig {
@@ -599,9 +573,6 @@ pub struct SecurityConfig {
     /// Enable SRP-6a authentication for BBS user login (telnet/SSH).
     #[builder(default)]
     pub srp_enable_bbs: bool,
-    /// Enable SRP-6a authentication for inter-node link setup.
-    #[builder(default)]
-    pub srp_enable_internode: bool,
 }
 
 impl Default for SecurityConfig {
@@ -734,12 +705,6 @@ pub struct AprsStationConfig {
     /// Filesystem path to an APRS symbol icon sheet (PNG).
     #[builder(default)]
     pub icon_file: Option<String>,
-    /// GPS source for position data.
-    #[builder(default)]
-    pub gps_source: Option<GpsSourceConfig>,
-    /// Save APRS messages to disk.
-    #[builder(default)]
-    pub save_msgs: bool,
 }
 
 impl Default for AprsStationConfig {
@@ -1071,32 +1036,6 @@ fn default_true() -> bool {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// WL2K (Winlink)
-// ---------------------------------------------------------------------------
-
-/// Winlink (WL2K) sysop reporting configuration.
-#[derive(Debug, Clone, Serialize, Deserialize, Builder)]
-#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
-#[serde(default)]
-pub struct Wl2kConfig {
-    /// Enable WL2K sysop status reporting.
-    #[builder(default)]
-    pub enabled: bool,
-    /// Station ID for WL2K reporting (may differ from node call).
-    #[builder(default)]
-    pub id: Option<station::Id>,
-    /// Maidenhead grid square for WL2K (e.g. "IO91wm").
-    #[builder(default)]
-    pub grid: String,
-}
-
-impl Default for Wl2kConfig {
-    fn default() -> Self {
-        Wl2kConfigBuilder::default().build().expect("default Wl2kConfig is valid")
-    }
-}
-
-// ---------------------------------------------------------------------------
 // UPnP
 // ---------------------------------------------------------------------------
 
@@ -1108,46 +1047,11 @@ pub struct UpnpConfig {
     /// Enable UPnP port forwarding.
     #[builder(default)]
     pub enabled: bool,
-    /// Port mappings to request from the gateway.
-    #[builder(default)]
-    pub mappings: Vec<UpnpMapping>,
 }
 
 impl Default for UpnpConfig {
     fn default() -> Self {
         UpnpConfigBuilder::default().build().expect("default UpnpConfig is valid")
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Logging
-// ---------------------------------------------------------------------------
-
-/// Logging and diagnostics configuration.
-#[derive(Debug, Clone, Serialize, Deserialize, Builder)]
-#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
-#[serde(default)]
-pub struct LoggingConfig {
-    /// Log all AX.25 connects (not just L4).
-    #[builder(default)]
-    pub log_all_connects: bool,
-    /// Log L4 transport connects.
-    #[builder(default)]
-    pub log_l4_connects: bool,
-    /// Save monitor output to file.
-    #[builder(default)]
-    pub mon_to_file: bool,
-    /// Enable ADIF logging.
-    #[builder(default)]
-    pub adif_enabled: bool,
-    /// Save MHeard data.
-    #[builder(default)]
-    pub save_mh: bool,
-}
-
-impl Default for LoggingConfig {
-    fn default() -> Self {
-        LoggingConfigBuilder::default().build().expect("default LoggingConfig is valid")
     }
 }
 

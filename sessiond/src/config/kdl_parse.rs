@@ -18,16 +18,14 @@
 //! validates the file's contents at parse time, enforcing that the
 //! configuration is valid.
 
-use std::collections::HashMap;
 use std::time::Duration;
 
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use crate::types::config;
 use crate::types::config::{
-    AprsPathAlias, ChatLinkConfig, FbbFilterConfig, ForwardRemoteConfig, ForwardVia,
-    GpsSourceConfig, IspConfig, LifetimeOverride, MailConfig, MqttConfig, Passcode, RelayConfig,
-    TncEmuPortConfig, UpnpMapping,
+    AprsPathAlias, ChatLinkConfig, FbbFilterConfig, ForwardRemoteConfig, ForwardVia, IspConfig,
+    LifetimeOverride, MailConfig, MqttConfig, Passcode, RelayConfig, TncEmuPortConfig,
 };
 use crate::types::netrom;
 use crate::types::station;
@@ -458,28 +456,6 @@ fn parse_tcp_bindings(
 // Complex type parsers
 // ---------------------------------------------------------------------------
 
-/// Parse a `GpsSourceConfig` from a KDL children document.
-///
-/// Expected format: `gps_source { Gpsd { host "…" port N } }` (tagged enum).
-fn parse_gps_source(doc: &KdlDocument) -> Result<Option<GpsSourceConfig>, ConfigError> {
-    if let Some(children) = kdl_children(doc, "Gpsd") {
-        let host = kdl_str(children, "host")?.unwrap_or_default();
-        let port = kdl_u16(children, "port")?.unwrap_or(2947);
-        return Ok(Some(GpsSourceConfig::Gpsd { host, port }));
-    }
-    if let Some(children) = kdl_children(doc, "BlueNmea") {
-        let host = kdl_str(children, "host")?.unwrap_or_default();
-        let port = kdl_u16(children, "port")?.unwrap_or(4352);
-        return Ok(Some(GpsSourceConfig::BlueNmea { host, port }));
-    }
-    if let Some(children) = kdl_children(doc, "Serial") {
-        let device = kdl_str(children, "device")?.unwrap_or_default();
-        let baud = kdl_u32(children, "baud")?.unwrap_or(9600);
-        return Ok(Some(GpsSourceConfig::Serial { device, baud }));
-    }
-    Ok(None)
-}
-
 // ---------------------------------------------------------------------------
 // Per-struct parsers
 // ---------------------------------------------------------------------------
@@ -506,7 +482,6 @@ fn parse_beacon_config(doc: &KdlDocument) -> Result<config::BeaconConfig, Config
     bset_str!(doc, b, info_msg);
     bset_str!(doc, b, btext);
     bset_str!(doc, b, hf_ctext);
-    bset_bool!(doc, b, full_ctext);
     Ok(b.build()?)
 }
 
@@ -536,7 +511,6 @@ fn parse_security_config(doc: &KdlDocument) -> Result<config::SecurityConfig, Co
     let mut b = config::SecurityConfigBuilder::default();
     bset_str!(doc, b, sysop_password);
     bset_bool!(doc, b, srp_enable_bbs);
-    bset_bool!(doc, b, srp_enable_internode);
     Ok(b.build()?)
 }
 
@@ -605,10 +579,6 @@ fn parse_aprs_config(doc: &KdlDocument) -> Result<config::AprsStationConfig, Con
     }
     bset_usize!(doc, b, max_stations);
     bset_opt_str!(doc, b, icon_file);
-    if let Some(gps_doc) = kdl_children(doc, "gps_source") {
-        b.gps_source(parse_gps_source(gps_doc)?);
-    }
-    bset_bool!(doc, b, save_msgs);
     Ok(b.build()?)
 }
 
@@ -722,31 +692,9 @@ fn parse_location_config(doc: &KdlDocument) -> Result<config::LocationConfig, Co
     Ok(b.build()?)
 }
 
-fn parse_wl2k_config(doc: &KdlDocument) -> Result<config::Wl2kConfig, ConfigError> {
-    let mut b = config::Wl2kConfigBuilder::default();
-    bset_bool!(doc, b, enabled);
-    bset_station_id!(doc, b, id);
-    bset_str!(doc, b, grid);
-    Ok(b.build()?)
-}
-
 fn parse_upnp_config(doc: &KdlDocument) -> Result<config::UpnpConfig, ConfigError> {
     let mut b = config::UpnpConfigBuilder::default();
     bset_bool!(doc, b, enabled);
-    let mappings = kdl_collect_singular(doc, "upnp_mapping", parse_upnp_mapping)?;
-    if !mappings.is_empty() {
-        b.mappings(mappings);
-    }
-    Ok(b.build()?)
-}
-
-fn parse_logging_config(doc: &KdlDocument) -> Result<config::LoggingConfig, ConfigError> {
-    let mut b = config::LoggingConfigBuilder::default();
-    bset_bool!(doc, b, log_all_connects);
-    bset_bool!(doc, b, log_l4_connects);
-    bset_bool!(doc, b, mon_to_file);
-    bset_bool!(doc, b, adif_enabled);
-    bset_bool!(doc, b, save_mh);
     Ok(b.build()?)
 }
 
@@ -887,14 +835,6 @@ fn parse_chat_link_config(doc: &KdlDocument) -> Result<ChatLinkConfig, ConfigErr
     Ok(ChatLinkConfig { remote, alias })
 }
 
-fn parse_upnp_mapping(doc: &KdlDocument) -> Result<UpnpMapping, ConfigError> {
-    let mut cfg = UpnpMapping::default();
-    set_str!(doc, cfg, protocol);
-    set_u16!(doc, cfg, lan_port);
-    set_u16!(doc, cfg, wan_port);
-    Ok(cfg)
-}
-
 /// `ax25 port=N` beside a partner's callsign, with `via="A,B"` for
 /// digipeaters.  Absent, the partner is reached by NET/ROM.
 fn parse_forward_via(doc: &KdlDocument) -> Result<ForwardVia, ConfigError> {
@@ -1013,7 +953,6 @@ fn parse_tnc_emu_port_config(doc: &KdlDocument) -> Result<TncEmuPortConfig, Conf
     set_str!(doc, cfg, pty_path);
     set_u8!(doc, cfg, streams);
     set_station_id!(doc, cfg, callsign);
-    set_u32!(doc, cfg, appl_mask);
     Ok(cfg)
 }
 
@@ -1090,20 +1029,6 @@ fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
     set_bool!(doc, cfg, ampr_direct);
     set_str!(doc, cfg, remote_email);
     Ok(cfg)
-}
-
-/// Parse a `HashMap<String, String>` from KDL children.
-///
-/// Each child node's name is the key and its first string argument is the value.
-fn parse_string_map(doc: &KdlDocument) -> Result<HashMap<String, String>, ConfigError> {
-    let mut map = HashMap::new();
-    for node in doc.nodes() {
-        let key = node.name().value().to_string();
-        if let Some(value) = first_positional(node) {
-            map.insert(key.clone(), string_of(&key, value)?);
-        }
-    }
-    Ok(map)
 }
 
 // ---------------------------------------------------------------------------
@@ -1323,22 +1248,9 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     if let Some(d) = kdl_children(doc, "location") {
         b.location(parse_location_config(d)?);
     }
-    if let Some(d) = kdl_children(doc, "wl2k") {
-        b.wl2k(parse_wl2k_config(d)?);
-    }
     if let Some(d) = kdl_children(doc, "upnp") {
         b.upnp(parse_upnp_config(d)?);
     }
-    if let Some(d) = kdl_children(doc, "logging") {
-        b.logging(parse_logging_config(d)?);
-    }
-
-    // Top-level flags.
-    bset_bool!(doc, b, node_enabled);
-    bset_bool!(doc, b, host_cmd_enabled);
-    bset_bool!(doc, b, autosave);
-    bset_bool!(doc, b, simple);
-    bset_u16!(doc, b, buffers);
 
     // MQTT.
     if let Some(d) = kdl_children(doc, "mqtt") {
@@ -1354,11 +1266,6 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     let tnc = kdl_collect_singular(doc, "tnc_emu_port", parse_tnc_emu_port_config)?;
     if !tnc.is_empty() {
         b.tnc_emu(tnc);
-    }
-
-    // Embedded configs.
-    if let Some(d) = kdl_children(doc, "embedded_configs") {
-        b.embedded_configs(parse_string_map(d)?);
     }
 
     Ok(b.build()?)
@@ -1553,8 +1460,8 @@ identity {
             "node_alias = \"5\": expected a string"
         );
         assert_eq!(
-            value_error("beacons { full_ctext \"yes\" }"),
-            "full_ctext = \"yes\": expected #true or #false"
+            value_error("mail { wp_enabled \"yes\" }"),
+            "wp_enabled = \"yes\": expected #true or #false"
         );
         assert_eq!(
             value_error("mail { max_tx_size \"lots\" }"),
@@ -1807,19 +1714,6 @@ beacons {
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
         assert_eq!(cfg.beacons.id_interval, Some(Duration::from_secs(10)));
-    }
-
-    #[test]
-    fn parse_top_level_flags() {
-        let doc: KdlDocument = r#"
-node_enabled #true
-buffers 500
-"#
-        .parse()
-        .unwrap();
-        let cfg = parse_station_config(&doc).unwrap();
-        assert!(cfg.node_enabled);
-        assert_eq!(cfg.buffers, 500);
     }
 
     #[test]
@@ -2287,27 +2181,6 @@ chat {
 "#,
         );
         assert_eq!(sc.services.unwrap().chat.unwrap().welcome, "in services");
-    }
-
-    #[test]
-    fn a_gps_source_variant_is_accepted() {
-        let sc = accept(
-            r#"
-aprs {
-    id "N7LEM-9"
-    gps_source {
-        Serial {
-            device "/dev/ttyU0"
-            baud 4800
-        }
-    }
-}
-"#,
-        );
-        assert!(matches!(
-            sc.aprs.gps_source,
-            Some(crate::types::config::GpsSourceConfig::Serial { .. })
-        ));
     }
 
     #[test]

@@ -53,8 +53,6 @@ pub enum Type {
     ValueItems,
     /// Dash items with blocks: `ltfrom { - { call "N7LEM"; days 30 } }`.
     BlockItems(&'static Section),
-    /// Any key, each with a value.
-    FreeForm,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -81,11 +79,9 @@ pub const fn key(name: &'static str, ty: Type) -> Key {
         Type::Value | Type::Values | Type::ValueOrBlock(_) | Type::ValuesOrBlocks(_) => {
             Positional::Exactly(1)
         }
-        Type::Block(_)
-        | Type::Blocks(_)
-        | Type::ValueItems
-        | Type::BlockItems(_)
-        | Type::FreeForm => Positional::Exactly(0),
+        Type::Block(_) | Type::Blocks(_) | Type::ValueItems | Type::BlockItems(_) => {
+            Positional::Exactly(0)
+        }
     };
     Key { name, ty, args: Args { positional, properties: &[] } }
 }
@@ -187,7 +183,6 @@ static BEACONS: Section = Section {
         key("info_msg", Type::Value),
         key("btext", Type::Value),
         key("hf_ctext", Type::Value),
-        key("full_ctext", Type::Value),
     ],
 };
 
@@ -202,11 +197,7 @@ static TELEMETRY: Section = Section {
 
 static SECURITY: Section = Section {
     name: "security",
-    keys: &[
-        key("sysop_password", Type::Value),
-        key("srp_enable_bbs", Type::Value),
-        key("srp_enable_internode", Type::Value),
-    ],
+    keys: &[key("sysop_password", Type::Value), key("srp_enable_bbs", Type::Value)],
 };
 
 static TLS_FILES: Section = Section {
@@ -236,22 +227,6 @@ static LOCATION: Section = Section {
         key("chat_map_server", Type::Value),
         key("enable_m0lte_map", Type::Value),
         key("enable_oarc_api", Type::Value),
-    ],
-};
-
-static WL2K: Section = Section {
-    name: "wl2k",
-    keys: &[key("enabled", Type::Value), key("id", Type::Value), key("grid", Type::Value)],
-};
-
-static LOGGING: Section = Section {
-    name: "logging",
-    keys: &[
-        key("log_all_connects", Type::Value),
-        key("log_l4_connects", Type::Value),
-        key("mon_to_file", Type::Value),
-        key("adif_enabled", Type::Value),
-        key("save_mh", Type::Value),
     ],
 };
 
@@ -304,41 +279,10 @@ static TNC_EMU: Section = Section {
         key("pty_path", Type::Value),
         key("streams", Type::Value),
         key("callsign", Type::Value),
-        key("appl_mask", Type::Value),
     ],
 };
 
-static UPNP_MAPPING: Section = Section {
-    name: "upnp_mapping",
-    keys: &[
-        key("protocol", Type::Value),
-        key("lan_port", Type::Value),
-        key("wan_port", Type::Value),
-    ],
-};
-
-static UPNP: Section = Section {
-    name: "upnp",
-    keys: &[key("enabled", Type::Value), key("upnp_mapping", Type::Blocks(&UPNP_MAPPING))],
-};
-
-static GPSD: Section =
-    Section { name: "Gpsd", keys: &[key("host", Type::Value), key("port", Type::Value)] };
-
-static BLUE_NMEA: Section =
-    Section { name: "BlueNmea", keys: &[key("host", Type::Value), key("port", Type::Value)] };
-
-static SERIAL: Section =
-    Section { name: "Serial", keys: &[key("device", Type::Value), key("baud", Type::Value)] };
-
-static GPS_SOURCE: Section = Section {
-    name: "gps_source",
-    keys: &[
-        key("Gpsd", Type::Block(&GPSD)),
-        key("BlueNmea", Type::Block(&BLUE_NMEA)),
-        key("Serial", Type::Block(&SERIAL)),
-    ],
-};
+static UPNP: Section = Section { name: "upnp", keys: &[key("enabled", Type::Value)] };
 
 static APRS_ALIAS: Section =
     Section { name: "path alias", keys: &[key("call", Type::Value), key("max_hops", Type::Value)] };
@@ -369,8 +313,6 @@ static APRS: Section = Section {
         key("flood_calls", Type::BlockItems(&APRS_ALIAS)),
         key("max_stations", Type::Value),
         key("icon_file", Type::Value),
-        key("gps_source", Type::Block(&GPS_SOURCE)),
-        key("save_msgs", Type::Value),
     ],
 };
 
@@ -561,8 +503,6 @@ static SPAWN: Section = Section {
     ],
 };
 
-static FREE_FORM: Section = Section { name: "embedded_configs", keys: &[key("", Type::FreeForm)] };
-
 /// The services a station may offer, written under `services` or —
 /// the legacy layout — at the top level.
 const SERVICE_KEYS: [Key; 11] = [
@@ -613,18 +553,10 @@ pub static STATION: Section = Section {
         key("aprs", Type::Block(&APRS)),
         key("mail", Type::Block(&MAIL)),
         key("location", Type::Block(&LOCATION)),
-        key("wl2k", Type::Block(&WL2K)),
         key("upnp", Type::Block(&UPNP)),
-        key("logging", Type::Block(&LOGGING)),
         key("mqtt", Type::Block(&MQTT)),
         key("isp", Type::Block(&ISP)),
         key("tnc_emu_port", Type::Blocks(&TNC_EMU)),
-        key("embedded_configs", Type::Block(&FREE_FORM)),
-        key("node_enabled", Type::Value),
-        key("host_cmd_enabled", Type::Value),
-        key("autosave", Type::Value),
-        key("simple", Type::Value),
-        key("buffers", Type::Value),
         // The legacy layout writes services at the top level.
         key("telnet", Type::Block(&LISTENER)),
         key("ssh", Type::Block(&SSH)),
@@ -682,15 +614,6 @@ fn walk(
         };
 
         let Some(key) = section.key_named(name) else {
-            if matches!(section.keys.first(), Some(Key { ty: Type::FreeForm, .. })) {
-                if node.children().is_some() {
-                    errors.push(format!(
-                        "line {line}: \"{name}\" {place} takes a value, not a block"
-                    ));
-                }
-                audit_entries(line, node, name, &place, &values(1), false, errors);
-                continue;
-            }
             errors.push(unknown_key(line, name, &place, section));
             continue;
         };
@@ -712,7 +635,7 @@ fn walk(
         }
 
         match ty {
-            Type::Value | Type::Values | Type::FreeForm => {
+            Type::Value | Type::Values => {
                 if node.children().is_some() {
                     errors.push(format!(
                         "line {line}: \"{name}\" {place} takes a value, not a block"
@@ -1056,7 +979,6 @@ services {
     mail { address { ax25 "N7LEM-1"; netrom "LEMBBS" quality=200 } }
     spawn "WX" { command "/usr/local/bin/wx" "--raw"; timeout 30 }
 }
-embedded_configs { anything "goes" }
 "#
             ),
             None
@@ -1065,7 +987,6 @@ embedded_configs { anything "goes" }
     }
 
     #[test]
-    #[ignore]
     fn config_nothing_reads_is_not_accepted() {
         for (kdl, key) in [
             ("wl2k { enabled #true }", "wl2k"),
@@ -1189,9 +1110,8 @@ identity {
 
     #[test]
     fn an_empty_block_does_not_hide_the_next_one() {
-        let err =
-            report("embedded_configs { }\nembedded_configs { a \"1\" }\n").expect("duplicate");
-        assert!(err.contains(r#""embedded_configs" is already configured"#), "got: {err}");
+        let err = report("upnp { }\nupnp { enabled #true }\n").expect("duplicate");
+        assert!(err.contains(r#""upnp" is already configured"#), "got: {err}");
     }
 
     #[test]
@@ -1252,11 +1172,6 @@ chat {
     fn a_misplaced_service_says_where_services_go() {
         let err = report("mail { telnet { port 8010 } }").expect("service inside mail");
         assert!(err.contains("services belong at the top level or under `services`"), "got: {err}");
-    }
-
-    #[test]
-    fn embedded_configs_accepts_any_key() {
-        assert_eq!(report("embedded_configs { anything \"goes\" }"), None);
     }
 
     #[test]

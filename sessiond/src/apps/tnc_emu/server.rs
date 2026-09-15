@@ -360,7 +360,6 @@ mod tests {
             pty_path: "/tmp/tnc0".into(),
             streams: 4,
             callsign: Some(station::Id::parse("VK2DOT").unwrap()),
-            appl_mask: 0,
         };
         let c = Config::from(&pc);
         assert!(c.enabled);
@@ -378,7 +377,6 @@ mod tests {
             pty_path: "/tmp/ded0".into(),
             streams: 8,
             callsign: Some(station::Id::parse("W1AW").unwrap()),
-            appl_mask: 1,
         };
         let c = Config::from(&pc);
         assert_eq!(c.mode, Mode::Ded);
@@ -392,7 +390,6 @@ mod tests {
             pty_path: String::new(),
             streams: 1,
             callsign: None,
-            appl_mask: 0,
         };
         let c = Config::from(&pc);
         assert_eq!(c.mode, Mode::Ded);

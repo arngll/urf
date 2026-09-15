@@ -23,8 +23,8 @@ use thiserror::Error;
 
 use crate::types::config::{
     self, AprsStationConfig, BeaconConfig, ConfigBuildError, IdentityConfig, IspConfig,
-    LocationConfig, LoggingConfig, MailConfig, MqttConfig, SecurityConfig, StorageConfig,
-    TelemetryConfig, TlsConfig, TncEmuPortConfig, UpnpConfig, Wl2kConfig,
+    LocationConfig, MailConfig, MqttConfig, SecurityConfig, StorageConfig, TelemetryConfig,
+    TlsConfig, TncEmuPortConfig, UpnpConfig,
 };
 
 // ── Error ───────────────────────────────────────────────────────────
@@ -547,32 +547,9 @@ pub struct Config {
     /// Station location and map.
     #[builder(default)]
     pub location: LocationConfig,
-    /// Winlink reporting.
-    #[builder(default)]
-    pub wl2k: Wl2kConfig,
     /// UPnP port forwarding.
     #[builder(default)]
     pub upnp: UpnpConfig,
-    /// Logging and diagnostics.
-    #[builder(default)]
-    pub logging: LoggingConfig,
-
-    // --- Fields that don't fit neatly into a sub-config ---
-    /// Enable the node service (command interface).
-    #[builder(default = "true")]
-    pub node_enabled: bool,
-    /// Enable the HOST command.
-    #[builder(default)]
-    pub host_cmd_enabled: bool,
-    /// Auto-save configuration on shutdown.
-    #[builder(default)]
-    pub autosave: bool,
-    /// Simple mode (reduced command set).
-    #[builder(default)]
-    pub simple: bool,
-    /// Internal buffer limit.
-    #[builder(default = "999")]
-    pub buffers: u16,
     /// MQTT integration.
     #[builder(default)]
     pub mqtt: Option<MqttConfig>,
@@ -583,9 +560,6 @@ pub struct Config {
     /// TNC emulator port configurations.
     #[builder(default)]
     pub tnc_emu: Vec<TncEmuPortConfig>,
-    /// Embedded config blocks for sub-applications.
-    #[builder(default)]
-    pub embedded_configs: std::collections::HashMap<String, String>,
 }
 
 impl Default for Config {
@@ -645,8 +619,5 @@ mod config_tests {
                 .map(|t| t.tcp[0].addr.port())
         );
         assert_eq!(from_default.security.sysop_password, from_builder.security.sysop_password);
-        assert_eq!(from_default.buffers, from_builder.buffers);
-        assert!(from_default.node_enabled);
-        assert!(from_builder.node_enabled);
     }
 }
