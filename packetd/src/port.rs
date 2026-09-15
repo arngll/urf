@@ -305,6 +305,10 @@ pub(crate) struct Port {
 /// How often to check the shutdown flag when the select loop is idle.
 const SHUTDOWN_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
+/// How many stations a port remembers hearing, and how.
+#[allow(dead_code)]
+const HEARD_STATIONS: usize = 256;
+
 // ---------------------------------------------------------------------------
 // Construction
 // ---------------------------------------------------------------------------
@@ -709,7 +713,7 @@ mod tests {
     }
 
     fn test_port_channels() -> (Port, TestChannels) {
-        let (in_tx, in_rx) = crossbeam_channel::bounded(16);
+        let (in_tx, in_rx) = crossbeam_channel::bounded(HEARD_STATIONS + 16);
         let (out_tx, out_rx) = tokio::sync::mpsc::channel(16);
 
         // Build a switch::Handle with a port transmit channel.
@@ -771,6 +775,115 @@ mod tests {
                 _mgmt_rx: mgmt_rx,
             },
         )
+    }
+
+    // -- how a frame goes out --
+
+    fn sabm(dst: &str, src: &str) -> Vec<u8> {
+        protocol::ax25::Frame::command_u(
+            test_id(dst),
+            test_id(src),
+            UnnumberedKind::Sabm,
+            protocol::ax25::Poll::Poll,
+        )
+        .encode()
+    }
+
+    fn heard(
+        in_tx: &crossbeam_channel::Sender<crate::modem::Frame>,
+        from: &str,
+        modulation: i32,
+        framing: i32,
+    ) {
+        in_tx
+            .send(crate::modem::Frame {
+                channel: "test-ch".into(),
+                modulation,
+                framing,
+                payload: sabm("VK3XX-1", from),
+                ..Default::default()
+            })
+            .unwrap();
+    }
+
+    fn sent(out_rx: &mut tokio::sync::mpsc::Receiver<TransmitRequest>) -> (i32, i32) {
+        let req = out_rx.try_recv().expect("a frame was given to the modem");
+        (req.modulation, req.framing)
+    }
+
+    #[test]
+    #[ignore]
+    fn a_reply_goes_out_the_way_the_frame_it_answers_came_in() {
+        let (mut port, mut ch) = test_port_channels();
+        heard(&ch._in_tx, "N7LEM", 1, 3);
+        heard(&ch._in_tx, "VK2DOT", 2, 2);
+        heard(&ch._in_tx, "VK2DOT", 2, 1);
+        drop(std::mem::replace(
+            &mut ch._in_tx,
+            crossbeam_channel::bounded(1).0,
+        ));
+        port.run();
+
+        port.transmit_to_modem(Bytes::from(sabm("N7LEM", "VK3XX-1")));
+        assert_eq!(
+            sent(&mut ch._out_rx),
+            (1, 3),
+            "N7LEM was last heard in IL2P"
+        );
+        port.transmit_to_modem(Bytes::from(sabm("VK2DOT", "VK3XX-1")));
+        assert_eq!(
+            sent(&mut ch._out_rx),
+            (2, 1),
+            "VK2DOT was last heard in HDLC at 9600"
+        );
+        port.transmit_to_modem(Bytes::from(sabm("W1AW", "VK3XX-1")));
+        assert_eq!(
+            sent(&mut ch._out_rx),
+            (1, 1),
+            "a station never heard gets the port's own"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn a_modem_that_does_not_say_how_it_heard_leaves_the_port_its_choice() {
+        let (mut port, mut ch) = test_port_channels();
+        heard(&ch._in_tx, "N7LEM", 0, 0);
+        heard(&ch._in_tx, "VK2DOT", 0, 3);
+        drop(std::mem::replace(
+            &mut ch._in_tx,
+            crossbeam_channel::bounded(1).0,
+        ));
+        port.run();
+
+        port.transmit_to_modem(Bytes::from(sabm("N7LEM", "VK3XX-1")));
+        assert_eq!(sent(&mut ch._out_rx), (1, 1));
+        port.transmit_to_modem(Bytes::from(sabm("VK2DOT", "VK3XX-1")));
+        assert_eq!(
+            sent(&mut ch._out_rx),
+            (1, 3),
+            "the framing was said, the modulation was not"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn the_stations_a_port_remembers_hearing_are_bounded() {
+        let (mut port, mut ch) = test_port_channels();
+        heard(&ch._in_tx, "N7LEM", 1, 3);
+        for n in 0..HEARD_STATIONS {
+            heard(&ch._in_tx, &format!("K{n:05}"), 1, 2);
+        }
+        drop(std::mem::replace(
+            &mut ch._in_tx,
+            crossbeam_channel::bounded(1).0,
+        ));
+        port.run();
+
+        port.transmit_to_modem(Bytes::from(sabm("N7LEM", "VK3XX-1")));
+        assert_eq!(sent(&mut ch._out_rx), (1, 1), "the oldest was forgotten");
+        port.transmit_to_modem(Bytes::from(sabm("K00000", "VK3XX-1")));
+        assert_eq!(sent(&mut ch._out_rx), (1, 2));
     }
 
     // -- modulation/framing mapping --
