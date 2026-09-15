@@ -1511,6 +1511,33 @@ identity {
     }
 
     #[test]
+    #[ignore]
+    fn a_quoted_node_name_is_the_same_key_as_its_bare_spelling() {
+        let cfg = parse(
+            r#"
+"identity" {
+    "node_id" "N7LEM"
+    "node_alias" "LEM"
+}
+"mail" {
+    "sysop_calls" {
+        "-" "N7LEM"
+    }
+    "forward_remote" {
+        "id" "VK2DOT"
+    }
+}
+"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.identity.node_id.unwrap().to_string(), "N7LEM");
+        assert_eq!(cfg.identity.node_alias, "LEM");
+        let mail = cfg.mail.unwrap();
+        assert_eq!(mail.sysop_calls.iter().map(|c| c.to_string()).collect::<Vec<_>>(), ["N7LEM"]);
+        assert_eq!(mail.forward_remotes[0].id.as_ref().unwrap().to_string(), "VK2DOT");
+    }
+
+    #[test]
     fn the_relay_binds_where_it_is_told() {
         let cfg = parse(
             r#"
