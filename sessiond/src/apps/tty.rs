@@ -154,7 +154,7 @@ enum Cmd {
     Unread(Bytes),
     SetMode(Mode),
     SetEcho(Option<EchoPolicy>),
-    Flush,
+    Flush(oneshot::Sender<()>),
 }
 
 impl TtyReader {
@@ -214,7 +214,9 @@ impl TtyWriter {
 
     /// Flush buffered output.
     pub async fn flush(&self) -> Result<(), WriteError> {
-        self.cmd_tx.send(Cmd::Flush).await.map_err(|_| WriteError::Disconnected)
+        let (reply, done) = oneshot::channel();
+        self.cmd_tx.send(Cmd::Flush(reply)).await.map_err(|_| WriteError::Disconnected)?;
+        done.await.map_err(|_| WriteError::Disconnected)
     }
 }
 
@@ -333,8 +335,9 @@ async fn run(
             Cmd::SetEcho(e) => {
                 state.echo = e;
             }
-            Cmd::Flush => {
+            Cmd::Flush(done) => {
                 network.flush().await;
+                let _ = done.send(());
             }
         }
     }
@@ -705,8 +708,9 @@ async fn handle_inline_cmd(
             state.echo = e;
             InlineResult::Continue
         }
-        Cmd::Flush => {
+        Cmd::Flush(done) => {
             network.flush().await;
+            let _ = done.send(());
             InlineResult::Continue
         }
     }
@@ -787,6 +791,10 @@ pub struct TtyIo {
 }
 
 impl TtyIo {
+    pub async fn flush(&self) -> Result<(), session::Error> {
+        self.writer.flush().await.map_err(map_write_err)
+    }
+
     /// Create an adapter from a TTY reader/writer pair.
     ///
     /// `echo` is the echo policy used in cooked mode; it is saved
