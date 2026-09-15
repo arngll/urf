@@ -1065,6 +1065,32 @@ embedded_configs { anything "goes" }
     }
 
     #[test]
+    #[ignore]
+    fn config_nothing_reads_is_not_accepted() {
+        for (kdl, key) in [
+            ("wl2k { enabled #true }", "wl2k"),
+            ("logging { save_mh #true }", "logging"),
+            ("node_enabled #true", "node_enabled"),
+            ("host_cmd_enabled #true", "host_cmd_enabled"),
+            ("autosave #true", "autosave"),
+            ("simple #true", "simple"),
+            ("buffers 500", "buffers"),
+            ("embedded_configs { a \"1\" }", "embedded_configs"),
+            ("upnp { upnp_mapping { protocol \"TCP\" } }", "upnp_mapping"),
+            ("tnc_emu_port { appl_mask 1 }", "appl_mask"),
+            ("security { srp_enable_internode #true }", "srp_enable_internode"),
+            ("aprs { gps_source { Gpsd { host \"h\" } } }", "gps_source"),
+            ("aprs { save_msgs #true }", "save_msgs"),
+            ("beacons { full_ctext #true }", "full_ctext"),
+        ] {
+            let err = report(kdl).unwrap_or_else(|| panic!("{key} is still accepted"));
+            assert!(err.contains(&format!("unknown key \"{key}\"")), "{key}: {err}");
+        }
+        assert_eq!(report("identity { netrom_id \"N7LEM-2\" }\naprs { icon_file \"x\" }"), None);
+        assert_eq!(report("upnp { enabled #true }"), None);
+    }
+
+    #[test]
     fn distance_counts_a_transposition_as_one_slip() {
         assert_eq!(distance("tsl", "tls"), 1);
         assert_eq!(distance("node_idd", "node_id"), 1);
