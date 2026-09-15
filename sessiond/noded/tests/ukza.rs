@@ -141,11 +141,11 @@ rose {{
 
 /// noded attached to the ukza serving sessions on `engine_port`,
 /// with chat answering on N7LEM-2, advertised as LEMCHT.
-fn noded_config(data_dir: &Path, engine_port: u16, telnet_port: u16) -> String {
+fn noded_config(data_dir: &Path, engine: &str, telnet_port: u16) -> String {
     noded_config_for(
         "N7LEM",
         data_dir,
-        engine_port,
+        engine,
         telnet_port,
         "",
         r#"
@@ -165,7 +165,7 @@ chat {
 fn noded_config_for(
     callsign: &str,
     data_dir: &Path,
-    engine_port: u16,
+    engine: &str,
     telnet_port: u16,
     mail: &str,
     blocks: &str,
@@ -179,7 +179,7 @@ station {{
     storage "{}"
 }}
 tnc {{
-    address "http://127.0.0.1:{engine_port}"
+    address "{engine}"
 }}
 services {{
     telnet {{
@@ -273,6 +273,34 @@ impl Stations {
         format!("http://127.0.0.1:{port}")
     }
 
+    /// A ukza named `callsign` on the modem at `modem`, serving
+    /// sessions at a socket path; the path.
+    fn ukza_at_socket(&mut self, callsign: &str, channel: &str, modem: &str) -> PathBuf {
+        let name = callsign.to_lowercase();
+        let config = write_file(
+            self.dir.path(),
+            &format!("{name}.kdl"),
+            &ukza_config(modem, callsign, channel, ""),
+        );
+        let socket = self.dir.path().join(format!("{name}.sessions.sock"));
+        let log = self.dir.path().join(format!("{name}.log"));
+        self.children.push(spawn(
+            &self.bin.join("ukza"),
+            &[config.to_str().unwrap(), "--sessions", socket.to_str().unwrap()],
+            &log,
+        ));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while std::os::unix::net::UnixStream::connect(&socket).is_err() {
+            assert!(
+                Instant::now() < deadline,
+                "ukza {callsign} is not listening at {}",
+                socket.display()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        socket
+    }
+
     /// A ukza named `callsign` on the modem at `modem`, doing what
     /// `blocks` say; its session port.
     fn ukza(&mut self, callsign: &str, channel: &str, modem: &str, blocks: &str) -> u16 {
@@ -296,13 +324,16 @@ impl Stations {
 
     /// noded attached to the ukza on `engine_port`; its telnet port.
     fn noded(&mut self, engine_port: u16) -> u16 {
+        self.noded_over(&format!("http://127.0.0.1:{engine_port}"))
+    }
+
+    /// noded attached to the ukza at `engine`, a URL or `unix:` path;
+    /// its telnet port.
+    fn noded_over(&mut self, engine: &str) -> u16 {
         let [telnet_port] = free_ports::<1>();
         let data_dir = self.dir.path().join("data");
-        let config = write_file(
-            self.dir.path(),
-            "noded.kdl",
-            &noded_config(&data_dir, engine_port, telnet_port),
-        );
+        let config =
+            write_file(self.dir.path(), "noded.kdl", &noded_config(&data_dir, engine, telnet_port));
         self.nodeds.push(spawn_noded(&config));
         wait_for_port("noded", telnet_port, Duration::from_secs(20));
         telnet_port
@@ -323,7 +354,14 @@ impl Stations {
         let config = write_file(
             self.dir.path(),
             &format!("noded-{name}.kdl"),
-            &noded_config_for(callsign, &data_dir, engine_port, telnet_port, mail_services, blocks),
+            &noded_config_for(
+                callsign,
+                &data_dir,
+                &format!("http://127.0.0.1:{engine_port}"),
+                telnet_port,
+                mail_services,
+                blocks,
+            ),
         );
         self.nodeds.push(spawn_noded(&config));
         wait_for_port(&format!("noded {callsign}"), telnet_port, Duration::from_secs(20));
@@ -423,6 +461,33 @@ fn a_call_through_a_live_ukza_reaches_the_node_prompt() {
         Duration::from_secs(30),
     );
     assert!(stdout.contains("Unknown command"), "the node did not refuse BOGUSCMD: {stdout:?}");
+}
+
+/// noded reaches its engine over a Unix domain socket as well as
+/// over TCP: attached that way, its PORTS lists the engine's port.
+#[test]
+fn noded_attaches_to_its_engine_over_a_socket() {
+    let Some(bin) = ukza_bin() else { return };
+    let mut stations = Stations::new(bin);
+    let modem = stations.ether(&["2m"]);
+    let socket = stations.ukza_at_socket("N7LEM", "2m", &modem);
+    let telnet = stations.noded_over(&format!("unix:{}", socket.display()));
+
+    let mut node = Telnet::connect(telnet);
+    node.expect("user: ", Duration::from_secs(10));
+    node.send("VK2DOT");
+    node.expect("N7LEM > ", Duration::from_secs(10));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        node.send("PORTS");
+        let seen = node.expect("N7LEM > ", Duration::from_secs(5));
+        if seen.contains("tw:2m") {
+            assert!(seen.contains("  1 vhf      N7LEM     tw:2m"), "{seen}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "the engine's port never showed: {seen}");
+        std::thread::sleep(Duration::from_millis(250));
+    }
 }
 
 #[test]

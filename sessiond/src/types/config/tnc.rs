@@ -99,7 +99,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_address_may_be_a_socket_path() {
         let address = Address::parse("unix:/run/ukza/sessions.sock").unwrap();
         assert_eq!(address, Address::Unix("/run/ukza/sessions.sock".into()));
