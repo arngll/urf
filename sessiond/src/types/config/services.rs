@@ -13,7 +13,6 @@
 use std::ffi::OsString;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use derive_builder::Builder;
 use serde::{Deserialize, Serialize};
@@ -143,9 +142,6 @@ pub struct SpawnServiceConfig {
     /// Arguments (not including argv\[0\]).
     #[builder(default)]
     pub args: Vec<OsString>,
-    /// Kill the child after this duration of inactivity.
-    #[builder(default)]
-    pub timeout: Option<Duration>,
     /// Where this service is reachable.
     #[builder(default)]
     pub address: Vec<Address>,
@@ -388,7 +384,6 @@ mod tests {
             .name("WLNK")
             .program("/usr/local/bin/pat")
             .args(vec!["http".into()])
-            .timeout(Some(Duration::from_secs(300)))
             .address(vec![
                 Address::Ax25(station::Id::parse("N7LEM-10").unwrap()),
                 Address::Netrom {
@@ -400,7 +395,6 @@ mod tests {
             .unwrap();
         assert_eq!(cfg.name, "WLNK");
         assert_eq!(cfg.args.len(), 1);
-        assert_eq!(cfg.timeout, Some(Duration::from_secs(300)));
         assert_eq!(cfg.address.len(), 2);
     }
 

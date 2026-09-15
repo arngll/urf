@@ -140,7 +140,6 @@ services {
 
     spawn "WLNK" {
         command "/usr/local/bin/pat" "http"
-        timeout 300
         address {
             ax25 "N7LEM-10"
             netrom "WLNK" quality=200
@@ -313,8 +312,6 @@ pub struct SpawnServiceConfig {
     pub program: PathBuf,
     /// Arguments (not including argv[0]).
     pub args: Vec<OsString>,
-    /// Kill the child after this duration of inactivity.
-    pub timeout: Option<Duration>,
     /// Where this service is reachable.
     pub address: Vec<Address>,
 }

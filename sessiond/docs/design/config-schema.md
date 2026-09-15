@@ -172,7 +172,11 @@ from the configured listeners), `tnc_emu_port { appl_mask }`,
 engine sends the connect text at layer two; if it is ever suppressed
 per alias, that is ukza's setting).  Kept, because something reads
 them: `identity { netrom_id }` (the NET/ROM listener) and
-`aprs { icon_file }` (the HTTP icon sheet).
+`aprs { icon_file }` (the HTTP icon sheet).  Found while writing the
+reference and deleted the same way: `spawn { timeout }`, which the
+session router never passed on, and `storage { config_file_path;
+data_dir }`, which the binary sets from the config file's own path
+before anything reads them.
 
 **Values (usrv-1ny.5).**  Every typed reader in `kdl_parse` answers
 `Result<Option<T>>`: absent keeps the default, present and unusable is

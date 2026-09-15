@@ -209,14 +209,7 @@ static TLS_FILES: Section = Section {
     ],
 };
 
-static STORAGE: Section = Section {
-    name: "storage",
-    keys: &[
-        key("config_file_path", Type::Value),
-        key("data_dir", Type::Value),
-        key("sqlite_data_dir", Type::Value),
-    ],
-};
+static STORAGE: Section = Section { name: "storage", keys: &[key("sqlite_data_dir", Type::Value)] };
 
 static LOCATION: Section = Section {
     name: "location",
@@ -498,7 +491,6 @@ static SPAWN: Section = Section {
     name: "spawn",
     keys: &[
         with("command", Type::Value, Args { positional: Positional::AtLeast(1), properties: &[] }),
-        key("timeout", Type::Value),
         key("address", Type::Block(&ADDRESS)),
     ],
 };
@@ -983,7 +975,7 @@ services {
     http { tcp "*" 8443 { tls { cert "c.pem"; key "k.pem" } } }
     ftp { tcp "*" 21; passive_ports 50000 50100 }
     mail { address { ax25 "N7LEM-1"; netrom "LEMBBS" quality=200 } }
-    spawn "WX" { command "/usr/local/bin/wx" "--raw"; timeout 30 }
+    spawn "WX" { command "/usr/local/bin/wx" "--raw" }
 }
 "#
             ),
@@ -1018,7 +1010,6 @@ services {
     }
 
     #[test]
-    #[ignore]
     fn config_the_binary_sets_itself_is_not_accepted() {
         for (kdl, key) in [
             ("services { spawn \"X\" { command \"/bin/x\"; timeout 5 } }", "timeout"),

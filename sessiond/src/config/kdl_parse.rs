@@ -524,8 +524,6 @@ fn parse_tls_config(doc: &KdlDocument) -> Result<config::TlsConfig, ConfigError>
 
 fn parse_storage_config(doc: &KdlDocument) -> Result<config::StorageConfig, ConfigError> {
     let mut b = config::StorageConfigBuilder::default();
-    bset_str!(doc, b, config_file_path);
-    bset_str!(doc, b, data_dir);
     bset_str!(doc, b, sqlite_data_dir);
     Ok(b.build()?)
 }
@@ -702,19 +700,17 @@ fn parse_upnp_config(doc: &KdlDocument) -> Result<config::UpnpConfig, ConfigErro
 // Array-element parsers
 // ---------------------------------------------------------------------------
 
-/// Parse a `spawn "NAME" { command "prog" "arg"; timeout N; address { ... } }` node.
+/// Parse a `spawn "NAME" { command "prog" "arg"; address { ... } }` node.
 fn parse_spawn_service(
     name: &str,
     doc: &KdlDocument,
 ) -> Result<config::services::SpawnServiceConfig, ConfigError> {
     let (program, args) = parse_command_node(doc)?;
-    let timeout = kdl_u64(doc, "timeout")?.map(std::time::Duration::from_secs);
     let address = parse_address_block(doc)?;
     config::services::SpawnServiceConfigBuilder::default()
         .name(name)
         .program(program)
         .args(args)
-        .timeout(timeout)
         .address(address)
         .build()
         .map_err(|e: ConfigBuildError| ConfigError::InvalidValue {
