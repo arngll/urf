@@ -477,7 +477,8 @@ static SPAWN: Section = Section {
 
 /// The services a station may offer, written under `services` or —
 /// the legacy layout — at the top level.
-const SERVICE_KEYS: [Key; 11] = [
+const SERVICE_KEYS: [Key; 12] = [
+    key("aprs", Type::Block(&APRS)),
     key("relay", Type::Block(&RELAY)),
     key("telnet", Type::Block(&LISTENER)),
     key("ssh", Type::Block(&SSH)),
@@ -500,6 +501,7 @@ static SERVICES: Section = Section {
         key("finger", Type::Block(&LISTENER)),
         key("node", Type::Block(&NODE)),
         key("chat", Type::Block(&CHAT)),
+        key("aprs", Type::Block(&APRS)),
         key("mail", Type::Block(&SERVICES_MAIL)),
         key("smtp", Type::Block(&LISTENER)),
         key("pop3", Type::Block(&LISTENER)),
@@ -521,7 +523,6 @@ pub static STATION: Section = Section {
         key("telemetry", Type::Block(&TELEMETRY)),
         key("security", Type::Block(&SECURITY)),
         key("tls", Type::Block(&TLS_FILES)),
-        key("aprs", Type::Block(&APRS)),
         key("mail", Type::Block(&MAIL)),
         key("upnp", Type::Block(&UPNP)),
         key("mqtt", Type::Block(&MQTT)),
@@ -1031,14 +1032,19 @@ services {
             ("upnp { upnp_mapping { protocol \"TCP\" } }", "upnp_mapping"),
             ("tnc_emu_port { appl_mask 1 }", "appl_mask"),
             ("security { srp_enable_internode #true }", "srp_enable_internode"),
-            ("aprs { gps_source { Gpsd { host \"h\" } } }", "gps_source"),
-            ("aprs { save_msgs #true }", "save_msgs"),
+            (
+                "services { aprs { id \"N7LEM-9\"; gps_source { Gpsd { host \"h\" } } } }",
+                "gps_source",
+            ),
+            ("services { aprs { id \"N7LEM-9\"; save_msgs #true } }", "save_msgs"),
         ] {
             let err = report(kdl).unwrap_or_else(|| panic!("{key} is still accepted"));
             assert!(err.contains(&format!("unknown key \"{key}\"")), "{key}: {err}");
         }
         assert_eq!(
-            report("station { netrom_callsign \"N7LEM-2\" }\naprs { icon_file \"x\" }"),
+            report(
+                "station { netrom_callsign \"N7LEM-2\" }\nservices { aprs { id \"N7LEM-9\"; icon_file \"x\" } }"
+            ),
             None
         );
         assert_eq!(report("upnp { enabled #true }"), None);

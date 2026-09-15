@@ -188,6 +188,11 @@ tls {
     auto_cert #true
 }
 services {
+    aprs {
+        id "N7LEM-9"
+        is_host "noam.aprs2.net"
+        is_port 14580
+    }
     node { address { netrom "LEM" quality=200 } }
     telnet { tcp "127.0.0.1" 8010; tcp "::1" 8010 }
     ssh { tcp "*" 8022 }
@@ -218,11 +223,6 @@ mail {
     forward_remote {
         id "W1AW"
     }
-}
-aprs {
-    id "N7LEM-9"
-    is_host "noam.aprs2.net"
-    is_port 14580
 }
 isp {
     enabled #true

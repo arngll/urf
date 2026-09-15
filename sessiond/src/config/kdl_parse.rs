@@ -1024,8 +1024,12 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     let mut svc = config::services::ServicesConfig::default();
     let mut has_services = services_doc.is_some();
     let mut svc_aprs = None;
-    if let Some(d) = kdl_children(doc, "aprs") {
-        svc_aprs = Some(parse_aprs_config(d)?);
+    if let Some(d) = services_doc.and_then(|d| kdl_children(d, "aprs")) {
+        let aprs = parse_aprs_config(d)?;
+        if aprs.id.is_none() {
+            return Err(ConfigError::Missing("services.aprs.id".to_string()));
+        }
+        svc_aprs = Some(aprs);
     }
     if let Some(d) = service("telnet")
         && let Some(tcp) = parse_tcp_bindings(d)?
@@ -1412,7 +1416,6 @@ station {
     }
 
     #[test]
-    #[ignore]
     fn the_aprs_service_is_under_services_and_names_its_callsign() {
         let doc: KdlDocument = r#"
 station {
@@ -1518,7 +1521,10 @@ services {
             value_error("mail { max_tx_size \"lots\" }"),
             "max_tx_size = \"lots\": expected an integer"
         );
-        assert_eq!(value_error("aprs { lat \"north\" }"), "lat = \"north\": expected a number");
+        assert_eq!(
+            value_error("services { aprs { lat \"north\" } }"),
+            "lat = \"north\": expected a number"
+        );
         assert_eq!(
             value_error("mail { sysop_calls { - 42 } }"),
             "sysop_calls = \"42\": expected a string"

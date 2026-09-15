@@ -46,6 +46,12 @@ tls {
     auto_cert #true
 }
 services {
+    aprs {
+        id "N7LEM-9"
+        is_passcode 12345
+        lat 47.6
+        lon -122.3
+    }
     node {
         address {
             netrom "LEM" quality=200
@@ -91,12 +97,6 @@ mail {
         id "W1AW"
         to_calls { - "W1AW" }
     }
-}
-aprs {
-    id "N7LEM-9"
-    is_passcode 12345
-    lat 47.6
-    lon -122.3
 }
 ```
 
@@ -193,6 +193,7 @@ read the same way when `services` does not also have it.
 | `services.http` | block | The web interface. |
 | `services.finger` | block | A finger listener; the listener keys. |
 | `services.chat` | block | The chat server. |
+| `services.aprs` | block | The APRS digipeater and IGate. |
 | `services.mail` | block | Where the BBS answers, and its protocol services. |
 | `services.smtp` | block | The same as `services.mail.smtp`, written flat. |
 | `services.pop3` | block | The same as `services.mail.pop3`, written flat. |
@@ -406,37 +407,37 @@ The BBS.  Present, the BBS runs.
 | `mail.autofwd.persist` | bool | `#false` | Keep the choices across restarts. |
 | `mail.autofwd.file` | path | `""` | Where to keep them. |
 
-## `aprs` (noded)
+### `services.aprs`
 
-Present with an `id`, the APRS digipeater and IGate run.
+The APRS digipeater and IGate; `id` is required.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `aprs.id` | callsign | none | The station's APRS callsign; without it APRS is off. |
-| `aprs.dest` | string | `"APBPQR"` | The destination (tocall). |
-| `aprs.is_host` | string | `"rotate.aprs2.net"` | The APRS-IS server. |
-| `aprs.is_port` | integer | `14580` | Its port. |
-| `aprs.is_passcode` | integer | none | The APRS-IS passcode. |
-| `aprs.is_filter` | string | `""` | The APRS-IS filter. |
-| `aprs.beacon_interval` | integer seconds | `1800` | How often to beacon. |
-| `aprs.beacon_path` | list of strings | `WIDE1-1`, `WIDE2-1` | The beacon's digipeater path. |
-| `aprs.gated_path` | list of strings | none | The path for gated packets. |
-| `aprs.symbol_table` | integer 0–255 | `47` (`/`) | The symbol table. |
-| `aprs.symbol_code` | integer 0–255 | `35` (`#`) | The symbol. |
-| `aprs.lat` | number | `0` | Latitude, decimal degrees. |
-| `aprs.lon` | number | `0` | Longitude, decimal degrees. |
-| `aprs.phg` | string | `""` | Power, height, gain. |
-| `aprs.status_msg` | string | `""` | The status text. |
-| `aprs.port_mask` | integer | `0` | Which ports APRS uses. |
-| `aprs.rx_only` | bool | `#false` | Receive only. |
-| `aprs.trace_call` | blocks | `WIDE`, 7 hops | A path alias that is traced. |
-| `aprs.trace_call.call` | string | `""` | The alias. |
-| `aprs.trace_call.max_hops` | integer 0–255 | `0` | Its largest hop count. |
-| `aprs.trace_calls` | list of blocks | none | The same aliases as dash items. |
-| `aprs.flood_call` | blocks | none | A path alias that is flooded; the keys of `aprs.trace_call`. |
-| `aprs.flood_calls` | list of blocks | none | The same as dash items. |
-| `aprs.max_stations` | integer | `5000` | How many heard stations to remember. |
-| `aprs.icon_file` | path | none | The symbol icon sheet the web map uses. |
+| `services.aprs.id` | callsign | required | The station's APRS callsign. |
+| `services.aprs.dest` | string | `"APBPQR"` | The destination (tocall). |
+| `services.aprs.is_host` | string | `"rotate.aprs2.net"` | The APRS-IS server. |
+| `services.aprs.is_port` | integer | `14580` | Its port. |
+| `services.aprs.is_passcode` | integer | none | The APRS-IS passcode. |
+| `services.aprs.is_filter` | string | `""` | The APRS-IS filter. |
+| `services.aprs.beacon_interval` | integer seconds | `1800` | How often to beacon. |
+| `services.aprs.beacon_path` | list of strings | `WIDE1-1`, `WIDE2-1` | The beacon's digipeater path. |
+| `services.aprs.gated_path` | list of strings | none | The path for gated packets. |
+| `services.aprs.symbol_table` | integer 0–255 | `47` (`/`) | The symbol table. |
+| `services.aprs.symbol_code` | integer 0–255 | `35` (`#`) | The symbol. |
+| `services.aprs.lat` | number | `0` | Latitude, decimal degrees. |
+| `services.aprs.lon` | number | `0` | Longitude, decimal degrees. |
+| `services.aprs.phg` | string | `""` | Power, height, gain. |
+| `services.aprs.status_msg` | string | `""` | The status text. |
+| `services.aprs.port_mask` | integer | `0` | Which ports APRS uses. |
+| `services.aprs.rx_only` | bool | `#false` | Receive only. |
+| `services.aprs.trace_call` | blocks | `WIDE`, 7 hops | A path alias that is traced. |
+| `services.aprs.trace_call.call` | string | `""` | The alias. |
+| `services.aprs.trace_call.max_hops` | integer 0–255 | `0` | Its largest hop count. |
+| `services.aprs.trace_calls` | list of blocks | none | The same aliases as dash items. |
+| `services.aprs.flood_call` | blocks | none | A path alias that is flooded; the keys of `services.aprs.trace_call`. |
+| `services.aprs.flood_calls` | list of blocks | none | The same as dash items. |
+| `services.aprs.max_stations` | integer | `5000` | How many heard stations to remember. |
+| `services.aprs.icon_file` | path | none | The symbol icon sheet the web map uses. |
 
 ## `upnp` (noded)
 
