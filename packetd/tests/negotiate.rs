@@ -23,7 +23,7 @@ use support::{
 
 /// A ukza station on the ether's 2m channel that does AX.25 alone,
 /// with whatever else the test has to say about it.
-fn ukza_config(callsign: &str, extra: &str) -> String {
+fn ukza_config(modem: &str, callsign: &str, extra: &str) -> String {
     format!(
         r#"
 node {{
@@ -31,8 +31,13 @@ node {{
     hamaddr "{callsign}"
 }}
 
+modem "tw" {{
+    address "{modem}"
+}}
+
 port "vhf" {{
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -92,8 +97,8 @@ fn call_between(
     wait_for_port("ether", ether_port, Duration::from_secs(10));
 
     let modem = format!("http://127.0.0.1:{ether_port}");
-    let a_config = write_file(&dir, "a.kdl", &ukza_config("N7LEM", a_extra));
-    let b_config = write_file(&dir, "b.kdl", &ukza_config("VK2DOT", b_extra));
+    let a_config = write_file(&dir, "a.kdl", &ukza_config(&modem, "N7LEM", a_extra));
+    let b_config = write_file(&dir, "b.kdl", &ukza_config(&modem, "VK2DOT", b_extra));
     let _a = spawn(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
         &[

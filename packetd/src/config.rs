@@ -270,6 +270,13 @@ pub(crate) struct NodeConfig {
     pub(crate) max_links: usize,
 }
 
+/// A modem: a service speaking `modem.proto` at an address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ModemConfig {
+    pub(crate) name: String,
+    pub(crate) address: tonic::transport::Uri,
+}
+
 /// Per-port configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PortConfig {
@@ -278,6 +285,9 @@ pub(crate) struct PortConfig {
     /// what `Ports` reports, and what the session daemon's operator
     /// types.  Unique among the ports.
     pub(crate) number: port::Id,
+    /// The modem the port is on, by its name in the `modem` table.
+    pub(crate) modem: String,
+    /// The channel of that modem.
     pub(crate) channel: String,
     pub(crate) callsign: Option<station::Id>,
     /// The port's own HAM-64 address; the node's when unset.
@@ -497,6 +507,7 @@ pub(crate) struct BridgeConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Config {
     pub(crate) node: NodeConfig,
+    pub(crate) modems: BTreeMap<String, ModemConfig>,
     pub(crate) ports: BTreeMap<String, PortConfig>,
     pub(crate) netrom: Option<NetromConfig>,
     pub(crate) rose: Option<RoseConfig>,
@@ -676,6 +687,7 @@ impl Config {
     /// Parse a KDL document into a typed `Config`.
     pub(crate) fn from_kdl(doc: &kdl::KdlDocument) -> Result<Self, ConfigError> {
         let node = parse_node(doc)?;
+        let modems = parse_modems(doc)?;
         let ports = parse_ports(doc)?;
         let netrom = parse_netrom(doc)?;
         let rose = parse_rose(doc)?;
@@ -745,6 +757,7 @@ impl Config {
 
         Ok(Config {
             node,
+            modems,
             ports,
             netrom,
             rose,
@@ -814,6 +827,37 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
     })
 }
 
+fn parse_modems(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, ModemConfig>, ConfigError> {
+    let mut modems = BTreeMap::new();
+    for node in doc.nodes().iter().filter(|n| n.name().value() == "modem") {
+        let name = node
+            .get(0)
+            .and_then(|v| v.as_string())
+            .ok_or_else(|| ConfigError::MissingField {
+                node: "modem".into(),
+                field: "name (first argument)",
+            })?
+            .to_owned();
+        let label = format!("modem \"{name}\"");
+        let children = node.children().ok_or_else(|| ConfigError::MissingField {
+            node: label.clone(),
+            field: "children block",
+        })?;
+        let address = require_str_arg(children, &label, "address")?;
+        let address =
+            address
+                .parse::<tonic::transport::Uri>()
+                .map_err(|e| ConfigError::InvalidValue {
+                    node: label.clone(),
+                    field: "address",
+                    value: address.to_owned(),
+                    reason: e.to_string(),
+                })?;
+        modems.insert(name.clone(), ModemConfig { name, address });
+    }
+    Ok(modems)
+}
+
 fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, PortConfig>, ConfigError> {
     let mut ports = BTreeMap::new();
     let mut numbered: BTreeMap<port::Id, String> = BTreeMap::new();
@@ -876,6 +920,7 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
                 range: "1..=65535",
             })?;
 
+    let modem = require_str_arg(children, &port_label, "modem")?.to_owned();
     let channel = require_str_arg(children, &port_label, "channel")?.to_owned();
 
     let callsign = match opt_str_arg(children, "callsign") {
@@ -968,6 +1013,7 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
     Ok(PortConfig {
         name,
         number,
+        modem,
         channel,
         callsign,
         hamaddr,
@@ -1634,8 +1680,13 @@ node {
     hamaddr "VK3XX"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -1649,8 +1700,13 @@ node {
     alias "MELB"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     callsign "VK3XX-1"
     modulation "AFSK1200"
@@ -1678,6 +1734,7 @@ port "vhf" {
 
 port "uhf" {
     number 2
+    modem "tw"
     channel "70cm"
     callsign "VK3XX-2"
     hamaddr "VK3XX-2"
@@ -1714,6 +1771,224 @@ bridge {
     link "vhf" "uhf"
 }
 "#;
+
+    // --- Modems ---
+
+    /// A station and two modems with `ports` written where they go.
+    fn on_modems(ports: &str) -> String {
+        format!(
+            r#"
+node {{
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}}
+modem "tw" {{
+    address "http://127.0.0.1:50051"
+}}
+modem "udp" {{
+    address "http://[::1]:50061"
+}}
+{ports}
+"#
+        )
+    }
+
+    const VHF_ON_TW: &str = r#"
+port "vhf" {
+    number 1
+    modem "tw"
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+"#;
+
+    #[test]
+    #[ignore]
+    fn a_port_is_on_a_channel_of_a_named_modem() {
+        let cfg = Config::parse(&on_modems(&format!(
+            "{VHF_ON_TW}
+port \"axip\" {{
+    number 2
+    modem \"udp\"
+    channel \"vk2rza\"
+    modulation \"AFSK1200\"
+    framing \"HDLC\"
+}}"
+        )))
+        .unwrap();
+        assert_eq!(
+            cfg.modems
+                .values()
+                .map(|m| (m.name.as_str(), m.address.to_string()))
+                .collect::<Vec<_>>(),
+            [
+                ("tw", "http://127.0.0.1:50051/".to_owned()),
+                ("udp", "http://[::1]:50061/".to_owned()),
+            ]
+        );
+        assert_eq!(
+            cfg.ports
+                .values()
+                .map(|p| (p.name.as_str(), p.modem.as_str(), p.channel.as_str()))
+                .collect::<Vec<_>>(),
+            [("axip", "udp", "vk2rza"), ("vhf", "tw", "2m")]
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn a_config_without_a_modem_is_refused() {
+        let err = Config::parse(
+            r#"
+node {
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}
+port "vhf" {
+    number 1
+    modem "tw"
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+"#,
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), "missing required node: modem");
+    }
+
+    #[test]
+    #[ignore]
+    fn a_port_names_its_modem() {
+        let err = Config::parse(&on_modems(
+            r#"
+port "vhf" {
+    number 1
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+"#,
+        ))
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "missing required field 'modem' in node 'port \"vhf\"'"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn a_port_on_a_modem_that_is_not_configured_is_refused() {
+        let err = Config::parse(&on_modems(
+            r#"
+port "vhf" {
+    number 1
+    modem "dw"
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+port "axip" {
+    number 2
+    modem "udp"
+    channel "vk2rza"
+    modulation "AFSK1200"
+    framing "HDLC"
+}
+"#,
+        ))
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid value \"dw\" for 'modem' in node 'port \"vhf\"': no such modem; the modems are \"tw\", \"udp\""
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn a_modem_no_port_uses_is_refused() {
+        let err = Config::parse(&on_modems(VHF_ON_TW)).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid value \"udp\" for 'name' in node 'modem': no port is on it"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn a_modem_named_twice_is_refused() {
+        let err = Config::parse(&format!(
+            r#"
+node {{
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}}
+modem "tw" {{
+    address "http://127.0.0.1:50051"
+}}
+modem "tw" {{
+    address "http://127.0.0.1:50052"
+}}
+{VHF_ON_TW}
+"#
+        ))
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid value \"tw\" for 'name' in node 'modem': duplicate modem name"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn a_modem_address_is_a_uri() {
+        let err = Config::parse(&format!(
+            r#"
+node {{
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}}
+modem "tw" {{
+    address "127.0.0.1 50051"
+}}
+{VHF_ON_TW}
+"#
+        ))
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid value \"127.0.0.1 50051\" for 'address' in node 'modem \"tw\"': invalid uri character"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn one_port_per_channel_of_a_modem() {
+        let err = Config::parse(&on_modems(&format!(
+            "{VHF_ON_TW}
+port \"axip\" {{
+    number 2
+    modem \"udp\"
+    channel \"vk2rza\"
+    modulation \"AFSK1200\"
+    framing \"HDLC\"
+}}
+port \"vhf-il2p\" {{
+    number 3
+    modem \"tw\"
+    channel \"2m\"
+    modulation \"AFSK1200\"
+    framing \"IL2P\"
+}}"
+        )))
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid value \"2m\" for 'channel' in node 'port \"vhf-il2p\"': already port \"vhf\" on modem \"tw\""
+        );
+    }
 
     // --- Minimal config ---
 
@@ -2003,8 +2278,13 @@ node {
     hamaddr "VK3XX"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2028,8 +2308,13 @@ node {
     hamaddr "VK3XX"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     modulation "FOOBAR"
     framing "HDLC"
@@ -2053,8 +2338,13 @@ node {
     hamaddr "VK3XX"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2116,8 +2406,13 @@ port "vhf" {
     #[test]
     fn error_missing_node_block() {
         let input = r#"
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 2
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2138,8 +2433,13 @@ node {
     hamaddr "VK3XX"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "uhf" {
     number 7
+    modem "tw"
     channel "70cm"
     modulation "G3RUH9600"
     framing "HDLC"
@@ -2147,6 +2447,7 @@ port "uhf" {
 
 port "vhf" {
     number 3
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2165,7 +2466,12 @@ node {
     hamaddr "VK3XX"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2186,8 +2492,13 @@ node {
     hamaddr "VK3XX"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 0
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2208,8 +2519,13 @@ node {
     hamaddr "VK3XX"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2217,6 +2533,7 @@ port "vhf" {
 
 port "uhf" {
     number 1
+    modem "tw"
     channel "70cm"
     modulation "G3RUH9600"
     framing "HDLC"
@@ -2237,8 +2554,13 @@ node {
     hamaddr "VK3XX"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2246,6 +2568,7 @@ port "vhf" {
 
 port "vhf" {
     number 2
+    modem "tw"
     channel "70cm"
     modulation "G3RUH9600"
     framing "HDLC"
@@ -2269,8 +2592,13 @@ node {
     hamaddr "VK3XX"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2298,8 +2626,13 @@ node {
     hamaddr "VK3XX"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2327,8 +2660,13 @@ node {
     hamaddr "VK3XX"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC" "FX25" "IL2P"
@@ -2354,8 +2692,13 @@ node {
     hamaddr "VK3XX"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200" "G3RUH9600"
     framing "HDLC"
@@ -2378,8 +2721,13 @@ node {
     hamaddr "VK3XX"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200" "G3RUH9600"
     framing "HDLC" "FX25"
@@ -2401,8 +2749,13 @@ node {
     hamaddr "VK3XX"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2428,8 +2781,13 @@ node {{
     hamaddr "VK3XX"
 }}
 
+modem "tw" {{
+    address "http://127.0.0.1:50051"
+}}
+
 port "vhf" {{
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2478,8 +2836,13 @@ node {
     hamaddr "N7LEM"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2488,6 +2851,7 @@ port "vhf" {
 port "uhf" {
     number 2
     callsign "N7LEM-7"
+    modem "tw"
     channel "70cm"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2521,8 +2885,13 @@ node {
     hamaddr "N7LEM"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2608,8 +2977,13 @@ node {
     telemetry #true
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2636,8 +3010,13 @@ node {
     max-links 256
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2663,8 +3042,13 @@ node {
     hamaddr "VK3XX"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2720,8 +3104,13 @@ node {
     hamaddr "VK3XX"
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
+
 port "vhf" {
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"

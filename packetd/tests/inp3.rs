@@ -24,7 +24,7 @@ use support::{
 /// A station on the ether that does INP3, with timers a test can wait
 /// for, and its neighbours as INP3 routes.  `ports` is the KDL for its
 /// port blocks; `routes` for its route lines.
-fn ukza_config(callsign: &str, alias: &str, ports: &str, routes: &str) -> String {
+fn ukza_config(modem: &str, callsign: &str, alias: &str, ports: &str, routes: &str) -> String {
     format!(
         r#"
 node {{
@@ -32,6 +32,10 @@ node {{
     hamaddr "{callsign}"
     alias "{alias}"
 }}
+modem "tw" {{
+    address "{modem}"
+}}
+
 {ports}
 netrom {{
     quality 200
@@ -61,6 +65,7 @@ fn port(name: &str, number: u16, channel: &str) -> String {
         r#"
 port "{name}" {{
     number {number}
+    modem "tw"
     channel "{channel}"
     modulation "AFSK1200"
     framing "HDLC"
@@ -93,6 +98,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         &dir,
         "a.kdl",
         &ukza_config(
+            &modem,
             "N7LEM",
             "NODEA",
             &port("vhf", 1, "2m"),
@@ -103,6 +109,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         &dir,
         "b.kdl",
         &ukza_config(
+            &modem,
             "VK2DOT",
             "NODEB",
             &format!("{}{}", port("vhf", 1, "2m"), port("uhf", 2, "70cm")),
@@ -113,6 +120,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         &dir,
         "c.kdl",
         &ukza_config(
+            &modem,
             "VK3XX",
             "NODEC",
             &port("uhf", 1, "70cm"),

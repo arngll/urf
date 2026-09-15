@@ -27,7 +27,7 @@ use support::{
 
 /// A ukza station on the ether's 2m channel that does NET/ROM, with
 /// NODES every second so a test need not wait an hour.
-fn ukza_config(callsign: &str, alias: &str) -> String {
+fn ukza_config(modem: &str, callsign: &str, alias: &str) -> String {
     format!(
         r#"
 node {{
@@ -36,8 +36,13 @@ node {{
     alias "{alias}"
 }}
 
+modem "tw" {{
+    address "{modem}"
+}}
+
 port "vhf" {{
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -74,8 +79,8 @@ fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
     wait_for_port("ether", ether_port, Duration::from_secs(10));
 
     let modem = format!("http://127.0.0.1:{ether_port}");
-    let a_config = write_file(&dir, "a.kdl", &ukza_config("N7LEM", "NODEA"));
-    let b_config = write_file(&dir, "b.kdl", &ukza_config("VK2DOT", "NODEB"));
+    let a_config = write_file(&dir, "a.kdl", &ukza_config(&modem, "N7LEM", "NODEA"));
+    let b_config = write_file(&dir, "b.kdl", &ukza_config(&modem, "VK2DOT", "NODEB"));
     let _a = spawn(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
         &[

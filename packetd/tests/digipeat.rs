@@ -29,7 +29,7 @@ use support::{
 ///
 /// One modem serves both: a channel per neighbour, since each link is
 /// its own UDP pair.
-fn relay_config(callsign: &str, alias: &str, channels: [&str; 2]) -> String {
+fn relay_config(modem: u16, callsign: &str, alias: &str, channels: [&str; 2]) -> String {
     let ports: String = channels
         .iter()
         .enumerate()
@@ -40,6 +40,7 @@ fn relay_config(callsign: &str, alias: &str, channels: [&str; 2]) -> String {
                 r#"
 port "p{number}" {{
     number {number}
+    modem "tw"
     channel "{channel}"
     modulation "AFSK1200"
     framing "HDLC"
@@ -56,12 +57,15 @@ node {{
     callsign "{callsign}"
     hamaddr "{callsign}"
 }}
+modem "tw" {{
+    address "http://127.0.0.1:{modem}"
+}}
 {ports}"#
     )
 }
 
 /// A ukza with one port, for an end of the chain.
-fn end_config(callsign: &str, channel: &str) -> String {
+fn end_config(modem: u16, callsign: &str, channel: &str) -> String {
     format!(
         r#"
 node {{
@@ -69,8 +73,13 @@ node {{
     hamaddr "{callsign}"
 }}
 
+modem "tw" {{
+    address "http://127.0.0.1:{modem}"
+}}
+
 port "p1" {{
     number 1
+    modem "tw"
     channel "{channel}"
     modulation "AFSK1200"
     framing "HDLC"
@@ -145,18 +154,24 @@ fn a_call_ukza_digipeats_between_two_ukza_reaches_the_far_end() {
             &[("2m", a_udp), ("70cm", b_udp)],
         ),
         axudp(&dir, "b", b_modem, b_udp, &[("70cm", d_udp)]),
-        ukza(&dir, "a", &end_config("N7LEM", "2m"), a_modem, a_sessions),
+        ukza(
+            &dir,
+            "a",
+            &end_config(a_modem, "N7LEM", "2m"),
+            a_modem,
+            a_sessions
+        ),
         ukza(
             &dir,
             "digi",
-            &relay_config("VK3XX", "RELAY", ["2m", "70cm"]),
+            &relay_config(d_modem, "VK3XX", "RELAY", ["2m", "70cm"]),
             d_modem,
             d_sessions,
         ),
         ukza(
             &dir,
             "b",
-            &end_config("VK2DOT", "70cm"),
+            &end_config(b_modem, "VK2DOT", "70cm"),
             b_modem,
             b_sessions
         ),
@@ -260,7 +275,7 @@ fn relay(dir: &Path, call: &str, alias: &str, sessions: u16, ends: (u16, u16)) -
         ukza(
             dir,
             "digi",
-            &relay_config(call, alias, ["2m", "70cm"]),
+            &relay_config(modem, call, alias, ["2m", "70cm"]),
             modem,
             sessions,
         ),
@@ -334,7 +349,7 @@ fn a_call_from_ukza_through_ukza_reaches_linbpq() {
     children.push(ukza(
         &dir,
         "a",
-        &end_config("N7LEM", "2m"),
+        &end_config(a_modem, "N7LEM", "2m"),
         a_modem,
         a_sessions,
     ));
@@ -414,7 +429,7 @@ fn a_call_from_linbpq_through_ukza_reaches_ukza() {
     children.push(ukza(
         &dir,
         "b",
-        &end_config("VK2DOT", "70cm"),
+        &end_config(b_modem, "VK2DOT", "70cm"),
         b_modem,
         b_sessions,
     ));

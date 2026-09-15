@@ -26,7 +26,7 @@ protocols over ARNGLL are deferred.
 |----------|--------|-----------|
 | Node role | Digipeater, bridge, NET/ROM router | Infrastructure node; user-facing gateway deferred |
 | Protocols | AX.25 (v2.0/v2.2) + ARNGLL | Multi-protocol from day one keeps abstractions honest |
-| Port topology | Multi-port, static config, protocol-agnostic | Ports are the operator's: numbered and named in config, each with the modem channel it uses |
+| Port topology | Multi-port, static config, protocol-agnostic | Ports are the operator's: numbered and named in config, each on one channel of one modem in the `modem` table |
 | Config format | KDL | Consistent with timberwolf |
 | AX.25 version | v2.2 with automatic v2.0 fallback | Full spec compliance; Linux interop via fallback |
 | Workspace | Two crates: `protocol` (lib) + `ukza` (bin) | Functional core / imperative shell |
@@ -1545,8 +1545,17 @@ node {
     alias "MELB"             // NET/ROM node alias
 }
 
+modem "tw" {
+    address "http://127.0.0.1:50051"   // a timberwolf, on the sound cards
+}
+
+modem "udp" {
+    address "http://127.0.0.1:50061"   // an axudp, whose channels are peers
+}
+
 port "vhf" {
     number 1                // the operator's; unique, 1-65535
+    modem "tw"
     channel "2m"
     callsign "VK3XX-1"      // optional: override node callsign for this port
     modulation "AFSK1200"
@@ -1572,9 +1581,18 @@ port "vhf" {
 
 port "uhf" {
     number 2
+    modem "tw"
     channel "70cm"
     callsign "VK3XX-2"
     modulation "G3RUH9600"
+    framing "HDLC"
+}
+
+port "axip" {
+    number 3
+    modem "udp"
+    channel "vk2rza"
+    modulation "AFSK1200"
     framing "HDLC"
 }
 
@@ -1600,24 +1618,60 @@ common.  A port with its own hamaddr answers on it: its frames are
 delivered and acknowledged, and its beacons are from it.
 
 Callsigns, hamaddrs, port numbers and modulation/framing are
-validated as the config is parsed.  Each port's channel name goes to
-the modem adapter, which routes received frames by it and drops,
-with a warning, a frame on a channel no port names; nothing is
-checked against the modem's own channel list.
+validated as the config is parsed.
+
+**Modems and ports (ukza-65v).**  A modem is a gRPC service that
+speaks `modem.proto` at an address: a timberwolf driving one or more
+radios, an axudp whose channels are UDP peers, an ether in a test.
+The `modem` table names each one; a port names its modem and the
+channel on it.  The two are decoupled on purpose: a station's frames
+come from more than one source, and one modem drives more than one
+radio.  A port is one channel of one modem and hears everything on
+it: timberwolf runs every framing on a channel at once and reports
+with each frame the modulation and framing it was heard with, and a
+port does not care a priori which -- a service listening on a port
+is reached over IL2P and over plain HDLC alike (Dan, 2026-09-15).
+What ukza owes in return is to answer a frame the way it came in,
+below.  Parsing refuses a port whose modem is not in the table, a
+modem no port uses, a table with nothing in it, and two ports on the
+same channel of the same modem.  Nothing is checked against the
+modem's own channel list; a frame on a channel no port names is
+dropped with a warning.  There is no `--address`: the table is the
+one place a modem's address lives.
+
+A port's `modulation` and `framing` say how it transmits a frame it
+originates -- a call it places, a beacon, a NODES broadcast -- and
+the baud rate its timers are derived from.  A frame that answers
+another goes out the way that one came in: the port remembers, per
+station heard on it, the modulation and framing of the last frame
+from that station, and a frame addressed to that station is
+transmitted the same way.  A modem that does not say how it heard a
+frame (`MODULATION_UNKNOWN`, as axudp and ether report) leaves the
+port's own choice in force.
+
+`Ports` still reports a port's number, name and callsign; the modem
+behind it is the config's business (ukza-65v.5 would add it to the
+wire report).
 
 #### `modem`
 
 Thin async adapter on the runtime the process owns (`main` makes
-one; the session server shares it):
+one; the session server shares it).  It connects once per modem in
+the table, and for each modem:
 
 - A single `ReceiveFrames` stream (the RPC takes an empty
-  `ReceiveRequest` — there is no per-channel subscription).
-  A demultiplexer task reads from this stream and dispatches each
-  frame to the correct per-port `crossbeam::channel::Sender` based
-  on the `Frame.channel` field.
+  `ReceiveRequest` — there is no per-channel subscription).  A
+  demultiplexer task reads from this stream and dispatches each
+  frame, with the modulation and framing it was heard with, to the
+  port's `crossbeam::channel::Sender` by the frame's `channel`.
+- One `WatchDcd` stream per port, on its channel.
 - Each port thread holds a `crossbeam::channel::Sender` for outbound
   frames.  A dedicated tokio task per port drains these channels and
-  calls the `Transmit` RPC with the correct channel name.
+  calls the `Transmit` RPC with the port's channel name and the
+  modulation and framing the port chose for the frame.
+
+Reconnection is per modem: each receive stream reconnects with its
+own backoff, so one modem going away does not touch the others.
 
 No async types leak into port threads or protocol logic.  The
 adapter and the session server (`sessions`) are the two async

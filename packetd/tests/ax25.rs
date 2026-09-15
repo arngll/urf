@@ -19,7 +19,7 @@ use support::{
 };
 
 /// A ukza station on the ether's 2m channel that does AX.25 alone.
-fn ukza_config(callsign: &str) -> String {
+fn ukza_config(modem: &str, callsign: &str) -> String {
     format!(
         r#"
 node {{
@@ -27,8 +27,13 @@ node {{
     hamaddr "{callsign}"
 }}
 
+modem "tw" {{
+    address "{modem}"
+}}
+
 port "vhf" {{
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -67,8 +72,8 @@ fn ether() -> Ether {
     wait_for_port("ether", ether_port, Duration::from_secs(10));
 
     let modem = format!("http://127.0.0.1:{ether_port}");
-    let a_config = write_file(&dir, "a.kdl", &ukza_config("N7LEM"));
-    let b_config = write_file(&dir, "b.kdl", &ukza_config("VK2DOT"));
+    let a_config = write_file(&dir, "a.kdl", &ukza_config(&modem, "N7LEM"));
+    let b_config = write_file(&dir, "b.kdl", &ukza_config(&modem, "VK2DOT"));
     let _a = spawn(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
         &[

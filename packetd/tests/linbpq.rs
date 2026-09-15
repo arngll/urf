@@ -34,7 +34,7 @@ use support::{
 /// heard in a NODES broadcast is a node to it, and a link from a node
 /// is an inter-node link where it expects NET/ROM rather than a user
 /// at its node prompt, so the AX.25 tests here are quiet.
-fn ukza_config(callsign: &str, alias: &str, netrom: Option<&str>) -> String {
+fn ukza_config(modem: &str, callsign: &str, alias: &str, netrom: Option<&str>) -> String {
     let netrom = match netrom {
         Some(neighbour) => format!(
             r#"
@@ -60,8 +60,13 @@ node {{
     alias "{alias}"
 }}
 
+modem "tw" {{
+    address "{modem}"
+}}
+
 port "udp" {{
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -182,7 +187,12 @@ fn pair_over(
     let config = write_file(
         &dir,
         "ukza.kdl",
-        &ukza_config(ukza_call, ukza_alias, netrom),
+        &ukza_config(
+            &format!("http://127.0.0.1:{modem}"),
+            ukza_call,
+            ukza_alias,
+            netrom,
+        ),
     );
     children.push(spawn(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
@@ -921,6 +931,7 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
             &dir,
             &format!("{name}.kdl"),
             &ukza_config(
+                &format!("http://127.0.0.1:{modem}"),
                 call,
                 &format!("NODE{}", name.to_uppercase()),
                 if name == "b" { netrom_answerer } else { None },

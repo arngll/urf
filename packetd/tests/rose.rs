@@ -19,7 +19,13 @@ use support::{
 
 /// A ukza station on the ether's 2m channel that does ROSE at
 /// `address`, reaching `other_address` through `other`.
-fn ukza_config(callsign: &str, address: &str, other: &str, other_address: &str) -> String {
+fn ukza_config(
+    modem: &str,
+    callsign: &str,
+    address: &str,
+    other: &str,
+    other_address: &str,
+) -> String {
     format!(
         r#"
 node {{
@@ -27,8 +33,13 @@ node {{
     hamaddr "{callsign}"
 }}
 
+modem "tw" {{
+    address "{modem}"
+}}
+
 port "vhf" {{
     number 1
+    modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -63,12 +74,12 @@ fn a_rose_call_between_two_ukza_reaches_the_listener_and_answers() {
     let a_config = write_file(
         &dir,
         "a.kdl",
-        &ukza_config("N7LEM", "2080000001", "VK2DOT", "2080000002"),
+        &ukza_config(&modem, "N7LEM", "2080000001", "VK2DOT", "2080000002"),
     );
     let b_config = write_file(
         &dir,
         "b.kdl",
-        &ukza_config("VK2DOT", "2080000002", "N7LEM", "2080000001"),
+        &ukza_config(&modem, "VK2DOT", "2080000002", "N7LEM", "2080000001"),
     );
     let _a = spawn(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
