@@ -217,7 +217,7 @@ macro_rules! bset_string_list {
 
 /// Find a node by name in a KDL document.
 fn kdl_node<'a>(doc: &'a KdlDocument, key: &str) -> Option<&'a KdlNode> {
-    doc.nodes().iter().find(|n| n.name().to_string() == key)
+    doc.nodes().iter().find(|n| n.name().value() == key)
 }
 
 /// Extract the first positional argument from a named node as a string.
@@ -307,7 +307,7 @@ fn kdl_string_list(doc: &KdlDocument, key: &str) -> Vec<String> {
     children
         .nodes()
         .iter()
-        .filter(|n| n.name().to_string() == "-")
+        .filter(|n| n.name().value() == "-")
         .filter_map(|n| {
             n.entries().iter().find(|e| e.name().is_none()).and_then(|e| match e.value() {
                 KdlValue::String(s) => Some(s.clone()),
@@ -333,7 +333,7 @@ fn parse_tcp_bindings(doc: &KdlDocument) -> Option<Vec<config::services::TcpBind
     let bindings: Vec<config::services::TcpBinding> = doc
         .nodes()
         .iter()
-        .filter(|n| n.name().to_string() == "tcp")
+        .filter(|n| n.name().value() == "tcp")
         .filter_map(|n| {
             let entries: Vec<_> = n.entries().iter().filter(|e| e.name().is_none()).collect();
             if entries.len() >= 2 {
@@ -368,7 +368,7 @@ fn kdl_station_id_list(doc: &KdlDocument, key: &str) -> Vec<station::Id> {
     children
         .nodes()
         .iter()
-        .filter(|n| n.name().to_string() == "-")
+        .filter(|n| n.name().value() == "-")
         .filter_map(|n| {
             n.entries().iter().find(|e| e.name().is_none()).and_then(|e| match e.value() {
                 KdlValue::String(s) => station::Id::parse(s).ok(),
@@ -387,7 +387,7 @@ where
 {
     doc.nodes()
         .iter()
-        .filter(|n| n.name().to_string() == singular_name)
+        .filter(|n| n.name().value() == singular_name)
         .filter_map(|n| n.children().map(&parser))
         .collect()
 }
@@ -1033,7 +1033,7 @@ fn parse_lifetime_override_list(doc: &KdlDocument, key: &str) -> Vec<LifetimeOve
     children
         .nodes()
         .iter()
-        .filter(|n| n.name().to_string() == "-")
+        .filter(|n| n.name().value() == "-")
         .filter_map(|n| n.children().map(parse_lifetime_override))
         .collect()
 }
@@ -1054,7 +1054,7 @@ fn parse_aprs_path_alias_list(doc: &KdlDocument, key: &str) -> Vec<AprsPathAlias
     children
         .nodes()
         .iter()
-        .filter(|n| n.name().to_string() == "-")
+        .filter(|n| n.name().value() == "-")
         .filter_map(|n| n.children().map(parse_aprs_path_alias))
         .collect()
 }
@@ -1511,7 +1511,6 @@ identity {
     }
 
     #[test]
-    #[ignore]
     fn a_quoted_node_name_is_the_same_key_as_its_bare_spelling() {
         let cfg = parse(
             r#"
