@@ -782,6 +782,51 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn a_key_set_twice_in_a_section_is_reported() {
+        let err = report("identity { node_id \"A\"\n node_id \"B\" }").expect("duplicate");
+        assert_eq!(err.lines().last().unwrap(), "line 2: \"node_id\" is already set in identity");
+        let err = report("mail { maint_interval \"1h\"\n maint_interval { secs 10 } }")
+            .expect("duplicate");
+        assert!(err.contains("\"maint_interval\" is already set in mail"), "got: {err}");
+        let err = report("mail { sysop_calls { - \"A\" }\n sysop_calls { - \"B\" } }")
+            .expect("duplicate");
+        assert!(err.contains("\"sysop_calls\" is already set in mail"), "got: {err}");
+    }
+
+    #[test]
+    #[ignore]
+    fn keys_that_repeat_by_design_are_not_duplicates() {
+        assert_eq!(
+            report(
+                r#"
+services {
+    telnet {
+        tcp "127.0.0.1" 8010
+        tcp "::1" 8010
+    }
+    mail {
+        address {
+            ax25 "N7LEM-1"
+            ax25 "N7LEM-2"
+            netrom "LEMBBS" quality=200
+            netrom "LEMBB2" quality=100
+        }
+    }
+    spawn "A" { command "/bin/a" }
+    spawn "B" { command "/bin/b" }
+}
+mail {
+    forward_remote { id "A" }
+    forward_remote { id "B" }
+}
+"#
+            ),
+            None
+        );
+    }
+
+    #[test]
     fn distance_counts_a_transposition_as_one_slip() {
         assert_eq!(distance("tsl", "tls"), 1);
         assert_eq!(distance("node_idd", "node_id"), 1);
