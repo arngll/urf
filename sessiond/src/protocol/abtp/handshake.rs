@@ -21,7 +21,7 @@ pub enum Error {
     BadProof,
     #[error("the answerer's proof is wrong")]
     BadConfirmation,
-    #[error("the session key is {0} bytes, not 32")]
+    #[error("no session key: the premaster secret is {0} bytes")]
     KeyLength(usize),
 }
 
@@ -43,14 +43,55 @@ impl Caller {
     }
 
     pub fn on_challenge(&mut self, frame: &[u8]) -> Result<Vec<u8>, Error> {
-        let _ = (frame, &mut self.session);
-        Err(Error::Malformed("unimplemented".into()))
+        let rest = expect(frame, CHALLENGE)?;
+        let (&salt_len, rest) = rest
+            .split_first()
+            .ok_or_else(|| Error::Malformed("a challenge without a salt".into()))?;
+        let salt_len = usize::from(salt_len);
+        if rest.len() <= salt_len {
+            return Err(Error::Malformed(format!(
+                "a challenge with a {salt_len}-byte salt needs more than {} bytes",
+                frame.len()
+            )));
+        }
+        let (salt, b_pub) = rest.split_at(salt_len);
+        let proof = self
+            .session
+            .try_process_challenge(salt, b_pub)
+            .map_err(|e| Error::Malformed(e.to_string()))?;
+        let a_pub = self.session.public_ephemeral();
+        let mut out = vec![PROOF];
+        out.extend_from_slice(&(a_pub.len() as u16).to_be_bytes());
+        out.extend_from_slice(a_pub);
+        out.extend_from_slice(&proof);
+        Ok(out)
     }
 
     pub fn on_confirmation(&self, frame: &[u8]) -> Result<Key, Error> {
-        let _ = frame;
-        Err(Error::Malformed("unimplemented".into()))
+        let m2 = expect(frame, CONFIRMATION)?;
+        self.session.verify_server(m2).map_err(|_| Error::BadConfirmation)?;
+        key_of(self.session.session_key().ok_or(Error::BadConfirmation)?)
     }
+}
+
+fn expect(frame: &[u8], kind: u8) -> Result<&[u8], Error> {
+    match frame.split_first() {
+        None => Err(Error::Malformed("an empty frame".into())),
+        Some((&REFUSAL, reason)) => {
+            Err(Error::Refused(String::from_utf8_lossy(reason).into_owned()))
+        }
+        Some((&got, rest)) if got == kind => Ok(rest),
+        Some((&got, _)) => Err(Error::Malformed(format!("expected {kind:#04x}, got {got:#04x}"))),
+    }
+}
+
+fn key_of(premaster: &[u8]) -> Result<Key, Error> {
+    use sha2::Digest;
+    if premaster.is_empty() {
+        return Err(Error::KeyLength(0));
+    }
+    let digest: [u8; 32] = sha2::Sha256::digest(premaster).into();
+    Ok(Key::from(digest))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -96,8 +137,23 @@ impl Hello {
 
 impl Challenged {
     pub fn on_proof(self, frame: &[u8]) -> Result<(Vec<u8>, Key), Error> {
-        let _ = (frame, self.session);
-        Err(Error::Malformed("unimplemented".into()))
+        let rest = expect(frame, PROOF)?;
+        if rest.len() < 2 {
+            return Err(Error::Malformed("a proof without A".into()));
+        }
+        let a_len = usize::from(u16::from_be_bytes([rest[0], rest[1]]));
+        let rest = &rest[2..];
+        if rest.len() <= a_len {
+            return Err(Error::Malformed(format!(
+                "a proof with a {a_len}-byte A needs more than {} bytes",
+                frame.len()
+            )));
+        }
+        let (a_pub, m1) = rest.split_at(a_len);
+        let verified = self.session.verify(a_pub, m1).map_err(|_| Error::BadProof)?;
+        let mut confirmation = vec![CONFIRMATION];
+        confirmation.extend_from_slice(&verified.server_proof);
+        Ok((confirmation, key_of(&verified.session_key)?))
     }
 }
 
@@ -132,7 +188,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn both_sides_derive_the_same_key_from_the_password() {
         let reg = registered("s3cret");
         let mut caller = Caller::new(&n7lem(), "s3cret");
@@ -154,7 +209,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_wrong_password_is_a_bad_proof_and_the_caller_hears_the_refusal() {
         let reg = registered("s3cret");
         let mut caller = Caller::new(&n7lem(), "wrong");
@@ -170,7 +224,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_forged_confirmation_is_refused_by_the_caller() {
         let reg = registered("s3cret");
         let mut caller = Caller::new(&n7lem(), "s3cret");
@@ -183,7 +236,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_refusal_in_place_of_a_challenge_reaches_the_caller() {
         let mut caller = Caller::new(&n7lem(), "s3cret");
         assert_eq!(
@@ -193,7 +245,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn short_frames_are_malformed() {
         let reg = registered("s3cret");
         let mut caller = Caller::new(&n7lem(), "s3cret");
