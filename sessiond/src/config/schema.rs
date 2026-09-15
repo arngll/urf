@@ -1018,6 +1018,20 @@ services {
     }
 
     #[test]
+    #[ignore]
+    fn config_the_binary_sets_itself_is_not_accepted() {
+        for (kdl, key) in [
+            ("services { spawn \"X\" { command \"/bin/x\"; timeout 5 } }", "timeout"),
+            ("storage { config_file_path \"/etc/noded.kdl\" }", "config_file_path"),
+            ("storage { data_dir \"/var/lib/noded\" }", "data_dir"),
+        ] {
+            let err = report(kdl).unwrap_or_else(|| panic!("{key} is still accepted"));
+            assert!(err.contains(&format!("unknown key \"{key}\"")), "{key}: {err}");
+        }
+        assert_eq!(report("storage { sqlite_data_dir \"/var/lib/noded/db\" }"), None);
+    }
+
+    #[test]
     fn distance_counts_a_transposition_as_one_slip() {
         assert_eq!(distance("tsl", "tls"), 1);
         assert_eq!(distance("node_idd", "node_id"), 1);
