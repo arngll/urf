@@ -1762,6 +1762,26 @@ services {
     }
 
     #[test]
+    #[ignore]
+    fn a_port_number_reaches_65535() {
+        let cfg = accept(
+            "station { callsign \"N7LEM\" }\nservices { aprs { id \"N7LEM-9\"; ports 200 65535 } }",
+        );
+        assert_eq!(
+            cfg.aprs().unwrap().ports.iter().map(|p| u16::from(*p)).collect::<Vec<_>>(),
+            [200, 65535]
+        );
+        assert_eq!(
+            value_error("services { aprs { id \"N7LEM-9\"; ports 65536 } }"),
+            "ports = \"65536\": expected a port number from 1 to 65535"
+        );
+        assert_eq!(
+            value_error("services { mail { forward_remote { id \"VK2DOT\"\n ax25 port=70000 } } }"),
+            "ax25 port = \"70000\": expected a port number from 1 to 65535"
+        );
+    }
+
+    #[test]
     fn a_value_out_of_range_is_an_error() {
         assert_eq!(
             value_error("tnc_emu_port { streams 300 }"),

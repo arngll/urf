@@ -191,6 +191,17 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn a_port_number_is_any_of_1_to_65535() {
+        assert_eq!(Num::try_from(129u16).map(u16::from), Ok(129));
+        assert_eq!(Num::try_from(65535u16).map(u16::from), Ok(65535));
+        assert_eq!(Num::try_from(0u16), Err(NumError::Range(0)));
+        assert_eq!(Num::try_from(65536u32), Err(NumError::Range(65536)));
+        assert_eq!("300".parse::<Num>().map(u16::from), Ok(300));
+        assert_eq!(NumError::Range(65536).to_string(), "port number 65536 out of range 1..=65535");
+    }
+
+    #[test]
     fn display() {
         let p = Num::new(42).unwrap();
         assert_eq!(p.to_string(), "42");
