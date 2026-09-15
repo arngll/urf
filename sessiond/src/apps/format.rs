@@ -560,7 +560,7 @@ mod tests {
 
     // ── MheardExtDisplay ────────────────────────────────────────────
 
-    fn mheard_entry(call: &str, port: u8) -> command::MheardEntry {
+    fn mheard_entry(call: &str, port: u16) -> command::MheardEntry {
         command::MheardEntry {
             id: id(call),
             port: port::Num::new(port).unwrap(),

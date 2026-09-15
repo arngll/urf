@@ -65,7 +65,7 @@ impl Handle {
     }
 
     /// Load all entries for a specific port, most recently heard first.
-    pub fn entries_for_port(&self, port: u8) -> Result<Vec<mheard::Entry>, StoreError> {
+    pub fn entries_for_port(&self, port: u16) -> Result<Vec<mheard::Entry>, StoreError> {
         self.db.call(move |conn| do_entries_for_port(conn, port))?
     }
 
@@ -84,7 +84,7 @@ impl Handle {
     }
 
     /// Remove all entries for a specific port.
-    pub fn clear_port(&self, port: u8) -> Result<(), StoreError> {
+    pub fn clear_port(&self, port: u16) -> Result<(), StoreError> {
         self.db.call(move |conn| {
             conn.execute("DELETE FROM mheard WHERE port = ?1", params![port as i64])
                 .map(|_| ())
@@ -118,7 +118,7 @@ impl Handle {
 #[allow(clippy::too_many_arguments)]
 fn do_update(
     conn: &Connection,
-    port: u8,
+    port: u16,
     call: &str,
     digis: &str,
     mode: &str,
@@ -182,7 +182,7 @@ fn parse_mode(s: &str) -> mheard::Mode {
 
 #[allow(clippy::too_many_arguments)]
 fn row_to_entry(
-    port: u8,
+    port: u16,
     callsign: &str,
     mode: &str,
     count: u32,
@@ -204,7 +204,7 @@ fn row_to_entry(
     })
 }
 
-fn do_entries_for_port(conn: &Connection, port: u8) -> Result<Vec<mheard::Entry>, StoreError> {
+fn do_entries_for_port(conn: &Connection, port: u16) -> Result<Vec<mheard::Entry>, StoreError> {
     let mut stmt = conn
         .prepare(
             "SELECT callsign, mode, count, last_heard, digis, frequency, locator \
@@ -244,7 +244,7 @@ fn do_all_entries(conn: &Connection) -> Result<Vec<mheard::Entry>, StoreError> {
     let rows = stmt
         .query_map([], |row| {
             Ok((
-                row.get::<_, i64>(0)? as u8,
+                row.get::<_, i64>(0)? as u16,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, i64>(3)? as u32,
@@ -287,7 +287,7 @@ mod tests {
     }
 
     /// Build a basic Heard record for testing.
-    fn heard(port: u8, call_str: &str, mode: mheard::Mode, when: Timestamp) -> mheard::Heard {
+    fn heard(port: u16, call_str: &str, mode: mheard::Mode, when: Timestamp) -> mheard::Heard {
         mheard::Heard {
             id: call(call_str),
             port,

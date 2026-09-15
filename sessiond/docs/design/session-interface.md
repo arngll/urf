@@ -223,7 +223,7 @@ of the address, chosen by the operator who typed it.
 At the node prompt an X.121 address is dialled as the bare number,
 `C 2043651001`, or with the callsign called there, `C 2043651001
 VK2DOT-9`, beside `C <callsign>` and
-`C <port> <callsign> [VIA ...]`.  A port is 1-128 and an address is
+`C <port> <callsign> [VIA ...]`.  A port is 1-65535 and an address is
 ten digits, so the two never collide: a run of ten digits is the
 address, a shorter run is a port, and a longer run is neither, so an
 address typed with a digit too many is reported as such rather than

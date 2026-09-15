@@ -32,7 +32,7 @@ const STATUS_BEACON_INTERVAL: u32 = 3600;
 #[derive(Debug)]
 pub enum Action {
     /// Send a frame on RF (specified port).
-    TransmitRf { port: u8, info: Vec<u8> },
+    TransmitRf { port: u16, info: Vec<u8> },
     /// Send a line to APRS-IS.
     SendToIs { line: String },
     /// A message was delivered (ACK received).
@@ -156,7 +156,7 @@ impl Engine {
         dst: &str,
         path: &[String],
         info: &[u8],
-        port: u8,
+        port: u16,
         now: u64,
     ) -> Vec<Action> {
         let mut actions = Vec::new();
@@ -290,7 +290,7 @@ impl Engine {
         let my_id = &self.config.call;
 
         let mut should_gate = false;
-        let mut gate_port: Option<u8> = None;
+        let mut gate_port: Option<u16> = None;
 
         // 1. Message gating
         if info.starts_with(':')
@@ -478,8 +478,8 @@ impl Engine {
         actions
     }
 
-    fn hears(&self, port: u8) -> bool {
-        self.config.ports.is_empty() || self.config.ports.iter().any(|p| u8::from(*p) == port)
+    fn hears(&self, port: u16) -> bool {
+        self.config.ports.is_empty() || self.config.ports.iter().any(|p| u16::from(*p) == port)
     }
 
     /// Transmit data on all configured APRS ports (shared helper).
@@ -489,7 +489,7 @@ impl Engine {
             return;
         }
         for port in &self.config.ports {
-            actions.push(Action::TransmitRf { port: u8::from(*port), info: info.clone() });
+            actions.push(Action::TransmitRf { port: u16::from(*port), info: info.clone() });
         }
     }
 

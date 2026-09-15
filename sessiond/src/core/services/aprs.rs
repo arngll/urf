@@ -34,7 +34,7 @@ pub struct OverviewEntry {
     /// Number of packets received.
     pub packet_count: u32,
     /// Port the station was last heard on.
-    pub last_port: u8,
+    pub last_port: u16,
     /// Last comment text.
     pub comment: String,
 }
@@ -76,7 +76,7 @@ pub struct StationDetail {
     /// Number of packets received.
     pub packet_count: u32,
     /// Port the station was last heard on.
-    pub last_port: u8,
+    pub last_port: u16,
     /// Formatted "last heard" string (e.g., "5m ago").
     pub last_heard: String,
     /// Weather summary, if available.
@@ -130,7 +130,7 @@ pub struct AprsCommandStation {
     /// Packet count.
     pub packet_count: u32,
     /// Last port heard on.
-    pub last_port: u8,
+    pub last_port: u16,
 }
 
 /// Commands sent to the APRS task via [`AprsHandle`].

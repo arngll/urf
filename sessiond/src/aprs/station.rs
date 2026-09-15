@@ -29,7 +29,7 @@ pub struct Station {
     pub status: String,
     pub last_heard: u64,
     pub packet_count: u32,
-    pub last_port: u8,
+    pub last_port: u16,
     /// Position history: (timestamp, position) pairs, newest last.
     pub position_history: VecDeque<(u64, Position)>,
 }
@@ -73,7 +73,7 @@ impl StationDb {
     /// When port is 0 (IS) and the station was previously heard on RF
     /// (last_port > 0), the RF port and timestamp are preserved so that
     /// gating decisions remain correct.
-    pub fn process_packet(&mut self, call: &str, payload: &Payload, port: u8, now: u64) {
+    pub fn process_packet(&mut self, call: &str, payload: &Payload, port: u16, now: u64) {
         let station =
             self.stations.entry(call.to_string()).or_insert_with(|| Station::new(call, now));
 

@@ -169,7 +169,7 @@ mod tests {
 
     #[test]
     fn ports_lists_each_port_with_its_name_callsign_modem_and_channel() {
-        let port = |num: u8, name: &str, station: Option<&str>, modem: &str, channel: &str| {
+        let port = |num: u16, name: &str, station: Option<&str>, modem: &str, channel: &str| {
             (
                 port::Num::new(num).unwrap(),
                 crate::core::transport::Port {

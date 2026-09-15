@@ -19,7 +19,7 @@ use crate::core::events::Direction;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MonitorFrame {
     /// Port number the frame was sent/received on.
-    pub port: u8,
+    pub port: u16,
     /// Whether the frame was received or transmitted.
     pub direction: Direction,
     /// Raw AX.25 frame bytes.
@@ -44,7 +44,7 @@ pub struct DecodedFrame {
     /// Full decoded text line (one-line summary for monitor display).
     pub full_text: String,
     /// Port number.
-    pub port: u8,
+    pub port: u16,
     /// Whether the frame was transmitted or received.
     pub direction: Direction,
 }
@@ -128,7 +128,7 @@ const NODES_SIG: u8 = 0xFF;
 /// Returns `None` if the frame is too short or corrupt.
 pub fn decode_frame(
     raw: &[u8],
-    port: u8,
+    port: u16,
     direction: Direction,
     timestamp: Timestamp,
 ) -> Option<DecodedFrame> {

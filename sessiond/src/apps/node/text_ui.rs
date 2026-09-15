@@ -206,7 +206,7 @@ fn parse_via(input: &mut Stream<'_>) -> ModalResult<Vec<station::Id>, ParseError
 ///
 /// Discriminates on the first token: a run of ten digits is an X.121
 /// address and takes at most a callsign after it; a shorter run is a port
-/// number (1–128) and the second token is the destination callsign;
+/// number (1–65535) and the second token is the destination callsign;
 /// a longer run is neither.  Digipeaters route AX.25 frames, so
 /// naming them without a port is a usage error rather than a
 /// silently ignored path.
@@ -230,7 +230,7 @@ pub(crate) fn parse_connect(input: &mut Stream<'_>) -> ModalResult<ConnectTarget
                 let port = if d.len() < rose::DIGITS { d.parse::<port::Num>().ok() } else { None };
                 let port = port.ok_or_else(|| {
                     usage(format!(
-                        "CONNECT: {d} is not a port (1-128) or an X.121 address (10 digits)"
+                        "CONNECT: {d} is not a port (1-65535) or an X.121 address (10 digits)"
                     ))
                 })?;
                 let dst = parse_station_id(input, "CONNECT")?;
@@ -744,10 +744,11 @@ mod tests {
         let mut ui = make_ui();
         let mut state = test_state();
         assert_eq!(
-            ui.process_line("C 200 N0CALL", &mut state).await,
+            ui.process_line("C 70000 N0CALL", &mut state).await,
             vec![
                 Response::Output(
-                    "CONNECT: 200 is not a port (1-128) or an X.121 address (10 digits)\n".into()
+                    "CONNECT: 70000 is not a port (1-65535) or an X.121 address (10 digits)\n"
+                        .into()
                 ),
                 Response::Prompt,
             ]
@@ -756,7 +757,7 @@ mod tests {
             ui.process_line("C 20436510011", &mut state).await,
             vec![
                 Response::Output(
-                    "CONNECT: 20436510011 is not a port (1-128) or an X.121 address (10 digits)\n"
+                    "CONNECT: 20436510011 is not a port (1-65535) or an X.121 address (10 digits)\n"
                         .into()
                 ),
                 Response::Prompt,
@@ -895,10 +896,13 @@ mod tests {
         for (line, message) in [
             (
                 "C 204365100",
-                "CONNECT: 204365100 is not a port (1-128) or an X.121 address (10 digits)",
+                "CONNECT: 204365100 is not a port (1-65535) or an X.121 address (10 digits)",
             ),
-            ("C 0 N0CALL", "CONNECT: 0 is not a port (1-128) or an X.121 address (10 digits)"),
-            ("C 200 N0CALL", "CONNECT: 200 is not a port (1-128) or an X.121 address (10 digits)"),
+            ("C 0 N0CALL", "CONNECT: 0 is not a port (1-65535) or an X.121 address (10 digits)"),
+            (
+                "C 70000 N0CALL",
+                "CONNECT: 70000 is not a port (1-65535) or an X.121 address (10 digits)",
+            ),
         ] {
             let tokens = lex::lex(line);
             let ErrMode::Cut(e) = parse_connect(&mut &tokens[1..]).unwrap_err() else {
@@ -920,7 +924,7 @@ mod tests {
             };
             assert_eq!(
                 e.to_string(),
-                format!("CONNECT: {d} is not a port (1-128) or an X.121 address (10 digits)")
+                format!("CONNECT: {d} is not a port (1-65535) or an X.121 address (10 digits)")
             );
         }
     }
@@ -1117,7 +1121,7 @@ mod tests {
 
         for (text, message) in [
             ("0", "invalid port number: 0"),
-            ("129", "invalid port number: 129"),
+            ("65536", "invalid port number: 65536"),
             ("99999999999", "invalid port number: 99999999999"),
         ] {
             let bad = [Token::Digits(text.into())];

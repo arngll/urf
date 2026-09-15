@@ -34,7 +34,7 @@ struct TracePayload {
     digis: Vec<String>,
     frame_type: String,
     body: String,
-    port: u8,
+    port: u16,
     direction: String,
     timestamp: i64,
 }
@@ -52,7 +52,7 @@ struct StatusPayload {
 pub struct SessionPayload {
     pub call: String,
     pub event: String,
-    pub port: u8,
+    pub port: u16,
 }
 
 /// JSON payload for mail/BBS message events.

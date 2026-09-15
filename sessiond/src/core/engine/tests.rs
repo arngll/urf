@@ -992,7 +992,7 @@ async fn the_ports_the_engine_offers_are_read_as_the_attachment_starts() {
     while engine.ports().is_empty() && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    let described = |n: u8| crate::core::transport::Port {
+    let described = |n: u16| crate::core::transport::Port {
         num: port::Num::new(n).unwrap(),
         name: format!("port{n}"),
         station: None,

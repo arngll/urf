@@ -4,23 +4,20 @@
 
 //! Validated port numbers.
 //!
-//! Defines [`Num`], a validated port number in the range 1..=128.
+//! Defines [`Num`], a validated port number in the range 1..=65535.
 //! In the session server a port number identifies a protocol-engine
 //! channel for display and configuration; the engine itself owns
 //! port semantics.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use std::num::NonZeroU8;
+use std::num::NonZeroU16;
 use std::str::FromStr;
 
-/// Maximum allowed port number.
-const MAX_PORT: u8 = 128;
-
-/// A validated port number in the range 1..=128.
+/// A validated port number in the range 1..=65535.
 ///
 /// Port numbers identify physical or virtual radio ports in the node.
-/// Zero is not a valid port number, and the node supports at most 128
+/// Zero is not a valid port number, and the engine numbers ports up to 65535
 /// ports.
 ///
 /// # Examples
@@ -35,29 +32,28 @@ const MAX_PORT: u8 = 128;
 /// assert!(port::Num::new(129).is_none());
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Num(NonZeroU8);
+pub struct Num(NonZeroU16);
 
 impl Num {
-    /// Creates a port number from a raw `u8`, returning `None` if the
-    /// value is zero or exceeds 128.
+    /// Creates a port number from a raw `u16`, returning `None` if the
+    /// value is zero.
     ///
     /// ```
     /// use usrv::types::port;
     ///
     /// assert!(port::Num::new(1).is_some());
-    /// assert!(port::Num::new(128).is_some());
+    /// assert!(port::Num::new(65535).is_some());
     /// assert!(port::Num::new(0).is_none());
-    /// assert!(port::Num::new(129).is_none());
     /// ```
-    pub const fn new(n: u8) -> Option<Self> {
-        match NonZeroU8::new(n) {
-            Some(nz) if nz.get() <= MAX_PORT => Some(Self(nz)),
-            _ => None,
+    pub const fn new(n: u16) -> Option<Self> {
+        match NonZeroU16::new(n) {
+            Some(nz) => Some(Self(nz)),
+            None => None,
         }
     }
 
-    /// Returns the port number as a `u8`.
-    pub const fn get(self) -> u8 {
+    /// Returns the port number as a `u16`.
+    pub const fn get(self) -> u16 {
         self.0.get()
     }
 }
@@ -81,7 +77,7 @@ impl TryFrom<u8> for Num {
     type Error = NumError;
 
     fn try_from(n: u8) -> Result<Self, Self::Error> {
-        Self::new(n).ok_or(NumError::Range(u32::from(n)))
+        Self::try_from(u16::from(n))
     }
 }
 
@@ -89,10 +85,7 @@ impl TryFrom<u16> for Num {
     type Error = NumError;
 
     fn try_from(n: u16) -> Result<Self, Self::Error> {
-        if n > u16::from(u8::MAX) {
-            return Err(NumError::Range(u32::from(n)));
-        }
-        Self::try_from(n as u8)
+        Self::new(n).ok_or(NumError::Range(u32::from(n)))
     }
 }
 
@@ -100,22 +93,16 @@ impl TryFrom<u32> for Num {
     type Error = NumError;
 
     fn try_from(n: u32) -> Result<Self, Self::Error> {
-        if n > u32::from(u8::MAX) {
-            return Err(NumError::Range(n));
+        match u16::try_from(n) {
+            Ok(n) => Self::try_from(n),
+            Err(_) => Err(NumError::Range(n)),
         }
-        Self::try_from(n as u8)
-    }
-}
-
-impl From<Num> for u8 {
-    fn from(n: Num) -> Self {
-        n.get()
     }
 }
 
 impl From<Num> for u16 {
     fn from(n: Num) -> Self {
-        u16::from(n.get())
+        n.get()
     }
 }
 
@@ -133,15 +120,15 @@ impl From<Num> for usize {
 
 impl Serialize for Num {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_u8(self.get())
+        serializer.serialize_u16(self.get())
     }
 }
 
 impl<'de> Deserialize<'de> for Num {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let n = u8::deserialize(deserializer)?;
+        let n = u16::deserialize(deserializer)?;
         Num::new(n).ok_or_else(|| {
-            serde::de::Error::custom(format!("port number {n} out of range 1..=128"))
+            serde::de::Error::custom(format!("port number {n} out of range 1..=65535"))
         })
     }
 }
@@ -149,7 +136,7 @@ impl<'de> Deserialize<'de> for Num {
 /// Error type for invalid port numbers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NumError {
-    /// The numeric value is outside the range 1..=128.
+    /// The numeric value is outside the range 1..=65535.
     Range(u32),
     /// The input string could not be parsed as a number.
     Parse(String),
@@ -158,7 +145,7 @@ pub enum NumError {
 impl fmt::Display for NumError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Range(n) => write!(f, "port number {n} out of range 1..=128"),
+            Self::Range(n) => write!(f, "port number {n} out of range 1..=65535"),
             Self::Parse(s) => write!(f, "invalid port number: {s:?}"),
         }
     }
@@ -172,7 +159,7 @@ mod tests {
 
     #[test]
     fn new_valid_range() {
-        for n in 1..=128u8 {
+        for n in 1..=65535u16 {
             let p = Num::new(n).unwrap();
             assert_eq!(p.get(), n);
         }
@@ -184,14 +171,6 @@ mod tests {
     }
 
     #[test]
-    fn new_above_max_is_none() {
-        for n in 129..=255u8 {
-            assert!(Num::new(n).is_none(), "expected None for {n}");
-        }
-    }
-
-    #[test]
-    #[ignore]
     fn a_port_number_is_any_of_1_to_65535() {
         assert_eq!(Num::try_from(129u16).map(u16::from), Ok(129));
         assert_eq!(Num::try_from(65535u16).map(u16::from), Ok(65535));
@@ -226,19 +205,9 @@ mod tests {
     }
 
     #[test]
-    fn try_from_u8_too_large() {
-        assert!(matches!(Num::try_from(200u8), Err(NumError::Range(200))));
-    }
-
-    #[test]
     fn try_from_u16_valid() {
         let p = Num::try_from(100u16).unwrap();
         assert_eq!(p.get(), 100);
-    }
-
-    #[test]
-    fn try_from_u16_too_large() {
-        assert!(Num::try_from(300u16).is_err());
     }
 
     #[test]
@@ -249,13 +218,13 @@ mod tests {
 
     #[test]
     fn try_from_u32_too_large() {
-        assert!(Num::try_from(1000u32).is_err());
+        assert!(Num::try_from(70000u32).is_err());
     }
 
     #[test]
     fn from_num_to_primitives() {
         let p = Num::new(42).unwrap();
-        assert_eq!(u8::from(p), 42);
+        assert_eq!(u16::from(p), 42);
         assert_eq!(u16::from(p), 42);
         assert_eq!(u32::from(p), 42);
         assert_eq!(usize::from(p), 42);
@@ -274,7 +243,7 @@ mod tests {
 
     #[test]
     fn from_str_too_large() {
-        assert!(matches!("200".parse::<Num>(), Err(NumError::Range(200))));
+        assert!(matches!("70000".parse::<Num>(), Err(NumError::Range(70000))));
     }
 
     #[test]
@@ -303,13 +272,13 @@ mod tests {
 
     #[test]
     fn serde_deserialize_too_large_fails() {
-        assert!(serde_json::from_str::<Num>("200").is_err());
+        assert!(serde_json::from_str::<Num>("70000").is_err());
     }
 
     #[test]
     fn error_display() {
         let e = NumError::Range(0);
-        assert_eq!(e.to_string(), "port number 0 out of range 1..=128");
+        assert_eq!(e.to_string(), "port number 0 out of range 1..=65535");
 
         let e = NumError::Parse("abc".into());
         assert_eq!(e.to_string(), "invalid port number: \"abc\"");

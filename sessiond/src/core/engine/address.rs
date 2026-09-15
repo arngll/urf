@@ -471,7 +471,7 @@ mod tests {
         station::Id::parse(s).unwrap()
     }
 
-    fn port(n: u8) -> port::Num {
+    fn port(n: u16) -> port::Num {
         port::Num::new(n).unwrap()
     }
 
@@ -1066,8 +1066,8 @@ mod tests {
                 timestamp: jiff::Timestamp::from_millisecond(1_800_000_000_500).unwrap(),
             }
         );
-        let sent = MonitoredFrame { transmitted: true, port: 300, ..heard };
-        assert_eq!(MonitorFrame::try_from(&sent).unwrap_err(), Error::Port(300));
+        let sent = MonitoredFrame { transmitted: true, port: 70000, ..heard };
+        assert_eq!(MonitorFrame::try_from(&sent).unwrap_err(), Error::Port(70000));
     }
 
     #[test]
@@ -1083,11 +1083,11 @@ mod tests {
             ports: vec![
                 wire(2, "70cm", Some(usession::Station { callsign: "N7LEM".into(), ssid: 2 })),
                 wire(1, "2m", None),
-                wire(400, "unnameable", None),
+                wire(70000, "unnameable", None),
                 wire(3, "bad", Some(usession::Station { callsign: "not a call".into(), ssid: 0 })),
             ],
         };
-        let described = |num: u8, name: &str, station: Option<&str>| transport::Port {
+        let described = |num: u16, name: &str, station: Option<&str>| transport::Port {
             num: port(num),
             name: name.into(),
             station: station.map(|s| station::Id::parse(s).unwrap()),

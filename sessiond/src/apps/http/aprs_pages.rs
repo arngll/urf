@@ -22,7 +22,7 @@ pub struct StationInfo {
     pub lon: Option<f64>,
     pub comment: String,
     pub packet_count: u32,
-    pub last_port: u8,
+    pub last_port: u16,
     pub last_heard: String,
     pub weather: Option<String>,
     pub path: Vec<String>,

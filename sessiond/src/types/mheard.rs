@@ -75,7 +75,7 @@ pub struct Heard {
     /// Source station identifier.
     pub id: station::Id,
     /// Port number the station was heard on.
-    pub port: u8,
+    pub port: u16,
     /// How the station was heard.
     pub mode: Mode,
     /// When the station was heard.
@@ -94,7 +94,7 @@ pub struct Entry {
     /// Source station identifier.
     pub id: station::Id,
     /// Port number the station was heard on.
-    pub port: u8,
+    pub port: u16,
     /// Number of frames received from this station.
     pub count: u32,
     /// When this station was last heard.

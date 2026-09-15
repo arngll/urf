@@ -475,10 +475,10 @@ fn parse_aprs_config(
     let ports = positional_values(doc, "ports")
         .map(|value| {
             let n = integer_of("ports", value)?;
-            u8::try_from(n)
+            u16::try_from(n)
                 .ok()
                 .and_then(port::Num::new)
-                .ok_or_else(|| invalid("ports", n, "expected a port number from 1 to 128"))
+                .ok_or_else(|| invalid("ports", n, "expected a port number from 1 to 65535"))
         })
         .collect::<Result<Vec<_>, _>>()?;
     let beacon = match kdl_children(doc, "beacon") {
@@ -874,10 +874,10 @@ fn parse_forward_via(doc: &KdlDocument) -> Result<ForwardVia, ConfigError> {
         None => crate::types::port::Num::new(1).expect("port 1 is a port"),
         Some(value) => {
             let n = integer_of("ax25 port", value)?;
-            u8::try_from(n)
+            u16::try_from(n)
                 .ok()
                 .and_then(crate::types::port::Num::new)
-                .ok_or_else(|| invalid("ax25 port", n, "expected a port number from 1 to 128"))?
+                .ok_or_else(|| invalid("ax25 port", n, "expected a port number from 1 to 65535"))?
         }
     };
     let via = match node.get("via") {
@@ -1565,7 +1565,7 @@ services {
         );
         assert_eq!(
             value_error("services { aprs { id \"N7LEM-9\"; ports 0 } }"),
-            "ports = \"0\": expected a port number from 1 to 128"
+            "ports = \"0\": expected a port number from 1 to 65535"
         );
         assert_eq!(
             value_error(
@@ -1762,7 +1762,6 @@ services {
     }
 
     #[test]
-    #[ignore]
     fn a_port_number_reaches_65535() {
         let cfg = accept(
             "station { callsign \"N7LEM\" }\nservices { aprs { id \"N7LEM-9\"; ports 200 65535 } }",
@@ -1788,8 +1787,8 @@ services {
             "streams = \"300\": expected an integer from 0 to 255"
         );
         assert_eq!(
-            value_error("services { mail { forward_remote { id \"VK2DOT\"\n ax25 port=200 } } }"),
-            "ax25 port = \"200\": expected a port number from 1 to 128"
+            value_error("services { mail { forward_remote { id \"VK2DOT\"\n ax25 port=70000 } } }"),
+            "ax25 port = \"70000\": expected a port number from 1 to 65535"
         );
     }
 
@@ -2198,7 +2197,7 @@ services {
         assert_eq!(remotes[1].via, ForwardVia::Netrom, "said nothing, so NET/ROM");
         assert_eq!(
             value_error("services { mail { forward_remote { id \"NOSUCH\"\n ax25 port=0 } } }"),
-            "ax25 port = \"0\": expected a port number from 1 to 128",
+            "ax25 port = \"0\": expected a port number from 1 to 65535",
             "port 0 is not a port, and is not quietly read as port 1"
         );
     }

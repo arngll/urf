@@ -56,14 +56,14 @@ pub struct AprsEntry {
     pub call: String,
     pub position: String,
     pub packet_count: u32,
-    pub last_port: u8,
+    pub last_port: u16,
     pub comment: String,
 }
 
 /// Entry for the monitor page.
 #[derive(Debug, Clone)]
 pub struct MonitorEntry {
-    pub port: u8,
+    pub port: u16,
     pub direction: &'static str,
     pub frame_type: String,
     pub detail: String,

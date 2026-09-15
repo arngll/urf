@@ -103,7 +103,7 @@ pub enum SessionEvent {
 /// this struct holds the connection details so the AGW server can route
 /// the session data to the client.
 pub struct IncomingConnect {
-    pub port: u8,
+    pub port: u16,
     pub local: station::Id,
     pub remote: station::Id,
     pub session_key: SessionKey,

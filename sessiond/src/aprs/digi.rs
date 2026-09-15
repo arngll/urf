@@ -25,7 +25,7 @@ pub struct DigiConfig {
     /// Flood-type aliases (e.g., "TRACE" in some configs) with max N.
     pub flood_aliases: Vec<AprsPathAlias>,
     /// Cross-port digipeating map: source port -> list of dst ports.
-    pub cross_port_map: HashMap<u8, Vec<u8>>,
+    pub cross_port_map: HashMap<u16, Vec<u16>>,
     /// Whether to enable cross-port digi.
     pub cross_port_enabled: bool,
 }
@@ -53,7 +53,7 @@ pub enum DigiResult {
         /// Modified via path (the full set of digipeater addresses).
         path: Vec<DigiHop>,
         /// Ports to transmit on.
-        ports: Vec<u8>,
+        ports: Vec<u16>,
     },
 }
 
@@ -76,7 +76,7 @@ impl DigiHop {
 /// `rx_port` is the port the packet arrived on.
 ///
 /// Returns `DigiResult::Digipeat` with modified path and target ports, or `Skip`.
-pub fn try_aprs_digi(config: &DigiConfig, path: &[DigiHop], rx_port: u8) -> DigiResult {
+pub fn try_aprs_digi(config: &DigiConfig, path: &[DigiHop], rx_port: u16) -> DigiResult {
     if path.is_empty() {
         return DigiResult::Skip;
     }
@@ -166,7 +166,7 @@ fn parse_n_n(hop: &str, alias: &str) -> Option<(u8, u8)> {
     Some((n, nn))
 }
 
-fn target_ports(config: &DigiConfig, rx_port: u8) -> Vec<u8> {
+fn target_ports(config: &DigiConfig, rx_port: u16) -> Vec<u16> {
     if config.cross_port_enabled
         && let Some(ports) = config.cross_port_map.get(&rx_port)
     {

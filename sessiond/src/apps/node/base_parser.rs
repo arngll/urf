@@ -227,7 +227,7 @@ fn handle_listen(state: &mut State, args: command::ListenArgs) -> String {
         command::ListenArgs::Off => state.apply_listen_mask(0),
         command::ListenArgs::Ports(ports) => {
             let mask = ports.iter().fold(0u16, |acc, p| {
-                let bit = u16::from(p.get());
+                let bit = p.get();
                 acc | (1 << (bit - 1))
             });
             state.apply_listen_mask(mask)

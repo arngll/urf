@@ -128,7 +128,7 @@ mod tests {
         station::Id::parse(s).unwrap()
     }
 
-    fn port(n: u8) -> port::Num {
+    fn port(n: u16) -> port::Num {
         port::Num::new(n).unwrap()
     }
 
@@ -187,7 +187,7 @@ mod tests {
         fn listen(&self, _: Arc<dyn crate::core::session::Router>) {}
     }
 
-    fn dest(station: &str, alias: Option<&str>, via: &str, q: u8, on: u8) -> routing::Destination {
+    fn dest(station: &str, alias: Option<&str>, via: &str, q: u8, on: u16) -> routing::Destination {
         routing::Destination {
             station: id(station),
             alias: alias.map(|a| Alias::parse(a).unwrap()),
