@@ -51,6 +51,9 @@ fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyho
         if svc.node.is_some() {
             foreign.push("node");
         }
+        if svc.aprs.is_some() {
+            foreign.push("aprs");
+        }
         if svc.chat.is_some() {
             foreign.push("chat");
         }
@@ -72,9 +75,6 @@ fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyho
     }
     if sc.isp.enabled {
         foreign.push("isp");
-    }
-    if sc.aprs.id.is_some() {
-        foreign.push("aprs");
     }
     if sc.upnp.enabled {
         foreign.push("upnp");

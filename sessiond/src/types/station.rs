@@ -22,8 +22,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::types::config::{
-    self, AprsStationConfig, ConfigBuildError, IspConfig, MailConfig, MqttConfig, SecurityConfig,
-    StationConfig, StorageConfig, TelemetryConfig, TlsConfig, TncEmuPortConfig, UpnpConfig,
+    self, ConfigBuildError, IspConfig, MailConfig, MqttConfig, SecurityConfig, StationConfig,
+    StorageConfig, TelemetryConfig, TlsConfig, TncEmuPortConfig, UpnpConfig,
 };
 
 // ── Error ───────────────────────────────────────────────────────────
@@ -534,9 +534,6 @@ pub struct Config {
     /// Storage paths.
     #[builder(default)]
     pub storage: StorageConfig,
-    /// APRS configuration.
-    #[builder(default)]
-    pub aprs: AprsStationConfig,
     /// Mail/BBS subsystem (`None` = BBS disabled).
     #[builder(default)]
     pub mail: Option<MailConfig>,
@@ -556,6 +553,11 @@ pub struct Config {
 }
 
 impl Config {
+    /// The APRS service, when the station runs one.
+    pub fn aprs(&self) -> Option<&config::AprsStationConfig> {
+        self.services.as_ref()?.aprs.as_ref()
+    }
+
     /// The node's NET/ROM alias: the first alias its node service is
     /// advertised under, when it has one.
     pub fn node_alias(&self) -> Option<&crate::types::netrom::Alias> {
@@ -587,7 +589,7 @@ mod config_tests {
         assert!(sc.telemetry.otlp_endpoint.is_none());
         assert!(sc.security.sysop_password.is_empty(), "default sysop_password should be empty");
         assert_eq!(sc.storage.sqlite_data_dir, "./data");
-        assert_eq!(sc.aprs.dest, "APBPQR");
+        assert!(sc.aprs().is_none());
         assert!(sc.mail.is_none());
     }
 

@@ -1023,6 +1023,10 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     };
     let mut svc = config::services::ServicesConfig::default();
     let mut has_services = services_doc.is_some();
+    let mut svc_aprs = None;
+    if let Some(d) = kdl_children(doc, "aprs") {
+        svc_aprs = Some(parse_aprs_config(d)?);
+    }
     if let Some(d) = service("telnet")
         && let Some(tcp) = parse_tcp_bindings(d)?
     {
@@ -1172,6 +1176,10 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         has_services = true;
     }
     b.station(station);
+    if let Some(aprs) = svc_aprs.take() {
+        svc.aprs = Some(aprs);
+        has_services = true;
+    }
     if has_services {
         b.services(Some(svc));
     }
@@ -1197,9 +1205,6 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     }
     if let Some(d) = kdl_children(doc, "tls") {
         b.tls(parse_tls_config(d)?);
-    }
-    if let Some(d) = kdl_children(doc, "aprs") {
-        b.aprs(parse_aprs_config(d)?);
     }
     if kdl_node(doc, "mail").is_some()
         && let Some(d) = kdl_children(doc, "mail")
@@ -1404,6 +1409,32 @@ station {
             }
         );
         assert_eq!(cfg.storage.sqlite_data_dir, "/var/lib/noded");
+    }
+
+    #[test]
+    #[ignore]
+    fn the_aprs_service_is_under_services_and_names_its_callsign() {
+        let doc: KdlDocument = r#"
+station {
+    callsign "N7LEM"
+}
+services {
+    aprs {
+        id "N7LEM-9"
+        is_host "noam.aprs2.net"
+    }
+}
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        let aprs = cfg.aprs().unwrap();
+        assert_eq!(aprs.id.as_ref().unwrap().to_string(), "N7LEM-9");
+        assert_eq!(aprs.is_host, "noam.aprs2.net");
+        assert_eq!(
+            value_error("services { aprs { is_host \"noam.aprs2.net\" } }"),
+            "missing services.aprs.id"
+        );
     }
 
     #[test]

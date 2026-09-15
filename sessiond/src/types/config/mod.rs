@@ -607,7 +607,7 @@ impl Default for StorageConfig {
 // ---------------------------------------------------------------------------
 
 /// APRS (Automatic Packet Reporting System) configuration.
-#[derive(Debug, Clone, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
 #[serde(default)]
 pub struct AprsStationConfig {

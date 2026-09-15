@@ -83,11 +83,13 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
             ));
         }
     }
-    if let Some(id) = &sc.aprs.id {
-        if sc.aprs.is_host.is_empty() {
+    if let Some(aprs) = sc.aprs()
+        && let Some(id) = &aprs.id
+    {
+        if aprs.is_host.is_empty() {
             out.push(format!("aprs: {id}"));
         } else {
-            out.push(format!("aprs: {id}, APRS-IS at {}:{}", sc.aprs.is_host, sc.aprs.is_port));
+            out.push(format!("aprs: {id}, APRS-IS at {}:{}", aprs.is_host, aprs.is_port));
         }
     }
     if sc.isp.enabled {

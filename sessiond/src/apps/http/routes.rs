@@ -511,7 +511,7 @@ async fn handle_aprs_track(
 async fn handle_aprs_icons(
     State(state): State<HttpState>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let path = state.station.config.aprs.icon_file.clone();
+    let path = state.station.config.aprs().and_then(|a| a.icon_file.clone());
 
     let Some(path) = path else {
         return Err(StatusCode::NOT_FOUND);

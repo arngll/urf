@@ -233,11 +233,14 @@ pub struct AbtpService {
 /// assert!(cfg.telnet.is_none());
 /// assert!(cfg.spawn.is_empty());
 /// ```
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ServicesConfig {
     /// The node's command interface, where it names addresses of its own.
     #[serde(default)]
     pub node: Option<NodeService>,
+    /// The APRS digipeater and IGate.
+    #[serde(default)]
+    pub aprs: Option<super::AprsStationConfig>,
     /// Telnet service.
     pub telnet: Option<TelnetConfig>,
     /// SSH service.
@@ -316,6 +319,7 @@ mod tests {
         let tcp = || TcpBinding { addr: "127.0.0.1:8010".parse().unwrap(), tls: None };
         let cfg = ServicesConfig {
             node: None,
+            aprs: None,
             telnet: Some(TelnetConfig { tcp: vec![tcp()] }),
             ssh: Some(SshConfig { tcp: vec![tcp()], host_key: None }),
             http: Some(HttpConfig { tcp: vec![tcp()], rhp_enabled: true }),
