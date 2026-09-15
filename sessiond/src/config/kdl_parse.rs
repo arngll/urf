@@ -1242,7 +1242,7 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         svc.finger = Some(config::FingerConfig { tcp });
         has_services = true;
     }
-    if let Some(d) = service("relay")
+    if let Some(d) = services_doc.and_then(|d| kdl_children(d, "relay"))
         && let Some(tcp) = parse_tcp_bindings(d)
     {
         let fallback_to_relay = kdl_bool(d, "fallback_to_relay").unwrap_or(false);
@@ -1527,10 +1527,13 @@ services {
         assert_eq!(relay.tcp[0].addr, "127.0.0.1:8772".parse().unwrap());
         assert!(relay.fallback_to_relay);
 
-        let cfg = parse("relay { port 8772 }").unwrap();
+        let cfg = parse("services { relay { port 8772 } }").unwrap();
         let relay = cfg.services.unwrap().relay.unwrap();
         assert_eq!(relay.tcp[0].addr, "0.0.0.0:8772".parse().unwrap());
         assert!(!relay.fallback_to_relay);
+
+        let err = parse("relay { port 8772 }").unwrap_err().to_string();
+        assert!(err.contains(r#"unknown key "relay""#), "{err}");
     }
 
     #[test]

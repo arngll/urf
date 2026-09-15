@@ -534,7 +534,6 @@ pub static STATION: Section = Section {
         ("engine", Type::Block(&ENGINE)),
         ("beacons", Type::Block(&BEACONS)),
         ("services", Type::Block(&SERVICES)),
-        ("relay", Type::Block(&RELAY)),
         ("telemetry", Type::Block(&TELEMETRY)),
         ("security", Type::Block(&SECURITY)),
         ("tls", Type::Block(&TLS_FILES)),

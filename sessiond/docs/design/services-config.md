@@ -86,7 +86,8 @@ services {
 
     // The FBB/Winlink relay port checks no password, as LinBPQ's
     // does; bind it to loopback and put a proxy in front when the
-    // network is not trusted.
+    // network is not trusted.  Only here: there is no top-level
+    // relay block.
     relay {
         tcp "localhost" 8772
         fallback_to_relay false
