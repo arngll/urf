@@ -689,6 +689,7 @@ impl Config {
         let node = parse_node(doc)?;
         let modems = parse_modems(doc)?;
         let ports = parse_ports(doc)?;
+        check_ports_on_modems(&modems, &ports)?;
         let netrom = parse_netrom(doc)?;
         let rose = parse_rose(doc)?;
         let bridge = parse_bridge(doc)?;
@@ -853,9 +854,66 @@ fn parse_modems(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, ModemConfig>,
                     value: address.to_owned(),
                     reason: e.to_string(),
                 })?;
+        if modems.contains_key(&name) {
+            return Err(ConfigError::InvalidValue {
+                node: "modem".into(),
+                field: "name",
+                value: name,
+                reason: "duplicate modem name".into(),
+            });
+        }
         modems.insert(name.clone(), ModemConfig { name, address });
     }
+    if modems.is_empty() {
+        return Err(ConfigError::MissingNode("modem"));
+    }
     Ok(modems)
+}
+
+/// Every port is on a channel of a modem in the table, every modem
+/// has a port on it, and no channel has two ports.
+fn check_ports_on_modems(
+    modems: &BTreeMap<String, ModemConfig>,
+    ports: &BTreeMap<String, PortConfig>,
+) -> Result<(), ConfigError> {
+    let mut on_channel: BTreeMap<(&str, &str), &str> = BTreeMap::new();
+    for port in ports.values() {
+        if !modems.contains_key(&port.modem) {
+            return Err(ConfigError::InvalidValue {
+                node: format!("port \"{}\"", port.name),
+                field: "modem",
+                value: port.modem.clone(),
+                reason: format!(
+                    "no such modem; the modems are {}",
+                    modems
+                        .keys()
+                        .map(|name| format!("\"{name}\""))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            });
+        }
+        if let Some(other) = on_channel.insert((&port.modem, &port.channel), &port.name) {
+            return Err(ConfigError::InvalidValue {
+                node: format!("port \"{}\"", port.name),
+                field: "channel",
+                value: port.channel.clone(),
+                reason: format!("already port \"{other}\" on modem \"{}\"", port.modem),
+            });
+        }
+    }
+    if let Some(unused) = modems
+        .keys()
+        .find(|name| !ports.values().any(|p| &p.modem == *name))
+    {
+        return Err(ConfigError::InvalidValue {
+            node: "modem".into(),
+            field: "name",
+            value: unused.clone(),
+            reason: "no port is on it".into(),
+        });
+    }
+    Ok(())
 }
 
 fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, PortConfig>, ConfigError> {
@@ -1804,7 +1862,6 @@ port "vhf" {
 "#;
 
     #[test]
-    #[ignore]
     fn a_port_is_on_a_channel_of_a_named_modem() {
         let cfg = Config::parse(&on_modems(&format!(
             "{VHF_ON_TW}
@@ -1837,7 +1894,6 @@ port \"axip\" {{
     }
 
     #[test]
-    #[ignore]
     fn a_config_without_a_modem_is_refused() {
         let err = Config::parse(
             r#"
@@ -1859,7 +1915,6 @@ port "vhf" {
     }
 
     #[test]
-    #[ignore]
     fn a_port_names_its_modem() {
         let err = Config::parse(&on_modems(
             r#"
@@ -1879,7 +1934,6 @@ port "vhf" {
     }
 
     #[test]
-    #[ignore]
     fn a_port_on_a_modem_that_is_not_configured_is_refused() {
         let err = Config::parse(&on_modems(
             r#"
@@ -1907,7 +1961,6 @@ port "axip" {
     }
 
     #[test]
-    #[ignore]
     fn a_modem_no_port_uses_is_refused() {
         let err = Config::parse(&on_modems(VHF_ON_TW)).unwrap_err();
         assert_eq!(
@@ -1917,7 +1970,6 @@ port "axip" {
     }
 
     #[test]
-    #[ignore]
     fn a_modem_named_twice_is_refused() {
         let err = Config::parse(&format!(
             r#"
@@ -1942,7 +1994,6 @@ modem "tw" {{
     }
 
     #[test]
-    #[ignore]
     fn a_modem_address_is_a_uri() {
         let err = Config::parse(&format!(
             r#"
@@ -1964,7 +2015,6 @@ modem "tw" {{
     }
 
     #[test]
-    #[ignore]
     fn one_port_per_channel_of_a_modem() {
         let err = Config::parse(&on_modems(&format!(
             "{VHF_ON_TW}
@@ -3087,13 +3137,12 @@ node {
     callsign "VK3XX"
     hamaddr "VK3XX"
 }
+modem "tw" {
+    address "http://127.0.0.1:50051"
+}
 "#;
         let err = Config::parse(input).unwrap_err();
-        let msg = err.to_string();
-        assert!(
-            msg.contains("port"),
-            "error should mention missing port: {msg}"
-        );
+        assert_eq!(err.to_string(), "missing required node: port");
     }
 
     #[test]
