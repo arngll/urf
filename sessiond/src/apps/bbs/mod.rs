@@ -952,6 +952,33 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore]
+    async fn a_password_is_the_rest_of_the_line_as_typed() {
+        let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
+        let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
+        let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
+        let bbs = Bbs::new(
+            "N7LEM",
+            messages.clone(),
+            profiles.clone(),
+            wp.clone(),
+            controller::tests_support::forward_for(&messages, &profiles, &wp),
+            make_bbs_config(),
+        );
+        let mut ui = TextUi::new(bbs);
+
+        let resp = ui.process_line("PASSWORD The quick fox, 2 hops!").await;
+        assert_eq!(resp[0], Response::Output("Password updated.\n".into()));
+        let verify = |plain: &str| crate::apps::auth::verify_password(&profiles, "N7LEM", plain);
+        assert_eq!(verify("The quick fox, 2 hops!").unwrap(), true);
+        assert_eq!(verify("The").unwrap(), false);
+        assert_eq!(verify("the quick fox, 2 hops!").unwrap(), false);
+
+        let resp = ui.process_line("PASSWORD").await;
+        assert_eq!(resp[0], Response::Output("Usage: PA[SSWORD] <new password>\n".into()));
+    }
+
+    #[tokio::test]
     async fn profile_view() {
         let mut ui = make_text_ui();
         let resp = ui.process_line("PR").await;
