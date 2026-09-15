@@ -363,9 +363,9 @@ them:
   router declines the circuit rather than run a session under a name
   that is not theirs.
 * **A link this node places may name a station ID of its own.**
-  `identity.ax25_id` is the source callsign of an AX.25 link the
+  `station.ax25_callsign` is the source callsign of an AX.25 link the
   `CONNECT` command places, the node's own when unset, and it is the
-  sibling of `identity.netrom_id`, which is the callsign NET/ROM
+  sibling of `station.netrom_callsign`, which is the callsign NET/ROM
   circuits are addressed to.  The far end decides what an arriving
   link is for by the callsign that sent it: LinBPQ takes a link from a
   station it knows as a node, from a NODES broadcast, to be an

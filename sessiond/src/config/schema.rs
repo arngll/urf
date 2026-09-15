@@ -45,7 +45,7 @@ pub enum Type {
     /// The same, repeating: `tcp "127.0.0.1" 9000 { tls { … } }`
     /// `tcp "::1" 9000`.
     ValuesOrBlocks(&'static Section),
-    /// A block, which may appear once: `identity { … }`.
+    /// A block, which may appear once: `station { … }`.
     Block(&'static Section),
     /// A block that may repeat: `spawn "A" { … }` `spawn "B" { … }`.
     Blocks(&'static Section),
@@ -161,29 +161,21 @@ static FTP: Section = Section {
     ],
 };
 
-static IDENTITY: Section = Section {
-    name: "identity",
+/// The station: its callsigns, texts, locator and storage.
+static STATION_STANZA: Section = Section {
+    name: "station",
     keys: &[
-        key("node_id", Type::Value),
-        key("netrom_id", Type::Value),
-        key("ax25_id", Type::Value),
+        key("callsign", Type::Value),
+        key("netrom_callsign", Type::Value),
+        key("ax25_callsign", Type::Value),
+        key("ctext", Type::Value),
+        key("info", Type::Value),
+        key("locator", Type::Value),
+        key("storage", Type::Value),
     ],
 };
 
 static ENGINE: Section = Section { name: "engine", keys: &[key("address", Type::Value)] };
-
-static BEACONS: Section = Section {
-    name: "beacons",
-    keys: &[
-        key("id_interval", Type::ValueOrBlock(&DURATION)),
-        key("bt_interval", Type::ValueOrBlock(&DURATION)),
-        key("id_msg", Type::Value),
-        key("ctext", Type::Value),
-        key("info_msg", Type::Value),
-        key("btext", Type::Value),
-        key("hf_ctext", Type::Value),
-    ],
-};
 
 static TELEMETRY: Section = Section {
     name: "telemetry",
@@ -205,20 +197,6 @@ static TLS_FILES: Section = Section {
         key("cert_path", Type::Value),
         key("key_path", Type::Value),
         key("auto_cert", Type::Value),
-    ],
-};
-
-static STORAGE: Section = Section { name: "storage", keys: &[key("sqlite_data_dir", Type::Value)] };
-
-static LOCATION: Section = Section {
-    name: "location",
-    keys: &[
-        key("locator", Type::Value),
-        key("map_comment", Type::Value),
-        key("node_map_server", Type::Value),
-        key("chat_map_server", Type::Value),
-        key("enable_m0lte_map", Type::Value),
-        key("enable_oarc_api", Type::Value),
     ],
 };
 
@@ -537,17 +515,14 @@ static SERVICES: Section = Section {
 pub static STATION: Section = Section {
     name: "the top level",
     keys: &[
-        key("identity", Type::Block(&IDENTITY)),
+        key("station", Type::Block(&STATION_STANZA)),
         key("engine", Type::Block(&ENGINE)),
-        key("beacons", Type::Block(&BEACONS)),
         key("services", Type::Block(&SERVICES)),
         key("telemetry", Type::Block(&TELEMETRY)),
         key("security", Type::Block(&SECURITY)),
         key("tls", Type::Block(&TLS_FILES)),
-        key("storage", Type::Block(&STORAGE)),
         key("aprs", Type::Block(&APRS)),
         key("mail", Type::Block(&MAIL)),
-        key("location", Type::Block(&LOCATION)),
         key("upnp", Type::Block(&UPNP)),
         key("mqtt", Type::Block(&MQTT)),
         key("isp", Type::Block(&ISP)),
@@ -913,10 +888,10 @@ mod tests {
 
     #[test]
     fn a_key_set_twice_in_a_section_is_reported() {
-        let err = report("identity { node_id \"A\"\n node_id \"B\" }").expect("duplicate");
+        let err = report("station { callsign \"A\"\n callsign \"B\" }").expect("duplicate");
         assert_eq!(
             err.lines().last().unwrap().trim(),
-            "line 2: \"node_id\" is already set in identity"
+            "line 2: \"callsign\" is already set in station"
         );
         let err = report("mail { maint_interval \"1h\"\n maint_interval { secs 10 } }")
             .expect("duplicate");
@@ -966,19 +941,19 @@ mail {
             "line 1: unknown property \"qualiti\" on \"netrom\" in services > mail > address \
              (did you mean \"quality\"?)"
         );
-        let err = report("identity { node_id \"A\" alias=\"x\" }").expect("bad property");
+        let err = report("station { callsign \"A\" alias=\"x\" }").expect("bad property");
         assert_eq!(
             err.lines().last().unwrap().trim(),
-            "line 1: \"node_id\" in identity takes no properties, got \"alias\""
+            "line 1: \"callsign\" in station takes no properties, got \"alias\""
         );
     }
 
     #[test]
     fn the_number_of_values_is_audited() {
-        let err = report("identity { node_id \"A\" \"B\" }").expect("extra value");
+        let err = report("station { callsign \"A\" \"B\" }").expect("extra value");
         assert_eq!(
             err.lines().last().unwrap().trim(),
-            "line 1: \"node_id\" in identity takes 1 value, got 2"
+            "line 1: \"callsign\" in station takes 1 value, got 2"
         );
         let err = report("services { telnet { tcp \"127.0.0.1\" } }").expect("short binding");
         assert_eq!(
@@ -1017,7 +992,7 @@ mail {
         assert_eq!(
             report(
                 r#"
-identity { node_id "N7LEM" }
+station { callsign "N7LEM" }
 mail {
     maint_interval "1h"
     sysop_calls { - "N7LEM" }
@@ -1058,17 +1033,18 @@ services {
             ("security { srp_enable_internode #true }", "srp_enable_internode"),
             ("aprs { gps_source { Gpsd { host \"h\" } } }", "gps_source"),
             ("aprs { save_msgs #true }", "save_msgs"),
-            ("beacons { full_ctext #true }", "full_ctext"),
         ] {
             let err = report(kdl).unwrap_or_else(|| panic!("{key} is still accepted"));
             assert!(err.contains(&format!("unknown key \"{key}\"")), "{key}: {err}");
         }
-        assert_eq!(report("identity { netrom_id \"N7LEM-2\" }\naprs { icon_file \"x\" }"), None);
+        assert_eq!(
+            report("station { netrom_callsign \"N7LEM-2\" }\naprs { icon_file \"x\" }"),
+            None
+        );
         assert_eq!(report("upnp { enabled #true }"), None);
     }
 
     #[test]
-    #[ignore]
     fn the_sections_the_station_stanza_replaced_are_not_accepted() {
         for (kdl, key) in [
             ("identity { node_id \"N7LEM\" }", "identity"),
@@ -1091,13 +1067,13 @@ services {
     fn config_the_binary_sets_itself_is_not_accepted() {
         for (kdl, key) in [
             ("services { spawn \"X\" { command \"/bin/x\"; timeout 5 } }", "timeout"),
-            ("storage { config_file_path \"/etc/noded.kdl\" }", "config_file_path"),
-            ("storage { data_dir \"/var/lib/noded\" }", "data_dir"),
+            ("station { config_file_path \"/etc/noded.kdl\" }", "config_file_path"),
+            ("station { data_dir \"/var/lib/noded\" }", "data_dir"),
         ] {
             let err = report(kdl).unwrap_or_else(|| panic!("{key} is still accepted"));
             assert!(err.contains(&format!("unknown key \"{key}\"")), "{key}: {err}");
         }
-        assert_eq!(report("storage { sqlite_data_dir \"/var/lib/noded/db\" }"), None);
+        assert_eq!(report("station { storage \"/var/lib/noded/db\" }"), None);
     }
 
     #[test]
@@ -1123,25 +1099,25 @@ services {
     #[test]
     fn report_names_the_line() {
         let err = report(
-            r#"identity {
-    node_id "N7LEM"
-    node_idd "N7LEM"
+            r#"station {
+    callsign "N7LEM"
+    callsig "N7LEM"
 }
 "#,
         )
         .expect("unknown key");
         assert_eq!(
             err,
-            "configuration does not match the schema:\n  line 3: unknown key \"node_idd\" \
-             in identity (did you mean \"node_id\"?)"
+            "configuration does not match the schema:\n  line 3: unknown key \"callsig\" \
+             in station (did you mean \"callsign\"?)"
         );
     }
 
     #[test]
     fn every_problem_is_reported_together() {
         let err = report(
-            r#"identity {
-    node_idd "N7LEM"
+            r#"station {
+    callsig "N7LEM"
 }
 telemetryy {
     log_filter "debug"
@@ -1151,8 +1127,8 @@ telemetryy {
         .expect("unknown keys");
         assert_eq!(
             err,
-            "configuration does not match the schema:\n  line 2: unknown key \"node_idd\" \
-             in identity (did you mean \"node_id\"?)\n  line 4: unknown key \"telemetryy\" \
+            "configuration does not match the schema:\n  line 2: unknown key \"callsig\" \
+             in station (did you mean \"callsign\"?)\n  line 4: unknown key \"telemetryy\" \
              at the top level (did you mean \"telemetry\"?)"
         );
     }
@@ -1168,30 +1144,30 @@ telemetryy {
 
     #[test]
     fn a_value_key_may_not_carry_a_block() {
-        let err = report("identity { node_id \"N7LEM\" { surprise 1 } }").expect("block");
-        assert!(err.contains(r#""node_id" in identity takes a value, not a block"#), "got: {err}");
+        let err = report("station { callsign \"N7LEM\" { surprise 1 } }").expect("block");
+        assert!(err.contains(r#""callsign" in station takes a value, not a block"#), "got: {err}");
     }
 
     #[test]
     fn a_block_key_must_carry_a_block() {
-        let err = report("identity\n").expect("missing block");
-        assert!(err.contains(r#""identity" at the top level takes a block"#), "got: {err}");
+        let err = report("station\n").expect("missing block");
+        assert!(err.contains(r#""station" at the top level takes a block"#), "got: {err}");
     }
 
     #[test]
     fn a_section_may_not_be_configured_twice() {
         let err = report(
-            r#"identity {
-    node_id "N7LEM"
+            r#"station {
+    callsign "N7LEM"
 }
-identity {
-    netrom_id "N7LEM-2"
+station {
+    netrom_callsign "N7LEM-2"
 }
 "#,
         )
         .expect("duplicate");
         assert!(
-            err.contains(r#"line 4: "identity" is already configured at the top level"#),
+            err.contains(r#"line 4: "station" is already configured at the top level"#),
             "got: {err}"
         );
         assert!(!err.contains("netrom_id"), "the inner key is not blamed: {err}");
@@ -1286,8 +1262,8 @@ chat {
 
     #[test]
     fn a_quoted_key_reads_as_its_bare_spelling() {
-        let err = report("\"identity\" { node_idd \"N7LEM\" }").expect("unknown inner key");
-        assert!(err.contains(r#"unknown key "node_idd" in identity"#), "got: {err}");
-        assert!(!err.contains(r#""\"identity\"""#), "no doubled quotes: {err}");
+        let err = report("\"station\" { callsig \"N7LEM\" }").expect("unknown inner key");
+        assert!(err.contains(r#"unknown key "callsig" in station"#), "got: {err}");
+        assert!(!err.contains(r#""\"station\"""#), "no doubled quotes: {err}");
     }
 }

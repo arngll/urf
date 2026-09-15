@@ -170,14 +170,12 @@ fn noded_config_for(
 ) -> String {
     format!(
         r#"
-identity {{
-    node_id "{callsign}"
+station {{
+    callsign "{callsign}"
+    storage "{}"
 }}
 engine {{
     address "http://127.0.0.1:{engine_port}"
-}}
-storage {{
-    sqlite_data_dir "{}"
 }}
 services {{
     telnet {{

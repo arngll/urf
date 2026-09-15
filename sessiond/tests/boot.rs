@@ -131,8 +131,8 @@ fn daemon_boots_and_shuts_down_cleanly() {
     let config = write_config(
         dir.path(),
         r#"
-identity {
-    node_id "N7LEM"
+station {
+    callsign "N7LEM"
 }
 "#,
     );
@@ -163,8 +163,8 @@ fn daemon_attaches_to_an_engine_that_is_not_answering() {
         dir.path(),
         &format!(
             r#"
-identity {{
-    node_id "N7LEM"
+station {{
+    callsign "N7LEM"
 }}
 engine {{
     address "http://127.0.0.1:{engine_port}"
@@ -199,8 +199,8 @@ fn daemon_rejects_application_config() {
     let config = write_config(
         dir.path(),
         r#"
-identity {
-    node_id "N7LEM"
+station {
+    callsign "N7LEM"
 }
 services {
     telnet {
@@ -228,8 +228,8 @@ fn daemon_rejects_spawn_config() {
     let config = write_config(
         dir.path(),
         r#"
-identity {
-    node_id "N7LEM"
+station {
+    callsign "N7LEM"
 }
 services {
     spawn "ECHO" {
@@ -255,8 +255,8 @@ fn check_says_what_the_daemon_would_run_and_exits() {
     let config = write_config(
         dir.path(),
         r#"
-identity {
-    node_id "N7LEM"
+station {
+    callsign "N7LEM"
 }
 tnc_emu_port {
     mode "TNC2"
@@ -269,24 +269,24 @@ tnc_emu_port {
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "identity: N7LEM\nengine: not attached\ntnc_emu: TNC2 on /tmp/unused-tnc (streams 1)\n"
+        "station: N7LEM\nengine: not attached\ntnc_emu: TNC2 on /tmp/unused-tnc (streams 1)\n"
     );
 }
 
 #[test]
 fn check_reports_a_bad_config_and_fails() {
     let dir = tempfile::tempdir().unwrap();
-    let config = write_config(dir.path(), "identity {\n    node_idd \"N7LEM\"\n}\n");
+    let config = write_config(dir.path(), "station {\n    callsig \"N7LEM\"\n}\n");
 
     let output = spawn_usrv_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains(r#"unknown key "node_idd" in identity (did you mean "node_id"?)"#),
+        stderr.contains(r#"unknown key "callsig" in station (did you mean "callsign"?)"#),
         "{stderr}"
     );
 
-    let config = write_config(dir.path(), "identity {\n    node_id \"N7LEM\"\n}\nmail { }\n");
+    let config = write_config(dir.path(), "station {\n    callsign \"N7LEM\"\n}\nmail { }\n");
     let output = spawn_usrv_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -304,6 +304,6 @@ fn the_reference_config_passes_check() {
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "identity: N7LEM\nengine: http://127.0.0.1:9100\ntnc_emu: TNC2 on /dev/tnc0 (streams 4)\n"
+        "station: N7LEM\nengine: http://127.0.0.1:9100\ntnc_emu: TNC2 on /dev/tnc0 (streams 4)\n"
     );
 }

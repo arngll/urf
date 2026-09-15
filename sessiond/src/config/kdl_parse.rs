@@ -447,32 +447,20 @@ fn parse_tcp_bindings(
 // Per-struct parsers
 // ---------------------------------------------------------------------------
 
-fn parse_station_sections(doc: &KdlDocument) -> Result<config::StationConfig, ConfigError> {
+fn parse_station_stanza(doc: &KdlDocument) -> Result<config::StationConfig, ConfigError> {
     let mut b = config::StationConfigBuilder::default();
-    if let Some(d) = kdl_children(doc, "identity") {
-        if let Some(id) = kdl_station_id(d, "node_id")? {
-            b.callsign(Some(id));
-        }
-        if let Some(id) = kdl_station_id(d, "netrom_id")? {
-            b.netrom_callsign(Some(id));
-        }
-        if let Some(id) = kdl_station_id(d, "ax25_id")? {
-            b.ax25_callsign(Some(id));
-        }
+    if let Some(id) = kdl_station_id(doc, "callsign")? {
+        b.callsign(Some(id));
     }
-    if let Some(d) = kdl_children(doc, "beacons") {
-        if let Some(text) = kdl_str(d, "ctext")? {
-            b.ctext(text);
-        }
-        if let Some(text) = kdl_str(d, "info_msg")? {
-            b.info(text);
-        }
+    if let Some(id) = kdl_station_id(doc, "netrom_callsign")? {
+        b.netrom_callsign(Some(id));
     }
-    if let Some(d) = kdl_children(doc, "location")
-        && let Some(text) = kdl_str(d, "locator")?
-    {
-        b.locator(text);
+    if let Some(id) = kdl_station_id(doc, "ax25_callsign")? {
+        b.ax25_callsign(Some(id));
     }
+    bset_str!(doc, b, ctext);
+    bset_str!(doc, b, info);
+    bset_str!(doc, b, locator);
     Ok(b.build()?)
 }
 
@@ -510,12 +498,6 @@ fn parse_tls_config(doc: &KdlDocument) -> Result<config::TlsConfig, ConfigError>
     bset_opt_str!(doc, b, cert_path);
     bset_opt_str!(doc, b, key_path);
     bset_bool!(doc, b, auto_cert);
-    Ok(b.build()?)
-}
-
-fn parse_storage_config(doc: &KdlDocument) -> Result<config::StorageConfig, ConfigError> {
-    let mut b = config::StorageConfigBuilder::default();
-    bset_str!(doc, b, sqlite_data_dir);
     Ok(b.build()?)
 }
 
@@ -1018,7 +1000,16 @@ fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
 pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, ConfigError> {
     let mut b = station::ConfigBuilder::default();
 
-    let station = parse_station_sections(doc)?;
+    let station_doc = kdl_children(doc, "station");
+    let station = match station_doc {
+        Some(d) => parse_station_stanza(d)?,
+        None => config::StationConfig::default(),
+    };
+    if let Some(dir) = station_doc.map(|d| kdl_str(d, "storage")).transpose()?.flatten() {
+        let mut storage = config::StorageConfigBuilder::default();
+        storage.sqlite_data_dir(dir);
+        b.storage(storage.build()?);
+    }
     // Per-service blocks → build a ServicesConfig.
     // Service blocks can appear at the top level (legacy) or inside a
     // `services { ... }` wrapper (target format from the design doc).
@@ -1207,9 +1198,6 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     if let Some(d) = kdl_children(doc, "tls") {
         b.tls(parse_tls_config(d)?);
     }
-    if let Some(d) = kdl_children(doc, "storage") {
-        b.storage(parse_storage_config(d)?);
-    }
     if let Some(d) = kdl_children(doc, "aprs") {
         b.aprs(parse_aprs_config(d)?);
     }
@@ -1254,17 +1242,19 @@ mod tests {
     }
 
     #[test]
-    fn the_identity_section_takes_a_source_for_links_this_node_places() {
+    fn the_station_stanza_takes_a_source_for_links_this_node_places() {
         let doc: KdlDocument =
-            "identity {\n    node_id \"N7LEM\"\n    ax25_id \"N7LEM-5\"\n}\n".parse().unwrap();
+            "station {\n    callsign \"N7LEM\"\n    ax25_callsign \"N7LEM-5\"\n}\n"
+                .parse()
+                .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
         assert_eq!(cfg.station.callsign, Some(station::Id::parse("N7LEM").unwrap()));
         assert_eq!(cfg.station.ax25_callsign, Some(station::Id::parse("N7LEM-5").unwrap()));
     }
 
     #[test]
-    fn an_identity_with_no_link_source_leaves_it_unset() {
-        let doc: KdlDocument = "identity {\n    node_id \"N7LEM\"\n}\n".parse().unwrap();
+    fn a_station_with_no_link_source_leaves_it_unset() {
+        let doc: KdlDocument = "station {\n    callsign \"N7LEM\"\n}\n".parse().unwrap();
         let cfg = parse_station_config(&doc).unwrap();
         assert_eq!(cfg.station.ax25_callsign, None);
     }
@@ -1296,7 +1286,7 @@ mod tests {
     /// working station rather than an error.
     #[test]
     fn a_config_with_no_engine_section_is_unattached() {
-        let doc: KdlDocument = "identity {\n    node_id \"N7LEM\"\n}\n".parse().unwrap();
+        let doc: KdlDocument = "station {\n    callsign \"N7LEM\"\n}\n".parse().unwrap();
         assert_eq!(parse_station_config(&doc).unwrap().engine, None);
     }
 
@@ -1372,11 +1362,11 @@ services {
     }
 
     #[test]
-    fn parse_identity_section() {
+    fn parse_station_stanza() {
         let doc: KdlDocument = r#"
-identity {
-    node_id "VK2DOT"
-    netrom_id "VK2DOT-3"
+station {
+    callsign "VK2DOT"
+    netrom_callsign "VK2DOT-3"
 }
 "#
         .parse()
@@ -1387,7 +1377,6 @@ identity {
     }
 
     #[test]
-    #[ignore]
     fn a_station_stanza_names_the_station() {
         let doc: KdlDocument = r#"
 station {
@@ -1420,8 +1409,8 @@ station {
     #[test]
     fn the_node_service_answers_where_its_address_block_says() {
         let doc: KdlDocument = r#"
-identity {
-    node_id "N7LEM"
+station {
+    callsign "N7LEM"
 }
 services {
     node {
@@ -1454,9 +1443,9 @@ services {
     fn a_quoted_node_name_is_the_same_key_as_its_bare_spelling() {
         let cfg = parse(
             r#"
-"identity" {
-    "node_id" "N7LEM"
-    "netrom_id" "N7LEM-3"
+"station" {
+    "callsign" "N7LEM"
+    "netrom_callsign" "N7LEM-3"
 }
 "mail" {
     "sysop_calls" {
@@ -1489,7 +1478,7 @@ services {
 
     #[test]
     fn a_value_of_the_wrong_type_is_an_error_not_a_default() {
-        assert_eq!(value_error("identity { node_id 5 }"), "node_id = \"5\": expected a string");
+        assert_eq!(value_error("station { callsign 5 }"), "callsign = \"5\": expected a string");
         assert_eq!(
             value_error("mail { wp_enabled \"yes\" }"),
             "wp_enabled = \"yes\": expected #true or #false"
@@ -1524,8 +1513,8 @@ services {
     #[test]
     fn a_value_that_does_not_parse_is_an_error() {
         assert_eq!(
-            value_error("identity { node_id \"not a call\" }"),
-            "node_id = \"not a call\": not a callsign: callsign base too long (max 6 characters): \
+            value_error("station { callsign \"not a call\" }"),
+            "callsign = \"not a call\": not a callsign: callsign base too long (max 6 characters): \
              not a call"
         );
         assert_eq!(
@@ -1748,8 +1737,10 @@ mail {
     #[test]
     fn parse_comprehensive_config() {
         let doc: KdlDocument = r#"
-identity {
-    node_id "N7LEM"
+station {
+    callsign "N7LEM"
+    ctext "Welcome to N7LEM!\r\n"
+    storage "./data/db"
 }
 ax25 {
     max_links 32
@@ -1772,10 +1763,6 @@ telnet {
 http {
     port 9080
 }
-beacons {
-    ctext "Welcome to N7LEM!\r\n"
-    id_msg "N7LEM NET/ROM node"
-}
 chat {
     enabled #true
     welcome "Welcome to chat!"
@@ -1787,9 +1774,6 @@ telemetry {
 }
 security {
     sysop_password "s3cret"
-}
-storage {
-    sqlite_data_dir "./data/db"
 }
 mail {
     personal_lifetime_days 60
@@ -2241,16 +2225,16 @@ services {
     #[test]
     fn a_misspelled_key_is_rejected_with_its_line_and_a_suggestion() {
         let err = parse(
-            r#"identity {
-    node_idd "N7LEM"
+            r#"station {
+    callsig "N7LEM"
 }
 "#,
         )
         .expect_err("misspelled key");
         assert_eq!(
             err.to_string(),
-            "configuration does not match the schema:\n  line 2: unknown key \"node_idd\" \
-             in identity (did you mean \"node_id\"?)"
+            "configuration does not match the schema:\n  line 2: unknown key \"callsig\" \
+             in station (did you mean \"callsign\"?)"
         );
     }
 }

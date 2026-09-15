@@ -133,8 +133,10 @@ mod tests {
     #[test]
     fn parse_hierarchical_kdl_station_config() {
         let kdl = r#"
-identity {
-    node_id "N7LEM"
+station {
+    callsign "N7LEM"
+    ctext "Welcome to N7LEM!\r\n"
+    storage "./data/db"
 }
 
 telnet {
@@ -143,11 +145,6 @@ telnet {
 
 http {
     port 9080
-}
-
-beacons {
-    ctext "Welcome to N7LEM!\r\n"
-    id_msg "N7LEM NET/ROM node"
 }
 
 chat {
@@ -161,10 +158,6 @@ telemetry {
 
 security {
     sysop_password "s3cret"
-}
-
-storage {
-    sqlite_data_dir "./data/db"
 }
 
 mail {
@@ -217,8 +210,9 @@ mail {
     #[test]
     fn parse_explicit_tcp_bindings() {
         let kdl = r#"
-identity {
-    node_id "N0CALL-1"
+station {
+    callsign "N0CALL-1"
+    storage ":memory:"
 }
 services {
     telnet {
@@ -227,9 +221,6 @@ services {
     http {
         tcp "127.0.0.1" 18080
     }
-}
-storage {
-    sqlite_data_dir ":memory:"
 }
 security {
     sysop_password "testpass123"

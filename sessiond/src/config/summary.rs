@@ -9,7 +9,7 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
     let mut out = Vec::new();
     let node =
         sc.station.callsign.as_ref().map_or_else(|| "not set".to_string(), |id| id.to_string());
-    out.push(format!("identity: {node}"));
+    out.push(format!("station: {node}"));
     out.push(match &sc.engine {
         Some(engine) => format!("engine: {}", engine.address),
         None => "engine: not attached".to_string(),
@@ -176,8 +176,8 @@ mod tests {
     fn the_summary_names_everything_that_would_run() {
         let got = lines(
             r#"
-identity {
-    node_id "N7LEM"
+station {
+    callsign "N7LEM"
 }
 engine {
     address "http://127.0.0.1:9100"
@@ -241,7 +241,7 @@ upnp {
         assert_eq!(
             got,
             [
-                "identity: N7LEM",
+                "station: N7LEM",
                 "engine: http://127.0.0.1:9100",
                 "tls: self-signed certificate",
                 "node: answers at LEM (quality 200)",
@@ -270,7 +270,7 @@ upnp {
     fn a_daemon_config_summarises_its_own_sections() {
         let got = lines(
             r#"
-identity { node_id "N7LEM" }
+station { callsign "N7LEM" }
 tnc_emu_port {
     mode "DED"
     pty_path "/dev/ptmx"
@@ -280,7 +280,7 @@ tnc_emu_port {
         );
         assert_eq!(
             got,
-            ["identity: N7LEM", "engine: not attached", "tnc_emu: DED on /dev/ptmx (streams 4)"]
+            ["station: N7LEM", "engine: not attached", "tnc_emu: DED on /dev/ptmx (streams 4)"]
         );
     }
 }

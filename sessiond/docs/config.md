@@ -13,8 +13,8 @@ exceptions are `isp` and `upnp`, which also need `enabled #true`.
 ## A daemon's config
 
 ```kdl usrv
-identity {
-    node_id "N7LEM"
+station {
+    callsign "N7LEM"
 }
 engine {
     address "http://127.0.0.1:9100"
@@ -33,8 +33,8 @@ tnc_emu_port {
 ## A node's config
 
 ```kdl noded
-identity {
-    node_id "N7LEM"
+station {
+    callsign "N7LEM"
 }
 engine {
     address "http://127.0.0.1:9100"
@@ -118,22 +118,22 @@ of three ways:
 mail {
     maint_interval "24h"
 }
-beacons {
-    id_interval 600
-    bt_interval { secs 1800; nanos 0 }
-}
 ```
 
 A section's table says which binary reads it: usrv, noded, or both.
 Each binary refuses a section the other one reads.
 
-## `identity` (both)
+## `station` (both)
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `identity.node_id` | callsign | none; both binaries need it | The station's callsign. |
-| `identity.netrom_id` | callsign | none | The callsign the NET/ROM listener answers at, when it differs from `identity.node_id`. |
-| `identity.ax25_id` | callsign | none | The callsign the AX.25 listener answers at, when it differs from `identity.node_id`. |
+| `station.callsign` | callsign | none; both binaries need it | The station's callsign: what the node answers at and calls as. |
+| `station.netrom_callsign` | callsign | none | The callsign NET/ROM circuits are addressed to, when it is not `station.callsign`. |
+| `station.ax25_callsign` | callsign | none | The callsign the node places AX.25 calls as, when it is not `station.callsign`. |
+| `station.storage` | path | `"./data"` | Where the SQLite databases and the SSH host key live; `":memory:"` keeps nothing. |
+| `station.ctext` | string | `""` | The connect text sent to a caller (noded). |
+| `station.info` | string | `""` | What the `INFO` command shows (noded). |
+| `station.locator` | string | `""` | The Maidenhead locator (noded). |
 
 ## `engine` (both)
 
@@ -152,12 +152,6 @@ unattached.
 | `telemetry.service_name` | string | `"ubpq"` | The service name reported to the collector. |
 | `telemetry.log_filter` | string | `"info"` | The log filter, in `tracing` directive syntax. |
 
-## `storage` (both)
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `storage.sqlite_data_dir` | path | `"./data"` | Where the SQLite databases and the SSH host key live; `":memory:"` keeps nothing. |
-
 ## `tnc_emu_port` (usrv, repeats)
 
 One block per emulated TNC.
@@ -169,20 +163,6 @@ One block per emulated TNC.
 | `tnc_emu_port.pty_path` | path | `""` | The PTY to present the TNC on. |
 | `tnc_emu_port.streams` | integer 0–255 | `1` | How many channels the TNC offers. |
 | `tnc_emu_port.callsign` | callsign | none | The callsign the emulated TNC identifies as. |
-
-## `beacons` (noded)
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `beacons.id_interval` | duration | `10` seconds | How often the ID beacon goes out; `#null` turns it off. |
-| `beacons.id_interval.secs` | integer | `0` | The block spelling of a duration: seconds. |
-| `beacons.id_interval.nanos` | integer | `0` | The block spelling of a duration: nanoseconds. |
-| `beacons.bt_interval` | duration | off | How often the beacon text goes out. |
-| `beacons.id_msg` | string | `""` | The ID beacon's text. |
-| `beacons.ctext` | string | `""` | The connect text sent to a caller. |
-| `beacons.info_msg` | string | `""` | The text the `INFO` command shows. |
-| `beacons.btext` | string | `""` | The beacon text. |
-| `beacons.hf_ctext` | string | `""` | The connect text sent on HF ports. |
 
 ## `security` (noded)
 
@@ -326,6 +306,8 @@ The BBS.  Present, the BBS runs.
 | `mail.traffic_lifetime_days` | integer | `30` | How long an NTS message is kept. |
 | `mail.bid_lifetime_days` | integer | `60` | How long a BID is remembered. |
 | `mail.maint_interval` | duration | `"24h"` | How often maintenance runs; `0` turns it off. |
+| `mail.maint_interval.secs` | integer | `0` | The block spelling of a duration: seconds. |
+| `mail.maint_interval.nanos` | integer | `0` | The block spelling of a duration: nanoseconds. |
 | `mail.ltfrom_entry` | blocks | none | A lifetime override by sender. |
 | `mail.ltfrom_entry.call` | string | `""` | The sender. |
 | `mail.ltfrom_entry.days` | integer | `0` | The lifetime. |
@@ -456,17 +438,6 @@ Present with an `id`, the APRS digipeater and IGate run.
 | `aprs.max_stations` | integer | `5000` | How many heard stations to remember. |
 | `aprs.icon_file` | path | none | The symbol icon sheet the web map uses. |
 
-## `location` (noded)
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `location.locator` | string | `""` | The Maidenhead locator. |
-| `location.map_comment` | string | `""` | The comment shown on node maps. |
-| `location.node_map_server` | string | `""` | The node map to report to. |
-| `location.chat_map_server` | string | `""` | The chat map to report to. |
-| `location.enable_m0lte_map` | bool | `#false` | Report to the M0LTE map. |
-| `location.enable_oarc_api` | bool | `#false` | Report to the OARC API. |
-
 ## `upnp` (noded)
 
 | Key | Type | Default | Meaning |
@@ -511,7 +482,7 @@ does not also have it: `telnet`, `ssh`, `http`, `finger`, `chat`,
 as under `services`.
 
 ```kdl
-identity { node_id "N7LEM" }
+station { callsign "N7LEM" }
 telnet { tcp "127.0.0.1" 8010 }
 chat { address { ax25 "N7LEM-2" } }
 spawn "WX" { command "/usr/local/bin/wx" }

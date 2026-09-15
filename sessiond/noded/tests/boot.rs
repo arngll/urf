@@ -130,11 +130,9 @@ fn noded_boots_serves_and_shuts_down_cleanly() {
         dir.path(),
         &format!(
             r#"
-identity {{
-    node_id "N7LEM"
-}}
-storage {{
-    sqlite_data_dir "{}"
+station {{
+    callsign "N7LEM"
+    storage "{}"
 }}
 services {{
     telnet {{
@@ -199,8 +197,8 @@ fn noded_rejects_daemon_config() {
     let config = write_config(
         dir.path(),
         r#"
-identity {
-    node_id "N7LEM"
+station {
+    callsign "N7LEM"
 }
 tnc_emu_port {
     pty_path "/tmp/unused-tnc"
@@ -226,11 +224,9 @@ fn noded_accepts_a_spawn_service() {
         dir.path(),
         &format!(
             r#"
-identity {{
-    node_id "N7LEM"
-}}
-storage {{
-    sqlite_data_dir "{}"
+station {{
+    callsign "N7LEM"
+    storage "{}"
 }}
 services {{
     telnet {{
@@ -272,8 +268,8 @@ fn noded_rejects_two_services_at_one_callsign() {
     let config = write_config(
         dir.path(),
         r#"
-identity {
-    node_id "N7LEM"
+station {
+    callsign "N7LEM"
 }
 services {
     mail {
@@ -313,14 +309,12 @@ fn noded_boots_with_an_engine_that_is_not_answering() {
         dir.path(),
         &format!(
             r#"
-identity {{
-    node_id "N7LEM"
+station {{
+    callsign "N7LEM"
+    storage "{}"
 }}
 engine {{
     address "http://127.0.0.1:{engine_port}"
-}}
-storage {{
-    sqlite_data_dir "{}"
 }}
 services {{
     telnet {{
@@ -355,8 +349,8 @@ fn noded_rejects_an_engine_address_that_is_not_an_endpoint() {
     let config = write_config(
         dir.path(),
         r#"
-identity {
-    node_id "N7LEM"
+station {
+    callsign "N7LEM"
 }
 engine {
     address "not an endpoint"
@@ -380,8 +374,8 @@ fn check_says_what_noded_would_run_and_exits() {
     let config = write_config(
         dir.path(),
         r#"
-identity {
-    node_id "N7LEM"
+station {
+    callsign "N7LEM"
 }
 services {
     telnet {
@@ -395,7 +389,7 @@ services {
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "identity: N7LEM\nengine: not attached\ntelnet: 127.0.0.1:8010\n"
+        "station: N7LEM\nengine: not attached\ntelnet: 127.0.0.1:8010\n"
     );
     assert!(std::net::TcpStream::connect(("127.0.0.1", 8010)).is_err(), "nothing was started");
 }
@@ -405,7 +399,7 @@ fn check_reports_a_daemon_section_and_fails() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
-        "identity {\n    node_id \"N7LEM\"\n}\ntnc_emu_port {\n    pty_path \"/tmp/x\"\n}\n",
+        "station {\n    callsign \"N7LEM\"\n}\ntnc_emu_port {\n    pty_path \"/tmp/x\"\n}\n",
     );
 
     let output = spawn_noded_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
@@ -426,7 +420,7 @@ fn the_reference_config_passes_check() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         [
-            "identity: N7LEM",
+            "station: N7LEM",
             "engine: http://127.0.0.1:9100",
             "tls: self-signed certificate",
             "node: answers at LEM (quality 200)",

@@ -87,7 +87,7 @@ fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyho
     }
     if !sc.station.ctext.is_empty() || !sc.station.info.is_empty() || !sc.station.locator.is_empty()
     {
-        foreign.push("station texts and locator");
+        foreign.push("station ctext, info and locator");
     }
     if foreign.is_empty() {
         Ok(())

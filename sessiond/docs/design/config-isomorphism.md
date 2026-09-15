@@ -50,17 +50,18 @@ reverse.
 ## Target KDL structure
 
 ```kdl
-identity {
-    node_id "N7LEM"
-    bbs_id "N7LEM-1"
+station {
+    callsign "N7LEM"
+    ctext "Welcome to N7LEM\r"
+    info "A node in a shed"
+    locator "FN20xx"
+    storage "/var/lib/noded"
 }
 
 ax25 { /* ... */ }
 netrom { /* ... */ }
 transport { /* ... */ }
 security { /* ... */ }
-beacons { /* ... */ }
-storage { /* ... */ }
 
 // Services — presence means enabled, all required fields present
 telnet {
@@ -116,14 +117,12 @@ port { /* ... */ }
 ```rust
 pub struct station::Config {
     // Station-wide
-    pub identity: IdentityConfig,
+    pub station: StationConfig,
     pub ax25: Ax25Config,
     pub netrom: NetromConfig,
     pub transport: TransportConfig,
     pub security: SecurityConfig,
-    pub beacons: BeaconConfig,
-    pub storage: StorageConfig,
-    pub location: LocationConfig,
+    pub storage: StorageConfig,   // paths derived at boot from the config's own
 
     // Services — Option = enable flag
     pub telnet: Option<TelnetServiceConfig>,

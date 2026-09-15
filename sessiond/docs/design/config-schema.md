@@ -220,6 +220,19 @@ tagged `kdl usrv` and `kdl noded` by running the binary itself with
 generated, as the 2026-09-03 note above supposed: the drift tests
 give the same no-rot guarantee and the prose stays prose.
 
+**The station stanza (2026-09-15, usrv-b1h).**  Dan: the config
+should have a top-level station stanza with the identifier, ctext,
+storage, location and so on, and `ctext` does not belong in
+`beacons`.  `station { callsign; netrom_callsign; ax25_callsign;
+ctext; info; locator; storage }` replaces `identity`, `storage`,
+`location` and `beacons`.  The keys those held that nothing read --
+`beacons { id_interval; bt_interval; id_msg; btext; hf_ctext }` and
+`location { map_comment; node_map_server; chat_map_server;
+enable_m0lte_map; enable_oarc_api }` -- are deleted; an ID beacon,
+if one is ever sent, is a service to add, not text to keep.  The
+node's alias is an endpoint of the node service (usrv-cgn), and APRS
+is a service (usrv-e0f).
+
 ## Open questions from review (2026-09-03)
 
 Raised against the schema once it made the whole config surface
