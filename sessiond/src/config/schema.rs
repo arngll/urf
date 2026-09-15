@@ -572,6 +572,12 @@ pub static STATION: Section = Section {
     ],
 };
 
+/// Every key the schema accepts, as `section.path.key`, each section
+/// named by the path it is first reached on.
+pub fn inventory() -> Vec<String> {
+    Vec::new()
+}
+
 /// Whether `key` names a service, so the legacy top-level spelling
 /// can be reported as superseded rather than unknown.
 pub fn is_service_key(key: &str) -> bool {

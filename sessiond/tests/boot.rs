@@ -292,3 +292,19 @@ fn check_reports_a_bad_config_and_fails() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("configures application sections (mail)"), "{stderr}");
 }
+
+#[test]
+#[ignore]
+fn the_reference_config_passes_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let examples = usrv::config::reference::examples("usrv");
+    assert_eq!(examples.len(), 1);
+    let config = write_config(dir.path(), &examples[0]);
+
+    let output = spawn_usrv_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "identity: N7LEM (LEM)\nengine: http://127.0.0.1:9100\ntnc_emu: TNC2 on /dev/tnc0 (streams 4)\n"
+    );
+}

@@ -413,3 +413,40 @@ fn check_reports_a_daemon_section_and_fails() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("tnc_emu"), "{stderr}");
 }
+
+#[test]
+#[ignore]
+fn the_reference_config_passes_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let examples = usrv::config::reference::examples("noded");
+    assert_eq!(examples.len(), 1);
+    let config = write_config(dir.path(), &examples[0]);
+
+    let output = spawn_noded_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        [
+            "identity: N7LEM (LEM)",
+            "engine: http://127.0.0.1:9100",
+            "tls: self-signed certificate",
+            "telnet: 127.0.0.1:8010",
+            "ssh: [::]:8022",
+            "http: [::]:8080",
+            "finger: 127.0.0.1:79",
+            "bbs: answers at N7LEM-1, LEMBBS (quality 200)",
+            "smtp: 127.0.0.1:2525",
+            "pop3: 127.0.0.1:1110",
+            "ftp: 127.0.0.1:2121 (passive 50000-50100)",
+            "abtp: answers at N7LEM-3",
+            "forward: VK2DOT every 600s by ABTP at VK2DOT-3 over AX.25 port 1",
+            "forward: W1AW every 3600s by FBB over NET/ROM",
+            "chat: answers at N7LEM-2, LEMCHT (quality 255)",
+            "relay: 127.0.0.1:8772",
+            "spawn WX: /usr/local/bin/wx --raw, answers at N7LEM-4",
+            "aprs: N7LEM-9, APRS-IS at rotate.aprs2.net:14580",
+            "",
+        ]
+        .join("\n")
+    );
+}

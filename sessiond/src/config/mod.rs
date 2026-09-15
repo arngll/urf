@@ -14,6 +14,7 @@
 //! crate.
 
 mod kdl_parse;
+pub mod reference;
 pub mod schema;
 pub mod summary;
 
