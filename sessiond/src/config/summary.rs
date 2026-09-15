@@ -264,6 +264,60 @@ isp {
     }
 
     #[test]
+    #[ignore]
+    fn the_aprs_line_says_what_the_service_does() {
+        let got = lines(
+            r#"
+station {
+    callsign "N7LEM"
+    position 47.6 -122.3
+}
+services {
+    aprs {
+        id "N7LEM-9"
+        ports 1 2
+        beacon {
+            interval 600
+            path "WIDE1-1"
+            symbol "/" "-"
+            phg "5130"
+            status "N7LEM packet node"
+        }
+        igate {
+            address tcp "noam.aprs2.net" 14580
+            passcode 12345
+            filter "m/50"
+            path "WIDE2-1"
+        }
+        digipeat {
+            trace "WIDE" hops=7
+            flood "TEMP" hops=2
+        }
+    }
+}
+"#,
+        );
+        assert_eq!(
+            got[1],
+            "aprs: N7LEM-9 on ports 1 2, beacon every 600s, APRS-IS at noam.aprs2.net:14580, digipeats WIDE TEMP"
+        );
+        let got = lines(
+            r#"
+station {
+    callsign "N7LEM"
+}
+services {
+    aprs {
+        id "N7LEM-9"
+        rx_only #true
+    }
+}
+"#,
+        );
+        assert_eq!(got[1], "aprs: N7LEM-9, receive only");
+    }
+
+    #[test]
     fn a_daemon_config_summarises_its_own_sections() {
         let got = lines(
             r#"

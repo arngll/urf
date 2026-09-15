@@ -1431,6 +1431,85 @@ chat {
     }
 
     #[test]
+    #[ignore]
+    fn the_aprs_service_is_a_beacon_an_igate_and_a_digipeater() {
+        assert_eq!(
+            report(
+                r#"
+station {
+    callsign "N7LEM"
+    position 47.6 -122.3
+}
+services {
+    aprs {
+        id "N7LEM-9"
+        dest "APBPQR"
+        ports 1 2
+        rx_only #false
+        max_stations 5000
+        icon_file "/srv/aprs/symbols.png"
+        beacon {
+            interval 600
+            path "WIDE1-1" "WIDE2-1"
+            symbol "/" "-"
+            phg "5130"
+            status "N7LEM packet node"
+        }
+        igate {
+            address tcp "noam.aprs2.net" 14580
+            passcode 12345
+            filter "m/50"
+            path "WIDE2-1"
+        }
+        digipeat {
+            trace "WIDE" hops=7
+            flood "TEMP" hops=2
+        }
+    }
+}
+"#
+            ),
+            None
+        );
+        for (kdl, key) in [
+            ("services { aprs { id \"N7LEM-9\"; is_host \"h\" } }", "is_host"),
+            ("services { aprs { id \"N7LEM-9\"; is_passcode 1 } }", "is_passcode"),
+            ("services { aprs { id \"N7LEM-9\"; beacon_interval 600 } }", "beacon_interval"),
+            ("services { aprs { id \"N7LEM-9\"; gated_path { - \"WIDE2-1\" } } }", "gated_path"),
+            ("services { aprs { id \"N7LEM-9\"; symbol_table 47 } }", "symbol_table"),
+            ("services { aprs { id \"N7LEM-9\"; lat 47.6 } }", "lat"),
+            ("services { aprs { id \"N7LEM-9\"; status_msg \"x\" } }", "status_msg"),
+            ("services { aprs { id \"N7LEM-9\"; port_mask 2 } }", "port_mask"),
+            ("services { aprs { id \"N7LEM-9\"; trace_call { call \"WIDE\" } } }", "trace_call"),
+            (
+                "services { aprs { id \"N7LEM-9\"; flood_calls { - { call \"X\" } } } }",
+                "flood_calls",
+            ),
+        ] {
+            let err = report(kdl).unwrap_or_else(|| panic!("{key} is still accepted"));
+            assert!(err.contains(&format!("unknown key \"{key}\"")), "{key}: {err}");
+        }
+        let err = report("services { aprs { id \"N7LEM-9\"; digipeat { trace \"WIDE\" hop=7 } } }")
+            .expect("bad property");
+        assert_eq!(
+            err.lines().last().unwrap().trim(),
+            "line 1: unknown property \"hop\" on \"trace\" in services > aprs > digipeat \
+             (did you mean \"hops\"?)"
+        );
+        let err = report("station { position 47.6 }").expect("half a position");
+        assert_eq!(
+            err.lines().last().unwrap().trim(),
+            "line 1: \"position\" in station takes 2 values, got 1"
+        );
+        let err = report("services { aprs { id \"N7LEM-9\"; igate { address unix \"/x\" } } }")
+            .expect("not a peer");
+        assert_eq!(
+            err.lines().last().unwrap().trim(),
+            "line 1: unknown address kind \"unix\" in services > aprs > igate; a igate address is tcp"
+        );
+    }
+
+    #[test]
     fn a_misplaced_service_says_where_services_go() {
         let err = report("mail { telnet { port 8010 } }").expect("service inside mail");
         assert!(err.contains("services belong under `services`"), "got: {err}");

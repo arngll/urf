@@ -1461,6 +1461,41 @@ services {
     }
 
     #[test]
+    #[ignore]
+    fn a_beacon_needs_the_station_position_and_an_igate_its_address() {
+        let aprs = accept("station { callsign \"N7LEM\" }\nservices { aprs { id \"N7LEM-9\" } }");
+        assert!(aprs.aprs().is_some());
+        assert_eq!(
+            value_error("services { aprs { id \"N7LEM-9\"; beacon { } } }"),
+            "missing station.position"
+        );
+        assert_eq!(
+            value_error("services { aprs { id \"N7LEM-9\"; igate { passcode 1 } } }"),
+            "missing services.aprs.igate.address"
+        );
+        assert_eq!(
+            value_error(
+                "station { position 47.6 -122.3 }\nservices { aprs { id \"N7LEM-9\"; beacon { symbol \"//\" \"-\" } } }"
+            ),
+            "symbol = \"//\": expected one character"
+        );
+        assert_eq!(
+            value_error("services { aprs { id \"N7LEM-9\"; ports 0 } }"),
+            "ports = \"0\": expected a port number from 1 to 128"
+        );
+        assert_eq!(
+            value_error(
+                "services { aprs { id \"N7LEM-9\"; digipeat { trace \"WIDE\" hops=300 } } }"
+            ),
+            "trace hops = \"300\": expected an integer from 0 to 255"
+        );
+        assert_eq!(
+            value_error("station { position 47.6 \"west\" }"),
+            "position = \"west\": expected a number"
+        );
+    }
+
+    #[test]
     fn the_bbs_is_one_mail_service_with_its_settings_and_its_listeners() {
         let cfg = accept(
             r#"
