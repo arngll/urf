@@ -174,6 +174,7 @@ static STATION_STANZA: Section = Section {
         key("storage", Type::Value),
         key("sysop_password", Type::Value),
         key("srp_enable_bbs", Type::Value),
+        key("tls", Type::Block(&TLS_FILES)),
     ],
 };
 
@@ -518,7 +519,6 @@ pub static STATION: Section = Section {
         key("tnc", Type::Block(&TNC)),
         key("services", Type::Block(&SERVICES)),
         key("telemetry", Type::Block(&TELEMETRY)),
-        key("tls", Type::Block(&TLS_FILES)),
         key("mail", Type::Block(&MAIL)),
         key("upnp", Type::Block(&UPNP)),
         key("mqtt", Type::Block(&MQTT)),
@@ -1066,7 +1066,6 @@ services {
     }
 
     #[test]
-    #[ignore]
     fn tls_is_in_the_station_stanza() {
         let err = report("tls { auto_cert #true }").expect("tls is a station key");
         assert!(err.contains("unknown key \"tls\""), "{err}");
@@ -1106,7 +1105,7 @@ services {
 
     #[test]
     fn transposed_key_suggests_the_key_transposed() {
-        let err = report("tsl { auto_cert #true }").expect("unknown key");
+        let err = report("station { tsl { auto_cert #true } }").expect("unknown key");
         assert!(err.contains(r#"did you mean "tls""#), "got: {err}");
     }
 

@@ -180,12 +180,12 @@ mod tests {
             r#"
 station {
     callsign "N7LEM"
+    tls {
+        auto_cert #true
+    }
 }
 tnc {
     address "http://127.0.0.1:9100"
-}
-tls {
-    auto_cert #true
 }
 services {
     aprs {

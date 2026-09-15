@@ -463,6 +463,9 @@ fn parse_station_stanza(doc: &KdlDocument) -> Result<config::StationConfig, Conf
     bset_str!(doc, b, locator);
     bset_str!(doc, b, sysop_password);
     bset_bool!(doc, b, srp_enable_bbs);
+    if let Some(d) = kdl_children(doc, "tls") {
+        b.tls(parse_tls_config(d)?);
+    }
     Ok(b.build()?)
 }
 
@@ -996,13 +999,10 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     let mut b = station::ConfigBuilder::default();
 
     let station_doc = kdl_children(doc, "station");
-    let mut station = match station_doc {
+    let station = match station_doc {
         Some(d) => parse_station_stanza(d)?,
         None => config::StationConfig::default(),
     };
-    if let Some(d) = kdl_children(doc, "tls") {
-        station.tls = parse_tls_config(d)?;
-    }
     if let Some(dir) = station_doc.map(|d| kdl_str(d, "storage")).transpose()?.flatten() {
         let mut storage = config::StorageConfigBuilder::default();
         storage.sqlite_data_dir(dir);
@@ -1378,7 +1378,6 @@ station {
     }
 
     #[test]
-    #[ignore]
     fn the_station_stanza_holds_the_tls_certificate() {
         let doc: KdlDocument = r#"
 station {

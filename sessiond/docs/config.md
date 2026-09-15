@@ -36,12 +36,12 @@ tnc_emu_port {
 station {
     callsign "N7LEM"
     sysop_password "hunter2"
+    tls {
+        auto_cert #true
+    }
 }
 tnc {
     address "http://127.0.0.1:9100"
-}
-tls {
-    auto_cert #true
 }
 services {
     aprs {
@@ -134,6 +134,10 @@ Each binary refuses a section the other one reads.
 | `station.locator` | string | `""` | The Maidenhead locator (noded). |
 | `station.sysop_password` | string | `""` | The sysop password; empty disables sysop login everywhere (noded). |
 | `station.srp_enable_bbs` | bool | `#false` | Offer SRP authentication to BBS callers (noded). |
+| `station.tls` | block | none | The certificate for listeners that do not name their own (noded). |
+| `station.tls.cert_path` | path | none | The certificate. |
+| `station.tls.key_path` | path | none | Its private key. |
+| `station.tls.auto_cert` | bool | `#false` | Generate a self-signed certificate instead. |
 
 ## `tnc` (both)
 
@@ -163,14 +167,6 @@ One block per emulated TNC.
 | `tnc_emu_port.pty_path` | path | `""` | The PTY to present the TNC on. |
 | `tnc_emu_port.streams` | integer 0–255 | `1` | How many channels the TNC offers. |
 | `tnc_emu_port.callsign` | callsign | none | The callsign the emulated TNC identifies as. |
-
-## `tls` (noded)
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `tls.cert_path` | path | none | The certificate for listeners that do not name their own. |
-| `tls.key_path` | path | none | Its private key. |
-| `tls.auto_cert` | bool | `#false` | Generate a self-signed certificate instead. |
 
 ## `services` (noded)
 
