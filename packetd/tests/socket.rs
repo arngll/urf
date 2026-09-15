@@ -40,7 +40,6 @@ port "vhf" {{
 }
 
 #[test]
-#[ignore]
 fn a_call_goes_between_two_ukza_on_a_modem_at_a_socket_path() {
     let [a_port, b_port] = free_ports::<2>();
     let dir = log_dir();

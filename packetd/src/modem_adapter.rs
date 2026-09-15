@@ -199,7 +199,20 @@ async fn dial(
             Ok(modem::modem_client::ModemClient::connect(endpoint).await?)
         }
         crate::config::ModemAddress::Unix(path) => {
-            anyhow::bail!("cannot dial the socket at {}", path.display())
+            // The URI names nothing the connector uses; HTTP/2 wants
+            // an authority all the same.
+            let path = path.clone();
+            let channel = tonic::transport::Endpoint::try_from("http://unix.socket")?
+                .connect_with_connector(tower::service_fn(move |_: tonic::transport::Uri| {
+                    let path = path.clone();
+                    async move {
+                        tokio::net::UnixStream::connect(path)
+                            .await
+                            .map(hyper_util::rt::TokioIo::new)
+                    }
+                }))
+                .await?;
+            Ok(modem::modem_client::ModemClient::new(channel))
         }
     }
 }

@@ -1546,11 +1546,11 @@ node {
 }
 
 modem "tw" {
-    address "http://127.0.0.1:50051"   // a timberwolf, on the sound cards
+    address "unix:/run/timberwolf/modem.sock"   // a timberwolf, on the sound cards
 }
 
 modem "udp" {
-    address "http://127.0.0.1:50061"   // an axudp, whose channels are peers
+    address "http://192.0.2.7:50061"   // an axudp on another host, whose channels are peers
 }
 
 port "vhf" {
@@ -1637,7 +1637,13 @@ modem no port uses, a table with nothing in it, and two ports on the
 same channel of the same modem.  Nothing is checked against the
 modem's own channel list; a frame on a channel no port names is
 dropped with a warning.  There is no `--address`: the table is the
-one place a modem's address lives.
+one place a modem's address lives.  An address is `unix:/path` for a
+modem on this host, which is where one usually is -- a socket has no
+port to allocate and is protected by the filesystem, not by trusting
+loopback -- or `http://host:port` (`https://` with TLS) for one
+elsewhere; a bare `host:port` is refused rather than guessed at.
+`ether` and `axudp` take `--listen` as a path or a `host:port` the
+same way timberwolf does.
 
 A port's `modulation` and `framing` say how it transmits a frame it
 originates -- a call it places, a beacon, a NODES broadcast -- and

@@ -8,7 +8,6 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 /// A `--listen` argument: `host:port`, or a socket path.
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Listen {
     Tcp(SocketAddr),
@@ -19,9 +18,15 @@ impl std::str::FromStr for Listen {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        text.parse::<SocketAddr>()
-            .map(Self::Tcp)
-            .map_err(|e| format!("'{text}' is not host:port: {e}"))
+        if let Some(path) = text.strip_prefix("unix:") {
+            return Ok(Self::Unix(path.into()));
+        }
+        if text.contains('/') {
+            return Ok(Self::Unix(text.into()));
+        }
+        text.parse::<SocketAddr>().map(Self::Tcp).map_err(|_| {
+            format!("'{text}' is not host:port or a socket path (a path has a slash in it)")
+        })
     }
 }
 
@@ -41,7 +46,17 @@ pub async fn serve(
 ) -> Result<(), Box<dyn std::error::Error>> {
     match listen {
         Listen::Tcp(addr) => Ok(router.serve(*addr).await?),
-        Listen::Unix(path) => Err(format!("cannot serve at {}", path.display()).into()),
+        Listen::Unix(path) => {
+            if path.exists() {
+                std::fs::remove_file(path)?;
+            }
+            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent)?;
+            }
+            let listener = tokio::net::UnixListener::bind(path)?;
+            let incoming = tokio_stream::wrappers::UnixListenerStream::new(listener);
+            Ok(router.serve_with_incoming(incoming).await?)
+        }
     }
 }
 
@@ -50,7 +65,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore]
     fn a_listen_address_is_a_socket_address_or_a_path() {
         assert_eq!(
             "127.0.0.1:50051".parse::<Listen>(),

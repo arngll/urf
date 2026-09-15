@@ -281,9 +281,16 @@ impl std::str::FromStr for ModemAddress {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        text.parse::<tonic::transport::Uri>()
-            .map(Self::Tcp)
-            .map_err(|e| e.to_string())
+        if let Some(path) = text.strip_prefix("unix:") {
+            return Ok(Self::Unix(path.into()));
+        }
+        let uri = text
+            .parse::<tonic::transport::Uri>()
+            .map_err(|e| e.to_string())?;
+        match uri.scheme_str() {
+            Some("http" | "https") => Ok(Self::Tcp(uri)),
+            _ => Err("expected http://host:port, https://host:port or unix:/path".into()),
+        }
     }
 }
 
@@ -2041,7 +2048,6 @@ modem "tw" {{
     }
 
     #[test]
-    #[ignore]
     fn a_modem_address_is_a_url_or_a_socket_path() {
         let cfg = Config::parse(&format!(
             r#"
