@@ -34,7 +34,7 @@ use support::{
 /// heard in a NODES broadcast is a node to it, and a link from a node
 /// is an inter-node link where it expects NET/ROM rather than a user
 /// at its node prompt, so the AX.25 tests here are quiet.
-fn ukza_config(modem: &str, callsign: &str, alias: &str, netrom: Option<&str>) -> String {
+fn ukza_config(modem: &str, callsign: &str, netrom: Option<&str>) -> String {
     let netrom = match netrom {
         Some(neighbour) => format!(
             r#"
@@ -57,7 +57,6 @@ netrom {{
 node {{
     callsign "{callsign}"
     hamaddr "{callsign}"
-    alias "{alias}"
 }}
 
 modem "tw" {{
@@ -85,14 +84,8 @@ struct Pair {
     children: Vec<support::ChildGuard>,
 }
 
-fn pair(
-    bin: &Path,
-    ukza_call: &str,
-    ukza_alias: &str,
-    nodecall: &str,
-    netrom: Option<&str>,
-) -> Pair {
-    pair_over(bin, ukza_call, ukza_alias, nodecall, netrom, None)
+fn pair(bin: &Path, ukza_call: &str, nodecall: &str, netrom: Option<&str>) -> Pair {
+    pair_over(bin, ukza_call, nodecall, netrom, None)
 }
 
 /// The same, over a channel that loses the given share of what crosses
@@ -102,14 +95,13 @@ fn pair(
 /// so `ether --udp` relays between it and the modem, losing and
 /// delaying as one of its own channels does.  Both stations' AXIP
 /// addresses point at the relay, and each hears the other through it.
-fn lossy_pair(bin: &Path, ukza_call: &str, ukza_alias: &str, nodecall: &str, loss: f64) -> Pair {
-    pair_over(bin, ukza_call, ukza_alias, nodecall, None, Some(loss))
+fn lossy_pair(bin: &Path, ukza_call: &str, nodecall: &str, loss: f64) -> Pair {
+    pair_over(bin, ukza_call, nodecall, None, Some(loss))
 }
 
 fn pair_over(
     bin: &Path,
     ukza_call: &str,
-    ukza_alias: &str,
     nodecall: &str,
     netrom: Option<&str>,
     loss: Option<f64>,
@@ -187,12 +179,7 @@ fn pair_over(
     let config = write_file(
         &dir,
         "ukza.kdl",
-        &ukza_config(
-            &format!("http://127.0.0.1:{modem}"),
-            ukza_call,
-            ukza_alias,
-            netrom,
-        ),
+        &ukza_config(&format!("http://127.0.0.1:{modem}"), ukza_call, netrom),
     );
     children.push(spawn(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
@@ -216,7 +203,7 @@ fn pair_over(
 #[test]
 fn a_call_from_ukza_reaches_linbpqs_node_and_its_answer_comes_back() {
     let Some(bin) = linbpq_bin() else { return };
-    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-1", None);
+    let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
 
     // ukza calls LinBPQ's node and asks it something only LinBPQ can
     // answer: the ports it was configured with.
@@ -269,7 +256,7 @@ fn a_call_from_ukza_reaches_linbpqs_node_and_its_answer_comes_back() {
 #[test]
 fn a_second_call_to_linbpq_lands_and_asks_at_most_twice() {
     let Some(bin) = linbpq_bin() else { return };
-    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-1", None);
+    let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
 
     // B is the node's bye: LinBPQ acts on the frame and disconnects,
     // so each call ends when its exchange does rather than on a timer.
@@ -355,7 +342,7 @@ fn linbpq_frmrs_our_xid_and_the_call_is_made_with_sabm() {
     // out to be refused.  One exchange, as before, and no second
     // modulus in the session for a stale answer to complete.
     let Some(bin) = linbpq_bin() else { return };
-    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-1", None);
+    let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut frames = runtime.block_on(watch(&pair.sessions));
 
@@ -425,7 +412,7 @@ fn linbpq_frmrs_our_xid_and_the_call_is_made_with_sabm() {
 #[test]
 fn a_call_to_linbpq_completes_over_a_channel_that_loses() {
     let Some(bin) = linbpq_bin() else { return };
-    let pair = lossy_pair(&bin, "N7LEM", "NODEA", "G8BPQ-1", 0.2);
+    let pair = lossy_pair(&bin, "N7LEM", "G8BPQ-1", 0.2);
 
     // B is the node's bye, so LinBPQ disconnects once it has the
     // frame: the call ends when the exchange is done rather than on a
@@ -481,7 +468,7 @@ fn a_call_to_linbpq_completes_over_a_channel_that_loses() {
 #[test]
 fn bulk_to_linbpq_fills_the_window_over_and_over() {
     let Some(bin) = linbpq_bin() else { return };
-    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-1", None);
+    let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
 
     // Numbered, so a frame dropped, doubled or put out of order shows
     // up as a missing or misplaced line rather than as a shorter total.
@@ -590,7 +577,7 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
 #[test]
 fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
     let Some(bin) = linbpq_bin() else { return };
-    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-1", None);
+    let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
 
     // ukza's side of the inbound link: a listener that greets and
     // holds, so it is still up while the outbound link runs.  Hanging
@@ -678,7 +665,7 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
 #[test]
 fn linbpq_hangs_up_first_and_the_session_ends() {
     let Some(bin) = linbpq_bin() else { return };
-    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-1", None);
+    let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
@@ -720,7 +707,7 @@ fn linbpq_hangs_up_first_and_the_session_ends() {
 #[test]
 fn a_call_from_linbpq_reaches_a_listener_on_ukza() {
     let Some(bin) = linbpq_bin() else { return };
-    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-2", None);
+    let pair = pair(&bin, "N7LEM", "G8BPQ-2", None);
 
     // ukza listens for its own callsign and greets whoever calls,
     // without waiting to be spoken to first: a caller expects the
@@ -763,7 +750,11 @@ fn a_call_from_linbpq_reaches_a_listener_on_ukza() {
 #[test]
 fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
     let Some(bin) = linbpq_bin() else { return };
-    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-3", Some("G8BPQ-3"));
+    let pair = pair(&bin, "N7LEM", "G8BPQ-3", Some("G8BPQ-3"));
+
+    // The node is NODEA because a listener says so.
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _named = runtime.block_on(listening(&pair.sessions, netrom_listen("N7LEM", "NODEA")));
 
     // Each broadcasts NODES on the link between them, and each must
     // read the other's: ukza every second, LinBPQ every minute.
@@ -790,7 +781,6 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
     // NODES broadcasts, which come once a minute at the shortest BPQ
     // allows; that it reads them is worth its own test.  What matters
     // here is that a circuit crosses.
-    let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         let mut client = support::client_at(&pair.sessions).await;
         let deadline = Instant::now() + Duration::from_secs(180);
@@ -931,7 +921,6 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
             &ukza_config(
                 &format!("http://127.0.0.1:{modem}"),
                 call,
-                &format!("NODE{}", name.to_uppercase()),
                 if name == "b" { netrom_answerer } else { None },
             ),
         );
@@ -1037,7 +1026,7 @@ fn a_netrom_circuit_from_linbpq_reaches_a_listener_on_ukza() {
     // what answers is a listener on ukza that never heard of LinBPQ
     // until the circuit arrived.
     let Some(bin) = linbpq_bin() else { return };
-    let pair = pair(&bin, "N7LEM", "NODEA", "G8BPQ-3", Some("G8BPQ-3"));
+    let pair = pair(&bin, "N7LEM", "G8BPQ-3", Some("G8BPQ-3"));
 
     // ukza listens over NET/ROM for its own node and greets whoever
     // calls, and says so in its broadcasts.

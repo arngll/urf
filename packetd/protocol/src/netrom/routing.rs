@@ -625,17 +625,23 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     }
 
     /// A callsign this node answers to itself, advertised as reached
-    /// through the node at `quality`.  The node's own callsign needs
-    /// no saying.
+    /// through the node at `quality`.  An alias advertised for the
+    /// node's own callsign is the node's alias.
     pub fn advertise(&mut self, callsign: station::Id, alias: Alias, quality: Quality) {
-        if callsign != self.params.node {
+        if callsign == self.params.node {
+            self.params.alias = alias;
+        } else {
             self.applications.insert(callsign, (alias, quality));
         }
     }
 
     /// No longer answered to.
     pub fn withdraw(&mut self, callsign: station::Id) {
-        self.applications.remove(&callsign);
+        if callsign == self.params.node {
+            self.params.alias = Alias::BLANK;
+        } else {
+            self.applications.remove(&callsign);
+        }
     }
 
     /// Whether a frame for `callsign` is for this node.
@@ -1951,7 +1957,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn an_alias_advertised_for_the_nodes_own_callsign_is_the_nodes_alias() {
         let mut t = table();
         t.advertise(id("NJ7P"), alias("SELF"), Quality::MAX);

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use protocol::Callsign;
 use protocol::hamaddr::HamAddr;
-use protocol::netrom::routing::{Alias, Quality};
+use protocol::netrom::routing::Quality;
 use protocol::netrom::transport::Window;
 use protocol::rose::address::RoseAddress;
 use protocol::station;
@@ -261,9 +261,6 @@ impl Default for Ax25Params {
 pub(crate) struct NodeConfig {
     pub(crate) callsign: Callsign,
     pub(crate) hamaddr: HamAddr,
-    /// The node's NET/ROM alias: what its NODES broadcasts say it is
-    /// called.  A node with none is known by its callsign alone.
-    pub(crate) alias: Option<Alias>,
     /// Enable OpenTelemetry metrics export.  Default false.
     pub(crate) telemetry: bool,
     /// Maximum number of concurrent AX.25 links.  Default 1024.
@@ -831,16 +828,6 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
             reason: e.to_string(),
         })?;
 
-    let alias = match opt_str_arg(children, "alias") {
-        Some(text) => Some(Alias::new(text).ok_or_else(|| ConfigError::InvalidValue {
-            node: "node".into(),
-            field: "alias",
-            value: text.to_owned(),
-            reason: "an alias is 1 to 6 characters".into(),
-        })?),
-        None => None,
-    };
-
     let telemetry = children
         .get("telemetry")
         .and_then(|n| n.get(0))
@@ -855,7 +842,6 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
     Ok(NodeConfig {
         callsign,
         hamaddr,
-        alias,
         telemetry,
         max_links,
     })
@@ -1788,7 +1774,6 @@ port "vhf" {
 node {
     callsign "VK3XX"
     hamaddr "VK3XX"
-    alias "MELB"
 }
 
 modem "tw" {
@@ -2127,7 +2112,6 @@ port \"vhf-il2p\" {{
             cfg.node.hamaddr,
             HamAddr::try_from_callsign("VK3XX").unwrap()
         );
-        assert_eq!(cfg.node.alias, None);
         let vhf = cfg.ports.get("vhf").unwrap();
         assert_eq!(vhf.netrom, PortNetrom::default());
 
@@ -2157,7 +2141,6 @@ port \"vhf-il2p\" {{
             cfg.node.hamaddr,
             HamAddr::try_from_callsign("VK3XX").unwrap()
         );
-        assert_eq!(cfg.node.alias, Alias::new("MELB"));
 
         // Ports.
         assert_eq!(cfg.ports.len(), 2);

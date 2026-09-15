@@ -18,19 +18,19 @@ use tokio_stream::StreamExt;
 
 mod support;
 use support::{
-    client_at, free_ports, listening, log_dir, spawn, station, tail, wait_for_port, write_file,
+    client_at, free_ports, listening, log_dir, netrom_listen, spawn, station, tail, wait_for_port,
+    write_file,
 };
 
 /// A station on the ether that does INP3, with timers a test can wait
 /// for, and its neighbours as INP3 routes.  `ports` is the KDL for its
 /// port blocks; `routes` for its route lines.
-fn ukza_config(modem: &str, callsign: &str, alias: &str, ports: &str, routes: &str) -> String {
+fn ukza_config(modem: &str, callsign: &str, ports: &str, routes: &str) -> String {
     format!(
         r#"
 node {{
     callsign "{callsign}"
     hamaddr "{callsign}"
-    alias "{alias}"
 }}
 modem "tw" {{
     address "{modem}"
@@ -100,7 +100,6 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         &ukza_config(
             &modem,
             "N7LEM",
-            "NODEA",
             &port("vhf", 1, "2m"),
             r#"    route "VK2DOT" port=1 quality=200 inp3=#true"#,
         ),
@@ -111,7 +110,6 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         &ukza_config(
             &modem,
             "VK2DOT",
-            "NODEB",
             &format!("{}{}", port("vhf", 1, "2m"), port("uhf", 2, "70cm")),
             "    route \"N7LEM\" port=1 quality=200 inp3=#true\n    route \"VK3XX\" port=2 quality=200 inp3=#true",
         ),
@@ -122,7 +120,6 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         &ukza_config(
             &modem,
             "VK3XX",
-            "NODEC",
             &port("uhf", 1, "70cm"),
             r#"    route "VK2DOT" port=1 quality=200 inp3=#true"#,
         ),
@@ -149,6 +146,23 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let a_sessions = format!("http://127.0.0.1:{a_port}");
     let c_sessions = format!("http://127.0.0.1:{c_port}");
+
+    // A is NODEA and C is NODEC because their listeners say so: A's
+    // is the INP3 listener C calls later, so that one listener serves
+    // N7LEM and there is no question of which takes the circuit.
+    let listener = runtime.block_on(listening(
+        &a_sessions,
+        usession::listen_request::Listen::Inp3(usession::Inp3Listen {
+            station: Some(station("N7LEM")),
+            advertise: vec![usession::Advertisement {
+                alias: Some(usession::Alias {
+                    alias: "NODEA".into(),
+                }),
+                quality: 255,
+            }],
+        }),
+    ));
+    let _c_named = runtime.block_on(listening(&c_sessions, netrom_listen("VK3XX", "NODEC")));
     let logs = || {
         format!(
             "A:\n{}\nB:\n{}\nC:\n{}",
@@ -239,13 +253,6 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     });
 
     // A serves N7LEM; C calls it, and the circuit is INP3's.
-    let listener = runtime.block_on(listening(
-        &a_sessions,
-        usession::listen_request::Listen::Inp3(usession::Inp3Listen {
-            station: Some(station("N7LEM")),
-            advertise: vec![],
-        }),
-    ));
     let server = runtime.spawn(async move {
         let mut taken = listener.accept().await;
         assert_eq!(

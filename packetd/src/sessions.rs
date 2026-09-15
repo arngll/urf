@@ -286,6 +286,44 @@ impl std::ops::Deref for Service {
 }
 
 impl Inner {
+    /// What a listener at `address` asks to be advertised as: each
+    /// alias at its quality, reaching the station listened on.
+    fn advertisements(
+        &self,
+        address: &Address,
+        wanted: &[usession::Advertisement],
+    ) -> Result<Vec<(station::Id, Alias, Quality)>, Status> {
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Address::Station(callsign) = address else {
+            return Err(Status::invalid_argument(
+                "an advertisement needs a station to advertise",
+            ));
+        };
+        if self.router.is_none() {
+            return Err(Status::invalid_argument("this node does no NET/ROM"));
+        }
+        wanted
+            .iter()
+            .map(|a| {
+                let text = a.alias.as_ref().map_or("", |a| a.alias.as_str());
+                let alias = Alias::new(text).ok_or_else(|| {
+                    Status::invalid_argument(format!(
+                        "{text:?} is not an alias (1 to 6 characters)"
+                    ))
+                })?;
+                let quality = u8::try_from(a.quality)
+                    .ok()
+                    .and_then(Quality::new)
+                    .ok_or_else(|| {
+                        Status::invalid_argument(format!("{} is not a quality (1-255)", a.quality))
+                    })?;
+                Ok((*callsign, alias, quality))
+            })
+            .collect()
+    }
+
     fn lock_listeners(
         &self,
     ) -> std::sync::MutexGuard<'_, BTreeMap<(Connection, u64), ListenerEntry>> {
@@ -739,41 +777,14 @@ impl Sessions for Service {
             }
             usession::listen_request::Listen::Netrom(netrom) => {
                 let address = station_or_any(netrom.station.as_ref())?;
-                if !netrom.advertise.is_empty() {
-                    let Address::Station(callsign) = address else {
-                        return Err(Status::invalid_argument(
-                            "an advertisement needs a station to advertise",
-                        ));
-                    };
-                    if self.router.is_none() {
-                        return Err(Status::invalid_argument("this node does no NET/ROM"));
-                    }
-                    for a in &netrom.advertise {
-                        let text = a.alias.as_ref().map_or("", |a| a.alias.as_str());
-                        let alias = Alias::new(text).ok_or_else(|| {
-                            Status::invalid_argument(format!(
-                                "{text:?} is not an alias (1 to 6 characters)"
-                            ))
-                        })?;
-                        let quality = u8::try_from(a.quality)
-                            .ok()
-                            .and_then(Quality::new)
-                            .ok_or_else(|| {
-                                Status::invalid_argument(format!(
-                                    "{} is not a quality (1-255)",
-                                    a.quality
-                                ))
-                            })?;
-                        advertise.push((callsign, alias, quality));
-                    }
-                }
+                advertise = self.advertisements(&address, &netrom.advertise)?;
                 (Kind::Netrom, address, Ports::Every)
             }
-            usession::listen_request::Listen::Inp3(inp3) => (
-                Kind::Inp3,
-                station_or_any(inp3.station.as_ref())?,
-                Ports::Every,
-            ),
+            usession::listen_request::Listen::Inp3(inp3) => {
+                let address = station_or_any(inp3.station.as_ref())?;
+                advertise = self.advertisements(&address, &inp3.advertise)?;
+                (Kind::Inp3, address, Ports::Every)
+            }
             usession::listen_request::Listen::Rose(rose) => {
                 let address = match rose.address.as_ref() {
                     Some(x) => Address::X121(x121_of(x, "address")?),
@@ -1852,7 +1863,6 @@ mod tests {
         let (router, _thread) = crate::router::start(crate::router::Setup {
             switch: switch.clone(),
             node: id(call),
-            alias: protocol::netrom::routing::Alias::new(call),
             config: crate::config::NetromConfig {
                 callsign: None,
                 quality: Quality::new(200).unwrap(),
@@ -3046,7 +3056,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore]
     async fn a_netrom_circuit_between_two_nodes_is_learned_placed_accepted_and_spoken_on() {
         let _ = tracing_subscriber::fmt()
             .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())

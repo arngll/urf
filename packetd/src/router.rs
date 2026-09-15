@@ -236,7 +236,6 @@ impl Handle {
 pub(crate) struct Setup {
     pub(crate) switch: switch::Handle,
     pub(crate) node: station::Id,
-    pub(crate) alias: Option<Alias>,
     pub(crate) config: NetromConfig,
     /// Each port's NET/ROM policy.
     pub(crate) ports: BTreeMap<port::Id, PortNetrom>,
@@ -375,7 +374,6 @@ impl Timers {
 struct Router {
     switch: switch::Handle,
     node: station::Id,
-    alias: Alias,
     ttl: u8,
     /// INP3, where the node does it.
     inp3: Option<Inp3Config>,
@@ -403,10 +401,9 @@ impl Router {
         nodes_heard: tokio::sync::mpsc::Receiver<Datagram>,
     ) -> Self {
         let config = setup.config;
-        let alias = setup.alias.unwrap_or(Alias::BLANK);
         let mut table = Table::new(protocol::netrom::routing::Params {
             node: setup.node,
-            alias,
+            alias: Alias::BLANK,
             obsolescence_init: config.obsolescence_init,
             min_quality: config.min_quality,
             max_destinations: usize::from(config.max_destinations),
@@ -438,7 +435,6 @@ impl Router {
         Self {
             switch: setup.switch,
             node: setup.node,
-            alias,
             ttl: config.ttl,
             inp3: config.inp3.clone(),
             inp3_neighbours,
@@ -646,7 +642,7 @@ impl Router {
             timeout: inp3.rtt_timeout,
             retries: inp3.rtt_retries,
             max_rtt: BELIEVABLE_RTT,
-            alias: self.alias,
+            alias: self.table.params().alias,
             software: SOFTWARE,
             flags: Flags {
                 inp: true,
@@ -1454,7 +1450,6 @@ mod tests {
         let setup = Setup {
             switch,
             node: station::Id::try_from("NJ7P-1").expect("a station"),
-            alias: None,
             config: NetromConfig {
                 callsign: None,
                 quality: Quality::new(192).expect("a quality"),

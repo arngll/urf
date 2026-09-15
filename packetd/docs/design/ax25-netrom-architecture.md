@@ -1542,7 +1542,6 @@ determines what was received.
 node {
     callsign "VK3XX"        // primary AX.25 callsign (also NET/ROM)
     hamaddr "VK3XX"          // ARNGLL identity (ARNCE-encoded)
-    alias "MELB"             // NET/ROM node alias
 }
 
 modem "tw" {
@@ -1813,7 +1812,12 @@ it, and what `Established` reports is the route's word, not the
 listener's: a node serving over INP3 does not refuse a caller whose
 way back it has only just heard of by NET/ROM.
 
-**Config.**  `node.alias` is the node's NET/ROM alias.  The `netrom`
+**Config.**  A node has no alias of its own (ukza-g2k): the alias a
+listener advertises for the node's callsign -- the `netrom` block's
+`callsign`, or the node's -- heads its NODES broadcasts and names it
+in its RIFs, and with none advertised they say a blank alias.  KZPAD
+is the name of a NET/ROM endpoint the session daemon serves, not a
+setting of the engine (Dan, 2026-09-15).  The `netrom`
 block: an optional `callsign`, the station ID the node's circuits and
 broadcasts name and that a circuit to it is dialled at, the node's own
 when unset, as ROSE has it; a far end decides what an arriving AX.25

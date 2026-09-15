@@ -153,7 +153,6 @@ fn main() -> anyhow::Result<()> {
             Some(router::start(router::Setup {
                 switch: switch.clone(),
                 node: netrom.callsign.unwrap_or(node_id),
-                alias: config.node.alias,
                 config: netrom.clone(),
                 ports,
                 tap: netrom_tap_rx,
