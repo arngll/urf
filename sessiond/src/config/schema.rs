@@ -239,7 +239,11 @@ static ISP: Section = Section {
 
 static RELAY: Section = Section {
     name: "relay",
-    keys: &[("port", Type::Value), ("appl", Type::Value), ("fallback_to_relay", Type::Value)],
+    keys: &[
+        ("tcp", Type::ValueOrBlock(&TCP_BINDING)),
+        ("port", Type::Value),
+        ("fallback_to_relay", Type::Value),
+    ],
 };
 
 static TNC_EMU: Section = Section {
@@ -489,7 +493,8 @@ static FREE_FORM: Section = Section { name: "embedded_configs", keys: &[("", Typ
 
 /// The services a station may offer, written under `services` or —
 /// the legacy layout — at the top level.
-const SERVICE_KEYS: [(&str, Type); 10] = [
+const SERVICE_KEYS: [(&str, Type); 11] = [
+    ("relay", Type::Block(&RELAY)),
     ("telnet", Type::Block(&LISTENER)),
     ("ssh", Type::Block(&SSH)),
     ("http", Type::Block(&HTTP)),
@@ -516,6 +521,7 @@ static SERVICES: Section = Section {
         ("nntp", Type::Block(&LISTENER)),
         ("imap", Type::Block(&LISTENER)),
         ("ftp", Type::Block(&FTP)),
+        ("relay", Type::Block(&RELAY)),
         ("spawn", Type::Blocks(&SPAWN)),
     ],
 };

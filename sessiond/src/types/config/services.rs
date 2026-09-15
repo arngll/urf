@@ -245,6 +245,7 @@ pub struct ServicesConfig {
     pub mail: Option<MailProtocols>,
     /// Chat service.  Presence means enabled.
     pub chat: Option<ChatConfig>,
+    pub relay: Option<super::RelayConfig>,
     /// External command services.
     pub spawn: Vec<SpawnServiceConfig>,
 }
@@ -322,6 +323,7 @@ mod tests {
                 abtp: None,
             }),
             chat: Some(ChatConfig { address: Vec::new(), welcome: "Hello".into(), links: vec![] }),
+            relay: None,
             spawn: vec![
                 SpawnServiceConfigBuilder::default()
                     .name("TIP")

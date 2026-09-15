@@ -23,8 +23,8 @@ use thiserror::Error;
 
 use crate::types::config::{
     self, AprsStationConfig, BeaconConfig, ConfigBuildError, IdentityConfig, IspConfig,
-    LocationConfig, LoggingConfig, MailConfig, MqttConfig, RelayConfig, SecurityConfig,
-    StorageConfig, TelemetryConfig, TlsConfig, TncEmuPortConfig, UpnpConfig, Wl2kConfig,
+    LocationConfig, LoggingConfig, MailConfig, MqttConfig, SecurityConfig, StorageConfig,
+    TelemetryConfig, TlsConfig, TncEmuPortConfig, UpnpConfig, Wl2kConfig,
 };
 
 // ── Error ───────────────────────────────────────────────────────────
@@ -526,9 +526,6 @@ pub struct Config {
     /// daemon rejects configured services).
     #[builder(default)]
     pub services: Option<config::services::ServicesConfig>,
-    /// Relay port configuration (`None` = disabled).
-    #[builder(default)]
-    pub relay: Option<RelayConfig>,
     /// OpenTelemetry and logging.
     #[builder(default)]
     pub telemetry: TelemetryConfig,

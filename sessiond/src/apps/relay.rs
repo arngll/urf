@@ -77,8 +77,9 @@ pub async fn start_relay_server(
     forward: Option<ForwardHandle>,
     cancel: CancellationToken,
 ) -> Result<JoinHandle<()>, io::Error> {
-    let listener = TcpListener::bind(("0.0.0.0", config.port)).await?;
-    log::info!("Relay server listening on port {}", config.port);
+    let addr = config.tcp[0].addr;
+    let listener = TcpListener::bind(addr).await?;
+    log::info!("Relay server listening on {addr}");
 
     let fallback_msg = if config.fallback_to_relay {
         Some("No CMS connection available — using relay.\r\n".to_string())
@@ -245,6 +246,27 @@ mod tests {
     use crate::mail::fbb::proposal::{self, Disposition, Proposal, ProposalFormat};
     use crate::mail::fbb::transfer::{self, encode_binary_message};
     use crate::types::message;
+
+    #[tokio::test]
+    async fn the_relay_listens_on_the_configured_interface() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let config = RelayConfig {
+            tcp: vec![crate::types::config::services::TcpBinding { addr: free, tls: None }],
+            fallback_to_relay: false,
+        };
+        let cancel = CancellationToken::new();
+        let server = start_relay_server(config, None, cancel.clone()).await.unwrap();
+
+        let mut client = TcpStream::connect(free).await.unwrap();
+        client.write_all(b"N7LEM\r\n").await.unwrap();
+        let mut buf = [0u8; 64];
+        let n = client.read(&mut buf).await.unwrap();
+        assert_eq!(&buf[..n], b"Password :\r\n");
+
+        cancel.cancel();
+        let _ = server.await;
+    }
 
     #[test]
     fn parse_pat_normal_password() {

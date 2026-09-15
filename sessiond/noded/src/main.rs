@@ -429,11 +429,9 @@ async fn main() -> anyhow::Result<()> {
             usrv::apps::finger::start_finger_server(addr, finger_state, cancel.clone())
         );
     }
-    if let Some(ref relay_cfg) = sc.relay
-        && relay_cfg.port > 0
-    {
+    if let Some(ref relay_cfg) = svc.relay {
         spawn_server!(
-            format!("Relay server on port {}", relay_cfg.port),
+            format!("Relay server on {}", relay_cfg.tcp[0].addr),
             usrv::apps::relay::start_relay_server(
                 relay_cfg.clone(),
                 Some(forward_handle.clone()),

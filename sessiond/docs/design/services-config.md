@@ -84,6 +84,14 @@ services {
         tcp "localhost" "finger"
     }
 
+    // The FBB/Winlink relay port checks no password, as LinBPQ's
+    // does; bind it to loopback and put a proxy in front when the
+    // network is not trusted.
+    relay {
+        tcp "localhost" 8772
+        fallback_to_relay false
+    }
+
     // ── Built-in services ──────────────────────────────────────
     // No address block — routing is via station identity and
     // session policy.

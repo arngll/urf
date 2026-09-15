@@ -56,12 +56,12 @@ fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyho
         if !svc.spawn.is_empty() {
             foreign.push("spawn services");
         }
+        if svc.relay.is_some() {
+            foreign.push("relay");
+        }
     }
     if sc.mail.is_some() {
         foreign.push("mail");
-    }
-    if sc.relay.is_some() {
-        foreign.push("relay");
     }
     if sc.mqtt.is_some() {
         foreign.push("mqtt");

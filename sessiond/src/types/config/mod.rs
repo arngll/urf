@@ -211,21 +211,11 @@ pub struct ChatLinkConfig {
 }
 
 /// Configuration for the relay port (Winlink/PAT gateway service).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelayConfig {
-    /// TCP listen port (default 8772).
-    pub port: u16,
-    /// Application name to connect relay sessions to (e.g. "BBS").
-    pub appl: String,
+    pub tcp: Vec<services::TcpBinding>,
     /// Send a warning message when the CMS is unavailable.
     pub fallback_to_relay: bool,
-}
-
-impl Default for RelayConfig {
-    fn default() -> Self {
-        Self { port: 8772, appl: String::new(), fallback_to_relay: false }
-    }
 }
 
 /// FBB-style filter rule from config.

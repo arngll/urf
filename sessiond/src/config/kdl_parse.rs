@@ -878,14 +878,6 @@ fn parse_tcp_binding_node(node: &KdlNode) -> Option<config::services::TcpBinding
     Some(config::services::TcpBinding { addr, tls })
 }
 
-fn parse_relay_config(doc: &KdlDocument) -> RelayConfig {
-    let mut cfg = RelayConfig::default();
-    set_u16!(doc, cfg, port);
-    set_str!(doc, cfg, appl);
-    set_bool!(doc, cfg, fallback_to_relay);
-    cfg
-}
-
 fn parse_chat_link_config(doc: &KdlDocument) -> Option<ChatLinkConfig> {
     let remote = kdl_station_id(doc, "remote")?;
     let alias = kdl_str(doc, "alias").unwrap_or_default();
@@ -1250,6 +1242,13 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         svc.finger = Some(config::FingerConfig { tcp });
         has_services = true;
     }
+    if let Some(d) = service("relay")
+        && let Some(tcp) = parse_tcp_bindings(d)
+    {
+        let fallback_to_relay = kdl_bool(d, "fallback_to_relay").unwrap_or(false);
+        svc.relay = Some(RelayConfig { tcp, fallback_to_relay });
+        has_services = true;
+    }
     // Decompose legacy application blocks into identity (BBS/CHAT)
     // and spawn services (everything else).
     let repeated = |name: &str| -> Vec<&KdlNode> {
@@ -1301,9 +1300,6 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
                 reason: format!("not a gRPC endpoint: {e}"),
             })?;
         b.engine(Some(config::EngineConfig { address }));
-    }
-    if let Some(children) = kdl_children(doc, "relay") {
-        b.relay(Some(parse_relay_config(children)));
     }
     if let Some(d) = kdl_children(doc, "telemetry") {
         b.telemetry(parse_telemetry_config(d)?);
@@ -1512,6 +1508,29 @@ identity {
         let cfg = parse_station_config(&doc).unwrap();
         assert_eq!(cfg.identity.node_id.as_ref().unwrap().to_string(), "VK2DOT");
         assert_eq!(cfg.identity.node_alias, "VKDOT");
+    }
+
+    #[test]
+    fn the_relay_binds_where_it_is_told() {
+        let cfg = parse(
+            r#"
+services {
+    relay {
+        tcp "127.0.0.1" 8772
+        fallback_to_relay #true
+    }
+}
+"#,
+        )
+        .unwrap();
+        let relay = cfg.services.unwrap().relay.unwrap();
+        assert_eq!(relay.tcp[0].addr, "127.0.0.1:8772".parse().unwrap());
+        assert!(relay.fallback_to_relay);
+
+        let cfg = parse("relay { port 8772 }").unwrap();
+        let relay = cfg.services.unwrap().relay.unwrap();
+        assert_eq!(relay.tcp[0].addr, "0.0.0.0:8772".parse().unwrap());
+        assert!(!relay.fallback_to_relay);
     }
 
     #[test]
