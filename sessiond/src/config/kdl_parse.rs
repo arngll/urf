@@ -1202,6 +1202,10 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         svc.chat = Some(chat_cfg);
         has_services = true;
     }
+    if let Some(d) = services_doc.and_then(|d| kdl_children(d, "node")) {
+        svc.node = Some(config::services::NodeService { address: parse_address_block(d)? });
+        has_services = true;
+    }
     b.identity(identity);
     if has_services {
         b.services(Some(svc));
@@ -1412,7 +1416,6 @@ identity {
     }
 
     #[test]
-    #[ignore]
     fn the_node_service_answers_where_its_address_block_says() {
         let doc: KdlDocument = r#"
 identity {

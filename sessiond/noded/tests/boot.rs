@@ -415,7 +415,6 @@ fn check_reports_a_daemon_section_and_fails() {
 }
 
 #[test]
-#[ignore]
 fn the_reference_config_passes_check() {
     let dir = tempfile::tempdir().unwrap();
     let examples = usrv::config::reference::examples("noded");

@@ -114,28 +114,39 @@ impl Destinations {
         let Some(services) = &config.services else { return Ok(table) };
 
         if let Some(mail) = &services.mail {
-            table.add("the BBS", &mail.address, Service::Bbs)?;
+            table.add("the BBS", &mail.address, Service::Bbs, None)?;
             if let Some(abtp) = &mail.abtp {
-                table.add("ABTP", &abtp.address, Service::Abtp)?;
+                table.add("ABTP", &abtp.address, Service::Abtp, None)?;
             }
         }
         if let Some(chat) = &services.chat {
-            table.add("chat", &chat.address, Service::Chat)?;
+            table.add("chat", &chat.address, Service::Chat, None)?;
         }
         for spawn in &services.spawn {
             let service = Service::Spawn(Box::new(spawn.clone()));
-            table.add(&spawn.name.clone(), &spawn.address, service)?;
+            table.add(&spawn.name.clone(), &spawn.address, service, None)?;
+        }
+        // The node's aliases reach the callsign NET/ROM circuits are
+        // addressed to, which no address block need name.
+        if let Some(node) = &services.node {
+            let circuits =
+                config.identity.netrom_id.clone().or_else(|| config.identity.node_id.clone());
+            table.add("the node", &node.address, Service::Node, circuits)?;
         }
         Ok(table)
     }
 
+    /// Enter a service at its addresses.  A NET/ROM alias reaches the
+    /// block's first AX.25 callsign, or `reaching` when the block
+    /// names none.
     fn add(
         &mut self,
         name: &str,
         addresses: &[config::services::Address],
         service: Service,
+        reaching: Option<station::Id>,
     ) -> Result<(), Error> {
-        let mut reaching = None;
+        let mut reaching = reaching;
         for address in addresses {
             match address {
                 config::services::Address::Ax25(id) => {
@@ -306,7 +317,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn the_node_service_answers_at_its_addresses_and_its_alias_is_the_nodes() {
         let mut config = configured();
         config.identity.netrom_id = Some(id("N7LEM-3"));

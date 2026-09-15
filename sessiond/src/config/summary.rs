@@ -20,6 +20,9 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
         out.push(format!("tls: {cert} with key {key}"));
     }
     if let Some(svc) = &sc.services {
+        if let Some(node) = &svc.node {
+            out.push(format!("node: answers at {}", addresses(&node.address)));
+        }
         if let Some(telnet) = &svc.telnet {
             out.push(format!("telnet: {}", bindings(&telnet.tcp)));
         }
@@ -170,7 +173,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn the_summary_names_everything_that_would_run() {
         let got = lines(
             r#"
