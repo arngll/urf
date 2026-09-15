@@ -2151,6 +2151,94 @@ modem "tw" {{
     }
 
     #[test]
+    #[ignore]
+    fn an_address_names_its_kind() {
+        let config = |sessions: &str, modem: &str| {
+            format!(
+                r#"
+node {{
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}}
+sessions {{
+    {sessions}
+}}
+modem "tw" {{
+    {modem}
+}}
+{VHF_ON_TW}
+"#
+            )
+        };
+        let tcp = "address tcp \"127.0.0.1\" 50052";
+        let url = "address url \"http://127.0.0.1:50051\"";
+
+        let cfg = Config::parse(&config("address tcp \"::1\" 60052", url)).unwrap();
+        assert_eq!(
+            cfg.sessions,
+            crate::listen::Listen::Tcp("[::1]:60052".parse().unwrap())
+        );
+        assert_eq!(
+            cfg.modems["tw"].address,
+            ModemAddress::Tcp("http://127.0.0.1:50051".parse().unwrap())
+        );
+        let cfg = Config::parse(&config(
+            "address unix \"/run/ukza/sessions.sock\"",
+            "address unix \"/run/timberwolf/modem.sock\"",
+        ))
+        .unwrap();
+        assert_eq!(
+            cfg.sessions,
+            crate::listen::Listen::Unix("/run/ukza/sessions.sock".into())
+        );
+        assert_eq!(
+            cfg.modems["tw"].address,
+            ModemAddress::Unix("/run/timberwolf/modem.sock".into())
+        );
+
+        let error = |sessions: &str, modem: &str| {
+            Config::parse(&config(sessions, modem))
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(
+            error("", url),
+            "missing required field 'address' in node 'sessions'"
+        );
+        assert_eq!(
+            error("tcp \"127.0.0.1\" 50052", url),
+            "missing required field 'address' in node 'sessions'"
+        );
+        assert_eq!(
+            error(tcp, ""),
+            "missing required field 'address' in node 'modem \"tw\"'"
+        );
+        assert_eq!(
+            error("address tpc \"::1\" 60052", url),
+            "invalid value \"tpc\" for 'address' in node 'sessions': expected tcp or unix"
+        );
+        assert_eq!(
+            error(tcp, "address \"unix:/run/timberwolf/modem.sock\""),
+            "invalid value \"unix:/run/timberwolf/modem.sock\" for 'address' in node 'modem \"tw\"': expected unix or url"
+        );
+        assert_eq!(
+            error(tcp, "address url \"127.0.0.1:50051\""),
+            "invalid value \"127.0.0.1:50051\" for 'address url' in node 'modem \"tw\"': expected http://host:port or https://host:port"
+        );
+        assert_eq!(
+            error("address tcp \"engine\" 60052", url),
+            "invalid value \"engine\" for 'address tcp' in node 'sessions': expected an IP address"
+        );
+        assert_eq!(
+            error(
+                "address tcp \"127.0.0.1\" 50052\n    address unix \"/run/ukza/sessions.sock\"",
+                url
+            ),
+            "invalid value \"unix\" for 'address' in node 'sessions': the session interface is served in one place"
+        );
+    }
+
+    #[test]
     fn a_modem_address_is_a_url_or_a_socket_path() {
         let cfg = Config::parse(&format!(
             r#"
