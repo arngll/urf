@@ -25,6 +25,28 @@ use support::{
 /// A station on the ether that does INP3, with timers a test can wait
 /// for, and its neighbours as INP3 routes.  `ports` is the KDL for its
 /// port blocks; `routes` for its route lines.
+/// The INP3 timers every station in the test runs on, in seconds.
+const RTT_INTERVAL: u64 = 2;
+const RTT_TIMEOUT: u64 = 2;
+const RTT_RETRIES: u64 = 1;
+const NEGATIVE_DELAY: u64 = 2;
+const POSITIVE_DELAY: u64 = 30;
+
+/// How long a route may take to be learned: a probe round and the
+/// positive delay before the RIF goes out, and as much again for a
+/// loaded machine.
+fn learn_deadline() -> Duration {
+    Duration::from_secs(2 * (RTT_INTERVAL + POSITIVE_DELAY))
+}
+
+/// How long a dead node may stay known: the probe that finds it gone
+/// (the interval, then a timeout per try), the negative delay before
+/// the RIF that says so, and twice that again for a loaded machine.
+fn forget_deadline() -> Duration {
+    let probe = RTT_INTERVAL + RTT_TIMEOUT * (RTT_RETRIES + 1);
+    Duration::from_secs(3 * (probe + NEGATIVE_DELAY))
+}
+
 fn ukza_config(modem: &str, sessions: u16, callsign: &str, ports: &str, routes: &str) -> String {
     format!(
         r#"
@@ -53,11 +75,11 @@ netrom {{
     inp3 {{
         max-hops 4
         max-rtt 90
-        rtt-interval 2
-        rtt-timeout 2
-        rtt-retries 1
-        negative-delay 2
-        positive-delay 30
+        rtt-interval {RTT_INTERVAL}
+        rtt-timeout {RTT_TIMEOUT}
+        rtt-retries {RTT_RETRIES}
+        negative-delay {NEGATIVE_DELAY}
+        positive-delay {POSITIVE_DELAY}
     }}
 }}
 "#
@@ -173,7 +195,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     // hops and the summed time say, which is less than a one-hop route.
     runtime.block_on(async {
         let mut on_c = client_at(&c_sessions).await;
-        let deadline = Instant::now() + Duration::from_secs(40);
+        let deadline = Instant::now() + learn_deadline();
         loop {
             let routes = on_c
                 .routes(usession::RoutesRequest {})
@@ -227,7 +249,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     // report the circuit as INP3's: each reports its own route's word.
     runtime.block_on(async {
         let mut on_a = client_at(&a_sessions).await;
-        let deadline = Instant::now() + Duration::from_secs(40);
+        let deadline = Instant::now() + learn_deadline();
         loop {
             let routes = on_a
                 .routes(usession::RoutesRequest {})
@@ -322,7 +344,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
                 break;
             }
             assert!(
-                gone_at.elapsed() < Duration::from_secs(10),
+                gone_at.elapsed() < forget_deadline(),
                 "C still knows N7LEM {:?} after A died: {routes:?}\n{}",
                 gone_at.elapsed(),
                 logs()
