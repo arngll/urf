@@ -31,8 +31,10 @@
 //!
 //! - [`frame`] — Frame encoding, decoding, and types.
 //! - [`framing`] — COBS framing and stream reassembly.
+//! - [`handshake`] — SRP-6a key exchange before the first frame.
 //! - [`session`] — Session state machine and transfer context.
 
 pub mod frame;
 pub mod framing;
+pub mod handshake;
 pub mod session;
