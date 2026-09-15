@@ -27,6 +27,10 @@ pub struct GroupInfo {
 /// Convert a BBS bulletin category to an NNTP newsgroup name.
 ///
 /// `"WX"` → `"bbs.wx"`
+pub fn is_article(hdr: &message::Header) -> bool {
+    !hdr.killed
+}
+
 pub fn category_to_group(category: &str) -> String {
     format!("bbs.{}", category.to_ascii_lowercase())
 }
@@ -85,6 +89,33 @@ pub fn list_active_groups(headers: &[message::Header]) -> Vec<GroupInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore]
+    fn only_a_live_bulletin_is_an_article() {
+        let header = |msg_type, killed| message::Header {
+            id: message::Id(1),
+            msg_type,
+            from: "W1AW".into(),
+            to: "WX".into(),
+            at: String::new(),
+            bid: String::new(),
+            subject: String::new(),
+            body_length: 0,
+            created: jiff::Timestamp::UNIX_EPOCH,
+            read_at: None,
+            forwarded_at: None,
+            attachments: Vec::new(),
+            read: false,
+            killed,
+            held: false,
+            delivered: false,
+        };
+        assert!(is_article(&header(message::Type::Bulletin, false)));
+        assert!(!is_article(&header(message::Type::Bulletin, true)));
+        assert!(!is_article(&header(message::Type::Personal, false)));
+        assert!(!is_article(&header(message::Type::Traffic, false)));
+    }
     fn make_bulletin(id: message::Id, category: &str) -> message::Header {
         message::Header {
             id,
