@@ -33,7 +33,8 @@ use usrv::apps::http;
 use usrv::apps::ssh;
 use usrv::apps::telnet;
 use usrv::apps::tls;
-use usrv::config::parse_kdl_station_config;
+use usrv::config::Invocation;
+use usrv::config::summary::summary;
 use usrv::core::services::{chat, mail_timer};
 use usrv::core::transport::Unattached;
 use usrv::types::station;
@@ -42,21 +43,22 @@ use usrv::types::station;
 async fn main() -> anyhow::Result<()> {
     // Parse config before telemetry so config-file settings take effect.
     // Errors go to stderr via anyhow — no logger needed yet.
-    let config_path = std::env::args().nth(1).unwrap_or_else(|| "noded.kdl".to_string());
-    let config_content = std::fs::read_to_string(&config_path)
-        .map_err(|e| anyhow::anyhow!("Failed to read config file '{config_path}': {e}"))?;
-    let sc: &'static station::Config = Box::leak(
-        parse_kdl_station_config(&config_content)
-            .map_err(|e| anyhow::anyhow!("Failed to parse config: {e}"))?
-            .finalize(std::path::Path::new(&config_path)),
-    );
+    let invocation = Invocation::parse(std::env::args().skip(1), "noded.kdl");
+    let sc: &'static station::Config = Box::leak(invocation.load()?);
 
     // The TNC emulators belong to the usrv daemon.
     if !sc.tnc_emu.is_empty() {
         anyhow::bail!(
-            "'{config_path}' configures tnc_emu_port; the TNC emulators \
-             belong in the usrv daemon's config (usrv.kdl)"
+            "'{}' configures tnc_emu_port; the TNC emulators \
+             belong in the usrv daemon's config (usrv.kdl)",
+            invocation.config_path
         );
+    }
+    if invocation.check {
+        for line in summary(sc) {
+            println!("{line}");
+        }
+        return Ok(());
     }
 
     let _telemetry = usrv::telemetry::init(&sc.telemetry)?;

@@ -43,6 +43,35 @@ pub enum ConfigError {
 /// Parses KDL directly without a `serde_json::Value` intermediary.
 /// Call [`ParsedConfig::finalize`] to inject runtime-derived paths
 /// and produce the immutable [`station::Config`].
+pub struct Invocation {
+    pub check: bool,
+    pub config_path: String,
+}
+
+impl Invocation {
+    pub fn parse(args: impl IntoIterator<Item = String>, default_path: &str) -> Self {
+        let mut check = false;
+        let mut config_path = None;
+        for arg in args {
+            if arg == "--check" {
+                check = true;
+            } else {
+                config_path = Some(arg);
+            }
+        }
+        Self { check, config_path: config_path.unwrap_or_else(|| default_path.to_string()) }
+    }
+
+    pub fn load(&self) -> anyhow::Result<Box<station::Config>> {
+        let content = std::fs::read_to_string(&self.config_path).map_err(|e| {
+            anyhow::anyhow!("Failed to read config file '{}': {e}", self.config_path)
+        })?;
+        Ok(parse_kdl_station_config(&content)
+            .map_err(|e| anyhow::anyhow!("Failed to parse config: {e}"))?
+            .finalize(std::path::Path::new(&self.config_path)))
+    }
+}
+
 pub fn parse_kdl_station_config(input: &str) -> Result<ParsedConfig, ConfigError> {
     let doc: KdlDocument = input.parse().map_err(|e: kdl::KdlError| ConfigError::Parse {
         line: 0,
@@ -81,6 +110,22 @@ impl ParsedConfig {
 
 #[cfg(test)]
 mod tests {
+    use super::Invocation;
+
+    #[test]
+    fn an_invocation_is_a_flag_and_a_path_in_either_order() {
+        let args = |a: &[&str]| a.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let i = Invocation::parse(args(&[]), "usrv.kdl");
+        assert_eq!((i.check, i.config_path.as_str()), (false, "usrv.kdl"));
+        let i = Invocation::parse(args(&["site.kdl"]), "usrv.kdl");
+        assert_eq!((i.check, i.config_path.as_str()), (false, "site.kdl"));
+        let i = Invocation::parse(args(&["--check", "site.kdl"]), "usrv.kdl");
+        assert_eq!((i.check, i.config_path.as_str()), (true, "site.kdl"));
+        let i = Invocation::parse(args(&["site.kdl", "--check"]), "usrv.kdl");
+        assert_eq!((i.check, i.config_path.as_str()), (true, "site.kdl"));
+        let i = Invocation::parse(args(&["--check"]), "noded.kdl");
+        assert_eq!((i.check, i.config_path.as_str()), (true, "noded.kdl"));
+    }
     use super::*;
 
     /// Parse a hierarchical KDL config string into station::Config.

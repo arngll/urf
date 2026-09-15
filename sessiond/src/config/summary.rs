@@ -1,11 +1,167 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 The ubpq-rs authors
 
+use crate::types::config::services::{Address, TcpBinding};
+use crate::types::config::{ForwardRemoteConfig, ForwardVia, Security};
 use crate::types::station;
 
 pub fn summary(sc: &station::Config) -> Vec<String> {
-    let _ = sc;
-    Vec::new()
+    let mut out = Vec::new();
+    let node =
+        sc.identity.node_id.as_ref().map_or_else(|| "not set".to_string(), |id| id.to_string());
+    if sc.identity.node_alias.is_empty() {
+        out.push(format!("identity: {node}"));
+    } else {
+        out.push(format!("identity: {node} ({})", sc.identity.node_alias));
+    }
+    out.push(match &sc.engine {
+        Some(engine) => format!("engine: {}", engine.address),
+        None => "engine: not attached".to_string(),
+    });
+    if sc.tls.auto_cert {
+        out.push("tls: self-signed certificate".to_string());
+    } else if let (Some(cert), Some(key)) = (&sc.tls.cert_path, &sc.tls.key_path) {
+        out.push(format!("tls: {cert} with key {key}"));
+    }
+    if let Some(svc) = &sc.services {
+        if let Some(telnet) = &svc.telnet {
+            out.push(format!("telnet: {}", bindings(&telnet.tcp)));
+        }
+        if let Some(ssh) = &svc.ssh {
+            out.push(format!("ssh: {}", bindings(&ssh.tcp)));
+        }
+        if let Some(http) = &svc.http {
+            out.push(format!("http: {}", bindings(&http.tcp)));
+        }
+        if let Some(finger) = &svc.finger {
+            out.push(format!("finger: {}", bindings(&finger.tcp)));
+        }
+        if let Some(mail) = &svc.mail {
+            if !mail.address.is_empty() {
+                out.push(format!("bbs: answers at {}", addresses(&mail.address)));
+            }
+            if let Some(smtp) = &mail.smtp {
+                out.push(format!("smtp: {}", bindings(&smtp.tcp)));
+            }
+            if let Some(pop3) = &mail.pop3 {
+                out.push(format!("pop3: {}", bindings(&pop3.tcp)));
+            }
+            if let Some(nntp) = &mail.nntp {
+                out.push(format!("nntp: {}", bindings(&nntp.tcp)));
+            }
+            if let Some(imap) = &mail.imap {
+                out.push(format!("imap: {}", bindings(&imap.tcp)));
+            }
+            if let Some(ftp) = &mail.ftp {
+                let (lo, hi) = ftp.passive_ports;
+                out.push(format!("ftp: {} (passive {lo}-{hi})", bindings(&ftp.tcp)));
+            }
+            if let Some(abtp) = &mail.abtp {
+                out.push(format!("abtp: answers at {}", addresses(&abtp.address)));
+            }
+        }
+    }
+    if let Some(mail) = &sc.mail {
+        out.extend(mail.forward_remotes.iter().filter(|p| p.enabled).map(partner));
+    }
+    if let Some(svc) = &sc.services {
+        if let Some(chat) = &svc.chat {
+            out.push(format!("chat: answers at {}", addresses(&chat.address)));
+        }
+        if let Some(relay) = &svc.relay {
+            out.push(format!("relay: {}", bindings(&relay.tcp)));
+        }
+        for spawn in &svc.spawn {
+            let mut command = spawn.program.display().to_string();
+            for arg in &spawn.args {
+                command.push(' ');
+                command.push_str(&arg.to_string_lossy());
+            }
+            out.push(format!(
+                "spawn {}: {command}, answers at {}",
+                spawn.name,
+                addresses(&spawn.address)
+            ));
+        }
+    }
+    if let Some(id) = &sc.aprs.id {
+        if sc.aprs.is_host.is_empty() {
+            out.push(format!("aprs: {id}"));
+        } else {
+            out.push(format!("aprs: {id}, APRS-IS at {}:{}", sc.aprs.is_host, sc.aprs.is_port));
+        }
+    }
+    if sc.isp.enabled {
+        out.push(format!(
+            "isp: {}:{} ({}), {}:{} ({})",
+            sc.isp.smtp_host,
+            sc.isp.smtp_port,
+            security(sc.isp.smtp_security),
+            sc.isp.pop3_host,
+            sc.isp.pop3_port,
+            security(sc.isp.pop3_security),
+        ));
+    }
+    if let Some(mqtt) = &sc.mqtt {
+        out.push(format!("mqtt: {}:{}", mqtt.host, mqtt.port));
+    }
+    for tnc in sc.tnc_emu.iter().filter(|t| t.enabled) {
+        out.push(format!("tnc_emu: {} on {} (streams {})", tnc.mode, tnc.pty_path, tnc.streams));
+    }
+    if sc.upnp.enabled {
+        out.push("upnp: on".to_string());
+    }
+    out
+}
+
+fn bindings(tcp: &[TcpBinding]) -> String {
+    tcp.iter()
+        .map(|b| match &b.tls {
+            Some(_) => format!("{} (tls)", b.addr),
+            None => b.addr.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn addresses(address: &[Address]) -> String {
+    address
+        .iter()
+        .map(|a| match a {
+            Address::Tcp(b) => b.addr.to_string(),
+            Address::Ax25(id) => id.to_string(),
+            Address::Netrom { alias, quality } => format!("{alias} (quality {quality})"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn partner(p: &ForwardRemoteConfig) -> String {
+    let id = p.id.as_ref().map_or_else(|| "?".to_string(), |id| id.to_string());
+    let protocol = match &p.abtp {
+        Some(abtp) => match &abtp.call {
+            Some(call) => format!("ABTP at {call}"),
+            None => "ABTP".to_string(),
+        },
+        None => "FBB".to_string(),
+    };
+    let via = match &p.via {
+        ForwardVia::Netrom => "NET/ROM".to_string(),
+        ForwardVia::Ax25 { port, via } if via.is_empty() => format!("AX.25 port {port}"),
+        ForwardVia::Ax25 { port, via } => format!(
+            "AX.25 port {port} via {}",
+            via.iter().map(ToString::to_string).collect::<Vec<_>>().join(",")
+        ),
+    };
+    format!("forward: {id} every {}s by {protocol} over {via}", p.fwd_interval)
+}
+
+fn security(s: Security) -> &'static str {
+    match s {
+        Security::None => "plain",
+        Security::StartTls => "starttls",
+        Security::Tls => "tls",
+    }
 }
 
 #[cfg(test)]
@@ -18,7 +174,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn the_summary_names_everything_that_would_run() {
         let got = lines(
             r#"
@@ -112,7 +267,6 @@ upnp {
     }
 
     #[test]
-    #[ignore]
     fn a_daemon_config_summarises_its_own_sections() {
         let got = lines(
             r#"

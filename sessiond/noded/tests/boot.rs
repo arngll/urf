@@ -375,7 +375,6 @@ engine {
 }
 
 #[test]
-#[ignore]
 fn check_says_what_noded_would_run_and_exits() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
@@ -402,7 +401,6 @@ services {
 }
 
 #[test]
-#[ignore]
 fn check_reports_a_daemon_section_and_fails() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(

@@ -250,7 +250,6 @@ services {
 }
 
 #[test]
-#[ignore]
 fn check_says_what_the_daemon_would_run_and_exits() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
@@ -275,7 +274,6 @@ tnc_emu_port {
 }
 
 #[test]
-#[ignore]
 fn check_reports_a_bad_config_and_fails() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(dir.path(), "identity {\n    node_idd \"N7LEM\"\n}\n");

@@ -187,6 +187,19 @@ NET/ROM, a chat link without a remote is refused rather than dropped.
 The parse functions that returned plain values return `Result`, and
 the setter macros propagate with `?`.
 
+**`--check` (usrv-1ny.2).**  `usrv --check usrv.kdl` and
+`noded --check noded.kdl` read the file, run the schema audit and the
+value parsing, apply the binary's own foreign-section rejection, and
+then either print one line per thing that would run (the identity,
+the engine, each listener with its bindings, each service with the
+addresses it answers at, each forwarding partner with its protocol
+and route, APRS, ISP, MQTT, the TNC emulators, UPnP) and exit 0, or
+print the errors and exit 1.  Nothing is bound, spawned or attached.
+The flag and the path may come in either order; the path defaults as
+it does when booting.  `config::summary::summary` renders the lines
+from the finalized `station::Config`, so what `--check` prints is what
+the binary would read, not a second reading of the file.
+
 ## Open questions from review (2026-09-03)
 
 Raised against the schema once it made the whole config surface
