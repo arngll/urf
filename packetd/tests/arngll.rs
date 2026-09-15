@@ -17,12 +17,16 @@ use support::{free_ports, log_dir, plain, spawn, tail, wait_for_port, write_file
 
 /// A ukza station on the ether's 2m channel that answers ARNGLL within
 /// a second and gives up after two more tries.
-fn ukza_config(modem: &str, callsign: &str) -> String {
+fn ukza_config(modem: &str, sessions: u16, callsign: &str) -> String {
     format!(
         r#"
 node {{
     callsign "{callsign}"
     hamaddr "{callsign}"
+}}
+
+sessions {{
+    tcp "127.0.0.1" {sessions}
 }}
 
 modem "tw" {{
@@ -73,36 +77,24 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
     wait_for_port("ether", ether_port, Duration::from_secs(10));
 
     let modem = format!("http://{ether_addr}");
-    let a_config = write_file(&dir, "a.kdl", &ukza_config(&modem, "N7LEM"));
-    let b_config = write_file(&dir, "b.kdl", &ukza_config(&modem, "VK2DOT"));
-    let c_config = write_file(&dir, "c.kdl", &ukza_config(&modem, "VK3XX"));
+    let a_config = write_file(&dir, "a.kdl", &ukza_config(&modem, a_port, "N7LEM"));
+    let b_config = write_file(&dir, "b.kdl", &ukza_config(&modem, b_port, "VK2DOT"));
+    let c_config = write_file(&dir, "c.kdl", &ukza_config(&modem, c_port, "VK3XX"));
     let a_sessions = format!("http://127.0.0.1:{a_port}");
     let b_sessions = format!("http://127.0.0.1:{b_port}");
     let _a = spawn(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[
-            a_config.to_str().unwrap(),
-            "--sessions",
-            &format!("127.0.0.1:{a_port}"),
-        ],
+        &[a_config.to_str().unwrap()],
         &dir.join("a.log"),
     );
     let _b = spawn(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[
-            b_config.to_str().unwrap(),
-            "--sessions",
-            &format!("127.0.0.1:{b_port}"),
-        ],
+        &[b_config.to_str().unwrap()],
         &dir.join("b.log"),
     );
     let _c = spawn(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[
-            c_config.to_str().unwrap(),
-            "--sessions",
-            &format!("127.0.0.1:{c_port}"),
-        ],
+        &[c_config.to_str().unwrap()],
         &dir.join("c.log"),
     );
     wait_for_port("A", a_port, Duration::from_secs(10));

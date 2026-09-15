@@ -21,6 +21,7 @@ use support::{
 /// `address`, reaching `other_address` through `other`.
 fn ukza_config(
     modem: &str,
+    sessions: u16,
     callsign: &str,
     address: &str,
     other: &str,
@@ -31,6 +32,10 @@ fn ukza_config(
 node {{
     callsign "{callsign}"
     hamaddr "{callsign}"
+}}
+
+sessions {{
+    tcp "127.0.0.1" {sessions}
 }}
 
 modem "tw" {{
@@ -74,29 +79,35 @@ fn a_rose_call_between_two_ukza_reaches_the_listener_and_answers() {
     let a_config = write_file(
         &dir,
         "a.kdl",
-        &ukza_config(&modem, "N7LEM", "2080000001", "VK2DOT", "2080000002"),
+        &ukza_config(
+            &modem,
+            a_port,
+            "N7LEM",
+            "2080000001",
+            "VK2DOT",
+            "2080000002",
+        ),
     );
     let b_config = write_file(
         &dir,
         "b.kdl",
-        &ukza_config(&modem, "VK2DOT", "2080000002", "N7LEM", "2080000001"),
+        &ukza_config(
+            &modem,
+            b_port,
+            "VK2DOT",
+            "2080000002",
+            "N7LEM",
+            "2080000001",
+        ),
     );
     let _a = spawn(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[
-            a_config.to_str().unwrap(),
-            "--sessions",
-            &format!("127.0.0.1:{a_port}"),
-        ],
+        &[a_config.to_str().unwrap()],
         &dir.join("a.log"),
     );
     let _b = spawn(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[
-            b_config.to_str().unwrap(),
-            "--sessions",
-            &format!("127.0.0.1:{b_port}"),
-        ],
+        &[b_config.to_str().unwrap()],
         &dir.join("b.log"),
     );
     wait_for_port("A", a_port, Duration::from_secs(10));

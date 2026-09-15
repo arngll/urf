@@ -15,12 +15,16 @@ use support::{
 };
 
 /// A ukza station on the ether at `socket`, doing AX.25 alone.
-fn ukza_config(socket: &Path, callsign: &str) -> String {
+fn ukza_config(socket: &Path, sessions: u16, callsign: &str) -> String {
     format!(
         r#"
 node {{
     callsign "{callsign}"
     hamaddr "{callsign}"
+}}
+
+sessions {{
+    tcp "127.0.0.1" {sessions}
 }}
 
 modem "ether" {{
@@ -52,24 +56,16 @@ fn a_call_goes_between_two_ukza_on_a_modem_at_a_socket_path() {
     );
     wait_for_socket("ether", &socket, Duration::from_secs(10));
 
-    let a_config = write_file(&dir, "a.kdl", &ukza_config(&socket, "N7LEM"));
-    let b_config = write_file(&dir, "b.kdl", &ukza_config(&socket, "VK2DOT"));
+    let a_config = write_file(&dir, "a.kdl", &ukza_config(&socket, a_port, "N7LEM"));
+    let b_config = write_file(&dir, "b.kdl", &ukza_config(&socket, b_port, "VK2DOT"));
     let _a = spawn(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[
-            a_config.to_str().unwrap(),
-            "--sessions",
-            &format!("127.0.0.1:{a_port}"),
-        ],
+        &[a_config.to_str().unwrap()],
         &dir.join("a.log"),
     );
     let _b = spawn(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[
-            b_config.to_str().unwrap(),
-            "--sessions",
-            &format!("127.0.0.1:{b_port}"),
-        ],
+        &[b_config.to_str().unwrap()],
         &dir.join("b.log"),
     );
     wait_for_port("A", a_port, Duration::from_secs(10));
@@ -157,6 +153,9 @@ node {{
     callsign "N7LEM"
     hamaddr "N7LEM"
 }}
+sessions {{
+    unix "{}"
+}}
 modem "ether" {{
     address "http://127.0.0.1:{ether_port}"
 }}
@@ -167,16 +166,13 @@ port "vhf" {{
     modulation "AFSK1200"
     framing "HDLC"
 }}
-"#
+"#,
+            sessions.display()
         ),
     );
     let _a = spawn(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[
-            config.to_str().unwrap(),
-            "--sessions",
-            sessions.to_str().unwrap(),
-        ],
+        &[config.to_str().unwrap()],
         &dir.join("a.log"),
     );
     wait_for_socket("ukza", &sessions, Duration::from_secs(10));

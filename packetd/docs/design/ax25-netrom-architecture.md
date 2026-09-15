@@ -1544,6 +1544,10 @@ node {
     hamaddr "VK3XX"          // ARNGLL identity (ARNCE-encoded)
 }
 
+sessions {
+    unix "/run/ukza/sessions.sock"   // where the session daemon reaches this node
+}
+
 modem "tw" {
     address "unix:/run/timberwolf/modem.sock"   // a timberwolf, on the sound cards
 }
@@ -1636,7 +1640,11 @@ modem no port uses, a table with nothing in it, and two ports on the
 same channel of the same modem.  Nothing is checked against the
 modem's own channel list; a frame on a channel no port names is
 dropped with a warning.  There is no `--address`: the table is the
-one place a modem's address lives.  An address is `unix:/path` for a
+one place a modem's address lives, and no `--sessions` either: the
+`sessions` block says where the session interface is served, `tcp
+"host" port` or `unix "/path"`, one or the other, and a config
+without it is refused since a node nobody can reach serves no one
+(ukza-0p8).  An address is `unix:/path` for a
 modem on this host, which is where one usually is -- a socket has no
 port to allocate and is protected by the filesystem, not by trusting
 loopback -- or `http://host:port` (`https://` with TLS) for one

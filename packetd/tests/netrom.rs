@@ -27,12 +27,16 @@ use support::{
 
 /// A ukza station on the ether's 2m channel that does NET/ROM, with
 /// NODES every second so a test need not wait an hour.
-fn ukza_config(modem: &str, callsign: &str) -> String {
+fn ukza_config(modem: &str, sessions: u16, callsign: &str) -> String {
     format!(
         r#"
 node {{
     callsign "{callsign}"
     hamaddr "{callsign}"
+}}
+
+sessions {{
+    tcp "127.0.0.1" {sessions}
 }}
 
 modem "tw" {{
@@ -78,24 +82,16 @@ fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
     wait_for_port("ether", ether_port, Duration::from_secs(10));
 
     let modem = format!("http://127.0.0.1:{ether_port}");
-    let a_config = write_file(&dir, "a.kdl", &ukza_config(&modem, "N7LEM"));
-    let b_config = write_file(&dir, "b.kdl", &ukza_config(&modem, "VK2DOT"));
+    let a_config = write_file(&dir, "a.kdl", &ukza_config(&modem, a_port, "N7LEM"));
+    let b_config = write_file(&dir, "b.kdl", &ukza_config(&modem, b_port, "VK2DOT"));
     let _a = spawn(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[
-            a_config.to_str().unwrap(),
-            "--sessions",
-            &format!("127.0.0.1:{a_port}"),
-        ],
+        &[a_config.to_str().unwrap()],
         &dir.join("a.log"),
     );
     let _b = spawn(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[
-            b_config.to_str().unwrap(),
-            "--sessions",
-            &format!("127.0.0.1:{b_port}"),
-        ],
+        &[b_config.to_str().unwrap()],
         &dir.join("b.log"),
     );
     wait_for_port("ukza N7LEM", a_port, Duration::from_secs(10));

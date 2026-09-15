@@ -34,7 +34,7 @@ use support::{
 /// heard in a NODES broadcast is a node to it, and a link from a node
 /// is an inter-node link where it expects NET/ROM rather than a user
 /// at its node prompt, so the AX.25 tests here are quiet.
-fn ukza_config(modem: &str, callsign: &str, netrom: Option<&str>) -> String {
+fn ukza_config(modem: &str, sessions: u16, callsign: &str, netrom: Option<&str>) -> String {
     let netrom = match netrom {
         Some(neighbour) => format!(
             r#"
@@ -57,6 +57,10 @@ netrom {{
 node {{
     callsign "{callsign}"
     hamaddr "{callsign}"
+}}
+
+sessions {{
+    tcp "127.0.0.1" {sessions}
 }}
 
 modem "tw" {{
@@ -179,15 +183,16 @@ fn pair_over(
     let config = write_file(
         &dir,
         "ukza.kdl",
-        &ukza_config(&format!("http://127.0.0.1:{modem}"), ukza_call, netrom),
+        &ukza_config(
+            &format!("http://127.0.0.1:{modem}"),
+            sessions,
+            ukza_call,
+            netrom,
+        ),
     );
     children.push(spawn(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
-        &[
-            config.to_str().unwrap(),
-            "--sessions",
-            &format!("127.0.0.1:{sessions}"),
-        ],
+        &[config.to_str().unwrap()],
         &dir.join("ukza.log"),
     ));
     wait_for_port("ukza", sessions, Duration::from_secs(20));
@@ -920,17 +925,14 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
             &format!("{name}.kdl"),
             &ukza_config(
                 &format!("http://127.0.0.1:{modem}"),
+                sessions,
                 call,
                 if name == "b" { netrom_answerer } else { None },
             ),
         );
         children.push(spawn(
             Path::new(env!("CARGO_BIN_EXE_ukza")),
-            &[
-                config.to_str().unwrap(),
-                "--sessions",
-                &format!("127.0.0.1:{sessions}"),
-            ],
+            &[config.to_str().unwrap()],
             &dir.join(format!("ukza-{name}.log")),
         ));
         wait_for_port("ukza", sessions, Duration::from_secs(20));

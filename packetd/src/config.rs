@@ -537,6 +537,8 @@ pub(crate) struct BridgeConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Config {
     pub(crate) node: NodeConfig,
+    /// Where the session interface is served.
+    pub(crate) sessions: crate::listen::Listen,
     pub(crate) modems: BTreeMap<String, ModemConfig>,
     pub(crate) ports: BTreeMap<String, PortConfig>,
     pub(crate) netrom: Option<NetromConfig>,
@@ -717,6 +719,7 @@ impl Config {
     /// Parse a KDL document into a typed `Config`.
     pub(crate) fn from_kdl(doc: &kdl::KdlDocument) -> Result<Self, ConfigError> {
         let node = parse_node(doc)?;
+        let sessions = parse_sessions(doc)?;
         let modems = parse_modems(doc)?;
         let ports = parse_ports(doc)?;
         check_ports_on_modems(&modems, &ports)?;
@@ -788,6 +791,7 @@ impl Config {
 
         Ok(Config {
             node,
+            sessions,
             modems,
             ports,
             netrom,
@@ -845,6 +849,72 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
         telemetry,
         max_links,
     })
+}
+
+/// `sessions { tcp "host" port }` or `sessions { unix "path" }`: where
+/// the session daemon reaches this node.
+fn parse_sessions(doc: &kdl::KdlDocument) -> Result<crate::listen::Listen, ConfigError> {
+    let node = require_node(doc, "sessions")?;
+    let children = node.children().ok_or_else(|| ConfigError::MissingField {
+        node: "sessions".into(),
+        field: "children block",
+    })?;
+    match (children.get("tcp"), children.get("unix")) {
+        (Some(tcp), None) => {
+            let host =
+                tcp.get(0)
+                    .and_then(|v| v.as_string())
+                    .ok_or_else(|| ConfigError::WrongType {
+                        node: "sessions".into(),
+                        field: "tcp",
+                        expected: "a host",
+                    })?;
+            let port =
+                tcp.get(1)
+                    .and_then(|v| v.as_integer())
+                    .ok_or_else(|| ConfigError::WrongType {
+                        node: "sessions".into(),
+                        field: "tcp",
+                        expected: "a port",
+                    })?;
+            let port = u16::try_from(port).map_err(|_| ConfigError::OutOfRange {
+                node: "sessions".into(),
+                field: "tcp",
+                value: port,
+                range: "0..=65535",
+            })?;
+            let ip: std::net::IpAddr = host.parse().map_err(|_| ConfigError::InvalidValue {
+                node: "sessions".into(),
+                field: "tcp",
+                value: host.to_owned(),
+                reason: "expected an IP address".into(),
+            })?;
+            Ok(crate::listen::Listen::Tcp(std::net::SocketAddr::new(
+                ip, port,
+            )))
+        }
+        (None, Some(unix)) => {
+            let path =
+                unix.get(0)
+                    .and_then(|v| v.as_string())
+                    .ok_or_else(|| ConfigError::WrongType {
+                        node: "sessions".into(),
+                        field: "unix",
+                        expected: "a path",
+                    })?;
+            Ok(crate::listen::Listen::Unix(path.into()))
+        }
+        (Some(_), Some(_)) => Err(ConfigError::InvalidValue {
+            node: "sessions".into(),
+            field: "tcp",
+            value: "and unix".into(),
+            reason: "the session interface is served in one place".into(),
+        }),
+        (None, None) => Err(ConfigError::MissingField {
+            node: "sessions".into(),
+            field: "tcp or unix",
+        }),
+    }
 }
 
 fn parse_modems(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, ModemConfig>, ConfigError> {
@@ -1756,6 +1826,9 @@ node {
     callsign "VK3XX"
     hamaddr "VK3XX"
 }
+sessions {
+    tcp "127.0.0.1" 50052
+}
 
 modem "tw" {
     address "http://127.0.0.1:50051"
@@ -1774,6 +1847,9 @@ port "vhf" {
 node {
     callsign "VK3XX"
     hamaddr "VK3XX"
+}
+sessions {
+    tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
@@ -1858,6 +1934,9 @@ node {{
     callsign "VK3XX"
     hamaddr "VK3XX"
 }}
+sessions {{
+    tcp "127.0.0.1" 50052
+}}
 modem "tw" {{
     address "http://127.0.0.1:50051"
 }}
@@ -1912,12 +1991,45 @@ port \"axip\" {{
     }
 
     #[test]
+    fn the_session_interface_is_served_where_sessions_says() {
+        let at = |line: &str| MINIMAL_CONFIG.replace("tcp \"127.0.0.1\" 50052", line);
+        let cfg = Config::parse(&at("tcp \"::1\" 60052")).unwrap();
+        assert_eq!(
+            cfg.sessions,
+            crate::listen::Listen::Tcp("[::1]:60052".parse().unwrap())
+        );
+        let cfg = Config::parse(&at("unix \"/run/ukza/sessions.sock\"")).unwrap();
+        assert_eq!(
+            cfg.sessions,
+            crate::listen::Listen::Unix("/run/ukza/sessions.sock".into())
+        );
+        let err = Config::parse(
+            &MINIMAL_CONFIG.replace("sessions {\n    tcp \"127.0.0.1\" 50052\n}\n", ""),
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), "missing required node: sessions");
+        let err = Config::parse(&at("")).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "missing required field 'tcp or unix' in node 'sessions'"
+        );
+        let err = Config::parse(&at("tcp \"engine\" 60052")).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid value \"engine\" for 'tcp' in node 'sessions': expected an IP address"
+        );
+    }
+
+    #[test]
     fn a_config_without_a_modem_is_refused() {
         let err = Config::parse(
             r#"
 node {
     callsign "VK3XX"
     hamaddr "VK3XX"
+}
+sessions {
+    tcp "127.0.0.1" 50052
 }
 port "vhf" {
     number 1
@@ -1995,6 +2107,9 @@ node {{
     callsign "VK3XX"
     hamaddr "VK3XX"
 }}
+sessions {{
+    tcp "127.0.0.1" 50052
+}}
 modem "tw" {{
     address "http://127.0.0.1:50051"
 }}
@@ -2019,6 +2134,9 @@ node {{
     callsign "VK3XX"
     hamaddr "VK3XX"
 }}
+sessions {{
+    tcp "127.0.0.1" 50052
+}}
 modem "tw" {{
     address "127.0.0.1 50051"
 }}
@@ -2039,6 +2157,9 @@ modem "tw" {{
 node {{
     callsign "VK3XX"
     hamaddr "VK3XX"
+}}
+sessions {{
+    tcp "127.0.0.1" 50052
 }}
 modem "tw" {{
     address "unix:/run/timberwolf/modem.sock"
@@ -2061,6 +2182,9 @@ modem "tw" {{
 node {{
     callsign "VK3XX"
     hamaddr "VK3XX"
+}}
+sessions {{
+    tcp "127.0.0.1" 50052
 }}
 modem "tw" {{
     address "127.0.0.1:50051"
@@ -2386,6 +2510,9 @@ port \"vhf-il2p\" {{
 node {
     hamaddr "VK3XX"
 }
+sessions {
+    tcp "127.0.0.1" 50052
+}
 
 modem "tw" {
     address "http://127.0.0.1:50051"
@@ -2416,6 +2543,9 @@ node {
     callsign "VK3XX"
     hamaddr "VK3XX"
 }
+sessions {
+    tcp "127.0.0.1" 50052
+}
 
 modem "tw" {
     address "http://127.0.0.1:50051"
@@ -2445,6 +2575,9 @@ port "vhf" {
 node {
     callsign "toolongcallsign"
     hamaddr "VK3XX"
+}
+sessions {
+    tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
@@ -2541,6 +2674,9 @@ node {
     callsign "VK3XX"
     hamaddr "VK3XX"
 }
+sessions {
+    tcp "127.0.0.1" 50052
+}
 
 modem "tw" {
     address "http://127.0.0.1:50051"
@@ -2574,6 +2710,9 @@ node {
     callsign "VK3XX"
     hamaddr "VK3XX"
 }
+sessions {
+    tcp "127.0.0.1" 50052
+}
 
 modem "tw" {
     address "http://127.0.0.1:50051"
@@ -2599,6 +2738,9 @@ port "vhf" {
 node {
     callsign "VK3XX"
     hamaddr "VK3XX"
+}
+sessions {
+    tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
@@ -2626,6 +2768,9 @@ port "vhf" {
 node {
     callsign "VK3XX"
     hamaddr "VK3XX"
+}
+sessions {
+    tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
@@ -2661,6 +2806,9 @@ port "uhf" {
 node {
     callsign "VK3XX"
     hamaddr "VK3XX"
+}
+sessions {
+    tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
@@ -2700,6 +2848,9 @@ node {
     callsign "VK3XX"
     hamaddr "VK3XX"
 }
+sessions {
+    tcp "127.0.0.1" 50052
+}
 
 modem "tw" {
     address "http://127.0.0.1:50051"
@@ -2733,6 +2884,9 @@ bridge {
 node {
     callsign "VK3XX"
     hamaddr "VK3XX"
+}
+sessions {
+    tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
@@ -2768,6 +2922,9 @@ node {
     callsign "VK3XX"
     hamaddr "VK3XX"
 }
+sessions {
+    tcp "127.0.0.1" 50052
+}
 
 modem "tw" {
     address "http://127.0.0.1:50051"
@@ -2800,6 +2957,9 @@ node {
     callsign "VK3XX"
     hamaddr "VK3XX"
 }
+sessions {
+    tcp "127.0.0.1" 50052
+}
 
 modem "tw" {
     address "http://127.0.0.1:50051"
@@ -2829,6 +2989,9 @@ node {
     callsign "VK3XX"
     hamaddr "VK3XX"
 }
+sessions {
+    tcp "127.0.0.1" 50052
+}
 
 modem "tw" {
     address "http://127.0.0.1:50051"
@@ -2856,6 +3019,9 @@ port "vhf" {
 node {
     callsign "VK3XX"
     hamaddr "VK3XX"
+}
+sessions {
+    tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
@@ -2888,6 +3054,9 @@ port "vhf" {
 node {{
     callsign "VK3XX"
     hamaddr "VK3XX"
+}}
+sessions {{
+    tcp "127.0.0.1" 50052
 }}
 
 modem "tw" {{
@@ -2944,6 +3113,9 @@ node {
     callsign "N7LEM"
     hamaddr "N7LEM"
 }
+sessions {
+    tcp "127.0.0.1" 50052
+}
 
 modem "tw" {
     address "http://127.0.0.1:50051"
@@ -2992,6 +3164,9 @@ netrom {
 node {
     callsign "N7LEM"
     hamaddr "N7LEM"
+}
+sessions {
+    tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
@@ -3085,6 +3260,9 @@ node {
     hamaddr "VK3XX"
     telemetry #true
 }
+sessions {
+    tcp "127.0.0.1" 50052
+}
 
 modem "tw" {
     address "http://127.0.0.1:50051"
@@ -3118,6 +3296,9 @@ node {
     hamaddr "VK3XX"
     max-links 256
 }
+sessions {
+    tcp "127.0.0.1" 50052
+}
 
 modem "tw" {
     address "http://127.0.0.1:50051"
@@ -3149,6 +3330,9 @@ port "vhf" {
 node {
     callsign "VK3XX"
     hamaddr "VK3XX"
+}
+sessions {
+    tcp "127.0.0.1" 50052
 }
 
 modem "tw" {
@@ -3196,6 +3380,9 @@ node {
     callsign "VK3XX"
     hamaddr "VK3XX"
 }
+sessions {
+    tcp "127.0.0.1" 50052
+}
 modem "tw" {
     address "http://127.0.0.1:50051"
 }
@@ -3210,6 +3397,9 @@ modem "tw" {
 node {
     callsign "VK3XX"
     hamaddr "VK3XX"
+}
+sessions {
+    tcp "127.0.0.1" 50052
 }
 
 modem "tw" {

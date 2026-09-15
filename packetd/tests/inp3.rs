@@ -25,13 +25,17 @@ use support::{
 /// A station on the ether that does INP3, with timers a test can wait
 /// for, and its neighbours as INP3 routes.  `ports` is the KDL for its
 /// port blocks; `routes` for its route lines.
-fn ukza_config(modem: &str, callsign: &str, ports: &str, routes: &str) -> String {
+fn ukza_config(modem: &str, sessions: u16, callsign: &str, ports: &str, routes: &str) -> String {
     format!(
         r#"
 node {{
     callsign "{callsign}"
     hamaddr "{callsign}"
 }}
+sessions {{
+    tcp "127.0.0.1" {sessions}
+}}
+
 modem "tw" {{
     address "{modem}"
 }}
@@ -99,6 +103,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         "a.kdl",
         &ukza_config(
             &modem,
+            a_port,
             "N7LEM",
             &port("vhf", 1, "2m"),
             r#"    route "VK2DOT" port=1 quality=200 inp3=#true"#,
@@ -109,6 +114,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         "b.kdl",
         &ukza_config(
             &modem,
+            b_port,
             "VK2DOT",
             &format!("{}{}", port("vhf", 1, "2m"), port("uhf", 2, "70cm")),
             "    route \"N7LEM\" port=1 quality=200 inp3=#true\n    route \"VK3XX\" port=2 quality=200 inp3=#true",
@@ -119,26 +125,17 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         "c.kdl",
         &ukza_config(
             &modem,
+            c_port,
             "VK3XX",
             &port("uhf", 1, "70cm"),
             r#"    route "VK2DOT" port=1 quality=200 inp3=#true"#,
         ),
     );
     let ukza = Path::new(env!("CARGO_BIN_EXE_ukza"));
-    let node = |config: &Path, sessions: u16, log: &str| {
-        spawn(
-            ukza,
-            &[
-                config.to_str().unwrap(),
-                "--sessions",
-                &format!("127.0.0.1:{sessions}"),
-            ],
-            &dir.join(log),
-        )
-    };
-    let a = node(&a_config, a_port, "a.log");
-    let _b = node(&b_config, b_port, "b.log");
-    let _c = node(&c_config, c_port, "c.log");
+    let node = |config: &Path, log: &str| spawn(ukza, &[config.to_str().unwrap()], &dir.join(log));
+    let a = node(&a_config, "a.log");
+    let _b = node(&b_config, "b.log");
+    let _c = node(&c_config, "c.log");
     wait_for_port("ukza N7LEM", a_port, Duration::from_secs(10));
     wait_for_port("ukza VK2DOT", b_port, Duration::from_secs(10));
     wait_for_port("ukza VK3XX", c_port, Duration::from_secs(10));

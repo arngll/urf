@@ -657,6 +657,9 @@ node {
     callsign "VK3XX"
     hamaddr "VK3XX"
 }
+sessions {
+    tcp "127.0.0.1" 50052
+}
 modem "tw" {
     address "http://127.0.0.1:50051"
 }
