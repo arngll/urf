@@ -137,6 +137,7 @@ station {
     callsign "N7LEM"
     ctext "Welcome to N7LEM!\r\n"
     storage "./data/db"
+    sysop_password "s3cret"
 }
 
 telnet {
@@ -154,10 +155,6 @@ chat {
 telemetry {
     otlp_endpoint "http://localhost:4317"
     service_name "n7lem-node"
-}
-
-security {
-    sysop_password "s3cret"
 }
 
 mail {
@@ -213,6 +210,7 @@ mail {
 station {
     callsign "N0CALL-1"
     storage ":memory:"
+    sysop_password "testpass123"
 }
 services {
     telnet {
@@ -221,9 +219,6 @@ services {
     http {
         tcp "127.0.0.1" 18080
     }
-}
-security {
-    sysop_password "testpass123"
 }
 "#;
         let sc = parse_kdl_station_config(kdl).unwrap().into_config();

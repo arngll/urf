@@ -35,12 +35,10 @@ tnc_emu_port {
 ```kdl noded
 station {
     callsign "N7LEM"
+    sysop_password "hunter2"
 }
 engine {
     address "http://127.0.0.1:9100"
-}
-security {
-    sysop_password "hunter2"
 }
 tls {
     auto_cert #true
@@ -134,6 +132,8 @@ Each binary refuses a section the other one reads.
 | `station.ctext` | string | `""` | The connect text sent to a caller (noded). |
 | `station.info` | string | `""` | What the `INFO` command shows (noded). |
 | `station.locator` | string | `""` | The Maidenhead locator (noded). |
+| `station.sysop_password` | string | `""` | The sysop password; empty disables sysop login everywhere (noded). |
+| `station.srp_enable_bbs` | bool | `#false` | Offer SRP authentication to BBS callers (noded). |
 
 ## `engine` (both)
 
@@ -163,13 +163,6 @@ One block per emulated TNC.
 | `tnc_emu_port.pty_path` | path | `""` | The PTY to present the TNC on. |
 | `tnc_emu_port.streams` | integer 0–255 | `1` | How many channels the TNC offers. |
 | `tnc_emu_port.callsign` | callsign | none | The callsign the emulated TNC identifies as. |
-
-## `security` (noded)
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `security.sysop_password` | string | `""` | The sysop password; empty disables sysop login everywhere. |
-| `security.srp_enable_bbs` | bool | `#false` | Offer SRP authentication to BBS callers. |
 
 ## `tls` (noded)
 

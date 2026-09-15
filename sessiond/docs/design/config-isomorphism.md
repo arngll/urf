@@ -56,12 +56,12 @@ station {
     info "A node in a shed"
     locator "FN20xx"
     storage "/var/lib/noded"
+    sysop_password "hunter2"
 }
 
 ax25 { /* ... */ }
 netrom { /* ... */ }
 transport { /* ... */ }
-security { /* ... */ }
 
 // Services — presence means enabled, all required fields present
 telnet {
@@ -121,7 +121,6 @@ pub struct station::Config {
     pub ax25: Ax25Config,
     pub netrom: NetromConfig,
     pub transport: TransportConfig,
-    pub security: SecurityConfig,
     pub storage: StorageConfig,   // paths derived at boot from the config's own
 
     // Services — Option = enable flag

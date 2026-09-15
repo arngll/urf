@@ -461,6 +461,8 @@ fn parse_station_stanza(doc: &KdlDocument) -> Result<config::StationConfig, Conf
     bset_str!(doc, b, ctext);
     bset_str!(doc, b, info);
     bset_str!(doc, b, locator);
+    bset_str!(doc, b, sysop_password);
+    bset_bool!(doc, b, srp_enable_bbs);
     Ok(b.build()?)
 }
 
@@ -994,18 +996,10 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     let mut b = station::ConfigBuilder::default();
 
     let station_doc = kdl_children(doc, "station");
-    let mut station = match station_doc {
+    let station = match station_doc {
         Some(d) => parse_station_stanza(d)?,
         None => config::StationConfig::default(),
     };
-    if let Some(d) = kdl_children(doc, "security") {
-        if let Some(text) = kdl_str(d, "sysop_password")? {
-            station.sysop_password = text;
-        }
-        if let Some(flag) = kdl_bool(d, "srp_enable_bbs")? {
-            station.srp_enable_bbs = flag;
-        }
-    }
     if let Some(dir) = station_doc.map(|d| kdl_str(d, "storage")).transpose()?.flatten() {
         let mut storage = config::StorageConfigBuilder::default();
         storage.sqlite_data_dir(dir);
@@ -1384,7 +1378,6 @@ station {
     }
 
     #[test]
-    #[ignore]
     fn the_station_stanza_holds_the_sysop_password() {
         let doc: KdlDocument = r#"
 station {
@@ -1795,6 +1788,7 @@ station {
     callsign "N7LEM"
     ctext "Welcome to N7LEM!\r\n"
     storage "./data/db"
+    sysop_password "s3cret"
 }
 ax25 {
     max_links 32
@@ -1825,9 +1819,6 @@ telemetry {
     otlp_endpoint "http://localhost:4317"
     service_name "n7lem-node"
     log_filter "ubpq=debug,tower=warn"
-}
-security {
-    sysop_password "s3cret"
 }
 mail {
     personal_lifetime_days 60

@@ -224,8 +224,9 @@ give the same no-rot guarantee and the prose stays prose.
 should have a top-level station stanza with the identifier, ctext,
 storage, location and so on, and `ctext` does not belong in
 `beacons`.  `station { callsign; netrom_callsign; ax25_callsign;
-ctext; info; locator; storage }` replaces `identity`, `storage`,
-`location` and `beacons`.  The keys those held that nothing read --
+ctext; info; locator; storage; sysop_password; srp_enable_bbs }`
+replaces `identity`, `storage`, `location`, `beacons` and, at Dan's
+word the same day, `security` (usrv-ha2).  The keys those held that nothing read --
 `beacons { id_interval; bt_interval; id_msg; btext; hf_ctext }` and
 `location { map_comment; node_map_server; chat_map_server;
 enable_m0lte_map; enable_oarc_api }` -- are deleted; an ID beacon,

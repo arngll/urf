@@ -172,6 +172,8 @@ static STATION_STANZA: Section = Section {
         key("info", Type::Value),
         key("locator", Type::Value),
         key("storage", Type::Value),
+        key("sysop_password", Type::Value),
+        key("srp_enable_bbs", Type::Value),
     ],
 };
 
@@ -184,11 +186,6 @@ static TELEMETRY: Section = Section {
         key("service_name", Type::Value),
         key("log_filter", Type::Value),
     ],
-};
-
-static SECURITY: Section = Section {
-    name: "security",
-    keys: &[key("sysop_password", Type::Value), key("srp_enable_bbs", Type::Value)],
 };
 
 static TLS_FILES: Section = Section {
@@ -521,7 +518,6 @@ pub static STATION: Section = Section {
         key("engine", Type::Block(&ENGINE)),
         key("services", Type::Block(&SERVICES)),
         key("telemetry", Type::Block(&TELEMETRY)),
-        key("security", Type::Block(&SECURITY)),
         key("tls", Type::Block(&TLS_FILES)),
         key("mail", Type::Block(&MAIL)),
         key("upnp", Type::Block(&UPNP)),
@@ -1031,7 +1027,7 @@ services {
             ("embedded_configs { a \"1\" }", "embedded_configs"),
             ("upnp { upnp_mapping { protocol \"TCP\" } }", "upnp_mapping"),
             ("tnc_emu_port { appl_mask 1 }", "appl_mask"),
-            ("security { srp_enable_internode #true }", "srp_enable_internode"),
+            ("station { srp_enable_internode #true }", "srp_enable_internode"),
             (
                 "services { aprs { id \"N7LEM-9\"; gps_source { Gpsd { host \"h\" } } } }",
                 "gps_source",
@@ -1070,7 +1066,6 @@ services {
     }
 
     #[test]
-    #[ignore]
     fn security_is_in_the_station_stanza() {
         let err = report("security { sysop_password \"x\" }").expect("security is a station key");
         assert!(err.contains("unknown key \"security\""), "{err}");
