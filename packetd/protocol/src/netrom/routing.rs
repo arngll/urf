@@ -1951,6 +1951,27 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn an_alias_advertised_for_the_nodes_own_callsign_is_the_nodes_alias() {
+        let mut t = table();
+        t.advertise(id("NJ7P"), alias("SELF"), Quality::MAX);
+        assert_eq!(t.params().alias, alias("SELF"));
+        assert_eq!(
+            t.nodes_for(1, 236),
+            vec![
+                Nodes {
+                    alias: alias("SELF"),
+                    entries: vec![],
+                }
+                .encode()
+            ]
+        );
+        t.withdraw(id("NJ7P"));
+        assert_eq!(t.params().alias, Alias::BLANK);
+        assert!(t.is_local(id("NJ7P")), "the node is still itself");
+    }
+
+    #[test]
     fn an_application_is_advertised_through_the_node_at_its_quality_and_is_local() {
         let mut t = table();
         t.advertise(id("NJ7P-2"), alias("BBS"), Quality::MAX);
