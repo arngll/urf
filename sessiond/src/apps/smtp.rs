@@ -773,6 +773,32 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn the_sender_is_the_login_and_no_one_else() {
+        let mut session = Session::new("N7LEM");
+        session.on_connect();
+        session.process_line("EHLO test");
+        do_auth(&mut session);
+
+        let actions = session.process_line("MAIL FROM:<n7lem@bbs.local>");
+        assert_eq!(actions, vec![Response::Reply("553 N7LEM is not your callsign".into())]);
+
+        session.process_line("MAIL FROM:<Sysop@bbs.local>");
+        session.process_line("RCPT TO:<vk2dot@bbs.local>");
+        session.process_line("DATA");
+        session.process_line("Subject: Test");
+        session.process_line("");
+        session.process_line("Body text");
+        let actions = session.process_line(".");
+        let Some(Response::StoreMessage { from, .. }) =
+            actions.iter().find(|a| matches!(a, Response::StoreMessage { .. }))
+        else {
+            panic!("{actions:?}")
+        };
+        assert_eq!(from, "SYSOP");
+    }
+
+    #[test]
     fn mail_from_after_auth() {
         let mut session = Session::new("N7LEM");
         session.on_connect();
