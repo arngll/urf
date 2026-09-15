@@ -431,7 +431,7 @@ pub fn cmd_links(status: &crate::core::transport::Status, now: jiff::Timestamp) 
 
 /// Returns the node-global CTEXT.
 pub fn cmd_ctext(cfg: &station::Config) -> NodeCtext {
-    let ctext = if cfg.beacons.ctext.is_empty() { None } else { Some(cfg.beacons.ctext.clone()) };
+    let ctext = if cfg.station.ctext.is_empty() { None } else { Some(cfg.station.ctext.clone()) };
     NodeCtext { ctext }
 }
 

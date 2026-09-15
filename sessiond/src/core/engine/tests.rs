@@ -499,7 +499,7 @@ fn a_call_to(dst: &str) -> Endpoint {
 /// N7LEM, whose BBS answers at N7LEM-1 and advertises LEMBBS.
 fn destinations() -> Destinations {
     let mut config = station::Config::default();
-    config.identity.node_id = Some(id("N7LEM"));
+    config.station.callsign = Some(id("N7LEM"));
     config.services = Some(ServicesConfig {
         mail: Some(MailProtocols {
             address: vec![

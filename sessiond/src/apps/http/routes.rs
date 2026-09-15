@@ -548,7 +548,7 @@ async fn handle_api_info(
         info: ApiInfoInner {
             node_id: state.station.my_id.to_string(),
             alias: state.station.my_alias.clone(),
-            locator: state.station.config.location.locator.clone(),
+            locator: state.station.config.station.locator.clone(),
             version: env!("CARGO_PKG_VERSION").to_string(),
         },
     };

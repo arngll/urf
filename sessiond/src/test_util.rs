@@ -30,7 +30,7 @@ pub fn test_call() -> station::Id {
 /// `TempDir`-backed path.
 pub fn test_config() -> station::Config {
     let mut sc = station::Config::default();
-    sc.identity.node_id = Some(test_call());
+    sc.station.callsign = Some(test_call());
     sc.security.sysop_password = "testpass".to_string();
     sc.storage.sqlite_data_dir = ":memory:".to_string();
     sc

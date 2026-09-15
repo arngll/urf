@@ -64,8 +64,8 @@ async fn main() -> anyhow::Result<()> {
     let _telemetry = usrv::telemetry::init(&sc.telemetry)?;
 
     let my_id = sc
-        .identity
-        .node_id
+        .station
+        .callsign
         .clone()
         .ok_or_else(|| anyhow::anyhow!("identity.node_id is not set in the configuration"))?;
     let my_alias: String = sc.node_alias().map_or_else(String::new, ToString::to_string);
@@ -100,7 +100,7 @@ async fn main() -> anyhow::Result<()> {
         Some(engine) => {
             let listeners = usrv::core::engine::Listeners::new(
                 &my_id,
-                sc.identity.netrom_id.as_ref(),
+                sc.station.netrom_callsign.as_ref(),
                 &destinations,
             );
             let attached = usrv::core::engine::Attached::attach(

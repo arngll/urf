@@ -8,7 +8,7 @@ use crate::types::station;
 pub fn summary(sc: &station::Config) -> Vec<String> {
     let mut out = Vec::new();
     let node =
-        sc.identity.node_id.as_ref().map_or_else(|| "not set".to_string(), |id| id.to_string());
+        sc.station.callsign.as_ref().map_or_else(|| "not set".to_string(), |id| id.to_string());
     out.push(format!("identity: {node}"));
     out.push(match &sc.engine {
         Some(engine) => format!("engine: {}", engine.address),

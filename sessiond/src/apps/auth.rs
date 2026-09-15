@@ -184,7 +184,7 @@ impl From<&crate::types::station::Config> for Config {
     fn from(sc: &crate::types::station::Config) -> Self {
         use crate::types::crypto::srp;
 
-        let node_id = sc.identity.node_id.as_ref().map_or(String::new(), |id| id.to_string());
+        let node_id = sc.station.callsign.as_ref().map_or(String::new(), |id| id.to_string());
         let users = if !node_id.is_empty() && !sc.security.sysop_password.is_empty() {
             // Derive SRP-6a verifier at parse time — the plaintext password
             // is never stored in memory beyond this point.
@@ -204,7 +204,7 @@ impl From<&crate::types::station::Config> for Config {
         };
         Self {
             users,
-            ctext: sc.beacons.ctext.clone(),
+            ctext: sc.station.ctext.clone(),
             node_id,
             srp_enabled: sc.security.srp_enable_bbs,
             ..Default::default()
@@ -626,10 +626,10 @@ mod tests {
         use crate::types::station;
 
         let mut sc = station::Config::default();
-        sc.identity.node_id = Some(station::Id::parse("N7LEM").unwrap());
+        sc.station.callsign = Some(station::Id::parse("N7LEM").unwrap());
         sc.security.sysop_password = "s3cret".into();
         sc.security.srp_enable_bbs = true;
-        sc.beacons.ctext = "Welcome!\r\n".into();
+        sc.station.ctext = "Welcome!\r\n".into();
 
         let auth = Config::from(&sc);
         assert_eq!(auth.node_id, "N7LEM");
@@ -793,7 +793,7 @@ mod tests {
         use crate::types::station;
 
         let mut sc = station::Config::default();
-        sc.identity.node_id = Some(station::Id::parse("N7LEM").unwrap());
+        sc.station.callsign = Some(station::Id::parse("N7LEM").unwrap());
         sc.security.sysop_password = "s3cret".into();
 
         let auth = Config::from(&sc);

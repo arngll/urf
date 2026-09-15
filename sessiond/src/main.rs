@@ -18,7 +18,7 @@ use std::sync::Arc;
 use usrv::config::Invocation;
 use usrv::config::summary::summary;
 use usrv::core::transport::Unattached;
-use usrv::types::config::{BeaconConfig, LocationConfig, SecurityConfig};
+use usrv::types::config::SecurityConfig;
 use usrv::types::station;
 
 fn engine_state(sc: &station::Config) -> String {
@@ -85,11 +85,9 @@ fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyho
     if sc.security != SecurityConfig::default() {
         foreign.push("security");
     }
-    if sc.beacons != BeaconConfig::default() {
-        foreign.push("beacons");
-    }
-    if sc.location != LocationConfig::default() {
-        foreign.push("location");
+    if !sc.station.ctext.is_empty() || !sc.station.info.is_empty() || !sc.station.locator.is_empty()
+    {
+        foreign.push("station texts and locator");
     }
     if foreign.is_empty() {
         Ok(())
@@ -120,8 +118,8 @@ async fn main() -> anyhow::Result<()> {
     let _telemetry = usrv::telemetry::init(&sc.telemetry)?;
 
     let my_id = sc
-        .identity
-        .node_id
+        .station
+        .callsign
         .clone()
         .ok_or_else(|| anyhow::anyhow!("identity.node_id is not set in the configuration"))?;
 

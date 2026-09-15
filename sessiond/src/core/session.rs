@@ -130,7 +130,7 @@ impl Destinations {
         // addressed to, which no address block need name.
         if let Some(node) = &services.node {
             let circuits =
-                config.identity.netrom_id.clone().or_else(|| config.identity.node_id.clone());
+                config.station.netrom_callsign.clone().or_else(|| config.station.callsign.clone());
             table.add("the node", &node.address, Service::Node, circuits)?;
         }
         Ok(table)
@@ -281,7 +281,7 @@ mod tests {
     /// somewhere of their own.
     fn configured() -> station::Config {
         let mut config = station::Config::default();
-        config.identity.node_id = Some(id("N7LEM"));
+        config.station.callsign = Some(id("N7LEM"));
         config.services = Some(ServicesConfig {
             mail: Some(MailProtocols {
                 address: vec![
@@ -319,7 +319,7 @@ mod tests {
     #[test]
     fn the_node_service_answers_at_its_addresses_and_its_alias_is_the_nodes() {
         let mut config = configured();
-        config.identity.netrom_id = Some(id("N7LEM-3"));
+        config.station.netrom_callsign = Some(id("N7LEM-3"));
         config.services.as_mut().unwrap().node = Some(NodeService {
             address: vec![
                 Address::Ax25(id("N7LEM-2")),

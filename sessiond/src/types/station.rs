@@ -22,9 +22,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::types::config::{
-    self, AprsStationConfig, BeaconConfig, ConfigBuildError, IdentityConfig, IspConfig,
-    LocationConfig, MailConfig, MqttConfig, SecurityConfig, StorageConfig, TelemetryConfig,
-    TlsConfig, TncEmuPortConfig, UpnpConfig,
+    self, AprsStationConfig, ConfigBuildError, IspConfig, MailConfig, MqttConfig, SecurityConfig,
+    StationConfig, StorageConfig, TelemetryConfig, TlsConfig, TncEmuPortConfig, UpnpConfig,
 };
 
 // ── Error ───────────────────────────────────────────────────────────
@@ -509,15 +508,12 @@ mod tests {
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
 #[serde(default)]
 pub struct Config {
-    /// Station identity.
+    /// The station: its callsigns, texts and locator.
     #[builder(default)]
-    pub identity: IdentityConfig,
+    pub station: StationConfig,
     /// Where the protocol engine is (`None` = unattached).
     #[builder(default)]
     pub engine: Option<config::EngineConfig>,
-    /// Beacon and identification messages.
-    #[builder(default)]
-    pub beacons: BeaconConfig,
     /// All services offered by this station.
     ///
     /// `None` means the configuration named no services; the binary
@@ -544,9 +540,6 @@ pub struct Config {
     /// Mail/BBS subsystem (`None` = BBS disabled).
     #[builder(default)]
     pub mail: Option<MailConfig>,
-    /// Station location and map.
-    #[builder(default)]
-    pub location: LocationConfig,
     /// UPnP port forwarding.
     #[builder(default)]
     pub upnp: UpnpConfig,
@@ -586,7 +579,7 @@ mod config_tests {
     #[test]
     fn default_station_config_has_sensible_values() {
         let sc = Config::default();
-        assert!(sc.identity.node_id.is_none());
+        assert!(sc.station.callsign.is_none());
         // A config that names no services stays honest: the binary
         // decides what "no services" means (noded applies the
         // station defaults; the daemon requires the absence).
@@ -601,14 +594,14 @@ mod config_tests {
     #[test]
     fn station_config_serde_roundtrip() {
         let mut sc = Config::default();
-        sc.identity.node_id = Some(Id::parse("VK2DOT").unwrap());
+        sc.station.callsign = Some(Id::parse("VK2DOT").unwrap());
         let svc = sc.services.get_or_insert_with(Default::default);
         svc.chat =
             Some(config::ChatConfig { welcome: "Hi".into(), ..config::ChatConfig::default() });
 
         let json = serde_json::to_string(&sc).unwrap();
         let back: Config = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.identity.node_id.as_ref().unwrap().to_string(), "VK2DOT");
+        assert_eq!(back.station.callsign.as_ref().unwrap().to_string(), "VK2DOT");
         assert!(back.services.as_ref().unwrap().chat.is_some());
     }
 

@@ -1068,6 +1068,26 @@ services {
     }
 
     #[test]
+    #[ignore]
+    fn the_sections_the_station_stanza_replaced_are_not_accepted() {
+        for (kdl, key) in [
+            ("identity { node_id \"N7LEM\" }", "identity"),
+            ("beacons { ctext \"hi\" }", "beacons"),
+            ("location { locator \"FN20xx\" }", "location"),
+            ("storage { sqlite_data_dir \"/x\" }", "storage"),
+        ] {
+            let err = report(kdl).unwrap_or_else(|| panic!("{key} is still accepted"));
+            assert!(err.contains(&format!("unknown key \"{key}\"")), "{key}: {err}");
+        }
+        assert_eq!(
+            report(
+                "station { callsign \"N7LEM\"; netrom_callsign \"N7LEM-3\"; ax25_callsign \"N7LEM-5\"; ctext \"hi\"; info \"x\"; locator \"FN20xx\"; storage \"/x\" }"
+            ),
+            None
+        );
+    }
+
+    #[test]
     fn config_the_binary_sets_itself_is_not_accepted() {
         for (kdl, key) in [
             ("services { spawn \"X\" { command \"/bin/x\"; timeout 5 } }", "timeout"),

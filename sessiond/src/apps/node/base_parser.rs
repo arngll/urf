@@ -61,7 +61,7 @@ impl BaseParser {
     }
 
     fn calling_as(&self) -> station::Id {
-        self.config.identity.ax25_id.clone().unwrap_or_else(|| self.my_id.clone())
+        self.config.station.ax25_callsign.clone().unwrap_or_else(|| self.my_id.clone())
     }
 
     /// Compute uptime from wall-clock time.
@@ -139,7 +139,7 @@ impl CommandParser for BaseParser {
                 let data = commands::cmd_info(
                     &self.my_id,
                     &self.my_alias,
-                    &self.config.beacons.info_msg,
+                    &self.config.station.info,
                     &self.sessions,
                 );
                 Some(vec![Response::Output(data.format()), Response::Prompt])
@@ -370,7 +370,7 @@ mod tests {
     #[tokio::test]
     async fn connect_l2_names_the_configured_source() {
         let mut config = crate::test_util::test_config();
-        config.identity.ax25_id = Some(crate::types::station::Id::parse("N7LEM-5").unwrap());
+        config.station.ax25_callsign = Some(crate::types::station::Id::parse("N7LEM-5").unwrap());
         let config: &'static _ = Box::leak(Box::new(config));
         let (_profiles, _wp, _hadr, mheard, _messages) =
             crate::store::open_stores(config).expect("open test stores");

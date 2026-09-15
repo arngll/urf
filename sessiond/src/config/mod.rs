@@ -179,7 +179,7 @@ mail {
         let sc = parse_kdl_station_config(kdl).unwrap().into_config();
 
         // Identity
-        assert_eq!(sc.identity.node_id.as_ref().unwrap().to_string(), "N7LEM");
+        assert_eq!(sc.station.callsign.as_ref().unwrap().to_string(), "N7LEM");
 
         // Services — per-service Option<Config>
         let svc = sc.services.as_ref().unwrap();
@@ -189,8 +189,7 @@ mail {
         assert!(svc.mail.is_none());
 
         // Beacons
-        assert_eq!(sc.beacons.ctext, "Welcome to N7LEM!\r\n");
-        assert_eq!(sc.beacons.id_msg, "N7LEM NET/ROM node");
+        assert_eq!(sc.station.ctext, "Welcome to N7LEM!\r\n");
 
         // Chat (now in services)
         let chat = svc.chat.as_ref().unwrap();

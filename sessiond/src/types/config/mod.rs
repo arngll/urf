@@ -16,8 +16,6 @@
 pub mod engine;
 pub mod services;
 
-use std::time::Duration;
-
 use bitflags::bitflags;
 use derive_builder::Builder;
 use serde::{Deserialize, Serialize};
@@ -399,23 +397,35 @@ impl From<String> for ConfigBuildError {
 // ---------------------------------------------------------------------------
 
 /// Station identity: callsigns, aliases, and unique identifiers.
-#[derive(Debug, Clone, Serialize, Deserialize, Builder)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
 #[serde(default)]
-pub struct IdentityConfig {
-    /// Primary node callsign (required for a working station).
+pub struct StationConfig {
+    /// The station's callsign.
     #[builder(default)]
-    pub node_id: Option<station::Id>,
-    /// NET/ROM routing callsign (defaults to `node_id` if not set).
+    pub callsign: Option<station::Id>,
+    /// The callsign NET/ROM circuits are addressed to, when it is
+    /// not the station's.
     #[builder(default)]
-    pub netrom_id: Option<station::Id>,
+    pub netrom_callsign: Option<station::Id>,
+    /// The callsign the node places AX.25 calls as, when it is not
+    /// the station's.
     #[builder(default)]
-    pub ax25_id: Option<station::Id>,
+    pub ax25_callsign: Option<station::Id>,
+    /// The connect text sent to a caller.
+    #[builder(default)]
+    pub ctext: String,
+    /// What the INFO command shows.
+    #[builder(default)]
+    pub info: String,
+    /// The Maidenhead locator.
+    #[builder(default)]
+    pub locator: String,
 }
 
-impl Default for IdentityConfig {
+impl Default for StationConfig {
     fn default() -> Self {
-        IdentityConfigBuilder::default().build().expect("default IdentityConfig is valid")
+        StationConfigBuilder::default().build().expect("default StationConfig is valid")
     }
 }
 
@@ -446,44 +456,6 @@ pub struct EngineConfig {
 // ---------------------------------------------------------------------------
 // Transport / L4
 // ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Beacons
-// ---------------------------------------------------------------------------
-
-/// Beacon and identification message configuration.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Builder)]
-#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
-#[serde(default)]
-pub struct BeaconConfig {
-    /// Interval between ID beacon transmissions (`None` = disabled).
-    #[builder(default = "Some(Duration::from_secs(10))")]
-    pub id_interval: Option<Duration>,
-    /// Interval between BTEXT beacon transmissions (`None` = disabled).
-    #[builder(default)]
-    pub bt_interval: Option<Duration>,
-    /// Station identification message (transmitted periodically).
-    #[builder(default)]
-    pub id_msg: String,
-    /// Connect text (greeting shown on connect).
-    #[builder(default)]
-    pub ctext: String,
-    /// Information text (shown for INFO command).
-    #[builder(default)]
-    pub info_msg: String,
-    /// Beacon text (broadcast on UI frames).
-    #[builder(default)]
-    pub btext: String,
-    /// Short connect text for HF ports (to reduce traffic).
-    #[builder(default)]
-    pub hf_ctext: String,
-}
-
-impl Default for BeaconConfig {
-    fn default() -> Self {
-        BeaconConfigBuilder::default().build().expect("default BeaconConfig is valid")
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Chat
@@ -900,41 +872,6 @@ pub struct AutofwdConfig {
 impl Default for AutofwdConfig {
     fn default() -> Self {
         AutofwdConfigBuilder::default().build().expect("default AutofwdConfig is valid")
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Location
-// ---------------------------------------------------------------------------
-
-/// Station location and map configuration.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Builder)]
-#[builder(build_fn(error = "ConfigBuildError"), setter(into))]
-#[serde(default)]
-pub struct LocationConfig {
-    /// Maidenhead locator string (e.g. "IO91wm") or "lat:lon".
-    #[builder(default)]
-    pub locator: String,
-    /// Additional comment string for the node map.
-    #[builder(default)]
-    pub map_comment: String,
-    /// Node map server URL.
-    #[builder(default)]
-    pub node_map_server: String,
-    /// Chat map server URL.
-    #[builder(default)]
-    pub chat_map_server: String,
-    /// Enable M0LTE map reporting.
-    #[builder(default)]
-    pub enable_m0lte_map: bool,
-    /// Enable OARC API reporting.
-    #[builder(default)]
-    pub enable_oarc_api: bool,
-}
-
-impl Default for LocationConfig {
-    fn default() -> Self {
-        LocationConfigBuilder::default().build().expect("default LocationConfig is valid")
     }
 }
 

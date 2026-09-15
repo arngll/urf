@@ -408,19 +408,6 @@ fn kdl_duration(doc: &KdlDocument, key: &str) -> Result<Option<Duration>, Config
     }
 }
 
-/// Parse an `Option<Duration>` field, distinguishing absent from present.
-///
-/// Returns `Some(Some(d))` if the node is present with a parseable value,
-/// `Some(None)` if present but null/false (explicitly disabled),
-/// `None` if the node is absent (caller should use default).
-fn kdl_opt_duration(doc: &KdlDocument, key: &str) -> Result<Option<Option<Duration>>, ConfigError> {
-    let Some(node) = kdl_node(doc, key) else { return Ok(None) };
-    if let Some(KdlValue::Null | KdlValue::Bool(false)) = first_positional(node) {
-        return Ok(Some(None));
-    }
-    kdl_duration(doc, key).map(|d| d.map(Some))
-}
-
 fn node_u16_args(node: &KdlNode, key: &str) -> Result<Vec<u16>, ConfigError> {
     node.entries()
         .iter()
@@ -460,27 +447,32 @@ fn parse_tcp_bindings(
 // Per-struct parsers
 // ---------------------------------------------------------------------------
 
-fn parse_identity_config(doc: &KdlDocument) -> Result<config::IdentityConfig, ConfigError> {
-    let mut b = config::IdentityConfigBuilder::default();
-    bset_station_id!(doc, b, node_id);
-    bset_station_id!(doc, b, netrom_id);
-    bset_station_id!(doc, b, ax25_id);
-    Ok(b.build()?)
-}
-
-fn parse_beacon_config(doc: &KdlDocument) -> Result<config::BeaconConfig, ConfigError> {
-    let mut b = config::BeaconConfigBuilder::default();
-    if let Some(opt) = kdl_opt_duration(doc, "id_interval")? {
-        b.id_interval(opt);
+fn parse_station_sections(doc: &KdlDocument) -> Result<config::StationConfig, ConfigError> {
+    let mut b = config::StationConfigBuilder::default();
+    if let Some(d) = kdl_children(doc, "identity") {
+        if let Some(id) = kdl_station_id(d, "node_id")? {
+            b.callsign(Some(id));
+        }
+        if let Some(id) = kdl_station_id(d, "netrom_id")? {
+            b.netrom_callsign(Some(id));
+        }
+        if let Some(id) = kdl_station_id(d, "ax25_id")? {
+            b.ax25_callsign(Some(id));
+        }
     }
-    if let Some(opt) = kdl_opt_duration(doc, "bt_interval")? {
-        b.bt_interval(opt);
+    if let Some(d) = kdl_children(doc, "beacons") {
+        if let Some(text) = kdl_str(d, "ctext")? {
+            b.ctext(text);
+        }
+        if let Some(text) = kdl_str(d, "info_msg")? {
+            b.info(text);
+        }
     }
-    bset_str!(doc, b, id_msg);
-    bset_str!(doc, b, ctext);
-    bset_str!(doc, b, info_msg);
-    bset_str!(doc, b, btext);
-    bset_str!(doc, b, hf_ctext);
+    if let Some(d) = kdl_children(doc, "location")
+        && let Some(text) = kdl_str(d, "locator")?
+    {
+        b.locator(text);
+    }
     Ok(b.build()?)
 }
 
@@ -675,17 +667,6 @@ fn parse_autofwd_config(doc: &KdlDocument) -> Result<config::AutofwdConfig, Conf
     bset_u32!(doc, b, reselect_interval_secs);
     bset_bool!(doc, b, persist);
     bset_str!(doc, b, file);
-    Ok(b.build()?)
-}
-
-fn parse_location_config(doc: &KdlDocument) -> Result<config::LocationConfig, ConfigError> {
-    let mut b = config::LocationConfigBuilder::default();
-    bset_str!(doc, b, locator);
-    bset_str!(doc, b, map_comment);
-    bset_str!(doc, b, node_map_server);
-    bset_str!(doc, b, chat_map_server);
-    bset_bool!(doc, b, enable_m0lte_map);
-    bset_bool!(doc, b, enable_oarc_api);
     Ok(b.build()?)
 }
 
@@ -1037,14 +1018,7 @@ fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
 pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, ConfigError> {
     let mut b = station::ConfigBuilder::default();
 
-    let identity = if let Some(d) = kdl_children(doc, "identity") {
-        parse_identity_config(d)?
-    } else {
-        config::IdentityConfig::default()
-    };
-    if let Some(d) = kdl_children(doc, "beacons") {
-        b.beacons(parse_beacon_config(d)?);
-    }
+    let station = parse_station_sections(doc)?;
     // Per-service blocks → build a ServicesConfig.
     // Service blocks can appear at the top level (legacy) or inside a
     // `services { ... }` wrapper (target format from the design doc).
@@ -1206,7 +1180,7 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         svc.node = Some(config::services::NodeService { address: parse_address_block(d)? });
         has_services = true;
     }
-    b.identity(identity);
+    b.station(station);
     if has_services {
         b.services(Some(svc));
     }
@@ -1244,9 +1218,6 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     {
         b.mail(Some(parse_mail_config(d)?));
     }
-    if let Some(d) = kdl_children(doc, "location") {
-        b.location(parse_location_config(d)?);
-    }
     if let Some(d) = kdl_children(doc, "upnp") {
         b.upnp(parse_upnp_config(d)?);
     }
@@ -1278,7 +1249,7 @@ mod tests {
     fn parse_empty_document() {
         let doc: KdlDocument = "".parse().unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert!(cfg.identity.node_id.is_none());
+        assert!(cfg.station.callsign.is_none());
         assert!(cfg.mail.is_none());
     }
 
@@ -1287,15 +1258,15 @@ mod tests {
         let doc: KdlDocument =
             "identity {\n    node_id \"N7LEM\"\n    ax25_id \"N7LEM-5\"\n}\n".parse().unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert_eq!(cfg.identity.node_id, Some(station::Id::parse("N7LEM").unwrap()));
-        assert_eq!(cfg.identity.ax25_id, Some(station::Id::parse("N7LEM-5").unwrap()));
+        assert_eq!(cfg.station.callsign, Some(station::Id::parse("N7LEM").unwrap()));
+        assert_eq!(cfg.station.ax25_callsign, Some(station::Id::parse("N7LEM-5").unwrap()));
     }
 
     #[test]
     fn an_identity_with_no_link_source_leaves_it_unset() {
         let doc: KdlDocument = "identity {\n    node_id \"N7LEM\"\n}\n".parse().unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert_eq!(cfg.identity.ax25_id, None);
+        assert_eq!(cfg.station.ax25_callsign, None);
     }
 
     /// Naming the engine is what attaches the station to it.
@@ -1411,8 +1382,39 @@ identity {
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert_eq!(cfg.identity.node_id.as_ref().unwrap().to_string(), "VK2DOT");
-        assert_eq!(cfg.identity.netrom_id.as_ref().unwrap().to_string(), "VK2DOT-3");
+        assert_eq!(cfg.station.callsign.as_ref().unwrap().to_string(), "VK2DOT");
+        assert_eq!(cfg.station.netrom_callsign.as_ref().unwrap().to_string(), "VK2DOT-3");
+    }
+
+    #[test]
+    #[ignore]
+    fn a_station_stanza_names_the_station() {
+        let doc: KdlDocument = r#"
+station {
+    callsign "N7LEM"
+    netrom_callsign "N7LEM-3"
+    ax25_callsign "N7LEM-5"
+    ctext "Welcome\r"
+    info "A node in a shed"
+    locator "FN20xx"
+    storage "/var/lib/noded"
+}
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        assert_eq!(
+            cfg.station,
+            config::StationConfig {
+                callsign: Some(station::Id::parse("N7LEM").unwrap()),
+                netrom_callsign: Some(station::Id::parse("N7LEM-3").unwrap()),
+                ax25_callsign: Some(station::Id::parse("N7LEM-5").unwrap()),
+                ctext: "Welcome\r".into(),
+                info: "A node in a shed".into(),
+                locator: "FN20xx".into(),
+            }
+        );
+        assert_eq!(cfg.storage.sqlite_data_dir, "/var/lib/noded");
     }
 
     #[test]
@@ -1467,8 +1469,8 @@ services {
 "#,
         )
         .unwrap();
-        assert_eq!(cfg.identity.node_id.unwrap().to_string(), "N7LEM");
-        assert_eq!(cfg.identity.netrom_id.unwrap().to_string(), "N7LEM-3");
+        assert_eq!(cfg.station.callsign.unwrap().to_string(), "N7LEM");
+        assert_eq!(cfg.station.netrom_callsign.unwrap().to_string(), "N7LEM-3");
         let mail = cfg.mail.unwrap();
         assert_eq!(mail.sysop_calls.iter().map(|c| c.to_string()).collect::<Vec<_>>(), ["N7LEM"]);
         assert_eq!(mail.forward_remotes[0].id.as_ref().unwrap().to_string(), "VK2DOT");
@@ -1717,23 +1719,21 @@ mail {
     #[test]
     fn parse_duration_integer_format() {
         let doc: KdlDocument = r#"
-beacons {
-    id_interval 30
-    ctext "Hello"
+mail {
+    maint_interval 30
 }
 "#
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert_eq!(cfg.beacons.id_interval, Some(Duration::from_secs(30)));
-        assert_eq!(cfg.beacons.ctext, "Hello");
+        assert_eq!(cfg.mail.unwrap().maint_interval, Some(Duration::from_secs(30)));
     }
 
     #[test]
     fn parse_duration_serde_format() {
         let doc: KdlDocument = r#"
-beacons {
-    id_interval {
+mail {
+    maint_interval {
         secs 10
         nanos 0
     }
@@ -1742,7 +1742,7 @@ beacons {
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert_eq!(cfg.beacons.id_interval, Some(Duration::from_secs(10)));
+        assert_eq!(cfg.mail.unwrap().maint_interval, Some(Duration::from_secs(10)));
     }
 
     #[test]
@@ -1804,11 +1804,10 @@ mail {
 
         let sc = parse_station_config(&doc).unwrap();
 
-        assert_eq!(sc.identity.node_id.as_ref().unwrap().to_string(), "N7LEM");
+        assert_eq!(sc.station.callsign.as_ref().unwrap().to_string(), "N7LEM");
         assert_eq!(sc.services.as_ref().unwrap().telnet.as_ref().unwrap().tcp[0].addr.port(), 9000);
         assert_eq!(sc.services.as_ref().unwrap().http.as_ref().unwrap().tcp[0].addr.port(), 9080);
-        assert_eq!(sc.beacons.ctext, "Welcome to N7LEM!\r\n");
-        assert_eq!(sc.beacons.id_msg, "N7LEM NET/ROM node");
+        assert_eq!(sc.station.ctext, "Welcome to N7LEM!\r\n");
         let chat = sc.services.as_ref().unwrap().chat.as_ref().unwrap();
         assert_eq!(chat.welcome, "Welcome to chat!");
         assert_eq!(sc.telemetry.otlp_endpoint.as_deref(), Some("http://localhost:4317"));
