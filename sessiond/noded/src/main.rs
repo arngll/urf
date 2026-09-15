@@ -68,12 +68,11 @@ async fn main() -> anyhow::Result<()> {
         .node_id
         .clone()
         .ok_or_else(|| anyhow::anyhow!("identity.node_id is not set in the configuration"))?;
-    let my_alias: String =
-        sc.identity.node_alias.trim().chars().filter(|c| c.is_ascii()).take(6).collect();
+    let my_alias: String = sc.node_alias().map_or_else(String::new, ToString::to_string);
     let node_id_str = my_id.to_string();
 
     log::info!("noded starting");
-    log::info!("Station: {node_id_str} ({})", sc.identity.node_alias);
+    log::info!("Station: {node_id_str} ({my_alias})");
 
     let (profiles, wp, hadr, mheard, messages) = usrv::store::open_stores(sc)?;
     let sessions = usrv::core::sessions::Sessions::new();

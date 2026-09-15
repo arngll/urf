@@ -165,7 +165,6 @@ static IDENTITY: Section = Section {
     name: "identity",
     keys: &[
         key("node_id", Type::Value),
-        key("node_alias", Type::Value),
         key("netrom_id", Type::Value),
         key("ax25_id", Type::Value),
     ],
@@ -464,6 +463,9 @@ static MAIL: Section = Section {
 static CHAT_LINK: Section =
     Section { name: "link", keys: &[key("remote", Type::Value), key("alias", Type::Value)] };
 
+/// `services { node { … } }` — where the node's command interface answers.
+static NODE: Section = Section { name: "node", keys: &[key("address", Type::Block(&ADDRESS))] };
+
 static CHAT: Section = Section {
     name: "chat",
     keys: &[
@@ -518,6 +520,7 @@ static SERVICES: Section = Section {
         key("ssh", Type::Block(&SSH)),
         key("http", Type::Block(&HTTP)),
         key("finger", Type::Block(&LISTENER)),
+        key("node", Type::Block(&NODE)),
         key("chat", Type::Block(&CHAT)),
         key("mail", Type::Block(&SERVICES_MAIL)),
         key("smtp", Type::Block(&LISTENER)),
@@ -1162,7 +1165,7 @@ telemetryy {
     node_id "N7LEM"
 }
 identity {
-    node_alias "LEMHUB"
+    netrom_id "N7LEM-2"
 }
 "#,
         )
@@ -1171,7 +1174,7 @@ identity {
             err.contains(r#"line 4: "identity" is already configured at the top level"#),
             "got: {err}"
         );
-        assert!(!err.contains("node_alias"), "the inner key is not blamed: {err}");
+        assert!(!err.contains("netrom_id"), "the inner key is not blamed: {err}");
     }
 
     #[test]

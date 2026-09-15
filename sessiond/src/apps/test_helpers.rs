@@ -75,7 +75,7 @@ pub fn spawn_station_with_config(config: station::Config) -> (TestStation, Cance
         config.identity.node_id.clone().unwrap_or_else(|| {
             station::Id::parse("N0CALL").expect("fallback test callsign is valid")
         });
-    let my_alias = config.identity.node_alias.trim().to_string();
+    let my_alias = config.node_alias().map_or_else(String::new, ToString::to_string);
 
     let bundle = TestStation {
         my_id,

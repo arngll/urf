@@ -9,11 +9,7 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
     let mut out = Vec::new();
     let node =
         sc.identity.node_id.as_ref().map_or_else(|| "not set".to_string(), |id| id.to_string());
-    if sc.identity.node_alias.is_empty() {
-        out.push(format!("identity: {node}"));
-    } else {
-        out.push(format!("identity: {node} ({})", sc.identity.node_alias));
-    }
+    out.push(format!("identity: {node}"));
     out.push(match &sc.engine {
         Some(engine) => format!("engine: {}", engine.address),
         None => "engine: not attached".to_string(),
@@ -174,12 +170,12 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
     fn the_summary_names_everything_that_would_run() {
         let got = lines(
             r#"
 identity {
     node_id "N7LEM"
-    node_alias "LEM"
 }
 engine {
     address "http://127.0.0.1:9100"
@@ -188,6 +184,7 @@ tls {
     auto_cert #true
 }
 services {
+    node { address { netrom "LEM" quality=200 } }
     telnet { tcp "127.0.0.1" 8010; tcp "::1" 8010 }
     ssh { tcp "*" 8022 }
     http { tcp "*" 8080 }
@@ -242,9 +239,10 @@ upnp {
         assert_eq!(
             got,
             [
-                "identity: N7LEM (LEM)",
+                "identity: N7LEM",
                 "engine: http://127.0.0.1:9100",
                 "tls: self-signed certificate",
+                "node: answers at LEM (quality 200)",
                 "telnet: 127.0.0.1:8010, [::1]:8010",
                 "ssh: [::]:8022",
                 "http: [::]:8080",

@@ -406,9 +406,6 @@ pub struct IdentityConfig {
     /// Primary node callsign (required for a working station).
     #[builder(default)]
     pub node_id: Option<station::Id>,
-    /// Node alias (up to 6 characters, for NET/ROM NODES broadcasts).
-    #[builder(default)]
-    pub node_alias: String,
     /// NET/ROM routing callsign (defaults to `node_id` if not set).
     #[builder(default)]
     pub netrom_id: Option<station::Id>,

@@ -562,6 +562,17 @@ pub struct Config {
     pub tnc_emu: Vec<TncEmuPortConfig>,
 }
 
+impl Config {
+    /// The node's NET/ROM alias: the first alias its node service is
+    /// advertised under, when it has one.
+    pub fn node_alias(&self) -> Option<&crate::types::netrom::Alias> {
+        self.services.as_ref()?.node.as_ref()?.address.iter().find_map(|a| match a {
+            config::services::Address::Netrom { alias, .. } => Some(alias),
+            _ => None,
+        })
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         ConfigBuilder::default().build().expect("default Config is valid")

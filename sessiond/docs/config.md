@@ -15,7 +15,6 @@ exceptions are `isp` and `upnp`, which also need `enabled #true`.
 ```kdl usrv
 identity {
     node_id "N7LEM"
-    node_alias "LEM"
 }
 engine {
     address "http://127.0.0.1:9100"
@@ -36,7 +35,6 @@ tnc_emu_port {
 ```kdl noded
 identity {
     node_id "N7LEM"
-    node_alias "LEM"
 }
 engine {
     address "http://127.0.0.1:9100"
@@ -48,6 +46,11 @@ tls {
     auto_cert #true
 }
 services {
+    node {
+        address {
+            netrom "LEM" quality=200
+        }
+    }
     telnet { tcp "127.0.0.1" 8010 }
     ssh { tcp "*" 8022 }
     http { tcp "*" 8080 }
@@ -129,7 +132,6 @@ Each binary refuses a section the other one reads.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `identity.node_id` | callsign | none; both binaries need it | The station's callsign. |
-| `identity.node_alias` | string | `""` | The node's NET/ROM alias, up to six characters. |
 | `identity.netrom_id` | callsign | none | The callsign the NET/ROM listener answers at, when it differs from `identity.node_id`. |
 | `identity.ax25_id` | callsign | none | The callsign the AX.25 listener answers at, when it differs from `identity.node_id`. |
 
@@ -205,6 +207,7 @@ read the same way when `services` does not also have it.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
+| `services.node` | block | The node's command interface: where it answers besides the station callsign. |
 | `services.telnet` | block | A telnet listener; the listener keys below. |
 | `services.ssh` | block | An SSH listener. |
 | `services.http` | block | The web interface. |
@@ -218,6 +221,15 @@ read the same way when `services` does not also have it.
 | `services.ftp` | block | The same as `services.mail.ftp`, written flat. |
 | `services.relay` | block | The FBB relay port. |
 | `services.spawn` | blocks | `spawn "NAME" { … }`, an external command offered as a service. |
+
+### `services.node`
+
+The node answers at the station callsign whatever this says; the
+block adds addresses of its own.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `services.node.address` | block | none | Where the node also answers, and the NET/ROM aliases it is advertised under; the address keys below. An alias here is the node's alias, reaching the callsign NET/ROM circuits are addressed to. |
 
 ### The listener keys, `services.telnet`
 
@@ -251,22 +263,22 @@ Every listening service takes these.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.chat.address` | block | none | Where chat answers; the address keys below. |
+| `services.chat.address` | block | none | Where chat answers; the address keys. |
 | `services.chat.welcome` | string | `""` | The text shown on joining. |
 | `services.chat.link` | blocks | none | A link to another chat node. |
 | `services.chat.link.remote` | callsign | required | The node to link to. |
 | `services.chat.link.alias` | string | `""` | Its alias. |
 | `services.chat.chat_link` | blocks | none | The legacy spelling of `services.chat.link`. |
 
-### The address keys, `services.chat.address`
+### The address keys, `services.node.address`
 
 Where a service answers callers.  Each key may repeat.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `services.chat.address.ax25` | callsign | Answer AX.25 calls to this callsign. |
-| `services.chat.address.netrom` | alias, `quality=` | Answer NET/ROM calls to this alias, advertised at this quality (1–255). |
-| `services.chat.address.tcp` | host and port | Answer TCP connections here. |
+| `services.node.address.ax25` | callsign | Answer AX.25 calls to this callsign. |
+| `services.node.address.netrom` | alias, `quality=` | Answer NET/ROM calls to this alias, advertised at this quality (1–255). |
+| `services.node.address.tcp` | host and port | Answer TCP connections here. |
 
 ### `services.mail`
 

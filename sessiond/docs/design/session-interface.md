@@ -375,15 +375,16 @@ them:
   `Connect` whose `src` no port answers on, since replies to any
   other would never route back, so a station ID named here is one a
   port of the engine answers on.
-* **The node's own alias is ukza's.**  A NET/ROM listener advertises
-  the aliases the services configure, each with its configured
-  quality, and not `identity.node_alias`.  The node's alias is the
-  NET/ROM node's own name — the one in the header of every NODES
-  broadcast it sends — and the NET/ROM node is ukza, which configures
-  it in its `node { alias }`.  usrv's `identity.node_alias` names the
-  station at the prompt and in INFO, and nothing else; a caller who
-  types `C LEMHUB` at a neighbouring node reaches the station because
-  ukza advertised it.  A service's alias is a different matter: a
+* **The node's own alias is an endpoint the node service names.**  A
+  NET/ROM listener advertises the aliases the services configure,
+  each with its configured quality; the node's command interface is
+  a service like the others, `services { node { address { netrom
+  "LEMHUB" quality=200 } } }`, and its alias reaches the callsign
+  NET/ROM circuits are addressed to.  ukza has no node alias of its
+  own: an alias advertised for its own callsign is the one in the
+  header of every NODES broadcast it sends (Dan, 2026-09-15: KZPAD is
+  the name of a NET/ROM endpoint, not the node alias).  The prompt and
+  INFO show the same alias.  A service's alias is a different matter: a
   NET/ROM connect request names a callsign, not an alias, so an
   alias advertised as reaching the node's own callsign arrives as a
   circuit to that callsign and the engine cannot report the alias as

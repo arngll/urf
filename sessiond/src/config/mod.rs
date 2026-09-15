@@ -135,7 +135,6 @@ mod tests {
         let kdl = r#"
 identity {
     node_id "N7LEM"
-    node_alias "LEMHUB"
 }
 
 telnet {
@@ -181,7 +180,6 @@ mail {
 
         // Identity
         assert_eq!(sc.identity.node_id.as_ref().unwrap().to_string(), "N7LEM");
-        assert_eq!(sc.identity.node_alias, "LEMHUB");
 
         // Services — per-service Option<Config>
         let svc = sc.services.as_ref().unwrap();
@@ -222,7 +220,6 @@ mail {
         let kdl = r#"
 identity {
     node_id "N0CALL-1"
-    node_alias "USRV"
 }
 services {
     telnet {

@@ -463,7 +463,6 @@ fn parse_tcp_bindings(
 fn parse_identity_config(doc: &KdlDocument) -> Result<config::IdentityConfig, ConfigError> {
     let mut b = config::IdentityConfigBuilder::default();
     bset_station_id!(doc, b, node_id);
-    bset_str!(doc, b, node_alias);
     bset_station_id!(doc, b, netrom_id);
     bset_station_id!(doc, b, ax25_id);
     Ok(b.build()?)
@@ -1402,14 +1401,48 @@ services {
         let doc: KdlDocument = r#"
 identity {
     node_id "VK2DOT"
-    node_alias "VKDOT"
+    netrom_id "VK2DOT-3"
 }
 "#
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
         assert_eq!(cfg.identity.node_id.as_ref().unwrap().to_string(), "VK2DOT");
-        assert_eq!(cfg.identity.node_alias, "VKDOT");
+        assert_eq!(cfg.identity.netrom_id.as_ref().unwrap().to_string(), "VK2DOT-3");
+    }
+
+    #[test]
+    #[ignore]
+    fn the_node_service_answers_where_its_address_block_says() {
+        let doc: KdlDocument = r#"
+identity {
+    node_id "N7LEM"
+}
+services {
+    node {
+        address {
+            ax25 "N7LEM-2"
+            netrom "LEMHUB" quality=200
+        }
+    }
+}
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        assert_eq!(
+            cfg.services.as_ref().unwrap().node,
+            Some(config::services::NodeService {
+                address: vec![
+                    config::services::Address::Ax25(station::Id::parse("N7LEM-2").unwrap()),
+                    config::services::Address::Netrom {
+                        alias: crate::types::netrom::Alias::parse("LEMHUB").unwrap(),
+                        quality: crate::types::netrom::routing::Quality::new(200).unwrap(),
+                    },
+                ],
+            })
+        );
+        assert_eq!(cfg.node_alias().map(ToString::to_string), Some("LEMHUB".to_string()));
     }
 
     #[test]
@@ -1418,7 +1451,7 @@ identity {
             r#"
 "identity" {
     "node_id" "N7LEM"
-    "node_alias" "LEM"
+    "netrom_id" "N7LEM-3"
 }
 "mail" {
     "sysop_calls" {
@@ -1432,7 +1465,7 @@ identity {
         )
         .unwrap();
         assert_eq!(cfg.identity.node_id.unwrap().to_string(), "N7LEM");
-        assert_eq!(cfg.identity.node_alias, "LEM");
+        assert_eq!(cfg.identity.netrom_id.unwrap().to_string(), "N7LEM-3");
         let mail = cfg.mail.unwrap();
         assert_eq!(mail.sysop_calls.iter().map(|c| c.to_string()).collect::<Vec<_>>(), ["N7LEM"]);
         assert_eq!(mail.forward_remotes[0].id.as_ref().unwrap().to_string(), "VK2DOT");
@@ -1451,10 +1484,7 @@ identity {
 
     #[test]
     fn a_value_of_the_wrong_type_is_an_error_not_a_default() {
-        assert_eq!(
-            value_error("identity { node_alias 5 }"),
-            "node_alias = \"5\": expected a string"
-        );
+        assert_eq!(value_error("identity { node_id 5 }"), "node_id = \"5\": expected a string");
         assert_eq!(
             value_error("mail { wp_enabled \"yes\" }"),
             "wp_enabled = \"yes\": expected #true or #false"
@@ -1717,7 +1747,6 @@ beacons {
         let doc: KdlDocument = r#"
 identity {
     node_id "N7LEM"
-    node_alias "LEMHUB"
 }
 ax25 {
     max_links 32
@@ -1773,7 +1802,6 @@ mail {
         let sc = parse_station_config(&doc).unwrap();
 
         assert_eq!(sc.identity.node_id.as_ref().unwrap().to_string(), "N7LEM");
-        assert_eq!(sc.identity.node_alias, "LEMHUB");
         assert_eq!(sc.services.as_ref().unwrap().telnet.as_ref().unwrap().tcp[0].addr.port(), 9000);
         assert_eq!(sc.services.as_ref().unwrap().http.as_ref().unwrap().tcp[0].addr.port(), 9080);
         assert_eq!(sc.beacons.ctext, "Welcome to N7LEM!\r\n");

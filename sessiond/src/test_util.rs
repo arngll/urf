@@ -31,7 +31,6 @@ pub fn test_call() -> station::Id {
 pub fn test_config() -> station::Config {
     let mut sc = station::Config::default();
     sc.identity.node_id = Some(test_call());
-    sc.identity.node_alias = "TEST".to_string();
     sc.security.sysop_password = "testpass".to_string();
     sc.storage.sqlite_data_dir = ":memory:".to_string();
     sc

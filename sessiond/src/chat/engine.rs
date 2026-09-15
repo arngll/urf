@@ -73,7 +73,7 @@ impl Config {
         Self {
             enabled: chat_cfg.is_some(),
             node_id: my_id.clone(),
-            node_alias: config.identity.node_alias.clone(),
+            node_alias: config.node_alias().map_or_else(String::new, ToString::to_string),
             welcome_msg: chat_cfg.map_or_else(String::new, |c| c.welcome.clone()),
             links: chat_cfg
                 .map(|c| &c.links)

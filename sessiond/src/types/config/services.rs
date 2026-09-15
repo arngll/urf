@@ -116,6 +116,13 @@ pub enum Address {
     },
 }
 
+/// The node's command interface: where it answers besides the station
+/// callsign, and the NET/ROM aliases it is advertised under.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeService {
+    pub address: Vec<Address>,
+}
+
 /// External command service configuration.
 ///
 /// Constructed via [`SpawnServiceConfigBuilder`]; the builder validates
@@ -228,6 +235,9 @@ pub struct AbtpService {
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServicesConfig {
+    /// The node's command interface, where it names addresses of its own.
+    #[serde(default)]
+    pub node: Option<NodeService>,
     /// Telnet service.
     pub telnet: Option<TelnetConfig>,
     /// SSH service.
@@ -305,6 +315,7 @@ mod tests {
     fn services_config_with_all_services() {
         let tcp = || TcpBinding { addr: "127.0.0.1:8010".parse().unwrap(), tls: None };
         let cfg = ServicesConfig {
+            node: None,
             telnet: Some(TelnetConfig { tcp: vec![tcp()] }),
             ssh: Some(SshConfig { tcp: vec![tcp()], host_key: None }),
             http: Some(HttpConfig { tcp: vec![tcp()], rhp_enabled: true }),

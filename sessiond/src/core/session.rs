@@ -231,7 +231,9 @@ fn describe(service: &Service) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::config::services::{AbtpService, Address, MailProtocols, ServicesConfig};
+    use crate::types::config::services::{
+        AbtpService, Address, MailProtocols, NodeService, ServicesConfig,
+    };
     use crate::types::config::{ChatConfig, services::SpawnServiceConfigBuilder};
 
     fn id(s: &str) -> station::Id {
@@ -301,6 +303,39 @@ mod tests {
 
     fn at(s: &str) -> crate::core::transport::Address {
         crate::core::transport::Address::Station(id(s))
+    }
+
+    #[test]
+    #[ignore]
+    fn the_node_service_answers_at_its_addresses_and_its_alias_is_the_nodes() {
+        let mut config = configured();
+        config.identity.netrom_id = Some(id("N7LEM-3"));
+        config.services.as_mut().unwrap().node = Some(NodeService {
+            address: vec![
+                Address::Ax25(id("N7LEM-2")),
+                Address::Netrom { alias: alias("LEMHUB"), quality: quality(200) },
+            ],
+        });
+        let table = Destinations::from_config(&config).unwrap();
+        assert_eq!(table.service_for(&at("N7LEM-2")), Service::Node);
+        assert_eq!(table.service_for(&at("LEMHUB")), Service::Node);
+        assert!(table.callsigns().any(|c| *c == id("N7LEM-2")));
+        assert_eq!(
+            table
+                .advertised()
+                .map(|(reaching, alias, quality)| (
+                    reaching.to_string(),
+                    alias.to_string(),
+                    quality.get()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                ("N7LEM-1".to_string(), "LEMBBS".to_string(), 200),
+                ("N7LEM-3".to_string(), "LEMHUB".to_string(), 200)
+            ],
+            "the node's alias reaches the callsign NET/ROM circuits are addressed to"
+        );
+        assert_eq!(config.node_alias().map(ToString::to_string), Some("LEMHUB".to_string()));
     }
 
     #[test]

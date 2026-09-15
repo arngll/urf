@@ -48,6 +48,9 @@ fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyho
         if svc.finger.is_some() {
             foreign.push("finger");
         }
+        if svc.node.is_some() {
+            foreign.push("node");
+        }
         if svc.chat.is_some() {
             foreign.push("chat");
         }
@@ -123,7 +126,7 @@ async fn main() -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("identity.node_id is not set in the configuration"))?;
 
     log::info!("usrv daemon starting");
-    log::info!("Station: {my_id} ({})", sc.identity.node_alias);
+    log::info!("Station: {my_id}");
 
     // The protocol-engine interface.  Until phase 4 moves the
     // listeners here, noded answers callers and the daemon's

@@ -52,7 +52,6 @@ reverse.
 ```kdl
 identity {
     node_id "N7LEM"
-    node_alias "LEMHUB"
     bbs_id "N7LEM-1"
 }
 
