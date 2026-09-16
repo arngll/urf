@@ -83,37 +83,46 @@ That last property is the one worth keeping.
 
 ## The KDL
 
-One command per node.  The name declares its least truncation with
-`*`.  Children are its parameters, in order, then its qualifiers,
-then its rules.  Everything CL and CDU can say fits as a property or
-a child; the common case stays one line per parameter.
+One command per node, in KDL 2.0 (the `kdl` crate at version 6, so
+booleans are `#true` and `#false`).  The name declares its least
+truncation with `*`.  Its arguments are declared inside `args`, in
+order: `param` nodes are positional, `qual` nodes are qualifiers, and
+a constraint over several of them is a node that nests them, so the
+grouping is visible in the text.  A fact that is one value is a
+property; one that is long, or that has structure, is a child.  Help
+text may be written either way.
 
 ```kdl
 command "li*st" returns="msglist" help="List messages" {
-    param "range" type="msglist" default="[new]" help="Which messages"
-    qual "si*nce" type="date" help="Only since this date"
-    qual "fr*om" type="callsign" help="Only from this station"
-    qual "mi*ne" type="bool" default=#false help="Only mine"
-    qual "pa*ge" type="int" default=1500 range="0..65535" help="Bytes per page"
-    exclusive "since" "from"
+    args {
+        param "range" type="msglist" default="[new]" help="Which messages"
+        qual "si*nce" type="date" help="Only since this date"
+        qual "fr*om" type="callsign" help="Only from this station"
+        qual "mi*ne" type="bool" default=#false help="Only mine"
+        qual "pa*ge" type="int" default=1500 range="0..65535" help="Bytes per page"
+    }
 }
 
-command "s*end" help="Send a message" {
-    param "to" type="callsign"
-    param "subject" type="text"
-    qual "pe*rsonal" type="bool" default=#true
-    qual "bu*lletin" type="bool" default=#false
-    qual "tr*affic" type="bool" default=#false
-    exclusive "personal" "bulletin" "traffic"
+command "s*end" {
+    help "Send a message to a station, or a bulletin to a category"
+    args {
+        param "to" type="callsign" help="The station, or the bulletin category"
+        param "subject" type="text"
+        exclusive {
+            qual "pe*rsonal" type="bool" default=#true
+            qual "bu*lletin" type="bool" default=#false
+            qual "tr*affic" type="bool" default=#false
+        }
+    }
 }
 
 command "k*ill" help="Kill messages" {
-    param "range" type="msglist" min=1 max=16
+    args {
+        param "range" type="msglist" min=1 max=16
+    }
 }
 
 command "b*ye" help="Leave" exits=#true
-
-command "def" special=#true
 
 abbrev "SP" "send /personal"
 abbrev "SB" "send /bulletin"
@@ -121,6 +130,9 @@ abbrev "ST" "send /traffic"
 abbrev "LM" "list /mine"
 abbrev "LN" "list [new]"
 ```
+
+A command with no value omits `returns`, or writes `returns {}`, the
+empty tuple; the two are the same declaration.
 
 Row by row, what each source contributed:
 
@@ -132,12 +144,12 @@ Row by row, what each source contributed:
 | `param "range" type=`, in order | `PARAMETER P1, LABEL=RANGE, VALUE(TYPE=)` | `PARM KWD(RANGE) TYPE()`, positional in order | `range:tree` |
 | `default=` | `VALUE(DEFAULT=)` | `DFT()` | `=default` |
 | `qual "si*nce" type=` | `QUALIFIER SINCE, VALUE(TYPE=)` | `PARM KWD(SINCE)` by keyword | `-since:date` |
-| `type="bool"` and `/mine`, `/mine=no` | `QUALIFIER MINE` negatable, `/NOMINE` | `TYPE(*LGL)` | `-mine` flag |
+| `type="bool"`: `/mine`, `/mine=no`, `/nomine` | `QUALIFIER MINE` negatable, `/NOMINE` | `TYPE(*LGL)` | `-mine` flag |
 | `min=` `max=` | `VALUE(LIST)` | `MIN()` `MAX()` | (none) |
 | `range=` | (none) | `RANGE()` | (none) |
 | `values="a" "b"` | `DEFINE TYPE` keyword list | `RSTD(*YES) VALUES()` | (none) |
 | `special "*ALL" "1-"` | (none) | `SPCVAL()` | (none) |
-| `exclusive "a" "b"` | `DISALLOW A AND B` | `DEP ... NBRTRUE(*EQ 1)` | (none) |
+| `exclusive { qual … }` | `DISALLOW A AND B` | `DEP ... NBRTRUE(*EQ 1)` | (none) |
 | `requires "from" when="since"` | `DISALLOW SINCE AND NOT FROM` | `DEP CTL(SINCE) PARM(FROM)` | (none) |
 | `abbrev "SP" "send /personal"` | `SYNONYM` (name only) | (none) | PRIMOS `ABBREV` |
 | `*` for the least truncation | (survey) | (none: 3-letter conventions) | (none) |
@@ -151,14 +163,20 @@ Decisions this proposes, for ruling:
   piece that evaluates to a command).  CDU's `DEFINE TYPE` keyword
   lists become `values=` on a `word` parameter; CL's `*LGL` is
   `bool`.  No user-defined types now.
-- **Flags are `bool`**: `/mine` is `/mine=yes`, `/mine=no` is CDU's
-  `/NOMINE`, and a macro forwards one as `/mine=[mine]`.  This retires
-  the untyped flag and the "nothing" value: a value is always of a
-  type.
-- **Rules are children named for what they mean**, `exclusive` and
-  `requires`, rather than CDU's boolean `DISALLOW` expressions or
-  CL's `DEP` with `NBRTRUE`.  Those two cover every rule in the FBB
-  command set; a third can be added when a command needs it.
+- **Flags are `bool`**: `/mine` is `/mine=yes`, and `/mine=no` has a
+  second spelling, `/nomine`, CDU's negated qualifier: a word
+  beginning with `/no` that names no qualifier, whose remainder names
+  a boolean qualifier by its truncation rule, is that qualifier with
+  the value false.  This retires the untyped flag and the "nothing"
+  value: a value is always of a type.
+- **A constraint nests what it constrains**: `exclusive { qual …
+  qual … }` declares that at most one of the qualifiers inside it may
+  be given, a "one of" over its children, where CDU writes `DISALLOW
+  A AND B` and CL `DEP ... NBRTRUE`.  The nesting is what makes the
+  grouping visible, and it is where sub-qualifiers would go: a
+  qualifier that has qualifiers of its own declares them inside its
+  node.  `requires`, a qualifier that must accompany another, is the
+  other constraint the FBB set needs.
 - **Occurrence counts** are `min`/`max` on a `param`, as CL has them;
   `repeats` goes.  A parameter with `default` or `min=0` is optional.
 - **Abbreviations are a form of their own**, PRIMOS `ABBREV`:
@@ -194,31 +212,11 @@ Decisions this proposes, for ruling:
 
 ## Properties or children
 
-`returns` and `help` are properties on the `command` line above, and
-`param`/`qual`/`exclusive` are children, on the KDL habit that a
-single scalar fact about the node is a property and anything that
-repeats or has structure is a child.  That keeps a simple command to
-one line.  It is a habit, not a rule: KDL reads the nested form just
-as well, and a long help text, or help per parameter, reads better
-as a child:
-
-```kdl
-command "s*end" {
-    returns "nothing"
-    help "Send a message to a station, or a bulletin to a category"
-    param "to" type="callsign" {
-        help "The station, or the bulletin category"
-    }
-    param "subject" type="text"
-    qual "pe*rsonal" type="bool" default=#true
-    qual "bu*lletin" type="bool" default=#false
-    exclusive "personal" "bulletin"
-}
-```
-
-The reader can accept either spelling for `help`; `returns` is a type
-tag and stays a property.  Which to write in the system files is a
-style ruling.
+Ruled (Dan, 2026-09-17): both forms are permitted for help text.  A
+short help text is a property on the node it describes, which reads
+better on one line, and a long one is a child node.  The loader
+accepts either.  `returns` is a type tag and is a property, or the
+child `returns {}` for a command with no value.
 
 ## What this does not settle
 
