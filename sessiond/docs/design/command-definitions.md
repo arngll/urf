@@ -105,9 +105,6 @@ command "s*end" help="Send a message" {
     qual "bu*lletin" type="bool" default=#false
     qual "tr*affic" type="bool" default=#false
     exclusive "personal" "bulletin" "traffic"
-    alias "SP" { qual "personal" }
-    alias "SB" { qual "bulletin" }
-    alias "ST" { qual "traffic" }
 }
 
 command "k*ill" help="Kill messages" {
@@ -117,6 +114,12 @@ command "k*ill" help="Kill messages" {
 command "b*ye" help="Leave" exits=#true
 
 command "def" special=#true
+
+abbrev "SP" "send /personal"
+abbrev "SB" "send /bulletin"
+abbrev "ST" "send /traffic"
+abbrev "LM" "list /mine"
+abbrev "LN" "list [new]"
 ```
 
 Row by row, what each source contributed:
@@ -136,7 +139,7 @@ Row by row, what each source contributed:
 | `special "*ALL" "1-"` | (none) | `SPCVAL()` | (none) |
 | `exclusive "a" "b"` | `DISALLOW A AND B` | `DEP ... NBRTRUE(*EQ 1)` | (none) |
 | `requires "from" when="since"` | `DISALLOW SINCE AND NOT FROM` | `DEP CTL(SINCE) PARM(FROM)` | (none) |
-| `alias "SP" { qual "personal" }` | `SYNONYM` (name only) | (none) | (none) |
+| `abbrev "SP" "send /personal"` | `SYNONYM` (name only) | (none) | PRIMOS `ABBREV` |
 | `*` for the least truncation | (survey) | (none: 3-letter conventions) | (none) |
 | `exits=#true` | (none) | (none) | (none) |
 | `special=#true` | (none) | (none) | `&IF`, `&DO` are the interpreter's |
@@ -158,9 +161,14 @@ Decisions this proposes, for ruling:
   command set; a third can be added when a command needs it.
 - **Occurrence counts** are `min`/`max` on a `param`, as CL has them;
   `repeats` goes.  A parameter with `default` or `min=0` is optional.
-- **Aliases** are children: a name with preset qualifiers.  This is
-  how `SP`, `SB`, `ST`, `LM`, `LN` stay builtin short forms without
-  being commands of their own.
+- **Abbreviations are a form of their own**, PRIMOS `ABBREV`:
+  `abbrev "SP" "send /personal"` is a short macro with no parameters,
+  expanded in command position at read time with the rest of the
+  line appended, so `SP K1ABC` reads as `send /personal K1ABC`.  The
+  FBB command set is then a system-owned definitions list of
+  commands plus a system-owned list of abbreviations, both at the
+  bottom of the stack; a user's own abbreviations sit above and
+  shadow them, as a user's macros do.
 - **`exits=#true`** marks a command whose evaluation leaves the REPL;
   what that means, closing the connection or returning to the node,
   is the operation's.  It is a declaration so help can say it and so
@@ -183,6 +191,34 @@ Decisions this proposes, for ruling:
   expression plus its unbound pieces, and binding happens at eval
   once the operator has a value of type `command`.  A literal first
   word is bound at read, as now.
+
+## Properties or children
+
+`returns` and `help` are properties on the `command` line above, and
+`param`/`qual`/`exclusive` are children, on the KDL habit that a
+single scalar fact about the node is a property and anything that
+repeats or has structure is a child.  That keeps a simple command to
+one line.  It is a habit, not a rule: KDL reads the nested form just
+as well, and a long help text, or help per parameter, reads better
+as a child:
+
+```kdl
+command "s*end" {
+    returns "nothing"
+    help "Send a message to a station, or a bulletin to a category"
+    param "to" type="callsign" {
+        help "The station, or the bulletin category"
+    }
+    param "subject" type="text"
+    qual "pe*rsonal" type="bool" default=#true
+    qual "bu*lletin" type="bool" default=#false
+    exclusive "personal" "bulletin"
+}
+```
+
+The reader can accept either spelling for `help`; `returns` is a type
+tag and stays a property.  Which to write in the system files is a
+style ruling.
 
 ## What this does not settle
 
