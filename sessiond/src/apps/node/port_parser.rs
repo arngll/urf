@@ -230,3 +230,92 @@ mod tests {
         assert_eq!(entries.len(), 5);
     }
 }
+
+/// The port and heard-station commands, as definitions.
+#[allow(dead_code)]
+pub(crate) const DEFINITIONS: &str = include_str!("definitions/ports.kdl");
+
+/// The definitions parser for PORTS and the MHEARD family.
+#[allow(dead_code)]
+pub(crate) fn parser(
+    connector: Arc<dyn Connector>,
+    mheard: crate::store::mheard::Handle,
+) -> super::definitions_parser::DefinitionsParser {
+    let _ = (connector, mheard);
+    super::definitions_parser::DefinitionsParser::new(
+        crate::apps::command::definitions::Definitions::parse(DEFINITIONS)
+            .expect("the port definitions are checked by their test"),
+    )
+}
+
+#[cfg(test)]
+mod defined {
+    use super::*;
+    use crate::apps::command::definitions::Definitions;
+    use crate::apps::node::command::CommandStack;
+    use crate::types::station;
+
+    fn test_state() -> State {
+        let id = station::Id::parse("N7LEM").unwrap();
+        State::new(id.clone(), false, id)
+    }
+
+    fn ports_stack() -> CommandStack {
+        let (shared, cancel) = crate::apps::test_helpers::spawn_station();
+        std::mem::forget(cancel);
+        let mheard = crate::apps::test_helpers::make_mheard();
+        CommandStack::new(vec![Box::new(parser(shared.connector.clone(), mheard))])
+    }
+
+    #[test]
+    fn the_definitions_name_ports_and_the_mheard_family() {
+        let defs = Definitions::parse(DEFINITIONS).unwrap();
+        let names: Vec<&str> = defs.commands().iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["PORTS", "MHEARD", "MHU", "MHL", "MHV", "MHUV", "MHLV"]);
+        assert_eq!(defs.command("p").unwrap().name, "PORTS");
+        assert_eq!(defs.command("mh").unwrap().name, "MHEARD");
+        assert_eq!(defs.command("mhuv").unwrap().usage(), "MHUV [port]");
+        assert!(defs.command("mhx").is_none());
+        assert!(defs.help().iter().all(|e| e.category == "Ports"));
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6dh.5.3"]
+    async fn ports_and_the_heard_lists_are_worth_their_text() {
+        let mut stack = ports_stack();
+        let mut state = test_state();
+        assert_eq!(
+            stack.dispatch(&[], "ports", &mut state).await,
+            vec![
+                Response::Output("No ports — protocol engine not attached\n".into()),
+                Response::Prompt
+            ]
+        );
+        let empty = commands::cmd_mheard(&crate::apps::test_helpers::make_mheard()).format();
+        assert_eq!(
+            stack.dispatch(&[], "mh", &mut state).await,
+            vec![Response::Output(empty), Response::Prompt]
+        );
+        for line in ["mhu", "mhl 1", "mhv", "mhuv 2", "mhlv"] {
+            let responses = stack.dispatch(&[], line, &mut state).await;
+            assert!(
+                matches!(&responses[..], [Response::Output(text), Response::Prompt] if text.ends_with('\n')),
+                "{line}: {responses:?}"
+            );
+        }
+        assert_eq!(
+            stack.dispatch(&[], "mhu x", &mut state).await,
+            vec![
+                Response::Output("*** MHU: port takes an integer, not \"x\"\n".into()),
+                Response::Prompt
+            ]
+        );
+        assert_eq!(
+            stack.dispatch(&[], "mhu 0", &mut state).await,
+            vec![
+                Response::Output("*** MHU: port takes 1..65535, not \"0\"\n".into()),
+                Response::Prompt
+            ]
+        );
+    }
+}
