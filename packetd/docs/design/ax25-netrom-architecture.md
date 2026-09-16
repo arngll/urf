@@ -1532,6 +1532,15 @@ of order is a link failure, not obtainable is no route, a busy
 number or a congested network is busy, and the rest is the far end
 hanging up.
 
+The pairing is modelled in `docs/formal/rose_transit.tla`, checked
+with TLC: two neighbours that may send anything on any channel, and
+links that go down and come back.  A pairing is symmetric and never
+doubles a channel; a link going down leaves no pairing on it and the
+partner of each is sent a clear in the same step; a pairing ends only
+when a CLEAR CONFIRMATION crosses it, a CALL REQUEST lands on it, or
+a link goes; and once a CLEAR REQUEST has been forwarded across a
+pairing, the pairing ends, given that the neighbour answers it.
+
 The virtual call is modelled in `docs/formal/rose_call.tla`, checked
 with TLC: the window holds; a piece waits only when the window is
 full or the far end is busy; the state's timer runs exactly in the
