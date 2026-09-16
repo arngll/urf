@@ -642,7 +642,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6dh.4.4"]
     async fn a_computed_first_piece_is_bound_once_it_is_worth_a_command() {
         let mut stack = repl();
         let mut state = test_state();
@@ -680,7 +679,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6dh.4.4"]
     async fn an_int_in_a_msglist_place_is_the_one_message_list() {
         let mut stack = repl();
         let mut state = test_state();

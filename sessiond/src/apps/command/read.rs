@@ -586,7 +586,6 @@ abbrev "SS" "SK"
     }
 
     #[test]
-    #[ignore = "usrv-6dh.4.4"]
     fn a_first_piece_may_be_a_call_that_gives_a_command() {
         let t = commands();
         let Form::Computed(computed) = read("[pick list] /from=[me]", &t).unwrap() else {
@@ -617,14 +616,10 @@ abbrev "SS" "SK"
             read("[bye]", &t).unwrap_err().to_string(),
             "*** [bye]: gives nothing, not a command"
         );
-        assert_eq!(
-            read("[pick list", &t).unwrap_err().to_string(),
-            "*** [pick]: a [ without its ]"
-        );
+        assert_eq!(read("[pick list", &t).unwrap_err().to_string(), "*** PICK: a [ without its ]");
     }
 
     #[test]
-    #[ignore = "usrv-6dh.4.4"]
     fn a_call_in_a_wider_place_is_a_widened_node() {
         let t = commands();
         let counted = rd("list [count]", &t).unwrap();

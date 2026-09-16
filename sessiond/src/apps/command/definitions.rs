@@ -1114,7 +1114,6 @@ command "b*ye" help="Leave" exits=#true
     }
 
     #[test]
-    #[ignore = "usrv-6dh.4.4"]
     fn a_command_is_a_value() {
         assert_eq!(ValueType::named("command"), Some(ValueType::Command));
         assert_eq!(ValueType::Command.expected(), "a command");

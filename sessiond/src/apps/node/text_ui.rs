@@ -1382,7 +1382,6 @@ command "f*lag" returns="bool" help="Flag" {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6dh.4.4"]
     async fn a_computed_form_in_a_body_is_bound_in_the_macro_scope() {
         let mut ui = repl_ui();
         let mut state = test_state();

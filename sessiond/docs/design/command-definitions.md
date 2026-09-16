@@ -270,6 +270,13 @@ anywhere else.
   closes the call, brackets inside it balanced; that is the one thing
   never evaluated, so qualifiers precede a text parameter.  A default
   is read as anything typed is, and may be a call: `default="[new]"`.
+  A first piece that is itself a call, `[[pick list] /from=[me]]`, is
+  read as a computed form: the operator, which must be declared to
+  give a `command`, and its other pieces kept as read, since they
+  cannot be bound until the operator has a value.  A call in a place
+  that takes more than the call's own type, an `int` where a
+  `msglist` is or a `word` where `text` is, is a widened node in the
+  tree, so the widening is read, not done in Eval.
   A line that does not fit its definition is answered with the usage
   derived from it, `*** Usage: L[IST] [range] [/SI[NCE]=date]
   [/FR[OM]=callsign] [/MI[NE]] [/PA[GE]=int]`; a word that names no
@@ -284,6 +291,11 @@ anywhere else.
   `Result<Option<Value>, Diagnostic>` together with what it asks of
   the session: nothing, to exit, or to change mode.  A nested call
   that asks to exit ends the line.
+  A computed form is evaluated by evaluating its operator, which
+  must be worth a command, then reading its pieces against that
+  command on the stack, in the scope of the moment, and evaluating
+  the call so bound; `*** [version]: gives a word, not a command`
+  is the diagnostic when the operator is not.
 - **Print** renders the value, or the innermost diagnostic, then the
   prompt.  A command with no value prints nothing.
 
@@ -328,7 +340,9 @@ stopped after 64 lines`.  `end` outside a definition is refused.
   answering to one word, no special form); `Command`, `Param`,
   `Qual`, `Check`, `Abbrev`; `Value` and `ValueType`; `Invocation`, a
   bound call; `Diagnostic`.
-- `apps::command::read`: `read(line, &dyn Defined) -> Call`, the tree,
+- `apps::command::read`: `read(line, &dyn Defined) -> Form`, the tree:
+  a `Call` bound to its command, or a `Computed` form; an `Arg` is a
+  value, a call, or a widened call;
   by a `logos` lexer of the pieces; `Defined` is what looks a word
   up, one definitions list or the stack, and answers `Named`: a
   command or an abbreviation.
@@ -347,11 +361,6 @@ stopped after 64 lines`.  `end` outside a definition is refused.
 
 ## Not yet
 
-- The computed first piece: the reader binds a literal first word
-  only.
-- The polymorphic `int | msglist` node at read; today an `int` in a
-  `msglist` place is converted by the reader when literal and by Eval
-  when a call.
 - `if`, `else`, `for`, `while`, `until`: reserved, not evaluated.
 - The active-function vocabulary (`[new]`, `[mine]`, `[older 30]`,
   `[and …]`, `[date -7]`), and `msglist` as a query.

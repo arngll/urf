@@ -342,7 +342,6 @@ command "p*ick" returns="command" help="Pick" {
     }
 
     #[test]
-    #[ignore = "usrv-6dh.4.4"]
     fn a_body_line_may_be_a_computed_form() {
         let outer = outer();
         let mut d = Definition::start("ch*oose which:word range:msglist").unwrap();
