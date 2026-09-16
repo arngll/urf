@@ -2784,6 +2784,47 @@ mod tests {
         assert_eq!(session.try_recv(), None);
     }
 
+    /// A tap with room for one frame: the first ROSE frame goes to it,
+    /// the next wait in the receive window rather than being lost,
+    /// the window filling draws RNR, and each goes as the ROSE thread
+    /// makes room.
+    #[test]
+    #[ignore]
+    fn a_full_tap_holds_rose_frames_in_the_window_and_the_peer_is_told_rnr() {
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+        let (rose_tx, rose_rx) = crossbeam_channel::bounded(1);
+        lt.taps.rose = Some(rose_tx);
+        frame_tx.send(sabm_frame()).unwrap();
+        assert!(lt.process_one());
+        port_rx.try_recv().expect("UA for the SABM");
+
+        // One fills the tap, WINDOW fill the window, and one more is
+        // refused: the last two draw RNR.
+        for n in 0..=(WINDOW + 1) as u8 {
+            let info = format!("rose {n}");
+            frame_tx
+                .send(i_frame_with(n, Pid::X25Plp, info.as_bytes()))
+                .unwrap();
+            assert!(lt.process_one());
+        }
+        let refused = (WINDOW + 1) as u8;
+        assert_eq!(controls(&port_rx), vec![rnr(refused), rnr(refused)]);
+        let first = rose_rx.try_recv().expect("the first is tapped");
+        assert_eq!(&first.data[..], b"rose 0");
+        assert!(rose_rx.try_recv().is_err(), "the rest wait in the window");
+
+        // The ROSE thread reads; each read lets the next frame go, in
+        // order, none lost.
+        for n in 1..=WINDOW as u8 {
+            lt.drain_to_session();
+            let next = rose_rx
+                .try_recv()
+                .expect("the next goes once the tap has room");
+            assert_eq!(next.data, Bytes::from(format!("rose {n}")));
+            assert!(rose_rx.try_recv().is_err());
+        }
+    }
+
     #[test]
     fn the_first_netrom_frame_brings_the_router_an_end_that_writes_down_the_link() {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
