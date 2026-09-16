@@ -211,7 +211,10 @@ pub fn spawn(program: &Path, args: &[&str], log: &Path) -> ChildGuard {
     ChildGuard(
         Command::new(program)
             .args(args)
-            .env("RUST_LOG", "ukza=debug,ether=debug")
+            .env(
+                "RUST_LOG",
+                std::env::var("UKZA_TEST_LOG").unwrap_or_else(|_| "ukza=debug,ether=debug".into()),
+            )
             .stdout(out)
             .stderr(err)
             .spawn()

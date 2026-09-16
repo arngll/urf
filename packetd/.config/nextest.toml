@@ -19,5 +19,5 @@
 linbpq = { max-threads = 4 }
 
 [[profile.default.overrides]]
-filter = 'binary(linbpq) or binary(digipeat) or binary(rose) or binary(inp3)'
+filter = 'binary(linbpq) or binary(digipeat) or binary(rose) or binary(inp3) or binary(reorder) or binary(modem)'
 test-group = 'linbpq'

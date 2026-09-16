@@ -14,11 +14,13 @@
 //! loses a share of a channel's frames, decided by a seeded pure
 //! function so a run repeats exactly; links channels, so that
 //! stations on different channels hear each other through the link
-//! and a partition or a hidden terminal can be laid out; and delays
-//! delivery, through one ordered queue per channel so frames keep
-//! their order, with carrier detect up on the channel while a frame
-//! is on the air.  It is still not a channel simulator: nothing here
-//! will find a timing bug that only shows up at 1200 baud.
+//! and a partition or a hidden terminal can be laid out; delays
+//! delivery, with carrier detect up on the channel while a frame is
+//! on the air; jitters each frame's delay by its own seeded share, so
+//! frames overtake one another; and delivers a share of frames twice,
+//! each copy with its own jitter.  It is still not a channel
+//! simulator: nothing here will find a timing bug that only shows
+//! up at 1200 baud.
 //!
 //! A station does not hear its own transmissions.  A half-duplex
 //! radio cannot receive while it sends, and a station that did hear
@@ -38,10 +40,10 @@
 use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use clap::Parser;
-use tokio::sync::{broadcast, mpsc, watch};
+use tokio::sync::{broadcast, watch};
 use tokio_stream::{Stream, StreamExt};
 use tonic::{Request, Response, Status};
 
@@ -76,8 +78,20 @@ struct Args {
     /// The share of a channel's frames lost on the air, as
     /// `channel=p` with p from 0 to 1; decided by the seed, so a run
     /// repeats exactly.
-    #[arg(long = "loss", value_parser = parse_loss)]
+    #[arg(long = "loss", value_parser = parse_share)]
     loss: Vec<(String, f64)>,
+
+    /// The share of a channel's frames delivered twice, as
+    /// `channel=p`; the copy waits its own jitter, so it may arrive
+    /// before the original or after it.
+    #[arg(long = "duplicate", value_parser = parse_share)]
+    duplicate: Vec<(String, f64)>,
+
+    /// The most a frame on a channel waits on top of --delay, as
+    /// `channel=ms`: each frame draws its own share of it from the
+    /// seed, so frames overtake one another.
+    #[arg(long = "jitter", value_parser = parse_jitter)]
+    jitter: Vec<(String, u64)>,
 
     /// The seed the losses are decided from.
     #[arg(long, default_value_t = 1)]
@@ -89,9 +103,9 @@ struct Args {
     #[arg(long = "link", value_parser = parse_link)]
     links: Vec<(String, String)>,
 
-    /// Milliseconds a frame takes to arrive.  Frames on a channel keep
-    /// their order, and the channel's carrier is up while one is on
-    /// the air.
+    /// Milliseconds a frame takes to arrive.  Frames keep their order
+    /// unless the channel jitters, and the channel's carrier is up
+    /// while one is on the air.
     #[arg(long, default_value_t = 0)]
     delay: u64,
 
@@ -134,16 +148,37 @@ fn parse_udp(text: &str) -> Result<Relay, String> {
     })
 }
 
-/// Relay datagrams between a pair of AXIP peers, losing and delaying
-/// them as the channel does.
+/// What a channel does to the frames on it: each decided per frame
+/// by the run's seed, so a run replays.
+#[derive(Clone, Copy, Debug, Default)]
+struct Impairments {
+    /// The share of frames lost.
+    loss: f64,
+    /// The share of frames delivered twice.
+    duplicate: f64,
+    /// What every frame waits.
+    delay: Duration,
+    /// The most a frame waits on top of that; each frame, and each
+    /// copy, draws its own share, so frames overtake one another.
+    jitter: Duration,
+}
+
+impl Impairments {
+    /// How long the `copy`th delivery of the `nth` frame waits.
+    fn wait(&self, seed: u64, channel: u64, nth: u64, copy: u64) -> Duration {
+        self.delay + self.jitter.mul_f64(draw(seed, channel, nth, JITTER + copy))
+    }
+}
+
+/// Relay datagrams between a pair of AXIP peers, losing, delaying,
+/// jittering and duplicating them as the channel does.
 ///
-/// One task, so the order a peer sent in is the order the other sees,
-/// delay and all.  Nothing here decodes a frame: what crosses is what
-/// arrived, and whether it crosses at all is the same seeded function
-/// that decides it for the modem's own channels.
-async fn relay(relay: Relay, index: u64, loss: f64, seed: u64, delay: Duration) {
+/// Nothing here decodes a frame: what crosses is what arrived, and
+/// whether it crosses at all, when, and how many times is the same
+/// seeded function that decides it for the modem's own channels.
+async fn relay(relay: Relay, index: u64, air: Impairments, seed: u64) {
     let socket = match tokio::net::UdpSocket::bind(relay.listen).await {
-        Ok(socket) => socket,
+        Ok(socket) => std::sync::Arc::new(socket),
         Err(e) => {
             tracing::error!(listen = %relay.listen, "cannot bind the relay: {e}");
             return;
@@ -151,7 +186,7 @@ async fn relay(relay: Relay, index: u64, loss: f64, seed: u64, delay: Duration) 
     };
     tracing::info!(
         channel = %relay.channel, listen = %relay.listen,
-        peers = ?relay.peers, loss, "relaying AXIP"
+        peers = ?relay.peers, ?air, "relaying AXIP"
     );
     let mut buf = vec![0u8; 4096];
     let mut nth = 0u64;
@@ -169,20 +204,33 @@ async fn relay(relay: Relay, index: u64, loss: f64, seed: u64, delay: Duration) 
             relay.peers[0]
         };
         nth += 1;
-        if lost(seed, index, nth, loss) {
+        if lost(seed, index, nth, air.loss) {
             tracing::debug!(nth, %from, %to, "lost");
             continue;
         }
-        if !delay.is_zero() {
-            tokio::time::sleep(delay).await;
-        }
-        if let Err(e) = socket.send_to(&buf[..len], to).await {
-            tracing::warn!(%to, "the relay could not send: {e}");
+        let copies = if duplicated(seed, index, nth, air.duplicate) {
+            tracing::debug!(nth, %from, %to, "a frame delivered twice");
+            2
+        } else {
+            1
+        };
+        for copy in 0..copies {
+            let wait = air.wait(seed, index, nth, copy);
+            let datagram = buf[..len].to_vec();
+            let socket = std::sync::Arc::clone(&socket);
+            tokio::spawn(async move {
+                if !wait.is_zero() {
+                    tokio::time::sleep(wait).await;
+                }
+                if let Err(e) = socket.send_to(&datagram, to).await {
+                    tracing::warn!(%to, "the relay could not send: {e}");
+                }
+            });
         }
     }
 }
 
-fn parse_loss(text: &str) -> Result<(String, f64), String> {
+fn parse_share(text: &str) -> Result<(String, f64), String> {
     let (channel, share) = text
         .split_once('=')
         .ok_or_else(|| format!("'{text}' is not channel=p"))?;
@@ -195,6 +243,16 @@ fn parse_loss(text: &str) -> Result<(String, f64), String> {
     Ok((channel.to_owned(), share))
 }
 
+fn parse_jitter(text: &str) -> Result<(String, u64), String> {
+    let (channel, ms) = text
+        .split_once('=')
+        .ok_or_else(|| format!("'{text}' is not channel=ms"))?;
+    let ms: u64 = ms
+        .parse()
+        .map_err(|e| format!("'{ms}' is not a number of milliseconds: {e}"))?;
+    Ok((channel.to_owned(), ms))
+}
+
 fn parse_link(text: &str) -> Result<(String, String), String> {
     let (a, b) = text
         .split_once(':')
@@ -205,22 +263,38 @@ fn parse_link(text: &str) -> Result<(String, String), String> {
     Ok((a.to_owned(), b.to_owned()))
 }
 
-/// Whether the `nth` frame on a channel is lost, given the share
-/// `loss` of frames to lose and the run's `seed`: SplitMix64 over the
-/// seed and the frame's number, so the same run loses the same frames.
-fn lost(seed: u64, channel: u64, nth: u64, loss: f64) -> bool {
-    if loss <= 0.0 {
-        return false;
-    }
+/// The draws a frame is subject to; a copy's jitter is `JITTER` plus
+/// its number, so the copies wait differently.
+const LOSS: u64 = 0;
+const DUPLICATE: u64 = 1;
+const JITTER: u64 = 2;
+
+/// A number in `[0, 1)` for the `nth` frame on a channel and a
+/// `draw`: SplitMix64 over the seed, the channel, the frame's number
+/// and the draw, so the same run makes the same decisions and each
+/// decision about a frame is its own.
+fn draw(seed: u64, channel: u64, nth: u64, draw: u64) -> f64 {
     let mut z = seed
         .wrapping_add(channel.wrapping_mul(0x9E37_79B9_7F4A_7C15))
         .wrapping_add(nth.wrapping_mul(0xBF58_476D_1CE4_E5B9))
+        .wrapping_add(draw.wrapping_mul(0x94D0_49BB_1331_11EB))
         .wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^= z >> 31;
-    let unit = (z >> 11) as f64 / (1u64 << 53) as f64;
-    unit < loss
+    (z >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// Whether the `nth` frame on a channel is lost, given the share
+/// `loss` of frames to lose.
+fn lost(seed: u64, channel: u64, nth: u64, loss: f64) -> bool {
+    loss > 0.0 && draw(seed, channel, nth, LOSS) < loss
+}
+
+/// Whether the `nth` frame on a channel is delivered twice, given the
+/// share `duplicate` of frames to deliver twice.
+fn duplicated(seed: u64, channel: u64, nth: u64, duplicate: f64) -> bool {
+    duplicate > 0.0 && draw(seed, channel, nth, DUPLICATE) < duplicate
 }
 
 /// A frame on a channel, and the connection that put it there.
@@ -230,21 +304,16 @@ struct OnAir {
     frame: modem::Frame,
 }
 
-/// A frame waiting its delay on a channel.
-struct Pending {
-    due: Instant,
-    on_air: OnAir,
-}
-
-/// One channel: its listeners, its carrier, its delay queue, and how
-/// many frames were transmitted on it, for the losses.
+/// One channel: its listeners, its carrier, how many frames are on
+/// the air, how many were transmitted on it (for the draws), and
+/// what it does to them.
 struct Channel {
     index: u64,
     listeners: broadcast::Sender<OnAir>,
     carrier: watch::Sender<bool>,
-    queue: mpsc::UnboundedSender<Pending>,
+    on_the_air: std::sync::Arc<AtomicU64>,
     transmitted: AtomicU64,
-    loss: f64,
+    air: Impairments,
 }
 
 /// The channels served, at least one by construction, and the links
@@ -254,47 +323,53 @@ struct Channels {
     links: Vec<(String, String)>,
 }
 
-/// A channel's delay queue, as its delivery task reads it.
-type Queue = mpsc::UnboundedReceiver<Pending>;
-
 impl Channels {
-    /// The channels, and each one's delay queue for its delivery
-    /// task; `None` when no channel is named.
+    /// The channels; `None` when no channel is named.
     fn new(
         names: &[String],
         loss: &[(String, f64)],
+        duplicate: &[(String, f64)],
+        jitter: &[(String, u64)],
         links: &[(String, String)],
-    ) -> Option<(Self, Vec<(String, Queue)>)> {
+        delay: Duration,
+    ) -> Option<Self> {
         if names.is_empty() {
             return None;
         }
+        let share = |table: &[(String, f64)], name: &str| {
+            table
+                .iter()
+                .find(|(n, _)| n == name)
+                .map_or(0.0, |(_, share)| *share)
+        };
         let mut by_name = BTreeMap::new();
-        let mut queues = Vec::new();
         for (index, name) in names.iter().enumerate() {
-            let (queue, rx) = mpsc::unbounded_channel();
-            queues.push((name.clone(), rx));
             by_name.insert(
                 name.clone(),
                 Channel {
                     index: index as u64,
                     listeners: broadcast::channel(CHANNEL_DEPTH).0,
                     carrier: watch::channel(false).0,
-                    queue,
+                    on_the_air: std::sync::Arc::new(AtomicU64::new(0)),
                     transmitted: AtomicU64::new(0),
-                    loss: loss
-                        .iter()
-                        .find(|(n, _)| n == name)
-                        .map_or(0.0, |(_, share)| *share),
+                    air: Impairments {
+                        loss: share(loss, name),
+                        duplicate: share(duplicate, name),
+                        delay,
+                        jitter: Duration::from_millis(
+                            jitter
+                                .iter()
+                                .find(|(n, _)| n == name)
+                                .map_or(0, |(_, ms)| *ms),
+                        ),
+                    },
                 },
             );
         }
-        Some((
-            Self {
-                by_name,
-                links: links.to_vec(),
-            },
-            queues,
-        ))
+        Some(Self {
+            by_name,
+            links: links.to_vec(),
+        })
     }
 
     fn named(&self, name: &str) -> Option<&Channel> {
@@ -339,33 +414,13 @@ impl Channels {
 struct Ether {
     channels: std::sync::Arc<Channels>,
     seed: u64,
-    delay: Duration,
 }
 
 impl Ether {
-    /// The ether over `channels`, with each channel's delivery task
-    /// started: it takes the queue's frames in order, each when its
-    /// delay is up, with the carrier up while any is on the air.
-    fn new(channels: Channels, queues: Vec<(String, Queue)>, seed: u64, delay: Duration) -> Self {
-        let channels = std::sync::Arc::new(channels);
-        for (name, mut rx) in queues {
-            let carrier = channels.named(&name).expect("named").carrier.clone();
-            let channels = std::sync::Arc::clone(&channels);
-            tokio::spawn(async move {
-                while let Some(pending) = rx.recv().await {
-                    let _ = carrier.send(true);
-                    tokio::time::sleep_until(pending.due.into()).await;
-                    channels.deliver(pending.on_air);
-                    if rx.is_empty() {
-                        let _ = carrier.send(false);
-                    }
-                }
-            });
-        }
+    fn new(channels: Channels, seed: u64) -> Self {
         Self {
-            channels,
+            channels: std::sync::Arc::new(channels),
             seed,
-            delay,
         }
     }
 
@@ -373,6 +428,29 @@ impl Ether {
         self.channels
             .named(name)
             .ok_or_else(|| Status::not_found(format!("unknown channel: '{name}'")))
+    }
+
+    /// Put a frame on the air for `wait`, then deliver it; the
+    /// channel's carrier is up while any frame is on the air.  A
+    /// frame that waits nothing is delivered now.
+    fn deliver_after(&self, channel: &Channel, on_air: OnAir, wait: Duration) {
+        if wait.is_zero() {
+            self.channels.deliver(on_air);
+            return;
+        }
+        let channels = std::sync::Arc::clone(&self.channels);
+        let carrier = channel.carrier.clone();
+        let on_the_air = std::sync::Arc::clone(&channel.on_the_air);
+        if on_the_air.fetch_add(1, Ordering::SeqCst) == 0 {
+            let _ = carrier.send(true);
+        }
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            channels.deliver(on_air);
+            if on_the_air.fetch_sub(1, Ordering::SeqCst) == 1 {
+                let _ = carrier.send(false);
+            }
+        });
     }
 }
 
@@ -440,7 +518,7 @@ impl Modem for Ether {
             error: String::new(),
         }));
         let nth = channel.transmitted.fetch_add(1, Ordering::Relaxed);
-        if lost(self.seed, channel.index, nth, channel.loss) {
+        if lost(self.seed, channel.index, nth, channel.air.loss) {
             tracing::debug!(
                 channel = %request.channel,
                 bytes = request.payload.len(),
@@ -449,6 +527,17 @@ impl Modem for Ether {
             );
             return accepted;
         }
+        let copies = if duplicated(self.seed, channel.index, nth, channel.air.duplicate) {
+            tracing::debug!(
+                channel = %request.channel,
+                bytes = request.payload.len(),
+                nth,
+                "a frame delivered twice"
+            );
+            2
+        } else {
+            1
+        };
         tracing::debug!(
             channel = %request.channel,
             bytes = request.payload.len(),
@@ -465,13 +554,9 @@ impl Modem for Ether {
             timestamp_ns: 0,
         };
         let on_air = OnAir { from, frame };
-        if self.delay.is_zero() {
-            self.channels.deliver(on_air);
-        } else {
-            let _ = channel.queue.send(Pending {
-                due: Instant::now() + self.delay,
-                on_air,
-            });
+        for copy in 0..copies {
+            let wait = channel.air.wait(self.seed, channel.index, nth, copy);
+            self.deliver_after(channel, on_air.clone(), wait);
         }
         accepted
     }
@@ -543,15 +628,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let named: Vec<&String> = args
         .loss
         .iter()
+        .chain(args.duplicate.iter())
         .map(|(channel, _)| channel)
+        .chain(args.jitter.iter().map(|(channel, _)| channel))
         .chain(args.links.iter().flat_map(|(a, b)| [a, b]))
         .collect();
     for channel in named {
         if !args.channels.contains(channel) {
-            return Err(format!("no channel '{channel}' to lose or link").into());
+            return Err(format!("no channel '{channel}' to impair or link").into());
         }
     }
-    let Some((channels, queues)) = Channels::new(&args.channels, &args.loss, &args.links) else {
+    let delay = Duration::from_millis(args.delay);
+    let Some(channels) = Channels::new(
+        &args.channels,
+        &args.loss,
+        &args.duplicate,
+        &args.jitter,
+        &args.links,
+        delay,
+    ) else {
         return Err("no channel to serve".into());
     };
 
@@ -559,6 +654,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         listen = %args.listen,
         channels = ?channels.names(),
         loss = ?args.loss,
+        duplicate = ?args.duplicate,
+        jitter_ms = ?args.jitter,
         seed = args.seed,
         links = ?args.links,
         delay_ms = args.delay,
@@ -571,22 +668,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let channel = channels
             .named(&wanted.channel)
             .expect("the channel was just checked");
-        let (index, loss) = (channel.index, channel.loss);
-        tokio::spawn(relay(
-            wanted.clone(),
-            index,
-            loss,
-            args.seed,
-            Duration::from_millis(args.delay),
-        ));
+        tokio::spawn(relay(wanted.clone(), channel.index, channel.air, args.seed));
     }
 
-    let ether = Ether::new(
-        channels,
-        queues,
-        args.seed,
-        Duration::from_millis(args.delay),
-    );
+    let ether = Ether::new(channels, args.seed);
     listen::serve(
         &args.listen,
         tonic::transport::Server::builder().add_service(ModemServer::new(ether)),
@@ -598,6 +683,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     #[test]
     fn which_frames_are_lost_is_decided_by_the_seed_and_nothing_else() {
@@ -625,7 +711,7 @@ mod tests {
     fn a_frame_is_heard_on_its_channel_and_on_those_linked_to_it_as_theirs() {
         let names = ["2m".to_owned(), "70cm".to_owned(), "23cm".to_owned()];
         let links = [("2m".to_owned(), "70cm".to_owned())];
-        let (channels, _) = Channels::new(&names, &[], &links).unwrap();
+        let channels = Channels::new(&names, &[], &[], &[], &links, Duration::ZERO).unwrap();
         assert_eq!(
             channels.audience("2m").collect::<Vec<_>>(),
             vec!["2m", "70cm"]
@@ -658,11 +744,59 @@ mod tests {
         assert!(on_23cm.try_recv().is_err(), "23cm is not linked");
     }
 
+    #[test]
+    fn duplicates_and_jitter_are_decided_by_the_seed_and_each_draw_is_its_own() {
+        let twice: Vec<bool> = (0..12).map(|nth| duplicated(1, 0, nth, 0.5)).collect();
+        assert_eq!(
+            twice,
+            (0..12)
+                .map(|nth| duplicated(1, 0, nth, 0.5))
+                .collect::<Vec<_>>()
+        );
+        assert!(twice.iter().any(|d| *d) && !twice.iter().all(|d| *d));
+        assert!((0..100).all(|nth| !duplicated(7, 0, nth, 0.0)));
+        assert!((0..100).all(|nth| duplicated(7, 0, nth, 1.0)));
+        // Losing and duplicating are different draws of the same frame.
+        let lost_half: Vec<bool> = (0..64).map(|nth| lost(3, 1, nth, 0.5)).collect();
+        let twice_half: Vec<bool> = (0..64).map(|nth| duplicated(3, 1, nth, 0.5)).collect();
+        assert_ne!(lost_half, twice_half);
+
+        let air = Impairments {
+            delay: Duration::from_millis(10),
+            jitter: Duration::from_millis(100),
+            ..Impairments::default()
+        };
+        let waits: Vec<Duration> = (0..8).map(|nth| air.wait(5, 0, nth, 0)).collect();
+        assert_eq!(
+            waits,
+            (0..8).map(|nth| air.wait(5, 0, nth, 0)).collect::<Vec<_>>()
+        );
+        assert!(
+            waits
+                .iter()
+                .all(|w| (Duration::from_millis(10)..Duration::from_millis(110)).contains(w))
+        );
+        assert!(
+            waits.windows(2).any(|w| w[0] > w[1]),
+            "some frame overtakes another"
+        );
+        assert_ne!(
+            air.wait(5, 0, 3, 0),
+            air.wait(5, 0, 3, 1),
+            "a copy waits its own jitter"
+        );
+        let still = Impairments {
+            delay: Duration::from_millis(10),
+            ..Impairments::default()
+        };
+        assert!((0..8).all(|nth| still.wait(5, 0, nth, 0) == Duration::from_millis(10)));
+    }
+
     #[tokio::test]
-    async fn delayed_frames_keep_their_order_and_the_carrier_is_up_while_they_are_on_the_air() {
+    async fn frames_on_the_air_hold_the_carrier_up_and_a_shorter_wait_overtakes_a_longer_one() {
         let names = ["2m".to_owned()];
-        let (channels, queues) = Channels::new(&names, &[], &[]).unwrap();
-        let ether = Ether::new(channels, queues, 1, Duration::from_millis(50));
+        let channels = Channels::new(&names, &[], &[], &[], &[], Duration::ZERO).unwrap();
+        let ether = Ether::new(channels, 1);
         let channel = ether.channels.named("2m").unwrap();
         let mut heard = channel.listeners.subscribe();
         let mut carrier = channel.carrier.subscribe();
@@ -678,27 +812,30 @@ mod tests {
             },
         };
         let start = Instant::now();
-        for byte in [1u8, 2, 3] {
-            channel
-                .queue
-                .send(Pending {
-                    due: start + Duration::from_millis(50),
-                    on_air: frame(byte),
-                })
-                .unwrap();
-        }
+        ether.deliver_after(channel, frame(1), Duration::from_millis(80));
+        ether.deliver_after(channel, frame(2), Duration::from_millis(20));
         carrier.changed().await.unwrap();
         assert!(*carrier.borrow_and_update(), "up while frames wait");
         let mut order = Vec::new();
-        for _ in 0..3 {
+        for _ in 0..2 {
             order.push(heard.recv().await.unwrap().frame.payload[0]);
         }
-        assert_eq!(order, vec![1, 2, 3]);
+        assert_eq!(order, vec![2, 1], "the shorter wait arrives first");
         assert!(
-            start.elapsed() >= Duration::from_millis(50),
-            "not before the delay"
+            start.elapsed() >= Duration::from_millis(80),
+            "not before its wait"
         );
         carrier.changed().await.unwrap();
         assert!(!*carrier.borrow_and_update(), "down once the air is clear");
+        ether.deliver_after(channel, frame(3), Duration::ZERO);
+        assert_eq!(
+            heard.recv().await.unwrap().frame.payload,
+            vec![3],
+            "delivered now"
+        );
+        assert!(
+            !*carrier.borrow(),
+            "nothing waited, so the carrier stayed down"
+        );
     }
 }

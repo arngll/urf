@@ -228,13 +228,11 @@ fn ax25_lines(peers: &str) {
 }
 
 #[test]
-#[ignore]
 fn ax25_at_mod_8_hears_its_data_once_and_in_order_over_a_jittery_duplicating_channel() {
     ax25_lines("peers {\n    \"N7LEM\" \"v20\"\n    \"VK2DOT\" \"v20\"\n}\n");
 }
 
 #[test]
-#[ignore]
 fn ax25_at_mod_128_with_srej_hears_its_data_once_and_in_order_over_a_jittery_duplicating_channel() {
     ax25_lines("");
 }
@@ -260,7 +258,6 @@ async fn learned(sessions: &str, call: &str, alias: Option<&str>, within: Durati
 }
 
 #[test]
-#[ignore]
 fn a_netrom_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_channel() {
     let [ether_port, a_port, b_port] = free_ports::<3>();
     let dir = log_dir();
@@ -329,7 +326,6 @@ fn a_netrom_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_cha
 }
 
 #[test]
-#[ignore]
 fn an_inp3_call_two_hops_away_hears_its_data_once_and_in_order_over_jittery_duplicating_channels() {
     let [ether_port, a_port, b_port, c_port] = free_ports::<4>();
     let dir = log_dir();
@@ -458,7 +454,6 @@ netrom {{
 }
 
 #[test]
-#[ignore]
 fn a_rose_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_channel() {
     let [ether_port, a_port, b_port] = free_ports::<3>();
     let dir = log_dir();

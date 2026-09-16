@@ -2180,12 +2180,17 @@ it, at once and without loss unless asked: `--loss channel=p` with
 `--seed` loses that share of a channel's frames by a pure function
 of the seed and the frame's number, so a run repeats exactly;
 `--link a:b` makes two channels hear each other, for partitions and
-hidden terminals; `--delay ms` delivers through one ordered queue per
-channel, with carrier detect up on the channel while a frame is on
-the air; and `--udp channel=listen,a,b` relays AXIP datagrams between
-two UDP peers on a channel, losing and delaying them as that channel
-does, which is the only way a station that speaks AXIP rather than
-this modem -- LinBPQ -- can be put on a channel that loses), and
+hidden terminals; `--delay ms` holds every frame that long, with
+carrier detect up on the channel while a frame is on the air;
+`--jitter channel=ms` adds a share of that drawn for each frame, so
+frames overtake one another, and `--duplicate channel=p` delivers
+that share of frames twice, the copy with its own jitter, both
+decided by the seed as the losses are (`tests/reorder.rs` holds
+every mode to hearing its data once and in order over such a
+channel, ukza-06x); and `--udp channel=listen,a,b` relays AXIP
+datagrams between two UDP peers on a channel, impairing them as that
+channel does, which is the only way a station that speaks AXIP rather
+than this modem -- LinBPQ -- can be put on a channel that loses), and
 `call`, a client of the session
 interface that dials a node, sends a datagram, or prints those heard.
 ukza's own `tests/` run two or three ukza against both, one per
@@ -2309,6 +2314,17 @@ After processing N(R) to acknowledge outgoing frames:
 1. **N(S) below `low`** — already received and consumed.  Send
    RR(`low`) to reaffirm our position.
 2. **N(S) above window or window full** — cannot accept.  Send RNR.
+2a. **N(S) in the ambiguous band** — a legitimate frame is at most
+   k − 1 ahead of V(R) and a stale copy at most k behind, so once k
+   passes half the modulus the distances `[M − k, k)` ahead of V(R)
+   could be either (at mod 8 with k = 7, every one of them).  Filing
+   such a frame as ahead would deliver a stale copy in a later
+   frame's place, which the reordering ether showed (ukza-06x): lines
+   heard twice and others never.  It is treated as out of sequence
+   and answered with REJ(V(R)) once, right either way: the sender
+   goes back to V(R), and a stale copy's data is acknowledged by the
+   N(R).  At k ≤ M/2 the band is empty and nothing changes; at k = 7
+   and mod 8 the link is go-back-N, as AX.25 2.0 is.
 3. **Within window** — capture old `high`, call `insert(ns, data)`:
    - **REJ mode:** if `ReceiveWindow::has_gap()` (any `None` slot
      in `[low, high)`) and `!reject_exception`, send REJ(`low`),
