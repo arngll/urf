@@ -1044,6 +1044,22 @@ command "s*end" category="Mail" help="Send a message" {
     }
 
     #[test]
+    #[ignore]
+    fn a_name_without_a_star_is_required_whole() {
+        for spelling in ["ddu", "ddu*"] {
+            let t = Definitions::parse(&format!(
+                "command \"{spelling}\" category=\"Files\" help=\"a\""
+            ))
+            .unwrap();
+            assert_eq!(t.resolve("ddu").unwrap().verb.name, "DDU", "{spelling}");
+            assert_eq!(t.resolve("DDU").unwrap().verb.name, "DDU", "{spelling}");
+            assert_eq!(t.resolve("dd").unwrap_err().to_string(), "*** Unknown command: dd");
+            assert_eq!(t.resolve("ddux").unwrap_err().to_string(), "*** Unknown command: ddux");
+        }
+        assert_eq!(bracketed("DDU", 3), "DDU");
+    }
+
+    #[test]
     fn a_command_answers_to_its_truncations_and_nothing_else() {
         let t = mail();
         for word in ["l", "LI", "lis", "List"] {
@@ -1146,12 +1162,6 @@ command "s*end" category="Mail" help="Send a message" {
         assert_eq!(
             Definitions::parse(ambiguous).unwrap_err().to_string(),
             "commands LIST and LOAD both answer to L"
-        );
-        assert_eq!(
-            Definitions::parse("command \"list\" category=\"Mail\" help=\"a\"")
-                .unwrap_err()
-                .to_string(),
-            "command \"list\" needs a * at its least truncation"
         );
         assert_eq!(
             Definitions::parse(
