@@ -12,8 +12,6 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use super::command::{CommandParser, HelpEntry};
-use super::lex::Token;
-use super::text_ui::Response;
 use crate::apps::command::definitions::{Command, Diagnostic, Invocation};
 use crate::apps::command::eval::{Control, Evaluated};
 use crate::apps::command::macros::Macros;
@@ -36,15 +34,6 @@ impl MacroParser {
 
 #[async_trait]
 impl CommandParser for MacroParser {
-    async fn dispatch(
-        &mut self,
-        _tokens: &[Token],
-        _line: &str,
-        _state: &mut State,
-    ) -> Option<Vec<Response>> {
-        None
-    }
-
     fn help_entries(&self) -> Vec<HelpEntry> {
         self.macros().help()
     }

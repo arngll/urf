@@ -25,7 +25,6 @@ use tokio::sync::broadcast;
 use crate::core::monitor::MonitorFrame;
 use crate::core::services::forward::ForwardHandle;
 
-use super::lex;
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
 
@@ -190,14 +189,6 @@ impl TextUi {
             ];
         }
 
-        let tokens = lex::lex(trimmed);
-        if tokens.is_empty() {
-            return vec![
-                Response::Output(format!("Unknown command: {trimmed}\n")),
-                Response::Prompt,
-            ];
-        }
-
         // PASSWORD is handled directly — it modifies TextUi state
         // (multi-step challenge/response flow).  HELP is handled
         // directly — it needs the full stack to collect help entries
@@ -213,7 +204,7 @@ impl TextUi {
         }
 
         // Dispatch through the composable command stack.
-        self.stack.dispatch(&tokens, trimmed, session).await
+        self.stack.dispatch(trimmed, session).await
     }
 
     /// Format dynamic categorized help from all parsers in the stack.

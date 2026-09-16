@@ -14,7 +14,6 @@ use std::borrow::Cow;
 
 use async_trait::async_trait;
 
-use super::lex::Token;
 use super::text_ui::Response;
 use crate::apps::command::definitions::{Command, Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{BoxFuture, Control, Evaluated, Expansion};
@@ -28,17 +27,6 @@ use crate::apps::session;
 /// construction time, based on node configuration and authentication state.
 #[async_trait]
 pub trait CommandParser: Send {
-    /// Try to parse and execute a command line.
-    ///
-    /// Returns `Some(responses)` if this parser handled the command,
-    /// or `None` to delegate to the next parser in the stack.
-    async fn dispatch(
-        &mut self,
-        tokens: &[Token],
-        line: &str,
-        state: &mut session::State,
-    ) -> Option<Vec<Response>>;
-
     /// Help entries contributed by this parser.
     fn help_entries(&self) -> Vec<HelpEntry>;
 
@@ -127,50 +115,34 @@ impl CommandStack {
         self.parsers.insert(0, parser);
     }
 
-    /// Dispatch a command line through the stack.
-    ///
-    /// Tries each parser in order until one handles the command.
-    /// If no parser handles the input, returns an error response.
-    pub async fn dispatch(
-        &mut self,
-        tokens: &[Token],
-        line: &str,
-        state: &mut session::State,
-    ) -> Vec<Response> {
+    /// Read, eval, print: `line` through the stack, to what the
+    /// session sends and does.
+    pub async fn dispatch(&mut self, line: &str, state: &mut session::State) -> Vec<Response> {
         let first = line.split_whitespace().next().unwrap_or("");
         let first = first.split(['[', '"']).next().unwrap_or(first);
-        if self.named(first).is_some() || line.trim_start().starts_with('[') {
-            if self.depth == 0 {
-                self.steps = 0;
-                self.stopped = false;
-            }
-            return match self.run(line, state).await {
-                Ok(Evaluated { control: Control::Run(expansion), .. }) => {
-                    self.run_body(first, expansion, state).await
-                }
-                Ok(Evaluated { value, control }) => {
-                    let mut out = Vec::new();
-                    if let Some(value) = value {
-                        out.push(Response::Output(printed(&value)));
-                    }
-                    out.push(match control {
-                        Control::Stay => Response::Prompt,
-                        Control::Exit => Response::Disconnect,
-                        Control::Transition(next) => Response::Transition(next),
-                        Control::Run(_) => unreachable!("matched above"),
-                    });
-                    out
-                }
-                Err(shown) => vec![Response::Output(format!("{shown}\n")), Response::Prompt],
-            };
+        if self.depth == 0 {
+            self.steps = 0;
+            self.stopped = false;
         }
-        for parser in &mut self.parsers {
-            if let Some(responses) = parser.dispatch(tokens, line, state).await {
-                return responses;
+        match self.run(line, state).await {
+            Ok(Evaluated { control: Control::Run(expansion), .. }) => {
+                self.run_body(first, expansion, state).await
             }
+            Ok(Evaluated { value, control }) => {
+                let mut out = Vec::new();
+                if let Some(value) = value {
+                    out.push(Response::Output(printed(&value)));
+                }
+                out.push(match control {
+                    Control::Stay => Response::Prompt,
+                    Control::Exit => Response::Disconnect,
+                    Control::Transition(next) => Response::Transition(next),
+                    Control::Run(_) => unreachable!("matched above"),
+                });
+                out
+            }
+            Err(shown) => vec![Response::Output(format!("{shown}\n")), Response::Prompt],
         }
-        // No parser handled the input.
-        vec![Response::Output("*** Unknown command\n".to_string()), Response::Prompt]
     }
 
     /// Read, eval: `line` as a call against every definitions list on
@@ -410,15 +382,6 @@ struct Scope(Vec<(Command, Option<Value>)>);
 
 #[async_trait]
 impl CommandParser for Scope {
-    async fn dispatch(
-        &mut self,
-        _tokens: &[Token],
-        _line: &str,
-        _state: &mut session::State,
-    ) -> Option<Vec<Response>> {
-        None
-    }
-
     fn help_entries(&self) -> Vec<HelpEntry> {
         Vec::new()
     }
@@ -534,58 +497,10 @@ mod tests {
     use crate::apps::command::eval::Operation;
     use crate::types::station;
 
-    /// A trivial parser that handles only HELP, for testing the stack.
-    struct EchoParser;
-
-    #[async_trait]
-    impl CommandParser for EchoParser {
-        async fn dispatch(
-            &mut self,
-            tokens: &[Token],
-            _line: &str,
-            _state: &mut session::State,
-        ) -> Option<Vec<Response>> {
-            match tokens.first() {
-                Some(Token::Help | Token::Question) => {
-                    Some(vec![Response::Output("echo help!\n".to_string()), Response::Prompt])
-                }
-                _ => None,
-            }
-        }
-
-        fn help_entries(&self) -> Vec<HelpEntry> {
-            vec![HelpEntry::new("HELP", "Display help", "Test")]
-        }
-    }
-
-    /// A parser that handles VERSION.
-    struct VersionParser;
-
-    #[async_trait]
-    impl CommandParser for VersionParser {
-        async fn dispatch(
-            &mut self,
-            tokens: &[Token],
-            _line: &str,
-            _state: &mut session::State,
-        ) -> Option<Vec<Response>> {
-            match tokens.first() {
-                Some(Token::Version) => {
-                    Some(vec![Response::Output("v1.0\n".to_string()), Response::Prompt])
-                }
-                _ => None,
-            }
-        }
-
-        fn help_entries(&self) -> Vec<HelpEntry> {
-            vec![HelpEntry::new("VERSION", "Show version", "Info")]
-        }
-    }
-
     use super::super::definitions_parser::DefinitionsParser;
     use crate::apps::command::definitions::Definitions;
 
-    /// Two definitions lists on a stack, and a hand-written parser under them.
+    /// Two definitions lists on a stack.
     fn repl() -> CommandStack {
         let info = Definitions::parse(
             "command \"m*e\" category=\"Info\" help=\"Who I am\" returns=\"callsign\"\n\
@@ -654,7 +569,7 @@ mod tests {
                     ))))
                 }),
             );
-        CommandStack::new(vec![Box::new(info), Box::new(mail), Box::new(EchoParser)])
+        CommandStack::new(vec![Box::new(info), Box::new(mail)])
     }
 
     #[tokio::test]
@@ -662,34 +577,34 @@ mod tests {
         let mut stack = repl();
         let mut state = test_state();
         assert_eq!(
-            stack.dispatch(&[], "[pick version]", &mut state).await,
+            stack.dispatch("[pick version]", &mut state).await,
             vec![Response::Output("v1.0\n".into()), Response::Prompt]
         );
         assert_eq!(
-            stack.dispatch(&[], "[pick list] /from=[me]", &mut state).await,
+            stack.dispatch("[pick list] /from=[me]", &mut state).await,
             vec![Response::Output("list new from N7LEM\n".into()), Response::Prompt]
         );
         assert_eq!(
-            stack.dispatch(&[], "send [me] [pick version]", &mut state).await,
+            stack.dispatch("send [me] [pick version]", &mut state).await,
             vec![Response::Output("to N7LEM: [pick version]\n".into()), Response::Prompt],
             "text is never evaluated"
         );
         assert_eq!(
-            stack.dispatch(&[], "[version] x", &mut state).await,
+            stack.dispatch("[version] x", &mut state).await,
             vec![
                 Response::Output("*** [version]: gives a word, not a command\n".into()),
                 Response::Prompt
             ]
         );
         assert_eq!(
-            stack.dispatch(&[], "[[pick me]] x", &mut state).await,
+            stack.dispatch("[[pick me]] x", &mut state).await,
             vec![
                 Response::Output("*** [[pick]]: gives a callsign, not a command\n".into()),
                 Response::Prompt
             ]
         );
         assert_eq!(
-            stack.dispatch(&[], "[pick zz]", &mut state).await,
+            stack.dispatch("[pick zz]", &mut state).await,
             vec![Response::Output("*** Unknown command: ZZ\n".into()), Response::Prompt]
         );
     }
@@ -699,16 +614,16 @@ mod tests {
         let mut stack = repl();
         let mut state = test_state();
         assert_eq!(
-            stack.dispatch(&[], "list [count]", &mut state).await,
+            stack.dispatch("list [count]", &mut state).await,
             vec![Response::Output("list 3 from -\n".into()), Response::Prompt]
         );
         assert_eq!(
-            stack.dispatch(&[], "list [[pick count]]", &mut state).await,
+            stack.dispatch("list [[pick count]]", &mut state).await,
             vec![Response::Output("list 3 from -\n".into()), Response::Prompt],
             "a computed form in a msglist place is widened once it has a value"
         );
         assert_eq!(
-            stack.dispatch(&[], "list [[pick me]]", &mut state).await,
+            stack.dispatch("list [[pick me]]", &mut state).await,
             vec![
                 Response::Output("*** LIST: range takes a message list, not \"N7LEM\"\n".into()),
                 Response::Prompt
@@ -721,16 +636,16 @@ mod tests {
         let mut stack = repl();
         let mut state = test_state();
         assert_eq!(
-            stack.dispatch(&[], "sn hello", &mut state).await,
+            stack.dispatch("sn hello", &mut state).await,
             vec![Response::Output("to N7LEM: hello\n".into()), Response::Prompt]
         );
         assert_eq!(
-            stack.dispatch(&[], "l", &mut state).await,
+            stack.dispatch("l", &mut state).await,
             vec![Response::Output("v1.0\n".into()), Response::Prompt],
             "an abbreviation above shadows a command beneath"
         );
         assert_eq!(
-            stack.dispatch(&[], "li", &mut state).await,
+            stack.dispatch("li", &mut state).await,
             vec![Response::Output("list new from -\n".into()), Response::Prompt]
         );
     }
@@ -740,18 +655,13 @@ mod tests {
         let mut stack = repl();
         let mut state = test_state();
         assert_eq!(
-            stack.dispatch(&[], "version", &mut state).await,
+            stack.dispatch("version", &mut state).await,
             vec![Response::Output("v1.0\n".into()), Response::Prompt]
         );
-        assert_eq!(stack.dispatch(&[], "bye", &mut state).await, vec![Response::Disconnect]);
+        assert_eq!(stack.dispatch("bye", &mut state).await, vec![Response::Disconnect]);
         assert_eq!(
-            stack.dispatch(&[Token::Help], "help", &mut state).await,
-            vec![Response::Output("echo help!\n".into()), Response::Prompt],
-            "a verb no definitions list has goes to the hand-written parsers"
-        );
-        assert_eq!(
-            stack.dispatch(&[], "zz", &mut state).await,
-            vec![Response::Output("*** Unknown command\n".into()), Response::Prompt]
+            stack.dispatch("zz", &mut state).await,
+            vec![Response::Output("*** Unknown command: zz\n".into()), Response::Prompt]
         );
     }
 
@@ -760,21 +670,21 @@ mod tests {
         let mut stack = repl();
         let mut state = test_state();
         assert_eq!(
-            stack.dispatch(&[], "list [new] /from=[me]", &mut state).await,
+            stack.dispatch("list [new] /from=[me]", &mut state).await,
             vec![Response::Output("list new from N7LEM\n".into()), Response::Prompt]
         );
         assert_eq!(
-            stack.dispatch(&[], "list", &mut state).await,
+            stack.dispatch("list", &mut state).await,
             vec![Response::Output("list new from -\n".into()), Response::Prompt],
             "the default is a call too"
         );
         assert_eq!(
-            stack.dispatch(&[], "list 42", &mut state).await,
+            stack.dispatch("list 42", &mut state).await,
             vec![Response::Output("list 42 from -\n".into()), Response::Prompt],
             "an int is the one-message list"
         );
         assert_eq!(
-            stack.dispatch(&[], "send [me] hi [me] there", &mut state).await,
+            stack.dispatch("send [me] hi [me] there", &mut state).await,
             vec![Response::Output("to N7LEM: hi [me] there\n".into()), Response::Prompt],
             "text is raw"
         );
@@ -785,7 +695,7 @@ mod tests {
         let mut stack = repl();
         let mut state = test_state();
         assert_eq!(
-            stack.dispatch(&[], "list [version]", &mut state).await,
+            stack.dispatch("list [version]", &mut state).await,
             vec![
                 Response::Output(
                     "*** LIST: range takes a message list, not \"[version]\"\n".into()
@@ -794,11 +704,11 @@ mod tests {
             ]
         );
         assert_eq!(
-            stack.dispatch(&[], "list /from=[me x]", &mut state).await,
+            stack.dispatch("list /from=[me x]", &mut state).await,
             vec![Response::Output("*** Usage: M[E]\n".into()), Response::Prompt]
         );
         assert_eq!(
-            stack.dispatch(&[], "list [zz]", &mut state).await,
+            stack.dispatch("list [zz]", &mut state).await,
             vec![Response::Output("*** Unknown command: zz\n".into()), Response::Prompt]
         );
     }
@@ -808,49 +718,26 @@ mod tests {
         session::State::new(id.clone(), false, id)
     }
 
-    #[tokio::test]
-    async fn stack_dispatches_to_first_matching_parser() {
-        let mut stack = CommandStack::new(vec![Box::new(EchoParser), Box::new(VersionParser)]);
-        let mut state = test_state();
-
-        let tokens = vec![Token::Help];
-        let responses = stack.dispatch(&tokens, "help", &mut state).await;
-        assert_eq!(responses.len(), 2);
-        assert_eq!(responses[0], Response::Output("echo help!\n".to_string()));
-        assert_eq!(responses[1], Response::Prompt);
-    }
-
-    #[tokio::test]
-    async fn stack_falls_through_to_later_parser() {
-        let mut stack = CommandStack::new(vec![Box::new(EchoParser), Box::new(VersionParser)]);
-        let mut state = test_state();
-
-        let tokens = vec![Token::Version];
-        let responses = stack.dispatch(&tokens, "version", &mut state).await;
-        assert_eq!(responses.len(), 2);
-        assert_eq!(responses[0], Response::Output("v1.0\n".to_string()));
-    }
-
-    #[tokio::test]
-    async fn stack_returns_error_for_unhandled_command() {
-        let mut stack = CommandStack::new(vec![Box::new(EchoParser)]);
-        let mut state = test_state();
-
-        let tokens = vec![Token::Nodes];
-        let responses = stack.dispatch(&tokens, "nodes", &mut state).await;
-        assert_eq!(responses.len(), 2);
-        assert!(matches!(&responses[0], Response::Output(s) if s.contains("Unknown")));
-    }
-
     #[test]
     fn help_entries_collected_from_all_parsers() {
-        let stack = CommandStack::new(vec![Box::new(EchoParser), Box::new(VersionParser)]);
-        let entries = stack.help_entries();
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].command, "HELP");
-        assert_eq!(entries[0].category, "Test");
-        assert_eq!(entries[1].command, "VERSION");
-        assert_eq!(entries[1].category, "Info");
+        let entries = repl().help_entries();
+        let listed: Vec<(&str, &str)> =
+            entries.iter().map(|e| (e.category.as_ref(), e.command.as_ref())).collect();
+        assert_eq!(
+            listed,
+            [
+                ("Info", "M[E]"),
+                ("Info", "V[ERSION]"),
+                ("Session", "B[YE]"),
+                ("Info", "P[ICK]"),
+                ("Info", "C[OUNT]"),
+                ("Abbreviations", "L"),
+                ("Mail", "L[IST]"),
+                ("Mail", "N[EW]"),
+                ("Mail", "S[END]"),
+                ("Abbreviations", "SN"),
+            ]
+        );
     }
 
     #[test]

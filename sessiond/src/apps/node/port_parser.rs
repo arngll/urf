@@ -159,7 +159,7 @@ mod tests {
         let mut stack = ports_stack();
         let mut state = test_state();
         assert_eq!(
-            stack.dispatch(&[], "ports", &mut state).await,
+            stack.dispatch("ports", &mut state).await,
             vec![
                 Response::Output("No ports — protocol engine not attached\n".into()),
                 Response::Prompt
@@ -167,25 +167,25 @@ mod tests {
         );
         let empty = commands::cmd_mheard(&crate::apps::test_helpers::make_mheard()).format();
         assert_eq!(
-            stack.dispatch(&[], "mh", &mut state).await,
+            stack.dispatch("mh", &mut state).await,
             vec![Response::Output(empty), Response::Prompt]
         );
         for line in ["mhu", "mhl 1", "mhv", "mhuv 2", "mhlv"] {
-            let responses = stack.dispatch(&[], line, &mut state).await;
+            let responses = stack.dispatch(line, &mut state).await;
             assert!(
                 matches!(&responses[..], [Response::Output(text), Response::Prompt] if text.ends_with('\n')),
                 "{line}: {responses:?}"
             );
         }
         assert_eq!(
-            stack.dispatch(&[], "mhu x", &mut state).await,
+            stack.dispatch("mhu x", &mut state).await,
             vec![
                 Response::Output("*** MHU: port takes an integer, not \"x\"\n".into()),
                 Response::Prompt
             ]
         );
         assert_eq!(
-            stack.dispatch(&[], "mhu 0", &mut state).await,
+            stack.dispatch("mhu 0", &mut state).await,
             vec![
                 Response::Output("*** MHU: port takes 1..65535, not \"0\"\n".into()),
                 Response::Prompt

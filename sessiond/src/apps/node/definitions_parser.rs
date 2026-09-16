@@ -12,8 +12,6 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 
 use super::command::{CommandParser, HelpEntry};
-use super::lex::Token;
-use super::text_ui::Response;
 use crate::apps::command::definitions::{Command, Definitions, Diagnostic, Invocation};
 use crate::apps::command::eval::{Evaluated, Operation};
 use crate::apps::session::State;
@@ -40,15 +38,6 @@ impl DefinitionsParser {
 
 #[async_trait]
 impl CommandParser for DefinitionsParser {
-    async fn dispatch(
-        &mut self,
-        _tokens: &[Token],
-        _line: &str,
-        _state: &mut State,
-    ) -> Option<Vec<Response>> {
-        None
-    }
-
     fn help_entries(&self) -> Vec<HelpEntry> {
         self.definitions.help()
     }

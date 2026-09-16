@@ -143,26 +143,26 @@ mod tests {
         let (mut stack, config) = sysop_stack();
         let mut state = test_state();
         assert_eq!(
-            stack.dispatch(&[], "montofile", &mut state).await,
+            stack.dispatch("montofile", &mut state).await,
             vec![Response::Output("Monitor to file: ON\n".into()), Response::Prompt]
         );
         assert_eq!(
-            stack.dispatch(&[], "monto", &mut state).await,
+            stack.dispatch("monto", &mut state).await,
             vec![Response::Output("Monitor to file: OFF\n".into()), Response::Prompt]
         );
         assert_eq!(
-            stack.dispatch(&[], "maint", &mut state).await,
+            stack.dispatch("maint", &mut state).await,
             vec![Response::Output("Housekeeping error: Mail disabled\n".into()), Response::Prompt]
         );
         assert_eq!(
-            stack.dispatch(&[], "fwdstat", &mut state).await,
+            stack.dispatch("fwdstat", &mut state).await,
             vec![
                 Response::Output(format!("{}\n", crate::apps::command::error::MailDisabled)),
                 Response::Prompt
             ]
         );
         assert_eq!(
-            stack.dispatch(&[], "getportctext", &mut state).await,
+            stack.dispatch("getportctext", &mut state).await,
             vec![
                 Response::Output(crate::apps::commands::cmd_ctext(config).format()),
                 Response::Prompt

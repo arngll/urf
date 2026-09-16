@@ -175,46 +175,30 @@ knows what they configured.  The value of composable parsers
 is for *users*, who shouldn't see irrelevant commands in
 help or be confused by commands that can never work.
 
-### Direct dispatch
+### Definitions and operations
 
-Each parser holds the handles it needs and dispatches directly
-— no `cmd_*` intermediary, no `StationHandle`, no controller
-pass-through.  This is the BBS pattern generalized.
+Each parser is built from a list of command definitions in KDL
+(`docs/design/command-definitions.md`) and holds the handles its
+operations need: no `cmd_*` intermediary, no `StationHandle`, no
+controller pass-through.  A definition drives the reading of a
+line, the usage line, the help entry and the short form; the
+operation registered for the command's name is what a call to it
+does, given the bound call and the session, or, for a command that
+awaits the engine or a service, given the values it was bound to.
 
 ```rust
-struct NetromParser {
-    shared: SharedState,
-    sessions: SessionsView,
-}
-
-impl CommandParser for NetromParser {
-    async fn dispatch(&mut self, tokens: &[Token], ..) -> Option<Vec<Response>> {
-        match tokens.first()? {
-            Token::Nodes => {
-                let data = commands::cmd_nodes(&self.shared, ..);
-                Some(vec![Response::Output(format_nodes(&data)), Response::Prompt])
-            }
-            Token::Routes => { /* query or delegate sub-commands */ }
-            Token::Nrr => { .. }
-            Token::Ping => { .. }
-            _ => None, // not ours — delegate down
-        }
-    }
-
-    fn help_entries(&self) -> Vec<HelpEntry> {
-        vec![
-            HelpEntry::new("NODES", "NET/ROM routing table", "NET/ROM"),
-            HelpEntry::new("ROUTES", "Neighbor routes", "NET/ROM"),
-            // ...
-        ]
-    }
+pub(crate) fn parser(connector: Arc<dyn Connector>) -> DefinitionsParser {
+    let engine = connector.clone();
+    DefinitionsParser::new(Definitions::parse(include_str!("definitions/engine.kdl"))?)
+        .on("NODES", Operation::query(move |values| { .. engine.routes().await .. }))
+        .on("LINKS", ..)
+        .on("ROUTES", ..)
 }
 ```
 
-The sysop parser has sub-dispatch for ROUTES SET/LOCK/CLEAR and
-LINKS RESET — the base ROUTES and LINKS queries live in the
-NETROM parser; the mutating sub-commands live in the sysop
-parser, because they require sysop privileges.
+The sysop's list has only the commands that act on session-server
+state; engine administration returns with the protocol engine's
+gRPC surface.
 
 ### Structured help
 
@@ -250,44 +234,28 @@ Categories appear in a defined order (base first, sysop last).
 Over a radio link, a non-sysop user with only NETROM and mail
 configured sees ~20 commands instead of 74.
 
-### Lexer
+### Reader
 
-The `logos`-based lexer (`node/lex.rs`) remains — it handles
-case-insensitive abbreviation resolution.  The `Token` enum can
-stay monolithic (it's just a vocabulary of keywords) or be split
-per-parser.  Keeping it monolithic is simpler and avoids the
-problem of overlapping prefix abbreviations across parsers.
-
-What changes: the `cmd_help()` static string in `commands.rs`
-is deleted.  Help is assembled dynamically from the stack.
+There is no lexer of keywords.  The reader
+(`apps::command::read`) splits a line into pieces with a `logos`
+lexer of the grammar's punctuation, looks the first word up on the
+stack, top down, and binds the rest to the definition it finds by
+its truncation rule.  Abbreviations are declared, `l*ist` for `L`,
+never derived from unique prefixes, so what is pushed later shadows
+what is beneath and adding a command never changes a short form.
 
 ### Parser stack type
 
 ```rust
 /// A composed command parser built from a stack of sub-parsers.
 struct CommandStack {
-    /// Parsers in dispatch order (first match wins).
-    /// Last element is always BaseParser.
+    /// Parsers in lookup order: the first that has the word wins.
     parsers: Vec<Box<dyn CommandParser>>,
 }
 
 impl CommandStack {
-    /// Dispatch a command line through the stack.
-    async fn dispatch(
-        &mut self,
-        tokens: &[Token],
-        line: &str,
-        state: &mut session::State,
-    ) -> Vec<Response> {
-        for parser in &mut self.parsers {
-            if let Some(responses) = parser.dispatch(tokens, line, state).await {
-                return responses;
-            }
-        }
-        // BaseParser is always last and always handles HELP,
-        // unknown commands, etc.
-        unreachable!("BaseParser handles all fallthrough")
-    }
+    /// Read, eval, print: `line` through the stack.
+    async fn dispatch(&mut self, line: &str, state: &mut State) -> Vec<Response> { .. }
 
     /// Collect help entries from all parsers.
     fn help_entries(&self) -> Vec<HelpEntry> {
@@ -295,6 +263,9 @@ impl CommandStack {
     }
 }
 ```
+
+A word no list has is `*** Unknown command: <word>`; there is no
+fallback parser.
 
 ### Stack construction
 

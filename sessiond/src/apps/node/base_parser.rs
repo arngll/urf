@@ -174,7 +174,7 @@ mod tests {
     }
 
     async fn say(stack: &mut CommandStack, state: &mut State, line: &str) -> Vec<Response> {
-        stack.dispatch(&[], line, state).await
+        stack.dispatch(line, state).await
     }
 
     #[test]

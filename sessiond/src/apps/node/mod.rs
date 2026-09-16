@@ -15,7 +15,6 @@ pub mod command;
 pub mod connect;
 pub mod definitions_parser;
 pub(crate) mod engine_parser;
-pub(crate) mod lex;
 pub mod macro_parser;
 pub(crate) mod mode;
 pub(crate) mod port_parser;

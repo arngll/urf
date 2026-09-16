@@ -229,7 +229,7 @@ mod tests {
 
     async fn ask(connector: Arc<dyn Connector>, line: &str) -> Vec<Response> {
         let mut stack = CommandStack::new(vec![Box::new(parser(connector))]);
-        stack.dispatch(&[], line, &mut test_state()).await
+        stack.dispatch(line, &mut test_state()).await
     }
 
     fn said(text: &str) -> Vec<Response> {

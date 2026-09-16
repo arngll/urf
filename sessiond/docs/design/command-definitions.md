@@ -358,11 +358,20 @@ stopped after 64 lines`.  `end` outside a definition is refused.
   `CommandParser` over a definitions list and an operation per
   command.  `apps::node::macro_parser::MacroParser`: the session's
   macros as a parser.
+- The node's commands, each a definitions file under
+  `src/apps/node/definitions/` with its operations beside it:
+  `base.kdl` (the session's own: `base_parser.rs`), `ports.kdl`,
+  `engine.kdl`, `wp.kdl`, `cms.kdl`, `mail.kdl`, `chat.kdl`,
+  `aprs.kdl` (`service_parsers.rs`), `sysop.kdl`, and `ui.kdl` for
+  HELP, `?` and PASSWORD, which the text UI reads before the stack.
+  A `Sync` operation is given the bound call and the session; a
+  `Query` operation is given the values and awaited, for the
+  commands that read the engine or a service.
 
 ## Not yet
 
 - `if`, `else`, `for`, `while`, `until`: reserved, not evaluated.
 - The active-function vocabulary (`[new]`, `[mine]`, `[older 30]`,
   `[and …]`, `[date -7]`), and `msglist` as a query.
-- The node's own command set as definitions (usrv-6dh.5), and the
+- The BBS's command set as definitions (usrv-6dh.6), and the
   vocabulary settled against the LinBPQ audit (usrv-qss).

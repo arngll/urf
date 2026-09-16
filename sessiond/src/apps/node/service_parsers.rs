@@ -144,16 +144,10 @@ mod tests {
     async fn the_mode_commands_leave_for_their_mode() {
         let mut stack = CommandStack::new(vec![Box::new(mail()), Box::new(chat())]);
         let mut state = test_state();
+        assert_eq!(stack.dispatch("bbs", &mut state).await, vec![Response::Transition(Next::Bbs)]);
+        assert_eq!(stack.dispatch("MA", &mut state).await, vec![Response::Transition(Next::Bbs)]);
         assert_eq!(
-            stack.dispatch(&[], "bbs", &mut state).await,
-            vec![Response::Transition(Next::Bbs)]
-        );
-        assert_eq!(
-            stack.dispatch(&[], "MA", &mut state).await,
-            vec![Response::Transition(Next::Bbs)]
-        );
-        assert_eq!(
-            stack.dispatch(&[], "chat", &mut state).await,
+            stack.dispatch("chat", &mut state).await,
             vec![Response::Transition(Next::Chat)]
         );
     }
@@ -168,23 +162,23 @@ mod tests {
         ]);
         let mut state = test_state();
         assert_eq!(
-            stack.dispatch(&[], "cms", &mut state).await,
+            stack.dispatch("cms", &mut state).await,
             vec![Response::Output("CMS status: not running\n".into()), Response::Prompt]
         );
         assert_eq!(
-            stack.dispatch(&[], "flmsg", &mut state).await,
+            stack.dispatch("flmsg", &mut state).await,
             vec![Response::Output("FLMSG: not configured\n".into()), Response::Prompt]
         );
         let summary = crate::apps::commands::cmd_wp(&shared.my_id, &shared.wp, "")
             .map_or_else(|e| format!("{e}\n"), |data| data.format());
         assert_eq!(
-            stack.dispatch(&[], "wp", &mut state).await,
+            stack.dispatch("wp", &mut state).await,
             vec![Response::Output(summary), Response::Prompt]
         );
         let looked_up = crate::apps::commands::cmd_wp(&shared.my_id, &shared.wp, "K1ABC")
             .map_or_else(|e| format!("{e}\n"), |data| data.format());
         assert_eq!(
-            stack.dispatch(&[], "wp k1abc", &mut state).await,
+            stack.dispatch("wp k1abc", &mut state).await,
             vec![Response::Output(looked_up), Response::Prompt]
         );
     }
