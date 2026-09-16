@@ -1026,10 +1026,32 @@ impl Connected {
             return self.enter_rx_busy(ctx, w);
         }
 
+        // A frame ahead by a is told from one behind by b only while
+        // a + b cannot reach the modulus: a legitimate frame is at
+        // most k - 1 ahead of V(R) and a stale copy at most k behind,
+        // so with k past half the modulus the band [M - k, k) is
+        // ambiguous, and filing such a frame as ahead would deliver a
+        // stale copy in a later frame's place.  It is treated as out
+        // of sequence and answered with REJ, which is right either
+        // way: the sender goes back to V(R), and a stale copy's data
+        // is acknowledged by the N(R).
+        let modulus = self.modulus(w).value() as usize;
+        let ahead = ns.distance_from(w.rx.vr()) as usize;
+        if ahead >= modulus - window_size && ahead < window_size {
+            if !self.reject_exception {
+                self.reject_exception = true;
+                w.tx.push(response_s(ctx, SupervisoryKind::Rej, w.rx.vr()));
+                return Effects {
+                    transmit: Transmit::Ready,
+                    ..Effects::EMPTY
+                };
+            }
+            return Effects::EMPTY;
+        }
+
         if distance >= window_size {
             // Outside the window.  Distinguish below-low (retransmit
             // of already-consumed frame) from above-window.
-            let modulus = self.modulus(w).value() as usize;
             if distance >= modulus / 2 {
                 // Below the read cursor — already taken.  Reaffirm
                 // where we are.
@@ -3462,6 +3484,66 @@ mod tests {
     }
 
     #[test]
+    fn a_window_past_half_the_modulus_files_nothing_ahead_and_a_stale_copy_never_takes_a_later_frames_place()
+     {
+        let ctx = test_ctx();
+        let (mut conn, mut w) = Connected::initial(
+            Modulus::Mod8,
+            RejectMode::Rej,
+            WindowSize::new(7, Modulus::Mod8).unwrap(),
+        );
+        for (ns, text) in [(0u8, &b"0"[..]), (1, b"1")] {
+            conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(ns, 0, text));
+            assert_eq!(
+                w.rx.take_next().map(|(_, d)| d),
+                Some(Bytes::from_static(text))
+            );
+        }
+        assert_eq!(w.rx.vr().value(), 2);
+
+        // A copy of N(S)=0 again, two behind: at k = 7 it looks six
+        // ahead as well, so it is not filed; REJ says where we are.
+        conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 0, b"0 again"));
+        assert_eq!(w.rx.occupancy(), 0, "a stale copy is not filed ahead");
+        let frames = conn.take_frames(&mut w);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(
+            frames[0].control,
+            ControlField::S {
+                kind: SupervisoryKind::Rej,
+                nr: Seq::new(2, Modulus::Mod8).unwrap(),
+                poll_final: PollFinal::Final(Final::NotFinal),
+            }
+        );
+
+        // A frame one ahead is just as ambiguous at this window: not
+        // filed either, and the reject exception stands until V(R)
+        // moves on.
+        conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(3, 0, b"3"));
+        assert_eq!(w.rx.occupancy(), 0);
+        assert!(conn.take_frames(&mut w).is_empty());
+
+        // The frame we wanted arrives and is delivered; the stale
+        // copy's data is nowhere in what the session reads.
+        conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(2, 0, b"2"));
+        assert_eq!(
+            w.rx.take_next().map(|(_, d)| d),
+            Some(Bytes::from_static(b"2"))
+        );
+        assert_eq!(w.rx.take_next(), None);
+        assert_eq!(w.rx.vr().value(), 3);
+    }
+
+    #[test]
+    fn a_window_within_half_the_modulus_still_files_a_frame_ahead() {
+        let ctx = test_ctx();
+        let (mut conn, mut w) = default_connected();
+        conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(3, 0, b"3"));
+        assert_eq!(w.rx.occupancy(), 1, "three ahead at k = 4 is unambiguous");
+        assert_eq!(w.rx.vr().value(), 0);
+    }
+
+    #[test]
     fn connected_receive_updates_va() {
         let ctx = test_ctx();
         let (mut conn, mut w) = default_connected();
@@ -3978,7 +4060,7 @@ mod tests {
         let (mut conn, mut w) = Connected::initial(
             Modulus::Mod8,
             RejectMode::Srej,
-            WindowSize::new(7, Modulus::Mod8).unwrap(),
+            WindowSize::new(4, Modulus::Mod8).unwrap(),
         );
 
         // Frame 0 first (in order, no gap).
@@ -4007,7 +4089,7 @@ mod tests {
         let (mut conn, mut w) = Connected::initial(
             Modulus::Mod8,
             RejectMode::Srej,
-            WindowSize::new(7, Modulus::Mod8).unwrap(),
+            WindowSize::new(4, Modulus::Mod8).unwrap(),
         );
 
         // Frame 1 reveals gap at 0 → SREJ(0).
@@ -4031,7 +4113,7 @@ mod tests {
         let (mut conn, mut w) = Connected::initial(
             Modulus::Mod8,
             RejectMode::Srej,
-            WindowSize::new(7, Modulus::Mod8).unwrap(),
+            WindowSize::new(4, Modulus::Mod8).unwrap(),
         );
 
         // Frame 2 arrives — SREJ(0), SREJ(1) for the gap.
@@ -4048,16 +4130,16 @@ mod tests {
 
     #[test]
     fn recv_window_srej_large_gap_falls_back_to_rej() {
-        // Gap larger than half window → fall back to REJ.
+        // Gap larger than half the window → fall back to REJ.
         let ctx = test_ctx();
         let (mut conn, mut w) = Connected::initial(
             Modulus::Mod8,
             RejectMode::Srej,
-            WindowSize::new(7, Modulus::Mod8).unwrap(),
+            WindowSize::new(4, Modulus::Mod8).unwrap(),
         );
 
-        // Frame 5 arrives with low=0 → gap of 5 (> half of 7) → REJ.
-        let _effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(5, 0, b"f"));
+        // Frame 3 arrives with low=0 → gap of 3 (> half of 4) → REJ.
+        let _effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(3, 0, b"d"));
 
         let frames = conn.take_frames(&mut w);
         assert_eq!(frames.len(), 1);
