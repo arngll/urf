@@ -146,7 +146,9 @@ fn typed(piece: Piece, ty: ValueType, verb: &Command, place: &str) -> Result<Arg
     match piece {
         Piece::Word(text) | Piece::Quoted(text) => {
             let value = match ty {
-                ValueType::Int | ValueType::Callsign | ValueType::Date => ty.parse(&text),
+                ValueType::Int | ValueType::Callsign | ValueType::Date | ValueType::Bool => {
+                    ty.parse(&text)
+                }
                 ValueType::MsgList => text
                     .parse::<i64>()
                     .ok()

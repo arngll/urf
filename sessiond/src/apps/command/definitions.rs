@@ -26,6 +26,7 @@ pub enum ValueType {
     Callsign,
     Date,
     MsgList,
+    Bool,
 }
 
 /// A month and day as the user wrote them, and the year when given.
@@ -45,6 +46,7 @@ pub enum Value {
     Callsign(station::Id),
     Date(DateSpec),
     MsgList(String),
+    Bool(bool),
     Flag,
     Nothing,
 }
@@ -56,6 +58,7 @@ pub struct Param {
     pub ty: ValueType,
     pub default: Option<String>,
     pub repeats: bool,
+    pub help: Option<String>,
 }
 
 /// A `/qualifier`, with its own least truncation; one with no type
@@ -80,6 +83,10 @@ pub struct Command {
     pub quals: Vec<Qual>,
     /// What a call to it is worth; none, a statement.
     pub returns: Option<ValueType>,
+    /// Evaluating it exits the REPL.
+    pub exits: bool,
+    /// Groups of qualifiers of which at most one may be given.
+    pub exclusive: Vec<Vec<String>>,
 }
 
 /// The rows of one parser.
@@ -149,6 +156,8 @@ impl fmt::Display for Value {
                 write!(f, "{y:04}{month:02}{day:02}")
             }
             Self::Date(DateSpec { year: None, month, day }) => write!(f, "{month:02}{day:02}"),
+            Self::Bool(true) => f.write_str("yes"),
+            Self::Bool(false) => f.write_str("no"),
             Self::Flag | Self::Nothing => Ok(()),
         }
     }
@@ -164,6 +173,7 @@ impl Value {
             Self::Callsign(_) => ValueType::Callsign,
             Self::Date(_) => ValueType::Date,
             Self::MsgList(_) => ValueType::MsgList,
+            Self::Bool(_) => ValueType::Bool,
             Self::Flag | Self::Nothing => return None,
         })
     }
@@ -189,6 +199,7 @@ impl ValueType {
             "callsign" => Self::Callsign,
             "date" => Self::Date,
             "msglist" => Self::MsgList,
+            "bool" => Self::Bool,
             _ => return None,
         })
     }
@@ -201,6 +212,7 @@ impl ValueType {
             Self::Callsign => "callsign",
             Self::Date => "date",
             Self::MsgList => "msglist",
+            Self::Bool => "bool",
         }
     }
 
@@ -212,6 +224,7 @@ impl ValueType {
             Self::Callsign => "a callsign",
             Self::Date => "a date, MMDD or YYYYMMDD",
             Self::MsgList => "a message list",
+            Self::Bool => "yes or no",
         }
     }
 
@@ -223,6 +236,11 @@ impl ValueType {
             Self::Callsign => Value::Callsign(station::Id::parse(text).ok()?),
             Self::Date => Value::Date(date(text)?),
             Self::MsgList => Value::MsgList(text.to_owned()),
+            Self::Bool => Value::Bool(match text.to_ascii_lowercase().as_str() {
+                "yes" | "true" | "on" => true,
+                "no" | "false" | "off" => false,
+                _ => return None,
+            }),
         })
     }
 }
@@ -340,6 +358,8 @@ impl Command {
             least,
             params: Vec::new(),
             quals: Vec::new(),
+            exits: false,
+            exclusive: Vec::new(),
         };
         for child in node.children().map(KdlDocument::nodes).unwrap_or_default() {
             match child.name().value() {
@@ -363,6 +383,7 @@ impl Command {
                         ty,
                         default: default_prop(child),
                         repeats: child.get("repeats").and_then(KdlValue::as_bool) == Some(true),
+                        help: None,
                     });
                 }
                 "qual" => {
@@ -676,6 +697,163 @@ command "s*end" category="Mail" help="Send a message" {
             .unwrap_err()
             .to_string(),
             "command LIST: parameter a has no type \"blob\""
+        );
+    }
+
+    const SETTLED: &str = r#"
+command "li*st" returns="msglist" help="List messages" {
+    args {
+        param "range" type="msglist" default="new" help="Which messages"
+        qual "si*nce" type="date" help="Only since this date"
+        qual "fr*om" type="callsign"
+        qual "mi*ne" type="bool" default=#false
+        qual "pa*ge" type="int" default=1500 range="0..65535"
+    }
+}
+
+command "s*end" {
+    help "Send a message to a station, or a bulletin to a category"
+    returns=#null
+    args {
+        param "to" type="callsign" help="The station, or the bulletin category"
+        param "subject" type="text"
+        exclusive {
+            qual "pe*rsonal" type="bool" default=#true
+            qual "bu*lletin" type="bool" default=#false
+            qual "tr*affic" type="bool" default=#false
+        }
+    }
+}
+
+command "k*ill" help="Kill messages" {
+    args {
+        param "range" type="msglist" min=1 max=3
+    }
+}
+
+command "ki*nd" help="Say a kind" {
+    args {
+        param "which" type="word" values="personal" "bulletin"
+    }
+}
+
+command "b*ye" help="Leave" exits=#true
+"#;
+
+    fn settled() -> Definitions {
+        Definitions::parse(SETTLED).unwrap()
+    }
+
+    #[test]
+    #[ignore]
+    fn a_definitions_file_is_the_settled_shape() {
+        let d = settled();
+        let list = d.command("list").unwrap();
+        assert_eq!(list.help, "List messages");
+        assert_eq!(list.returns, Some(ValueType::MsgList));
+        assert_eq!(list.params[0].help.as_deref(), Some("Which messages"));
+        let send = d.command("send").unwrap();
+        assert_eq!(send.help, "Send a message to a station, or a bulletin to a category");
+        assert_eq!(send.returns, None);
+        assert_eq!(
+            send.quals.iter().map(|q| q.name.as_str()).collect::<Vec<_>>(),
+            ["PERSONAL", "BULLETIN", "TRAFFIC"]
+        );
+        assert_eq!(send.exclusive, vec![vec!["PERSONAL", "BULLETIN", "TRAFFIC"]]);
+        assert!(!send.exits && d.command("bye").unwrap().exits);
+        assert_eq!(
+            list.usage(),
+            "L[IST] [range] [/SI[NCE]=date] [/FR[OM]=callsign] [/MI[NE]] [/PA[GE]=int]"
+        );
+        assert_eq!(d.command("kill").unwrap().usage(), "K[ILL] range...");
+        assert_eq!(send.usage(), "S[END] to subject [/PE[RSONAL]] [/BU[LLETIN]] [/TR[AFFIC]]");
+    }
+
+    #[test]
+    #[ignore]
+    fn a_boolean_qualifier_is_given_denied_or_negated() {
+        let d = settled();
+        let given = d.resolve("l /mine").unwrap();
+        assert_eq!(given.quals["MINE"], Value::Bool(true));
+        let denied = d.resolve("l /mine=no").unwrap();
+        assert_eq!(denied.quals["MINE"], Value::Bool(false));
+        let negated = d.resolve("l /nomine").unwrap();
+        assert_eq!(negated.quals["MINE"], Value::Bool(false));
+        let short = d.resolve("l /nomi").unwrap();
+        assert_eq!(short.quals["MINE"], Value::Bool(false));
+        let bare = d.resolve("l").unwrap();
+        assert_eq!(bare.quals["MINE"], Value::Bool(false), "the default");
+        assert_eq!(
+            d.resolve("l /mine=maybe").unwrap_err().to_string(),
+            "*** LIST: /MINE takes yes or no, not \"maybe\""
+        );
+        assert_eq!(
+            d.resolve("l /nopage").unwrap_err().to_string(),
+            "*** Usage: L[IST] [range] [/SI[NCE]=date] [/FR[OM]=callsign] [/MI[NE]] [/PA[GE]=int]"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn the_rules_a_definition_declares_are_held() {
+        let d = settled();
+        assert_eq!(
+            d.resolve("s k1abc hi /personal /bulletin").unwrap_err().to_string(),
+            "*** SEND: only one of /PERSONAL, /BULLETIN, /TRAFFIC"
+        );
+        assert!(d.resolve("s k1abc hi /bulletin").is_ok());
+        assert_eq!(
+            d.resolve("l /page=70000").unwrap_err().to_string(),
+            "*** LIST: /PAGE takes 0..65535, not \"70000\""
+        );
+        assert_eq!(
+            d.resolve("kind other").unwrap_err().to_string(),
+            "*** KIND: which takes one of personal, bulletin, not \"other\""
+        );
+        assert_eq!(d.resolve("kind bulletin").unwrap().params[0], Value::Word("bulletin".into()));
+        assert_eq!(d.resolve("k 1 2 3").unwrap().params.len(), 3);
+        assert_eq!(d.resolve("k 1 2 3 4").unwrap_err().to_string(), "*** Usage: K[ILL] range...");
+        assert_eq!(d.resolve("k").unwrap_err().to_string(), "*** Usage: K[ILL] range...");
+    }
+
+    #[test]
+    #[ignore]
+    fn a_definitions_file_that_does_not_hold_together_is_refused_in_its_own_terms() {
+        assert_eq!(
+            Definitions::parse("command \"l*ist\" help=\"a\" { param \"a\" type=\"int\" }")
+                .unwrap_err()
+                .to_string(),
+            "command LIST: params and quals go inside args"
+        );
+        assert_eq!(
+            Definitions::parse(
+                "command \"l*ist\" help=\"a\" { args { param \"a\" type=\"int\" min=2 max=1 } }"
+            )
+            .unwrap_err()
+            .to_string(),
+            "command LIST: parameter a has min 2 above max 1"
+        );
+        assert_eq!(
+            Definitions::parse(
+                "command \"l*ist\" help=\"a\" { args { exclusive { param \"a\" type=\"int\" } } }"
+            )
+            .unwrap_err()
+            .to_string(),
+            "command LIST: exclusive groups qualifiers, not a param"
+        );
+        assert_eq!(
+            Definitions::parse("command \"l*ist\" help=\"a\" returns=\"blob\"")
+                .unwrap_err()
+                .to_string(),
+            "command LIST: returns no type \"blob\""
+        );
+        assert_eq!(
+            Definitions::parse("command \"if\" help=\"a\"").unwrap_err().to_string(),
+            "if is a special form and cannot be a command"
+        );
+        assert_eq!(
+            Definitions::parse("command \"d*ef\" help=\"a\"").unwrap_err().to_string(),
+            "def is a special form and cannot be a command"
         );
     }
 }

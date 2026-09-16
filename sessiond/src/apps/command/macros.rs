@@ -78,6 +78,8 @@ impl Definition {
                 help: "macro".into(),
                 params: Vec::new(),
                 quals: Vec::new(),
+                exits: false,
+                exclusive: Vec::new(),
                 returns: None,
             },
             body: Vec::new(),
@@ -144,7 +146,13 @@ impl Definition {
             self.verb.quals.push(Qual { name: qname, least, ty, default });
         } else {
             let ty = ty.ok_or_else(|| Error(format!("&args: {name} needs a type")))?;
-            self.verb.params.push(Param { name: name.to_owned(), ty, default, repeats: false });
+            self.verb.params.push(Param {
+                name: name.to_owned(),
+                ty,
+                default,
+                repeats: false,
+                help: None,
+            });
         }
         Ok(())
     }
