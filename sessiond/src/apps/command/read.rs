@@ -209,11 +209,7 @@ fn typed(
     match read {
         Read::Literal(text) => {
             let value = match ty {
-                ValueType::MsgList => text
-                    .parse::<i64>()
-                    .ok()
-                    .map(|n| Value::MsgList(n.to_string()))
-                    .or_else(|| ty.parse(&text)),
+                ValueType::MsgList => ty.parse(&text),
                 ty => ty.parse(&text),
             };
             let value = value.ok_or_else(|| bad(ty.expected().to_owned(), text.clone()))?;
@@ -521,6 +517,11 @@ command "p*ick" category="Info" help="Pick" returns="command" {
     }
 }
 command "c*ount" category="Mail" help="Count" returns="int"
+command "e*cho" category="Info" help="Echo" returns="word" {
+    args {
+        param "w" type="word"
+    }
+}
 abbrev "SK" "send k1abc"
 abbrev "LN" "list [new]"
 abbrev "SS" "SK"
@@ -689,17 +690,28 @@ abbrev "SS" "SK"
                 Arg::Value(Value::Text("hi [me] there".into()))
             ]
         );
-        let quoted = rd("list \"[1]\" /from=\"k1abc\"", &t).unwrap();
-        assert_eq!(quoted.params[0], Arg::Value(Value::MsgList("[1]".into())));
-        assert_eq!(quoted.quals["FROM"], Arg::Value(Value::Callsign(call("K1ABC"))));
-        let escaped = rd(r#"list "a \" b \\ c""#, &t).unwrap();
-        assert_eq!(escaped.params[0], Arg::Value(Value::MsgList("a \" b \\ c".into())));
-        let doubled = rd("list 1[[2", &t).unwrap();
-        assert_eq!(doubled.params[0], Arg::Value(Value::MsgList("1[2".into())));
+        let quoted = rd("echo \"[1]\"", &t).unwrap();
+        assert_eq!(quoted.params[0], Arg::Value(Value::Word("[1]".into())));
+        let from = rd("list /from=\"k1abc\"", &t).unwrap();
+        assert_eq!(from.quals["FROM"], Arg::Value(Value::Callsign(call("K1ABC"))));
+        let escaped = rd(r#"echo "a \" b \\ c""#, &t).unwrap();
+        assert_eq!(escaped.params[0], Arg::Value(Value::Word("a \" b \\ c".into())));
+        let doubled = rd("echo 1[[2", &t).unwrap();
+        assert_eq!(doubled.params[0], Arg::Value(Value::Word("1[2".into())));
+        let ids = |v: &[u32]| {
+            Value::MsgList(crate::types::message::Selection::Ids(
+                v.iter().map(|n| crate::types::message::Id(*n)).collect(),
+            ))
+        };
         assert_eq!(
             rd("list 42", &t).unwrap().params[0],
-            Arg::Value(Value::MsgList("42".into())),
+            Arg::Value(ids(&[42])),
             "an int is the one-message list"
+        );
+        assert_eq!(rd("list 1-3,7", &t).unwrap().params[0], Arg::Value(ids(&[1, 2, 3, 7])));
+        assert_eq!(
+            rd("list x", &t).unwrap_err().to_string(),
+            "*** LIST: range takes a message list, not \"x\""
         );
     }
 

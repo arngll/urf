@@ -19,6 +19,39 @@ use crate::apps::command;
 /// Each concrete response type from [`crate::apps::command`] implements this
 /// trait independently, forming the output-side boundary adapter symmetric
 /// to the input-side parser.
+/// A list of message headers as the BBS shows it, or "No messages."
+pub fn message_list(headers: &[crate::types::message::Header]) -> String {
+    if headers.is_empty() {
+        return "No messages.\n".into();
+    }
+    let mut out = String::new();
+    out.push_str("  ID  Typ Stat From       To         Subject\n");
+    for h in headers {
+        out.push_str(&format!(
+            "{:5} {:>3}  {:>1}   {:<10} {:<10} {}\n",
+            h.id,
+            h.msg_type,
+            h.status(),
+            cut(&h.from, 10),
+            cut(&h.to, 10),
+            cut(&h.subject, 40),
+        ));
+    }
+    out
+}
+
+/// `s` to at most `max` bytes, on a character boundary.
+fn cut(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut end = max;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
 pub trait ResponseFormat {
     /// Produce a plain-text rendering suitable for BBS/terminal transports.
     fn format(&self) -> String;

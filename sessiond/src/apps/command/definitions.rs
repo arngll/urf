@@ -17,7 +17,7 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use super::read::{Defined, Named};
 use crate::apps::node::command::HelpEntry;
-use crate::types::station;
+use crate::types::{message, station};
 
 /// The special forms: reserved words the reader evaluates by its own
 /// rules, which no definition and no macro may take as a name.
@@ -52,7 +52,7 @@ pub enum Value {
     Text(String),
     Callsign(station::Id),
     Date(DateSpec),
-    MsgList(String),
+    MsgList(message::Selection),
     Bool(bool),
     Command(String),
 }
@@ -301,7 +301,11 @@ impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Int(n) => write!(f, "{n}"),
-            Self::Word(s) | Self::Text(s) | Self::MsgList(s) => f.write_str(s),
+            Self::Word(s) | Self::Text(s) => f.write_str(s),
+            Self::MsgList(message::Selection::Listed(headers)) => {
+                f.write_str(&crate::apps::format::message_list(headers))
+            }
+            Self::MsgList(selection) => write!(f, "{selection}"),
             Self::Callsign(id) => write!(f, "{id}"),
             Self::Date(DateSpec { year: Some(y), month, day }) => {
                 write!(f, "{y:04}{month:02}{day:02}")
@@ -333,7 +337,9 @@ impl Value {
     /// list, a word as text, or nothing.
     pub fn widen(self, ty: ValueType) -> Option<Self> {
         match (self, ty) {
-            (Self::Int(n), ValueType::MsgList) => Some(Self::MsgList(n.to_string())),
+            (Self::Int(n), ValueType::MsgList) => Some(Self::MsgList(message::Selection::Ids(
+                vec![message::Id(u32::try_from(n).ok()?)],
+            ))),
             (Self::Word(s), ValueType::Text) => Some(Self::Text(s)),
             (value, ty) if value.ty() == ty => Some(value),
             _ => None,
@@ -389,7 +395,7 @@ impl ValueType {
             Self::Text => Value::Text(text.to_owned()),
             Self::Callsign => Value::Callsign(station::Id::parse(text).ok()?),
             Self::Date => Value::Date(date(text)?),
-            Self::MsgList => Value::MsgList(text.to_owned()),
+            Self::MsgList => Value::MsgList(text.parse().ok()?),
             Self::Bool => Value::Bool(match text.to_ascii_lowercase().as_str() {
                 "yes" | "true" | "on" => true,
                 "no" | "false" | "off" => false,
@@ -977,10 +983,14 @@ impl Defined for Definitions {
 mod tests {
     use super::*;
 
+    fn ids(v: &[u32]) -> Value {
+        Value::MsgList(message::Selection::Ids(v.iter().map(|n| message::Id(*n)).collect()))
+    }
+
     const MAIL: &str = r#"
 command "l*ist" category="Mail" help="List messages" {
     args {
-        param "range" type="msglist" default="new"
+        param "range" type="msglist" default="1"
         qual "si*nce" type="date"
         qual "fr*om" type="callsign"
         qual "mi*ne" type="bool"
@@ -1047,7 +1057,7 @@ command "s*end" category="Mail" help="Send a message" {
     fn parameters_and_qualifiers_are_typed_and_defaulted() {
         let t = mail();
         let full = t.resolve("l 42 /si=0901 /fr=k1abc /mi /pa=500").unwrap();
-        assert_eq!(full.params, vec![Value::MsgList("42".into())]);
+        assert_eq!(full.params, vec![ids(&[42])]);
         assert_eq!(
             full.quals,
             BTreeMap::from([
@@ -1058,7 +1068,7 @@ command "s*end" category="Mail" help="Send a message" {
             ])
         );
         let bare = t.resolve("l").unwrap();
-        assert_eq!(bare.params, vec![Value::MsgList("new".into())]);
+        assert_eq!(bare.params, vec![ids(&[1])]);
         assert_eq!(
             bare.quals,
             BTreeMap::from([
@@ -1073,14 +1083,7 @@ command "s*end" category="Mail" help="Send a message" {
             Value::Date(DateSpec { year: Some(2026), month: 9, day: 1 })
         );
         let many = t.resolve("k 1 2 3").unwrap();
-        assert_eq!(
-            many.params,
-            vec![
-                Value::MsgList("1".into()),
-                Value::MsgList("2".into()),
-                Value::MsgList("3".into())
-            ]
-        );
+        assert_eq!(many.params, vec![ids(&[1]), ids(&[2]), ids(&[3])]);
     }
 
     #[test]
@@ -1171,7 +1174,7 @@ command "s*end" category="Mail" help="Send a message" {
     const SETTLED: &str = r#"
 command "l*ist" returns="msglist" help="List messages" {
     args {
-        param "range" type="msglist" default="new" help="Which messages"
+        param "range" type="msglist" default="1" help="Which messages"
         qual "si*nce" type="date" help="Only since this date"
         qual "fr*om" type="callsign"
         qual "mi*ne" type="bool" default=#false
@@ -1327,7 +1330,7 @@ command "b*ye" help="Leave" exits=#true
         assert_eq!(ValueType::Command.parse("list"), Some(Value::Command("LIST".into())));
         assert_eq!(Value::Command("LIST".into()).to_string(), "LIST");
         assert_eq!(Value::Command("LIST".into()).ty(), ValueType::Command);
-        assert_eq!(Value::Int(7).widen(ValueType::MsgList), Some(Value::MsgList("7".into())));
+        assert_eq!(Value::Int(7).widen(ValueType::MsgList), Some(ids(&[7])));
         assert_eq!(Value::Word("hi".into()).widen(ValueType::Text), Some(Value::Text("hi".into())));
         assert_eq!(Value::Word("hi".into()).widen(ValueType::Command), None);
         let t = Definitions::parse(

@@ -149,25 +149,95 @@ impl Bbs {
         !header.killed && header.readable_by(&self.call, self.is_sysop)
     }
 
-    pub fn list_all(&mut self, limit: usize) -> Result<Vec<message::Header>, StoreError> {
-        let mut headers: Vec<_> =
+    /// The messages `which` selects, of those the user may see, in
+    /// id order.  The store is asked now, so a query stays true as
+    /// the store changes between commands.
+    pub fn select(&self, which: &message::Selection) -> Result<Vec<message::Header>, StoreError> {
+        let all: Vec<message::Header> =
             self.messages.all_headers()?.into_iter().filter(|h| self.shown(h)).collect();
-        if limit > 0 && headers.len() > limit {
-            headers.drain(..headers.len() - limit);
+        Ok(self.pick(which, &all))
+    }
+
+    fn pick(&self, which: &message::Selection, all: &[message::Header]) -> Vec<message::Header> {
+        use message::Selection;
+        let keep = |f: &dyn Fn(&message::Header) -> bool| -> Vec<message::Header> {
+            all.iter().filter(|h| f(h)).cloned().collect()
+        };
+        let now = Timestamp::now();
+        match which {
+            Selection::All => all.to_vec(),
+            Selection::New => keep(&|h| h.id > self.last_listed),
+            Selection::Mine => keep(&|h| h.to.eq_ignore_ascii_case(&self.call)),
+            Selection::Ids(ids) => keep(&|h| ids.contains(&h.id)),
+            Selection::From(call) => keep(&|h| h.from.eq_ignore_ascii_case(call)),
+            Selection::To(call) => keep(&|h| h.to.eq_ignore_ascii_case(call)),
+            Selection::At(bbs) => keep(&|h| h.at.eq_ignore_ascii_case(bbs)),
+            Selection::Bulletins(category) => keep(&|h| {
+                h.msg_type == message::Type::Bulletin
+                    && category.as_ref().is_none_or(|c| h.to.eq_ignore_ascii_case(c))
+            }),
+            Selection::OlderThan(days) => {
+                let before = now - jiff::SignedDuration::from_hours(24 * i64::from(*days));
+                keep(&|h| h.created < before)
+            }
+            Selection::Since(date) => {
+                let from = date.to_zoned(jiff::tz::TimeZone::UTC).map(|z| z.timestamp());
+                keep(&|h| from.as_ref().is_ok_and(|from| h.created >= *from))
+            }
+            Selection::Last(n, of) => {
+                let mut picked = self.pick(of, all);
+                if picked.len() > *n {
+                    picked.drain(..picked.len() - *n);
+                }
+                picked
+            }
+            Selection::And(a, b) => {
+                let b: Vec<message::Id> = self.pick(b, all).into_iter().map(|h| h.id).collect();
+                self.pick(a, all).into_iter().filter(|h| b.contains(&h.id)).collect()
+            }
+            Selection::Or(a, b) => {
+                let mut ids: Vec<message::Id> =
+                    self.pick(a, all).into_iter().map(|h| h.id).collect();
+                ids.extend(self.pick(b, all).into_iter().map(|h| h.id));
+                keep(&|h| ids.contains(&h.id))
+            }
+            Selection::Not(a) => {
+                let a: Vec<message::Id> = self.pick(a, all).into_iter().map(|h| h.id).collect();
+                keep(&|h| !a.contains(&h.id))
+            }
+            Selection::Listed(headers) => {
+                let ids: Vec<message::Id> = headers.iter().map(|h| h.id).collect();
+                keep(&|h| ids.contains(&h.id))
+            }
         }
+    }
+
+    /// A listing was shown: NEW is what comes after its last message.
+    pub fn listed(&mut self, headers: &[message::Header]) {
         if let Some(last) = headers.last() {
             self.last_listed = last.id;
         }
+    }
+
+    pub fn list_all(&mut self, limit: usize) -> Result<Vec<message::Header>, StoreError> {
+        let which = if limit > 0 {
+            message::Selection::Last(limit, Box::new(message::Selection::All))
+        } else {
+            message::Selection::All
+        };
+        self.list(&which)
+    }
+
+    /// The messages `which` selects, listed: NEW is what follows.
+    pub fn list(&mut self, which: &message::Selection) -> Result<Vec<message::Header>, StoreError> {
+        let headers = self.select(which)?;
+        self.listed(&headers);
         Ok(headers)
     }
 
     /// List personal messages for the current user.
     pub fn list_mine(&mut self) -> Result<Vec<message::Header>, StoreError> {
-        let headers = self.messages.list_for_user(&self.call, message::Id(0), 1000)?;
-        if let Some(last) = headers.last() {
-            self.last_listed = last.id;
-        }
-        Ok(headers)
+        self.list(&message::Selection::Mine)
     }
 
     /// Read a message by ID.
@@ -212,70 +282,28 @@ impl Bbs {
 
     /// List new messages since the last list operation.
     pub fn list_new(&mut self) -> Result<Vec<message::Header>, StoreError> {
-        let headers = self.messages.list_all(self.last_listed, 100)?;
-        if let Some(last) = headers.last() {
-            self.last_listed = last.id;
-        }
-        Ok(headers)
+        self.list(&message::Selection::New)
     }
 
     /// List bulletin messages, optionally filtered by category.
     pub fn list_bulletins(&mut self, category: &str) -> Result<Vec<message::Header>, StoreError> {
-        let headers = self.messages.list_bulletins(category, message::Id(0), 100)?;
-        if let Some(last) = headers.last() {
-            self.last_listed = last.id;
-        }
-        Ok(headers)
+        let category = (!category.is_empty()).then(|| category.to_ascii_uppercase());
+        self.list(&message::Selection::Bulletins(category))
     }
 
     /// List messages from a specific callsign.
     pub fn list_from(&mut self, call: &str) -> Result<Vec<message::Header>, StoreError> {
-        let from_upper = call.to_ascii_uppercase();
-        let mut headers: Vec<_> = self
-            .messages
-            .all_headers()?
-            .into_iter()
-            .filter(|h| self.shown(h) && h.from.eq_ignore_ascii_case(&from_upper))
-            .rev()
-            .take(100)
-            .collect();
-        headers.reverse();
-        if let Some(last) = headers.last() {
-            self.last_listed = last.id;
-        }
-        Ok(headers)
+        self.list(&message::Selection::From(call.to_ascii_uppercase()))
     }
 
     /// List messages to a specific callsign.
     pub fn list_to(&mut self, call: &str) -> Result<Vec<message::Header>, StoreError> {
-        let headers: Vec<_> = self
-            .messages
-            .list_for_user(call, message::Id(0), 100)?
-            .into_iter()
-            .filter(|h| self.shown(h))
-            .collect();
-        if let Some(last) = headers.last() {
-            self.last_listed = last.id;
-        }
-        Ok(headers)
+        self.list(&message::Selection::To(call.to_ascii_uppercase()))
     }
 
     /// List messages at a specific BBS.
     pub fn list_at_bbs(&mut self, bbs: &str) -> Result<Vec<message::Header>, StoreError> {
-        let bbs_upper = bbs.to_ascii_uppercase();
-        let mut headers: Vec<_> = self
-            .messages
-            .all_headers()?
-            .into_iter()
-            .filter(|h| self.shown(h) && h.at.eq_ignore_ascii_case(&bbs_upper))
-            .rev()
-            .take(100)
-            .collect();
-        headers.reverse();
-        if let Some(last) = headers.last() {
-            self.last_listed = last.id;
-        }
-        Ok(headers)
+        self.list(&message::Selection::At(bbs.to_ascii_uppercase()))
     }
 
     /// List messages by status character (K=killed, H=held, F=forwarded, N=new).

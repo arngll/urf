@@ -365,16 +365,45 @@ mod tests {
         assert_eq!(
             names,
             [
-                "BYE", "QUIT", "SEND", "READ", "KILL", "LIST", "LB", "LT", "NAME", "HOMEBBS",
-                "QTH", "ZIP", "PASSWORD", "PROFILE", "DD", "DDU"
+                "BYE",
+                "QUIT",
+                "SEND",
+                "READ",
+                "KILL",
+                "LIST",
+                "LB",
+                "LT",
+                "ALL",
+                "NEW",
+                "MINE",
+                "LAST",
+                "OLDER",
+                "SINCE",
+                "FROM",
+                "TO",
+                "AT",
+                "BULLETINS",
+                "AND",
+                "OR",
+                "NOT",
+                "NAME",
+                "HOMEBBS",
+                "QTH",
+                "ZIP",
+                "PASSWORD",
+                "PROFILE",
+                "DD",
+                "DDU"
             ]
         );
-        assert_eq!(bbs.abbrev("lm"), Some("list /mine"));
-        assert_eq!(bbs.abbrev("LN"), Some("list /new"));
-        assert_eq!(bbs.command("l").unwrap().usage(), "L[IST] [count] [/MI[NE]] [/NE[W]]");
+        assert_eq!(bbs.abbrev("lm"), Some("list [mine]"));
+        assert_eq!(bbs.abbrev("LN"), Some("list [new]"));
+        assert_eq!(bbs.command("l").unwrap().usage(), "L[IST] [which]");
         assert_eq!(bbs.command("lb").unwrap().usage(), "LB [category]");
         assert_eq!(bbs.command("lt").unwrap().usage(), "LT call");
-        assert_eq!(bbs.command("r").unwrap().usage(), "R[EAD] n");
+        assert_eq!(bbs.command("r").unwrap().usage(), "R[EAD] which");
+        assert_eq!(bbs.command("and").unwrap().usage(), "AND a b");
+        assert_eq!(bbs.command("older").unwrap().usage(), "OLDER days");
         assert_eq!(bbs.command("pa").unwrap().usage(), "PA[SSWORD] password");
         assert_eq!(bbs.command("dd").unwrap().name, "DD");
         assert_eq!(bbs.command("ddu").unwrap().name, "DDU");
@@ -532,11 +561,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn read_and_kill_by_number() {
+    async fn read_and_kill_by_selection() {
         let mut ui = make_text_ui();
         assert_eq!(say(&mut ui, "R 42").await, said("Message not found.\n"));
-        assert_eq!(say(&mut ui, "R").await, said("*** Usage: R[EAD] n\n"));
-        assert_eq!(say(&mut ui, "R x").await, said("*** READ: n takes an integer, not \"x\"\n"));
+        assert_eq!(say(&mut ui, "R").await, said("*** Usage: R[EAD] which\n"));
+        assert_eq!(
+            say(&mut ui, "R x").await,
+            said("*** READ: which takes a message list, not \"x\"\n")
+        );
         compose(&mut ui, "N7LEM", "Test subject", "Test body").await;
         let read = say(&mut ui, "R 1").await;
         let [Response::Output(text), Response::Prompt] = &read[..] else { panic!("{read:?}") };
@@ -546,7 +578,16 @@ mod tests {
             matches!(&killed[..], [Response::Output(text), Response::Prompt] if text.contains("killed")),
             "{killed:?}"
         );
-        assert_eq!(say(&mut ui, "k").await, said("*** Usage: K[ILL] n\n"));
+        assert_eq!(say(&mut ui, "k").await, said("*** Usage: K[ILL] which\n"));
+        compose(&mut ui, "N7LEM", "Second", "body").await;
+        compose(&mut ui, "N7LEM", "Third", "body").await;
+        let both = say(&mut ui, "r [list [mine]]").await;
+        let [Response::Output(text), Response::Prompt] = &both[..] else { panic!("{both:?}") };
+        assert!(text.contains("Second") && text.contains("Third"), "{text}");
+        let killed = say(&mut ui, "k [mine]").await;
+        let [Response::Output(text), Response::Prompt] = &killed[..] else { panic!("{killed:?}") };
+        assert_eq!(text, "Message 2 killed.\nMessage 3 killed.\n");
+        assert_eq!(say(&mut ui, "k [mine]").await, said("No messages.\n"));
     }
 
     #[tokio::test]
@@ -561,8 +602,20 @@ mod tests {
         let listed = say(&mut ui, "L").await;
         let [Response::Output(text), Response::Prompt] = &listed[..] else { panic!("{listed:?}") };
         assert!(text.contains("ID") && text.contains("Test"), "{text}");
-        assert_eq!(say(&mut ui, "L 5").await, listed);
-        for line in ["LM", "LN", "LB", "LB WX", "LT VK2DOT", "list /mine", "l /new"] {
+        assert_eq!(say(&mut ui, "L 1").await, listed);
+        assert_eq!(say(&mut ui, "l [last 1]").await, listed);
+        assert_eq!(say(&mut ui, "l [from n7lem]").await, listed);
+        assert_eq!(say(&mut ui, "l [mine]").await, said("No messages.\n"));
+        assert_eq!(say(&mut ui, "L 5").await, said("No messages.\n"));
+        for line in [
+            "LM",
+            "LN",
+            "LB",
+            "LB WX",
+            "LT VK2DOT",
+            "l [and [mine] [older 30]]",
+            "l [not [bulletins]]",
+        ] {
             let responses = say(&mut ui, line).await;
             assert!(
                 matches!(&responses[..], [Response::Output(_), Response::Prompt]),
@@ -570,7 +623,10 @@ mod tests {
             );
         }
         assert_eq!(say(&mut ui, "LT").await, said("*** Usage: LT call\n"));
-        assert_eq!(say(&mut ui, "L /mine /new").await, said("*** LIST: only one of /MINE, /NEW\n"));
+        assert_eq!(
+            say(&mut ui, "l x").await,
+            said("*** LIST: which takes a message list, not \"x\"\n")
+        );
     }
 
     #[tokio::test]

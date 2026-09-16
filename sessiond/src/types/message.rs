@@ -164,7 +164,7 @@ impl<'de> Deserialize<'de> for Status {
 }
 
 /// A file attachment descriptor stored in the message header.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attachment {
     /// File name.
     pub name: String,
@@ -179,7 +179,7 @@ pub struct Attachment {
 /// Message status is represented as independent boolean attributes rather
 /// than a single overloaded character.  The display status (for BBS protocol
 /// compatibility) is computed by [`Header::status()`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Header {
     pub id: Id,
     pub msg_type: Type,
@@ -244,6 +244,122 @@ impl Header {
             Status::New
         }
     }
+}
+
+/// Which messages a command means: a query the store answers when
+/// the command needs the messages, so `[and [mine] [older 30]]`
+/// composes and stays true as the store changes; or, once a listing
+/// has been shown, those messages themselves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Selection {
+    /// Every message the user may see.
+    All,
+    /// Since the last listing.
+    New,
+    /// Addressed to the user.
+    Mine,
+    /// By number: `1`, `1-5`, `1,3,7-9`.
+    Ids(Vec<Id>),
+    From(String),
+    To(String),
+    At(String),
+    /// Bulletins, of one category when given.
+    Bulletins(Option<String>),
+    /// Older than this many days.
+    OlderThan(u32),
+    /// Created on or after this day.
+    Since(jiff::civil::Date),
+    /// The last so many of a selection.
+    Last(usize, Box<Selection>),
+    And(Box<Selection>, Box<Selection>),
+    Or(Box<Selection>, Box<Selection>),
+    Not(Box<Selection>),
+    /// Messages a listing showed, headers and all.
+    Listed(Vec<Header>),
+}
+
+/// Why a message list literal is not one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotAList(pub String);
+
+impl fmt::Display for NotAList {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} is not a message list", self.0)
+    }
+}
+
+impl std::error::Error for NotAList {}
+
+impl std::str::FromStr for Selection {
+    type Err = NotAList;
+
+    /// Numbers and ranges, separated by commas: `1`, `1-5`, `1,3,7-9`.
+    fn from_str(text: &str) -> Result<Self, NotAList> {
+        let bad = || NotAList(text.to_owned());
+        let mut ids = Vec::new();
+        for piece in text.split(',') {
+            let piece = piece.trim();
+            let (lo, hi) = match piece.split_once('-') {
+                Some((lo, hi)) => (lo, hi),
+                None => (piece, piece),
+            };
+            let lo: u32 = lo.trim().parse().map_err(|_| bad())?;
+            let hi: u32 = hi.trim().parse().map_err(|_| bad())?;
+            if lo == 0 || hi < lo {
+                return Err(bad());
+            }
+            ids.extend((lo..=hi).map(Id));
+        }
+        if ids.is_empty() {
+            return Err(bad());
+        }
+        Ok(Self::Ids(ids))
+    }
+}
+
+impl fmt::Display for Selection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::All => f.write_str("[all]"),
+            Self::New => f.write_str("[new]"),
+            Self::Mine => f.write_str("[mine]"),
+            Self::Ids(ids) => f.write_str(&ranges(ids)),
+            Self::From(call) => write!(f, "[from {call}]"),
+            Self::To(call) => write!(f, "[to {call}]"),
+            Self::At(bbs) => write!(f, "[at {bbs}]"),
+            Self::Bulletins(None) => f.write_str("[bulletins]"),
+            Self::Bulletins(Some(category)) => write!(f, "[bulletins {category}]"),
+            Self::OlderThan(days) => write!(f, "[older {days}]"),
+            Self::Since(date) => write!(f, "[since {}]", date.strftime("%Y%m%d")),
+            Self::Last(n, of) => write!(f, "[last {n} {of}]"),
+            Self::And(a, b) => write!(f, "[and {a} {b}]"),
+            Self::Or(a, b) => write!(f, "[or {a} {b}]"),
+            Self::Not(a) => write!(f, "[not {a}]"),
+            Self::Listed(headers) => {
+                f.write_str(&ranges(&headers.iter().map(|h| h.id).collect::<Vec<_>>()))
+            }
+        }
+    }
+}
+
+/// Ids as ranges: `1-3, 7`.
+fn ranges(ids: &[Id]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut run: Option<(u32, u32)> = None;
+    for id in ids {
+        run = match run {
+            Some((lo, hi)) if id.0 == hi + 1 => Some((lo, id.0)),
+            Some((lo, hi)) => {
+                out.push(if lo == hi { lo.to_string() } else { format!("{lo}-{hi}") });
+                Some((id.0, id.0))
+            }
+            None => Some((id.0, id.0)),
+        };
+    }
+    if let Some((lo, hi)) = run {
+        out.push(if lo == hi { lo.to_string() } else { format!("{lo}-{hi}") });
+    }
+    out.join(", ")
 }
 
 #[cfg(test)]
@@ -553,5 +669,43 @@ mod tests {
         };
         let json = serde_json::to_string(&hdr).unwrap();
         assert!(!json.contains("attachments"));
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+
+    #[test]
+    fn a_literal_is_numbers_and_ranges() {
+        let ids = |v: &[u32]| Selection::Ids(v.iter().map(|n| Id(*n)).collect());
+        assert_eq!("42".parse::<Selection>().unwrap(), ids(&[42]));
+        assert_eq!("1-3".parse::<Selection>().unwrap(), ids(&[1, 2, 3]));
+        assert_eq!("1,3, 7-9".parse::<Selection>().unwrap(), ids(&[1, 3, 7, 8, 9]));
+        for bad in ["", "0", "x", "5-2", "1-", "[new]"] {
+            assert_eq!(
+                bad.parse::<Selection>().unwrap_err().to_string(),
+                format!("{bad} is not a message list")
+            );
+        }
+    }
+
+    #[test]
+    fn a_selection_is_written_as_it_would_be_typed() {
+        let ids = |v: &[u32]| Selection::Ids(v.iter().map(|n| Id(*n)).collect());
+        assert_eq!(ids(&[1, 2, 3, 7, 9, 10]).to_string(), "1-3, 7, 9-10");
+        assert_eq!(ids(&[42]).to_string(), "42");
+        assert_eq!(Selection::Mine.to_string(), "[mine]");
+        assert_eq!(
+            Selection::And(Box::new(Selection::Mine), Box::new(Selection::OlderThan(30)))
+                .to_string(),
+            "[and [mine] [older 30]]"
+        );
+        assert_eq!(Selection::Last(20, Box::new(Selection::All)).to_string(), "[last 20 [all]]");
+        assert_eq!(Selection::Bulletins(Some("WX".into())).to_string(), "[bulletins WX]");
+        assert_eq!(
+            Selection::Since(jiff::civil::Date::new(2026, 9, 1).unwrap()).to_string(),
+            "[since 20260901]"
+        );
     }
 }

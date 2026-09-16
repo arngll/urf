@@ -6,30 +6,9 @@
 //! These functions render structured data from the [`super::Bbs`] controller
 //! into text suitable for an interactive terminal session.
 
-use crate::types::{message, user};
+use crate::types::user;
 
 use super::{KillResult, Read, SendResult};
-
-/// Format a list of message headers as a text table.
-pub fn format_message_list(headers: &[message::Header]) -> String {
-    if headers.is_empty() {
-        return "No messages.\n".into();
-    }
-    let mut out = String::new();
-    out.push_str("  ID  Typ Stat From       To         Subject\n");
-    for h in headers {
-        out.push_str(&format!(
-            "{:5} {:>3}  {:>1}   {:<10} {:<10} {}\n",
-            h.id,
-            h.msg_type,
-            h.status(),
-            truncate(&h.from, 10),
-            truncate(&h.to, 10),
-            truncate(&h.subject, 40),
-        ));
-    }
-    out
-}
 
 /// Format a read message (header + body) as text.
 pub fn format_message(read: &Read) -> String {
@@ -101,26 +80,10 @@ pub fn format_profile(p: &user::Profile) -> String {
     )
 }
 
-fn truncate(s: &str, max: usize) -> &str {
-    if s.len() <= max {
-        return s;
-    }
-    // Find a char boundary at or before `max` to avoid panicking on multi-byte UTF-8.
-    let mut end = max;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn empty_list() {
-        assert_eq!(format_message_list(&[]), "No messages.\n");
-    }
+    use crate::types::message;
 
     #[test]
     fn message_not_found() {

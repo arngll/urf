@@ -16,37 +16,89 @@ command "s*end" category="Mail" bind="send" {
 abbrev "SP" "send /personal"
 abbrev "SB" "send /bulletin"
 abbrev "ST" "send /traffic"
-command "r*ead" category="Mail" help="Read a message" returns="text" {
+command "r*ead" category="Mail" help="Read messages" returns="text" {
     args {
-        param "n" type="int" range="1..4294967295" help="The message number"
+        param "which" type="msglist" help="Which messages: numbers, or a selection"
     }
 }
-command "k*ill" category="Mail" help="Kill a message" returns="text" {
+command "k*ill" category="Mail" help="Kill messages" returns="text" {
     args {
-        param "n" type="int" range="1..4294967295" help="The message number"
+        param "which" type="msglist" help="Which messages: numbers, or a selection"
     }
 }
-command "l*ist" category="Mail" help="List the last messages" returns="text" {
+command "l*ist" category="Mail" help="List messages" returns="msglist" {
     args {
-        param "count" type="int" min=0 range="1..1000" help="How many, 20 when not given"
-        exclusive {
-            qual "mi*ne" type="bool" help="Only messages to me"
-            qual "ne*w" type="bool" help="Only messages since my last login"
-        }
+        param "which" type="msglist" default="[last 20]" help="Which messages; the last 20 when not given"
     }
 }
-command "lb*" category="Mail" help="List bulletins" bind="list-bulletins" returns="text" {
+command "lb*" category="Mail" help="List bulletins" bind="list-bulletins" returns="msglist" {
     args {
         param "category" type="word" min=0 help="Only this category"
     }
 }
-command "lt*" category="Mail" help="List messages to a station" bind="list-to" returns="text" {
+command "lt*" category="Mail" help="List messages to a station" bind="list-to" returns="msglist" {
     args {
         param "call" type="callsign"
     }
 }
-abbrev "LM" "list /mine"
-abbrev "LN" "list /new"
+abbrev "LM" "list [mine]"
+abbrev "LN" "list [new]"
+command "all*" category="Selections" help="Every message you may see" bind="select-all" returns="msglist"
+command "new*" category="Selections" help="Messages since the last listing" bind="select-new" returns="msglist"
+command "mine*" category="Selections" help="Messages to you" bind="select-mine" returns="msglist"
+command "last*" category="Selections" help="The last so many of a selection" returns="msglist" {
+    args {
+        param "n" type="int" range="1..1000"
+        param "of" type="msglist" default="[all]"
+    }
+}
+command "older*" category="Selections" help="Messages older than so many days" returns="msglist" {
+    args {
+        param "days" type="int" range="1..36500"
+    }
+}
+command "since*" category="Selections" help="Messages on or after a date" returns="msglist" {
+    args {
+        param "date" type="date"
+    }
+}
+command "from*" category="Selections" help="Messages from a station" returns="msglist" {
+    args {
+        param "call" type="callsign"
+    }
+}
+command "to*" category="Selections" help="Messages to a station" returns="msglist" {
+    args {
+        param "call" type="callsign"
+    }
+}
+command "at*" category="Selections" help="Messages for a BBS" returns="msglist" {
+    args {
+        param "bbs" type="word"
+    }
+}
+command "bul*letins" category="Selections" help="Bulletins, of one category when given" returns="msglist" {
+    args {
+        param "category" type="word" min=0
+    }
+}
+command "and*" category="Selections" help="Messages in both selections" returns="msglist" {
+    args {
+        param "a" type="msglist"
+        param "b" type="msglist"
+    }
+}
+command "or*" category="Selections" help="Messages in either selection" returns="msglist" {
+    args {
+        param "a" type="msglist"
+        param "b" type="msglist"
+    }
+}
+command "not*" category="Selections" help="Messages outside a selection" returns="msglist" {
+    args {
+        param "a" type="msglist"
+    }
+}
 command "na*me" category="Profile" help="Set your name" returns="text" {
     args {
         param "name" type="text"

@@ -620,9 +620,11 @@ mod tests {
             let result = Ok(match self {
                 Self::List { range, from } => {
                     let from = from.map_or("-".to_string(), |v| v.to_string());
-                    Evaluated::value(Value::MsgList(format!("list {range} from {from}")))
+                    Evaluated::value(Value::Text(format!("list {range} from {from}")))
                 }
-                Self::New => Evaluated::value(Value::MsgList("new".into())),
+                Self::New => {
+                    Evaluated::value(Value::MsgList(crate::types::message::Selection::New))
+                }
                 Self::Send { to, subject } => {
                     Evaluated::value(Value::Word(format!("to {to}: {subject}")))
                 }
@@ -649,7 +651,7 @@ mod tests {
         .unwrap();
         let mail = Definitions::parse(
             "binds \"MailSet\"\n\
-             command \"l*ist\" category=\"Mail\" help=\"List\" returns=\"msglist\" {\n\
+             command \"l*ist\" category=\"Mail\" help=\"List\" returns=\"text\" {\n\
                  args {\n\
                  param \"range\" type=\"msglist\" default=\"[new]\"\n\
                  qual \"fr*om\" type=\"callsign\"\n\
@@ -680,7 +682,7 @@ mod tests {
         );
         assert_eq!(
             stack.dispatch("[pick list] /from=[me]", &mut state).await,
-            vec![Response::Output("list new from N7LEM\n".into()), Response::Prompt]
+            vec![Response::Output("list [new] from N7LEM\n".into()), Response::Prompt]
         );
         assert_eq!(
             stack.dispatch("send [me] [pick version]", &mut state).await,
@@ -744,7 +746,7 @@ mod tests {
         );
         assert_eq!(
             stack.dispatch("li", &mut state).await,
-            vec![Response::Output("list new from -\n".into()), Response::Prompt]
+            vec![Response::Output("list [new] from -\n".into()), Response::Prompt]
         );
     }
 
@@ -769,11 +771,11 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             stack.dispatch("list [new] /from=[me]", &mut state).await,
-            vec![Response::Output("list new from N7LEM\n".into()), Response::Prompt]
+            vec![Response::Output("list [new] from N7LEM\n".into()), Response::Prompt]
         );
         assert_eq!(
             stack.dispatch("list", &mut state).await,
-            vec![Response::Output("list new from -\n".into()), Response::Prompt],
+            vec![Response::Output("list [new] from -\n".into()), Response::Prompt],
             "the default is a call too"
         );
         assert_eq!(

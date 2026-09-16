@@ -249,6 +249,23 @@ the bottom of the stack, and a user's own sit above.  Defining an
 abbreviation at the prompt is not yet possible; a definitions file is
 the only source.
 
+## Message lists
+
+A `msglist` is a `Selection`, a query the message store answers when
+a command needs the messages, so `[and [mine] [older 30]]` composes
+and stays true as the store changes between commands.  Its literal
+is numbers and ranges, `1`, `1-5`, `1,3,7-9`, and an `int` in a
+`msglist` place is the one-message list.  The selection commands are
+worth one: `all`, `new` (since the last listing), `mine`, `last n
+[of]`, `older days`, `since date`, `from call`, `to call`, `at bbs`,
+`bulletins [category]`, and `and`, `or` and `not` over selections.
+`READ`, `KILL` and `LIST` take one, so `r [list [mine]]` and `k
+[older 30]` mean what they say; `LIST` is worth the messages it
+showed, a `Listed` selection whose rendering is the listing, and
+`LM` and `LN` are `list [mine]` and `list [new]`.  Numbers given
+outright are answered for by number, so `R 42` says the message is
+not there rather than listing nothing.
+
 ## Binding
 
 A definition says what a call to it is bound to, CLD's `ROUTINE`,
@@ -416,7 +433,6 @@ stopped after 64 lines`.  `end` outside a definition is refused.
 - `if`, `else`, `for`, `while`, `until`: reserved, not evaluated.
 - The active-function vocabulary (`[new]`, `[mine]`, `[older 30]`,
   `[and …]`, `[date -7]`), and `msglist` as a query.
-- The vocabulary settled against the LinBPQ audit (usrv-qss); the
-  active-function vocabulary the BBS's `msglist` needs.
+- The vocabulary settled against the LinBPQ audit (usrv-qss).
 - Macros in the BBS: the macro parser is the node text UI's; the BBS
   stack has the FBB definitions alone.

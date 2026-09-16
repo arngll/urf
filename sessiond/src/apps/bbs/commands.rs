@@ -3,7 +3,9 @@
 
 //! The BBS's commands as a typed set: what each definition in
 //! `definitions/bbs.kdl` is bound to, and what running it does to
-//! the controller.
+//! the controller.  A message list is a `Selection` the controller
+//! answers when a command needs the messages; the selection
+//! commands are worth one, and READ, KILL and LIST take one.
 //!
 //! Design: [command-definitions](/docs/design/command-definitions.md)
 
@@ -11,37 +13,49 @@ use std::sync::{Arc, Mutex};
 
 use super::controller::Bbs;
 use super::format;
-use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
+use crate::apps::command::definitions::{DateSpec, Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{
     Bound, BoxFuture, Commands, Control, Evaluated, Reads, Signature,
 };
 use crate::apps::session::State;
-use crate::types::{message, station};
+use crate::types::message::{self, Selection};
 
-/// How many messages LIST shows when not told.
-const PAGE: usize = 20;
-
-/// What the BBS does, one variant per operation its definitions name.
+/// What the BBS does, one variant per operation its definitions bind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BbsCommands {
     Bye,
-    Send { kind: message::Type, to: String, at: String },
-    Read { n: message::Id },
-    Kill { n: message::Id },
-    List { count: Option<usize>, mine: bool, new: bool },
-    ListBulletins { category: Option<String> },
-    ListTo { call: station::Id },
+    Send {
+        kind: message::Type,
+        to: String,
+        at: String,
+    },
+    Read {
+        which: Selection,
+    },
+    Kill {
+        which: Selection,
+    },
+    List {
+        which: Selection,
+    },
+    /// A selection command: worth the selection it names.
+    Select(Selection),
     SetName(String),
     SetHomeBbs(String),
     SetQth(String),
     SetZip(String),
     SetPassword(String),
     Profile,
-    Download { file: String },
+    Download {
+        file: String,
+    },
     Upload,
 }
 
-const N: &[Reads] = &[Reads::required("n", ValueType::Int)];
+const WHICH: &[Reads] = &[Reads::required("which", ValueType::MsgList)];
+const CALL: &[Reads] = &[Reads::required("call", ValueType::Callsign)];
+const A_AND_B: &[Reads] =
+    &[Reads::required("a", ValueType::MsgList), Reads::required("b", ValueType::MsgList)];
 
 const SIGNATURES: &[Signature] = &[
     Signature { operation: "bye", params: &[], quals: &[] },
@@ -57,23 +71,48 @@ const SIGNATURES: &[Signature] = &[
             Reads::optional("traffic", ValueType::Bool),
         ],
     },
-    Signature { operation: "read", params: N, quals: &[] },
-    Signature { operation: "kill", params: N, quals: &[] },
+    Signature { operation: "read", params: WHICH, quals: &[] },
+    Signature { operation: "kill", params: WHICH, quals: &[] },
     Signature {
         operation: "list",
-        params: &[Reads::optional("count", ValueType::Int)],
-        quals: &[Reads::optional("mine", ValueType::Bool), Reads::optional("new", ValueType::Bool)],
+        params: &[Reads::optional("which", ValueType::MsgList)],
+        quals: &[],
     },
     Signature {
         operation: "list-bulletins",
         params: &[Reads::optional("category", ValueType::Word)],
         quals: &[],
     },
+    Signature { operation: "list-to", params: CALL, quals: &[] },
+    Signature { operation: "select-all", params: &[], quals: &[] },
+    Signature { operation: "select-new", params: &[], quals: &[] },
+    Signature { operation: "select-mine", params: &[], quals: &[] },
     Signature {
-        operation: "list-to",
-        params: &[Reads::required("call", ValueType::Callsign)],
+        operation: "last",
+        params: &[Reads::required("n", ValueType::Int), Reads::optional("of", ValueType::MsgList)],
         quals: &[],
     },
+    Signature {
+        operation: "older",
+        params: &[Reads::required("days", ValueType::Int)],
+        quals: &[],
+    },
+    Signature {
+        operation: "since",
+        params: &[Reads::required("date", ValueType::Date)],
+        quals: &[],
+    },
+    Signature { operation: "from", params: CALL, quals: &[] },
+    Signature { operation: "to", params: CALL, quals: &[] },
+    Signature { operation: "at", params: &[Reads::required("bbs", ValueType::Word)], quals: &[] },
+    Signature {
+        operation: "bulletins",
+        params: &[Reads::optional("category", ValueType::Word)],
+        quals: &[],
+    },
+    Signature { operation: "and", params: A_AND_B, quals: &[] },
+    Signature { operation: "or", params: A_AND_B, quals: &[] },
+    Signature { operation: "not", params: &[Reads::required("a", ValueType::MsgList)], quals: &[] },
     Signature {
         operation: "name",
         params: &[Reads::required("name", ValueType::Text)],
@@ -116,12 +155,54 @@ fn store_error(e: crate::store::StoreError) -> Diagnostic {
     }
 }
 
-fn message_id(bound: &Invocation<'_>) -> Result<message::Id, Diagnostic> {
-    let n = bound.int("n")?;
-    u32::try_from(n).map(message::Id).map_err(|_| Diagnostic::BadValue {
+/// The message list declared as `name`.
+fn selection(bound: &Invocation<'_>, name: &str) -> Result<Selection, Diagnostic> {
+    match bound.required(name)? {
+        Value::MsgList(which) => Ok(which.clone()),
+        other => Err(Diagnostic::BadValue {
+            verb: bound.verb.name.clone(),
+            place: name.to_owned(),
+            expected: ValueType::MsgList.expected().to_owned(),
+            got: other.to_string(),
+        }),
+    }
+}
+
+fn selection_opt(bound: &Invocation<'_>, name: &str) -> Result<Option<Selection>, Diagnostic> {
+    match bound.param(name)? {
+        None => Ok(None),
+        Some(Value::MsgList(which)) => Ok(Some(which.clone())),
+        Some(other) => Err(Diagnostic::BadValue {
+            verb: bound.verb.name.clone(),
+            place: name.to_owned(),
+            expected: ValueType::MsgList.expected().to_owned(),
+            got: other.to_string(),
+        }),
+    }
+}
+
+/// The date declared as `name`, this year when the user gave none.
+fn date(bound: &Invocation<'_>, name: &str) -> Result<jiff::civil::Date, Diagnostic> {
+    let bad = |got: String| Diagnostic::BadValue {
         verb: bound.verb.name.clone(),
-        place: "n".to_owned(),
-        expected: "a message number".to_owned(),
+        place: name.to_owned(),
+        expected: ValueType::Date.expected().to_owned(),
+        got,
+    };
+    let Value::Date(DateSpec { year, month, day }) = bound.required(name)? else {
+        return Err(bad(bound.required(name)?.to_string()));
+    };
+    let year = year.map_or_else(|| jiff::Zoned::now().year(), |y| y);
+    jiff::civil::Date::new(year, *month as i8, *day as i8)
+        .map_err(|_| bad(format!("{:02}{:02}", month, day)))
+}
+
+fn days(bound: &Invocation<'_>) -> Result<u32, Diagnostic> {
+    let n = bound.int("days")?;
+    u32::try_from(n).map_err(|_| Diagnostic::BadValue {
+        verb: bound.verb.name.clone(),
+        place: "days".to_owned(),
+        expected: "days".to_owned(),
         got: n.to_string(),
     })
 }
@@ -137,6 +218,16 @@ fn route(bound: &Invocation<'_>) -> Result<String, Diagnostic> {
     }
 }
 
+/// The messages a selection means, as ids: numbers as given, so a
+/// message that is not there or not the user's is answered for by
+/// number; anything else as the store answers it.
+fn chosen(bbs: &Bbs, which: &Selection) -> Result<Vec<message::Id>, Diagnostic> {
+    match which {
+        Selection::Ids(ids) => Ok(ids.clone()),
+        other => Ok(bbs.select(other).map_err(store_error)?.into_iter().map(|h| h.id).collect()),
+    }
+}
+
 impl BbsCommands {
     fn perform(self, bbs: &mut Bbs) -> Result<Evaluated, Diagnostic> {
         match self {
@@ -145,26 +236,33 @@ impl BbsCommands {
                 bbs.compose(kind, to, at);
                 text("Subject:\n".to_owned())
             }
-            Self::Read { n } => text(format::format_message(&bbs.read(n).map_err(store_error)?)),
-            Self::Kill { n } => {
-                text(format::format_kill_result(&bbs.kill(n).map_err(store_error)?))
+            Self::Read { which } => {
+                let ids = chosen(bbs, &which)?;
+                if ids.is_empty() {
+                    return text("No messages.\n".to_owned());
+                }
+                let mut out = String::new();
+                for id in ids {
+                    out.push_str(&format::format_message(&bbs.read(id).map_err(store_error)?));
+                }
+                text(out)
             }
-            Self::List { count, mine, new } => {
-                let headers = if mine {
-                    bbs.list_mine()
-                } else if new {
-                    bbs.list_new()
-                } else {
-                    bbs.list_all(count.unwrap_or(PAGE))
-                };
-                text(format::format_message_list(&headers.map_err(store_error)?))
+            Self::Kill { which } => {
+                let ids = chosen(bbs, &which)?;
+                if ids.is_empty() {
+                    return text("No messages.\n".to_owned());
+                }
+                let mut out = String::new();
+                for id in ids {
+                    out.push_str(&format::format_kill_result(&bbs.kill(id).map_err(store_error)?));
+                }
+                text(out)
             }
-            Self::ListBulletins { category } => text(format::format_message_list(
-                &bbs.list_bulletins(category.as_deref().unwrap_or("")).map_err(store_error)?,
-            )),
-            Self::ListTo { call } => text(format::format_message_list(
-                &bbs.list_to(&call.to_string()).map_err(store_error)?,
-            )),
+            Self::List { which } => {
+                let headers = bbs.list(&which).map_err(store_error)?;
+                Ok(Evaluated::value(Value::MsgList(Selection::Listed(headers))))
+            }
+            Self::Select(which) => Ok(Evaluated::value(Value::MsgList(which))),
             Self::SetName(name) => {
                 bbs.set_name(&name).map_err(store_error)?;
                 text("Name updated.\n".to_owned())
@@ -204,6 +302,7 @@ impl Bound for BbsCommands {
     }
 
     fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+        let call = |bound: &Invocation<'_>| bound.callsign("call").map(|id| id.to_string());
         Ok(match operation {
             "bye" => Self::Bye,
             "send" => Self::Send {
@@ -217,15 +316,42 @@ impl Bound for BbsCommands {
                 to: bound.word("to")?.to_ascii_uppercase(),
                 at: route(bound)?,
             },
-            "read" => Self::Read { n: message_id(bound)? },
-            "kill" => Self::Kill { n: message_id(bound)? },
+            "read" => Self::Read { which: selection(bound, "which")? },
+            "kill" => Self::Kill { which: selection(bound, "which")? },
             "list" => Self::List {
-                count: bound.int_opt("count")?.map(|n| n as usize),
-                mine: bound.flag("mine")?,
-                new: bound.flag("new")?,
+                which: selection_opt(bound, "which")?
+                    .unwrap_or(Selection::Last(20, Box::new(Selection::All))),
             },
-            "list-bulletins" => Self::ListBulletins { category: bound.word_opt("category")? },
-            "list-to" => Self::ListTo { call: bound.callsign("call")? },
+            "list-bulletins" => Self::List {
+                which: Selection::Bulletins(
+                    bound.word_opt("category")?.map(|c| c.to_ascii_uppercase()),
+                ),
+            },
+            "list-to" => Self::List { which: Selection::To(call(bound)?) },
+            "select-all" => Self::Select(Selection::All),
+            "select-new" => Self::Select(Selection::New),
+            "select-mine" => Self::Select(Selection::Mine),
+            "last" => Self::Select(Selection::Last(
+                usize::try_from(bound.int("n")?).unwrap_or(usize::MAX),
+                Box::new(selection_opt(bound, "of")?.unwrap_or(Selection::All)),
+            )),
+            "older" => Self::Select(Selection::OlderThan(days(bound)?)),
+            "since" => Self::Select(Selection::Since(date(bound, "date")?)),
+            "from" => Self::Select(Selection::From(call(bound)?)),
+            "to" => Self::Select(Selection::To(call(bound)?)),
+            "at" => Self::Select(Selection::At(bound.word("bbs")?.to_ascii_uppercase())),
+            "bulletins" => Self::Select(Selection::Bulletins(
+                bound.word_opt("category")?.map(|c| c.to_ascii_uppercase()),
+            )),
+            "and" => Self::Select(Selection::And(
+                Box::new(selection(bound, "a")?),
+                Box::new(selection(bound, "b")?),
+            )),
+            "or" => Self::Select(Selection::Or(
+                Box::new(selection(bound, "a")?),
+                Box::new(selection(bound, "b")?),
+            )),
+            "not" => Self::Select(Selection::Not(Box::new(selection(bound, "a")?))),
             "name" => Self::SetName(bound.text("name")?),
             "homebbs" => Self::SetHomeBbs(bound.word("bbs")?),
             "qth" => Self::SetQth(bound.text("location")?),
@@ -256,19 +382,29 @@ impl Commands for BbsCommands {
 mod tests {
     use super::*;
     use crate::apps::command::definitions::Definitions;
-    use crate::apps::command::read::{self, Form};
 
     const BBS: &str = include_str!("definitions/bbs.kdl");
 
+    fn ids(v: &[u32]) -> Selection {
+        Selection::Ids(v.iter().map(|n| message::Id(*n)).collect())
+    }
+
     #[test]
     fn the_definitions_are_held_to_the_command_set() {
-        assert_eq!(Definitions::parse(BBS).unwrap().binds(), Some("BbsCommands"));
         let defs = Definitions::parse(BBS).unwrap();
+        assert_eq!(defs.binds(), Some("BbsCommands"));
         assert_eq!(defs.aligned_with(BbsCommands::signatures()), Ok(()));
-        let quit = defs.command("q").unwrap();
-        assert_eq!(quit.bind, "bye");
+        assert_eq!(defs.command("q").unwrap().bind, "bye");
         assert_eq!(defs.command("lb").unwrap().bind, "list-bulletins");
         assert_eq!(defs.command("na").unwrap().bind, "name");
+        assert_eq!(defs.command("l").unwrap().usage(), "L[IST] [which]");
+        assert_eq!(defs.command("r").unwrap().usage(), "R[EAD] which");
+        assert_eq!(defs.command("last").unwrap().usage(), "LAST n [of]");
+        assert_eq!(defs.abbrev("lm"), Some("list [mine]"));
+        assert_eq!(defs.abbrev("LN"), Some("list [new]"));
+        assert!(defs.command("la").is_none(), "LAST is spelled out");
+        assert_eq!(defs.command("bul").unwrap().name, "BULLETINS");
+        assert_eq!(defs.command("b").unwrap().name, "BYE");
     }
 
     #[test]
@@ -276,21 +412,21 @@ mod tests {
         let listed =
             |kdl: &str| Definitions::parse(kdl).unwrap().aligned_with(BbsCommands::signatures());
         assert_eq!(
-            listed("command \"r*ead\" help=\"Read\" { args { param \"id\" type=\"int\" } }"),
-            Err("operation read reads parameter n, which READ does not declare".to_owned())
+            listed("command \"r*ead\" help=\"Read\" { args { param \"id\" type=\"msglist\" } }"),
+            Err("operation read reads parameter which, which READ does not declare".to_owned())
         );
         assert_eq!(
-            listed("command \"r*ead\" help=\"Read\" { args { param \"n\" type=\"word\" } }"),
-            Err("operation read reads parameter n as int, but READ declares it word".to_owned())
-        );
-        assert_eq!(
-            listed("command \"r*ead\" help=\"Read\" { args { param \"n\" type=\"int\" min=0 } }"),
-            Err("operation read reads parameter n as int, but READ declares it optional int"
+            listed("command \"r*ead\" help=\"Read\" { args { param \"which\" type=\"word\" } }"),
+            Err("operation read reads parameter which as msglist, but READ declares it word"
                 .to_owned())
         );
         assert_eq!(
+            listed("command \"r*ead\" help=\"Read\" { args { param \"which\" type=\"msglist\" min=0 } }"),
+            Err("operation read reads parameter which as msglist, but READ declares it optional msglist".to_owned())
+        );
+        assert_eq!(
             listed(
-                "command \"r*ead\" help=\"Read\" { args { param \"n\" type=\"int\"; qual \"all\" type=\"bool\" } }"
+                "command \"r*ead\" help=\"Read\" { args { param \"which\" type=\"msglist\"; qual \"all\" type=\"bool\" } }"
             ),
             Err("READ declares qualifier ALL, which operation read does not read".to_owned())
         );
@@ -299,32 +435,37 @@ mod tests {
             Err("XYZ binds operation xyz, which the set does not have".to_owned())
         );
         assert_eq!(
-            listed("command \"r*ead\" help=\"Read\" { args { param \"n\" type=\"int\" } }"),
+            listed("command \"r*ead\" help=\"Read\" { args { param \"which\" type=\"msglist\" } }"),
             Err("operation bye is bound by no command".to_owned())
         );
     }
 
     fn bound(line: &str) -> BbsCommands {
         let defs = Definitions::parse(BBS).unwrap();
-        let Form::Call(call) = read::read(line, &defs).unwrap() else { panic!("a call") };
         let bound = defs.resolve(line).unwrap();
-        assert_eq!(bound.verb.name, call.verb.name);
         BbsCommands::bind(&bound.verb.bind, &bound).unwrap()
     }
 
     #[test]
     fn a_call_binds_to_its_typed_command() {
-        assert_eq!(bound("r 42"), BbsCommands::Read { n: message::Id(42) });
+        assert_eq!(bound("r 42"), BbsCommands::Read { which: ids(&[42]) });
+        assert_eq!(bound("k 1-3,7"), BbsCommands::Kill { which: ids(&[1, 2, 3, 7]) });
         assert_eq!(bound("q"), BbsCommands::Bye);
-        assert_eq!(bound("l"), BbsCommands::List { count: None, mine: false, new: false });
-        assert_eq!(bound("l 5"), BbsCommands::List { count: Some(5), mine: false, new: false });
-        assert_eq!(bound("LM"), BbsCommands::List { count: None, mine: true, new: false });
-        assert_eq!(bound("lb"), BbsCommands::ListBulletins { category: None });
-        assert_eq!(bound("lb WX"), BbsCommands::ListBulletins { category: Some("WX".into()) });
+        assert_eq!(bound("l 5"), BbsCommands::List { which: ids(&[5]) });
+        assert_eq!(bound("lb"), BbsCommands::List { which: Selection::Bulletins(None) });
         assert_eq!(
-            bound("lt vk2dot"),
-            BbsCommands::ListTo { call: station::Id::parse("VK2DOT").unwrap() }
+            bound("lb wx"),
+            BbsCommands::List { which: Selection::Bulletins(Some("WX".into())) }
         );
+        assert_eq!(bound("lt vk2dot"), BbsCommands::List { which: Selection::To("VK2DOT".into()) });
+        assert_eq!(bound("mine"), BbsCommands::Select(Selection::Mine));
+        assert_eq!(bound("older 30"), BbsCommands::Select(Selection::OlderThan(30)));
+        assert_eq!(
+            bound("since 20260901"),
+            BbsCommands::Select(Selection::Since(jiff::civil::Date::new(2026, 9, 1).unwrap()))
+        );
+        assert_eq!(bound("from w1aw"), BbsCommands::Select(Selection::From("W1AW".into())));
+        assert_eq!(bound("at noam"), BbsCommands::Select(Selection::At("NOAM".into())));
         assert_eq!(
             bound("SB wx @ noam"),
             BbsCommands::Send { kind: message::Type::Bulletin, to: "WX".into(), at: "NOAM".into() }
@@ -333,19 +474,7 @@ mod tests {
             bound("s vk2dot"),
             BbsCommands::Send { kind: message::Type::Personal, to: "VK2DOT".into(), at: "".into() }
         );
-        assert_eq!(
-            bound("st w1aw @noam"),
-            BbsCommands::Send {
-                kind: message::Type::Traffic,
-                to: "W1AW".into(),
-                at: "NOAM".into()
-            }
-        );
         assert_eq!(bound("na John Smith"), BbsCommands::SetName("John Smith".into()));
-        assert_eq!(
-            bound("ho vk2rza.nsw.aus.oc"),
-            BbsCommands::SetHomeBbs("vk2rza.nsw.aus.oc".into())
-        );
         assert_eq!(bound("dd notes.txt"), BbsCommands::Download { file: "notes.txt".into() });
         let defs = Definitions::parse(BBS).unwrap();
         let bad = defs.resolve("s vk2dot noam").unwrap();

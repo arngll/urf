@@ -280,6 +280,12 @@ command "p*ick" returns="command" help="Pick" {
 }
 "#;
 
+    fn ids(v: &[u32]) -> Value {
+        Value::MsgList(crate::types::message::Selection::Ids(
+            v.iter().map(|n| crate::types::message::Id(*n)).collect(),
+        ))
+    }
+
     fn outer() -> Definitions {
         Definitions::parse(OUTER).unwrap()
     }
@@ -407,7 +413,7 @@ command "p*ick" returns="command" help="Pick" {
         let k1abc = station::Id::parse("K1ABC").unwrap();
         let bound = Invocation {
             verb: macros.command("sw").unwrap(),
-            params: vec![Value::MsgList("1-5".into()), Value::Callsign(k1abc.clone())],
+            params: vec![ids(&[1, 2, 3, 4, 5]), Value::Callsign(k1abc.clone())],
             quals: [("DAYS".to_string(), Value::Int(14)), ("MINE".to_string(), Value::Bool(true))]
                 .into_iter()
                 .collect(),
@@ -419,7 +425,7 @@ command "p*ick" returns="command" help="Pick" {
         assert_eq!(
             scope,
             vec![
-                ("RANGE".to_string(), Some(ValueType::MsgList), Some(Value::MsgList("1-5".into()))),
+                ("RANGE".to_string(), Some(ValueType::MsgList), Some(ids(&[1, 2, 3, 4, 5]))),
                 ("WHO".to_string(), Some(ValueType::Callsign), Some(Value::Callsign(k1abc))),
                 ("DAYS".to_string(), Some(ValueType::Int), Some(Value::Int(14))),
                 ("MINE".to_string(), Some(ValueType::Bool), Some(Value::Bool(true))),
@@ -427,12 +433,12 @@ command "p*ick" returns="command" help="Pick" {
         );
         let bare = Invocation {
             verb: macros.command("sweep").unwrap(),
-            params: vec![Value::MsgList("7".into())],
+            params: vec![ids(&[7])],
             quals: BTreeMap::new(),
         };
         let values: Vec<Option<Value>> =
             macros.expansion(&bare).unwrap().scope.into_iter().map(|(_, v)| v).collect();
-        assert_eq!(values, vec![Some(Value::MsgList("7".into())), None, None, None]);
+        assert_eq!(values, vec![Some(ids(&[7])), None, None, None]);
         let list = outer();
         let not_a_macro = Invocation {
             verb: list.command("list").unwrap(),
