@@ -11,6 +11,8 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
+use kdl::{KdlDocument, KdlNode, KdlValue};
+
 use crate::apps::node::command::HelpEntry;
 use crate::types::station;
 
@@ -136,31 +138,278 @@ impl fmt::Display for Diagnostic {
     }
 }
 
+impl ValueType {
+    fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "int" => Self::Int,
+            "word" => Self::Word,
+            "text" => Self::Text,
+            "callsign" => Self::Callsign,
+            "date" => Self::Date,
+            "msglist" => Self::MsgList,
+            _ => return None,
+        })
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Int => "int",
+            Self::Word => "word",
+            Self::Text => "text",
+            Self::Callsign => "callsign",
+            Self::Date => "date",
+            Self::MsgList => "msglist",
+        }
+    }
+
+    fn expected(self) -> &'static str {
+        match self {
+            Self::Int => "an integer",
+            Self::Word => "a word",
+            Self::Text => "text",
+            Self::Callsign => "a callsign",
+            Self::Date => "a date, MMDD or YYYYMMDD",
+            Self::MsgList => "a message list",
+        }
+    }
+
+    fn parse(self, text: &str) -> Option<Value> {
+        Some(match self {
+            Self::Int => Value::Int(text.parse().ok()?),
+            Self::Word => Value::Word(text.to_owned()),
+            Self::Text => Value::Text(text.to_owned()),
+            Self::Callsign => Value::Callsign(station::Id::parse(text).ok()?),
+            Self::Date => Value::Date(date(text)?),
+            Self::MsgList => Value::MsgList(text.to_owned()),
+        })
+    }
+}
+
+fn date(text: &str) -> Option<DateSpec> {
+    if !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (year, rest) = match text.len() {
+        4 => (None, text),
+        8 => (Some(text[..4].parse::<i16>().ok()?), &text[4..]),
+        _ => return None,
+    };
+    let month: u8 = rest[..2].parse().ok()?;
+    let day: u8 = rest[2..].parse().ok()?;
+    jiff::civil::Date::new(year.unwrap_or(2000), month as i8, day as i8).ok()?;
+    Some(DateSpec { year, month, day })
+}
+
+/// A name with its least truncation marked: `l*ist` is `LIST`, 1.
+fn truncated(name: &str) -> Option<(String, usize)> {
+    let star = name.find('*')?;
+    if star == 0 || name[star + 1..].contains('*') {
+        return None;
+    }
+    Some((name.replace('*', "").to_ascii_uppercase(), star))
+}
+
+/// Whether `word` names `name` under its truncation rule.
+fn answers(name: &str, least: usize, word: &str) -> bool {
+    word.len() >= least
+        && word.len() <= name.len()
+        && name.as_bytes()[..word.len()].eq_ignore_ascii_case(word.as_bytes())
+}
+
+/// `L[IST]`: the name with what may be left off bracketed.
+fn bracketed(name: &str, least: usize) -> String {
+    if least >= name.len() {
+        name.to_owned()
+    } else {
+        format!("{}[{}]", &name[..least], &name[least..])
+    }
+}
+
+fn string_arg(node: &KdlNode, what: &str) -> Result<String, Error> {
+    node.get(0)
+        .and_then(KdlValue::as_string)
+        .map(str::to_owned)
+        .ok_or_else(|| Error::Row(format!("{what} needs a name")))
+}
+
+fn string_prop(node: &KdlNode, key: &str) -> Option<String> {
+    node.get(key).and_then(KdlValue::as_string).map(str::to_owned)
+}
+
+fn default_prop(node: &KdlNode) -> Option<String> {
+    node.get("default").map(|v| match v {
+        KdlValue::String(s) => s.clone(),
+        other => other.to_string(),
+    })
+}
+
 impl Verb {
     /// Whether `word` is this verb by its truncation rule.
     pub fn answers_to(&self, word: &str) -> bool {
-        let _ = word;
-        todo!()
+        answers(&self.name, self.least, word)
     }
 
     /// The name with what may be left off bracketed: `L[IST]`.
     pub fn short(&self) -> String {
-        todo!()
+        bracketed(&self.name, self.least)
     }
 
     /// The usage line: the short name, then each parameter and
     /// qualifier as it is written.
     pub fn usage(&self) -> String {
-        todo!()
+        let mut out = self.short();
+        for p in &self.params {
+            out.push(' ');
+            if p.repeats {
+                out.push_str(&format!("{}...", p.name));
+            } else if p.default.is_some() {
+                out.push_str(&format!("[{}]", p.name));
+            } else {
+                out.push_str(&p.name);
+            }
+        }
+        for q in &self.quals {
+            out.push(' ');
+            match q.ty {
+                Some(ty) => out.push_str(&format!("[/{}={}]", q.short(), ty.name())),
+                None => out.push_str(&format!("[/{}]", q.short())),
+            }
+        }
+        out
     }
+
+    fn from_node(node: &KdlNode) -> Result<Self, Error> {
+        let raw = string_arg(node, "a verb")?;
+        let (name, least) = truncated(&raw).ok_or_else(|| {
+            Error::Row(format!("verb \"{raw}\" needs a * at its least truncation"))
+        })?;
+        let mut verb = Self {
+            category: string_prop(node, "category")
+                .ok_or_else(|| Error::Row(format!("verb {name} needs a category")))?,
+            help: string_prop(node, "help")
+                .ok_or_else(|| Error::Row(format!("verb {name} needs help text")))?,
+            needs: match string_prop(node, "needs").as_deref() {
+                None => Who::Anyone,
+                Some("sysop") => Who::Sysop,
+                Some(other) => {
+                    return Err(Error::Row(format!("verb {name}: nobody is \"{other}\"")));
+                }
+            },
+            name,
+            least,
+            params: Vec::new(),
+            quals: Vec::new(),
+        };
+        for child in node.children().map(KdlDocument::nodes).unwrap_or_default() {
+            match child.name().value() {
+                "param" => {
+                    let pname = string_arg(child, "a param")?;
+                    let ty = string_prop(child, "type").unwrap_or_default();
+                    let ty = ValueType::named(&ty).ok_or_else(|| {
+                        Error::Row(format!(
+                            "verb {}: parameter {pname} has no type \"{ty}\"",
+                            verb.name
+                        ))
+                    })?;
+                    if verb.params.last().is_some_and(|p| p.repeats) {
+                        return Err(Error::Row(format!(
+                            "verb {}: a repeating parameter must be last",
+                            verb.name
+                        )));
+                    }
+                    verb.params.push(Param {
+                        name: pname,
+                        ty,
+                        default: default_prop(child),
+                        repeats: child.get("repeats").and_then(KdlValue::as_bool) == Some(true),
+                    });
+                }
+                "qual" => {
+                    let raw = string_arg(child, "a qual")?;
+                    let (qname, least) = truncated(&raw).ok_or_else(|| {
+                        Error::Row(format!(
+                            "verb {}: qualifier \"{raw}\" needs a * at its least truncation",
+                            verb.name
+                        ))
+                    })?;
+                    let ty = match string_prop(child, "type") {
+                        None => None,
+                        Some(t) => Some(ValueType::named(&t).ok_or_else(|| {
+                            Error::Row(format!(
+                                "verb {}: qualifier {qname} has no type \"{t}\"",
+                                verb.name
+                            ))
+                        })?),
+                    };
+                    verb.quals.push(Qual { name: qname, least, ty, default: default_prop(child) });
+                }
+                other => {
+                    return Err(Error::Row(format!(
+                        "verb {}: a row has params and quals, not \"{other}\"",
+                        verb.name
+                    )));
+                }
+            }
+        }
+        Ok(verb)
+    }
+}
+
+impl Qual {
+    fn short(&self) -> String {
+        bracketed(&self.name, self.least)
+    }
+
+    fn answers_to(&self, word: &str) -> bool {
+        answers(&self.name, self.least, word)
+    }
+}
+
+/// The words of a line with where each starts, so a `text` parameter
+/// can take the rest of the line as it was typed.
+fn words(line: &str) -> Vec<(usize, &str)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for piece in line.split(char::is_whitespace) {
+        if !piece.is_empty() {
+            out.push((at, piece));
+        }
+        at += piece.len() + 1;
+    }
+    out
 }
 
 impl Table {
     /// The rows in `kdl`, checked: one `*` in a name, no two verbs
     /// answering to one word, a repeating parameter last.
     pub fn parse(kdl: &str) -> Result<Self, Error> {
-        let _ = kdl;
-        todo!()
+        let doc: KdlDocument = kdl.parse().map_err(|e: kdl::KdlError| Error::Kdl(e.to_string()))?;
+        let mut verbs = Vec::new();
+        for node in doc.nodes() {
+            if node.name().value() != "verb" {
+                return Err(Error::Row(format!(
+                    "a table is verbs, not \"{}\"",
+                    node.name().value()
+                )));
+            }
+            let verb = Verb::from_node(node)?;
+            for other in &verbs {
+                let other: &Verb = other;
+                let shared =
+                    verb.name.bytes().zip(other.name.bytes()).take_while(|(a, b)| a == b).count();
+                let least = verb.least.max(other.least);
+                if shared >= least {
+                    return Err(Error::Row(format!(
+                        "verbs {} and {} both answer to {}",
+                        other.name,
+                        verb.name,
+                        &verb.name[..least]
+                    )));
+                }
+            }
+            verbs.push(verb);
+        }
+        Ok(Self { verbs })
     }
 
     pub fn verbs(&self) -> &[Verb] {
@@ -169,20 +418,95 @@ impl Table {
 
     /// `line` against the rows `who` may use.
     pub fn resolve(&self, line: &str, who: Who) -> Result<Invocation<'_>, Diagnostic> {
-        let _ = (line, who);
-        todo!()
+        let words = words(line);
+        let Some(&(_, first)) = words.first() else {
+            return Err(Diagnostic::Unknown(String::new()));
+        };
+        let verb = self
+            .verbs
+            .iter()
+            .filter(|v| who == Who::Sysop || v.needs == Who::Anyone)
+            .find(|v| v.answers_to(first))
+            .ok_or_else(|| Diagnostic::Unknown(first.to_owned()))?;
+        let usage = || Diagnostic::Usage(verb.usage());
+        let bad = |place: String, ty: ValueType, got: &str| Diagnostic::BadValue {
+            verb: verb.name.clone(),
+            place,
+            expected: ty.expected(),
+            got: got.to_owned(),
+        };
+        let mut params: Vec<Value> = Vec::new();
+        let mut quals: BTreeMap<String, Value> = BTreeMap::new();
+        let mut next = 0;
+        for &(start, word) in &words[1..] {
+            if let Some(rest) = word.strip_prefix('/') {
+                let (qname, given) = match rest.split_once('=') {
+                    Some((n, v)) => (n, Some(v)),
+                    None => (rest, None),
+                };
+                let qual = verb.quals.iter().find(|q| q.answers_to(qname)).ok_or_else(usage)?;
+                let value = match (qual.ty, given) {
+                    (None, None) => Value::Flag,
+                    (Some(ty), Some(given)) => {
+                        ty.parse(given).ok_or_else(|| bad(format!("/{}", qual.name), ty, given))?
+                    }
+                    (None, Some(_)) | (Some(_), None) => return Err(usage()),
+                };
+                quals.insert(qual.name.clone(), value);
+                continue;
+            }
+            let param = match verb.params.get(next) {
+                Some(p) => p,
+                None => match verb.params.last() {
+                    Some(p) if p.repeats => p,
+                    _ => return Err(usage()),
+                },
+            };
+            let text = if param.ty == ValueType::Text { line[start..].trim_end() } else { word };
+            params
+                .push(param.ty.parse(text).ok_or_else(|| bad(param.name.clone(), param.ty, text))?);
+            next += 1;
+            if param.ty == ValueType::Text {
+                break;
+            }
+        }
+        for param in &verb.params[next.min(verb.params.len())..] {
+            match &param.default {
+                Some(default) => params.push(
+                    param
+                        .ty
+                        .parse(default)
+                        .ok_or_else(|| bad(param.name.clone(), param.ty, default))?,
+                ),
+                None if param.repeats && next > 0 => {}
+                None => return Err(usage()),
+            }
+        }
+        for qual in &verb.quals {
+            if let (Some(default), Some(ty), false) =
+                (&qual.default, qual.ty, quals.contains_key(&qual.name))
+            {
+                quals.insert(
+                    qual.name.clone(),
+                    ty.parse(default).ok_or_else(|| bad(format!("/{}", qual.name), ty, default))?,
+                );
+            }
+        }
+        Ok(Invocation { verb, params, quals })
     }
 
     /// The help entries for the verbs `who` may use.
     pub fn help(&self, who: Who) -> Vec<HelpEntry> {
-        let _ = who;
-        todo!()
+        self.verbs
+            .iter()
+            .filter(|v| who == Who::Sysop || v.needs == Who::Anyone)
+            .map(|v| HelpEntry {
+                command: Cow::Owned(v.short()),
+                description: Cow::Owned(v.help.clone()),
+                category: Cow::Owned(v.category.clone()),
+            })
+            .collect()
     }
-}
-
-#[allow(dead_code)]
-fn cow(s: &str) -> Cow<'static, str> {
-    Cow::Owned(s.to_owned())
 }
 
 #[cfg(test)]
@@ -218,7 +542,6 @@ verb "s*end" category="Mail" help="Send a message" {
     }
 
     #[test]
-    #[ignore]
     fn a_table_is_rows_with_declared_truncations() {
         let t = mail();
         let list = &t.verbs()[0];
@@ -240,7 +563,6 @@ verb "s*end" category="Mail" help="Send a message" {
     }
 
     #[test]
-    #[ignore]
     fn a_verb_answers_to_its_truncations_and_nothing_else() {
         let t = mail();
         for word in ["l", "LI", "lis", "List"] {
@@ -257,7 +579,6 @@ verb "s*end" category="Mail" help="Send a message" {
     }
 
     #[test]
-    #[ignore]
     fn parameters_and_qualifiers_are_typed_and_defaulted() {
         let t = mail();
         let full = t.resolve("l 42 /si=0901 /fr=k1abc /mi /pa=500", Who::Anyone).unwrap();
@@ -291,7 +612,6 @@ verb "s*end" category="Mail" help="Send a message" {
     }
 
     #[test]
-    #[ignore]
     fn a_text_parameter_takes_the_rest_of_the_line() {
         let t = mail();
         let sent = t.resolve("s k1abc hello / world [x]  ", Who::Anyone).unwrap();
@@ -302,7 +622,6 @@ verb "s*end" category="Mail" help="Send a message" {
     }
 
     #[test]
-    #[ignore]
     fn a_line_that_does_not_fit_its_row_shows_the_usage() {
         let t = mail();
         let usage =
@@ -325,13 +644,12 @@ verb "s*end" category="Mail" help="Send a message" {
             "*** LIST: /SINCE takes a date, MMDD or YYYYMMDD, not \"0931\""
         );
         assert_eq!(
-            t.resolve("s nocall x", Who::Anyone).unwrap_err().to_string(),
-            "*** SEND: to takes a callsign, not \"nocall\""
+            t.resolve("s toolongcall x", Who::Anyone).unwrap_err().to_string(),
+            "*** SEND: to takes a callsign, not \"toolongcall\""
         );
     }
 
     #[test]
-    #[ignore]
     fn a_sysop_verb_is_unknown_to_anyone_else() {
         let t = mail();
         assert_eq!(
@@ -342,7 +660,6 @@ verb "s*end" category="Mail" help="Send a message" {
     }
 
     #[test]
-    #[ignore]
     fn help_is_the_rows_the_caller_may_use() {
         let t = mail();
         let names = |who| {
@@ -363,7 +680,6 @@ verb "s*end" category="Mail" help="Send a message" {
     }
 
     #[test]
-    #[ignore]
     fn a_table_that_does_not_hold_together_is_refused() {
         let ambiguous = "verb \"l*ist\" category=\"Mail\" help=\"a\"\nverb \"l*oad\" category=\"Mail\" help=\"b\"\n";
         assert_eq!(

@@ -10,6 +10,8 @@
 //! into an ordered dispatch chain where the first parser to handle a
 //! command wins.
 
+use std::borrow::Cow;
+
 use async_trait::async_trait;
 
 use super::lex::Token;
@@ -45,11 +47,11 @@ pub trait CommandParser: Send {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelpEntry {
     /// The command keyword (e.g., `"NODES"`).
-    pub command: &'static str,
+    pub command: Cow<'static, str>,
     /// Short description (e.g., `"NET/ROM routing table"`).
-    pub description: &'static str,
+    pub description: Cow<'static, str>,
     /// Category for grouping (e.g., `"NET/ROM"`).
-    pub category: &'static str,
+    pub category: Cow<'static, str>,
 }
 
 impl HelpEntry {
@@ -59,7 +61,11 @@ impl HelpEntry {
         description: &'static str,
         category: &'static str,
     ) -> Self {
-        Self { command, description, category }
+        Self {
+            command: Cow::Borrowed(command),
+            description: Cow::Borrowed(description),
+            category: Cow::Borrowed(category),
+        }
     }
 }
 
@@ -133,12 +139,12 @@ pub fn format_help(entries: &[HelpEntry]) -> String {
     // Group entries by category.
     let mut categories: BTreeMap<&str, Vec<&HelpEntry>> = BTreeMap::new();
     for entry in entries {
-        categories.entry(entry.category).or_default().push(entry);
+        categories.entry(entry.category.as_ref()).or_default().push(entry);
     }
 
     // Sort entries within each category.
     for entries in categories.values_mut() {
-        entries.sort_by_key(|e| e.command);
+        entries.sort_by(|a, b| a.command.cmp(&b.command));
     }
 
     // Find the widest command name for alignment.
