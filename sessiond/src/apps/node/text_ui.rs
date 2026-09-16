@@ -18,18 +18,14 @@
 //!
 //! This is the same pattern as [`bbs::TextUi`](crate::apps::bbs::TextUi).
 
-use winnow::error::{ErrMode, ParserError};
-use winnow::prelude::*;
-use winnow::token::any;
-
-use crate::types::{port, station};
+use crate::types::station;
 
 use tokio::sync::broadcast;
 
 use crate::core::monitor::MonitorFrame;
 use crate::core::services::forward::ForwardHandle;
 
-use super::lex::{self, Token};
+use super::lex;
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
 
@@ -46,62 +42,6 @@ pub enum Response {
     Disconnect,
     /// Switch to another session mode.
     Transition(Next),
-}
-
-// ── Parse infrastructure ─────────────────────────────────────────────
-
-/// Inline argument-parse error.
-#[derive(Debug, Clone)]
-pub(crate) struct ParseError {
-    message: String,
-}
-
-impl std::fmt::Display for ParseError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-/// Token stream type alias for winnow parsers.
-pub(crate) type Stream<'a> = &'a [Token];
-
-impl<'a> ParserError<Stream<'a>> for ParseError {
-    type Inner = Self;
-
-    fn from_input(_input: &Stream<'a>) -> Self {
-        ParseError { message: "unexpected token".into() }
-    }
-
-    fn into_inner(self) -> Result<Self::Inner, Self> {
-        Ok(self)
-    }
-}
-
-/// Creates a committed (Cut) error with the given message.
-pub(crate) fn usage(msg: impl Into<String>) -> ErrMode<ParseError> {
-    ErrMode::Cut(ParseError { message: msg.into() })
-}
-
-// ── Winnow primitives ───────────────────────────────────────────────
-
-pub(crate) fn digits(input: &mut Stream<'_>) -> ModalResult<String, ParseError> {
-    any.verify_map(|t: Token| match t {
-        Token::Digits(d) => Some(d),
-        _ => None,
-    })
-    .parse_next(input)
-}
-
-/// Consumes a number token and validates it as a [`port::Num`].
-pub(crate) fn port_num(input: &mut Stream<'_>) -> ModalResult<port::Num, ParseError> {
-    let s = digits.parse_next(input)?;
-    s.parse::<port::Num>().map_err(|_| usage(format!("invalid port number: {s}")))
-}
-
-/// Consumes any token that has a string representation and returns it
-/// uppercased.
-pub(crate) fn ident(input: &mut Stream<'_>) -> ModalResult<String, ParseError> {
-    any.verify_map(|t: Token| t.to_ident().map(|s| s.to_ascii_uppercase())).parse_next(input)
 }
 
 // ── Text extraction ──────────────────────────────────────────────────
@@ -374,10 +314,8 @@ mod tests {
         // Build full command stack with subsystem parsers.
         use super::super::command::CommandStack;
         let parsers: Vec<Box<dyn super::super::command::CommandParser>> = vec![
-            Box::new(super::super::port_parser::PortParser::new(
-                shared.connector.clone(),
-                mheard.clone(),
-            )),
+            Box::new(super::super::port_parser::parser(shared.connector.clone(), mheard.clone())),
+            Box::new(super::super::engine_parser::parser(shared.connector.clone())),
             Box::new(super::super::service_parsers::WpParser::new(
                 shared.my_id.clone(),
                 shared.wp.clone(),
@@ -447,7 +385,7 @@ mod tests {
         // Commands should appear under their categories.
         assert!(text.contains("B[YE]"), "should list BYE");
         assert!(text.contains("H[ELP]"), "should list HELP");
-        assert!(text.contains("PORTS"), "should list PORTS");
+        assert!(text.contains("P[ORTS]"), "should list PORTS");
         assert_eq!(responses[1], Response::Prompt);
     }
 
@@ -679,47 +617,6 @@ mod tests {
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
     }
-
-    #[test]
-    fn digits_parses_token() {
-        let tokens = [Token::Digits("0042".into())];
-        assert_eq!(digits(&mut &tokens[..]).unwrap(), "0042");
-        let not_digits = [Token::Via];
-        assert!(matches!(digits(&mut &not_digits[..]), Err(ErrMode::Backtrack(_))));
-    }
-
-    #[test]
-    fn port_num_validates_range() {
-        let tokens = [Token::Digits("1".into())];
-        assert_eq!(port_num(&mut &tokens[..]).unwrap(), port::Num::new(1).unwrap());
-        let tokens = [Token::Digits("01".into())];
-        assert_eq!(port_num(&mut &tokens[..]).unwrap(), port::Num::new(1).unwrap());
-
-        for (text, message) in [
-            ("0", "invalid port number: 0"),
-            ("65536", "invalid port number: 65536"),
-            ("99999999999", "invalid port number: 99999999999"),
-        ] {
-            let bad = [Token::Digits(text.into())];
-            let ErrMode::Cut(e) = port_num(&mut &bad[..]).unwrap_err() else {
-                panic!("expected a Cut for {text}");
-            };
-            assert_eq!(e.to_string(), message);
-        }
-    }
-
-    #[test]
-    fn ident_uppercases() {
-        let tokens = lex::lex("n0call");
-        assert_eq!(ident(&mut &tokens[..]).unwrap(), "N0CALL");
-    }
-
-    #[test]
-    fn ident_converts_keyword() {
-        let tokens = [Token::Via];
-        assert_eq!(ident(&mut &tokens[..]).unwrap(), "VIA");
-    }
-
     #[test]
     fn freeform_text_extracts_after_command() {
         assert_eq!(freeform_text("WP N0CALL"), "N0CALL");

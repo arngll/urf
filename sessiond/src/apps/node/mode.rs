@@ -70,8 +70,8 @@ pub(crate) fn factory<I: Io>(
         let mut parsers: Vec<Box<dyn CommandParser>> = vec![
             // Port/heard-stations — PORTS renders the engine's port
             // set (empty while unattached); MHEARD reads the store.
-            Box::new(port_parser::PortParser::new(engine.connector.clone(), mheard.clone())),
-            Box::new(engine_parser::EngineParser::new(engine.connector.clone())),
+            Box::new(port_parser::parser(engine.connector.clone(), mheard.clone())),
+            Box::new(engine_parser::parser(engine.connector.clone())),
             // WP — always present (WP store is always available).
             Box::new(service_parsers::WpParser::new(station.my_id.clone(), wp.clone())),
             // CMS/FLMSG stubs — always present.

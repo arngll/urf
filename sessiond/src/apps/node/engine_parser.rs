@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 The ubpq-rs authors
 
-//! The commands that read the protocol engine: NODES, ROUTES and
-//! LINKS.
+//! The commands that read the protocol engine, defined in
+//! `definitions/engine.kdl`: NODES, ROUTES and LINKS.
 //!
-//! Design: [session-interface](/docs/design/session-interface.md)
+//! Design: [session-interface](/docs/design/session-interface.md),
+//! [command-definitions](/docs/design/command-definitions.md)
 //!
 //! The routing tables and the live circuits are the engine's.  usrv
 //! reads them for the node's display commands and writes nothing
@@ -12,37 +13,16 @@
 
 use std::sync::Arc;
 
-use async_trait::async_trait;
-use winnow::combinator::opt;
-use winnow::prelude::*;
-
+use super::definitions_parser::DefinitionsParser;
+use crate::apps::command::definitions::{Definitions, Diagnostic, Value};
+use crate::apps::command::eval::{Evaluated, Operation};
 use crate::apps::commands;
 use crate::apps::format::ResponseFormat;
-use crate::apps::session::State;
-use crate::core::transport::{Connector, ReadError, Status};
+use crate::core::transport::{Connector, ReadError};
 use crate::types::netrom::routing;
 
-use super::command::{CommandParser, HelpEntry};
-use super::lex::Token;
-use super::text_ui::{Response, ident};
-
-pub(crate) struct EngineParser {
-    connector: Arc<dyn Connector>,
-}
-
-impl EngineParser {
-    pub(crate) fn new(connector: Arc<dyn Connector>) -> Self {
-        Self { connector }
-    }
-
-    async fn tables(&self, what: &str) -> Result<routing::Tables, String> {
-        self.connector.routes().await.map_err(|e| absent(what, &e))
-    }
-
-    async fn status(&self) -> Result<Status, String> {
-        self.connector.status().await.map_err(|e| absent("links", &e))
-    }
-}
+/// The commands that read the protocol engine, as definitions.
+pub(crate) const DEFINITIONS: &str = include_str!("definitions/engine.kdl");
 
 fn absent(what: &str, why: &ReadError) -> String {
     match why {
@@ -51,77 +31,69 @@ fn absent(what: &str, why: &ReadError) -> String {
     }
 }
 
-fn said(text: String) -> Option<Vec<Response>> {
-    Some(vec![Response::Output(text), Response::Prompt])
+fn text(text: String) -> Result<Evaluated, Diagnostic> {
+    Ok(Evaluated::value(Value::Text(text)))
 }
 
-#[async_trait]
-impl CommandParser for EngineParser {
-    async fn dispatch(
-        &mut self,
-        tokens: &[Token],
-        _line: &str,
-        _state: &mut State,
-    ) -> Option<Vec<Response>> {
-        let input = &mut &tokens[1..];
-        match &tokens[0] {
-            Token::Nodes => {
-                let node = opt(ident).parse_next(input).ok().flatten();
-                if !input.is_empty() {
-                    return said("Usage: NODES [node]\n".to_owned());
-                }
-                let tables = match self.tables("nodes").await {
-                    Ok(tables) => tables,
-                    Err(text) => return said(text),
-                };
-                said(match node {
+async fn tables(connector: &dyn Connector, what: &str) -> Result<routing::Tables, String> {
+    connector.routes().await.map_err(|e| absent(what, &e))
+}
+
+/// The definitions parser for NODES, LINKS and ROUTES.
+pub(crate) fn parser(connector: Arc<dyn Connector>) -> DefinitionsParser {
+    let engine = connector.clone();
+    let nodes = Operation::query(move |values| {
+        let engine = engine.clone();
+        async move {
+            let node = values.params.first().map(ToString::to_string);
+            text(match tables(&*engine, "nodes").await {
+                Err(why) => why,
+                Ok(tables) => match node {
                     None => commands::cmd_nodes(&tables).format(),
                     Some(name) => commands::cmd_node(&tables, &name)
                         .map_or_else(|| "Not found\n".to_owned(), |routes| routes.format()),
-                })
-            }
-            Token::Links => {
-                if !input.is_empty() {
-                    return said("Usage: LINKS\n".to_owned());
-                }
-                match self.status().await {
-                    Ok(status) => {
-                        said(commands::cmd_links(&status, jiff::Timestamp::now()).format())
-                    }
-                    Err(text) => said(text),
-                }
-            }
-            Token::Routes => {
-                if !input.is_empty() {
-                    return said(
-                        "The routing tables are the protocol engine's; ROUTES only reads them\n"
-                            .to_owned(),
-                    );
-                }
-                match self.tables("routes").await {
-                    Ok(tables) => said(commands::cmd_routes(&tables).format()),
-                    Err(text) => said(text),
-                }
-            }
-            _ => None,
+                },
+            })
         }
-    }
-
-    fn help_entries(&self) -> Vec<HelpEntry> {
-        vec![
-            HelpEntry::new("LINKS", "Live links and circuits", "NET/ROM"),
-            HelpEntry::new("NODES", "NET/ROM nodes", "NET/ROM"),
-            HelpEntry::new("ROUTES", "NET/ROM neighbours", "NET/ROM"),
-        ]
-    }
+    });
+    let engine = connector.clone();
+    let links = Operation::query(move |_| {
+        let engine = engine.clone();
+        async move {
+            text(match engine.status().await {
+                Ok(status) => commands::cmd_links(&status, jiff::Timestamp::now()).format(),
+                Err(why) => absent("links", &why),
+            })
+        }
+    });
+    let engine = connector;
+    let routes = Operation::query(move |_| {
+        let engine = engine.clone();
+        async move {
+            text(match tables(&*engine, "routes").await {
+                Ok(tables) => commands::cmd_routes(&tables).format(),
+                Err(why) => why,
+            })
+        }
+    });
+    DefinitionsParser::new(
+        Definitions::parse(DEFINITIONS).expect("the engine definitions are checked by their test"),
+    )
+    .on("NODES", nodes)
+    .on("LINKS", links)
+    .on("ROUTES", routes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::transport::{ConnectError, Endpoint, Established, Unattached};
+    use crate::apps::node::command::CommandStack;
+    use crate::apps::node::text_ui::Response;
+    use crate::apps::session::State;
+    use crate::core::transport::{ConnectError, Endpoint, Established, Status, Unattached};
     use crate::types::netrom::Alias;
     use crate::types::{port, station};
+    use async_trait::async_trait;
     use bytes::Bytes;
 
     fn id(s: &str) -> station::Id {
@@ -141,7 +113,7 @@ mod tests {
     }
 
     /// An engine that knows these tables and has these circuits up.
-    pub(super) struct Knowing(pub(super) routing::Tables, pub(super) Status);
+    struct Knowing(routing::Tables, Status);
 
     #[async_trait]
     impl Connector for Knowing {
@@ -200,7 +172,7 @@ mod tests {
 
     /// Two neighbours; MELB reachable through both, LEMBBS and a
     /// bare callsign through one.
-    pub(super) fn tables() -> routing::Tables {
+    fn tables() -> routing::Tables {
         routing::Tables {
             destinations: vec![
                 dest("VK3XYZ", Some("MELB"), "VK2DOT-2", 192, 1),
@@ -225,19 +197,7 @@ mod tests {
         }
     }
 
-    async fn ask(connector: Arc<dyn Connector>, line: &str) -> String {
-        let mut parser = EngineParser::new(connector);
-        let tokens = super::super::lex::lex(line);
-        let responses = parser.dispatch(&tokens, line, &mut test_state()).await.expect("handled");
-        assert_eq!(responses.len(), 2);
-        assert_eq!(responses[1], Response::Prompt);
-        match &responses[0] {
-            Response::Output(text) => text.clone(),
-            other => panic!("expected output, got {other:?}"),
-        }
-    }
-
-    pub(super) fn circuits_up() -> Status {
+    fn circuits_up() -> Status {
         use crate::core::transport::{Address, CircuitId, CircuitStatus, Protocol};
         let opened = jiff::Timestamp::from_second(1_800_000_000).unwrap();
         Status {
@@ -267,143 +227,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn links_lists_the_engines_circuits_in_order_with_their_age() {
-        let opened = jiff::Timestamp::from_second(1_800_000_000).unwrap();
-        let now = opened + jiff::SignedDuration::from_secs(5 * 60 + 12);
-        assert_eq!(
-            commands::cmd_links(&circuits_up(), now).format(),
-            "Links:\n\
-             7 VK2DOT-2 N7LEM AX.25 P=1 Uplink 00:05:12\n\
-             9 VK3XYZ N7LEM NET/ROM U=VK3XYZ-5 Downlink 00:04:42\n"
-        );
-        assert_eq!(commands::cmd_links(&Status::default(), now).format(), "Links:\n  (none)\n");
-    }
-
-    #[tokio::test]
-    async fn links_reads_the_engines_status() {
-        let text = ask(Arc::new(Knowing(routing::Tables::default(), circuits_up())), "LINKS").await;
-        assert!(text.starts_with("Links:\n7 VK2DOT-2 N7LEM AX.25 P=1 Uplink "), "{text}");
-        assert_eq!(
-            ask(Arc::new(Unattached), "LINKS").await,
-            "No links \u{2014} protocol engine not attached\n"
-        );
-    }
-
-    #[tokio::test]
-    async fn nodes_lists_every_node_the_engine_knows_once_in_columns() {
-        assert_eq!(
-            ask(Arc::new(Knowing(tables(), Status::default())), "NODES").await,
-            "Nodes:\nLEMBBS:N7LEM-1  MELB:VK3XYZ     VK4QQQ\n"
-        );
-    }
-
-    #[tokio::test]
-    async fn nodes_names_the_routes_to_one_node_best_first() {
-        let expected = "Routes to MELB:VK3XYZ\n> 192 6 1 VK2DOT-2\n  100 6 2 VK2ABC\n";
-        assert_eq!(
-            ask(Arc::new(Knowing(tables(), Status::default())), "NODES MELB").await,
-            expected
-        );
-        assert_eq!(
-            ask(Arc::new(Knowing(tables(), Status::default())), "NODES vk3xyz").await,
-            expected
-        );
-        assert_eq!(
-            ask(Arc::new(Knowing(tables(), Status::default())), "NODES VK9NON").await,
-            "Not found\n"
-        );
-    }
-
-    #[tokio::test]
-    async fn nodes_says_how_far_and_how_slow_an_inp3_route_is() {
-        let mut tables = tables();
-        tables.destinations.push(routing::Destination {
-            word: routing::Word::Inp3 { hops: 2, rtt: std::time::Duration::from_millis(1230) },
-            ..dest("VK3XYZ", Some("MELB"), "VK2DOT-2", 250, 1)
-        });
-        assert_eq!(
-            ask(Arc::new(Knowing(tables, Status::default())), "NODES MELB").await,
-            "Routes to MELB:VK3XYZ\n> 250 - 1 VK2DOT-2 INP3 hops 2 rtt 1230 ms\n  192 6 1 VK2DOT-2\n  100 6 2 VK2ABC\n"
-        );
-    }
-
-    #[tokio::test]
-    async fn routes_lists_the_neighbours_with_how_many_nodes_each_reaches() {
-        assert_eq!(
-            ask(Arc::new(Knowing(tables(), Status::default())), "ROUTES").await,
-            "Routes:\n1 VK2DOT-2 192 3!\n2 VK2ABC 100 1\n"
-        );
-    }
-
-    #[tokio::test]
-    async fn an_engine_that_knows_nothing_says_so() {
-        let empty = Arc::new(Knowing(routing::Tables::default(), Status::default()));
-        assert_eq!(ask(empty.clone(), "NODES").await, "Nodes:\n  (none)\n");
-        assert_eq!(ask(empty, "ROUTES").await, "Routes:\n  (none)\n");
-    }
-
-    #[tokio::test]
-    async fn without_an_engine_the_tables_are_absent_not_empty() {
-        assert_eq!(
-            ask(Arc::new(Unattached), "NODES").await,
-            "No nodes \u{2014} protocol engine not attached\n"
-        );
-        assert_eq!(
-            ask(Arc::new(Unattached), "ROUTES").await,
-            "No routes \u{2014} protocol engine not attached\n"
-        );
-    }
-
-    #[tokio::test]
-    async fn the_tables_are_read_only_here() {
-        assert_eq!(
-            ask(Arc::new(Knowing(tables(), Status::default())), "ROUTES VK2DOT-2 1 100").await,
-            "The routing tables are the protocol engine's; ROUTES only reads them\n"
-        );
-    }
-
-    #[tokio::test]
-    async fn other_commands_pass_through() {
-        let mut parser = EngineParser::new(Arc::new(Unattached));
-        let tokens = vec![Token::Ident("XYZZY".into())];
-        assert!(parser.dispatch(&tokens, "XYZZY", &mut test_state()).await.is_none());
-    }
-}
-
-/// The commands that read the protocol engine, as definitions.
-#[allow(dead_code)]
-pub(crate) const DEFINITIONS: &str = include_str!("definitions/engine.kdl");
-
-/// The definitions parser for NODES, LINKS and ROUTES.
-#[allow(dead_code)]
-pub(crate) fn parser(
-    connector: Arc<dyn Connector>,
-) -> super::definitions_parser::DefinitionsParser {
-    let _ = connector;
-    super::definitions_parser::DefinitionsParser::new(
-        crate::apps::command::definitions::Definitions::parse(DEFINITIONS)
-            .expect("the engine definitions are checked by their test"),
-    )
-}
-
-#[cfg(test)]
-mod defined {
-    use super::tests::{Knowing, circuits_up, tables};
-    use super::*;
-    use crate::apps::command::definitions::Definitions;
-    use crate::apps::node::command::CommandStack;
-    use crate::core::transport::Unattached;
-    use crate::types::station;
-
-    fn test_state() -> State {
-        State::new(
-            station::Id::parse("N7LEM").unwrap(),
-            false,
-            station::Id::parse("N7LEM").unwrap(),
-        )
-    }
-
     async fn ask(connector: Arc<dyn Connector>, line: &str) -> Vec<Response> {
         let mut stack = CommandStack::new(vec![Box::new(parser(connector))]);
         stack.dispatch(&[], line, &mut test_state()).await
@@ -425,8 +248,20 @@ mod defined {
         assert!(defs.help().iter().all(|e| e.category == "NET/ROM"));
     }
 
+    #[test]
+    fn links_lists_the_engines_circuits_in_order_with_their_age() {
+        let opened = jiff::Timestamp::from_second(1_800_000_000).unwrap();
+        let now = opened + jiff::SignedDuration::from_secs(5 * 60 + 12);
+        assert_eq!(
+            commands::cmd_links(&circuits_up(), now).format(),
+            "Links:\n\
+             7 VK2DOT-2 N7LEM AX.25 P=1 Uplink 00:05:12\n\
+             9 VK3XYZ N7LEM NET/ROM U=VK3XYZ-5 Downlink 00:04:42\n"
+        );
+        assert_eq!(commands::cmd_links(&Status::default(), now).format(), "Links:\n  (none)\n");
+    }
+
     #[tokio::test]
-    #[ignore = "usrv-6dh.5.3"]
     async fn the_engine_is_read_for_nodes_routes_and_links() {
         let knowing: Arc<dyn Connector> = Arc::new(Knowing(tables(), circuits_up()));
         assert_eq!(
@@ -451,7 +286,29 @@ mod defined {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6dh.5.3"]
+    async fn nodes_says_how_far_and_how_slow_an_inp3_route_is() {
+        let mut tables = tables();
+        tables.destinations.push(routing::Destination {
+            word: routing::Word::Inp3 { hops: 2, rtt: std::time::Duration::from_millis(1230) },
+            ..dest("VK3XYZ", Some("MELB"), "VK2DOT-2", 250, 1)
+        });
+        assert_eq!(
+            ask(Arc::new(Knowing(tables, Status::default())), "NODES MELB").await,
+            said(
+                "Routes to MELB:VK3XYZ\n> 250 - 1 VK2DOT-2 INP3 hops 2 rtt 1230 ms\n  192 6 1 VK2DOT-2\n  100 6 2 VK2ABC\n"
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn an_engine_that_knows_nothing_says_so() {
+        let empty: Arc<dyn Connector> =
+            Arc::new(Knowing(routing::Tables::default(), Status::default()));
+        assert_eq!(ask(empty.clone(), "NODES").await, said("Nodes:\n  (none)\n"));
+        assert_eq!(ask(empty, "ROUTES").await, said("Routes:\n  (none)\n"));
+    }
+
+    #[tokio::test]
     async fn without_an_engine_the_tables_are_absent() {
         let unattached: Arc<dyn Connector> = Arc::new(Unattached);
         assert_eq!(

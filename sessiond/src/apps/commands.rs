@@ -392,7 +392,7 @@ pub fn cmd_nodes(tables: &crate::types::netrom::routing::Tables) -> NodesData {
 
 pub fn cmd_node(tables: &crate::types::netrom::routing::Tables, name: &str) -> Option<NodeRoutes> {
     let named = |dest: &crate::types::netrom::routing::Destination| {
-        dest.station.to_string() == name
+        dest.station.to_string().eq_ignore_ascii_case(name)
             || dest.alias.as_ref().is_some_and(|alias| alias.as_str().eq_ignore_ascii_case(name))
     };
     let mut routes: Vec<_> = tables.destinations.iter().filter(|d| named(d)).cloned().collect();
