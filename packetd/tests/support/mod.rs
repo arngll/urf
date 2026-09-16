@@ -18,7 +18,7 @@ use tokio_stream::StreamExt;
 use usession::sessions_client::SessionsClient;
 
 #[path = "../../src/dial.rs"]
-mod dial;
+pub mod dial;
 
 /// A spawned child that is killed on drop, so a failing assertion
 /// never leaks a live process.
