@@ -1536,6 +1536,22 @@ services {
     }
 
     #[test]
+    #[ignore]
+    fn the_mqtt_broker_is_an_address_tcp() {
+        assert_eq!(
+            report("services { mqtt { address tcp \"mqtt.example.net\" 1883; user \"u\" } }"),
+            None
+        );
+        let err = report("services { mqtt { host \"x\"; port 1883 } }").expect("host and port");
+        assert!(err.contains("unknown key \"host\" in services > mqtt"), "{err}");
+        let err = report("services { mqtt { address unix \"/x\" } }").expect("not a peer");
+        assert_eq!(
+            err.lines().last().unwrap().trim(),
+            "line 1: unknown address kind \"unix\" in services > mqtt; a mqtt address is tcp"
+        );
+    }
+
+    #[test]
     fn a_misplaced_service_says_where_services_go() {
         let err = report("mail { telnet { port 8010 } }").expect("service inside mail");
         assert!(err.contains("services belong under `services`"), "got: {err}");

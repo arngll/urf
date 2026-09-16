@@ -1431,6 +1431,41 @@ station {
     }
 
     #[test]
+    #[ignore]
+    fn the_mqtt_broker_is_an_address() {
+        let cfg = accept(
+            r#"
+station {
+    callsign "N7LEM"
+}
+services {
+    mqtt {
+        address tcp "mqtt.example.net" 1883
+        user "node"
+    }
+}
+"#,
+        );
+        assert_eq!(
+            cfg.mqtt(),
+            Some(&config::MqttConfig {
+                host: "mqtt.example.net".into(),
+                port: 1883,
+                user: "node".into(),
+                password: String::new(),
+            })
+        );
+        assert_eq!(
+            value_error("services { mqtt { user \"node\" } }"),
+            "missing services.mqtt.address"
+        );
+        assert_eq!(
+            value_error("services { mqtt { address tcp \"mqtt.example.net\" 70000 } }"),
+            "address tcp = \"70000\": expected an integer from 0 to 65535"
+        );
+    }
+
+    #[test]
     fn the_mqtt_bridge_is_a_service_that_names_its_broker() {
         let cfg = accept(
             r#"
