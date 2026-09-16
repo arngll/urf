@@ -70,6 +70,8 @@ enum State {
     Command,
     /// Prompted for subject line after S/SB/SP command.
     GettingSubject { msg_type: message::Type, to: String, at: String },
+    /// Between `def name` and its `end`.
+    Defining(Box<crate::apps::command::macros::Definition>),
     /// Collecting body lines until /EX or Ctrl-Z.
     GettingBody {
         msg_type: message::Type,
@@ -89,6 +91,7 @@ pub struct TextUi {
     bbs: Arc<Mutex<Bbs>>,
     own: Definitions,
     stack: CommandStack,
+    macros: Arc<Mutex<crate::apps::command::macros::Macros>>,
     state: State,
 }
 
@@ -99,10 +102,14 @@ impl TextUi {
             Definitions::parse(BBS).expect("the BBS definitions are checked by their test");
         let parser = DefinitionsParser::<BbsCommands>::new(definitions, bbs.clone())
             .expect("the BBS definitions are held to BbsCommands by their test");
-        let stack = CommandStack::new(vec![Box::new(parser)]);
+        let macros = Arc::new(Mutex::new(crate::apps::command::macros::Macros::default()));
+        let mut stack = CommandStack::new(vec![Box::new(parser)]);
+        stack.push_front(Box::new(crate::apps::node::macro_parser::MacroParser::new(
+            macros.clone(),
+        )));
         let own =
             Definitions::parse(OWN).expect("the BBS's own definitions are checked by their test");
-        Self { bbs, own, stack, state: State::Command }
+        Self { bbs, own, stack, macros, state: State::Command }
     }
 
     fn bbs(&self) -> MutexGuard<'_, Bbs> {
@@ -147,6 +154,7 @@ impl TextUi {
             State::Command => self.process_command(line, session).await,
             State::GettingSubject { .. } => self.process_subject(line),
             State::GettingBody { .. } => self.process_body_line(line).await,
+            State::Defining(_) => self.process_definition_line(line),
         }
     }
 
@@ -158,6 +166,23 @@ impl TextUi {
         let line = line.trim();
         if line.is_empty() {
             return vec![Response::Prompt];
+        }
+        let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        if word.eq_ignore_ascii_case("def") {
+            return match crate::apps::command::macros::Definition::start(rest) {
+                Ok(definition) => {
+                    let name = definition.name().to_owned();
+                    self.state = State::Defining(Box::new(definition));
+                    vec![Response::Output(format!("Defining {name}; end ends it\n"))]
+                }
+                Err(e) => vec![Response::Output(format!("*** {e}\n")), Response::Prompt],
+            };
+        }
+        if word.eq_ignore_ascii_case("end") {
+            return vec![
+                Response::Output("*** end outside a definition\n".into()),
+                Response::Prompt,
+            ];
         }
         if line.eq_ignore_ascii_case("/b") || line.eq_ignore_ascii_case("/bye") {
             return vec![Response::Transition(Next::Node)];
@@ -181,6 +206,32 @@ impl TextUi {
                 responses
             }
             Err(shown) => vec![Response::Output(format!("{shown}\n")), Response::Prompt],
+        }
+    }
+
+    /// A line between `def` and `end`: read now against the stack.
+    fn process_definition_line(&mut self, line: &str) -> Vec<Response> {
+        use crate::apps::command::macros::Step;
+        let State::Defining(mut definition) = std::mem::replace(&mut self.state, State::Command)
+        else {
+            unreachable!("only called while defining")
+        };
+        match definition.line(line, &self.stack) {
+            Ok(Step::More) => {
+                self.state = State::Defining(definition);
+                vec![]
+            }
+            Ok(Step::Done(defined)) => {
+                let name = defined.verb.name.clone();
+                match self.macros.lock().unwrap_or_else(|e| e.into_inner()).define(*defined) {
+                    Ok(()) => vec![Response::Output(format!("{name} defined\n")), Response::Prompt],
+                    Err(e) => vec![Response::Output(format!("*** {e}\n")), Response::Prompt],
+                }
+            }
+            Err(e) => {
+                self.state = State::Defining(definition);
+                vec![Response::Output(format!("{e}\n"))]
+            }
         }
     }
 
@@ -718,6 +769,31 @@ mod tests {
 
         assert_eq!(say(&mut ui, "R 1").await, said("Not authorized to read this message.\n"));
         assert_eq!(say(&mut ui, "R 2").await, said("Message not found.\n"));
+    }
+
+    #[tokio::test]
+    async fn a_macro_composes_the_bbs_commands() {
+        let mut ui = make_text_ui();
+        compose(&mut ui, "N7LEM", "One", "body").await;
+        compose(&mut ui, "N7LEM", "Two", "body").await;
+        assert_eq!(
+            say(&mut ui, "def sw*eep /d*ays:int=30").await,
+            vec![Response::Output("Defining SWEEP; end ends it\n".into())]
+        );
+        assert_eq!(say(&mut ui, "l [and [mine] [not [older [days]]]]").await, vec![]);
+        assert_eq!(say(&mut ui, "k [mine]").await, vec![]);
+        assert_eq!(say(&mut ui, "end").await, said("SWEEP defined\n"));
+        let swept = say(&mut ui, "sweep /days=7").await;
+        let [Response::Output(listing), Response::Output(killed), Response::Prompt] = &swept[..]
+        else {
+            panic!("{swept:?}")
+        };
+        assert!(listing.contains("One") && listing.contains("Two"), "{listing}");
+        assert_eq!(killed, "Message 1 killed.\nMessage 2 killed.\n");
+        assert_eq!(say(&mut ui, "end").await, said("*** end outside a definition\n"));
+        let help = say(&mut ui, "h").await;
+        let [Response::Output(text), Response::Prompt] = &help[..] else { panic!("{help:?}") };
+        assert!(text.contains("Macros:\n") && text.contains("  SW[EEP]"), "{text}");
     }
 
     #[tokio::test]
