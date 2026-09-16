@@ -2306,6 +2306,26 @@ port \"vhf-il2p\" {{
     // --- Full config ---
 
     #[test]
+    #[ignore]
+    fn the_rose_channel_limit_is_one_to_the_lci_fields_top() {
+        let with = |limit: &str| {
+            format!(
+                "{MINIMAL_CONFIG}rose {{\n    address \"2080931214\"\n    max-calls {limit}\n}}\n"
+            )
+        };
+        assert_eq!(
+            Config::parse(&with("0")).unwrap_err().to_string(),
+            "value 0 for 'max-calls' in node 'rose' out of range (1..=4095)"
+        );
+        assert_eq!(
+            Config::parse(&with("4096")).unwrap_err().to_string(),
+            "value 4096 for 'max-calls' in node 'rose' out of range (1..=4095)"
+        );
+        assert!(Config::parse(&with("50")).is_ok());
+        assert!(Config::parse(&with("4095")).is_ok());
+    }
+
+    #[test]
     fn parse_full_config() {
         let cfg = Config::parse(FULL_CONFIG).unwrap();
 
