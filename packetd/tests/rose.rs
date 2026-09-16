@@ -788,3 +788,58 @@ fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
     );
     drop(held);
 }
+
+/// B holds fifty calls to C and lets every one go at once: fifty
+/// CLEAR REQUESTs for one link, more than the link takes at a time.
+/// None may be dropped, or C keeps a call up until its idle timer;
+/// what waits for the link waits, and C sees every call end.
+#[test]
+#[ignore]
+fn every_clear_reaches_the_neighbour_when_many_calls_let_go_at_once() {
+    let three = Three::start(
+        "    route \"2080000003\" via=\"VK2DOT\" port=1",
+        "    route \"2080000001\" via=\"N7LEM\" port=1\n    route \"2080000003\" via=\"VK3XX\" port=1",
+        "    route \"2080000001\" via=\"VK2DOT\" port=1",
+    );
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _listener = runtime.block_on(listening_backlog(
+        &three.c_sessions,
+        usession::listen_request::Listen::Rose(usession::RoseListen { address: None }),
+        Some(64),
+    ));
+    let held: Vec<_> = runtime.block_on(async {
+        let mut held = Vec::new();
+        for n in 0..50 {
+            held.push(
+                place_rose_call(
+                    &three.b_sessions,
+                    "2080000003",
+                    &format!("VK2DOT-{}", n % 15 + 1),
+                    "VK3XX-9",
+                )
+                .await,
+            );
+        }
+        held
+    });
+    drop(held);
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let closed = three.log("c").matches("ROSE: call closed").count();
+        if closed == 50 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "C saw only {closed} of 50 calls end:\n{}",
+            three.logs()
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(
+        !three.log("b").contains("link queue full"),
+        "B dropped what waited for its link to C:\n{}",
+        three.logs()
+    );
+}
