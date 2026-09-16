@@ -2385,6 +2385,78 @@ mod tests {
         assert!(t.rifs_for(b, Telling::Everything, 30).len() >= 2);
     }
 
+    /// A node learned without its alias, then heard with one: what
+    /// it is called is news, told again as a new node, so a name
+    /// that arrives after the route reaches the next hop without
+    /// waiting for the periodic refresh.
+    #[test]
+    #[ignore]
+    fn an_alias_that_arrives_after_the_route_is_told_again() {
+        let mut t = table();
+        let a = via("N0X", 1);
+        let b = via("N1X", 1);
+        t.interlink(a, peer(10), PORT);
+        t.interlink(b, peer(10), PORT);
+        t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+        let first = t.rifs_for(b, Telling::New, 236);
+        assert_eq!(told(&first), vec![(id("W1AW"), 2, 110)]);
+        assert_eq!(first[0].rips[0].alias(), None);
+        t.heard_rif(
+            a,
+            &rif(vec![Rip {
+                options: vec![RipOption::Alias(alias("HIRAM"))],
+                ..rip("W1AW", 1, 100)
+            }]),
+        );
+        let again = t.rifs_for(b, Telling::New, 236);
+        assert_eq!(told(&again), vec![(id("W1AW"), 2, 110)]);
+        assert_eq!(again[0].rips[0].alias(), Some(alias("HIRAM")));
+    }
+
+    /// The node's own alias, set after a neighbour was told
+    /// everything, is news too: the next new-node RIF names this node
+    /// with it.
+    #[test]
+    #[ignore]
+    fn the_nodes_own_alias_set_later_is_told_as_new() {
+        let mut t = table();
+        let b = via("N1X", 1);
+        t.interlink(b, peer(10), PORT);
+        let _ = t.rifs_for(b, Telling::Everything, 236);
+        assert!(t.rifs_for(b, Telling::New, 236).is_empty(), "nothing new");
+        t.advertise(t.params().node, alias("NEWNAM"), Quality::new(200).unwrap());
+        let news = t.rifs_for(b, Telling::New, 236);
+        assert_eq!(news[0].rips[0].node, t.params().node);
+        assert_eq!(news[0].rips[0].alias(), Some(alias("NEWNAM")));
+    }
+
+    /// A new node is news to every other neighbour, not only the
+    /// first one told.
+    #[test]
+    #[ignore]
+    fn a_new_node_is_told_to_every_other_neighbour() {
+        let mut t = table();
+        let a = via("N0X", 1);
+        let b = via("N1X", 1);
+        let c = via("N2X", 1);
+        t.interlink(a, peer(10), PORT);
+        t.interlink(b, peer(10), PORT);
+        t.interlink(c, peer(10), PORT);
+        t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
+        assert_eq!(
+            told(&t.rifs_for(b, Telling::New, 236)),
+            vec![(id("W1AW"), 2, 110)]
+        );
+        assert_eq!(
+            told(&t.rifs_for(c, Telling::New, 236)),
+            vec![(id("W1AW"), 2, 110)]
+        );
+        assert!(
+            t.rifs_for(a, Telling::New, 236).is_empty(),
+            "nothing goes back the way it came"
+        );
+    }
+
     #[test]
     fn new_nodes_are_told_once_and_changes_past_the_thresholds() {
         let mut t = table();
