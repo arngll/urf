@@ -1,5 +1,21 @@
+binds "BbsCommands"
 command "b*ye" category="BBS" help="Disconnect" exits=#true
-command "q*uit" category="BBS" help="Disconnect" exits=#true
+command "q*uit" category="BBS" help="Disconnect" bind="bye" exits=#true
+command "s*end" category="Mail" bind="send" {
+    help "Send a message: personal to a station, a bulletin to a category, or traffic"
+    args {
+        param "to" type="word" help="The station, or the bulletin category"
+        param "route" type="text" min=0 help="@ bbs"
+        exclusive {
+            qual "pe*rsonal" type="bool" default=#true
+            qual "bu*lletin" type="bool" default=#false
+            qual "tr*affic" type="bool" default=#false
+        }
+    }
+}
+abbrev "SP" "send /personal"
+abbrev "SB" "send /bulletin"
+abbrev "ST" "send /traffic"
 command "r*ead" category="Mail" help="Read a message" returns="text" {
     args {
         param "n" type="int" range="1..4294967295" help="The message number"
@@ -19,12 +35,12 @@ command "l*ist" category="Mail" help="List the last messages" returns="text" {
         }
     }
 }
-command "lb*" category="Mail" help="List bulletins" returns="text" {
+command "lb*" category="Mail" help="List bulletins" bind="list-bulletins" returns="text" {
     args {
         param "category" type="word" min=0 help="Only this category"
     }
 }
-command "lt*" category="Mail" help="List messages to a station" returns="text" {
+command "lt*" category="Mail" help="List messages to a station" bind="list-to" returns="text" {
     args {
         param "call" type="callsign"
     }
@@ -57,9 +73,9 @@ command "pa*ssword" category="Profile" help="Set your password" returns="text" {
     }
 }
 command "pr*ofile" category="Profile" help="View your profile" returns="text"
-command "dd*" category="Files" help="DIDADIT download" returns="text" {
+command "dd*" category="Files" help="DIDADIT download" bind="download" returns="text" {
     args {
         param "file" type="word"
     }
 }
-command "ddu*" category="Files" help="DIDADIT upload" returns="text"
+command "ddu*" category="Files" help="DIDADIT upload" bind="upload" returns="text"

@@ -39,7 +39,7 @@ pub struct Definition {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
     More,
-    Done(Macro),
+    Done(Box<Macro>),
 }
 
 /// Why a definition line, or a definition, is refused.
@@ -95,6 +95,7 @@ impl Definition {
         let name = items.next().ok_or_else(|| Error("def needs a name".into()))?;
         let (name, least) = named(name)?;
         let mut verb = Command {
+            bind: name.to_ascii_lowercase(),
             name,
             least,
             category: "Macros".into(),
@@ -127,7 +128,7 @@ impl Definition {
         if line.eq_ignore_ascii_case("end") {
             let mut verb = self.verb.clone();
             verb.returns = self.body.last().and_then(Form::returns);
-            return Ok(Step::Done(Macro { verb, body: self.body.clone() }));
+            return Ok(Step::Done(Box::new(Macro { verb, body: self.body.clone() })));
         }
         if line.is_empty() {
             return Ok(Step::More);
@@ -197,6 +198,7 @@ fn parameters(verb: &Command) -> Vec<Command> {
         .chain(quals)
         .map(|(name, ty)| Command {
             name: name.to_ascii_uppercase(),
+            bind: name.to_ascii_lowercase(),
             least: name.len(),
             category: "Macros".into(),
             help: format!("{} of {}", name.to_ascii_lowercase(), verb.name),
@@ -291,7 +293,7 @@ command "p*ick" returns="command" help="Pick" {
         assert_eq!(d.line("", &outer).unwrap(), Step::More);
         assert_eq!(d.line("kill [list /days=[days]] [range]", &outer).unwrap(), Step::More);
         match d.line("END", &outer).unwrap() {
-            Step::Done(m) => m,
+            Step::Done(m) => *m,
             Step::More => panic!("not done"),
         }
     }
@@ -453,13 +455,13 @@ command "p*ick" returns="command" help="Pick" {
         let mut d = Definition::start("sw*ing").unwrap();
         let Step::Done(again) = d.line("end", &outer).unwrap() else { panic!("done") };
         assert_eq!(
-            macros.define(again).unwrap_err().to_string(),
+            macros.define(*again).unwrap_err().to_string(),
             "commands SWEEP and SWING both answer to SW"
         );
         let mut d = Definition::start("sw*eep").unwrap();
         d.line("bye", &outer).unwrap();
         let Step::Done(replaced) = d.line("end", &outer).unwrap() else { panic!("done") };
-        macros.define(replaced).unwrap();
+        macros.define(*replaced).unwrap();
         let bound = Invocation {
             verb: macros.command("sw").unwrap(),
             params: vec![],

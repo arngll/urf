@@ -1,17 +1,2 @@
-command "s*end" category="Mail" {
-    help "Send a message: personal to a station, a bulletin to a category, or traffic"
-    args {
-        param "to" type="word" help="The station, or the bulletin category"
-        param "route" type="text" min=0 help="@ bbs"
-        exclusive {
-            qual "pe*rsonal" type="bool" default=#true
-            qual "bu*lletin" type="bool" default=#false
-            qual "tr*affic" type="bool" default=#false
-        }
-    }
-}
-abbrev "SP" "send /personal"
-abbrev "SB" "send /bulletin"
-abbrev "ST" "send /traffic"
 command "h*elp" category="BBS" help="Show this help"
 abbrev "?" "help"

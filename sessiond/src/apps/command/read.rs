@@ -188,7 +188,7 @@ fn raw_rest(
 /// An argument as read: a literal or a nested form.
 enum Read {
     Literal(String),
-    Call(Form),
+    Call(Box<Form>),
 }
 
 /// A piece as the value its place takes: a literal parsed to the
@@ -222,14 +222,12 @@ fn typed(
             }
             Ok(Arg::Value(value))
         }
-        Read::Call(Form::Computed(computed)) => {
-            let form = Box::new(Form::Computed(computed));
-            Ok(match ty {
-                ValueType::MsgList | ValueType::Text => Arg::Widened(form, ty),
-                _ => Arg::Call(form),
-            })
-        }
-        Read::Call(Form::Call(call)) => {
+        Read::Call(form) if matches!(*form, Form::Computed(_)) => Ok(match ty {
+            ValueType::MsgList | ValueType::Text => Arg::Widened(form, ty),
+            _ => Arg::Call(form),
+        }),
+        Read::Call(form) => {
+            let Form::Call(call) = *form else { unreachable!("computed forms are matched above") };
             let gives = call.verb.returns;
             let widens = (gives == Some(ValueType::Int) && ty == ValueType::MsgList)
                 || (gives == Some(ValueType::Word) && ty == ValueType::Text);
@@ -260,7 +258,7 @@ fn default(
 ) -> Result<Arg, Diagnostic> {
     let read = if let Some(inner) = text.strip_prefix('[') {
         let mut lex = Piece::lexer(inner);
-        Read::Call(read_form(&mut lex, defined, true, None)?)
+        Read::Call(Box::new(read_form(&mut lex, defined, true, None)?))
     } else {
         Read::Literal(text.to_owned())
     };
@@ -277,12 +275,14 @@ fn read_arg(
 ) -> Result<Read, Diagnostic> {
     match piece {
         Piece::Word(w) | Piece::Quoted(w) => Ok(Read::Literal(w)),
-        Piece::Open => read_form(lex, defined, true, None).map(Read::Call).map_err(|e| match e {
-            Diagnostic::Malformed { what, .. } if what == "a [ without its ]" => {
-                malformed(verb, &what)
-            }
-            other => other,
-        }),
+        Piece::Open => read_form(lex, defined, true, None)
+            .map(|f| Read::Call(Box::new(f)))
+            .map_err(|e| match e {
+                Diagnostic::Malformed { what, .. } if what == "a [ without its ]" => {
+                    malformed(verb, &what)
+                }
+                other => other,
+            }),
         Piece::Close => Err(malformed(verb, "a ] without its [")),
         Piece::Qual(_) => Err(malformed(verb, "a qualifier where a value is needed")),
     }

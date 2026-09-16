@@ -142,7 +142,7 @@ impl TextUi {
                     }
                     Ok(crate::apps::command::macros::Step::Done(defined)) => {
                         let name = defined.verb.name.clone();
-                        match self.macros.lock().unwrap_or_else(|e| e.into_inner()).define(defined)
+                        match self.macros.lock().unwrap_or_else(|e| e.into_inner()).define(*defined)
                         {
                             Ok(()) => {
                                 vec![

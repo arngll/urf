@@ -80,6 +80,8 @@ pub struct Bbs {
     /// offered to the forward partners it is addressed for, and the
     /// task that owns the forward engine is what does both (usrv-3gx).
     forward: ForwardHandle,
+    /// The message being composed, from SEND until its body is done.
+    composing: Option<Composition>,
     /// BBS configuration (sysop calls, filters, etc.).
     config: BbsConfig,
 }
@@ -110,12 +112,24 @@ impl Bbs {
             is_sysop,
             last_listed: message::Id(0),
             last_read: message::Id(0),
+            composing: None,
             messages,
             profiles,
             wp,
             forward,
             config,
         }
+    }
+
+    /// Begin composing a message: SEND has said whom to and of what
+    /// kind, and the subject and body follow line by line.
+    pub fn compose(&mut self, kind: message::Type, to: String, at: String) {
+        self.composing = Some(Composition { kind, to, at });
+    }
+
+    /// The composition SEND began, taken by whoever collects it.
+    pub fn take_composition(&mut self) -> Option<Composition> {
+        self.composing.take()
     }
 
     /// The callsign of the logged-in user.
@@ -424,6 +438,14 @@ impl Bbs {
             }
         }
     }
+}
+
+/// What SEND settled before the subject and body were asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Composition {
+    pub kind: message::Type,
+    pub to: String,
+    pub at: String,
 }
 
 /// Content of a read message.

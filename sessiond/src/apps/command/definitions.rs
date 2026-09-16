@@ -106,6 +106,9 @@ pub struct Command {
     pub exits: bool,
     /// Groups of qualifiers of which at most one may be given.
     pub exclusive: Vec<Vec<String>>,
+    /// The operation a call to it is bound to, CLD's ROUTINE: the
+    /// command's name in lower case unless the definition says.
+    pub bind: String,
 }
 
 /// The commands of one definitions file, and its abbreviations.
@@ -113,6 +116,8 @@ pub struct Command {
 pub struct Definitions {
     commands: Vec<Command>,
     abbrevs: Vec<Abbrev>,
+    /// The command set the file binds, `binds "BbsCommands"`.
+    binds: Option<String>,
 }
 
 /// An abbreviation: a word that stands for the start of a line,
@@ -130,6 +135,119 @@ pub struct Invocation<'t> {
     pub verb: &'t Command,
     pub params: Vec<Value>,
     pub quals: BTreeMap<String, Value>,
+}
+
+impl Invocation<'_> {
+    /// The positional value declared as `name`, when the call gave
+    /// one; reading a name the command does not declare is the
+    /// operation's mistake, and says so.
+    pub fn param(&self, name: &str) -> Result<Option<&Value>, Diagnostic> {
+        let at = self
+            .verb
+            .params
+            .iter()
+            .position(|p| p.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| self.undeclared(name))?;
+        Ok(self.params.get(at))
+    }
+
+    /// Every value from the positional `name` on: the repeating
+    /// parameter at the end of a call.
+    pub fn params_from(&self, name: &str) -> Result<&[Value], Diagnostic> {
+        let at = self
+            .verb
+            .params
+            .iter()
+            .position(|p| p.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| self.undeclared(name))?;
+        Ok(self.params.get(at..).unwrap_or(&[]))
+    }
+
+    /// The qualifier declared as `name`, when the call gave one.
+    pub fn qual(&self, name: &str) -> Result<Option<&Value>, Diagnostic> {
+        if !self.verb.quals.iter().any(|q| q.name.eq_ignore_ascii_case(name)) {
+            return Err(self.undeclared(&format!("/{name}")));
+        }
+        Ok(self.quals.get(&name.to_ascii_uppercase()))
+    }
+
+    /// Whether the boolean qualifier `name` was given as yes.
+    pub fn flag(&self, name: &str) -> Result<bool, Diagnostic> {
+        Ok(matches!(self.qual(name)?, Some(Value::Bool(true))))
+    }
+
+    /// The positional `name`, which the definition requires.
+    pub fn required(&self, name: &str) -> Result<&Value, Diagnostic> {
+        self.param(name)?.ok_or_else(|| Diagnostic::Usage(self.verb.usage()))
+    }
+
+    pub fn int(&self, name: &str) -> Result<i64, Diagnostic> {
+        match self.required(name)? {
+            Value::Int(n) => Ok(*n),
+            other => Err(self.mistyped(name, ValueType::Int, other)),
+        }
+    }
+
+    pub fn int_opt(&self, name: &str) -> Result<Option<i64>, Diagnostic> {
+        match self.param(name)? {
+            None => Ok(None),
+            Some(Value::Int(n)) => Ok(Some(*n)),
+            Some(other) => Err(self.mistyped(name, ValueType::Int, other)),
+        }
+    }
+
+    pub fn word(&self, name: &str) -> Result<String, Diagnostic> {
+        match self.required(name)? {
+            Value::Word(w) => Ok(w.clone()),
+            other => Err(self.mistyped(name, ValueType::Word, other)),
+        }
+    }
+
+    pub fn word_opt(&self, name: &str) -> Result<Option<String>, Diagnostic> {
+        match self.param(name)? {
+            None => Ok(None),
+            Some(Value::Word(w)) => Ok(Some(w.clone())),
+            Some(other) => Err(self.mistyped(name, ValueType::Word, other)),
+        }
+    }
+
+    pub fn text(&self, name: &str) -> Result<String, Diagnostic> {
+        match self.required(name)? {
+            Value::Text(t) => Ok(t.clone()),
+            other => Err(self.mistyped(name, ValueType::Text, other)),
+        }
+    }
+
+    pub fn text_opt(&self, name: &str) -> Result<Option<String>, Diagnostic> {
+        match self.param(name)? {
+            None => Ok(None),
+            Some(Value::Text(t)) => Ok(Some(t.clone())),
+            Some(other) => Err(self.mistyped(name, ValueType::Text, other)),
+        }
+    }
+
+    pub fn callsign(&self, name: &str) -> Result<station::Id, Diagnostic> {
+        match self.required(name)? {
+            Value::Callsign(id) => Ok(id.clone()),
+            other => Err(self.mistyped(name, ValueType::Callsign, other)),
+        }
+    }
+
+    fn undeclared(&self, name: &str) -> Diagnostic {
+        Diagnostic::Malformed {
+            verb: self.verb.name.clone(),
+            what: format!("its operation reads {name}, which it does not declare"),
+        }
+    }
+
+    fn mistyped(&self, name: &str, ty: ValueType, got: &Value) -> Diagnostic {
+        Diagnostic::BadValue {
+            verb: self.verb.name.clone(),
+            place: name.to_owned(),
+            expected: ty.expected().to_owned(),
+            got: got.to_string(),
+        }
+    }
 }
 
 /// Why a definitions file is not one.
@@ -474,6 +592,7 @@ impl Command {
             }
         };
         let mut command = Self {
+            bind: string_prop(node, "bind").unwrap_or_else(|| name.to_ascii_lowercase()),
             category: string_prop(node, "category").unwrap_or_default(),
             help: help_of(node)
                 .ok_or_else(|| Error::Command(format!("command {name} needs help text")))?,
@@ -610,18 +729,27 @@ impl Definitions {
         let doc: KdlDocument = kdl.parse().map_err(|e: kdl::KdlError| Error::Kdl(e.to_string()))?;
         let mut commands = Vec::new();
         let mut abbrevs = Vec::new();
+        let mut binds = None;
         for node in doc.nodes() {
             match node.name().value() {
                 "command" => commands.push(Command::from_node(node)?),
                 "abbrev" => abbrevs.push(Abbrev::from_node(node)?),
+                "binds" => {
+                    if binds.is_some() {
+                        return Err(Error::Command("a definitions file binds one set".into()));
+                    }
+                    binds = Some(string_arg(node, "binds")?);
+                }
                 other => {
                     return Err(Error::Command(format!(
-                        "a definitions file is commands and abbrevs, not \"{other}\""
+                        "a definitions file is commands, abbrevs and binds, not \"{other}\""
                     )));
                 }
             }
         }
-        Self::from_parts(commands, abbrevs)
+        let mut definitions = Self::from_parts(commands, abbrevs)?;
+        definitions.binds = binds;
+        Ok(definitions)
     }
 
     /// These commands, checked against each other: no two answer to
@@ -666,7 +794,87 @@ impl Definitions {
                 }
             }
         }
-        Ok(Self { commands, abbrevs })
+        Ok(Self { commands, abbrevs, binds: None })
+    }
+
+    /// The command set this file says it binds.
+    pub fn binds(&self) -> Option<&str> {
+        self.binds.as_deref()
+    }
+
+    /// Whether these commands and `signatures` agree: every command
+    /// names an operation the set has, every parameter and qualifier
+    /// an operation reads is declared with that type and optionality,
+    /// everything declared is read, and every operation is named.
+    pub fn aligned_with(&self, signatures: &[super::eval::Signature]) -> Result<(), String> {
+        use super::eval::Reads;
+        struct Declared {
+            name: String,
+            ty: ValueType,
+            optional: bool,
+        }
+        let declared = |what: &str, command: &Command, reads: &[Reads], have: Vec<Declared>| {
+            for read in reads {
+                let Some(found) = have.iter().find(|d| d.name.eq_ignore_ascii_case(read.name))
+                else {
+                    return Err(format!(
+                        "operation {} reads {what} {}, which {} does not declare",
+                        command.bind, read.name, command.name
+                    ));
+                };
+                if found.ty != read.ty || found.optional != read.optional {
+                    return Err(format!(
+                        "operation {} reads {what} {} as {}{}, but {} declares it {}{}",
+                        command.bind,
+                        read.name,
+                        if read.optional { "optional " } else { "" },
+                        read.ty.name(),
+                        command.name,
+                        if found.optional { "optional " } else { "" },
+                        found.ty.name()
+                    ));
+                }
+            }
+            for d in &have {
+                if !reads.iter().any(|r| r.name.eq_ignore_ascii_case(&d.name)) {
+                    return Err(format!(
+                        "{} declares {what} {}, which operation {} does not read",
+                        command.name, d.name, command.bind
+                    ));
+                }
+            }
+            Ok(())
+        };
+        for command in &self.commands {
+            let Some(signature) = signatures.iter().find(|s| s.operation == command.bind) else {
+                return Err(format!(
+                    "{} binds operation {}, which the set does not have",
+                    command.name, command.bind
+                ));
+            };
+            let params: Vec<Declared> = command
+                .params
+                .iter()
+                .map(|p| Declared {
+                    name: p.name.clone(),
+                    ty: p.ty,
+                    optional: p.min == 0 || p.default.is_some(),
+                })
+                .collect();
+            declared("parameter", command, signature.params, params)?;
+            let quals: Vec<Declared> = command
+                .quals
+                .iter()
+                .map(|q| Declared { name: q.name.clone(), ty: q.ty, optional: true })
+                .collect();
+            declared("qualifier", command, signature.quals, quals)?;
+        }
+        for signature in signatures {
+            if !self.commands.iter().any(|c| c.bind == signature.operation) {
+                return Err(format!("operation {} is bound by no command", signature.operation));
+            }
+        }
+        Ok(())
     }
 
     /// What `word` abbreviates, when it is an abbreviation.
@@ -1191,6 +1399,6 @@ abbrev "sp" "send /personal"
             .filter(|n| n.name().value() == "node")
             .filter_map(|n| n.get(0).and_then(KdlValue::as_string))
             .collect();
-        assert_eq!(nodes, ["command", "abbrev"]);
+        assert_eq!(nodes, ["command", "abbrev", "binds"]);
     }
 }

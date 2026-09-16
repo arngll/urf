@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 
-use super::definitions::{Command, Diagnostic, Invocation, Value};
+use super::definitions::{Command, Diagnostic, Invocation, Value, ValueType};
 use super::read::Form;
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
@@ -102,5 +102,57 @@ impl Operation {
                 f(Values { params: bound.params.clone(), quals: bound.quals.clone() }).await
             }
         }
+    }
+}
+
+/// A set of commands as an operation each: bound from the call its
+/// definition reads, run for its value.  CLD's ROUTINE, typed.
+pub trait Commands: Sized + Send + 'static {
+    /// What the operations run against: the controller, or the
+    /// handles the set needs.
+    /// The set's name, which a definitions file binding it states.
+    const NAME: &'static str;
+
+    type Context: Send;
+
+    /// The operations in the set, each with what it reads of its
+    /// call; a definitions list is held to these.
+    fn signatures() -> &'static [Signature];
+
+    /// The operation `operation` names, bound to what the call gave.
+    fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic>;
+
+    /// Run, for what the call is worth and what it asks of the session.
+    fn run<'a>(
+        self,
+        context: &'a mut Self::Context,
+        state: &'a mut State,
+    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>>;
+}
+
+/// What an operation reads of the call it is bound to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signature {
+    pub operation: &'static str,
+    pub params: &'static [Reads],
+    pub quals: &'static [Reads],
+}
+
+/// One parameter or qualifier an operation reads: its declared name
+/// and type, and whether the operation takes its absence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reads {
+    pub name: &'static str,
+    pub ty: ValueType,
+    pub optional: bool,
+}
+
+impl Reads {
+    pub const fn required(name: &'static str, ty: ValueType) -> Self {
+        Self { name, ty, optional: false }
+    }
+
+    pub const fn optional(name: &'static str, ty: ValueType) -> Self {
+        Self { name, ty, optional: true }
     }
 }

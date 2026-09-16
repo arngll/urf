@@ -16,6 +16,7 @@
 //! Design: [bbs-mvc](/docs/design/bbs-mvc.md),
 //! [command-definitions](/docs/design/command-definitions.md)
 
+pub(crate) mod commands;
 pub(crate) mod controller;
 mod format;
 pub(crate) mod mode;
@@ -24,25 +25,21 @@ pub use controller::{Bbs, KillResult, MessageContent, Read, SendResult};
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::apps::command::definitions::{Definitions, Diagnostic, Invocation, Value};
-use crate::apps::command::eval::{Control, Evaluated, Operation};
-use crate::apps::command::read::{self, Call, Form};
-use crate::apps::node::definitions_parser::DefinitionsParser;
+use crate::apps::command::definitions::{Definitions, Diagnostic};
+use crate::apps::command::read::{self, Form};
+use crate::apps::node::definitions_parser::CommandsParser;
 use crate::apps::node::{CommandStack, Response};
 use crate::apps::session::mode::Next;
 use crate::types::message;
+use commands::BbsCommands;
 
 /// Maximum total body size for user-composed messages (1 MiB).
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 
-/// How many messages LIST shows when not told.
-const PAGE: usize = 20;
-
 /// The FBB command set the stack answers to.
 const BBS: &str = include_str!("definitions/bbs.kdl");
 
-/// The BBS's own commands: SEND, which starts a composition the UI
-/// collects, and HELP, which needs the whole stack.
+/// The BBS's own list: HELP, which needs the whole stack.
 const OWN: &str = include_str!("definitions/ui.kdl");
 
 /// BBS session states for multi-line input (send flow).
@@ -74,123 +71,21 @@ pub struct TextUi {
     state: State,
 }
 
-fn text(text: String) -> Result<Evaluated, Diagnostic> {
-    Ok(Evaluated::value(Value::Text(text)))
-}
-
-fn store_error(e: crate::store::StoreError) -> Diagnostic {
-    log::error!("BBS store error: {e}");
-    Diagnostic::Malformed {
-        verb: "BBS".to_owned(),
-        what: "system error, please try again".to_owned(),
-    }
-}
-
-fn int(bound: &Invocation<'_>, i: usize) -> Option<i64> {
-    match bound.params.get(i) {
-        Some(Value::Int(n)) => Some(*n),
-        _ => None,
-    }
-}
-
-fn word(bound: &Invocation<'_>, i: usize) -> String {
-    bound.params.get(i).map(ToString::to_string).unwrap_or_default()
-}
-
-fn flag(bound: &Invocation<'_>, name: &str) -> bool {
-    matches!(bound.quals.get(name), Some(Value::Bool(true)))
-}
-
-fn message_id(bound: &Invocation<'_>) -> message::Id {
-    message::Id(u32::try_from(int(bound, 0).unwrap_or(0)).unwrap_or(u32::MAX))
-}
-
-fn lock(bbs: &Mutex<Bbs>) -> MutexGuard<'_, Bbs> {
-    bbs.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// An operation over the controller, worth the text of what it lists
-/// or does.
-fn over<F>(bbs: &Arc<Mutex<Bbs>>, f: F) -> Operation
-where
-    F: Fn(&mut Bbs, &Invocation<'_>) -> Result<String, crate::store::StoreError> + Send + 'static,
-{
-    let bbs = bbs.clone();
-    Operation::sync(move |bound, _| text(f(&mut lock(&bbs), bound).map_err(store_error)?))
-}
-
-/// A profile setting: the value given, stored, and "<Label> updated.".
-fn sets<F>(bbs: &Arc<Mutex<Bbs>>, label: &'static str, f: F) -> Operation
-where
-    F: Fn(&Bbs, &str) -> Result<(), crate::store::StoreError> + Send + 'static,
-{
-    over(bbs, move |bbs, bound| {
-        f(bbs, &word(bound, 0))?;
-        Ok(format!("{label} updated.\n"))
-    })
-}
-
-/// The FBB set as a definitions parser over the shared controller.
-fn parser(bbs: &Arc<Mutex<Bbs>>) -> DefinitionsParser {
-    DefinitionsParser::new(
-        Definitions::parse(BBS).expect("the BBS definitions are checked by their test"),
-    )
-    .on("BYE", Operation::sync(|_, _| Ok(Evaluated::then(Control::Exit))))
-    .on("QUIT", Operation::sync(|_, _| Ok(Evaluated::then(Control::Exit))))
-    .on("READ", over(bbs, |bbs, bound| Ok(format::format_message(&bbs.read(message_id(bound))?))))
-    .on(
-        "KILL",
-        over(bbs, |bbs, bound| Ok(format::format_kill_result(&bbs.kill(message_id(bound))?))),
-    )
-    .on(
-        "LIST",
-        over(bbs, |bbs, bound| {
-            let headers = if flag(bound, "MINE") {
-                bbs.list_mine()?
-            } else if flag(bound, "NEW") {
-                bbs.list_new()?
-            } else {
-                bbs.list_all(int(bound, 0).map_or(PAGE, |n| n as usize))?
-            };
-            Ok(format::format_message_list(&headers))
-        }),
-    )
-    .on(
-        "LB",
-        over(bbs, |bbs, bound| {
-            Ok(format::format_message_list(&bbs.list_bulletins(&word(bound, 0))?))
-        }),
-    )
-    .on(
-        "LT",
-        over(bbs, |bbs, bound| Ok(format::format_message_list(&bbs.list_to(&word(bound, 0))?))),
-    )
-    .on("NAME", sets(bbs, "Name", Bbs::set_name))
-    .on("HOMEBBS", sets(bbs, "HomeBBS", Bbs::set_homebbs))
-    .on("QTH", sets(bbs, "QTH", Bbs::set_qth))
-    .on("ZIP", sets(bbs, "ZIP", Bbs::set_zip))
-    .on("PASSWORD", sets(bbs, "Password", Bbs::set_password))
-    .on("PROFILE", over(bbs, |bbs, _| Ok(format::format_profile(&bbs.view_profile()?))))
-    .on(
-        "DD",
-        Operation::sync(|bound, _| {
-            text(format!("DIDADIT download '{}' not yet implemented.\n", word(bound, 0)))
-        }),
-    )
-    .on("DDU", Operation::sync(|_, _| text("DIDADIT upload not yet implemented.\n".to_owned())))
-}
-
 impl TextUi {
     pub fn new(bbs: Bbs) -> Self {
         let bbs = Arc::new(Mutex::new(bbs));
-        let stack = CommandStack::new(vec![Box::new(parser(&bbs))]);
+        let definitions =
+            Definitions::parse(BBS).expect("the BBS definitions are checked by their test");
+        let parser = CommandsParser::<BbsCommands>::new(definitions, bbs.clone())
+            .expect("the BBS definitions are held to BbsCommands by their test");
+        let stack = CommandStack::new(vec![Box::new(parser)]);
         let own =
             Definitions::parse(OWN).expect("the BBS's own definitions are checked by their test");
         Self { bbs, own, stack, state: State::Command }
     }
 
     fn bbs(&self) -> MutexGuard<'_, Bbs> {
-        lock(&self.bbs)
+        self.bbs.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The callsign of the logged-in user.
@@ -247,10 +142,19 @@ impl TextUi {
             return vec![Response::Transition(Next::Node)];
         }
         match read::read(line, &self.own) {
-            Ok(Form::Call(call)) if call.verb.name == "SEND" => self.begin_send(&call),
             Ok(Form::Call(_)) => self.help(),
             Ok(Form::Computed(_)) | Err(Diagnostic::Unknown(_)) => {
-                self.stack.dispatch(line, session).await
+                let mut responses = self.stack.dispatch(line, session).await;
+                let composition = self.bbs().take_composition();
+                if let Some(composition) = composition {
+                    self.state = State::GettingSubject {
+                        msg_type: composition.kind,
+                        to: composition.to,
+                        at: composition.at,
+                    };
+                    responses.retain(|r| *r != Response::Prompt);
+                }
+                responses
             }
             Err(shown) => vec![Response::Output(format!("{shown}\n")), Response::Prompt],
         }
@@ -260,37 +164,6 @@ impl TextUi {
         let mut entries = self.own.help();
         entries.extend(self.stack.help_entries());
         vec![Response::Output(crate::apps::node::command::format_help(&entries)), Response::Prompt]
-    }
-
-    /// SEND as read: whom to, the route after `@`, and which kind;
-    /// the subject and body are collected line by line after.
-    fn begin_send(&mut self, call: &Call) -> Vec<Response> {
-        let usage = || {
-            vec![Response::Output(format!("*** Usage: {}\n", call.verb.usage())), Response::Prompt]
-        };
-        let to = match call.params.first() {
-            Some(read::Arg::Value(Value::Word(to))) => to.to_ascii_uppercase(),
-            _ => return usage(),
-        };
-        let at = match call.params.get(1) {
-            None => String::new(),
-            Some(read::Arg::Value(Value::Text(route))) => match route.trim().strip_prefix('@') {
-                Some(at) => at.trim().to_ascii_uppercase(),
-                None => return usage(),
-            },
-            Some(_) => return usage(),
-        };
-        let given =
-            |name: &str| matches!(call.quals.get(name), Some(read::Arg::Value(Value::Bool(true))));
-        let msg_type = if given("BULLETIN") {
-            message::Type::Bulletin
-        } else if given("TRAFFIC") {
-            message::Type::Traffic
-        } else {
-            message::Type::Personal
-        };
-        self.state = State::GettingSubject { msg_type, to, at };
-        vec![Response::Output("Subject:\n".into())]
     }
 
     fn process_subject(&mut self, line: &str) -> Vec<Response> {
@@ -468,8 +341,8 @@ mod tests {
         assert_eq!(
             names,
             [
-                "BYE", "QUIT", "READ", "KILL", "LIST", "LB", "LT", "NAME", "HOMEBBS", "QTH", "ZIP",
-                "PASSWORD", "PROFILE", "DD", "DDU"
+                "BYE", "QUIT", "SEND", "READ", "KILL", "LIST", "LB", "LT", "NAME", "HOMEBBS",
+                "QTH", "ZIP", "PASSWORD", "PROFILE", "DD", "DDU"
             ]
         );
         assert_eq!(bbs.abbrev("lm"), Some("list /mine"));
@@ -483,13 +356,13 @@ mod tests {
         assert_eq!(bbs.command("ddu").unwrap().name, "DDU");
         let own = Definitions::parse(OWN).unwrap();
         let names: Vec<&str> = own.commands().iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["SEND", "HELP"]);
-        assert_eq!(own.abbrev("sp"), Some("send /personal"));
-        assert_eq!(own.abbrev("SB"), Some("send /bulletin"));
-        assert_eq!(own.abbrev("ST"), Some("send /traffic"));
+        assert_eq!(names, ["HELP"]);
         assert_eq!(own.abbrev("?"), Some("help"));
+        assert_eq!(bbs.abbrev("sp"), Some("send /personal"));
+        assert_eq!(bbs.abbrev("SB"), Some("send /bulletin"));
+        assert_eq!(bbs.abbrev("ST"), Some("send /traffic"));
         assert_eq!(
-            own.command("s").unwrap().usage(),
+            bbs.command("s").unwrap().usage(),
             "S[END] to [route] [/PE[RSONAL]] [/BU[LLETIN]] [/TR[AFFIC]]"
         );
     }
