@@ -13,9 +13,168 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    free_ports, greet_and_wait, listening, log_dir, plain, serve_circuit, spawn, station, tail,
-    wait_for_port, write_file,
+    client_at, free_ports, greet_and_wait, listening, listening_backlog, log_dir, plain,
+    serve_circuit, spawn, station, tail, wait_for_port, write_file,
 };
+
+/// A ROSE call placed at `sessions` to `dst` for `user`, calling
+/// `called`: the circuit once the engine has it up, and the way to
+/// send on it, which keeps the call up while it is held.
+async fn place_rose_call(
+    sessions: &str,
+    dst: &str,
+    user: &str,
+    called: &str,
+) -> (
+    tonic::Streaming<usession::FromEngine>,
+    tokio::sync::mpsc::Sender<usession::Outbound>,
+) {
+    let mut client = client_at(sessions).await;
+    let (to_engine, from_us) = tokio::sync::mpsc::channel(8);
+    let address = protocol::rose::address::RoseAddress::parse_str(dst).unwrap();
+    to_engine
+        .send(usession::Outbound {
+            message: Some(usession::outbound::Message::Endpoint(usession::Endpoint {
+                endpoint: Some(usession::endpoint::Endpoint::Rose(usession::RoseEndpoint {
+                    dst: Some(usession::X121 {
+                        address: address.digits(),
+                    }),
+                    user: Some(station(user)),
+                    called: Some(station(called)),
+                })),
+            })),
+        })
+        .await
+        .unwrap();
+    let mut circuit = client
+        .connect(tokio_stream::wrappers::ReceiverStream::new(from_us))
+        .await
+        .unwrap()
+        .into_inner();
+    let first = circuit.message().await.unwrap().expect("Established");
+    assert!(
+        matches!(
+            first.message,
+            Some(usession::from_engine::Message::Established(_))
+        ),
+        "the call to {dst} did not come up: {:?}",
+        first.message
+    );
+    (circuit, to_engine)
+}
+
+/// One ether and three ukza on it, A, B and C, each with these route
+/// lines.
+struct Three {
+    dir: support::LogDir,
+    _ether: support::ChildGuard,
+    _a: support::ChildGuard,
+    _b: support::ChildGuard,
+    _c: support::ChildGuard,
+    a_sessions: String,
+    b_sessions: String,
+    c_sessions: String,
+}
+
+impl Three {
+    fn start(a_routes: &str, b_routes: &str, c_routes: &str) -> Self {
+        let [ether_port, a_port, b_port, c_port] = free_ports::<4>();
+        let dir = log_dir();
+        let ether = spawn(
+            Path::new(env!("CARGO_BIN_EXE_ether")),
+            &[
+                "--listen",
+                &format!("127.0.0.1:{ether_port}"),
+                "--channel",
+                "2m",
+            ],
+            &dir.join("ether.log"),
+        );
+        wait_for_port("ether", ether_port, Duration::from_secs(10));
+        let modem = format!("http://127.0.0.1:{ether_port}");
+        let node = |name: &str, port: u16, callsign: &str, address: &str, routes: &str| {
+            let config = write_file(
+                &dir,
+                &format!("{name}.kdl"),
+                &ukza_config_routing(&modem, port, callsign, address, routes),
+            );
+            spawn(
+                Path::new(env!("CARGO_BIN_EXE_ukza")),
+                &[config.to_str().unwrap()],
+                &dir.join(format!("{name}.log")),
+            )
+        };
+        let a = node("a", a_port, "N7LEM", "2080000001", a_routes);
+        let b = node("b", b_port, "VK2DOT", "2080000002", b_routes);
+        let c = node("c", c_port, "VK3XX", "2080000003", c_routes);
+        wait_for_port("A", a_port, Duration::from_secs(10));
+        wait_for_port("B", b_port, Duration::from_secs(10));
+        wait_for_port("C", c_port, Duration::from_secs(10));
+        Self {
+            dir,
+            _ether: ether,
+            _a: a,
+            _b: b,
+            _c: c,
+            a_sessions: format!("http://127.0.0.1:{a_port}"),
+            b_sessions: format!("http://127.0.0.1:{b_port}"),
+            c_sessions: format!("http://127.0.0.1:{c_port}"),
+        }
+    }
+
+    fn log(&self, name: &str) -> String {
+        plain(&std::fs::read_to_string(self.dir.join(format!("{name}.log"))).unwrap_or_default())
+    }
+
+    fn logs(&self) -> String {
+        format!(
+            "A:\n{}\nB:\n{}\nC:\n{}",
+            tail(&self.dir.join("a.log")),
+            tail(&self.dir.join("b.log")),
+            tail(&self.dir.join("c.log"))
+        )
+    }
+
+    /// Wait until `name`'s log says `text`.
+    fn wait_for_log(&self, name: &str, text: &str, what: &str) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !self.log(name).contains(text) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{what}:\n{}",
+                self.logs()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// `call` from A over ROSE to `dst`, calling VK3XX-9 there for
+    /// N7LEM-5: its stdout and stderr once it is done.
+    fn call_from_a(&self, dst: &str, seconds: &str) -> (String, String) {
+        let output = Command::new(env!("CARGO_BIN_EXE_call"))
+            .args([
+                dst,
+                "--from",
+                "N7LEM-5",
+                "--protocol",
+                "rose",
+                "--to-call",
+                "VK3XX-9",
+                "--sessions",
+                &self.a_sessions,
+                "--send",
+                "hello from the caller",
+                "--seconds",
+                seconds,
+            ])
+            .output()
+            .expect("run call");
+        (
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    }
+}
 
 /// A ukza station on the ether's 2m channel that does ROSE at
 /// `address`, with these `route` lines.
@@ -524,4 +683,107 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
         "B ended the pairing as a clear crossing, not as a lost link:\n{}",
         logs()
     );
+}
+
+/// A calls an address every node routes onward and none serves: A
+/// sends it to B, B to C, C back to A, and A, a transit node for it
+/// now, to B again.  B sees its own switched call come back, the
+/// same caller calling the same callsign, and clears it as not
+/// obtainable, so the caller hears no route rather than the call
+/// circling until the channels run out.
+#[test]
+fn a_call_that_loops_back_to_a_transit_node_is_refused() {
+    let three = Three::start(
+        "    route \"2080000009\" via=\"VK2DOT\" port=1",
+        "    route \"2080000009\" via=\"VK3XX\" port=1",
+        "    route \"2080000009\" via=\"N7LEM\" port=1",
+    );
+    let (stdout, stderr) = three.call_from_a("2080000009", "10");
+    assert!(
+        stderr.contains("call failed: FAILURE_REASON_NO_ROUTE"),
+        "the caller was not refused as no route:\nstdout: {stdout}\nstderr: {stderr}\n{}",
+        three.logs()
+    );
+    assert!(
+        three
+            .log("b")
+            .contains("ROSE: a call looping back; not obtainable"),
+        "B did not see its call come back:\n{}",
+        three.logs()
+    );
+    assert!(
+        three.log("a").contains("ROSE: the call failed there")
+            && three.log("a").contains("at=VK2DOT address=2080-000002"),
+        "A was not told the call failed at B:\n{}",
+        three.logs()
+    );
+    // The clear crosses every pairing on its way back, and each ends.
+    for name in ["a", "b", "c"] {
+        three.wait_for_log(
+            name,
+            "ROSE: switched call over",
+            &format!("{name} did not end its pairing when the clear crossed"),
+        );
+    }
+}
+
+/// B has every channel to C in use with calls of its own when A's
+/// call for C arrives: B has no channel to switch it onto and clears
+/// it as network congestion, so the caller hears busy.
+#[test]
+#[ignore]
+fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
+    let three = Three::start(
+        "    route \"2080000003\" via=\"VK2DOT\" port=1",
+        "    route \"2080000001\" via=\"N7LEM\" port=1\n    route \"2080000003\" via=\"VK3XX\" port=1",
+        "    route \"2080000001\" via=\"VK2DOT\" port=1",
+    );
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+
+    // C takes every call, and holds them.
+    let _listener = runtime.block_on(listening_backlog(
+        &three.c_sessions,
+        usession::listen_request::Listen::Rose(usession::RoseListen { address: None }),
+        Some(64),
+    ));
+
+    // B fills its channels to C: Linux allows 50 virtual calls to a
+    // neighbour, and B takes them from the top as the DTE.
+    let held: Vec<_> = runtime.block_on(async {
+        let mut held = Vec::new();
+        for n in 0..50 {
+            held.push(
+                place_rose_call(
+                    &three.b_sessions,
+                    "2080000003",
+                    &format!("VK2DOT-{}", n % 15 + 1),
+                    "VK3XX-9",
+                )
+                .await,
+            );
+        }
+        held
+    });
+    assert_eq!(held.len(), 50);
+
+    let (stdout, stderr) = three.call_from_a("2080000003", "10");
+    assert!(
+        stderr.contains("call failed: FAILURE_REASON_BUSY"),
+        "the caller was not refused as busy:\nstdout: {stdout}\nstderr: {stderr}\n{}",
+        three.logs()
+    );
+    assert!(
+        three
+            .log("b")
+            .contains("ROSE: no free channel to switch a call onto"),
+        "B did not run out of channels:\n{}",
+        three.logs()
+    );
+    assert!(
+        three.log("a").contains("ROSE: the call failed there")
+            && three.log("a").contains("at=VK2DOT address=2080-000002"),
+        "A was not told the call failed at B:\n{}",
+        three.logs()
+    );
+    drop(held);
 }

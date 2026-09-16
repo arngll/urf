@@ -274,13 +274,23 @@ pub struct Taken {
     pub to_engine: tokio::sync::mpsc::Sender<usession::Inbound>,
 }
 
-/// Listen as `listen` says on the node at `sessions`.
+/// Listen as `listen` says on the node at `sessions`, with the
+/// engine's default backlog.
 pub async fn listening(sessions: &str, listen: usession::listen_request::Listen) -> Listening {
+    listening_backlog(sessions, listen, None).await
+}
+
+/// Listen as `listen` says on the node at `sessions`.
+pub async fn listening_backlog(
+    sessions: &str,
+    listen: usession::listen_request::Listen,
+    backlog: Option<u32>,
+) -> Listening {
     let mut client = client_at(sessions).await;
     let listener = client
         .listen(usession::ListenRequest {
             listen: Some(listen),
-            backlog: None,
+            backlog,
         })
         .await
         .unwrap()
