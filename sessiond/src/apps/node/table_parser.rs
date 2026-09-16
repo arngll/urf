@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use super::command::{CommandParser, HelpEntry};
 use super::lex::Token;
 use super::text_ui::Response;
-use crate::apps::command::table::{Diagnostic, Invocation, Table, Who};
+use crate::apps::command::table::{Diagnostic, Invocation, Table};
 use crate::apps::session::State;
 
 /// What a verb does: the resolved line and the session, to responses.
@@ -48,8 +48,7 @@ impl CommandParser for TableParser {
         line: &str,
         state: &mut State,
     ) -> Option<Vec<Response>> {
-        let who = if state.sysop { Who::Sysop } else { Who::Anyone };
-        let call = match self.table.resolve(line, who) {
+        let call = match self.table.resolve(line) {
             Ok(call) => call,
             Err(Diagnostic::Unknown(_)) => return None,
             Err(shown) => {
@@ -66,7 +65,7 @@ impl CommandParser for TableParser {
     }
 
     fn help_entries(&self) -> Vec<HelpEntry> {
-        self.table.help(Who::Sysop)
+        self.table.help()
     }
 }
 
@@ -84,7 +83,7 @@ mod tests {
     fn echo() -> TableParser {
         let table = Table::parse(
             "verb \"e*cho\" category=\"Test\" help=\"Say it back\" { param \"what\" type=\"text\" }\n\
-             verb \"w*ho\" category=\"Test\" help=\"Who is asking\" needs=\"sysop\"",
+             verb \"w*ho\" category=\"Test\" help=\"Who is asking\"",
         )
         .unwrap();
         TableParser::new(table)
@@ -113,8 +112,6 @@ mod tests {
         let mut parser = echo();
         let mut state = state();
         assert_eq!(parser.dispatch(&[], "zz", &mut state).await, None);
-        assert_eq!(parser.dispatch(&[], "who", &mut state).await, None, "not a sysop");
-        state.sysop = true;
         assert_eq!(
             parser.dispatch(&[], "who", &mut state).await,
             Some(vec![Response::Output("N7LEM\n".into())])

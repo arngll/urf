@@ -16,13 +16,6 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 use crate::apps::node::command::HelpEntry;
 use crate::types::station;
 
-/// Who is asking: what a row's `needs` is measured against.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Who {
-    Anyone,
-    Sysop,
-}
-
 /// What a parameter or qualifier takes from the line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValueType {
@@ -73,7 +66,8 @@ pub struct Qual {
     pub default: Option<String>,
 }
 
-/// One row: a verb, what it takes, and who may use it.
+/// One row: a verb and what it takes.  Who may use it is the stack's
+/// business: a table is pushed for those who may use all of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verb {
     pub name: String,
@@ -82,7 +76,6 @@ pub struct Verb {
     pub help: String,
     pub params: Vec<Param>,
     pub quals: Vec<Qual>,
-    pub needs: Who,
 }
 
 /// The rows of one parser.
@@ -288,13 +281,6 @@ impl Verb {
                 .ok_or_else(|| Error::Row(format!("verb {name} needs a category")))?,
             help: string_prop(node, "help")
                 .ok_or_else(|| Error::Row(format!("verb {name} needs help text")))?,
-            needs: match string_prop(node, "needs").as_deref() {
-                None => Who::Anyone,
-                Some("sysop") => Who::Sysop,
-                Some(other) => {
-                    return Err(Error::Row(format!("verb {name}: nobody is \"{other}\"")));
-                }
-            },
             name,
             least,
             params: Vec::new(),
@@ -416,8 +402,8 @@ impl Table {
         &self.verbs
     }
 
-    /// `line` against the rows `who` may use.
-    pub fn resolve(&self, line: &str, who: Who) -> Result<Invocation<'_>, Diagnostic> {
+    /// `line` against the rows.
+    pub fn resolve(&self, line: &str) -> Result<Invocation<'_>, Diagnostic> {
         let words = words(line);
         let Some(&(_, first)) = words.first() else {
             return Err(Diagnostic::Unknown(String::new()));
@@ -425,7 +411,6 @@ impl Table {
         let verb = self
             .verbs
             .iter()
-            .filter(|v| who == Who::Sysop || v.needs == Who::Anyone)
             .find(|v| v.answers_to(first))
             .ok_or_else(|| Diagnostic::Unknown(first.to_owned()))?;
         let usage = || Diagnostic::Usage(verb.usage());
@@ -495,11 +480,10 @@ impl Table {
         Ok(Invocation { verb, params, quals })
     }
 
-    /// The help entries for the verbs `who` may use.
-    pub fn help(&self, who: Who) -> Vec<HelpEntry> {
+    /// The rows as help entries.
+    pub fn help(&self) -> Vec<HelpEntry> {
         self.verbs
             .iter()
-            .filter(|v| who == Who::Sysop || v.needs == Who::Anyone)
             .map(|v| HelpEntry {
                 command: Cow::Owned(v.short()),
                 description: Cow::Owned(v.help.clone()),
@@ -524,7 +508,7 @@ verb "l*ist" category="Mail" help="List messages" {
 verb "r*ead" category="Mail" help="Read messages" {
     param "range" type="msglist"
 }
-verb "k*ill" category="Mail" help="Kill messages" needs="sysop" {
+verb "k*ill" category="Mail" help="Kill messages" {
     param "range" type="msglist" repeats=#true
 }
 verb "s*end" category="Mail" help="Send a message" {
@@ -552,7 +536,6 @@ verb "s*end" category="Mail" help="Send a message" {
             list.quals.iter().map(|q| (q.name.as_str(), q.least)).collect::<Vec<_>>(),
             [("SINCE", 2), ("FROM", 2), ("MINE", 2), ("PAGE", 2)]
         );
-        assert_eq!(t.verbs()[2].needs, Who::Sysop);
         assert_eq!(
             list.usage(),
             "L[IST] [range] [/SI[NCE]=date] [/FR[OM]=callsign] [/MI[NE]] [/PA[GE]=int]"
@@ -566,22 +549,16 @@ verb "s*end" category="Mail" help="Send a message" {
     fn a_verb_answers_to_its_truncations_and_nothing_else() {
         let t = mail();
         for word in ["l", "LI", "lis", "List"] {
-            assert_eq!(t.resolve(word, Who::Anyone).unwrap().verb.name, "LIST", "{word}");
+            assert_eq!(t.resolve(word).unwrap().verb.name, "LIST", "{word}");
         }
-        assert_eq!(
-            t.resolve("lisx", Who::Anyone).unwrap_err().to_string(),
-            "*** Unknown command: lisx"
-        );
-        assert_eq!(
-            t.resolve("lists 1", Who::Anyone).unwrap_err().to_string(),
-            "*** Unknown command: lists"
-        );
+        assert_eq!(t.resolve("lisx").unwrap_err().to_string(), "*** Unknown command: lisx");
+        assert_eq!(t.resolve("lists 1").unwrap_err().to_string(), "*** Unknown command: lists");
     }
 
     #[test]
     fn parameters_and_qualifiers_are_typed_and_defaulted() {
         let t = mail();
-        let full = t.resolve("l 42 /si=0901 /fr=k1abc /mi /pa=500", Who::Anyone).unwrap();
+        let full = t.resolve("l 42 /si=0901 /fr=k1abc /mi /pa=500").unwrap();
         assert_eq!(full.params, vec![Value::MsgList("42".into())]);
         assert_eq!(
             full.quals,
@@ -592,15 +569,15 @@ verb "s*end" category="Mail" help="Send a message" {
                 ("PAGE".to_string(), Value::Int(500)),
             ])
         );
-        let bare = t.resolve("l", Who::Anyone).unwrap();
+        let bare = t.resolve("l").unwrap();
         assert_eq!(bare.params, vec![Value::MsgList("[new]".into())]);
         assert_eq!(bare.quals, BTreeMap::from([("PAGE".to_string(), Value::Int(1500))]));
-        let dated = t.resolve("l /since=20260901", Who::Anyone).unwrap();
+        let dated = t.resolve("l /since=20260901").unwrap();
         assert_eq!(
             dated.quals["SINCE"],
             Value::Date(DateSpec { year: Some(2026), month: 9, day: 1 })
         );
-        let many = t.resolve("k 1 2 3", Who::Sysop).unwrap();
+        let many = t.resolve("k 1 2 3").unwrap();
         assert_eq!(
             many.params,
             vec![
@@ -614,7 +591,7 @@ verb "s*end" category="Mail" help="Send a message" {
     #[test]
     fn a_text_parameter_takes_the_rest_of_the_line() {
         let t = mail();
-        let sent = t.resolve("s k1abc hello / world [x]  ", Who::Anyone).unwrap();
+        let sent = t.resolve("s k1abc hello / world [x]  ").unwrap();
         assert_eq!(
             sent.params,
             vec![Value::Callsign(call("K1ABC")), Value::Text("hello / world [x]".into())]
@@ -626,57 +603,44 @@ verb "s*end" category="Mail" help="Send a message" {
         let t = mail();
         let usage =
             "*** Usage: L[IST] [range] [/SI[NCE]=date] [/FR[OM]=callsign] [/MI[NE]] [/PA[GE]=int]";
-        assert_eq!(t.resolve("l /sx=1", Who::Anyone).unwrap_err().to_string(), usage);
-        assert_eq!(t.resolve("l 1 2", Who::Anyone).unwrap_err().to_string(), usage);
-        assert_eq!(t.resolve("l /mine=yes", Who::Anyone).unwrap_err().to_string(), usage);
-        assert_eq!(t.resolve("l /s=0901", Who::Anyone).unwrap_err().to_string(), usage);
-        assert_eq!(t.resolve("r", Who::Anyone).unwrap_err().to_string(), "*** Usage: R[EAD] range");
+        assert_eq!(t.resolve("l /sx=1").unwrap_err().to_string(), usage);
+        assert_eq!(t.resolve("l 1 2").unwrap_err().to_string(), usage);
+        assert_eq!(t.resolve("l /mine=yes").unwrap_err().to_string(), usage);
+        assert_eq!(t.resolve("l /s=0901").unwrap_err().to_string(), usage);
+        assert_eq!(t.resolve("r").unwrap_err().to_string(), "*** Usage: R[EAD] range");
         assert_eq!(
-            t.resolve("l /pa=lots", Who::Anyone).unwrap_err().to_string(),
+            t.resolve("l /pa=lots").unwrap_err().to_string(),
             "*** LIST: /PAGE takes an integer, not \"lots\""
         );
         assert_eq!(
-            t.resolve("l /fr=not-a-call", Who::Anyone).unwrap_err().to_string(),
+            t.resolve("l /fr=not-a-call").unwrap_err().to_string(),
             "*** LIST: /FROM takes a callsign, not \"not-a-call\""
         );
         assert_eq!(
-            t.resolve("l /si=0931", Who::Anyone).unwrap_err().to_string(),
+            t.resolve("l /si=0931").unwrap_err().to_string(),
             "*** LIST: /SINCE takes a date, MMDD or YYYYMMDD, not \"0931\""
         );
         assert_eq!(
-            t.resolve("s toolongcall x", Who::Anyone).unwrap_err().to_string(),
+            t.resolve("s toolongcall x").unwrap_err().to_string(),
             "*** SEND: to takes a callsign, not \"toolongcall\""
         );
     }
 
     #[test]
-    fn a_sysop_verb_is_unknown_to_anyone_else() {
+    fn help_is_the_rows() {
         let t = mail();
         assert_eq!(
-            t.resolve("k 1", Who::Anyone).unwrap_err().to_string(),
-            "*** Unknown command: k"
-        );
-        assert_eq!(t.resolve("k 1", Who::Sysop).unwrap().verb.name, "KILL");
-    }
-
-    #[test]
-    fn help_is_the_rows_the_caller_may_use() {
-        let t = mail();
-        let names = |who| {
-            t.help(who)
+            t.help()
                 .iter()
                 .map(|e| format!("{} {} {}", e.category, e.command, e.description))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            names(Who::Anyone),
+                .collect::<Vec<_>>(),
             [
                 "Mail L[IST] List messages",
                 "Mail R[EAD] Read messages",
+                "Mail K[ILL] Kill messages",
                 "Mail S[END] Send a message"
             ]
         );
-        assert_eq!(names(Who::Sysop).len(), 4);
     }
 
     #[test]

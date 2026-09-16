@@ -40,7 +40,7 @@ verb "l*ist" category="Mail" help="List messages" {
 verb "r*ead" category="Mail" help="Read messages" {
     param "range" type="msglist"
 }
-verb "k*ill" category="Mail" help="Kill messages" needs="sysop" {
+verb "k*ill" category="Mail" help="Kill messages" {
     param "range" type="msglist" repeats=#true
 }
 ```
@@ -52,10 +52,13 @@ prefixes, so adding a verb never changes what a short form means; the
 FBB single letters are simply where the `*` goes.  Help renders the
 name as `L[IST]`.
 
-`category` and `help` are the help entry.  `needs` names who may use
-the verb: absent, anyone; `"sysop"`, an authenticated sysop.  A row
-the caller may not use is invisible to them, as a parser not in the
-stack is: the verb is unknown, not forbidden.
+`category` and `help` are the help entry.  A row says nothing about
+who may use it: a table is one parser's rows, and who may use them
+is settled by which tables are on the stack.  The common table is
+there for everyone; the sysop table is pushed on authentication and
+absent otherwise.  So neither resolving a line nor rendering help
+checks anything per row: a verb the caller may not use is on no
+table they have, and is unknown, not forbidden.
 
 A `param` is positional, in order.  A `qual` is written `/name` or
 `/name=value` anywhere after the verb, with its own least truncation;
@@ -102,10 +105,9 @@ resolve time so a handler never re-checks them:
 - `Table::parse(kdl) -> Result<Table, Error>`: the rows, checked once:
   a name has one `*`, no two verbs share a truncation, a repeating
   param is last.
-- `Table::resolve(&self, line, who) -> Result<Invocation, Diagnostic>`:
+- `Table::resolve(&self, line) -> Result<Invocation, Diagnostic>`:
   the verb and its values, or the line the user is shown.
-- `Table::help(&self, who) -> Vec<HelpEntry>`: the entries for the
-  verbs `who` may use.
+- `Table::help(&self) -> Vec<HelpEntry>`: the rows as entries.
 - `TableParser`: a `CommandParser` over a table and a handler per
   verb, so the stack composes it like any hand-written parser.
 
@@ -126,7 +128,6 @@ run time contributes entries as a constant one does.
 
 ## Open
 
-How a row's predicate grows past `sysop` (a service configured, a
-feature enabled); whether the node's diagnostics move to the `***`
+Whether the node's diagnostics move to the `***`
 style everywhere; where the node/BBS boundary sits now that mail is
 one service with its own addresses and mode.
