@@ -45,7 +45,7 @@ verb "k*ill" category="Mail" help="Kill messages" {
 }
 ```
 
-A row is a `verb`.  Its name declares its least truncation with `*`,
+A command is a `command` node.  Its name declares its least truncation with `*`,
 CDU style: `l*ist` is `L`, `LI`, `LIS` and `LIST`, and nothing
 shorter or other.  Abbreviations are never derived from unique
 prefixes, so adding a verb never changes what a short form means; the
@@ -53,7 +53,7 @@ FBB single letters are simply where the `*` goes.  Help renders the
 name as `L[IST]`.
 
 `category` and `help` are the help entry.  A row says nothing about
-who may use it: a table is one parser's rows, and who may use them
+who may use it: a table is one parser's commands, and who may use them
 is settled by which tables are on the stack.  The common table is
 there for everyone; the sysop table is pushed on authentication and
 absent otherwise.  So neither resolving a line nor rendering help
@@ -78,7 +78,7 @@ resolve time so a handler never re-checks them:
 | `date` | `MMDD` or `YYYYMMDD`: a month and day, and a year when given |
 | `msglist` | a message selection, kept as its text until active functions exist |
 
-## What a row derives
+## What a command derives
 
 - **Lexing.**  The line is split on whitespace outside a `text`
   parameter; the first word names the verb by its truncation rule;
@@ -104,7 +104,7 @@ A line is handled as a classic REPL handles it, and nothing happens
 anywhere else.
 
 - **Read** parses the whole line, brackets included, into a call and
-  does nothing else.  The first word names a row; the row says what
+  does nothing else.  The first word names a command; the row says what
   each word is.  A nested `[call]` is read the same way and must give
   what its place takes, which its row's `returns` says; a call to a
   verb that returns nothing is a statement and has no place in an
@@ -132,7 +132,7 @@ stack is migrated one parser at a time.
 ## Macros
 
 A macro is a procedure: `def sw*eep` starts one, with the least
-truncation marked as a row's is; `&args` declares its row, `name:type
+truncation marked as a command's is; `&args` declares its row, `name:type
 [=default]` a positional parameter and `-name[:type][=default]` a
 qualifier, a flag when it has no type; `&end` finishes it; every other
 line is the body.  The macros are a parser at the front of the stack,
@@ -147,20 +147,20 @@ outside a definition is refused by name.
 
 ## In code
 
-`apps::command::table`:
+`apps::command::definitions`:
 
-- `Table::parse(kdl) -> Result<Table, Error>`: the rows, checked once:
+- `Definitions::parse(kdl) -> Result<Definitions, Error>`: the commands, checked once:
   a name has one `*`, no two verbs share a truncation, a repeating
   param is last.
-- `Table::resolve(&self, line) -> Result<Invocation, Diagnostic>`:
+- `Definitions::resolve(&self, line) -> Result<Invocation, Diagnostic>`:
   the verb and its literal values, for a table used on its own.
-- `apps::command::read::read(line, rows)`: the call, nested calls
-  and all, against the rows on a stack.
+- `apps::command::read::read(line, commands)`: the call, nested calls
+  and all, against the commands on a stack.
 - `apps::command::eval`: `Evaluated { value, control }`, and the
   `Handler` a parser registers per verb.
 - `CommandStack::run` and `dispatch`: eval and print.
-- `Table::help(&self) -> Vec<HelpEntry>`: the rows as entries.
-- `TableParser`: a `CommandParser` over a table and a handler per
+- `Table::help(&self) -> Vec<HelpEntry>`: the commands as entries.
+- `DefinitionsParser`: a `CommandParser` over a table and a handler per
   verb, so the stack composes it like any hand-written parser.
 
 `HelpEntry`'s fields become `Cow<'static, str>`, so a table read at
@@ -170,9 +170,9 @@ run time contributes entries as a constant one does.
 
 - Aliases with preset qualifiers: `SP` as `send /personal`, `LM` as
   `list /mine`.  A row will declare them; until then the FBB two-letter
-  forms are rows of their own.
+  forms are commands of their own.
 - The active-function vocabulary (`[new]`, `[mine]`, `[older 30]`,
-  `[and …]`, `[date -7]`): the mechanism is there, the rows are not,
+  `[and …]`, `[date -7]`): the mechanism is there, the commands are not,
   and `msglist` keeps its text until the query it stands for exists.
 - `record`/`stop`, and `&if`/`&do`.
 - Per-callsign session state.

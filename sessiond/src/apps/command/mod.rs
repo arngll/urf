@@ -12,11 +12,11 @@
 //! formatting (output boundary adapter) lives in `crate::apps::format`.
 //! This module owns the core data types that both sides share.
 
+pub mod definitions;
 pub mod error;
 pub mod eval;
 pub mod macros;
 pub mod read;
-pub mod table;
 
 use crate::types::netrom::{self, routing};
 use crate::types::{fwd_history, port, station};

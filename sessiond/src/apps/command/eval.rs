@@ -7,7 +7,7 @@
 //!
 //! Design: [command-table](/docs/design/command-table.md)
 
-use super::table::{Diagnostic, Invocation, Value};
+use super::definitions::{Diagnostic, Invocation, Value};
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
 
@@ -15,7 +15,7 @@ use crate::apps::session::mode::Next;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Control {
     Stay,
-    Disconnect,
+    Exit,
     Transition(Next),
     /// The lines this call stands for: the stack runs them, and the
     /// call is worth the last.
@@ -44,5 +44,5 @@ impl Evaluated {
 }
 
 /// What a verb does: the bound call and the session, to its value.
-pub type Handler =
+pub type Operation =
     Box<dyn FnMut(&Invocation<'_>, &mut State) -> Result<Evaluated, Diagnostic> + Send>;

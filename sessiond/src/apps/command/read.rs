@@ -10,12 +10,12 @@
 
 use std::collections::BTreeMap;
 
-use super::table::{Diagnostic, Value, ValueType, Verb};
+use super::definitions::{Command, Diagnostic, Value, ValueType};
 
 /// Where a row is looked up by the word that names it: one table, or
 /// every table on a stack.
-pub trait Rows {
-    fn row(&self, word: &str) -> Option<Verb>;
+pub trait Defined {
+    fn command(&self, word: &str) -> Option<Command>;
 }
 
 /// A call as read: the row it names, its positional values and its
@@ -23,7 +23,7 @@ pub trait Rows {
 /// whose value is for Eval to get.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {
-    pub verb: Verb,
+    pub verb: Command,
     pub params: Vec<Arg>,
     pub quals: BTreeMap<String, Arg>,
 }
@@ -35,7 +35,7 @@ pub enum Arg {
 }
 
 /// `line` as a call, its nested calls read the same way.
-pub fn read(line: &str, rows: &dyn Rows) -> Result<Call, Diagnostic> {
+pub fn read(line: &str, rows: &dyn Defined) -> Result<Call, Diagnostic> {
     let mut at = 0;
     let call = read_call(line, &mut at, rows, false)?;
     Ok(call)
@@ -54,7 +54,7 @@ enum Piece {
 fn piece(
     src: &str,
     at: &mut usize,
-    rows: &dyn Rows,
+    rows: &dyn Defined,
     nested: bool,
     verb: &str,
 ) -> Result<Option<Piece>, Diagnostic> {
@@ -136,7 +136,7 @@ fn malformed(verb: &str, what: &str) -> Diagnostic {
 
 /// A piece as the value its place takes: a literal parsed to the
 /// type, or a call checked to give it.
-fn typed(piece: Piece, ty: ValueType, verb: &Verb, place: &str) -> Result<Arg, Diagnostic> {
+fn typed(piece: Piece, ty: ValueType, verb: &Command, place: &str) -> Result<Arg, Diagnostic> {
     let bad = |got: String| Diagnostic::BadValue {
         verb: verb.name.clone(),
         place: place.to_owned(),
@@ -174,9 +174,9 @@ fn typed(piece: Piece, ty: ValueType, verb: &Verb, place: &str) -> Result<Arg, D
 fn default(
     text: &str,
     ty: ValueType,
-    verb: &Verb,
+    verb: &Command,
     place: &str,
-    rows: &dyn Rows,
+    rows: &dyn Defined,
 ) -> Result<Arg, Diagnostic> {
     let piece = if let Some(inner) = text.strip_prefix('[') {
         let mut at = 0;
@@ -187,7 +187,12 @@ fn default(
     typed(piece, ty, verb, place)
 }
 
-fn read_call(src: &str, at: &mut usize, rows: &dyn Rows, nested: bool) -> Result<Call, Diagnostic> {
+fn read_call(
+    src: &str,
+    at: &mut usize,
+    rows: &dyn Defined,
+    nested: bool,
+) -> Result<Call, Diagnostic> {
     skip_blank(src, at);
     let rest = &src[*at..];
     let end = rest
@@ -195,7 +200,7 @@ fn read_call(src: &str, at: &mut usize, rows: &dyn Rows, nested: bool) -> Result
         .find(|&(_, c)| c.is_whitespace() || c == ']' || c == '[')
         .map_or(rest.len(), |(i, _)| i);
     let word = &rest[..end];
-    let verb = rows.row(word).ok_or_else(|| Diagnostic::Unknown(word.to_owned()))?;
+    let verb = rows.command(word).ok_or_else(|| Diagnostic::Unknown(word.to_owned()))?;
     *at += end;
     let usage = || Diagnostic::Usage(verb.usage());
     let mut params: Vec<Arg> = Vec::new();
@@ -281,7 +286,7 @@ fn read_call(src: &str, at: &mut usize, rows: &dyn Rows, nested: bool) -> Result
 fn piece_after_equals(
     src: &str,
     at: &mut usize,
-    rows: &dyn Rows,
+    rows: &dyn Defined,
     nested: bool,
     verb: &str,
 ) -> Result<Option<Piece>, Diagnostic> {
@@ -295,27 +300,27 @@ fn piece_after_equals(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::apps::command::table::{DateSpec, Table};
+    use crate::apps::command::definitions::{DateSpec, Definitions};
     use crate::types::station;
 
     const ROWS: &str = r#"
-verb "l*ist" category="Mail" help="List" returns="msglist" {
+command "l*ist" category="Mail" help="List" returns="msglist" {
     param "range" type="msglist" default="[new]"
     qual "fr*om" type="callsign"
     qual "si*nce" type="date"
 }
-verb "n*ew" category="Mail" help="New" returns="msglist"
-verb "m*e" category="Info" help="Me" returns="callsign"
-verb "v*ersion" category="Info" help="Version" returns="word"
-verb "s*end" category="Mail" help="Send" {
+command "n*ew" category="Mail" help="New" returns="msglist"
+command "m*e" category="Info" help="Me" returns="callsign"
+command "v*ersion" category="Info" help="Version" returns="word"
+command "s*end" category="Mail" help="Send" {
     param "to" type="callsign"
     param "subject" type="text"
 }
-verb "b*ye" category="Session" help="Bye"
+command "b*ye" category="Session" help="Bye"
 "#;
 
-    fn rows() -> Table {
-        Table::parse(ROWS).unwrap()
+    fn rows() -> Definitions {
+        Definitions::parse(ROWS).unwrap()
     }
 
     fn call(s: &str) -> station::Id {

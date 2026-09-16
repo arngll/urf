@@ -1245,7 +1245,7 @@ mod tests {
         assert_eq!(
             ui.process_line("&end", &mut state).await,
             vec![
-                Response::Output("*** verbs SWEEP and SWING both answer to SW\n".into()),
+                Response::Output("*** commands SWEEP and SWING both answer to SW\n".into()),
                 Response::Prompt
             ]
         );

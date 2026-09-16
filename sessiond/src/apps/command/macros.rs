@@ -11,20 +11,22 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use super::table::{Diagnostic, Invocation, Param, Qual, Table, Value, ValueType, Verb};
+use super::definitions::{
+    Command, Definitions, Diagnostic, Invocation, Param, Qual, Value, ValueType,
+};
 use crate::apps::node::command::HelpEntry;
 
 /// A defined macro: the row its call is resolved by, and its lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Macro {
-    pub verb: Verb,
+    pub verb: Command,
     pub body: Vec<String>,
 }
 
 /// A definition in progress: `def name`, then lines until `&end`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Definition {
-    verb: Verb,
+    verb: Command,
     body: Vec<String>,
 }
 
@@ -50,7 +52,7 @@ impl std::error::Error for Error {}
 /// The macros a session has, as a table and their bodies.
 #[derive(Debug, Clone, Default)]
 pub struct Macros {
-    table: Table,
+    table: Definitions,
     bodies: BTreeMap<String, Vec<String>>,
 }
 
@@ -69,7 +71,7 @@ impl Definition {
     pub fn start(name: &str) -> Result<Self, Error> {
         let (name, least) = named(name)?;
         Ok(Self {
-            verb: Verb {
+            verb: Command {
                 name,
                 least,
                 category: "Macros".into(),
@@ -151,17 +153,17 @@ impl Definition {
 impl Macros {
     /// Keep `macro_`, in place of one of the same name.
     pub fn define(&mut self, macro_: Macro) -> Result<(), Error> {
-        let mut verbs: Vec<Verb> =
-            self.table.verbs().iter().filter(|v| v.name != macro_.verb.name).cloned().collect();
+        let mut verbs: Vec<Command> =
+            self.table.commands().iter().filter(|v| v.name != macro_.verb.name).cloned().collect();
         verbs.push(macro_.verb.clone());
-        self.table = Table::from_verbs(verbs).map_err(|e| Error(e.to_string()))?;
+        self.table = Definitions::from_commands(verbs).map_err(|e| Error(e.to_string()))?;
         self.bodies.insert(macro_.verb.name.clone(), macro_.body);
         Ok(())
     }
 
     /// The row `word` names, when it is a macro's.
-    pub fn row(&self, word: &str) -> Option<&Verb> {
-        self.table.row(word)
+    pub fn command(&self, word: &str) -> Option<&Command> {
+        self.table.command(word)
     }
 
     /// The lines `line` stands for, when it calls a macro: the body
@@ -308,7 +310,7 @@ mod tests {
         let Step::Done(again) = d.line("&end").unwrap() else { panic!("done") };
         assert_eq!(
             macros.define(again).unwrap_err().to_string(),
-            "verbs SWEEP and SWING both answer to SW"
+            "commands SWEEP and SWING both answer to SW"
         );
         let mut d = Definition::start("sw*eep").unwrap();
         d.line("bye").unwrap();

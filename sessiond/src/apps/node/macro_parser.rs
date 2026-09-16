@@ -13,9 +13,9 @@ use async_trait::async_trait;
 use super::command::{CommandParser, HelpEntry};
 use super::lex::Token;
 use super::text_ui::Response;
+use crate::apps::command::definitions::{Command, Diagnostic, Invocation};
 use crate::apps::command::eval::{Control, Evaluated};
 use crate::apps::command::macros::Macros;
-use crate::apps::command::table::{Diagnostic, Invocation, Verb};
 use crate::apps::session::State;
 
 /// The macros, shared with the text UI that defines them.
@@ -48,8 +48,8 @@ impl CommandParser for MacroParser {
         self.macros().help()
     }
 
-    fn row(&self, word: &str) -> Option<Verb> {
-        self.macros().row(word).cloned()
+    fn command(&self, word: &str) -> Option<Command> {
+        self.macros().command(word).cloned()
     }
 
     fn evaluate(

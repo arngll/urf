@@ -14,32 +14,32 @@ use async_trait::async_trait;
 use super::command::{CommandParser, HelpEntry};
 use super::lex::Token;
 use super::text_ui::Response;
-use crate::apps::command::eval::{Evaluated, Handler};
-use crate::apps::command::table::{Diagnostic, Invocation, Table, Verb};
+use crate::apps::command::definitions::{Command, Definitions, Diagnostic, Invocation};
+use crate::apps::command::eval::{Evaluated, Operation};
 use crate::apps::session::State;
 
 /// A table and a handler per verb.
-pub struct TableParser {
-    table: Table,
-    handlers: HashMap<String, Handler>,
+pub struct DefinitionsParser {
+    table: Definitions,
+    handlers: HashMap<String, Operation>,
 }
 
-impl TableParser {
+impl DefinitionsParser {
     /// A parser over `table`; every verb in it must be given a
     /// handler before the parser is used.
-    pub fn new(table: Table) -> Self {
+    pub fn new(table: Definitions) -> Self {
         Self { table, handlers: HashMap::new() }
     }
 
     /// The handler for `verb`, by its full name.
-    pub fn on(mut self, verb: &str, handler: Handler) -> Self {
+    pub fn on(mut self, verb: &str, handler: Operation) -> Self {
         self.handlers.insert(verb.to_ascii_uppercase(), handler);
         self
     }
 }
 
 #[async_trait]
-impl CommandParser for TableParser {
+impl CommandParser for DefinitionsParser {
     async fn dispatch(
         &mut self,
         _tokens: &[Token],
@@ -53,8 +53,8 @@ impl CommandParser for TableParser {
         self.table.help()
     }
 
-    fn row(&self, word: &str) -> Option<Verb> {
-        self.table.row(word).cloned()
+    fn command(&self, word: &str) -> Option<Command> {
+        self.table.command(word).cloned()
     }
 
     fn evaluate(
@@ -62,7 +62,7 @@ impl CommandParser for TableParser {
         bound: &Invocation<'_>,
         state: &mut State,
     ) -> Option<Result<Evaluated, Diagnostic>> {
-        self.table.row(&bound.verb.name)?;
+        self.table.command(&bound.verb.name)?;
         let Some(handler) = self.handlers.get_mut(&bound.verb.name) else {
             return Some(Err(Diagnostic::Unknown(bound.verb.name.clone())));
         };

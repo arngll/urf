@@ -16,9 +16,9 @@ use async_trait::async_trait;
 
 use super::lex::Token;
 use super::text_ui::Response;
+use crate::apps::command::definitions::{Command, Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{Control, Evaluated};
-use crate::apps::command::read::{self, Arg, Call, Rows};
-use crate::apps::command::table::{Diagnostic, Invocation, Value, ValueType, Verb};
+use crate::apps::command::read::{self, Arg, Call, Defined};
 use crate::apps::session;
 
 /// A command parser that can attempt to handle a line of input.
@@ -44,7 +44,7 @@ pub trait CommandParser: Send {
 
     /// The row this parser has for `word`, when it is built from a
     /// table.
-    fn row(&self, word: &str) -> Option<Verb> {
+    fn command(&self, word: &str) -> Option<Command> {
         let _ = word;
         None
     }
@@ -133,7 +133,7 @@ impl CommandStack {
     ) -> Vec<Response> {
         let first = line.split_whitespace().next().unwrap_or("");
         let first = first.split(['[', '"']).next().unwrap_or(first);
-        if self.row(first).is_some() {
+        if self.command(first).is_some() {
             if self.depth == 0 {
                 self.steps = 0;
                 self.stopped = false;
@@ -150,7 +150,7 @@ impl CommandStack {
                     }
                     out.push(match control {
                         Control::Stay => Response::Prompt,
-                        Control::Disconnect => Response::Disconnect,
+                        Control::Exit => Response::Disconnect,
                         Control::Transition(next) => Response::Transition(next),
                         Control::Run(_) => unreachable!("matched above"),
                     });
@@ -324,9 +324,9 @@ impl CommandStack {
     }
 }
 
-impl Rows for CommandStack {
-    fn row(&self, word: &str) -> Option<Verb> {
-        self.parsers.iter().find_map(|p| p.row(word))
+impl Defined for CommandStack {
+    fn command(&self, word: &str) -> Option<Command> {
+        self.parsers.iter().find_map(|p| p.command(word))
     }
 }
 
@@ -457,34 +457,34 @@ mod tests {
         }
     }
 
-    use super::super::table_parser::TableParser;
-    use crate::apps::command::table::Table;
+    use super::super::definitions_parser::DefinitionsParser;
+    use crate::apps::command::definitions::Definitions;
 
     /// Two tables on a stack, and a hand-written parser under them.
     fn repl() -> CommandStack {
-        let info = Table::parse(
-            "verb \"m*e\" category=\"Info\" help=\"Who I am\" returns=\"callsign\"\n\
-             verb \"v*ersion\" category=\"Info\" help=\"Version\" returns=\"word\"\n\
-             verb \"b*ye\" category=\"Session\" help=\"Leave\"",
+        let info = Definitions::parse(
+            "command \"m*e\" category=\"Info\" help=\"Who I am\" returns=\"callsign\"\n\
+             command \"v*ersion\" category=\"Info\" help=\"Version\" returns=\"word\"\n\
+             command \"b*ye\" category=\"Session\" help=\"Leave\"",
         )
         .unwrap();
-        let mail = Table::parse(
-            "verb \"l*ist\" category=\"Mail\" help=\"List\" returns=\"msglist\" {\n\
+        let mail = Definitions::parse(
+            "command \"l*ist\" category=\"Mail\" help=\"List\" returns=\"msglist\" {\n\
                  param \"range\" type=\"msglist\" default=\"[new]\"\n\
                  qual \"fr*om\" type=\"callsign\"\n\
              }\n\
-             verb \"n*ew\" category=\"Mail\" help=\"New\" returns=\"msglist\"\n\
-             verb \"s*end\" category=\"Mail\" help=\"Send\" returns=\"word\" {\n\
+             command \"n*ew\" category=\"Mail\" help=\"New\" returns=\"msglist\"\n\
+             command \"s*end\" category=\"Mail\" help=\"Send\" returns=\"word\" {\n\
                  param \"to\" type=\"callsign\"\n\
                  param \"subject\" type=\"text\"\n\
              }",
         )
         .unwrap();
-        let info = TableParser::new(info)
+        let info = DefinitionsParser::new(info)
             .on("ME", Box::new(|_, state| Ok(Evaluated::value(Value::Callsign(state.id.clone())))))
             .on("VERSION", Box::new(|_, _| Ok(Evaluated::value(Value::Word("v1.0".into())))))
-            .on("BYE", Box::new(|_, _| Ok(Evaluated::then(Control::Disconnect))));
-        let mail = TableParser::new(mail)
+            .on("BYE", Box::new(|_, _| Ok(Evaluated::then(Control::Exit))));
+        let mail = DefinitionsParser::new(mail)
             .on(
                 "LIST",
                 Box::new(|call, _| {

@@ -13,7 +13,7 @@ use std::fmt;
 
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
-use super::read::Rows;
+use super::read::Defined;
 use crate::apps::node::command::HelpEntry;
 use crate::types::station;
 
@@ -71,7 +71,7 @@ pub struct Qual {
 /// One row: a verb and what it takes.  Who may use it is the stack's
 /// business: a table is pushed for those who may use all of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Verb {
+pub struct Command {
     pub name: String,
     pub least: usize,
     pub category: String,
@@ -84,15 +84,15 @@ pub struct Verb {
 
 /// The rows of one parser.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Table {
-    verbs: Vec<Verb>,
+pub struct Definitions {
+    verbs: Vec<Command>,
 }
 
 /// A line resolved against its row: the verb and its typed values,
 /// defaults filled in, qualifiers by their full names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invocation<'t> {
-    pub verb: &'t Verb,
+    pub verb: &'t Command,
     pub params: Vec<Value>,
     pub quals: BTreeMap<String, Value>,
 }
@@ -285,7 +285,7 @@ fn default_prop(node: &KdlNode) -> Option<String> {
     })
 }
 
-impl Verb {
+impl Command {
     /// Whether `word` is this verb by its truncation rule.
     pub fn answers_to(&self, word: &str) -> bool {
         answers(&self.name, self.least, word)
@@ -321,27 +321,26 @@ impl Verb {
     }
 
     fn from_node(node: &KdlNode) -> Result<Self, Error> {
-        let raw = string_arg(node, "a verb")?;
+        let raw = string_arg(node, "a command")?;
         let (name, least) = truncated(&raw).ok_or_else(|| {
-            Error::Row(format!("verb \"{raw}\" needs a * at its least truncation"))
+            Error::Row(format!("command \"{raw}\" needs a * at its least truncation"))
         })?;
-        let mut verb =
-            Self {
-                category: string_prop(node, "category")
-                    .ok_or_else(|| Error::Row(format!("verb {name} needs a category")))?,
-                help: string_prop(node, "help")
-                    .ok_or_else(|| Error::Row(format!("verb {name} needs help text")))?,
-                returns: match string_prop(node, "returns") {
-                    None => None,
-                    Some(t) => Some(ValueType::named(&t).ok_or_else(|| {
-                        Error::Row(format!("verb {name}: returns no type \"{t}\""))
-                    })?),
-                },
-                name,
-                least,
-                params: Vec::new(),
-                quals: Vec::new(),
-            };
+        let mut verb = Self {
+            category: string_prop(node, "category")
+                .ok_or_else(|| Error::Row(format!("command {name} needs a category")))?,
+            help: string_prop(node, "help")
+                .ok_or_else(|| Error::Row(format!("command {name} needs help text")))?,
+            returns: match string_prop(node, "returns") {
+                None => None,
+                Some(t) => Some(ValueType::named(&t).ok_or_else(|| {
+                    Error::Row(format!("command {name}: returns no type \"{t}\""))
+                })?),
+            },
+            name,
+            least,
+            params: Vec::new(),
+            quals: Vec::new(),
+        };
         for child in node.children().map(KdlDocument::nodes).unwrap_or_default() {
             match child.name().value() {
                 "param" => {
@@ -349,13 +348,13 @@ impl Verb {
                     let ty = string_prop(child, "type").unwrap_or_default();
                     let ty = ValueType::named(&ty).ok_or_else(|| {
                         Error::Row(format!(
-                            "verb {}: parameter {pname} has no type \"{ty}\"",
+                            "command {}: parameter {pname} has no type \"{ty}\"",
                             verb.name
                         ))
                     })?;
                     if verb.params.last().is_some_and(|p| p.repeats) {
                         return Err(Error::Row(format!(
-                            "verb {}: a repeating parameter must be last",
+                            "command {}: a repeating parameter must be last",
                             verb.name
                         )));
                     }
@@ -370,7 +369,7 @@ impl Verb {
                     let raw = string_arg(child, "a qual")?;
                     let (qname, least) = truncated(&raw).ok_or_else(|| {
                         Error::Row(format!(
-                            "verb {}: qualifier \"{raw}\" needs a * at its least truncation",
+                            "command {}: qualifier \"{raw}\" needs a * at its least truncation",
                             verb.name
                         ))
                     })?;
@@ -378,7 +377,7 @@ impl Verb {
                         None => None,
                         Some(t) => Some(ValueType::named(&t).ok_or_else(|| {
                             Error::Row(format!(
-                                "verb {}: qualifier {qname} has no type \"{t}\"",
+                                "command {}: qualifier {qname} has no type \"{t}\"",
                                 verb.name
                             ))
                         })?),
@@ -387,7 +386,7 @@ impl Verb {
                 }
                 other => {
                     return Err(Error::Row(format!(
-                        "verb {}: a row has params and quals, not \"{other}\"",
+                        "command {}: a row has params and quals, not \"{other}\"",
                         verb.name
                     )));
                 }
@@ -407,33 +406,33 @@ impl Qual {
     }
 }
 
-impl Rows for Table {
-    fn row(&self, word: &str) -> Option<Verb> {
-        Table::row(self, word).cloned()
+impl Defined for Definitions {
+    fn command(&self, word: &str) -> Option<Command> {
+        Definitions::command(self, word).cloned()
     }
 }
 
-impl Table {
+impl Definitions {
     /// The rows in `kdl`, checked: one `*` in a name, no two verbs
     /// answering to one word, a repeating parameter last.
     pub fn parse(kdl: &str) -> Result<Self, Error> {
         let doc: KdlDocument = kdl.parse().map_err(|e: kdl::KdlError| Error::Kdl(e.to_string()))?;
         let mut verbs = Vec::new();
         for node in doc.nodes() {
-            if node.name().value() != "verb" {
+            if node.name().value() != "command" {
                 return Err(Error::Row(format!(
-                    "a table is verbs, not \"{}\"",
+                    "a definitions file is commands, not \"{}\"",
                     node.name().value()
                 )));
             }
-            verbs.push(Verb::from_node(node)?);
+            verbs.push(Command::from_node(node)?);
         }
-        Self::from_verbs(verbs)
+        Self::from_commands(verbs)
     }
 
     /// These rows, checked against each other: no two verbs answer
     /// to one word.
-    pub fn from_verbs(verbs: Vec<Verb>) -> Result<Self, Error> {
+    pub fn from_commands(verbs: Vec<Command>) -> Result<Self, Error> {
         for (i, verb) in verbs.iter().enumerate() {
             for other in &verbs[..i] {
                 let shared =
@@ -441,7 +440,7 @@ impl Table {
                 let least = verb.least.max(other.least);
                 if shared >= least {
                     return Err(Error::Row(format!(
-                        "verbs {} and {} both answer to {}",
+                        "commands {} and {} both answer to {}",
                         other.name,
                         verb.name,
                         &verb.name[..least]
@@ -452,12 +451,12 @@ impl Table {
         Ok(Self { verbs })
     }
 
-    pub fn verbs(&self) -> &[Verb] {
+    pub fn commands(&self) -> &[Command] {
         &self.verbs
     }
 
     /// The row `word` names, by its truncation rule.
-    pub fn row(&self, word: &str) -> Option<&Verb> {
+    pub fn command(&self, word: &str) -> Option<&Command> {
         self.verbs.iter().find(|v| v.answers_to(word))
     }
 
@@ -466,7 +465,7 @@ impl Table {
     pub fn resolve(&self, line: &str) -> Result<Invocation<'_>, Diagnostic> {
         use super::read::{Arg, read};
         let call = read(line, self)?;
-        let verb = self.row(&call.verb.name).expect("read found the row here");
+        let verb = self.command(&call.verb.name).expect("read found the row here");
         let only = |arg: Arg| match arg {
             Arg::Value(value) => Ok(value),
             Arg::Call(call) => Err(Diagnostic::Malformed {
@@ -504,27 +503,27 @@ mod tests {
     use super::*;
 
     const MAIL: &str = r#"
-verb "l*ist" category="Mail" help="List messages" {
+command "l*ist" category="Mail" help="List messages" {
     param "range" type="msglist" default="new"
     qual "si*nce" type="date"
     qual "fr*om" type="callsign"
     qual "mi*ne"
     qual "pa*ge" type="int" default=1500
 }
-verb "r*ead" category="Mail" help="Read messages" {
+command "r*ead" category="Mail" help="Read messages" {
     param "range" type="msglist"
 }
-verb "k*ill" category="Mail" help="Kill messages" {
+command "k*ill" category="Mail" help="Kill messages" {
     param "range" type="msglist" repeats=#true
 }
-verb "s*end" category="Mail" help="Send a message" {
+command "s*end" category="Mail" help="Send a message" {
     param "to" type="callsign"
     param "subject" type="text"
 }
 "#;
 
-    fn mail() -> Table {
-        Table::parse(MAIL).unwrap()
+    fn mail() -> Definitions {
+        Definitions::parse(MAIL).unwrap()
     }
 
     fn call(s: &str) -> station::Id {
@@ -534,7 +533,7 @@ verb "s*end" category="Mail" help="Send a message" {
     #[test]
     fn a_table_is_rows_with_declared_truncations() {
         let t = mail();
-        let list = &t.verbs()[0];
+        let list = &t.commands()[0];
         assert_eq!((list.name.as_str(), list.least), ("LIST", 1));
         assert_eq!(list.short(), "L[IST]");
         assert_eq!(list.params.len(), 1);
@@ -546,9 +545,9 @@ verb "s*end" category="Mail" help="Send a message" {
             list.usage(),
             "L[IST] [range] [/SI[NCE]=date] [/FR[OM]=callsign] [/MI[NE]] [/PA[GE]=int]"
         );
-        assert_eq!(t.verbs()[1].usage(), "R[EAD] range");
-        assert_eq!(t.verbs()[2].usage(), "K[ILL] range...");
-        assert_eq!(t.verbs()[3].usage(), "S[END] to subject");
+        assert_eq!(t.commands()[1].usage(), "R[EAD] range");
+        assert_eq!(t.commands()[2].usage(), "K[ILL] range...");
+        assert_eq!(t.commands()[3].usage(), "S[END] to subject");
     }
 
     #[test]
@@ -651,30 +650,32 @@ verb "s*end" category="Mail" help="Send a message" {
 
     #[test]
     fn a_table_that_does_not_hold_together_is_refused() {
-        let ambiguous = "verb \"l*ist\" category=\"Mail\" help=\"a\"\nverb \"l*oad\" category=\"Mail\" help=\"b\"\n";
+        let ambiguous = "command \"l*ist\" category=\"Mail\" help=\"a\"\ncommand \"l*oad\" category=\"Mail\" help=\"b\"\n";
         assert_eq!(
-            Table::parse(ambiguous).unwrap_err().to_string(),
-            "verbs LIST and LOAD both answer to L"
+            Definitions::parse(ambiguous).unwrap_err().to_string(),
+            "commands LIST and LOAD both answer to L"
         );
         assert_eq!(
-            Table::parse("verb \"list\" category=\"Mail\" help=\"a\"").unwrap_err().to_string(),
-            "verb \"list\" needs a * at its least truncation"
+            Definitions::parse("command \"list\" category=\"Mail\" help=\"a\"")
+                .unwrap_err()
+                .to_string(),
+            "command \"list\" needs a * at its least truncation"
         );
         assert_eq!(
-            Table::parse(
-                "verb \"l*ist\" category=\"Mail\" help=\"a\" { param \"a\" type=\"int\" repeats=#true; param \"b\" type=\"int\" }"
+            Definitions::parse(
+                "command \"l*ist\" category=\"Mail\" help=\"a\" { param \"a\" type=\"int\" repeats=#true; param \"b\" type=\"int\" }"
             )
             .unwrap_err()
             .to_string(),
-            "verb LIST: a repeating parameter must be last"
+            "command LIST: a repeating parameter must be last"
         );
         assert_eq!(
-            Table::parse(
-                "verb \"l*ist\" category=\"Mail\" help=\"a\" { param \"a\" type=\"blob\" }"
+            Definitions::parse(
+                "command \"l*ist\" category=\"Mail\" help=\"a\" { param \"a\" type=\"blob\" }"
             )
             .unwrap_err()
             .to_string(),
-            "verb LIST: parameter a has no type \"blob\""
+            "command LIST: parameter a has no type \"blob\""
         );
     }
 }
