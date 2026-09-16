@@ -131,8 +131,8 @@ abbrev "LM" "list /mine"
 abbrev "LN" "list [new]"
 ```
 
-A command with no value omits `returns`, or writes `returns {}`, the
-empty tuple; the two are the same declaration.
+A command with no value omits `returns`, or writes `returns=#null`;
+the two are the same declaration.
 
 Row by row, what each source contributed:
 
@@ -215,8 +215,8 @@ Decisions this proposes, for ruling:
 Ruled (Dan, 2026-09-17): both forms are permitted for help text.  A
 short help text is a property on the node it describes, which reads
 better on one line, and a long one is a child node.  The loader
-accepts either.  `returns` is a type tag and is a property, or the
-child `returns {}` for a command with no value.
+accepts either.  `returns` is a property in every case: a type name,
+or `#null` for a command with no value.
 
 ## What this does not settle
 
