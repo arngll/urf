@@ -1497,7 +1497,8 @@ CONFIRMATION or by the neighbour's own request, which is confirmed
 (`rose_link.c`); packets for calls wait meanwhile and go when it
 is; T0 (180 s) asks again; a lost link forgets what waited.  The
 side that asked is the DTE and takes new channels from the top
-(`new_lci`, 50 down), the side that answered a DTE-originated
+(`new_lci`, from the channel limit down: 4095, the LCI field, unless
+`max-calls` says less; Linux's was 50), the side that answered a DTE-originated
 request is the DCE and takes them from the bottom, so the two do
 not pick the same channel at once.
 
@@ -1976,6 +1977,7 @@ rose {
     address "2080931214"
     route "2080" via="VK2RZA" port=1
     route "3020123456" mask=6 via="VK3ABC" port=2
+    max-calls 50            // calls per neighbour, 1 to 4095; Linux held 50
 }
 ```
 

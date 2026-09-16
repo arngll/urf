@@ -1859,6 +1859,7 @@ mod tests {
             node: id(call),
             routes: table,
             params: protocol::rose::state::Params::default(),
+            max_calls: protocol::rose::neighbour::MaxCalls::default(),
             tap: tap_rx,
         })
         .unwrap();

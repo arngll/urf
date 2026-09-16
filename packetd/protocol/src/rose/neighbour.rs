@@ -23,8 +23,53 @@ use super::state::TimerChange;
 /// Linux's T0: RESTART REQUEST again after this long unanswered.
 pub const T0: Duration = Duration::from_secs(180);
 
-/// Linux's most virtual calls per neighbour.
-pub const MAX_VCS: u16 = 50;
+/// How many virtual calls a neighbour link may hold at once: its
+/// channels are numbered 1 to this.  The LCI field allows 4095, the
+/// default; Linux allowed 50 (`ROSE_DEFAULT_MAXVC`), which `LINUX`
+/// names for a node that wants its behaviour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaxCalls(u16);
+
+/// A channel limit outside 1 to 4095.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BadMaxCalls(pub u16);
+
+impl std::fmt::Display for BadMaxCalls {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a channel limit is 1 to 4095, not {}", self.0)
+    }
+}
+
+impl std::error::Error for BadMaxCalls {}
+
+impl MaxCalls {
+    /// The most the 12-bit LCI field allows.
+    pub const MAX: MaxCalls = MaxCalls(4095);
+    /// Linux's default, `ROSE_DEFAULT_MAXVC`.
+    pub const LINUX: MaxCalls = MaxCalls(50);
+
+    pub fn get(self) -> u16 {
+        self.0
+    }
+}
+
+impl Default for MaxCalls {
+    fn default() -> Self {
+        Self::MAX
+    }
+}
+
+impl TryFrom<u16> for MaxCalls {
+    type Error = BadMaxCalls;
+
+    fn try_from(n: u16) -> Result<Self, Self::Error> {
+        if (1..=Self::MAX.0).contains(&n) {
+            Ok(Self(n))
+        } else {
+            Err(BadMaxCalls(n))
+        }
+    }
+}
 
 /// What the link does: packets to send, T0 to set.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -37,6 +82,7 @@ pub struct Effects {
 /// The link to one neighbour.
 #[derive(Debug, Default)]
 pub struct Neighbour {
+    max_calls: MaxCalls,
     restarted: bool,
     /// We answered the neighbour's DTE-originated request: number
     /// channels from the bottom.
@@ -46,6 +92,14 @@ pub struct Neighbour {
 }
 
 impl Neighbour {
+    /// A link that holds up to `max_calls` calls.
+    pub fn new(max_calls: MaxCalls) -> Self {
+        Self {
+            max_calls,
+            ..Self::default()
+        }
+    }
+
     /// Whether the link has been restarted and takes packets.
     pub fn is_restarted(&self) -> bool {
         self.restarted
@@ -121,7 +175,7 @@ impl Neighbour {
     /// A free channel for a new call, given which are in use: from
     /// the bottom as the DCE, from the top as the DTE.
     pub fn new_lci(&self, in_use: impl Fn(Lci) -> bool) -> Option<Lci> {
-        let range = 1..=MAX_VCS;
+        let range = 1..=self.max_calls.get();
         let mut candidates: Box<dyn Iterator<Item = u16>> = if self.dce {
             Box::new(range)
         } else {
@@ -188,8 +242,15 @@ mod tests {
 
     #[test]
     fn the_dte_numbers_channels_from_the_top_and_the_dce_from_the_bottom() {
-        let mut a = Neighbour::default();
-        let mut b = Neighbour::default();
+        assert_eq!(
+            Neighbour::default().new_lci(|_| false),
+            Lci::try_from(4095).ok(),
+            "the whole LCI field unless told less"
+        );
+        assert_eq!(MaxCalls::try_from(0), Err(BadMaxCalls(0)));
+        assert_eq!(MaxCalls::try_from(4096), Err(BadMaxCalls(4096)));
+        let mut a = Neighbour::new(MaxCalls::LINUX);
+        let mut b = Neighbour::new(MaxCalls::LINUX);
         let asked = a.restart();
         let _ = b.on_channel_zero(&asked.transmit[0]);
         assert_eq!(a.new_lci(|_| false), Lci::try_from(50).ok());

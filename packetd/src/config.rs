@@ -14,6 +14,7 @@ use protocol::hamaddr::HamAddr;
 use protocol::netrom::routing::Quality;
 use protocol::netrom::transport::Window;
 use protocol::rose::address::RoseAddress;
+use protocol::rose::neighbour::MaxCalls;
 use protocol::station;
 
 use crate::port;
@@ -491,6 +492,8 @@ pub(crate) struct RoseConfig {
     pub(crate) routes: Vec<RoseRoute>,
     /// The call's timers and window.
     pub(crate) params: protocol::rose::state::Params,
+    /// How many calls a neighbour link holds at once.
+    pub(crate) max_calls: MaxCalls,
 }
 
 /// A static ROSE route: addresses whose first `mask` digits are the
@@ -1609,10 +1612,23 @@ fn parse_rose(doc: &kdl::KdlDocument) -> Result<Option<RoseConfig>, ConfigError>
             });
         }
     }
+    let max_calls = match opt_int(children, "max-calls") {
+        None => MaxCalls::default(),
+        Some(v) => u16::try_from(v)
+            .ok()
+            .and_then(|n| MaxCalls::try_from(n).ok())
+            .ok_or(ConfigError::OutOfRange {
+                node: "rose".into(),
+                field: "max-calls",
+                value: v,
+                range: "1..=4095",
+            })?,
+    };
     Ok(Some(RoseConfig {
         address,
         routes,
         params,
+        max_calls,
     }))
 }
 
@@ -2306,7 +2322,6 @@ port \"vhf-il2p\" {{
     // --- Full config ---
 
     #[test]
-    #[ignore]
     fn the_rose_channel_limit_is_one_to_the_lci_fields_top() {
         let with = |limit: &str| {
             format!(

@@ -214,6 +214,7 @@ port "vhf" {{
 
 rose {{
     address "{address}"
+    max-calls 50
 {routes}
 }}
 "#
@@ -746,8 +747,9 @@ fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
         Some(64),
     ));
 
-    // B fills its channels to C: Linux allows 50 virtual calls to a
-    // neighbour, and B takes them from the top as the DTE.
+    // B fills its channels to C: the test's nodes hold 50 calls per
+    // neighbour, Linux's limit, and B takes them from the top as the
+    // DTE.
     let held: Vec<_> = runtime.block_on(async {
         let mut held = Vec::new();
         for n in 0..50 {

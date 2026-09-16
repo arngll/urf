@@ -28,7 +28,7 @@ use protocol::ax25::Pid;
 use protocol::netrom::routing::Via;
 use protocol::rose::address::RoseAddress;
 use protocol::rose::facility::{Facilities, Failed, Party};
-use protocol::rose::neighbour::Neighbour;
+use protocol::rose::neighbour::{MaxCalls, Neighbour};
 use protocol::rose::packet::{Cause, Lci, Packet, PacketBody};
 use protocol::rose::route::Routes;
 use protocol::rose::state::{self, Call, Closed, Indication, TimerChange};
@@ -108,6 +108,8 @@ pub(crate) struct Setup {
     pub(crate) node: station::Id,
     pub(crate) routes: Routes<Via<port::Id>>,
     pub(crate) params: state::Params,
+    /// How many calls a neighbour link holds at once.
+    pub(crate) max_calls: MaxCalls,
     /// Where links send ROSE.
     pub(crate) tap: crossbeam_channel::Receiver<Tapped>,
 }
@@ -137,12 +139,12 @@ struct Link {
 }
 
 impl Link {
-    fn new() -> Self {
+    fn new(max_calls: MaxCalls) -> Self {
         Self {
             session: None,
             up: false,
             queued: VecDeque::new(),
-            neighbour: Neighbour::default(),
+            neighbour: Neighbour::new(max_calls),
         }
     }
 }
@@ -230,6 +232,7 @@ struct Rose {
     node: station::Id,
     routes: Routes<Via<port::Id>>,
     params: state::Params,
+    max_calls: MaxCalls,
     tap: crossbeam_channel::Receiver<Tapped>,
     commands: crossbeam_channel::Receiver<Command>,
     links: BTreeMap<Via<port::Id>, Link>,
@@ -253,6 +256,7 @@ impl Rose {
             node: setup.node,
             routes: setup.routes,
             params: setup.params,
+            max_calls: setup.max_calls,
             tap: setup.tap,
             commands,
             links: BTreeMap::new(),
@@ -355,7 +359,11 @@ impl Rose {
             port: tapped.port,
         };
         if let Some(session) = tapped.session {
-            let link = self.links.entry(via).or_insert_with(Link::new);
+            let max_calls = self.max_calls;
+            let link = self
+                .links
+                .entry(via)
+                .or_insert_with(|| Link::new(max_calls));
             link.session = Some(session.split());
             link.up = true;
             debug!(neighbour = %via.id, port = %via.port, "ROSE: a neighbour's link");
@@ -369,7 +377,10 @@ impl Rose {
         };
         debug!(from = %via.id, lci = %packet.lci, body = ?packet.body, "ROSE packet");
         if packet.lci == Lci::ZERO {
-            self.links.entry(via).or_insert_with(Link::new);
+            let max_calls = self.max_calls;
+            self.links
+                .entry(via)
+                .or_insert_with(|| Link::new(max_calls));
             let effects = self
                 .links
                 .get_mut(&via)
@@ -833,7 +844,11 @@ impl Rose {
 
     /// Place the link to `via` if there is none.
     fn open_link(&mut self, via: Via<port::Id>) -> bool {
-        let link = self.links.entry(via).or_insert_with(Link::new);
+        let max_calls = self.max_calls;
+        let link = self
+            .links
+            .entry(via)
+            .or_insert_with(|| Link::new(max_calls));
         if link.session.is_some() {
             return true;
         }

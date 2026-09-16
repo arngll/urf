@@ -159,6 +159,7 @@ fn main() -> anyhow::Result<()> {
             node: node_id,
             routes: rose_config.routes(),
             params: rose_config.params,
+            max_calls: rose_config.max_calls,
             tap: rose_tap_rx,
         })?),
         None => None,
