@@ -105,7 +105,8 @@ That last property is the one worth keeping.
 One command per node, in KDL 2.0 (the `kdl` crate at version 6, so
 booleans are `#true` and `#false`).  The name declares its least
 truncation with `*`: `l*ist` is `L`, `LI`, `LIS` and `LIST`, and
-nothing shorter or other.  Abbreviations are never derived from
+nothing shorter or other; a name with no `*`, `ddu`, is required
+whole.  Abbreviations are never derived from
 unique prefixes, so adding a command never changes what a short form
 means.  Help renders the name as `L[IST]`.
 

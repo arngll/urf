@@ -1,27 +1,27 @@
 binds "StationCommands"
 command "p*orts" category="Ports" help="Configured ports" returns="text"
 command "m*heard" category="Ports" help="Heard stations list" returns="text"
-command "mhu*" category="Ports" help="Heard stations (UTC)" returns="text" {
+command "mhu" category="Ports" help="Heard stations (UTC)" returns="text" {
     args {
         param "port" type="int" min=0 range="1..65535"
     }
 }
-command "mhl*" category="Ports" help="Heard stations (local time)" returns="text" {
+command "mhl" category="Ports" help="Heard stations (local time)" returns="text" {
     args {
         param "port" type="int" min=0 range="1..65535"
     }
 }
-command "mhv*" category="Ports" help="Heard stations (verbose, local time)" returns="text" {
+command "mhv" category="Ports" help="Heard stations (verbose, local time)" returns="text" {
     args {
         param "port" type="int" min=0 range="1..65535"
     }
 }
-command "mhuv*" category="Ports" help="Heard stations (verbose, UTC)" returns="text" {
+command "mhuv" category="Ports" help="Heard stations (verbose, UTC)" returns="text" {
     args {
         param "port" type="int" min=0 range="1..65535"
     }
 }
-command "mhlv*" category="Ports" help="Heard stations (verbose, local time)" returns="text" {
+command "mhlv" category="Ports" help="Heard stations (verbose, local time)" returns="text" {
     args {
         param "port" type="int" min=0 range="1..65535"
     }

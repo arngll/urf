@@ -1,7 +1,7 @@
 binds "BbsCommands"
 command "b*ye" category="BBS" help="Disconnect" exits=#true
-command "quit*" category="BBS" help="Disconnect" bind="bye" exits=#true
-command "node*" category="BBS" help="Return to the node"
+command "quit" category="BBS" help="Disconnect" bind="bye" exits=#true
+command "node" category="BBS" help="Return to the node"
 command "s*end" category="Mail" bind="send" {
     help "Send a message: personal to a station, a bulletin to a category, or traffic"
     args {
@@ -32,29 +32,29 @@ command "l*ist" category="Mail" help="List messages" returns="msglist" {
         param "which" type="msglist" default="[new]" help="Which messages; those since your last listing when not given"
     }
 }
-command "lb*" category="Mail" help="List bulletins" bind="list-bulletins" returns="msglist" {
+command "lb" category="Mail" help="List bulletins" bind="list-bulletins" returns="msglist" {
     args {
         param "category" type="word" min=0 help="Only this category"
     }
 }
-command "lp*" category="Mail" help="List personal messages" bind="list-personal" returns="msglist"
-command "lt*" category="Mail" help="List traffic" bind="list-traffic" returns="msglist"
-command "ll*" category="Mail" help="List the last so many messages" bind="list-last" returns="msglist" {
+command "lp" category="Mail" help="List personal messages" bind="list-personal" returns="msglist"
+command "lt" category="Mail" help="List traffic" bind="list-traffic" returns="msglist"
+command "ll" category="Mail" help="List the last so many messages" bind="list-last" returns="msglist" {
     args {
         param "n" type="int" range="1..1000"
     }
 }
-command "l>*" category="Mail" help="List messages to a station" bind="list-to" returns="msglist" {
+command "l>" category="Mail" help="List messages to a station" bind="list-to" returns="msglist" {
     args {
         param "call" type="callsign"
     }
 }
-command "l<*" category="Mail" help="List messages from a station" bind="list-from" returns="msglist" {
+command "l<" category="Mail" help="List messages from a station" bind="list-from" returns="msglist" {
     args {
         param "call" type="callsign"
     }
 }
-command "l@*" category="Mail" help="List messages for a BBS" bind="list-at" returns="msglist" {
+command "l@" category="Mail" help="List messages for a BBS" bind="list-at" returns="msglist" {
     args {
         param "bbs" type="word"
     }
@@ -68,43 +68,43 @@ abbrev "LH" "list [status H]"
 abbrev "LK" "list [status K]"
 abbrev "RM" "read [and [mine] [status N]]"
 abbrev "KM" "kill [and [mine] [status Y]]"
-command "all*" category="Selections" help="Every message you may see" bind="select-all" returns="msglist"
-command "new*" category="Selections" help="Messages since the last listing" bind="select-new" returns="msglist"
-command "mine*" category="Selections" help="Messages to you" bind="select-mine" returns="msglist"
-command "last*" category="Selections" help="The last so many of a selection" returns="msglist" {
+command "all" category="Selections" help="Every message you may see" bind="select-all" returns="msglist"
+command "new" category="Selections" help="Messages since the last listing" bind="select-new" returns="msglist"
+command "mine" category="Selections" help="Messages to you" bind="select-mine" returns="msglist"
+command "last" category="Selections" help="The last so many of a selection" returns="msglist" {
     args {
         param "n" type="int" range="1..1000"
         param "of" type="msglist" default="[all]"
     }
 }
-command "older*" category="Selections" help="Messages older than so many days" returns="msglist" {
+command "older" category="Selections" help="Messages older than so many days" returns="msglist" {
     args {
         param "days" type="int" range="1..36500"
     }
 }
-command "since*" category="Selections" help="Messages on or after a date" returns="msglist" {
+command "since" category="Selections" help="Messages on or after a date" returns="msglist" {
     args {
         param "date" type="date"
     }
 }
-command "from*" category="Selections" help="Messages from a station" returns="msglist" {
+command "from" category="Selections" help="Messages from a station" returns="msglist" {
     args {
         param "call" type="callsign"
     }
 }
-command "to*" category="Selections" help="Messages to a station" returns="msglist" {
+command "to" category="Selections" help="Messages to a station" returns="msglist" {
     args {
         param "call" type="callsign"
     }
 }
-command "at*" category="Selections" help="Messages for a BBS" returns="msglist" {
+command "at" category="Selections" help="Messages for a BBS" returns="msglist" {
     args {
         param "bbs" type="word"
     }
 }
-command "personal*" category="Selections" help="Personal messages" returns="msglist"
-command "traffic*" category="Selections" help="Traffic" returns="msglist"
-command "status*" category="Selections" help="Messages in a status: N unread, Y read, F forwarded, H held, K killed, D delivered" returns="msglist" {
+command "personal" category="Selections" help="Personal messages" returns="msglist"
+command "traffic" category="Selections" help="Traffic" returns="msglist"
+command "status" category="Selections" help="Messages in a status: N unread, Y read, F forwarded, H held, K killed, D delivered" returns="msglist" {
     args {
         param "code" type="word" {
             values "N" "Y" "F" "H" "K" "D" "n" "y" "f" "h" "k" "d"
@@ -116,19 +116,19 @@ command "bul*letins" category="Selections" help="Bulletins, of one category when
         param "category" type="word" min=0
     }
 }
-command "and*" category="Selections" help="Messages in both selections" returns="msglist" {
+command "and" category="Selections" help="Messages in both selections" returns="msglist" {
     args {
         param "a" type="msglist"
         param "b" type="msglist"
     }
 }
-command "or*" category="Selections" help="Messages in either selection" returns="msglist" {
+command "or" category="Selections" help="Messages in either selection" returns="msglist" {
     args {
         param "a" type="msglist"
         param "b" type="msglist"
     }
 }
-command "not*" category="Selections" help="Messages outside a selection" returns="msglist" {
+command "not" category="Selections" help="Messages outside a selection" returns="msglist" {
     args {
         param "a" type="msglist"
     }
@@ -159,9 +159,9 @@ command "pa*ssword" category="Profile" help="Set your password" returns="text" {
     }
 }
 command "pr*ofile" category="Profile" help="View your profile" returns="text"
-command "dd*" category="Files" help="DIDADIT download" bind="download" returns="text" {
+command "dd" category="Files" help="DIDADIT download" bind="download" returns="text" {
     args {
         param "file" type="word"
     }
 }
-command "ddu*" category="Files" help="DIDADIT upload" bind="upload" returns="text"
+command "ddu" category="Files" help="DIDADIT upload" bind="upload" returns="text"

@@ -585,9 +585,15 @@ impl Command {
                 raw.replace('*', "").to_ascii_lowercase()
             )));
         }
-        let (name, least) = truncated(&raw).ok_or_else(|| {
-            Error::Command(format!("command \"{raw}\" needs a * at its least truncation"))
-        })?;
+        let (name, least) = match truncated(&raw) {
+            Some(named) => named,
+            None if raw.contains('*') => {
+                return Err(Error::Command(format!(
+                    "command \"{raw}\" needs one * at its least truncation"
+                )));
+            }
+            None => (raw.to_ascii_uppercase(), raw.len()),
+        };
         let returns = match node.get("returns") {
             None | Some(KdlValue::Null) => None,
             Some(KdlValue::String(t)) => Some(ValueType::named(t).ok_or_else(|| {
@@ -1044,7 +1050,6 @@ command "s*end" category="Mail" help="Send a message" {
     }
 
     #[test]
-    #[ignore]
     fn a_name_without_a_star_is_required_whole() {
         for spelling in ["ddu", "ddu*"] {
             let t = Definitions::parse(&format!(

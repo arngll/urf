@@ -12,7 +12,7 @@ document {
     }
 
     node "command" {
-        // The name, with `*` at its least truncation: "l*ist".
+        // The name, with `*` at its least truncation: "l*ist"; no `*` means the whole name.
         value { type "string"; min 1; max 1 }
         prop "help" { type "string" }
         prop "category" { type "string" }
