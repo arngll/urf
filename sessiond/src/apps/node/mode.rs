@@ -139,12 +139,15 @@ pub(crate) fn factory<I: Io>(
 struct NodeMode {
     /// The text UI wrapping the composable command stack.
     ui: TextUi,
+    /// Whether a run has happened: the first prompt is the login's,
+    /// and every return to the node shows one of its own.
+    resumed: bool,
 }
 
 impl NodeMode {
     /// Create a new node mode wrapping the given text UI.
     fn new(ui: TextUi) -> Self {
-        Self { ui }
+        Self { ui, resumed: false }
     }
 
     /// Read a line with idle-timeout enforcement.
@@ -207,7 +210,13 @@ impl<I: Io> Mode<I> for NodeMode {
         io: &'a mut I,
         state: &'a mut State,
     ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
-        Box::pin(self.command_loop(io, state))
+        Box::pin(async move {
+            if std::mem::replace(&mut self.resumed, true) && io.send(&state.prompt()).await.is_err()
+            {
+                return None;
+            }
+            self.command_loop(io, state).await
+        })
     }
 
     fn suspend(&mut self, _io: &mut I) {
