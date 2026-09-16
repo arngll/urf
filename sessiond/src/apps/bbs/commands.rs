@@ -12,7 +12,9 @@ use std::sync::{Arc, Mutex};
 use super::controller::Bbs;
 use super::format;
 use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
-use crate::apps::command::eval::{BoxFuture, Commands, Control, Evaluated, Reads, Signature};
+use crate::apps::command::eval::{
+    Bound, BoxFuture, Commands, Control, Evaluated, Reads, Signature,
+};
 use crate::apps::session::State;
 use crate::types::{message, station};
 
@@ -194,10 +196,8 @@ impl BbsCommands {
     }
 }
 
-impl Commands for BbsCommands {
+impl Bound for BbsCommands {
     const NAME: &'static str = "BbsCommands";
-
-    type Context = Arc<Mutex<Bbs>>;
 
     fn signatures() -> &'static [Signature] {
         SIGNATURES
@@ -237,6 +237,10 @@ impl Commands for BbsCommands {
             other => return Err(Diagnostic::Unknown(other.to_owned())),
         })
     }
+}
+
+impl Commands for BbsCommands {
+    type Context = Arc<Mutex<Bbs>>;
 
     fn run<'a>(
         self,

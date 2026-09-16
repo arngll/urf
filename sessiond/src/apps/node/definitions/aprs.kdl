@@ -1,1 +1,2 @@
+binds "AprsCommands"
 command "ap*rs" category="Services" help="APRS status" returns="text"

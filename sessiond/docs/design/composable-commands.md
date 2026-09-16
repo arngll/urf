@@ -178,25 +178,21 @@ help or be confused by commands that can never work.
 ### Definitions and operations
 
 Each parser is built from a list of command definitions in KDL
-(`docs/design/command-definitions.md`) and holds the handles its
-operations need: no `cmd_*` intermediary, no `StationHandle`, no
-controller pass-through.  A definition drives the reading of a
-line, the usage line, the help entry and the short form; the
-operation registered for the command's name is what a call to it
-does, given the bound call and the session, or, for a command that
-awaits the engine or a service, given the values it was bound to.
+(`docs/design/command-definitions.md`) and the typed command set
+the list binds, with the handles the set's operations run against:
+no `cmd_*` intermediary, no `StationHandle`, no controller
+pass-through.  A definition drives the reading of a line, the usage
+line, the help entry and the short form; the set's variant it binds
+is what a call to it does, given the context and the session.
 
 ```rust
-pub(crate) fn parser(connector: Arc<dyn Connector>) -> DefinitionsParser {
-    let engine = connector.clone();
-    DefinitionsParser::new(Definitions::parse(include_str!("definitions/engine.kdl"))?)
-        .on("NODES", Operation::query(move |values| { .. engine.routes().await .. }))
-        .on("LINKS", ..)
-        .on("ROUTES", ..)
-}
+let station = DefinitionsParser::<StationCommands>::new(
+    Definitions::parse(include_str!("definitions/station.kdl"))?,
+    StationHandles { connector, mheard },
+)?;
 ```
 
-The sysop's list has only the commands that act on session-server
+The sysop's set has only the commands that act on session-server
 state; engine administration returns with the protocol engine's
 gRPC surface.
 

@@ -1,2 +1,3 @@
+binds "CmsCommands"
 command "cms*" category="Services" help="CMS server status" returns="text"
 command "flmsg*" category="Services" help="FLMSG integration status" returns="text"

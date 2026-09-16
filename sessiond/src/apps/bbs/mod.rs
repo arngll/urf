@@ -25,9 +25,9 @@ pub use controller::{Bbs, KillResult, MessageContent, Read, SendResult};
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::apps::command::definitions::{Definitions, Diagnostic};
-use crate::apps::command::read::{self, Form};
-use crate::apps::node::definitions_parser::CommandsParser;
+use crate::apps::command::definitions::{Definitions, Diagnostic, Invocation};
+use crate::apps::command::eval::{Bound, Signature};
+use crate::apps::node::definitions_parser::DefinitionsParser;
 use crate::apps::node::{CommandStack, Response};
 use crate::apps::session::mode::Next;
 use crate::types::message;
@@ -41,6 +41,27 @@ const BBS: &str = include_str!("definitions/bbs.kdl");
 
 /// The BBS's own list: HELP, which needs the whole stack.
 const OWN: &str = include_str!("definitions/ui.kdl");
+
+/// What the BBS text UI does itself, bound from `definitions/ui.kdl`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BbsUiCommands {
+    Help,
+}
+
+impl Bound for BbsUiCommands {
+    const NAME: &'static str = "BbsUiCommands";
+
+    fn signatures() -> &'static [Signature] {
+        &[Signature { operation: "help", params: &[], quals: &[] }]
+    }
+
+    fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+        match operation {
+            "help" => Ok(Self::Help),
+            other => Err(Diagnostic::Unknown(other.to_owned())),
+        }
+    }
+}
 
 /// BBS session states for multi-line input (send flow).
 #[derive(Debug, PartialEq)]
@@ -76,7 +97,7 @@ impl TextUi {
         let bbs = Arc::new(Mutex::new(bbs));
         let definitions =
             Definitions::parse(BBS).expect("the BBS definitions are checked by their test");
-        let parser = CommandsParser::<BbsCommands>::new(definitions, bbs.clone())
+        let parser = DefinitionsParser::<BbsCommands>::new(definitions, bbs.clone())
             .expect("the BBS definitions are held to BbsCommands by their test");
         let stack = CommandStack::new(vec![Box::new(parser)]);
         let own =
@@ -141,9 +162,12 @@ impl TextUi {
         if line.eq_ignore_ascii_case("/b") || line.eq_ignore_ascii_case("/bye") {
             return vec![Response::Transition(Next::Node)];
         }
-        match read::read(line, &self.own) {
-            Ok(Form::Call(_)) => self.help(),
-            Ok(Form::Computed(_)) | Err(Diagnostic::Unknown(_)) => {
+        match self.own.resolve(line) {
+            Ok(bound) => match BbsUiCommands::bind(&bound.verb.bind, &bound) {
+                Ok(BbsUiCommands::Help) => self.help(),
+                Err(shown) => vec![Response::Output(format!("{shown}\n")), Response::Prompt],
+            },
+            Err(Diagnostic::Unknown(_)) => {
                 let mut responses = self.stack.dispatch(line, session).await;
                 let composition = self.bbs().take_composition();
                 if let Some(composition) = composition {
@@ -357,6 +381,8 @@ mod tests {
         let own = Definitions::parse(OWN).unwrap();
         let names: Vec<&str> = own.commands().iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["HELP"]);
+        assert_eq!(own.binds(), Some("BbsUiCommands"));
+        assert_eq!(own.aligned_with(BbsUiCommands::signatures()), Ok(()));
         assert_eq!(own.abbrev("?"), Some("help"));
         assert_eq!(bbs.abbrev("sp"), Some("send /personal"));
         assert_eq!(bbs.abbrev("SB"), Some("send /bulletin"));

@@ -24,10 +24,17 @@ use crate::apps::session::mode::{
 use crate::apps::session::{Error, Io, State};
 use crate::apps::{ServiceHandles, StoreHandles};
 
-use super::{
-    CommandParser, CommandStack, Response, TextUi, base_parser, engine_parser, port_parser,
-    service_parsers,
+use super::definitions_parser::DefinitionsParser;
+use super::node_commands::{NodeCommands, NodeHandles};
+use super::service_commands::{
+    AprsCommands, ChatCommands, CmsCommands, MailCommands, WpCommands, WpHandles,
 };
+use super::station_commands::{StationCommands, StationHandles};
+use super::{
+    CommandParser, CommandStack, Response, TextUi, node_commands, service_commands,
+    station_commands,
+};
+use crate::apps::command::definitions::Definitions;
 
 // ── Factory ─────────────────────────────────────────────────────────
 
@@ -57,39 +64,58 @@ pub(crate) fn factory<I: Io>(
     let chat_configured = services.chat.is_some();
 
     Box::new(move |_state| -> AppModeFuture<I> {
-        let base = base_parser::parser(
-            station.my_id.clone(),
-            station.my_alias.clone(),
-            station.config,
-            station.monitor_log.clone(),
-            station.started_at,
-            engine.sessions.view(),
-            mheard.clone(),
-        );
+        let parse = |kdl: &str| {
+            Definitions::parse(kdl).expect("the node's definitions are checked by their tests")
+        };
+        let node = DefinitionsParser::<NodeCommands>::new(
+            parse(node_commands::DEFINITIONS),
+            NodeHandles {
+                my_id: station.my_id.clone(),
+                my_alias: station.my_alias.clone(),
+                config: station.config,
+                monitor_log: station.monitor_log.clone(),
+                started_at: station.started_at,
+                sessions: engine.sessions.view(),
+                mheard: mheard.clone(),
+            },
+        )
+        .expect("node.kdl binds NodeCommands");
+        let station_tables = DefinitionsParser::<StationCommands>::new(
+            parse(station_commands::DEFINITIONS),
+            StationHandles { connector: engine.connector.clone(), mheard: mheard.clone() },
+        )
+        .expect("station.kdl binds StationCommands");
+        let wp = DefinitionsParser::<WpCommands>::new(
+            parse(service_commands::WP),
+            WpHandles { my_id: station.my_id.clone(), wp: wp.clone() },
+        )
+        .expect("wp.kdl binds WpCommands");
+        let cms = DefinitionsParser::<CmsCommands>::new(parse(service_commands::CMS), ())
+            .expect("cms.kdl binds CmsCommands");
 
-        let mut parsers: Vec<Box<dyn CommandParser>> = vec![
-            // Port/heard-stations — PORTS renders the engine's port
-            // set (empty while unattached); MHEARD reads the store.
-            Box::new(port_parser::parser(engine.connector.clone(), mheard.clone())),
-            Box::new(engine_parser::parser(engine.connector.clone())),
-            // WP — always present (WP store is always available).
-            Box::new(service_parsers::wp(station.my_id.clone(), wp.clone())),
-            // CMS/FLMSG stubs — always present.
-            Box::new(service_parsers::cms()),
-        ];
+        let mut parsers: Vec<Box<dyn CommandParser>> =
+            vec![Box::new(station_tables), Box::new(wp), Box::new(cms)];
 
         if mail_configured {
-            parsers.push(Box::new(service_parsers::mail()));
+            parsers.push(Box::new(
+                DefinitionsParser::<MailCommands>::new(parse(service_commands::MAIL), ())
+                    .expect("mail.kdl binds MailCommands"),
+            ));
         }
         if chat_configured {
-            parsers.push(Box::new(service_parsers::chat()));
+            parsers.push(Box::new(
+                DefinitionsParser::<ChatCommands>::new(parse(service_commands::CHAT), ())
+                    .expect("chat.kdl binds ChatCommands"),
+            ));
         }
         if let Some(ref aprs) = aprs {
-            parsers.push(Box::new(service_parsers::aprs(aprs.clone())));
+            parsers.push(Box::new(
+                DefinitionsParser::<AprsCommands>::new(parse(service_commands::APRS), aprs.clone())
+                    .expect("aprs.kdl binds AprsCommands"),
+            ));
         }
 
-        // Base parser — always last (handles unknown commands).
-        parsers.push(Box::new(base));
+        parsers.push(Box::new(node));
 
         let ui = TextUi::new(
             station.config,

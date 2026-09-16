@@ -1,5 +1,6 @@
+binds "NodeCommands"
 command "b*ye" category="Session" help="Disconnect from node" exits=#true
-command "q*uit" category="Session" help="Disconnect from node" exits=#true
+command "q*uit" category="Session" help="Disconnect from node" bind="bye" exits=#true
 command "lis*ten" category="Session" help="Set listen ports" returns="text" {
     args {
         param "port" type="word" min=0 max=16 help="OFF, or the ports to listen on"

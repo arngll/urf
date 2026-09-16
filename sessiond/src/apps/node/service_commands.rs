@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 The ubpq-rs authors
+
+//! The service commands, one definitions list and one command set
+//! per subsystem so each is on the stack only when its subsystem
+//! is: CHAT and BBS/MAIL leave for their mode, WP looks a station
+//! up, APRS asks its service, and CMS and FLMSG report their
+//! subsystems absent.
+//!
+//! Design: [command-definitions](/docs/design/command-definitions.md)
+
+use crate::apps::command;
+use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
+use crate::apps::command::eval::{
+    Bound, BoxFuture, Commands, Control, Evaluated, Reads, Signature,
+};
+use crate::apps::commands;
+use crate::apps::format::ResponseFormat;
+use crate::apps::session::State;
+use crate::apps::session::mode::Next;
+use crate::core::services::aprs::AprsHandle;
+use crate::types::{port, station};
+
+pub(crate) const WP: &str = include_str!("definitions/wp.kdl");
+pub(crate) const CMS: &str = include_str!("definitions/cms.kdl");
+pub(crate) const MAIL: &str = include_str!("definitions/mail.kdl");
+pub(crate) const CHAT: &str = include_str!("definitions/chat.kdl");
+pub(crate) const APRS: &str = include_str!("definitions/aprs.kdl");
+
+fn text(text: String) -> Result<Evaluated, Diagnostic> {
+    Ok(Evaluated::value(Value::Text(text)))
+}
+
+fn nothing_read(operation: &str) -> Result<(), Diagnostic> {
+    let _ = operation;
+    Ok(())
+}
+
+fn unknown(operation: &str) -> Diagnostic {
+    Diagnostic::Unknown(operation.to_owned())
+}
+
+// ── WP ──────────────────────────────────────────────────────────────
+
+const WP_SIGNATURES: &[Signature] = &[Signature {
+    operation: "wp",
+    params: &[Reads::optional("query", ValueType::Text)],
+    quals: &[],
+}];
+
+/// What WP runs against: the station's own callsign, and the store.
+pub struct WpHandles {
+    pub my_id: station::Id,
+    pub wp: crate::store::wp::Handle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WpCommands {
+    Lookup { query: Option<String> },
+}
+
+impl Bound for WpCommands {
+    const NAME: &'static str = "WpCommands";
+
+    fn signatures() -> &'static [Signature] {
+        WP_SIGNATURES
+    }
+
+    fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+        match operation {
+            "wp" => Ok(Self::Lookup { query: bound.text_opt("query")? }),
+            other => Err(unknown(other)),
+        }
+    }
+}
+
+impl Commands for WpCommands {
+    type Context = WpHandles;
+
+    fn run<'a>(
+        self,
+        context: &'a mut Self::Context,
+        _state: &'a mut State,
+    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
+        let Self::Lookup { query } = self;
+        let result = text(
+            match commands::cmd_wp(&context.my_id, &context.wp, query.as_deref().unwrap_or("")) {
+                Ok(data) => data.format(),
+                Err(e) => format!("{e}\n"),
+            },
+        );
+        Box::pin(async move { result })
+    }
+}
+
+// ── CMS and FLMSG ───────────────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CmsCommands {
+    Cms,
+    Flmsg,
+}
+
+impl Bound for CmsCommands {
+    const NAME: &'static str = "CmsCommands";
+
+    fn signatures() -> &'static [Signature] {
+        &[
+            Signature { operation: "cms", params: &[], quals: &[] },
+            Signature { operation: "flmsg", params: &[], quals: &[] },
+        ]
+    }
+
+    fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+        nothing_read(operation)?;
+        match operation {
+            "cms" => Ok(Self::Cms),
+            "flmsg" => Ok(Self::Flmsg),
+            other => Err(unknown(other)),
+        }
+    }
+}
+
+impl Commands for CmsCommands {
+    type Context = ();
+
+    fn run<'a>(
+        self,
+        _context: &'a mut Self::Context,
+        _state: &'a mut State,
+    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
+        let result = text(match self {
+            Self::Cms => "CMS status: not running\n".to_owned(),
+            Self::Flmsg => "FLMSG: not configured\n".to_owned(),
+        });
+        Box::pin(async move { result })
+    }
+}
+
+// ── BBS and MAIL ────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MailCommands {
+    Enter,
+}
+
+impl Bound for MailCommands {
+    const NAME: &'static str = "MailCommands";
+
+    fn signatures() -> &'static [Signature] {
+        &[Signature { operation: "mail", params: &[], quals: &[] }]
+    }
+
+    fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+        match operation {
+            "mail" => Ok(Self::Enter),
+            other => Err(unknown(other)),
+        }
+    }
+}
+
+impl Commands for MailCommands {
+    type Context = ();
+
+    fn run<'a>(
+        self,
+        _context: &'a mut Self::Context,
+        _state: &'a mut State,
+    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
+        Box::pin(async move { Ok(Evaluated::then(Control::Transition(Next::Bbs))) })
+    }
+}
+
+// ── CHAT ────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatCommands {
+    Enter,
+}
+
+impl Bound for ChatCommands {
+    const NAME: &'static str = "ChatCommands";
+
+    fn signatures() -> &'static [Signature] {
+        &[Signature { operation: "chat", params: &[], quals: &[] }]
+    }
+
+    fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+        match operation {
+            "chat" => Ok(Self::Enter),
+            other => Err(unknown(other)),
+        }
+    }
+}
+
+impl Commands for ChatCommands {
+    type Context = ();
+
+    fn run<'a>(
+        self,
+        _context: &'a mut Self::Context,
+        _state: &'a mut State,
+    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
+        Box::pin(async move { Ok(Evaluated::then(Control::Transition(Next::Chat))) })
+    }
+}
+
+// ── APRS ────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AprsCommands {
+    Status,
+}
+
+impl Bound for AprsCommands {
+    const NAME: &'static str = "AprsCommands";
+
+    fn signatures() -> &'static [Signature] {
+        &[Signature { operation: "aprs", params: &[], quals: &[] }]
+    }
+
+    fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+        match operation {
+            "aprs" => Ok(Self::Status),
+            other => Err(unknown(other)),
+        }
+    }
+}
+
+impl Commands for AprsCommands {
+    type Context = AprsHandle;
+
+    fn run<'a>(
+        self,
+        context: &'a mut Self::Context,
+        _state: &'a mut State,
+    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
+        Box::pin(async move { text(status(context).await.format()) })
+    }
+}
+
+/// What the APRS service knows, as the command shows it.
+async fn status(aprs: &AprsHandle) -> command::AprsData {
+    let Some(data) = aprs.query_command_data().await else {
+        return command::AprsData { station_count: 0, messages_pending: 0, stations: vec![] };
+    };
+    let stations = data
+        .stations
+        .into_iter()
+        .filter_map(|st| {
+            let id = station::Id::parse(&st.call).ok()?;
+            Some(command::AprsStation {
+                id,
+                pos: st.pos,
+                packet_count: st.packet_count,
+                last_port: port::Num::try_from(st.last_port).unwrap_or(port::Num::new(1).unwrap()),
+            })
+        })
+        .collect();
+    command::AprsData {
+        station_count: data.station_count,
+        messages_pending: data.messages_pending,
+        stations,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::apps::command::definitions::Definitions;
+    use crate::apps::node::command::CommandStack;
+    use crate::apps::node::definitions_parser::DefinitionsParser;
+    use crate::apps::node::text_ui::Response;
+
+    fn test_state() -> State {
+        let id = station::Id::parse("N7LEM").unwrap();
+        State::new(id.clone(), false, id)
+    }
+
+    #[test]
+    fn each_list_is_held_to_its_command_set() {
+        let defs = |kdl: &str| Definitions::parse(kdl).unwrap();
+        assert_eq!(defs(WP).aligned_with(WpCommands::signatures()), Ok(()));
+        assert_eq!(defs(CMS).aligned_with(CmsCommands::signatures()), Ok(()));
+        assert_eq!(defs(MAIL).aligned_with(MailCommands::signatures()), Ok(()));
+        assert_eq!(defs(CHAT).aligned_with(ChatCommands::signatures()), Ok(()));
+        assert_eq!(defs(APRS).aligned_with(AprsCommands::signatures()), Ok(()));
+        assert_eq!(defs(MAIL).binds(), Some("MailCommands"));
+        let mail = defs(MAIL);
+        assert_eq!(mail.command("bb").unwrap().bind, "mail");
+        assert_eq!(mail.command("ma").unwrap().bind, "mail");
+        assert!(mail.command("m").is_none());
+        assert_eq!(defs(WP).command("wp").unwrap().usage(), "WP [query]");
+        assert_eq!(
+            DefinitionsParser::<ChatCommands>::new(defs(MAIL), ()).err(),
+            Some("the definitions bind MailCommands, not ChatCommands".to_owned())
+        );
+    }
+
+    #[tokio::test]
+    async fn the_mode_commands_leave_for_their_mode() {
+        let mut stack = CommandStack::new(vec![
+            Box::new(
+                DefinitionsParser::<MailCommands>::new(Definitions::parse(MAIL).unwrap(), ())
+                    .unwrap(),
+            ),
+            Box::new(
+                DefinitionsParser::<ChatCommands>::new(Definitions::parse(CHAT).unwrap(), ())
+                    .unwrap(),
+            ),
+        ]);
+        let mut state = test_state();
+        assert_eq!(stack.dispatch("bbs", &mut state).await, vec![Response::Transition(Next::Bbs)]);
+        assert_eq!(stack.dispatch("MA", &mut state).await, vec![Response::Transition(Next::Bbs)]);
+        assert_eq!(
+            stack.dispatch("chat", &mut state).await,
+            vec![Response::Transition(Next::Chat)]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_status_commands_are_worth_their_text() {
+        let (shared, cancel) = crate::apps::test_helpers::spawn_station();
+        std::mem::forget(cancel);
+        let handles = WpHandles { my_id: shared.my_id.clone(), wp: shared.wp.clone() };
+        let mut stack = CommandStack::new(vec![
+            Box::new(
+                DefinitionsParser::<CmsCommands>::new(Definitions::parse(CMS).unwrap(), ())
+                    .unwrap(),
+            ),
+            Box::new(
+                DefinitionsParser::<WpCommands>::new(Definitions::parse(WP).unwrap(), handles)
+                    .unwrap(),
+            ),
+        ]);
+        let mut state = test_state();
+        assert_eq!(
+            stack.dispatch("cms", &mut state).await,
+            vec![Response::Output("CMS status: not running\n".into()), Response::Prompt]
+        );
+        assert_eq!(
+            stack.dispatch("flmsg", &mut state).await,
+            vec![Response::Output("FLMSG: not configured\n".into()), Response::Prompt]
+        );
+        let summary = crate::apps::commands::cmd_wp(&shared.my_id, &shared.wp, "")
+            .map_or_else(|e| format!("{e}\n"), |data| data.format());
+        assert_eq!(
+            stack.dispatch("wp", &mut state).await,
+            vec![Response::Output(summary), Response::Prompt]
+        );
+        let looked_up = crate::apps::commands::cmd_wp(&shared.my_id, &shared.wp, "K1ABC")
+            .map_or_else(|e| format!("{e}\n"), |data| data.format());
+        assert_eq!(
+            stack.dispatch("wp k1abc", &mut state).await,
+            vec![Response::Output(looked_up), Response::Prompt]
+        );
+    }
+}

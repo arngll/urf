@@ -70,6 +70,36 @@ enum UiState {
 /// and PASSWORD, which changes the UI's state.
 const OWN: &str = include_str!("definitions/ui.kdl");
 
+/// What the text UI does itself, bound from `definitions/ui.kdl`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UiCommands {
+    Help,
+    Password,
+}
+
+impl crate::apps::command::eval::Bound for UiCommands {
+    const NAME: &'static str = "UiCommands";
+
+    fn signatures() -> &'static [crate::apps::command::eval::Signature] {
+        use crate::apps::command::eval::Signature;
+        &[
+            Signature { operation: "help", params: &[], quals: &[] },
+            Signature { operation: "password", params: &[], quals: &[] },
+        ]
+    }
+
+    fn bind(
+        operation: &str,
+        _bound: &crate::apps::command::definitions::Invocation<'_>,
+    ) -> Result<Self, crate::apps::command::definitions::Diagnostic> {
+        match operation {
+            "help" => Ok(Self::Help),
+            "password" => Ok(Self::Password),
+            other => Err(crate::apps::command::definitions::Diagnostic::Unknown(other.to_owned())),
+        }
+    }
+}
+
 pub struct TextUi {
     /// Decomposed handles for sysop challenge/password and parser construction.
     config: &'static station::Config,
@@ -193,12 +223,15 @@ impl TextUi {
         // (multi-step challenge/response flow).  HELP is handled
         // directly — it needs the full stack to collect help entries
         // from all active parsers.
-        match crate::apps::command::read::read(trimmed, &self.own) {
-            Ok(crate::apps::command::read::Form::Call(call)) if call.verb.name == "PASSWORD" => {
-                return self.handle_password();
-            }
-            Ok(crate::apps::command::read::Form::Call(_)) => return self.format_help(),
-            Ok(crate::apps::command::read::Form::Computed(_)) => {}
+        use crate::apps::command::eval::Bound;
+        match self.own.resolve(trimmed) {
+            Ok(bound) => match UiCommands::bind(&bound.verb.bind, &bound) {
+                Ok(UiCommands::Password) => return self.handle_password(),
+                Ok(UiCommands::Help) => return self.format_help(),
+                Err(shown) => {
+                    return vec![Response::Output(format!("{shown}\n")), Response::Prompt];
+                }
+            },
             Err(crate::apps::command::definitions::Diagnostic::Unknown(_)) => {}
             Err(shown) => return vec![Response::Output(format!("{shown}\n")), Response::Prompt],
         }
@@ -232,7 +265,7 @@ impl TextUi {
 
     /// Verify a sysop password response.
     ///
-    /// On success, creates the [`SysopParser`](super::sysop_parser::SysopParser)
+    /// On success, creates the sysop's definitions parser
     /// and pushes it to the front of the command stack — this is the
     /// structural guarantee that sysop commands are only available
     /// after authentication.
@@ -250,13 +283,22 @@ impl TextUi {
         );
         if verified {
             session.set_sysop(true);
-            let sysop = super::sysop_parser::parser(
-                self.config,
-                self.hadr.clone(),
-                self.monitor_tx.clone(),
-                self.forward.clone(),
-                self.monitor_file_cancel.clone(),
-            );
+            let sysop = super::definitions_parser::DefinitionsParser::<
+                super::sysop_commands::SysopCommands,
+            >::new(
+                crate::apps::command::definitions::Definitions::parse(
+                    super::sysop_commands::DEFINITIONS,
+                )
+                .expect("the sysop definitions are checked by their test"),
+                super::sysop_commands::SysopHandles {
+                    config: self.config,
+                    hadr: self.hadr.clone(),
+                    monitor_tx: self.monitor_tx.clone(),
+                    forward: self.forward.clone(),
+                    monitor_file_cancel: self.monitor_file_cancel.clone(),
+                },
+            )
+            .expect("sysop.kdl binds SysopCommands");
             self.stack.push_front(Box::new(sysop));
             vec![Response::Output("Ok\n".into()), Response::Prompt]
         } else {
@@ -270,6 +312,10 @@ impl TextUi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
+    use crate::apps::command::eval::{
+        Bound, BoxFuture, Commands, Control, Evaluated, Reads, Signature,
+    };
 
     use crate::core::transport::Endpoint;
     use crate::types::{rose, station};
@@ -280,25 +326,42 @@ mod tests {
         let sessions_view = shared.sessions.view();
         let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
 
-        let base = super::super::base_parser::parser(
-            shared.my_id.clone(),
-            shared.my_alias.clone(),
-            shared.config,
-            shared.monitor_log.clone(),
-            jiff::Timestamp::now(),
-            sessions_view.clone(),
-            mheard.clone(),
-        );
-
-        // Build full command stack with subsystem parsers.
         use super::super::command::CommandStack;
-        let parsers: Vec<Box<dyn super::super::command::CommandParser>> = vec![
-            Box::new(super::super::port_parser::parser(shared.connector.clone(), mheard.clone())),
-            Box::new(super::super::engine_parser::parser(shared.connector.clone())),
-            Box::new(super::super::service_parsers::wp(shared.my_id.clone(), shared.wp.clone())),
-            Box::new(super::super::service_parsers::cms()),
-            Box::new(base),
-        ];
+        use super::super::definitions_parser::DefinitionsParser;
+        use super::super::node_commands::{NodeCommands, NodeHandles};
+        use super::super::service_commands::{CmsCommands, WpCommands, WpHandles};
+        use super::super::station_commands::{StationCommands, StationHandles};
+        use crate::apps::command::definitions::Definitions;
+        let node = DefinitionsParser::<NodeCommands>::new(
+            Definitions::parse(super::super::node_commands::DEFINITIONS).unwrap(),
+            NodeHandles {
+                my_id: shared.my_id.clone(),
+                my_alias: shared.my_alias.clone(),
+                config: shared.config,
+                monitor_log: shared.monitor_log.clone(),
+                started_at: jiff::Timestamp::now(),
+                sessions: sessions_view.clone(),
+                mheard: mheard.clone(),
+            },
+        )
+        .unwrap();
+        let station = DefinitionsParser::<StationCommands>::new(
+            Definitions::parse(super::super::station_commands::DEFINITIONS).unwrap(),
+            StationHandles { connector: shared.connector.clone(), mheard: mheard.clone() },
+        )
+        .unwrap();
+        let wp = DefinitionsParser::<WpCommands>::new(
+            Definitions::parse(super::super::service_commands::WP).unwrap(),
+            WpHandles { my_id: shared.my_id.clone(), wp: shared.wp.clone() },
+        )
+        .unwrap();
+        let cms = DefinitionsParser::<CmsCommands>::new(
+            Definitions::parse(super::super::service_commands::CMS).unwrap(),
+            (),
+        )
+        .unwrap();
+        let parsers: Vec<Box<dyn super::super::command::CommandParser>> =
+            vec![Box::new(station), Box::new(wp), Box::new(cms), Box::new(node)];
         let stack = CommandStack::new(parsers);
 
         TextUi::new(shared.config, shared.hadr.clone(), monitor_tx, None, stack)
@@ -367,6 +430,12 @@ mod tests {
 
     #[tokio::test]
     async fn the_ui_defines_help_its_question_mark_and_password() {
+        assert_eq!(
+            crate::apps::command::definitions::Definitions::parse(OWN)
+                .unwrap()
+                .aligned_with(UiCommands::signatures()),
+            Ok(())
+        );
         let own = crate::apps::command::definitions::Definitions::parse(OWN).unwrap();
         let names: Vec<&str> = own.commands().iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["HELP", "PASSWORD"]);
@@ -595,6 +664,7 @@ mod tests {
     // ── Macros ──────────────────────────────────────────────────
 
     const REPL: &str = r#"
+binds "ReplCommands"
 command "b*ye" help="Leave" exits=#true
 command "sh*ow" returns="int" help="Show" {
     args {
@@ -613,31 +683,76 @@ command "f*lag" returns="bool" help="Flag" {
 }
 "#;
 
+    /// The commands the REPL tests define: what each is worth is the
+    /// value it was given, or a command named by a word.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum ReplCommands {
+        Bye,
+        Show(Value),
+        Flag(Value),
+        Pick(String),
+    }
+
+    const REPL_SIGNATURES: &[Signature] = &[
+        Signature { operation: "bye", params: &[], quals: &[] },
+        Signature {
+            operation: "show",
+            params: &[Reads::required("n", ValueType::Int)],
+            quals: &[],
+        },
+        Signature {
+            operation: "flag",
+            params: &[Reads::required("b", ValueType::Bool)],
+            quals: &[],
+        },
+        Signature {
+            operation: "pick",
+            params: &[Reads::required("which", ValueType::Word)],
+            quals: &[],
+        },
+    ];
+
+    impl Bound for ReplCommands {
+        const NAME: &'static str = "ReplCommands";
+
+        fn signatures() -> &'static [Signature] {
+            REPL_SIGNATURES
+        }
+
+        fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+            Ok(match operation {
+                "bye" => Self::Bye,
+                "show" => Self::Show(bound.required("n")?.clone()),
+                "flag" => Self::Flag(bound.required("b")?.clone()),
+                "pick" => Self::Pick(bound.word("which")?),
+                other => return Err(Diagnostic::Unknown(other.to_owned())),
+            })
+        }
+    }
+
+    impl Commands for ReplCommands {
+        type Context = ();
+
+        fn run<'a>(
+            self,
+            _context: &'a mut Self::Context,
+            _state: &'a mut State,
+        ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
+            let result = Ok(match self {
+                Self::Bye => Evaluated::then(Control::Exit),
+                Self::Show(v) | Self::Flag(v) => Evaluated::value(v),
+                Self::Pick(which) => Evaluated::value(Value::Command(which.to_ascii_uppercase())),
+            });
+            Box::pin(async move { result })
+        }
+    }
+
     fn repl_ui() -> TextUi {
         use crate::apps::command::definitions::Definitions;
-        use crate::apps::command::eval::{Control, Evaluated, Operation};
         use crate::apps::node::definitions_parser::DefinitionsParser;
         let mut ui = make_ui();
         ui.stack.push_front(Box::new(
-            DefinitionsParser::new(Definitions::parse(REPL).unwrap())
-                .on("BYE", Operation::sync(|_, _| Ok(Evaluated::then(Control::Exit))))
-                .on(
-                    "SHOW",
-                    Operation::sync(|bound, _| Ok(Evaluated::value(bound.params[0].clone()))),
-                )
-                .on(
-                    "FLAG",
-                    Operation::sync(|bound, _| Ok(Evaluated::value(bound.params[0].clone()))),
-                )
-                .on(
-                    "PICK",
-                    Operation::sync(|bound, _| {
-                        use crate::apps::command::definitions::Value;
-                        Ok(Evaluated::value(Value::Command(
-                            bound.params[0].to_string().to_ascii_uppercase(),
-                        )))
-                    }),
-                ),
+            DefinitionsParser::<ReplCommands>::new(Definitions::parse(REPL).unwrap(), ()).unwrap(),
         ));
         ui
     }

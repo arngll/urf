@@ -1,7 +1,0 @@
-command "n*odes" category="NET/ROM" help="NET/ROM nodes" returns="text" {
-    args {
-        param "node" type="word" min=0 help="A node, for the routes to it"
-    }
-}
-command "links*" category="NET/ROM" help="Live links and circuits" returns="text"
-command "r*outes" category="NET/ROM" help="NET/ROM neighbours" returns="text"

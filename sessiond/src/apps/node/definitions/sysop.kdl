@@ -1,4 +1,5 @@
-command "getportc*text" category="Sysop" help="Show connection text" returns="text"
-command "monto*file" category="Sysop" help="Toggle monitor-to-file" returns="text"
+binds "SysopCommands"
+command "getportc*text" category="Sysop" help="Show connection text" bind="ctext" returns="text"
+command "monto*file" category="Sysop" help="Toggle monitor-to-file" bind="monitor-to-file" returns="text"
 command "maint*" category="Sysop" help="Run housekeeping" returns="text"
 command "fwds*tat" category="Sysop" help="Forwarding statistics" returns="text"

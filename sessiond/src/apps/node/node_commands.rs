@@ -1,0 +1,508 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 The ubpq-rs authors
+
+//! The session's own commands, `definitions/node.kdl` bound to
+//! NodeCommands: leaving (BYE, QUIT), the session's settings (LISTEN,
+//! PACLEN, IDLETIME), what the node knows about itself (VERSION, CAL,
+//! USERS, INFO, STATS, DUMP, TELSTATUS, LINKED), and CONNECT.
+//!
+//! Design: [command-definitions](/docs/design/command-definitions.md)
+
+use jiff::Timestamp;
+
+use super::connect::Target;
+use crate::apps::command::definitions::{Diagnostic, Invocation, Value, ValueType};
+use crate::apps::command::eval::{
+    Bound, BoxFuture, Commands, Control, Evaluated, Reads, Signature,
+};
+use crate::apps::commands;
+use crate::apps::format::ResponseFormat;
+use crate::apps::session::State;
+use crate::apps::session::mode::Next;
+use crate::core::sessions::SessionsView;
+use crate::core::transport::Endpoint;
+use crate::types::station;
+
+/// The session's own commands, as definitions.
+pub(crate) const DEFINITIONS: &str = include_str!("definitions/node.kdl");
+
+/// What the session's commands run against.
+pub struct NodeHandles {
+    pub my_id: station::Id,
+    pub my_alias: String,
+    pub config: &'static station::Config,
+    pub monitor_log: crate::core::monitor::MonitorLog,
+    pub started_at: Timestamp,
+    pub sessions: SessionsView,
+    pub mheard: crate::store::mheard::Handle,
+}
+
+/// What the session does, one variant per operation its definitions bind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodeCommands {
+    Bye,
+    /// LISTEN: show the mask, or set it; OFF is a mask of nothing.
+    Listen {
+        mask: Option<u16>,
+    },
+    Paclen {
+        length: Option<u16>,
+    },
+    IdleTime {
+        seconds: Option<u16>,
+    },
+    Connect(Target),
+    Version,
+    Cal,
+    Users,
+    Info,
+    Stats,
+    Dump,
+    TelStatus,
+    Linked,
+}
+
+const SIGNATURES: &[Signature] = &[
+    Signature { operation: "bye", params: &[], quals: &[] },
+    Signature {
+        operation: "listen",
+        params: &[Reads::optional("port", ValueType::Word)],
+        quals: &[],
+    },
+    Signature {
+        operation: "paclen",
+        params: &[Reads::optional("length", ValueType::Int)],
+        quals: &[],
+    },
+    Signature {
+        operation: "idletime",
+        params: &[Reads::optional("seconds", ValueType::Int)],
+        quals: &[],
+    },
+    Signature {
+        operation: "connect",
+        params: &[Reads::optional("target", ValueType::Text)],
+        quals: &[],
+    },
+    Signature { operation: "version", params: &[], quals: &[] },
+    Signature { operation: "cal", params: &[], quals: &[] },
+    Signature { operation: "users", params: &[], quals: &[] },
+    Signature { operation: "info", params: &[], quals: &[] },
+    Signature { operation: "stats", params: &[], quals: &[] },
+    Signature { operation: "dump", params: &[], quals: &[] },
+    Signature { operation: "telstatus", params: &[], quals: &[] },
+    Signature { operation: "linked", params: &[], quals: &[] },
+];
+
+fn text(text: String) -> Result<Evaluated, Diagnostic> {
+    Ok(Evaluated::value(Value::Text(text)))
+}
+
+fn shown<T: ResponseFormat>(data: T) -> Result<Evaluated, Diagnostic> {
+    text(data.format())
+}
+
+/// LISTEN's words: OFF, or the ports to listen on, as a mask.
+fn listen_mask(bound: &Invocation<'_>) -> Result<Option<u16>, Diagnostic> {
+    let words = bound.params_from("port")?;
+    if words.is_empty() {
+        return Ok(None);
+    }
+    let mut mask = 0u16;
+    for word in words.iter().map(ToString::to_string) {
+        for word in word.split(',').filter(|w| !w.is_empty()) {
+            if word.eq_ignore_ascii_case("off") || word == "0" {
+                return Ok(Some(0));
+            }
+            let port =
+                word.parse::<u16>().ok().filter(|p| (1..=16).contains(p)).ok_or_else(|| {
+                    Diagnostic::Malformed {
+                        verb: "LISTEN".to_owned(),
+                        what: format!("{word} is not a port (1-16) or OFF"),
+                    }
+                })?;
+            mask |= 1 << (port - 1);
+        }
+    }
+    Ok(Some(mask))
+}
+
+fn u16_of(bound: &Invocation<'_>, name: &str) -> Result<Option<u16>, Diagnostic> {
+    bound
+        .int_opt(name)?
+        .map(|n| {
+            u16::try_from(n).map_err(|_| Diagnostic::BadValue {
+                verb: bound.verb.name.clone(),
+                place: name.to_owned(),
+                expected: "0..65535".to_owned(),
+                got: n.to_string(),
+            })
+        })
+        .transpose()
+}
+
+impl NodeCommands {
+    fn perform(self, handles: &NodeHandles, state: &mut State) -> Result<Evaluated, Diagnostic> {
+        match self {
+            Self::Bye => Ok(Evaluated::then(Control::Exit)),
+            Self::Listen { mask: None } => text(state.listen_status()),
+            Self::Listen { mask: Some(mask) } => text(state.apply_listen_mask(mask)),
+            Self::Paclen { length: None } => text(format!("Paclen: {}\n", state.paclen)),
+            Self::Paclen { length: Some(n) } => text(state.apply_paclen(n)),
+            Self::IdleTime { seconds: None } => {
+                text(format!("Idle timeout: {} seconds\n", state.idle_timeout_secs))
+            }
+            Self::IdleTime { seconds: Some(n) } => text(state.apply_idletime(n)),
+            Self::Connect(target) => {
+                let calling_as = handles
+                    .config
+                    .station
+                    .ax25_callsign
+                    .clone()
+                    .unwrap_or_else(|| handles.my_id.clone());
+                let endpoint = match target {
+                    Target::Netrom { dst } => Endpoint::Netrom { dst, user: state.id.clone() },
+                    Target::Ax25 { port, dst, via } => {
+                        Endpoint::Ax25 { port, dst, via, src: calling_as }
+                    }
+                    Target::Rose { dst, called } => {
+                        Endpoint::Rose { dst, user: state.id.clone(), called }
+                    }
+                };
+                Ok(Evaluated {
+                    value: Some(Value::Text(format!("Connecting to {endpoint}...\n"))),
+                    control: Control::Transition(Next::Call(endpoint)),
+                })
+            }
+            Self::Version => text("ubpq 1.0\n".to_owned()),
+            Self::Cal => text(format!("{}\n", commands::cmd_cal())),
+            Self::Users => shown(commands::query_users(&handles.my_id, &handles.sessions)),
+            Self::Info => shown(commands::cmd_info(
+                &handles.my_id,
+                &handles.my_alias,
+                &handles.config.station.info,
+                &handles.sessions,
+            )),
+            Self::Stats => {
+                let secs = Timestamp::now().as_second() - handles.started_at.as_second();
+                shown(commands::cmd_stats(
+                    jiff::SignedDuration::from_secs(secs.max(0)),
+                    &handles.sessions,
+                ))
+            }
+            Self::Dump => shown(commands::cmd_dump(
+                &handles.my_id,
+                &handles.my_alias,
+                &handles.monitor_log,
+                &handles.sessions,
+                &handles.mheard,
+            )),
+            Self::TelStatus => {
+                text(format!("Telnet sessions: {}\n", commands::cmd_telstatus(&handles.sessions)))
+            }
+            Self::Linked => shown(commands::cmd_linked(&handles.sessions)),
+        }
+    }
+}
+
+impl Bound for NodeCommands {
+    const NAME: &'static str = "NodeCommands";
+
+    fn signatures() -> &'static [Signature] {
+        SIGNATURES
+    }
+
+    fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+        Ok(match operation {
+            "bye" => Self::Bye,
+            "listen" => Self::Listen { mask: listen_mask(bound)? },
+            "paclen" => Self::Paclen { length: u16_of(bound, "length")? },
+            "idletime" => Self::IdleTime { seconds: u16_of(bound, "seconds")? },
+            "connect" => {
+                Self::Connect(Target::parse(&bound.text_opt("target")?.unwrap_or_default())?)
+            }
+            "version" => Self::Version,
+            "cal" => Self::Cal,
+            "users" => Self::Users,
+            "info" => Self::Info,
+            "stats" => Self::Stats,
+            "dump" => Self::Dump,
+            "telstatus" => Self::TelStatus,
+            "linked" => Self::Linked,
+            other => return Err(Diagnostic::Unknown(other.to_owned())),
+        })
+    }
+}
+
+impl Commands for NodeCommands {
+    type Context = NodeHandles;
+
+    fn run<'a>(
+        self,
+        context: &'a mut Self::Context,
+        state: &'a mut State,
+    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
+        let result = self.perform(context, state);
+        Box::pin(async move { result })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::apps::command::definitions::Definitions;
+    use crate::apps::node::command::CommandStack;
+    use crate::apps::node::definitions_parser::DefinitionsParser;
+    use crate::apps::node::text_ui::Response;
+    use crate::types::port;
+
+    fn test_state() -> State {
+        let id = station::Id::parse("N7LEM").unwrap();
+        State::new(id.clone(), false, id)
+    }
+
+    fn handles_with(config: station::Config) -> NodeHandles {
+        let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
+        std::mem::forget(cancel);
+        NodeHandles {
+            my_id: ts.my_id.clone(),
+            my_alias: ts.my_alias.clone(),
+            config: ts.config,
+            monitor_log: ts.monitor_log.clone(),
+            started_at: ts.started_at,
+            sessions: ts.sessions.view(),
+            mheard: crate::apps::test_helpers::make_mheard(),
+        }
+    }
+
+    fn stack_with(config: station::Config) -> CommandStack {
+        let parser = DefinitionsParser::<NodeCommands>::new(
+            Definitions::parse(DEFINITIONS).unwrap(),
+            handles_with(config),
+        )
+        .unwrap();
+        CommandStack::new(vec![Box::new(parser)])
+    }
+
+    fn session_stack() -> CommandStack {
+        stack_with(crate::test_util::test_config())
+    }
+
+    async fn say(stack: &mut CommandStack, state: &mut State, line: &str) -> Vec<Response> {
+        stack.dispatch(line, state).await
+    }
+
+    #[test]
+    fn the_definitions_are_held_to_the_command_set() {
+        let defs = Definitions::parse(DEFINITIONS).unwrap();
+        assert_eq!(defs.binds(), Some("NodeCommands"));
+        assert_eq!(defs.aligned_with(NodeCommands::signatures()), Ok(()));
+        let names: Vec<&str> = defs.commands().iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "BYE",
+                "QUIT",
+                "LISTEN",
+                "PACLEN",
+                "IDLETIME",
+                "CONNECT",
+                "VERSION",
+                "CAL",
+                "USERS",
+                "INFO",
+                "STATS",
+                "DUMP",
+                "TELSTATUS",
+                "LINKED"
+            ]
+        );
+        assert_eq!(defs.command("q").unwrap().bind, "bye");
+        assert_eq!(defs.abbrev("nc"), Some("connect"));
+        assert_eq!(defs.command("c").unwrap().usage(), "C[ONNECT] [target]");
+        assert_eq!(defs.command("lis").unwrap().usage(), "LIS[TEN] [port...]");
+        assert!(defs.command("l").is_none(), "L is no session command");
+        let help = defs.help();
+        let connect = help.iter().find(|e| e.command == "C[ONNECT]").unwrap();
+        assert_eq!(
+            (connect.category.as_ref(), connect.description.as_ref()),
+            ("Session", "Connect to a station or X.121 address")
+        );
+    }
+
+    #[test]
+    fn a_call_binds_to_its_typed_command() {
+        let defs = Definitions::parse(DEFINITIONS).unwrap();
+        let bound = |line: &str| {
+            let bound = defs.resolve(line).unwrap();
+            NodeCommands::bind(&bound.verb.bind, &bound)
+        };
+        assert_eq!(bound("q").unwrap(), NodeCommands::Bye);
+        assert_eq!(bound("listen").unwrap(), NodeCommands::Listen { mask: None });
+        assert_eq!(bound("listen 1,3 5").unwrap(), NodeCommands::Listen { mask: Some(0b10101) });
+        assert_eq!(bound("listen off").unwrap(), NodeCommands::Listen { mask: Some(0) });
+        assert_eq!(
+            bound("listen 17").unwrap_err().to_string(),
+            "*** LISTEN: 17 is not a port (1-16) or OFF"
+        );
+        assert_eq!(bound("pac 128").unwrap(), NodeCommands::Paclen { length: Some(128) });
+        assert_eq!(bound("idle").unwrap(), NodeCommands::IdleTime { seconds: None });
+        assert_eq!(
+            bound("nc 1 vk2dot").unwrap(),
+            NodeCommands::Connect(Target::Ax25 {
+                port: port::Num::new(1).unwrap(),
+                dst: station::Id::parse("VK2DOT").unwrap(),
+                via: vec![]
+            })
+        );
+        assert_eq!(
+            bound("c").unwrap_err().to_string(),
+            format!("*** Usage: {}", crate::apps::node::connect::USAGE)
+        );
+    }
+
+    #[tokio::test]
+    async fn bye_and_quit_exit() {
+        let mut stack = session_stack();
+        let mut state = test_state();
+        assert_eq!(say(&mut stack, &mut state, "bye").await, vec![Response::Disconnect]);
+        assert_eq!(say(&mut stack, &mut state, "Q").await, vec![Response::Disconnect]);
+    }
+
+    #[tokio::test]
+    async fn the_information_commands_are_worth_their_text() {
+        let mut stack = session_stack();
+        let mut state = test_state();
+        assert_eq!(
+            say(&mut stack, &mut state, "version").await,
+            vec![Response::Output("ubpq 1.0\n".into()), Response::Prompt]
+        );
+        let [Response::Output(cal), Response::Prompt] =
+            &say(&mut stack, &mut state, "cal").await[..]
+        else {
+            panic!("cal")
+        };
+        assert!(cal.ends_with(" UTC\n"), "{cal}");
+        assert_eq!(
+            say(&mut stack, &mut state, "tels").await,
+            vec![Response::Output("Telnet sessions: 0\n".into()), Response::Prompt]
+        );
+        for line in ["users", "info", "stats", "dump", "linked"] {
+            let responses = say(&mut stack, &mut state, line).await;
+            assert!(
+                matches!(&responses[..], [Response::Output(text), Response::Prompt] if text.ends_with('\n') && !text.ends_with("\n\n")),
+                "{line}: {responses:?}"
+            );
+        }
+        assert_eq!(
+            say(&mut stack, &mut state, "version x").await,
+            vec![Response::Output("*** Usage: VER[SION]\n".into()), Response::Prompt]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_session_settings_are_shown_and_set() {
+        let mut stack = session_stack();
+        let mut state = test_state();
+        assert_eq!(
+            say(&mut stack, &mut state, "paclen").await,
+            vec![Response::Output("Paclen: 0\n".into()), Response::Prompt]
+        );
+        assert_eq!(
+            say(&mut stack, &mut state, "pac 128").await,
+            vec![Response::Output("Paclen: 128\n".into()), Response::Prompt]
+        );
+        assert_eq!(state.paclen, 128);
+        assert_eq!(
+            say(&mut stack, &mut state, "paclen x").await,
+            vec![
+                Response::Output("*** PACLEN: length takes an integer, not \"x\"\n".into()),
+                Response::Prompt
+            ]
+        );
+        assert_eq!(
+            say(&mut stack, &mut state, "idle 60").await,
+            vec![Response::Output("Idle timeout: 60 seconds\n".into()), Response::Prompt]
+        );
+        assert_eq!(state.idle_timeout_secs, 60);
+        assert_eq!(
+            say(&mut stack, &mut state, "listen 1,3 5").await,
+            vec![
+                Response::Output("Listen mode ON for port(s): 1, 3, 5\n".into()),
+                Response::Prompt
+            ]
+        );
+        assert_eq!(state.listen_mask, 0b10101);
+        assert_eq!(
+            say(&mut stack, &mut state, "listen").await,
+            vec![
+                Response::Output("Listen mode ON for port(s): 1, 3, 5\n".into()),
+                Response::Prompt
+            ]
+        );
+        assert_eq!(
+            say(&mut stack, &mut state, "listen off").await,
+            vec![Response::Output("Listen mode OFF\n".into()), Response::Prompt]
+        );
+    }
+
+    #[tokio::test]
+    async fn connect_names_where_it_goes_and_leaves_for_it() {
+        let mut stack = session_stack();
+        let mut state = test_state();
+        let n7lem = station::Id::parse("N7LEM").unwrap();
+        let vk2dot = station::Id::parse("VK2DOT").unwrap();
+        assert_eq!(
+            say(&mut stack, &mut state, "connect VK2DOT").await,
+            vec![
+                Response::Output("Connecting to VK2DOT...\n".into()),
+                Response::Transition(Next::Call(Endpoint::Netrom {
+                    dst: vk2dot.clone(),
+                    user: n7lem.clone()
+                }))
+            ]
+        );
+        assert_eq!(
+            say(&mut stack, &mut state, "C 2043651001 N0CALL").await,
+            vec![
+                Response::Output("Connecting to N0CALL at 2043651001...\n".into()),
+                Response::Transition(Next::Call(Endpoint::Rose {
+                    dst: crate::types::rose::Address::parse("2043651001").unwrap(),
+                    user: n7lem,
+                    called: Some(station::Id::parse("N0CALL").unwrap()),
+                }))
+            ]
+        );
+        assert_eq!(
+            say(&mut stack, &mut state, "c 70000 N0CALL").await,
+            vec![
+                Response::Output(
+                    "*** CONNECT: 70000 is not a port (1-65535) or an X.121 address (10 digits)\n"
+                        .into()
+                ),
+                Response::Prompt
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_ax25_link_names_the_configured_source_or_the_node() {
+        let mut config = crate::test_util::test_config();
+        config.station.ax25_callsign = Some(station::Id::parse("N7LEM-5").unwrap());
+        let mut stack = stack_with(config);
+        let mut state = test_state();
+        let [_, Response::Transition(Next::Call(Endpoint::Ax25 { src, .. }))] =
+            &say(&mut stack, &mut state, "c 1 VK2DOT").await[..]
+        else {
+            panic!("an AX.25 link")
+        };
+        assert_eq!(src, &station::Id::parse("N7LEM-5").unwrap());
+        let mut stack = session_stack();
+        let [_, Response::Transition(Next::Call(Endpoint::Ax25 { src, .. }))] =
+            &say(&mut stack, &mut state, "c 1 VK2DOT").await[..]
+        else {
+            panic!("an AX.25 link")
+        };
+        assert_eq!(src, &station::Id::parse("N7LEM").unwrap());
+    }
+}

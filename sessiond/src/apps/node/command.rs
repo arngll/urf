@@ -495,16 +495,147 @@ fn format_category(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::apps::command::eval::Operation;
+    use crate::apps::command::eval::{Bound, BoxFuture, Commands, Reads, Signature};
     use crate::types::station;
 
     use super::super::definitions_parser::DefinitionsParser;
     use crate::apps::command::definitions::Definitions;
 
+    /// The information commands the stack tests define.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum InfoSet {
+        Me,
+        Version,
+        Bye,
+        Pick(String),
+        Count,
+    }
+
+    const INFO_SIGNATURES: &[Signature] = &[
+        Signature { operation: "me", params: &[], quals: &[] },
+        Signature { operation: "version", params: &[], quals: &[] },
+        Signature { operation: "bye", params: &[], quals: &[] },
+        Signature {
+            operation: "pick",
+            params: &[Reads::required("which", ValueType::Word)],
+            quals: &[],
+        },
+        Signature { operation: "count", params: &[], quals: &[] },
+    ];
+
+    const MAIL_SIGNATURES: &[Signature] = &[
+        Signature {
+            operation: "list",
+            params: &[Reads::optional("range", ValueType::MsgList)],
+            quals: &[Reads::optional("from", ValueType::Callsign)],
+        },
+        Signature { operation: "new", params: &[], quals: &[] },
+        Signature {
+            operation: "send",
+            params: &[
+                Reads::required("to", ValueType::Callsign),
+                Reads::required("subject", ValueType::Text),
+            ],
+            quals: &[],
+        },
+    ];
+
+    impl Bound for InfoSet {
+        const NAME: &'static str = "InfoSet";
+
+        fn signatures() -> &'static [Signature] {
+            INFO_SIGNATURES
+        }
+
+        fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+            Ok(match operation {
+                "me" => Self::Me,
+                "version" => Self::Version,
+                "bye" => Self::Bye,
+                "pick" => Self::Pick(bound.word("which")?),
+                "count" => Self::Count,
+                other => return Err(Diagnostic::Unknown(other.to_owned())),
+            })
+        }
+    }
+
+    impl Commands for InfoSet {
+        type Context = ();
+
+        fn run<'a>(
+            self,
+            _context: &'a mut Self::Context,
+            state: &'a mut session::State,
+        ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
+            let result = Ok(match self {
+                Self::Me => Evaluated::value(Value::Callsign(state.id.clone())),
+                Self::Version => Evaluated::value(Value::Word("v1.0".into())),
+                Self::Bye => Evaluated::then(Control::Exit),
+                Self::Pick(which) => Evaluated::value(Value::Command(which.to_ascii_uppercase())),
+                Self::Count => Evaluated::value(Value::Int(3)),
+            });
+            Box::pin(async move { result })
+        }
+    }
+
+    /// The mail commands the stack tests define.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum MailSet {
+        List { range: Value, from: Option<Value> },
+        New,
+        Send { to: Value, subject: Value },
+    }
+
+    impl Bound for MailSet {
+        const NAME: &'static str = "MailSet";
+
+        fn signatures() -> &'static [Signature] {
+            MAIL_SIGNATURES
+        }
+
+        fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+            Ok(match operation {
+                "list" => Self::List {
+                    range: bound.required("range")?.clone(),
+                    from: bound.qual("from")?.cloned(),
+                },
+                "new" => Self::New,
+                "send" => Self::Send {
+                    to: bound.required("to")?.clone(),
+                    subject: bound.required("subject")?.clone(),
+                },
+                other => return Err(Diagnostic::Unknown(other.to_owned())),
+            })
+        }
+    }
+
+    impl Commands for MailSet {
+        type Context = ();
+
+        fn run<'a>(
+            self,
+            _context: &'a mut Self::Context,
+            _state: &'a mut session::State,
+        ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
+            let result = Ok(match self {
+                Self::List { range, from } => {
+                    let from = from.map_or("-".to_string(), |v| v.to_string());
+                    Evaluated::value(Value::MsgList(format!("list {range} from {from}")))
+                }
+                Self::New => Evaluated::value(Value::MsgList("new".into())),
+                Self::Send { to, subject } => {
+                    Evaluated::value(Value::Word(format!("to {to}: {subject}")))
+                }
+            });
+            Box::pin(async move { result })
+        }
+    }
+
     /// Two definitions lists on a stack.
     fn repl() -> CommandStack {
         let info = Definitions::parse(
-            "command \"m*e\" category=\"Info\" help=\"Who I am\" returns=\"callsign\"\n\
+            "binds \"InfoSet\"\n\
+             command \"m*e\" category=\"Info\" help=\"Who I am\" returns=\"callsign\"\n\
              command \"v*ersion\" category=\"Info\" help=\"Version\" returns=\"word\"\n\
              command \"b*ye\" category=\"Session\" help=\"Leave\"\n\
              command \"p*ick\" category=\"Info\" help=\"Pick\" returns=\"command\" {\n\
@@ -517,7 +648,8 @@ mod tests {
         )
         .unwrap();
         let mail = Definitions::parse(
-            "command \"l*ist\" category=\"Mail\" help=\"List\" returns=\"msglist\" {\n\
+            "binds \"MailSet\"\n\
+             command \"l*ist\" category=\"Mail\" help=\"List\" returns=\"msglist\" {\n\
                  args {\n\
                  param \"range\" type=\"msglist\" default=\"[new]\"\n\
                  qual \"fr*om\" type=\"callsign\"\n\
@@ -533,43 +665,8 @@ mod tests {
              }",
         )
         .unwrap();
-        let info = DefinitionsParser::new(info)
-            .on(
-                "ME",
-                Operation::sync(|_, state| Ok(Evaluated::value(Value::Callsign(state.id.clone())))),
-            )
-            .on("VERSION", Operation::sync(|_, _| Ok(Evaluated::value(Value::Word("v1.0".into())))))
-            .on("BYE", Operation::sync(|_, _| Ok(Evaluated::then(Control::Exit))))
-            .on(
-                "PICK",
-                Operation::sync(|call, _| {
-                    Ok(Evaluated::value(Value::Command(
-                        call.params[0].to_string().to_ascii_uppercase(),
-                    )))
-                }),
-            )
-            .on("COUNT", Operation::sync(|_, _| Ok(Evaluated::value(Value::Int(3)))));
-        let mail = DefinitionsParser::new(mail)
-            .on(
-                "LIST",
-                Operation::sync(|call, _| {
-                    let from = call.quals.get("FROM").map_or("-".to_string(), ToString::to_string);
-                    Ok(Evaluated::value(Value::MsgList(format!(
-                        "list {} from {from}",
-                        call.params[0]
-                    ))))
-                }),
-            )
-            .on("NEW", Operation::sync(|_, _| Ok(Evaluated::value(Value::MsgList("new".into())))))
-            .on(
-                "SEND",
-                Operation::sync(|call, _| {
-                    Ok(Evaluated::value(Value::Word(format!(
-                        "to {}: {}",
-                        call.params[0], call.params[1]
-                    ))))
-                }),
-            );
+        let info = DefinitionsParser::<InfoSet>::new(info, ()).unwrap();
+        let mail = DefinitionsParser::<MailSet>::new(mail, ()).unwrap();
         CommandStack::new(vec![Box::new(info), Box::new(mail)])
     }
 

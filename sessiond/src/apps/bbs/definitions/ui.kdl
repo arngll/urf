@@ -1,2 +1,3 @@
+binds "BbsUiCommands"
 command "h*elp" category="BBS" help="Show this help"
 abbrev "?" "help"

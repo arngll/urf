@@ -249,6 +249,45 @@ the bottom of the stack, and a user's own sit above.  Defining an
 abbreviation at the prompt is not yet possible; a definitions file is
 the only source.
 
+## Binding
+
+A definition says what a call to it is bound to, CLD's `ROUTINE`,
+and a definitions file says which set of operations it binds:
+
+```kdl
+binds "BbsCommands"
+command "r*ead" category="Mail" help="Read a message" returns="text" {
+    args { param "n" type="int" range="1..4294967295" }
+}
+command "lb*" category="Mail" help="List bulletins" bind="list-bulletins" returns="text" {
+    args { param "category" type="word" min=0 }
+}
+```
+
+`bind=` names the operation; a command that does not say binds the
+operation named for it in lower case.  The set is a Rust enum with
+typed fields, one variant per operation, `BbsCommands`,
+`NodeCommands`, `StationCommands`, `SysopCommands` and one per
+service, implementing `Bound`: its `NAME`, which the file's `binds`
+must match; `signatures`, what each operation reads of its call by
+declared name, type and optionality; and `bind`, from the bound
+call through typed accessors by declared name, so an operation that
+reads what its definition does not declare is a diagnostic rather
+than an index.  A set whose operations run on the stack implements
+`Commands` too: a `Context`, the controller or the handles it runs
+against, and `run`, for the call's `Value` and what it asks of the
+session.
+
+`Definitions::aligned_with` holds a file to its set both ways: every
+command binds an operation the set has, every parameter and
+qualifier an operation reads is declared with that type and
+optionality, everything declared is read, and every operation is
+bound by some command.  `DefinitionsParser::<C>::new` refuses a file
+that binds another set or is misaligned, and each set's test asserts
+the alignment, so the vocabulary and the primitives cannot drift
+apart without a failing build.  The text UIs' own lists (HELP, `?`,
+PASSWORD) bind sets that are `Bound` only; the UI runs those itself.
+
 ## Read, eval, print
 
 A line is handled as a classic REPL handles it, and nothing happens

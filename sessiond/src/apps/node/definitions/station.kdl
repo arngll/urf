@@ -1,3 +1,4 @@
+binds "StationCommands"
 command "p*orts" category="Ports" help="Configured ports" returns="text"
 command "mh*eard" category="Ports" help="Heard stations list" returns="text"
 command "mhu*" category="Ports" help="Heard stations (UTC)" returns="text" {
@@ -25,3 +26,10 @@ command "mhlv*" category="Ports" help="Heard stations (verbose, local time)" ret
         param "port" type="int" min=0 range="1..65535"
     }
 }
+command "n*odes" category="NET/ROM" help="NET/ROM nodes" returns="text" {
+    args {
+        param "node" type="word" min=0 help="A node, for the routes to it"
+    }
+}
+command "links*" category="NET/ROM" help="Live links and circuits" returns="text"
+command "r*outes" category="NET/ROM" help="NET/ROM neighbours" returns="text"
