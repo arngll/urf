@@ -211,3 +211,91 @@ mod tests {
         assert!(entries.iter().all(|e| e.category == "Sysop"));
     }
 }
+
+/// The sysop's commands, as definitions.
+#[allow(dead_code)]
+pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");
+
+/// The definitions parser for the sysop's commands, pushed after
+/// PASSWORD succeeds.
+#[allow(dead_code)]
+pub(crate) fn parser(
+    config: &'static station::Config,
+    hadr: crate::store::hadr::Handle,
+    monitor_tx: broadcast::Sender<MonitorFrame>,
+    forward: Option<ForwardHandle>,
+    monitor_file_cancel: Arc<std::sync::Mutex<Option<tokio_util::sync::CancellationToken>>>,
+) -> super::definitions_parser::DefinitionsParser {
+    let _ = (config, hadr, monitor_tx, forward, monitor_file_cancel);
+    super::definitions_parser::DefinitionsParser::new(
+        crate::apps::command::definitions::Definitions::parse(DEFINITIONS)
+            .expect("the sysop definitions are checked by their test"),
+    )
+}
+
+#[cfg(test)]
+mod defined {
+    use super::*;
+    use crate::apps::command::definitions::Definitions;
+    use crate::apps::node::command::CommandStack;
+
+    fn test_state() -> State {
+        let id = station::Id::parse("N7LEM").unwrap();
+        State::new(id.clone(), false, id)
+    }
+
+    fn sysop_stack() -> (CommandStack, &'static station::Config) {
+        let config = crate::test_util::test_config();
+        let config = Box::leak(Box::new(config));
+        let (_profiles, _wp, hadr, _mheard, _messages) =
+            crate::store::open_stores(config).expect("open test stores");
+        let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
+        let parser = parser(config, hadr, monitor_tx, None, Arc::new(std::sync::Mutex::new(None)));
+        (CommandStack::new(vec![Box::new(parser)]), config)
+    }
+
+    #[test]
+    fn the_definitions_name_the_sysop_commands() {
+        let defs = Definitions::parse(DEFINITIONS).unwrap();
+        let names: Vec<&str> = defs.commands().iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["GETPORTCTEXT", "MONTOFILE", "MAINT", "FWDSTAT"]);
+        assert_eq!(defs.command("getportc").unwrap().name, "GETPORTCTEXT");
+        assert_eq!(defs.command("monto").unwrap().name, "MONTOFILE");
+        assert_eq!(defs.command("fwds").unwrap().name, "FWDSTAT");
+        assert!(defs.command("maint").is_some() && defs.command("main").is_none());
+        assert!(defs.help().iter().all(|e| e.category == "Sysop"));
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6dh.5.4"]
+    async fn the_sysop_commands_are_worth_their_text() {
+        let (mut stack, config) = sysop_stack();
+        let mut state = test_state();
+        assert_eq!(
+            stack.dispatch(&[], "montofile", &mut state).await,
+            vec![Response::Output("Monitor to file: ON\n".into()), Response::Prompt]
+        );
+        assert_eq!(
+            stack.dispatch(&[], "monto", &mut state).await,
+            vec![Response::Output("Monitor to file: OFF\n".into()), Response::Prompt]
+        );
+        assert_eq!(
+            stack.dispatch(&[], "maint", &mut state).await,
+            vec![Response::Output("Housekeeping error: Mail disabled\n".into()), Response::Prompt]
+        );
+        assert_eq!(
+            stack.dispatch(&[], "fwdstat", &mut state).await,
+            vec![
+                Response::Output(format!("{}\n", crate::apps::command::error::MailDisabled)),
+                Response::Prompt
+            ]
+        );
+        assert_eq!(
+            stack.dispatch(&[], "getportctext", &mut state).await,
+            vec![
+                Response::Output(crate::apps::commands::cmd_ctext(config).format()),
+                Response::Prompt
+            ]
+        );
+    }
+}

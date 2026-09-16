@@ -1,0 +1,5 @@
+command "wp*" category="Services" help="White Pages lookup" returns="text" {
+    args {
+        param "query" type="text" min=0 help="A callsign to look up; nothing for the summary"
+    }
+}

@@ -332,3 +332,138 @@ mod tests {
         assert_eq!(entries.len(), 2);
     }
 }
+
+// ── As definitions ──────────────────────────────────────────────────
+
+#[allow(dead_code)]
+pub(crate) mod defined {
+    use super::super::definitions_parser::DefinitionsParser;
+    use crate::apps::command::definitions::Definitions;
+    use crate::core::services::aprs::AprsHandle;
+    use crate::types::station;
+
+    pub(crate) const WP: &str = include_str!("definitions/wp.kdl");
+    pub(crate) const CMS: &str = include_str!("definitions/cms.kdl");
+    pub(crate) const MAIL: &str = include_str!("definitions/mail.kdl");
+    pub(crate) const CHAT: &str = include_str!("definitions/chat.kdl");
+    pub(crate) const APRS: &str = include_str!("definitions/aprs.kdl");
+
+    fn over(kdl: &str) -> DefinitionsParser {
+        DefinitionsParser::new(
+            Definitions::parse(kdl).expect("the service definitions are checked by their test"),
+        )
+    }
+
+    /// WP, over the White Pages store.
+    pub(crate) fn wp(my_id: station::Id, wp: crate::store::wp::Handle) -> DefinitionsParser {
+        let _ = (my_id, wp);
+        over(WP)
+    }
+
+    /// CMS and FLMSG, which report their subsystems absent.
+    pub(crate) fn cms() -> DefinitionsParser {
+        over(CMS)
+    }
+
+    /// BBS and MAIL, which enter mail mode.
+    pub(crate) fn mail() -> DefinitionsParser {
+        over(MAIL)
+    }
+
+    /// CHAT, which enters chat mode.
+    pub(crate) fn chat() -> DefinitionsParser {
+        over(CHAT)
+    }
+
+    /// APRS, over the APRS service.
+    pub(crate) fn aprs(aprs: AprsHandle) -> DefinitionsParser {
+        let _ = aprs;
+        over(APRS)
+    }
+}
+
+#[cfg(test)]
+mod defined_tests {
+    use super::defined::*;
+    use crate::apps::command::definitions::Definitions;
+    use crate::apps::format::ResponseFormat;
+    use crate::apps::node::command::CommandStack;
+    use crate::apps::node::text_ui::Response;
+    use crate::apps::session::State;
+    use crate::apps::session::mode::Next;
+    use crate::types::station;
+
+    fn test_state() -> State {
+        let id = station::Id::parse("N7LEM").unwrap();
+        State::new(id.clone(), false, id)
+    }
+
+    #[test]
+    fn the_definitions_name_each_service_command() {
+        let names = |kdl: &str| -> Vec<String> {
+            Definitions::parse(kdl).unwrap().commands().iter().map(|c| c.name.clone()).collect()
+        };
+        assert_eq!(names(WP), ["WP"]);
+        assert_eq!(names(CMS), ["CMS", "FLMSG"]);
+        assert_eq!(names(MAIL), ["BBS", "MAIL"]);
+        assert_eq!(names(CHAT), ["CHAT"]);
+        assert_eq!(names(APRS), ["APRS"]);
+        let mail = Definitions::parse(MAIL).unwrap();
+        assert_eq!(mail.command("bb").unwrap().name, "BBS");
+        assert_eq!(mail.command("ma").unwrap().name, "MAIL");
+        assert!(mail.command("m").is_none());
+        assert_eq!(Definitions::parse(WP).unwrap().command("wp").unwrap().usage(), "WP [query]");
+        assert_eq!(Definitions::parse(CHAT).unwrap().command("ch").unwrap().name, "CHAT");
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6dh.5.4"]
+    async fn the_mode_commands_leave_for_their_mode() {
+        let mut stack = CommandStack::new(vec![Box::new(mail()), Box::new(chat())]);
+        let mut state = test_state();
+        assert_eq!(
+            stack.dispatch(&[], "bbs", &mut state).await,
+            vec![Response::Transition(Next::Bbs)]
+        );
+        assert_eq!(
+            stack.dispatch(&[], "MA", &mut state).await,
+            vec![Response::Transition(Next::Bbs)]
+        );
+        assert_eq!(
+            stack.dispatch(&[], "chat", &mut state).await,
+            vec![Response::Transition(Next::Chat)]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6dh.5.4"]
+    async fn the_status_commands_are_worth_their_text() {
+        let (shared, cancel) = crate::apps::test_helpers::spawn_station();
+        std::mem::forget(cancel);
+        let mut stack = CommandStack::new(vec![
+            Box::new(cms()),
+            Box::new(wp(shared.my_id.clone(), shared.wp.clone())),
+        ]);
+        let mut state = test_state();
+        assert_eq!(
+            stack.dispatch(&[], "cms", &mut state).await,
+            vec![Response::Output("CMS status: not running\n".into()), Response::Prompt]
+        );
+        assert_eq!(
+            stack.dispatch(&[], "flmsg", &mut state).await,
+            vec![Response::Output("FLMSG: not configured\n".into()), Response::Prompt]
+        );
+        let summary = crate::apps::commands::cmd_wp(&shared.my_id, &shared.wp, "")
+            .map_or_else(|e| format!("{e}\n"), |data| data.format());
+        assert_eq!(
+            stack.dispatch(&[], "wp", &mut state).await,
+            vec![Response::Output(summary), Response::Prompt]
+        );
+        let looked_up = crate::apps::commands::cmd_wp(&shared.my_id, &shared.wp, "K1ABC")
+            .map_or_else(|e| format!("{e}\n"), |data| data.format());
+        assert_eq!(
+            stack.dispatch(&[], "wp k1abc", &mut state).await,
+            vec![Response::Output(looked_up), Response::Prompt]
+        );
+    }
+}

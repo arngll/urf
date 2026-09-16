@@ -1,0 +1,2 @@
+command "bb*s" category="Mail" help="Enter BBS/mail mode"
+command "ma*il" category="Mail" help="Enter BBS/mail mode"
