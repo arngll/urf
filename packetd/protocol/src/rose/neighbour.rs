@@ -100,6 +100,11 @@ impl Neighbour {
         }
     }
 
+    /// How many packets wait for the link to be restarted.
+    pub fn waiting(&self) -> usize {
+        self.waiting.len()
+    }
+
     /// Whether the link has been restarted and takes packets.
     pub fn is_restarted(&self) -> bool {
         self.restarted

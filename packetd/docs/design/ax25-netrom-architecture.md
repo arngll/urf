@@ -1908,8 +1908,15 @@ thread thus has up to two owners besides its text session, the
 router and ROSE, and stays while any of them uses it.  Once a link
 is up it is restarted on channel 0 (`rose::neighbour`), and packets
 for calls wait until it is.  ROSE frames go down the link under PID
-0x01, queued up to 64 while the link has no room.  A link that
-closes ends every call on it as a link failure.
+0x01; what the link has no room for waits for it and is never
+dropped.  What may join the wait is bounded upstream: data by each
+call's window, control by one clear or refusal per call or channel.
+While more than a high-water mark (64) waits for a link, the
+sessions of the calls on it are not read, so a slow link slows its
+callers rather than growing a queue; the tap is read regardless,
+since the link thread drops what the tap cannot take and the
+neighbour's AX.25 window is what bounds that.  A link that closes
+ends every call on it as a link failure.
 
 **Calls.**  A call is `(Via, Lci)` to a `rose::state::Call` and the
 session it serves.  A CALL REQUEST on a free channel for this node's
@@ -1917,7 +1924,8 @@ X.121 address is offered to the ROSE listeners as `Incoming::Rose`
 (the called and calling addresses and the calling operator from the
 facilities) before it is accepted: taken, CALL ACCEPTED goes and the
 session is told `Connected`; not, or for another address, CLEAR
-REQUEST goes (not obtainable; transit switching is a follow-up).  A
+REQUEST goes (not obtainable), and one for another address is
+switched (`rose::route`, above).  A
 call placed through `Handle::connect` takes the first neighbour the
 routes give for the address, a free channel from the neighbour's
 allocator, and sends CALL REQUEST with facilities naming the called

@@ -794,7 +794,6 @@ fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
 /// None may be dropped, or C keeps a call up until its idle timer;
 /// what waits for the link waits, and C sees every call end.
 #[test]
-#[ignore]
 fn every_clear_reaches_the_neighbour_when_many_calls_let_go_at_once() {
     let three = Three::start(
         "    route \"2080000003\" via=\"VK2DOT\" port=1",

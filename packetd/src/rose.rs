@@ -17,6 +17,9 @@
 //! The session server places calls through `Handle::connect`.  Calls
 //! are session pairs as circuits are: data goes to the session while
 //! it has room, and the far end is told RNR while it has none.
+//! A neighbour's link takes what it can; what it cannot yet take waits
+//! for it and is never dropped, and while more than a high-water mark
+//! waits, the sessions of the calls on that link are not read.
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md), rose.
 
@@ -40,8 +43,11 @@ use crate::port;
 use crate::session::{self, Attachment, NotTaken, Received, Request};
 use crate::switch::{self, Tapped};
 
-/// How many packets wait for a neighbour's link.
-const LINK_QUEUE: usize = 64;
+/// A link with this much waiting for it is pressed: the sessions of
+/// the calls on it are not read until it drains.  What waits is never
+/// dropped; what may join it is bounded upstream, data by each call's
+/// window and control by one clear or refusal per call or channel.
+const LINK_HIGH_WATER: usize = 64;
 /// How many pieces a call holds for its window before its session's
 /// requests are left waiting.
 const CALL_QUEUE: usize = 8;
@@ -270,11 +276,12 @@ impl Rose {
         info!(address = %self.address, "rose started");
         loop {
             self.poll_links();
+            self.flush_all();
             self.deliver_pending();
             let requests: Vec<(CallKey, crossbeam_channel::Receiver<Request>)> = self
                 .calls
                 .iter()
-                .filter(|(_, s)| s.call.queued() < CALL_QUEUE)
+                .filter(|(key, s)| s.call.queued() < CALL_QUEUE && !self.pressed(key.0))
                 .map(|(key, s)| (*key, s.attachment.requests().clone()))
                 .collect();
             let now = Instant::now();
@@ -833,13 +840,16 @@ impl Rose {
         let Some(link) = self.links.get_mut(&via) else {
             return;
         };
-        if link.queued.len() >= LINK_QUEUE {
-            warn!(neighbour = %via.id, "ROSE: link queue full; packet dropped");
-            crate::metrics::record_frame_dropped("rose_link_full");
-            return;
-        }
         link.queued.push_back(bytes);
         self.flush(via);
+    }
+
+    /// Whether the link to `via` has more waiting for it than the
+    /// high-water mark, counting what waits for its restart.
+    fn pressed(&self, via: Via<port::Id>) -> bool {
+        self.links
+            .get(&via)
+            .is_some_and(|link| link.queued.len() + link.neighbour.waiting() >= LINK_HIGH_WATER)
     }
 
     /// Place the link to `via` if there is none.
@@ -872,6 +882,20 @@ impl Rose {
                 warn!(neighbour = %via.id, port = %via.port, ?why, "ROSE: cannot place a link");
                 false
             }
+        }
+    }
+
+    /// What waits for any link that is up goes down it while it takes
+    /// it: a link that had no room gets another try each turn.
+    fn flush_all(&mut self) {
+        let waiting: Vec<Via<port::Id>> = self
+            .links
+            .iter()
+            .filter(|(_, link)| link.up && !link.queued.is_empty())
+            .map(|(via, _)| *via)
+            .collect();
+        for via in waiting {
+            self.flush(via);
         }
     }
 
