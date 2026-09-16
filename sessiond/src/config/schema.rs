@@ -191,6 +191,7 @@ static STATION_STANZA: Section = Section {
         with("position", Type::Value, values(2)),
         key("storage", Type::Value),
         key("sysop_password", Type::Value),
+        key("sysop_password_file", Type::Value),
         key("srp_enable_bbs", Type::Value),
         key("tls", Type::Block(&TLS_FILES)),
     ],

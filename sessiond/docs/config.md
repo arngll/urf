@@ -139,6 +139,7 @@ Each binary refuses a section the other one reads.
 | `station.locator` | string | `""` | The Maidenhead locator (noded). |
 | `station.position` | latitude and longitude | none | Where the station is, in decimal degrees; what the APRS beacon reports (noded). |
 | `station.sysop_password` | string | `""` | The sysop password; empty disables sysop login everywhere (noded). |
+| `station.sysop_password_file` | path | `""` | A file whose first line is the sysop password, relative to the config file, so the config carries no secret; not with `sysop_password` (noded). |
 | `station.srp_enable_bbs` | bool | `#false` | Offer SRP authentication to BBS callers (noded). |
 | `station.tls` | block | none | The certificate for listeners that do not name their own (noded). |
 | `station.tls.cert_path` | path | none | The certificate. |

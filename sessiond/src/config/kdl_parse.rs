@@ -429,6 +429,7 @@ fn parse_station_stanza(doc: &KdlDocument) -> Result<config::StationConfig, Conf
     bset_str!(doc, b, locator);
     b.position(parse_position(doc)?);
     bset_str!(doc, b, sysop_password);
+    bset_str!(doc, b, sysop_password_file);
     bset_bool!(doc, b, srp_enable_bbs);
     if let Some(d) = kdl_children(doc, "tls") {
         b.tls(parse_tls_config(d)?);
@@ -1422,6 +1423,7 @@ station {
                 locator: "FN20xx".into(),
                 position: None,
                 sysop_password: String::new(),
+                sysop_password_file: String::new(),
                 srp_enable_bbs: false,
                 tls: config::TlsConfig::default(),
             }

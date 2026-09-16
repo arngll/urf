@@ -81,7 +81,10 @@ fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyho
     {
         foreign.push("tls");
     }
-    if !sc.station.sysop_password.is_empty() || sc.station.srp_enable_bbs {
+    if !sc.station.sysop_password.is_empty()
+        || !sc.station.sysop_password_file.is_empty()
+        || sc.station.srp_enable_bbs
+    {
         foreign.push("station sysop_password and srp_enable_bbs");
     }
     if !sc.station.ctext.is_empty() || !sc.station.info.is_empty() || !sc.station.locator.is_empty()
