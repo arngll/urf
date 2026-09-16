@@ -1526,6 +1526,10 @@ the old pairing first, as F6FBB's kernel patch does; a neighbour's
 link going down clears the other side of every pairing on it as out
 of order, saying the call failed here.  A transit has no timer of
 its own, as Linux has none: the ends' timers and the links bound it.
+What a far end's clear means to the session follows its cause: out
+of order is a link failure, not obtainable is no route, a busy
+number or a congested network is busy, and the rest is the far end
+hanging up.
 
 The virtual call is modelled in `docs/formal/rose_call.tla`, checked
 with TLC: the window holds; a piece waits only when the window is

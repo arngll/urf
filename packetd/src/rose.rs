@@ -692,9 +692,10 @@ impl Rose {
                     if let Some(served) = self.calls.remove(&key) {
                         served.attachment.send_closed(match why {
                             Closed::Timeout => session::Closed::Timeout,
-                            Closed::Refused { .. } | Closed::Peer { .. } | Closed::Local => {
-                                session::Closed::Normal
+                            Closed::Refused { cause, .. } | Closed::Peer { cause, .. } => {
+                                closed_for(cause)
                             }
+                            Closed::Local => session::Closed::Normal,
                         });
                     }
                 }
@@ -1004,6 +1005,25 @@ impl Rose {
             }
         }
         self.links.clear();
+    }
+}
+
+/// What a far end's clear means to the session: a link out of order
+/// is a link failure, an address not obtainable is no route, a busy
+/// number or a congested network is busy, and the rest is the far
+/// end hanging up.
+fn closed_for(cause: Cause) -> session::Closed {
+    match cause {
+        Cause::OutOfOrder => session::Closed::LinkFailure,
+        Cause::NotObtainable => session::Closed::NoRoute,
+        Cause::NumberBusy | Cause::NetworkCongestion => session::Closed::Busy,
+        Cause::DteOriginated
+        | Cause::InvalidFacility
+        | Cause::AccessBarred
+        | Cause::RemoteProcedure
+        | Cause::LocalProcedure
+        | Cause::ShipAbsent
+        | Cause::Other(_) => session::Closed::Normal,
     }
 }
 
