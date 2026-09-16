@@ -98,6 +98,50 @@ resolve time so a handler never re-checks them:
 - **Help.**  Each row is a help entry, `L[IST]` under its category
   with its `help` text, in the format the stack already assembles.
 
+## Read, eval, print
+
+A line is handled as a classic REPL handles it, and nothing happens
+anywhere else.
+
+- **Read** parses the whole line, brackets included, into a call and
+  does nothing else.  The first word names a row; the row says what
+  each word is.  A nested `[call]` is read the same way and must give
+  what its place takes, which its row's `returns` says; a call to a
+  verb that returns nothing is a statement and has no place in an
+  argument.  A `text` parameter takes the rest of its call raw, to the
+  end of the line or to the `]` that closes the call, brackets inside
+  it balanced; that is the only thing that is inert.  A literal `[`
+  anywhere else is written in double quotes.  A default is read as
+  anything typed is, and may be a call: `default="[new]"`.  An int
+  where a `msglist` is wanted is the one-message list.
+- **Eval** walks the call innermost first, through every table on the
+  stack, since a nested call's row may be on another parser.  Each
+  value is made the type its place takes, the parser that owns the row
+  runs its handler, and the handler, which may have effects, returns a
+  `Value` and may ask the session to end or change mode.  A nested call
+  that asks to leave ends the line.
+- **Print** renders the value, or the innermost diagnostic, then the
+  prompt.  A statement prints nothing.
+
+A verb no table has still goes to the hand-written parsers, so the
+stack is migrated one parser at a time.
+
+## Macros
+
+A macro is a procedure: `def sw*eep` starts one, with the least
+truncation marked as a row's is; `&args` declares its row, `name:type
+[=default]` a positional parameter and `-name[:type][=default]` a
+qualifier, a flag when it has no type; `&end` finishes it; every other
+line is the body.  The macros are a parser at the front of the stack,
+so a call to one is read by its row like a builtin's, brackets and
+all, and each `%name%` in the body is replaced by the canonical
+spelling of the value the row checked: a given flag becomes its own
+`/QUAL`, an absent one nothing.  At the prompt a call runs its lines as
+if typed, with one prompt at the end, stopping where a line leaves; in
+argument position it is worth its last line.  Sixty-four lines behind
+one typed line is the limit, and hitting it says so.  An `&` line
+outside a definition is refused by name.
+
 ## In code
 
 `apps::command::table`:
@@ -106,7 +150,12 @@ resolve time so a handler never re-checks them:
   a name has one `*`, no two verbs share a truncation, a repeating
   param is last.
 - `Table::resolve(&self, line) -> Result<Invocation, Diagnostic>`:
-  the verb and its values, or the line the user is shown.
+  the verb and its literal values, for a table used on its own.
+- `apps::command::read::read(line, rows)`: the call, nested calls
+  and all, against the rows on a stack.
+- `apps::command::eval`: `Evaluated { value, control }`, and the
+  `Handler` a parser registers per verb.
+- `CommandStack::run` and `dispatch`: eval and print.
 - `Table::help(&self) -> Vec<HelpEntry>`: the rows as entries.
 - `TableParser`: a `CommandParser` over a table and a handler per
   verb, so the stack composes it like any hand-written parser.
@@ -119,9 +168,10 @@ run time contributes entries as a constant one does.
 - Aliases with preset qualifiers: `SP` as `send /personal`, `LM` as
   `list /mine`.  A row will declare them; until then the FBB two-letter
   forms are rows of their own.
-- Macros (`def`, `&args`, `%var%`) and active functions (`[new]`,
-  `[mine]`, `[older 30]`): the `msglist` type keeps its text so the
-  evaluator can be added without changing the table.
+- The active-function vocabulary (`[new]`, `[mine]`, `[older 30]`,
+  `[and …]`, `[date -7]`): the mechanism is there, the rows are not,
+  and `msglist` keeps its text until the query it stands for exists.
+- `record`/`stop`, and `&if`/`&do`.
 - Per-callsign session state.
 - The BBS migration itself, and the settling of the vocabulary against
   the LinBPQ audit (usrv-qss).
