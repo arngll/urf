@@ -212,7 +212,7 @@ services {
     }
     node { address netrom "LEM" quality=200 }
     upnp {}
-    mqtt { host "mqtt.example.net"; port 1883 }
+    mqtt { address tcp "mqtt.example.net" 1883 }
     telnet { address tcp "127.0.0.1" 8010; address tcp "::1" 8010 }
     ssh { address tcp "*" 8022 }
     http { address tcp "*" 8080 }

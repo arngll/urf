@@ -517,23 +517,7 @@ fn parse_aprs_config(
     let igate = match kdl_children(doc, "igate") {
         None => None,
         Some(d) => {
-            let (_, node) = addresses(d)
-                .find(|(kind, _)| *kind == "tcp")
-                .ok_or_else(|| ConfigError::Missing("services.aprs.igate.address".to_string()))?;
-            let mut values = node.entries().iter().filter(|e| e.name().is_none()).skip(1);
-            let host = match values.next().map(|e| e.value()) {
-                Some(value) => string_of("address tcp", value)?,
-                None => return Err(invalid("address tcp", "", "expected a host and a port")),
-            };
-            let port = match values.next().map(|e| e.value()) {
-                Some(value) => ranged::<u16>(
-                    "address tcp",
-                    integer_of("address tcp", value)?,
-                    0,
-                    u16::MAX.into(),
-                )?,
-                None => return Err(invalid("address tcp", host, "expected a host and a port")),
-            };
+            let (host, port) = parse_peer(d, "services.aprs.igate.address")?;
             Some(config::AprsIgate {
                 host,
                 port,
@@ -1001,14 +985,29 @@ fn parse_lifetime_override_list(
 }
 
 fn parse_mqtt_config(doc: &KdlDocument) -> Result<MqttConfig, ConfigError> {
-    let host = kdl_str(doc, "host")?
-        .ok_or_else(|| ConfigError::Missing("services.mqtt.host".to_string()))?;
-    let port = kdl_u16(doc, "port")?
-        .ok_or_else(|| ConfigError::Missing("services.mqtt.port".to_string()))?;
+    let (host, port) = parse_peer(doc, "services.mqtt.address")?;
     let mut cfg = MqttConfig { host, port, ..MqttConfig::default() };
     set_str!(doc, cfg, user);
     set_str!(doc, cfg, password);
     Ok(cfg)
+}
+
+fn parse_peer(doc: &KdlDocument, missing: &str) -> Result<(String, u16), ConfigError> {
+    let (_, node) = addresses(doc)
+        .find(|(kind, _)| *kind == "tcp")
+        .ok_or_else(|| ConfigError::Missing(missing.to_string()))?;
+    let mut values = node.entries().iter().filter(|e| e.name().is_none()).skip(1);
+    let host = match values.next().map(|e| e.value()) {
+        Some(value) => string_of("address tcp", value)?,
+        None => return Err(invalid("address tcp", "", "expected a host and a port")),
+    };
+    let port = match values.next().map(|e| e.value()) {
+        Some(value) => {
+            ranged::<u16>("address tcp", integer_of("address tcp", value)?, 0, u16::MAX.into())?
+        }
+        None => return Err(invalid("address tcp", host, "expected a host and a port")),
+    };
+    Ok((host, port))
 }
 
 fn parse_security(
@@ -1431,7 +1430,6 @@ station {
     }
 
     #[test]
-    #[ignore]
     fn the_mqtt_broker_is_an_address() {
         let cfg = accept(
             r#"
@@ -1462,37 +1460,6 @@ services {
         assert_eq!(
             value_error("services { mqtt { address tcp \"mqtt.example.net\" 70000 } }"),
             "address tcp = \"70000\": expected an integer from 0 to 65535"
-        );
-    }
-
-    #[test]
-    fn the_mqtt_bridge_is_a_service_that_names_its_broker() {
-        let cfg = accept(
-            r#"
-station {
-    callsign "N7LEM"
-}
-services {
-    mqtt {
-        host "mqtt.example.net"
-        port 1883
-    }
-}
-"#,
-        );
-        assert_eq!(
-            cfg.mqtt(),
-            Some(&config::MqttConfig {
-                host: "mqtt.example.net".into(),
-                port: 1883,
-                user: String::new(),
-                password: String::new(),
-            })
-        );
-        assert_eq!(value_error("services { mqtt { port 1883 } }"), "missing services.mqtt.host");
-        assert_eq!(
-            value_error("services { mqtt { host \"mqtt.example.net\" } }"),
-            "missing services.mqtt.port"
         );
     }
 

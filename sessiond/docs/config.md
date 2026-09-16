@@ -402,8 +402,7 @@ The APRS digipeater and IGate; `id` is required.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.mqtt.host` | string | required | The broker. |
-| `services.mqtt.port` | integer | required | Its port. |
+| `services.mqtt.address` | `tcp "host" port` | required | The broker. |
 | `services.mqtt.user` | string | `""` | The user name. |
 | `services.mqtt.password` | string | `""` | The password. |
 

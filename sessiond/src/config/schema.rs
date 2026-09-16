@@ -220,8 +220,7 @@ static TLS_FILES: Section = Section {
 static MQTT: Section = Section {
     name: "mqtt",
     keys: &[
-        key("host", Type::Value),
-        key("port", Type::Value),
+        key("address", Type::Addresses(&PEER_ADDRESS)),
         key("user", Type::Value),
         key("password", Type::Value),
     ],
@@ -1240,9 +1239,9 @@ tnc {
 
     #[test]
     fn mqtt_is_a_service() {
-        let err = report("mqtt { host \"x\"; port 1883 }").expect("mqtt is a service");
+        let err = report("mqtt { address tcp \"x\" 1883 }").expect("mqtt is a service");
         assert!(err.contains("unknown key \"mqtt\" at the top level"), "{err}");
-        assert_eq!(report("services { mqtt { host \"x\"; port 1883 } }"), None);
+        assert_eq!(report("services { mqtt { address tcp \"x\" 1883 } }"), None);
     }
 
     #[test]
@@ -1536,7 +1535,6 @@ services {
     }
 
     #[test]
-    #[ignore]
     fn the_mqtt_broker_is_an_address_tcp() {
         assert_eq!(
             report("services { mqtt { address tcp \"mqtt.example.net\" 1883; user \"u\" } }"),
