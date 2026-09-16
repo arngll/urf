@@ -741,10 +741,7 @@ impl Rose {
         let Some(served) = self.calls.get_mut(&key) else {
             return;
         };
-        if !served.pending.is_empty() {
-            served.pending.push_back(data);
-            return;
-        }
+        debug!(lci = %key.1, "ROSE: session let go; clearing once what it wrote is acknowledged");
         match served.attachment.room() {
             Ok(Some(slot)) => {
                 slot.send(Received::Data {
@@ -799,15 +796,18 @@ impl Rose {
         }
     }
 
+    /// The session behind a call has gone: what it wrote is still
+    /// delivered and acknowledged before the far end is told, as for
+    /// a goodbye, and what was waiting for it is dropped.
     fn session_gone(&mut self, key: CallKey) {
-        if self.calls.remove(&key).is_some() {
-            debug!(lci = %key.1, "ROSE: session let go; clearing");
+        let Some(served) = self.calls.get_mut(&key) else {
+            return;
+        };
+        if !served.pending.is_empty() {
+            debug!(lci = %key.1, "ROSE: session let go; clearing once what it wrote is acknowledged");
         }
-        // The call machine is gone with its session; the far end is
-        // told with a clear on the channel.
-        self.timers.cancel(Timer::Call(key));
-        self.timers.cancel(Timer::Idle(key));
-        self.send_on(key.0, clear(key.1, Cause::DteOriginated));
+        served.pending.clear();
+        self.drive(key, Call::goodbye);
     }
 
     // --- links ---
