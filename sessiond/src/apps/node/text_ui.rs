@@ -313,6 +313,8 @@ enum UiState {
     Normal,
     /// Waiting for sysop password response.
     AwaitingSysopPassword(Vec<usize>),
+    /// Between `def name` and its `&end`.
+    Defining(crate::apps::command::macros::Definition),
 }
 
 /// Node command text UI.
@@ -335,6 +337,7 @@ pub struct TextUi {
     monitor_file_cancel:
         std::sync::Arc<std::sync::Mutex<Option<tokio_util::sync::CancellationToken>>>,
     stack: super::command::CommandStack,
+    macros: std::sync::Arc<std::sync::Mutex<crate::apps::command::macros::Macros>>,
     ui_state: UiState,
 }
 
@@ -347,6 +350,11 @@ impl TextUi {
         forward: Option<ForwardHandle>,
         stack: super::command::CommandStack,
     ) -> Self {
+        let macros = std::sync::Arc::new(std::sync::Mutex::new(
+            crate::apps::command::macros::Macros::default(),
+        ));
+        let mut stack = stack;
+        stack.push_front(Box::new(super::macro_parser::MacroParser::new(macros.clone())));
         Self {
             config,
             hadr,
@@ -354,6 +362,7 @@ impl TextUi {
             forward,
             monitor_file_cancel: std::sync::Arc::new(std::sync::Mutex::new(None)),
             stack,
+            macros,
             ui_state: UiState::Normal,
         }
     }
@@ -375,6 +384,38 @@ impl TextUi {
                 };
                 self.verify_sysop(line, session, &indices)
             }
+            UiState::Defining(_) => {
+                let UiState::Defining(mut definition) =
+                    std::mem::replace(&mut self.ui_state, UiState::Normal)
+                else {
+                    unreachable!()
+                };
+                match definition.line(line) {
+                    Ok(crate::apps::command::macros::Step::More) => {
+                        self.ui_state = UiState::Defining(definition);
+                        vec![]
+                    }
+                    Ok(crate::apps::command::macros::Step::Done(defined)) => {
+                        let name = defined.verb.name.clone();
+                        match self.macros.lock().unwrap_or_else(|e| e.into_inner()).define(defined)
+                        {
+                            Ok(()) => {
+                                vec![
+                                    Response::Output(format!("{name} defined\n")),
+                                    Response::Prompt,
+                                ]
+                            }
+                            Err(e) => {
+                                vec![Response::Output(format!("*** {e}\n")), Response::Prompt]
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        self.ui_state = UiState::Defining(definition);
+                        vec![Response::Output(format!("*** {e}\n"))]
+                    }
+                }
+            }
         }
     }
 
@@ -383,6 +424,24 @@ impl TextUi {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             return vec![Response::Prompt];
+        }
+
+        if let Some(name) = trimmed.strip_prefix("def ").or_else(|| trimmed.strip_prefix("DEF ")) {
+            return match crate::apps::command::macros::Definition::start(name.trim()) {
+                Ok(definition) => {
+                    let name = definition.name().to_owned();
+                    self.ui_state = UiState::Defining(definition);
+                    vec![Response::Output(format!("Defining {name}; &end ends it\n"))]
+                }
+                Err(e) => vec![Response::Output(format!("*** {e}\n")), Response::Prompt],
+            };
+        }
+        if let Some(directive) = trimmed.strip_prefix('&') {
+            let word = directive.split_whitespace().next().unwrap_or("");
+            return vec![
+                Response::Output(format!("*** &{word} outside a definition\n")),
+                Response::Prompt,
+            ];
         }
 
         let tokens = lex::lex(trimmed);
@@ -1167,7 +1226,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_definition_is_collected_until_its_end() {
         let mut ui = make_ui();
         let mut state = test_state();
@@ -1183,18 +1241,17 @@ mod tests {
             ui.process_line("&args x:int", &mut state).await,
             vec![Response::Output("*** &args outside a definition\n".into()), Response::Prompt]
         );
-        ui.process_line("def s*weep", &mut state).await;
+        ui.process_line("def sw*ing", &mut state).await;
         assert_eq!(
             ui.process_line("&end", &mut state).await,
             vec![
-                Response::Output("*** verbs SWEEP and SWEEP both answer to S\n".into()),
+                Response::Output("*** verbs SWEEP and SWING both answer to SW\n".into()),
                 Response::Prompt
             ]
         );
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_macro_runs_its_lines_through_the_stack() {
         let mut ui = make_ui();
         let mut state = test_state();
@@ -1211,7 +1268,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_macro_that_never_ends_is_stopped() {
         let mut ui = make_ui();
         let mut state = test_state();

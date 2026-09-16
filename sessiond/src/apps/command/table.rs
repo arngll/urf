@@ -111,6 +111,7 @@ pub enum Diagnostic {
     Usage(String),
     BadValue { verb: String, place: String, expected: &'static str, got: String },
     Malformed { verb: String, what: String },
+    Stopped { verb: String, lines: usize },
 }
 
 impl fmt::Display for Error {
@@ -133,6 +134,7 @@ impl fmt::Display for Diagnostic {
                 write!(f, "*** {verb}: {place} takes {expected}, not \"{got}\"")
             }
             Self::Malformed { verb, what } => write!(f, "*** {verb}: {what}"),
+            Self::Stopped { verb, lines } => write!(f, "*** {verb} stopped after {lines} lines"),
         }
     }
 }
@@ -179,7 +181,7 @@ impl Value {
 }
 
 impl ValueType {
-    fn named(name: &str) -> Option<Self> {
+    pub fn named(name: &str) -> Option<Self> {
         Some(match name {
             "int" => Self::Int,
             "word" => Self::Word,
@@ -424,9 +426,16 @@ impl Table {
                     node.name().value()
                 )));
             }
-            let verb = Verb::from_node(node)?;
-            for other in &verbs {
-                let other: &Verb = other;
+            verbs.push(Verb::from_node(node)?);
+        }
+        Self::from_verbs(verbs)
+    }
+
+    /// These rows, checked against each other: no two verbs answer
+    /// to one word.
+    pub fn from_verbs(verbs: Vec<Verb>) -> Result<Self, Error> {
+        for (i, verb) in verbs.iter().enumerate() {
+            for other in &verbs[..i] {
                 let shared =
                     verb.name.bytes().zip(other.name.bytes()).take_while(|(a, b)| a == b).count();
                 let least = verb.least.max(other.least);
@@ -439,7 +448,6 @@ impl Table {
                     )));
                 }
             }
-            verbs.push(verb);
         }
         Ok(Self { verbs })
     }

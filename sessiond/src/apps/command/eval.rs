@@ -17,6 +17,9 @@ pub enum Control {
     Stay,
     Disconnect,
     Transition(Next),
+    /// The lines this call stands for: the stack runs them, and the
+    /// call is worth the last.
+    Run(Vec<String>),
 }
 
 /// A call's value and what it asks of the session.

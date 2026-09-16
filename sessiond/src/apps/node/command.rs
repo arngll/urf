@@ -96,14 +96,22 @@ impl HelpEntry {
 /// should handle all remaining input as a fallback.
 pub struct CommandStack {
     parsers: Vec<Box<dyn CommandParser>>,
+    /// Lines run for macros on behalf of the line being dispatched,
+    /// and whether that hit the limit.
+    steps: usize,
+    stopped: bool,
+    depth: usize,
 }
+
+/// How many lines the macros behind one typed line may run.
+const STEP_LIMIT: usize = 64;
 
 impl CommandStack {
     /// Create a new command stack from an ordered list of parsers.
     ///
     /// The last parser should be a fallback that handles unknown commands.
     pub fn new(parsers: Vec<Box<dyn CommandParser>>) -> Self {
-        Self { parsers }
+        Self { parsers, steps: 0, stopped: false, depth: 0 }
     }
 
     /// Push a parser to the front of the stack (highest priority).
@@ -126,7 +134,14 @@ impl CommandStack {
         let first = line.split_whitespace().next().unwrap_or("");
         let first = first.split(['[', '"']).next().unwrap_or(first);
         if self.row(first).is_some() {
+            if self.depth == 0 {
+                self.steps = 0;
+                self.stopped = false;
+            }
             return match self.run(line, state) {
+                Ok(Evaluated { control: Control::Run(lines), .. }) => {
+                    self.run_lines(first, lines, state).await
+                }
                 Ok(Evaluated { value, control }) => {
                     let mut out = Vec::new();
                     let shown = value.to_string();
@@ -137,6 +152,7 @@ impl CommandStack {
                         Control::Stay => Response::Prompt,
                         Control::Disconnect => Response::Disconnect,
                         Control::Transition(next) => Response::Transition(next),
+                        Control::Run(_) => unreachable!("matched above"),
                     });
                     out
                 }
@@ -158,10 +174,15 @@ impl CommandStack {
     /// hand-written parsers are asked instead.
     pub fn run(&mut self, line: &str, state: &mut session::State) -> Result<Evaluated, Diagnostic> {
         let call = read::read(line, &*self)?;
-        self.eval(&call, state)
+        self.eval(&call, state, false)
     }
 
-    fn eval(&mut self, call: &Call, state: &mut session::State) -> Result<Evaluated, Diagnostic> {
+    fn eval(
+        &mut self,
+        call: &Call,
+        state: &mut session::State,
+        nested: bool,
+    ) -> Result<Evaluated, Diagnostic> {
         let mut params = Vec::with_capacity(call.params.len());
         for (i, arg) in call.params.iter().enumerate() {
             let param = &call.verb.params[i.min(call.verb.params.len() - 1)];
@@ -185,12 +206,37 @@ impl CommandStack {
             quals.insert(name.clone(), value);
         }
         let bound = Invocation { verb: &call.verb, params, quals };
+        let mut evaluated = None;
         for parser in &mut self.parsers {
             if let Some(result) = parser.evaluate(&bound, state) {
-                return result;
+                evaluated = Some(result?);
+                break;
             }
         }
-        Err(Diagnostic::Unknown(call.verb.name.clone()))
+        let evaluated = evaluated.ok_or_else(|| Diagnostic::Unknown(call.verb.name.clone()))?;
+        if !nested {
+            return Ok(evaluated);
+        }
+        let Evaluated { control: Control::Run(lines), .. } = evaluated else {
+            return Ok(evaluated);
+        };
+        // A macro in argument position is worth its last line; at the
+        // prompt its lines are dispatched, above.
+        let mut last = Evaluated::nothing();
+        for line in lines {
+            if self.steps >= STEP_LIMIT {
+                return Err(Diagnostic::Stopped {
+                    verb: call.verb.name.clone(),
+                    lines: STEP_LIMIT,
+                });
+            }
+            self.steps += 1;
+            last = self.run(&line, state)?;
+            if last.control != Control::Stay {
+                break;
+            }
+        }
+        Ok(last)
     }
 
     /// An argument's value: as read, or its call evaluated and made
@@ -207,7 +253,7 @@ impl CommandStack {
         match arg {
             Arg::Value(value) => Ok(Ok(value.clone())),
             Arg::Call(call) => {
-                let got = self.eval(call, state)?;
+                let got = self.eval(call, state, true)?;
                 if got.control != Control::Stay {
                     return Ok(Err(got));
                 }
@@ -220,6 +266,56 @@ impl CommandStack {
                 })
             }
         }
+    }
+
+    /// A macro's lines, each dispatched as if typed, with one prompt
+    /// at the end: what each says, until one asks to leave or the
+    /// limit is reached.
+    async fn run_lines(
+        &mut self,
+        verb: &str,
+        lines: Vec<String>,
+        state: &mut session::State,
+    ) -> Vec<Response> {
+        let mut out = Vec::new();
+        self.depth += 1;
+        for line in lines {
+            if self.stopped {
+                break;
+            }
+            if self.steps >= STEP_LIMIT {
+                self.stopped = true;
+                out.push(Response::Output(format!(
+                    "*** {} stopped after {STEP_LIMIT} lines\n",
+                    verb.to_ascii_uppercase()
+                )));
+                break;
+            }
+            self.steps += 1;
+            let tokens = super::lex::lex(&line);
+            let responses = Box::pin(self.dispatch(&tokens, &line, state)).await;
+            let mut left = false;
+            for response in responses {
+                match response {
+                    Response::Prompt => {}
+                    Response::Disconnect | Response::Transition(_) => {
+                        out.push(response);
+                        left = true;
+                        break;
+                    }
+                    other => out.push(other),
+                }
+            }
+            if left {
+                self.depth -= 1;
+                return out;
+            }
+        }
+        self.depth -= 1;
+        if self.depth == 0 {
+            out.push(Response::Prompt);
+        }
+        out
     }
 
     /// Collect help entries from all parsers in the stack.
