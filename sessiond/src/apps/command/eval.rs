@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 The ubpq-rs authors
 
-//! Eval: what a handler gives back.  A call is worth a value, which
+//! Eval: what an operation gives back.  A call is worth a value, which
 //! Print renders, and may ask for something the session does with
 //! the line: to end, or to change mode.
 //!
-//! Design: [command-table](/docs/design/command-table.md)
+//! Design: [command-definitions](/docs/design/command-definitions.md)
 
 use super::definitions::{Command, Diagnostic, Invocation, Value};
 use super::read::Call;

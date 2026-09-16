@@ -42,8 +42,8 @@ pub trait CommandParser: Send {
     /// Help entries contributed by this parser.
     fn help_entries(&self) -> Vec<HelpEntry>;
 
-    /// The row this parser has for `word`, when it is built from a
-    /// table.
+    /// The command this parser has for `word`, when it is built from
+    /// definitions.
     fn command(&self, word: &str) -> Option<Command> {
         let _ = word;
         None
@@ -104,7 +104,6 @@ pub struct CommandStack {
 }
 
 /// How many lines the macros behind one typed line may run.
-#[allow(dead_code)]
 const STEP_LIMIT: usize = 64;
 
 impl CommandStack {
@@ -168,9 +167,10 @@ impl CommandStack {
         vec![Response::Output("*** Unknown command\n".to_string()), Response::Prompt]
     }
 
-    /// Read, eval: `line` as a call against every table on the stack,
+    /// Read, eval: `line` as a call against every definitions list on
+    /// the stack,
     /// its nested calls evaluated innermost first, to what it is
-    /// worth.  Unknown means no table has the verb, and the
+    /// worth.  Unknown means no definitions list has the verb, and the
     /// hand-written parsers are asked instead.
     pub fn run(&mut self, line: &str, state: &mut session::State) -> Result<Evaluated, Diagnostic> {
         let call = read::read(line, &*self)?;
@@ -222,8 +222,32 @@ impl CommandStack {
         let Evaluated { control: Control::Run(expansion), .. } = evaluated else {
             return Ok(evaluated);
         };
-        let _ = expansion;
-        todo!("usrv-6dh.4.2: a macro in argument position is worth its last line")
+        let verb = call.verb.name.clone();
+        self.in_scope(expansion.scope, |stack| {
+            let mut last = Evaluated::nothing();
+            for call in &expansion.body {
+                if stack.steps >= STEP_LIMIT {
+                    return Err(Diagnostic::Stopped { verb: verb.clone(), lines: STEP_LIMIT });
+                }
+                stack.steps += 1;
+                last = stack.eval(call, state, true)?;
+                if last.control != Control::Stay {
+                    break;
+                }
+            }
+            Ok(last)
+        })
+    }
+
+    fn in_scope<T>(
+        &mut self,
+        scope: Vec<(Command, Option<Value>)>,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        self.parsers.insert(0, Box::new(Scope(scope)));
+        let result = body(self);
+        self.parsers.remove(0);
+        result
     }
 
     /// An argument's value: as read, or its call evaluated and made
@@ -272,13 +296,99 @@ impl CommandStack {
         expansion: Expansion,
         state: &mut session::State,
     ) -> Vec<Response> {
-        let _ = (verb, expansion, state);
-        todo!("usrv-6dh.4.2")
+        let mut out = Vec::new();
+        self.depth += 1;
+        let verb = verb.to_ascii_uppercase();
+        let left = self.in_scope(expansion.scope, |stack| {
+            for call in &expansion.body {
+                if stack.stopped {
+                    return false;
+                }
+                if stack.steps >= STEP_LIMIT {
+                    stack.stopped = true;
+                    out.push(Response::Output(format!(
+                        "*** {verb} stopped after {STEP_LIMIT} lines\n"
+                    )));
+                    return false;
+                }
+                stack.steps += 1;
+                match stack.eval(call, state, false) {
+                    Ok(Evaluated { control: Control::Run(inner), .. }) => {
+                        let responses = stack.run_body(&call.verb.name, inner, state);
+                        let left = responses
+                            .iter()
+                            .any(|r| matches!(r, Response::Disconnect | Response::Transition(_)));
+                        out.extend(responses);
+                        if left {
+                            return true;
+                        }
+                    }
+                    Ok(Evaluated { value, control }) => {
+                        if let Some(value) = value {
+                            out.push(Response::Output(format!("{value}\n")));
+                        }
+                        match control {
+                            Control::Stay => {}
+                            Control::Exit => {
+                                out.push(Response::Disconnect);
+                                return true;
+                            }
+                            Control::Transition(next) => {
+                                out.push(Response::Transition(next));
+                                return true;
+                            }
+                            Control::Run(_) => unreachable!("matched above"),
+                        }
+                    }
+                    Err(shown) => {
+                        out.push(Response::Output(format!("{shown}\n")));
+                        return false;
+                    }
+                }
+            }
+            false
+        });
+        self.depth -= 1;
+        if self.depth == 0 && !left {
+            out.push(Response::Prompt);
+        }
+        out
     }
 
     /// Collect help entries from all parsers in the stack.
     pub fn help_entries(&self) -> Vec<HelpEntry> {
         self.parsers.iter().flat_map(|p| p.help_entries()).collect()
+    }
+}
+
+struct Scope(Vec<(Command, Option<Value>)>);
+
+#[async_trait]
+impl CommandParser for Scope {
+    async fn dispatch(
+        &mut self,
+        _tokens: &[Token],
+        _line: &str,
+        _state: &mut session::State,
+    ) -> Option<Vec<Response>> {
+        None
+    }
+
+    fn help_entries(&self) -> Vec<HelpEntry> {
+        Vec::new()
+    }
+
+    fn command(&self, word: &str) -> Option<Command> {
+        self.0.iter().find(|(c, _)| c.answers_to(word)).map(|(c, _)| c.clone())
+    }
+
+    fn evaluate(
+        &mut self,
+        bound: &Invocation<'_>,
+        _state: &mut session::State,
+    ) -> Option<Result<Evaluated, Diagnostic>> {
+        let (_, value) = self.0.iter().find(|(c, _)| c.name == bound.verb.name)?;
+        Some(Ok(Evaluated { value: value.clone(), control: Control::Stay }))
     }
 }
 
@@ -418,7 +528,7 @@ mod tests {
     use super::super::definitions_parser::DefinitionsParser;
     use crate::apps::command::definitions::Definitions;
 
-    /// Two tables on a stack, and a hand-written parser under them.
+    /// Two definitions lists on a stack, and a hand-written parser under them.
     fn repl() -> CommandStack {
         let info = Definitions::parse(
             "command \"m*e\" category=\"Info\" help=\"Who I am\" returns=\"callsign\"\n\
@@ -482,7 +592,7 @@ mod tests {
         assert_eq!(
             stack.dispatch(&[Token::Help], "help", &mut state).await,
             vec![Response::Output("echo help!\n".into()), Response::Prompt],
-            "a verb no table has goes to the hand-written parsers"
+            "a verb no definitions list has goes to the hand-written parsers"
         );
         assert_eq!(
             stack.dispatch(&[], "zz", &mut state).await,

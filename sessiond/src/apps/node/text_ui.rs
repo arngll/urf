@@ -313,7 +313,7 @@ enum UiState {
     Normal,
     /// Waiting for sysop password response.
     AwaitingSysopPassword(Vec<usize>),
-    /// Between `def name` and its `&end`.
+    /// Between `def name` and its `end`.
     Defining(crate::apps::command::macros::Definition),
 }
 
@@ -412,7 +412,7 @@ impl TextUi {
                     }
                     Err(e) => {
                         self.ui_state = UiState::Defining(definition);
-                        vec![Response::Output(format!("*** {e}\n"))]
+                        vec![Response::Output(format!("{e}\n"))]
                     }
                 }
             }
@@ -1265,7 +1265,6 @@ command "f*lag" returns="bool" help="Flag" {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6dh.4.2"]
     async fn a_definition_is_its_signature_and_its_body_until_end() {
         let mut ui = repl_ui();
         let mut state = test_state();
@@ -1300,7 +1299,6 @@ command "f*lag" returns="bool" help="Flag" {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6dh.4.2"]
     async fn a_body_line_is_read_when_it_is_typed() {
         let mut ui = repl_ui();
         let mut state = test_state();
@@ -1325,7 +1323,6 @@ command "f*lag" returns="bool" help="Flag" {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6dh.4.2"]
     async fn a_macro_runs_its_body_through_the_stack() {
         let mut ui = repl_ui();
         let mut state = test_state();
@@ -1341,7 +1338,6 @@ command "f*lag" returns="bool" help="Flag" {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6dh.4.2"]
     async fn a_flag_is_a_bool_in_the_scope() {
         let mut ui = repl_ui();
         let mut state = test_state();
@@ -1361,7 +1357,6 @@ command "f*lag" returns="bool" help="Flag" {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6dh.4.2"]
     async fn a_macro_in_argument_position_is_worth_its_last_line() {
         let mut ui = repl_ui();
         let mut state = test_state();
@@ -1373,7 +1368,6 @@ command "f*lag" returns="bool" help="Flag" {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6dh.4.2"]
     async fn a_macro_that_never_ends_is_stopped() {
         let mut ui = repl_ui();
         let mut state = test_state();

@@ -40,7 +40,7 @@ pub enum Arg {
 /// The pieces of a line.  Whitespace separates; `[` and `]` nest a
 /// call; a qualifier is `/name` or `/name=` with its value the next
 /// piece; a string is double-quoted; anything else is a word, in
-/// which `[[` and `]]` stand for a bracket.
+/// which `[[` after its first character stands for a bracket.
 #[derive(Logos, Debug, Clone, PartialEq, Eq)]
 #[logos(skip r"[ \t\r\n]+")]
 enum Piece {
@@ -52,7 +52,7 @@ enum Piece {
     Quoted(String),
     #[regex(r"/[A-Za-z][A-Za-z0-9*]*=?", |lex| lex.slice()[1..].to_owned())]
     Qual(String),
-    #[regex(r#"([^ \t\r\n\[\]"/]|\[\[|\]\])([^ \t\r\n\[\]"]|\[\[|\]\])*"#, |lex| unbracket(lex.slice()))]
+    #[regex(r#"[^ \t\r\n\[\]"/]([^ \t\r\n\[\]"]|\[\[)*"#, |lex| unbracket(lex.slice()))]
     Word(String),
 }
 
@@ -73,7 +73,7 @@ fn unquote(quoted: &str) -> String {
 }
 
 fn unbracket(word: &str) -> String {
-    word.replace("[[", "[").replace("]]", "]")
+    word.replace("[[", "[")
 }
 
 /// `line` as a call, its nested calls read the same way.
@@ -361,6 +361,10 @@ fn read_call(
             }
             continue;
         }
+        if qual.ty == ValueType::Bool && qual.default.is_none() {
+            quals.insert(qual.name.clone(), Arg::Value(Value::Bool(false)));
+            continue;
+        }
         if let Some(d) = &qual.default {
             let place = format!("/{}", qual.name);
             quals.insert(
@@ -463,8 +467,8 @@ command "b*ye" category="Session" help="Bye"
         assert_eq!(quoted.quals["FROM"], Arg::Value(Value::Callsign(call("K1ABC"))));
         let escaped = read(r#"list "a \" b \\ c""#, &t).unwrap();
         assert_eq!(escaped.params[0], Arg::Value(Value::MsgList("a \" b \\ c".into())));
-        let doubled = read("list [[1]]", &t).unwrap();
-        assert_eq!(doubled.params[0], Arg::Value(Value::MsgList("[1]".into())));
+        let doubled = read("list 1[[2", &t).unwrap();
+        assert_eq!(doubled.params[0], Arg::Value(Value::MsgList("1[2".into())));
         assert_eq!(
             read("list 42", &t).unwrap().params[0],
             Arg::Value(Value::MsgList("42".into())),

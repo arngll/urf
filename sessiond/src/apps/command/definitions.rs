@@ -769,7 +769,14 @@ command "s*end" category="Mail" help="Send a message" {
         );
         let bare = t.resolve("l").unwrap();
         assert_eq!(bare.params, vec![Value::MsgList("new".into())]);
-        assert_eq!(bare.quals, BTreeMap::from([("PAGE".to_string(), Value::Int(1500))]));
+        assert_eq!(
+            bare.quals,
+            BTreeMap::from([
+                ("MINE".to_string(), Value::Bool(false)),
+                ("PAGE".to_string(), Value::Int(1500)),
+            ]),
+            "a flag not given is false"
+        );
         let dated = t.resolve("l /since=20260901").unwrap();
         assert_eq!(
             dated.quals["SINCE"],

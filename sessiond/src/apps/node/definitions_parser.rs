@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 The ubpq-rs authors
 
-//! A parser in the command stack built from a command table: its
-//! rows are what the stack reads a line against, and a handler
+//! A parser in the command stack built from command definitions:
+//! they are what the stack reads a line against, and an operation
 //! registered for each verb's name is what evaluates a call to it.
 //!
-//! Design: [command-table](/docs/design/command-table.md)
+//! Design: [command-definitions](/docs/design/command-definitions.md)
 
 use std::collections::HashMap;
 
@@ -18,22 +18,22 @@ use crate::apps::command::definitions::{Command, Definitions, Diagnostic, Invoca
 use crate::apps::command::eval::{Evaluated, Operation};
 use crate::apps::session::State;
 
-/// A table and a handler per verb.
+/// Definitions and an operation per verb.
 pub struct DefinitionsParser {
-    table: Definitions,
-    handlers: HashMap<String, Operation>,
+    definitions: Definitions,
+    operations: HashMap<String, Operation>,
 }
 
 impl DefinitionsParser {
-    /// A parser over `table`; every verb in it must be given a
-    /// handler before the parser is used.
-    pub fn new(table: Definitions) -> Self {
-        Self { table, handlers: HashMap::new() }
+    /// A parser over `definitions`; every verb in it must be given an
+    /// operation before the parser is used.
+    pub fn new(definitions: Definitions) -> Self {
+        Self { definitions, operations: HashMap::new() }
     }
 
-    /// The handler for `verb`, by its full name.
-    pub fn on(mut self, verb: &str, handler: Operation) -> Self {
-        self.handlers.insert(verb.to_ascii_uppercase(), handler);
+    /// The operation for `verb`, by its full name.
+    pub fn on(mut self, verb: &str, operation: Operation) -> Self {
+        self.operations.insert(verb.to_ascii_uppercase(), operation);
         self
     }
 }
@@ -50,11 +50,11 @@ impl CommandParser for DefinitionsParser {
     }
 
     fn help_entries(&self) -> Vec<HelpEntry> {
-        self.table.help()
+        self.definitions.help()
     }
 
     fn command(&self, word: &str) -> Option<Command> {
-        self.table.command(word).cloned()
+        self.definitions.command(word).cloned()
     }
 
     fn evaluate(
@@ -62,10 +62,10 @@ impl CommandParser for DefinitionsParser {
         bound: &Invocation<'_>,
         state: &mut State,
     ) -> Option<Result<Evaluated, Diagnostic>> {
-        self.table.command(&bound.verb.name)?;
-        let Some(handler) = self.handlers.get_mut(&bound.verb.name) else {
+        self.definitions.command(&bound.verb.name)?;
+        let Some(operation) = self.operations.get_mut(&bound.verb.name) else {
             return Some(Err(Diagnostic::Unknown(bound.verb.name.clone())));
         };
-        Some(handler(bound, state))
+        Some(operation(bound, state))
     }
 }

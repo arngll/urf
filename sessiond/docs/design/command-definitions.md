@@ -1,25 +1,44 @@
-# Command definitions in KDL
+# Command definitions
 
-DRAFT for Dan's decision, 2026-09-17 (usrv-6dh).  How a command is
-declared, cross-referenced against the three declaration languages
-the survey (`/home/cross/bbs-command-language.md`) took the semantics
+The node and BBS command language: how a command is declared, how a
+line is read, evaluated and printed, and how a macro is defined.
+Settled with Dan on 2026-09-16 and 2026-09-17 (usrv-6dh); the
+declaration language is cross-referenced against the three the
+survey (`/home/cross/bbs-command-language.md`) took the semantics
 from: VMS DCL command tables (CDU, the `.CLD` language), AS/400 CL
 command definition (`CMD`/`PARM`/`DEP`), and PRIMOS CPL `&ARGS`.
 
-## Rulings so far (Dan, 2026-09-16)
+## Rulings
 
-- The reader parses a line into a tree.  "Verb" is fine; a table is
-  "definitions"; a table row is a "command".
+- The command stack stays: `apps::node::command::CommandStack`
+  composes parsers per configuration and authentication, and help is
+  assembled from what each contributes.  Each parser is built from a
+  list of command definitions, and a definition drives everything the
+  parser knows about a command: its reading, its usage line, its help
+  entry and its short form.
+- The reader parses a line into a tree.  "Verb" is fine; a list of
+  definitions is "definitions"; one entry is a "command".
+- Nothing happens at read time, and the prompt does nothing.  It is a
+  classic REPL: Read, Eval, Print.
+- Definitions are a stack.  Eval starts at the top and works down;
+  what is pushed later shadows what is beneath.  Access is defined by
+  the composition of the stack, never by a check per command.
 - The first piece of a command may itself be something that evaluates
   to a command: `[[random list scan] from [me] to [blah]]`.
 - `BYE` is a command whose evaluation exits the REPL, with whatever
   that entails: closing the connection, or returning to the node.
-- Macro bodies end with `end`, not `/ex`.  A few keywords are special
-  forms, reserved, and never command names: `if`, `for`, `until`,
-  `while`, `def`, `end`, `else`, and their kin.
+- Macro bodies end with `end`.  A few keywords are special forms,
+  reserved, and never command names: `if`, `for`, `until`, `while`,
+  `def`, `end`, `else`, and their kin.
 - A macro parameter is referenced as `[name]`, a call in the macro's
   own scope; a macro is a function call expanded at read time.
 - The `&` directives are not needed; the signature goes with the name.
+- Abbreviations are a form of their own, PRIMOS `ABBREV`, not aliases
+  inside a command.
+- Flags are booleans.  `/mine` is `/mine=yes`; `/nomine` is
+  `/mine=no`.
+- A command with no value omits `returns`, or writes `returns=#null`.
+- KDL 2.0.
 
 ## The three sources, side by side
 
@@ -85,12 +104,17 @@ That last property is the one worth keeping.
 
 One command per node, in KDL 2.0 (the `kdl` crate at version 6, so
 booleans are `#true` and `#false`).  The name declares its least
-truncation with `*`.  Its arguments are declared inside `args`, in
-order: `param` nodes are positional, `qual` nodes are qualifiers, and
-a constraint over several of them is a node that nests them, so the
-grouping is visible in the text.  A fact that is one value is a
-property; one that is long, or that has structure, is a child.  Help
-text may be written either way.
+truncation with `*`: `l*ist` is `L`, `LI`, `LIS` and `LIST`, and
+nothing shorter or other.  Abbreviations are never derived from
+unique prefixes, so adding a command never changes what a short form
+means.  Help renders the name as `L[IST]`.
+
+Its arguments are declared inside `args`, in order: `param` nodes are
+positional, `qual` nodes are qualifiers, and a constraint over
+several of them is a node that nests them, so the grouping is visible
+in the text.  A fact that is one value is a property; one that is
+long, or that has structure, is a child.  Help text may be written
+either way.  The schema is `docs/schema/command-definitions.kdl`.
 
 ```kdl
 command "li*st" returns="msglist" help="List messages" {
@@ -122,6 +146,14 @@ command "k*ill" help="Kill messages" {
     }
 }
 
+command "w*hat" help="What kind" {
+    args {
+        param "kind" type="word" {
+            values "personal" "bulletin"
+        }
+    }
+}
+
 command "b*ye" help="Leave" exits=#true
 
 abbrev "SP" "send /personal"
@@ -147,80 +179,160 @@ Row by row, what each source contributed:
 | `type="bool"`: `/mine`, `/mine=no`, `/nomine` | `QUALIFIER MINE` negatable, `/NOMINE` | `TYPE(*LGL)` | `-mine` flag |
 | `min=` `max=` | `VALUE(LIST)` | `MIN()` `MAX()` | (none) |
 | `range=` | (none) | `RANGE()` | (none) |
-| `values="a" "b"` | `DEFINE TYPE` keyword list | `RSTD(*YES) VALUES()` | (none) |
-| `special "*ALL" "1-"` | (none) | `SPCVAL()` | (none) |
+| `values "a" "b"`, a child | `DEFINE TYPE` keyword list | `RSTD(*YES) VALUES()` | (none) |
 | `exclusive { qual … }` | `DISALLOW A AND B` | `DEP ... NBRTRUE(*EQ 1)` | (none) |
-| `requires "from" when="since"` | `DISALLOW SINCE AND NOT FROM` | `DEP CTL(SINCE) PARM(FROM)` | (none) |
 | `abbrev "SP" "send /personal"` | `SYNONYM` (name only) | (none) | PRIMOS `ABBREV` |
 | `*` for the least truncation | (survey) | (none: 3-letter conventions) | (none) |
 | `exits=#true` | (none) | (none) | (none) |
-| `special=#true` | (none) | (none) | `&IF`, `&DO` are the interpreter's |
 
-Decisions this proposes, for ruling:
+The types are a closed set the reader knows.  A value is parsed when
+the line is read, so an operation never re-checks it:
 
-- **Types are a closed set the reader knows**: `int`, `word`, `text`,
-  `callsign`, `date`, `msglist`, `bool`, and `command` (for a first
-  piece that evaluates to a command).  CDU's `DEFINE TYPE` keyword
-  lists become `values=` on a `word` parameter; CL's `*LGL` is
-  `bool`.  No user-defined types now.
-- **Flags are `bool`**: `/mine` is `/mine=yes`, and `/mine=no` has a
+| type | value |
+| --- | --- |
+| `int` | a signed integer |
+| `word` | one word as typed |
+| `text` | the rest of the call, verbatim; never evaluated |
+| `callsign` | a `station::Id` |
+| `date` | `MMDD` or `YYYYMMDD`: a month and day, and a year when given |
+| `msglist` | a message selection, kept as its text until the query it stands for exists |
+| `bool` | `yes` or `no`; a flag |
+
+- **Flags are `bool`.**  `/mine` is `/mine=yes`; `/mine=no` has a
   second spelling, `/nomine`, CDU's negated qualifier: a word
   beginning with `/no` that names no qualifier, whose remainder names
   a boolean qualifier by its truncation rule, is that qualifier with
-  the value false.  This retires the untyped flag and the "nothing"
-  value: a value is always of a type.
-- **A constraint nests what it constrains**: `exclusive { qual …
+  the value false.  A boolean qualifier that is not given is false.
+  There is no untyped flag and no "nothing" value: a value is always
+  of a type.
+- **A constraint nests what it constrains.**  `exclusive { qual …
   qual … }` declares that at most one of the qualifiers inside it may
   be given, a "one of" over its children, where CDU writes `DISALLOW
-  A AND B` and CL `DEP ... NBRTRUE`.  The nesting is what makes the
-  grouping visible, and it is where sub-qualifiers would go: a
-  qualifier that has qualifiers of its own declares them inside its
-  node.  `requires`, a qualifier that must accompany another, is the
-  other constraint the FBB set needs.
-- **Occurrence counts** are `min`/`max` on a `param`, as CL has them;
-  `repeats` goes.  A parameter with `default` or `min=0` is optional.
-- **Abbreviations are a form of their own**, PRIMOS `ABBREV`:
-  `abbrev "SP" "send /personal"` is a short macro with no parameters,
-  expanded in command position at read time with the rest of the
-  line appended, so `SP K1ABC` reads as `send /personal K1ABC`.  The
-  FBB command set is then a system-owned definitions list of
-  commands plus a system-owned list of abbreviations, both at the
-  bottom of the stack; a user's own abbreviations sit above and
-  shadow them, as a user's macros do.
+  A AND B` and CL `DEP ... NBRTRUE`.  When one of the group is given,
+  the others take no default.  The nesting is where sub-qualifiers
+  would go: a qualifier that has qualifiers of its own declares them
+  inside its node.
+- **Occurrence counts** are `min`/`max` on a `param`, as CL has them.
+  A parameter with `default` or `min=0` is optional; `max` above one
+  takes that many words.
+- **`values`** is a child of the parameter it restricts, one word
+  per argument; **`range="lo..hi"`** bounds an `int`.
 - **`exits=#true`** marks a command whose evaluation leaves the REPL;
   what that means, closing the connection or returning to the node,
   is the operation's.  It is a declaration so help can say it and so
   a macro body can be checked for it at definition time.
-- **Special forms are declared, not implemented as commands**: `def`,
-  `end`, `if`, `else`, `for`, `while`, `until` are reserved by the
-  reader, may not be redefined by a definitions file or a macro, and
-  are evaluated by their own rules.  A definitions file names them
-  only so that `help` can list them; `special=#true` is not a
-  handler.
-- **Macro signatures use the same grammar in one line**, a CPL habit
-  worth keeping, and it is the KDL spelled short: `def sw*eep
-  range:msglist who:callsign=n7lem /da*ys:int=30 /mi*ne:bool`, ending
-  with `end`.  A macro is a `command` node too, one the user wrote;
-  the export that recreates a user's macros is the `def` line and
-  the body.
-- **A computed first piece** (`[[random list scan] from [me]]`) means
-  the reader cannot bind the following pieces to a definition until
-  the operator is known.  Such a node is read as an operator
-  expression plus its unbound pieces, and binding happens at eval
-  once the operator has a value of type `command`.  A literal first
-  word is bound at read, as now.
+- **Help** is a property when it is short and a child when it is
+  long; the loader accepts either.  `returns` is a property in every
+  case: a type name, or `#null` for a command with no value.
+- **Special forms** (`def`, `end`, `if`, `else`, `for`, `while`,
+  `until`) are reserved by the reader: no definitions file and no
+  macro may name one, and each is evaluated by its own rules.
 
-## Properties or children
+## Read, eval, print
 
-Ruled (Dan, 2026-09-17): both forms are permitted for help text.  A
-short help text is a property on the node it describes, which reads
-better on one line, and a long one is a child node.  The loader
-accepts either.  `returns` is a property in every case: a type name,
-or `#null` for a command with no value.
+A line is handled as a classic REPL handles it, and nothing happens
+anywhere else.
 
-## What this does not settle
+- **Read** parses the whole line, brackets included, into a tree, and
+  does nothing else.  The pieces of a line are separated by
+  whitespace: `[` and `]` nest a call; `/name` and `/name=` are a
+  qualifier, the value of the second the next piece; a string literal
+  is double-quoted, with `\"` and `\\` inside it; anything else is a
+  word, in which `[[` after the first character is a literal `[`.  At
+  the start of a piece `[[` opens two calls, as in the computed first
+  piece above.  The first word names a command; its definition says
+  what each following piece is.  A nested `[call]` is read the same
+  way and must give what its place takes, which its definition's
+  `returns` says; an `int` fits a `msglist` place as the one-message
+  list, and a `word` fits a `text` place.  A `text` parameter takes
+  the rest of its call raw, to the end of the line or to the `]` that
+  closes the call, brackets inside it balanced; that is the one thing
+  never evaluated, so qualifiers precede a text parameter.  A default
+  is read as anything typed is, and may be a call: `default="[new]"`.
+  A line that does not fit its definition is answered with the usage
+  derived from it, `*** Usage: L[IST] [range] [/SI[NCE]=date]
+  [/FR[OM]=callsign] [/MI[NE]] [/PA[GE]=int]`; a word that names no
+  command with `*** Unknown command: <word>`.  The `***` prefix is the
+  FBB convention clients and forwarding peers expect.
+- **Eval** eagerly evaluates a call's arguments, left to right and
+  recursively, then performs the operation the definition names on
+  the values.  The definition for any word, at the prompt or inside
+  brackets, is found by walking the stack from the top down; the
+  first parser that has it evaluates it.  An operation is given the
+  bound call and the session, may have effects, and is worth
+  `Result<Option<Value>, Diagnostic>` together with what it asks of
+  the session: nothing, to exit, or to change mode.  A nested call
+  that asks to exit ends the line.
+- **Print** renders the value, or the innermost diagnostic, then the
+  prompt.  A command with no value prints nothing.
 
-Which parameters take `values=` and `special=` in the FBB set; the
-help text for each; whether `requires` needs a `when=` at all or
-`exclusive` with a required member says the same thing.  Those are
-the vocabulary talk.
+A word no definitions list has still goes to the hand-written
+parsers, so the stack is migrated one parser at a time (usrv-6dh.5).
+Each definition is a help entry, `L[IST]` under its category with its
+`help` text, in the format the stack already assembles.
+
+## Macros
+
+`def sw*eep range:msglist who:callsign=n7lem /da*ys:int=30 /mi*ne:bool`
+starts a macro.  The signature is the one-line spelling of a command
+definition, CPL's habit: the name with its least truncation marked,
+then `name:type[=default]` per positional parameter and
+`/name[:type][=default]` per qualifier, a `bool` when it has no type.
+A special form's name is refused.  Every line until `end` is the
+body, and each is read when it is typed, against the definitions on
+the stack beneath the macro's own parameters, so a line that does not
+fit is refused then, with its diagnostic, and the definition
+continues.  A parameter is a command in the body's scope that takes
+nothing and is worth a value of its type, so `[range]` and `[days]`
+are calls; the macro itself is in that scope too, so a body may call
+it.  The macro is worth what its last line is, so `[sweep]` fits
+wherever that type does.
+
+The macros are a parser at the front of the stack, above the system's
+definitions, so a macro shadows a builtin of the same name and a
+later definition replaces an earlier one; two macros may not answer
+to one truncation.  A call to a macro is resolved by its signature
+like a builtin's, and is worth its body evaluated in the scope where
+each parameter is bound to the value the call gave it.  At the prompt
+each line of the body is evaluated and printed as if typed, with one
+prompt at the end, stopping where a line exits or fails; in argument
+position the macro is worth its last line.  Sixty-four lines behind
+one typed line is the limit, and hitting it says so: `*** LOOP
+stopped after 64 lines`.  `end` outside a definition is refused.
+
+## In code
+
+- `apps::command::definitions`: `Definitions::parse(kdl)`, the
+  commands checked once (one `*` in a name, no two answering to one
+  truncation, no special form); `Command`, `Param`, `Qual`, `Check`;
+  `Value` and `ValueType`; `Invocation`, a bound call; `Diagnostic`.
+- `apps::command::read`: `read(line, &dyn Defined) -> Call`, the tree,
+  by a `logos` lexer of the pieces; `Defined` is what looks a word
+  up, one definitions list or the stack.
+- `apps::command::eval`: `Evaluated { value, control }`, `Control`
+  (`Stay`, `Exit`, `Transition`, `Run(Expansion)`), and `Operation`,
+  what a parser registers per command.
+- `apps::command::macros`: `Definition` (a `def` in progress),
+  `Macro`, `Macros`, and `Expansion`'s scope.
+- `apps::node::command::CommandStack`: `run` reads and evaluates a
+  line; `dispatch` prints; a body runs with its scope pushed above
+  every parser and popped after.
+- `apps::node::definitions_parser::DefinitionsParser`: a
+  `CommandParser` over a definitions list and an operation per
+  command.  `apps::node::macro_parser::MacroParser`: the session's
+  macros as a parser.
+
+## Not yet
+
+- `abbrev`: the loader reads only `command` nodes; the FBB two-letter
+  forms are commands of their own until it does (usrv-6dh.4).
+- The computed first piece: the reader binds a literal first word
+  only.
+- The polymorphic `int | msglist` node at read; today an `int` in a
+  `msglist` place is converted by the reader when literal and by Eval
+  when a call.
+- `if`, `else`, `for`, `while`, `until`: reserved, not evaluated.
+- The active-function vocabulary (`[new]`, `[mine]`, `[older 30]`,
+  `[and …]`, `[date -7]`), and `msglist` as a query.
+- The node's own command set as definitions (usrv-6dh.5), and the
+  vocabulary settled against the LinBPQ audit (usrv-qss).

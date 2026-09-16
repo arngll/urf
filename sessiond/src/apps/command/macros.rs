@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use super::definitions::{
-    Check, Command, Definitions, Invocation, Param, Qual, ValueType, is_special_form,
+    Check, Command, Definitions, Diagnostic, Invocation, Param, Qual, ValueType, is_special_form,
 };
 use super::eval::Expansion;
 use super::read::{self, Call, Defined};
@@ -57,7 +57,7 @@ impl std::error::Error for Error {}
 /// The macros a session has, as definitions and their bodies.
 #[derive(Debug, Clone, Default)]
 pub struct Macros {
-    table: Definitions,
+    definitions: Definitions,
     bodies: BTreeMap<String, Vec<Call>>,
 }
 
@@ -108,7 +108,9 @@ impl Definition {
         for item in items {
             arg(&mut verb, item)?;
         }
-        let scope = scope_of(&verb).map_err(|e| Error(e.to_string()))?;
+        let mut in_scope = parameters(&verb);
+        in_scope.push(verb.clone());
+        let scope = Definitions::from_commands(in_scope).map_err(|e| Error(e.to_string()))?;
         Ok(Self { verb, scope, body: Vec::new() })
     }
 
@@ -117,18 +119,20 @@ impl Definition {
         &self.verb.name
     }
 
-    /// One line of the definition: `end` finishes it, anything else
-    /// is read now, against `outer` beneath the parameters.
-    pub fn line(&mut self, line: &str, outer: &dyn Defined) -> Result<Step, Error> {
+    /// One line of the definition: `end` finishes it, the macro worth
+    /// what its last line is; anything else is read now, against
+    /// `outer` beneath the parameters and the macro itself.
+    pub fn line(&mut self, line: &str, outer: &dyn Defined) -> Result<Step, Diagnostic> {
         let line = line.trim();
         if line.eq_ignore_ascii_case("end") {
-            return Ok(Step::Done(Macro { verb: self.verb.clone(), body: self.body.clone() }));
+            let mut verb = self.verb.clone();
+            verb.returns = self.body.last().and_then(|call| call.verb.returns);
+            return Ok(Step::Done(Macro { verb, body: self.body.clone() }));
         }
         if line.is_empty() {
             return Ok(Step::More);
         }
-        let call = read::read(line, &Scoped { inner: &self.scope, outer })
-            .map_err(|d| Error(d.to_string()))?;
+        let call = read::read(line, &Scoped { inner: &self.scope, outer })?;
         self.body.push(call);
         Ok(Step::More)
     }
@@ -186,41 +190,44 @@ fn arg(verb: &mut Command, item: &str) -> Result<(), Error> {
 
 /// The parameters of `verb` as commands: each takes nothing and is
 /// worth a value of its type.
-fn scope_of(verb: &Command) -> Result<Definitions, super::definitions::Error> {
+fn parameters(verb: &Command) -> Vec<Command> {
     let params = verb.params.iter().map(|p| (p.name.as_str(), p.ty));
     let quals = verb.quals.iter().map(|q| (q.name.as_str(), q.ty));
-    Definitions::from_commands(
-        params
-            .chain(quals)
-            .map(|(name, ty)| Command {
-                name: name.to_ascii_uppercase(),
-                least: name.len(),
-                category: "Macros".into(),
-                help: format!("{} of {}", name.to_ascii_lowercase(), verb.name),
-                params: Vec::new(),
-                quals: Vec::new(),
-                exits: false,
-                exclusive: Vec::new(),
-                returns: Some(ty),
-            })
-            .collect(),
-    )
+    params
+        .chain(quals)
+        .map(|(name, ty)| Command {
+            name: name.to_ascii_uppercase(),
+            least: name.len(),
+            category: "Macros".into(),
+            help: format!("{} of {}", name.to_ascii_lowercase(), verb.name),
+            params: Vec::new(),
+            quals: Vec::new(),
+            exits: false,
+            exclusive: Vec::new(),
+            returns: Some(ty),
+        })
+        .collect()
 }
 
 impl Macros {
     /// Keep `macro_`, in place of one of the same name.
     pub fn define(&mut self, macro_: Macro) -> Result<(), Error> {
-        let mut verbs: Vec<Command> =
-            self.table.commands().iter().filter(|v| v.name != macro_.verb.name).cloned().collect();
+        let mut verbs: Vec<Command> = self
+            .definitions
+            .commands()
+            .iter()
+            .filter(|v| v.name != macro_.verb.name)
+            .cloned()
+            .collect();
         verbs.push(macro_.verb.clone());
-        self.table = Definitions::from_commands(verbs).map_err(|e| Error(e.to_string()))?;
+        self.definitions = Definitions::from_commands(verbs).map_err(|e| Error(e.to_string()))?;
         self.bodies.insert(macro_.verb.name.clone(), macro_.body);
         Ok(())
     }
 
     /// The command `word` names, when it is a macro's.
     pub fn command(&self, word: &str) -> Option<&Command> {
-        self.table.command(word)
+        self.definitions.command(word)
     }
 
     /// What a bound call to a macro is worth: its body, in the scope
@@ -228,33 +235,16 @@ impl Macros {
     /// gave it.
     pub fn expansion(&self, bound: &Invocation<'_>) -> Option<Expansion> {
         let body = self.bodies.get(&bound.verb.name)?;
-        let scope = scope_of(bound.verb).ok()?;
-        let values = bound
-            .verb
-            .params
-            .iter()
-            .enumerate()
-            .map(|(i, p)| (p.name.to_ascii_uppercase(), bound.params.get(i).cloned()))
-            .chain(
-                bound
-                    .verb
-                    .quals
-                    .iter()
-                    .map(|q| (q.name.clone(), bound.quals.get(&q.name).cloned())),
-            );
-        let scope = scope
-            .commands()
-            .iter()
-            .cloned()
-            .zip(values)
-            .map(|(command, (_, value))| (command, value))
-            .collect();
+        let params =
+            bound.verb.params.iter().enumerate().map(|(i, _)| bound.params.get(i).cloned());
+        let quals = bound.verb.quals.iter().map(|q| bound.quals.get(&q.name).cloned());
+        let scope = parameters(bound.verb).into_iter().zip(params.chain(quals)).collect();
         Some(Expansion { body: body.clone(), scope })
     }
 
     /// The macros as help entries, under Macros.
     pub fn help(&self) -> Vec<HelpEntry> {
-        self.table.help()
+        self.definitions.help()
     }
 }
 
@@ -316,11 +306,10 @@ command "b*ye" help="Leave" exits=#true
     }
 
     #[test]
-    #[ignore = "usrv-6dh.4.2"]
     fn a_definition_is_its_signature_and_its_body_read() {
         let m = sweep();
         assert_eq!(m.verb.name, "SWEEP");
-        assert_eq!(m.verb.usage(), "SW[EEP] range [who] [/DAYS=int] [/MINE]");
+        assert_eq!(m.verb.usage(), "SW[EEP] range [who] [/DA[YS]=int] [/MI[NE]]");
         assert_eq!(
             shape(&m.body[0]),
             (
@@ -344,7 +333,6 @@ command "b*ye" help="Leave" exits=#true
     }
 
     #[test]
-    #[ignore = "usrv-6dh.4.2"]
     fn a_signature_or_a_line_the_definition_cannot_take_is_refused() {
         let refused = |signature: &str| Definition::start(signature).unwrap_err().to_string();
         assert_eq!(refused(""), "def needs a name");
@@ -371,7 +359,6 @@ command "b*ye" help="Leave" exits=#true
     }
 
     #[test]
-    #[ignore = "usrv-6dh.4.2"]
     fn a_call_is_worth_its_body_in_the_scope_of_its_parameters() {
         let mut macros = Macros::default();
         macros.define(sweep()).unwrap();
@@ -414,7 +401,6 @@ command "b*ye" help="Leave" exits=#true
     }
 
     #[test]
-    #[ignore = "usrv-6dh.4.2"]
     fn a_macro_is_help_under_macros_and_a_clashing_name_is_refused() {
         let outer = outer();
         let mut macros = Macros::default();
