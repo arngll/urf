@@ -1,26 +1,29 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 The ubpq-rs authors
 
-//! Read: a line to an AST, and nothing else.  The first word names a
-//! row; the row says what each word is, which word is a `text`
-//! parameter taken raw, and what type a nested `[call]` must give.
-//! A literal `[` is written in double quotes.
+//! Read: a line to a tree, and nothing else.  The first word names a
+//! command; its definition says what each piece is, which piece is a
+//! `text` parameter taken raw, and what type a nested `[call]` must
+//! give.  A string literal is double-quoted, with `\"` and `\\`
+//! inside it; a literal bracket in a word is written doubled, `[[`.
 //!
-//! Design: [command-table](/docs/design/command-table.md)
+//! Design: [command-definitions](/docs/design/command-definitions.md)
 
 use std::collections::BTreeMap;
 
-use super::definitions::{Command, Diagnostic, Value, ValueType};
+use logos::Logos;
 
-/// Where a row is looked up by the word that names it: one table, or
-/// every table on a stack.
+use super::definitions::{Check, Command, Diagnostic, Value, ValueType};
+
+/// Where a command is looked up by the word that names it: one
+/// definitions file, or every one on a stack.
 pub trait Defined {
     fn command(&self, word: &str) -> Option<Command>;
 }
 
-/// A call as read: the row it names, its positional values and its
-/// qualifiers, each a value the row already typed or a nested call
-/// whose value is for Eval to get.
+/// A call as read: the command it names, its positional values and
+/// its qualifiers, each a value the definition already typed or a
+/// nested call whose value is for Eval to get.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {
     pub verb: Command,
@@ -34,85 +37,83 @@ pub enum Arg {
     Call(Box<Call>),
 }
 
-/// `line` as a call, its nested calls read the same way.
-pub fn read(line: &str, rows: &dyn Defined) -> Result<Call, Diagnostic> {
-    let mut at = 0;
-    let call = read_call(line, &mut at, rows, false)?;
-    Ok(call)
-}
-
-/// One piece of a call, as it was typed.
+/// The pieces of a line.  Whitespace separates; `[` and `]` nest a
+/// call; a qualifier is `/name` or `/name=` with its value the next
+/// piece; a string is double-quoted; anything else is a word, in
+/// which `[[` and `]]` stand for a bracket.
+#[derive(Logos, Debug, Clone, PartialEq, Eq)]
+#[logos(skip r"[ \t\r\n]+")]
 enum Piece {
-    Word(String),
+    #[token("[")]
+    Open,
+    #[token("]")]
+    Close,
+    #[regex(r#""([^"\\]|\\.)*""#, |lex| unquote(lex.slice()))]
     Quoted(String),
-    Call(Call),
+    #[regex(r"/[A-Za-z][A-Za-z0-9*]*=?", |lex| lex.slice()[1..].to_owned())]
+    Qual(String),
+    #[regex(r#"([^ \t\r\n\[\]"/]|\[\[|\]\])([^ \t\r\n\[\]"]|\[\[|\]\])*"#, |lex| unbracket(lex.slice()))]
+    Word(String),
 }
 
-/// What comes after `at`: the next piece, or nothing before the call
-/// ends.  A call ends at the end of the line, or at the `]` that
-/// closes it when it is nested.
-fn piece(
-    src: &str,
-    at: &mut usize,
-    rows: &dyn Defined,
+fn unquote(quoted: &str) -> String {
+    let inner = &quoted[1..quoted.len() - 1];
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(next) = chars.next() {
+                out.push(next);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn unbracket(word: &str) -> String {
+    word.replace("[[", "[").replace("]]", "]")
+}
+
+/// `line` as a call, its nested calls read the same way.
+pub fn read(line: &str, defined: &dyn Defined) -> Result<Call, Diagnostic> {
+    let mut lex = Piece::lexer(line);
+    read_call(&mut lex, defined, false)
+}
+
+fn malformed(verb: &str, what: &str) -> Diagnostic {
+    Diagnostic::Malformed { verb: verb.to_owned(), what: what.to_owned() }
+}
+
+/// What the lexer gives next, with a stray `"` reported as such.
+fn next_piece(lex: &mut logos::Lexer<'_, Piece>, verb: &str) -> Result<Option<Piece>, Diagnostic> {
+    match lex.next() {
+        None => Ok(None),
+        Some(Ok(piece)) => Ok(Some(piece)),
+        Some(Err(())) => {
+            if lex.slice().starts_with('"') {
+                Err(malformed(verb, "a \" without its \""))
+            } else {
+                Err(malformed(verb, &format!("cannot read \"{}\"", lex.slice())))
+            }
+        }
+    }
+}
+
+/// The rest of the call, raw: to the end of the line, or to the `]`
+/// that closes the call when it is nested, brackets inside it
+/// balanced.  The lexer is moved past it.
+fn raw_rest(
+    lex: &mut logos::Lexer<'_, Piece>,
     nested: bool,
     verb: &str,
-) -> Result<Option<Piece>, Diagnostic> {
-    skip_blank(src, at);
-    let rest = &src[*at..];
-    let Some(first) = rest.chars().next() else {
-        return if nested { Err(malformed(verb, "a [ without its ]")) } else { Ok(None) };
-    };
-    match first {
-        ']' if nested => {
-            *at += 1;
-            Ok(None)
-        }
-        '[' => {
-            *at += 1;
-            let call = read_call(src, at, rows, true).map_err(|e| match e {
-                Diagnostic::Malformed { what, .. } if what == "a [ without its ]" => {
-                    malformed(verb, &what)
-                }
-                other => other,
-            })?;
-            Ok(Some(Piece::Call(call)))
-        }
-        '"' => {
-            let body = &rest[1..];
-            let Some(end) = body.find('"') else {
-                return Err(malformed(verb, "a \" without its \""));
-            };
-            *at += 1 + end + 1;
-            Ok(Some(Piece::Quoted(body[..end].to_owned())))
-        }
-        _ => {
-            let end = rest
-                .char_indices()
-                .find(|&(i, c)| {
-                    c.is_whitespace() || (nested && c == ']') || (i > 0 && (c == '[' || c == '"'))
-                })
-                .map_or(rest.len(), |(i, _)| i);
-            *at += end;
-            Ok(Some(Piece::Word(rest[..end].to_owned())))
-        }
-    }
-}
-
-fn skip_blank(src: &str, at: &mut usize) {
-    while src[*at..].starts_with(char::is_whitespace) {
-        *at += src[*at..].chars().next().map_or(1, char::len_utf8);
-    }
-}
-
-/// The rest of a call, raw: to the end of the line, or to the `]`
-/// that closes the call when it is nested, brackets inside it
-/// balanced.
-fn raw_rest(src: &str, at: &mut usize, nested: bool, verb: &str) -> Result<String, Diagnostic> {
-    skip_blank(src, at);
-    let rest = &src[*at..];
+) -> Result<String, Diagnostic> {
+    let rest = lex.remainder();
+    let start = rest.len() - rest.trim_start().len();
+    let rest = &rest[start..];
     if !nested {
-        *at = src.len();
+        lex.bump(start + rest.len());
         return Ok(rest.trim_end().to_owned());
     }
     let mut depth = 0usize;
@@ -120,7 +121,7 @@ fn raw_rest(src: &str, at: &mut usize, nested: bool, verb: &str) -> Result<Strin
         match c {
             '[' => depth += 1,
             ']' if depth == 0 => {
-                *at += i + 1;
+                lex.bump(start + i + 1);
                 return Ok(rest[..i].trim_end().to_owned());
             }
             ']' => depth -= 1,
@@ -130,35 +131,44 @@ fn raw_rest(src: &str, at: &mut usize, nested: bool, verb: &str) -> Result<Strin
     Err(malformed(verb, "a [ without its ]"))
 }
 
-fn malformed(verb: &str, what: &str) -> Diagnostic {
-    Diagnostic::Malformed { verb: verb.to_owned(), what: what.to_owned() }
+/// An argument as read: a literal or a nested call.
+enum Read {
+    Literal(String),
+    Call(Call),
 }
 
 /// A piece as the value its place takes: a literal parsed to the
-/// type, or a call checked to give it.
-fn typed(piece: Piece, ty: ValueType, verb: &Command, place: &str) -> Result<Arg, Diagnostic> {
-    let bad = |got: String| Diagnostic::BadValue {
+/// type and held to its check, or a call checked to give the type.
+fn typed(
+    read: Read,
+    ty: ValueType,
+    check: &Check,
+    verb: &Command,
+    place: &str,
+) -> Result<Arg, Diagnostic> {
+    let bad = |expected: String, got: String| Diagnostic::BadValue {
         verb: verb.name.clone(),
         place: place.to_owned(),
-        expected: ty.expected(),
+        expected,
         got,
     };
-    match piece {
-        Piece::Word(text) | Piece::Quoted(text) => {
+    match read {
+        Read::Literal(text) => {
             let value = match ty {
-                ValueType::Int | ValueType::Callsign | ValueType::Date | ValueType::Bool => {
-                    ty.parse(&text)
-                }
                 ValueType::MsgList => text
                     .parse::<i64>()
                     .ok()
                     .map(|n| Value::MsgList(n.to_string()))
                     .or_else(|| ty.parse(&text)),
-                ValueType::Word | ValueType::Text => ty.parse(&text),
+                ty => ty.parse(&text),
             };
-            value.map(Arg::Value).ok_or_else(|| bad(text))
+            let value = value.ok_or_else(|| bad(ty.expected().to_owned(), text.clone()))?;
+            if !check.holds(&value) {
+                return Err(bad(check.expected().unwrap_or_default(), text));
+            }
+            Ok(Arg::Value(value))
         }
-        Piece::Call(call) => {
+        Read::Call(call) => {
             let gives = call.verb.returns;
             let fits = gives == Some(ty)
                 || (gives == Some(ValueType::Int) && ty == ValueType::MsgList)
@@ -166,7 +176,10 @@ fn typed(piece: Piece, ty: ValueType, verb: &Command, place: &str) -> Result<Arg
             if fits {
                 Ok(Arg::Call(Box::new(call)))
             } else {
-                Err(bad(format!("[{}]", call.verb.name.to_ascii_lowercase())))
+                Err(bad(
+                    ty.expected().to_owned(),
+                    format!("[{}]", call.verb.name.to_ascii_lowercase()),
+                ))
             }
         }
     }
@@ -176,44 +189,67 @@ fn typed(piece: Piece, ty: ValueType, verb: &Command, place: &str) -> Result<Arg
 fn default(
     text: &str,
     ty: ValueType,
+    check: &Check,
     verb: &Command,
     place: &str,
-    rows: &dyn Defined,
+    defined: &dyn Defined,
 ) -> Result<Arg, Diagnostic> {
-    let piece = if let Some(inner) = text.strip_prefix('[') {
-        let mut at = 0;
-        Piece::Call(read_call(inner, &mut at, rows, true)?)
+    let read = if let Some(inner) = text.strip_prefix('[') {
+        let mut lex = Piece::lexer(inner);
+        Read::Call(read_call(&mut lex, defined, true)?)
     } else {
-        Piece::Word(text.to_owned())
+        Read::Literal(text.to_owned())
     };
-    typed(piece, ty, verb, place)
+    typed(read, ty, check, verb, place)
+}
+
+/// The next piece as an argument: a literal, or a nested call read
+/// whole.
+fn read_arg(
+    piece: Piece,
+    lex: &mut logos::Lexer<'_, Piece>,
+    defined: &dyn Defined,
+    verb: &str,
+) -> Result<Read, Diagnostic> {
+    match piece {
+        Piece::Word(w) | Piece::Quoted(w) => Ok(Read::Literal(w)),
+        Piece::Open => read_call(lex, defined, true).map(Read::Call).map_err(|e| match e {
+            Diagnostic::Malformed { what, .. } if what == "a [ without its ]" => {
+                malformed(verb, &what)
+            }
+            other => other,
+        }),
+        Piece::Close => Err(malformed(verb, "a ] without its [")),
+        Piece::Qual(_) => Err(malformed(verb, "a qualifier where a value is needed")),
+    }
 }
 
 fn read_call(
-    src: &str,
-    at: &mut usize,
-    rows: &dyn Defined,
+    lex: &mut logos::Lexer<'_, Piece>,
+    defined: &dyn Defined,
     nested: bool,
 ) -> Result<Call, Diagnostic> {
-    skip_blank(src, at);
-    let rest = &src[*at..];
-    let end = rest
-        .char_indices()
-        .find(|&(_, c)| c.is_whitespace() || c == ']' || c == '[')
-        .map_or(rest.len(), |(i, _)| i);
-    let word = &rest[..end];
-    let verb = rows.command(word).ok_or_else(|| Diagnostic::Unknown(word.to_owned()))?;
-    *at += end;
+    let word = match next_piece(lex, "")? {
+        Some(Piece::Word(w)) => w,
+        Some(Piece::Close) | None if nested => {
+            return Err(malformed("", "a [ with no command in it"));
+        }
+        None => return Err(Diagnostic::Unknown(String::new())),
+        Some(other) => return Err(Diagnostic::Unknown(shown(&other))),
+    };
+    let verb = defined.command(&word).ok_or_else(|| Diagnostic::Unknown(word.clone()))?;
     let usage = || Diagnostic::Usage(verb.usage());
     let mut params: Vec<Arg> = Vec::new();
     let mut quals: BTreeMap<String, Arg> = BTreeMap::new();
+    let mut given: Vec<String> = Vec::new();
     let mut next = 0;
+    let mut taken = 0;
     loop {
         // A text parameter takes the rest of the call as it was typed.
         if let Some(param) = verb.params.get(next)
             && param.ty == ValueType::Text
         {
-            let text = raw_rest(src, at, nested, &verb.name)?;
+            let text = raw_rest(lex, nested, &verb.name)?;
             if text.is_empty() {
                 match &param.default {
                     Some(d) => params.push(Arg::Value(Value::Text(d.clone()))),
@@ -223,79 +259,126 @@ fn read_call(
                 params.push(Arg::Value(Value::Text(text)));
             }
             next += 1;
+            taken = 0;
             break;
         }
-        let Some(piece) = piece(src, at, rows, nested, &verb.name)? else {
+        let Some(piece) = next_piece(lex, &verb.name)? else {
+            if nested {
+                return Err(malformed(&verb.name, "a [ without its ]"));
+            }
             break;
         };
-        if let Piece::Word(word) = &piece
-            && let Some(rest) = word.strip_prefix('/')
-        {
-            let (qname, given) = match rest.split_once('=') {
-                Some((n, v)) => (n, Some(v.to_owned())),
-                None => (rest, None),
+        if piece == Piece::Close {
+            if nested {
+                break;
+            }
+            return Err(malformed(&verb.name, "a ] without its ["));
+        }
+        if let Piece::Qual(spelled) = piece {
+            let (qname, has_value) = match spelled.strip_suffix('=') {
+                Some(n) => (n, true),
+                None => (spelled.as_str(), false),
             };
-            let qual = verb.quals.iter().find(|q| q.answers_to(qname)).ok_or_else(usage)?;
-            let value = match (qual.ty, given) {
-                (None, None) => Arg::Value(Value::Flag),
-                (Some(ty), Some(given)) if given.is_empty() => {
-                    // `/name=` and then a bracket or a quote.
-                    let Some(next_piece) = piece_after_equals(src, at, rows, nested, &verb.name)?
-                    else {
+            let (qual, negated) = match verb.quals.iter().find(|q| q.answers_to(qname)) {
+                Some(q) => (q, false),
+                None => {
+                    let rest = qname
+                        .strip_prefix(['n', 'N'])
+                        .and_then(|n| n.strip_prefix(['o', 'O']))
+                        .ok_or_else(usage)?;
+                    let q = verb
+                        .quals
+                        .iter()
+                        .find(|q| q.ty == ValueType::Bool && q.answers_to(rest))
+                        .ok_or_else(usage)?;
+                    (q, true)
+                }
+            };
+            let place = format!("/{}", qual.name);
+            let value = match (qual.ty, has_value, negated) {
+                (_, true, true) | (_, false, false) if qual.ty != ValueType::Bool => {
+                    return Err(usage());
+                }
+                (ValueType::Bool, false, negated) => Arg::Value(Value::Bool(!negated)),
+                (_, true, true) => return Err(usage()),
+                (ty, _, _) => {
+                    let Some(next_piece) = next_piece(lex, &verb.name)? else {
                         return Err(usage());
                     };
-                    typed(next_piece, ty, &verb, &format!("/{}", qual.name))?
+                    let read = read_arg(next_piece, lex, defined, &verb.name)?;
+                    typed(read, ty, &qual.check, &verb, &place)?
                 }
-                (Some(ty), Some(given)) => {
-                    typed(Piece::Word(given), ty, &verb, &format!("/{}", qual.name))?
-                }
-                (None, Some(_)) | (Some(_), None) => return Err(usage()),
             };
             quals.insert(qual.name.clone(), value);
+            given.push(qual.name.clone());
             continue;
         }
-        let param = match verb.params.get(next) {
-            Some(p) => p,
-            None => match verb.params.last() {
-                Some(p) if p.repeats => p,
-                _ => return Err(usage()),
-            },
+        let Some(param) = verb.params.get(next) else {
+            return Err(usage());
         };
-        params.push(typed(piece, param.ty, &verb, &param.name)?);
+        let read = read_arg(piece, lex, defined, &verb.name)?;
+        params.push(typed(read, param.ty, &param.check, &verb, &param.name)?);
+        taken += 1;
+        if taken >= param.max {
+            next += 1;
+            taken = 0;
+        }
+    }
+    if taken > 0 {
+        if taken < verb.params[next].min {
+            return Err(usage());
+        }
         next += 1;
     }
     for param in &verb.params[next.min(verb.params.len())..] {
         match &param.default {
-            Some(d) => params.push(default(d, param.ty, &verb, &param.name, rows)?),
-            None if param.repeats && next > 0 => {}
+            Some(d) => {
+                params.push(default(d, param.ty, &param.check, &verb, &param.name, defined)?)
+            }
+            None if param.min == 0 => {}
             None => return Err(usage()),
         }
     }
+    // Of an exclusive group, at most one may be given; when one is,
+    // the others take no default.
+    let mut settled: Vec<String> = Vec::new();
+    for group in &verb.exclusive {
+        let chosen: Vec<&String> = group.iter().filter(|q| given.contains(q)).collect();
+        if chosen.len() > 1 {
+            return Err(Diagnostic::Exclusive { verb: verb.name.clone(), quals: group.clone() });
+        }
+        if chosen.len() == 1 {
+            settled.extend(group.iter().filter(|q| !given.contains(q)).cloned());
+        }
+    }
     for qual in &verb.quals {
-        if let (Some(d), Some(ty), false) = (&qual.default, qual.ty, quals.contains_key(&qual.name))
-        {
+        if quals.contains_key(&qual.name) {
+            continue;
+        }
+        if settled.contains(&qual.name) {
+            if qual.ty == ValueType::Bool {
+                quals.insert(qual.name.clone(), Arg::Value(Value::Bool(false)));
+            }
+            continue;
+        }
+        if let Some(d) = &qual.default {
+            let place = format!("/{}", qual.name);
             quals.insert(
                 qual.name.clone(),
-                default(d, ty, &verb, &format!("/{}", qual.name), rows)?,
+                default(d, qual.ty, &qual.check, &verb, &place, defined)?,
             );
         }
     }
     Ok(Call { verb, params, quals })
 }
 
-/// The value after `/name=` when it did not end with the word: a
-/// bracketed call or a quoted string starting right there.
-fn piece_after_equals(
-    src: &str,
-    at: &mut usize,
-    rows: &dyn Defined,
-    nested: bool,
-    verb: &str,
-) -> Result<Option<Piece>, Diagnostic> {
-    if src[*at..].starts_with('[') || src[*at..].starts_with('"') {
-        piece(src, at, rows, nested, verb)
-    } else {
-        Ok(None)
+fn shown(piece: &Piece) -> String {
+    match piece {
+        Piece::Open => "[".into(),
+        Piece::Close => "]".into(),
+        Piece::Quoted(s) => format!("\"{s}\""),
+        Piece::Qual(q) => format!("/{q}"),
+        Piece::Word(w) => w.clone(),
     }
 }
 
@@ -305,24 +388,28 @@ mod tests {
     use crate::apps::command::definitions::{DateSpec, Definitions};
     use crate::types::station;
 
-    const ROWS: &str = r#"
+    const COMMANDS: &str = r#"
 command "l*ist" category="Mail" help="List" returns="msglist" {
-    param "range" type="msglist" default="[new]"
-    qual "fr*om" type="callsign"
-    qual "si*nce" type="date"
+    args {
+        param "range" type="msglist" default="[new]"
+        qual "fr*om" type="callsign"
+        qual "si*nce" type="date"
+    }
 }
 command "n*ew" category="Mail" help="New" returns="msglist"
 command "m*e" category="Info" help="Me" returns="callsign"
 command "v*ersion" category="Info" help="Version" returns="word"
 command "s*end" category="Mail" help="Send" {
-    param "to" type="callsign"
-    param "subject" type="text"
+    args {
+        param "to" type="callsign"
+        param "subject" type="text"
+    }
 }
 command "b*ye" category="Session" help="Bye"
 "#;
 
-    fn rows() -> Definitions {
-        Definitions::parse(ROWS).unwrap()
+    fn commands() -> Definitions {
+        Definitions::parse(COMMANDS).unwrap()
     }
 
     fn call(s: &str) -> station::Id {
@@ -331,7 +418,7 @@ command "b*ye" category="Session" help="Bye"
 
     #[test]
     fn a_nested_call_is_read_as_a_call_and_a_literal_as_its_value() {
-        let t = rows();
+        let t = commands();
         let got = read("list [new] /from=[me] /since=0901", &t).unwrap();
         assert_eq!(got.verb.name, "LIST");
         let Arg::Call(range) = &got.params[0] else { panic!("a call") };
@@ -353,7 +440,7 @@ command "b*ye" category="Session" help="Bye"
 
     #[test]
     fn a_default_is_read_like_anything_typed_and_may_be_a_call() {
-        let t = rows();
+        let t = commands();
         let got = read("list", &t).unwrap();
         let Arg::Call(range) = &got.params[0] else { panic!("the default is a call") };
         assert_eq!(range.verb.name, "NEW");
@@ -361,8 +448,8 @@ command "b*ye" category="Session" help="Bye"
     }
 
     #[test]
-    fn text_is_raw_to_the_end_of_its_call_and_quotes_hold_a_bracket() {
-        let t = rows();
+    fn text_is_raw_and_a_string_holds_its_escapes_and_a_word_its_doubled_brackets() {
+        let t = commands();
         let sent = read("send k1abc hi [me] there ", &t).unwrap();
         assert_eq!(
             sent.params,
@@ -374,6 +461,10 @@ command "b*ye" category="Session" help="Bye"
         let quoted = read("list \"[1]\" /from=\"k1abc\"", &t).unwrap();
         assert_eq!(quoted.params[0], Arg::Value(Value::MsgList("[1]".into())));
         assert_eq!(quoted.quals["FROM"], Arg::Value(Value::Callsign(call("K1ABC"))));
+        let escaped = read(r#"list "a \" b \\ c""#, &t).unwrap();
+        assert_eq!(escaped.params[0], Arg::Value(Value::MsgList("a \" b \\ c".into())));
+        let doubled = read("list [[1]]", &t).unwrap();
+        assert_eq!(doubled.params[0], Arg::Value(Value::MsgList("[1]".into())));
         assert_eq!(
             read("list 42", &t).unwrap().params[0],
             Arg::Value(Value::MsgList("42".into())),
@@ -383,7 +474,7 @@ command "b*ye" category="Session" help="Bye"
 
     #[test]
     fn what_a_call_gives_must_be_what_its_place_takes() {
-        let t = rows();
+        let t = commands();
         assert_eq!(
             read("list [version]", &t).unwrap_err().to_string(),
             "*** LIST: range takes a message list, not \"[version]\""
@@ -400,5 +491,6 @@ command "b*ye" category="Session" help="Bye"
         assert_eq!(read("list [me x]", &t).unwrap_err().to_string(), "*** Usage: M[E]");
         assert_eq!(read("list [new", &t).unwrap_err().to_string(), "*** LIST: a [ without its ]");
         assert_eq!(read("list \"x", &t).unwrap_err().to_string(), "*** LIST: a \" without its \"");
+        assert_eq!(read("list ]", &t).unwrap_err().to_string(), "*** LIST: a ] without its [");
     }
 }

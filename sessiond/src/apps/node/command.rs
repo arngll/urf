@@ -144,9 +144,8 @@ impl CommandStack {
                 }
                 Ok(Evaluated { value, control }) => {
                     let mut out = Vec::new();
-                    let shown = value.to_string();
-                    if !shown.is_empty() {
-                        out.push(Response::Output(format!("{shown}\n")));
+                    if let Some(value) = value {
+                        out.push(Response::Output(format!("{value}\n")));
                     }
                     out.push(match control {
                         Control::Stay => Response::Prompt,
@@ -193,9 +192,11 @@ impl CommandStack {
         }
         let mut quals = std::collections::BTreeMap::new();
         for (name, arg) in &call.quals {
-            let ty = call.verb.quals.iter().find(|q| &q.name == name).and_then(|q| q.ty);
-            let value = match ty {
-                None => Value::Flag,
+            let Some(ty) = call.verb.quals.iter().find(|q| &q.name == name).map(|q| q.ty) else {
+                continue;
+            };
+            let value = match Some(ty) {
+                None => unreachable!("a qualifier read has a definition"),
                 Some(ty) => {
                     match self.value_of(arg, ty, &call.verb.name, &format!("/{name}"), state)? {
                         Ok(value) => value,
@@ -257,11 +258,19 @@ impl CommandStack {
                 if got.control != Control::Stay {
                     return Ok(Err(got));
                 }
-                let shown = got.value.to_string();
-                got.value.coerce(ty).map(Ok).ok_or_else(|| Diagnostic::BadValue {
+                let Some(value) = got.value else {
+                    return Err(Diagnostic::BadValue {
+                        verb: verb.to_owned(),
+                        place: place.to_owned(),
+                        expected: ty.expected().to_owned(),
+                        got: "nothing".to_owned(),
+                    });
+                };
+                let shown = value.to_string();
+                value.coerce(ty).map(Ok).ok_or_else(|| Diagnostic::BadValue {
                     verb: verb.to_owned(),
                     place: place.to_owned(),
-                    expected: ty.expected(),
+                    expected: ty.expected().to_owned(),
                     got: shown,
                 })
             }
@@ -470,13 +479,17 @@ mod tests {
         .unwrap();
         let mail = Definitions::parse(
             "command \"l*ist\" category=\"Mail\" help=\"List\" returns=\"msglist\" {\n\
+                 args {\n\
                  param \"range\" type=\"msglist\" default=\"[new]\"\n\
                  qual \"fr*om\" type=\"callsign\"\n\
+                 }\n\
              }\n\
              command \"n*ew\" category=\"Mail\" help=\"New\" returns=\"msglist\"\n\
              command \"s*end\" category=\"Mail\" help=\"Send\" returns=\"word\" {\n\
+                 args {\n\
                  param \"to\" type=\"callsign\"\n\
                  param \"subject\" type=\"text\"\n\
+                 }\n\
              }",
         )
         .unwrap();

@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use super::definitions::Check;
 use super::definitions::{
     Command, Definitions, Diagnostic, Invocation, Param, Qual, Value, ValueType,
 };
@@ -143,14 +144,23 @@ impl Definition {
             } else {
                 (qual.to_ascii_uppercase(), qual.len())
             };
-            self.verb.quals.push(Qual { name: qname, least, ty, default });
+            self.verb.quals.push(Qual {
+                name: qname,
+                least,
+                ty: ty.unwrap_or(ValueType::Bool),
+                default,
+                check: Check::default(),
+                help: None,
+            });
         } else {
             let ty = ty.ok_or_else(|| Error(format!("&args: {name} needs a type")))?;
             self.verb.params.push(Param {
                 name: name.to_owned(),
                 ty,
                 default,
-                repeats: false,
+                min: 1,
+                max: 1,
+                check: Check::default(),
                 help: None,
             });
         }
@@ -227,8 +237,8 @@ impl Macros {
 /// one that was not is nothing.
 pub fn spelled(value: &Value, qual: Option<&str>) -> String {
     match (value, qual) {
-        (Value::Flag, Some(name)) => format!("/{name}"),
-        (Value::Flag, None) | (Value::Nothing, _) => String::new(),
+        (Value::Bool(true), Some(name)) => format!("/{name}"),
+        (Value::Bool(false), Some(name)) => format!("/NO{name}"),
         (other, _) => other.to_string(),
     }
 }

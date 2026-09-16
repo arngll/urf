@@ -25,21 +25,21 @@ pub enum Control {
 /// A call's value and what it asks of the session.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Evaluated {
-    pub value: Value,
+    pub value: Option<Value>,
     pub control: Control,
 }
 
 impl Evaluated {
     pub fn value(value: Value) -> Self {
-        Self { value, control: Control::Stay }
+        Self { value: Some(value), control: Control::Stay }
     }
 
     pub fn nothing() -> Self {
-        Self::value(Value::Nothing)
+        Self { value: None, control: Control::Stay }
     }
 
     pub fn then(control: Control) -> Self {
-        Self { value: Value::Nothing, control }
+        Self { value: None, control }
     }
 }
 

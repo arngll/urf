@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 The ubpq-rs authors
 
-//! The command table: one KDL row per verb, which drives that verb's
-//! lexing, its typed values, its usage line, its help entry and its
-//! short form.
+//! Command definitions: one KDL `command` node per command, which
+//! declares its name with its least truncation, what it returns, its
+//! parameters and qualifiers with their types, and the constraints
+//! over them.  One definition drives the reader, the usage line, the
+//! help entry and the short form.
 //!
-//! Design: [command-table](/docs/design/command-table.md)
+//! Design: [command-definitions](/docs/design/command-definitions.md)
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -16,6 +18,10 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 use super::read::Defined;
 use crate::apps::node::command::HelpEntry;
 use crate::types::station;
+
+/// The special forms: reserved words the reader evaluates by its own
+/// rules, which no definition and no macro may take as a name.
+pub const SPECIAL_FORMS: &[&str] = &["def", "end", "if", "else", "for", "while", "until"];
 
 /// What a parameter or qualifier takes from the line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +43,7 @@ pub struct DateSpec {
     pub day: u8,
 }
 
-/// A value taken from the line, typed by its row.
+/// A value taken from the line, typed by its definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
     Int(i64),
@@ -47,32 +53,43 @@ pub enum Value {
     Date(DateSpec),
     MsgList(String),
     Bool(bool),
-    Flag,
-    Nothing,
 }
 
-/// A positional parameter.
+/// What a value must satisfy beyond its type.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Check {
+    /// An int within these bounds.
+    pub range: Option<(i64, i64)>,
+    /// A word among these.
+    pub values: Vec<String>,
+}
+
+/// A positional parameter: `min` to `max` pieces of the line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Param {
     pub name: String,
     pub ty: ValueType,
     pub default: Option<String>,
-    pub repeats: bool,
+    pub min: usize,
+    pub max: usize,
+    pub check: Check,
     pub help: Option<String>,
 }
 
-/// A `/qualifier`, with its own least truncation; one with no type
-/// is a flag.
+/// A `/qualifier`, with its own least truncation; a `bool` one is
+/// given, denied with `=no`, or negated with a `no` prefix.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Qual {
     pub name: String,
     pub least: usize,
-    pub ty: Option<ValueType>,
+    pub ty: ValueType,
     pub default: Option<String>,
+    pub check: Check,
+    pub help: Option<String>,
 }
 
-/// One row: a verb and what it takes.  Who may use it is the stack's
-/// business: a table is pushed for those who may use all of it.
+/// One command: its name, what it returns, its arguments and the
+/// constraints over them.  Who may use it is the stack's business.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Command {
     pub name: String,
@@ -81,7 +98,7 @@ pub struct Command {
     pub help: String,
     pub params: Vec<Param>,
     pub quals: Vec<Qual>,
-    /// What a call to it is worth; none, a statement.
+    /// What evaluating it is worth; none, a statement.
     pub returns: Option<ValueType>,
     /// Evaluating it exits the REPL.
     pub exits: bool,
@@ -89,14 +106,14 @@ pub struct Command {
     pub exclusive: Vec<Vec<String>>,
 }
 
-/// The rows of one parser.
+/// The commands of one definitions file.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Definitions {
-    verbs: Vec<Command>,
+    commands: Vec<Command>,
 }
 
-/// A line resolved against its row: the verb and its typed values,
-/// defaults filled in, qualifiers by their full names.
+/// A line bound to its command: the typed values, defaults filled
+/// in, qualifiers by their full names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invocation<'t> {
     pub verb: &'t Command,
@@ -104,19 +121,20 @@ pub struct Invocation<'t> {
     pub quals: BTreeMap<String, Value>,
 }
 
-/// Why a table is not a table.
+/// Why a definitions file is not one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     Kdl(String),
-    Row(String),
+    Command(String),
 }
 
-/// What the user is shown for a line that resolves to nothing.
+/// What the user is shown for a line that evaluates to nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Diagnostic {
     Unknown(String),
     Usage(String),
-    BadValue { verb: String, place: String, expected: &'static str, got: String },
+    BadValue { verb: String, place: String, expected: String, got: String },
+    Exclusive { verb: String, quals: Vec<String> },
     Malformed { verb: String, what: String },
     Stopped { verb: String, lines: usize },
 }
@@ -124,8 +142,8 @@ pub enum Diagnostic {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Kdl(e) => write!(f, "not a command table: {e}"),
-            Self::Row(e) => f.write_str(e),
+            Self::Kdl(e) => write!(f, "not a definitions file: {e}"),
+            Self::Command(e) => f.write_str(e),
         }
     }
 }
@@ -139,6 +157,10 @@ impl fmt::Display for Diagnostic {
             Self::Usage(usage) => write!(f, "*** Usage: {usage}"),
             Self::BadValue { verb, place, expected, got } => {
                 write!(f, "*** {verb}: {place} takes {expected}, not \"{got}\"")
+            }
+            Self::Exclusive { verb, quals } => {
+                let named: Vec<String> = quals.iter().map(|q| format!("/{q}")).collect();
+                write!(f, "*** {verb}: only one of {}", named.join(", "))
             }
             Self::Malformed { verb, what } => write!(f, "*** {verb}: {what}"),
             Self::Stopped { verb, lines } => write!(f, "*** {verb} stopped after {lines} lines"),
@@ -158,15 +180,14 @@ impl fmt::Display for Value {
             Self::Date(DateSpec { year: None, month, day }) => write!(f, "{month:02}{day:02}"),
             Self::Bool(true) => f.write_str("yes"),
             Self::Bool(false) => f.write_str("no"),
-            Self::Flag | Self::Nothing => Ok(()),
         }
     }
 }
 
 impl Value {
-    /// The type this value is, when it is one a row can ask for.
-    pub fn ty(&self) -> Option<ValueType> {
-        Some(match self {
+    /// The type this value is.
+    pub fn ty(&self) -> ValueType {
+        match self {
             Self::Int(_) => ValueType::Int,
             Self::Word(_) => ValueType::Word,
             Self::Text(_) => ValueType::Text,
@@ -174,17 +195,16 @@ impl Value {
             Self::Date(_) => ValueType::Date,
             Self::MsgList(_) => ValueType::MsgList,
             Self::Bool(_) => ValueType::Bool,
-            Self::Flag | Self::Nothing => return None,
-        })
+        }
     }
 
     /// This value as `ty` takes it: itself, an int as the one-message
-    /// list, or nothing.
+    /// list, a word as text, or nothing.
     pub fn coerce(self, ty: ValueType) -> Option<Self> {
         match (self, ty) {
             (Self::Int(n), ValueType::MsgList) => Some(Self::MsgList(n.to_string())),
             (Self::Word(s), ValueType::Text) => Some(Self::Text(s)),
-            (value, ty) if value.ty() == Some(ty) => Some(value),
+            (value, ty) if value.ty() == ty => Some(value),
             _ => None,
         }
     }
@@ -204,7 +224,7 @@ impl ValueType {
         })
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Int => "int",
             Self::Word => "word",
@@ -245,6 +265,31 @@ impl ValueType {
     }
 }
 
+impl Check {
+    /// What this check wants, in the words of a diagnostic, when it
+    /// wants anything beyond the type.
+    pub fn expected(&self) -> Option<String> {
+        if let Some((lo, hi)) = self.range {
+            return Some(format!("{lo}..{hi}"));
+        }
+        if !self.values.is_empty() {
+            return Some(format!("one of {}", self.values.join(", ")));
+        }
+        None
+    }
+
+    /// Whether `value` satisfies this check.
+    pub fn holds(&self, value: &Value) -> bool {
+        match value {
+            Value::Int(n) => self.range.is_none_or(|(lo, hi)| (lo..=hi).contains(n)),
+            Value::Word(w) => {
+                self.values.is_empty() || self.values.iter().any(|v| v.eq_ignore_ascii_case(w))
+            }
+            _ => true,
+        }
+    }
+}
+
 fn date(text: &str) -> Option<DateSpec> {
     if !text.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -261,7 +306,7 @@ fn date(text: &str) -> Option<DateSpec> {
 }
 
 /// A name with its least truncation marked: `l*ist` is `LIST`, 1.
-fn truncated(name: &str) -> Option<(String, usize)> {
+pub fn truncated(name: &str) -> Option<(String, usize)> {
     let star = name.find('*')?;
     if star == 0 || name[star + 1..].contains('*') {
         return None;
@@ -285,11 +330,16 @@ fn bracketed(name: &str, least: usize) -> String {
     }
 }
 
+/// Whether `name` (already uppercased) is a special form.
+pub fn is_special_form(name: &str) -> bool {
+    SPECIAL_FORMS.iter().any(|s| s.eq_ignore_ascii_case(name))
+}
+
 fn string_arg(node: &KdlNode, what: &str) -> Result<String, Error> {
     node.get(0)
         .and_then(KdlValue::as_string)
         .map(str::to_owned)
-        .ok_or_else(|| Error::Row(format!("{what} needs a name")))
+        .ok_or_else(|| Error::Command(format!("{what} needs a name")))
 }
 
 fn string_prop(node: &KdlNode, key: &str) -> Option<String> {
@@ -297,14 +347,63 @@ fn string_prop(node: &KdlNode, key: &str) -> Option<String> {
 }
 
 fn default_prop(node: &KdlNode) -> Option<String> {
-    node.get("default").map(|v| match v {
-        KdlValue::String(s) => s.clone(),
-        other => other.to_string(),
+    match node.get("default")? {
+        KdlValue::String(s) => Some(s.clone()),
+        KdlValue::Bool(true) => Some("yes".to_owned()),
+        KdlValue::Bool(false) => Some("no".to_owned()),
+        KdlValue::Null => None,
+        other => Some(other.to_string()),
+    }
+}
+
+/// `help="…"` on the node, or a `help "…"` child.
+fn help_of(node: &KdlNode) -> Option<String> {
+    string_prop(node, "help").or_else(|| {
+        node.children()?
+            .nodes()
+            .iter()
+            .find(|c| c.name().value() == "help")
+            .and_then(|c| c.get(0))
+            .and_then(KdlValue::as_string)
+            .map(str::to_owned)
     })
 }
 
+fn type_prop(node: &KdlNode, command: &str, what: &str) -> Result<ValueType, Error> {
+    let ty = string_prop(node, "type").unwrap_or_default();
+    ValueType::named(&ty)
+        .ok_or_else(|| Error::Command(format!("command {command}: {what} has no type \"{ty}\"")))
+}
+
+fn check_of(node: &KdlNode, command: &str, what: &str) -> Result<Check, Error> {
+    let range = match string_prop(node, "range") {
+        None => None,
+        Some(text) => {
+            let bounds = text.split_once("..").and_then(|(lo, hi)| {
+                Some((lo.trim().parse::<i64>().ok()?, hi.trim().parse::<i64>().ok()?))
+            });
+            Some(bounds.ok_or_else(|| {
+                Error::Command(format!(
+                    "command {command}: {what} has a range that is not lo..hi: \"{text}\""
+                ))
+            })?)
+        }
+    };
+    let values: Vec<String> = node
+        .children()
+        .map(KdlDocument::nodes)
+        .unwrap_or_default()
+        .iter()
+        .filter(|c| c.name().value() == "values")
+        .flat_map(|c| c.entries().iter().filter(|e| e.name().is_none()))
+        .filter_map(|e| e.value().as_string())
+        .map(str::to_owned)
+        .collect();
+    Ok(Check { range, values })
+}
+
 impl Command {
-    /// Whether `word` is this verb by its truncation rule.
+    /// Whether `word` is this command by its truncation rule.
     pub fn answers_to(&self, word: &str) -> bool {
         answers(&self.name, self.least, word)
     }
@@ -320,9 +419,9 @@ impl Command {
         let mut out = self.short();
         for p in &self.params {
             out.push(' ');
-            if p.repeats {
+            if p.max > 1 {
                 out.push_str(&format!("{}...", p.name));
-            } else if p.default.is_some() {
+            } else if p.min == 0 || p.default.is_some() {
                 out.push_str(&format!("[{}]", p.name));
             } else {
                 out.push_str(&p.name);
@@ -331,8 +430,8 @@ impl Command {
         for q in &self.quals {
             out.push(' ');
             match q.ty {
-                Some(ty) => out.push_str(&format!("[/{}={}]", q.short(), ty.name())),
-                None => out.push_str(&format!("[/{}]", q.short())),
+                ValueType::Bool => out.push_str(&format!("[/{}]", q.short())),
+                ty => out.push_str(&format!("[/{}={}]", q.short(), ty.name())),
             }
         }
         out
@@ -340,85 +439,145 @@ impl Command {
 
     fn from_node(node: &KdlNode) -> Result<Self, Error> {
         let raw = string_arg(node, "a command")?;
+        if is_special_form(&raw.replace('*', "")) {
+            return Err(Error::Command(format!(
+                "{} is a special form and cannot be a command",
+                raw.replace('*', "").to_ascii_lowercase()
+            )));
+        }
         let (name, least) = truncated(&raw).ok_or_else(|| {
-            Error::Row(format!("command \"{raw}\" needs a * at its least truncation"))
+            Error::Command(format!("command \"{raw}\" needs a * at its least truncation"))
         })?;
-        let mut verb = Self {
-            category: string_prop(node, "category")
-                .ok_or_else(|| Error::Row(format!("command {name} needs a category")))?,
-            help: string_prop(node, "help")
-                .ok_or_else(|| Error::Row(format!("command {name} needs help text")))?,
-            returns: match string_prop(node, "returns") {
-                None => None,
-                Some(t) => Some(ValueType::named(&t).ok_or_else(|| {
-                    Error::Row(format!("command {name}: returns no type \"{t}\""))
-                })?),
-            },
+        let returns = match node.get("returns") {
+            None | Some(KdlValue::Null) => None,
+            Some(KdlValue::String(t)) => Some(ValueType::named(t).ok_or_else(|| {
+                Error::Command(format!("command {name}: returns no type \"{t}\""))
+            })?),
+            Some(other) => {
+                return Err(Error::Command(format!("command {name}: returns no type \"{other}\"")));
+            }
+        };
+        let mut command = Self {
+            category: string_prop(node, "category").unwrap_or_default(),
+            help: help_of(node)
+                .ok_or_else(|| Error::Command(format!("command {name} needs help text")))?,
+            returns,
+            exits: node.get("exits").and_then(KdlValue::as_bool) == Some(true),
             name,
             least,
             params: Vec::new(),
             quals: Vec::new(),
-            exits: false,
             exclusive: Vec::new(),
         };
         for child in node.children().map(KdlDocument::nodes).unwrap_or_default() {
             match child.name().value() {
-                "param" => {
-                    let pname = string_arg(child, "a param")?;
-                    let ty = string_prop(child, "type").unwrap_or_default();
-                    let ty = ValueType::named(&ty).ok_or_else(|| {
-                        Error::Row(format!(
-                            "command {}: parameter {pname} has no type \"{ty}\"",
-                            verb.name
-                        ))
-                    })?;
-                    if verb.params.last().is_some_and(|p| p.repeats) {
-                        return Err(Error::Row(format!(
-                            "command {}: a repeating parameter must be last",
-                            verb.name
-                        )));
+                "help" => {}
+                "args" => {
+                    for arg in child.children().map(KdlDocument::nodes).unwrap_or_default() {
+                        command.arg(arg, false)?;
                     }
-                    verb.params.push(Param {
-                        name: pname,
-                        ty,
-                        default: default_prop(child),
-                        repeats: child.get("repeats").and_then(KdlValue::as_bool) == Some(true),
-                        help: None,
-                    });
                 }
-                "qual" => {
-                    let raw = string_arg(child, "a qual")?;
-                    let (qname, least) = truncated(&raw).ok_or_else(|| {
-                        Error::Row(format!(
-                            "command {}: qualifier \"{raw}\" needs a * at its least truncation",
-                            verb.name
-                        ))
-                    })?;
-                    let ty = match string_prop(child, "type") {
-                        None => None,
-                        Some(t) => Some(ValueType::named(&t).ok_or_else(|| {
-                            Error::Row(format!(
-                                "command {}: qualifier {qname} has no type \"{t}\"",
-                                verb.name
-                            ))
-                        })?),
-                    };
-                    verb.quals.push(Qual { name: qname, least, ty, default: default_prop(child) });
+                "param" | "qual" | "exclusive" => {
+                    return Err(Error::Command(format!(
+                        "command {}: params and quals go inside args",
+                        command.name
+                    )));
                 }
                 other => {
-                    return Err(Error::Row(format!(
-                        "command {}: a row has params and quals, not \"{other}\"",
-                        verb.name
+                    return Err(Error::Command(format!(
+                        "command {}: a command has help and args, not \"{other}\"",
+                        command.name
                     )));
                 }
             }
         }
-        Ok(verb)
+        Ok(command)
+    }
+
+    /// One node inside `args`: a param, a qual, or a constraint over
+    /// the quals inside it.
+    fn arg(&mut self, node: &KdlNode, inside_exclusive: bool) -> Result<(), Error> {
+        match node.name().value() {
+            "param" if inside_exclusive => Err(Error::Command(format!(
+                "command {}: exclusive groups qualifiers, not a param",
+                self.name
+            ))),
+            "param" => {
+                let pname = string_arg(node, "a param")?;
+                let ty = type_prop(node, &self.name, &format!("parameter {pname}"))?;
+                let min = node.get("min").and_then(KdlValue::as_integer).map_or(1, |n| n as usize);
+                let max = node.get("max").and_then(KdlValue::as_integer).map_or(1, |n| n as usize);
+                if min > max {
+                    return Err(Error::Command(format!(
+                        "command {}: parameter {pname} has min {min} above max {max}",
+                        self.name
+                    )));
+                }
+                if self.params.last().is_some_and(|p| p.max > 1) {
+                    return Err(Error::Command(format!(
+                        "command {}: a repeating parameter must be last",
+                        self.name
+                    )));
+                }
+                let check = check_of(node, &self.name, &format!("parameter {pname}"))?;
+                self.params.push(Param {
+                    help: help_of(node),
+                    name: pname,
+                    ty,
+                    default: default_prop(node),
+                    min,
+                    max,
+                    check,
+                });
+                Ok(())
+            }
+            "qual" => {
+                let raw = string_arg(node, "a qual")?;
+                let (qname, least) = match truncated(&raw) {
+                    Some(named) => named,
+                    None if raw.contains('*') => {
+                        return Err(Error::Command(format!(
+                            "command {}: qualifier \"{raw}\" needs one * at its least truncation",
+                            self.name
+                        )));
+                    }
+                    None => (raw.to_ascii_uppercase(), raw.len()),
+                };
+                let ty = type_prop(node, &self.name, &format!("qualifier {qname}"))?;
+                let check = check_of(node, &self.name, &format!("qualifier {qname}"))?;
+                self.quals.push(Qual {
+                    help: help_of(node),
+                    name: qname,
+                    least,
+                    ty,
+                    default: default_prop(node),
+                    check,
+                });
+                Ok(())
+            }
+            "exclusive" if inside_exclusive => {
+                Err(Error::Command(format!("command {}: exclusive inside exclusive", self.name)))
+            }
+            "exclusive" => {
+                let before = self.quals.len();
+                for inner in node.children().map(KdlDocument::nodes).unwrap_or_default() {
+                    self.arg(inner, true)?;
+                }
+                let group: Vec<String> =
+                    self.quals[before..].iter().map(|q| q.name.clone()).collect();
+                self.exclusive.push(group);
+                Ok(())
+            }
+            other => Err(Error::Command(format!(
+                "command {}: args holds params, quals and exclusive, not \"{other}\"",
+                self.name
+            ))),
+        }
     }
 }
 
 impl Qual {
-    fn short(&self) -> String {
+    pub fn short(&self) -> String {
         bracketed(&self.name, self.least)
     }
 
@@ -427,66 +586,65 @@ impl Qual {
     }
 }
 
-impl Defined for Definitions {
-    fn command(&self, word: &str) -> Option<Command> {
-        Definitions::command(self, word).cloned()
-    }
-}
-
 impl Definitions {
-    /// The rows in `kdl`, checked: one `*` in a name, no two verbs
-    /// answering to one word, a repeating parameter last.
+    /// The commands in `kdl`, checked: one `*` in a name, no special
+    /// form as a name, no two commands answering to one word, a
+    /// repeating parameter last.
     pub fn parse(kdl: &str) -> Result<Self, Error> {
         let doc: KdlDocument = kdl.parse().map_err(|e: kdl::KdlError| Error::Kdl(e.to_string()))?;
-        let mut verbs = Vec::new();
+        let mut commands = Vec::new();
         for node in doc.nodes() {
             if node.name().value() != "command" {
-                return Err(Error::Row(format!(
+                return Err(Error::Command(format!(
                     "a definitions file is commands, not \"{}\"",
                     node.name().value()
                 )));
             }
-            verbs.push(Command::from_node(node)?);
+            commands.push(Command::from_node(node)?);
         }
-        Self::from_commands(verbs)
+        Self::from_commands(commands)
     }
 
-    /// These rows, checked against each other: no two verbs answer
-    /// to one word.
-    pub fn from_commands(verbs: Vec<Command>) -> Result<Self, Error> {
-        for (i, verb) in verbs.iter().enumerate() {
-            for other in &verbs[..i] {
-                let shared =
-                    verb.name.bytes().zip(other.name.bytes()).take_while(|(a, b)| a == b).count();
-                let least = verb.least.max(other.least);
+    /// These commands, checked against each other: no two answer to
+    /// one word.
+    pub fn from_commands(commands: Vec<Command>) -> Result<Self, Error> {
+        for (i, command) in commands.iter().enumerate() {
+            for other in &commands[..i] {
+                let shared = command
+                    .name
+                    .bytes()
+                    .zip(other.name.bytes())
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                let least = command.least.max(other.least);
                 if shared >= least {
-                    return Err(Error::Row(format!(
+                    return Err(Error::Command(format!(
                         "commands {} and {} both answer to {}",
                         other.name,
-                        verb.name,
-                        &verb.name[..least]
+                        command.name,
+                        &command.name[..least]
                     )));
                 }
             }
         }
-        Ok(Self { verbs })
+        Ok(Self { commands })
     }
 
     pub fn commands(&self) -> &[Command] {
-        &self.verbs
+        &self.commands
     }
 
-    /// The row `word` names, by its truncation rule.
+    /// The command `word` names, by its truncation rule.
     pub fn command(&self, word: &str) -> Option<&Command> {
-        self.verbs.iter().find(|v| v.answers_to(word))
+        self.commands.iter().find(|c| c.answers_to(word))
     }
 
-    /// `line` against the rows, read for its literal values alone: a
-    /// nested call needs the stack to be worth anything.
+    /// `line` against the commands, read for its literal values
+    /// alone: a nested call needs the stack to be worth anything.
     pub fn resolve(&self, line: &str) -> Result<Invocation<'_>, Diagnostic> {
         use super::read::{Arg, read};
         let call = read(line, self)?;
-        let verb = self.command(&call.verb.name).expect("read found the row here");
+        let verb = self.command(&call.verb.name).expect("read found the command here");
         let only = |arg: Arg| match arg {
             Arg::Value(value) => Ok(value),
             Arg::Call(call) => Err(Diagnostic::Malformed {
@@ -506,16 +664,22 @@ impl Definitions {
         Ok(Invocation { verb, params, quals })
     }
 
-    /// The rows as help entries.
+    /// The commands as help entries.
     pub fn help(&self) -> Vec<HelpEntry> {
-        self.verbs
+        self.commands
             .iter()
-            .map(|v| HelpEntry {
-                command: Cow::Owned(v.short()),
-                description: Cow::Owned(v.help.clone()),
-                category: Cow::Owned(v.category.clone()),
+            .map(|c| HelpEntry {
+                command: Cow::Owned(c.short()),
+                description: Cow::Owned(c.help.clone()),
+                category: Cow::Owned(c.category.clone()),
             })
             .collect()
+    }
+}
+
+impl Defined for Definitions {
+    fn command(&self, word: &str) -> Option<Command> {
+        Definitions::command(self, word).cloned()
     }
 }
 
@@ -525,21 +689,29 @@ mod tests {
 
     const MAIL: &str = r#"
 command "l*ist" category="Mail" help="List messages" {
-    param "range" type="msglist" default="new"
-    qual "si*nce" type="date"
-    qual "fr*om" type="callsign"
-    qual "mi*ne"
-    qual "pa*ge" type="int" default=1500
+    args {
+        param "range" type="msglist" default="new"
+        qual "si*nce" type="date"
+        qual "fr*om" type="callsign"
+        qual "mi*ne" type="bool"
+        qual "pa*ge" type="int" default=1500
+    }
 }
 command "r*ead" category="Mail" help="Read messages" {
-    param "range" type="msglist"
+    args {
+        param "range" type="msglist"
+    }
 }
 command "k*ill" category="Mail" help="Kill messages" {
-    param "range" type="msglist" repeats=#true
+    args {
+        param "range" type="msglist" max=16
+    }
 }
 command "s*end" category="Mail" help="Send a message" {
-    param "to" type="callsign"
-    param "subject" type="text"
+    args {
+        param "to" type="callsign"
+        param "subject" type="text"
+    }
 }
 "#;
 
@@ -552,7 +724,7 @@ command "s*end" category="Mail" help="Send a message" {
     }
 
     #[test]
-    fn a_table_is_rows_with_declared_truncations() {
+    fn a_definitions_file_is_commands_with_declared_truncations() {
         let t = mail();
         let list = &t.commands()[0];
         assert_eq!((list.name.as_str(), list.least), ("LIST", 1));
@@ -572,7 +744,7 @@ command "s*end" category="Mail" help="Send a message" {
     }
 
     #[test]
-    fn a_verb_answers_to_its_truncations_and_nothing_else() {
+    fn a_command_answers_to_its_truncations_and_nothing_else() {
         let t = mail();
         for word in ["l", "LI", "lis", "List"] {
             assert_eq!(t.resolve(word).unwrap().verb.name, "LIST", "{word}");
@@ -591,7 +763,7 @@ command "s*end" category="Mail" help="Send a message" {
             BTreeMap::from([
                 ("SINCE".to_string(), Value::Date(DateSpec { year: None, month: 9, day: 1 })),
                 ("FROM".to_string(), Value::Callsign(call("K1ABC"))),
-                ("MINE".to_string(), Value::Flag),
+                ("MINE".to_string(), Value::Bool(true)),
                 ("PAGE".to_string(), Value::Int(500)),
             ])
         );
@@ -617,21 +789,20 @@ command "s*end" category="Mail" help="Send a message" {
     #[test]
     fn a_text_parameter_takes_the_rest_of_the_line() {
         let t = mail();
-        let sent = t.resolve("s k1abc hello / world [x]  ").unwrap();
+        let sent = t.resolve("s k1abc hello / world [[x]]  ").unwrap();
         assert_eq!(
             sent.params,
-            vec![Value::Callsign(call("K1ABC")), Value::Text("hello / world [x]".into())]
+            vec![Value::Callsign(call("K1ABC")), Value::Text("hello / world [[x]]".into())]
         );
     }
 
     #[test]
-    fn a_line_that_does_not_fit_its_row_shows_the_usage() {
+    fn a_line_that_does_not_fit_its_command_shows_the_usage() {
         let t = mail();
         let usage =
             "*** Usage: L[IST] [range] [/SI[NCE]=date] [/FR[OM]=callsign] [/MI[NE]] [/PA[GE]=int]";
         assert_eq!(t.resolve("l /sx=1").unwrap_err().to_string(), usage);
         assert_eq!(t.resolve("l 1 2").unwrap_err().to_string(), usage);
-        assert_eq!(t.resolve("l /mine=yes").unwrap_err().to_string(), usage);
         assert_eq!(t.resolve("l /s=0901").unwrap_err().to_string(), usage);
         assert_eq!(t.resolve("r").unwrap_err().to_string(), "*** Usage: R[EAD] range");
         assert_eq!(
@@ -653,7 +824,7 @@ command "s*end" category="Mail" help="Send a message" {
     }
 
     #[test]
-    fn help_is_the_rows() {
+    fn help_is_the_commands() {
         let t = mail();
         assert_eq!(
             t.help()
@@ -670,7 +841,7 @@ command "s*end" category="Mail" help="Send a message" {
     }
 
     #[test]
-    fn a_table_that_does_not_hold_together_is_refused() {
+    fn a_definitions_file_that_does_not_hold_together_is_refused() {
         let ambiguous = "command \"l*ist\" category=\"Mail\" help=\"a\"\ncommand \"l*oad\" category=\"Mail\" help=\"b\"\n";
         assert_eq!(
             Definitions::parse(ambiguous).unwrap_err().to_string(),
@@ -684,7 +855,7 @@ command "s*end" category="Mail" help="Send a message" {
         );
         assert_eq!(
             Definitions::parse(
-                "command \"l*ist\" category=\"Mail\" help=\"a\" { param \"a\" type=\"int\" repeats=#true; param \"b\" type=\"int\" }"
+                "command \"l*ist\" help=\"a\" { args { param \"a\" type=\"int\" max=2; param \"b\" type=\"int\" } }"
             )
             .unwrap_err()
             .to_string(),
@@ -692,7 +863,7 @@ command "s*end" category="Mail" help="Send a message" {
         );
         assert_eq!(
             Definitions::parse(
-                "command \"l*ist\" category=\"Mail\" help=\"a\" { param \"a\" type=\"blob\" }"
+                "command \"l*ist\" help=\"a\" { args { param \"a\" type=\"blob\" } }"
             )
             .unwrap_err()
             .to_string(),
@@ -701,7 +872,7 @@ command "s*end" category="Mail" help="Send a message" {
     }
 
     const SETTLED: &str = r#"
-command "li*st" returns="msglist" help="List messages" {
+command "l*ist" returns="msglist" help="List messages" {
     args {
         param "range" type="msglist" default="new" help="Which messages"
         qual "si*nce" type="date" help="Only since this date"
@@ -711,9 +882,8 @@ command "li*st" returns="msglist" help="List messages" {
     }
 }
 
-command "s*end" {
+command "s*end" returns=#null {
     help "Send a message to a station, or a bulletin to a category"
-    returns=#null
     args {
         param "to" type="callsign" help="The station, or the bulletin category"
         param "subject" type="text"
@@ -731,9 +901,9 @@ command "k*ill" help="Kill messages" {
     }
 }
 
-command "ki*nd" help="Say a kind" {
+command "w*hat" help="Say a kind" {
     args {
-        param "which" type="word" values="personal" "bulletin"
+        param "which" type="word" { values "personal" "bulletin" }
     }
 }
 
@@ -745,7 +915,6 @@ command "b*ye" help="Leave" exits=#true
     }
 
     #[test]
-    #[ignore]
     fn a_definitions_file_is_the_settled_shape() {
         let d = settled();
         let list = d.command("list").unwrap();
@@ -770,7 +939,6 @@ command "b*ye" help="Leave" exits=#true
     }
 
     #[test]
-    #[ignore]
     fn a_boolean_qualifier_is_given_denied_or_negated() {
         let d = settled();
         let given = d.resolve("l /mine").unwrap();
@@ -794,30 +962,28 @@ command "b*ye" help="Leave" exits=#true
     }
 
     #[test]
-    #[ignore]
     fn the_rules_a_definition_declares_are_held() {
         let d = settled();
         assert_eq!(
-            d.resolve("s k1abc hi /personal /bulletin").unwrap_err().to_string(),
+            d.resolve("s /personal /bulletin k1abc hi").unwrap_err().to_string(),
             "*** SEND: only one of /PERSONAL, /BULLETIN, /TRAFFIC"
         );
-        assert!(d.resolve("s k1abc hi /bulletin").is_ok());
+        assert!(d.resolve("s /bulletin k1abc hi").is_ok());
         assert_eq!(
             d.resolve("l /page=70000").unwrap_err().to_string(),
             "*** LIST: /PAGE takes 0..65535, not \"70000\""
         );
         assert_eq!(
-            d.resolve("kind other").unwrap_err().to_string(),
-            "*** KIND: which takes one of personal, bulletin, not \"other\""
+            d.resolve("what other").unwrap_err().to_string(),
+            "*** WHAT: which takes one of personal, bulletin, not \"other\""
         );
-        assert_eq!(d.resolve("kind bulletin").unwrap().params[0], Value::Word("bulletin".into()));
+        assert_eq!(d.resolve("what bulletin").unwrap().params[0], Value::Word("bulletin".into()));
         assert_eq!(d.resolve("k 1 2 3").unwrap().params.len(), 3);
         assert_eq!(d.resolve("k 1 2 3 4").unwrap_err().to_string(), "*** Usage: K[ILL] range...");
         assert_eq!(d.resolve("k").unwrap_err().to_string(), "*** Usage: K[ILL] range...");
     }
 
     #[test]
-    #[ignore]
     fn a_definitions_file_that_does_not_hold_together_is_refused_in_its_own_terms() {
         assert_eq!(
             Definitions::parse("command \"l*ist\" help=\"a\" { param \"a\" type=\"int\" }")
@@ -855,5 +1021,21 @@ command "b*ye" help="Leave" exits=#true
             Definitions::parse("command \"d*ef\" help=\"a\"").unwrap_err().to_string(),
             "def is a special form and cannot be a command"
         );
+    }
+
+    #[test]
+    fn the_schema_describes_what_the_loader_reads() {
+        let schema: kdl::KdlDocument =
+            include_str!("../../../docs/schema/command-definitions.kdl").parse().unwrap();
+        let document = schema.get("document").expect("a KDL schema is one document node");
+        let nodes: Vec<&str> = document
+            .children()
+            .unwrap()
+            .nodes()
+            .iter()
+            .filter(|n| n.name().value() == "node")
+            .filter_map(|n| n.get(0).and_then(KdlValue::as_string))
+            .collect();
+        assert_eq!(nodes, ["command", "abbrev"]);
     }
 }
