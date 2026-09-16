@@ -64,6 +64,7 @@ pub struct Bbs {
     call: String,
     /// Whether the user has sysop privileges.
     is_sysop: bool,
+    identity: std::sync::Arc<dyn crate::identity::Identity>,
     /// Last message ID returned by a list operation.
     last_listed: message::Id,
     /// Last message ID read (for next/previous navigation).
@@ -82,6 +83,7 @@ pub struct Bbs {
     forward: ForwardHandle,
     /// The message being composed, from SEND until its body is done.
     composing: Option<Composition>,
+    password_change: Option<String>,
     /// BBS configuration (sysop calls, filters, etc.).
     config: BbsConfig,
 }
@@ -92,8 +94,11 @@ impl Bbs {
     /// Records the login in the profile store.  The UI can then query
     /// [`count_new`](Self::count_new) and [`is_sysop`](Self::is_sysop)
     /// to render a welcome message appropriate for its medium.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         call: &str,
+        is_sysop: bool,
+        identity: std::sync::Arc<dyn crate::identity::Identity>,
         messages: message_store::Handle,
         profiles: profile::Handle,
         wp: crate::store::wp::Handle,
@@ -101,7 +106,6 @@ impl Bbs {
         config: BbsConfig,
     ) -> Self {
         let call_upper = call.to_ascii_uppercase();
-        let is_sysop = config.sysop_calls.iter().any(|s| s.eq_ignore_ascii_case(&call_upper));
 
         // Record login in profile store.
         let now = Timestamp::now();
@@ -110,9 +114,11 @@ impl Bbs {
         Self {
             call: call_upper,
             is_sysop,
+            identity,
             last_listed: message::Id(0),
             last_read: message::Id(0),
             composing: None,
+            password_change: None,
             messages,
             profiles,
             wp,
@@ -123,6 +129,14 @@ impl Bbs {
 
     /// Begin composing a message: SEND has said whom to and of what
     /// kind, and the subject and body follow line by line.
+    pub fn change_password(&mut self, password: String) {
+        self.password_change = Some(password);
+    }
+
+    pub fn take_password_change(&mut self) -> Option<String> {
+        self.password_change.take()
+    }
+
     pub fn compose(&mut self, kind: message::Type, to: String, at: String) {
         self.composing = Some(Composition { kind, to, at });
     }
@@ -446,11 +460,8 @@ impl Bbs {
     /// Sets both the Argon2id hash (for IMAP/POP3/SMTP) and SRP
     /// credentials (for Telnet SRP login) via the unified
     /// credential store.
-    pub fn set_password(&self, password: &str) -> Result<(), StoreError> {
-        let now = Self::now();
-        // Ensure profile row exists before setting credential columns.
-        self.profiles.get_or_create(&self.call, now)?;
-        crate::apps::auth::set_password(&self.profiles, &self.call, password)
+    pub fn identity(&self) -> &std::sync::Arc<dyn crate::identity::Identity> {
+        &self.identity
     }
 
     // ── Helpers ────────────────────────────────────────────────
@@ -559,10 +570,16 @@ mod tests {
         (messages, profiles, wp)
     }
 
+    fn test_identity() -> std::sync::Arc<dyn crate::identity::Identity> {
+        std::sync::Arc::new(crate::identity::Local::new(
+            crate::identity::store::Handle::in_memory(),
+            None,
+        ))
+    }
+
     fn test_config() -> BbsConfig {
         BbsConfig {
             data_dir: std::path::PathBuf::new(),
-            sysop_calls: vec!["SYSOP".to_string()],
             otp_keyphrase: None,
             filter_config: FilterConfig::default(),
             session_timeout: std::time::Duration::from_secs(300),
@@ -575,9 +592,22 @@ mod tests {
     /// The task is real, so a send goes through the same create-and-route
     /// the daemon does and a test can ask the store what was queued.
     fn test_bbs(call: &str) -> (Bbs, message_store::Handle) {
+        test_bbs_as(call, false)
+    }
+
+    fn test_bbs_as(call: &str, sysop: bool) -> (Bbs, message_store::Handle) {
         let (messages, profiles, wp) = test_stores();
         let forward = tests_support::forward_for(&messages, &profiles, &wp);
-        let bbs = Bbs::new(call, messages.clone(), profiles, wp, forward, test_config());
+        let bbs = Bbs::new(
+            call,
+            sysop,
+            test_identity(),
+            messages.clone(),
+            profiles,
+            wp,
+            forward,
+            test_config(),
+        );
         (bbs, messages)
     }
 
@@ -620,8 +650,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sysop_detected_case_insensitive() {
-        let (bbs, _) = test_bbs("sysop");
+    async fn a_sysop_is_whoever_the_caller_said_is_one() {
+        let (bbs, _) = test_bbs_as("sysop", true);
         assert!(bbs.is_sysop());
     }
 
@@ -730,7 +760,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_sysop_reads_and_lists_everything() {
-        let (mut bbs, store) = test_bbs("sysop");
+        let (mut bbs, store) = test_bbs_as("SYSOP", true);
         let theirs =
             seed_message(&store, message::Type::Personal, "W1AW", "K1ABC", "", "Theirs", "secret");
 
@@ -777,7 +807,8 @@ mod tests {
         let mut config = test_config();
         config.filter_config.rej_to = vec!["BANNED".to_string()];
         let forward = tests_support::forward_for(&messages, &profiles, &wp);
-        let mut bbs = Bbs::new("N7LEM", messages, profiles, wp, forward, config);
+        let mut bbs =
+            Bbs::new("N7LEM", false, test_identity(), messages, profiles, wp, forward, config);
 
         let result = bbs.store(message::Type::Personal, "BANNED", "", "Hello", "body").unwrap();
         assert!(matches!(result, SendResult::Rejected));
@@ -789,7 +820,8 @@ mod tests {
         let mut config = test_config();
         config.filter_config.hold_to = vec!["SUSPECT".to_string()];
         let forward = tests_support::forward_for(&messages, &profiles, &wp);
-        let mut bbs = Bbs::new("N7LEM", messages, profiles, wp, forward, config);
+        let mut bbs =
+            Bbs::new("N7LEM", false, test_identity(), messages, profiles, wp, forward, config);
 
         let result = bbs.store(message::Type::Personal, "SUSPECT", "", "Hello", "body").unwrap();
         assert!(matches!(result, SendResult::Held(_)));
@@ -990,15 +1022,5 @@ mod tests {
         bbs.set_zip("98101").unwrap();
         let profile = bbs.view_profile().unwrap();
         assert_eq!(profile.zip, "98101");
-    }
-
-    #[tokio::test]
-    async fn set_password_and_verify() {
-        let (bbs, _) = test_bbs("N7LEM");
-        bbs.set_password("hunter2").unwrap();
-
-        // Verify through core auth.
-        assert!(crate::apps::auth::verify_password(&bbs.profiles, "N7LEM", "hunter2").unwrap());
-        assert!(!crate::apps::auth::verify_password(&bbs.profiles, "N7LEM", "wrong").unwrap());
     }
 }

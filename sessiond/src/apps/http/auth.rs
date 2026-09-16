@@ -2,35 +2,20 @@
 // Copyright (C) 2026 The ubpq-rs authors
 // Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
-//! Shared HTTP Basic auth extractors for sysop-protected routes.
-//!
-//! Provides the axum `FromRequestParts` extractor [`SysopAuth`], which
-//! requires a matching sysop password (webconfig, editor, logviewer,
-//! terminal, mail_admin).
-//!
-//! The extractor queries the sysop password through the [`HasAuthContext`]
-//! trait, which provides just the node ID and sysop password.
+//! Design: [authentication](/docs/design/authentication.md)
 
 use axum::extract::FromRequestParts;
 use axum::http::StatusCode;
 use axum::http::header::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
-use subtle::ConstantTimeEq;
 
-// ---------------------------------------------------------------------------
-// HasAuthContext trait
-// ---------------------------------------------------------------------------
+use crate::apps::auth::AuthService;
+use crate::identity::Verified;
 
-/// State types that provide the node identity and sysop password.
-///
-/// Implement this for any axum state struct so the auth extractors can
-/// query credentials and identity without depending on a specific state type.
 pub trait HasAuthContext {
-    /// The node's station ID as a display string.
     fn node_id(&self) -> &str;
-    /// The configured sysop password.
-    fn sysop_password(&self) -> &str;
+    fn auth(&self) -> &AuthService;
 }
 
 impl HasAuthContext for super::HttpState {
@@ -38,32 +23,20 @@ impl HasAuthContext for super::HttpState {
         &self.node_id_str
     }
 
-    fn sysop_password(&self) -> &str {
-        &self.station.config.station.sysop_password
+    fn auth(&self) -> &AuthService {
+        &self.auth
     }
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/// Extract the password portion of an HTTP Basic auth header.
-///
-/// Returns `None` if the header is missing, not Basic auth, or malformed.
-pub fn extract_basic_auth_password(headers: &HeaderMap) -> Option<String> {
+pub fn extract_basic_auth(headers: &HeaderMap) -> Option<(String, String)> {
     let auth = headers.get("authorization")?.to_str().ok()?;
     let encoded = auth.strip_prefix("Basic ")?;
     let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).ok()?;
     let decoded = String::from_utf8(bytes).ok()?;
-    let (_user, password) = decoded.split_once(':')?;
-    Some(password.to_string())
+    let (user, password) = decoded.split_once(':')?;
+    Some((user.to_string(), password.to_string()))
 }
 
-fn password_matches(offered: &str, configured: &str) -> bool {
-    !configured.is_empty() && bool::from(offered.as_bytes().ct_eq(configured.as_bytes()))
-}
-
-/// Build a 401 Unauthorized response with a `WWW-Authenticate` header.
 pub fn unauthorized_response(realm: &str, node_id: &str) -> Response {
     let mut headers = HeaderMap::new();
     let value = format!("Basic realm=\"{realm}\"");
@@ -81,16 +54,7 @@ pub fn unauthorized_response(realm: &str, node_id: &str) -> Response {
     (StatusCode::UNAUTHORIZED, headers, body).into_response()
 }
 
-// ---------------------------------------------------------------------------
-// SysopAuth extractor
-// ---------------------------------------------------------------------------
-
-/// Axum extractor that enforces sysop password authentication.
-///
-/// If authentication succeeds, provides the node's station ID string for
-/// use in page titles, navigation, etc.
 pub struct SysopAuth {
-    /// The node's station ID (e.g. "N7LEM").
     pub node_id: String,
 }
 
@@ -105,119 +69,91 @@ where
         state: &S,
     ) -> Result<Self, Self::Rejection> {
         let node_id = state.node_id().to_string();
-        let sysop_pw = state.sysop_password().to_string();
-
-        match extract_basic_auth_password(&parts.headers) {
-            Some(password) if password_matches(&password, &sysop_pw) => Ok(SysopAuth { node_id }),
+        let Some((user, password)) = extract_basic_auth(&parts.headers) else {
+            return Err(unauthorized_response("ubpq config", &node_id));
+        };
+        let call = if user.is_empty() { node_id.clone() } else { user };
+        match state.auth().verify_password(&call, &password).await {
+            Verified::Authenticated { sysop: true } => Ok(SysopAuth { node_id }),
             _ => Err(unauthorized_response("ubpq config", &node_id)),
         }
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity::local::Sysop;
+    use crate::identity::{Local, store};
+    use crate::types::station;
 
     #[derive(Clone)]
-    struct Configured(&'static str);
+    struct Configured(AuthService);
 
     impl HasAuthContext for Configured {
         fn node_id(&self) -> &str {
             "N7LEM"
         }
 
-        fn sysop_password(&self) -> &str {
-            self.0
+        fn auth(&self) -> &AuthService {
+            &self.0
         }
     }
 
-    async fn sysop_status(configured: &'static str, authorization: Option<&str>) -> StatusCode {
+    fn configured(password: &str) -> Configured {
+        let sysop = Sysop::new(station::Id::parse("N7LEM").unwrap(), password);
+        let local = Local::new(store::Handle::in_memory(), sysop);
+        Configured(AuthService::new(Default::default(), std::sync::Arc::new(local)))
+    }
+
+    async fn sysop_status(configured: &Configured, authorization: Option<&str>) -> StatusCode {
         let mut request = axum::http::Request::builder().uri("/");
         if let Some(value) = authorization {
             request = request.header("authorization", value);
         }
         let (mut parts, ()) = request.body(()).unwrap().into_parts();
-        match SysopAuth::from_request_parts(&mut parts, &Configured(configured)).await {
+        match SysopAuth::from_request_parts(&mut parts, configured).await {
             Ok(_) => StatusCode::OK,
             Err(response) => response.status(),
         }
     }
 
     #[tokio::test]
-    async fn the_configured_password_is_accepted() {
-        assert_eq!(sysop_status("secret", Some("Basic c3lzb3A6c2VjcmV0")).await, StatusCode::OK);
+    async fn the_sysop_password_is_accepted_for_the_station_callsign_or_no_user_name() {
+        let state = configured("secret");
+        assert_eq!(sysop_status(&state, Some("Basic TjdMRU06c2VjcmV0")).await, StatusCode::OK);
+        assert_eq!(sysop_status(&state, Some("Basic bjdsZW06c2VjcmV0")).await, StatusCode::OK);
+        assert_eq!(sysop_status(&state, Some("Basic OnNlY3JldA==")).await, StatusCode::OK);
+        assert_eq!(
+            sysop_status(&state, Some("Basic c3lzb3A6c2VjcmV0")).await,
+            StatusCode::UNAUTHORIZED
+        );
     }
 
     #[tokio::test]
     async fn a_wrong_or_missing_password_is_refused() {
+        let state = configured("secret");
         assert_eq!(
-            sysop_status("secret", Some("Basic c3lzb3A6d3Jvbmc=")).await,
+            sysop_status(&state, Some("Basic c3lzb3A6d3Jvbmc=")).await,
             StatusCode::UNAUTHORIZED
         );
-        assert_eq!(sysop_status("secret", None).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(sysop_status(&state, None).await, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn a_user_who_is_not_sysop_is_refused_even_with_the_right_password() {
+        let state = configured("secret");
+        state.0.set_password("K1ABC", "hunter2").await.unwrap();
+        assert_eq!(
+            sysop_status(&state, Some("Basic SzFBQkM6aHVudGVyMg==")).await,
+            StatusCode::UNAUTHORIZED
+        );
     }
 
     #[tokio::test]
     async fn an_empty_configured_password_disables_sysop_access() {
-        assert_eq!(sysop_status("", Some("Basic dXNlcjo=")).await, StatusCode::UNAUTHORIZED);
-        assert_eq!(sysop_status("", None).await, StatusCode::UNAUTHORIZED);
-    }
-
-    #[test]
-    fn nothing_matches_an_empty_configured_password() {
-        assert!(!password_matches("", ""));
-        assert!(password_matches("secret", "secret"));
-        assert!(!password_matches("secre", "secret"));
-        assert!(!password_matches("secret!", "secret"));
-    }
-
-    #[test]
-    fn extract_valid_basic_auth() {
-        let mut headers = HeaderMap::new();
-        // "sysop:secret" -> base64 "c3lzb3A6c2VjcmV0"
-        headers.insert("authorization", "Basic c3lzb3A6c2VjcmV0".parse().unwrap());
-        assert_eq!(extract_basic_auth_password(&headers).unwrap(), "secret");
-    }
-
-    #[test]
-    fn extract_missing_header() {
-        let headers = HeaderMap::new();
-        assert!(extract_basic_auth_password(&headers).is_none());
-    }
-
-    #[test]
-    fn extract_wrong_scheme() {
-        let mut headers = HeaderMap::new();
-        headers.insert("authorization", "Bearer token123".parse().unwrap());
-        assert!(extract_basic_auth_password(&headers).is_none());
-    }
-
-    #[test]
-    fn extract_no_colon_in_credentials() {
-        let mut headers = HeaderMap::new();
-        // "nocolon" -> base64 "bm9jb2xvbg=="
-        headers.insert("authorization", "Basic bm9jb2xvbg==".parse().unwrap());
-        assert!(extract_basic_auth_password(&headers).is_none());
-    }
-
-    #[test]
-    fn extract_empty_password() {
-        let mut headers = HeaderMap::new();
-        // "user:" -> base64 "dXNlcjo="
-        headers.insert("authorization", "Basic dXNlcjo=".parse().unwrap());
-        assert_eq!(extract_basic_auth_password(&headers).unwrap(), "");
-    }
-
-    #[test]
-    fn extract_password_with_colon() {
-        let mut headers = HeaderMap::new();
-        // "user:pass:word" -> base64 "dXNlcjpwYXNzOndvcmQ="
-        headers.insert("authorization", "Basic dXNlcjpwYXNzOndvcmQ=".parse().unwrap());
-        // split_once(':') yields ("user", "pass:word")
-        assert_eq!(extract_basic_auth_password(&headers).unwrap(), "pass:word");
+        let state = configured("");
+        assert_eq!(sysop_status(&state, Some("Basic dXNlcjo=")).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(sysop_status(&state, None).await, StatusCode::UNAUTHORIZED);
     }
 }

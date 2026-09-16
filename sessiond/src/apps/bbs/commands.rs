@@ -266,6 +266,10 @@ fn chosen(bbs: &Bbs, which: &Selection) -> Result<Vec<message::Id>, Diagnostic> 
 impl BbsCommands {
     fn perform(self, bbs: &mut Bbs) -> Result<Evaluated, Diagnostic> {
         match self {
+            Self::SetPassword(password) => {
+                bbs.change_password(password);
+                text("Password updated.\n".to_owned())
+            }
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Send { kind, to, at } => {
                 bbs.compose(kind, to, at);
@@ -314,10 +318,6 @@ impl BbsCommands {
             Self::SetZip(zip) => {
                 bbs.set_zip(&zip).map_err(store_error)?;
                 text("ZIP updated.\n".to_owned())
-            }
-            Self::SetPassword(password) => {
-                bbs.set_password(&password).map_err(store_error)?;
-                text("Password updated.\n".to_owned())
             }
             Self::Profile => {
                 text(format::format_profile(&bbs.view_profile().map_err(store_error)?))
@@ -425,8 +425,23 @@ impl Commands for BbsCommands {
         context: &'a mut Self::Context,
         _state: &'a mut State,
     ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
-        let result = self.perform(&mut context.lock().unwrap_or_else(|e| e.into_inner()));
-        Box::pin(async move { result })
+        let (result, change) = {
+            let mut bbs = context.lock().unwrap_or_else(|e| e.into_inner());
+            let result = self.perform(&mut bbs);
+            (
+                result,
+                bbs.take_password_change()
+                    .map(|p| (bbs.identity().clone(), bbs.call().to_owned(), p)),
+            )
+        };
+        Box::pin(async move {
+            if let Some((identity, call, password)) = change {
+                identity.set_password(&call, &password).await.map_err(|e| {
+                    Diagnostic::Malformed { verb: "PASSWORD".to_owned(), what: e.to_string() }
+                })?;
+            }
+            result
+        })
     }
 }
 

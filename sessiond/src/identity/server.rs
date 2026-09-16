@@ -3,7 +3,7 @@
 
 //! Design: [session-daemon](/docs/design/session-daemon.md)
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
@@ -133,23 +133,38 @@ impl IdentityRpc for Service {
     }
 }
 
-pub async fn serve(
-    local: Arc<Local>,
+pub struct Listener {
     path: PathBuf,
-    cancel: CancellationToken,
-) -> Result<(), std::io::Error> {
-    if path.exists() {
-        std::fs::remove_file(&path)?;
+    listener: tokio::net::UnixListener,
+}
+
+impl Listener {
+    pub fn bind(path: PathBuf) -> Result<Self, std::io::Error> {
+        if path.exists() {
+            std::fs::remove_file(&path)?;
+        }
+        let listener = tokio::net::UnixListener::bind(&path)?;
+        Ok(Self { path, listener })
     }
-    let listener = tokio::net::UnixListener::bind(&path)?;
-    let incoming = tokio_stream::wrappers::UnixListenerStream::new(listener);
-    let served = tonic::transport::Server::builder()
-        .add_service(IdentityServer::new(Service(local)))
-        .serve_with_incoming_shutdown(incoming, cancel.cancelled())
-        .await
-        .map_err(std::io::Error::other);
-    let _ = std::fs::remove_file(&path);
-    served
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub async fn serve(
+        self,
+        local: Arc<Local>,
+        cancel: CancellationToken,
+    ) -> Result<(), std::io::Error> {
+        let incoming = tokio_stream::wrappers::UnixListenerStream::new(self.listener);
+        let served = tonic::transport::Server::builder()
+            .add_service(IdentityServer::new(Service(local)))
+            .serve_with_incoming_shutdown(incoming, cancel.cancelled())
+            .await
+            .map_err(std::io::Error::other);
+        let _ = std::fs::remove_file(&self.path);
+        served
+    }
 }
 
 #[cfg(test)]
@@ -166,13 +181,8 @@ mod tests {
         let sysop = Sysop::new(station::Id::parse("N7LEM").unwrap(), "s3cret");
         let local = Arc::new(Local::new(store::Handle::in_memory(), sysop));
         let cancel = CancellationToken::new();
-        let served = tokio::spawn(serve(local, path.clone(), cancel.clone()));
-        for _ in 0..50 {
-            if path.exists() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
+        let listener = Listener::bind(path.clone()).unwrap();
+        let served = tokio::spawn(listener.serve(local, cancel.clone()));
         let remote = Remote::new(&path);
 
         assert_eq!(

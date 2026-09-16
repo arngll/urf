@@ -114,8 +114,8 @@ where
                 }
                 Response::VerifyAuth { call, password } => {
                     let accepted = matches!(
-                        auth.verify_password(call, password),
-                        auth::AuthResult::Authenticated { .. }
+                        auth.verify_password(call, password).await,
+                        crate::identity::Verified::Authenticated { .. }
                     );
 
                     if accepted {

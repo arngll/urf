@@ -335,6 +335,7 @@ pub struct MailHandles {
     pub messages: crate::store::message::Handle,
     pub profiles: crate::store::profile::Handle,
     pub forward: crate::core::services::forward::ForwardHandle,
+    pub identity: std::sync::Arc<dyn crate::identity::Identity>,
 }
 
 /// Channel capacity for session event streams created during connect.
@@ -960,6 +961,7 @@ mod tests {
                 messages: ts.messages.clone(),
                 profiles: ts.profiles.clone(),
                 forward: ForwardHandle::new(tx),
+                identity: ts.identity.clone(),
             },
         );
         let state = State::new(id("VK2DOT"), false, id("N7LEM"));

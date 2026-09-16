@@ -349,11 +349,17 @@ mod tests {
     fn make_bbs_config() -> BbsConfig {
         BbsConfig {
             data_dir: std::path::PathBuf::from(":memory:"),
-            sysop_calls: vec!["SYSOP".into()],
             otp_keyphrase: None,
             filter_config: Default::default(),
             session_timeout: std::time::Duration::from_secs(1800),
         }
+    }
+
+    fn make_identity() -> std::sync::Arc<dyn crate::identity::Identity> {
+        std::sync::Arc::new(crate::identity::Local::new(
+            crate::identity::store::Handle::in_memory(),
+            None,
+        ))
     }
 
     fn make_text_ui() -> TextUi {
@@ -362,6 +368,8 @@ mod tests {
         let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
         let bbs = Bbs::new(
             "N7LEM",
+            false,
+            make_identity(),
             messages.clone(),
             profiles.clone(),
             wp.clone(),
@@ -375,15 +383,15 @@ mod tests {
         let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
         let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
         let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
-        let mut config = make_bbs_config();
-        config.sysop_calls = vec!["N7LEM".into()];
         let bbs = Bbs::new(
             "N7LEM",
+            true,
+            make_identity(),
             messages.clone(),
             profiles.clone(),
             wp.clone(),
             controller::tests_support::forward_for(&messages, &profiles, &wp),
-            config,
+            make_bbs_config(),
         );
         TextUi::new(bbs)
     }
@@ -732,8 +740,11 @@ mod tests {
         let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
         let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
         let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
+        let identity = make_identity();
         let bbs = Bbs::new(
             "N7LEM",
+            false,
+            identity.clone(),
             messages.clone(),
             profiles.clone(),
             wp.clone(),
@@ -746,10 +757,14 @@ mod tests {
             say(&mut ui, "PASSWORD The quick fox, 2 hops!").await,
             said("Password updated.\n")
         );
-        let verify = |plain: &str| crate::apps::auth::verify_password(&profiles, "N7LEM", plain);
-        assert!(verify("The quick fox, 2 hops!").unwrap());
-        assert!(!verify("The").unwrap());
-        assert!(!verify("the quick fox, 2 hops!").unwrap());
+        use crate::identity::Verified;
+        let user = Verified::Authenticated { sysop: false };
+        assert_eq!(identity.verify("N7LEM", "The quick fox, 2 hops!").await.unwrap(), user);
+        assert_eq!(identity.verify("N7LEM", "The").await.unwrap(), Verified::Failed);
+        assert_eq!(
+            identity.verify("N7LEM", "the quick fox, 2 hops!").await.unwrap(),
+            Verified::Failed
+        );
 
         assert_eq!(say(&mut ui, "PASSWORD").await, said("*** Usage: PA[SSWORD] password\n"));
     }
@@ -780,6 +795,8 @@ mod tests {
         messages.create_message(hdr, "secret").unwrap();
         let bbs = Bbs::new(
             "N7LEM",
+            false,
+            make_identity(),
             messages.clone(),
             profiles.clone(),
             wp.clone(),

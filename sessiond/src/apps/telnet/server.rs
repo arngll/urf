@@ -250,14 +250,18 @@ where
         }
 
         // Check if this is a known (privileged) user account.
-        if auth.is_sysop(&username) || auth.begin_srp(&username).is_some() {
+        let flags = auth.flags(&username).await;
+        let known = auth.is_sysop(&username).await
+            || flags
+                .intersects(crate::identity::Flags::HAS_PASSWORD | crate::identity::Flags::HAS_SRP);
+        if known {
             // Known user — require password authentication.
             ts.write_raw(auth.password_msg().as_bytes()).await?;
             let password = ts.read_password().await?;
             let password = password.trim().to_string();
 
-            match auth.verify_password(&username, &password) {
-                auth::AuthResult::Authenticated { sysop } => {
+            match auth.verify_password(&username, &password).await {
+                crate::identity::Verified::Authenticated { sysop } => {
                     return Ok((username.to_ascii_uppercase(), sysop));
                 }
                 _ => {
@@ -303,18 +307,14 @@ where
 {
     use crate::types::crypto::srp;
 
-    let (server_session, salt) = match auth.begin_srp(username) {
-        Some(pair) => pair,
-        None => return Ok(None),
+    let Some(challenge) = auth.begin_srp(username).await else {
+        return Ok(None);
     };
 
     // Send SRP challenge: salt and server public ephemeral (B).
-    let challenge = format!(
-        "SRP {} {}\r\n",
-        srp::to_hex(&salt),
-        srp::to_hex(server_session.public_ephemeral()),
-    );
-    ts.write_raw(challenge.as_bytes()).await?;
+    let line =
+        format!("SRP {} {}\r\n", srp::to_hex(&challenge.salt), srp::to_hex(&challenge.b_pub),);
+    ts.write_raw(line.as_bytes()).await?;
 
     // Read client response (protocol data, no echo).
     let response = ts.read_password().await?;
@@ -350,16 +350,16 @@ where
     };
 
     // Verify client proof.
-    match server_session.verify(&a_pub, &m1) {
-        Ok(verified) => {
-            let ok_msg = format!("SRP OK {}\r\n", srp::to_hex(&verified.server_proof));
+    match auth.finish_srp(challenge.token, &a_pub, &m1).await {
+        Some(proven) => {
+            let ok_msg = format!("SRP OK {}\r\n", srp::to_hex(&proven.server_proof));
             ts.write_raw(ok_msg.as_bytes()).await?;
             Ok(Some(SrpLoginResult {
                 callsign: username.to_ascii_uppercase(),
-                sysop: auth.is_sysop(username),
+                sysop: auth.is_sysop(username).await,
             }))
         }
-        Err(_) => {
+        None => {
             ts.write_raw(b"SRP FAIL\r\n").await?;
             Ok(None)
         }
@@ -398,24 +398,16 @@ mod tests {
     /// Build an auth service with one known sysop user.
     fn test_auth() -> auth::AuthService {
         let config = auth::Config {
-            users: vec![
-                auth::AppUser::new(
-                    "N7LEM".into(),
-                    "N7LEM".into(),
-                    auth::Credential::Password("secret".into()),
-                    true,
-                )
-                .unwrap(),
-            ],
             login_msg: "user: ".into(),
             password_msg: "password: ".into(),
             ctext: "Welcome\n".into(),
             node_id: "N7LEM".into(),
             srp_enabled: false,
         };
-        let profiles =
-            crate::store::profile::Handle::open(std::path::Path::new(":memory:")).unwrap();
-        auth::AuthService::new(config, profiles)
+        let sysop =
+            crate::identity::local::Sysop::new(station::Id::parse("N7LEM").unwrap(), "secret");
+        let local = crate::identity::Local::new(crate::identity::store::Handle::in_memory(), sysop);
+        auth::AuthService::new(config, std::sync::Arc::new(local))
     }
 
     /// Client-side helper wrapping a `DuplexStream` for telnet interaction.

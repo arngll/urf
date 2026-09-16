@@ -106,12 +106,13 @@ pub fn app_modes<I: session::Io>(
     engine: &EngineHandles,
     stores: &StoreHandles,
     services: &ServiceHandles,
+    auth: &auth::AuthService,
 ) -> AppModes<I> {
     let mut modes = AppModes::new();
-    modes.register(Kind::Node, node::mode::factory(station, engine, stores, services));
+    modes.register(Kind::Node, node::mode::factory(station, engine, stores, services, auth));
     match (services.bbs_config.clone(), services.forward.clone()) {
         (Some(config), Some(forward)) => {
-            modes.register(Kind::Bbs, bbs::mode::factory(stores, forward, config));
+            modes.register(Kind::Bbs, bbs::mode::factory(stores, forward, config, auth.clone()));
         }
         (Some(_), None) => {
             log::error!(

@@ -84,7 +84,6 @@ pub struct NodeConfigView {
 #[derive(Debug, Clone, Default)]
 pub struct BbsConfigView {
     pub bbs_id: String,
-    pub sysop_calls: Vec<String>,
     pub personal_lifetime: u32,
     pub bulletin_lifetime: u32,
     pub traffic_lifetime: u32,

@@ -50,6 +50,8 @@ pub struct TestStation {
     pub hadr: crate::store::hadr::Handle,
     pub mheard: crate::store::mheard::Handle,
     pub messages: crate::store::message::Handle,
+    pub identity: Arc<dyn crate::identity::Identity>,
+    pub auth: crate::apps::auth::AuthService,
     pub monitor_tx: tokio::sync::broadcast::Sender<crate::core::monitor::MonitorFrame>,
 }
 
@@ -68,6 +70,16 @@ pub fn spawn_station_with_config(config: station::Config) -> (TestStation, Cance
     let (profiles, wp, hadr, mheard, messages) =
         crate::store::open_stores(config).expect("open test stores");
     let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
+    let sysop =
+        config.station.callsign.clone().and_then(|call| {
+            crate::identity::local::Sysop::new(call, &config.station.sysop_password)
+        });
+    let identity: Arc<dyn crate::identity::Identity> =
+        Arc::new(crate::identity::Local::new(crate::identity::store::Handle::in_memory(), sysop));
+    let auth = crate::apps::auth::AuthService::new(
+        crate::apps::auth::Config::from(config),
+        identity.clone(),
+    );
     let monitor_log: MonitorLog =
         Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
 
@@ -90,6 +102,8 @@ pub fn spawn_station_with_config(config: station::Config) -> (TestStation, Cance
         hadr,
         mheard,
         messages,
+        identity,
+        auth,
         monitor_tx,
     };
 
@@ -150,6 +164,7 @@ impl TestStation {
             &self.engine_handles(),
             &self.store_handles(),
             &services,
+            &self.auth,
         ))
     }
 }

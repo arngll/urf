@@ -715,7 +715,6 @@ mod tests {
     fn make_bbs_config() -> BbsConfig {
         BbsConfig {
             data_dir: std::path::PathBuf::from(":memory:"),
-            sysop_calls: vec![],
             otp_keyphrase: None,
             filter_config: Default::default(),
             session_timeout: std::time::Duration::from_secs(1800),
@@ -742,6 +741,7 @@ mod tests {
             &ts.engine_handles(),
             &stores,
             &services,
+            &ts.auth,
         ));
         // A Maker that carries mail, so a partner's SID reaches the
         // forwarding protocol rather than a refusal.
@@ -752,6 +752,7 @@ mod tests {
                 messages: stores.messages.clone(),
                 profiles: stores.profiles.clone(),
                 forward: services.forward.clone().expect("just built one"),
+                identity: ts.identity.clone(),
             },
         );
         Session::new(io, state, maker, app_modes, mode::Next::Node)

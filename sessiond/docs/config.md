@@ -15,6 +15,10 @@ exception is `isp`, which also needs `enabled #true`.
 ```kdl usrv
 station {
     callsign "N7LEM"
+    sysop_password "hunter2"
+}
+daemon {
+    address unix "/run/usrv/usrv.sock"
 }
 tnc {
     address url "http://127.0.0.1:9100"
@@ -35,11 +39,13 @@ tnc_emu_port {
 ```kdl noded
 station {
     callsign "N7LEM"
-    sysop_password "hunter2"
     position 47.6 -122.3
     tls {
         auto_cert #true
     }
+}
+daemon {
+    address unix "/run/usrv/usrv.sock"
 }
 tnc {
     address url "http://127.0.0.1:9100"
@@ -70,7 +76,6 @@ services {
         ftp { address tcp "127.0.0.1" 2121; passive_ports 50000 50100 }
         abtp { address ax25 "N7LEM-3" }
         data_dir "/var/lib/noded/mail"
-        sysop_calls { - "N7LEM" }
         forward_remote {
             id "VK2DOT"
             fwd_interval 600
@@ -110,7 +115,7 @@ An `address` names its kind first: `address tcp "127.0.0.1" 8010`,
 Value types: a *string* is quoted; a *callsign* is a string such as
 `"N7LEM-1"`; a *bool* is `#true` or `#false`; an *integer* has the
 range shown; a *path* is a string naming a file or directory; a
-*list* is dash items, `sysop_calls { - "N7LEM" }`; a *block* has
+*list* is dash items, `bad_words { - "drat" }`; a *block* has
 children in braces; *blocks* may repeat; a *duration* is written any
 of three ways:
 
@@ -138,8 +143,8 @@ Each binary refuses a section the other one reads.
 | `station.info` | string | `""` | What the `INFO` command shows (noded). |
 | `station.locator` | string | `""` | The Maidenhead locator (noded). |
 | `station.position` | latitude and longitude | none | Where the station is, in decimal degrees; what the APRS beacon reports (noded). |
-| `station.sysop_password` | string | `""` | The sysop password; empty disables sysop login everywhere (noded). |
-| `station.sysop_password_file` | path | `""` | A file whose first line is the sysop password, relative to the config file, so the config carries no secret; not with `sysop_password` (noded). |
+| `station.sysop_password` | string | `""` | The sysop password; empty disables sysop login everywhere (usrv). |
+| `station.sysop_password_file` | path | `""` | A file whose first line is the sysop password, relative to the config file, so the secret is not in the config; not with `sysop_password` (usrv). |
 | `station.srp_enable_bbs` | bool | `#false` | Offer SRP authentication to BBS callers (noded). |
 | `station.tls` | block | none | The certificate for listeners that do not name their own (noded). |
 | `station.tls.cert_path` | path | none | The certificate. |
@@ -154,6 +159,16 @@ to the station what a TNC was; absent, it runs unattached.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `tnc.address` | `unix "/path"` or `url "http://host:port"` | required | ukza's session interface: a socket on this host, or an endpoint elsewhere. |
+
+## `daemon` (both)
+
+The session daemon's local interface, a Unix domain socket: usrv
+serves its identity interface there, and noded asks it there.  A node
+without one authenticates nobody.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `daemon.address` | `unix "/path"` | `usrv.sock` under `station.storage` (usrv); none (noded) | Where the daemon's identity interface is. |
 
 ## `telemetry` (both)
 
@@ -260,7 +275,6 @@ and its listeners.  Present, the BBS runs.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.mail.data_dir` | path | `"./mail"` | Where messages are kept. |
-| `services.mail.sysop_calls` | list of callsigns | none | Callsigns with sysop rights in the BBS. |
 | `services.mail.otp_keyphrase` | string | none | The one-time-password keyphrase for sysop login over radio. |
 | `services.mail.wp_enabled` | bool | `#false` | Take part in the white pages. |
 | `services.mail.personal_lifetime_days` | integer | `30` | How long a personal message is kept. |
@@ -286,7 +300,7 @@ and its listeners.  Present, the BBS runs.
 | `services.mail.max_tx_size` | integer | `99999` | The largest message sent. |
 | `services.mail.max_rx_size` | integer | `99999` | The largest message accepted. |
 | `services.mail.dont_hold_new_users` | bool | `#false` | Do not hold messages from unknown users. |
-| `services.mail.send_sys_to_sysop_call` | bool | `#false` | Deliver messages to SYSOP to `services.mail.sysop_calls`. |
+| `services.mail.send_sys_to_sysop_call` | bool | `#false` | Deliver messages addressed to SYSOP to the sysop; nothing reads it yet. |
 | `services.mail.send_bbs_to_sysop_call` | bool | `#false` | Deliver messages to the BBS callsign to the sysop. |
 | `services.mail.send_non_delivery_msgs` | bool | `#true` | Send non-delivery notices. |
 | `services.mail.localtime` | bool | `#false` | Show times in local time. |

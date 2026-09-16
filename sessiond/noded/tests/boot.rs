@@ -108,7 +108,6 @@ tnc_emu_port {
 }
 
 #[test]
-#[ignore]
 fn noded_rejects_a_sysop_password() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
@@ -331,6 +330,7 @@ fn the_reference_config_passes_check() {
         [
             "station: N7LEM",
             "tnc: http://127.0.0.1:9100",
+            "daemon: /run/usrv/usrv.sock",
             "tls: self-signed certificate",
             "node: answers at LEM (quality 200)",
             "telnet: 127.0.0.1:8010",

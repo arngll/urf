@@ -81,11 +81,8 @@ fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyho
     {
         foreign.push("tls");
     }
-    if !sc.station.sysop_password.is_empty()
-        || !sc.station.sysop_password_file.is_empty()
-        || sc.station.srp_enable_bbs
-    {
-        foreign.push("station sysop_password and srp_enable_bbs");
+    if sc.station.srp_enable_bbs {
+        foreign.push("station srp_enable_bbs");
     }
     if !sc.station.ctext.is_empty() || !sc.station.info.is_empty() || !sc.station.locator.is_empty()
     {
@@ -127,6 +124,28 @@ async fn main() -> anyhow::Result<()> {
 
     log::info!("usrv daemon starting");
     log::info!("Station: {my_id}");
+
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let identity_db = if sc.storage.sqlite_data_dir == ":memory:" {
+        std::path::PathBuf::from(":memory:")
+    } else {
+        std::fs::create_dir_all(&sc.storage.sqlite_data_dir)?;
+        std::path::Path::new(&sc.storage.sqlite_data_dir).join("identity.db")
+    };
+    let identities = usrv::identity::store::Handle::open(&identity_db)?;
+    let sysop = usrv::identity::local::Sysop::new(my_id.clone(), &sc.station.sysop_password);
+    if sysop.is_none() {
+        log::warn!("no sysop password: nobody is sysop");
+    }
+    let local = Arc::new(usrv::identity::Local::new(identities, sysop));
+    let socket = match &sc.daemon {
+        Some(daemon) => daemon.address.clone(),
+        None => std::path::Path::new(&sc.storage.sqlite_data_dir).join("usrv.sock"),
+    };
+    let listener = usrv::identity::server::Listener::bind(socket)
+        .map_err(|e| anyhow::anyhow!("binding the identity socket: {e}"))?;
+    log::info!("Identity: {}", listener.path().display());
+    let identity_task = tokio::spawn(listener.serve(local, cancel.child_token()));
 
     // The protocol-engine interface.  Until phase 4 moves the
     // listeners here, noded answers callers and the daemon's
@@ -188,6 +207,10 @@ async fn main() -> anyhow::Result<()> {
         tokio::signal::ctrl_c().await.ok();
     }
     log::info!("Shutdown signal received");
+    cancel.cancel();
+    if let Err(e) = identity_task.await {
+        log::warn!("identity interface: {e}");
+    }
 
     log::info!("Shutdown complete.");
     Ok(())

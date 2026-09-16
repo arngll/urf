@@ -235,10 +235,18 @@ mod tests {
         tokio::spawn(async move {
             let mut frames = Frames::default();
             let hello = handshake::hello(&frames.next(&far).await.unwrap()).unwrap();
-            let (challenged, challenge) = hello.challenge(&reg.salt, &reg.verifier);
+            let session = srp::ServerSession::new(&reg.salt, &reg.verifier);
+            let challenge = hello.challenge(&reg.salt, session.public_ephemeral());
             answer(&far, challenge).await;
-            let (confirmation, key) = match challenged.on_proof(&frames.next(&far).await.unwrap()) {
-                Ok(done) => done,
+            let proof = frames.next(&far).await.unwrap();
+            let verified = handshake::proof(&proof).and_then(|(a_pub, m1)| {
+                session.verify(&a_pub, &m1).map_err(|_| handshake::Error::BadProof)
+            });
+            let (confirmation, key) = match verified {
+                Ok(verified) => (
+                    handshake::confirmation(&verified.server_proof),
+                    handshake::key(&verified.session_key).unwrap(),
+                ),
                 Err(e) => {
                     answer(&far, handshake::refusal(&e.to_string())).await;
                     return Vec::new();
@@ -350,9 +358,12 @@ mod tests {
         let hangup = tokio::spawn(async move {
             let mut frames = Frames::default();
             let hello = handshake::hello(&frames.next(&far).await.unwrap()).unwrap();
-            let (challenged, challenge) = hello.challenge(&reg.salt, &reg.verifier);
+            let session = srp::ServerSession::new(&reg.salt, &reg.verifier);
+            let challenge = hello.challenge(&reg.salt, session.public_ephemeral());
             answer(&far, challenge).await;
-            let (confirmation, _) = challenged.on_proof(&frames.next(&far).await.unwrap()).unwrap();
+            let (a_pub, m1) = handshake::proof(&frames.next(&far).await.unwrap()).unwrap();
+            let verified = session.verify(&a_pub, &m1).unwrap();
+            let confirmation = handshake::confirmation(&verified.server_proof);
             answer(&far, confirmation).await;
             let Ok(Received::Data(_)) = far.recv().await else { panic!() };
             far.disconnect();

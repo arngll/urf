@@ -63,7 +63,6 @@ services {{
 }
 
 #[test]
-#[ignore]
 fn noded_authenticates_through_the_session_daemon() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("usrv")).unwrap();

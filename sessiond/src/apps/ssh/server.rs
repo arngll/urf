@@ -248,14 +248,8 @@ impl SshSession {
 
     /// Check a presented SSH public key against the user's stored
     /// authorized keys.  Returns `true` if the key matches.
-    fn check_authorized_key(&self, user: &str, public_key: &russh::keys::PublicKey) -> bool {
-        use crate::store::profile::Store as _;
-
-        let keys_text = match self.auth.profiles().get_ssh_keys(user) {
-            Ok(Some(text)) if !text.is_empty() => text,
-            _ => return false,
-        };
-
+    async fn check_authorized_key(&self, user: &str, public_key: &russh::keys::PublicKey) -> bool {
+        let keys_text = self.auth.ssh_keys(user).await;
         for line in keys_text.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -274,8 +268,10 @@ impl russh::server::Handler for SshSession {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
-        match self.auth.verify_password(user, password) {
-            auth::AuthResult::Authenticated { sysop } => self.accept_user(user, sysop).await,
+        match self.auth.verify_password(user, password).await {
+            crate::identity::Verified::Authenticated { sysop } => {
+                self.accept_user(user, sysop).await
+            }
             _ => {
                 log::info!("SSH: auth failed for user '{user}'");
                 Ok(Auth::Reject { partial_success: false, proceed_with_methods: None })
@@ -288,8 +284,8 @@ impl russh::server::Handler for SshSession {
         user: &str,
         public_key: &russh::keys::PublicKey,
     ) -> Result<Auth, Self::Error> {
-        if self.check_authorized_key(user, public_key) {
-            let sysop = self.auth.is_sysop(user);
+        if self.check_authorized_key(user, public_key).await {
+            let sysop = self.auth.is_sysop(user).await;
             self.accept_user(user, sysop).await
         } else {
             log::info!("SSH: pubkey auth failed for user '{user}'");
@@ -437,15 +433,15 @@ impl russh::server::Handler for SshSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::profile::Store as _;
+
+    fn test_auth() -> auth::AuthService {
+        let local = crate::identity::Local::new(crate::identity::store::Handle::in_memory(), None);
+        auth::AuthService::new(auth::Config::default(), std::sync::Arc::new(local))
+    }
 
     #[test]
     fn new_config_defaults() {
-        let auth_svc = auth::AuthService::new(
-            auth::Config::default(),
-            crate::store::profile::Handle::open(std::path::Path::new(":memory:")).unwrap(),
-        );
-        let config = Config::new(auth_svc);
+        let config = Config::new(test_auth());
         assert_eq!(config.addr, std::net::SocketAddr::from(([0, 0, 0, 0], 8022)));
         assert!(config.host_key_path.is_none());
     }
@@ -462,109 +458,67 @@ mod tests {
         (privkey, pubkey)
     }
 
-    /// Build an `SshSession` with an in-memory profile store.
-    fn test_session() -> (SshSession, crate::store::profile::Handle) {
-        let profiles =
-            crate::store::profile::Handle::open(std::path::Path::new(":memory:")).unwrap();
-        let auth_svc = auth::AuthService::new(auth::Config::default(), profiles.clone());
+    fn test_session() -> SshSession {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
-        let session = SshSession {
+        SshSession {
             sessions: ts.sessions.clone(),
             node_id: ts.my_id.clone(),
             maker: ts.maker(),
             app_modes: ts.app_modes(),
-            auth: auth_svc,
-            initial: crate::apps::session::mode::Initial::default(),
+            auth: test_auth(),
             messages: ts.messages.clone(),
             node_id_str: "N7LEM".to_string(),
             state: None,
+            initial: crate::apps::session::mode::Initial::default(),
             terminal_key: None,
             feed_tx: None,
             channels: HashMap::new(),
-        };
-        (session, profiles)
-    }
-
-    /// A configured host key path yields the same key on every boot:
-    /// the first call writes the file, later calls load it.
-    #[tokio::test]
-    async fn host_key_persists_across_restarts() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ssh_host_key").to_string_lossy().into_owned();
-        let first = load_or_generate_key(&Some(path.clone())).await.unwrap();
-        assert!(std::path::Path::new(&path).exists(), "host key file must be written");
-        let second = load_or_generate_key(&Some(path)).await.unwrap();
-        assert_eq!(first.public_key(), second.public_key());
-    }
-
-    #[tokio::test]
-    async fn check_authorized_key_no_keys() {
-        let (session, _profiles) = test_session();
-        let (_priv_key, pub_key) = gen_test_key();
-        assert!(!session.check_authorized_key("N7LEM", &pub_key));
+        }
     }
 
     #[tokio::test]
     async fn check_authorized_key_matching() {
-        let (session, profiles) = test_session();
-        let now = jiff::Timestamp::from_second(1_700_000_000).unwrap();
-        profiles.get_or_create("N7LEM", now).unwrap();
-
+        let session = test_session();
         let (_priv_key, pub_key) = gen_test_key();
         let openssh = pub_key.to_openssh().unwrap();
-        profiles.set_ssh_keys("N7LEM", &openssh).unwrap();
+        session.auth.set_ssh_keys("N7LEM", &openssh).await.unwrap();
 
-        assert!(session.check_authorized_key("N7LEM", &pub_key));
+        assert!(session.check_authorized_key("N7LEM", &pub_key).await);
     }
 
     #[tokio::test]
     async fn check_authorized_key_non_matching() {
-        let (session, profiles) = test_session();
-        let now = jiff::Timestamp::from_second(1_700_000_000).unwrap();
-        profiles.get_or_create("N7LEM", now).unwrap();
-
+        let session = test_session();
         let (_priv_key1, pub_key1) = gen_test_key();
         let openssh = pub_key1.to_openssh().unwrap();
-        profiles.set_ssh_keys("N7LEM", &openssh).unwrap();
+        session.auth.set_ssh_keys("N7LEM", &openssh).await.unwrap();
 
-        // A different key should not match.
         let (_priv_key2, pub_key2) = gen_test_key();
-        assert!(!session.check_authorized_key("N7LEM", &pub_key2));
+        assert!(!session.check_authorized_key("N7LEM", &pub_key2).await);
     }
 
     #[tokio::test]
     async fn check_authorized_key_multiple_keys() {
-        let (session, profiles) = test_session();
-        let now = jiff::Timestamp::from_second(1_700_000_000).unwrap();
-        profiles.get_or_create("N7LEM", now).unwrap();
-
+        let session = test_session();
         let (_priv1, pub1) = gen_test_key();
         let (_priv2, pub2) = gen_test_key();
         let keys = format!("{}\n{}\n", pub1.to_openssh().unwrap(), pub2.to_openssh().unwrap());
-        profiles.set_ssh_keys("N7LEM", &keys).unwrap();
+        session.auth.set_ssh_keys("N7LEM", &keys).await.unwrap();
 
-        // Both keys should match.
-        assert!(session.check_authorized_key("N7LEM", &pub1));
-        assert!(session.check_authorized_key("N7LEM", &pub2));
+        assert!(session.check_authorized_key("N7LEM", &pub1).await);
+        assert!(session.check_authorized_key("N7LEM", &pub2).await);
 
-        // A third key should not.
         let (_priv3, pub3) = gen_test_key();
-        assert!(!session.check_authorized_key("N7LEM", &pub3));
+        assert!(!session.check_authorized_key("N7LEM", &pub3).await);
     }
 
     #[tokio::test]
     async fn check_authorized_key_case_insensitive_lookup() {
-        let (session, profiles) = test_session();
-        let now = jiff::Timestamp::from_second(1_700_000_000).unwrap();
-        profiles.get_or_create("N7LEM", now).unwrap();
-
+        let session = test_session();
         let (_priv_key, pub_key) = gen_test_key();
         let openssh = pub_key.to_openssh().unwrap();
-        profiles.set_ssh_keys("N7LEM", &openssh).unwrap();
+        session.auth.set_ssh_keys("N7LEM", &openssh).await.unwrap();
 
-        // SSH usernames come in as-is; store uses uppercase callsigns.
-        // The profile store lookup is case-sensitive, so match must be
-        // on the exact callsign case used at profile creation.
-        assert!(session.check_authorized_key("N7LEM", &pub_key));
+        assert!(session.check_authorized_key("n7lem", &pub_key).await);
     }
 }

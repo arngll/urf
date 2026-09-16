@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The ubpq-rs authors
 
 use crate::types::abtp::Key;
-use crate::types::crypto::srp::{ClientSession, ServerSession};
+use crate::types::crypto::srp::ClientSession;
 use crate::types::station;
 
 pub const HELLO: u8 = 0x01;
@@ -99,10 +99,6 @@ pub struct Hello {
     callsign: station::Id,
 }
 
-pub struct Challenged {
-    session: ServerSession,
-}
-
 pub fn hello(frame: &[u8]) -> Result<Hello, Error> {
     let (kind, rest) =
         frame.split_first().ok_or_else(|| Error::Malformed("an empty frame".into()))?;
@@ -126,41 +122,46 @@ impl Hello {
         &self.callsign
     }
 
-    pub fn challenge(self, salt: &[u8], verifier: &[u8]) -> (Challenged, Vec<u8>) {
-        let session = ServerSession::new(salt, verifier);
+    pub fn challenge(self, salt: &[u8], b_pub: &[u8]) -> Vec<u8> {
         let mut frame = vec![CHALLENGE, salt.len() as u8];
         frame.extend_from_slice(salt);
-        frame.extend_from_slice(session.public_ephemeral());
-        (Challenged { session }, frame)
+        frame.extend_from_slice(b_pub);
+        frame
     }
 }
 
-impl Challenged {
-    pub fn on_proof(self, frame: &[u8]) -> Result<(Vec<u8>, Key), Error> {
-        let rest = expect(frame, PROOF)?;
-        if rest.len() < 2 {
-            return Err(Error::Malformed("a proof without A".into()));
-        }
-        let a_len = usize::from(u16::from_be_bytes([rest[0], rest[1]]));
-        let rest = &rest[2..];
-        if rest.len() <= a_len {
-            return Err(Error::Malformed(format!(
-                "a proof with a {a_len}-byte A needs more than {} bytes",
-                frame.len()
-            )));
-        }
-        let (a_pub, m1) = rest.split_at(a_len);
-        let verified = self.session.verify(a_pub, m1).map_err(|_| Error::BadProof)?;
-        let mut confirmation = vec![CONFIRMATION];
-        confirmation.extend_from_slice(&verified.server_proof);
-        Ok((confirmation, key_of(&verified.session_key)?))
+pub fn proof(frame: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Error> {
+    let rest = expect(frame, PROOF)?;
+    if rest.len() < 2 {
+        return Err(Error::Malformed("a proof without A".into()));
     }
+    let a_len = usize::from(u16::from_be_bytes([rest[0], rest[1]]));
+    let rest = &rest[2..];
+    if rest.len() <= a_len {
+        return Err(Error::Malformed(format!(
+            "a proof with a {a_len}-byte A needs more than {} bytes",
+            frame.len()
+        )));
+    }
+    let (a_pub, m1) = rest.split_at(a_len);
+    Ok((a_pub.to_vec(), m1.to_vec()))
+}
+
+pub fn confirmation(server_proof: &[u8]) -> Vec<u8> {
+    let mut frame = vec![CONFIRMATION];
+    frame.extend_from_slice(server_proof);
+    frame
+}
+
+pub fn key(session_key: &[u8]) -> Result<Key, Error> {
+    key_of(session_key)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::types::crypto::srp;
+    use crate::types::crypto::srp::ServerSession;
 
     fn n7lem() -> station::Id {
         station::Id::parse("N7LEM").unwrap()
@@ -191,18 +192,22 @@ mod tests {
     fn both_sides_derive_the_same_key_from_the_password() {
         let reg = registered("s3cret");
         let mut caller = Caller::new(&n7lem(), "s3cret");
+        let session = ServerSession::new(&reg.salt, &reg.verifier);
 
-        let (challenged, challenge) =
-            hello(&caller.hello()).unwrap().challenge(&reg.salt, &reg.verifier);
+        let challenge =
+            hello(&caller.hello()).unwrap().challenge(&reg.salt, session.public_ephemeral());
         assert_eq!(challenge[0], CHALLENGE);
         assert_eq!(challenge[1], 32);
         assert_eq!(&challenge[2..34], &[0xAB; 32]);
 
-        let proof = caller.on_challenge(&challenge).unwrap();
-        assert_eq!(proof[0], PROOF);
-        let (confirmation, answerer_key) = challenged.on_proof(&proof).unwrap();
+        let proof_frame = caller.on_challenge(&challenge).unwrap();
+        assert_eq!(proof_frame[0], PROOF);
+        let (a_pub, m1) = proof(&proof_frame).unwrap();
+        let verified = session.verify(&a_pub, &m1).unwrap();
+        let confirmation = confirmation(&verified.server_proof);
         assert_eq!(confirmation[0], CONFIRMATION);
         assert_eq!(confirmation.len(), 33);
+        let answerer_key = key(&verified.session_key).unwrap();
 
         let caller_key = caller.on_confirmation(&confirmation).unwrap();
         assert_eq!(caller_key, answerer_key);
@@ -212,11 +217,13 @@ mod tests {
     fn a_wrong_password_is_a_bad_proof_and_the_caller_hears_the_refusal() {
         let reg = registered("s3cret");
         let mut caller = Caller::new(&n7lem(), "wrong");
-        let (challenged, challenge) =
-            hello(&caller.hello()).unwrap().challenge(&reg.salt, &reg.verifier);
-        let proof = caller.on_challenge(&challenge).unwrap();
+        let session = ServerSession::new(&reg.salt, &reg.verifier);
+        let challenge =
+            hello(&caller.hello()).unwrap().challenge(&reg.salt, session.public_ephemeral());
+        let proof_frame = caller.on_challenge(&challenge).unwrap();
 
-        assert_eq!(challenged.on_proof(&proof), Err(Error::BadProof));
+        let (a_pub, m1) = proof(&proof_frame).unwrap();
+        assert!(session.verify(&a_pub, &m1).is_err());
         assert_eq!(
             caller.on_confirmation(&refusal("the caller's proof is wrong")),
             Err(Error::Refused("the caller's proof is wrong".into()))
@@ -227,7 +234,9 @@ mod tests {
     fn a_forged_confirmation_is_refused_by_the_caller() {
         let reg = registered("s3cret");
         let mut caller = Caller::new(&n7lem(), "s3cret");
-        let (_, challenge) = hello(&caller.hello()).unwrap().challenge(&reg.salt, &reg.verifier);
+        let session = ServerSession::new(&reg.salt, &reg.verifier);
+        let challenge =
+            hello(&caller.hello()).unwrap().challenge(&reg.salt, session.public_ephemeral());
         caller.on_challenge(&challenge).unwrap();
 
         let mut forged = vec![CONFIRMATION];
@@ -246,15 +255,13 @@ mod tests {
 
     #[test]
     fn short_frames_are_malformed() {
-        let reg = registered("s3cret");
         let mut caller = Caller::new(&n7lem(), "s3cret");
         assert_eq!(
             caller.on_challenge(&[CHALLENGE, 32, 1, 2]),
             Err(Error::Malformed("a challenge with a 32-byte salt needs more than 4 bytes".into()))
         );
-        let (challenged, _) = hello(&caller.hello()).unwrap().challenge(&reg.salt, &reg.verifier);
         assert_eq!(
-            challenged.on_proof(&[PROOF, 0, 4, 1]),
+            proof(&[PROOF, 0, 4, 1]),
             Err(Error::Malformed("a proof with a 4-byte A needs more than 4 bytes".into()))
         );
     }

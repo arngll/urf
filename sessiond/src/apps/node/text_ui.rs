@@ -50,7 +50,7 @@ enum UiState {
     /// Normal command dispatch.
     Normal,
     /// Waiting for sysop password response.
-    AwaitingSysopPassword(Vec<usize>),
+    AwaitingSysopPassword(crate::identity::Positions),
     /// Between `def name` and its `end`.
     Defining(Box<crate::apps::command::macros::Definition>),
 }
@@ -103,6 +103,7 @@ impl crate::apps::command::eval::Bound for UiCommands {
 pub struct TextUi {
     /// Decomposed handles for sysop challenge/password and parser construction.
     config: &'static station::Config,
+    auth: crate::apps::auth::AuthService,
     hadr: crate::store::hadr::Handle,
     monitor_tx: broadcast::Sender<MonitorFrame>,
     forward: Option<ForwardHandle>,
@@ -118,6 +119,7 @@ impl TextUi {
     /// Create a new text UI with decomposed handles and a command stack.
     pub(crate) fn new(
         config: &'static station::Config,
+        auth: crate::apps::auth::AuthService,
         hadr: crate::store::hadr::Handle,
         monitor_tx: broadcast::Sender<MonitorFrame>,
         forward: Option<ForwardHandle>,
@@ -130,6 +132,7 @@ impl TextUi {
         stack.push_front(Box::new(super::macro_parser::MacroParser::new(macros.clone())));
         Self {
             config,
+            auth,
             hadr,
             monitor_tx,
             forward,
@@ -157,7 +160,7 @@ impl TextUi {
                 else {
                     unreachable!()
                 };
-                self.verify_sysop(line, session, &indices)
+                self.verify_sysop(line, session, &indices).await
             }
             UiState::Defining(_) => {
                 let UiState::Defining(mut definition) =
@@ -226,7 +229,7 @@ impl TextUi {
         use crate::apps::command::eval::Bound;
         match self.own.resolve(trimmed) {
             Ok(bound) => match UiCommands::bind(&bound.verb.bind, &bound) {
-                Ok(UiCommands::Password) => return self.handle_password(),
+                Ok(UiCommands::Password) => return self.handle_password().await,
                 Ok(UiCommands::Help) => return self.format_help(),
                 Err(shown) => {
                     return vec![Response::Output(format!("{shown}\n")), Response::Prompt];
@@ -249,15 +252,17 @@ impl TextUi {
     }
 
     /// Handle the PASSWORD command (sysop challenge flow).
-    fn handle_password(&mut self) -> Vec<Response> {
-        match crate::apps::commands::sysop_challenge(&self.config.station.sysop_password) {
-            Ok(indices) => {
-                let positions: Vec<String> = indices.iter().map(|i| i.to_string()).collect();
-                let challenge = format!("{}\n", positions.join(" "));
-                self.ui_state = UiState::AwaitingSysopPassword(indices);
+    async fn handle_password(&mut self) -> Vec<Response> {
+        match self.auth.sysop_challenge().await {
+            Some(positions) => {
+                let challenge = format!("{positions}\n");
+                self.ui_state = UiState::AwaitingSysopPassword(positions);
                 vec![Response::Output(challenge)]
             }
-            Err(e) => vec![Response::Output(format!("{e}\n")), Response::Prompt],
+            None => vec![
+                Response::Output(format!("{}\n", crate::apps::command::error::NoSysopPassword)),
+                Response::Prompt,
+            ],
         }
     }
 
@@ -269,18 +274,13 @@ impl TextUi {
     /// and pushes it to the front of the command stack — this is the
     /// structural guarantee that sysop commands are only available
     /// after authentication.
-    fn verify_sysop(
+    async fn verify_sysop(
         &mut self,
         line: &str,
         session: &mut State,
-        indices: &[usize],
+        positions: &crate::identity::Positions,
     ) -> Vec<Response> {
-        let response = line.trim();
-        let verified = crate::apps::commands::verify_challenge_response(
-            &self.config.station.sysop_password,
-            indices,
-            response,
-        );
+        let verified = self.auth.sysop_answer(positions, line.trim()).await;
         if verified {
             session.set_sysop(true);
             let sysop = super::definitions_parser::DefinitionsParser::<
@@ -364,7 +364,14 @@ mod tests {
             vec![Box::new(station), Box::new(wp), Box::new(cms), Box::new(node)];
         let stack = CommandStack::new(parsers);
 
-        TextUi::new(shared.config, shared.hadr.clone(), monitor_tx, None, stack)
+        TextUi::new(
+            shared.config,
+            shared.auth.clone(),
+            shared.hadr.clone(),
+            monitor_tx,
+            None,
+            stack,
+        )
     }
 
     fn test_state() -> State {

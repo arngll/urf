@@ -15,7 +15,6 @@ use crate::mail::filters::FilterConfig;
 #[derive(Clone)]
 pub struct BbsConfig {
     pub data_dir: PathBuf,
-    pub sysop_calls: Vec<String>,
     /// OTP keyphrase for AUTH command (`None` = OTP disabled).
     pub otp_keyphrase: Option<String>,
     /// Message filtering configuration.
@@ -33,7 +32,6 @@ impl BbsConfig {
         let filter_config = FilterConfig::from_mail_config(mail);
         Some(Self {
             data_dir: PathBuf::from(&mail.data_dir),
-            sysop_calls: mail.sysop_calls.iter().map(|c| c.to_string()).collect(),
             otp_keyphrase: mail.otp_keyphrase.clone(),
             filter_config,
             session_timeout: Duration::from_secs(30 * 60),

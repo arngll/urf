@@ -80,7 +80,6 @@ CREATE TABLE IF NOT EXISTS profiles (
     homebbs             TEXT    NOT NULL DEFAULT '',
     qth                 TEXT    NOT NULL DEFAULT '',
     zip                 TEXT    NOT NULL DEFAULT '',
-    password_hash       TEXT    NOT NULL DEFAULT '',
     flags               INTEGER NOT NULL DEFAULT 0,
     page_len            INTEGER NOT NULL DEFAULT 0,
     last_listed         INTEGER NOT NULL DEFAULT 0,
@@ -106,11 +105,7 @@ CREATE TABLE IF NOT EXISTS profiles (
     bytes_forwarded_in  INTEGER NOT NULL DEFAULT 0,
     bytes_forwarded_out INTEGER NOT NULL DEFAULT 0,
     connects_in         INTEGER NOT NULL DEFAULT 0,
-    connects_out        INTEGER NOT NULL DEFAULT 0,
-    srp_salt            BLOB    NOT NULL DEFAULT x'',
-    srp_verifier        BLOB    NOT NULL DEFAULT x'',
-    ssh_keys            TEXT    NOT NULL DEFAULT '',
-    auth_flags          INTEGER NOT NULL DEFAULT 0
+    connects_out        INTEGER NOT NULL DEFAULT 0
 );
 ";
 

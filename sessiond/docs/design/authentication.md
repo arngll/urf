@@ -42,182 +42,87 @@ Two independent, composable axes:
 Each transport consults the **credential store** for whatever credential
 types it supports.  The store is the single source of truth.
 
-## Credential store
+## Identity lives in the session daemon
 
-Credentials belong in the profile store — the profile already represents
-"a known user identified by callsign."  Auth credentials are attributes
-of that identity.
-
-### Schema additions to `profiles` table
-
-```sql
-ALTER TABLE profiles ADD COLUMN srp_salt       BLOB    NOT NULL DEFAULT x'';
-ALTER TABLE profiles ADD COLUMN srp_verifier   BLOB    NOT NULL DEFAULT x'';
-ALTER TABLE profiles ADD COLUMN ssh_keys       TEXT    NOT NULL DEFAULT '';
-ALTER TABLE profiles ADD COLUMN auth_flags     INTEGER NOT NULL DEFAULT 0;
-```
-
-- `srp_salt` — 32-byte random salt for SRP-6a
-- `srp_verifier` — SRP-6a password verifier `v = g^H(s, H(I:P)) mod N`
-- `ssh_keys` — authorized public keys (OpenSSH format, one per line)
-- `auth_flags` — per-user policy bitfield:
-  - Bit 0: `HAS_PASSWORD` — password hash is set
-  - Bit 1: `HAS_SRP` — SRP credentials are set
-  - Bit 2: `KEY_ONLY` — reject password auth, require SSH key
-  - Bit 3: `DISABLED` — account locked
-
-The existing `password_hash` column remains for Argon2id hashes used
-by protocols that cannot do SRP (IMAP, POP3, SMTP).
-
-### Store trait additions
+Credentials are not profile data.  The daemon (`usrv`) owns an
+identity store of its own, `identity.db` beside its other storage,
+one record per callsign: an Argon2id password hash, an SRP-6a salt
+and verifier, SSH authorized keys, and flags.  The application's
+profile store keeps the BPQ user record and nothing a login needs.
+The sysop password is the daemon's configuration (`usrv.kdl`,
+`station.sysop_password` or `sysop_password_file`); `noded` refuses
+it.  The daemon keeps the sysop plaintext in memory because the
+node's `PASSWORD` challenge asks for characters at positions; users'
+passwords exist only as hashes and verifiers, and only in the daemon
+(DECIDED 2026-09-16: `password_hash` is daemon-side only; every mail
+protocol login is a daemon call).
 
 ```rust
-trait Store {
-    // Existing:
-    fn get_password_hash(&self, call: &str) -> Result<Option<String>, StoreError>;
-    fn set_password_hash(&self, call: &str, hash: &str) -> Result<(), StoreError>;
-
-    // New:
-    fn get_srp_credentials(&self, call: &str) -> Result<Option<SrpCredentials>, StoreError>;
-    fn set_srp_credentials(&self, call: &str, creds: &SrpCredentials) -> Result<(), StoreError>;
-    fn get_ssh_keys(&self, call: &str) -> Result<Option<String>, StoreError>;
-    fn set_ssh_keys(&self, call: &str, keys: &str) -> Result<(), StoreError>;
-    fn get_auth_flags(&self, call: &str) -> Result<Option<u32>, StoreError>;
-    fn set_auth_flags(&self, call: &str, flags: u32) -> Result<(), StoreError>;
+pub struct Record {
+    pub password_hash: String,
+    pub srp_salt: Vec<u8>,
+    pub srp_verifier: Vec<u8>,
+    pub ssh_keys: String,
+    pub flags: Flags,   // HAS_PASSWORD, HAS_SRP, KEY_ONLY, DISABLED, SYSOP
 }
 ```
 
-### SrpCredentials type
+## The identity interface
+
+`identity::Identity` is the one question set, served by the daemon
+over a Unix domain socket (`daemon { address unix "…" }` in both
+configs) as the `usrv.identity.v1` gRPC service, `proto/identity.proto`:
 
 ```rust
-pub struct SrpCredentials {
-    pub salt: Vec<u8>,
-    pub verifier: Vec<u8>,
+trait Identity {
+    async fn verify(&self, call, password) -> Verified;  // Authenticated { sysop } | Failed | Disabled
+    async fn is_sysop(&self, call) -> bool;
+    async fn set_password(&self, call, password);          // empty clears
+    async fn srp_challenge(&self, call) -> Option<Challenge { salt, b_pub, token }>;
+    async fn srp_prove(&self, token, a_pub, m1) -> Option<Proven { server_proof, session_key }>;
+    async fn ssh_keys / set_ssh_keys / flags / set_flags;
+    async fn sysop_challenge(&self) -> Option<Positions>;
+    async fn sysop_answer(&self, positions, response) -> bool;
 }
 ```
 
-## Config-time SRP registration
+Three implementations: `Local` answers from the store and the
+configured sysop password (the daemon's own, and every unit test's);
+`Remote` is the client `noded` runs on; `Absent` is what a node with
+no `daemon` section runs on, and nobody authenticates there.  An SRP
+exchange is held in the daemon between challenge and proof for a
+minute, named by a token; the verifier never leaves the daemon, and
+the session key comes back to the caller that needs it (ABTP).
 
-The config file stores a plaintext password for human convenience.
-At config parse time, the parser immediately derives the SRP verifier
-and discards the plaintext:
+## Who is sysop
 
-```
-security {
-    sysop-password "s3cret"     // human writes this
-    srp-enable-bbs true
-}
-```
+One answer: `is_sysop(call)` is true for the station callsign when a
+sysop password is configured, and for any callsign whose identity
+record has the `SYSOP` flag (the mail admin's checkbox sets it).
+Every transport asks the same question:
 
-Parse flow:
-1. Read `sysop-password` as String
-2. Call `srp::register(node_id.as_bytes(), password.as_bytes())`
-3. Store `SrpRegistration { salt, verifier }` in the auth config
-4. The plaintext is dropped after parsing
+- **Telnet, SSH, webmail, mail protocols:** `verify` says
+  `Authenticated { sysop }`; a known user (sysop, or one with
+  credentials) is asked for a password, anyone else is admitted as
+  themselves.
+- **HTTP Basic (webconfig, editor, terminal, mail admin):** the user
+  name is the callsign (empty means the station's); the
+  name and password go to `verify`, and only
+  `Authenticated { sysop: true }` opens the page.
+- **Node `PASSWORD`:** the daemon names five positions of the sysop
+  password; the answer's checksum is checked by the daemon; success
+  sets the session's `sysop` and pushes the sysop definitions onto
+  the command stack.
+- **BBS:** the session's `sysop` (set at login or by `PASSWORD`),
+  or `is_sysop` for a flagged callsign reaching the BBS over radio
+  without a password, as LinBPQ's BBS sysop flag works.
 
-The `From<&station::Config> for auth::Config` impl changes to produce
-`Credential::Srp(...)` instead of `Credential::Password(...)`.  On
-first startup, the sysop's SRP credentials are also written to the
-profile store.
-
-## Unified auth flow
-
-All transports consult a single `AuthService` that wraps the profile
-store and auth config:
-
-```rust
-pub struct AuthService {
-    profiles: Arc<dyn profile::Store>,
-    sysop_id: Option<station::Id>,
-}
-
-impl AuthService {
-    /// Verify password (Argon2id hash in store, or SRP if available).
-    pub fn verify_password(&self, call: &str, plain: &str) -> Result<AuthResult>;
-
-    /// Begin SRP challenge for a callsign.
-    pub fn begin_srp(&self, call: &str) -> Result<Option<(ServerSession, Vec<u8>)>>;
-
-    /// Check SSH public key against stored authorized keys.
-    pub fn check_ssh_key(&self, call: &str, key: &PublicKey) -> Result<bool>;
-
-    /// Is this callsign the sysop?
-    pub fn is_sysop(&self, call: &str) -> bool;
-
-    /// Register or update password for a callsign.
-    pub fn set_password(&self, call: &str, plain: &str) -> Result<()>;
-}
-```
-
-`AuthResult` encodes the outcome:
-
-```rust
-pub enum AuthResult {
-    Authenticated { sysop: bool },
-    Failed,
-    AccountDisabled,
-    NoCredentials,
-}
-```
-
-## Transport integration
-
-### SSH
-- `auth_publickey`: check `AuthService::check_ssh_key()`
-- `auth_password`: call `AuthService::verify_password()`
-- Future: SRP-over-password-channel
-
-### Telnet
-- Already implements SRP flow — switch from in-memory `auth::Config`
-  to `AuthService::begin_srp()`
-- Plaintext fallback: `AuthService::verify_password()`
-
-### HTTP/WebSocket
-- Login endpoint calls `AuthService::verify_password()`
-- Session cookie management unchanged (webmail `SessionStore`)
-
-### IMAP/POP3/SMTP/NNTP/FTP
-- Replace direct `core::auth::verify_password()` calls with
-  `AuthService::verify_password()`
-- No SRP (protocol-level limitation)
-
-### BBS (radio sessions)
-- SRP challenge-response over the L4 link (future, when session
-  drivers are wired — ubpq-8xg)
-
-## Implementation phases
-
-### Phase 1: Credential store schema
-- Add columns to profiles table (migration)
-- Add store trait methods
-- Add `SrpCredentials` type
-- Tests: round-trip SRP credentials through store
-
-### Phase 2: Config-time SRP registration
-- `From<&station::Config>` produces `Credential::Srp` instead of
-  `Credential::Password`
-- On startup, write sysop SRP credentials to profile store
-- `authenticate()` function handles SRP verification
-- Tests: config parse produces SRP credentials, round-trip
-
-### Phase 3: AuthService
-- Unified auth service wrapping profile store
-- Replace direct `core::auth::verify_password()` calls
-- Replace `apps::auth::authenticate()` calls
-- Inject into transports via dependency injection
-
-### Phase 4: SSH public key auth
-- Add `AuthorizedKeys` parser (OpenSSH format)
-- Wire `auth_publickey` in SSH server
-- CLI command to manage authorized keys
-
-### Phase 5: BBS password command
-- `PASSWORD` command in BBS mode sets Argon2id hash + SRP verifier
-- Regular users can set their own password
-- Sysop can set any user's password
+`apps::auth::AuthService` is the application's view of this: the
+prompts and connect text, the `srp_enable_bbs` policy, and the
+identity behind them, with a daemon that does not answer logged and
+treated as a refusal.
 
 ## Related issues
 
-- **ubpq-u03**: Authentication architecture (this design)
-- **ubpq-8xg**: Session-oriented drivers (blocks radio SRP)
-- **ubpq-g9t.1**: Config isomorphism (per-service config types)
+- **usrv-h6i.5**: the identity split (phase 3 of the session daemon)
+- **usrv-1dn**: sysop authorization unified

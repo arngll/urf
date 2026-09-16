@@ -236,64 +236,6 @@ pub fn cmd_stats(uptime: SignedDuration, sessions: &SessionsView) -> StatsData {
     }
 }
 
-/// Compute the expected challenge checksum for a set of indices into the password.
-///
-/// For each 1-based index `i`, takes the ASCII byte value at position `i-1`
-/// in the password and sums them as `u16` values.
-///
-/// The user's response is also checksummed: sum the first 5 ASCII bytes of
-/// whatever they type. If the sums match, the user is authenticated.
-pub fn compute_challenge_checksum(password: &str, indices: &[usize]) -> u16 {
-    let pw_bytes = password.as_bytes();
-    let mut sum: u16 = 0;
-    for &idx in indices {
-        // indices are 1-based
-        if idx >= 1 && idx <= pw_bytes.len() {
-            sum = sum.wrapping_add(pw_bytes[idx - 1] as u16);
-        }
-    }
-    sum
-}
-
-/// Verify a sysop password challenge response.
-///
-/// The user types 5 characters selected from the password at the given
-/// positions. We sum the first 5 bytes of the response and compare
-/// against the expected checksum.
-///
-/// Returns `true` if the response is correct.
-pub fn verify_challenge_response(password: &str, indices: &[usize], response: &str) -> bool {
-    let expected = compute_challenge_checksum(password, indices);
-    let resp_bytes = response.as_bytes();
-    let mut resp_sum: u16 = 0;
-    let n = resp_bytes.len().min(5);
-    for &b in &resp_bytes[..n] {
-        resp_sum = resp_sum.wrapping_add(b as u16);
-    }
-    expected == resp_sum
-}
-
-/// Generate `count` distinct random 1-based indices in `1..=max`.
-///
-/// Uses a cryptographically secure RNG to prevent an adversary from
-/// predicting which password characters will be challenged.
-/// Number of password positions to challenge during sysop authentication.
-const CHALLENGE_POSITION_COUNT: usize = 5;
-
-/// Generate a sysop password challenge.
-///
-/// Returns position indices (1-based) for the challenge, or an error
-/// if no sysop password is configured.
-pub fn sysop_challenge(
-    sysop_password: &str,
-) -> Result<Vec<usize>, crate::apps::command::error::NoSysopPassword> {
-    if sysop_password.is_empty() {
-        Err(crate::apps::command::error::NoSysopPassword)
-    } else {
-        Ok(generate_challenge_indices(sysop_password.len(), CHALLENGE_POSITION_COUNT))
-    }
-}
-
 /// Query active user session data.
 pub fn query_users(
     node_id: &crate::types::station::Id,
@@ -304,22 +246,6 @@ pub fn query_users(
         session_count: sessions.len(),
         sessions: build_user_entries(sessions),
     }
-}
-
-/// Generate `count` distinct random 1-based indices in `1..=max`.
-///
-/// Uses a cryptographically secure RNG to prevent an adversary from
-/// predicting which password characters will be challenged.
-pub(crate) fn generate_challenge_indices(max: usize, count: usize) -> Vec<usize> {
-    if max == 0 {
-        return Vec::new();
-    }
-    let actual = count.min(max);
-    let mut rng = rand::thread_rng();
-    rand::seq::index::sample(&mut rng, max, actual)
-        .into_iter()
-        .map(|i| i + 1) // 1-based
-        .collect()
 }
 
 pub fn cmd_telstatus(sessions: &SessionsView) -> usize {
@@ -473,76 +399,5 @@ mod tests {
         assert_eq!(format_circuit_record(&netrom), "Circuit(VK2RZA VK2DOT)");
         let link = SessionRecord::link(id("W1AW"), id("N7LEM"), None);
         assert_eq!(format_circuit_record(&link), "Uplink(W1AW)");
-    }
-
-    #[test]
-    fn generate_challenge_indices_correct_count() {
-        let indices = generate_challenge_indices(20, 5);
-        assert_eq!(indices.len(), 5);
-    }
-
-    #[test]
-    fn generate_challenge_indices_all_in_range() {
-        let indices = generate_challenge_indices(10, 5);
-        for &idx in &indices {
-            assert!((1..=10).contains(&idx));
-        }
-    }
-
-    #[test]
-    fn generate_challenge_indices_all_distinct() {
-        let indices = generate_challenge_indices(10, 5);
-        let mut sorted = indices.clone();
-        sorted.sort();
-        sorted.dedup();
-        assert_eq!(sorted.len(), 5);
-    }
-
-    #[test]
-    fn generate_challenge_indices_small_password() {
-        // Password of length 3, requesting 5 -- can only produce 3 distinct
-        let indices = generate_challenge_indices(3, 5);
-        assert_eq!(indices.len(), 3);
-    }
-
-    #[test]
-    fn compute_checksum_basic() {
-        // Password "ABCDEFGHIJ", indices [1, 2, 3, 4, 5]
-        // Characters: A=65, B=66, C=67, D=68, E=69 => sum = 335
-        let sum = compute_challenge_checksum("ABCDEFGHIJ", &[1, 2, 3, 4, 5]);
-        assert_eq!(sum, 65 + 66 + 67 + 68 + 69);
-    }
-
-    #[test]
-    fn compute_checksum_various_positions() {
-        // Password "ABCDEFGHIJ", indices [1, 3, 5, 7, 9]
-        // Characters: A=65, C=67, E=69, G=71, I=73 => sum = 345
-        let sum = compute_challenge_checksum("ABCDEFGHIJ", &[1, 3, 5, 7, 9]);
-        assert_eq!(sum, 65 + 67 + 69 + 71 + 73);
-    }
-
-    #[test]
-    fn verify_correct_response() {
-        // Password "ABCDEFGHIJ", indices [1, 2, 3, 4, 5]
-        // Correct response = "ABCDE" (chars at positions 1-5)
-        assert!(verify_challenge_response("ABCDEFGHIJ", &[1, 2, 3, 4, 5], "ABCDE"));
-    }
-
-    #[test]
-    fn verify_wrong_response() {
-        // Password "ABCDEFGHIJ", indices [1, 2, 3, 4, 5]
-        // Wrong response = "ZZZZZ"
-        assert!(!verify_challenge_response("ABCDEFGHIJ", &[1, 2, 3, 4, 5], "ZZZZZ"));
-    }
-
-    #[test]
-    fn verify_empty_response_fails() {
-        assert!(!verify_challenge_response("ABCDEFGHIJ", &[1, 2, 3, 4, 5], ""));
-    }
-
-    #[test]
-    fn verify_case_sensitive() {
-        // The checksum compares raw ASCII byte sums, so "abcde" != "ABCDE".
-        assert!(!verify_challenge_response("ABCDEFGHIJ", &[1, 2, 3, 4, 5], "abcde"));
     }
 }

@@ -54,6 +54,13 @@ async fn main() -> anyhow::Result<()> {
             invocation.config_path
         );
     }
+    if !sc.station.sysop_password.is_empty() || !sc.station.sysop_password_file.is_empty() {
+        anyhow::bail!(
+            "'{}' configures station sysop_password; the sysop password \
+             belongs in the usrv daemon's config (usrv.kdl)",
+            invocation.config_path
+        );
+    }
     if invocation.check {
         for line in summary(sc) {
             println!("{line}");
@@ -126,12 +133,17 @@ async fn main() -> anyhow::Result<()> {
     );
     usrv::core::monitor::spawn_mheard_updater(&monitor_tx, mheard.clone(), cancel.child_token());
 
-    // Authentication: seed sysop SRP credentials, then build the service.
-    let auth_config = auth::Config::from(sc);
-    if let Err(e) = auth::seed_sysop_credentials(&auth_config, &profiles, jiff::Timestamp::now()) {
-        log::warn!("failed to seed sysop credentials: {e}");
-    }
-    let auth = auth::AuthService::new(auth_config, profiles.clone());
+    let identity: Arc<dyn usrv::identity::Identity> = match &sc.daemon {
+        Some(daemon) => {
+            log::info!("Session daemon: {}", daemon.address.display());
+            Arc::new(usrv::identity::Remote::new(&daemon.address))
+        }
+        None => {
+            log::warn!("no daemon section: nobody can authenticate");
+            Arc::new(usrv::identity::Absent)
+        }
+    };
+    let auth = auth::AuthService::new(auth::Config::from(sc), identity);
 
     // Resolve TLS configuration.
     let tls_state = tls::resolve_tls_config(
@@ -237,10 +249,11 @@ async fn main() -> anyhow::Result<()> {
             messages: messages.clone(),
             profiles: profiles.clone(),
             forward: forward_handle.clone(),
+            identity: auth.identity().clone(),
         },
     );
     let app_modes: Arc<usrv::apps::session::mode::AppModes<usrv::apps::tty::TtyIo>> =
-        Arc::new(usrv::apps::app_modes(&station, &engine, &stores, &services));
+        Arc::new(usrv::apps::app_modes(&station, &engine, &stores, &services, &auth));
 
     // The router that hands each incoming session to its service.
     connector.listen(Arc::new(usrv::apps::session_router::ServiceRouter::new(

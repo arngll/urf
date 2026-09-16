@@ -23,7 +23,6 @@ use crate::mail::abtp::Inbound;
 use crate::mail::abtp::inbound::Step;
 use crate::protocol::abtp::framing::{self, CobsFrameDecoder};
 use crate::protocol::abtp::handshake;
-use crate::store::profile::Store as _;
 use crate::types::abtp::Key;
 use crate::types::station;
 
@@ -125,19 +124,27 @@ impl AbtpMode {
         if hello.callsign() != remote {
             return Err(format!("the hello names {}, the caller is {remote}", hello.callsign()));
         }
-        let credentials = self
+        let challenge = self
             .mail
-            .profiles
-            .get_srp_credentials(&remote.to_string())
+            .identity
+            .srp_challenge(&remote.to_string())
+            .await
             .map_err(|e| e.to_string())?
-            .filter(|c| !c.salt.is_empty() && !c.verifier.is_empty())
             .ok_or_else(|| format!("{remote} has no password here"))?;
-        let (challenged, challenge) = hello.challenge(&credentials.salt, &credentials.verifier);
-        io.send_raw(&framing::encode(&challenge)).await.map_err(|e| e.to_string())?;
+        let frame = hello.challenge(&challenge.salt, &challenge.b_pub);
+        io.send_raw(&framing::encode(&frame)).await.map_err(|e| e.to_string())?;
         let frame = frames.next(io).await.ok_or("the caller hung up before its proof")?;
-        let (confirmation, key) = challenged.on_proof(&frame).map_err(|e| e.to_string())?;
+        let (a_pub, m1) = handshake::proof(&frame).map_err(|e| e.to_string())?;
+        let proven = self
+            .mail
+            .identity
+            .srp_prove(challenge.token, &a_pub, &m1)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| handshake::Error::BadProof.to_string())?;
+        let confirmation = handshake::confirmation(&proven.server_proof);
         io.send_raw(&framing::encode(&confirmation)).await.map_err(|e| e.to_string())?;
-        Ok(key)
+        handshake::key(&proven.session_key).map_err(|e| e.to_string())
     }
 
     async fn store(

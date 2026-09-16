@@ -679,10 +679,7 @@ mod tests {
     /// that background tasks (node handler, mock netrom) remain alive.
     async fn get(path: &str) -> (StatusCode, String) {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
-        let auth_svc = crate::apps::auth::AuthService::new(
-            crate::apps::auth::Config::default(),
-            ts.profiles.clone(),
-        );
+        let auth_svc = ts.auth.clone();
         let services =
             crate::apps::ServiceHandles { forward: None, chat: None, aprs: None, bbs_config: None };
         let state = HttpState {

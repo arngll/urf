@@ -138,9 +138,10 @@ the application keeps the 32-column profile store.  Mail-protocol
 servers verify passwords through a daemon call instead of holding
 credentials — verifiers become unreachable from application code,
 and usrv-y21's clobber hazard disappears structurally.  Sysop
-authorization unifies in the daemon (usrv-1dn).  DECISION (owner):
-does `password_hash` live daemon-side only (mail servers RPC for
-every check), or is a cached/duplicated verifier acceptable?
+authorization unifies in the daemon (usrv-1dn).  DECIDED
+2026-09-16: `password_hash` lives daemon-side only; every check is
+a call over the daemon's socket.  See
+[authentication.md](authentication.md).
 
 **SFTP moves to an application** (owner, review round 1) reached
 over a Unix domain socket: the daemon's SSH server forwards the
@@ -224,9 +225,10 @@ Every phase lands gate-green with the station fully functional.
    password checks become daemon calls.  Verifiers become
    unreachable from application code — usrv-y21's clobber hazard
    disappears structurally; sysop authorization unifies in the
-   daemon (usrv-1dn).  DECISION (owner) unchanged: does
-   `password_hash` live daemon-side only, or is a cached verifier
-   acceptable?
+   daemon (usrv-1dn).  DONE 2026-09-16: `identity::Local` in the
+   daemon, served on `daemon.address` as `usrv.identity.v1`;
+   `identity::Remote` in noded; the sysop password moves to
+   `usrv.kdl`; `password_hash` daemon-side only (decided).
 4. **The application becomes a child; the listeners move** (was
    phase 3).  Per-service attachment lands (PTY or Unix domain
    socket, with or without the TTY layer); telnet and SSH move to

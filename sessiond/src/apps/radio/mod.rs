@@ -91,7 +91,7 @@ mod tests {
     use tokio::sync::mpsc;
 
     use crate::apps::session::mode::{MailHandles, Maker, Next};
-    use crate::apps::test_helpers::spawn_station;
+
     use crate::core::services::forward::{ForwardCommand, ForwardHandle};
     use crate::core::sessions::{Origin, SessionRecord};
     use crate::mail::Rejection;
@@ -103,9 +103,7 @@ mod tests {
     use crate::protocol::abtp::framing::{self, CobsFrameDecoder};
     use crate::protocol::abtp::handshake::{self, Caller};
     use crate::protocol::transport::{ChannelAdapter, Received, pair};
-    use crate::store::profile::{SrpCredentials, Store as _};
     use crate::types::abtp::Key;
-    use crate::types::crypto::srp;
     use crate::types::message;
     use bytes::{Bytes, BytesMut};
     use tokio_util::codec::Decoder;
@@ -124,16 +122,11 @@ mod tests {
         registered: Option<&str>,
         outcome: Result<message::Id, Rejection>,
     ) -> (ChannelAdapter, tokio::task::JoinHandle<()>, tokio::task::JoinHandle<Vec<Stored>>) {
-        let (ts, _cancel) = spawn_station();
+        let mut config = crate::test_util::test_config();
+        config.station.callsign = Some(id("VK2DOT"));
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         if let Some(password) = registered {
-            let reg = srp::register_with_salt(b"N7LEM", password.as_bytes(), &[0xAB; 32]);
-            ts.profiles.get_or_create("N7LEM", jiff::Timestamp::UNIX_EPOCH).unwrap();
-            ts.profiles
-                .set_srp_credentials(
-                    "N7LEM",
-                    &SrpCredentials { salt: reg.salt, verifier: reg.verifier },
-                )
-                .unwrap();
+            ts.identity.set_password("N7LEM", password).await.unwrap();
         }
         let (tx, mut rx) = mpsc::channel(4);
         let stored = tokio::spawn(async move {
@@ -159,6 +152,7 @@ mod tests {
                 messages: ts.messages.clone(),
                 profiles: ts.profiles.clone(),
                 forward: ForwardHandle::new(tx),
+                identity: ts.identity.clone(),
             },
         );
         let record =

@@ -314,11 +314,6 @@ fn kdl_string_list(doc: &KdlDocument, key: &str) -> Result<Vec<String>, ConfigEr
         .collect()
 }
 
-/// Extract a list of `station::Id` from dash-children of a named node.
-fn kdl_station_id_list(doc: &KdlDocument, key: &str) -> Result<Vec<station::Id>, ConfigError> {
-    kdl_string_list(doc, key)?.iter().map(|s| station_id_of(key, s)).collect()
-}
-
 /// Collect repeated singular-named nodes into a `Vec<T>`.
 ///
 /// For example, `port { … }` `port { … }` → `Vec<PortConfig>`.
@@ -601,10 +596,6 @@ fn parse_position(doc: &KdlDocument) -> Result<Option<config::Position>, ConfigE
 fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
     let mut b = config::MailConfigBuilder::default();
     bset_str!(doc, b, data_dir);
-    let calls = kdl_station_id_list(doc, "sysop_calls")?;
-    if !calls.is_empty() {
-        b.sysop_calls(calls);
-    }
     bset_opt_str!(doc, b, otp_keyphrase);
     bset_bool!(doc, b, wp_enabled);
     bset_u32!(doc, b, personal_lifetime_days);
@@ -1188,6 +1179,19 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         };
         b.tnc(Some(config::TncConfig { address }));
     }
+    if let Some(d) = kdl_children(doc, "daemon") {
+        let (_, node) = addresses(d)
+            .next()
+            .ok_or_else(|| ConfigError::Missing("daemon.address".to_string()))?;
+        let path = node
+            .entries()
+            .iter()
+            .filter(|e| e.name().is_none())
+            .nth(1)
+            .and_then(|e| e.value().as_string())
+            .unwrap_or_default();
+        b.daemon(Some(config::DaemonConfig { address: path.into() }));
+    }
     if let Some(d) = kdl_children(doc, "telemetry") {
         b.telemetry(parse_telemetry_config(d)?);
     }
@@ -1715,9 +1719,6 @@ services {
 }
 "services" {
     "mail" {
-        "sysop_calls" {
-            "-" "N7LEM"
-        }
         "forward_remote" {
             "id" "VK2DOT"
         }
@@ -1729,7 +1730,6 @@ services {
         assert_eq!(cfg.station.callsign.as_ref().unwrap().to_string(), "N7LEM");
         assert_eq!(cfg.station.netrom_callsign.as_ref().unwrap().to_string(), "N7LEM-3");
         let mail = cfg.mail().unwrap();
-        assert_eq!(mail.sysop_calls.iter().map(|c| c.to_string()).collect::<Vec<_>>(), ["N7LEM"]);
         assert_eq!(mail.forward_remotes[0].id.as_ref().unwrap().to_string(), "VK2DOT");
     }
 
@@ -1758,10 +1758,6 @@ services {
         assert_eq!(
             value_error("station { position \"north\" -122.3 }"),
             "position = \"north\": expected a number"
-        );
-        assert_eq!(
-            value_error("services { mail { sysop_calls { - 42 } } }"),
-            "sysop_calls = \"42\": expected a string"
         );
     }
 
@@ -2118,7 +2114,6 @@ services {
     }
 
     #[test]
-    #[ignore]
     fn the_daemon_section_names_the_socket_the_session_daemon_serves_on() {
         let cfg = accept("daemon { address unix \"/run/usrv/usrv.sock\" }");
         assert_eq!(
@@ -2127,8 +2122,9 @@ services {
         );
         assert_eq!(accept("station { callsign \"N7LEM\" }").daemon, None);
         assert_eq!(
-            value_error("daemon { address url \"http://127.0.0.1:9100\" }"),
-            "line 1: daemon > address kind \"url\" is not one of: unix"
+            parse("daemon { address url \"http://127.0.0.1:9100\" }").unwrap_err().to_string(),
+            "configuration does not match the schema:\n  line 1: unknown address kind \"url\" \
+             in daemon; a daemon address is unix"
         );
     }
 

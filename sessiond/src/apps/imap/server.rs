@@ -139,8 +139,8 @@ async fn run_imap_session(
                         let pass = std::str::from_utf8(pass_astring.as_ref()).unwrap_or("");
 
                         let accepted = matches!(
-                            auth.verify_password(&user, pass),
-                            auth::AuthResult::Authenticated { .. }
+                            auth.verify_password(&user, pass).await,
+                            crate::identity::Verified::Authenticated { .. }
                         );
 
                         if accepted {

@@ -109,8 +109,6 @@ pub struct Profile {
     pub qth: String,
     /// ZIP/postal code.
     pub zip: String,
-    /// Argon2 PHC-format password hash (empty = no password set).
-    pub password_hash: String,
     /// User flags.
     pub flags: Flags,
     /// Lines per page for output (0 = no paging).
@@ -159,7 +157,6 @@ impl Profile {
             homebbs: String::new(),
             qth: String::new(),
             zip: String::new(),
-            password_hash: String::new(),
             flags: Flags::empty(),
             page_len: 20,
             last_listed: 0,
@@ -288,7 +285,6 @@ mod tests {
         assert_eq!(p.last_connected, now);
         assert!(p.name.is_empty());
         assert!(p.homebbs.is_empty());
-        assert!(p.password_hash.is_empty());
         assert_eq!(p.flags, Flags::empty());
     }
 
@@ -369,7 +365,6 @@ mod tests {
         p.name = "Test User".into();
         p.homebbs = "VK2RZA.NSW.AUS.OC".into();
         p.flags = Flags::SYSOP | Flags::EXPERT;
-        p.password_hash = "$argon2id$fake".into();
 
         let json = serde_json::to_string(&p).unwrap();
         let p2: Profile = serde_json::from_str(&json).unwrap();
@@ -378,7 +373,6 @@ mod tests {
         assert_eq!(p2.name, "Test User");
         assert_eq!(p2.homebbs, "VK2RZA.NSW.AUS.OC");
         assert_eq!(p2.flags, Flags::SYSOP | Flags::EXPERT);
-        assert_eq!(p2.password_hash, "$argon2id$fake");
     }
 
     #[test]

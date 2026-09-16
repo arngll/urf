@@ -49,7 +49,7 @@ pub enum Type {
     Block(&'static Section),
     /// A block that may repeat: `spawn "A" { … }` `spawn "B" { … }`.
     Blocks(&'static Section),
-    /// Dash items with values: `sysop_calls { - "N7LEM" }`.
+    /// Dash items with values: `bad_words { - "drat" }`.
     ValueItems,
     /// Dash items with blocks: `ltfrom { - { call "N7LEM"; days 30 } }`.
     BlockItems(&'static Section),
@@ -154,6 +154,8 @@ static RADIO_ADDRESS: [Kind; 3] = [
 
 static TNC_ADDRESS: [Kind; 2] = [kind("url", 1), kind("unix", 1)];
 
+static DAEMON_ADDRESS: [Kind; 1] = [kind("unix", 1)];
+
 /// The keys every listening service accepts.
 const BINDING_KEYS: [Key; 1] = [key("address", Type::Addresses(&LISTENER_ADDRESS))];
 
@@ -199,6 +201,9 @@ static STATION_STANZA: Section = Section {
 
 static TNC: Section =
     Section { name: "tnc", keys: &[key("address", Type::Addresses(&TNC_ADDRESS))] };
+
+static DAEMON: Section =
+    Section { name: "daemon", keys: &[key("address", Type::Addresses(&DAEMON_ADDRESS))] };
 
 static TELEMETRY: Section = Section {
     name: "telemetry",
@@ -419,7 +424,6 @@ static SERVICES_MAIL: Section = Section {
     name: "mail",
     keys: &[
         key("data_dir", Type::Value),
-        key("sysop_calls", Type::ValueItems),
         key("otp_keyphrase", Type::Value),
         key("wp_enabled", Type::Value),
         key("personal_lifetime_days", Type::Value),
@@ -530,6 +534,7 @@ pub static STATION: Section = Section {
     keys: &[
         key("station", Type::Block(&STATION_STANZA)),
         key("tnc", Type::Block(&TNC)),
+        key("daemon", Type::Block(&DAEMON)),
         key("services", Type::Block(&SERVICES)),
         key("telemetry", Type::Block(&TELEMETRY)),
         key("isp", Type::Block(&ISP)),
@@ -967,9 +972,14 @@ mod tests {
             report("services { mail { maint_interval \"1h\"\n maint_interval { secs 10 } } }")
                 .expect("duplicate");
         assert!(err.contains("\"maint_interval\" is already set in services > mail"), "got: {err}");
-        let err = report("services { mail { sysop_calls { - \"A\" }\n sysop_calls { - \"B\" } } }")
-            .expect("duplicate");
-        assert!(err.contains("\"sysop_calls\" is already set in services > mail"), "got: {err}");
+        let err = report(
+            "services { mail { filters { bad_words { - \"A\" }\n bad_words { - \"B\" } } } }",
+        )
+        .expect("duplicate");
+        assert!(
+            err.contains("\"bad_words\" is already set in services > mail > filters"),
+            "got: {err}"
+        );
     }
 
     #[test]
@@ -1044,11 +1054,11 @@ services {
             err.lines().last().unwrap().trim(),
             "line 1: \"command\" in services > spawn takes at least 1 value, got 0"
         );
-        let err =
-            report("services { mail { sysop_calls { - \"A\" \"B\" } } }").expect("two-value item");
+        let err = report("services { mail { filters { bad_words { - \"A\" \"B\" } } } }")
+            .expect("two-value item");
         assert_eq!(
             err.lines().last().unwrap().trim(),
-            "line 1: item in services > mail > sysop_calls takes 1 value, got 2"
+            "line 1: item in services > mail > filters > bad_words takes 1 value, got 2"
         );
         let err =
             report("services { mail { ftp { address tcp \"*\" 21\n passive_ports 50000 } } }")
@@ -1068,7 +1078,6 @@ station { callsign "N7LEM" }
 services {
     mail {
         maint_interval "1h"
-        sysop_calls { - "N7LEM" }
         ltfrom { - { call "W1AW"; days 30 } }
         forward_remote {
             id "VK2DOT"
@@ -1435,7 +1444,7 @@ chat {
 
     #[test]
     fn a_dash_list_says_what_it_takes() {
-        let err = report("services { mail { sysop_calls { call \"N7LEM\" } } }")
+        let err = report("services { mail { filters { bad_words { call \"N7LEM\" } } } }")
             .expect("named key in a list");
         assert!(err.contains(r#"this list takes `- "value"` items"#), "got: {err}");
     }

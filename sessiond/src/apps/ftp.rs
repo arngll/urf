@@ -76,8 +76,8 @@ impl Authenticator for BbsAuth {
     ) -> Result<Principal, AuthenticationError> {
         let password = creds.password.as_deref().unwrap_or("");
         if matches!(
-            self.auth.verify_password(username, password),
-            auth::AuthResult::Authenticated { .. }
+            self.auth.verify_password(username, password).await,
+            crate::identity::Verified::Authenticated { .. }
         ) {
             log::info!("FTP: auth success for {username}");
             Ok(Principal { username: username.to_ascii_uppercase() })

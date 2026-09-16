@@ -688,9 +688,6 @@ pub struct MailConfig {
     /// Base directory for mail data files.
     #[builder(default = "String::from(\"./mail\")")]
     pub data_dir: String,
-    /// Sysop callsigns for the BBS.
-    #[builder(default)]
-    pub sysop_calls: Vec<station::Id>,
     /// OTP keyphrase for BBS AUTH command (`None` = OTP disabled).
     #[builder(default)]
     pub otp_keyphrase: Option<String>,

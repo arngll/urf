@@ -180,8 +180,8 @@ async fn handle_login_submit(
     }
 
     // Verify credentials via the unified auth service.
-    match state.auth.verify_password(&call, &password) {
-        crate::apps::auth::AuthResult::Authenticated { sysop } => {
+    match state.auth.verify_password(&call, &password).await {
+        crate::identity::Verified::Authenticated { sysop } => {
             let session_key = if let Ok(mut store) = state.sessions.lock() {
                 store.expire();
                 store.create(&call, sysop)
@@ -195,10 +195,10 @@ async fn handle_login_submit(
             headers.insert("set-cookie", cookie.parse().unwrap());
             (headers, Redirect::to("/webmail/list")).into_response()
         }
-        crate::apps::auth::AuthResult::AccountDisabled => {
+        crate::identity::Verified::Disabled => {
             pages::page_login(&node_id, Some("Account is disabled")).into_response()
         }
-        crate::apps::auth::AuthResult::Failed => {
+        crate::identity::Verified::Failed => {
             pages::page_login(&node_id, Some("Invalid callsign or password")).into_response()
         }
     }
@@ -936,10 +936,7 @@ mod tests {
 
         let sessions = Arc::new(Mutex::new(SessionStore::new()));
         let key = sessions.lock().unwrap().create(caller, sysop);
-        let auth = crate::apps::auth::AuthService::new(
-            crate::apps::auth::Config::from(ts.config),
-            ts.profiles.clone(),
-        );
+        let auth = ts.auth.clone();
         let router = routes(WebMailState {
             node_id: "N7LEM".into(),
             data_dir: String::new(),

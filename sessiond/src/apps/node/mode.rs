@@ -52,6 +52,7 @@ pub(crate) fn factory<I: Io>(
     engine: &EngineHandles,
     stores: &StoreHandles,
     services: &ServiceHandles,
+    auth: &crate::apps::auth::AuthService,
 ) -> AppModeFactory<I> {
     let station = station.clone();
     let engine = engine.clone();
@@ -62,6 +63,7 @@ pub(crate) fn factory<I: Io>(
     let aprs = services.aprs.clone();
     let mail_configured = services.bbs_config.is_some();
     let chat_configured = services.chat.is_some();
+    let auth = auth.clone();
 
     Box::new(move |_state| -> AppModeFuture<I> {
         let parse = |kdl: &str| {
@@ -119,6 +121,7 @@ pub(crate) fn factory<I: Io>(
 
         let ui = TextUi::new(
             station.config,
+            auth.clone(),
             hadr.clone(),
             engine.monitor_tx.clone(),
             forward.clone(),
@@ -247,6 +250,7 @@ mod tests {
             &ts.engine_handles(),
             &ts.store_handles(),
             &services,
+            &ts.auth,
         );
 
         let mut state = test_state();

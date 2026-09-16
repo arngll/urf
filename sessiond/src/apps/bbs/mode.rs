@@ -40,21 +40,35 @@ pub(crate) fn factory<I: Io>(
     stores: &StoreHandles,
     forward: ForwardHandle,
     config: BbsConfig,
+    auth: crate::apps::auth::AuthService,
 ) -> AppModeFactory<I> {
     let messages = stores.messages.clone();
     let profiles = stores.profiles.clone();
     let wp = stores.wp.clone();
     Box::new(move |state| -> AppModeFuture<I> {
-        let bbs = Bbs::new(
-            &state.id.to_string(),
-            messages.clone(),
-            profiles.clone(),
-            wp.clone(),
-            forward.clone(),
-            config.clone(),
-        );
-        let mode = BbsMode::new(TextUi::new(bbs));
-        Box::pin(async move { Some(Box::new(mode) as Box<dyn Mode<I>>) })
+        let call = state.id.to_string();
+        let authenticated_sysop = state.sysop;
+        let auth = auth.clone();
+        let messages = messages.clone();
+        let profiles = profiles.clone();
+        let wp = wp.clone();
+        let forward = forward.clone();
+        let config = config.clone();
+        Box::pin(async move {
+            let sysop = authenticated_sysop || auth.is_sysop(&call).await;
+            let bbs = Bbs::new(
+                &call,
+                sysop,
+                auth.identity().clone(),
+                messages,
+                profiles,
+                wp,
+                forward,
+                config,
+            );
+            let mode = BbsMode::new(TextUi::new(bbs));
+            Some(Box::new(mode) as Box<dyn Mode<I>>)
+        })
     })
 }
 
@@ -227,7 +241,6 @@ mod tests {
     fn make_bbs_config() -> BbsConfig {
         BbsConfig {
             data_dir: std::path::PathBuf::from(":memory:"),
-            sysop_calls: vec!["SYSOP".into()],
             otp_keyphrase: None,
             filter_config: Default::default(),
             session_timeout: std::time::Duration::from_secs(1800),
@@ -240,7 +253,11 @@ mod tests {
         let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
         let forward =
             crate::apps::bbs::controller::tests_support::forward_for(&messages, &profiles, &wp);
-        let bbs = Bbs::new("N7LEM", messages, profiles, wp, forward, make_bbs_config());
+        let identity: std::sync::Arc<dyn crate::identity::Identity> = std::sync::Arc::new(
+            crate::identity::Local::new(crate::identity::store::Handle::in_memory(), None),
+        );
+        let bbs =
+            Bbs::new("N7LEM", false, identity, messages, profiles, wp, forward, make_bbs_config());
         TextUi::new(bbs)
     }
 
@@ -259,7 +276,7 @@ mod tests {
             &stores.profiles,
             &stores.wp,
         );
-        let make = factory::<MockIo>(&stores, forward, make_bbs_config());
+        let make = factory::<MockIo>(&stores, forward, make_bbs_config(), ts.auth.clone());
         let mut state = test_state();
 
         let mode = make(&state).await;

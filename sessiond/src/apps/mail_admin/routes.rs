@@ -380,6 +380,7 @@ async fn handle_user_detail(
     Path(call): Path<String>,
 ) -> Response {
     let bbs_id = bbs_id(&state);
+    let sysop = state.auth.is_sysop(&call.to_uppercase()).await;
     store_query_response((|| -> Result<String, StoreError> {
         match state.stores.profiles.get(&call.to_uppercase())? {
             Some(p) => {
@@ -391,7 +392,7 @@ async fn handle_user_detail(
                     zip: p.zip.clone(),
                     page_len: p.page_len,
                     flags: p.flags_display(),
-                    is_sysop: p.is_sysop(),
+                    is_sysop: sysop,
                     is_bbs: p.is_bbs(),
                     is_expert: p.flags.contains(user::Flags::EXPERT),
                     is_excluded: p.is_excluded(),
@@ -451,11 +452,6 @@ async fn handle_user_save(
         p.page_len = form.page_len;
         p.last_listed = form.last_listed;
 
-        if form.sysop.is_some() {
-            p.set_flag(user::Flags::SYSOP);
-        } else {
-            p.clear_flag(user::Flags::SYSOP);
-        }
         if form.bbs.is_some() {
             p.set_flag(user::Flags::BBS);
         } else {
@@ -481,12 +477,17 @@ async fn handle_user_save(
         } else {
             p.clear_flag(user::Flags::RMS_POLL);
         }
-        if !form.password.is_empty()
-            && let Some(hash) = crate::apps::auth::hash_password(&form.password)
-        {
-            p.password_hash = hash;
-        }
         let _ = state.stores.profiles.put(p);
+    }
+    let mut flags = state.auth.flags(&call_upper).await;
+    flags.set(crate::identity::Flags::SYSOP, form.sysop.is_some());
+    if let Err(e) = state.auth.set_flags(&call_upper, flags).await {
+        log::warn!("mail admin: flags for {call_upper}: {e}");
+    }
+    if !form.password.is_empty()
+        && let Err(e) = state.auth.set_password(&call_upper, &form.password).await
+    {
+        log::warn!("mail admin: password for {call_upper}: {e}");
     }
     let bbs_id = bbs_id(&state);
     PreEscaped(pages::page_saved("User profile", &bbs_id).into_string()).into_response()

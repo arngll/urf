@@ -379,8 +379,8 @@ where
                 }
                 Response::FetchMailbox { call, password } => {
                     let authenticated = matches!(
-                        auth.verify_password(call, password),
-                        auth::AuthResult::Authenticated { .. }
+                        auth.verify_password(call, password).await,
+                        crate::identity::Verified::Authenticated { .. }
                     );
 
                     if !authenticated {
