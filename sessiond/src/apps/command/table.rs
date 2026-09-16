@@ -13,6 +13,7 @@ use std::fmt;
 
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
+use super::read::Rows;
 use crate::apps::node::command::HelpEntry;
 use crate::types::station;
 
@@ -45,6 +46,7 @@ pub enum Value {
     Date(DateSpec),
     MsgList(String),
     Flag,
+    Nothing,
 }
 
 /// A positional parameter.
@@ -76,10 +78,12 @@ pub struct Verb {
     pub help: String,
     pub params: Vec<Param>,
     pub quals: Vec<Qual>,
+    /// What a call to it is worth; none, a statement.
+    pub returns: Option<ValueType>,
 }
 
 /// The rows of one parser.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Table {
     verbs: Vec<Verb>,
 }
@@ -127,6 +131,47 @@ impl fmt::Display for Diagnostic {
             Self::BadValue { verb, place, expected, got } => {
                 write!(f, "*** {verb}: {place} takes {expected}, not \"{got}\"")
             }
+        }
+    }
+}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Int(n) => write!(f, "{n}"),
+            Self::Word(s) | Self::Text(s) | Self::MsgList(s) => f.write_str(s),
+            Self::Callsign(id) => write!(f, "{id}"),
+            Self::Date(DateSpec { year: Some(y), month, day }) => {
+                write!(f, "{y:04}{month:02}{day:02}")
+            }
+            Self::Date(DateSpec { year: None, month, day }) => write!(f, "{month:02}{day:02}"),
+            Self::Flag | Self::Nothing => Ok(()),
+        }
+    }
+}
+
+impl Value {
+    /// The type this value is, when it is one a row can ask for.
+    pub fn ty(&self) -> Option<ValueType> {
+        Some(match self {
+            Self::Int(_) => ValueType::Int,
+            Self::Word(_) => ValueType::Word,
+            Self::Text(_) => ValueType::Text,
+            Self::Callsign(_) => ValueType::Callsign,
+            Self::Date(_) => ValueType::Date,
+            Self::MsgList(_) => ValueType::MsgList,
+            Self::Flag | Self::Nothing => return None,
+        })
+    }
+
+    /// This value as `ty` takes it: itself, an int as the one-message
+    /// list, or nothing.
+    pub fn coerce(self, ty: ValueType) -> Option<Self> {
+        match (self, ty) {
+            (Self::Int(n), ValueType::MsgList) => Some(Self::MsgList(n.to_string())),
+            (Self::Word(s), ValueType::Text) => Some(Self::Text(s)),
+            (value, ty) if value.ty() == Some(ty) => Some(value),
+            _ => None,
         }
     }
 }
@@ -276,16 +321,23 @@ impl Verb {
         let (name, least) = truncated(&raw).ok_or_else(|| {
             Error::Row(format!("verb \"{raw}\" needs a * at its least truncation"))
         })?;
-        let mut verb = Self {
-            category: string_prop(node, "category")
-                .ok_or_else(|| Error::Row(format!("verb {name} needs a category")))?,
-            help: string_prop(node, "help")
-                .ok_or_else(|| Error::Row(format!("verb {name} needs help text")))?,
-            name,
-            least,
-            params: Vec::new(),
-            quals: Vec::new(),
-        };
+        let mut verb =
+            Self {
+                category: string_prop(node, "category")
+                    .ok_or_else(|| Error::Row(format!("verb {name} needs a category")))?,
+                help: string_prop(node, "help")
+                    .ok_or_else(|| Error::Row(format!("verb {name} needs help text")))?,
+                returns: match string_prop(node, "returns") {
+                    None => None,
+                    Some(t) => Some(ValueType::named(&t).ok_or_else(|| {
+                        Error::Row(format!("verb {name}: returns no type \"{t}\""))
+                    })?),
+                },
+                name,
+                least,
+                params: Vec::new(),
+                quals: Vec::new(),
+            };
         for child in node.children().map(KdlDocument::nodes).unwrap_or_default() {
             match child.name().value() {
                 "param" => {
@@ -351,6 +403,12 @@ impl Qual {
     }
 }
 
+impl Rows for Table {
+    fn row(&self, word: &str) -> Option<Verb> {
+        Table::row(self, word).cloned()
+    }
+}
+
 /// The words of a line with where each starts, so a `text` parameter
 /// can take the rest of the line as it was typed.
 fn words(line: &str) -> Vec<(usize, &str)> {
@@ -400,6 +458,11 @@ impl Table {
 
     pub fn verbs(&self) -> &[Verb] {
         &self.verbs
+    }
+
+    /// The row `word` names, by its truncation rule.
+    pub fn row(&self, word: &str) -> Option<&Verb> {
+        self.verbs.iter().find(|v| v.answers_to(word))
     }
 
     /// `line` against the rows.

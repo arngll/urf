@@ -13,6 +13,9 @@
 //! This module owns the core data types that both sides share.
 
 pub mod error;
+pub mod eval;
+pub mod macros;
+pub mod read;
 pub mod table;
 
 use crate::types::netrom::{self, routing};

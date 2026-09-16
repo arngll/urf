@@ -16,6 +16,9 @@ use async_trait::async_trait;
 
 use super::lex::Token;
 use super::text_ui::Response;
+use crate::apps::command::eval::{Control, Evaluated};
+use crate::apps::command::read::{self, Arg, Call, Rows};
+use crate::apps::command::table::{Diagnostic, Invocation, Value, Verb};
 use crate::apps::session;
 
 /// A command parser that can attempt to handle a line of input.
@@ -38,6 +41,23 @@ pub trait CommandParser: Send {
 
     /// Help entries contributed by this parser.
     fn help_entries(&self) -> Vec<HelpEntry>;
+
+    /// The row this parser has for `word`, when it is built from a
+    /// table.
+    fn row(&self, word: &str) -> Option<Verb> {
+        let _ = word;
+        None
+    }
+
+    /// A call bound to one of this parser's rows, evaluated.
+    fn evaluate(
+        &mut self,
+        bound: &Invocation<'_>,
+        state: &mut session::State,
+    ) -> Option<Result<Evaluated, Diagnostic>> {
+        let _ = (bound, state);
+        None
+    }
 }
 
 /// A help entry contributed by a command parser.
@@ -112,9 +132,26 @@ impl CommandStack {
         vec![Response::Output("*** Unknown command\n".to_string()), Response::Prompt]
     }
 
+    /// Read, eval: `line` as a call against every table on the stack,
+    /// its nested calls evaluated innermost first, to what it is
+    /// worth.  Unknown means no table has the verb, and the
+    /// hand-written parsers are asked instead.
+    pub fn run(&mut self, line: &str, state: &mut session::State) -> Result<Evaluated, Diagnostic> {
+        let _ = (line, state, Control::Stay, Value::Nothing);
+        let _: Option<(Arg, Call)> = None;
+        let _ = read::read;
+        todo!()
+    }
+
     /// Collect help entries from all parsers in the stack.
     pub fn help_entries(&self) -> Vec<HelpEntry> {
         self.parsers.iter().flat_map(|p| p.help_entries()).collect()
+    }
+}
+
+impl Rows for CommandStack {
+    fn row(&self, word: &str) -> Option<Verb> {
+        self.parsers.iter().find_map(|p| p.row(word))
     }
 }
 
@@ -243,6 +280,128 @@ mod tests {
         fn help_entries(&self) -> Vec<HelpEntry> {
             vec![HelpEntry::new("VERSION", "Show version", "Info")]
         }
+    }
+
+    use super::super::table_parser::TableParser;
+    use crate::apps::command::table::Table;
+
+    /// Two tables on a stack, and a hand-written parser under them.
+    fn repl() -> CommandStack {
+        let info = Table::parse(
+            "verb \"m*e\" category=\"Info\" help=\"Who I am\" returns=\"callsign\"\n\
+             verb \"v*ersion\" category=\"Info\" help=\"Version\" returns=\"word\"\n\
+             verb \"b*ye\" category=\"Session\" help=\"Leave\"",
+        )
+        .unwrap();
+        let mail = Table::parse(
+            "verb \"l*ist\" category=\"Mail\" help=\"List\" returns=\"msglist\" {\n\
+                 param \"range\" type=\"msglist\" default=\"[new]\"\n\
+                 qual \"fr*om\" type=\"callsign\"\n\
+             }\n\
+             verb \"n*ew\" category=\"Mail\" help=\"New\" returns=\"msglist\"\n\
+             verb \"s*end\" category=\"Mail\" help=\"Send\" returns=\"word\" {\n\
+                 param \"to\" type=\"callsign\"\n\
+                 param \"subject\" type=\"text\"\n\
+             }",
+        )
+        .unwrap();
+        let info = TableParser::new(info)
+            .on("ME", Box::new(|_, state| Ok(Evaluated::value(Value::Callsign(state.id.clone())))))
+            .on("VERSION", Box::new(|_, _| Ok(Evaluated::value(Value::Word("v1.0".into())))))
+            .on("BYE", Box::new(|_, _| Ok(Evaluated::then(Control::Disconnect))));
+        let mail = TableParser::new(mail)
+            .on(
+                "LIST",
+                Box::new(|call, _| {
+                    let from = call.quals.get("FROM").map_or("-".to_string(), ToString::to_string);
+                    Ok(Evaluated::value(Value::MsgList(format!(
+                        "list {} from {from}",
+                        call.params[0]
+                    ))))
+                }),
+            )
+            .on("NEW", Box::new(|_, _| Ok(Evaluated::value(Value::MsgList("new".into())))))
+            .on(
+                "SEND",
+                Box::new(|call, _| {
+                    Ok(Evaluated::value(Value::Word(format!(
+                        "to {}: {}",
+                        call.params[0], call.params[1]
+                    ))))
+                }),
+            );
+        CommandStack::new(vec![Box::new(info), Box::new(mail), Box::new(EchoParser)])
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_value_is_printed_and_a_statement_prints_nothing() {
+        let mut stack = repl();
+        let mut state = test_state();
+        assert_eq!(
+            stack.dispatch(&[], "version", &mut state).await,
+            vec![Response::Output("v1.0\n".into()), Response::Prompt]
+        );
+        assert_eq!(stack.dispatch(&[], "bye", &mut state).await, vec![Response::Disconnect]);
+        assert_eq!(
+            stack.dispatch(&[Token::Help], "help", &mut state).await,
+            vec![Response::Output("echo help!\n".into()), Response::Prompt],
+            "a verb no table has goes to the hand-written parsers"
+        );
+        assert_eq!(
+            stack.dispatch(&[], "zz", &mut state).await,
+            vec![Response::Output("*** Unknown command\n".into()), Response::Prompt]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_nested_call_is_evaluated_innermost_first_across_the_stack() {
+        let mut stack = repl();
+        let mut state = test_state();
+        assert_eq!(
+            stack.dispatch(&[], "list [new] /from=[me]", &mut state).await,
+            vec![Response::Output("list new from N7LEM\n".into()), Response::Prompt]
+        );
+        assert_eq!(
+            stack.dispatch(&[], "list", &mut state).await,
+            vec![Response::Output("list new from -\n".into()), Response::Prompt],
+            "the default is a call too"
+        );
+        assert_eq!(
+            stack.dispatch(&[], "list 42", &mut state).await,
+            vec![Response::Output("list 42 from -\n".into()), Response::Prompt],
+            "an int is the one-message list"
+        );
+        assert_eq!(
+            stack.dispatch(&[], "send [me] hi [me] there", &mut state).await,
+            vec![Response::Output("to N7LEM: hi [me] there\n".into()), Response::Prompt],
+            "text is raw"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_innermost_failure_is_what_is_shown() {
+        let mut stack = repl();
+        let mut state = test_state();
+        assert_eq!(
+            stack.dispatch(&[], "list [version]", &mut state).await,
+            vec![
+                Response::Output(
+                    "*** LIST: range takes a message list, not \"[version]\"\n".into()
+                ),
+                Response::Prompt
+            ]
+        );
+        assert_eq!(
+            stack.dispatch(&[], "list /from=[me x]", &mut state).await,
+            vec![Response::Output("*** Usage: M[E]\n".into()), Response::Prompt]
+        );
+        assert_eq!(
+            stack.dispatch(&[], "list [zz]", &mut state).await,
+            vec![Response::Output("*** Unknown command: zz\n".into()), Response::Prompt]
+        );
     }
 
     fn test_state() -> session::State {

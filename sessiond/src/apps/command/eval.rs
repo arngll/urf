@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 The ubpq-rs authors
+
+//! Eval: what a handler gives back.  A call is worth a value, which
+//! Print renders, and may ask for something the session does with
+//! the line: to end, or to change mode.
+//!
+//! Design: [command-table](/docs/design/command-table.md)
+
+use super::table::{Diagnostic, Invocation, Value};
+use crate::apps::session::State;
+use crate::apps::session::mode::Next;
+
+/// What a call asks of the session besides its value.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Control {
+    Stay,
+    Disconnect,
+    Transition(Next),
+}
+
+/// A call's value and what it asks of the session.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Evaluated {
+    pub value: Value,
+    pub control: Control,
+}
+
+impl Evaluated {
+    pub fn value(value: Value) -> Self {
+        Self { value, control: Control::Stay }
+    }
+
+    pub fn nothing() -> Self {
+        Self::value(Value::Nothing)
+    }
+
+    pub fn then(control: Control) -> Self {
+        Self { value: Value::Nothing, control }
+    }
+}
+
+/// What a verb does: the bound call and the session, to its value.
+pub type Handler =
+    Box<dyn FnMut(&Invocation<'_>, &mut State) -> Result<Evaluated, Diagnostic> + Send>;

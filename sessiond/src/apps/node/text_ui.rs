@@ -1150,4 +1150,77 @@ mod tests {
         assert_eq!(freeform_text("RADIO FA014250000"), "FA014250000");
         assert_eq!(freeform_text("WP"), "");
     }
+
+    // ── Macros ──────────────────────────────────────────────────
+
+    async fn define(ui: &mut TextUi, state: &mut State, name: &str, body: &[&str]) {
+        assert_eq!(
+            ui.process_line(&format!("def {name}"), state).await,
+            vec![Response::Output(format!(
+                "Defining {}; &end ends it\n",
+                name.replace('*', "").to_ascii_uppercase()
+            ))]
+        );
+        for line in body {
+            assert_eq!(ui.process_line(line, state).await, vec![], "{line}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_definition_is_collected_until_its_end() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        define(&mut ui, &mut state, "sw*eep", &["&args -n:int=1", "bye"]).await;
+        assert_eq!(
+            ui.process_line("&end", &mut state).await,
+            vec![Response::Output("SWEEP defined\n".into()), Response::Prompt]
+        );
+        let help = ui.process_line("help", &mut state).await;
+        let Response::Output(text) = &help[0] else { panic!("help") };
+        assert!(text.contains("Macros:") && text.contains("SW[EEP]"), "{text}");
+        assert_eq!(
+            ui.process_line("&args x:int", &mut state).await,
+            vec![Response::Output("*** &args outside a definition\n".into()), Response::Prompt]
+        );
+        ui.process_line("def s*weep", &mut state).await;
+        assert_eq!(
+            ui.process_line("&end", &mut state).await,
+            vec![
+                Response::Output("*** verbs SWEEP and SWEEP both answer to S\n".into()),
+                Response::Prompt
+            ]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_macro_runs_its_lines_through_the_stack() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        define(&mut ui, &mut state, "t*est", &["nosuchverb", "bye", "never"]).await;
+        ui.process_line("&end", &mut state).await;
+        assert_eq!(
+            ui.process_line("t", &mut state).await,
+            vec![Response::Output("*** Unknown command\n".into()), Response::Disconnect]
+        );
+        assert_eq!(
+            ui.process_line("test /x", &mut state).await,
+            vec![Response::Output("*** Usage: T[EST]\n".into()), Response::Prompt]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_macro_that_never_ends_is_stopped() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        define(&mut ui, &mut state, "lo*op", &["loop"]).await;
+        ui.process_line("&end", &mut state).await;
+        let responses = ui.process_line("loop", &mut state).await;
+        assert_eq!(
+            responses[responses.len() - 2..],
+            [Response::Output("*** LOOP stopped after 64 lines\n".into()), Response::Prompt]
+        );
+    }
 }
