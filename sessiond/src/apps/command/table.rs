@@ -110,6 +110,7 @@ pub enum Diagnostic {
     Unknown(String),
     Usage(String),
     BadValue { verb: String, place: String, expected: &'static str, got: String },
+    Malformed { verb: String, what: String },
 }
 
 impl fmt::Display for Error {
@@ -131,6 +132,7 @@ impl fmt::Display for Diagnostic {
             Self::BadValue { verb, place, expected, got } => {
                 write!(f, "*** {verb}: {place} takes {expected}, not \"{got}\"")
             }
+            Self::Malformed { verb, what } => write!(f, "*** {verb}: {what}"),
         }
     }
 }
@@ -200,7 +202,7 @@ impl ValueType {
         }
     }
 
-    fn expected(self) -> &'static str {
+    pub fn expected(self) -> &'static str {
         match self {
             Self::Int => "an integer",
             Self::Word => "a word",
@@ -211,7 +213,7 @@ impl ValueType {
         }
     }
 
-    fn parse(self, text: &str) -> Option<Value> {
+    pub fn parse(self, text: &str) -> Option<Value> {
         Some(match self {
             Self::Int => Value::Int(text.parse().ok()?),
             Self::Word => Value::Word(text.to_owned()),
@@ -398,7 +400,7 @@ impl Qual {
         bracketed(&self.name, self.least)
     }
 
-    fn answers_to(&self, word: &str) -> bool {
+    pub fn answers_to(&self, word: &str) -> bool {
         answers(&self.name, self.least, word)
     }
 }
@@ -407,20 +409,6 @@ impl Rows for Table {
     fn row(&self, word: &str) -> Option<Verb> {
         Table::row(self, word).cloned()
     }
-}
-
-/// The words of a line with where each starts, so a `text` parameter
-/// can take the rest of the line as it was typed.
-fn words(line: &str) -> Vec<(usize, &str)> {
-    let mut out = Vec::new();
-    let mut at = 0;
-    for piece in line.split(char::is_whitespace) {
-        if !piece.is_empty() {
-            out.push((at, piece));
-        }
-        at += piece.len() + 1;
-    }
-    out
 }
 
 impl Table {
@@ -465,81 +453,28 @@ impl Table {
         self.verbs.iter().find(|v| v.answers_to(word))
     }
 
-    /// `line` against the rows.
+    /// `line` against the rows, read for its literal values alone: a
+    /// nested call needs the stack to be worth anything.
     pub fn resolve(&self, line: &str) -> Result<Invocation<'_>, Diagnostic> {
-        let words = words(line);
-        let Some(&(_, first)) = words.first() else {
-            return Err(Diagnostic::Unknown(String::new()));
-        };
-        let verb = self
-            .verbs
-            .iter()
-            .find(|v| v.answers_to(first))
-            .ok_or_else(|| Diagnostic::Unknown(first.to_owned()))?;
-        let usage = || Diagnostic::Usage(verb.usage());
-        let bad = |place: String, ty: ValueType, got: &str| Diagnostic::BadValue {
-            verb: verb.name.clone(),
-            place,
-            expected: ty.expected(),
-            got: got.to_owned(),
-        };
-        let mut params: Vec<Value> = Vec::new();
-        let mut quals: BTreeMap<String, Value> = BTreeMap::new();
-        let mut next = 0;
-        for &(start, word) in &words[1..] {
-            if let Some(rest) = word.strip_prefix('/') {
-                let (qname, given) = match rest.split_once('=') {
-                    Some((n, v)) => (n, Some(v)),
-                    None => (rest, None),
-                };
-                let qual = verb.quals.iter().find(|q| q.answers_to(qname)).ok_or_else(usage)?;
-                let value = match (qual.ty, given) {
-                    (None, None) => Value::Flag,
-                    (Some(ty), Some(given)) => {
-                        ty.parse(given).ok_or_else(|| bad(format!("/{}", qual.name), ty, given))?
-                    }
-                    (None, Some(_)) | (Some(_), None) => return Err(usage()),
-                };
-                quals.insert(qual.name.clone(), value);
-                continue;
-            }
-            let param = match verb.params.get(next) {
-                Some(p) => p,
-                None => match verb.params.last() {
-                    Some(p) if p.repeats => p,
-                    _ => return Err(usage()),
-                },
-            };
-            let text = if param.ty == ValueType::Text { line[start..].trim_end() } else { word };
-            params
-                .push(param.ty.parse(text).ok_or_else(|| bad(param.name.clone(), param.ty, text))?);
-            next += 1;
-            if param.ty == ValueType::Text {
-                break;
-            }
-        }
-        for param in &verb.params[next.min(verb.params.len())..] {
-            match &param.default {
-                Some(default) => params.push(
-                    param
-                        .ty
-                        .parse(default)
-                        .ok_or_else(|| bad(param.name.clone(), param.ty, default))?,
+        use super::read::{Arg, read};
+        let call = read(line, self)?;
+        let verb = self.row(&call.verb.name).expect("read found the row here");
+        let only = |arg: Arg| match arg {
+            Arg::Value(value) => Ok(value),
+            Arg::Call(call) => Err(Diagnostic::Malformed {
+                verb: verb.name.clone(),
+                what: format!(
+                    "[{}] needs the stack to be worth anything",
+                    call.verb.name.to_ascii_lowercase()
                 ),
-                None if param.repeats && next > 0 => {}
-                None => return Err(usage()),
-            }
-        }
-        for qual in &verb.quals {
-            if let (Some(default), Some(ty), false) =
-                (&qual.default, qual.ty, quals.contains_key(&qual.name))
-            {
-                quals.insert(
-                    qual.name.clone(),
-                    ty.parse(default).ok_or_else(|| bad(format!("/{}", qual.name), ty, default))?,
-                );
-            }
-        }
+            }),
+        };
+        let params = call.params.into_iter().map(only).collect::<Result<Vec<_>, _>>()?;
+        let quals = call
+            .quals
+            .into_iter()
+            .map(|(name, arg)| only(arg).map(|value| (name, value)))
+            .collect::<Result<BTreeMap<_, _>, _>>()?;
         Ok(Invocation { verb, params, quals })
     }
 
@@ -562,7 +497,7 @@ mod tests {
 
     const MAIL: &str = r#"
 verb "l*ist" category="Mail" help="List messages" {
-    param "range" type="msglist" default="[new]"
+    param "range" type="msglist" default="new"
     qual "si*nce" type="date"
     qual "fr*om" type="callsign"
     qual "mi*ne"
@@ -633,7 +568,7 @@ verb "s*end" category="Mail" help="Send a message" {
             ])
         );
         let bare = t.resolve("l").unwrap();
-        assert_eq!(bare.params, vec![Value::MsgList("[new]".into())]);
+        assert_eq!(bare.params, vec![Value::MsgList("new".into())]);
         assert_eq!(bare.quals, BTreeMap::from([("PAGE".to_string(), Value::Int(1500))]));
         let dated = t.resolve("l /since=20260901").unwrap();
         assert_eq!(

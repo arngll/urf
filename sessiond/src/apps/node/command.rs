@@ -18,7 +18,7 @@ use super::lex::Token;
 use super::text_ui::Response;
 use crate::apps::command::eval::{Control, Evaluated};
 use crate::apps::command::read::{self, Arg, Call, Rows};
-use crate::apps::command::table::{Diagnostic, Invocation, Value, Verb};
+use crate::apps::command::table::{Diagnostic, Invocation, Value, ValueType, Verb};
 use crate::apps::session;
 
 /// A command parser that can attempt to handle a line of input.
@@ -123,6 +123,26 @@ impl CommandStack {
         line: &str,
         state: &mut session::State,
     ) -> Vec<Response> {
+        let first = line.split_whitespace().next().unwrap_or("");
+        let first = first.split(['[', '"']).next().unwrap_or(first);
+        if self.row(first).is_some() {
+            return match self.run(line, state) {
+                Ok(Evaluated { value, control }) => {
+                    let mut out = Vec::new();
+                    let shown = value.to_string();
+                    if !shown.is_empty() {
+                        out.push(Response::Output(format!("{shown}\n")));
+                    }
+                    out.push(match control {
+                        Control::Stay => Response::Prompt,
+                        Control::Disconnect => Response::Disconnect,
+                        Control::Transition(next) => Response::Transition(next),
+                    });
+                    out
+                }
+                Err(shown) => vec![Response::Output(format!("{shown}\n")), Response::Prompt],
+            };
+        }
         for parser in &mut self.parsers {
             if let Some(responses) = parser.dispatch(tokens, line, state).await {
                 return responses;
@@ -137,10 +157,69 @@ impl CommandStack {
     /// worth.  Unknown means no table has the verb, and the
     /// hand-written parsers are asked instead.
     pub fn run(&mut self, line: &str, state: &mut session::State) -> Result<Evaluated, Diagnostic> {
-        let _ = (line, state, Control::Stay, Value::Nothing);
-        let _: Option<(Arg, Call)> = None;
-        let _ = read::read;
-        todo!()
+        let call = read::read(line, &*self)?;
+        self.eval(&call, state)
+    }
+
+    fn eval(&mut self, call: &Call, state: &mut session::State) -> Result<Evaluated, Diagnostic> {
+        let mut params = Vec::with_capacity(call.params.len());
+        for (i, arg) in call.params.iter().enumerate() {
+            let param = &call.verb.params[i.min(call.verb.params.len() - 1)];
+            match self.value_of(arg, param.ty, &call.verb.name, &param.name, state)? {
+                Ok(value) => params.push(value),
+                Err(left) => return Ok(left),
+            }
+        }
+        let mut quals = std::collections::BTreeMap::new();
+        for (name, arg) in &call.quals {
+            let ty = call.verb.quals.iter().find(|q| &q.name == name).and_then(|q| q.ty);
+            let value = match ty {
+                None => Value::Flag,
+                Some(ty) => {
+                    match self.value_of(arg, ty, &call.verb.name, &format!("/{name}"), state)? {
+                        Ok(value) => value,
+                        Err(left) => return Ok(left),
+                    }
+                }
+            };
+            quals.insert(name.clone(), value);
+        }
+        let bound = Invocation { verb: &call.verb, params, quals };
+        for parser in &mut self.parsers {
+            if let Some(result) = parser.evaluate(&bound, state) {
+                return result;
+            }
+        }
+        Err(Diagnostic::Unknown(call.verb.name.clone()))
+    }
+
+    /// An argument's value: as read, or its call evaluated and made
+    /// the type its place takes.  A nested call that asks to leave
+    /// ends the line, which the outer Err says.
+    fn value_of(
+        &mut self,
+        arg: &Arg,
+        ty: ValueType,
+        verb: &str,
+        place: &str,
+        state: &mut session::State,
+    ) -> Result<Result<Value, Evaluated>, Diagnostic> {
+        match arg {
+            Arg::Value(value) => Ok(Ok(value.clone())),
+            Arg::Call(call) => {
+                let got = self.eval(call, state)?;
+                if got.control != Control::Stay {
+                    return Ok(Err(got));
+                }
+                let shown = got.value.to_string();
+                got.value.coerce(ty).map(Ok).ok_or_else(|| Diagnostic::BadValue {
+                    verb: verb.to_owned(),
+                    place: place.to_owned(),
+                    expected: ty.expected(),
+                    got: shown,
+                })
+            }
+        }
     }
 
     /// Collect help entries from all parsers in the stack.
@@ -334,7 +413,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_value_is_printed_and_a_statement_prints_nothing() {
         let mut stack = repl();
         let mut state = test_state();
@@ -355,7 +433,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_nested_call_is_evaluated_innermost_first_across_the_stack() {
         let mut stack = repl();
         let mut state = test_state();
@@ -381,7 +458,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn the_innermost_failure_is_what_is_shown() {
         let mut stack = repl();
         let mut state = test_state();
