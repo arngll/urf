@@ -60,6 +60,12 @@ descriptors, no fd passing between processes is needed.
   daemon (table above).
 * ax25d equivalence — destination routing and program invocation in
   the session daemon, as above.
+* TNC emulation over a PTY (usrv-6ta, ruled 2026-09-16): presenting
+  a TNC2 or WA8DED interface on a pseudo-terminal so legacy client
+  software can use the station.  The Linux analogue is kissattach
+  and mkiss on a pty, which the stack it replaces has; it is not
+  hardware TNC support, which stays out.  It stays in scope and
+  stays where it is, the session daemon.
 
 ## Out of scope
 
