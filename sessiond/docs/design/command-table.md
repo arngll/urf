@@ -114,12 +114,15 @@ anywhere else.
   anywhere else is written in double quotes.  A default is read as
   anything typed is, and may be a call: `default="[new]"`.  An int
   where a `msglist` is wanted is the one-message list.
-- **Eval** walks the call innermost first, through every table on the
-  stack, since a nested call's row may be on another parser.  Each
-  value is made the type its place takes, the parser that owns the row
-  runs its handler, and the handler, which may have effects, returns a
-  `Value` and may ask the session to end or change mode.  A nested call
-  that asks to leave ends the line.
+- **Eval** evaluates a call's arguments before the call, so a nested
+  call is worth its value by the time the outer row's handler runs.
+  The row for any word, at the prompt or inside brackets, is found by
+  walking the stack from the top down: the first parser whose table
+  answers wins, so what is pushed later shadows what is beneath it.
+  Each value is made the type its place takes, the parser that owns
+  the row runs its handler, and the handler, which may have effects,
+  returns a `Value` and may ask the session to end or change mode.  A
+  nested call that asks to leave ends the line.
 - **Print** renders the value, or the innermost diagnostic, then the
   prompt.  A statement prints nothing.
 
