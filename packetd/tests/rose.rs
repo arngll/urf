@@ -731,7 +731,6 @@ fn a_call_that_loops_back_to_a_transit_node_is_refused() {
 /// call for C arrives: B has no channel to switch it onto and clears
 /// it as network congestion, so the caller hears busy.
 #[test]
-#[ignore]
 fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
     let three = Three::start(
         "    route \"2080000003\" via=\"VK2DOT\" port=1",

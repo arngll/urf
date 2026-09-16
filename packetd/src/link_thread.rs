@@ -240,21 +240,21 @@ impl LinkThread {
                 if self.session.is_none() {
                     self.attach(session);
                 } else {
-                    session.send_closed(session::Closed::Busy);
+                    session.send_closed(session::Closed::AlreadyLinked);
                 }
             }
             switch::Served::Router(router) => {
                 if self.netrom.is_none() {
                     self.attach_netrom(router);
                 } else {
-                    router.send_closed(session::Closed::Busy);
+                    router.send_closed(session::Closed::AlreadyLinked);
                 }
             }
             switch::Served::Rose(rose) => {
                 if self.rose.is_none() {
                     self.attach_rose(rose);
                 } else {
-                    rose.send_closed(session::Closed::Busy);
+                    rose.send_closed(session::Closed::AlreadyLinked);
                 }
             }
         }
@@ -2860,7 +2860,7 @@ mod tests {
         lt.serve(switch::Served::Session(second));
         assert_eq!(
             second_session.try_recv(),
-            Some(Received::Closed(session::Closed::Busy))
+            Some(Received::Closed(session::Closed::AlreadyLinked))
         );
         // The router's end is its own slot.
         let (router, mut router_session) = session::attach();
@@ -2870,7 +2870,7 @@ mod tests {
         lt.serve(switch::Served::Router(again));
         assert_eq!(
             again_session.try_recv(),
-            Some(Received::Closed(session::Closed::Busy))
+            Some(Received::Closed(session::Closed::AlreadyLinked))
         );
         assert_eq!(first_session.try_recv(), None, "the first is still served");
     }

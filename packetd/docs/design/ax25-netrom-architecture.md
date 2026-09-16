@@ -2785,8 +2785,8 @@ One link per pair of stations, shared: a call to a station a link
 already reaches does not build another.  The switch hands the
 caller's session, or the router's end, to the link there is
 (`LinkEntry::attach`, `Served`, the link thread's `Inbox`), which
-tells it the link is up, or that the link is busy (`Closed::Busy`,
-`FailureReason::Busy`) when it already serves one of that kind.  The
+tells it the link is up, or that the link already serves one of that
+kind (`Closed::AlreadyLinked`, `FailureReason::AlreadyLinked`).  The
 far end sees the text on the shared link as any link's first text
 frame: a session is offered to its listeners.  Text nobody takes on a
 link the router uses is dropped and the link kept; on any other link

@@ -96,6 +96,9 @@ pub(crate) enum Closed {
     /// No way to the node: a circuit that could not be placed.
     NoRoute,
     /// The link already serves a session, and has room for one.
+    AlreadyLinked,
+    /// The far end is full: no free channel, a busy number, a
+    /// congested network.
     Busy,
 }
 
