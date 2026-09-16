@@ -18,6 +18,7 @@ pub(crate) mod mode;
 pub(crate) mod port_parser;
 pub(crate) mod service_parsers;
 pub(crate) mod sysop_parser;
+pub mod table_parser;
 pub mod text_ui;
 
 pub use command::{CommandParser, CommandStack, HelpEntry};

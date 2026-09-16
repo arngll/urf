@@ -1,0 +1,132 @@
+# The command table
+
+Rough-out, 2026-09-16 (usrv-6dh, usrv-6dh.1).  Records Dan's ruling
+on the node and BBS command language and the shape it takes in code.
+Dan's survey of the options is `/home/cross/bbs-command-language.md`;
+this document is what was decided from it.
+
+## Ruling
+
+The command stack stays.  `apps::node::command::CommandStack` composes
+parsers per configuration and authentication, the first parser to
+answer a line wins, and help is assembled from what each parser
+contributes.  That is a good design and it is kept.
+
+What changes is how a parser is built.  Today each parser hand-parses
+its tokens with `winnow` and hand-writes its help entries and usage
+strings, and the BBS (`apps::bbs`) does not use the stack at all: a
+`logos` lexer of FBB verbs with the abbreviations baked into its
+regular expressions, one dispatch `match`, one help text.  Under the
+ruling, each parser in the stack is built from a declarative command
+table, and one row of that table drives everything the parser knows
+about a verb: its lexing, its dispatch, its usage line, its help
+entry and its short form.  The BBS becomes a stack of such parsers
+too, which retires its lexer, its dispatch `match` and its help text.
+
+## The table
+
+The table is KDL, the format the configuration already uses.  Builtin
+tables are Rust string constants; the same syntax will read sysop and
+user definitions later.
+
+```kdl
+verb "l*ist" category="Mail" help="List messages" {
+    param "range" type="msglist" default="[new]"
+    qual "si*nce" type="date"
+    qual "fr*om" type="callsign"
+    qual "mi*ne"
+    qual "pa*ge" type="int" default=1500
+}
+verb "r*ead" category="Mail" help="Read messages" {
+    param "range" type="msglist"
+}
+verb "k*ill" category="Mail" help="Kill messages" needs="sysop" {
+    param "range" type="msglist" repeats=#true
+}
+```
+
+A row is a `verb`.  Its name declares its least truncation with `*`,
+CDU style: `l*ist` is `L`, `LI`, `LIS` and `LIST`, and nothing
+shorter or other.  Abbreviations are never derived from unique
+prefixes, so adding a verb never changes what a short form means; the
+FBB single letters are simply where the `*` goes.  Help renders the
+name as `L[IST]`.
+
+`category` and `help` are the help entry.  `needs` names who may use
+the verb: absent, anyone; `"sysop"`, an authenticated sysop.  A row
+the caller may not use is invisible to them, as a parser not in the
+stack is: the verb is unknown, not forbidden.
+
+A `param` is positional, in order.  A `qual` is written `/name` or
+`/name=value` anywhere after the verb, with its own least truncation;
+a `qual` with no type is a flag.  Both carry a `type` and may carry a
+`default`; a `param` with neither a default nor `repeats` is required.
+`repeats=#true` on the last param takes every remaining word.
+
+The types are the values a command can take from the line, parsed at
+resolve time so a handler never re-checks them:
+
+| type | value |
+| --- | --- |
+| `int` | a signed integer |
+| `word` | one word as typed |
+| `text` | the rest of the line, verbatim (subjects, bodies) |
+| `callsign` | a `station::Id` |
+| `date` | `MMDD` or `YYYYMMDD`: a month and day, and a year when given |
+| `msglist` | a message selection, kept as its text until active functions exist |
+
+## What a row derives
+
+- **Lexing.**  The line is split on whitespace outside a `text`
+  parameter; the first word names the verb by its truncation rule;
+  words starting with `/` are qualifiers, matched by theirs; the rest
+  fill the positional parameters in order.  A `text` parameter takes
+  the remainder of the line unlexed, so `[` or `/` inside a subject
+  is inert.
+- **Dispatch.**  The parser resolves the line to an `Invocation`: the
+  verb and its typed values, defaults filled in, and hands it to the
+  handler registered for the verb's full name.
+- **Usage.**  A line that does not fit its row is answered with the
+  usage derived from the row, `*** Usage: L[IST] [range] [/SI[NCE]=date]
+  [/FR[OM]=callsign] [/MI[NE]] [/PA[GE]=int]`, and a word that names
+  no verb with `*** Unknown command: <word>`.  The `***` prefix is the
+  FBB convention clients and forwarding peers expect, and the node's
+  own unknown-command line already uses it.
+- **Help.**  Each row is a help entry, `L[IST]` under its category
+  with its `help` text, in the format the stack already assembles.
+
+## In code
+
+`apps::command::table`:
+
+- `Table::parse(kdl) -> Result<Table, Error>`: the rows, checked once:
+  a name has one `*`, no two verbs share a truncation, a repeating
+  param is last.
+- `Table::resolve(&self, line, who) -> Result<Invocation, Diagnostic>`:
+  the verb and its values, or the line the user is shown.
+- `Table::help(&self, who) -> Vec<HelpEntry>`: the entries for the
+  verbs `who` may use.
+- `TableParser`: a `CommandParser` over a table and a handler per
+  verb, so the stack composes it like any hand-written parser.
+
+`HelpEntry`'s fields become `Cow<'static, str>`, so a table read at
+run time contributes entries as a constant one does.
+
+## Not in the rough-out
+
+- Aliases with preset qualifiers: `SP` as `send /personal`, `LM` as
+  `list /mine`.  A row will declare them; until then the FBB two-letter
+  forms are rows of their own.
+- Macros (`def`, `&args`, `%var%`) and active functions (`[new]`,
+  `[mine]`, `[older 30]`): the `msglist` type keeps its text so the
+  evaluator can be added without changing the table.
+- Per-callsign session state.
+- The BBS migration itself, and the settling of the vocabulary against
+  the LinBPQ audit (usrv-qss).
+
+## Open
+
+How a row's predicate grows past `sysop` (a service configured, a
+feature enabled); whether the node's diagnostics move to the `***`
+style everywhere; where the node/BBS boundary sits now that mail is
+one service with its own addresses and mode.
