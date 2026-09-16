@@ -1,49 +1,22 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 The ubpq-rs authors
 
-//! Design: [session-daemon](/docs/design/session-daemon.md), phase 3.
+//! Design: [authentication](/docs/design/authentication.md).
 
 use std::time::Duration;
 
 mod support;
 use support::*;
 
-fn usrv_config(dir: &std::path::Path, socket: &std::path::Path) -> std::path::PathBuf {
+fn noded_config(dir: &std::path::Path, telnet_port: u16, pop3_port: u16) -> std::path::PathBuf {
     write_config(
-        &dir.join("usrv"),
+        dir,
         &format!(
             r#"
 station {{
     callsign "N7LEM"
     sysop_password "s3cret"
     storage "{}"
-}}
-daemon {{
-    address unix "{}"
-}}
-"#,
-            dir.join("usrv/data").display(),
-            socket.display()
-        ),
-    )
-}
-
-fn noded_config(
-    dir: &std::path::Path,
-    socket: &std::path::Path,
-    telnet_port: u16,
-    pop3_port: u16,
-) -> std::path::PathBuf {
-    write_config(
-        &dir.join("noded"),
-        &format!(
-            r#"
-station {{
-    callsign "N7LEM"
-    storage "{}"
-}}
-daemon {{
-    address unix "{}"
 }}
 services {{
     telnet {{
@@ -56,25 +29,18 @@ services {{
     }}
 }}
 "#,
-            dir.join("noded/data").display(),
-            socket.display()
+            dir.join("data").display()
         ),
     )
 }
 
 #[test]
-fn noded_authenticates_through_the_session_daemon() {
+fn the_sysop_and_a_user_authenticate_against_the_identity_database() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(dir.path().join("usrv")).unwrap();
-    std::fs::create_dir_all(dir.path().join("noded")).unwrap();
-    let socket = dir.path().join("usrv.sock");
     let [telnet_port, pop3_port] = free_ports();
+    let noded = spawn_noded(&noded_config(dir.path(), telnet_port, pop3_port));
 
-    let usrv = spawn_usrv(&usrv_config(dir.path(), &socket));
-    wait_for_path(&socket, Duration::from_secs(10));
-    let noded = spawn_noded(&noded_config(dir.path(), &socket, telnet_port, pop3_port));
-
-    against(vec![usrv, noded], || {
+    against(vec![noded], || {
         let mut sysop = connect(telnet_port, Duration::from_secs(10));
         expect(&mut sysop, "user: ", Duration::from_secs(5))?;
         say(&mut sysop, "N7LEM");
@@ -110,4 +76,8 @@ fn noded_authenticates_through_the_session_daemon() {
         expect(&mut wrong, "-ERR", Duration::from_secs(5))?;
         Ok(())
     });
+    assert!(
+        dir.path().join("data").join("identity.db").exists(),
+        "the identity database is a file beside the others"
+    );
 }

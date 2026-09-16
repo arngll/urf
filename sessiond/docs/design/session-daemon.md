@@ -132,15 +132,14 @@ is not a policy but an initial mode: it becomes
 existing `Cache`/`Mode`/`Next` machinery survives; the application
 sub-structs (`StoreHandles`, `ServiceHandles`) leave `Maker`.
 
-**Identity store splits.**  The daemon owns an identity store
-(callsign → SRP salt/verifier, SSH keys, auth flags, password hash);
-the application keeps the 32-column profile store.  Mail-protocol
-servers verify passwords through a daemon call instead of holding
-credentials — verifiers become unreachable from application code,
-and usrv-y21's clobber hazard disappears structurally.  Sysop
-authorization unifies in the daemon (usrv-1dn).  DECIDED
-2026-09-16: `password_hash` lives daemon-side only; every check is
-a call over the daemon's socket.  See
+**Identity is a database, not a daemon** (owner, 2026-09-16).  The
+authentication data is `identity.db`, a SQLite file with a `users`
+table and a `roles` table, which every program that needs it opens
+with the SQLite library and changes in transactions; sysop is a
+role.  The verifiers leave the profile store (usrv-y21's clobber
+hazard disappears structurally) and sysop authorization is one
+question, the role (usrv-1dn).  An identity service over a socket
+was built first and taken out on that ruling.  See
 [authentication.md](authentication.md).
 
 **SFTP moves to an application** (owner, review round 1) reached
@@ -218,17 +217,13 @@ Every phase lands gate-green with the station fully functional.
    leave the store-owning process until the daemon can spawn modes
    in another process (phase 4) and check credentials itself
    (phase 3) — hence the reorder.
-3. **Identity store split** (was phase 4).  The daemon owns the
-   identity store (callsign → SRP salt/verifier, SSH keys, auth
-   flags, password hash) and serves verification as its first
-   interface; `noded`'s telnet/SSH/web login and mail-protocol
-   password checks become daemon calls.  Verifiers become
-   unreachable from application code — usrv-y21's clobber hazard
-   disappears structurally; sysop authorization unifies in the
-   daemon (usrv-1dn).  DONE 2026-09-16: `identity::Local` in the
-   daemon, served on `daemon.address` as `usrv.identity.v1`;
-   `identity::Remote` in noded; the sysop password moves to
-   `usrv.kdl`; `password_hash` daemon-side only (decided).
+3. **Identity store split** (was phase 4).  DONE 2026-09-16, as
+   ruled: `identity.db` (`users`, `roles`) beside the other stores,
+   opened directly by whichever program needs it; `identity::Local`
+   answers the `Identity` interface over it; the profile store holds
+   no credentials; sysop is a role, granted to the station callsign
+   by a configured sysop password and to anyone else by a row.  The
+   daemon serves nothing for it.
 4. **The application becomes a child; the listeners move** (was
    phase 3).  Per-service attachment lands (PTY or Unix domain
    socket, with or without the TTY layer); telnet and SSH move to

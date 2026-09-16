@@ -1,23 +1,29 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 The ubpq-rs authors
 
-//! Design: [session-daemon](/docs/design/session-daemon.md)
+//! Design: [authentication](/docs/design/authentication.md)
 
 use std::path::Path;
 
-use super::Flags;
-use crate::store::StoreError;
-use crate::store::actor::DbActor;
 use rusqlite::{OptionalExtension, params};
 
+use super::{Flags, Role};
+use crate::store::StoreError;
+use crate::store::actor::DbActor;
+
 pub const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS identities (
+CREATE TABLE IF NOT EXISTS users (
     call          TEXT    PRIMARY KEY,
     password_hash TEXT    NOT NULL DEFAULT '',
     srp_salt      BLOB    NOT NULL DEFAULT x'',
     srp_verifier  BLOB    NOT NULL DEFAULT x'',
     ssh_keys      TEXT    NOT NULL DEFAULT '',
     flags         INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS roles (
+    call TEXT NOT NULL,
+    role TEXT NOT NULL,
+    PRIMARY KEY (call, role)
 );
 ";
 
@@ -63,9 +69,58 @@ impl Handle {
     ) -> Result<(), StoreError> {
         let call = call.to_ascii_uppercase();
         self.db.call(move |conn| {
-            let mut record = read(conn, &call)?.unwrap_or_default();
+            let tx = conn
+                .unchecked_transaction()
+                .map_err(|e| StoreError::Database(format!("identity update({call}): {e}")))?;
+            let mut record = read(&tx, &call)?.unwrap_or_default();
             change(&mut record);
-            write(conn, &call, &record)
+            write(&tx, &call, &record)?;
+            tx.commit().map_err(|e| StoreError::Database(format!("identity update({call}): {e}")))
+        })?
+    }
+
+    pub fn roles(&self, call: &str) -> Result<Vec<Role>, StoreError> {
+        let call = call.to_ascii_uppercase();
+        self.db.call(move |conn| {
+            let mut statement = conn
+                .prepare("SELECT role FROM roles WHERE call = ?1 ORDER BY role")
+                .map_err(|e| StoreError::Database(format!("identity roles({call}): {e}")))?;
+            let rows = statement
+                .query_map(params![call], |row| row.get::<_, String>(0))
+                .map_err(|e| StoreError::Database(format!("identity roles({call}): {e}")))?;
+            let mut roles = Vec::new();
+            for row in rows {
+                let name =
+                    row.map_err(|e| StoreError::Database(format!("identity roles({call}): {e}")))?;
+                if let Some(role) = Role::parse(&name) {
+                    roles.push(role);
+                }
+            }
+            Ok(roles)
+        })?
+    }
+
+    pub fn grant(&self, call: &str, role: Role) -> Result<(), StoreError> {
+        let call = call.to_ascii_uppercase();
+        self.db.call(move |conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO roles (call, role) VALUES (?1, ?2)",
+                params![call, role.to_string()],
+            )
+            .map(|_| ())
+            .map_err(|e| StoreError::Database(format!("identity grant({call}, {role}): {e}")))
+        })?
+    }
+
+    pub fn revoke(&self, call: &str, role: Role) -> Result<(), StoreError> {
+        let call = call.to_ascii_uppercase();
+        self.db.call(move |conn| {
+            conn.execute(
+                "DELETE FROM roles WHERE call = ?1 AND role = ?2",
+                params![call, role.to_string()],
+            )
+            .map(|_| ())
+            .map_err(|e| StoreError::Database(format!("identity revoke({call}, {role}): {e}")))
         })?
     }
 }
@@ -73,7 +128,7 @@ impl Handle {
 fn read(conn: &rusqlite::Connection, call: &str) -> Result<Option<Record>, StoreError> {
     conn.query_row(
         "SELECT password_hash, srp_salt, srp_verifier, ssh_keys, flags \
-         FROM identities WHERE call = ?1",
+         FROM users WHERE call = ?1",
         params![call],
         |row| {
             Ok(Record {
@@ -91,7 +146,7 @@ fn read(conn: &rusqlite::Connection, call: &str) -> Result<Option<Record>, Store
 
 fn write(conn: &rusqlite::Connection, call: &str, record: &Record) -> Result<(), StoreError> {
     conn.execute(
-        "INSERT INTO identities (call, password_hash, srp_salt, srp_verifier, ssh_keys, flags) \
+        "INSERT INTO users (call, password_hash, srp_salt, srp_verifier, ssh_keys, flags) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
          ON CONFLICT(call) DO UPDATE SET \
          password_hash = excluded.password_hash, srp_salt = excluded.srp_salt, \
@@ -137,10 +192,36 @@ mod tests {
                 flags: Flags::HAS_PASSWORD | Flags::HAS_SRP,
             })
         );
-        store.update("N7LEM", |r| r.flags.insert(Flags::SYSOP)).unwrap();
+        store.update("N7LEM", |r| r.flags.insert(Flags::DISABLED)).unwrap();
         assert_eq!(
             store.get("n7lem").unwrap().unwrap().flags,
-            Flags::HAS_PASSWORD | Flags::HAS_SRP | Flags::SYSOP
+            Flags::HAS_PASSWORD | Flags::HAS_SRP | Flags::DISABLED
         );
+    }
+
+    #[test]
+    fn roles_are_granted_and_revoked_by_callsign() {
+        let store = Handle::in_memory();
+        assert_eq!(store.roles("KZ2X").unwrap(), vec![]);
+        store.grant("kz2x", Role::Sysop).unwrap();
+        store.grant("KZ2X", Role::Sysop).unwrap();
+        assert_eq!(store.roles("KZ2X").unwrap(), vec![Role::Sysop]);
+        assert_eq!(store.roles("N7LEM").unwrap(), vec![]);
+        store.revoke("KZ2X", Role::Sysop).unwrap();
+        assert_eq!(store.roles("KZ2X").unwrap(), vec![]);
+    }
+
+    #[test]
+    fn two_handles_on_one_file_see_each_others_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("identity.db");
+        let one = Handle::open(&path).unwrap();
+        let two = Handle::open(&path).unwrap();
+        one.grant("KZ2X", Role::Sysop).unwrap();
+        one.update("KZ2X", |r| r.ssh_keys = "ssh-ed25519 AAAA".into()).unwrap();
+        assert_eq!(two.roles("KZ2X").unwrap(), vec![Role::Sysop]);
+        assert_eq!(two.get("KZ2X").unwrap().unwrap().ssh_keys, "ssh-ed25519 AAAA");
+        two.update("KZ2X", |r| r.flags.insert(Flags::DISABLED)).unwrap();
+        assert!(one.get("KZ2X").unwrap().unwrap().flags.contains(Flags::DISABLED));
     }
 }

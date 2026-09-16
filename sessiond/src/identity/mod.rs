@@ -1,23 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 The ubpq-rs authors
 
-//! Design: [session-daemon](/docs/design/session-daemon.md),
-//! [authentication](/docs/design/authentication.md)
+//! Design: [authentication](/docs/design/authentication.md)
 
 pub mod local;
-pub mod remote;
-pub mod server;
 pub mod store;
-
-#[allow(clippy::all, clippy::pedantic)]
-pub mod proto {
-    tonic::include_proto!("usrv.identity.v1");
-}
 
 use std::fmt;
 
 pub use local::Local;
-pub use remote::Remote;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verified {
@@ -33,7 +24,28 @@ bitflags::bitflags! {
         const HAS_SRP      = 1 << 1;
         const KEY_ONLY     = 1 << 2;
         const DISABLED     = 1 << 3;
-        const SYSOP        = 1 << 4;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Role {
+    Sysop,
+}
+
+impl Role {
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "sysop" => Some(Self::Sysop),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for Role {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Sysop => "sysop",
+        })
     }
 }
 
@@ -84,8 +96,8 @@ impl fmt::Display for Positions {
 pub enum Error {
     #[error("identity store: {0}")]
     Store(#[from] crate::store::StoreError),
-    #[error("the session daemon did not answer: {0}")]
-    Unavailable(String),
+    #[error("{0}")]
+    Hashing(String),
 }
 
 #[async_trait::async_trait]
@@ -104,63 +116,11 @@ pub trait Identity: Send + Sync {
     async fn set_ssh_keys(&self, call: &str, keys: &str) -> Result<(), Error>;
     async fn flags(&self, call: &str) -> Result<Flags, Error>;
     async fn set_flags(&self, call: &str, flags: Flags) -> Result<(), Error>;
+    async fn roles(&self, call: &str) -> Result<Vec<Role>, Error>;
+    async fn grant(&self, call: &str, role: Role) -> Result<(), Error>;
+    async fn revoke(&self, call: &str, role: Role) -> Result<(), Error>;
     async fn sysop_challenge(&self) -> Result<Option<Positions>, Error>;
     async fn sysop_answer(&self, positions: &Positions, response: &str) -> Result<bool, Error>;
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Absent;
-
-#[async_trait::async_trait]
-impl Identity for Absent {
-    async fn verify(&self, _call: &str, _password: &str) -> Result<Verified, Error> {
-        Ok(Verified::Failed)
-    }
-
-    async fn is_sysop(&self, _call: &str) -> Result<bool, Error> {
-        Ok(false)
-    }
-
-    async fn set_password(&self, _call: &str, _password: &str) -> Result<(), Error> {
-        Err(Error::Unavailable("no session daemon is configured".into()))
-    }
-
-    async fn srp_challenge(&self, _call: &str) -> Result<Option<Challenge>, Error> {
-        Ok(None)
-    }
-
-    async fn srp_prove(
-        &self,
-        _token: Token,
-        _a_pub: &[u8],
-        _m1: &[u8],
-    ) -> Result<Option<Proven>, Error> {
-        Ok(None)
-    }
-
-    async fn ssh_keys(&self, _call: &str) -> Result<String, Error> {
-        Ok(String::new())
-    }
-
-    async fn set_ssh_keys(&self, _call: &str, _keys: &str) -> Result<(), Error> {
-        Err(Error::Unavailable("no session daemon is configured".into()))
-    }
-
-    async fn flags(&self, _call: &str) -> Result<Flags, Error> {
-        Ok(Flags::empty())
-    }
-
-    async fn set_flags(&self, _call: &str, _flags: Flags) -> Result<(), Error> {
-        Err(Error::Unavailable("no session daemon is configured".into()))
-    }
-
-    async fn sysop_challenge(&self) -> Result<Option<Positions>, Error> {
-        Ok(None)
-    }
-
-    async fn sysop_answer(&self, _positions: &Positions, _response: &str) -> Result<bool, Error> {
-        Ok(false)
-    }
 }
 
 #[cfg(test)]
@@ -175,15 +135,11 @@ mod tests {
         assert!(Positions::new(vec![]).is_none());
     }
 
-    #[tokio::test]
-    async fn without_a_daemon_nobody_authenticates() {
-        assert_eq!(Absent.verify("N7LEM", "hunter2").await.unwrap(), Verified::Failed);
-        assert!(!Absent.is_sysop("N7LEM").await.unwrap());
-        assert!(Absent.srp_challenge("N7LEM").await.unwrap().is_none());
-        assert!(Absent.sysop_challenge().await.unwrap().is_none());
-        assert_eq!(
-            Absent.set_password("N7LEM", "hunter2").await.unwrap_err().to_string(),
-            "the session daemon did not answer: no session daemon is configured"
-        );
+    #[test]
+    fn a_role_is_named_in_lower_case_and_read_back() {
+        assert_eq!(Role::Sysop.to_string(), "sysop");
+        assert_eq!(Role::parse("sysop"), Some(Role::Sysop));
+        assert_eq!(Role::parse("SYSOP"), None);
+        assert_eq!(Role::parse("operator"), None);
     }
 }

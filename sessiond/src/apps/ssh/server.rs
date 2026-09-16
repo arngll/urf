@@ -435,7 +435,8 @@ mod tests {
     use super::*;
 
     fn test_auth() -> auth::AuthService {
-        let local = crate::identity::Local::new(crate::identity::store::Handle::in_memory(), None);
+        let local =
+            crate::identity::Local::new(crate::identity::store::Handle::in_memory(), None).unwrap();
         auth::AuthService::new(auth::Config::default(), std::sync::Arc::new(local))
     }
 

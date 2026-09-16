@@ -32,6 +32,15 @@ use jiff::Timestamp;
 /// Returns individual cloneable handles that callers distribute to
 /// consumers directly.  Each handle wraps a channel sender to a
 /// [`actor::DbActor`] thread.
+pub fn db_path(config: &station::Config, name: &str) -> Result<std::path::PathBuf, StoreError> {
+    if config.storage.sqlite_data_dir == ":memory:" {
+        return Ok(std::path::PathBuf::from(":memory:"));
+    }
+    let dir = std::path::PathBuf::from(&config.storage.sqlite_data_dir);
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir.join(name))
+}
+
 pub fn open_stores(
     config: &station::Config,
 ) -> Result<(profile::Handle, wp::Handle, hadr::Handle, mheard::Handle, message::Handle), StoreError>

@@ -406,7 +406,8 @@ mod tests {
         };
         let sysop =
             crate::identity::local::Sysop::new(station::Id::parse("N7LEM").unwrap(), "secret");
-        let local = crate::identity::Local::new(crate::identity::store::Handle::in_memory(), sysop);
+        let local = crate::identity::Local::new(crate::identity::store::Handle::in_memory(), sysop)
+            .unwrap();
         auth::AuthService::new(config, std::sync::Arc::new(local))
     }
 

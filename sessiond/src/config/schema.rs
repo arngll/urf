@@ -154,8 +154,6 @@ static RADIO_ADDRESS: [Kind; 3] = [
 
 static TNC_ADDRESS: [Kind; 2] = [kind("url", 1), kind("unix", 1)];
 
-static DAEMON_ADDRESS: [Kind; 1] = [kind("unix", 1)];
-
 /// The keys every listening service accepts.
 const BINDING_KEYS: [Key; 1] = [key("address", Type::Addresses(&LISTENER_ADDRESS))];
 
@@ -201,9 +199,6 @@ static STATION_STANZA: Section = Section {
 
 static TNC: Section =
     Section { name: "tnc", keys: &[key("address", Type::Addresses(&TNC_ADDRESS))] };
-
-static DAEMON: Section =
-    Section { name: "daemon", keys: &[key("address", Type::Addresses(&DAEMON_ADDRESS))] };
 
 static TELEMETRY: Section = Section {
     name: "telemetry",
@@ -534,7 +529,6 @@ pub static STATION: Section = Section {
     keys: &[
         key("station", Type::Block(&STATION_STANZA)),
         key("tnc", Type::Block(&TNC)),
-        key("daemon", Type::Block(&DAEMON)),
         key("services", Type::Block(&SERVICES)),
         key("telemetry", Type::Block(&TELEMETRY)),
         key("isp", Type::Block(&ISP)),

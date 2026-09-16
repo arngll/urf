@@ -194,58 +194,6 @@ tnc {{
 /// The daemon rejects a config with application sections, naming
 /// them.
 #[test]
-fn daemon_serves_identity_on_its_socket() {
-    let dir = tempfile::tempdir().unwrap();
-    let socket = dir.path().join("usrv.sock");
-    let storage = dir.path().join("data");
-    let config = write_config(
-        dir.path(),
-        &format!(
-            r#"
-station {{
-    callsign "N7LEM"
-    sysop_password "s3cret"
-    storage "{}"
-}}
-daemon {{
-    address unix "{}"
-}}
-"#,
-            storage.display(),
-            socket.display()
-        ),
-    );
-
-    let mut child = spawn_usrv(&config);
-    wait_for_line(child.take_stdout(), "usrv daemon up", Duration::from_secs(10));
-    assert!(socket.exists(), "the daemon serves on the socket it was given");
-
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime.block_on(async {
-        use usrv::identity::{Identity, Remote, Verified};
-        let remote = Remote::new(&socket);
-        assert_eq!(
-            remote.verify("N7LEM", "s3cret").await.unwrap(),
-            Verified::Authenticated { sysop: true }
-        );
-        assert_eq!(remote.verify("N7LEM", "wrong").await.unwrap(), Verified::Failed);
-        remote.set_password("K1ABC", "hunter2").await.unwrap();
-        assert_eq!(
-            remote.verify("K1ABC", "hunter2").await.unwrap(),
-            Verified::Authenticated { sysop: false }
-        );
-    });
-
-    sigterm(&child);
-    let output = child.wait_exit(Duration::from_secs(5));
-    assert!(output.status.success(), "daemon exit status: {:?}", output.status);
-    assert!(
-        storage.join("identity.db").exists(),
-        "the identity store lives in the daemon's storage"
-    );
-}
-
-#[test]
 fn daemon_rejects_application_config() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
@@ -359,6 +307,6 @@ fn the_reference_config_passes_check() {
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "station: N7LEM\ntnc: http://127.0.0.1:9100\ndaemon: /run/usrv/usrv.sock\ntnc_emu: TNC2 on /dev/tnc0 (streams 4)\n"
+        "station: N7LEM\ntnc: http://127.0.0.1:9100\ntnc_emu: TNC2 on /dev/tnc0 (streams 4)\n"
     );
 }

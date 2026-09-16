@@ -107,26 +107,6 @@ tnc_emu_port {
     assert!(stderr.contains("tnc_emu"), "error names the offending section, got: {stderr}");
 }
 
-#[test]
-fn noded_rejects_a_sysop_password() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = write_config(
-        dir.path(),
-        r#"
-station {
-    callsign "N7LEM"
-    sysop_password "s3cret"
-}
-"#,
-    );
-
-    let child = spawn_noded(&config);
-    let output = child.wait_exit(Duration::from_secs(5));
-    assert!(!output.status.success(), "noded must reject the sysop password");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("sysop_password"), "error names the offending key, got: {stderr}");
-}
-
 /// noded accepts a spawn service: a caller reaching its callsign
 /// runs the program.
 #[test]
@@ -330,7 +310,6 @@ fn the_reference_config_passes_check() {
         [
             "station: N7LEM",
             "tnc: http://127.0.0.1:9100",
-            "daemon: /run/usrv/usrv.sock",
             "tls: self-signed certificate",
             "node: answers at LEM (quality 200)",
             "telnet: 127.0.0.1:8010",

@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use crate::identity::{self, Challenge, Flags, Identity, Positions, Proven, Token, Verified};
+use crate::identity::{self, Challenge, Flags, Identity, Positions, Proven, Role, Token, Verified};
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -119,6 +119,14 @@ impl AuthService {
         self.identity.set_flags(call, flags).await
     }
 
+    pub async fn grant(&self, call: &str, role: Role) -> Result<(), identity::Error> {
+        self.identity.grant(call, role).await
+    }
+
+    pub async fn revoke(&self, call: &str, role: Role) -> Result<(), identity::Error> {
+        self.identity.revoke(call, role).await
+    }
+
     pub async fn sysop_challenge(&self) -> Option<Positions> {
         self.identity.sysop_challenge().await.unwrap_or_else(|e| {
             log::warn!("sysop challenge: {e}");
@@ -163,7 +171,7 @@ mod tests {
 
     fn service(srp_enabled: bool) -> AuthService {
         let sysop = Sysop::new(station::Id::parse("N7LEM").unwrap(), "s3cret");
-        let local = Arc::new(Local::new(store::Handle::in_memory(), sysop));
+        let local = Arc::new(Local::new(store::Handle::in_memory(), sysop).unwrap());
         AuthService::new(
             Config { node_id: "N7LEM".into(), srp_enabled, ..Default::default() },
             local,
@@ -199,12 +207,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_daemon_that_does_not_answer_authenticates_nobody() {
-        let auth = AuthService::new(Config::default(), Arc::new(identity::Absent));
+    async fn without_a_sysop_password_nobody_is_sysop_by_configuration() {
+        let local = Local::new(store::Handle::in_memory(), None).unwrap();
+        let auth = AuthService::new(Config::default(), Arc::new(local));
         assert_eq!(auth.verify_password("N7LEM", "s3cret").await, Verified::Failed);
         assert!(!auth.is_sysop("N7LEM").await);
         assert!(auth.sysop_challenge().await.is_none());
-        assert!(auth.set_password("N7LEM", "x").await.is_err());
+        auth.grant("KZ2X", Role::Sysop).await.unwrap();
+        assert!(auth.is_sysop("kz2x").await);
     }
 
     #[test]

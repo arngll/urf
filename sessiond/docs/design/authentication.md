@@ -42,87 +42,83 @@ Two independent, composable axes:
 Each transport consults the **credential store** for whatever credential
 types it supports.  The store is the single source of truth.
 
-## Identity lives in the session daemon
+## The identity database
 
-Credentials are not profile data.  The daemon (`usrv`) owns an
-identity store of its own, `identity.db` beside its other storage,
-one record per callsign: an Argon2id password hash, an SRP-6a salt
-and verifier, SSH authorized keys, and flags.  The application's
-profile store keeps the BPQ user record and nothing a login needs.
-The sysop password is the daemon's configuration (`usrv.kdl`,
-`station.sysop_password` or `sysop_password_file`); `noded` refuses
-it.  The daemon keeps the sysop plaintext in memory because the
-node's `PASSWORD` challenge asks for characters at positions; users'
-passwords exist only as hashes and verifiers, and only in the daemon
-(DECIDED 2026-09-16: `password_hash` is daemon-side only; every mail
-protocol login is a daemon call).
+Credentials are not profile data, and they are not a service either
+(owner, 2026-09-16): the authentication data is a database,
+`identity.db` beside the other SQLite files under `station.storage`,
+and every program that needs it opens it with the SQLite library and
+changes it in transactions.  Two tables:
 
-```rust
-pub struct Record {
-    pub password_hash: String,
-    pub srp_salt: Vec<u8>,
-    pub srp_verifier: Vec<u8>,
-    pub ssh_keys: String,
-    pub flags: Flags,   // HAS_PASSWORD, HAS_SRP, KEY_ONLY, DISABLED, SYSOP
-}
+```sql
+users (call PRIMARY KEY, password_hash, srp_salt, srp_verifier, ssh_keys, flags)
+roles (call, role, PRIMARY KEY (call, role))
 ```
+
+`users` holds a callsign's Argon2id hash, SRP-6a salt and verifier,
+SSH authorized keys and flags (`HAS_PASSWORD`, `HAS_SRP`, `KEY_ONLY`,
+`DISABLED`).  `roles` says what a callsign may do; `sysop` is a
+role, and the only one so far.  A callsign is granted it by a row,
+`("KZ2X", "sysop")`, which the mail admin's checkbox writes, and the
+station callsign holds it whenever a sysop password is configured
+(`station.sysop_password` or `sysop_password_file` in noded.kdl):
+`identity::Local::new` grants it at boot.  The configured password
+stays in memory, because the node's `PASSWORD` challenge asks for
+characters at positions and a hash cannot answer that; every other
+password is a hash and a verifier in the file.  The application's
+profile store keeps the BPQ user record and nothing a login needs.
 
 ## The identity interface
 
-`identity::Identity` is the one question set, served by the daemon
-over a Unix domain socket (`daemon { address unix "…" }` in both
-configs) as the `usrv.identity.v1` gRPC service, `proto/identity.proto`:
+`identity::Identity` is the one question set, and `identity::Local`
+answers it over the database:
 
 ```rust
 trait Identity {
     async fn verify(&self, call, password) -> Verified;  // Authenticated { sysop } | Failed | Disabled
-    async fn is_sysop(&self, call) -> bool;
+    async fn is_sysop(&self, call) -> bool;               // the sysop role
     async fn set_password(&self, call, password);          // empty clears
     async fn srp_challenge(&self, call) -> Option<Challenge { salt, b_pub, token }>;
     async fn srp_prove(&self, token, a_pub, m1) -> Option<Proven { server_proof, session_key }>;
     async fn ssh_keys / set_ssh_keys / flags / set_flags;
+    async fn roles(&self, call) -> Vec<Role>; async fn grant / revoke(&self, call, Role);
     async fn sysop_challenge(&self) -> Option<Positions>;
     async fn sysop_answer(&self, positions, response) -> bool;
 }
 ```
 
-Three implementations: `Local` answers from the store and the
-configured sysop password (the daemon's own, and every unit test's);
-`Remote` is the client `noded` runs on; `Absent` is what a node with
-no `daemon` section runs on, and nobody authenticates there.  An SRP
-exchange is held in the daemon between challenge and proof for a
-minute, named by a token; the verifier never leaves the daemon, and
-the session key comes back to the caller that needs it (ABTP).
+An SRP exchange is held between challenge and proof for a minute,
+named by a token, so a transport never handles the verifier; the
+session key comes back to the caller that needs it (ABTP).  A
+`Local` is what every unit test runs on, over an in-memory database.
 
 ## Who is sysop
 
-One answer: `is_sysop(call)` is true for the station callsign when a
-sysop password is configured, and for any callsign whose identity
-record has the `SYSOP` flag (the mail admin's checkbox sets it).
-Every transport asks the same question:
+One answer: `is_sysop(call)` is whether the callsign holds the
+`sysop` role.  Every transport asks the same question:
 
 - **Telnet, SSH, webmail, mail protocols:** `verify` says
   `Authenticated { sysop }`; a known user (sysop, or one with
   credentials) is asked for a password, anyone else is admitted as
   themselves.
 - **HTTP Basic (webconfig, editor, terminal, mail admin):** the user
-  name is the callsign (empty means the station's); the
-  name and password go to `verify`, and only
-  `Authenticated { sysop: true }` opens the page.
-- **Node `PASSWORD`:** the daemon names five positions of the sysop
-  password; the answer's checksum is checked by the daemon; success
-  sets the session's `sysop` and pushes the sysop definitions onto
-  the command stack.
+  name is the callsign (empty means the station's); the name and
+  password go to `verify`, and only `Authenticated { sysop: true }`
+  opens the page.
+- **Node `PASSWORD`:** five positions of the configured sysop
+  password; the answer's checksum is checked; success sets the
+  session's `sysop` and pushes the sysop definitions onto the
+  command stack.
 - **BBS:** the session's `sysop` (set at login or by `PASSWORD`),
-  or `is_sysop` for a flagged callsign reaching the BBS over radio
-  without a password, as LinBPQ's BBS sysop flag works.
+  or `is_sysop` for a callsign holding the role reaching the BBS
+  over radio without a password, as LinBPQ's BBS sysop flag works.
 
 `apps::auth::AuthService` is the application's view of this: the
 prompts and connect text, the `srp_enable_bbs` policy, and the
-identity behind them, with a daemon that does not answer logged and
-treated as a refusal.
+identity behind them, with a store error logged and treated as a
+refusal.
 
 ## Related issues
 
-- **usrv-h6i.5**: the identity split (phase 3 of the session daemon)
+- **usrv-h6i.5**: the identity split, as first built and as ruled
 - **usrv-1dn**: sysop authorization unified

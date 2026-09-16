@@ -72,18 +72,6 @@ pub fn spawn_noded_with(flags: &[&str], config: &std::path::Path) -> ChildGuard 
             .expect("spawn noded"),
     ))
 }
-pub fn spawn_usrv(config: &std::path::Path) -> ChildGuard {
-    let usrv = std::path::Path::new(env!("CARGO_BIN_EXE_noded")).with_file_name("usrv");
-    ChildGuard(Some(
-        Command::new(&usrv)
-            .arg(config)
-            .env("RUST_LOG", "debug")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap_or_else(|e| panic!("spawn {}: {e}", usrv.display())),
-    ))
-}
 
 pub fn sigterm(child: &ChildGuard) {
     let status =
@@ -207,12 +195,4 @@ pub fn login(port: u16, call: &str) -> Result<TcpStream, String> {
     say(&mut telnet, call);
     expect(&mut telnet, "N7LEM > ", Duration::from_secs(5))?;
     Ok(telnet)
-}
-
-pub fn wait_for_path(path: &std::path::Path, timeout: Duration) {
-    let deadline = Instant::now() + timeout;
-    while !path.exists() {
-        assert!(Instant::now() < deadline, "{} did not appear within {timeout:?}", path.display());
-        std::thread::sleep(Duration::from_millis(50));
-    }
 }

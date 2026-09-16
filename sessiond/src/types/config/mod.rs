@@ -467,11 +467,6 @@ pub struct TncConfig {
     pub address: tnc::Address,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DaemonConfig {
-    pub address: std::path::PathBuf,
-}
-
 // ---------------------------------------------------------------------------
 // AX.25 / L2
 // ---------------------------------------------------------------------------

@@ -479,10 +479,13 @@ async fn handle_user_save(
         }
         let _ = state.stores.profiles.put(p);
     }
-    let mut flags = state.auth.flags(&call_upper).await;
-    flags.set(crate::identity::Flags::SYSOP, form.sysop.is_some());
-    if let Err(e) = state.auth.set_flags(&call_upper, flags).await {
-        log::warn!("mail admin: flags for {call_upper}: {e}");
+    let sysop = if form.sysop.is_some() {
+        state.auth.grant(&call_upper, crate::identity::Role::Sysop).await
+    } else {
+        state.auth.revoke(&call_upper, crate::identity::Role::Sysop).await
+    };
+    if let Err(e) = sysop {
+        log::warn!("mail admin: sysop role for {call_upper}: {e}");
     }
     if !form.password.is_empty()
         && let Err(e) = state.auth.set_password(&call_upper, &form.password).await

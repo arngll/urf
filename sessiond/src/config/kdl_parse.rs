@@ -1179,19 +1179,6 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         };
         b.tnc(Some(config::TncConfig { address }));
     }
-    if let Some(d) = kdl_children(doc, "daemon") {
-        let (_, node) = addresses(d)
-            .next()
-            .ok_or_else(|| ConfigError::Missing("daemon.address".to_string()))?;
-        let path = node
-            .entries()
-            .iter()
-            .filter(|e| e.name().is_none())
-            .nth(1)
-            .and_then(|e| e.value().as_string())
-            .unwrap_or_default();
-        b.daemon(Some(config::DaemonConfig { address: path.into() }));
-    }
     if let Some(d) = kdl_children(doc, "telemetry") {
         b.telemetry(parse_telemetry_config(d)?);
     }
@@ -2111,21 +2098,6 @@ services {
     #[test]
     fn ssh_host_key_without_a_binding_is_accepted() {
         accept("services { ssh { host_key \"/etc/usrv/hk\" } }");
-    }
-
-    #[test]
-    fn the_daemon_section_names_the_socket_the_session_daemon_serves_on() {
-        let cfg = accept("daemon { address unix \"/run/usrv/usrv.sock\" }");
-        assert_eq!(
-            cfg.daemon,
-            Some(config::DaemonConfig { address: "/run/usrv/usrv.sock".into() })
-        );
-        assert_eq!(accept("station { callsign \"N7LEM\" }").daemon, None);
-        assert_eq!(
-            parse("daemon { address url \"http://127.0.0.1:9100\" }").unwrap_err().to_string(),
-            "configuration does not match the schema:\n  line 1: unknown address kind \"url\" \
-             in daemon; a daemon address is unix"
-        );
     }
 
     #[test]

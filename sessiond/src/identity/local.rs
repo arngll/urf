@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use super::{Challenge, Error, Flags, Identity, Positions, Proven, Token, Verified, store};
+use super::{Challenge, Error, Flags, Identity, Positions, Proven, Role, Token, Verified, store};
 use crate::types::crypto::srp;
 use crate::types::station;
 use subtle::ConstantTimeEq as _;
@@ -84,8 +84,11 @@ pub fn challenge_positions(length: usize, count: usize) -> Vec<usize> {
 }
 
 impl Local {
-    pub fn new(store: store::Handle, sysop: Option<Sysop>) -> Self {
-        Self { store, sysop, pending: Mutex::new(HashMap::new()) }
+    pub fn new(store: store::Handle, sysop: Option<Sysop>) -> Result<Self, Error> {
+        if let Some(sysop) = &sysop {
+            store.grant(&sysop.call.to_string(), Role::Sysop)?;
+        }
+        Ok(Self { store, sysop, pending: Mutex::new(HashMap::new()) })
     }
 
     fn sysop_named(&self, call: &str) -> Option<&Sysop> {
@@ -117,20 +120,16 @@ impl Identity for Local {
         let hash = record.password_hash.clone();
         let matched = tokio::task::spawn_blocking(move || verify_hash(&hash, &password))
             .await
-            .map_err(|e| Error::Unavailable(format!("password check: {e}")))?;
+            .map_err(|e| Error::Hashing(format!("password check: {e}")))?;
         Ok(if matched {
-            Verified::Authenticated { sysop: record.flags.contains(Flags::SYSOP) }
+            Verified::Authenticated { sysop: self.store.roles(&call)?.contains(&Role::Sysop) }
         } else {
             Verified::Failed
         })
     }
 
     async fn is_sysop(&self, call: &str) -> Result<bool, Error> {
-        let call = call.to_ascii_uppercase();
-        if self.sysop_named(&call).is_some() {
-            return Ok(true);
-        }
-        Ok(self.store.get(&call)?.is_some_and(|r| r.flags.contains(Flags::SYSOP)))
+        Ok(self.store.roles(call)?.contains(&Role::Sysop))
     }
 
     async fn set_password(&self, call: &str, password: &str) -> Result<(), Error> {
@@ -149,8 +148,8 @@ impl Identity for Local {
             (hash_password(&password), srp::register(username.as_bytes(), password.as_bytes()))
         })
         .await
-        .map_err(|e| Error::Unavailable(format!("password hashing: {e}")))?;
-        let hash = hash.ok_or_else(|| Error::Unavailable("password hashing failed".into()))?;
+        .map_err(|e| Error::Hashing(format!("password hashing: {e}")))?;
+        let hash = hash.ok_or_else(|| Error::Hashing("password hashing failed".into()))?;
         Ok(self.store.update(&call, move |r| {
             r.password_hash = hash;
             r.srp_salt = registration.salt;
@@ -205,6 +204,18 @@ impl Identity for Local {
         Ok(self.store.update(call, move |r| r.flags = flags)?)
     }
 
+    async fn roles(&self, call: &str) -> Result<Vec<Role>, Error> {
+        Ok(self.store.roles(call)?)
+    }
+
+    async fn grant(&self, call: &str, role: Role) -> Result<(), Error> {
+        Ok(self.store.grant(call, role)?)
+    }
+
+    async fn revoke(&self, call: &str, role: Role) -> Result<(), Error> {
+        Ok(self.store.revoke(call, role)?)
+    }
+
     async fn sysop_challenge(&self) -> Result<Option<Positions>, Error> {
         Ok(self.sysop.as_ref().and_then(|s| {
             Positions::new(challenge_positions(s.password.len(), CHALLENGE_POSITIONS))
@@ -227,7 +238,7 @@ mod tests {
     }
 
     fn local_with_sysop() -> Local {
-        Local::new(store::Handle::in_memory(), Sysop::new(n7lem(), "s3cret"))
+        Local::new(store::Handle::in_memory(), Sysop::new(n7lem(), "s3cret")).unwrap()
     }
 
     #[tokio::test]
@@ -249,7 +260,7 @@ mod tests {
 
     #[tokio::test]
     async fn without_a_sysop_password_nobody_is_sysop_by_configuration() {
-        let local = Local::new(store::Handle::in_memory(), None);
+        let local = Local::new(store::Handle::in_memory(), None).unwrap();
         assert!(!local.is_sysop("N7LEM").await.unwrap());
         assert_eq!(local.verify("N7LEM", "anything").await.unwrap(), Verified::Failed);
         assert!(local.sysop_challenge().await.unwrap().is_none());
@@ -276,20 +287,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_flagged_sysop_is_one_and_a_disabled_account_is_told_so() {
+    async fn a_callsign_with_the_sysop_role_is_one_and_a_disabled_account_is_told_so() {
         let local = local_with_sysop();
         local.set_password("K1ABC", "hunter2").await.unwrap();
-        local
-            .set_flags("K1ABC", Flags::HAS_PASSWORD | Flags::HAS_SRP | Flags::SYSOP)
-            .await
-            .unwrap();
+        assert_eq!(local.roles("K1ABC").await.unwrap(), vec![]);
+        local.grant("K1ABC", Role::Sysop).await.unwrap();
+        assert_eq!(local.roles("k1abc").await.unwrap(), vec![Role::Sysop]);
         assert!(local.is_sysop("K1ABC").await.unwrap());
         assert_eq!(
             local.verify("K1ABC", "hunter2").await.unwrap(),
             Verified::Authenticated { sysop: true }
         );
+        local.revoke("K1ABC", Role::Sysop).await.unwrap();
+        assert!(!local.is_sysop("K1ABC").await.unwrap());
         local.set_flags("K1ABC", Flags::HAS_PASSWORD | Flags::DISABLED).await.unwrap();
         assert_eq!(local.verify("K1ABC", "hunter2").await.unwrap(), Verified::Disabled);
+    }
+
+    #[tokio::test]
+    async fn the_configured_sysop_holds_the_role_in_the_database() {
+        let store = store::Handle::in_memory();
+        let local = Local::new(store.clone(), Sysop::new(n7lem(), "s3cret")).unwrap();
+        assert_eq!(store.roles("N7LEM").unwrap(), vec![Role::Sysop]);
+        assert!(local.is_sysop("n7lem").await.unwrap());
     }
 
     #[tokio::test]

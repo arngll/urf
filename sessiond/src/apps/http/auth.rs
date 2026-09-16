@@ -102,7 +102,7 @@ mod tests {
 
     fn configured(password: &str) -> Configured {
         let sysop = Sysop::new(station::Id::parse("N7LEM").unwrap(), password);
-        let local = Local::new(store::Handle::in_memory(), sysop);
+        let local = Local::new(store::Handle::in_memory(), sysop).unwrap();
         Configured(AuthService::new(Default::default(), std::sync::Arc::new(local)))
     }
 

@@ -15,10 +15,6 @@ exception is `isp`, which also needs `enabled #true`.
 ```kdl usrv
 station {
     callsign "N7LEM"
-    sysop_password "hunter2"
-}
-daemon {
-    address unix "/run/usrv/usrv.sock"
 }
 tnc {
     address url "http://127.0.0.1:9100"
@@ -39,13 +35,11 @@ tnc_emu_port {
 ```kdl noded
 station {
     callsign "N7LEM"
+    sysop_password "hunter2"
     position 47.6 -122.3
     tls {
         auto_cert #true
     }
-}
-daemon {
-    address unix "/run/usrv/usrv.sock"
 }
 tnc {
     address url "http://127.0.0.1:9100"
@@ -143,8 +137,8 @@ Each binary refuses a section the other one reads.
 | `station.info` | string | `""` | What the `INFO` command shows (noded). |
 | `station.locator` | string | `""` | The Maidenhead locator (noded). |
 | `station.position` | latitude and longitude | none | Where the station is, in decimal degrees; what the APRS beacon reports (noded). |
-| `station.sysop_password` | string | `""` | The sysop password; empty disables sysop login everywhere (usrv). |
-| `station.sysop_password_file` | path | `""` | A file whose first line is the sysop password, relative to the config file, so the secret is not in the config; not with `sysop_password` (usrv). |
+| `station.sysop_password` | string | `""` | The sysop password; empty disables sysop login everywhere (noded). |
+| `station.sysop_password_file` | path | `""` | A file whose first line is the sysop password, relative to the config file, so the secret is not in the config; not with `sysop_password` (noded). |
 | `station.srp_enable_bbs` | bool | `#false` | Offer SRP authentication to BBS callers (noded). |
 | `station.tls` | block | none | The certificate for listeners that do not name their own (noded). |
 | `station.tls.cert_path` | path | none | The certificate. |
@@ -159,16 +153,6 @@ to the station what a TNC was; absent, it runs unattached.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `tnc.address` | `unix "/path"` or `url "http://host:port"` | required | ukza's session interface: a socket on this host, or an endpoint elsewhere. |
-
-## `daemon` (both)
-
-The session daemon's local interface, a Unix domain socket: usrv
-serves its identity interface there, and noded asks it there.  A node
-without one authenticates nobody.
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `daemon.address` | `unix "/path"` | `usrv.sock` under `station.storage` (usrv); none (noded) | Where the daemon's identity interface is. |
 
 ## `telemetry` (both)
 

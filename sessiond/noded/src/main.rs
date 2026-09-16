@@ -54,13 +54,6 @@ async fn main() -> anyhow::Result<()> {
             invocation.config_path
         );
     }
-    if !sc.station.sysop_password.is_empty() || !sc.station.sysop_password_file.is_empty() {
-        anyhow::bail!(
-            "'{}' configures station sysop_password; the sysop password \
-             belongs in the usrv daemon's config (usrv.kdl)",
-            invocation.config_path
-        );
-    }
     if invocation.check {
         for line in summary(sc) {
             println!("{line}");
@@ -133,16 +126,14 @@ async fn main() -> anyhow::Result<()> {
     );
     usrv::core::monitor::spawn_mheard_updater(&monitor_tx, mheard.clone(), cancel.child_token());
 
-    let identity: Arc<dyn usrv::identity::Identity> = match &sc.daemon {
-        Some(daemon) => {
-            log::info!("Session daemon: {}", daemon.address.display());
-            Arc::new(usrv::identity::Remote::new(&daemon.address))
-        }
-        None => {
-            log::warn!("no daemon section: nobody can authenticate");
-            Arc::new(usrv::identity::Absent)
-        }
-    };
+    let identities =
+        usrv::identity::store::Handle::open(&usrv::store::db_path(sc, "identity.db")?)?;
+    let sysop = usrv::identity::local::Sysop::new(my_id.clone(), &sc.station.sysop_password);
+    if sysop.is_none() {
+        log::warn!("no sysop password: nobody is sysop by configuration");
+    }
+    let identity: Arc<dyn usrv::identity::Identity> =
+        Arc::new(usrv::identity::Local::new(identities, sysop)?);
     let auth = auth::AuthService::new(auth::Config::from(sc), identity);
 
     // Resolve TLS configuration.
