@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use super::{Challenge, Error, Flags, Identity, Positions, Proven, Token, Verified, store};
 use crate::types::crypto::srp;
 use crate::types::station;
+use subtle::ConstantTimeEq as _;
 
 pub const CHALLENGE_TTL: Duration = Duration::from_secs(60);
 pub const CHALLENGE_POSITIONS: usize = 5;
@@ -35,12 +36,6 @@ pub struct Local {
     store: store::Handle,
     sysop: Option<Sysop>,
     pending: Mutex<HashMap<Token, (srp::ServerSession, Instant)>>,
-}
-
-impl Local {
-    pub fn new(store: store::Handle, sysop: Option<Sysop>) -> Self {
-        Self { store, sysop, pending: Mutex::new(HashMap::new()) }
-    }
 }
 
 pub fn hash_password(plain: &str) -> Option<String> {
@@ -88,26 +83,96 @@ pub fn challenge_positions(length: usize, count: usize) -> Vec<usize> {
         .collect()
 }
 
+impl Local {
+    pub fn new(store: store::Handle, sysop: Option<Sysop>) -> Self {
+        Self { store, sysop, pending: Mutex::new(HashMap::new()) }
+    }
+
+    fn sysop_named(&self, call: &str) -> Option<&Sysop> {
+        self.sysop.as_ref().filter(|s| s.call.to_string().eq_ignore_ascii_case(call))
+    }
+
+    fn pending(&self) -> std::sync::MutexGuard<'_, HashMap<Token, (srp::ServerSession, Instant)>> {
+        let mut pending = self.pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        pending.retain(|_, (_, issued)| issued.elapsed() < CHALLENGE_TTL);
+        pending
+    }
+}
+
 #[async_trait::async_trait]
 impl Identity for Local {
     async fn verify(&self, call: &str, password: &str) -> Result<Verified, Error> {
-        let _ = (call, password);
-        todo!("usrv-h6i.5")
+        let call = call.to_ascii_uppercase();
+        let record = self.store.get(&call)?;
+        if record.as_ref().is_some_and(|r| r.flags.contains(Flags::DISABLED)) {
+            return Ok(Verified::Disabled);
+        }
+        if let Some(sysop) = self.sysop_named(&call)
+            && bool::from(sysop.password.as_bytes().ct_eq(password.as_bytes()))
+        {
+            return Ok(Verified::Authenticated { sysop: true });
+        }
+        let Some(record) = record else { return Ok(Verified::Failed) };
+        let password = password.to_string();
+        let hash = record.password_hash.clone();
+        let matched = tokio::task::spawn_blocking(move || verify_hash(&hash, &password))
+            .await
+            .map_err(|e| Error::Unavailable(format!("password check: {e}")))?;
+        Ok(if matched {
+            Verified::Authenticated { sysop: record.flags.contains(Flags::SYSOP) }
+        } else {
+            Verified::Failed
+        })
     }
 
     async fn is_sysop(&self, call: &str) -> Result<bool, Error> {
-        let _ = call;
-        todo!("usrv-h6i.5")
+        let call = call.to_ascii_uppercase();
+        if self.sysop_named(&call).is_some() {
+            return Ok(true);
+        }
+        Ok(self.store.get(&call)?.is_some_and(|r| r.flags.contains(Flags::SYSOP)))
     }
 
     async fn set_password(&self, call: &str, password: &str) -> Result<(), Error> {
-        let _ = (call, password);
-        todo!("usrv-h6i.5")
+        let call = call.to_ascii_uppercase();
+        if password.is_empty() {
+            return Ok(self.store.update(&call, |r| {
+                r.password_hash.clear();
+                r.srp_salt.clear();
+                r.srp_verifier.clear();
+                r.flags.remove(Flags::HAS_PASSWORD | Flags::HAS_SRP);
+            })?);
+        }
+        let password = password.to_string();
+        let username = call.clone();
+        let (hash, registration) = tokio::task::spawn_blocking(move || {
+            (hash_password(&password), srp::register(username.as_bytes(), password.as_bytes()))
+        })
+        .await
+        .map_err(|e| Error::Unavailable(format!("password hashing: {e}")))?;
+        let hash = hash.ok_or_else(|| Error::Unavailable("password hashing failed".into()))?;
+        Ok(self.store.update(&call, move |r| {
+            r.password_hash = hash;
+            r.srp_salt = registration.salt;
+            r.srp_verifier = registration.verifier;
+            r.flags.insert(Flags::HAS_PASSWORD | Flags::HAS_SRP);
+        })?)
     }
 
     async fn srp_challenge(&self, call: &str) -> Result<Option<Challenge>, Error> {
-        let _ = call;
-        todo!("usrv-h6i.5")
+        let call = call.to_ascii_uppercase();
+        let (salt, verifier) = match self.sysop_named(&call) {
+            Some(sysop) => (sysop.registration.salt.clone(), sysop.registration.verifier.clone()),
+            None => match self.store.get(&call)? {
+                Some(record) if record.has_srp() => (record.srp_salt, record.srp_verifier),
+                _ => return Ok(None),
+            },
+        };
+        let session = srp::ServerSession::new(&salt, &verifier);
+        let b_pub = session.public_ephemeral().to_vec();
+        let token = Token(rand::random());
+        self.pending().insert(token, (session, Instant::now()));
+        Ok(Some(Challenge { salt, b_pub, token }))
     }
 
     async fn srp_prove(
@@ -116,8 +181,11 @@ impl Identity for Local {
         a_pub: &[u8],
         m1: &[u8],
     ) -> Result<Option<Proven>, Error> {
-        let _ = (token, a_pub, m1, &self.pending, CHALLENGE_TTL);
-        todo!("usrv-h6i.5")
+        let Some((session, _)) = self.pending().remove(&token) else { return Ok(None) };
+        Ok(session.verify(a_pub, m1).ok().map(|verified| Proven {
+            server_proof: verified.server_proof,
+            session_key: verified.session_key,
+        }))
     }
 
     async fn ssh_keys(&self, call: &str) -> Result<String, Error> {
@@ -138,19 +206,18 @@ impl Identity for Local {
     }
 
     async fn sysop_challenge(&self) -> Result<Option<Positions>, Error> {
-        let _ = (
-            &self.sysop.as_ref().map(|s| (&s.call, &s.password, &s.registration)),
-            CHALLENGE_POSITIONS,
-        );
-        todo!("usrv-h6i.5")
+        Ok(self.sysop.as_ref().and_then(|s| {
+            Positions::new(challenge_positions(s.password.len(), CHALLENGE_POSITIONS))
+        }))
     }
 
     async fn sysop_answer(&self, positions: &Positions, response: &str) -> Result<bool, Error> {
-        let _ = (positions, response);
-        todo!("usrv-h6i.5")
+        Ok(self
+            .sysop
+            .as_ref()
+            .is_some_and(|s| challenge_answered(&s.password, positions.as_slice(), response)))
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,7 +231,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn the_configured_sysop_password_authenticates_the_station_callsign_as_sysop() {
         let local = local_with_sysop();
         assert_eq!(
@@ -182,7 +248,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn without_a_sysop_password_nobody_is_sysop_by_configuration() {
         let local = Local::new(store::Handle::in_memory(), None);
         assert!(!local.is_sysop("N7LEM").await.unwrap());
@@ -191,7 +256,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_set_password_verifies_and_an_empty_one_clears_it() {
         let local = local_with_sysop();
         local.set_password("K1ABC", "hunter2").await.unwrap();
@@ -212,7 +276,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_flagged_sysop_is_one_and_a_disabled_account_is_told_so() {
         let local = local_with_sysop();
         local.set_password("K1ABC", "hunter2").await.unwrap();
@@ -230,7 +293,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn srp_proves_a_user_and_the_sysop_and_refuses_a_wrong_proof() {
         let local = local_with_sysop();
         local.set_password("K1ABC", "hunter2").await.unwrap();
@@ -267,7 +329,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn the_sysop_challenge_names_five_positions_and_takes_their_characters() {
         let local = local_with_sysop();
         let positions = local.sysop_challenge().await.unwrap().unwrap();

@@ -7,16 +7,149 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
+use tonic::{Request, Response, Status};
 
-use super::Local;
+use super::proto::identity_server::{Identity as IdentityRpc, IdentityServer};
+use super::proto::{
+    Call, Empty, FlagsResponse, IsSysopResponse, Proven, SetFlagsRequest, SetPasswordRequest,
+    SetSshKeysRequest, SrpChallenge, SrpChallengeResponse, SrpProveRequest, SrpProveResponse,
+    SshKeysResponse, SysopAnswerRequest, SysopAnswerResponse, SysopChallengeResponse, Verdict,
+    VerifyRequest, VerifyResponse,
+};
+use super::{Error, Flags, Identity, Local, Positions, Token, Verified};
+
+struct Service(Arc<Local>);
+
+fn status(e: Error) -> Status {
+    Status::internal(e.to_string())
+}
+
+#[tonic::async_trait]
+impl IdentityRpc for Service {
+    async fn verify(
+        &self,
+        request: Request<VerifyRequest>,
+    ) -> Result<Response<VerifyResponse>, Status> {
+        let VerifyRequest { call, password } = request.into_inner();
+        let verdict = match self.0.verify(&call, &password).await.map_err(status)? {
+            Verified::Authenticated { sysop: true } => Verdict::Sysop,
+            Verified::Authenticated { sysop: false } => Verdict::User,
+            Verified::Failed => Verdict::Failed,
+            Verified::Disabled => Verdict::Disabled,
+        };
+        Ok(Response::new(VerifyResponse { verdict: verdict.into() }))
+    }
+
+    async fn is_sysop(&self, request: Request<Call>) -> Result<Response<IsSysopResponse>, Status> {
+        let sysop = self.0.is_sysop(&request.into_inner().call).await.map_err(status)?;
+        Ok(Response::new(IsSysopResponse { sysop }))
+    }
+
+    async fn set_password(
+        &self,
+        request: Request<SetPasswordRequest>,
+    ) -> Result<Response<Empty>, Status> {
+        let SetPasswordRequest { call, password } = request.into_inner();
+        self.0.set_password(&call, &password).await.map_err(status)?;
+        Ok(Response::new(Empty {}))
+    }
+
+    async fn srp_challenge(
+        &self,
+        request: Request<Call>,
+    ) -> Result<Response<SrpChallengeResponse>, Status> {
+        let challenge = self.0.srp_challenge(&request.into_inner().call).await.map_err(status)?;
+        Ok(Response::new(SrpChallengeResponse {
+            challenge: challenge.map(|c| SrpChallenge {
+                salt: c.salt,
+                b_pub: c.b_pub,
+                token: c.token.0,
+            }),
+        }))
+    }
+
+    async fn srp_prove(
+        &self,
+        request: Request<SrpProveRequest>,
+    ) -> Result<Response<SrpProveResponse>, Status> {
+        let SrpProveRequest { token, a_pub, m1 } = request.into_inner();
+        let proven = self.0.srp_prove(Token(token), &a_pub, &m1).await.map_err(status)?;
+        Ok(Response::new(SrpProveResponse {
+            proven: proven
+                .map(|p| Proven { server_proof: p.server_proof, session_key: p.session_key }),
+        }))
+    }
+
+    async fn ssh_keys(&self, request: Request<Call>) -> Result<Response<SshKeysResponse>, Status> {
+        let keys = self.0.ssh_keys(&request.into_inner().call).await.map_err(status)?;
+        Ok(Response::new(SshKeysResponse { keys }))
+    }
+
+    async fn set_ssh_keys(
+        &self,
+        request: Request<SetSshKeysRequest>,
+    ) -> Result<Response<Empty>, Status> {
+        let SetSshKeysRequest { call, keys } = request.into_inner();
+        self.0.set_ssh_keys(&call, &keys).await.map_err(status)?;
+        Ok(Response::new(Empty {}))
+    }
+
+    async fn flags(&self, request: Request<Call>) -> Result<Response<FlagsResponse>, Status> {
+        let flags = self.0.flags(&request.into_inner().call).await.map_err(status)?;
+        Ok(Response::new(FlagsResponse { flags: flags.bits() }))
+    }
+
+    async fn set_flags(
+        &self,
+        request: Request<SetFlagsRequest>,
+    ) -> Result<Response<Empty>, Status> {
+        let SetFlagsRequest { call, flags } = request.into_inner();
+        self.0.set_flags(&call, Flags::from_bits_truncate(flags)).await.map_err(status)?;
+        Ok(Response::new(Empty {}))
+    }
+
+    async fn sysop_challenge(
+        &self,
+        _request: Request<Empty>,
+    ) -> Result<Response<SysopChallengeResponse>, Status> {
+        let positions = self.0.sysop_challenge().await.map_err(status)?;
+        Ok(Response::new(SysopChallengeResponse {
+            positions: positions
+                .map(|p| p.as_slice().iter().map(|&i| i as u32).collect())
+                .unwrap_or_default(),
+        }))
+    }
+
+    async fn sysop_answer(
+        &self,
+        request: Request<SysopAnswerRequest>,
+    ) -> Result<Response<SysopAnswerResponse>, Status> {
+        let SysopAnswerRequest { positions, response } = request.into_inner();
+        let accepted = match Positions::new(positions.iter().map(|&p| p as usize).collect()) {
+            Some(positions) => self.0.sysop_answer(&positions, &response).await.map_err(status)?,
+            None => false,
+        };
+        Ok(Response::new(SysopAnswerResponse { accepted }))
+    }
+}
 
 pub async fn serve(
     local: Arc<Local>,
     path: PathBuf,
     cancel: CancellationToken,
 ) -> Result<(), std::io::Error> {
-    let _ = (local, path, cancel);
-    todo!("usrv-h6i.5")
+    if path.exists() {
+        std::fs::remove_file(&path)?;
+    }
+    let listener = tokio::net::UnixListener::bind(&path)?;
+    let incoming = tokio_stream::wrappers::UnixListenerStream::new(listener);
+    let served = tonic::transport::Server::builder()
+        .add_service(IdentityServer::new(Service(local)))
+        .serve_with_incoming_shutdown(incoming, cancel.cancelled())
+        .await
+        .map_err(std::io::Error::other);
+    let _ = std::fs::remove_file(&path);
+    served
 }
 
 #[cfg(test)]
@@ -27,7 +160,6 @@ mod tests {
     use crate::types::station;
 
     #[tokio::test]
-    #[ignore]
     async fn a_remote_identity_answers_what_the_local_one_holds() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("usrv.sock");

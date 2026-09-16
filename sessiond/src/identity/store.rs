@@ -8,6 +8,7 @@ use std::path::Path;
 use super::Flags;
 use crate::store::StoreError;
 use crate::store::actor::DbActor;
+use rusqlite::{OptionalExtension, params};
 
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS identities (
@@ -37,7 +38,6 @@ impl Record {
 
 #[derive(Clone)]
 pub struct Handle {
-    #[allow(dead_code)]
     db: DbActor,
 }
 
@@ -52,8 +52,8 @@ impl Handle {
     }
 
     pub fn get(&self, call: &str) -> Result<Option<Record>, StoreError> {
-        let _ = call;
-        todo!("usrv-h6i.5")
+        let call = call.to_ascii_uppercase();
+        self.db.call(move |conn| read(conn, &call))?
     }
 
     pub fn update(
@@ -61,9 +61,53 @@ impl Handle {
         call: &str,
         change: impl FnOnce(&mut Record) + Send + 'static,
     ) -> Result<(), StoreError> {
-        let _ = (call, change);
-        todo!("usrv-h6i.5")
+        let call = call.to_ascii_uppercase();
+        self.db.call(move |conn| {
+            let mut record = read(conn, &call)?.unwrap_or_default();
+            change(&mut record);
+            write(conn, &call, &record)
+        })?
     }
+}
+
+fn read(conn: &rusqlite::Connection, call: &str) -> Result<Option<Record>, StoreError> {
+    conn.query_row(
+        "SELECT password_hash, srp_salt, srp_verifier, ssh_keys, flags \
+         FROM identities WHERE call = ?1",
+        params![call],
+        |row| {
+            Ok(Record {
+                password_hash: row.get(0)?,
+                srp_salt: row.get(1)?,
+                srp_verifier: row.get(2)?,
+                ssh_keys: row.get(3)?,
+                flags: Flags::from_bits_truncate(row.get::<_, u32>(4)?),
+            })
+        },
+    )
+    .optional()
+    .map_err(|e| StoreError::Database(format!("identity get({call}): {e}")))
+}
+
+fn write(conn: &rusqlite::Connection, call: &str, record: &Record) -> Result<(), StoreError> {
+    conn.execute(
+        "INSERT INTO identities (call, password_hash, srp_salt, srp_verifier, ssh_keys, flags) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+         ON CONFLICT(call) DO UPDATE SET \
+         password_hash = excluded.password_hash, srp_salt = excluded.srp_salt, \
+         srp_verifier = excluded.srp_verifier, ssh_keys = excluded.ssh_keys, \
+         flags = excluded.flags",
+        params![
+            call,
+            record.password_hash,
+            record.srp_salt,
+            record.srp_verifier,
+            record.ssh_keys,
+            record.flags.bits()
+        ],
+    )
+    .map(|_| ())
+    .map_err(|e| StoreError::Database(format!("identity update({call}): {e}")))
 }
 
 #[cfg(test)]
@@ -71,7 +115,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore]
     fn a_record_round_trips_and_is_keyed_by_callsign_case_insensitively() {
         let store = Handle::in_memory();
         assert_eq!(store.get("N7LEM").unwrap(), None);

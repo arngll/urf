@@ -3,8 +3,6 @@
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=proto/identity.proto");
-    tonic_build::configure()
-        .build_transport(false)
-        .compile_protos(&["proto/identity.proto"], &["proto"])?;
+    tonic_build::configure().compile_protos(&["proto/identity.proto"], &["proto"])?;
     Ok(())
 }
