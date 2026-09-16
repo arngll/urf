@@ -36,6 +36,42 @@ pub enum Named {
     Abbrev(String),
 }
 
+/// A form as read: a call bound to its command, or one whose first
+/// piece is a call that must evaluate to a command, its other pieces
+/// bound once it has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Form {
+    Call(Call),
+    Computed(Computed),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Computed {
+    pub operator: Box<Form>,
+    pub pieces: String,
+}
+
+impl Form {
+    /// What the form is called by, for a diagnostic.
+    pub fn name(&self) -> String {
+        match self {
+            Self::Call(call) => call.verb.name.clone(),
+            Self::Computed(computed) => {
+                format!("[{}]", computed.operator.name().to_ascii_lowercase())
+            }
+        }
+    }
+
+    /// The type a bound call gives; a computed form's is not known
+    /// until it is evaluated.
+    pub fn returns(&self) -> Option<ValueType> {
+        match self {
+            Self::Call(call) => call.verb.returns,
+            Self::Computed(_) => None,
+        }
+    }
+}
+
 /// A call as read: the command it names, its positional values and
 /// its qualifiers, each a value the definition already typed or a
 /// nested call whose value is for Eval to get.
@@ -49,7 +85,10 @@ pub struct Call {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Arg {
     Value(Value),
-    Call(Box<Call>),
+    Call(Box<Form>),
+    /// A call whose value the place widens: an int to the
+    /// one-message list, a word to text.
+    Widened(Box<Form>, ValueType),
 }
 
 /// The pieces of a line.  Whitespace separates; `[` and `]` nest a
@@ -91,10 +130,10 @@ fn unbracket(word: &str) -> String {
     word.replace("[[", "[")
 }
 
-/// `line` as a call, its nested calls read the same way.
-pub fn read(line: &str, defined: &dyn Defined) -> Result<Call, Diagnostic> {
+/// `line` as a form, its nested calls read the same way.
+pub fn read(line: &str, defined: &dyn Defined) -> Result<Form, Diagnostic> {
     let mut lex = Piece::lexer(line);
-    read_call(&mut lex, defined, false, None)
+    read_form(&mut lex, defined, false, None)
 }
 
 fn malformed(verb: &str, what: &str) -> Diagnostic {
@@ -146,10 +185,10 @@ fn raw_rest(
     Err(malformed(verb, "a [ without its ]"))
 }
 
-/// An argument as read: a literal or a nested call.
+/// An argument as read: a literal or a nested form.
 enum Read {
     Literal(String),
-    Call(Call),
+    Call(Form),
 }
 
 /// A piece as the value its place takes: a literal parsed to the
@@ -183,13 +222,23 @@ fn typed(
             }
             Ok(Arg::Value(value))
         }
-        Read::Call(call) => {
+        Read::Call(Form::Computed(computed)) => {
+            let form = Box::new(Form::Computed(computed));
+            Ok(match ty {
+                ValueType::MsgList | ValueType::Text => Arg::Widened(form, ty),
+                _ => Arg::Call(form),
+            })
+        }
+        Read::Call(Form::Call(call)) => {
             let gives = call.verb.returns;
-            let fits = gives == Some(ty)
-                || (gives == Some(ValueType::Int) && ty == ValueType::MsgList)
+            let widens = (gives == Some(ValueType::Int) && ty == ValueType::MsgList)
                 || (gives == Some(ValueType::Word) && ty == ValueType::Text);
+            if widens {
+                return Ok(Arg::Widened(Box::new(Form::Call(call)), ty));
+            }
+            let fits = gives == Some(ty);
             if fits {
-                Ok(Arg::Call(Box::new(call)))
+                Ok(Arg::Call(Box::new(Form::Call(call))))
             } else {
                 Err(bad(
                     ty.expected().to_owned(),
@@ -211,7 +260,7 @@ fn default(
 ) -> Result<Arg, Diagnostic> {
     let read = if let Some(inner) = text.strip_prefix('[') {
         let mut lex = Piece::lexer(inner);
-        Read::Call(read_call(&mut lex, defined, true, None)?)
+        Read::Call(read_form(&mut lex, defined, true, None)?)
     } else {
         Read::Literal(text.to_owned())
     };
@@ -228,7 +277,7 @@ fn read_arg(
 ) -> Result<Read, Diagnostic> {
     match piece {
         Piece::Word(w) | Piece::Quoted(w) => Ok(Read::Literal(w)),
-        Piece::Open => read_call(lex, defined, true, None).map(Read::Call).map_err(|e| match e {
+        Piece::Open => read_form(lex, defined, true, None).map(Read::Call).map_err(|e| match e {
             Diagnostic::Malformed { what, .. } if what == "a [ without its ]" => {
                 malformed(verb, &what)
             }
@@ -239,20 +288,43 @@ fn read_arg(
     }
 }
 
-fn read_call(
+fn read_form(
     lex: &mut logos::Lexer<'_, Piece>,
     defined: &dyn Defined,
     nested: bool,
     expanded: Option<&str>,
-) -> Result<Call, Diagnostic> {
-    let word = match next_piece(lex, "")? {
-        Some(Piece::Word(w)) => w,
-        Some(Piece::Close) | None if nested => {
-            return Err(malformed("", "a [ with no command in it"));
+) -> Result<Form, Diagnostic> {
+    match next_piece(lex, "")? {
+        Some(Piece::Word(word)) => read_call(word, lex, defined, nested, expanded),
+        Some(Piece::Open) => {
+            let operator = read_form(lex, defined, true, None)?;
+            if let Form::Call(call) = &operator
+                && call.verb.returns != Some(ValueType::Command)
+            {
+                return Err(malformed(
+                    &format!("[{}]", call.verb.name.to_ascii_lowercase()),
+                    &format!(
+                        "gives {}, not a command",
+                        call.verb.returns.map_or("nothing", ValueType::expected)
+                    ),
+                ));
+            }
+            let pieces = raw_rest(lex, nested, &operator.name())?;
+            Ok(Form::Computed(Computed { operator: Box::new(operator), pieces }))
         }
-        None => return Err(Diagnostic::Unknown(String::new())),
-        Some(other) => return Err(Diagnostic::Unknown(shown(&other))),
-    };
+        Some(Piece::Close) | None if nested => Err(malformed("", "a [ with no command in it")),
+        None => Err(Diagnostic::Unknown(String::new())),
+        Some(other) => Err(Diagnostic::Unknown(shown(&other))),
+    }
+}
+
+fn read_call(
+    word: String,
+    lex: &mut logos::Lexer<'_, Piece>,
+    defined: &dyn Defined,
+    nested: bool,
+    expanded: Option<&str>,
+) -> Result<Form, Diagnostic> {
     let verb = match defined.named(&word) {
         Some(Named::Command(verb)) => verb,
         Some(Named::Abbrev(_)) if let Some(typed) = expanded => {
@@ -264,9 +336,9 @@ fn read_call(
         Some(Named::Abbrev(expansion)) => {
             let spliced = format!("{expansion} {}", lex.remainder());
             let mut inner = Piece::lexer(&spliced);
-            let call = read_call(&mut inner, defined, nested, Some(&word))?;
+            let form = read_form(&mut inner, defined, nested, Some(&word))?;
             lex.bump(inner.span().end.saturating_sub(expansion.len() + 1));
-            return Ok(call);
+            return Ok(form);
         }
         None => return Err(Diagnostic::Unknown(word)),
     };
@@ -405,7 +477,7 @@ fn read_call(
             );
         }
     }
-    Ok(Call { verb, params, quals })
+    Ok(Form::Call(Call { verb, params, quals }))
 }
 
 fn shown(piece: &Piece) -> String {
@@ -442,10 +514,33 @@ command "s*end" category="Mail" help="Send" {
     }
 }
 command "b*ye" category="Session" help="Bye"
+command "p*ick" category="Info" help="Pick" returns="command" {
+    args {
+        param "which" type="word"
+    }
+}
+command "c*ount" category="Mail" help="Count" returns="int"
 abbrev "SK" "send k1abc"
 abbrev "LN" "list [new]"
 abbrev "SS" "SK"
 "#;
+
+    fn rd(line: &str, t: &Definitions) -> Result<Call, Diagnostic> {
+        read(line, t).map(|form| match form {
+            Form::Call(call) => call,
+            computed => panic!("{}", computed.name()),
+        })
+    }
+
+    fn bound(arg: &Arg) -> &Call {
+        match arg {
+            Arg::Call(form) | Arg::Widened(form, _) => match &**form {
+                Form::Call(call) => call,
+                computed => panic!("{}", computed.name()),
+            },
+            Arg::Value(value) => panic!("{value}"),
+        }
+    }
 
     fn commands() -> Definitions {
         Definitions::parse(COMMANDS).unwrap()
@@ -458,7 +553,7 @@ abbrev "SS" "SK"
     #[test]
     fn an_abbreviation_stands_for_the_start_of_a_call() {
         let t = commands();
-        let sent = read("sk hi there", &t).unwrap();
+        let sent = rd("sk hi there", &t).unwrap();
         assert_eq!(sent.verb.name, "SEND");
         assert_eq!(
             sent.params,
@@ -467,16 +562,16 @@ abbrev "SS" "SK"
                 Arg::Value(Value::Text("hi there".into()))
             ]
         );
-        let listed = read("LN /from=[me]", &t).unwrap();
+        let listed = rd("LN /from=[me]", &t).unwrap();
         assert_eq!(listed.verb.name, "LIST");
-        let Arg::Call(range) = &listed.params[0] else { panic!("a call") };
+        let range = bound(&listed.params[0]);
         assert_eq!(range.verb.name, "NEW");
-        let Arg::Call(from) = &listed.quals["FROM"] else { panic!("a call") };
+        let from = bound(&listed.quals["FROM"]);
         assert_eq!(from.verb.name, "ME");
-        let nested = read("list [ln] /since=0901", &t).unwrap();
-        let Arg::Call(inner) = &nested.params[0] else { panic!("a call") };
+        let nested = rd("list [ln] /since=0901", &t).unwrap();
+        let inner = bound(&nested.params[0]);
         assert_eq!(inner.verb.name, "LIST");
-        let Arg::Call(new) = &inner.params[0] else { panic!("a call") };
+        let new = bound(&inner.params[0]);
         assert_eq!(new.verb.name, "NEW");
         assert_eq!(
             nested.quals["SINCE"],
@@ -484,39 +579,92 @@ abbrev "SS" "SK"
             "the line goes on after the expanded call"
         );
         assert_eq!(
-            read("ss hi", &t).unwrap_err().to_string(),
+            rd("ss hi", &t).unwrap_err().to_string(),
             "*** SS: an abbreviation of an abbreviation"
         );
-        assert_eq!(read("sk", &t).unwrap_err().to_string(), "*** Usage: S[END] to subject");
+        assert_eq!(rd("sk", &t).unwrap_err().to_string(), "*** Usage: S[END] to subject");
+    }
+
+    #[test]
+    #[ignore = "usrv-6dh.4.4"]
+    fn a_first_piece_may_be_a_call_that_gives_a_command() {
+        let t = commands();
+        let Form::Computed(computed) = read("[pick list] /from=[me]", &t).unwrap() else {
+            panic!("computed")
+        };
+        let Form::Call(operator) = &*computed.operator else { panic!("a call") };
+        assert_eq!(operator.verb.name, "PICK");
+        assert_eq!(operator.params, vec![Arg::Value(Value::Word("list".into()))]);
+        assert_eq!(computed.pieces, "/from=[me]");
+        let nested = rd("list [[pick new]] /since=0901", &t).unwrap();
+        let Arg::Widened(form, ValueType::MsgList) = &nested.params[0] else {
+            panic!("a computed form in a msglist place is widened")
+        };
+        let Form::Computed(inner) = &**form else { panic!("computed") };
+        assert_eq!((inner.operator.name().as_str(), inner.pieces.as_str()), ("PICK", ""));
+        assert_eq!(
+            nested.quals["SINCE"],
+            Arg::Value(Value::Date(DateSpec { year: None, month: 9, day: 1 }))
+        );
+        let twice = read("[[pick pick] list] x", &t).unwrap();
+        assert_eq!(twice.name(), "[[pick]]");
+        assert_eq!(twice.returns(), None);
+        assert_eq!(
+            read("[version] x", &t).unwrap_err().to_string(),
+            "*** [version]: gives a word, not a command"
+        );
+        assert_eq!(
+            read("[bye]", &t).unwrap_err().to_string(),
+            "*** [bye]: gives nothing, not a command"
+        );
+        assert_eq!(
+            read("[pick list", &t).unwrap_err().to_string(),
+            "*** [pick]: a [ without its ]"
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-6dh.4.4"]
+    fn a_call_in_a_wider_place_is_a_widened_node() {
+        let t = commands();
+        let counted = rd("list [count]", &t).unwrap();
+        assert!(matches!(counted.params[0], Arg::Widened(_, ValueType::MsgList)), "int to msglist");
+        assert_eq!(bound(&counted.params[0]).verb.name, "COUNT");
+        let exact = rd("list [new]", &t).unwrap();
+        assert!(matches!(exact.params[0], Arg::Call(_)), "msglist to msglist is not widened");
+        assert_eq!(
+            rd("list [version]", &t).unwrap_err().to_string(),
+            "*** LIST: range takes a message list, not \"[version]\""
+        );
     }
 
     #[test]
     fn a_nested_call_is_read_as_a_call_and_a_literal_as_its_value() {
         let t = commands();
-        let got = read("list [new] /from=[me] /since=0901", &t).unwrap();
+        let got = rd("list [new] /from=[me] /since=0901", &t).unwrap();
         assert_eq!(got.verb.name, "LIST");
-        let Arg::Call(range) = &got.params[0] else { panic!("a call") };
+        let range = bound(&got.params[0]);
         assert_eq!((range.verb.name.as_str(), range.params.len()), ("NEW", 0));
-        let Arg::Call(from) = &got.quals["FROM"] else { panic!("a call") };
+        let from = bound(&got.quals["FROM"]);
         assert_eq!(from.verb.name, "ME");
         assert_eq!(
             got.quals["SINCE"],
             Arg::Value(Value::Date(DateSpec { year: None, month: 9, day: 1 }))
         );
-        let tight = read("list /since=[new]/from=[me]", &t).unwrap_err();
+        let tight = rd("list /since=[new]/from=[me]", &t).unwrap_err();
         assert_eq!(
             tight.to_string(),
             "*** LIST: /SINCE takes a date, MMDD or YYYYMMDD, not \"[new]\""
         );
-        let tight = read("list/from=[me]", &t).unwrap_err();
+        let tight = rd("list/from=[me]", &t).unwrap_err();
         assert_eq!(tight.to_string(), "*** Unknown command: list/from=");
     }
 
     #[test]
     fn a_default_is_read_like_anything_typed_and_may_be_a_call() {
         let t = commands();
-        let got = read("list", &t).unwrap();
-        let Arg::Call(range) = &got.params[0] else { panic!("the default is a call") };
+        let got = rd("list", &t).unwrap();
+        let range = bound(&got.params[0]);
         assert_eq!(range.verb.name, "NEW");
         assert!(got.quals.is_empty());
     }
@@ -524,7 +672,7 @@ abbrev "SS" "SK"
     #[test]
     fn text_is_raw_and_a_string_holds_its_escapes_and_a_word_its_doubled_brackets() {
         let t = commands();
-        let sent = read("send k1abc hi [me] there ", &t).unwrap();
+        let sent = rd("send k1abc hi [me] there ", &t).unwrap();
         assert_eq!(
             sent.params,
             vec![
@@ -532,15 +680,15 @@ abbrev "SS" "SK"
                 Arg::Value(Value::Text("hi [me] there".into()))
             ]
         );
-        let quoted = read("list \"[1]\" /from=\"k1abc\"", &t).unwrap();
+        let quoted = rd("list \"[1]\" /from=\"k1abc\"", &t).unwrap();
         assert_eq!(quoted.params[0], Arg::Value(Value::MsgList("[1]".into())));
         assert_eq!(quoted.quals["FROM"], Arg::Value(Value::Callsign(call("K1ABC"))));
-        let escaped = read(r#"list "a \" b \\ c""#, &t).unwrap();
+        let escaped = rd(r#"list "a \" b \\ c""#, &t).unwrap();
         assert_eq!(escaped.params[0], Arg::Value(Value::MsgList("a \" b \\ c".into())));
-        let doubled = read("list 1[[2", &t).unwrap();
+        let doubled = rd("list 1[[2", &t).unwrap();
         assert_eq!(doubled.params[0], Arg::Value(Value::MsgList("1[2".into())));
         assert_eq!(
-            read("list 42", &t).unwrap().params[0],
+            rd("list 42", &t).unwrap().params[0],
             Arg::Value(Value::MsgList("42".into())),
             "an int is the one-message list"
         );
@@ -550,21 +698,21 @@ abbrev "SS" "SK"
     fn what_a_call_gives_must_be_what_its_place_takes() {
         let t = commands();
         assert_eq!(
-            read("list [version]", &t).unwrap_err().to_string(),
+            rd("list [version]", &t).unwrap_err().to_string(),
             "*** LIST: range takes a message list, not \"[version]\""
         );
         assert_eq!(
-            read("list /from=[list]", &t).unwrap_err().to_string(),
+            rd("list /from=[list]", &t).unwrap_err().to_string(),
             "*** LIST: /FROM takes a callsign, not \"[list]\""
         );
         assert_eq!(
-            read("list [bye]", &t).unwrap_err().to_string(),
+            rd("list [bye]", &t).unwrap_err().to_string(),
             "*** LIST: range takes a message list, not \"[bye]\""
         );
-        assert_eq!(read("list [zz]", &t).unwrap_err().to_string(), "*** Unknown command: zz");
-        assert_eq!(read("list [me x]", &t).unwrap_err().to_string(), "*** Usage: M[E]");
-        assert_eq!(read("list [new", &t).unwrap_err().to_string(), "*** LIST: a [ without its ]");
-        assert_eq!(read("list \"x", &t).unwrap_err().to_string(), "*** LIST: a \" without its \"");
-        assert_eq!(read("list ]", &t).unwrap_err().to_string(), "*** LIST: a ] without its [");
+        assert_eq!(rd("list [zz]", &t).unwrap_err().to_string(), "*** Unknown command: zz");
+        assert_eq!(rd("list [me x]", &t).unwrap_err().to_string(), "*** Usage: M[E]");
+        assert_eq!(rd("list [new", &t).unwrap_err().to_string(), "*** LIST: a [ without its ]");
+        assert_eq!(rd("list \"x", &t).unwrap_err().to_string(), "*** LIST: a \" without its \"");
+        assert_eq!(rd("list ]", &t).unwrap_err().to_string(), "*** LIST: a ] without its [");
     }
 }

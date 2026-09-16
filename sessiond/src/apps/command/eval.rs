@@ -8,7 +8,7 @@
 //! Design: [command-definitions](/docs/design/command-definitions.md)
 
 use super::definitions::{Command, Diagnostic, Invocation, Value};
-use super::read::Call;
+use super::read::Form;
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
 
@@ -25,7 +25,7 @@ pub enum Control {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Expansion {
-    pub body: Vec<Call>,
+    pub body: Vec<Form>,
     pub scope: Vec<(Command, Option<Value>)>,
 }
 

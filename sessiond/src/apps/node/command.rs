@@ -18,7 +18,7 @@ use super::lex::Token;
 use super::text_ui::Response;
 use crate::apps::command::definitions::{Command, Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{Control, Evaluated, Expansion};
-use crate::apps::command::read::{self, Arg, Call, Defined, Named};
+use crate::apps::command::read::{self, Arg, Call, Defined, Form, Named};
 use crate::apps::session;
 
 /// A command parser that can attempt to handle a line of input.
@@ -139,7 +139,7 @@ impl CommandStack {
     ) -> Vec<Response> {
         let first = line.split_whitespace().next().unwrap_or("");
         let first = first.split(['[', '"']).next().unwrap_or(first);
-        if self.named(first).is_some() {
+        if self.named(first).is_some() || line.trim_start().starts_with('[') {
             if self.depth == 0 {
                 self.steps = 0;
                 self.stopped = false;
@@ -179,8 +179,40 @@ impl CommandStack {
     /// worth.  Unknown means no definitions list has the verb, and the
     /// hand-written parsers are asked instead.
     pub fn run(&mut self, line: &str, state: &mut session::State) -> Result<Evaluated, Diagnostic> {
-        let call = read::read(line, &*self)?;
-        self.eval(&call, state, false)
+        let form = read::read(line, &*self)?;
+        self.eval_form(&form, state, false)
+    }
+
+    fn eval_form(
+        &mut self,
+        form: &Form,
+        state: &mut session::State,
+        nested: bool,
+    ) -> Result<Evaluated, Diagnostic> {
+        match form {
+            Form::Call(call) => self.eval(call, state, nested),
+            Form::Computed(computed) => {
+                let got = self.eval_form(&computed.operator, state, true)?;
+                if got.control != Control::Stay {
+                    return Ok(got);
+                }
+                let name = match got.value {
+                    Some(Value::Command(name)) => name,
+                    other => {
+                        return Err(Diagnostic::Malformed {
+                            verb: form.name(),
+                            what: format!(
+                                "gives {}, not a command",
+                                other.map_or("nothing", |v| v.ty().expected())
+                            ),
+                        });
+                    }
+                };
+                let line = format!("{name} {}", computed.pieces);
+                let bound = read::read(&line, &*self)?;
+                self.eval_form(&bound, state, nested)
+            }
+        }
     }
 
     fn eval(
@@ -231,12 +263,12 @@ impl CommandStack {
         let verb = call.verb.name.clone();
         self.in_scope(expansion.scope, |stack| {
             let mut last = Evaluated::nothing();
-            for call in &expansion.body {
+            for form in &expansion.body {
                 if stack.steps >= STEP_LIMIT {
                     return Err(Diagnostic::Stopped { verb: verb.clone(), lines: STEP_LIMIT });
                 }
                 stack.steps += 1;
-                last = stack.eval(call, state, true)?;
+                last = stack.eval_form(form, state, true)?;
                 if last.control != Control::Stay {
                     break;
                 }
@@ -269,8 +301,8 @@ impl CommandStack {
     ) -> Result<Result<Value, Evaluated>, Diagnostic> {
         match arg {
             Arg::Value(value) => Ok(Ok(value.clone())),
-            Arg::Call(call) => {
-                let got = self.eval(call, state, true)?;
+            Arg::Call(form) | Arg::Widened(form, _) => {
+                let got = self.eval_form(form, state, true)?;
                 if got.control != Control::Stay {
                     return Ok(Err(got));
                 }
@@ -283,7 +315,11 @@ impl CommandStack {
                     });
                 };
                 let shown = value.to_string();
-                value.coerce(ty).map(Ok).ok_or_else(|| Diagnostic::BadValue {
+                let widened = match arg {
+                    Arg::Widened(..) => value.widen(ty),
+                    _ => (value.ty() == ty).then_some(value),
+                };
+                widened.map(Ok).ok_or_else(|| Diagnostic::BadValue {
                     verb: verb.to_owned(),
                     place: place.to_owned(),
                     expected: ty.expected().to_owned(),
@@ -306,7 +342,7 @@ impl CommandStack {
         self.depth += 1;
         let verb = verb.to_ascii_uppercase();
         let left = self.in_scope(expansion.scope, |stack| {
-            for call in &expansion.body {
+            for form in &expansion.body {
                 if stack.stopped {
                     return false;
                 }
@@ -318,9 +354,9 @@ impl CommandStack {
                     return false;
                 }
                 stack.steps += 1;
-                match stack.eval(call, state, false) {
+                match stack.eval_form(form, state, false) {
                     Ok(Evaluated { control: Control::Run(inner), .. }) => {
-                        let responses = stack.run_body(&call.verb.name, inner, state);
+                        let responses = stack.run_body(&form.name(), inner, state);
                         let left = responses
                             .iter()
                             .any(|r| matches!(r, Response::Disconnect | Response::Transition(_)));
@@ -542,6 +578,12 @@ mod tests {
             "command \"m*e\" category=\"Info\" help=\"Who I am\" returns=\"callsign\"\n\
              command \"v*ersion\" category=\"Info\" help=\"Version\" returns=\"word\"\n\
              command \"b*ye\" category=\"Session\" help=\"Leave\"\n\
+             command \"p*ick\" category=\"Info\" help=\"Pick\" returns=\"command\" {\n\
+                 args {\n\
+                 param \"which\" type=\"word\"\n\
+                 }\n\
+             }\n\
+             command \"c*ount\" category=\"Info\" help=\"Count\" returns=\"int\"\n\
              abbrev \"L\" \"version\"",
         )
         .unwrap();
@@ -565,7 +607,16 @@ mod tests {
         let info = DefinitionsParser::new(info)
             .on("ME", Box::new(|_, state| Ok(Evaluated::value(Value::Callsign(state.id.clone())))))
             .on("VERSION", Box::new(|_, _| Ok(Evaluated::value(Value::Word("v1.0".into())))))
-            .on("BYE", Box::new(|_, _| Ok(Evaluated::then(Control::Exit))));
+            .on("BYE", Box::new(|_, _| Ok(Evaluated::then(Control::Exit))))
+            .on(
+                "PICK",
+                Box::new(|call, _| {
+                    Ok(Evaluated::value(Value::Command(
+                        call.params[0].to_string().to_ascii_uppercase(),
+                    )))
+                }),
+            )
+            .on("COUNT", Box::new(|_, _| Ok(Evaluated::value(Value::Int(3)))));
         let mail = DefinitionsParser::new(mail)
             .on(
                 "LIST",
@@ -588,6 +639,67 @@ mod tests {
                 }),
             );
         CommandStack::new(vec![Box::new(info), Box::new(mail), Box::new(EchoParser)])
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6dh.4.4"]
+    async fn a_computed_first_piece_is_bound_once_it_is_worth_a_command() {
+        let mut stack = repl();
+        let mut state = test_state();
+        assert_eq!(
+            stack.dispatch(&[], "[pick version]", &mut state).await,
+            vec![Response::Output("v1.0\n".into()), Response::Prompt]
+        );
+        assert_eq!(
+            stack.dispatch(&[], "[pick list] /from=[me]", &mut state).await,
+            vec![Response::Output("list new from N7LEM\n".into()), Response::Prompt]
+        );
+        assert_eq!(
+            stack.dispatch(&[], "send [me] [pick version]", &mut state).await,
+            vec![Response::Output("to N7LEM: [pick version]\n".into()), Response::Prompt],
+            "text is never evaluated"
+        );
+        assert_eq!(
+            stack.dispatch(&[], "[version] x", &mut state).await,
+            vec![
+                Response::Output("*** [version]: gives a word, not a command\n".into()),
+                Response::Prompt
+            ]
+        );
+        assert_eq!(
+            stack.dispatch(&[], "[[pick me]] x", &mut state).await,
+            vec![
+                Response::Output("*** [[pick]]: gives a callsign, not a command\n".into()),
+                Response::Prompt
+            ]
+        );
+        assert_eq!(
+            stack.dispatch(&[], "[pick zz]", &mut state).await,
+            vec![Response::Output("*** Unknown command: ZZ\n".into()), Response::Prompt]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6dh.4.4"]
+    async fn an_int_in_a_msglist_place_is_the_one_message_list() {
+        let mut stack = repl();
+        let mut state = test_state();
+        assert_eq!(
+            stack.dispatch(&[], "list [count]", &mut state).await,
+            vec![Response::Output("list 3 from -\n".into()), Response::Prompt]
+        );
+        assert_eq!(
+            stack.dispatch(&[], "list [[pick count]]", &mut state).await,
+            vec![Response::Output("list 3 from -\n".into()), Response::Prompt],
+            "a computed form in a msglist place is widened once it has a value"
+        );
+        assert_eq!(
+            stack.dispatch(&[], "list [[pick me]]", &mut state).await,
+            vec![
+                Response::Output("*** LIST: range takes a message list, not \"N7LEM\"\n".into()),
+                Response::Prompt
+            ]
+        );
     }
 
     #[tokio::test]

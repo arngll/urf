@@ -1219,6 +1219,11 @@ command "sh*ow" returns="int" help="Show" {
         param "n" type="int"
     }
 }
+command "p*ick" returns="command" help="Pick" {
+    args {
+        param "which" type="word"
+    }
+}
 command "f*lag" returns="bool" help="Flag" {
     args {
         param "b" type="bool"
@@ -1235,7 +1240,16 @@ command "f*lag" returns="bool" help="Flag" {
             DefinitionsParser::new(Definitions::parse(REPL).unwrap())
                 .on("BYE", Box::new(|_, _| Ok(Evaluated::then(Control::Exit))))
                 .on("SHOW", Box::new(|bound, _| Ok(Evaluated::value(bound.params[0].clone()))))
-                .on("FLAG", Box::new(|bound, _| Ok(Evaluated::value(bound.params[0].clone())))),
+                .on("FLAG", Box::new(|bound, _| Ok(Evaluated::value(bound.params[0].clone()))))
+                .on(
+                    "PICK",
+                    Box::new(|bound, _| {
+                        use crate::apps::command::definitions::Value;
+                        Ok(Evaluated::value(Value::Command(
+                            bound.params[0].to_string().to_ascii_uppercase(),
+                        )))
+                    }),
+                ),
         ));
         ui
     }
@@ -1364,6 +1378,18 @@ command "f*lag" returns="bool" help="Flag" {
         assert_eq!(
             ui.process_line("show [three]", &mut state).await,
             vec![Response::Output("3\n".into()), Response::Prompt]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6dh.4.4"]
+    async fn a_computed_form_in_a_body_is_bound_in_the_macro_scope() {
+        let mut ui = repl_ui();
+        let mut state = test_state();
+        define(&mut ui, &mut state, "ch*oose n:int", &["[pick show] [n]"]).await;
+        assert_eq!(
+            ui.process_line("choose 4", &mut state).await,
+            vec![Response::Output("4\n".into()), Response::Prompt]
         );
     }
 

@@ -33,6 +33,7 @@ pub enum ValueType {
     Date,
     MsgList,
     Bool,
+    Command,
 }
 
 /// A month and day as the user wrote them, and the year when given.
@@ -53,6 +54,7 @@ pub enum Value {
     Date(DateSpec),
     MsgList(String),
     Bool(bool),
+    Command(String),
 }
 
 /// What a value must satisfy beyond its type.
@@ -189,6 +191,7 @@ impl fmt::Display for Value {
             Self::Date(DateSpec { year: None, month, day }) => write!(f, "{month:02}{day:02}"),
             Self::Bool(true) => f.write_str("yes"),
             Self::Bool(false) => f.write_str("no"),
+            Self::Command(name) => f.write_str(name),
         }
     }
 }
@@ -204,12 +207,13 @@ impl Value {
             Self::Date(_) => ValueType::Date,
             Self::MsgList(_) => ValueType::MsgList,
             Self::Bool(_) => ValueType::Bool,
+            Self::Command(_) => ValueType::Command,
         }
     }
 
     /// This value as `ty` takes it: itself, an int as the one-message
     /// list, a word as text, or nothing.
-    pub fn coerce(self, ty: ValueType) -> Option<Self> {
+    pub fn widen(self, ty: ValueType) -> Option<Self> {
         match (self, ty) {
             (Self::Int(n), ValueType::MsgList) => Some(Self::MsgList(n.to_string())),
             (Self::Word(s), ValueType::Text) => Some(Self::Text(s)),
@@ -229,6 +233,7 @@ impl ValueType {
             "date" => Self::Date,
             "msglist" => Self::MsgList,
             "bool" => Self::Bool,
+            "command" => Self::Command,
             _ => return None,
         })
     }
@@ -242,6 +247,7 @@ impl ValueType {
             Self::Date => "date",
             Self::MsgList => "msglist",
             Self::Bool => "bool",
+            Self::Command => "command",
         }
     }
 
@@ -254,6 +260,7 @@ impl ValueType {
             Self::Date => "a date, MMDD or YYYYMMDD",
             Self::MsgList => "a message list",
             Self::Bool => "yes or no",
+            Self::Command => "a command",
         }
     }
 
@@ -270,6 +277,7 @@ impl ValueType {
                 "no" | "false" | "off" => false,
                 _ => return None,
             }),
+            Self::Command => Value::Command(text.to_ascii_uppercase()),
         })
     }
 }
@@ -682,16 +690,24 @@ impl Definitions {
     /// `line` against the commands, read for its literal values
     /// alone: a nested call needs the stack to be worth anything.
     pub fn resolve(&self, line: &str) -> Result<Invocation<'_>, Diagnostic> {
-        use super::read::{Arg, read};
-        let call = read(line, self)?;
+        use super::read::{Arg, Form, read};
+        let call = match read(line, self)? {
+            Form::Call(call) => call,
+            computed => {
+                return Err(Diagnostic::Malformed {
+                    verb: computed.name(),
+                    what: "needs the stack to be worth anything".into(),
+                });
+            }
+        };
         let verb = self.command(&call.verb.name).expect("read found the command here");
         let only = |arg: Arg| match arg {
             Arg::Value(value) => Ok(value),
-            Arg::Call(call) => Err(Diagnostic::Malformed {
+            Arg::Call(form) | Arg::Widened(form, _) => Err(Diagnostic::Malformed {
                 verb: verb.name.clone(),
                 what: format!(
                     "[{}] needs the stack to be worth anything",
-                    call.verb.name.to_ascii_lowercase()
+                    form.name().to_ascii_lowercase()
                 ),
             }),
         };
@@ -1095,6 +1111,24 @@ command "b*ye" help="Leave" exits=#true
             Definitions::parse("command \"d*ef\" help=\"a\"").unwrap_err().to_string(),
             "def is a special form and cannot be a command"
         );
+    }
+
+    #[test]
+    #[ignore = "usrv-6dh.4.4"]
+    fn a_command_is_a_value() {
+        assert_eq!(ValueType::named("command"), Some(ValueType::Command));
+        assert_eq!(ValueType::Command.expected(), "a command");
+        assert_eq!(ValueType::Command.parse("list"), Some(Value::Command("LIST".into())));
+        assert_eq!(Value::Command("LIST".into()).to_string(), "LIST");
+        assert_eq!(Value::Command("LIST".into()).ty(), ValueType::Command);
+        assert_eq!(Value::Int(7).widen(ValueType::MsgList), Some(Value::MsgList("7".into())));
+        assert_eq!(Value::Word("hi".into()).widen(ValueType::Text), Some(Value::Text("hi".into())));
+        assert_eq!(Value::Word("hi".into()).widen(ValueType::Command), None);
+        let t = Definitions::parse(
+            "command \"r*un\" help=\"Run\" { args { param \"what\" type=\"command\" } }",
+        )
+        .unwrap();
+        assert_eq!(t.resolve("run list").unwrap().params, vec![Value::Command("LIST".into())]);
     }
 
     #[test]

@@ -16,14 +16,14 @@ use super::definitions::{
     Check, Command, Definitions, Diagnostic, Invocation, Param, Qual, ValueType, is_special_form,
 };
 use super::eval::Expansion;
-use super::read::{self, Call, Defined, Named};
+use super::read::{self, Defined, Form, Named};
 use crate::apps::node::command::HelpEntry;
 
 /// A defined macro: the command its call is resolved by, and its body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Macro {
     pub verb: Command,
-    pub body: Vec<Call>,
+    pub body: Vec<Form>,
 }
 
 /// A definition in progress: `def` with the signature, then lines
@@ -32,7 +32,7 @@ pub struct Macro {
 pub struct Definition {
     verb: Command,
     scope: Definitions,
-    body: Vec<Call>,
+    body: Vec<Form>,
 }
 
 /// What a line did to a definition.
@@ -58,7 +58,7 @@ impl std::error::Error for Error {}
 #[derive(Debug, Clone, Default)]
 pub struct Macros {
     definitions: Definitions,
-    bodies: BTreeMap<String, Vec<Call>>,
+    bodies: BTreeMap<String, Vec<Form>>,
 }
 
 struct Scoped<'a> {
@@ -126,14 +126,14 @@ impl Definition {
         let line = line.trim();
         if line.eq_ignore_ascii_case("end") {
             let mut verb = self.verb.clone();
-            verb.returns = self.body.last().and_then(|call| call.verb.returns);
+            verb.returns = self.body.last().and_then(Form::returns);
             return Ok(Step::Done(Macro { verb, body: self.body.clone() }));
         }
         if line.is_empty() {
             return Ok(Step::More);
         }
-        let call = read::read(line, &Scoped { inner: &self.scope, outer })?;
-        self.body.push(call);
+        let form = read::read(line, &Scoped { inner: &self.scope, outer })?;
+        self.body.push(form);
         Ok(Step::More)
     }
 }
@@ -271,6 +271,11 @@ command "k*ill" help="Kill" {
 command "n*ew" returns="msglist" help="New"
 command "b*ye" help="Leave" exits=#true
 abbrev "LM" "list /mine"
+command "p*ick" returns="command" help="Pick" {
+    args {
+        param "which" type="word"
+    }
+}
 "#;
 
     fn outer() -> Definitions {
@@ -294,11 +299,12 @@ abbrev "LM" "list /mine"
     fn shown(arg: &Arg) -> String {
         match arg {
             Arg::Value(v) => v.to_string(),
-            Arg::Call(c) => format!("[{}]", c.verb.name),
+            Arg::Call(f) | Arg::Widened(f, _) => format!("[{}]", f.name()),
         }
     }
 
-    fn shape(call: &Call) -> (String, Vec<String>, Vec<(String, String)>) {
+    fn shape(form: &Form) -> (String, Vec<String>, Vec<(String, String)>) {
+        let Form::Call(call) = form else { panic!("{}", form.name()) };
         (
             call.verb.name.clone(),
             call.params.iter().map(shown).collect(),
@@ -326,11 +332,29 @@ abbrev "LM" "list /mine"
             shape(&m.body[1]),
             ("KILL".to_string(), vec!["[LIST]".to_string(), "[RANGE]".to_string()], vec![])
         );
-        let Arg::Call(range) = &m.body[0].params[0] else { panic!("a call") };
+        let Form::Call(first) = &m.body[0] else { panic!("a call") };
+        let Arg::Call(range) = &first.params[0] else { panic!("a call") };
+        let Form::Call(range) = &**range else { panic!("a call") };
         assert_eq!(range.verb.returns, Some(ValueType::MsgList));
         assert_eq!(range.verb.usage(), "RANGE");
         assert_eq!(range.verb.help, "range of SWEEP");
         assert_eq!(m.body.len(), 2);
+    }
+
+    #[test]
+    #[ignore = "usrv-6dh.4.4"]
+    fn a_body_line_may_be_a_computed_form() {
+        let outer = outer();
+        let mut d = Definition::start("ch*oose which:word range:msglist").unwrap();
+        assert_eq!(d.line("[pick [which]] [range]", &outer).unwrap(), Step::More);
+        let Step::Done(m) = d.line("end", &outer).unwrap() else { panic!("done") };
+        let Form::Computed(computed) = &m.body[0] else { panic!("computed") };
+        assert_eq!(computed.operator.name(), "PICK");
+        assert_eq!(computed.pieces, "[range]");
+        assert_eq!(
+            m.verb.returns, None,
+            "what a computed form gives is not known until it is evaluated"
+        );
     }
 
     #[test]
@@ -444,6 +468,6 @@ abbrev "LM" "list /mine"
         };
         let body = macros.expansion(&bound).unwrap().body;
         assert_eq!(body.len(), 1);
-        assert_eq!(body[0].verb.name, "BYE");
+        assert_eq!(body[0].name(), "BYE");
     }
 }
