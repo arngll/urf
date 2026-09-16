@@ -334,7 +334,6 @@ abbrev "LM" "list /mine"
     }
 
     #[test]
-    #[ignore = "usrv-6dh.4.3"]
     fn a_body_line_may_start_with_an_abbreviation() {
         let outer = outer();
         let mut d = Definition::start("mi*ne range:msglist").unwrap();

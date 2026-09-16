@@ -94,7 +94,7 @@ fn unbracket(word: &str) -> String {
 /// `line` as a call, its nested calls read the same way.
 pub fn read(line: &str, defined: &dyn Defined) -> Result<Call, Diagnostic> {
     let mut lex = Piece::lexer(line);
-    read_call(&mut lex, defined, false)
+    read_call(&mut lex, defined, false, None)
 }
 
 fn malformed(verb: &str, what: &str) -> Diagnostic {
@@ -211,7 +211,7 @@ fn default(
 ) -> Result<Arg, Diagnostic> {
     let read = if let Some(inner) = text.strip_prefix('[') {
         let mut lex = Piece::lexer(inner);
-        Read::Call(read_call(&mut lex, defined, true)?)
+        Read::Call(read_call(&mut lex, defined, true, None)?)
     } else {
         Read::Literal(text.to_owned())
     };
@@ -228,7 +228,7 @@ fn read_arg(
 ) -> Result<Read, Diagnostic> {
     match piece {
         Piece::Word(w) | Piece::Quoted(w) => Ok(Read::Literal(w)),
-        Piece::Open => read_call(lex, defined, true).map(Read::Call).map_err(|e| match e {
+        Piece::Open => read_call(lex, defined, true, None).map(Read::Call).map_err(|e| match e {
             Diagnostic::Malformed { what, .. } if what == "a [ without its ]" => {
                 malformed(verb, &what)
             }
@@ -243,6 +243,7 @@ fn read_call(
     lex: &mut logos::Lexer<'_, Piece>,
     defined: &dyn Defined,
     nested: bool,
+    expanded: Option<&str>,
 ) -> Result<Call, Diagnostic> {
     let word = match next_piece(lex, "")? {
         Some(Piece::Word(w)) => w,
@@ -252,7 +253,23 @@ fn read_call(
         None => return Err(Diagnostic::Unknown(String::new())),
         Some(other) => return Err(Diagnostic::Unknown(shown(&other))),
     };
-    let verb = defined.command(&word).ok_or_else(|| Diagnostic::Unknown(word.clone()))?;
+    let verb = match defined.named(&word) {
+        Some(Named::Command(verb)) => verb,
+        Some(Named::Abbrev(_)) if let Some(typed) = expanded => {
+            return Err(malformed(
+                &typed.to_ascii_uppercase(),
+                "an abbreviation of an abbreviation",
+            ));
+        }
+        Some(Named::Abbrev(expansion)) => {
+            let spliced = format!("{expansion} {}", lex.remainder());
+            let mut inner = Piece::lexer(&spliced);
+            let call = read_call(&mut inner, defined, nested, Some(&word))?;
+            lex.bump(inner.span().end.saturating_sub(expansion.len() + 1));
+            return Ok(call);
+        }
+        None => return Err(Diagnostic::Unknown(word)),
+    };
     let usage = || Diagnostic::Usage(verb.usage());
     let mut params: Vec<Arg> = Vec::new();
     let mut quals: BTreeMap<String, Arg> = BTreeMap::new();
@@ -439,7 +456,6 @@ abbrev "SS" "SK"
     }
 
     #[test]
-    #[ignore = "usrv-6dh.4.3"]
     fn an_abbreviation_stands_for_the_start_of_a_call() {
         let t = commands();
         let sent = read("sk hi there", &t).unwrap();

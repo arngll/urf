@@ -1098,7 +1098,6 @@ command "b*ye" help="Leave" exits=#true
     }
 
     #[test]
-    #[ignore = "usrv-6dh.4.3"]
     fn abbreviations_are_loaded_checked_and_listed() {
         let t = Definitions::parse(
             r#"

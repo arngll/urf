@@ -228,6 +228,27 @@ the line is read, so an operation never re-checks it:
   `until`) are reserved by the reader: no definitions file and no
   macro may name one, and each is evaluated by its own rules.
 
+## Abbreviations
+
+`abbrev "SP" "send /personal"` declares a word that stands for the
+start of a line, PRIMOS `ABBREV`.  An abbreviation is matched whole,
+never by truncation, and is expanded in command position when the
+line is read, at the prompt or inside brackets, with the rest of the
+call following it: `SP K1ABC hello` reads as `send /personal K1ABC
+hello`, and `kill [LN]` as `kill [list [new]]`.  A word is looked up
+once, as a command or an abbreviation, on one list or down the stack,
+so what is above shadows what is beneath whichever kind it is; within
+one list an abbreviation that answers to a command, or is defined
+twice, or is a special form, is refused when the list is loaded.
+What an abbreviation stands for must begin with a command: an
+abbreviation of an abbreviation is refused as `*** SS: an
+abbreviation of an abbreviation`.  Each is a help entry under
+Abbreviations, the word and what it stands for.  The FBB set is then
+a system-owned definitions list of commands plus its abbreviations at
+the bottom of the stack, and a user's own sit above.  Defining an
+abbreviation at the prompt is not yet possible; a definitions file is
+the only source.
+
 ## Read, eval, print
 
 A line is handled as a classic REPL handles it, and nothing happens
@@ -303,12 +324,14 @@ stopped after 64 lines`.  `end` outside a definition is refused.
 ## In code
 
 - `apps::command::definitions`: `Definitions::parse(kdl)`, the
-  commands checked once (one `*` in a name, no two answering to one
-  truncation, no special form); `Command`, `Param`, `Qual`, `Check`;
-  `Value` and `ValueType`; `Invocation`, a bound call; `Diagnostic`.
+  commands and abbreviations checked once (one `*` in a name, no two
+  answering to one word, no special form); `Command`, `Param`,
+  `Qual`, `Check`, `Abbrev`; `Value` and `ValueType`; `Invocation`, a
+  bound call; `Diagnostic`.
 - `apps::command::read`: `read(line, &dyn Defined) -> Call`, the tree,
   by a `logos` lexer of the pieces; `Defined` is what looks a word
-  up, one definitions list or the stack.
+  up, one definitions list or the stack, and answers `Named`: a
+  command or an abbreviation.
 - `apps::command::eval`: `Evaluated { value, control }`, `Control`
   (`Stay`, `Exit`, `Transition`, `Run(Expansion)`), and `Operation`,
   what a parser registers per command.
@@ -324,8 +347,6 @@ stopped after 64 lines`.  `end` outside a definition is refused.
 
 ## Not yet
 
-- `abbrev`: the loader reads only `command` nodes; the FBB two-letter
-  forms are commands of their own until it does (usrv-6dh.4).
 - The computed first piece: the reader binds a literal first word
   only.
 - The polymorphic `int | msglist` node at read; today an `int` in a

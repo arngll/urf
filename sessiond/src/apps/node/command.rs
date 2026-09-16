@@ -139,7 +139,7 @@ impl CommandStack {
     ) -> Vec<Response> {
         let first = line.split_whitespace().next().unwrap_or("");
         let first = first.split(['[', '"']).next().unwrap_or(first);
-        if self.command(first).is_some() {
+        if self.named(first).is_some() {
             if self.depth == 0 {
                 self.steps = 0;
                 self.stopped = false;
@@ -591,7 +591,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-6dh.4.3"]
     async fn an_abbreviation_is_found_on_the_stack_like_a_command() {
         let mut stack = repl();
         let mut state = test_state();
