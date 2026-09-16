@@ -33,6 +33,7 @@ pub mod aprs;
 pub mod chat;
 pub mod config;
 pub mod core;
+pub mod identity;
 pub mod mail;
 pub mod protocol;
 pub mod store;

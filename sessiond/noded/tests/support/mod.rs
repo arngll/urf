@@ -72,6 +72,18 @@ pub fn spawn_noded_with(flags: &[&str], config: &std::path::Path) -> ChildGuard 
             .expect("spawn noded"),
     ))
 }
+pub fn spawn_usrv(config: &std::path::Path) -> ChildGuard {
+    let usrv = std::path::Path::new(env!("CARGO_BIN_EXE_noded")).with_file_name("usrv");
+    ChildGuard(Some(
+        Command::new(&usrv)
+            .arg(config)
+            .env("RUST_LOG", "debug")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|e| panic!("spawn {}: {e}", usrv.display())),
+    ))
+}
 
 pub fn sigterm(child: &ChildGuard) {
     let status =
@@ -114,4 +126,93 @@ pub fn read_greeting(stream: &mut TcpStream, timeout: Duration) -> Vec<u8> {
     let mut buf = [0u8; 1024];
     let n = stream.read(&mut buf).expect("read greeting");
     buf[..n].to_vec()
+}
+
+pub fn against(children: Vec<ChildGuard>, scenario: impl FnOnce() -> Result<(), String>) {
+    let outcome = scenario();
+    let mut logs = String::new();
+    let mut failed = None;
+    for child in children {
+        sigterm(&child);
+        let output = child.wait_exit(Duration::from_secs(10));
+        logs.push_str(&format!(
+            "--- {} ---\n{}{}",
+            child_name(&output),
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ));
+        if !output.status.success() && failed.is_none() {
+            failed = Some(output.status);
+        }
+    }
+    if let Err(what) = outcome {
+        panic!("{what}\n{logs}");
+    }
+    assert!(failed.is_none(), "exit status: {failed:?}\n{logs}");
+}
+
+fn child_name(output: &std::process::Output) -> &'static str {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if stdout.contains("usrv daemon") { "usrv" } else { "noded" }
+}
+
+pub fn expect(stream: &mut TcpStream, needle: &str, timeout: Duration) -> Result<String, String> {
+    let deadline = Instant::now() + timeout;
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        let text = strip_telnet(&bytes);
+        if text.contains(needle) {
+            return Ok(text);
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("no {needle:?} within {timeout:?}; got: {text:?}"));
+        }
+        stream.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+        match stream.read(&mut chunk) {
+            Ok(0) => return Err(format!("closed before {needle:?}; got: {text:?}")),
+            Ok(n) => bytes.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+            Err(e) => return Err(format!("read: {e}")),
+        }
+    }
+}
+
+pub fn strip_telnet(bytes: &[u8]) -> String {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0xFF {
+            i += match bytes.get(i + 1) {
+                Some(0xFB..=0xFE) => 3,
+                Some(_) => 2,
+                None => 1,
+            };
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+pub fn say(stream: &mut TcpStream, line: &str) {
+    stream.write_all(format!("{line}\r\n").as_bytes()).unwrap();
+}
+
+pub fn login(port: u16, call: &str) -> Result<TcpStream, String> {
+    let mut telnet = connect(port, Duration::from_secs(10));
+    expect(&mut telnet, "user: ", Duration::from_secs(5))?;
+    say(&mut telnet, call);
+    expect(&mut telnet, "N7LEM > ", Duration::from_secs(5))?;
+    Ok(telnet)
+}
+
+pub fn wait_for_path(path: &std::path::Path, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    while !path.exists() {
+        assert!(Instant::now() < deadline, "{} did not appear within {timeout:?}", path.display());
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }

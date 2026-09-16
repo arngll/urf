@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 The ubpq-rs authors
+
+syntax = "proto3";
+
+package usrv.identity.v1;
+
+service Identity {
+  rpc Verify(VerifyRequest) returns (VerifyResponse);
+  rpc IsSysop(Call) returns (IsSysopResponse);
+  rpc SetPassword(SetPasswordRequest) returns (Empty);
+  rpc SrpChallenge(Call) returns (SrpChallengeResponse);
+  rpc SrpProve(SrpProveRequest) returns (SrpProveResponse);
+  rpc SshKeys(Call) returns (SshKeysResponse);
+  rpc SetSshKeys(SetSshKeysRequest) returns (Empty);
+  rpc Flags(Call) returns (FlagsResponse);
+  rpc SetFlags(SetFlagsRequest) returns (Empty);
+  rpc SysopChallenge(Empty) returns (SysopChallengeResponse);
+  rpc SysopAnswer(SysopAnswerRequest) returns (SysopAnswerResponse);
+}
+
+message Empty {}
+
+message Call {
+  string call = 1;
+}
+
+message VerifyRequest {
+  string call = 1;
+  string password = 2;
+}
+
+enum Verdict {
+  VERDICT_UNSPECIFIED = 0;
+  FAILED = 1;
+  USER = 2;
+  SYSOP = 3;
+  DISABLED = 4;
+}
+
+message VerifyResponse {
+  Verdict verdict = 1;
+}
+
+message IsSysopResponse {
+  bool sysop = 1;
+}
+
+message SetPasswordRequest {
+  string call = 1;
+  string password = 2;
+}
+
+message SrpChallenge {
+  bytes salt = 1;
+  bytes b_pub = 2;
+  uint64 token = 3;
+}
+
+message SrpChallengeResponse {
+  optional SrpChallenge challenge = 1;
+}
+
+message SrpProveRequest {
+  uint64 token = 1;
+  bytes a_pub = 2;
+  bytes m1 = 3;
+}
+
+message Proven {
+  bytes server_proof = 1;
+  bytes session_key = 2;
+}
+
+message SrpProveResponse {
+  optional Proven proven = 1;
+}
+
+message SshKeysResponse {
+  string keys = 1;
+}
+
+message SetSshKeysRequest {
+  string call = 1;
+  string keys = 2;
+}
+
+message FlagsResponse {
+  uint32 flags = 1;
+}
+
+message SetFlagsRequest {
+  string call = 1;
+  uint32 flags = 2;
+}
+
+message SysopChallengeResponse {
+  repeated uint32 positions = 1;
+}
+
+message SysopAnswerRequest {
+  repeated uint32 positions = 1;
+  string response = 2;
+}
+
+message SysopAnswerResponse {
+  bool accepted = 1;
+}

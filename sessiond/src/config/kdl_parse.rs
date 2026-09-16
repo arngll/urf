@@ -2118,6 +2118,21 @@ services {
     }
 
     #[test]
+    #[ignore]
+    fn the_daemon_section_names_the_socket_the_session_daemon_serves_on() {
+        let cfg = accept("daemon { address unix \"/run/usrv/usrv.sock\" }");
+        assert_eq!(
+            cfg.daemon,
+            Some(config::DaemonConfig { address: "/run/usrv/usrv.sock".into() })
+        );
+        assert_eq!(accept("station { callsign \"N7LEM\" }").daemon, None);
+        assert_eq!(
+            value_error("daemon { address url \"http://127.0.0.1:9100\" }"),
+            "line 1: daemon > address kind \"url\" is not one of: unix"
+        );
+    }
+
+    #[test]
     fn http_rhp_enabled_without_a_binding_is_accepted() {
         accept("services { http { rhp_enabled #false } }");
     }
