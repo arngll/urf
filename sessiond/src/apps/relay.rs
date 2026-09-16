@@ -37,7 +37,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::core::services::forward::ForwardHandle;
 use crate::mail::fbb::sid::{self, SidFlags};
-use crate::types::config::RelayConfig;
 use crate::types::station;
 
 use crate::apps::fbb_receive::{self, FbbIo};
@@ -71,17 +70,17 @@ pub fn parse_pat_password(password: &str) -> Option<(String, String)> {
     None
 }
 
-/// Start the relay server as a background tokio task.
+/// Start the relay server on `addr` as a background tokio task.
 pub async fn start_relay_server(
-    config: RelayConfig,
+    addr: std::net::SocketAddr,
+    fallback_to_relay: bool,
     forward: Option<ForwardHandle>,
     cancel: CancellationToken,
 ) -> Result<JoinHandle<()>, io::Error> {
-    let addr = config.tcp[0].addr;
     let listener = TcpListener::bind(addr).await?;
     log::info!("Relay server listening on {addr}");
 
-    let fallback_msg = if config.fallback_to_relay {
+    let fallback_msg = if fallback_to_relay {
         Some("No CMS connection available — using relay.\r\n".to_string())
     } else {
         None
@@ -251,12 +250,8 @@ mod tests {
     async fn the_relay_listens_on_the_configured_interface() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        let config = RelayConfig {
-            tcp: vec![crate::types::config::services::TcpBinding { addr: free, tls: None }],
-            fallback_to_relay: false,
-        };
         let cancel = CancellationToken::new();
-        let server = start_relay_server(config, None, cancel.clone()).await.unwrap();
+        let server = start_relay_server(free, false, None, cancel.clone()).await.unwrap();
 
         let mut client = TcpStream::connect(free).await.unwrap();
         client.write_all(b"N7LEM\r\n").await.unwrap();

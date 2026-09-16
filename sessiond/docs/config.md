@@ -210,8 +210,8 @@ Every listening service takes these.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.telnet.address` | `tcp "host" port`, repeats | none | Bind this address; `"*"` is every interface. |
-| `services.telnet.address.tls` | block | none | Serve TLS on this binding. |
+| `services.telnet.address` | `tcp "host" port`, repeats | none | Bind this address; `"*"` is every interface.  Every address given is listened on. |
+| `services.telnet.address.tls` | block | none | Serve TLS on this binding with its own certificate, in place of the station's. |
 | `services.telnet.address.tls.cert` | path | required | The certificate. |
 | `services.telnet.address.tls.key` | path | required | Its private key. |
 

@@ -276,169 +276,208 @@ async fn main() -> anyhow::Result<()> {
         .clone()
         .unwrap_or_else(usrv::types::config::services::ServicesConfig::station_defaults);
 
+    // A binding that names its own certificate serves it; any other
+    // serves the station's.
+    let tls_for = |binding: &usrv::types::config::services::TcpBinding| -> anyhow::Result<Option<tls::TlsState>> {
+        match &binding.tls {
+            Some(own) => Ok(Some(tls::load_from_pem(&own.cert.to_string_lossy(), &own.key.to_string_lossy()).map_err(|e| {
+                anyhow::anyhow!("TLS configuration error on {}: {e}", binding.addr)
+            })?)),
+            None => Ok(tls_state.clone()),
+        }
+    };
+
     if let Some(ref http_cfg) = svc.http {
-        let addr = http_cfg.tcp[0].addr;
-        let metrics = std::sync::Arc::new(http::metrics::Metrics::new());
-        let cfg = http::Config { addr };
-        spawn_server!(
-            format!("HTTP server on {addr}"),
-            http::start_http_server(
-                cfg,
-                http::HttpState {
-                    station: station.clone(),
-                    engine: engine.clone(),
-                    stores: stores.clone(),
-                    services: services.clone(),
-                    node_id_str: node_id_str.clone(),
-                    maker: maker.clone(),
-                    app_modes: app_modes.clone(),
-                    auth: auth.clone(),
-                },
-                metrics,
-                cancel.clone(),
-                tls_state.clone()
-            )
-        );
+        for binding in http_cfg.tcp.iter() {
+            let addr = binding.addr;
+            let tls = tls_for(binding)?;
+            let metrics = std::sync::Arc::new(http::metrics::Metrics::new());
+            let cfg = http::Config { addr };
+            spawn_server!(
+                format!("HTTP server on {addr}"),
+                http::start_http_server(
+                    cfg,
+                    http::HttpState {
+                        station: station.clone(),
+                        engine: engine.clone(),
+                        stores: stores.clone(),
+                        services: services.clone(),
+                        node_id_str: node_id_str.clone(),
+                        maker: maker.clone(),
+                        app_modes: app_modes.clone(),
+                        auth: auth.clone(),
+                    },
+                    metrics,
+                    cancel.clone(),
+                    tls.clone()
+                )
+            );
+        }
     }
     if let Some(ref telnet_cfg) = svc.telnet {
-        let addr = telnet_cfg.tcp[0].addr;
-        let cfg = telnet::Config {
-            addr,
-            auth: auth.clone(),
-            tls: tls_state.clone(),
-            initial: Default::default(),
-        };
-        spawn_server!(
-            format!("Telnet server on {addr}"),
-            telnet::start_telnet_server(
-                cfg,
-                sessions.clone(),
-                my_id.clone(),
-                maker.clone(),
-                app_modes.clone(),
-                cancel.clone()
-            )
-        );
+        for binding in telnet_cfg.tcp.iter() {
+            let addr = binding.addr;
+            let tls = tls_for(binding)?;
+            let cfg = telnet::Config {
+                addr,
+                auth: auth.clone(),
+                tls: tls.clone(),
+                initial: Default::default(),
+            };
+            spawn_server!(
+                format!("Telnet server on {addr}"),
+                telnet::start_telnet_server(
+                    cfg,
+                    sessions.clone(),
+                    my_id.clone(),
+                    maker.clone(),
+                    app_modes.clone(),
+                    cancel.clone()
+                )
+            );
+        }
     }
     if let Some(ref ssh_cfg) = svc.ssh {
-        let addr = ssh_cfg.tcp[0].addr;
-        // The host key must survive restarts or every client sees a
-        // changed-identity warning.  Explicit config wins; otherwise
-        // it lives with the rest of the durable state.  `:memory:`
-        // storage keeps the generated-per-boot key.
-        let host_key_path = ssh_cfg.host_key.clone().or_else(|| {
-            (sc.storage.sqlite_data_dir != ":memory:")
-                .then(|| format!("{}/ssh_host_key", sc.storage.sqlite_data_dir))
-        });
-        let cfg = ssh::Config { addr, host_key_path, ..ssh::Config::new(auth.clone()) };
-        spawn_server!(
-            format!("SSH server on {addr}"),
-            ssh::start_ssh_server(
-                cfg,
-                sessions.clone(),
-                my_id.clone(),
-                maker.clone(),
-                app_modes.clone(),
-                messages.clone(),
-                cancel.clone()
-            )
-        );
+        for binding in ssh_cfg.tcp.iter() {
+            let addr = binding.addr;
+            // The host key must survive restarts or every client sees a
+            // changed-identity warning.  Explicit config wins; otherwise
+            // it lives with the rest of the durable state.  `:memory:`
+            // storage keeps the generated-per-boot key.
+            let host_key_path = ssh_cfg.host_key.clone().or_else(|| {
+                (sc.storage.sqlite_data_dir != ":memory:")
+                    .then(|| format!("{}/ssh_host_key", sc.storage.sqlite_data_dir))
+            });
+            let cfg = ssh::Config { addr, host_key_path, ..ssh::Config::new(auth.clone()) };
+            spawn_server!(
+                format!("SSH server on {addr}"),
+                ssh::start_ssh_server(
+                    cfg,
+                    sessions.clone(),
+                    my_id.clone(),
+                    maker.clone(),
+                    app_modes.clone(),
+                    messages.clone(),
+                    cancel.clone()
+                )
+            );
+        }
     }
     if let Some(smtp_cfg) = svc.mail.as_ref().and_then(|m| m.smtp.as_ref()) {
-        let addr = smtp_cfg.tcp[0].addr;
-        spawn_server!(
-            format!("SMTP server on {addr}"),
-            usrv::apps::smtp::start_smtp_server(
-                addr,
-                auth.clone(),
-                my_id.clone(),
-                Some(forward_handle.clone()),
-                cancel.clone(),
-                tls_state.clone()
-            )
-        );
+        for binding in smtp_cfg.tcp.iter() {
+            let addr = binding.addr;
+            let tls = tls_for(binding)?;
+            spawn_server!(
+                format!("SMTP server on {addr}"),
+                usrv::apps::smtp::start_smtp_server(
+                    addr,
+                    auth.clone(),
+                    my_id.clone(),
+                    Some(forward_handle.clone()),
+                    cancel.clone(),
+                    tls.clone()
+                )
+            );
+        }
     }
     if let Some(pop3_cfg) = svc.mail.as_ref().and_then(|m| m.pop3.as_ref()) {
-        let addr = pop3_cfg.tcp[0].addr;
-        spawn_server!(
-            format!("POP3 server on {addr}"),
-            usrv::apps::pop3::start_pop3_server(
-                addr,
-                auth.clone(),
-                my_id.clone(),
-                messages.clone(),
-                cancel.clone(),
-                tls_state.clone()
-            )
-        );
+        for binding in pop3_cfg.tcp.iter() {
+            let addr = binding.addr;
+            let tls = tls_for(binding)?;
+            spawn_server!(
+                format!("POP3 server on {addr}"),
+                usrv::apps::pop3::start_pop3_server(
+                    addr,
+                    auth.clone(),
+                    my_id.clone(),
+                    messages.clone(),
+                    cancel.clone(),
+                    tls.clone()
+                )
+            );
+        }
     }
     if let Some(nntp_cfg) = svc.mail.as_ref().and_then(|m| m.nntp.as_ref()) {
-        let addr = nntp_cfg.tcp[0].addr;
-        spawn_server!(
-            format!("NNTP server on {addr}"),
-            usrv::apps::nntp::server::start_nntp_server(
-                addr,
-                auth.clone(),
-                my_id.clone(),
-                messages.clone(),
-                Some(forward_handle.clone()),
-                cancel.clone(),
-                tls_state.clone()
-            )
-        );
+        for binding in nntp_cfg.tcp.iter() {
+            let addr = binding.addr;
+            let tls = tls_for(binding)?;
+            spawn_server!(
+                format!("NNTP server on {addr}"),
+                usrv::apps::nntp::server::start_nntp_server(
+                    addr,
+                    auth.clone(),
+                    my_id.clone(),
+                    messages.clone(),
+                    Some(forward_handle.clone()),
+                    cancel.clone(),
+                    tls.clone()
+                )
+            );
+        }
     }
     if let Some(imap_cfg) = svc.mail.as_ref().and_then(|m| m.imap.as_ref()) {
-        let addr = imap_cfg.tcp[0].addr;
-        spawn_server!(
-            format!("IMAP server on {addr}"),
-            usrv::apps::imap::server::start_imap_server(
+        for binding in imap_cfg.tcp.iter() {
+            let addr = binding.addr;
+            let tls = tls_for(binding)?;
+            spawn_server!(
+                format!("IMAP server on {addr}"),
+                usrv::apps::imap::server::start_imap_server(
+                    addr,
+                    auth.clone(),
+                    my_id.clone(),
+                    messages.clone(),
+                    cancel.clone(),
+                    tls.clone()
+                )
+            );
+        }
+    }
+    if let Some(ftp_cfg) = svc.mail.as_ref().and_then(|m| m.ftp.as_ref()) {
+        for binding in ftp_cfg.tcp.iter() {
+            let addr = binding.addr;
+            match usrv::apps::ftp::start_ftp_server(
                 addr,
+                ftp_cfg.passive_ports,
                 auth.clone(),
                 my_id.clone(),
                 messages.clone(),
                 cancel.clone(),
-                tls_state.clone()
-            )
-        );
-    }
-    if let Some(ftp_cfg) = svc.mail.as_ref().and_then(|m| m.ftp.as_ref()) {
-        let addr = ftp_cfg.tcp[0].addr;
-        match usrv::apps::ftp::start_ftp_server(
-            addr,
-            ftp_cfg.passive_ports,
-            auth.clone(),
-            my_id.clone(),
-            messages.clone(),
-            cancel.clone(),
-        ) {
-            Ok(h) => {
-                log::info!("FTP server on {addr} started");
-                server_handles.push(h);
+            ) {
+                Ok(h) => {
+                    log::info!("FTP server on {addr} started");
+                    server_handles.push(h);
+                }
+                Err(e) => log::error!("FTP server on {addr} failed to start: {e}"),
             }
-            Err(e) => log::error!("FTP server on {addr} failed to start: {e}"),
         }
     }
     if let Some(ref finger_cfg) = svc.finger {
-        let addr = finger_cfg.tcp[0].addr;
-        let finger_state = usrv::apps::finger::FingerState {
-            node_id: my_id.clone(),
-            sessions: sessions.view(),
-            profiles: profiles.clone(),
-        };
-        spawn_server!(
-            format!("Finger server on {addr}"),
-            usrv::apps::finger::start_finger_server(addr, finger_state, cancel.clone())
-        );
+        for binding in finger_cfg.tcp.iter() {
+            let addr = binding.addr;
+            let finger_state = usrv::apps::finger::FingerState {
+                node_id: my_id.clone(),
+                sessions: sessions.view(),
+                profiles: profiles.clone(),
+            };
+            spawn_server!(
+                format!("Finger server on {addr}"),
+                usrv::apps::finger::start_finger_server(addr, finger_state, cancel.clone())
+            );
+        }
     }
     if let Some(ref relay_cfg) = svc.relay {
-        spawn_server!(
-            format!("Relay server on {}", relay_cfg.tcp[0].addr),
-            usrv::apps::relay::start_relay_server(
-                relay_cfg.clone(),
-                Some(forward_handle.clone()),
-                cancel.clone()
-            )
-        );
+        for binding in relay_cfg.tcp.iter() {
+            let addr = binding.addr;
+            spawn_server!(
+                format!("Relay server on {addr}"),
+                usrv::apps::relay::start_relay_server(
+                    addr,
+                    relay_cfg.fallback_to_relay,
+                    Some(forward_handle.clone()),
+                    cancel.clone()
+                )
+            );
+        }
     }
 
     if let Some(mqtt) = sc.mqtt() {
@@ -467,8 +506,8 @@ async fn main() -> anyhow::Result<()> {
     // gateway never expires them, and release them on shutdown.
     if svc.upnp.is_some() {
         let mappings = usrv::apps::upnp::build_mappings(
-            svc.http.as_ref().and_then(|c| c.tcp.first()).map_or(0, |b| b.addr.port()),
-            svc.telnet.as_ref().and_then(|c| c.tcp.first()).map_or(0, |b| b.addr.port()),
+            svc.http.as_ref().map(|c| c.tcp.first()).map_or(0, |b| b.addr.port()),
+            svc.telnet.as_ref().map(|c| c.tcp.first()).map_or(0, |b| b.addr.port()),
             0, // The engine owns radio-side services; nothing to map here.
             &node_id_str,
         );

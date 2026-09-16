@@ -202,7 +202,7 @@ pub struct ChatLinkConfig {
 /// Configuration for the relay port (Winlink/PAT gateway service).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelayConfig {
-    pub tcp: Vec<services::TcpBinding>,
+    pub tcp: services::Bindings,
     /// Send a warning message when the CMS is unavailable.
     pub fallback_to_relay: bool,
 }
@@ -891,14 +891,14 @@ impl Default for AutofwdConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TelnetConfig {
     /// TCP bindings (host:port, optionally with TLS).
-    pub tcp: Vec<services::TcpBinding>,
+    pub tcp: services::Bindings,
 }
 
 /// SSH server configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SshConfig {
     /// TCP bindings.
-    pub tcp: Vec<services::TcpBinding>,
+    pub tcp: services::Bindings,
     /// Host key file path.  `None` defers to the server's default
     /// (a key persisted under the storage directory).
     pub host_key: Option<String>,
@@ -908,7 +908,7 @@ pub struct SshConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HttpConfig {
     /// TCP bindings.
-    pub tcp: Vec<services::TcpBinding>,
+    pub tcp: services::Bindings,
     /// Enable WebSocket Remote Host Protocol.
     #[serde(default = "default_true")]
     pub rhp_enabled: bool,
@@ -918,42 +918,42 @@ pub struct HttpConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmtpConfig {
     /// TCP bindings.
-    pub tcp: Vec<services::TcpBinding>,
+    pub tcp: services::Bindings,
 }
 
 /// POP3 server configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pop3Config {
     /// TCP bindings.
-    pub tcp: Vec<services::TcpBinding>,
+    pub tcp: services::Bindings,
 }
 
 /// NNTP server configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NntpConfig {
     /// TCP bindings.
-    pub tcp: Vec<services::TcpBinding>,
+    pub tcp: services::Bindings,
 }
 
 /// IMAP4 server configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImapConfig {
     /// TCP bindings.
-    pub tcp: Vec<services::TcpBinding>,
+    pub tcp: services::Bindings,
 }
 
 /// Finger protocol server configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FingerConfig {
     /// TCP bindings.
-    pub tcp: Vec<services::TcpBinding>,
+    pub tcp: services::Bindings,
 }
 
 /// FTP server configuration (read-only access to message store).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FtpConfig {
     /// TCP bindings.
-    pub tcp: Vec<services::TcpBinding>,
+    pub tcp: services::Bindings,
     /// Passive port range for data connections.
     #[serde(default = "FtpConfig::default_passive_ports")]
     pub passive_ports: (u16, u16),

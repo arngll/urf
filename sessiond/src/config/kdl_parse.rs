@@ -397,12 +397,12 @@ fn addresses(doc: &KdlDocument) -> impl Iterator<Item = (&str, &KdlNode)> {
 
 fn parse_tcp_bindings(
     doc: &KdlDocument,
-) -> Result<Option<Vec<config::services::TcpBinding>>, ConfigError> {
+) -> Result<Option<config::services::Bindings>, ConfigError> {
     let bindings = addresses(doc)
         .filter(|(kind, _)| *kind == "tcp")
         .map(|(_, node)| parse_tcp_binding_node(node))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(if bindings.is_empty() { None } else { Some(bindings) })
+    Ok(config::services::Bindings::new(bindings))
 }
 
 // ---------------------------------------------------------------------------
@@ -664,7 +664,7 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
         b.autofwd(parse_autofwd_config(autofwd_doc)?);
     }
     b.address(parse_address_block(doc)?);
-    let listener = |name: &str| -> Result<Option<Vec<config::services::TcpBinding>>, ConfigError> {
+    let listener = |name: &str| -> Result<Option<config::services::Bindings>, ConfigError> {
         match kdl_children(doc, name) {
             Some(d) => parse_tcp_bindings(d),
             None => Ok(None),

@@ -54,6 +54,65 @@ impl TcpBinding {
     }
 }
 
+/// The TCP bindings of a service: one at least, since a service with
+/// nothing to listen on is not a service.  Parsed, not checked: the
+/// parser and serde refuse an empty list, so the first binding is
+/// always there to be taken.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<TcpBinding>", into = "Vec<TcpBinding>")]
+pub struct Bindings(Vec<TcpBinding>);
+
+impl Bindings {
+    /// These bindings, when there is at least one.
+    pub fn new(bindings: Vec<TcpBinding>) -> Option<Self> {
+        (!bindings.is_empty()).then_some(Self(bindings))
+    }
+
+    /// One binding.
+    pub fn one(binding: TcpBinding) -> Self {
+        Self(vec![binding])
+    }
+
+    /// The first binding, which every service has.
+    pub fn first(&self) -> &TcpBinding {
+        &self.0[0]
+    }
+}
+
+impl std::ops::Deref for Bindings {
+    type Target = [TcpBinding];
+
+    fn deref(&self) -> &[TcpBinding] {
+        &self.0
+    }
+}
+
+impl TryFrom<Vec<TcpBinding>> for Bindings {
+    type Error = NoBindings;
+
+    fn try_from(bindings: Vec<TcpBinding>) -> Result<Self, NoBindings> {
+        Self::new(bindings).ok_or(NoBindings)
+    }
+}
+
+impl From<Bindings> for Vec<TcpBinding> {
+    fn from(bindings: Bindings) -> Self {
+        bindings.0
+    }
+}
+
+/// A service with nothing to listen on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoBindings;
+
+impl std::fmt::Display for NoBindings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a service needs at least one tcp binding")
+    }
+}
+
+impl std::error::Error for NoBindings {}
+
 /// Per-binding TLS configuration.
 ///
 /// Each TCP binding can have its own certificate and key, replacing
@@ -217,9 +276,9 @@ impl ServicesConfig {
     /// Default services for a new station: telnet, SSH, and HTTP enabled.
     pub fn station_defaults() -> Self {
         Self {
-            telnet: Some(TelnetConfig { tcp: vec![TcpBinding::any(8010)] }),
-            ssh: Some(SshConfig { tcp: vec![TcpBinding::any(8022)], host_key: None }),
-            http: Some(HttpConfig { tcp: vec![TcpBinding::any(8080)], rhp_enabled: true }),
+            telnet: Some(TelnetConfig { tcp: Bindings::one(TcpBinding::any(8010)) }),
+            ssh: Some(SshConfig { tcp: Bindings::one(TcpBinding::any(8022)), host_key: None }),
+            http: Some(HttpConfig { tcp: Bindings::one(TcpBinding::any(8080)), rhp_enabled: true }),
             ..Self::default()
         }
     }
@@ -276,12 +335,12 @@ mod tests {
             aprs: None,
             upnp: None,
             mqtt: None,
-            telnet: Some(TelnetConfig { tcp: vec![tcp()] }),
-            ssh: Some(SshConfig { tcp: vec![tcp()], host_key: None }),
-            http: Some(HttpConfig { tcp: vec![tcp()], rhp_enabled: true }),
-            finger: Some(FingerConfig { tcp: vec![tcp()] }),
+            telnet: Some(TelnetConfig { tcp: Bindings::one(tcp()) }),
+            ssh: Some(SshConfig { tcp: Bindings::one(tcp()), host_key: None }),
+            http: Some(HttpConfig { tcp: Bindings::one(tcp()), rhp_enabled: true }),
+            finger: Some(FingerConfig { tcp: Bindings::one(tcp()) }),
             mail: Some(crate::types::config::MailConfig {
-                smtp: Some(crate::types::config::SmtpConfig { tcp: vec![tcp()] }),
+                smtp: Some(crate::types::config::SmtpConfig { tcp: Bindings::one(tcp()) }),
                 ..Default::default()
             }),
             chat: Some(ChatConfig { address: Vec::new(), welcome: "Hello".into(), links: vec![] }),
@@ -305,7 +364,7 @@ mod tests {
     #[test]
     fn http_dual_binding() {
         let cfg = HttpConfig {
-            tcp: vec![
+            tcp: Bindings::new(vec![
                 TcpBinding { addr: "0.0.0.0:8080".parse().unwrap(), tls: None },
                 TcpBinding {
                     addr: "0.0.0.0:8443".parse().unwrap(),
@@ -314,7 +373,8 @@ mod tests {
                         key: "/etc/ubpq/key.pem".into(),
                     }),
                 },
-            ],
+            ])
+            .unwrap(),
             rhp_enabled: true,
         };
         assert_eq!(cfg.tcp.len(), 2);
