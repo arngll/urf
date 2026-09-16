@@ -336,7 +336,6 @@ impl XidParams {
             max_retries: self.retries.max(peer.retries),
             xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             reject_mode,
-            tolerant_nr: true,
             compression: self.supports_compress() && peer.supports_compress(),
         }
     }
@@ -357,7 +356,6 @@ mod tests {
             max_retries: 10,
             xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             reject_mode: RejectMode::Rej,
-            tolerant_nr: true,
             compression: false,
         }
     }

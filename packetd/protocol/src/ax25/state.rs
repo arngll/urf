@@ -357,12 +357,6 @@ pub struct NegotiatedParams {
     pub(crate) xid_max_retries: u8,
     /// Reject recovery mode.
     pub(crate) reject_mode: RejectMode,
-    /// Tolerate invalid N(R) values instead of triggering Error J.
-    ///
-    /// When true (default), silently ignore out-of-window N(R) values,
-    /// matching Direwolf and ubpq behavior.  When false, emit Error J
-    /// per strict spec compliance.
-    pub(crate) tolerant_nr: bool,
     /// Whether both sides agreed to use data compression.
     pub(crate) compression: bool,
 }
@@ -399,7 +393,6 @@ impl NegotiatedParams {
             max_retries: 10,
             xid_max_retries: Self::DEFAULT_XID_MAX_RETRIES,
             reject_mode: RejectMode::Rej,
-            tolerant_nr: true,
             compression: false,
         }
     }
@@ -458,7 +451,6 @@ impl NegotiatedParams {
             max_retries,
             xid_max_retries,
             reject_mode: RejectMode::Rej,
-            tolerant_nr: true,
             compression: false,
         }
     }
@@ -880,9 +872,6 @@ impl Connected {
 
         // Validate and advance V(A), drain acknowledged frames.
         if !nr.in_window(self.va(w), self.vs(w)) {
-            if ctx.params.tolerant_nr {
-                return Effects::EMPTY;
-            }
             return Effects {
                 indication: Some(Indication::Error { code: ErrorCode::J }),
                 ..Effects::EMPTY
@@ -1003,8 +992,6 @@ impl Connected {
         // Process N(R): acknowledge our frames up to N(R).
         if nr.in_window(self.va(w), self.vs(w)) {
             self.acknowledge_up_to(w, nr);
-        } else if ctx.params.tolerant_nr {
-            // Silently ignore invalid N(R) — matches Direwolf/ubpq behavior.
         } else {
             return Effects {
                 indication: Some(Indication::Error { code: ErrorCode::J }),
@@ -3669,28 +3656,8 @@ mod tests {
     }
 
     #[test]
-    fn connected_receive_invalid_nr_tolerant() {
-        // Default: tolerant_nr=true. Invalid N(R) is silently ignored,
-        // frame is still inserted (matching Direwolf/ubpq behavior).
+    fn connected_receive_invalid_nr_is_error_j() {
         let ctx = test_ctx();
-        let (mut conn, mut w) = default_connected();
-        let _ = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 0, b"first"));
-        let (_pid, _first) = w.rx.take_next().expect("the first frame");
-
-        let effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(1, 5, b"bad_nr"));
-
-        // Frame is in the window despite invalid N(R).
-        let (_pid, data) = w.rx.take_next().expect("frame should be in window");
-        assert_eq!(data, Bytes::from_static(b"bad_nr"));
-        // V(A) unchanged (invalid N(R) not applied).
-        assert_eq!(conn.va(&w).value(), 0);
-    }
-
-    #[test]
-    fn connected_receive_invalid_nr_strict() {
-        // With tolerant_nr=false, invalid N(R) triggers Error J.
-        let mut ctx = test_ctx();
-        ctx.params.tolerant_nr = false;
         let (mut conn, mut w) = default_connected();
 
         let effects = conn.on_i_frame(&ctx, &mut w, &inbound_i_frame(0, 5, b"bad_nr"));
@@ -4311,31 +4278,8 @@ mod tests {
     }
 
     #[test]
-    fn connected_s_frame_invalid_nr_tolerant() {
-        // S-frame with N(R) outside [V(A), V(S)] is silently ignored
-        // when tolerant_nr=true (the default).
+    fn connected_s_frame_invalid_nr_is_error_j() {
         let ctx = test_ctx();
-        let (mut conn, mut w) = default_connected();
-
-        // V(A)=0, V(S)=0.  N(R)=5 is outside [0, 0].
-        let effects = conn.on_s_frame(
-            &ctx,
-            &mut w,
-            &inbound_s_frame(SupervisoryKind::Rr, 5, false),
-        );
-
-        // No indication, no timers — silently dropped.
-        assert_eq!(effects, Effects::EMPTY);
-        // V(A) unchanged.
-        assert_eq!(conn.va(&w).value(), 0);
-    }
-
-    #[test]
-    fn connected_s_frame_invalid_nr_strict() {
-        // S-frame with invalid N(R) triggers Error J when
-        // tolerant_nr=false.
-        let mut ctx = test_ctx();
-        ctx.params.tolerant_nr = false;
         let (mut conn, mut w) = default_connected();
 
         let effects = conn.on_s_frame(
@@ -4387,17 +4331,8 @@ mod tests {
     /// the negotiation having settled the modulus before either end
     /// asked for a connection (ax25_collision_negotiated.cfg).
     #[test]
-    fn an_impossible_nr_is_tolerated_and_a_strict_link_reports_it() {
-        let (mut conn, mut ctx, mut w) = connected_mod128();
-        assert!(ctx.params.tolerant_nr, "tolerance is the default");
-
-        let out_of_window = inbound_i_frame_mod128(0, 120);
-        let effects = conn.on_i_frame(&ctx, &mut w, &out_of_window);
-        assert_eq!(effects.indication, None, "let by");
-
-        // Nothing let by, and the disagreement is reported instead.
-        ctx.params.tolerant_nr = false;
-        let (mut strict, _ctx, mut sw) = connected_mod128();
+    fn an_impossible_nr_is_reported() {
+        let (mut strict, ctx, mut sw) = connected_mod128();
         let effects = strict.on_i_frame(&ctx, &mut sw, &inbound_i_frame_mod128(0, 120));
         assert_eq!(
             effects.indication,

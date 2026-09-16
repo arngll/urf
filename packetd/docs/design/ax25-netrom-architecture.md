@@ -696,10 +696,14 @@ own comment reads "Disaster if aren't agreeing on this", Linux's
 `net/ax25` has no XID at all and takes the modulus from the SABM(E), and
 LinBPQ never runs mod 128 to begin with.
 
-What tolerance still decides is what a link does with an N(R) it cannot
-account for once one arrives anyway: `tolerant_nr` lets it by, as
-Direwolf and ubpq do, and a strict link reports error J.  That is a
-question about buggy TNCs rather than about the modulus now (ukza-gbq).
+An N(R) a link cannot account for is error J, as the specification
+says.  Letting it by, as Direwolf and ubpq do for buggy TNCs, was the
+default until 2026-09-16, when the LinBPQ suite was run strict and
+passed (ukza-gbq): the peer that matters never sends one, and an
+acknowledgment naming a frame the link never sent is not something
+to swallow, the reordering ether having shown what a sequence number
+that means two things costs.  If a TNC that sends them turns up, the
+place for tolerance is a per-peer entry, not a default.
 
 An XID command that arrives on a link with frames outstanding no
 longer applies the parameters, because applying them resizes the
