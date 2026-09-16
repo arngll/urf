@@ -396,7 +396,8 @@ pub struct Destination<P> {
     /// The target time the neighbours were last told, for the change
     /// thresholds; none until told.
     told: Option<TargetTime>,
-    /// Learned from a RIF and not yet told to the other neighbours.
+    /// Learned from a RIF, or newly named, and not yet told to the
+    /// other neighbours.
     new: bool,
     /// The primary route's optional fields, kept as received for
     /// propagation.
@@ -612,6 +613,9 @@ pub struct Table<P> {
     /// Callsigns this node answers to itself, with their aliases and
     /// the quality each is advertised at.
     applications: BTreeMap<station::Id, (Alias, Quality)>,
+    /// This node's own entry, or an application's, has changed since
+    /// the neighbours were last told what is new.
+    own_new: bool,
 }
 
 impl<P: Copy + Ord + fmt::Debug> Table<P> {
@@ -621,6 +625,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             neighbors: BTreeMap::new(),
             destinations: BTreeMap::new(),
             applications: BTreeMap::new(),
+            own_new: false,
         }
     }
 
@@ -632,6 +637,15 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             self.params.alias = alias;
         } else {
             self.applications.insert(callsign, (alias, quality));
+        }
+        self.own_new = true;
+    }
+
+    /// What was new has been told to every neighbour.
+    pub fn forget_new(&mut self) {
+        self.own_new = false;
+        for d in self.destinations.values_mut() {
+            d.new = false;
         }
     }
 
@@ -1043,8 +1057,9 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             if !known {
                 d.new = true;
             }
-            if !alias.is_blank() {
+            if !alias.is_blank() && d.alias != alias {
                 d.alias = alias;
+                d.new = true;
             }
             if !rip.options.is_empty() {
                 d.options = rip.options.clone();
@@ -1070,7 +1085,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             return Vec::new();
         };
         let mut rips = Vec::new();
-        if telling == Telling::Everything {
+        if telling == Telling::Everything || (telling == Telling::New && self.own_new) {
             rips.push(Rip {
                 node: self.params.node,
                 hops: 1,
@@ -1104,7 +1119,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             };
             let wanted = match telling {
                 Telling::Everything => true,
-                Telling::New => std::mem::take(&mut d.new),
+                Telling::New => d.new,
                 Telling::Negative { always } => match d.told {
                     None => true,
                     Some(told) => {
@@ -2390,7 +2405,6 @@ mod tests {
     /// that arrives after the route reaches the next hop without
     /// waiting for the periodic refresh.
     #[test]
-    #[ignore]
     fn an_alias_that_arrives_after_the_route_is_told_again() {
         let mut t = table();
         let a = via("N0X", 1);
@@ -2417,7 +2431,6 @@ mod tests {
     /// everything, is news too: the next new-node RIF names this node
     /// with it.
     #[test]
-    #[ignore]
     fn the_nodes_own_alias_set_later_is_told_as_new() {
         let mut t = table();
         let b = via("N1X", 1);
@@ -2433,7 +2446,6 @@ mod tests {
     /// A new node is news to every other neighbour, not only the
     /// first one told.
     #[test]
-    #[ignore]
     fn a_new_node_is_told_to_every_other_neighbour() {
         let mut t = table();
         let a = via("N0X", 1);
@@ -2469,6 +2481,7 @@ mod tests {
             told(&t.rifs_for(b, Telling::New, 236)),
             vec![(id("W1AW"), 2, 110)]
         );
+        t.forget_new();
         assert!(t.rifs_for(b, Telling::New, 236).is_empty(), "told once");
         // A little slower: not worth telling.  Much slower: negative.
         t.heard_rif(a, &rif(vec![rip("W1AW", 1, 110)]));

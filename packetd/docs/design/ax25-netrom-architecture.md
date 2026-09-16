@@ -1830,6 +1830,11 @@ LinBPQ's thresholds, moves every route through the neighbour
 `negative-delay`, `positive-delay` and `rif-interval` timers tell
 each INP3 neighbour what changed, by the thresholds in `rifs_for`;
 a neighbour lost has its routes told negative at once and forgotten.
+What is new is told to every other neighbour before it is forgotten
+(`forget_new`), and a name is news: a destination whose alias arrives
+after its route, or this node's own alias or application set after a
+neighbour was told everything, goes in the next new-node RIF, so a
+name reaches the next hop without waiting for the periodic refresh.
 A RIF off a link, an I-frame starting 0xFF, teaches the table
 (`heard_rif`).  `Routes` reports an INP3 route at `inp3_quality`
 with its hops and round-trip time, and a NET/ROM route with its

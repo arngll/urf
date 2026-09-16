@@ -795,7 +795,7 @@ impl Router {
         }
     }
 
-    /// Tell every INP3 neighbour.
+    /// Tell every INP3 neighbour; what was new is then old news.
     fn tell_all_rifs(&mut self, telling: Telling) {
         let neighbours: Vec<Via<port::Id>> = self
             .table
@@ -805,6 +805,9 @@ impl Router {
             .collect();
         for via in neighbours {
             self.tell_rifs(via, telling);
+        }
+        if telling == Telling::New {
+            self.table.forget_new();
         }
     }
 
