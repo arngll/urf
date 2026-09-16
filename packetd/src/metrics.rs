@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
 use opentelemetry::KeyValue;
-use opentelemetry::metrics::{Counter, Meter};
+use opentelemetry::metrics::{Counter, Gauge, Meter, UpDownCounter};
 
 /// Global metrics handle, initialized once at startup.
 static METRICS: OnceLock<Metrics> = OnceLock::new();
@@ -24,6 +24,9 @@ struct Metrics {
     links_torn_down: Counter<u64>,
     timer_fires: Counter<u64>,
     grpc_errors: Counter<u64>,
+    links_active: UpDownCounter<i64>,
+    modem_connected: Gauge<u64>,
+    port_queue_depth: Gauge<u64>,
 }
 
 /// Initialize the OTel metrics pipeline with an OTLP exporter.
@@ -84,6 +87,18 @@ fn create_instruments(meter: &Meter) -> Metrics {
             .u64_counter("ukza.grpc.errors")
             .with_description("gRPC communication errors")
             .build(),
+        links_active: meter
+            .i64_up_down_counter("ukza.links.active")
+            .with_description("Links up right now, by port")
+            .build(),
+        modem_connected: meter
+            .u64_gauge("ukza.modem.connected")
+            .with_description("1 while the modem's receive stream is up, else 0")
+            .build(),
+        port_queue_depth: meter
+            .u64_gauge("ukza.port.queue_depth")
+            .with_description("Frames waiting for the port thread, by channel")
+            .build(),
     }
 }
 
@@ -126,16 +141,36 @@ pub(crate) fn record_frame_dropped(reason: &'static str) {
 /// Record a new link creation.
 pub(crate) fn record_link_created(port: &str) {
     if let Some(m) = METRICS.get() {
-        count(&m.links_created, &[KeyValue::new("port", port.to_string())]);
+        let attrs = [KeyValue::new("port", port.to_string())];
+        count(&m.links_created, &attrs);
+        m.links_active.add(1, &attrs);
     }
 }
 
 /// Record a link teardown.
 pub(crate) fn record_link_torn_down(port: &str) {
     if let Some(m) = METRICS.get() {
-        count(
-            &m.links_torn_down,
-            &[KeyValue::new("port", port.to_string())],
+        let attrs = [KeyValue::new("port", port.to_string())];
+        count(&m.links_torn_down, &attrs);
+        m.links_active.add(-1, &attrs);
+    }
+}
+
+/// Record whether a modem's receive stream is up: a gauge, so an
+/// operator reads the state rather than differencing reconnects.
+pub(crate) fn record_modem_connected(modem: &str, up: bool) {
+    if let Some(m) = METRICS.get() {
+        m.modem_connected
+            .record(u64::from(up), &[KeyValue::new("modem", modem.to_string())]);
+    }
+}
+
+/// Record how many frames wait for a port's thread on `channel`.
+pub(crate) fn record_port_queue_depth(channel: &str, depth: usize) {
+    if let Some(m) = METRICS.get() {
+        m.port_queue_depth.record(
+            depth as u64,
+            &[KeyValue::new("channel", channel.to_string())],
         );
     }
 }

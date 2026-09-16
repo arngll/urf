@@ -110,12 +110,17 @@ pub(crate) enum CallRefused {
 /// Per-link entry in the switch's routing table.
 #[derive(Clone)]
 pub(crate) struct LinkEntry {
-    /// Send frames to this link's thread.
     pub(crate) tx: Sender<protocol::ax25::Addressed>,
-    /// Give this link's thread someone to serve: a session, or the
-    /// router, for a call to a station the link already reaches.  A
-    /// link serves one of each; a second is told the link is busy.
     attach: Sender<Served>,
+    control: Sender<Control>,
+}
+
+/// What the switch tells a link thread besides frames and attachments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Control {
+    /// Bring the link down: the modem beneath it came back and shares
+    /// none of its state.
+    Disconnect,
 }
 
 /// What a link's thread receives on: frames the switch routes to it,
@@ -123,6 +128,7 @@ pub(crate) struct LinkEntry {
 pub(crate) struct Inbox {
     pub(crate) frames: crossbeam_channel::Receiver<protocol::ax25::Addressed>,
     pub(crate) attach: crossbeam_channel::Receiver<Served>,
+    pub(crate) control: crossbeam_channel::Receiver<Control>,
 }
 
 impl LinkEntry {
@@ -133,13 +139,30 @@ impl LinkEntry {
         let _ = self.attach.try_send(served);
     }
 
+    fn disconnect(&self) {
+        let _ = self.control.try_send(Control::Disconnect);
+    }
+
     /// An entry for a link fed by `tx`, and the receiver its thread
     /// takes attachments on.
     pub(crate) fn new(
         tx: Sender<protocol::ax25::Addressed>,
-    ) -> (Self, crossbeam_channel::Receiver<Served>) {
+    ) -> (
+        Self,
+        crossbeam_channel::Receiver<Served>,
+        crossbeam_channel::Receiver<Control>,
+    ) {
         let (attach, attach_rx) = crossbeam_channel::bounded(4);
-        (Self { tx, attach }, attach_rx)
+        let (control, control_rx) = crossbeam_channel::bounded(1);
+        (
+            Self {
+                tx,
+                attach,
+                control,
+            },
+            attach_rx,
+            control_rx,
+        )
     }
 }
 
@@ -247,6 +270,10 @@ pub(crate) enum Command {
     },
     /// A link has been torn down.
     LinkDown { key: LinkKey },
+    /// A modem's receive stream is back after going away: every link
+    /// on its ports comes down, since the modem shares none of their
+    /// state any more.
+    ModemReconnected { modem: String, ports: Vec<String> },
     /// Shut down the management loop.  The management thread drops its
     /// internal sender so the channel closes once all link threads exit.
     Shutdown,
@@ -268,6 +295,11 @@ impl std::fmt::Debug for Command {
                 .debug_struct("LinkDown")
                 .field("remote", &key.0)
                 .field("local", &key.1)
+                .finish(),
+            Self::ModemReconnected { modem, ports } => f
+                .debug_struct("ModemReconnected")
+                .field("modem", modem)
+                .field("ports", ports)
                 .finish(),
             Self::Shutdown => write!(f, "Shutdown"),
         }
@@ -808,7 +840,7 @@ impl Handle {
         // The way the request came is the way our frames go back.
         let via = frame.digipeaters();
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        let (entry, attach_rx) = LinkEntry::new(link_tx.clone());
+        let (entry, attach_rx, control_rx) = LinkEntry::new(link_tx.clone());
 
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Existing(existing) => {
@@ -841,6 +873,7 @@ impl Handle {
             Inbox {
                 frames: link_rx,
                 attach: attach_rx,
+                control: control_rx,
             },
             self.link_params_for(mac, &key),
             Origin::Inbound {
@@ -917,7 +950,7 @@ impl Handle {
         let mac = &self.ports[&port_id];
         let key = (remote, local.id());
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        let (entry, attach_rx) = LinkEntry::new(link_tx);
+        let (entry, attach_rx, control_rx) = LinkEntry::new(link_tx);
         let (attachment, session) = session::attach();
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Inserted => {}
@@ -935,6 +968,7 @@ impl Handle {
             Inbox {
                 frames: link_rx,
                 attach: attach_rx,
+                control: control_rx,
             },
             self.link_params_for(mac, &key),
             Origin::Outbound { via: via.clone() },
@@ -958,7 +992,7 @@ impl Handle {
         let mac = &self.ports[&port_id];
         let key = (remote, local.id());
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        let (entry, attach_rx) = LinkEntry::new(link_tx);
+        let (entry, attach_rx, control_rx) = LinkEntry::new(link_tx);
         let (attachment, session) = session::attach();
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Inserted => {}
@@ -974,6 +1008,7 @@ impl Handle {
             Inbox {
                 frames: link_rx,
                 attach: attach_rx,
+                control: control_rx,
             },
             self.link_params_for(mac, &key),
             Origin::Outbound { via: via.clone() },
@@ -995,7 +1030,7 @@ impl Handle {
         let mac = &self.ports[&port_id];
         let key = (remote, local.id());
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        let (entry, attach_rx) = LinkEntry::new(link_tx);
+        let (entry, attach_rx, control_rx) = LinkEntry::new(link_tx);
         let (attachment, session) = session::attach();
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Inserted => {}
@@ -1011,6 +1046,7 @@ impl Handle {
             Inbox {
                 frames: link_rx,
                 attach: attach_rx,
+                control: control_rx,
             },
             self.link_params_for(mac, &key),
             Origin::Outbound { via: via.clone() },
@@ -1066,6 +1102,15 @@ impl Handle {
         let _ = self.mgmt.try_send(Command::LinkDown { key });
     }
 
+    /// Say that `modem`'s receive stream is back after going away, so
+    /// the links on `ports` (its ports, by name) come down.
+    pub(crate) fn modem_reconnected(&self, modem: &str, ports: &[String]) {
+        let _ = self.mgmt.try_send(Command::ModemReconnected {
+            modem: modem.to_owned(),
+            ports: ports.to_vec(),
+        });
+    }
+
     /// Request graceful shutdown of the management loop.
     ///
     /// Blocks until the command is accepted (shutdown is critical).
@@ -1117,6 +1162,14 @@ struct MgmtHandle {
 }
 
 impl MgmtHandle {
+    /// Tell the link at `key` to come down; nothing if it is gone.
+    fn disconnect_link(&self, key: &LinkKey) {
+        let table = self.links.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = table.get(key) {
+            entry.disconnect();
+        }
+    }
+
     /// Remove a link entry from the routing table.
     fn remove_link(&self, key: &LinkKey) {
         let mut table = self.links.write().unwrap_or_else(|e| e.into_inner());
@@ -1255,6 +1308,20 @@ pub(crate) fn run_management(rx: crossbeam_channel::Receiver<Command>, handle: H
                         "link thread joined"
                     );
                     crate::metrics::record_link_torn_down(&port_name);
+                }
+            }
+            Command::ModemReconnected { modem, ports } => {
+                let affected: Vec<LinkKey> = threads
+                    .iter()
+                    .filter(|(_, (port_name, _))| ports.contains(port_name))
+                    .map(|(key, _)| *key)
+                    .collect();
+                tracing::info!(
+                    modem = %modem, links = affected.len(),
+                    "modem came back; disconnecting its links"
+                );
+                for key in affected {
+                    mgmt.disconnect_link(&key);
                 }
             }
             Command::Shutdown => {
@@ -1512,6 +1579,7 @@ mod tests {
             Inbox {
                 frames: link_rx,
                 attach: crossbeam_channel::never(),
+                control: crossbeam_channel::never(),
             },
             test_link_params(),
             Origin::Inbound {
@@ -1569,6 +1637,7 @@ mod tests {
             Inbox {
                 frames: link_rx,
                 attach: crossbeam_channel::never(),
+                control: crossbeam_channel::never(),
             },
             test_link_params(),
             Origin::Inbound {
@@ -1809,6 +1878,7 @@ mod tests {
             Inbox {
                 frames: link_rx,
                 attach: crossbeam_channel::never(),
+                control: crossbeam_channel::never(),
             },
             test_link_params(),
             Origin::Inbound {

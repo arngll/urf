@@ -1723,6 +1723,38 @@ adapter and the session server (`sessions`) are the two async
 subsystems, both on that runtime, and both reach the threads over
 crossbeam channels.
 
+##### Modem state: reconnect, health and gauges
+
+The adapter is the only thing that sees a modem's receive stream
+die and come back, so it owns that fact: `ModemHandle::connected`
+holds a `watch::Receiver<bool>` per modem, `false` from the moment a
+stream breaks until the next `ReceiveFrames` opens, and the gauge
+`ukza.modem.connected` records the same transitions.  Two things
+follow from it (ukza-rvm, ukza-y09, ukza-y8o):
+
+* **Health.**  `grpc.health.v1` is served on the session interface
+  beside `usession.Sessions`; the overall service and the named one
+  say SERVING only while every modem's stream is up.  A probe
+  (`grpc_health_probe`, or a systemd/monit check built on it) reads
+  the daemon's state without differencing counters.
+* **A modem that comes back takes its links down.**  A link that was
+  up across a modem restart has state the modem no longer shares (a
+  carrier it never saw, frames it never passed), and its T1 retries
+  were burning against a dead stream.  `main::watch_modems` turns a
+  down-then-up transition (`modem_adapter::came_back`) into
+  `switch::Handle::modem_reconnected`, and the management loop sends
+  `Control::Disconnect` down each affected link's control channel
+  (the third receiver in `Inbox`, beside frames and attachments); the
+  link thread raises `DisconnectRequest`, so the peers establish
+  afresh.  Nothing happens on the way down: the outage may be short,
+  and a link's own N2 exhaustion is the honest end for one whose peer
+  is really gone.
+
+Gauges beside the counters: `ukza.links.active` (an up-down counter,
+by port) moves with `record_link_created`/`record_link_torn_down`,
+and `ukza.port.queue_depth` (by channel) is recorded as the demux
+hands a frame to a port's thread.
+
 #### `port`
 
 Per-port OS thread.  A thin I/O wrapper with no protocol knowledge.

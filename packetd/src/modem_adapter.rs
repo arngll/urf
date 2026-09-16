@@ -84,8 +84,20 @@ pub(crate) struct TransmitRequest {
 /// is dropped, which cancels all spawned tasks, and the crossbeam
 /// senders are dropped, causing receivers to see `Disconnected`.
 pub(crate) struct ModemHandle {
-    /// Per-port communication handles, keyed by port name.
     pub(crate) ports: HashMap<String, PortHandle>,
+    /// Each modem's receive stream: up or not, as it changes.
+    pub(crate) connected: HashMap<String, tokio::sync::watch::Receiver<bool>>,
+}
+
+/// Whether a modem whose stream was `up` before and is `up` now has
+/// come back after going away: the transition the switch acts on.
+/// `seen_down` is the caller's memory of a stream that went down.
+pub(crate) fn came_back(seen_down: &mut bool, up: bool) -> bool {
+    if !up {
+        *seen_down = true;
+        return false;
+    }
+    std::mem::replace(seen_down, false)
 }
 
 /// Port specification for the modem adapter.
@@ -148,10 +160,12 @@ pub(crate) fn demux_frame(senders: &HashMap<String, Sender<modem::Frame>>, frame
     }
     match senders.get(&frame.channel) {
         Some(tx) => {
+            let channel = frame.channel.clone();
             if let Err(e) = tx.try_send(frame) {
                 crate::metrics::record_frame_dropped("backpressure");
                 warn!(error = %e, "demux: port channel full or disconnected, dropping frame");
             }
+            crate::metrics::record_port_queue_depth(&channel, tx.len());
         }
         None => {
             crate::metrics::record_frame_dropped("unknown_channel");
@@ -174,18 +188,22 @@ pub(crate) fn start(
     modems: &[ModemSpec],
 ) -> anyhow::Result<ModemHandle> {
     let mut port_handles = HashMap::new();
+    let mut connected = HashMap::new();
     for modem in modems {
         info!(modem = %modem.name, address = %modem.address, "connecting to modem");
-        port_handles.extend(connect(runtime, modem).map_err(|e| {
+        let (ports, up) = connect(runtime, modem).map_err(|e| {
             anyhow::anyhow!(
                 "connecting to modem \"{}\" at {}: {e}",
                 modem.name,
                 modem.address
             )
-        })?);
+        })?;
+        port_handles.extend(ports);
+        connected.insert(modem.name.clone(), up);
     }
     Ok(ModemHandle {
         ports: port_handles,
+        connected,
     })
 }
 
@@ -222,7 +240,10 @@ async fn dial(
 fn connect(
     runtime: &tokio::runtime::Handle,
     modem: &ModemSpec,
-) -> anyhow::Result<HashMap<String, PortHandle>> {
+) -> anyhow::Result<(
+    HashMap<String, PortHandle>,
+    tokio::sync::watch::Receiver<bool>,
+)> {
     // Connect the gRPC client on the runtime.
     // Tighten max_decoding_message_size from tonic's 4 MiB default
     // to match MAX_RAW_FRAME_SIZE — defense in depth against a
@@ -270,11 +291,12 @@ fn connect(
 
     // Spawn the receive (demux) task.
     let name = modem.name.clone();
+    let (up_tx, up_rx) = tokio::sync::watch::channel(false);
     runtime.spawn(async move {
-        receive_loop(&name, client, demux_senders).await;
+        receive_loop(&name, client, demux_senders, up_tx).await;
     });
 
-    Ok(port_handles)
+    Ok((port_handles, up_rx))
 }
 
 // ---------------------------------------------------------------------------
@@ -289,6 +311,7 @@ async fn receive_loop(
     modem: &str,
     mut client: modem::modem_client::ModemClient<tonic::transport::Channel>,
     senders: HashMap<String, Sender<modem::Frame>>,
+    up: tokio::sync::watch::Sender<bool>,
 ) {
     let mut backoff = Backoff::new(Duration::from_millis(100), Duration::from_secs(30));
 
@@ -296,6 +319,8 @@ async fn receive_loop(
         match client.receive_frames(modem::ReceiveRequest {}).await {
             Ok(resp) => {
                 info!(modem, "receive stream connected");
+                let _ = up.send(true);
+                crate::metrics::record_modem_connected(modem, true);
                 backoff.reset();
                 let mut stream = resp.into_inner();
 
@@ -320,6 +345,8 @@ async fn receive_loop(
             }
         }
 
+        let _ = up.send(false);
+        crate::metrics::record_modem_connected(modem, false);
         let delay = backoff.next();
         warn!(
             modem,
@@ -481,6 +508,19 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn a_modem_came_back_only_after_it_was_seen_down() {
+        let mut seen_down = false;
+        assert!(!came_back(&mut seen_down, true));
+        assert!(!came_back(&mut seen_down, true));
+        assert!(!came_back(&mut seen_down, false));
+        assert!(seen_down);
+        assert!(!came_back(&mut seen_down, false));
+        assert!(came_back(&mut seen_down, true));
+        assert!(!seen_down);
+        assert!(!came_back(&mut seen_down, true));
+    }
 
     #[test]
     fn demux_dispatches_to_correct_port() {

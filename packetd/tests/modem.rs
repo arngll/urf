@@ -94,7 +94,6 @@ async fn health_becomes(sessions: &str, wanted: ServingStatus, within: Duration)
 }
 
 #[test]
-#[ignore]
 fn health_says_serving_only_while_the_modem_is_there() {
     let [ether_port, a_port] = free_ports::<2>();
     let dir = log_dir();
@@ -141,7 +140,6 @@ fn health_says_serving_only_while_the_modem_is_there() {
 }
 
 #[test]
-#[ignore]
 fn a_link_comes_down_when_its_modem_comes_back() {
     let [ether_port, a_port, b_port] = free_ports::<3>();
     let dir = log_dir();

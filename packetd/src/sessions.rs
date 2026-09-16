@@ -1646,9 +1646,12 @@ pub(crate) fn serve(
     switch: switch::Handle,
     router: Option<router::Handle>,
     rose: Option<rose::Handle>,
+    health: tonic_health::pb::health_server::HealthServer<
+        impl tonic_health::pb::health_server::Health,
+    >,
 ) -> std::io::Result<()> {
     let service = Service::new(switch, router, rose);
-    let server = server(service.clone());
+    let server = server(service.clone()).add_service(health);
     let at = listen.to_string();
     match listen {
         crate::listen::Listen::Tcp(addr) => {

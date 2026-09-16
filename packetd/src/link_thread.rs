@@ -103,6 +103,7 @@ pub(crate) struct LinkThread {
     /// Where a session, or the router, arrives for a link that already
     /// exists: a call to a station this link reaches.
     attach_rx: crossbeam_channel::Receiver<switch::Served>,
+    control_rx: crossbeam_channel::Receiver<switch::Control>,
     /// Text put together from segments or decompressed while the
     /// session had no room for it.  The drain stops here until it
     /// does.
@@ -166,6 +167,7 @@ impl LinkThread {
             windows,
             ctx,
             frame_rx: inbox.frames,
+            control_rx: inbox.control,
             attach_rx: inbox.attach,
             taps: switch.taps(),
             switch,
@@ -366,7 +368,17 @@ impl LinkThread {
                 _ => crossbeam_channel::never(),
             };
             let attach_rx = self.attach_rx.clone();
+            let control_rx = self.control_rx.clone();
             crossbeam_channel::select! {
+                recv(control_rx) -> result => {
+                    if let Ok(switch::Control::Disconnect) = result {
+                        info!(
+                            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                            "modem came back; disconnecting its links"
+                        );
+                        self.handle_event(Event::DisconnectRequest);
+                    }
+                }
                 recv(attach_rx) -> result => {
                     if let Ok(served) = result {
                         self.serve(served);
@@ -1571,6 +1583,7 @@ mod tests {
             switch::Inbox {
                 frames: frame_rx,
                 attach: crossbeam_channel::never(),
+                control: crossbeam_channel::never(),
             },
             params,
             switch,
@@ -1616,6 +1629,7 @@ mod tests {
             switch::Inbox {
                 frames: frame_rx,
                 attach: crossbeam_channel::never(),
+                control: crossbeam_channel::never(),
             },
             test_link_params(),
             switch,
@@ -3311,6 +3325,7 @@ mod tests {
             switch::Inbox {
                 frames: frame_rx,
                 attach: crossbeam_channel::never(),
+                control: crossbeam_channel::never(),
             },
             LinkParams {
                 version: Version::V20,

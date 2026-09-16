@@ -61,6 +61,55 @@ pub(crate) fn now_unix_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// Follow every modem's receive stream: the daemon serves only while
+/// all of them are up, and a modem that comes back takes the links on
+/// its ports down with it, since it shares none of their state.
+fn watch_modems(
+    runtime: &tokio::runtime::Handle,
+    modem: &modem_adapter::ModemHandle,
+    specs: &[modem_adapter::ModemSpec],
+    switch: &switch::Handle,
+    health: tonic_health::server::HealthReporter,
+) {
+    let every: Vec<tokio::sync::watch::Receiver<bool>> =
+        modem.connected.values().cloned().collect();
+    for spec in specs {
+        let Some(mut up) = modem.connected.get(&spec.name).cloned() else {
+            continue;
+        };
+        let ports: Vec<String> = spec.ports.iter().map(|p| p.name.clone()).collect();
+        let name = spec.name.clone();
+        let switch = switch.clone();
+        let every = every.clone();
+        let mut health = health.clone();
+        runtime.spawn(async move {
+            let mut seen_down = false;
+            loop {
+                let all_up = every.iter().all(|rx| *rx.borrow());
+                let status = if all_up {
+                    tonic_health::ServingStatus::Serving
+                } else {
+                    tonic_health::ServingStatus::NotServing
+                };
+                health.set_service_status("", status).await;
+                health
+                    .set_service_status(
+                        <usession::sessions_server::SessionsServer<sessions::Service> as tonic::server::NamedService>::NAME,
+                        status,
+                    )
+                    .await;
+                if up.changed().await.is_err() {
+                    return;
+                }
+                let is_up = *up.borrow();
+                if modem_adapter::came_back(&mut seen_down, is_up) {
+                    switch.modem_reconnected(&name, &ports);
+                }
+            }
+        });
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -89,7 +138,8 @@ fn main() -> anyhow::Result<()> {
     signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&shutdown))?;
     signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&shutdown))?;
 
-    let mut modem = modem_adapter::start(runtime.handle(), &modem_adapter::specs(&config))?;
+    let modem_specs = modem_adapter::specs(&config);
+    let mut modem = modem_adapter::start(runtime.handle(), &modem_specs)?;
 
     let node_id = protocol::station::Id::from(config.node.callsign);
 
@@ -168,14 +218,17 @@ fn main() -> anyhow::Result<()> {
     // Serve the session interface.  Started before the ports, so a
     // daemon that is already waiting can register its listeners before
     // the first frame arrives.
+    let (health, health_service) = tonic_health::server::health_reporter();
     sessions::serve(
         runtime.handle(),
         &config.sessions,
         switch.clone(),
         router.as_ref().map(|(handle, _)| handle.clone()),
         rose.as_ref().map(|(handle, _)| handle.clone()),
+        health_service,
     )
     .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", config.sessions))?;
+    watch_modems(runtime.handle(), &modem, &modem_specs, &switch, health);
 
     // Spawn the switch management thread.
     let mgmt_switch = switch.clone();
