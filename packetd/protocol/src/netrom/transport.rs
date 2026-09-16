@@ -1556,6 +1556,30 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_that_arrives_twice_is_delivered_once_wherever_its_copies_land() {
+        let mut c = connected(params());
+        let (h, d) = info(1, 0, b"1");
+        assert_eq!(data(&c.on_frame(t0(), &h, d)), Vec::<&[u8]>::new());
+        // The copy ahead again: kept once, still missing 0.
+        let (h, d) = info(1, 0, b"1");
+        let effects = c.on_frame(t0(), &h, d);
+        assert_eq!(data(&effects), Vec::<&[u8]>::new());
+        assert!(effects.transmit[0].header.nak());
+        let (h, d) = info(0, 0, b"0");
+        assert_eq!(data(&c.on_frame(t0(), &h, d)), vec![&b"0"[..], b"1"]);
+        // Both again, behind now: acknowledged, delivered no more.
+        for (seq, d) in [(0u8, b"0"), (1, b"1")] {
+            let (h, d) = info(seq, 0, d);
+            let effects = c.on_frame(t0(), &h, d);
+            assert_eq!(data(&effects), Vec::<&[u8]>::new());
+            assert_eq!(effects.transmit[0].header.rx_seq(), 2);
+            assert!(!effects.transmit[0].header.nak());
+        }
+        assert_eq!(c.vr, 2);
+        assert_eq!(c.reseq.len(), 0);
+    }
+
+    #[test]
     fn a_frame_behind_is_answered_with_an_ack_and_one_beyond_the_window_is_dropped() {
         let mut c = connected(windowed(2));
         let (h, d) = info(0, 0, b"0");
@@ -2138,6 +2162,7 @@ mod tests {
             Send(u8),
             PeerAck { ahead: u8, nak: bool, choke: bool },
             PeerData { ahead: u8, nr_ahead: u8 },
+            PeerAgain,
             T1,
             T2,
             Room(bool),
@@ -2149,6 +2174,7 @@ mod tests {
                 3 => (0u8..=5, any::<bool>(), any::<bool>())
                     .prop_map(|(ahead, nak, choke)| Step::PeerAck { ahead, nak, choke }),
                 3 => (0u8..=6, 0u8..=5).prop_map(|(ahead, nr_ahead)| Step::PeerData { ahead, nr_ahead }),
+                2 => Just(Step::PeerAgain),
                 1 => Just(Step::T1),
                 1 => Just(Step::T2),
                 1 => any::<bool>().prop_map(Step::Room),
@@ -2192,6 +2218,17 @@ mod tests {
                                 peer_vs = peer_vs.wrapping_add(1);
                             }
                             e
+                        }
+                        Step::PeerAgain => {
+                            // The last in-order frame once more, as a
+                            // retransmission after a lost acknowledgment
+                            // or a channel that delivers twice would.
+                            if peer_vs == 0 {
+                                Effects::default()
+                            } else {
+                                let h = hdr(LOCAL, peer_vs.wrapping_sub(1), c.va, Opcode::Information);
+                                c.on_frame(now, &h, Bytes::from_static(b"y"))
+                            }
                         }
                         Step::T1 => {
                             if c.t1_running { c.t1_expired(now) } else { Effects::default() }

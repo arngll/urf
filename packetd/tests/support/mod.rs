@@ -661,3 +661,21 @@ impl Node {
         std::mem::take(&mut self.seen)
     }
 }
+
+/// Wait for the caller's first text, so the circuit is up both ways,
+/// then say every line back to back and hang up.  What the caller
+/// hears must be these lines, once each and in this order, whatever
+/// the channel did to the frames.
+pub async fn say_lines_and_hang_up(listening: Listening, lines: Vec<String>) {
+    let mut taken = listening.accept().await;
+    while let Some(Ok(msg)) = taken.circuit.next().await {
+        if matches!(msg.message, Some(usession::from_engine::Message::Data(_))) {
+            break;
+        }
+    }
+    for line in &lines {
+        taken.say(line).await;
+    }
+    drop(taken.to_engine);
+    while let Some(Ok(_)) = taken.circuit.next().await {}
+}
