@@ -70,6 +70,7 @@ impl ChatMode {
                     match line {
                         Ok(line) => {
                             state.touch();
+                            let line = String::from_utf8_lossy(&line);
                             let trimmed = line.trim();
 
                             // Exit commands are handled locally.
@@ -177,8 +178,8 @@ mod tests {
     }
 
     impl Io for ChannelIo {
-        async fn read_line(&mut self) -> Result<String, Error> {
-            self.input_rx.recv().await.ok_or(Error::Disconnected)
+        async fn read_line(&mut self) -> Result<bytes::Bytes, Error> {
+            self.input_rx.recv().await.map(bytes::Bytes::from).ok_or(Error::Disconnected)
         }
 
         fn send(&mut self, text: &str) -> impl Future<Output = Result<(), Error>> + Send {

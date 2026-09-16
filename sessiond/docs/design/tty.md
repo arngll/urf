@@ -167,6 +167,10 @@ boundaries — it does not validate character encoding.  Packet radio
 can contain arbitrary byte sequences; assuming UTF-8 at the TTY layer
 would be wrong.  Session parsers should be written in terms of
 `&[u8]`, not `&str`.
+`session::Io::read_line` is bytes for the same reason; a mode that
+is text, the node's and the BBS's command lines, decodes what it
+reads and says so, and the gateway and a spawned program pass the
+bytes through.
 
 ```rust
 pub enum Read {

@@ -54,7 +54,9 @@ use crate::types::station;
 /// input must be preserved when the future is dropped (e.g. from a
 /// `tokio::select!` arm).
 pub trait Io: Send {
-    /// Read the next complete line of user input.
+    /// Read the next complete line of user input, as the bytes the
+    /// transport delivered: a session decides for itself what text
+    /// they are.
     ///
     /// Blocks until a full line (terminated by CR/LF) is available.
     /// Returns the line contents without the terminator.
@@ -64,7 +66,7 @@ pub trait Io: Send {
     /// This method must be cancel-safe. If the future is dropped
     /// before completion, any partially buffered input must be
     /// preserved for the next call.
-    fn read_line(&mut self) -> impl Future<Output = Result<String, Error>> + Send;
+    fn read_line(&mut self) -> impl Future<Output = Result<bytes::Bytes, Error>> + Send;
 
     /// Send a text string to the user.
     ///
@@ -466,13 +468,12 @@ pub(crate) mod mock_io {
     }
 
     impl Io for MockIo {
-        fn read_line(&mut self) -> impl Future<Output = Result<String, Error>> + Send {
+        fn read_line(&mut self) -> impl Future<Output = Result<bytes::Bytes, Error>> + Send {
             // Drain unread_buf as a line if present, otherwise pop input.
             let result = if !self.unread_buf.is_empty() {
-                let bytes = std::mem::take(&mut self.unread_buf);
-                Ok(String::from_utf8_lossy(&bytes).into_owned())
+                Ok(bytes::Bytes::from(std::mem::take(&mut self.unread_buf)))
             } else {
-                self.input.pop_front().ok_or(Error::Disconnected)
+                self.input.pop_front().map(bytes::Bytes::from).ok_or(Error::Disconnected)
             };
             async move { result }
         }

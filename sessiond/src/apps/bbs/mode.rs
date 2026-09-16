@@ -86,7 +86,7 @@ impl BbsMode {
     async fn read_line<I: Io>(io: &mut I, state: &mut State) -> Result<String, Option<Next>> {
         let deadline = state.remaining_idle_time();
         match tokio::time::timeout(deadline, io.read_line()).await {
-            Ok(Ok(line)) => Ok(line),
+            Ok(Ok(line)) => Ok(String::from_utf8_lossy(&line).into_owned()),
             Ok(Err(_)) => Err(None), // IO error → disconnect
             Err(_elapsed) => {
                 let _ = io.send("Timeout\n").await;

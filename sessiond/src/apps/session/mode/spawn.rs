@@ -88,9 +88,10 @@ impl<I: Io> Mode<I> for SpawnMode {
                     line = io.read_line(), if child_stdin.is_some() => {
                         match line {
                             Ok(line) => {
-                                let data = format!("{line}\n");
+                                let mut data = line.to_vec();
+                                data.push(b'\n');
                                 let stdin = child_stdin.as_mut().unwrap();
-                                if stdin.write_all(data.as_bytes()).await.is_err() {
+                                if stdin.write_all(&data).await.is_err() {
                                     child_stdin = None;
                                 }
                             }

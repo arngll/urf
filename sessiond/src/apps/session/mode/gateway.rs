@@ -92,7 +92,8 @@ impl GatewayMode {
                     match line {
                         Ok(line) => {
                             state.touch();
-                            let trimmed = line.trim();
+                            let text = String::from_utf8_lossy(&line);
+                            let trimmed = text.trim();
                             if trimmed.eq_ignore_ascii_case("/B")
                                 || trimmed.eq_ignore_ascii_case("/BYE")
                             {
@@ -100,7 +101,7 @@ impl GatewayMode {
                                 return Err(Some(Next::Node));
                             }
                             // Forward user input as data with trailing CR.
-                            let mut data = line.into_bytes();
+                            let mut data = line.to_vec();
                             data.push(b'\r');
                             if self.send_cmd(GatewayCmd::Data(data)).await.is_err() {
                                 let _ = io.send("Station gone\n").await;
@@ -168,7 +169,8 @@ impl GatewayMode {
                     match line {
                         Ok(line) => {
                             state.touch();
-                            let trimmed = line.trim();
+                            let text = String::from_utf8_lossy(&line);
+                            let trimmed = text.trim();
                             if trimmed.eq_ignore_ascii_case("/B")
                                 || trimmed.eq_ignore_ascii_case("/BYE")
                             {
@@ -176,7 +178,7 @@ impl GatewayMode {
                                 log::debug!("gateway relay: user /B → Node");
                                 return Some(Next::Node);
                             }
-                            let mut data = line.into_bytes();
+                            let mut data = line.to_vec();
                             data.push(b'\r');
                             if self.send_cmd(GatewayCmd::Data(data)).await.is_err() {
                                 let _ = io.send("Station gone\n").await;
@@ -315,8 +317,8 @@ mod tests {
     }
 
     impl Io for ChannelIo {
-        async fn read_line(&mut self) -> Result<String, Error> {
-            self.input_rx.recv().await.ok_or(Error::Disconnected)
+        async fn read_line(&mut self) -> Result<bytes::Bytes, Error> {
+            self.input_rx.recv().await.map(bytes::Bytes::from).ok_or(Error::Disconnected)
         }
 
         fn send(&mut self, text: &str) -> impl Future<Output = Result<(), Error>> + Send {

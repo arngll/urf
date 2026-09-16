@@ -151,7 +151,7 @@ impl NodeMode {
     async fn read_line<I: Io>(io: &mut I, state: &State) -> Result<String, Error> {
         let deadline = state.remaining_idle_time();
         match tokio::time::timeout(deadline, io.read_line()).await {
-            Ok(result) => result,
+            Ok(result) => result.map(|line| String::from_utf8_lossy(&line).into_owned()),
             Err(_elapsed) => {
                 let _ = io.send("Timeout\n").await;
                 Err(Error::IdleTimeout)

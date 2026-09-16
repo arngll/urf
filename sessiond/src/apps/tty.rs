@@ -827,7 +827,7 @@ impl TtyIo {
 }
 
 impl session::Io for TtyIo {
-    async fn read_line(&mut self) -> Result<String, session::Error> {
+    async fn read_line(&mut self) -> Result<Bytes, session::Error> {
         self.raw = false;
         self.sync_mode().await?;
 
@@ -841,8 +841,8 @@ impl session::Io for TtyIo {
 
         let result = self.reader.read(MAX_LINE).await.map_err(map_read_err)?;
         match result {
-            Read::Line(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
-            Read::Raw(_) => unreachable!("TTY returned Raw in cooked mode"),
+            Read::Line(bytes) => Ok(bytes),
+            Read::Raw(_) => Err(session::Error::Io("the TTY answered raw in cooked mode".into())),
         }
     }
 
@@ -875,7 +875,7 @@ impl session::Io for TtyIo {
                 buf[..bytes.len()].copy_from_slice(&bytes);
                 Ok(bytes.len())
             }
-            Read::Line(_) => unreachable!("TTY returned Line in raw mode"),
+            Read::Line(_) => Err(session::Error::Io("the TTY answered a line in raw mode".into())),
         }
     }
 
@@ -1602,7 +1602,7 @@ mod tests {
 
         feed_tx.send(Bytes::from_static(b"hello\r")).await.unwrap();
         let line = session::Io::read_line(&mut io).await.unwrap();
-        assert_eq!(line, "hello");
+        assert_eq!(&line[..], b"hello");
     }
 
     #[tokio::test]
