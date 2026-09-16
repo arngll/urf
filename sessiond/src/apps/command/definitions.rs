@@ -436,12 +436,11 @@ impl Command {
         let mut out = self.short();
         for p in &self.params {
             out.push(' ');
-            if p.max > 1 {
-                out.push_str(&format!("{}...", p.name));
-            } else if p.min == 0 || p.default.is_some() {
-                out.push_str(&format!("[{}]", p.name));
+            let name = if p.max > 1 { format!("{}...", p.name) } else { p.name.clone() };
+            if p.min == 0 || p.default.is_some() {
+                out.push_str(&format!("[{name}]"));
             } else {
-                out.push_str(&p.name);
+                out.push_str(&name);
             }
         }
         for q in &self.quals {

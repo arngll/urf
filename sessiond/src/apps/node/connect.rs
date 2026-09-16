@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 The ubpq-rs authors
+
+//! Where CONNECT goes, from the text after it: a callsign is a
+//! NET/ROM circuit the engine routes; a port and a callsign, with
+//! digipeaters after VIA, is an AX.25 link; ten digits, with a
+//! callsign after them or not, is a ROSE circuit.
+
+use crate::apps::command::definitions::Diagnostic;
+use crate::types::{port, rose, station};
+
+/// The one line of usage CONNECT answers a line it cannot read with.
+pub const USAGE: &str = "C[ONNECT] callsign | port callsign [VIA digi,...] | x121 [callsign]";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Netrom { dst: station::Id },
+    Ax25 { port: port::Num, dst: station::Id, via: Vec<station::Id> },
+    Rose { dst: rose::Address, called: Option<station::Id> },
+}
+
+fn usage() -> Diagnostic {
+    Diagnostic::Usage(USAGE.to_owned())
+}
+
+fn malformed(what: String) -> Diagnostic {
+    Diagnostic::Malformed { verb: "CONNECT".to_owned(), what }
+}
+
+fn callsign(raw: &str) -> Result<station::Id, Diagnostic> {
+    if raw.eq_ignore_ascii_case("via") {
+        return Err(usage());
+    }
+    station::Id::parse(raw).map_err(|e| malformed(format!("bad callsign '{raw}': {e}")))
+}
+
+impl Target {
+    /// The text after CONNECT, as typed.
+    pub fn parse(text: &str) -> Result<Self, Diagnostic> {
+        let mut words = text.split_whitespace();
+        let first = words.next().ok_or_else(usage)?;
+        if first.bytes().all(|b| b.is_ascii_digit()) {
+            if let Ok(dst) = rose::Address::parse(first) {
+                let called = words.next().map(callsign).transpose()?;
+                if words.next().is_some() {
+                    return Err(usage());
+                }
+                return Ok(Self::Rose { dst, called });
+            }
+            let port =
+                if first.len() < rose::DIGITS { first.parse::<port::Num>().ok() } else { None };
+            let port = port.ok_or_else(|| {
+                malformed(format!(
+                    "{first} is not a port (1-65535) or an X.121 address (10 digits)"
+                ))
+            })?;
+            let dst = callsign(words.next().ok_or_else(usage)?)?;
+            let via = match words.next() {
+                None => Vec::new(),
+                Some(word) if word.eq_ignore_ascii_case("via") => words
+                    .flat_map(|w| w.split(','))
+                    .filter(|w| !w.is_empty())
+                    .map(callsign)
+                    .collect::<Result<_, _>>()?,
+                Some(_) => return Err(usage()),
+            };
+            if via.is_empty() && text.to_ascii_uppercase().contains("VIA") {
+                return Err(usage());
+            }
+            return Ok(Self::Ax25 { port, dst, via });
+        }
+        let dst = callsign(first)?;
+        match words.next() {
+            None => Ok(Self::Netrom { dst }),
+            Some(word) if word.eq_ignore_ascii_case("via") => Err(malformed(
+                "digipeaters need a port: CONNECT port callsign VIA digi,...".to_owned(),
+            )),
+            Some(_) => Err(usage()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(s: &str) -> station::Id {
+        station::Id::parse(s).unwrap()
+    }
+
+    #[test]
+    fn a_callsign_is_a_netrom_circuit() {
+        assert_eq!(Target::parse("VK2DOT").unwrap(), Target::Netrom { dst: id("VK2DOT") });
+        assert_eq!(Target::parse("vk2dot-2").unwrap(), Target::Netrom { dst: id("VK2DOT-2") });
+        assert_eq!(
+            Target::parse("VK2DOT VIA N1ABC").unwrap_err().to_string(),
+            "*** CONNECT: digipeaters need a port: CONNECT port callsign VIA digi,..."
+        );
+        assert_eq!(
+            Target::parse("VK2DOT extra").unwrap_err().to_string(),
+            format!("*** Usage: {USAGE}")
+        );
+        assert_eq!(
+            Target::parse("V!").unwrap_err().to_string(),
+            format!("*** CONNECT: bad callsign 'V!': {}", station::Id::parse("V!").unwrap_err())
+        );
+    }
+
+    #[test]
+    fn a_port_and_a_callsign_are_an_ax25_link_with_its_digipeaters() {
+        assert_eq!(
+            Target::parse("1 VK2DOT").unwrap(),
+            Target::Ax25 { port: port::Num::new(1).unwrap(), dst: id("VK2DOT"), via: vec![] }
+        );
+        assert_eq!(
+            Target::parse("2 VK2DOT via N1ABC,N2ABC N3ABC").unwrap(),
+            Target::Ax25 {
+                port: port::Num::new(2).unwrap(),
+                dst: id("VK2DOT"),
+                via: vec![id("N1ABC"), id("N2ABC"), id("N3ABC")]
+            }
+        );
+        assert_eq!(Target::parse("1").unwrap_err().to_string(), format!("*** Usage: {USAGE}"));
+        assert_eq!(
+            Target::parse("1 VK2DOT VIA").unwrap_err().to_string(),
+            format!("*** Usage: {USAGE}")
+        );
+        assert_eq!(
+            Target::parse("1 VK2DOT N1ABC").unwrap_err().to_string(),
+            format!("*** Usage: {USAGE}")
+        );
+        assert_eq!(
+            Target::parse("70000 N0CALL").unwrap_err().to_string(),
+            "*** CONNECT: 70000 is not a port (1-65535) or an X.121 address (10 digits)"
+        );
+        assert_eq!(
+            Target::parse("20436510011").unwrap_err().to_string(),
+            "*** CONNECT: 20436510011 is not a port (1-65535) or an X.121 address (10 digits)"
+        );
+    }
+
+    #[test]
+    fn ten_digits_are_a_rose_circuit_with_a_callsign_or_not() {
+        assert_eq!(
+            Target::parse("2043651001").unwrap(),
+            Target::Rose { dst: rose::Address::parse("2043651001").unwrap(), called: None }
+        );
+        assert_eq!(
+            Target::parse("0000000001 N0CALL").unwrap(),
+            Target::Rose {
+                dst: rose::Address::parse("0000000001").unwrap(),
+                called: Some(id("N0CALL"))
+            }
+        );
+        assert_eq!(
+            Target::parse("2043651001 VIA N1CALL").unwrap_err().to_string(),
+            format!("*** Usage: {USAGE}")
+        );
+        assert_eq!(
+            Target::parse("0000000001 N0CALL N1CALL").unwrap_err().to_string(),
+            format!("*** Usage: {USAGE}")
+        );
+        assert_eq!(Target::parse("").unwrap_err().to_string(), format!("*** Usage: {USAGE}"));
+    }
+}

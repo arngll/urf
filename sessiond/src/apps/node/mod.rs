@@ -12,6 +12,7 @@
 
 pub(crate) mod base_parser;
 pub mod command;
+pub mod connect;
 pub mod definitions_parser;
 pub(crate) mod engine_parser;
 pub(crate) mod lex;
