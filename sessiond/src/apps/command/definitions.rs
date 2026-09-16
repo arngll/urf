@@ -15,7 +15,7 @@ use std::fmt;
 
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
-use super::read::Defined;
+use super::read::{Defined, Named};
 use crate::apps::node::command::HelpEntry;
 use crate::types::station;
 
@@ -106,10 +106,19 @@ pub struct Command {
     pub exclusive: Vec<Vec<String>>,
 }
 
-/// The commands of one definitions file.
+/// The commands of one definitions file, and its abbreviations.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Definitions {
     commands: Vec<Command>,
+    abbrevs: Vec<Abbrev>,
+}
+
+/// An abbreviation: a word that stands for the start of a line,
+/// `SP` for `send /personal`, matched whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Abbrev {
+    pub name: String,
+    pub expansion: String,
 }
 
 /// A line bound to its command: the typed values, defaults filled
@@ -593,21 +602,44 @@ impl Definitions {
     pub fn parse(kdl: &str) -> Result<Self, Error> {
         let doc: KdlDocument = kdl.parse().map_err(|e: kdl::KdlError| Error::Kdl(e.to_string()))?;
         let mut commands = Vec::new();
+        let mut abbrevs = Vec::new();
         for node in doc.nodes() {
-            if node.name().value() != "command" {
-                return Err(Error::Command(format!(
-                    "a definitions file is commands, not \"{}\"",
-                    node.name().value()
-                )));
+            match node.name().value() {
+                "command" => commands.push(Command::from_node(node)?),
+                "abbrev" => abbrevs.push(Abbrev::from_node(node)?),
+                other => {
+                    return Err(Error::Command(format!(
+                        "a definitions file is commands and abbrevs, not \"{other}\""
+                    )));
+                }
             }
-            commands.push(Command::from_node(node)?);
         }
-        Self::from_commands(commands)
+        Self::from_parts(commands, abbrevs)
     }
 
     /// These commands, checked against each other: no two answer to
     /// one word.
     pub fn from_commands(commands: Vec<Command>) -> Result<Self, Error> {
+        Self::from_parts(commands, Vec::new())
+    }
+
+    /// These commands and abbreviations, checked against each other:
+    /// no two answer to one word.
+    pub fn from_parts(commands: Vec<Command>, abbrevs: Vec<Abbrev>) -> Result<Self, Error> {
+        for (i, abbrev) in abbrevs.iter().enumerate() {
+            if abbrevs[..i].iter().any(|a| a.name == abbrev.name) {
+                return Err(Error::Command(format!(
+                    "abbreviation {} is defined twice",
+                    abbrev.name
+                )));
+            }
+            if let Some(command) = commands.iter().find(|c| c.answers_to(&abbrev.name)) {
+                return Err(Error::Command(format!(
+                    "abbreviation {} and command {} both answer to {}",
+                    abbrev.name, command.name, abbrev.name
+                )));
+            }
+        }
         for (i, command) in commands.iter().enumerate() {
             for other in &commands[..i] {
                 let shared = command
@@ -627,7 +659,15 @@ impl Definitions {
                 }
             }
         }
-        Ok(Self { commands })
+        Ok(Self { commands, abbrevs })
+    }
+
+    /// What `word` abbreviates, when it is an abbreviation.
+    pub fn abbrev(&self, word: &str) -> Option<&str> {
+        self.abbrevs
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case(word))
+            .map(|a| a.expansion.as_str())
     }
 
     pub fn commands(&self) -> &[Command] {
@@ -673,13 +713,40 @@ impl Definitions {
                 description: Cow::Owned(c.help.clone()),
                 category: Cow::Owned(c.category.clone()),
             })
+            .chain(self.abbrevs.iter().map(|a| HelpEntry {
+                command: Cow::Owned(a.name.clone()),
+                description: Cow::Owned(a.expansion.clone()),
+                category: Cow::Borrowed("Abbreviations"),
+            }))
             .collect()
     }
 }
 
+impl Abbrev {
+    fn from_node(node: &KdlNode) -> Result<Self, Error> {
+        let name = string_arg(node, "an abbrev")?;
+        if name.split_whitespace().count() != 1 || name.trim() != name {
+            return Err(Error::Command(format!("abbrev \"{name}\" is not one word")));
+        }
+        if is_special_form(&name) {
+            return Err(Error::Command(format!(
+                "{} is a special form and cannot be a command",
+                name.to_ascii_lowercase()
+            )));
+        }
+        let expansion = node
+            .get(1)
+            .and_then(KdlValue::as_string)
+            .ok_or_else(|| Error::Command(format!("abbrev {name} needs what it stands for")))?;
+        Ok(Self { name: name.to_ascii_uppercase(), expansion: expansion.to_owned() })
+    }
+}
+
 impl Defined for Definitions {
-    fn command(&self, word: &str) -> Option<Command> {
-        Definitions::command(self, word).cloned()
+    fn named(&self, word: &str) -> Option<Named> {
+        Definitions::abbrev(self, word)
+            .map(|a| Named::Abbrev(a.to_owned()))
+            .or_else(|| Definitions::command(self, word).cloned().map(Named::Command))
     }
 }
 
@@ -1028,6 +1095,56 @@ command "b*ye" help="Leave" exits=#true
             Definitions::parse("command \"d*ef\" help=\"a\"").unwrap_err().to_string(),
             "def is a special form and cannot be a command"
         );
+    }
+
+    #[test]
+    #[ignore = "usrv-6dh.4.3"]
+    fn abbreviations_are_loaded_checked_and_listed() {
+        let t = Definitions::parse(
+            r#"
+command "l*ist" help="List" returns="msglist" {
+    args {
+        param "range" type="msglist" default="[new]"
+        qual "mi*ne" type="bool"
+    }
+}
+abbrev "LM" "list /mine"
+abbrev "sp" "send /personal"
+"#,
+        )
+        .unwrap();
+        assert_eq!(t.abbrev("lm"), Some("list /mine"));
+        assert_eq!(t.abbrev("SP"), Some("send /personal"));
+        assert_eq!(t.abbrev("l"), None, "an abbreviation is matched whole");
+        assert_eq!(t.abbrev("s"), None);
+        let help = t.help();
+        let listed: Vec<(&str, &str, &str)> = help
+            .iter()
+            .map(|e| (e.category.as_ref(), e.command.as_ref(), e.description.as_ref()))
+            .collect();
+        assert_eq!(
+            listed,
+            vec![
+                ("", "L[IST]", "List"),
+                ("Abbreviations", "LM", "list /mine"),
+                ("Abbreviations", "SP", "send /personal"),
+            ]
+        );
+        let refused = |kdl: &str| Definitions::parse(kdl).unwrap_err().to_string();
+        assert_eq!(
+            refused("command \"l*ist\" help=\"List\"\nabbrev \"L\" \"list [new]\""),
+            "abbreviation L and command LIST both answer to L"
+        );
+        assert_eq!(
+            refused("abbrev \"SP\" \"send\"\nabbrev \"sp\" \"send /personal\""),
+            "abbreviation SP is defined twice"
+        );
+        assert_eq!(
+            refused("abbrev \"end\" \"bye\""),
+            "end is a special form and cannot be a command"
+        );
+        assert_eq!(refused("abbrev \"SP\""), "abbrev SP needs what it stands for");
+        assert_eq!(refused("abbrev \"S P\" \"send\""), "abbrev \"S P\" is not one word");
     }
 
     #[test]

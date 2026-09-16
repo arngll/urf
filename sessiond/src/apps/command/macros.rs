@@ -16,7 +16,7 @@ use super::definitions::{
     Check, Command, Definitions, Diagnostic, Invocation, Param, Qual, ValueType, is_special_form,
 };
 use super::eval::Expansion;
-use super::read::{self, Call, Defined};
+use super::read::{self, Call, Defined, Named};
 use crate::apps::node::command::HelpEntry;
 
 /// A defined macro: the command its call is resolved by, and its body.
@@ -67,8 +67,8 @@ struct Scoped<'a> {
 }
 
 impl Defined for Scoped<'_> {
-    fn command(&self, word: &str) -> Option<Command> {
-        self.inner.command(word).cloned().or_else(|| self.outer.command(word))
+    fn named(&self, word: &str) -> Option<Named> {
+        self.inner.named(word).or_else(|| self.outer.named(word))
     }
 }
 
@@ -270,6 +270,7 @@ command "k*ill" help="Kill" {
 }
 command "n*ew" returns="msglist" help="New"
 command "b*ye" help="Leave" exits=#true
+abbrev "LM" "list /mine"
 "#;
 
     fn outer() -> Definitions {
@@ -330,6 +331,23 @@ command "b*ye" help="Leave" exits=#true
         assert_eq!(range.verb.usage(), "RANGE");
         assert_eq!(range.verb.help, "range of SWEEP");
         assert_eq!(m.body.len(), 2);
+    }
+
+    #[test]
+    #[ignore = "usrv-6dh.4.3"]
+    fn a_body_line_may_start_with_an_abbreviation() {
+        let outer = outer();
+        let mut d = Definition::start("mi*ne range:msglist").unwrap();
+        assert_eq!(d.line("lm [range]", &outer).unwrap(), Step::More);
+        let Step::Done(m) = d.line("end", &outer).unwrap() else { panic!("done") };
+        assert_eq!(
+            shape(&m.body[0]),
+            (
+                "LIST".to_string(),
+                vec!["[RANGE]".to_string()],
+                vec![("MINE".to_string(), "yes".to_string())]
+            )
+        );
     }
 
     #[test]

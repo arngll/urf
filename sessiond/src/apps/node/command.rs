@@ -18,7 +18,7 @@ use super::lex::Token;
 use super::text_ui::Response;
 use crate::apps::command::definitions::{Command, Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{Control, Evaluated, Expansion};
-use crate::apps::command::read::{self, Arg, Call, Defined};
+use crate::apps::command::read::{self, Arg, Call, Defined, Named};
 use crate::apps::session;
 
 /// A command parser that can attempt to handle a line of input.
@@ -45,6 +45,12 @@ pub trait CommandParser: Send {
     /// The command this parser has for `word`, when it is built from
     /// definitions.
     fn command(&self, word: &str) -> Option<Command> {
+        let _ = word;
+        None
+    }
+
+    /// What `word` abbreviates in this parser's definitions.
+    fn abbrev(&self, word: &str) -> Option<String> {
         let _ = word;
         None
     }
@@ -393,8 +399,10 @@ impl CommandParser for Scope {
 }
 
 impl Defined for CommandStack {
-    fn command(&self, word: &str) -> Option<Command> {
-        self.parsers.iter().find_map(|p| p.command(word))
+    fn named(&self, word: &str) -> Option<Named> {
+        self.parsers.iter().find_map(|p| {
+            p.abbrev(word).map(Named::Abbrev).or_else(|| p.command(word).map(Named::Command))
+        })
     }
 }
 
@@ -533,7 +541,8 @@ mod tests {
         let info = Definitions::parse(
             "command \"m*e\" category=\"Info\" help=\"Who I am\" returns=\"callsign\"\n\
              command \"v*ersion\" category=\"Info\" help=\"Version\" returns=\"word\"\n\
-             command \"b*ye\" category=\"Session\" help=\"Leave\"",
+             command \"b*ye\" category=\"Session\" help=\"Leave\"\n\
+             abbrev \"L\" \"version\"",
         )
         .unwrap();
         let mail = Definitions::parse(
@@ -544,6 +553,7 @@ mod tests {
                  }\n\
              }\n\
              command \"n*ew\" category=\"Mail\" help=\"New\" returns=\"msglist\"\n\
+             abbrev \"SN\" \"send [me]\"\n\
              command \"s*end\" category=\"Mail\" help=\"Send\" returns=\"word\" {\n\
                  args {\n\
                  param \"to\" type=\"callsign\"\n\
@@ -578,6 +588,26 @@ mod tests {
                 }),
             );
         CommandStack::new(vec![Box::new(info), Box::new(mail), Box::new(EchoParser)])
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6dh.4.3"]
+    async fn an_abbreviation_is_found_on_the_stack_like_a_command() {
+        let mut stack = repl();
+        let mut state = test_state();
+        assert_eq!(
+            stack.dispatch(&[], "sn hello", &mut state).await,
+            vec![Response::Output("to N7LEM: hello\n".into()), Response::Prompt]
+        );
+        assert_eq!(
+            stack.dispatch(&[], "l", &mut state).await,
+            vec![Response::Output("v1.0\n".into()), Response::Prompt],
+            "an abbreviation above shadows a command beneath"
+        );
+        assert_eq!(
+            stack.dispatch(&[], "li", &mut state).await,
+            vec![Response::Output("list new from -\n".into()), Response::Prompt]
+        );
     }
 
     #[tokio::test]

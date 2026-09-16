@@ -15,10 +15,25 @@ use logos::Logos;
 
 use super::definitions::{Check, Command, Diagnostic, Value, ValueType};
 
-/// Where a command is looked up by the word that names it: one
-/// definitions file, or every one on a stack.
+/// Where a word is looked up: one definitions file, or every one on
+/// a stack.  A word is a command, by its truncation rule, or an
+/// abbreviation, matched whole.
 pub trait Defined {
-    fn command(&self, word: &str) -> Option<Command>;
+    fn named(&self, word: &str) -> Option<Named>;
+
+    fn command(&self, word: &str) -> Option<Command> {
+        match self.named(word) {
+            Some(Named::Command(command)) => Some(command),
+            _ => None,
+        }
+    }
+}
+
+/// What a word names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Named {
+    Command(Command),
+    Abbrev(String),
 }
 
 /// A call as read: the command it names, its positional values and
@@ -410,6 +425,9 @@ command "s*end" category="Mail" help="Send" {
     }
 }
 command "b*ye" category="Session" help="Bye"
+abbrev "SK" "send k1abc"
+abbrev "LN" "list [new]"
+abbrev "SS" "SK"
 "#;
 
     fn commands() -> Definitions {
@@ -418,6 +436,42 @@ command "b*ye" category="Session" help="Bye"
 
     fn call(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
+    }
+
+    #[test]
+    #[ignore = "usrv-6dh.4.3"]
+    fn an_abbreviation_stands_for_the_start_of_a_call() {
+        let t = commands();
+        let sent = read("sk hi there", &t).unwrap();
+        assert_eq!(sent.verb.name, "SEND");
+        assert_eq!(
+            sent.params,
+            vec![
+                Arg::Value(Value::Callsign(call("K1ABC"))),
+                Arg::Value(Value::Text("hi there".into()))
+            ]
+        );
+        let listed = read("LN /from=[me]", &t).unwrap();
+        assert_eq!(listed.verb.name, "LIST");
+        let Arg::Call(range) = &listed.params[0] else { panic!("a call") };
+        assert_eq!(range.verb.name, "NEW");
+        let Arg::Call(from) = &listed.quals["FROM"] else { panic!("a call") };
+        assert_eq!(from.verb.name, "ME");
+        let nested = read("list [ln] /since=0901", &t).unwrap();
+        let Arg::Call(inner) = &nested.params[0] else { panic!("a call") };
+        assert_eq!(inner.verb.name, "LIST");
+        let Arg::Call(new) = &inner.params[0] else { panic!("a call") };
+        assert_eq!(new.verb.name, "NEW");
+        assert_eq!(
+            nested.quals["SINCE"],
+            Arg::Value(Value::Date(DateSpec { year: None, month: 9, day: 1 })),
+            "the line goes on after the expanded call"
+        );
+        assert_eq!(
+            read("ss hi", &t).unwrap_err().to_string(),
+            "*** SS: an abbreviation of an abbreviation"
+        );
+        assert_eq!(read("sk", &t).unwrap_err().to_string(), "*** Usage: S[END] to subject");
     }
 
     #[test]

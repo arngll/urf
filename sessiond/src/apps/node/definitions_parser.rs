@@ -53,6 +53,10 @@ impl CommandParser for DefinitionsParser {
         self.definitions.help()
     }
 
+    fn abbrev(&self, word: &str) -> Option<String> {
+        self.definitions.abbrev(word).map(str::to_owned)
+    }
+
     fn command(&self, word: &str) -> Option<Command> {
         self.definitions.command(word).cloned()
     }

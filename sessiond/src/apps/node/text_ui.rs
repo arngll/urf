@@ -314,7 +314,7 @@ enum UiState {
     /// Waiting for sysop password response.
     AwaitingSysopPassword(Vec<usize>),
     /// Between `def name` and its `end`.
-    Defining(crate::apps::command::macros::Definition),
+    Defining(Box<crate::apps::command::macros::Definition>),
 }
 
 /// Node command text UI.
@@ -431,7 +431,7 @@ impl TextUi {
             return match crate::apps::command::macros::Definition::start(rest) {
                 Ok(definition) => {
                     let name = definition.name().to_owned();
-                    self.ui_state = UiState::Defining(definition);
+                    self.ui_state = UiState::Defining(Box::new(definition));
                     vec![Response::Output(format!("Defining {name}; end ends it\n"))]
                 }
                 Err(e) => vec![Response::Output(format!("*** {e}\n")), Response::Prompt],
