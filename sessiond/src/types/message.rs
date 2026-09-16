@@ -263,6 +263,11 @@ pub enum Selection {
     From(String),
     To(String),
     At(String),
+    /// Of one kind: personal, bulletin or traffic.
+    Kind(Type),
+    /// In one status, by LinBPQ's letter: N unread, Y read, F
+    /// forwarded, H held, K killed, D delivered.
+    Status(Status),
     /// Bulletins, of one category when given.
     Bulletins(Option<String>),
     /// Older than this many days.
@@ -327,6 +332,8 @@ impl fmt::Display for Selection {
             Self::From(call) => write!(f, "[from {call}]"),
             Self::To(call) => write!(f, "[to {call}]"),
             Self::At(bbs) => write!(f, "[at {bbs}]"),
+            Self::Kind(kind) => write!(f, "[kind {kind}]"),
+            Self::Status(status) => write!(f, "[status {status}]"),
             Self::Bulletins(None) => f.write_str("[bulletins]"),
             Self::Bulletins(Some(category)) => write!(f, "[bulletins {category}]"),
             Self::OlderThan(days) => write!(f, "[older {days}]"),
@@ -703,6 +710,8 @@ mod selection_tests {
         );
         assert_eq!(Selection::Last(20, Box::new(Selection::All)).to_string(), "[last 20 [all]]");
         assert_eq!(Selection::Bulletins(Some("WX".into())).to_string(), "[bulletins WX]");
+        assert_eq!(Selection::Kind(Type::Traffic).to_string(), "[kind T]");
+        assert_eq!(Selection::Status(Status::New).to_string(), "[status N]");
         assert_eq!(
             Selection::Since(jiff::civil::Date::new(2026, 9, 1).unwrap()).to_string(),
             "[since 20260901]"

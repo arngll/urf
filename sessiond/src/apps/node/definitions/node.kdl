@@ -22,12 +22,12 @@ command "c*onnect" category="Session" returns="text" {
         param "target" type="text" min=0 help="callsign, or port callsign [VIA digi,...], or x121 [callsign]"
     }
 }
-command "ver*sion" category="Info" help="Software version" returns="text"
+command "v*ersion" category="Info" help="Software version" returns="text"
 command "cal*" category="Info" help="Current date/time" returns="text"
 command "u*sers" category="Info" help="Active sessions" returns="text"
 command "i*nfo" category="Info" help="Node information" returns="text"
-command "st*ats" category="Info" help="Port statistics" returns="text"
+command "s*tats" category="Info" help="Port statistics" returns="text"
 command "dump*" category="Info" help="Diagnostic dump" returns="text"
-command "tels*tatus" category="Info" help="Telnet session count" returns="text"
+command "tel*status" category="Info" help="Telnet session count" returns="text"
 command "linked*" category="Info" help="Gateway sessions" returns="text"
 abbrev "NC" "connect"

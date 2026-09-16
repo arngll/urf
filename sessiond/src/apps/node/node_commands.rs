@@ -396,7 +396,7 @@ mod tests {
         }
         assert_eq!(
             say(&mut stack, &mut state, "version x").await,
-            vec![Response::Output("*** Usage: VER[SION]\n".into()), Response::Prompt]
+            vec![Response::Output("*** Usage: V[ERSION]\n".into()), Response::Prompt]
         );
     }
 

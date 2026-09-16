@@ -418,12 +418,18 @@ mod tests {
             [
                 "BYE",
                 "QUIT",
+                "NODE",
                 "SEND",
                 "READ",
                 "KILL",
                 "LIST",
                 "LB",
+                "LP",
                 "LT",
+                "LL",
+                "L>",
+                "L<",
+                "L@",
                 "ALL",
                 "NEW",
                 "MINE",
@@ -433,6 +439,9 @@ mod tests {
                 "FROM",
                 "TO",
                 "AT",
+                "PERSONAL",
+                "TRAFFIC",
+                "STATUS",
                 "BULLETINS",
                 "AND",
                 "OR",
@@ -448,10 +457,14 @@ mod tests {
             ]
         );
         assert_eq!(bbs.abbrev("lm"), Some("list [mine]"));
-        assert_eq!(bbs.abbrev("LN"), Some("list [new]"));
+        assert_eq!(bbs.abbrev("LN"), Some("list [status N]"));
         assert_eq!(bbs.command("l").unwrap().usage(), "L[IST] [which]");
         assert_eq!(bbs.command("lb").unwrap().usage(), "LB [category]");
-        assert_eq!(bbs.command("lt").unwrap().usage(), "LT call");
+        assert_eq!(bbs.command("l>").unwrap().usage(), "L> call");
+        assert_eq!(bbs.command("lt").unwrap().usage(), "LT");
+        assert_eq!(bbs.abbrev("rm"), Some("read [and [mine] [status N]]"));
+        assert_eq!(bbs.abbrev("km"), Some("kill [and [mine] [status Y]]"));
+        assert_eq!(bbs.abbrev("ln"), Some("list [status N]"));
         assert_eq!(bbs.command("r").unwrap().usage(), "R[EAD] which");
         assert_eq!(bbs.command("and").unwrap().usage(), "AND a b");
         assert_eq!(bbs.command("older").unwrap().usage(), "OLDER days");
@@ -484,7 +497,8 @@ mod tests {
         let mut ui = make_text_ui();
         assert_eq!(say(&mut ui, "B").await, vec![Response::Disconnect]);
         assert_eq!(say(&mut ui, "BYE").await, vec![Response::Disconnect]);
-        assert_eq!(say(&mut ui, "q").await, vec![Response::Disconnect]);
+        assert_eq!(say(&mut ui, "quit").await, vec![Response::Disconnect]);
+        assert_eq!(say(&mut ui, "q").await, said("*** Usage: Q[TH] location\n"));
     }
 
     #[tokio::test]
@@ -503,7 +517,7 @@ mod tests {
         assert!(text.contains("  S[END]"), "{text}");
         assert!(text.contains("  R[EAD]"), "{text}");
         assert!(text.contains("  L[IST]"), "{text}");
-        assert!(text.contains("  NA[ME]"), "{text}");
+        assert!(text.contains("  N[AME]"), "{text}");
         assert!(text.contains("Abbreviations:\n"), "{text}");
         assert!(text.contains("  LM "), "{text}");
         assert!(text.contains("  SP "), "{text}");
@@ -663,7 +677,14 @@ mod tests {
             "LN",
             "LB",
             "LB WX",
-            "LT VK2DOT",
+            "L> VK2DOT",
+            "L< N7LEM",
+            "L@ NOAM",
+            "LT",
+            "LP",
+            "LL 3",
+            "LY",
+            "LF",
             "l [and [mine] [older 30]]",
             "l [not [bulletins]]",
         ] {
@@ -673,7 +694,7 @@ mod tests {
                 "{line}: {responses:?}"
             );
         }
-        assert_eq!(say(&mut ui, "LT").await, said("*** Usage: LT call\n"));
+        assert_eq!(say(&mut ui, "L>").await, said("*** Usage: L> call\n"));
         assert_eq!(
             say(&mut ui, "l x").await,
             said("*** LIST: which takes a message list, not \"x\"\n")
@@ -691,7 +712,7 @@ mod tests {
         let mut ui = make_text_ui();
         assert_eq!(say(&mut ui, "NAME John Smith").await, said("Name updated.\n"));
         assert_eq!(say(&mut ui, "NA Test").await, said("Name updated.\n"));
-        assert_eq!(say(&mut ui, "NAME").await, said("*** Usage: NA[ME] name\n"));
+        assert_eq!(say(&mut ui, "NAME").await, said("*** Usage: N[AME] name\n"));
         assert_eq!(say(&mut ui, "HOMEBBS vk2rza.nsw.aus.oc").await, said("HomeBBS updated.\n"));
         assert_eq!(say(&mut ui, "HO W1AW").await, said("HomeBBS updated.\n"));
         assert_eq!(say(&mut ui, "QTH New York City").await, said("QTH updated.\n"));

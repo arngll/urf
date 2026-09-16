@@ -18,6 +18,7 @@ use crate::apps::command::eval::{
     Bound, BoxFuture, Commands, Control, Evaluated, Reads, Signature,
 };
 use crate::apps::session::State;
+use crate::apps::session::mode::Next;
 use crate::types::message::{self, Selection};
 
 /// What the BBS does, one variant per operation its definitions bind.
@@ -38,6 +39,8 @@ pub enum BbsCommands {
     List {
         which: Selection,
     },
+    /// NODE: back to the node.
+    Node,
     /// A selection command: worth the selection it names.
     Select(Selection),
     SetName(String),
@@ -84,6 +87,27 @@ const SIGNATURES: &[Signature] = &[
         quals: &[],
     },
     Signature { operation: "list-to", params: CALL, quals: &[] },
+    Signature { operation: "list-from", params: CALL, quals: &[] },
+    Signature {
+        operation: "list-at",
+        params: &[Reads::required("bbs", ValueType::Word)],
+        quals: &[],
+    },
+    Signature { operation: "list-personal", params: &[], quals: &[] },
+    Signature { operation: "list-traffic", params: &[], quals: &[] },
+    Signature {
+        operation: "list-last",
+        params: &[Reads::required("n", ValueType::Int)],
+        quals: &[],
+    },
+    Signature { operation: "node", params: &[], quals: &[] },
+    Signature { operation: "personal", params: &[], quals: &[] },
+    Signature { operation: "traffic", params: &[], quals: &[] },
+    Signature {
+        operation: "status",
+        params: &[Reads::required("code", ValueType::Word)],
+        quals: &[],
+    },
     Signature { operation: "select-all", params: &[], quals: &[] },
     Signature { operation: "select-new", params: &[], quals: &[] },
     Signature { operation: "select-mine", params: &[], quals: &[] },
@@ -197,6 +221,17 @@ fn date(bound: &Invocation<'_>, name: &str) -> Result<jiff::civil::Date, Diagnos
         .map_err(|_| bad(format!("{:02}{:02}", month, day)))
 }
 
+/// The status a letter names; the definition restricts the letters.
+fn status(bound: &Invocation<'_>) -> Result<message::Status, Diagnostic> {
+    let code = bound.word("code")?;
+    code.chars().next().and_then(message::Status::from_char).ok_or_else(|| Diagnostic::BadValue {
+        verb: bound.verb.name.clone(),
+        place: "code".to_owned(),
+        expected: "N, Y, F, H, K or D".to_owned(),
+        got: code,
+    })
+}
+
 fn days(bound: &Invocation<'_>) -> Result<u32, Diagnostic> {
     let n = bound.int("days")?;
     u32::try_from(n).map_err(|_| Diagnostic::BadValue {
@@ -263,6 +298,7 @@ impl BbsCommands {
                 Ok(Evaluated::value(Value::MsgList(Selection::Listed(headers))))
             }
             Self::Select(which) => Ok(Evaluated::value(Value::MsgList(which))),
+            Self::Node => Ok(Evaluated::then(Control::Transition(Next::Node))),
             Self::SetName(name) => {
                 bbs.set_name(&name).map_err(store_error)?;
                 text("Name updated.\n".to_owned())
@@ -328,6 +364,22 @@ impl Bound for BbsCommands {
                 ),
             },
             "list-to" => Self::List { which: Selection::To(call(bound)?) },
+            "list-from" => Self::List { which: Selection::From(call(bound)?) },
+            "list-at" => {
+                Self::List { which: Selection::At(bound.word("bbs")?.to_ascii_uppercase()) }
+            }
+            "list-personal" => Self::List { which: Selection::Kind(message::Type::Personal) },
+            "list-traffic" => Self::List { which: Selection::Kind(message::Type::Traffic) },
+            "list-last" => Self::List {
+                which: Selection::Last(
+                    usize::try_from(bound.int("n")?).unwrap_or(usize::MAX),
+                    Box::new(Selection::All),
+                ),
+            },
+            "node" => Self::Node,
+            "personal" => Self::Select(Selection::Kind(message::Type::Personal)),
+            "traffic" => Self::Select(Selection::Kind(message::Type::Traffic)),
+            "status" => Self::Select(Selection::Status(status(bound)?)),
             "select-all" => Self::Select(Selection::All),
             "select-new" => Self::Select(Selection::New),
             "select-mine" => Self::Select(Selection::Mine),
@@ -394,14 +446,15 @@ mod tests {
         let defs = Definitions::parse(BBS).unwrap();
         assert_eq!(defs.binds(), Some("BbsCommands"));
         assert_eq!(defs.aligned_with(BbsCommands::signatures()), Ok(()));
-        assert_eq!(defs.command("q").unwrap().bind, "bye");
+        assert_eq!(defs.command("quit").unwrap().bind, "bye");
+        assert_eq!(defs.command("q").unwrap().name, "QTH");
         assert_eq!(defs.command("lb").unwrap().bind, "list-bulletins");
         assert_eq!(defs.command("na").unwrap().bind, "name");
         assert_eq!(defs.command("l").unwrap().usage(), "L[IST] [which]");
         assert_eq!(defs.command("r").unwrap().usage(), "R[EAD] which");
         assert_eq!(defs.command("last").unwrap().usage(), "LAST n [of]");
         assert_eq!(defs.abbrev("lm"), Some("list [mine]"));
-        assert_eq!(defs.abbrev("LN"), Some("list [new]"));
+        assert_eq!(defs.abbrev("LN"), Some("list [status N]"));
         assert!(defs.command("la").is_none(), "LAST is spelled out");
         assert_eq!(defs.command("bul").unwrap().name, "BULLETINS");
         assert_eq!(defs.command("b").unwrap().name, "BYE");
@@ -450,14 +503,27 @@ mod tests {
     fn a_call_binds_to_its_typed_command() {
         assert_eq!(bound("r 42"), BbsCommands::Read { which: ids(&[42]) });
         assert_eq!(bound("k 1-3,7"), BbsCommands::Kill { which: ids(&[1, 2, 3, 7]) });
-        assert_eq!(bound("q"), BbsCommands::Bye);
+        assert_eq!(bound("quit"), BbsCommands::Bye);
+        assert_eq!(bound("node"), BbsCommands::Node);
         assert_eq!(bound("l 5"), BbsCommands::List { which: ids(&[5]) });
         assert_eq!(bound("lb"), BbsCommands::List { which: Selection::Bulletins(None) });
         assert_eq!(
             bound("lb wx"),
             BbsCommands::List { which: Selection::Bulletins(Some("WX".into())) }
         );
-        assert_eq!(bound("lt vk2dot"), BbsCommands::List { which: Selection::To("VK2DOT".into()) });
+        assert_eq!(bound("l> vk2dot"), BbsCommands::List { which: Selection::To("VK2DOT".into()) });
+        assert_eq!(bound("l< w1aw"), BbsCommands::List { which: Selection::From("W1AW".into()) });
+        assert_eq!(bound("l@ noam"), BbsCommands::List { which: Selection::At("NOAM".into()) });
+        assert_eq!(
+            bound("lt"),
+            BbsCommands::List { which: Selection::Kind(message::Type::Traffic) }
+        );
+        assert_eq!(
+            bound("ll 5"),
+            BbsCommands::List { which: Selection::Last(5, Box::new(Selection::All)) }
+        );
+        assert_eq!(bound("status n"), BbsCommands::Select(Selection::Status(message::Status::New)));
+        assert_eq!(bound("traffic"), BbsCommands::Select(Selection::Kind(message::Type::Traffic)));
         assert_eq!(bound("mine"), BbsCommands::Select(Selection::Mine));
         assert_eq!(bound("older 30"), BbsCommands::Select(Selection::OlderThan(30)));
         assert_eq!(

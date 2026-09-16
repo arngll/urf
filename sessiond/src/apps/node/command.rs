@@ -416,7 +416,17 @@ impl Defined for CommandStack {
 /// alphabetically within each category.  Categories not in this list
 /// appear at the end in alphabetical order.
 const CATEGORY_ORDER: &[&str] = &[
-    "Session", "Info", "NET/ROM", "Ports", "BBS", "Mail", "Profile", "Files", "Services", "Sysop",
+    "Session",
+    "Info",
+    "NET/ROM",
+    "Ports",
+    "BBS",
+    "Mail",
+    "Selections",
+    "Profile",
+    "Files",
+    "Services",
+    "Sysop",
 ];
 
 /// A value as Print shows it: its text, ending in one newline.

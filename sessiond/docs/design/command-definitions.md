@@ -258,11 +258,15 @@ is numbers and ranges, `1`, `1-5`, `1,3,7-9`, and an `int` in a
 `msglist` place is the one-message list.  The selection commands are
 worth one: `all`, `new` (since the last listing), `mine`, `last n
 [of]`, `older days`, `since date`, `from call`, `to call`, `at bbs`,
-`bulletins [category]`, and `and`, `or` and `not` over selections.
+`bulletins [category]`, `personal`, `traffic`, `status N|Y|F|H|K|D`
+(LinBPQ's letters: unread, read, forwarded, held, killed,
+delivered), and `and`, `or` and `not` over selections.
 `READ`, `KILL` and `LIST` take one, so `r [list [mine]]` and `k
 [older 30]` mean what they say; `LIST` is worth the messages it
-showed, a `Listed` selection whose rendering is the listing, and
-`LM` and `LN` are `list [mine]` and `list [new]`.  Numbers given
+showed, a `Listed` selection whose rendering is the listing.  The
+LinBPQ spellings are abbreviations and bound commands over it: `LM`,
+`LN` … `LK` by status, `L>`, `L<`, `L@`, `LL n`, `LP`, `LT`, `LB`,
+`RM` and `KM` (`docs/design/onair-audit.md`).  Numbers given
 outright are answered for by number, so `R 42` says the message is
 not there rather than listing nothing.
 

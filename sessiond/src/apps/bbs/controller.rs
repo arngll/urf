@@ -172,6 +172,8 @@ impl Bbs {
             Selection::From(call) => keep(&|h| h.from.eq_ignore_ascii_case(call)),
             Selection::To(call) => keep(&|h| h.to.eq_ignore_ascii_case(call)),
             Selection::At(bbs) => keep(&|h| h.at.eq_ignore_ascii_case(bbs)),
+            Selection::Kind(kind) => keep(&|h| h.msg_type == *kind),
+            Selection::Status(status) => keep(&|h| h.status() == *status),
             Selection::Bulletins(category) => keep(&|h| {
                 h.msg_type == message::Type::Bulletin
                     && category.as_ref().is_none_or(|c| h.to.eq_ignore_ascii_case(c))

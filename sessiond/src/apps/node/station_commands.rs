@@ -361,7 +361,7 @@ mod tests {
         assert_eq!(defs.command("mhuv").unwrap().usage(), "MHUV [port]");
         assert_eq!(defs.command("n").unwrap().usage(), "N[ODES] [node]");
         assert_eq!(defs.command("r").unwrap().usage(), "R[OUTES]");
-        assert!(defs.command("link").is_none());
+        assert_eq!(defs.command("l").unwrap().name, "LINKS");
     }
 
     #[test]
