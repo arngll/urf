@@ -53,7 +53,7 @@ impl CommandParser for MacroParser {
         self.macros().command(word).cloned()
     }
 
-    fn evaluate(
+    async fn evaluate(
         &mut self,
         bound: &Invocation<'_>,
         _state: &mut State,

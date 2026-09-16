@@ -61,7 +61,7 @@ impl CommandParser for DefinitionsParser {
         self.definitions.command(word).cloned()
     }
 
-    fn evaluate(
+    async fn evaluate(
         &mut self,
         bound: &Invocation<'_>,
         state: &mut State,
@@ -70,6 +70,6 @@ impl CommandParser for DefinitionsParser {
         let Some(operation) = self.operations.get_mut(&bound.verb.name) else {
             return Some(Err(Diagnostic::Unknown(bound.verb.name.clone())));
         };
-        Some(operation(bound, state))
+        Some(operation.perform(bound, state).await)
     }
 }

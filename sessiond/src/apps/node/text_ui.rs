@@ -1233,17 +1233,23 @@ command "f*lag" returns="bool" help="Flag" {
 
     fn repl_ui() -> TextUi {
         use crate::apps::command::definitions::Definitions;
-        use crate::apps::command::eval::{Control, Evaluated};
+        use crate::apps::command::eval::{Control, Evaluated, Operation};
         use crate::apps::node::definitions_parser::DefinitionsParser;
         let mut ui = make_ui();
         ui.stack.push_front(Box::new(
             DefinitionsParser::new(Definitions::parse(REPL).unwrap())
-                .on("BYE", Box::new(|_, _| Ok(Evaluated::then(Control::Exit))))
-                .on("SHOW", Box::new(|bound, _| Ok(Evaluated::value(bound.params[0].clone()))))
-                .on("FLAG", Box::new(|bound, _| Ok(Evaluated::value(bound.params[0].clone()))))
+                .on("BYE", Operation::sync(|_, _| Ok(Evaluated::then(Control::Exit))))
+                .on(
+                    "SHOW",
+                    Operation::sync(|bound, _| Ok(Evaluated::value(bound.params[0].clone()))),
+                )
+                .on(
+                    "FLAG",
+                    Operation::sync(|bound, _| Ok(Evaluated::value(bound.params[0].clone()))),
+                )
                 .on(
                     "PICK",
-                    Box::new(|bound, _| {
+                    Operation::sync(|bound, _| {
                         use crate::apps::command::definitions::Value;
                         Ok(Evaluated::value(Value::Command(
                             bound.params[0].to_string().to_ascii_uppercase(),

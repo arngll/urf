@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use super::lex::Token;
 use super::text_ui::Response;
 use crate::apps::command::definitions::{Command, Diagnostic, Invocation, Value, ValueType};
-use crate::apps::command::eval::{Control, Evaluated, Expansion};
+use crate::apps::command::eval::{BoxFuture, Control, Evaluated, Expansion};
 use crate::apps::command::read::{self, Arg, Call, Defined, Form, Named};
 use crate::apps::session;
 
@@ -55,8 +55,8 @@ pub trait CommandParser: Send {
         None
     }
 
-    /// A call bound to one of this parser's rows, evaluated.
-    fn evaluate(
+    /// A call bound to one of this parser's commands, evaluated.
+    async fn evaluate(
         &mut self,
         bound: &Invocation<'_>,
         state: &mut session::State,
@@ -144,9 +144,9 @@ impl CommandStack {
                 self.steps = 0;
                 self.stopped = false;
             }
-            return match self.run(line, state) {
+            return match self.run(line, state).await {
                 Ok(Evaluated { control: Control::Run(expansion), .. }) => {
-                    self.run_body(first, expansion, state)
+                    self.run_body(first, expansion, state).await
                 }
                 Ok(Evaluated { value, control }) => {
                     let mut out = Vec::new();
@@ -174,48 +174,53 @@ impl CommandStack {
     }
 
     /// Read, eval: `line` as a call against every definitions list on
-    /// the stack,
-    /// its nested calls evaluated innermost first, to what it is
-    /// worth.  Unknown means no definitions list has the verb, and the
-    /// hand-written parsers are asked instead.
-    pub fn run(&mut self, line: &str, state: &mut session::State) -> Result<Evaluated, Diagnostic> {
-        let form = read::read(line, &*self)?;
-        self.eval_form(&form, state, false)
-    }
-
-    fn eval_form(
+    /// the stack, its nested calls evaluated innermost first, to what
+    /// it is worth.  Unknown means no definitions list has the verb,
+    /// and the hand-written parsers are asked instead.
+    pub async fn run(
         &mut self,
-        form: &Form,
+        line: &str,
         state: &mut session::State,
-        nested: bool,
     ) -> Result<Evaluated, Diagnostic> {
-        match form {
-            Form::Call(call) => self.eval(call, state, nested),
-            Form::Computed(computed) => {
-                let got = self.eval_form(&computed.operator, state, true)?;
-                if got.control != Control::Stay {
-                    return Ok(got);
-                }
-                let name = match got.value {
-                    Some(Value::Command(name)) => name,
-                    other => {
-                        return Err(Diagnostic::Malformed {
-                            verb: form.name(),
-                            what: format!(
-                                "gives {}, not a command",
-                                other.map_or("nothing", |v| v.ty().expected())
-                            ),
-                        });
-                    }
-                };
-                let line = format!("{name} {}", computed.pieces);
-                let bound = read::read(&line, &*self)?;
-                self.eval_form(&bound, state, nested)
-            }
-        }
+        let form = read::read(line, &*self)?;
+        self.eval_form(&form, state, false).await
     }
 
-    fn eval(
+    fn eval_form<'a>(
+        &'a mut self,
+        form: &'a Form,
+        state: &'a mut session::State,
+        nested: bool,
+    ) -> BoxFuture<'a, Result<Evaluated, Diagnostic>> {
+        Box::pin(async move {
+            match form {
+                Form::Call(call) => self.eval(call, state, nested).await,
+                Form::Computed(computed) => {
+                    let got = self.eval_form(&computed.operator, state, true).await?;
+                    if got.control != Control::Stay {
+                        return Ok(got);
+                    }
+                    let name = match got.value {
+                        Some(Value::Command(name)) => name,
+                        other => {
+                            return Err(Diagnostic::Malformed {
+                                verb: form.name(),
+                                what: format!(
+                                    "gives {}, not a command",
+                                    other.map_or("nothing", |v| v.ty().expected())
+                                ),
+                            });
+                        }
+                    };
+                    let line = format!("{name} {}", computed.pieces);
+                    let bound = read::read(&line, &*self)?;
+                    self.eval_form(&bound, state, nested).await
+                }
+            }
+        })
+    }
+
+    async fn eval(
         &mut self,
         call: &Call,
         state: &mut session::State,
@@ -224,7 +229,7 @@ impl CommandStack {
         let mut params = Vec::with_capacity(call.params.len());
         for (i, arg) in call.params.iter().enumerate() {
             let param = &call.verb.params[i.min(call.verb.params.len() - 1)];
-            match self.value_of(arg, param.ty, &call.verb.name, &param.name, state)? {
+            match self.value_of(arg, param.ty, &call.verb.name, &param.name, state).await? {
                 Ok(value) => params.push(value),
                 Err(left) => return Ok(left),
             }
@@ -234,21 +239,16 @@ impl CommandStack {
             let Some(ty) = call.verb.quals.iter().find(|q| &q.name == name).map(|q| q.ty) else {
                 continue;
             };
-            let value = match Some(ty) {
-                None => unreachable!("a qualifier read has a definition"),
-                Some(ty) => {
-                    match self.value_of(arg, ty, &call.verb.name, &format!("/{name}"), state)? {
-                        Ok(value) => value,
-                        Err(left) => return Ok(left),
-                    }
-                }
+            let place = format!("/{name}");
+            match self.value_of(arg, ty, &call.verb.name, &place, state).await? {
+                Ok(value) => quals.insert(name.clone(), value),
+                Err(left) => return Ok(left),
             };
-            quals.insert(name.clone(), value);
         }
         let bound = Invocation { verb: &call.verb, params, quals };
         let mut evaluated = None;
         for parser in &mut self.parsers {
-            if let Some(result) = parser.evaluate(&bound, state) {
+            if let Some(result) = parser.evaluate(&bound, state).await {
                 evaluated = Some(result?);
                 break;
             }
@@ -260,38 +260,36 @@ impl CommandStack {
         let Evaluated { control: Control::Run(expansion), .. } = evaluated else {
             return Ok(evaluated);
         };
-        let verb = call.verb.name.clone();
-        self.in_scope(expansion.scope, |stack| {
-            let mut last = Evaluated::nothing();
-            for form in &expansion.body {
-                if stack.steps >= STEP_LIMIT {
-                    return Err(Diagnostic::Stopped { verb: verb.clone(), lines: STEP_LIMIT });
+        self.parsers.insert(0, Box::new(Scope(expansion.scope)));
+        let mut last = Ok(Evaluated::nothing());
+        for form in &expansion.body {
+            if self.steps >= STEP_LIMIT {
+                last = Err(Diagnostic::Stopped { verb: call.verb.name.clone(), lines: STEP_LIMIT });
+                break;
+            }
+            self.steps += 1;
+            match self.eval_form(form, state, true).await {
+                Ok(value) => {
+                    let stays = value.control == Control::Stay;
+                    last = Ok(value);
+                    if !stays {
+                        break;
+                    }
                 }
-                stack.steps += 1;
-                last = stack.eval_form(form, state, true)?;
-                if last.control != Control::Stay {
+                Err(e) => {
+                    last = Err(e);
                     break;
                 }
             }
-            Ok(last)
-        })
-    }
-
-    fn in_scope<T>(
-        &mut self,
-        scope: Vec<(Command, Option<Value>)>,
-        body: impl FnOnce(&mut Self) -> T,
-    ) -> T {
-        self.parsers.insert(0, Box::new(Scope(scope)));
-        let result = body(self);
+        }
         self.parsers.remove(0);
-        result
+        last
     }
 
     /// An argument's value: as read, or its call evaluated and made
     /// the type its place takes.  A nested call that asks to leave
     /// ends the line, which the outer Err says.
-    fn value_of(
+    async fn value_of(
         &mut self,
         arg: &Arg,
         ty: ValueType,
@@ -302,7 +300,7 @@ impl CommandStack {
         match arg {
             Arg::Value(value) => Ok(Ok(value.clone())),
             Arg::Call(form) | Arg::Widened(form, _) => {
-                let got = self.eval_form(form, state, true)?;
+                let got = self.eval_form(form, state, true).await?;
                 if got.control != Control::Stay {
                     return Ok(Err(got));
                 }
@@ -332,37 +330,40 @@ impl CommandStack {
     /// A macro's body, each call evaluated and printed as if typed,
     /// with one prompt at the end: what each says, until one asks to
     /// leave or the limit is reached.
-    fn run_body(
-        &mut self,
-        verb: &str,
+    fn run_body<'a>(
+        &'a mut self,
+        verb: &'a str,
         expansion: Expansion,
-        state: &mut session::State,
-    ) -> Vec<Response> {
-        let mut out = Vec::new();
-        self.depth += 1;
-        let verb = verb.to_ascii_uppercase();
-        let left = self.in_scope(expansion.scope, |stack| {
+        state: &'a mut session::State,
+    ) -> BoxFuture<'a, Vec<Response>> {
+        Box::pin(async move {
+            let mut out = Vec::new();
+            self.depth += 1;
+            let verb = verb.to_ascii_uppercase();
+            self.parsers.insert(0, Box::new(Scope(expansion.scope)));
+            let mut left = false;
             for form in &expansion.body {
-                if stack.stopped {
-                    return false;
+                if self.stopped {
+                    break;
                 }
-                if stack.steps >= STEP_LIMIT {
-                    stack.stopped = true;
+                if self.steps >= STEP_LIMIT {
+                    self.stopped = true;
                     out.push(Response::Output(format!(
                         "*** {verb} stopped after {STEP_LIMIT} lines\n"
                     )));
-                    return false;
+                    break;
                 }
-                stack.steps += 1;
-                match stack.eval_form(form, state, false) {
+                self.steps += 1;
+                match self.eval_form(form, state, false).await {
                     Ok(Evaluated { control: Control::Run(inner), .. }) => {
-                        let responses = stack.run_body(&form.name(), inner, state);
-                        let left = responses
+                        let name = form.name();
+                        let responses = self.run_body(&name, inner, state).await;
+                        left = responses
                             .iter()
                             .any(|r| matches!(r, Response::Disconnect | Response::Transition(_)));
                         out.extend(responses);
                         if left {
-                            return true;
+                            break;
                         }
                     }
                     Ok(Evaluated { value, control }) => {
@@ -373,28 +374,30 @@ impl CommandStack {
                             Control::Stay => {}
                             Control::Exit => {
                                 out.push(Response::Disconnect);
-                                return true;
+                                left = true;
+                                break;
                             }
                             Control::Transition(next) => {
                                 out.push(Response::Transition(next));
-                                return true;
+                                left = true;
+                                break;
                             }
                             Control::Run(_) => unreachable!("matched above"),
                         }
                     }
                     Err(shown) => {
                         out.push(Response::Output(format!("{shown}\n")));
-                        return false;
+                        break;
                     }
                 }
             }
-            false
-        });
-        self.depth -= 1;
-        if self.depth == 0 && !left {
-            out.push(Response::Prompt);
-        }
-        out
+            self.parsers.remove(0);
+            self.depth -= 1;
+            if self.depth == 0 && !left {
+                out.push(Response::Prompt);
+            }
+            out
+        })
     }
 
     /// Collect help entries from all parsers in the stack.
@@ -424,7 +427,7 @@ impl CommandParser for Scope {
         self.0.iter().find(|(c, _)| c.answers_to(word)).map(|(c, _)| c.clone())
     }
 
-    fn evaluate(
+    async fn evaluate(
         &mut self,
         bound: &Invocation<'_>,
         _state: &mut session::State,
@@ -519,6 +522,7 @@ fn format_category(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apps::command::eval::Operation;
     use crate::types::station;
 
     /// A trivial parser that handles only HELP, for testing the stack.
@@ -605,22 +609,25 @@ mod tests {
         )
         .unwrap();
         let info = DefinitionsParser::new(info)
-            .on("ME", Box::new(|_, state| Ok(Evaluated::value(Value::Callsign(state.id.clone())))))
-            .on("VERSION", Box::new(|_, _| Ok(Evaluated::value(Value::Word("v1.0".into())))))
-            .on("BYE", Box::new(|_, _| Ok(Evaluated::then(Control::Exit))))
+            .on(
+                "ME",
+                Operation::sync(|_, state| Ok(Evaluated::value(Value::Callsign(state.id.clone())))),
+            )
+            .on("VERSION", Operation::sync(|_, _| Ok(Evaluated::value(Value::Word("v1.0".into())))))
+            .on("BYE", Operation::sync(|_, _| Ok(Evaluated::then(Control::Exit))))
             .on(
                 "PICK",
-                Box::new(|call, _| {
+                Operation::sync(|call, _| {
                     Ok(Evaluated::value(Value::Command(
                         call.params[0].to_string().to_ascii_uppercase(),
                     )))
                 }),
             )
-            .on("COUNT", Box::new(|_, _| Ok(Evaluated::value(Value::Int(3)))));
+            .on("COUNT", Operation::sync(|_, _| Ok(Evaluated::value(Value::Int(3)))));
         let mail = DefinitionsParser::new(mail)
             .on(
                 "LIST",
-                Box::new(|call, _| {
+                Operation::sync(|call, _| {
                     let from = call.quals.get("FROM").map_or("-".to_string(), ToString::to_string);
                     Ok(Evaluated::value(Value::MsgList(format!(
                         "list {} from {from}",
@@ -628,10 +635,10 @@ mod tests {
                     ))))
                 }),
             )
-            .on("NEW", Box::new(|_, _| Ok(Evaluated::value(Value::MsgList("new".into())))))
+            .on("NEW", Operation::sync(|_, _| Ok(Evaluated::value(Value::MsgList("new".into())))))
             .on(
                 "SEND",
-                Box::new(|call, _| {
+                Operation::sync(|call, _| {
                     Ok(Evaluated::value(Value::Word(format!(
                         "to {}: {}",
                         call.params[0], call.params[1]

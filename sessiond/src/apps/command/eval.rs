@@ -7,6 +7,10 @@
 //!
 //! Design: [command-definitions](/docs/design/command-definitions.md)
 
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
+
 use super::definitions::{Command, Diagnostic, Invocation, Value};
 use super::read::Form;
 use crate::apps::session::State;
@@ -50,6 +54,53 @@ impl Evaluated {
     }
 }
 
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+type Bound = Box<dyn FnMut(&Invocation<'_>, &mut State) -> Result<Evaluated, Diagnostic> + Send>;
+type Asked = Box<dyn FnMut(Values) -> BoxFuture<'static, Result<Evaluated, Diagnostic>> + Send>;
+
+/// The values a call was bound to, owned, for an operation that
+/// outlives the call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Values {
+    pub params: Vec<Value>,
+    pub quals: BTreeMap<String, Value>,
+}
+
 /// What a verb does: the bound call and the session, to its value.
-pub type Operation =
-    Box<dyn FnMut(&Invocation<'_>, &mut State) -> Result<Evaluated, Diagnostic> + Send>;
+/// A `Sync` operation may change the session; a `Query` takes the
+/// values and awaits what it asks of the engine or a service.
+pub enum Operation {
+    Sync(Bound),
+    Query(Asked),
+}
+
+impl Operation {
+    pub fn sync<F>(f: F) -> Self
+    where
+        F: FnMut(&Invocation<'_>, &mut State) -> Result<Evaluated, Diagnostic> + Send + 'static,
+    {
+        Self::Sync(Box::new(f))
+    }
+
+    pub fn query<F, Fut>(mut f: F) -> Self
+    where
+        F: FnMut(Values) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<Evaluated, Diagnostic>> + Send + 'static,
+    {
+        Self::Query(Box::new(move |values| Box::pin(f(values))))
+    }
+
+    pub async fn perform(
+        &mut self,
+        bound: &Invocation<'_>,
+        state: &mut State,
+    ) -> Result<Evaluated, Diagnostic> {
+        match self {
+            Self::Sync(f) => f(bound, state),
+            Self::Query(f) => {
+                f(Values { params: bound.params.clone(), quals: bound.quals.clone() }).await
+            }
+        }
+    }
+}
