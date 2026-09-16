@@ -1,0 +1,65 @@
+command "b*ye" category="BBS" help="Disconnect" exits=#true
+command "q*uit" category="BBS" help="Disconnect" exits=#true
+command "r*ead" category="Mail" help="Read a message" returns="text" {
+    args {
+        param "n" type="int" range="1..4294967295" help="The message number"
+    }
+}
+command "k*ill" category="Mail" help="Kill a message" returns="text" {
+    args {
+        param "n" type="int" range="1..4294967295" help="The message number"
+    }
+}
+command "l*ist" category="Mail" help="List the last messages" returns="text" {
+    args {
+        param "count" type="int" min=0 range="1..1000" help="How many, 20 when not given"
+        exclusive {
+            qual "mi*ne" type="bool" help="Only messages to me"
+            qual "ne*w" type="bool" help="Only messages since my last login"
+        }
+    }
+}
+command "lb*" category="Mail" help="List bulletins" returns="text" {
+    args {
+        param "category" type="word" min=0 help="Only this category"
+    }
+}
+command "lt*" category="Mail" help="List messages to a station" returns="text" {
+    args {
+        param "call" type="callsign"
+    }
+}
+abbrev "LM" "list /mine"
+abbrev "LN" "list /new"
+command "na*me" category="Profile" help="Set your name" returns="text" {
+    args {
+        param "name" type="text"
+    }
+}
+command "ho*mebbs" category="Profile" help="Set your home BBS" returns="text" {
+    args {
+        param "bbs" type="word"
+    }
+}
+command "qt*h" category="Profile" help="Set your QTH" returns="text" {
+    args {
+        param "location" type="text"
+    }
+}
+command "zi*p" category="Profile" help="Set your postal code" returns="text" {
+    args {
+        param "code" type="word"
+    }
+}
+command "pa*ssword" category="Profile" help="Set your password" returns="text" {
+    args {
+        param "password" type="text"
+    }
+}
+command "pr*ofile" category="Profile" help="View your profile" returns="text"
+command "dd*" category="Files" help="DIDADIT download" returns="text" {
+    args {
+        param "file" type="word"
+    }
+}
+command "ddu*" category="Files" help="DIDADIT upload" returns="text"

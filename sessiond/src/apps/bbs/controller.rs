@@ -286,8 +286,12 @@ impl Bbs {
     /// addressed for.
     ///
     /// Runs the message through filters before storing.  Returns
-    /// structured information about the outcome.
-    pub async fn send(
+    /// structured information about the outcome.  The message is
+    /// stored, not routed: the caller rings the forward task's
+    /// doorbell with [`forward`](Self::forward) afterwards, and if
+    /// that never happens the task's own timer finds the message
+    /// anyway (usrv-3gx).
+    pub fn store(
         &mut self,
         msg_type: message::Type,
         to: &str,
@@ -334,13 +338,12 @@ impl Bbs {
         };
 
         let id = self.messages.create_message(header, body)?;
-        // Ring the doorbell rather than route: what routing means is
-        // the forward task's business, and if this call never happens
-        // its own timer finds the message anyway (usrv-3gx).
-        if let Err(e) = self.forward.route_pending().await {
-            log::warn!("BBS: message {id} stored but the forward task did not answer: {e}");
-        }
         if held { Ok(SendResult::Held(id)) } else { Ok(SendResult::Saved(id)) }
+    }
+
+    /// The forward task, to be told a message was stored.
+    pub fn forward(&self) -> ForwardHandle {
+        self.forward.clone()
     }
 
     // ── Profile operations ─────────────────────────────────────
@@ -712,8 +715,7 @@ mod tests {
     #[tokio::test]
     async fn send_personal_accepted() {
         let (mut bbs, _) = test_bbs("N7LEM");
-        let result =
-            bbs.send(message::Type::Personal, "W1AW", "", "Hello", "body text").await.unwrap();
+        let result = bbs.store(message::Type::Personal, "W1AW", "", "Hello", "body text").unwrap();
         assert!(matches!(result, SendResult::Saved(_)));
     }
 
@@ -725,8 +727,7 @@ mod tests {
         let forward = tests_support::forward_for(&messages, &profiles, &wp);
         let mut bbs = Bbs::new("N7LEM", messages, profiles, wp, forward, config);
 
-        let result =
-            bbs.send(message::Type::Personal, "BANNED", "", "Hello", "body").await.unwrap();
+        let result = bbs.store(message::Type::Personal, "BANNED", "", "Hello", "body").unwrap();
         assert!(matches!(result, SendResult::Rejected));
     }
 
@@ -738,8 +739,7 @@ mod tests {
         let forward = tests_support::forward_for(&messages, &profiles, &wp);
         let mut bbs = Bbs::new("N7LEM", messages, profiles, wp, forward, config);
 
-        let result =
-            bbs.send(message::Type::Personal, "SUSPECT", "", "Hello", "body").await.unwrap();
+        let result = bbs.store(message::Type::Personal, "SUSPECT", "", "Hello", "body").unwrap();
         assert!(matches!(result, SendResult::Held(_)));
     }
 
@@ -758,11 +758,11 @@ mod tests {
             "nothing is queued before the send"
         );
 
-        let result =
-            bbs.send(message::Type::Personal, "W1AW", "", "Hello", "body text").await.unwrap();
+        let result = bbs.store(message::Type::Personal, "W1AW", "", "Hello", "body text").unwrap();
         let SendResult::Saved(id) = result else {
             panic!("expected the message to be saved, got {result:?}");
         };
+        bbs.forward().route_pending().await.unwrap();
 
         assert_eq!(
             store.pending_for_remote(&partner).unwrap(),
@@ -817,8 +817,7 @@ mod tests {
         let (mut bbs, store) = test_bbs("N7LEM");
         let partner = crate::types::station::Id::try_from("W1AW").unwrap();
 
-        let result =
-            bbs.send(message::Type::Personal, "N7LEM", "", "To myself", "body").await.unwrap();
+        let result = bbs.store(message::Type::Personal, "N7LEM", "", "To myself", "body").unwrap();
         assert!(matches!(result, SendResult::Saved(_)));
         assert!(
             store.pending_for_remote(&partner).unwrap().is_empty(),

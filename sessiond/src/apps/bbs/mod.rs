@@ -342,8 +342,11 @@ impl TextUi {
                 };
 
             let body = lines.join("\n");
-            return match self.bbs.send(msg_type, &to, &at, &subject, &body).await {
+            return match self.bbs.store(msg_type, &to, &at, &subject, &body) {
                 Ok(result) => {
+                    if let Err(e) = self.bbs.forward().route_pending().await {
+                        log::warn!("BBS: message stored but the forward task did not answer: {e}");
+                    }
                     vec![Response::Output(format::format_send_result(&result)), Response::Prompt]
                 }
                 Err(e) => self.send_error(e),
@@ -1103,5 +1106,46 @@ mod tests {
         let sid = our_sid_line();
         assert!(sid.starts_with("[ubpq-"), "got: {sid}");
         assert!(sid.contains("FHB$]"), "expected FHB$ flags, got: {sid}");
+    }
+}
+
+#[cfg(test)]
+mod defined {
+    use crate::apps::command::definitions::Definitions;
+
+    const BBS: &str = include_str!("definitions/bbs.kdl");
+    const OWN: &str = include_str!("definitions/ui.kdl");
+
+    #[test]
+    fn the_definitions_name_the_fbb_set_with_its_abbreviations() {
+        let bbs = Definitions::parse(BBS).unwrap();
+        let names: Vec<&str> = bbs.commands().iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "BYE", "QUIT", "READ", "KILL", "LIST", "LB", "LT", "NAME", "HOMEBBS", "QTH", "ZIP",
+                "PASSWORD", "PROFILE", "DD", "DDU"
+            ]
+        );
+        assert_eq!(bbs.abbrev("lm"), Some("list /mine"));
+        assert_eq!(bbs.abbrev("LN"), Some("list /new"));
+        assert_eq!(bbs.command("l").unwrap().usage(), "L[IST] [count] [/MI[NE]] [/NE[W]]");
+        assert_eq!(bbs.command("lb").unwrap().usage(), "LB [category]");
+        assert_eq!(bbs.command("lt").unwrap().usage(), "LT call");
+        assert_eq!(bbs.command("r").unwrap().usage(), "R[EAD] n");
+        assert_eq!(bbs.command("pa").unwrap().usage(), "PA[SSWORD] password");
+        assert_eq!(bbs.command("dd").unwrap().name, "DD");
+        assert_eq!(bbs.command("ddu").unwrap().name, "DDU");
+        let own = Definitions::parse(OWN).unwrap();
+        let names: Vec<&str> = own.commands().iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["SEND", "HELP"]);
+        assert_eq!(own.abbrev("sp"), Some("send /personal"));
+        assert_eq!(own.abbrev("SB"), Some("send /bulletin"));
+        assert_eq!(own.abbrev("ST"), Some("send /traffic"));
+        assert_eq!(own.abbrev("?"), Some("help"));
+        assert_eq!(
+            own.command("s").unwrap().usage(),
+            "S[END] to [route] [/PE[RSONAL]] [/BU[LLETIN]] [/TR[AFFIC]]"
+        );
     }
 }
