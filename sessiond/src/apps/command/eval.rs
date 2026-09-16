@@ -7,7 +7,8 @@
 //!
 //! Design: [command-table](/docs/design/command-table.md)
 
-use super::definitions::{Diagnostic, Invocation, Value};
+use super::definitions::{Command, Diagnostic, Invocation, Value};
+use super::read::Call;
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
 
@@ -17,9 +18,15 @@ pub enum Control {
     Stay,
     Exit,
     Transition(Next),
-    /// The lines this call stands for: the stack runs them, and the
-    /// call is worth the last.
-    Run(Vec<String>),
+    /// The body this call stands for: the stack evaluates it in the
+    /// call's scope, and the call is worth the last.
+    Run(Expansion),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expansion {
+    pub body: Vec<Call>,
+    pub scope: Vec<(Command, Option<Value>)>,
 }
 
 /// A call's value and what it asks of the session.

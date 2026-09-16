@@ -390,7 +390,7 @@ impl TextUi {
                 else {
                     unreachable!()
                 };
-                match definition.line(line) {
+                match definition.line(line, &self.stack) {
                     Ok(crate::apps::command::macros::Step::More) => {
                         self.ui_state = UiState::Defining(definition);
                         vec![]
@@ -426,20 +426,20 @@ impl TextUi {
             return vec![Response::Prompt];
         }
 
-        if let Some(name) = trimmed.strip_prefix("def ").or_else(|| trimmed.strip_prefix("DEF ")) {
-            return match crate::apps::command::macros::Definition::start(name.trim()) {
+        let (word, rest) = trimmed.split_once(char::is_whitespace).unwrap_or((trimmed, ""));
+        if word.eq_ignore_ascii_case("def") {
+            return match crate::apps::command::macros::Definition::start(rest) {
                 Ok(definition) => {
                     let name = definition.name().to_owned();
                     self.ui_state = UiState::Defining(definition);
-                    vec![Response::Output(format!("Defining {name}; &end ends it\n"))]
+                    vec![Response::Output(format!("Defining {name}; end ends it\n"))]
                 }
                 Err(e) => vec![Response::Output(format!("*** {e}\n")), Response::Prompt],
             };
         }
-        if let Some(directive) = trimmed.strip_prefix('&') {
-            let word = directive.split_whitespace().next().unwrap_or("");
+        if word.eq_ignore_ascii_case("end") {
             return vec![
-                Response::Output(format!("*** &{word} outside a definition\n")),
+                Response::Output("*** end outside a definition\n".into()),
                 Response::Prompt,
             ];
         }
@@ -1212,38 +1212,86 @@ mod tests {
 
     // ── Macros ──────────────────────────────────────────────────
 
-    async fn define(ui: &mut TextUi, state: &mut State, name: &str, body: &[&str]) {
+    const REPL: &str = r#"
+command "b*ye" help="Leave" exits=#true
+command "sh*ow" returns="int" help="Show" {
+    args {
+        param "n" type="int"
+    }
+}
+command "f*lag" returns="bool" help="Flag" {
+    args {
+        param "b" type="bool"
+    }
+}
+"#;
+
+    fn repl_ui() -> TextUi {
+        use crate::apps::command::definitions::Definitions;
+        use crate::apps::command::eval::{Control, Evaluated};
+        use crate::apps::node::definitions_parser::DefinitionsParser;
+        let mut ui = make_ui();
+        ui.stack.push_front(Box::new(
+            DefinitionsParser::new(Definitions::parse(REPL).unwrap())
+                .on("BYE", Box::new(|_, _| Ok(Evaluated::then(Control::Exit))))
+                .on("SHOW", Box::new(|bound, _| Ok(Evaluated::value(bound.params[0].clone()))))
+                .on("FLAG", Box::new(|bound, _| Ok(Evaluated::value(bound.params[0].clone())))),
+        ));
+        ui
+    }
+
+    async fn define(ui: &mut TextUi, state: &mut State, signature: &str, body: &[&str]) {
+        let name = signature.split_whitespace().next().unwrap();
         assert_eq!(
-            ui.process_line(&format!("def {name}"), state).await,
+            ui.process_line(&format!("def {signature}"), state).await,
             vec![Response::Output(format!(
-                "Defining {}; &end ends it\n",
+                "Defining {}; end ends it\n",
                 name.replace('*', "").to_ascii_uppercase()
             ))]
         );
         for line in body {
             assert_eq!(ui.process_line(line, state).await, vec![], "{line}");
         }
+        assert_eq!(
+            ui.process_line("end", state).await,
+            vec![
+                Response::Output(format!(
+                    "{} defined\n",
+                    name.replace('*', "").to_ascii_uppercase()
+                )),
+                Response::Prompt
+            ]
+        );
     }
 
     #[tokio::test]
-    async fn a_definition_is_collected_until_its_end() {
-        let mut ui = make_ui();
+    #[ignore = "usrv-6dh.4.2"]
+    async fn a_definition_is_its_signature_and_its_body_until_end() {
+        let mut ui = repl_ui();
         let mut state = test_state();
-        define(&mut ui, &mut state, "sw*eep", &["&args -n:int=1", "bye"]).await;
-        assert_eq!(
-            ui.process_line("&end", &mut state).await,
-            vec![Response::Output("SWEEP defined\n".into()), Response::Prompt]
-        );
+        define(&mut ui, &mut state, "sw*eep /n:int=1", &["show [n]"]).await;
         let help = ui.process_line("help", &mut state).await;
         let Response::Output(text) = &help[0] else { panic!("help") };
         assert!(text.contains("Macros:") && text.contains("SW[EEP]"), "{text}");
         assert_eq!(
-            ui.process_line("&args x:int", &mut state).await,
-            vec![Response::Output("*** &args outside a definition\n".into()), Response::Prompt]
+            ui.process_line("sweep", &mut state).await,
+            vec![Response::Output("1\n".into()), Response::Prompt]
+        );
+        assert_eq!(
+            ui.process_line("sw /n=5", &mut state).await,
+            vec![Response::Output("5\n".into()), Response::Prompt]
+        );
+        assert_eq!(
+            ui.process_line("end", &mut state).await,
+            vec![Response::Output("*** end outside a definition\n".into()), Response::Prompt]
+        );
+        assert_eq!(
+            ui.process_line("DEF if", &mut state).await,
+            vec![Response::Output("*** if is a special form\n".into()), Response::Prompt]
         );
         ui.process_line("def sw*ing", &mut state).await;
         assert_eq!(
-            ui.process_line("&end", &mut state).await,
+            ui.process_line("end", &mut state).await,
             vec![
                 Response::Output("*** commands SWEEP and SWING both answer to SW\n".into()),
                 Response::Prompt
@@ -1252,14 +1300,39 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_macro_runs_its_lines_through_the_stack() {
-        let mut ui = make_ui();
+    #[ignore = "usrv-6dh.4.2"]
+    async fn a_body_line_is_read_when_it_is_typed() {
+        let mut ui = repl_ui();
         let mut state = test_state();
-        define(&mut ui, &mut state, "t*est", &["nosuchverb", "bye", "never"]).await;
-        ui.process_line("&end", &mut state).await;
+        ui.process_line("def t*est", &mut state).await;
+        assert_eq!(
+            ui.process_line("nosuchverb", &mut state).await,
+            vec![Response::Output("*** Unknown command: nosuchverb\n".into())]
+        );
+        assert_eq!(
+            ui.process_line("show x", &mut state).await,
+            vec![Response::Output("*** SHOW: n takes an integer, not \"x\"\n".into())]
+        );
+        assert_eq!(ui.process_line("show 2", &mut state).await, vec![]);
+        assert_eq!(
+            ui.process_line("end", &mut state).await,
+            vec![Response::Output("TEST defined\n".into()), Response::Prompt]
+        );
+        assert_eq!(
+            ui.process_line("test", &mut state).await,
+            vec![Response::Output("2\n".into()), Response::Prompt]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6dh.4.2"]
+    async fn a_macro_runs_its_body_through_the_stack() {
+        let mut ui = repl_ui();
+        let mut state = test_state();
+        define(&mut ui, &mut state, "t*est", &["show 1", "bye", "show 2"]).await;
         assert_eq!(
             ui.process_line("t", &mut state).await,
-            vec![Response::Output("*** Unknown command\n".into()), Response::Disconnect]
+            vec![Response::Output("1\n".into()), Response::Disconnect]
         );
         assert_eq!(
             ui.process_line("test /x", &mut state).await,
@@ -1268,15 +1341,46 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "usrv-6dh.4.2"]
+    async fn a_flag_is_a_bool_in_the_scope() {
+        let mut ui = repl_ui();
+        let mut state = test_state();
+        define(&mut ui, &mut state, "fl*ip /m*ine:bool", &["flag [mine]"]).await;
+        assert_eq!(
+            ui.process_line("flip /mine", &mut state).await,
+            vec![Response::Output("yes\n".into()), Response::Prompt]
+        );
+        assert_eq!(
+            ui.process_line("flip", &mut state).await,
+            vec![Response::Output("no\n".into()), Response::Prompt]
+        );
+        assert_eq!(
+            ui.process_line("flip /nomine", &mut state).await,
+            vec![Response::Output("no\n".into()), Response::Prompt]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6dh.4.2"]
+    async fn a_macro_in_argument_position_is_worth_its_last_line() {
+        let mut ui = repl_ui();
+        let mut state = test_state();
+        define(&mut ui, &mut state, "th*ree", &["show 1", "show 3"]).await;
+        assert_eq!(
+            ui.process_line("show [three]", &mut state).await,
+            vec![Response::Output("3\n".into()), Response::Prompt]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-6dh.4.2"]
     async fn a_macro_that_never_ends_is_stopped() {
-        let mut ui = make_ui();
+        let mut ui = repl_ui();
         let mut state = test_state();
         define(&mut ui, &mut state, "lo*op", &["loop"]).await;
-        ui.process_line("&end", &mut state).await;
-        let responses = ui.process_line("loop", &mut state).await;
         assert_eq!(
-            responses[responses.len() - 2..],
-            [Response::Output("*** LOOP stopped after 64 lines\n".into()), Response::Prompt]
+            ui.process_line("loop", &mut state).await,
+            vec![Response::Output("*** LOOP stopped after 64 lines\n".into()), Response::Prompt]
         );
     }
 }

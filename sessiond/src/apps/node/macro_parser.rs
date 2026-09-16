@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 The ubpq-rs authors
 
-//! The session's macros as a parser on the stack: their rows are read
-//! like any table's, and a call to one is worth its lines run.
+//! The session's macros as a parser on the stack: their definitions
+//! are read like any list's, and a call to one is worth its body
+//! evaluated in its scope.
 //!
-//! Design: [command-table](/docs/design/command-table.md)
+//! Design: [command-definitions](/docs/design/command-definitions.md)
 
 use std::sync::{Arc, Mutex};
 
@@ -57,7 +58,7 @@ impl CommandParser for MacroParser {
         bound: &Invocation<'_>,
         _state: &mut State,
     ) -> Option<Result<Evaluated, Diagnostic>> {
-        let lines = self.macros().lines(bound)?;
-        Some(Ok(Evaluated::then(Control::Run(lines))))
+        let expansion = self.macros().expansion(bound)?;
+        Some(Ok(Evaluated::then(Control::Run(expansion))))
     }
 }

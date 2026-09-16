@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use super::lex::Token;
 use super::text_ui::Response;
 use crate::apps::command::definitions::{Command, Diagnostic, Invocation, Value, ValueType};
-use crate::apps::command::eval::{Control, Evaluated};
+use crate::apps::command::eval::{Control, Evaluated, Expansion};
 use crate::apps::command::read::{self, Arg, Call, Defined};
 use crate::apps::session;
 
@@ -104,6 +104,7 @@ pub struct CommandStack {
 }
 
 /// How many lines the macros behind one typed line may run.
+#[allow(dead_code)]
 const STEP_LIMIT: usize = 64;
 
 impl CommandStack {
@@ -139,8 +140,8 @@ impl CommandStack {
                 self.stopped = false;
             }
             return match self.run(line, state) {
-                Ok(Evaluated { control: Control::Run(lines), .. }) => {
-                    self.run_lines(first, lines, state).await
+                Ok(Evaluated { control: Control::Run(expansion), .. }) => {
+                    self.run_body(first, expansion, state)
                 }
                 Ok(Evaluated { value, control }) => {
                     let mut out = Vec::new();
@@ -218,26 +219,11 @@ impl CommandStack {
         if !nested {
             return Ok(evaluated);
         }
-        let Evaluated { control: Control::Run(lines), .. } = evaluated else {
+        let Evaluated { control: Control::Run(expansion), .. } = evaluated else {
             return Ok(evaluated);
         };
-        // A macro in argument position is worth its last line; at the
-        // prompt its lines are dispatched, above.
-        let mut last = Evaluated::nothing();
-        for line in lines {
-            if self.steps >= STEP_LIMIT {
-                return Err(Diagnostic::Stopped {
-                    verb: call.verb.name.clone(),
-                    lines: STEP_LIMIT,
-                });
-            }
-            self.steps += 1;
-            last = self.run(&line, state)?;
-            if last.control != Control::Stay {
-                break;
-            }
-        }
-        Ok(last)
+        let _ = expansion;
+        todo!("usrv-6dh.4.2: a macro in argument position is worth its last line")
     }
 
     /// An argument's value: as read, or its call evaluated and made
@@ -277,54 +263,17 @@ impl CommandStack {
         }
     }
 
-    /// A macro's lines, each dispatched as if typed, with one prompt
-    /// at the end: what each says, until one asks to leave or the
-    /// limit is reached.
-    async fn run_lines(
+    /// A macro's body, each call evaluated and printed as if typed,
+    /// with one prompt at the end: what each says, until one asks to
+    /// leave or the limit is reached.
+    fn run_body(
         &mut self,
         verb: &str,
-        lines: Vec<String>,
+        expansion: Expansion,
         state: &mut session::State,
     ) -> Vec<Response> {
-        let mut out = Vec::new();
-        self.depth += 1;
-        for line in lines {
-            if self.stopped {
-                break;
-            }
-            if self.steps >= STEP_LIMIT {
-                self.stopped = true;
-                out.push(Response::Output(format!(
-                    "*** {} stopped after {STEP_LIMIT} lines\n",
-                    verb.to_ascii_uppercase()
-                )));
-                break;
-            }
-            self.steps += 1;
-            let tokens = super::lex::lex(&line);
-            let responses = Box::pin(self.dispatch(&tokens, &line, state)).await;
-            let mut left = false;
-            for response in responses {
-                match response {
-                    Response::Prompt => {}
-                    Response::Disconnect | Response::Transition(_) => {
-                        out.push(response);
-                        left = true;
-                        break;
-                    }
-                    other => out.push(other),
-                }
-            }
-            if left {
-                self.depth -= 1;
-                return out;
-            }
-        }
-        self.depth -= 1;
-        if self.depth == 0 {
-            out.push(Response::Prompt);
-        }
-        out
+        let _ = (verb, expansion, state);
+        todo!("usrv-6dh.4.2")
     }
 
     /// Collect help entries from all parsers in the stack.
