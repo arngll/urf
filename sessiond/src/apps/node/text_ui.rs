@@ -44,18 +44,6 @@ pub enum Response {
     Transition(Next),
 }
 
-// ── Text extraction ──────────────────────────────────────────────────
-
-/// Extract text after the first whitespace-delimited word.
-///
-/// Used for commands that take free-form text (WP, APRS, RADIO) to
-/// preserve the original casing and spacing.
-pub(crate) fn freeform_text(original: &str) -> String {
-    original
-        .split_once(|c: char| c.is_ascii_whitespace())
-        .map_or(String::new(), |(_, rest)| rest.trim().to_string())
-}
-
 // ── TextUi ───────────────────────────────────────────────────────
 
 /// Internal state for multi-step interactions.
@@ -271,7 +259,7 @@ impl TextUi {
         );
         if verified {
             session.set_sysop(true);
-            let sysop = super::sysop_parser::SysopParser::new(
+            let sysop = super::sysop_parser::parser(
                 self.config,
                 self.hadr.clone(),
                 self.monitor_tx.clone(),
@@ -316,11 +304,8 @@ mod tests {
         let parsers: Vec<Box<dyn super::super::command::CommandParser>> = vec![
             Box::new(super::super::port_parser::parser(shared.connector.clone(), mheard.clone())),
             Box::new(super::super::engine_parser::parser(shared.connector.clone())),
-            Box::new(super::super::service_parsers::WpParser::new(
-                shared.my_id.clone(),
-                shared.wp.clone(),
-            )),
-            Box::new(super::super::service_parsers::CmsParser),
+            Box::new(super::super::service_parsers::wp(shared.my_id.clone(), shared.wp.clone())),
+            Box::new(super::super::service_parsers::cms()),
             Box::new(base),
         ];
         let stack = CommandStack::new(parsers);
@@ -612,16 +597,8 @@ mod tests {
         );
     }
 
-    // ── Argument parser unit tests ───────────────────────────────
-
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
-    }
-    #[test]
-    fn freeform_text_extracts_after_command() {
-        assert_eq!(freeform_text("WP N0CALL"), "N0CALL");
-        assert_eq!(freeform_text("RADIO FA014250000"), "FA014250000");
-        assert_eq!(freeform_text("WP"), "");
     }
 
     // ── Macros ──────────────────────────────────────────────────

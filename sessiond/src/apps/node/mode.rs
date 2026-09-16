@@ -73,19 +73,19 @@ pub(crate) fn factory<I: Io>(
             Box::new(port_parser::parser(engine.connector.clone(), mheard.clone())),
             Box::new(engine_parser::parser(engine.connector.clone())),
             // WP — always present (WP store is always available).
-            Box::new(service_parsers::WpParser::new(station.my_id.clone(), wp.clone())),
+            Box::new(service_parsers::wp(station.my_id.clone(), wp.clone())),
             // CMS/FLMSG stubs — always present.
-            Box::new(service_parsers::CmsParser),
+            Box::new(service_parsers::cms()),
         ];
 
         if mail_configured {
-            parsers.push(Box::new(service_parsers::MailParser));
+            parsers.push(Box::new(service_parsers::mail()));
         }
         if chat_configured {
-            parsers.push(Box::new(service_parsers::ChatParser));
+            parsers.push(Box::new(service_parsers::chat()));
         }
         if let Some(ref aprs) = aprs {
-            parsers.push(Box::new(service_parsers::AprsParser::new(aprs.clone())));
+            parsers.push(Box::new(service_parsers::aprs(aprs.clone())));
         }
 
         // Base parser — always last (handles unknown commands).
