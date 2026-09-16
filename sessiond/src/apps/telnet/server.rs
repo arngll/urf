@@ -839,7 +839,7 @@ mod tests {
         let response = client.read_until(b"N7LEM > ", Duration::from_secs(2)).await;
         let text = String::from_utf8_lossy(&response);
 
-        assert!(text.contains("BYE"), "expected 'BYE' in help output: {text:?}",);
+        assert!(text.contains("B[YE]"), "expected B[YE] in help output: {text:?}",);
         assert!(text.contains("N7LEM > "), "expected prompt after help: {text:?}",);
 
         cancel.cancel();

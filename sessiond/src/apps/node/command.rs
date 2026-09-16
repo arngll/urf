@@ -151,7 +151,7 @@ impl CommandStack {
                 Ok(Evaluated { value, control }) => {
                     let mut out = Vec::new();
                     if let Some(value) = value {
-                        out.push(Response::Output(format!("{value}\n")));
+                        out.push(Response::Output(printed(&value)));
                     }
                     out.push(match control {
                         Control::Stay => Response::Prompt,
@@ -368,7 +368,7 @@ impl CommandStack {
                     }
                     Ok(Evaluated { value, control }) => {
                         if let Some(value) = value {
-                            out.push(Response::Output(format!("{value}\n")));
+                            out.push(Response::Output(printed(&value)));
                         }
                         match control {
                             Control::Stay => {}
@@ -454,6 +454,15 @@ impl Defined for CommandStack {
 /// appear at the end in alphabetical order.
 const CATEGORY_ORDER: &[&str] =
     &["Session", "Info", "NET/ROM", "Ports", "IP", "AGW", "AXIP", "Mail", "Services", "Sysop"];
+
+/// A value as Print shows it: its text, ending in one newline.
+fn printed(value: &Value) -> String {
+    let mut text = value.to_string();
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text
+}
 
 /// Format help entries into categorized display text.
 ///

@@ -57,7 +57,7 @@ pub(crate) fn factory<I: Io>(
     let chat_configured = services.chat.is_some();
 
     Box::new(move |_state| -> AppModeFuture<I> {
-        let base = base_parser::BaseParser::new(
+        let base = base_parser::parser(
             station.my_id.clone(),
             station.my_alias.clone(),
             station.config,

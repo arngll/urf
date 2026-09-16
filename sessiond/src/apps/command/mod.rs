@@ -22,37 +22,6 @@ use crate::types::netrom::{self, routing};
 use crate::types::{fwd_history, port, station};
 use jiff::Timestamp;
 
-// ── Command argument types ───────────────────────────────────────────
-
-/// Arguments for the LISTEN command.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ListenArgs {
-    /// Display usage.
-    Show,
-    /// Turn listening off.
-    Off,
-    /// Listen on specific ports.
-    Ports(Vec<port::Num>),
-}
-
-/// Arguments for the PACLEN command.
-#[derive(Debug, Clone, PartialEq)]
-pub enum PaclenArgs {
-    /// Display current value.
-    Show,
-    /// Set paclen to given value.
-    Set(u16),
-}
-
-/// Arguments for the IDLETIME command.
-#[derive(Debug, Clone, PartialEq)]
-pub enum IdleTimeArgs {
-    /// Display current value.
-    Show,
-    /// Set idle time to given value.
-    Set(u16),
-}
-
 // ── Query data types ─────────────────────────────────────────────────
 
 /// A session entry (for the `USERS` command).

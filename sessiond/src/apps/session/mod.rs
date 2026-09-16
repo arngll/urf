@@ -369,6 +369,12 @@ impl State {
     /// Apply a listen mask update and return a formatted confirmation.
     pub fn apply_listen_mask(&mut self, mask: u16) -> String {
         self.listen_mask = mask;
+        self.listen_status()
+    }
+
+    /// The listen mask as the LISTEN command shows it.
+    pub fn listen_status(&self) -> String {
+        let mask = self.listen_mask;
         if mask == 0 {
             "Listen mode OFF\n".to_string()
         } else {

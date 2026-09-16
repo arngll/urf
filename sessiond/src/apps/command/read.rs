@@ -357,6 +357,7 @@ fn read_call(
             if text.is_empty() {
                 match &param.default {
                     Some(d) => params.push(Arg::Value(Value::Text(d.clone()))),
+                    None if param.min == 0 => {}
                     None => return Err(usage()),
                 }
             } else {
@@ -583,6 +584,19 @@ abbrev "SS" "SK"
             "*** SS: an abbreviation of an abbreviation"
         );
         assert_eq!(rd("sk", &t).unwrap_err().to_string(), "*** Usage: S[END] to subject");
+    }
+
+    #[test]
+    fn an_optional_text_parameter_may_be_absent() {
+        let t = Definitions::parse(
+            "command \"n*ote\" help=\"Note\" { args { param \"text\" type=\"text\" min=0 } }",
+        )
+        .unwrap();
+        assert_eq!(rd("note", &t).unwrap().params, vec![]);
+        assert_eq!(
+            rd("note a [b] c", &t).unwrap().params,
+            vec![Arg::Value(Value::Text("a [b] c".into()))]
+        );
     }
 
     #[test]

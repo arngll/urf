@@ -18,13 +18,11 @@
 //!
 //! This is the same pattern as [`bbs::TextUi`](crate::apps::bbs::TextUi).
 
-use winnow::combinator::opt;
 use winnow::error::{ErrMode, ParserError};
 use winnow::prelude::*;
-use winnow::token::{any, one_of};
+use winnow::token::any;
 
-use crate::apps::command;
-use crate::types::{port, rose, station};
+use crate::types::{port, station};
 
 use tokio::sync::broadcast;
 
@@ -34,27 +32,6 @@ use crate::core::services::forward::ForwardHandle;
 use super::lex::{self, Token};
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
-
-// ── ConnectTarget ───────────────────────────────────────────────────────
-
-/// Parsed target for the CONNECT command.
-///
-/// Discriminates between L2 (port-based AX.25), NET/ROM (L4 circuit)
-/// and ROSE (X.121) connections at parse time, so downstream code
-/// receives typed data rather than raw strings.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ConnectTarget {
-    /// `C <callsign>` — a NET/ROM circuit; the engine routes it.
-    Netrom { dst: station::Id },
-    /// `C <port> <callsign> [VIA ...]` — an AX.25 link on one port.
-    Ax25 { port: port::Num, dst: station::Id, via: Vec<station::Id> },
-    /// `C <x121> [<callsign>]` — a ROSE circuit; the engine routes it.
-    Rose { dst: rose::Address, called: Option<station::Id> },
-}
-
-const CONNECT_USAGE: &str = "Usage: CONNECT <callsign>\n\
-                             Usage: CONNECT <port> <callsign> [VIA <digi>,...]\n\
-                             Usage: CONNECT <x121> [<callsign>]";
 
 // ── Response ─────────────────────────────────────────────────────────
 
@@ -105,20 +82,6 @@ pub(crate) fn usage(msg: impl Into<String>) -> ErrMode<ParseError> {
     ErrMode::Cut(ParseError { message: msg.into() })
 }
 
-/// Promotes a `Backtrack` error to a `Cut` error with a custom message.
-///
-/// Existing `Cut` errors pass through unchanged, preserving their
-/// more specific context (e.g. "invalid port number: 999").
-pub(crate) fn require<T>(
-    result: ModalResult<T, ParseError>,
-    msg: &str,
-) -> ModalResult<T, ParseError> {
-    result.map_err(|e| match e {
-        ErrMode::Backtrack(_) => usage(msg),
-        cut => cut,
-    })
-}
-
 // ── Winnow primitives ───────────────────────────────────────────────
 
 pub(crate) fn digits(input: &mut Stream<'_>) -> ModalResult<String, ParseError> {
@@ -135,28 +98,10 @@ pub(crate) fn port_num(input: &mut Stream<'_>) -> ModalResult<port::Num, ParseEr
     s.parse::<port::Num>().map_err(|_| usage(format!("invalid port number: {s}")))
 }
 
-/// Consumes a number token and validates it as a `u16`.
-pub(crate) fn u16_value(input: &mut Stream<'_>) -> ModalResult<u16, ParseError> {
-    let s = digits.parse_next(input)?;
-    s.parse::<u16>().map_err(|_| usage(format!("value too large: {s}")))
-}
-
 /// Consumes any token that has a string representation and returns it
 /// uppercased.
 pub(crate) fn ident(input: &mut Stream<'_>) -> ModalResult<String, ParseError> {
     any.verify_map(|t: Token| t.to_ident().map(|s| s.to_ascii_uppercase())).parse_next(input)
-}
-
-// ── Token matchers ───────────────────────────────────────────────────
-
-pub(crate) fn is_via(t: Token) -> bool {
-    t == Token::Via
-}
-pub(crate) fn is_off(t: Token) -> bool {
-    t == Token::Off
-}
-pub(crate) fn is_comma(t: Token) -> bool {
-    t == Token::Comma
 }
 
 // ── Text extraction ──────────────────────────────────────────────────
@@ -169,140 +114,6 @@ pub(crate) fn freeform_text(original: &str) -> String {
     original
         .split_once(|c: char| c.is_ascii_whitespace())
         .map_or(String::new(), |(_, rest)| rest.trim().to_string())
-}
-
-// ── Inline argument parsers ──────────────────────────────────────────
-
-/// Parse a callsign token as a [`station::Id`].
-fn parse_station_id(input: &mut Stream<'_>, ctx: &str) -> ModalResult<station::Id, ParseError> {
-    let raw = ident(input).map_err(|e| match e {
-        ErrMode::Backtrack(_) => usage(format!("{ctx}: expected callsign")),
-        other => other,
-    })?;
-    station::Id::parse(&raw).map_err(|e| usage(format!("{ctx}: bad callsign '{raw}': {e}")))
-}
-
-/// Parse an optional `VIA <digi>,...` path into parsed [`station::Id`]s.
-fn parse_via(input: &mut Stream<'_>) -> ModalResult<Vec<station::Id>, ParseError> {
-    if opt(one_of(is_via)).parse_next(input)?.is_none() {
-        return Ok(vec![]);
-    }
-    let mut digis = Vec::new();
-    while !input.is_empty() {
-        if opt(one_of(is_comma)).parse_next(input)?.is_some() {
-            continue;
-        }
-        digis.push(parse_station_id(input, "CONNECT VIA")?);
-    }
-    Ok(digis)
-}
-
-/// Parse CONNECT arguments into a typed [`ConnectTarget`].
-///
-/// Syntax:
-/// - `<callsign>` — a NET/ROM circuit; the engine routes it
-/// - `<port> <callsign> [VIA <digi>,...]` — an AX.25 link
-/// - `<x121> [<callsign>]` — a ROSE circuit; the engine routes it
-///
-/// Discriminates on the first token: a run of ten digits is an X.121
-/// address and takes at most a callsign after it; a shorter run is a port
-/// number (1–65535) and the second token is the destination callsign;
-/// a longer run is neither.  Digipeaters route AX.25 frames, so
-/// naming them without a port is a usage error rather than a
-/// silently ignored path.
-pub(crate) fn parse_connect(input: &mut Stream<'_>) -> ModalResult<ConnectTarget, ParseError> {
-    if let Some(d) = opt(digits).parse_next(input)? {
-        return match rose::Address::parse(&d) {
-            Ok(dst) => {
-                let called = match opt(ident).parse_next(input)? {
-                    Some(raw) => Some(
-                        station::Id::parse(&raw)
-                            .map_err(|e| usage(format!("CONNECT: bad callsign '{raw}': {e}")))?,
-                    ),
-                    None => None,
-                };
-                if !input.is_empty() {
-                    return Err(usage(CONNECT_USAGE));
-                }
-                Ok(ConnectTarget::Rose { dst, called })
-            }
-            Err(_) => {
-                let port = if d.len() < rose::DIGITS { d.parse::<port::Num>().ok() } else { None };
-                let port = port.ok_or_else(|| {
-                    usage(format!(
-                        "CONNECT: {d} is not a port (1-65535) or an X.121 address (10 digits)"
-                    ))
-                })?;
-                let dst = parse_station_id(input, "CONNECT")?;
-                let via = parse_via(input)?;
-                Ok(ConnectTarget::Ax25 { port, dst, via })
-            }
-        };
-    }
-
-    // NET/ROM syntax: first token is a callsign.
-    let dst_raw = require(ident(input), CONNECT_USAGE)?;
-    let dst = station::Id::parse(&dst_raw)
-        .map_err(|e| usage(format!("CONNECT: bad callsign '{dst_raw}': {e}")))?;
-    if !parse_via(input)?.is_empty() {
-        return Err(usage(
-            "CONNECT: digipeaters need a port: CONNECT <port> <callsign> VIA <digi>,...",
-        ));
-    }
-    Ok(ConnectTarget::Netrom { dst })
-}
-
-/// Parse LISTEN arguments: `[OFF | 0 | <port>,...]`.
-pub(crate) fn parse_listen(input: &mut Stream<'_>) -> ModalResult<command::ListenArgs, ParseError> {
-    if input.is_empty() {
-        return Ok(command::ListenArgs::Show);
-    }
-
-    if opt(one_of(is_off)).parse_next(input)?.is_some() {
-        return Ok(command::ListenArgs::Off);
-    }
-
-    // LISTEN 0 (zero means off).
-    if matches!(*input, [Token::Digits(d)] if d.bytes().all(|b| b == b'0')) {
-        *input = &[];
-        return Ok(command::ListenArgs::Off);
-    }
-
-    let mut ports = Vec::new();
-    while !input.is_empty() {
-        if opt(one_of(is_comma)).parse_next(input)?.is_some() {
-            continue;
-        }
-        let p = port_num(input).map_err(|e| match e {
-            ErrMode::Backtrack(_) => usage("LISTEN: expected port number"),
-            other => other,
-        })?;
-        ports.push(p);
-    }
-
-    if ports.is_empty() {
-        return Ok(command::ListenArgs::Show);
-    }
-
-    Ok(command::ListenArgs::Ports(ports))
-}
-
-/// Parse PACLEN arguments: `[<value>]`.
-pub(crate) fn parse_paclen(input: &mut Stream<'_>) -> ModalResult<command::PaclenArgs, ParseError> {
-    match opt(u16_value).parse_next(input)? {
-        Some(n) => Ok(command::PaclenArgs::Set(n)),
-        None => Ok(command::PaclenArgs::Show),
-    }
-}
-
-/// Parse IDLETIME arguments: `[<value>]`.
-pub(crate) fn parse_idletime(
-    input: &mut Stream<'_>,
-) -> ModalResult<command::IdleTimeArgs, ParseError> {
-    match opt(u16_value).parse_next(input)? {
-        Some(n) => Ok(command::IdleTimeArgs::Set(n)),
-        None => Ok(command::IdleTimeArgs::Show),
-    }
 }
 
 // ── TextUi ───────────────────────────────────────────────────────
@@ -328,6 +139,10 @@ enum UiState {
 ///
 /// PASSWORD is handled directly (it modifies `UiState`).  All other
 /// commands dispatch through the stack.
+/// The text UI's own commands: HELP, which needs the whole stack,
+/// and PASSWORD, which changes the UI's state.
+const OWN: &str = include_str!("definitions/ui.kdl");
+
 pub struct TextUi {
     /// Decomposed handles for sysop challenge/password and parser construction.
     config: &'static station::Config,
@@ -337,6 +152,7 @@ pub struct TextUi {
     monitor_file_cancel:
         std::sync::Arc<std::sync::Mutex<Option<tokio_util::sync::CancellationToken>>>,
     stack: super::command::CommandStack,
+    own: crate::apps::command::definitions::Definitions,
     macros: std::sync::Arc<std::sync::Mutex<crate::apps::command::macros::Macros>>,
     ui_state: UiState,
 }
@@ -361,6 +177,8 @@ impl TextUi {
             monitor_tx,
             forward,
             monitor_file_cancel: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            own: crate::apps::command::definitions::Definitions::parse(OWN)
+                .expect("the text UI's definitions are checked by their test"),
             stack,
             macros,
             ui_state: UiState::Normal,
@@ -453,15 +271,17 @@ impl TextUi {
         }
 
         // PASSWORD is handled directly — it modifies TextUi state
-        // (multi-step challenge/response flow).
-        if tokens[0] == Token::Password {
-            return self.handle_password();
-        }
-
-        // HELP is handled directly — it needs the full stack to
-        // collect help entries from all active parsers.
-        if matches!(tokens[0], Token::Help | Token::Question) {
-            return self.format_help();
+        // (multi-step challenge/response flow).  HELP is handled
+        // directly — it needs the full stack to collect help entries
+        // from all active parsers.
+        match crate::apps::command::read::read(trimmed, &self.own) {
+            Ok(crate::apps::command::read::Form::Call(call)) if call.verb.name == "PASSWORD" => {
+                return self.handle_password();
+            }
+            Ok(crate::apps::command::read::Form::Call(_)) => return self.format_help(),
+            Ok(crate::apps::command::read::Form::Computed(_)) => {}
+            Err(crate::apps::command::definitions::Diagnostic::Unknown(_)) => {}
+            Err(shown) => return vec![Response::Output(format!("{shown}\n")), Response::Prompt],
         }
 
         // Dispatch through the composable command stack.
@@ -470,7 +290,9 @@ impl TextUi {
 
     /// Format dynamic categorized help from all parsers in the stack.
     fn format_help(&self) -> Vec<Response> {
-        let text = super::command::format_help(&self.stack.help_entries());
+        let mut entries = self.own.help();
+        entries.extend(self.stack.help_entries());
+        let text = super::command::format_help(&entries);
         vec![Response::Output(text), Response::Prompt]
     }
 
@@ -539,7 +361,7 @@ mod tests {
         let sessions_view = shared.sessions.view();
         let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
 
-        let base = super::super::base_parser::BaseParser::new(
+        let base = super::super::base_parser::parser(
             shared.my_id.clone(),
             shared.my_alias.clone(),
             shared.config,
@@ -623,10 +445,30 @@ mod tests {
         assert!(text.contains("Info:\n"), "should have Info category");
         assert!(text.contains("Ports:\n"), "should have Ports category");
         // Commands should appear under their categories.
-        assert!(text.contains("BYE"), "should list BYE");
-        assert!(text.contains("HELP"), "should list HELP");
+        assert!(text.contains("B[YE]"), "should list BYE");
+        assert!(text.contains("H[ELP]"), "should list HELP");
         assert!(text.contains("PORTS"), "should list PORTS");
         assert_eq!(responses[1], Response::Prompt);
+    }
+
+    #[tokio::test]
+    async fn the_ui_defines_help_its_question_mark_and_password() {
+        let own = crate::apps::command::definitions::Definitions::parse(OWN).unwrap();
+        let names: Vec<&str> = own.commands().iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["HELP", "PASSWORD"]);
+        assert_eq!(own.abbrev("?"), Some("help"));
+        let mut ui = make_ui();
+        let mut state = test_state();
+        let help = ui.process_line("HELP", &mut state).await;
+        assert_eq!(ui.process_line("?", &mut state).await, help);
+        assert_eq!(ui.process_line("h", &mut state).await, help);
+        let Response::Output(text) = &help[0] else { panic!("help") };
+        assert!(text.contains("  H[ELP]"), "{text}");
+        assert!(text.contains("  PASS[WORD]"), "{text}");
+        assert_eq!(
+            ui.process_line("help me", &mut state).await,
+            vec![Response::Output("*** Usage: H[ELP]\n".into()), Response::Prompt]
+        );
     }
 
     #[tokio::test]
@@ -786,12 +628,7 @@ mod tests {
             ]
         );
         let usage = vec![
-            Response::Output(
-                "Usage: CONNECT <callsign>\n\
-                 Usage: CONNECT <port> <callsign> [VIA <digi>,...]\n\
-                 Usage: CONNECT <x121> [<callsign>]\n"
-                    .into(),
-            ),
+            Response::Output(format!("*** Usage: {}\n", super::super::connect::USAGE)),
             Response::Prompt,
         ];
         assert_eq!(ui.process_line("C 2043651001 VIA N1CALL", &mut state).await, usage);
@@ -806,7 +643,7 @@ mod tests {
             ui.process_line("C 70000 N0CALL", &mut state).await,
             vec![
                 Response::Output(
-                    "CONNECT: 70000 is not a port (1-65535) or an X.121 address (10 digits)\n"
+                    "*** CONNECT: 70000 is not a port (1-65535) or an X.121 address (10 digits)\n"
                         .into()
                 ),
                 Response::Prompt,
@@ -816,7 +653,7 @@ mod tests {
             ui.process_line("C 20436510011", &mut state).await,
             vec![
                 Response::Output(
-                    "CONNECT: 20436510011 is not a port (1-65535) or an X.121 address (10 digits)\n"
+                    "*** CONNECT: 20436510011 is not a port (1-65535) or an X.121 address (10 digits)\n"
                         .into()
                 ),
                 Response::Prompt,
@@ -825,18 +662,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn connect_usage_lists_the_three_forms() {
+    async fn connect_usage_is_one_line() {
         let mut ui = make_ui();
         let mut state = test_state();
         assert_eq!(
             ui.process_line("C", &mut state).await,
             vec![
-                Response::Output(
-                    "Usage: CONNECT <callsign>\n\
-                     Usage: CONNECT <port> <callsign> [VIA <digi>,...]\n\
-                     Usage: CONNECT <x121> [<callsign>]\n"
-                        .into(),
-                ),
+                Response::Output(format!("*** Usage: {}\n", super::super::connect::USAGE)),
                 Response::Prompt,
             ]
         );
@@ -846,321 +678,6 @@ mod tests {
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
-    }
-
-    // ── NET/ROM connect ──────────────────────────────────────
-
-    #[test]
-    fn connect_netrom_basic() {
-        let tokens = lex::lex("C N0CALL");
-        let target = parse_connect(&mut &tokens[1..]).unwrap();
-        assert_eq!(target, ConnectTarget::Netrom { dst: id("N0CALL") });
-    }
-
-    /// Digipeaters route AX.25 frames, so a circuit connect cannot
-    /// take them: naming them without a port is a usage error, not
-    /// a path that is parsed and then dropped.
-    #[test]
-    fn connect_netrom_rejects_digipeaters() {
-        let tokens = lex::lex("C N0CALL VIA N1CALL,N2CALL");
-        let ErrMode::Cut(e) = parse_connect(&mut &tokens[1..]).unwrap_err() else {
-            panic!("expected a Cut");
-        };
-        assert_eq!(
-            e.to_string(),
-            "CONNECT: digipeaters need a port: CONNECT <port> <callsign> VIA <digi>,..."
-        );
-    }
-
-    #[test]
-    fn connect_nc_alias() {
-        let tokens = lex::lex("NC N0CALL");
-        let target = parse_connect(&mut &tokens[1..]).unwrap();
-        assert_eq!(target, ConnectTarget::Netrom { dst: id("N0CALL") });
-    }
-
-    #[test]
-    fn connect_missing_callsign() {
-        let tokens = lex::lex("C");
-        let ErrMode::Cut(e) = parse_connect(&mut &tokens[1..]).unwrap_err() else {
-            panic!("expected a Cut");
-        };
-        assert_eq!(
-            e.to_string(),
-            "Usage: CONNECT <callsign>\n\
-             Usage: CONNECT <port> <callsign> [VIA <digi>,...]\n\
-             Usage: CONNECT <x121> [<callsign>]"
-        );
-    }
-
-    // ── L2 connect ───────────────────────────────────────────
-
-    #[test]
-    fn connect_l2_basic() {
-        let tokens = lex::lex("C 1 N0CALL");
-        let target = parse_connect(&mut &tokens[1..]).unwrap();
-        assert_eq!(
-            target,
-            ConnectTarget::Ax25 {
-                port: port::Num::try_from(1u32).unwrap(),
-                dst: id("N0CALL"),
-                via: vec![],
-            }
-        );
-    }
-
-    #[test]
-    fn connect_l2_with_via() {
-        let tokens = lex::lex("C 3 N0CALL VIA N1CALL,N2CALL");
-        let target = parse_connect(&mut &tokens[1..]).unwrap();
-        assert_eq!(
-            target,
-            ConnectTarget::Ax25 {
-                port: port::Num::try_from(3u32).unwrap(),
-                dst: id("N0CALL"),
-                via: vec![id("N1CALL"), id("N2CALL")],
-            }
-        );
-    }
-
-    #[test]
-    fn connect_l2_port_with_leading_zeros() {
-        let tokens = lex::lex("C 0001 N0CALL");
-        assert_eq!(
-            parse_connect(&mut &tokens[1..]).unwrap(),
-            ConnectTarget::Ax25 {
-                port: port::Num::try_from(1u32).unwrap(),
-                dst: id("N0CALL"),
-                via: vec![],
-            }
-        );
-    }
-
-    #[test]
-    fn connect_l2_max_port() {
-        let tokens = lex::lex("C 128 N0CALL");
-        let target = parse_connect(&mut &tokens[1..]).unwrap();
-        assert_eq!(
-            target,
-            ConnectTarget::Ax25 {
-                port: port::Num::try_from(128u32).unwrap(),
-                dst: id("N0CALL"),
-                via: vec![],
-            }
-        );
-    }
-
-    #[test]
-    fn parse_connect_digits_that_are_neither_port_nor_address() {
-        for (line, message) in [
-            (
-                "C 204365100",
-                "CONNECT: 204365100 is not a port (1-65535) or an X.121 address (10 digits)",
-            ),
-            ("C 0 N0CALL", "CONNECT: 0 is not a port (1-65535) or an X.121 address (10 digits)"),
-            (
-                "C 70000 N0CALL",
-                "CONNECT: 70000 is not a port (1-65535) or an X.121 address (10 digits)",
-            ),
-        ] {
-            let tokens = lex::lex(line);
-            let ErrMode::Cut(e) = parse_connect(&mut &tokens[1..]).unwrap_err() else {
-                panic!("expected a Cut for {line}");
-            };
-            assert_eq!(e.to_string(), message);
-        }
-    }
-
-    #[test]
-    fn parse_connect_a_run_longer_than_an_address_is_neither() {
-        for line in ["C 00000000001", "C 00000000001 N0CALL", "C 00000000000128 N0CALL"] {
-            let tokens = lex::lex(line);
-            let ErrMode::Cut(e) = parse_connect(&mut &tokens[1..]).unwrap_err() else {
-                panic!("expected a Cut for {line}");
-            };
-            let Token::Digits(d) = &tokens[1] else {
-                panic!("expected digits in {line}");
-            };
-            assert_eq!(
-                e.to_string(),
-                format!("CONNECT: {d} is not a port (1-65535) or an X.121 address (10 digits)")
-            );
-        }
-    }
-
-    // ── ROSE connect ─────────────────────────────────────────
-
-    #[test]
-    fn connect_rose_basic() {
-        let tokens = lex::lex("C 2043651001");
-        assert_eq!(
-            parse_connect(&mut &tokens[1..]).unwrap(),
-            ConnectTarget::Rose { dst: rose::Address::parse("2043651001").unwrap(), called: None }
-        );
-    }
-
-    #[test]
-    fn connect_rose_keeps_leading_zeros() {
-        let tokens = lex::lex("C 0000000001");
-        assert_eq!(
-            parse_connect(&mut &tokens[1..]).unwrap(),
-            ConnectTarget::Rose { dst: rose::Address::parse("0000000001").unwrap(), called: None }
-        );
-        let tokens = lex::lex("C 0000000128");
-        assert_eq!(
-            parse_connect(&mut &tokens[1..]).unwrap(),
-            ConnectTarget::Rose { dst: rose::Address::parse("0000000128").unwrap(), called: None }
-        );
-    }
-
-    #[test]
-    fn connect_rose_above_u32() {
-        let tokens = lex::lex("C 9999999999");
-        assert_eq!(
-            parse_connect(&mut &tokens[1..]).unwrap(),
-            ConnectTarget::Rose { dst: rose::Address::parse("9999999999").unwrap(), called: None }
-        );
-    }
-
-    #[test]
-    fn parse_connect_dials_a_callsign_that_begins_with_a_digit_as_one_station() {
-        let id = |s: &str| station::Id::parse(s).unwrap();
-        let tokens = lex::lex("C 4X1ABC");
-        assert_eq!(
-            parse_connect(&mut &tokens[1..]).unwrap(),
-            ConnectTarget::Netrom { dst: id("4X1ABC") }
-        );
-        let tokens = lex::lex("C 2E0ABC-3");
-        assert_eq!(
-            parse_connect(&mut &tokens[1..]).unwrap(),
-            ConnectTarget::Netrom { dst: id("2E0ABC-3") }
-        );
-        let tokens = lex::lex("C 2 4X1ABC VIA 9A1AA,2E0ABC");
-        assert_eq!(
-            parse_connect(&mut &tokens[1..]).unwrap(),
-            ConnectTarget::Ax25 {
-                port: port::Num::try_from(2u32).unwrap(),
-                dst: id("4X1ABC"),
-                via: vec![id("9A1AA"), id("2E0ABC")]
-            }
-        );
-        let tokens = lex::lex("C 2043651001");
-        assert_eq!(
-            parse_connect(&mut &tokens[1..]).unwrap(),
-            ConnectTarget::Rose { dst: rose::Address::parse("2043651001").unwrap(), called: None }
-        );
-    }
-
-    #[test]
-    fn parse_connect_rose_takes_a_callsign_after_the_number_and_nothing_else() {
-        let tokens = lex::lex("C 2043651001 N0CALL");
-        assert_eq!(
-            parse_connect(&mut &tokens[1..]).unwrap(),
-            ConnectTarget::Rose {
-                dst: rose::Address::parse("2043651001").unwrap(),
-                called: Some(station::Id::parse("N0CALL").unwrap()),
-            }
-        );
-        for line in [
-            "C 2043651001 VIA N1CALL",
-            "C 2043651001 N0CALL N1CALL",
-            "C 0000000001 N0CALL VIA N1CALL",
-        ] {
-            let tokens = lex::lex(line);
-            let ErrMode::Cut(e) = parse_connect(&mut &tokens[1..]).unwrap_err() else {
-                panic!("expected a Cut for {line}");
-            };
-            assert_eq!(
-                e.to_string(),
-                "Usage: CONNECT <callsign>\n\
-                 Usage: CONNECT <port> <callsign> [VIA <digi>,...]\n\
-                 Usage: CONNECT <x121> [<callsign>]"
-            );
-        }
-    }
-
-    #[test]
-    fn listen_show() {
-        let tokens = lex::lex("LISTEN");
-        assert_eq!(parse_listen(&mut &tokens[1..]).unwrap(), command::ListenArgs::Show);
-    }
-
-    #[test]
-    fn listen_off() {
-        let tokens = lex::lex("LISTEN OFF");
-        assert_eq!(parse_listen(&mut &tokens[1..]).unwrap(), command::ListenArgs::Off);
-    }
-
-    #[test]
-    fn listen_zero_is_off() {
-        let tokens = lex::lex("LISTEN 0");
-        assert_eq!(parse_listen(&mut &tokens[1..]).unwrap(), command::ListenArgs::Off);
-    }
-
-    #[test]
-    fn listen_zero_with_leading_zeros_is_off() {
-        let tokens = lex::lex("LISTEN 00");
-        assert_eq!(parse_listen(&mut &tokens[1..]).unwrap(), command::ListenArgs::Off);
-        let tokens = lex::lex("LISTEN 000000000000");
-        assert_eq!(parse_listen(&mut &tokens[1..]).unwrap(), command::ListenArgs::Off);
-    }
-
-    #[test]
-    fn listen_rejects_a_port_above_u32() {
-        let tokens = lex::lex("LISTEN 99999999999");
-        let ErrMode::Cut(e) = parse_listen(&mut &tokens[1..]).unwrap_err() else {
-            panic!("expected a Cut");
-        };
-        assert_eq!(e.to_string(), "invalid port number: 99999999999");
-    }
-
-    #[test]
-    fn listen_ports() {
-        let tokens = lex::lex("LISTEN 1,3");
-        let p1 = port::Num::new(1).unwrap();
-        let p3 = port::Num::new(3).unwrap();
-        assert_eq!(
-            parse_listen(&mut &tokens[1..]).unwrap(),
-            command::ListenArgs::Ports(vec![p1, p3]),
-        );
-    }
-
-    #[test]
-    fn paclen_parse_show() {
-        let tokens = lex::lex("PACLEN");
-        assert_eq!(parse_paclen(&mut &tokens[1..]).unwrap(), command::PaclenArgs::Show);
-    }
-
-    #[test]
-    fn paclen_parse_set() {
-        let tokens = lex::lex("PACLEN 236");
-        assert_eq!(parse_paclen(&mut &tokens[1..]).unwrap(), command::PaclenArgs::Set(236));
-    }
-
-    #[test]
-    fn paclen_rejects_a_value_above_u32() {
-        let tokens = lex::lex("PACLEN 99999999999");
-        let ErrMode::Cut(e) = parse_paclen(&mut &tokens[1..]).unwrap_err() else {
-            panic!("expected a Cut");
-        };
-        assert_eq!(e.to_string(), "value too large: 99999999999");
-        let tokens = lex::lex("PACLEN 70000");
-        let ErrMode::Cut(e) = parse_paclen(&mut &tokens[1..]).unwrap_err() else {
-            panic!("expected a Cut");
-        };
-        assert_eq!(e.to_string(), "value too large: 70000");
-    }
-
-    #[test]
-    fn idletime_parse_show() {
-        let tokens = lex::lex("IDLETIME");
-        assert_eq!(parse_idletime(&mut &tokens[1..]).unwrap(), command::IdleTimeArgs::Show);
-    }
-
-    #[test]
-    fn idletime_parse_set() {
-        let tokens = lex::lex("IDLETIME 300");
-        assert_eq!(parse_idletime(&mut &tokens[1..]).unwrap(), command::IdleTimeArgs::Set(300));
     }
 
     #[test]
