@@ -18,14 +18,13 @@ use support::{
 };
 
 /// A ukza station on the ether's 2m channel that does ROSE at
-/// `address`, reaching `other_address` through `other`.
-fn ukza_config(
+/// `address`, with these `route` lines.
+fn ukza_config_routing(
     modem: &str,
     sessions: u16,
     callsign: &str,
     address: &str,
-    other: &str,
-    other_address: &str,
+    routes: &str,
 ) -> String {
     format!(
         r#"
@@ -52,9 +51,28 @@ port "vhf" {{
 
 rose {{
     address "{address}"
-    route "{other_address}" via="{other}" port=1
+{routes}
 }}
 "#
+    )
+}
+
+/// A ukza station on the ether's 2m channel that does ROSE at
+/// `address`, reaching `other_address` through `other`.
+fn ukza_config(
+    modem: &str,
+    sessions: u16,
+    callsign: &str,
+    address: &str,
+    other: &str,
+    other_address: &str,
+) -> String {
+    ukza_config_routing(
+        modem,
+        sessions,
+        callsign,
+        address,
+        &format!("    route \"{other_address}\" via=\"{other}\" port=1"),
     )
 }
 
@@ -174,5 +192,160 @@ fn a_rose_call_between_two_ukza_reaches_the_listener_and_answers() {
         a_log.contains("ROSE: call taken") && a_log.contains("called_call=N7LEM-9"),
         "A did not take a call for N7LEM-9:\n{}",
         tail(&dir.join("a.log"))
+    );
+}
+
+/// A calls C through B: B has no listener for C's address, only a
+/// route to it, so it switches the call, a channel on each side,
+/// and every packet either way is rewritten to the other channel.
+#[test]
+#[ignore]
+fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
+    let [ether_port, a_port, b_port, c_port] = free_ports::<4>();
+    let dir = log_dir();
+
+    let _ether = spawn(
+        Path::new(env!("CARGO_BIN_EXE_ether")),
+        &[
+            "--listen",
+            &format!("127.0.0.1:{ether_port}"),
+            "--channel",
+            "2m",
+        ],
+        &dir.join("ether.log"),
+    );
+    wait_for_port("ether", ether_port, Duration::from_secs(10));
+
+    let modem = format!("http://127.0.0.1:{ether_port}");
+    let a_config = write_file(
+        &dir,
+        "a.kdl",
+        &ukza_config_routing(
+            &modem,
+            a_port,
+            "N7LEM",
+            "2080000001",
+            "    route \"2080000003\" via=\"VK2DOT\" port=1",
+        ),
+    );
+    let b_config = write_file(
+        &dir,
+        "b.kdl",
+        &ukza_config_routing(
+            &modem,
+            b_port,
+            "VK2DOT",
+            "2080000002",
+            "    route \"2080000001\" via=\"N7LEM\" port=1\n    route \"2080000003\" via=\"VK3XX\" port=1",
+        ),
+    );
+    let c_config = write_file(
+        &dir,
+        "c.kdl",
+        &ukza_config_routing(
+            &modem,
+            c_port,
+            "VK3XX",
+            "2080000003",
+            "    route \"2080000001\" via=\"VK2DOT\" port=1",
+        ),
+    );
+    let _a = spawn(
+        Path::new(env!("CARGO_BIN_EXE_ukza")),
+        &[a_config.to_str().unwrap()],
+        &dir.join("a.log"),
+    );
+    let _b = spawn(
+        Path::new(env!("CARGO_BIN_EXE_ukza")),
+        &[b_config.to_str().unwrap()],
+        &dir.join("b.log"),
+    );
+    let _c = spawn(
+        Path::new(env!("CARGO_BIN_EXE_ukza")),
+        &[c_config.to_str().unwrap()],
+        &dir.join("c.log"),
+    );
+    wait_for_port("A", a_port, Duration::from_secs(10));
+    wait_for_port("B", b_port, Duration::from_secs(10));
+    wait_for_port("C", c_port, Duration::from_secs(10));
+    let a_sessions = format!("http://127.0.0.1:{a_port}");
+    let c_sessions = format!("http://127.0.0.1:{c_port}");
+    let logs = || {
+        format!(
+            "A:\n{}\nB:\n{}\nC:\n{}",
+            tail(&dir.join("a.log")),
+            tail(&dir.join("b.log")),
+            tail(&dir.join("c.log"))
+        )
+    };
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+
+    // C serves whatever is dialled over ROSE, before A calls.
+    let listener = runtime.block_on(listening(
+        &c_sessions,
+        usession::listen_request::Listen::Rose(usession::RoseListen { address: None }),
+    ));
+    let server = runtime.spawn(serve_circuit(
+        listener,
+        "hello from NODEC",
+        usession::Protocol::Rose,
+        None,
+        Some(station("N7LEM-5")),
+    ));
+
+    // The call from A, through B, over ROSE.
+    let output = Command::new(env!("CARGO_BIN_EXE_call"))
+        .args([
+            "2080000003",
+            "--from",
+            "N7LEM-5",
+            "--protocol",
+            "rose",
+            "--to-call",
+            "VK3XX-9",
+            "--sessions",
+            &a_sessions,
+            "--send",
+            "hello from the caller",
+            "--seconds",
+            "10",
+        ])
+        .output()
+        .expect("run call");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        stderr.contains("connected to 2080000003") && stderr.contains("over PROTOCOL_ROSE"),
+        "the call was not placed over ROSE:\nstdout: {stdout}\nstderr: {stderr}\n{}",
+        logs()
+    );
+    assert!(
+        stdout.contains("hello from NODEC"),
+        "the listener's greeting did not reach the caller:\nstdout: {stdout}\nstderr: {stderr}\n{}",
+        logs()
+    );
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .expect("the listener should finish")
+            .unwrap();
+    });
+    let b_log = plain(&std::fs::read_to_string(dir.join("b.log")).unwrap());
+    assert!(
+        b_log.contains("ROSE: call switched") && b_log.contains("called=2080000003"),
+        "B did not switch the call:\n{}",
+        logs()
+    );
+    assert!(
+        b_log.contains("ROSE: switched call over"),
+        "B did not end the pairing when the call cleared:\n{}",
+        logs()
+    );
+    let c_log = plain(&std::fs::read_to_string(dir.join("c.log")).unwrap());
+    assert!(
+        c_log.contains("ROSE: call taken") && c_log.contains("called_call=VK3XX-9"),
+        "C did not take a call for VK3XX-9:\n{}",
+        logs()
     );
 }
