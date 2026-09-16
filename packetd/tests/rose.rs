@@ -199,7 +199,6 @@ fn a_rose_call_between_two_ukza_reaches_the_listener_and_answers() {
 /// route to it, so it switches the call, a channel on each side,
 /// and every packet either way is rewritten to the other channel.
 #[test]
-#[ignore]
 fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
     let [ether_port, a_port, b_port, c_port] = free_ports::<4>();
     let dir = log_dir();
@@ -331,17 +330,23 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
             .expect("the listener should finish")
             .unwrap();
     });
-    let b_log = plain(&std::fs::read_to_string(dir.join("b.log")).unwrap());
+    let b_log = || plain(&std::fs::read_to_string(dir.join("b.log")).unwrap());
     assert!(
-        b_log.contains("ROSE: call switched") && b_log.contains("called=2080000003"),
+        b_log().contains("ROSE: call switched") && b_log().contains("called=2080-000003"),
         "B did not switch the call:\n{}",
         logs()
     );
-    assert!(
-        b_log.contains("ROSE: switched call over"),
-        "B did not end the pairing when the call cleared:\n{}",
-        logs()
-    );
+    // The pairing ends when C's CLEAR CONFIRMATION crosses B, which
+    // is after the caller has gone.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !b_log().contains("ROSE: switched call over") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "B did not end the pairing when the call cleared:\n{}",
+            logs()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let c_log = plain(&std::fs::read_to_string(dir.join("c.log")).unwrap());
     assert!(
         c_log.contains("ROSE: call taken") && c_log.contains("called_call=VK3XX-9"),

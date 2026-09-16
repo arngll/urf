@@ -1506,8 +1506,26 @@ not pick the same channel at once.
 The static routes, `Routes<N>`: an X.121 prefix, its mask in
 digits, and the neighbours it is reached through in the order to
 try them; `neighbours_for` gives them longest mask first
-(`rose_route.c`, `rose_get_neigh`).  Transit switching is a
-follow-up.
+(`rose_route.c`, `rose_get_neigh`).
+
+A call for another node is switched, as `rose_route.c` switches it
+(`rose_route_frame`).  The ROSE thread keeps a transit table beside
+its calls: a CALL REQUEST whose called address is not ours is
+checked against the table for a call looping back (the same calling
+address, callsigns and random number, cleared not obtainable), given
+a fresh channel on the first neighbour the routes name for the
+address other than the one it came from (none: not obtainable; a
+link that cannot be placed: out of order; no free channel: network
+congestion), sent on with that channel, and the two (neighbour,
+channel) keys are paired both ways.  A packet on a paired key is not
+a call of ours: it is re-encoded with the other side's channel and
+handed to that neighbour's restart machine, so it waits as any
+packet does until the link is restarted.  A CLEAR CONFIRMATION
+crossing ends the pairing; a CALL REQUEST on a paired channel drops
+the old pairing first, as F6FBB's kernel patch does; a neighbour's
+link going down clears the other side of every pairing on it as out
+of order, saying the call failed here.  A transit has no timer of
+its own, as Linux has none: the ends' timers and the links bound it.
 
 The virtual call is modelled in `docs/formal/rose_call.tla`, checked
 with TLC: the window holds; a piece waits only when the window is
