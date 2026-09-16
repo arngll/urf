@@ -415,8 +415,9 @@ impl Defined for CommandStack {
 /// Categories are displayed in this fixed order, with entries sorted
 /// alphabetically within each category.  Categories not in this list
 /// appear at the end in alphabetical order.
-const CATEGORY_ORDER: &[&str] =
-    &["Session", "Info", "NET/ROM", "Ports", "IP", "AGW", "AXIP", "Mail", "Services", "Sysop"];
+const CATEGORY_ORDER: &[&str] = &[
+    "Session", "Info", "NET/ROM", "Ports", "BBS", "Mail", "Profile", "Files", "Services", "Sysop",
+];
 
 /// A value as Print shows it: its text, ending in one newline.
 fn printed(value: &Value) -> String {

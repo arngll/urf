@@ -9,27 +9,41 @@
 //! - **Controller**: [`Bbs`] — per-session state, store handles,
 //!   methods that take parsed/validated arguments and return structured
 //!   data.
-//! - **View**: [`TextUi`] — interactive REPL: winnow-based command
-//!   parser with direct dispatch to `Bbs` methods, text rendering.
+//! - **View**: [`TextUi`] — interactive REPL: the FBB command set as
+//!   definitions on a command stack, each an operation over the
+//!   controller, and text rendering.
 //!
-//! Design: [bbs-mvc](/docs/design/bbs-mvc.md)
+//! Design: [bbs-mvc](/docs/design/bbs-mvc.md),
+//! [command-definitions](/docs/design/command-definitions.md)
 
 pub(crate) mod controller;
 mod format;
-mod lex;
 pub(crate) mod mode;
 
 pub use controller::{Bbs, KillResult, MessageContent, Read, SendResult};
 
-use winnow::prelude::*;
-use winnow::token::any;
+use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::apps::command::definitions::{Definitions, Diagnostic, Invocation, Value};
+use crate::apps::command::eval::{Control, Evaluated, Operation};
+use crate::apps::command::read::{self, Call, Form};
+use crate::apps::node::definitions_parser::DefinitionsParser;
+use crate::apps::node::{CommandStack, Response};
+use crate::apps::session::mode::Next;
 use crate::types::message;
-
-use lex::Token as BbsToken;
 
 /// Maximum total body size for user-composed messages (1 MiB).
 const MAX_BODY_BYTES: usize = 1024 * 1024;
+
+/// How many messages LIST shows when not told.
+const PAGE: usize = 20;
+
+/// The FBB command set the stack answers to.
+const BBS: &str = include_str!("definitions/bbs.kdl");
+
+/// The BBS's own commands: SEND, which starts a composition the UI
+/// collects, and HELP, which needs the whole stack.
+const OWN: &str = include_str!("definitions/ui.kdl");
 
 /// BBS session states for multi-line input (send flow).
 #[derive(Debug, PartialEq)]
@@ -51,46 +65,143 @@ enum State {
 
 /// Interactive text UI for BBS sessions.
 ///
-/// Owns a [`Bbs`] controller. Parses text commands, calls controller
-/// methods directly, and formats results as text responses.
+/// Owns a [`Bbs`] controller, shared with the operations on its
+/// command stack.  Reads its own commands first, then the stack.
 pub struct TextUi {
-    bbs: Bbs,
+    bbs: Arc<Mutex<Bbs>>,
+    own: Definitions,
+    stack: CommandStack,
     state: State,
-    page_size: usize,
 }
 
-/// Responses produced by the text UI for the caller to handle.
-#[derive(Debug, PartialEq)]
-pub enum Response {
-    /// Text to send to the user.
-    Output(String),
-    /// Send the BBS prompt.
-    Prompt,
-    /// User wants to disconnect entirely.
-    Disconnect,
-    /// User wants to return to node command mode.
-    ReturnToNode,
-    /// Enter DIDADIT file transfer mode.
-    DidaditTransfer {
-        /// Filename for download, or `None` for upload.
-        filename: Option<String>,
-    },
+fn text(text: String) -> Result<Evaluated, Diagnostic> {
+    Ok(Evaluated::value(Value::Text(text)))
+}
+
+fn store_error(e: crate::store::StoreError) -> Diagnostic {
+    log::error!("BBS store error: {e}");
+    Diagnostic::Malformed {
+        verb: "BBS".to_owned(),
+        what: "system error, please try again".to_owned(),
+    }
+}
+
+fn int(bound: &Invocation<'_>, i: usize) -> Option<i64> {
+    match bound.params.get(i) {
+        Some(Value::Int(n)) => Some(*n),
+        _ => None,
+    }
+}
+
+fn word(bound: &Invocation<'_>, i: usize) -> String {
+    bound.params.get(i).map(ToString::to_string).unwrap_or_default()
+}
+
+fn flag(bound: &Invocation<'_>, name: &str) -> bool {
+    matches!(bound.quals.get(name), Some(Value::Bool(true)))
+}
+
+fn message_id(bound: &Invocation<'_>) -> message::Id {
+    message::Id(u32::try_from(int(bound, 0).unwrap_or(0)).unwrap_or(u32::MAX))
+}
+
+fn lock(bbs: &Mutex<Bbs>) -> MutexGuard<'_, Bbs> {
+    bbs.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// An operation over the controller, worth the text of what it lists
+/// or does.
+fn over<F>(bbs: &Arc<Mutex<Bbs>>, f: F) -> Operation
+where
+    F: Fn(&mut Bbs, &Invocation<'_>) -> Result<String, crate::store::StoreError> + Send + 'static,
+{
+    let bbs = bbs.clone();
+    Operation::sync(move |bound, _| text(f(&mut lock(&bbs), bound).map_err(store_error)?))
+}
+
+/// A profile setting: the value given, stored, and "<Label> updated.".
+fn sets<F>(bbs: &Arc<Mutex<Bbs>>, label: &'static str, f: F) -> Operation
+where
+    F: Fn(&Bbs, &str) -> Result<(), crate::store::StoreError> + Send + 'static,
+{
+    over(bbs, move |bbs, bound| {
+        f(bbs, &word(bound, 0))?;
+        Ok(format!("{label} updated.\n"))
+    })
+}
+
+/// The FBB set as a definitions parser over the shared controller.
+fn parser(bbs: &Arc<Mutex<Bbs>>) -> DefinitionsParser {
+    DefinitionsParser::new(
+        Definitions::parse(BBS).expect("the BBS definitions are checked by their test"),
+    )
+    .on("BYE", Operation::sync(|_, _| Ok(Evaluated::then(Control::Exit))))
+    .on("QUIT", Operation::sync(|_, _| Ok(Evaluated::then(Control::Exit))))
+    .on("READ", over(bbs, |bbs, bound| Ok(format::format_message(&bbs.read(message_id(bound))?))))
+    .on(
+        "KILL",
+        over(bbs, |bbs, bound| Ok(format::format_kill_result(&bbs.kill(message_id(bound))?))),
+    )
+    .on(
+        "LIST",
+        over(bbs, |bbs, bound| {
+            let headers = if flag(bound, "MINE") {
+                bbs.list_mine()?
+            } else if flag(bound, "NEW") {
+                bbs.list_new()?
+            } else {
+                bbs.list_all(int(bound, 0).map_or(PAGE, |n| n as usize))?
+            };
+            Ok(format::format_message_list(&headers))
+        }),
+    )
+    .on(
+        "LB",
+        over(bbs, |bbs, bound| {
+            Ok(format::format_message_list(&bbs.list_bulletins(&word(bound, 0))?))
+        }),
+    )
+    .on(
+        "LT",
+        over(bbs, |bbs, bound| Ok(format::format_message_list(&bbs.list_to(&word(bound, 0))?))),
+    )
+    .on("NAME", sets(bbs, "Name", Bbs::set_name))
+    .on("HOMEBBS", sets(bbs, "HomeBBS", Bbs::set_homebbs))
+    .on("QTH", sets(bbs, "QTH", Bbs::set_qth))
+    .on("ZIP", sets(bbs, "ZIP", Bbs::set_zip))
+    .on("PASSWORD", sets(bbs, "Password", Bbs::set_password))
+    .on("PROFILE", over(bbs, |bbs, _| Ok(format::format_profile(&bbs.view_profile()?))))
+    .on(
+        "DD",
+        Operation::sync(|bound, _| {
+            text(format!("DIDADIT download '{}' not yet implemented.\n", word(bound, 0)))
+        }),
+    )
+    .on("DDU", Operation::sync(|_, _| text("DIDADIT upload not yet implemented.\n".to_owned())))
 }
 
 impl TextUi {
     pub fn new(bbs: Bbs) -> Self {
-        Self { bbs, state: State::Command, page_size: 20 }
+        let bbs = Arc::new(Mutex::new(bbs));
+        let stack = CommandStack::new(vec![Box::new(parser(&bbs))]);
+        let own =
+            Definitions::parse(OWN).expect("the BBS's own definitions are checked by their test");
+        Self { bbs, own, stack, state: State::Command }
+    }
+
+    fn bbs(&self) -> MutexGuard<'_, Bbs> {
+        lock(&self.bbs)
     }
 
     /// The callsign of the logged-in user.
-    pub fn call(&self) -> &str {
-        self.bbs.call()
+    pub fn call(&self) -> String {
+        self.bbs().call().to_owned()
     }
 
     /// Generate the BBS prompt string: a line ending in `>`, which a
     /// LinBPQ forwarding partner waits for before proposing.
     pub fn prompt(&self) -> String {
-        format!("{} BBS>\n", self.bbs.call())
+        format!("{} BBS>\n", self.bbs().call())
     }
 
     /// Generate a welcome message for the user.
@@ -100,214 +211,86 @@ impl TextUi {
     /// to trigger forwarding mode.
     pub fn welcome(&self) -> String {
         let sid = our_sid_line();
-        let total = self.bbs.message_count().unwrap_or(0);
-        let new_count = self.bbs.count_new().unwrap_or(0);
-        let sysop = if self.bbs.is_sysop() { " [Sysop]" } else { "" };
+        let bbs = self.bbs();
+        let total = bbs.message_count().unwrap_or(0);
+        let new_count = bbs.count_new().unwrap_or(0);
+        let sysop = if bbs.is_sysop() { " [Sysop]" } else { "" };
         format!(
             "{sid}\nWelcome to the BBS, {}{sysop}.\n{total} messages, {new_count} new for you.\n",
-            self.bbs.call(),
+            bbs.call(),
         )
     }
 
     /// Process one line of input. Returns a Vec of responses.
-    pub async fn process_line(&mut self, line: &str) -> Vec<Response> {
+    pub async fn process_line(
+        &mut self,
+        line: &str,
+        session: &mut crate::apps::session::State,
+    ) -> Vec<Response> {
         match &self.state {
-            State::Command => self.process_command(line),
+            State::Command => self.process_command(line, session).await,
             State::GettingSubject { .. } => self.process_subject(line),
             State::GettingBody { .. } => self.process_body_line(line).await,
         }
     }
 
-    fn process_command(&mut self, line: &str) -> Vec<Response> {
+    async fn process_command(
+        &mut self,
+        line: &str,
+        session: &mut crate::apps::session::State,
+    ) -> Vec<Response> {
         let line = line.trim();
         if line.is_empty() {
             return vec![Response::Prompt];
         }
-
-        // Slash-commands bypass the lexer.
-        let upper = line.to_ascii_uppercase();
-        if upper == "/B" || upper == "/BYE" {
-            return vec![Response::ReturnToNode];
+        if line.eq_ignore_ascii_case("/b") || line.eq_ignore_ascii_case("/bye") {
+            return vec![Response::Transition(Next::Node)];
         }
-
-        let tokens = lex::lex(line);
-        if tokens.is_empty() {
-            return vec![Response::Output(format!("Unknown command: {line}\n")), Response::Prompt];
+        match read::read(line, &self.own) {
+            Ok(Form::Call(call)) if call.verb.name == "SEND" => self.begin_send(&call),
+            Ok(Form::Call(_)) => self.help(),
+            Ok(Form::Computed(_)) | Err(Diagnostic::Unknown(_)) => {
+                self.stack.dispatch(line, session).await
+            }
+            Err(shown) => vec![Response::Output(format!("{shown}\n")), Response::Prompt],
         }
-
-        self.dispatch(&tokens, line)
     }
 
-    /// Winnow-based direct dispatch: match the first token, parse
-    /// arguments, call the controller, format the result.
-    fn dispatch(&mut self, tokens: &[BbsToken], original: &str) -> Vec<Response> {
-        let stream = &mut &tokens[..];
-        let Ok(first) = any::<_, winnow::error::ContextError>.parse_next(stream) else {
-            return vec![
-                Response::Output(format!("Unknown command: {original}\n")),
-                Response::Prompt,
-            ];
+    fn help(&self) -> Vec<Response> {
+        let mut entries = self.own.help();
+        entries.extend(self.stack.help_entries());
+        vec![Response::Output(crate::apps::node::command::format_help(&entries)), Response::Prompt]
+    }
+
+    /// SEND as read: whom to, the route after `@`, and which kind;
+    /// the subject and body are collected line by line after.
+    fn begin_send(&mut self, call: &Call) -> Vec<Response> {
+        let usage = || {
+            vec![Response::Output(format!("*** Usage: {}\n", call.verb.usage())), Response::Prompt]
         };
-
-        match first {
-            // Navigation / disconnect
-            BbsToken::Bye | BbsToken::Quit => vec![Response::Disconnect],
-            BbsToken::Help | BbsToken::Question => {
-                vec![Response::Output(help_text()), Response::Prompt]
-            }
-
-            // Send family
-            BbsToken::Send | BbsToken::SendPersonal => {
-                self.parse_send(stream, message::Type::Personal)
-            }
-            BbsToken::SendBulletin => self.parse_send(stream, message::Type::Bulletin),
-            BbsToken::SendTraffic => self.parse_send(stream, message::Type::Traffic),
-
-            // Read / Kill
-            BbsToken::Read => self.parse_read(stream),
-            BbsToken::Kill => self.parse_kill(stream),
-
-            // List family
-            BbsToken::ListMine => self.do_list(|bbs| bbs.list_mine()),
-            BbsToken::ListNew => self.do_list(|bbs| bbs.list_new()),
-            BbsToken::ListBulletins => self.parse_list_bulletins(stream),
-            BbsToken::ListTo => self.parse_list_to(stream),
-            BbsToken::List => self.parse_list(stream),
-
-            // Profile commands
-            BbsToken::Name => {
-                self.parse_freeform_profile(original, "Name", |bbs, v| bbs.set_name(v))
-            }
-            BbsToken::HomeBbs => {
-                self.parse_single_arg_profile(stream, "HomeBBS", |bbs, v| bbs.set_homebbs(v))
-            }
-            BbsToken::Qth => self.parse_freeform_profile(original, "QTH", |bbs, v| bbs.set_qth(v)),
-            BbsToken::Zip => self.parse_single_arg_profile(stream, "ZIP", |bbs, v| bbs.set_zip(v)),
-            BbsToken::Password => {
-                self.parse_freeform_profile(original, "Password", |bbs, v| bbs.set_password(v))
-            }
-            BbsToken::Profile => match self.bbs.view_profile() {
-                Ok(profile) => {
-                    vec![Response::Output(format::format_profile(&profile)), Response::Prompt]
-                }
-                Err(e) => self.store_error(e),
+        let to = match call.params.first() {
+            Some(read::Arg::Value(Value::Word(to))) => to.to_ascii_uppercase(),
+            _ => return usage(),
+        };
+        let at = match call.params.get(1) {
+            None => String::new(),
+            Some(read::Arg::Value(Value::Text(route))) => match route.trim().strip_prefix('@') {
+                Some(at) => at.trim().to_ascii_uppercase(),
+                None => return usage(),
             },
-
-            // DIDADIT file transfer
-            BbsToken::DidaditDownload => self.parse_didadit_download(stream),
-            BbsToken::DidaditUpload => vec![Response::DidaditTransfer { filename: None }],
-
-            // Unknown
-            _ => vec![Response::Output(format!("Unknown command: {original}\n")), Response::Prompt],
-        }
-    }
-
-    // ── Argument parsers (winnow over BbsToken stream) ──────────────
-
-    /// Parse send arguments: `callsign [@ bbs]`.
-    fn parse_send(&mut self, stream: &mut &[BbsToken], msg_type: message::Type) -> Vec<Response> {
-        let Some(to) = ident(stream) else {
-            let usage = match msg_type {
-                message::Type::Personal => "Usage: S[P] <callsign> [@ bbs]\n",
-                message::Type::Bulletin => "Usage: SB <category> [@ bbs]\n",
-                message::Type::Traffic => "Usage: ST <callsign> [@ bbs]\n",
-            };
-            return vec![Response::Output(usage.into()), Response::Prompt];
+            Some(_) => return usage(),
         };
-
-        let at = at_ident(stream).unwrap_or_default();
+        let given =
+            |name: &str| matches!(call.quals.get(name), Some(read::Arg::Value(Value::Bool(true))));
+        let msg_type = if given("BULLETIN") {
+            message::Type::Bulletin
+        } else if given("TRAFFIC") {
+            message::Type::Traffic
+        } else {
+            message::Type::Personal
+        };
         self.state = State::GettingSubject { msg_type, to, at };
         vec![Response::Output("Subject:\n".into())]
-    }
-
-    /// Parse read arguments: `<message-id>`.
-    fn parse_read(&mut self, stream: &mut &[BbsToken]) -> Vec<Response> {
-        match message_id(stream) {
-            Some(id) => self.do_read(id),
-            None => {
-                vec![Response::Output("Usage: R[EAD] <message number>\n".into()), Response::Prompt]
-            }
-        }
-    }
-
-    /// Parse kill arguments: `<message-id>`.
-    fn parse_kill(&mut self, stream: &mut &[BbsToken]) -> Vec<Response> {
-        match message_id(stream) {
-            Some(id) => self.do_kill(id),
-            None => {
-                vec![Response::Output("Usage: K[ILL] <message number>\n".into()), Response::Prompt]
-            }
-        }
-    }
-
-    /// Parse list arguments: `[count]`.
-    fn parse_list(&mut self, stream: &mut &[BbsToken]) -> Vec<Response> {
-        let limit = number(stream).unwrap_or(self.page_size);
-        self.do_list(|bbs| bbs.list_all(limit))
-    }
-
-    /// Parse list-bulletins arguments: `[category]`.
-    fn parse_list_bulletins(&mut self, stream: &mut &[BbsToken]) -> Vec<Response> {
-        let category = ident(stream).unwrap_or_default();
-        self.do_list(|bbs| bbs.list_bulletins(&category))
-    }
-
-    /// Parse list-to arguments: `<callsign>`.
-    fn parse_list_to(&mut self, stream: &mut &[BbsToken]) -> Vec<Response> {
-        match ident(stream) {
-            Some(call) => self.do_list(|bbs| bbs.list_to(&call)),
-            None => vec![Response::Output("Usage: LT <callsign>\n".into()), Response::Prompt],
-        }
-    }
-
-    /// Parse a profile command that takes freeform multi-word text
-    /// (NAME, QTH, PASSWORD).  Extracts the text from the original line to
-    /// preserve spacing.
-    fn parse_freeform_profile<F>(&mut self, original: &str, label: &str, f: F) -> Vec<Response>
-    where
-        F: FnOnce(&mut Bbs, &str) -> Result<(), crate::store::StoreError>,
-    {
-        let rest = strip_command(original);
-        if rest.is_empty() {
-            let usage = match label {
-                "Name" => "Usage: NA[ME] <your name>\n",
-                "QTH" => "Usage: QT[H] <your location>\n",
-                "Password" => "Usage: PA[SSWORD] <new password>\n",
-                _ => "Missing argument.\n",
-            };
-            return vec![Response::Output(usage.into()), Response::Prompt];
-        }
-        self.do_profile(|bbs| f(bbs, rest), &format!("{label} updated.\n"))
-    }
-
-    /// Parse a profile command that takes a single argument
-    /// (HOMEBBS, ZIP).
-    fn parse_single_arg_profile<F>(
-        &mut self,
-        stream: &mut &[BbsToken],
-        label: &str,
-        f: F,
-    ) -> Vec<Response>
-    where
-        F: FnOnce(&mut Bbs, &str) -> Result<(), crate::store::StoreError>,
-    {
-        let Some(value) = ident_or_number(stream) else {
-            let usage = match label {
-                "HomeBBS" => "Usage: HO[MEBBS] <homebbs>\n",
-                "ZIP" => "Usage: ZI[P] <postal code>\n",
-                _ => "Missing argument.\n",
-            };
-            return vec![Response::Output(usage.into()), Response::Prompt];
-        };
-        self.do_profile(|bbs| f(bbs, &value), &format!("{label} updated.\n"))
-    }
-
-    /// Parse DIDADIT download arguments: `<filename>`.
-    fn parse_didadit_download(&mut self, stream: &mut &[BbsToken]) -> Vec<Response> {
-        match ident_or_number(stream) {
-            Some(name) => vec![Response::DidaditTransfer { filename: Some(name) }],
-            None => vec![Response::Output("Usage: DD <filename>\n".into()), Response::Prompt],
-        }
     }
 
     fn process_subject(&mut self, line: &str) -> Vec<Response> {
@@ -342,14 +325,24 @@ impl TextUi {
                 };
 
             let body = lines.join("\n");
-            return match self.bbs.store(msg_type, &to, &at, &subject, &body) {
+            let (stored, forward) = {
+                let mut bbs = self.bbs();
+                (bbs.store(msg_type, &to, &at, &subject, &body), bbs.forward())
+            };
+            return match stored {
                 Ok(result) => {
-                    if let Err(e) = self.bbs.forward().route_pending().await {
+                    if let Err(e) = forward.route_pending().await {
                         log::warn!("BBS: message stored but the forward task did not answer: {e}");
                     }
                     vec![Response::Output(format::format_send_result(&result)), Response::Prompt]
                 }
-                Err(e) => self.send_error(e),
+                Err(e) => {
+                    log::error!("BBS send error: {e}");
+                    vec![
+                        Response::Output("*** System error, please try again.\n".into()),
+                        Response::Prompt,
+                    ]
+                }
             };
         }
 
@@ -374,58 +367,6 @@ impl TextUi {
         }
         Vec::new()
     }
-
-    // ── Helpers for calling Bbs methods and formatting results ────────
-
-    fn do_read(&mut self, id: message::Id) -> Vec<Response> {
-        match self.bbs.read(id) {
-            Ok(content) => {
-                vec![Response::Output(format::format_message(&content)), Response::Prompt]
-            }
-            Err(e) => self.store_error(e),
-        }
-    }
-
-    fn do_kill(&mut self, id: message::Id) -> Vec<Response> {
-        match self.bbs.kill(id) {
-            Ok(result) => {
-                vec![Response::Output(format::format_kill_result(&result)), Response::Prompt]
-            }
-            Err(e) => self.store_error(e),
-        }
-    }
-
-    fn do_list<F>(&mut self, f: F) -> Vec<Response>
-    where
-        F: FnOnce(&mut Bbs) -> Result<Vec<message::Header>, crate::store::StoreError>,
-    {
-        match f(&mut self.bbs) {
-            Ok(headers) => {
-                vec![Response::Output(format::format_message_list(&headers)), Response::Prompt]
-            }
-            Err(e) => self.store_error(e),
-        }
-    }
-
-    fn do_profile<F>(&mut self, f: F, success_msg: &str) -> Vec<Response>
-    where
-        F: FnOnce(&mut Bbs) -> Result<(), crate::store::StoreError>,
-    {
-        match f(&mut self.bbs) {
-            Ok(()) => vec![Response::Output(success_msg.into()), Response::Prompt],
-            Err(e) => self.store_error(e),
-        }
-    }
-
-    fn store_error(&self, e: crate::store::StoreError) -> Vec<Response> {
-        log::error!("BBS store error: {e}");
-        vec![Response::Output("*** System error, please try again.\n".into()), Response::Prompt]
-    }
-
-    fn send_error(&self, e: controller::SendError) -> Vec<Response> {
-        log::error!("BBS send error: {e}");
-        vec![Response::Output("*** System error, please try again.\n".into()), Response::Prompt]
-    }
 }
 
 /// Generate our SID string for BBS welcome and forwarding sessions.
@@ -446,107 +387,6 @@ pub fn our_sid_line() -> String {
 /// Check whether a line is a SID.
 pub fn is_sid_line(line: &str) -> bool {
     crate::mail::fbb::sid::parse_sid(line).is_some()
-}
-
-// ── Winnow primitives over BbsToken stream ─────────────────────────
-
-/// Consume the next token if it is an [`BbsToken::Ident`], returning
-/// the value uppercased.
-fn ident(stream: &mut &[BbsToken]) -> Option<String> {
-    any::<_, winnow::error::ContextError>
-        .verify_map(|t: BbsToken| match t {
-            BbsToken::Ident(s) => Some(s.to_ascii_uppercase()),
-            _ => None,
-        })
-        .parse_next(stream)
-        .ok()
-}
-
-/// Consume the next token if it is a [`BbsToken::Number`].
-fn number(stream: &mut &[BbsToken]) -> Option<usize> {
-    any::<_, winnow::error::ContextError>
-        .verify_map(|t: BbsToken| match t {
-            BbsToken::Number(n) => Some(n as usize),
-            _ => None,
-        })
-        .parse_next(stream)
-        .ok()
-}
-
-/// Consume a number and convert to a [`message::Id`].
-fn message_id(stream: &mut &[BbsToken]) -> Option<message::Id> {
-    any::<_, winnow::error::ContextError>
-        .verify_map(|t: BbsToken| match t {
-            BbsToken::Number(n) => Some(message::Id(n)),
-            _ => None,
-        })
-        .parse_next(stream)
-        .ok()
-}
-
-/// Consume `@ <ident>` and return the uppercased ident.
-fn at_ident(stream: &mut &[BbsToken]) -> Option<String> {
-    let checkpoint = *stream;
-    let ok = any::<_, winnow::error::ContextError>
-        .verify(|t: &BbsToken| *t == BbsToken::At)
-        .parse_next(stream)
-        .is_ok();
-    if !ok {
-        *stream = checkpoint;
-        return None;
-    }
-    match ident(stream) {
-        Some(s) => Some(s),
-        None => {
-            *stream = checkpoint;
-            None
-        }
-    }
-}
-
-/// Consume the next token if it is an [`BbsToken::Ident`] or
-/// [`BbsToken::Number`], returning the string representation.
-fn ident_or_number(stream: &mut &[BbsToken]) -> Option<String> {
-    any::<_, winnow::error::ContextError>
-        .verify_map(|t: BbsToken| match t {
-            BbsToken::Ident(s) => Some(s),
-            BbsToken::Number(n) => Some(n.to_string()),
-            _ => None,
-        })
-        .parse_next(stream)
-        .ok()
-}
-
-/// Strip the first whitespace-delimited word from a line.
-fn strip_command(line: &str) -> &str {
-    let line = line.trim();
-    line.split_once(|c: char| c.is_ascii_whitespace()).map(|(_, rest)| rest.trim()).unwrap_or("")
-}
-
-fn help_text() -> String {
-    "BBS Commands:\n\
-     \x20 S[P] call [@ bbs]  Send personal message\n\
-     \x20 SB cat [@ bbs]     Send bulletin\n\
-     \x20 ST call [@ bbs]    Send traffic\n\
-     \x20 R[EAD] n           Read message n\n\
-     \x20 K[ILL] n           Kill message n\n\
-     \x20 L[IST] [n]         List last n messages\n\
-     \x20 LM                 List my messages\n\
-     \x20 LN                 List new messages\n\
-     \x20 LB [cat]           List bulletins\n\
-     \x20 LT call            List messages to call\n\
-     \x20 NA[ME] name        Set your name\n\
-     \x20 HO[MEBBS] bbs      Set home BBS\n\
-     \x20 QT[H] location     Set your QTH\n\
-     \x20 ZI[P] code         Set postal code\n\
-     \x20 PA[SSWORD] pw      Set password\n\
-     \x20 PR[OFILE]          View your profile\n\
-     \x20 DD file             DIDADIT download\n\
-     \x20 DDU                 DIDADIT upload\n\
-     \x20 H[ELP]             Show this help\n\
-     \x20 B[YE]              Disconnect\n\
-     \x20 /B                 Return to node\n"
-        .into()
 }
 
 #[cfg(test)]
@@ -600,61 +440,102 @@ mod tests {
         TextUi::new(bbs)
     }
 
-    #[tokio::test]
-    async fn empty_input_gives_prompt() {
-        let mut ui = make_text_ui();
-        let resp = ui.process_line("").await;
-        assert_eq!(resp, vec![Response::Prompt]);
+    async fn say(ui: &mut TextUi, line: &str) -> Vec<Response> {
+        let id = crate::types::station::Id::parse("N7LEM").unwrap();
+        let mut session = crate::apps::session::State::new(id.clone(), false, id);
+        ui.process_line(line, &mut session).await
+    }
+
+    fn said(text: &str) -> Vec<Response> {
+        vec![Response::Output(text.to_owned()), Response::Prompt]
+    }
+
+    async fn compose(ui: &mut TextUi, to: &str, subject: &str, body: &str) {
+        say(ui, &format!("S {to}")).await;
+        say(ui, subject).await;
+        say(ui, body).await;
+        let sent = say(ui, "/EX").await;
+        assert!(
+            matches!(&sent[..], [Response::Output(text), Response::Prompt] if text.contains("saved")),
+            "{sent:?}"
+        );
+    }
+
+    #[test]
+    fn the_definitions_name_the_fbb_set_with_its_abbreviations() {
+        let bbs = Definitions::parse(BBS).unwrap();
+        let names: Vec<&str> = bbs.commands().iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "BYE", "QUIT", "READ", "KILL", "LIST", "LB", "LT", "NAME", "HOMEBBS", "QTH", "ZIP",
+                "PASSWORD", "PROFILE", "DD", "DDU"
+            ]
+        );
+        assert_eq!(bbs.abbrev("lm"), Some("list /mine"));
+        assert_eq!(bbs.abbrev("LN"), Some("list /new"));
+        assert_eq!(bbs.command("l").unwrap().usage(), "L[IST] [count] [/MI[NE]] [/NE[W]]");
+        assert_eq!(bbs.command("lb").unwrap().usage(), "LB [category]");
+        assert_eq!(bbs.command("lt").unwrap().usage(), "LT call");
+        assert_eq!(bbs.command("r").unwrap().usage(), "R[EAD] n");
+        assert_eq!(bbs.command("pa").unwrap().usage(), "PA[SSWORD] password");
+        assert_eq!(bbs.command("dd").unwrap().name, "DD");
+        assert_eq!(bbs.command("ddu").unwrap().name, "DDU");
+        let own = Definitions::parse(OWN).unwrap();
+        let names: Vec<&str> = own.commands().iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["SEND", "HELP"]);
+        assert_eq!(own.abbrev("sp"), Some("send /personal"));
+        assert_eq!(own.abbrev("SB"), Some("send /bulletin"));
+        assert_eq!(own.abbrev("ST"), Some("send /traffic"));
+        assert_eq!(own.abbrev("?"), Some("help"));
+        assert_eq!(
+            own.command("s").unwrap().usage(),
+            "S[END] to [route] [/PE[RSONAL]] [/BU[LLETIN]] [/TR[AFFIC]]"
+        );
     }
 
     #[tokio::test]
-    async fn bye_disconnects() {
+    async fn empty_input_gives_prompt() {
         let mut ui = make_text_ui();
-        assert_eq!(ui.process_line("B").await, vec![Response::Disconnect]);
+        assert_eq!(say(&mut ui, "").await, vec![Response::Prompt]);
+    }
+
+    #[tokio::test]
+    async fn bye_and_quit_disconnect() {
         let mut ui = make_text_ui();
-        assert_eq!(ui.process_line("BYE").await, vec![Response::Disconnect]);
+        assert_eq!(say(&mut ui, "B").await, vec![Response::Disconnect]);
+        assert_eq!(say(&mut ui, "BYE").await, vec![Response::Disconnect]);
+        assert_eq!(say(&mut ui, "q").await, vec![Response::Disconnect]);
     }
 
     #[tokio::test]
     async fn slash_b_returns_to_node() {
         let mut ui = make_text_ui();
-        assert_eq!(ui.process_line("/B").await, vec![Response::ReturnToNode]);
+        assert_eq!(say(&mut ui, "/B").await, vec![Response::Transition(Next::Node)]);
+        assert_eq!(say(&mut ui, "/bye").await, vec![Response::Transition(Next::Node)]);
     }
 
     #[tokio::test]
-    async fn slash_bye_returns_to_node() {
+    async fn help_lists_the_definitions_and_the_abbreviations() {
         let mut ui = make_text_ui();
-        assert_eq!(ui.process_line("/BYE").await, vec![Response::ReturnToNode]);
-    }
-
-    #[tokio::test]
-    async fn help_shows_text() {
-        let mut ui = make_text_ui();
-        let resp = ui.process_line("H").await;
-        assert_eq!(resp.len(), 2);
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("BBS Commands:")),
-            other => panic!("expected Output, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn question_mark_shows_help() {
-        let mut ui = make_text_ui();
-        let resp = ui.process_line("?").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("BBS Commands:")),
-            other => panic!("expected Output, got {other:?}"),
-        }
+        let help = say(&mut ui, "H").await;
+        let [Response::Output(text), Response::Prompt] = &help[..] else { panic!("{help:?}") };
+        assert!(text.contains("Mail:\n"), "{text}");
+        assert!(text.contains("  S[END]"), "{text}");
+        assert!(text.contains("  R[EAD]"), "{text}");
+        assert!(text.contains("  L[IST]"), "{text}");
+        assert!(text.contains("  NA[ME]"), "{text}");
+        assert!(text.contains("Abbreviations:\n"), "{text}");
+        assert!(text.contains("  LM "), "{text}");
+        assert!(text.contains("  SP "), "{text}");
+        assert_eq!(say(&mut ui, "?").await, help);
+        assert_eq!(say(&mut ui, "help").await, help);
     }
 
     #[tokio::test]
     async fn send_personal_flow() {
         let mut ui = make_text_ui();
-
-        // S VK2DOT
-        let resp = ui.process_line("S VK2DOT").await;
-        assert!(matches!(resp[0], Response::Output(_)));
+        assert_eq!(say(&mut ui, "S VK2DOT").await, vec![Response::Output("Subject:\n".into())]);
         assert_eq!(
             ui.state,
             State::GettingSubject {
@@ -663,36 +544,28 @@ mod tests {
                 at: "".into(),
             }
         );
-
-        // Enter subject
-        let resp = ui.process_line("Hello there").await;
-        assert!(matches!(resp[0], Response::Output(_)));
+        assert_eq!(
+            say(&mut ui, "Hello there").await,
+            vec![Response::Output("Enter message body. /EX to send, /ABORT to cancel.\n".into())]
+        );
         match &ui.state {
             State::GettingBody { subject, .. } => assert_eq!(subject, "Hello there"),
             _ => panic!("expected GettingBody"),
         }
-
-        // Enter body lines
-        let resp = ui.process_line("Line 1").await;
-        assert!(resp.is_empty());
-        let resp = ui.process_line("Line 2").await;
-        assert!(resp.is_empty());
-
-        // /EX to send — now returns formatted result directly
-        let resp = ui.process_line("/EX").await;
-        assert_eq!(resp.len(), 2);
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("saved"), "got: {text}"),
-            other => panic!("expected Output with 'saved', got {other:?}"),
-        }
+        assert!(say(&mut ui, "Line 1").await.is_empty());
+        assert!(say(&mut ui, "Line 2").await.is_empty());
+        let sent = say(&mut ui, "/EX").await;
+        assert!(
+            matches!(&sent[..], [Response::Output(text), Response::Prompt] if text.contains("saved")),
+            "{sent:?}"
+        );
         assert_eq!(ui.state, State::Command);
     }
 
     #[tokio::test]
-    async fn send_bulletin_flow() {
+    async fn the_send_abbreviations_choose_the_kind_and_the_route_follows_at() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("SB WX @ NOAM").await;
-        assert!(matches!(resp[0], Response::Output(_)));
+        say(&mut ui, "SB WX @ NOAM").await;
         assert_eq!(
             ui.state,
             State::GettingSubject {
@@ -701,256 +574,129 @@ mod tests {
                 at: "NOAM".into(),
             }
         );
+        let mut ui = make_text_ui();
+        say(&mut ui, "st w1aw @noam").await;
+        assert_eq!(
+            ui.state,
+            State::GettingSubject {
+                msg_type: message::Type::Traffic,
+                to: "W1AW".into(),
+                at: "NOAM".into(),
+            }
+        );
+        let mut ui = make_text_ui();
+        say(&mut ui, "SP VK2DOT").await;
+        assert!(matches!(
+            ui.state,
+            State::GettingSubject { msg_type: message::Type::Personal, .. }
+        ));
+        let mut ui = make_text_ui();
+        say(&mut ui, "send /bulletin WX").await;
+        assert!(matches!(
+            ui.state,
+            State::GettingSubject { msg_type: message::Type::Bulletin, .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn send_without_a_station_or_with_a_route_not_after_at_is_usage() {
+        let usage = said("*** Usage: S[END] to [route] [/PE[RSONAL]] [/BU[LLETIN]] [/TR[AFFIC]]\n");
+        let mut ui = make_text_ui();
+        assert_eq!(say(&mut ui, "S").await, usage);
+        assert_eq!(say(&mut ui, "S VK2DOT NOAM").await, usage);
+        assert_eq!(
+            say(&mut ui, "S /bulletin /traffic VK2DOT").await,
+            said("*** SEND: only one of /PERSONAL, /BULLETIN, /TRAFFIC\n")
+        );
+        assert_eq!(ui.state, State::Command);
     }
 
     #[tokio::test]
     async fn send_abort() {
         let mut ui = make_text_ui();
-        ui.process_line("S VK2DOT").await;
-        ui.process_line("Subject").await;
-        ui.process_line("Some text").await;
-
-        let resp = ui.process_line("/ABORT").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("aborted")),
-            other => panic!("expected Output, got {other:?}"),
-        }
+        say(&mut ui, "S VK2DOT").await;
+        say(&mut ui, "Subject").await;
+        say(&mut ui, "Some text").await;
+        assert_eq!(say(&mut ui, "/ABORT").await, said("Message aborted.\n"));
         assert_eq!(ui.state, State::Command);
     }
 
     #[tokio::test]
     async fn empty_subject_rejected() {
         let mut ui = make_text_ui();
-        ui.process_line("S VK2DOT").await;
-        let resp = ui.process_line("").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("cannot be empty")),
-            other => panic!("expected Output, got {other:?}"),
-        }
+        say(&mut ui, "S VK2DOT").await;
+        assert_eq!(
+            say(&mut ui, "").await,
+            vec![Response::Output("Subject cannot be empty\n".into())]
+        );
         assert!(matches!(ui.state, State::GettingSubject { .. }));
     }
 
     #[tokio::test]
-    async fn read_command() {
+    async fn read_and_kill_by_number() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("R 42").await;
-        assert_eq!(resp.len(), 2);
-        // Message 42 doesn't exist, so we get "not found"
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("not found"), "got: {text}"),
-            other => panic!("expected Output, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn read_existing_message() {
-        let mut ui = make_text_ui();
-        // Create a message first
-        ui.process_line("S VK2DOT").await;
-        ui.process_line("Test subject").await;
-        ui.process_line("Test body").await;
-        ui.process_line("/EX").await;
-
-        // Read it
-        let resp = ui.process_line("R 1").await;
-        assert_eq!(resp.len(), 2);
-        match &resp[0] {
-            Response::Output(text) => {
-                assert!(text.contains("Test subject"), "got: {text}");
-                assert!(text.contains("Test body"), "got: {text}");
-            }
-            other => panic!("expected Output, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn read_no_number() {
-        let mut ui = make_text_ui();
-        let resp = ui.process_line("R").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("Usage")),
-            other => panic!("expected Output, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn kill_command() {
-        let mut ui = make_text_ui();
-        // Create a message first
-        ui.process_line("S N7LEM").await;
-        ui.process_line("Kill test").await;
-        ui.process_line("body").await;
-        ui.process_line("/EX").await;
-
-        let resp = ui.process_line("K 1").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("killed"), "got: {text}"),
-            other => panic!("expected Output, got {other:?}"),
-        }
+        assert_eq!(say(&mut ui, "R 42").await, said("Message not found.\n"));
+        assert_eq!(say(&mut ui, "R").await, said("*** Usage: R[EAD] n\n"));
+        assert_eq!(say(&mut ui, "R x").await, said("*** READ: n takes an integer, not \"x\"\n"));
+        compose(&mut ui, "N7LEM", "Test subject", "Test body").await;
+        let read = say(&mut ui, "R 1").await;
+        let [Response::Output(text), Response::Prompt] = &read[..] else { panic!("{read:?}") };
+        assert!(text.contains("Test subject") && text.contains("Test body"), "{text}");
+        let killed = say(&mut ui, "K 1").await;
+        assert!(
+            matches!(&killed[..], [Response::Output(text), Response::Prompt] if text.contains("killed")),
+            "{killed:?}"
+        );
+        assert_eq!(say(&mut ui, "k").await, said("*** Usage: K[ILL] n\n"));
     }
 
     #[tokio::test]
     async fn list_commands() {
         let mut ui = make_text_ui();
-
-        // L — empty list
-        let resp = ui.process_line("L").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("No messages"), "got: {text}"),
-            other => panic!("expected Output, got {other:?}"),
+        let empty = say(&mut ui, "L").await;
+        assert!(
+            matches!(&empty[..], [Response::Output(text), Response::Prompt] if text.contains("No messages")),
+            "{empty:?}"
+        );
+        compose(&mut ui, "VK2DOT", "Test", "body").await;
+        let listed = say(&mut ui, "L").await;
+        let [Response::Output(text), Response::Prompt] = &listed[..] else { panic!("{listed:?}") };
+        assert!(text.contains("ID") && text.contains("Test"), "{text}");
+        assert_eq!(say(&mut ui, "L 5").await, listed);
+        for line in ["LM", "LN", "LB", "LB WX", "LT VK2DOT", "list /mine", "l /new"] {
+            let responses = say(&mut ui, line).await;
+            assert!(
+                matches!(&responses[..], [Response::Output(_), Response::Prompt]),
+                "{line}: {responses:?}"
+            );
         }
-
-        // Create a message
-        ui.process_line("S VK2DOT").await;
-        ui.process_line("Test").await;
-        ui.process_line("body").await;
-        ui.process_line("/EX").await;
-
-        // L — should show the message
-        let resp = ui.process_line("L").await;
-        match &resp[0] {
-            Response::Output(text) => {
-                assert!(text.contains("ID"), "got: {text}");
-                assert!(text.contains("Test"), "got: {text}");
-            }
-            other => panic!("expected Output, got {other:?}"),
-        }
-
-        // LM — list mine
-        let resp = ui.process_line("LM").await;
-        assert!(matches!(resp[0], Response::Output(_)));
-
-        // LN — list new
-        let resp = ui.process_line("LN").await;
-        assert!(matches!(resp[0], Response::Output(_)));
-
-        // LB — list bulletins
-        let resp = ui.process_line("LB WX").await;
-        assert!(matches!(resp[0], Response::Output(_)));
-
-        // LT — list to
-        let resp = ui.process_line("LT VK2DOT").await;
-        assert!(matches!(resp[0], Response::Output(_)));
+        assert_eq!(say(&mut ui, "LT").await, said("*** Usage: LT call\n"));
+        assert_eq!(say(&mut ui, "L /mine /new").await, said("*** LIST: only one of /MINE, /NEW\n"));
     }
 
     #[tokio::test]
     async fn unknown_command() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("XYZZY").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("Unknown command")),
-            other => panic!("expected Output, got {other:?}"),
-        }
+        assert_eq!(say(&mut ui, "XYZZY").await, said("*** Unknown command: XYZZY\n"));
     }
 
     #[tokio::test]
-    async fn send_no_args() {
+    async fn the_profile_commands_store_what_they_are_given() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("S").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("Usage")),
-            other => panic!("expected Output, got {other:?}"),
-        }
-        assert_eq!(ui.state, State::Command);
-    }
-
-    #[tokio::test]
-    async fn case_insensitive_commands() {
-        let mut ui = make_text_ui();
-        let resp = ui.process_line("help").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("BBS Commands:")),
-            other => panic!("expected Output, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn sp_explicit_personal() {
-        let mut ui = make_text_ui();
-        ui.process_line("SP VK2DOT").await;
-        assert!(matches!(
-            ui.state,
-            State::GettingSubject { msg_type: message::Type::Personal, .. }
-        ));
-    }
-
-    #[tokio::test]
-    async fn name_command() {
-        let mut ui = make_text_ui();
-        let resp = ui.process_line("NAME John Smith").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("Name updated"), "got: {text}"),
-            other => panic!("expected Output, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn name_prefix() {
-        let mut ui = make_text_ui();
-        let resp = ui.process_line("NA Test").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("Name updated"), "got: {text}"),
-            other => panic!("expected Output, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn name_no_args() {
-        let mut ui = make_text_ui();
-        let resp = ui.process_line("NAME").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("Usage")),
-            other => panic!("expected Output, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn homebbs_command() {
-        let mut ui = make_text_ui();
-        let resp = ui.process_line("HOMEBBS vk2rza.nsw.aus.oc").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("HomeBBS updated"), "got: {text}"),
-            other => panic!("expected Output, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn homebbs_prefix() {
-        let mut ui = make_text_ui();
-        let resp = ui.process_line("HO W1AW").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("HomeBBS updated"), "got: {text}"),
-            other => panic!("expected Output, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn qth_command() {
-        let mut ui = make_text_ui();
-        let resp = ui.process_line("QTH New York City").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("QTH updated"), "got: {text}"),
-            other => panic!("expected Output, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn zip_command() {
-        let mut ui = make_text_ui();
-        let resp = ui.process_line("ZIP 10001").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("ZIP updated"), "got: {text}"),
-            other => panic!("expected Output, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn password_command() {
-        let mut ui = make_text_ui();
-        let resp = ui.process_line("PA secret123").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("Password updated"), "got: {text}"),
-            other => panic!("expected Output, got {other:?}"),
+        assert_eq!(say(&mut ui, "NAME John Smith").await, said("Name updated.\n"));
+        assert_eq!(say(&mut ui, "NA Test").await, said("Name updated.\n"));
+        assert_eq!(say(&mut ui, "NAME").await, said("*** Usage: NA[ME] name\n"));
+        assert_eq!(say(&mut ui, "HOMEBBS vk2rza.nsw.aus.oc").await, said("HomeBBS updated.\n"));
+        assert_eq!(say(&mut ui, "HO W1AW").await, said("HomeBBS updated.\n"));
+        assert_eq!(say(&mut ui, "QTH New York City").await, said("QTH updated.\n"));
+        assert_eq!(say(&mut ui, "ZIP 10001").await, said("ZIP updated.\n"));
+        assert_eq!(say(&mut ui, "PA secret123").await, said("Password updated.\n"));
+        for line in ["PR", "PROFILE"] {
+            let profile = say(&mut ui, line).await;
+            assert!(
+                matches!(&profile[..], [Response::Output(text), Response::Prompt] if text.contains("Call:")),
+                "{profile:?}"
+            );
         }
     }
 
@@ -969,15 +715,16 @@ mod tests {
         );
         let mut ui = TextUi::new(bbs);
 
-        let resp = ui.process_line("PASSWORD The quick fox, 2 hops!").await;
-        assert_eq!(resp[0], Response::Output("Password updated.\n".into()));
+        assert_eq!(
+            say(&mut ui, "PASSWORD The quick fox, 2 hops!").await,
+            said("Password updated.\n")
+        );
         let verify = |plain: &str| crate::apps::auth::verify_password(&profiles, "N7LEM", plain);
         assert!(verify("The quick fox, 2 hops!").unwrap());
         assert!(!verify("The").unwrap());
         assert!(!verify("the quick fox, 2 hops!").unwrap());
 
-        let resp = ui.process_line("PASSWORD").await;
-        assert_eq!(resp[0], Response::Output("Usage: PA[SSWORD] <new password>\n".into()));
+        assert_eq!(say(&mut ui, "PASSWORD").await, said("*** Usage: PA[SSWORD] password\n"));
     }
 
     #[tokio::test]
@@ -1014,30 +761,19 @@ mod tests {
         );
         let mut ui = TextUi::new(bbs);
 
-        let resp = ui.process_line("R 1").await;
-        assert_eq!(resp[0], Response::Output("Not authorized to read this message.\n".into()));
-        let resp = ui.process_line("R 2").await;
-        assert_eq!(resp[0], Response::Output("Message not found.\n".into()));
+        assert_eq!(say(&mut ui, "R 1").await, said("Not authorized to read this message.\n"));
+        assert_eq!(say(&mut ui, "R 2").await, said("Message not found.\n"));
     }
 
     #[tokio::test]
-    async fn profile_view() {
+    async fn didadit_is_not_yet_implemented_and_says_so() {
         let mut ui = make_text_ui();
-        let resp = ui.process_line("PR").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("Call:"), "got: {text}"),
-            other => panic!("expected Output, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn profile_full_prefix() {
-        let mut ui = make_text_ui();
-        let resp = ui.process_line("PROFILE").await;
-        match &resp[0] {
-            Response::Output(text) => assert!(text.contains("Call:"), "got: {text}"),
-            other => panic!("expected Output, got {other:?}"),
-        }
+        assert_eq!(
+            say(&mut ui, "DD notes.txt").await,
+            said("DIDADIT download 'notes.txt' not yet implemented.\n")
+        );
+        assert_eq!(say(&mut ui, "DDU").await, said("DIDADIT upload not yet implemented.\n"));
+        assert_eq!(say(&mut ui, "DD").await, said("*** Usage: DD file\n"));
     }
 
     #[tokio::test]
@@ -1106,46 +842,5 @@ mod tests {
         let sid = our_sid_line();
         assert!(sid.starts_with("[ubpq-"), "got: {sid}");
         assert!(sid.contains("FHB$]"), "expected FHB$ flags, got: {sid}");
-    }
-}
-
-#[cfg(test)]
-mod defined {
-    use crate::apps::command::definitions::Definitions;
-
-    const BBS: &str = include_str!("definitions/bbs.kdl");
-    const OWN: &str = include_str!("definitions/ui.kdl");
-
-    #[test]
-    fn the_definitions_name_the_fbb_set_with_its_abbreviations() {
-        let bbs = Definitions::parse(BBS).unwrap();
-        let names: Vec<&str> = bbs.commands().iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(
-            names,
-            [
-                "BYE", "QUIT", "READ", "KILL", "LIST", "LB", "LT", "NAME", "HOMEBBS", "QTH", "ZIP",
-                "PASSWORD", "PROFILE", "DD", "DDU"
-            ]
-        );
-        assert_eq!(bbs.abbrev("lm"), Some("list /mine"));
-        assert_eq!(bbs.abbrev("LN"), Some("list /new"));
-        assert_eq!(bbs.command("l").unwrap().usage(), "L[IST] [count] [/MI[NE]] [/NE[W]]");
-        assert_eq!(bbs.command("lb").unwrap().usage(), "LB [category]");
-        assert_eq!(bbs.command("lt").unwrap().usage(), "LT call");
-        assert_eq!(bbs.command("r").unwrap().usage(), "R[EAD] n");
-        assert_eq!(bbs.command("pa").unwrap().usage(), "PA[SSWORD] password");
-        assert_eq!(bbs.command("dd").unwrap().name, "DD");
-        assert_eq!(bbs.command("ddu").unwrap().name, "DDU");
-        let own = Definitions::parse(OWN).unwrap();
-        let names: Vec<&str> = own.commands().iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["SEND", "HELP"]);
-        assert_eq!(own.abbrev("sp"), Some("send /personal"));
-        assert_eq!(own.abbrev("SB"), Some("send /bulletin"));
-        assert_eq!(own.abbrev("ST"), Some("send /traffic"));
-        assert_eq!(own.abbrev("?"), Some("help"));
-        assert_eq!(
-            own.command("s").unwrap().usage(),
-            "S[END] to [route] [/PE[RSONAL]] [/BU[LLETIN]] [/TR[AFFIC]]"
-        );
     }
 }

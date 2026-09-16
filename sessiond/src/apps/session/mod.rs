@@ -786,7 +786,7 @@ mod tests {
 
         // Should see help output from the BBS.
         assert!(
-            output.iter().any(|s| s.contains("BBS Commands:")),
+            output.iter().any(|s| s.contains("  S[END]") && s.contains("  R[EAD]")),
             "expected help output, got: {output:?}"
         );
     }

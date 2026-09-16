@@ -25,7 +25,8 @@ use crate::apps::session::{Io, State};
 use crate::core::services::forward::ForwardHandle;
 use crate::mail::BbsConfig;
 
-use super::{Bbs, Response, TextUi, is_sid_line};
+use super::{Bbs, TextUi, is_sid_line};
+use crate::apps::node::Response;
 
 // ── Factory ─────────────────────────────────────────────────────────
 
@@ -102,9 +103,10 @@ impl BbsMode {
         ui: &mut TextUi,
         io: &mut I,
         line: &str,
+        state: &mut State,
     ) -> Result<(), Option<Next>> {
         let prompt = ui.prompt();
-        let responses = ui.process_line(line).await;
+        let responses = ui.process_line(line, state).await;
         for resp in responses {
             match resp {
                 Response::Output(text) => {
@@ -118,17 +120,7 @@ impl BbsMode {
                     }
                 }
                 Response::Disconnect => return Err(None),
-                Response::ReturnToNode => return Err(Some(Next::Node)),
-                Response::DidaditTransfer { filename } => {
-                    let msg = match filename {
-                        Some(f) => {
-                            format!("DIDADIT download '{f}' not yet implemented.\n")
-                        }
-                        None => "DIDADIT upload not yet implemented.\n".into(),
-                    };
-                    let _ = io.send(&msg).await;
-                    let _ = io.send(&prompt).await;
-                }
+                Response::Transition(next) => return Err(Some(next)),
             }
         }
         Ok(())
@@ -167,7 +159,7 @@ impl BbsMode {
         }
 
         // Normal command — dispatch it before entering the loop.
-        Self::dispatch_line(&mut self.ui, io, first_line.trim()).await
+        Self::dispatch_line(&mut self.ui, io, first_line.trim(), state).await
     }
 
     /// Interactive BBS command loop.
@@ -181,7 +173,8 @@ impl BbsMode {
             };
             state.touch();
 
-            if let Err(transition) = Self::dispatch_line(&mut self.ui, io, line.trim()).await {
+            if let Err(transition) = Self::dispatch_line(&mut self.ui, io, line.trim(), state).await
+            {
                 return transition;
             }
         }

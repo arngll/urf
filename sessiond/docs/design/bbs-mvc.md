@@ -21,13 +21,17 @@
   - Unaware of UI medium (text vs HTML).
   - No `handle_line()`, no `EngineCommand` enum.
 - **View**: `bbs::Ui` trait — medium-specific parse + render.
-  - `bbs::TextUi`: interactive REPL, winnow-based command parser, text rendering.
+  - `bbs::TextUi`: interactive REPL: the FBB set as definitions on a
+    command stack (`docs/design/command-definitions.md`), each an
+    operation over the controller; SEND and HELP are the UI's own
+    list, read first; text rendering.
   - `bbs::WebUi`: HTTP request parsing, Bbs method calls, HTML rendering.
   - All BBS operations go through Bbs controller — no direct store bypass.
 
 ## Parse, Don't Validate — Applied to Arguments
 
-- No intermediate command enum for dispatch; method calls ARE the dispatch.
+- No intermediate command enum for dispatch; an operation per
+  definition calls the controller's method.
 - The Ui recognizes the command and calls the corresponding Bbs method directly.
 - Arguments must be fully parsed/validated before the call (e.g., `message::Id`).
 - Parse errors handled by the Ui implementation in context.
