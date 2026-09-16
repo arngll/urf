@@ -1913,9 +1913,11 @@ dropped.  What may join the wait is bounded upstream: data by each
 call's window, control by one clear or refusal per call or channel.
 While more than a high-water mark (64) waits for a link, the
 sessions of the calls on it are not read, so a slow link slows its
-callers rather than growing a queue; the tap is read regardless,
-since the link thread drops what the tap cannot take and the
-neighbour's AX.25 window is what bounds that.  A link that closes
+callers rather than growing a queue.  The tap is bounded the same
+way from the other side: a frame the tap has no room for is held by
+the link thread, what is behind it fills that link's receive window,
+and the neighbour hears RNR (`link_thread`, `pending_tap`), so no
+ROSE frame is lost between the air and this thread.  A link that closes
 ends every call on it as a link failure.
 
 **Calls.**  A call is `(Via, Lci)` to a `rose::state::Call` and the

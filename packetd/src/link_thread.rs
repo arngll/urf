@@ -29,6 +29,9 @@ enum Room {
     Gone,
 }
 
+/// How soon a frame a full tap refused is offered again.
+const TAP_RETRY: Duration = Duration::from_millis(20);
+
 /// How often to check for channel disconnect when no timers are pending.
 const SHUTDOWN_CHECK: Duration = Duration::from_secs(1);
 
@@ -104,6 +107,10 @@ pub(crate) struct LinkThread {
     /// session had no room for it.  The drain stops here until it
     /// does.
     pending_text: Option<(Pid, Bytes)>,
+    /// A NET/ROM or ROSE frame its tap had no room for, with the
+    /// tap's name.  The drain stops here until it goes, and what is
+    /// behind it fills the receive window as text does.
+    pending_tap: Option<(&'static str, switch::Tapped)>,
     /// The session has been told the link is up.  A link that comes
     /// up again under it is one that started over, and the session is
     /// told that instead.
@@ -177,6 +184,7 @@ impl LinkThread {
             refused: None,
             disconnect_when_sent: false,
             pending_text: None,
+            pending_tap: None,
             session_connected: false,
             pending_reset: None,
             path: origin.path(),
@@ -332,7 +340,10 @@ impl LinkThread {
                 self.on_dcd_change(dcd_now);
             }
 
-            let timeout = self.nearest_timeout().min(SHUTDOWN_CHECK);
+            let mut timeout = self.nearest_timeout().min(SHUTDOWN_CHECK);
+            if self.pending_tap.is_some() {
+                timeout = timeout.min(TAP_RETRY);
+            }
             // A link with no session has nothing to hear from one, so
             // that arm simply never fires.  Nor does it while the link
             // holds a frame the window refused: the next request stays
@@ -638,10 +649,10 @@ impl LinkThread {
     /// is what fills it, sets `own_busy`, and puts RNR on the wire --
     /// the peer stops talking because the application stopped
     /// listening, which is the whole point of the flow control AX.25
-    /// already has.  NET/ROM and ROSE go to their taps, which are
-    /// never waited on: those protocols have flow control of their
-    /// own, and a full tap loses a frame rather than stopping the
-    /// link.  A PID nobody consumes is dropped and counted.
+    /// already has.  NET/ROM and ROSE go to their taps the same way: a
+    /// tap with no room holds the frame, what is behind it fills the
+    /// window, and the peer hears RNR; nothing is lost.  A PID nobody
+    /// consumes is dropped and counted.
     fn drain_to_session(&mut self) {
         // A session that has gone is noticed here whatever the window
         // holds: the link comes down after it.
@@ -659,6 +670,11 @@ impl LinkThread {
             return;
         }
         loop {
+            if let Some((name, tapped)) = self.pending_tap.take()
+                && !self.offer_tap(name, tapped)
+            {
+                return;
+            }
             if let Some((pid, data)) = self.pending_text.take() {
                 match self.text_room() {
                     Room::Slot(slot) => self.deliver(slot, pid, data),
@@ -698,6 +714,8 @@ impl LinkThread {
             // On a link the router uses, text nobody serves is taken
             // and dropped, so what follows it is not held up.
             let slot = match head {
+                Pid::NetRom if self.taps.netrom.as_ref().is_some_and(|t| t.is_full()) => return,
+                Pid::X25Plp if self.taps.rose.as_ref().is_some_and(|t| t.is_full()) => return,
                 Pid::NoLayer3 => match self.text_room() {
                     Room::Slot(slot) => Some(slot),
                     Room::Gone if self.text_is_dropped() => None,
@@ -905,10 +923,10 @@ impl LinkThread {
     /// A NET/ROM frame to the router.  The first one off a link the
     /// router did not place brings the router its end of the link.
     fn tap_netrom(&mut self, data: Bytes) {
-        let Some(tap) = self.taps.netrom.clone() else {
+        if self.taps.netrom.is_none() {
             self.no_tap("netrom", data.len());
             return;
-        };
+        }
         let session = if self.netrom.is_none() {
             let (router, session) = session::attach();
             self.netrom = Some(router);
@@ -917,16 +935,16 @@ impl LinkThread {
         } else {
             None
         };
-        self.hand_to_tap(&tap, "netrom", data, session);
+        self.hand_to_tap("netrom", data, session);
     }
 
     /// A ROSE frame to the ROSE thread.  The first one off a link ROSE
     /// did not place brings it its end of the link.
     fn tap_rose(&mut self, data: Bytes) {
-        let Some(tap) = self.taps.rose.clone() else {
+        if self.taps.rose.is_none() {
             self.no_tap("rose", data.len());
             return;
-        };
+        }
         let session = if self.rose.is_none() {
             let (rose, session) = session::attach();
             self.rose = Some(rose);
@@ -935,7 +953,7 @@ impl LinkThread {
         } else {
             None
         };
-        self.hand_to_tap(&tap, "rose", data, session);
+        self.hand_to_tap("rose", data, session);
     }
 
     fn no_tap(&self, name: &str, len: usize) {
@@ -947,25 +965,41 @@ impl LinkThread {
     }
 
     /// Hand a frame to a tap without waiting on it.
-    fn hand_to_tap(
-        &self,
-        tap: &crossbeam_channel::Sender<switch::Tapped>,
-        name: &str,
-        data: Bytes,
-        session: Option<session::Session>,
-    ) {
+    fn hand_to_tap(&mut self, name: &'static str, data: Bytes, session: Option<session::Session>) {
         let tapped = switch::Tapped {
             key: self.key,
             port: self.port_id,
             data,
             session,
         };
-        if tap.try_send(tapped).is_err() {
-            crate::metrics::record_frame_dropped("tap_full");
-            warn!(
-                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                tap = name, "tap full or gone; frame lost"
-            );
+        self.offer_tap(name, tapped);
+    }
+
+    /// A frame to its tap: taken, or kept for the next try while the
+    /// tap has no room.  Whether the drain may go on.
+    fn offer_tap(&mut self, name: &'static str, tapped: switch::Tapped) -> bool {
+        let tap = match name {
+            "netrom" => self.taps.netrom.clone(),
+            _ => self.taps.rose.clone(),
+        };
+        let Some(tap) = tap else {
+            self.no_tap(name, tapped.data.len());
+            return true;
+        };
+        match tap.try_send(tapped) {
+            Ok(()) => true,
+            Err(crossbeam_channel::TrySendError::Full(tapped)) => {
+                self.pending_tap = Some((name, tapped));
+                false
+            }
+            Err(crossbeam_channel::TrySendError::Disconnected(_)) => {
+                crate::metrics::record_frame_dropped("tap_gone");
+                warn!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    tap = name, "tap gone; frame lost"
+                );
+                true
+            }
         }
     }
 
@@ -2789,7 +2823,6 @@ mod tests {
     /// the window filling draws RNR, and each goes as the ROSE thread
     /// makes room.
     #[test]
-    #[ignore]
     fn a_full_tap_holds_rose_frames_in_the_window_and_the_peer_is_told_rnr() {
         let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
         let (rose_tx, rose_rx) = crossbeam_channel::bounded(1);
