@@ -112,10 +112,13 @@ protocol as typestate phases.
 
 - `AwaitingSid` — our SID went out with `on_connected`; the partner's
   SID line ends the phase and our first batch goes out.
-- `AwaitingFs` — waiting for the partner's `FS` line for a batch of
-  at most five proposals (LinBPQ `FBBHeaders[5]`); accepted bodies
-  are encoded inline (FBB binary) or handed to `SendingBodies`
-  (DIDADIT).  The rest of the queue waits here for our next turn.
+- `AwaitingFs` — waiting for the partner's `FS` line for a batch.  A
+  batch ends at five proposals (LinBPQ `FBBHeaders[5]`) or with the
+  message whose body takes the batch past the partner's
+  `max_fbb_block_size`, as LinBPQ's ends past `MaxFBBBlockSize`, so a
+  message larger than that goes alone.  Accepted bodies are encoded
+  inline (FBB binary) or handed to `SendingBodies` (DIDADIT).  The
+  rest of the queue waits here for our next turn.
 - `ReceivingProposals` — the partner's turn: its `FA`/`FB`/`FC` lines,
   then `F>`, or `FF`/`FQ`.  Its first line is the receipt for the
   bodies we sent (`MarkForwarded`).  The `F>` trailer must cancel the
@@ -174,7 +177,7 @@ SIDs on in `Next::FbbRelay`.
 ### Interface
 
 ```rust
-AwaitingSid::new_outgoing(our_sid: SidFlags, tx_queue: Vec<TxEntry>) -> AwaitingSid
+AwaitingSid::new_outgoing(partner: &ForwardRemoteConfig, tx_queue: Vec<TxEntry>) -> AwaitingSid
 AwaitingSid::on_connected(&self) -> Vec<FwdAction>
 LinePhase::process_line(self, line: &str) -> (Vec<FwdAction>, Transition)
 BinaryPhase::process_data(self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition)

@@ -80,6 +80,31 @@ impl TxEntry {
     }
 }
 
+#[derive(Debug)]
+struct Queue {
+    entries: Vec<TxEntry>,
+    max_block: usize,
+}
+
+impl Queue {
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn next_batch(&mut self) -> Vec<TxEntry> {
+        let mut size = 0;
+        let mut taken = 0;
+        for entry in &self.entries {
+            taken += 1;
+            size += entry.body.len();
+            if taken == BATCH || size > self.max_block {
+                break;
+            }
+        }
+        self.entries.drain(..taken).collect()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Shared context (post-SID negotiation)
 // ---------------------------------------------------------------------------
@@ -127,7 +152,7 @@ impl Transfer {
 #[derive(Debug)]
 pub struct AwaitingSid {
     our_sid: SidFlags,
-    tx_queue: Vec<TxEntry>,
+    tx_queue: Queue,
 }
 
 /// Phase 2a: our proposals have been sent, waiting for the remote's FS
@@ -136,7 +161,7 @@ pub struct AwaitingSid {
 pub struct AwaitingFs {
     transfer: Transfer,
     batch: Vec<Proposed>,
-    rest: Vec<TxEntry>,
+    rest: Queue,
 }
 
 /// Phase 2b: receiving FA/FB/FC proposal lines from the remote.
@@ -149,7 +174,7 @@ pub struct ReceivingProposals {
     rx_proposals: Vec<Proposal>,
     checksum: Checksum,
     sent: Vec<message::Id>,
-    tx_queue: Vec<TxEntry>,
+    tx_queue: Queue,
 }
 
 /// Phase 2c: the partner's proposals are in and the shell decides
@@ -158,7 +183,7 @@ pub struct ReceivingProposals {
 pub struct Deciding {
     transfer: Transfer,
     proposals: Vec<Proposal>,
-    tx_queue: Vec<TxEntry>,
+    tx_queue: Queue,
 }
 
 impl Deciding {
@@ -205,7 +230,7 @@ pub struct SendingBodies {
     transfer: Transfer,
     tx_queue: Vec<Proposed>,
     dispositions: Vec<Disposition>,
-    rest: Vec<TxEntry>,
+    rest: Queue,
     didadit: DidaditSession,
     didadit_tx_idx: usize,
     didadit_handshook: bool,
@@ -233,7 +258,7 @@ pub struct ReceivingBodies {
     rx_proposals: Vec<Proposal>,
     rx_index: usize,
     mode: ReceiveMode,
-    tx_queue: Vec<TxEntry>,
+    tx_queue: Queue,
 }
 
 // ---------------------------------------------------------------------------
@@ -282,7 +307,7 @@ impl AwaitingSid {
     pub fn new_outgoing(partner: &ForwardRemoteConfig, tx_queue: Vec<TxEntry>) -> Self {
         Self {
             our_sid: SidFlags { didadit: true, ..SidFlags::offered_to(Some(partner)) },
-            tx_queue,
+            tx_queue: Queue { entries: tx_queue, max_block: partner.max_fbb_block_size },
         }
     }
 
@@ -389,7 +414,7 @@ impl ReceivingProposals {
     /// The partner's turn; its first line is the receipt for `sent`.
     /// `tx_queue` is what we still have to propose when the turn
     /// comes back.
-    fn new(transfer: Transfer, sent: Vec<message::Id>, tx_queue: Vec<TxEntry>) -> Self {
+    fn new(transfer: Transfer, sent: Vec<message::Id>, tx_queue: Queue) -> Self {
         Self { transfer, rx_proposals: Vec::new(), checksum: Checksum::default(), sent, tx_queue }
     }
 
@@ -465,7 +490,7 @@ impl SendingBodies {
         transfer: Transfer,
         tx_queue: Vec<Proposed>,
         mut dispositions: Vec<Disposition>,
-        rest: Vec<TxEntry>,
+        rest: Queue,
     ) -> (Self, Vec<FwdAction>) {
         // Clamp dispositions to TX queue length — a malformed FS response
         // may contain more disposition characters than proposals we sent.
@@ -775,9 +800,9 @@ const BATCH: usize = 5;
 
 /// Our turn with something to send: propose the next batch and wait
 /// for the partner's `FS`.  What does not fit waits in `AwaitingFs`.
-fn propose(transfer: Transfer, mut tx_queue: Vec<TxEntry>) -> (Vec<FwdAction>, Transition) {
-    let rest = tx_queue.split_off(tx_queue.len().min(BATCH));
-    let batch: Vec<Proposed> = tx_queue.into_iter().map(|entry| transfer.propose(entry)).collect();
+fn propose(transfer: Transfer, mut tx_queue: Queue) -> (Vec<FwdAction>, Transition) {
+    let batch: Vec<Proposed> =
+        tx_queue.next_batch().into_iter().map(|entry| transfer.propose(entry)).collect();
 
     let proposals: Vec<Proposal> = batch.iter().map(|e| e.proposal.clone()).collect();
     let (lines, checksum_line) = proposal::encode_proposals(&proposals);
@@ -788,15 +813,18 @@ fn propose(transfer: Transfer, mut tx_queue: Vec<TxEntry>) -> (Vec<FwdAction>, T
     }
 
     let actions = vec![FwdAction::Send(data.into_bytes())];
-    (actions, Transition::Line(LinePhase::AwaitingFs(AwaitingFs { transfer, batch, rest })))
+    (
+        actions,
+        Transition::Line(LinePhase::AwaitingFs(AwaitingFs { transfer, batch, rest: tx_queue })),
+    )
 }
 
 /// Our turn: propose the next batch, or say `FF` and take the
 /// partner's proposals.
-fn our_turn(transfer: Transfer, tx_queue: Vec<TxEntry>) -> (Vec<FwdAction>, Transition) {
+fn our_turn(transfer: Transfer, tx_queue: Queue) -> (Vec<FwdAction>, Transition) {
     if tx_queue.is_empty() {
         let actions = vec![FwdAction::Send(b"FF\r".to_vec())];
-        return (actions, ReceivingProposals::new(transfer, Vec::new(), Vec::new()).into());
+        return (actions, ReceivingProposals::new(transfer, Vec::new(), tx_queue).into());
     }
     propose(transfer, tx_queue)
 }
@@ -1619,7 +1647,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-e5w.2"]
     fn a_batch_ends_with_the_message_that_takes_it_past_the_block_size() {
         let all = sized(&[6, 6, 6]);
         let session = AwaitingSid::new_outgoing(
@@ -1633,7 +1660,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-e5w.2"]
     fn a_message_larger_than_the_block_size_is_proposed_alone() {
         let all = sized(&[20, 1]);
         let session = AwaitingSid::new_outgoing(
