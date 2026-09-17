@@ -4,21 +4,81 @@
 
 pub mod tables;
 
+const WORLD: &str = "WW";
+const WORLD_LONG: &str = "WWW";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Address {
     elements: Vec<String>,
     local: bool,
 }
 
+fn said(parts: &[String], four_char_cont: bool) -> Option<String> {
+    let name = parts.last()?;
+    tables::CONTINENTS
+        .iter()
+        .find(|c| c.four == name || c.two == name)
+        .map(|c| if four_char_cont { c.four } else { c.two }.to_owned())
+}
+
+fn continent_of(country: &str, four_char_cont: bool) -> Option<String> {
+    let four = tables::COUNTRIES
+        .iter()
+        .find(|(code, _)| *code == country)
+        .map(|(_, continent)| *continent)?;
+    said(&[four.to_owned()], four_char_cont)
+}
+
+fn split(text: &str) -> Vec<String> {
+    text.split('.')
+        .map(|part| part.trim().to_ascii_uppercase())
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+fn is_world(element: &str) -> bool {
+    element == WORLD || element == WORLD_LONG
+}
+
 impl Address {
     pub fn of_message(at: &str, four_char_cont: bool) -> Option<Self> {
-        let _ = (at, four_char_cont);
-        todo!("usrv-e5w.6.1")
+        let mut parts = split(at);
+        let last = parts.last()?.clone();
+        let local = if is_world(&last) {
+            parts.pop();
+            false
+        } else if let Some(continent) = said(&parts, four_char_cont) {
+            parts.pop();
+            parts.push(continent);
+            false
+        } else if let Some(continent) = continent_of(&last, four_char_cont) {
+            parts.push(continent);
+            false
+        } else {
+            true
+        };
+        let mut elements: Vec<String> = parts.into_iter().rev().collect();
+        if !local {
+            elements.insert(0, WORLD.to_owned());
+        }
+        Some(Self { elements, local })
     }
 
     pub fn of_route(text: &str, four_char_cont: bool) -> Option<Self> {
-        let _ = (text, four_char_cont);
-        todo!("usrv-e5w.6.1")
+        let mut parts = split(text);
+        if parts.is_empty() {
+            return None;
+        }
+        if parts.last().is_some_and(|last| is_world(last)) {
+            parts.pop();
+        }
+        if let Some(continent) = said(&parts, four_char_cont) {
+            parts.pop();
+            parts.push(continent);
+        }
+        let mut elements: Vec<String> = parts.into_iter().rev().collect();
+        elements.insert(0, WORLD.to_owned());
+        Some(Self { elements, local: false })
     }
 
     pub fn elements(&self) -> &[String] {
@@ -34,8 +94,8 @@ impl Address {
     }
 
     pub fn covers(&self, other: &Address) -> bool {
-        let _ = other;
-        todo!("usrv-e5w.6.1")
+        self.elements.len() <= other.elements.len()
+            && self.elements.iter().zip(&other.elements).all(|(ours, theirs)| ours == theirs)
     }
 }
 
@@ -52,7 +112,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-e5w.6.1"]
     fn an_address_that_names_a_country_or_a_continent_reaches_the_world() {
         assert_eq!(
             elements("VK2DOT.NSW.AUS", false),
@@ -71,7 +130,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-e5w.6.1"]
     fn a_continent_is_said_the_way_the_operator_asks() {
         assert_eq!(elements("N7LEM.#AZ.USA.NOAM", false), ["WW", "NA", "USA", "#AZ", "N7LEM"]);
         assert_eq!(elements("N7LEM.#AZ.USA.NOAM", true), ["WW", "NOAM", "USA", "#AZ", "N7LEM"]);
@@ -88,7 +146,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-e5w.6.1"]
     fn an_address_no_table_knows_is_a_local_distribution_list() {
         let local = Address::of_message("#DEUTSCH", false).unwrap();
         assert_eq!(local.elements(), ["#DEUTSCH"]);
@@ -101,7 +158,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-e5w.6.1"]
     fn an_address_covers_what_is_under_it() {
         let europe = route("EU");
         let britain = route("GBR.EU");
@@ -121,7 +177,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-e5w.6.1"]
     fn a_route_is_read_under_the_world_however_it_is_written() {
         assert_eq!(route("GBR.EU").elements(), ["WW", "EU", "GBR"]);
         assert_eq!(route("EU").elements(), ["WW", "EU"]);
