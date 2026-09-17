@@ -332,6 +332,10 @@ mod tests {
     use crate::types::{rose, station};
 
     fn make_ui() -> TextUi {
+        make_ui_with_auth().0
+    }
+
+    fn make_ui_with_auth() -> (TextUi, crate::apps::auth::AuthService) {
         let (shared, _cancel) = crate::apps::test_helpers::spawn_station();
         let mheard = crate::apps::test_helpers::make_mheard();
         let sessions_view = shared.sessions.view();
@@ -375,14 +379,15 @@ mod tests {
             vec![Box::new(station), Box::new(wp), Box::new(cms), Box::new(node)];
         let stack = CommandStack::new(parsers);
 
-        TextUi::new(
+        let ui = TextUi::new(
             shared.config,
             shared.auth.clone(),
             shared.hadr.clone(),
             monitor_tx,
             None,
             stack,
-        )
+        );
+        (ui, shared.auth.clone())
     }
 
     fn test_state() -> State {
@@ -546,21 +551,101 @@ mod tests {
         ));
     }
 
+    /// The one line a station with the caller's password would send
+    /// in answer to `challenge`.
+    fn prove(challenge: &str, call: &str, password: &str) -> String {
+        use crate::types::crypto::srp;
+        let mut words = challenge.split_whitespace();
+        assert_eq!(words.next(), Some("SRP"), "the challenge names SRP: {challenge:?}");
+        let salt = srp::from_hex(words.next().expect("a salt")).expect("hex");
+        let b_pub = srp::from_hex(words.next().expect("a public ephemeral")).expect("hex");
+        let mut client = srp::ClientSession::new(call.as_bytes(), password.as_bytes());
+        let a_pub = srp::to_hex(client.public_ephemeral());
+        let m1 = srp::to_hex(&client.process_challenge(&salt, &b_pub));
+        format!("{a_pub} {m1}")
+    }
+
+    fn said(responses: &[Response]) -> String {
+        responses
+            .iter()
+            .filter_map(|r| match r {
+                Response::Output(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[tokio::test]
-    async fn sysop_challenge_flow() {
-        let mut ui = make_ui();
+    #[ignore = "Spec: usrv-sjp.1"]
+    async fn a_station_with_no_credential_is_told_there_is_nothing_to_prove() {
+        let (mut ui, _auth) = make_ui_with_auth();
         let mut state = test_state();
 
-        // First: PASSWORD command triggers challenge.
         let responses = ui.process_line("PASSWORD", &mut state).await;
-        // Should return challenge output (no prompt — waiting for response).
-        assert_eq!(responses.len(), 1);
-        assert!(matches!(&responses[0], Response::Output(s) if !s.is_empty()));
 
-        // Second: send wrong password.
-        let responses = ui.process_line("WRONG", &mut state).await;
-        // Should fail silently (just prompt).
-        assert_eq!(responses, vec![Response::Prompt]);
+        assert_eq!(said(&responses), "N7LEM has nothing to prove with\n");
+        assert_eq!(responses.last(), Some(&Response::Prompt));
+        assert!(!state.sysop);
+    }
+
+    #[tokio::test]
+    #[ignore = "Spec: usrv-sjp.1"]
+    async fn a_proven_station_holding_the_role_becomes_sysop() {
+        let (mut ui, auth) = make_ui_with_auth();
+        auth.set_password("N7LEM", "hunter2").await.unwrap();
+        auth.grant("N7LEM", crate::identity::Role::Sysop).await.unwrap();
+        let mut state = test_state();
+
+        let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
+        let answer = prove(&challenge, "N7LEM", "hunter2");
+        let said = said(&ui.process_line(&answer, &mut state).await);
+
+        assert!(said.starts_with("SRP OK "), "{said:?}");
+        assert!(state.sysop, "the role is held, so proving it makes a sysop");
+    }
+
+    #[tokio::test]
+    #[ignore = "Spec: usrv-sjp.1"]
+    async fn a_proven_station_without_the_role_is_no_sysop() {
+        let (mut ui, auth) = make_ui_with_auth();
+        auth.set_password("N7LEM", "hunter2").await.unwrap();
+        let mut state = test_state();
+
+        let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
+        let answer = prove(&challenge, "N7LEM", "hunter2");
+        let said = said(&ui.process_line(&answer, &mut state).await);
+
+        assert!(said.starts_with("SRP OK "), "{said:?}");
+        assert!(!state.sysop, "proving who you are grants nothing on its own");
+    }
+
+    #[tokio::test]
+    #[ignore = "Spec: usrv-sjp.1"]
+    async fn a_wrong_password_proves_nothing() {
+        let (mut ui, auth) = make_ui_with_auth();
+        auth.set_password("N7LEM", "hunter2").await.unwrap();
+        auth.grant("N7LEM", crate::identity::Role::Sysop).await.unwrap();
+        let mut state = test_state();
+
+        let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
+        let answer = prove(&challenge, "N7LEM", "hunter3");
+        let responses = ui.process_line(&answer, &mut state).await;
+
+        assert_eq!(said(&responses), "SRP FAIL\n");
+        assert!(!state.sysop);
+    }
+
+    #[tokio::test]
+    #[ignore = "Spec: usrv-sjp.1"]
+    async fn a_line_that_is_no_proof_at_all_proves_nothing() {
+        let (mut ui, auth) = make_ui_with_auth();
+        auth.set_password("N7LEM", "hunter2").await.unwrap();
+        let mut state = test_state();
+
+        ui.process_line("PASSWORD", &mut state).await;
+        let responses = ui.process_line("hunter2", &mut state).await;
+
+        assert_eq!(said(&responses), "SRP FAIL\n");
         assert!(!state.sysop);
     }
 
