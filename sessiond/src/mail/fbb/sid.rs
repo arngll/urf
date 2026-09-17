@@ -17,7 +17,21 @@
 //! `BBSSID`) and reads a line as a SID only when it is there.
 
 use super::bodies::Bodies;
+use std::time::Duration;
+
 use crate::types::config::ForwardRemoteConfig;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Offer {
+    pub sid: SidFlags,
+    pub open_for: Duration,
+}
+
+impl Offer {
+    pub fn to(partner: Option<&ForwardRemoteConfig>) -> Offer {
+        Offer { sid: SidFlags::offered_to(partner), open_for: Duration::from_secs(120) }
+    }
+}
 
 /// SID capability flags parsed from the SID string.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -216,6 +230,14 @@ mod tests {
         assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubpq-{version}-FHB2$]"));
         partner.allow_b1 = true;
         assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubpq-{version}-FHB12$]"));
+    }
+
+    #[test]
+    #[ignore = "usrv-e5w.5"]
+    fn an_offer_is_open_for_the_partners_con_timeout() {
+        let partner = ForwardRemoteConfig { con_timeout: 30, ..Default::default() };
+        assert_eq!(Offer::to(Some(&partner)).open_for, Duration::from_secs(30));
+        assert_eq!(Offer::to(None).open_for, Duration::from_secs(120));
     }
 
     #[test]

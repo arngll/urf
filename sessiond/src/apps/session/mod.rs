@@ -446,6 +446,7 @@ pub(crate) mod mock_io {
         raw_output: Vec<u8>,
         raw: bool,
         unread_buf: Vec<u8>,
+        stalls: bool,
     }
 
     impl MockIo {
@@ -457,6 +458,7 @@ pub(crate) mod mock_io {
                 raw_output: Vec::new(),
                 raw: false,
                 unread_buf: Vec::new(),
+                stalls: false,
             }
         }
 
@@ -468,7 +470,12 @@ pub(crate) mod mock_io {
                 raw_output: Vec::new(),
                 raw: false,
                 unread_buf: Vec::new(),
+                stalls: false,
             }
+        }
+
+        pub fn stalling() -> Self {
+            Self { stalls: true, ..Self::new() }
         }
 
         pub fn take_raw_output(&mut self) -> Vec<u8> {
@@ -495,12 +502,19 @@ pub(crate) mod mock_io {
     impl Io for MockIo {
         fn read_line(&mut self) -> impl Future<Output = Result<bytes::Bytes, Error>> + Send {
             // Drain unread_buf as a line if present, otherwise pop input.
-            let result = if !self.unread_buf.is_empty() {
-                Ok(bytes::Bytes::from(std::mem::take(&mut self.unread_buf)))
+            let line = if !self.unread_buf.is_empty() {
+                Some(bytes::Bytes::from(std::mem::take(&mut self.unread_buf)))
             } else {
-                self.input.pop_front().map(bytes::Bytes::from).ok_or(Error::Disconnected)
+                self.input.pop_front().map(bytes::Bytes::from)
             };
-            async move { result }
+            let stalls = self.stalls;
+            async move {
+                match line {
+                    Some(line) => Ok(line),
+                    None if stalls => std::future::pending().await,
+                    None => Err(Error::Disconnected),
+                }
+            }
         }
 
         fn send(&mut self, text: &str) -> impl Future<Output = Result<(), Error>> + Send {

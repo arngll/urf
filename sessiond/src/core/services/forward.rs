@@ -11,7 +11,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::mail::Rejection;
 use crate::mail::fbb::proposal::{Disposition, Proposal};
-use crate::mail::fbb::sid::SidFlags;
+use crate::mail::fbb::sid::Offer;
 use crate::types::{config::ForwardRemoteConfig, message, station};
 
 /// Channel capacity for forward commands.
@@ -82,7 +82,7 @@ pub enum ForwardCommand {
     },
     Offer {
         remote: station::Id,
-        reply: oneshot::Sender<Option<SidFlags>>,
+        reply: oneshot::Sender<Option<Offer>>,
     },
     IsPartner {
         remote: station::Id,
@@ -245,7 +245,7 @@ impl ForwardHandle {
             .map_err(|_| ForwardError::Gone)
     }
 
-    pub async fn offer(&self, remote: &station::Id) -> Result<Option<SidFlags>, ForwardError> {
+    pub async fn offer(&self, remote: &station::Id) -> Result<Option<Offer>, ForwardError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(ForwardCommand::Offer { remote: remote.clone(), reply: reply_tx })

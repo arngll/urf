@@ -30,7 +30,7 @@ use crate::apps::command::eval::{Bound, Signature};
 use crate::apps::node::definitions_parser::DefinitionsParser;
 use crate::apps::node::{CommandStack, Response};
 use crate::apps::session::mode::Next;
-use crate::mail::fbb::sid::SidFlags;
+use crate::mail::fbb::sid::Offer;
 use crate::types::message;
 use commands::BbsCommands;
 
@@ -99,15 +99,15 @@ pub struct TextUi {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Caller {
-    ForwardingPartner(SidFlags),
+    ForwardingPartner(Offer),
     User,
 }
 
 impl Caller {
-    pub fn offer(self) -> SidFlags {
+    pub fn offer(self) -> Offer {
         match self {
             Caller::ForwardingPartner(offer) => offer,
-            Caller::User => SidFlags::offered_to(None),
+            Caller::User => Offer::to(None),
         }
     }
 }
@@ -133,7 +133,7 @@ impl TextUi {
         self.bbs.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn offer(&self) -> SidFlags {
+    pub fn offer(&self) -> Offer {
         self.caller.offer()
     }
 
@@ -158,7 +158,7 @@ impl TextUi {
     /// support FBB forwarding and optionally respond with its own SID
     /// to trigger forwarding mode.
     pub fn welcome(&self) -> String {
-        let sid = self.caller.offer().line();
+        let sid = self.caller.offer().sid.line();
         let bbs = self.bbs();
         let total = bbs.message_count().unwrap_or(0);
         let new_count = bbs.count_new().unwrap_or(0);
@@ -909,7 +909,7 @@ mod tests {
     #[tokio::test]
     async fn the_welcome_counts_one_message_in_the_singular() {
         let mut ui = make_text_ui();
-        let sid = SidFlags::offered_to(None).line();
+        let sid = Offer::to(None).sid.line();
         assert_eq!(
             ui.welcome(),
             format!("{sid}\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n")
@@ -931,7 +931,7 @@ mod tests {
         let ui = make_text_ui();
         let welcome = ui.welcome();
         assert!(welcome.contains("[ubpq-"), "welcome should start with SID, got: {welcome}");
-        assert!(welcome.starts_with(&SidFlags::offered_to(None).line()), "got: {welcome}");
+        assert!(welcome.starts_with(&Offer::to(None).sid.line()), "got: {welcome}");
     }
 
     #[tokio::test]
@@ -959,7 +959,7 @@ mod tests {
             make_bbs_config(),
         );
         assert_eq!(
-            TextUi::new(bbs, Caller::ForwardingPartner(SidFlags::offered_to(None))).prompt(),
+            TextUi::new(bbs, Caller::ForwardingPartner(Offer::to(None))).prompt(),
             "N7LEM BBS>\n"
         );
     }
@@ -980,7 +980,14 @@ mod tests {
             make_bbs_config(),
         );
         let offer = crate::mail::fbb::sid::parse_sid("[ubpq-0.1.0-FHB12$]").unwrap();
-        let welcome = TextUi::new(bbs, Caller::ForwardingPartner(offer)).welcome();
+        let welcome = TextUi::new(
+            bbs,
+            Caller::ForwardingPartner(Offer {
+                sid: offer,
+                open_for: std::time::Duration::from_secs(120),
+            }),
+        )
+        .welcome();
         let sid = format!("[ubpq-{}-FHB12$]\n", env!("CARGO_PKG_VERSION"));
         assert!(welcome.starts_with(&sid), "got: {welcome}");
     }

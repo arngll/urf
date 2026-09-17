@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 use crate::core::services::forward::{FORWARD_CMD_CAPACITY, ForwardCommand, ForwardHandle};
 use crate::core::transport::{Connector, Endpoint};
-use crate::mail::fbb::sid::SidFlags;
+use crate::mail::fbb::sid::Offer;
 use crate::mail::{ForwardEngine, HousekeepingConfig};
 use crate::store::wp::Store as _;
 use crate::store::{message as message_store, profile, wp};
@@ -210,9 +210,7 @@ impl ForwardTask {
                 self.engine.reached(&remote, Timestamp::now());
             }
             ForwardCommand::Offer { remote, reply } => {
-                let _ = reply.send(
-                    self.engine.remote_config(&remote).map(|c| SidFlags::offered_to(Some(c))),
-                );
+                let _ = reply.send(self.engine.remote_config(&remote).map(|c| Offer::to(Some(c))));
             }
             ForwardCommand::IsPartner { remote, reply } => {
                 let _ = reply.send(self.engine.remote_config(&remote).is_some());
@@ -460,7 +458,10 @@ mod tests {
 
         let w1aw = station::Id::parse("W1AW").unwrap();
         let k1abc = station::Id::parse("K1ABC").unwrap();
-        assert_eq!(forward.offer(&w1aw).await.unwrap(), sid::parse_sid("[ubpq-0.1.0-FHB2$]"));
+        assert_eq!(
+            forward.offer(&w1aw).await.unwrap().map(|offer| offer.sid),
+            sid::parse_sid("[ubpq-0.1.0-FHB2$]")
+        );
         assert_eq!(forward.offer(&k1abc).await.unwrap(), None);
 
         cancel.cancel();

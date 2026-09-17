@@ -179,7 +179,7 @@ impl BbsMode {
                 state.id,
                 first_line.trim()
             );
-            return Err(Some(Next::FbbRelay { ours: self.ui.offer(), theirs }));
+            return Err(Some(Next::FbbRelay { ours: self.ui.offer().sid, theirs }));
         }
 
         // Normal command — dispatch it before entering the loop.
@@ -395,6 +395,20 @@ mod tests {
 
         let result = mode.run(&mut io, &mut state).await;
         assert_eq!(result, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore = "usrv-e5w.5"]
+    async fn a_caller_that_says_nothing_after_our_sid_is_let_go_when_the_offer_closes() {
+        let mut mode = make_bbs_mode();
+        let mut io = MockIo::stalling();
+        let mut state = test_state();
+        let t0 = tokio::time::Instant::now();
+
+        let result = mode.run(&mut io, &mut state).await;
+
+        assert_eq!(result, None);
+        assert_eq!(t0.elapsed(), std::time::Duration::from_secs(120));
     }
 
     #[tokio::test]

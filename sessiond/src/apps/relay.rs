@@ -36,7 +36,7 @@ use tokio_util::codec::{Framed, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
 use crate::core::services::forward::ForwardHandle;
-use crate::mail::fbb::sid::{self, SidFlags};
+use crate::mail::fbb::sid::{self, Offer};
 use crate::types::station;
 
 use crate::apps::fbb_receive::{self, FbbIo};
@@ -305,8 +305,8 @@ async fn run_incoming_fbb(
         }
         None => None,
     };
-    let ours = offer.unwrap_or_else(|| SidFlags::offered_to(None));
-    send_line(framed, &ours.line()).await?;
+    let offer = offer.unwrap_or_else(|| Offer::to(None));
+    send_line(framed, &offer.sid.line()).await?;
     send_line(framed, ">").await?;
 
     // Read remote SID.  Skip empty lines and prompts.
@@ -332,7 +332,7 @@ async fn run_incoming_fbb(
         &mut fbb_io,
         &label,
         &remote_call.to_string(),
-        &ours,
+        &offer.sid,
         &theirs,
         forward,
     )
@@ -509,7 +509,10 @@ mod tests {
             while let Some(command) = rx.recv().await {
                 match command {
                     ForwardCommand::Offer { reply, .. } => {
-                        let _ = reply.send(crate::mail::fbb::sid::parse_sid("[ubpq-0.1.0-FHB1$]"));
+                        let _ = reply.send(sid::parse_sid("[ubpq-0.1.0-FHB1$]").map(|sid| Offer {
+                            sid,
+                            open_for: std::time::Duration::from_secs(120),
+                        }));
                     }
                     ForwardCommand::Dispositions { reply, .. } => {
                         let _ = reply.send(vec![Disposition::Accept]);
@@ -575,6 +578,34 @@ mod tests {
         assert_eq!(bodies, vec![b"body".to_vec()]);
     }
 
+    #[tokio::test(start_paused = true)]
+    #[ignore = "usrv-e5w.5"]
+    async fn a_caller_that_does_not_answer_the_relays_sid_is_let_go_when_the_offer_closes() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let local_addr = listener.local_addr().unwrap();
+        let caller = tokio::spawn(async move {
+            let stream = TcpStream::connect(local_addr).await.unwrap();
+            let mut framed = Framed::new(stream, LinesCodec::new());
+            while read_line(&mut framed).await.is_some() {}
+        });
+        let (stream, addr) = listener.accept().await.unwrap();
+        let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));
+        let call = station::Id::parse("VK2DOT").unwrap();
+        let t0 = tokio::time::Instant::now();
+
+        tokio::time::timeout(
+            std::time::Duration::from_secs(600),
+            run_incoming_fbb(&mut framed, addr, &call, None),
+        )
+        .await
+        .expect("the relay lets a silent caller go")
+        .unwrap();
+
+        assert_eq!(t0.elapsed(), std::time::Duration::from_secs(120));
+        drop(framed);
+        caller.await.unwrap();
+    }
+
     #[tokio::test]
     async fn the_relay_greets_a_partner_with_the_sid_its_block_allows() {
         use crate::core::services::forward::ForwardCommand;
@@ -583,7 +614,9 @@ mod tests {
             while let Some(command) = rx.recv().await {
                 match command {
                     ForwardCommand::Offer { reply, .. } => {
-                        let _ = reply.send(sid::parse_sid("[BPQ-6.0.24.1-FHB2$]"));
+                        let _ = reply.send(sid::parse_sid("[BPQ-6.0.24.1-FHB2$]").map(|sid| {
+                            Offer { sid, open_for: std::time::Duration::from_secs(120) }
+                        }));
                     }
                     other => panic!("unexpected {other:?}"),
                 }
