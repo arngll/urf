@@ -178,12 +178,11 @@ NET/ROM is a peer transport, not a layer on AX.25.
 
 ### CTEXT
 
-Sent by the link task (placed in `pending_frag` when entering
-connected state).  Configurable via `Ax25Config::ctext`.
-Safe on neighbor links (remote NET/ROM ignores PID=0xF0).
-
-For NET/ROM circuits, CTEXT is sent by the session after the
-circuit handshake completes.
+The session sends CTEXT when it begins at the node, before the
+prompt, whatever the transport: an AX.25 link, a NET/ROM, INP3 or
+ROSE circuit, telnet or SSH.  The engine sends none; the session
+interface has no CTEXT.  A caller that reached the BBS, chat or a
+spawned program gets none.
 
 ### Disconnect
 

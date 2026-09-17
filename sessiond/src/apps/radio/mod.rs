@@ -25,9 +25,7 @@ use crate::apps::tty;
 
 /// Handle an incoming radio session (L2 uplink or L4 NETROM).
 ///
-/// For L4 circuits, sends CTEXT then enters the command loop.
-/// For L2 links, CTEXT was already sent at L2 level — only the
-/// prompt is sent here.  `initial` is the mode the caller reached:
+/// `initial` is the mode the caller reached:
 /// the node, the BBS, chat, or an external program, as the
 /// destination callsign decided.
 #[allow(clippy::too_many_arguments)]
@@ -63,13 +61,7 @@ pub async fn handle_radio_session(
     let mut io = tty::TtyIo::new(tty_reader, tty_writer, echo);
 
     if interactive {
-        // L2 links: CTEXT already sent at L2 on SABM acceptance.
-        // L4 circuits: send CTEXT here (no L2 link to queue it on).
-        if matches!(
-            protocol,
-            Protocol::Netrom | Protocol::Inp3 | Protocol::Rose | Protocol::Telnet | Protocol::Ssh
-        ) && !ctext.is_empty()
-        {
+        if !ctext.is_empty() {
             session::Io::send(&mut io, &ctext).await?;
         }
 
