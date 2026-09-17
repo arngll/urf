@@ -1523,6 +1523,8 @@ pub struct LinkContext {
     /// may duplicate or reorder them; `None` on a medium that does
     /// neither.
     pub(crate) frame_lifetime: Option<Duration>,
+    /// Whether the link answers to a DAMA master.
+    pub(crate) dama: Dama,
     /// Per-peer version override.
     pub(crate) version: Version,
 }
@@ -1549,6 +1551,7 @@ impl LinkContext {
             params,
             rtt,
             frame_lifetime: None,
+            dama: Dama::None,
             version: Version::Auto,
         }
     }
@@ -1580,10 +1583,42 @@ impl LinkContext {
         self.params.compression
     }
 
+    /// A link on a port that is a DAMA slave: standard AX.25 until a
+    /// master speaks on it (ukza-aqi.23).
+    pub fn as_dama_slave(mut self) -> Self {
+        self.dama = Dama::Slave;
+        self
+    }
+
+    /// Whether the link answers to a DAMA master.
+    pub fn dama(&self) -> Dama {
+        self.dama
+    }
+
     pub fn with_version(mut self, version: Version) -> Self {
         self.version = version;
         self
     }
+}
+
+/// Whether a link answers to a DAMA master, which says when it may
+/// transmit (ukza-aqi.23).
+///
+/// In DAMA the master coordinates the channel: a slave sends nothing
+/// until it is polled, and then sends its answer, its data and what
+/// the master has not acknowledged in that turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Dama {
+    /// Standard AX.25: the port is no DAMA slave.
+    #[default]
+    None,
+    /// The port is a DAMA slave, and no master has spoken on this
+    /// link: standard AX.25 until one does.
+    Slave,
+    /// A master speaks on this link: it sends only when polled, and
+    /// `unanswered` counts the polls since one acknowledged everything
+    /// the link had sent.
+    UnderMaster { unanswered: u8 },
 }
 
 /// What version of AX.25 a peer is taken to speak, and so how a call

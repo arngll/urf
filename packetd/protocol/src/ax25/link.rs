@@ -56,6 +56,10 @@ pub enum Event {
     T3Expired,
     /// The frame lifetime timer expired.
     LifetimeExpired,
+    /// The port was polled by a DAMA master, on this link or on
+    /// another of the port's links: what this one holds may go
+    /// (ukza-aqi.23).
+    Polled,
 }
 
 impl fmt::Display for Link {
@@ -83,6 +87,7 @@ impl fmt::Display for Event {
             Self::T2Expired => f.write_str("T2Expired"),
             Self::T3Expired => f.write_str("T3Expired"),
             Self::LifetimeExpired => f.write_str("LifetimeExpired"),
+            Self::Polled => f.write_str("Polled"),
         }
     }
 }
@@ -119,6 +124,9 @@ impl Link {
     }
 
     pub fn handle(self, ctx: &mut LinkContext, event: Event, w: &mut Windows) -> (Link, Effects) {
+        if let Event::Polled = event {
+            todo!("ukza-aqi.23.2")
+        }
         match (self, event) {
             // --- Disconnected ---
             (Link::Disconnected(s), Event::ConnectRequest) => asked(s.on_connect_request(ctx)),
@@ -2196,6 +2204,221 @@ mod tests {
             Some(Indication::Error {
                 code: super::super::state::ErrorCode::T,
             })
+        );
+    }
+
+    // --- DAMA slave (ukza-aqi.23) ---
+
+    /// The same frame, as a DAMA master sends it: the low reserved bit
+    /// of its source address clear.
+    fn as_master(mut frame: Frame) -> Frame {
+        frame.src.reserved = 0b10;
+        frame
+    }
+
+    /// The master's poll: an RR command with P set, acknowledging `nr`.
+    fn poll(nr: u8) -> Frame {
+        as_master(Frame::command_s(
+            local_id(),
+            remote_id(),
+            SupervisoryKind::Rr,
+            Seq::new(nr, Modulus::Mod8).unwrap(),
+            Poll::Poll,
+        ))
+    }
+
+    /// A link on a port that is a DAMA slave, connected by a master's
+    /// SABM, which is a poll and so is answered at once.
+    fn under_master() -> (Link, LinkContext, Windows) {
+        let mut ctx = test_ctx().as_dama_slave();
+        let mut w = stub_windows();
+        let (link, effects) = Link::Disconnected(Disconnected).handle(
+            &mut ctx,
+            Event::FrameReceived(as_master(inbound_command(UnnumberedKind::Sabm))),
+            &mut w,
+        );
+        assert!(matches!(link, Link::Connected(_)));
+        assert_eq!(
+            effects.transmit,
+            Transmit::Ready,
+            "the UA answers the poll in the same turn"
+        );
+        assert_eq!(
+            said(&link.take_frames(&mut w)),
+            vec![(
+                ControlField::U {
+                    kind: UnnumberedKind::Ua,
+                    poll_final: PollFinal::Final(Final::Final),
+                },
+                vec![]
+            )],
+            "the UA, and nothing else held"
+        );
+        (link, ctx, w)
+    }
+
+    /// What each frame says: its control field and its information.
+    fn said(frames: &[Frame]) -> Vec<(ControlField, Vec<u8>)> {
+        frames
+            .iter()
+            .map(|f| (f.control, f.info.to_vec()))
+            .collect()
+    }
+
+    fn data(text: &'static [u8]) -> Event {
+        Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(text))
+    }
+
+    #[test]
+    #[ignore = "ukza-aqi.23.2"]
+    fn a_link_under_a_dama_master_holds_what_it_sends_until_a_poll() {
+        let (link, mut ctx, mut w) = under_master();
+        let (link, effects) = link.handle(&mut ctx, data(b"one"), &mut w);
+        assert_eq!(effects.transmit, Transmit::None, "nothing goes unpolled");
+        let (link, effects) = link.handle(&mut ctx, data(b"two"), &mut w);
+        assert_eq!(effects.transmit, Transmit::None);
+        assert!(link.take_frames(&mut w).is_empty(), "held, not sent");
+
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll(0)), &mut w);
+        assert_eq!(effects.transmit, Transmit::Ready);
+        assert_eq!(
+            said(&link.take_frames(&mut w)),
+            vec![
+                (
+                    ControlField::S {
+                        kind: SupervisoryKind::Rr,
+                        nr: Seq::new(0, Modulus::Mod8).unwrap(),
+                        poll_final: PollFinal::Final(Final::Final),
+                    },
+                    vec![]
+                ),
+                (
+                    ControlField::I {
+                        ns: Seq::new(0, Modulus::Mod8).unwrap(),
+                        nr: Seq::new(0, Modulus::Mod8).unwrap(),
+                        poll: Poll::NoPoll,
+                    },
+                    b"one".to_vec()
+                ),
+                (
+                    ControlField::I {
+                        ns: Seq::new(1, Modulus::Mod8).unwrap(),
+                        nr: Seq::new(0, Modulus::Mod8).unwrap(),
+                        poll: Poll::NoPoll,
+                    },
+                    b"two".to_vec()
+                ),
+            ],
+            "the poll is answered first, then the turn is used"
+        );
+
+        // The turn is over: what comes after waits for the next poll.
+        let (link, effects) = link.handle(&mut ctx, data(b"three"), &mut w);
+        assert_eq!(effects.transmit, Transmit::None);
+        assert!(link.take_frames(&mut w).is_empty());
+    }
+
+    #[test]
+    #[ignore = "ukza-aqi.23.2"]
+    fn a_link_under_a_master_sends_when_another_link_of_the_port_is_polled() {
+        let (link, mut ctx, mut w) = under_master();
+        let (link, _) = link.handle(&mut ctx, data(b"held"), &mut w);
+        let (link, effects) = link.handle(&mut ctx, Event::Polled, &mut w);
+        assert_eq!(effects.transmit, Transmit::Ready);
+        assert_eq!(
+            said(&link.take_frames(&mut w))
+                .into_iter()
+                .map(|(_, info)| info)
+                .collect::<Vec<_>>(),
+            vec![b"held".to_vec()]
+        );
+    }
+
+    #[test]
+    #[ignore = "ukza-aqi.23.2"]
+    fn a_link_under_a_master_lets_its_own_timers_lie_and_ends_when_the_master_stops() {
+        let (link, mut ctx, mut w) = under_master();
+        let (mut link, _) = link.handle(&mut ctx, data(b"held"), &mut w);
+        for event in [Event::T1Expired, Event::T2Expired] {
+            let (next, effects) = link.handle(&mut ctx, event, &mut w);
+            assert_eq!(effects.transmit, Transmit::None, "a poll is what sends");
+            assert_eq!(effects.timers, Timers::None);
+            assert_eq!(effects.indication, None);
+            assert!(matches!(next, Link::Connected(_)));
+            link = next;
+        }
+
+        // T3 says no master has polled: the link is gone.
+        let (link, effects) = link.handle(&mut ctx, Event::T3Expired, &mut w);
+        assert!(matches!(link, Link::Disconnected(_)));
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Error {
+                code: super::super::state::ErrorCode::T
+            })
+        );
+    }
+
+    #[test]
+    #[ignore = "ukza-aqi.23.2"]
+    fn a_poll_that_acknowledges_nothing_sends_the_frames_again_and_gives_up_at_n2() {
+        let (link, mut ctx, mut w) = under_master();
+        let (mut link, _) = link.handle(&mut ctx, data(b"one"), &mut w);
+        let (next, _) = link.handle(&mut ctx, Event::FrameReceived(poll(0)), &mut w);
+        link = next;
+        assert_eq!(
+            link.take_frames(&mut w).len(),
+            2,
+            "the answer and the frame"
+        );
+
+        // Polled again with nothing acknowledged: the frame goes again.
+        for _ in 1..ctx.params.max_retries {
+            let (next, effects) = link.handle(&mut ctx, Event::FrameReceived(poll(0)), &mut w);
+            link = next;
+            assert_eq!(effects.transmit, Transmit::Ready);
+            assert_eq!(
+                said(&link.take_frames(&mut w))
+                    .into_iter()
+                    .map(|(_, info)| info)
+                    .collect::<Vec<_>>(),
+                vec![vec![], b"one".to_vec()],
+                "the answer, and the frame the master did not acknowledge"
+            );
+        }
+
+        // The last poll that acknowledges nothing: the master is not
+        // hearing us, and the link goes.
+        let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll(0)), &mut w);
+        assert!(matches!(link, Link::Disconnected(_)));
+        assert_eq!(
+            effects.indication,
+            Some(Indication::Error {
+                code: super::super::state::ErrorCode::T
+            })
+        );
+    }
+
+    #[test]
+    fn a_link_on_a_dama_slave_port_is_standard_ax25_until_a_master_speaks() {
+        let mut ctx = test_ctx().as_dama_slave();
+        let mut w = stub_windows();
+        // A station that is no master: its SABM is answered and its
+        // link sends without waiting to be polled.
+        let (link, _) = Link::Disconnected(Disconnected).handle(
+            &mut ctx,
+            Event::FrameReceived(inbound_command(UnnumberedKind::Sabm)),
+            &mut w,
+        );
+        assert_eq!(link.take_frames(&mut w).len(), 1, "the UA");
+        let (link, effects) = link.handle(&mut ctx, data(b"at once"), &mut w);
+        assert_eq!(effects.transmit, Transmit::Ready);
+        assert_eq!(
+            said(&link.take_frames(&mut w))
+                .into_iter()
+                .map(|(_, info)| info)
+                .collect::<Vec<_>>(),
+            vec![b"at once".to_vec()]
         );
     }
 }
