@@ -366,6 +366,7 @@ impl Sessions for Service {
             remote: Some(wire_socket(offer.remote)),
             local: Some(wire_socket(offer.local)),
             user: Some(usession::Station::from(&offer.user)),
+            authenticated: false,
         };
         log::info!(
             "{} circuit {circuit_id} taken: {} from {} on {}",

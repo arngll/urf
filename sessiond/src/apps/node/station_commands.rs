@@ -189,6 +189,7 @@ mod tests {
     use crate::apps::node::command::CommandStack;
     use crate::apps::node::definitions_parser::DefinitionsParser;
     use crate::apps::node::text_ui::Response;
+    use crate::apps::session::Proven;
     use crate::core::transport::{ConnectError, Endpoint, Established, Status, Unattached};
     use crate::types::netrom::Alias;
     use crate::types::station;
@@ -208,7 +209,7 @@ mod tests {
     }
 
     fn test_state() -> State {
-        State::new(id("N7LEM"), false, id("N7LEM"))
+        State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"))
     }
 
     /// An engine that knows these tables and has these circuits up.

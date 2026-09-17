@@ -250,13 +250,14 @@ mod tests {
     use crate::apps::node::command::CommandStack;
     use crate::apps::node::definitions_parser::DefinitionsParser;
     use crate::apps::node::text_ui::Response;
+    use crate::apps::session::Proven;
     use crate::core::sessions::Origin;
     use crate::core::transport::Protocol;
     use crate::types::port;
 
     fn test_state() -> State {
         let id = station::Id::parse("N7LEM").unwrap();
-        State::new(id.clone(), false, id)
+        State::new(id.clone(), Proven::nothing(), id)
     }
 
     fn handles_with(config: station::Config) -> NodeHandles {
@@ -513,7 +514,7 @@ mod tests {
         ] {
             let record = SessionRecord::new(id(user), id("N7LEM"), origin);
             let key = ts.sessions.inner().write().unwrap().insert(record);
-            let mut state = State::from_key(id(user), false, id("N7LEM"), key);
+            let mut state = State::from_key(id(user), Proven::nothing(), id("N7LEM"), key);
             let [_, Response::Transition(Next::Call(Endpoint::Ax25 { src: placed, .. }))] =
                 &say(&mut stack, &mut state, "c 1 VK2DOT").await[..]
             else {

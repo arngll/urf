@@ -256,12 +256,33 @@ impl<T: Io> Session<T> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Proven {
+    pub authenticated: bool,
+    pub sysop: bool,
+}
+
+impl Proven {
+    pub fn nothing() -> Self {
+        Self::default()
+    }
+
+    pub fn callsign() -> Self {
+        Self { authenticated: true, sysop: false }
+    }
+
+    pub fn sysop() -> Self {
+        Self { authenticated: true, sysop: true }
+    }
+}
+
 /// Per-connection session state tied to an authenticated user.
 pub struct State {
     /// Authenticated station identity.
     pub id: station::Id,
     /// Whether this user has sysop privileges.
     pub sysop: bool,
+    pub authenticated: bool,
     /// Time of last command activity.
     pub last_activity: Instant,
     /// Cached node identity (for prompt formatting).
@@ -281,10 +302,11 @@ impl State {
     ///
     /// Suitable for unit tests or contexts where node registration is
     /// unnecessary.
-    pub fn new(id: station::Id, sysop: bool, node_id: station::Id) -> Self {
+    pub fn new(id: station::Id, proven: Proven, node_id: station::Id) -> Self {
         Self {
             id,
-            sysop,
+            sysop: proven.sysop,
+            authenticated: proven.authenticated,
             last_activity: Instant::now(),
             node_id,
             session_key: None,
@@ -300,13 +322,14 @@ impl State {
     /// registered the session in the node's table.
     pub fn from_key(
         id: station::Id,
-        sysop: bool,
+        proven: Proven,
         node_id: station::Id,
         session_key: SessionKey,
     ) -> Self {
         Self {
             id,
-            sysop,
+            sysop: proven.sysop,
+            authenticated: proven.authenticated,
             last_activity: Instant::now(),
             node_id,
             session_key: Some(session_key),
@@ -320,14 +343,20 @@ impl State {
     ///
     /// The session appears in `USERS` output as `{id} (HTTP terminal)`.
     /// Must be paired with [`close`](Self::close) on disconnect.
-    pub fn open(id: station::Id, sysop: bool, node_id: station::Id, sessions: &Sessions) -> Self {
+    pub fn open(
+        id: station::Id,
+        proven: Proven,
+        node_id: station::Id,
+        sessions: &Sessions,
+    ) -> Self {
         let record = SessionRecord::new(id.clone(), node_id.clone(), Origin::Terminal);
         let session_key = sessions.inner().write().unwrap().insert(record);
         log::info!("Session opened: {id}");
         Self {
             node_id,
             id,
-            sysop,
+            sysop: proven.sysop,
+            authenticated: proven.authenticated,
             last_activity: Instant::now(),
             session_key: Some(session_key),
             listen_mask: 0,
@@ -574,32 +603,32 @@ mod tests {
 
     #[test]
     fn prompt_format() {
-        let session = State::new(id("N7LEM"), true, id("N7LEM"));
+        let session = State::new(id("N7LEM"), Proven::sysop(), id("N7LEM"));
         assert_eq!(session.prompt(), "N7LEM > ");
     }
 
     #[test]
     fn idle_timeout_fresh() {
-        let session = State::new(id("N7LEM"), true, id("N7LEM"));
+        let session = State::new(id("N7LEM"), Proven::sysop(), id("N7LEM"));
         assert!(!session.idle_timeout());
     }
 
     #[test]
     fn touch_resets_activity() {
-        let mut session = State::new(id("N7LEM"), true, id("N7LEM"));
+        let mut session = State::new(id("N7LEM"), Proven::sysop(), id("N7LEM"));
         session.touch();
         assert!(!session.idle_timeout());
     }
 
     #[test]
     fn new_has_no_session_key() {
-        let session = State::new(id("N7LEM"), false, id("N7LEM"));
+        let session = State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"));
         assert!(session.session_key().is_none());
     }
 
     #[test]
     fn apply_listen_mask_sets_field() {
-        let mut session = State::new(id("N7LEM"), false, id("N7LEM"));
+        let mut session = State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"));
         assert_eq!(session.listen_mask, 0);
         let text = session.apply_listen_mask(0b0000_0000_0000_0101);
         assert_eq!(session.listen_mask, 5);
@@ -609,7 +638,7 @@ mod tests {
 
     #[test]
     fn apply_listen_mask_off() {
-        let mut session = State::new(id("N7LEM"), false, id("N7LEM"));
+        let mut session = State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"));
         session.listen_mask = 0xFF;
         let text = session.apply_listen_mask(0);
         assert_eq!(session.listen_mask, 0);
@@ -618,7 +647,7 @@ mod tests {
 
     #[test]
     fn apply_paclen_sets_field() {
-        let mut session = State::new(id("N7LEM"), false, id("N7LEM"));
+        let mut session = State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"));
         let text = session.apply_paclen(236);
         assert_eq!(session.paclen, 236);
         assert!(text.contains("236"));
@@ -626,7 +655,7 @@ mod tests {
 
     #[test]
     fn apply_idletime_sets_field() {
-        let mut session = State::new(id("N7LEM"), false, id("N7LEM"));
+        let mut session = State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"));
         let text = session.apply_idletime(600);
         assert_eq!(session.idle_timeout_secs, 600);
         assert!(text.contains("600"));
@@ -634,7 +663,7 @@ mod tests {
 
     #[test]
     fn apply_idletime_zero_shows_default() {
-        let mut session = State::new(id("N7LEM"), false, id("N7LEM"));
+        let mut session = State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"));
         session.idle_timeout_secs = 500;
         let text = session.apply_idletime(0);
         assert_eq!(session.idle_timeout_secs, 0);
@@ -643,7 +672,7 @@ mod tests {
 
     #[test]
     fn defaults_are_zero() {
-        let session = State::new(id("N7LEM"), false, id("N7LEM"));
+        let session = State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"));
         assert_eq!(session.listen_mask, 0);
         assert_eq!(session.paclen, 0);
         assert_eq!(session.idle_timeout_secs, 0);
@@ -657,7 +686,7 @@ mod tests {
 
     fn make_session_parts(io: MockIo) -> Session<MockIo> {
         let (ts, _cancel) = spawn_station();
-        let state = State::new(id("VK2DOT"), false, id("N7LEM"));
+        let state = State::new(id("VK2DOT"), Proven::nothing(), id("N7LEM"));
         Session::new(io, state, ts.maker(), ts.app_modes(), mode::Next::Node)
     }
 
@@ -762,7 +791,7 @@ mod tests {
     fn make_bbs_session(io: MockIo) -> Session<MockIo> {
         let config = crate::test_util::test_config_with_bbs();
         let (ts, _cancel) = spawn_station_with_config(config);
-        let state = State::new(id("W1AW"), false, id("N7LEM"));
+        let state = State::new(id("W1AW"), Proven::nothing(), id("N7LEM"));
         let stores = ts.store_handles();
         let services = crate::apps::ServiceHandles {
             forward: Some(crate::apps::bbs::controller::tests_support::forward_for(

@@ -74,7 +74,7 @@ async fn run_terminal_session(socket: axum::extract::ws::WebSocket, state: HttpS
     let node_id = state.station.my_id.clone();
 
     // Register in the session registry (visible in USERS).
-    let sess_state = session::State::open(sysop_id, true, node_id, &sessions);
+    let sess_state = session::State::open(sysop_id, session::Proven::sysop(), node_id, &sessions);
 
     // Spawn TTY task with WebSocket network handle.
     let (write_tx, write_rx) = tokio::sync::mpsc::channel(64);

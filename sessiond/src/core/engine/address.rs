@@ -424,6 +424,7 @@ impl TryFrom<&Established> for Info {
                 .ok_or(Error::Absent("address dialled"))?
                 .try_into()?,
             user: established.user.as_ref().map(station::Id::try_from).transpose()?,
+            authenticated: established.authenticated,
             protocol,
             port: settled_on(established)?,
             circuit: CircuitId(established.circuit_id),
@@ -655,6 +656,7 @@ mod tests {
             remote: Some(at("VK2DOT", 0)),
             local: Some(at("LEMBBS", 0)),
             user: None,
+            authenticated: false,
         };
         let info = Info::try_from(&established).unwrap();
         assert_eq!(info.user, None);
@@ -677,6 +679,7 @@ mod tests {
             remote: Some(number("2080110001")),
             local: Some(number("2043651001")),
             user: Some(station("VK2DOT", 5)),
+            authenticated: false,
         };
         let info = Info::try_from(&established).unwrap();
         assert_eq!(info.user, Some(id("VK2DOT-5")));
@@ -709,6 +712,7 @@ mod tests {
                 remote: Some(socket("192.0.2.7:40522")),
                 local: Some(socket("[::]:8010")),
                 user: Some(station("K1ABC", 0)),
+                authenticated: false,
             };
             let info = Info::try_from(&established).unwrap();
             assert_eq!(info.protocol, protocol);
@@ -723,6 +727,7 @@ mod tests {
             remote: Some(socket("not a socket")),
             local: Some(socket("[::]:8010")),
             user: Some(station("K1ABC", 0)),
+            authenticated: false,
         };
         assert_eq!(
             Info::try_from(&established).unwrap_err().to_string(),
@@ -739,6 +744,7 @@ mod tests {
             remote: Some(at("VK2DOT", 0)),
             local: Some(at("N7LEM", 0)),
             user: None,
+            authenticated: false,
         };
         let info = Info::try_from(&established).unwrap();
         assert_eq!(info.port, None);
@@ -754,6 +760,7 @@ mod tests {
             remote: None,
             local: Some(at("N7LEM", 0)),
             user: None,
+            authenticated: false,
         };
         assert_eq!(Info::try_from(&established).unwrap_err(), Error::Absent("caller"));
     }
@@ -1150,5 +1157,29 @@ mod tests {
             ])
         );
         assert_eq!(offered(&PortsReply { ports: Vec::new() }), BTreeMap::new());
+    }
+
+    #[test]
+    #[ignore = "usrv-50a: an arrival does not say whether the caller proved anything"]
+    fn an_arrival_says_whether_the_caller_proved_the_callsign() {
+        let telnet = |authenticated| Established {
+            circuit_id: 3,
+            protocol: Protocol::Telnet as i32,
+            port: None,
+            remote: Some(Address {
+                address: Some(address::Address::Socket(usession::Socket {
+                    address: "127.0.0.1:40000".to_owned(),
+                })),
+            }),
+            local: Some(Address {
+                address: Some(address::Address::Socket(usession::Socket {
+                    address: "127.0.0.1:8010".to_owned(),
+                })),
+            }),
+            user: Some(station("K1ABC", 0)),
+            authenticated,
+        };
+        assert!(Info::try_from(&telnet(true)).unwrap().authenticated);
+        assert!(!Info::try_from(&telnet(false)).unwrap().authenticated);
     }
 }

@@ -37,9 +37,9 @@ pub async fn handle_radio_session(
     node_id: station::Id,
     protocol: Protocol,
     initial: session::mode::Next,
-    sysop: bool,
+    proven: session::Proven,
 ) -> Result<(), session::Error> {
-    let state = session::State::from_key(remote, sysop, node_id, session_key);
+    let state = session::State::from_key(remote, proven, node_id, session_key);
 
     // Spawn TTY with radio network handle.
     let network = io::RadioNetworkHandle::new(adapter.clone());
@@ -155,7 +155,7 @@ mod tests {
                 id("VK2DOT"),
                 Protocol::Ax25,
                 Next::Abtp,
-                false,
+                session::Proven::nothing(),
             )
             .await
             .unwrap();

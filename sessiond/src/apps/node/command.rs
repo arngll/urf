@@ -850,7 +850,7 @@ mod tests {
 
     fn test_state() -> session::State {
         let id = station::Id::parse("N7LEM").unwrap();
-        session::State::new(id.clone(), false, id)
+        session::State::new(id.clone(), session::Proven::nothing(), id)
     }
 
     #[test]

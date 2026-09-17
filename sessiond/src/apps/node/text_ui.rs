@@ -346,6 +346,7 @@ mod tests {
     use crate::apps::command::eval::{
         Bound, BoxFuture, Commands, Control, Evaluated, Reads, Signature,
     };
+    use crate::apps::session::Proven;
 
     use crate::core::transport::Endpoint;
     use crate::types::{rose, station};
@@ -412,7 +413,7 @@ mod tests {
     fn test_state() -> State {
         State::new(
             station::Id::parse("N7LEM").unwrap(),
-            false,
+            Proven::nothing(),
             station::Id::parse("N7LEM").unwrap(),
         )
     }
@@ -1039,5 +1040,35 @@ command "f*lag" returns="bool" help="Flag" {
             ui.process_line("loop", &mut state).await,
             vec![Response::Output("*** LOOP stopped after 64 lines\n".into()), Response::Prompt]
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-50a: a session does not record that the caller proved themselves"]
+    async fn proving_a_callsign_authenticates_the_session() {
+        let (mut ui, auth) = make_ui_with_auth();
+        auth.set_password("N7LEM", "hunter2").await.unwrap();
+        let mut state = test_state();
+        assert!(!state.authenticated, "a caller who has proved nothing is nobody in particular");
+
+        let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
+        let answer = prove(&challenge, "N7LEM", "hunter2");
+        let said = said(&ui.process_line(&answer, &mut state).await);
+
+        assert!(said.starts_with("SRP OK "), "{said:?}");
+        assert!(state.authenticated, "an SRP proof proves the callsign");
+        assert!(!state.sysop, "proving who you are grants nothing on its own");
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-50a: a session does not record that the caller proved themselves"]
+    async fn a_failed_proof_authenticates_nothing() {
+        let (mut ui, auth) = make_ui_with_auth();
+        auth.set_password("N7LEM", "hunter2").await.unwrap();
+        let mut state = test_state();
+
+        let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
+        let answer = prove(&challenge, "N7LEM", "hunter3");
+        assert_eq!(said(&ui.process_line(&answer, &mut state).await), "SRP FAIL\n");
+        assert!(!state.authenticated);
     }
 }

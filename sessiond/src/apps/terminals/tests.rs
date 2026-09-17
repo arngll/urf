@@ -444,3 +444,41 @@ async fn an_ssh_caller_may_authenticate_with_a_registered_public_key() {
     let (established, _circuit) = offered(accepting).await;
     assert_eq!(established.user, station("K1ABC"));
 }
+
+#[tokio::test]
+#[ignore = "usrv-50a: a circuit does not say whether the caller proved anything"]
+async fn a_caller_who_gives_the_right_password_is_offered_as_authenticated() {
+    let serving = Serving::start(auth_with(&[("K1ABC", "hunter2")]).await).await;
+    let mut client = serving.client();
+    let address = free_address();
+    let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
+    let (_to_usrv, accepting) = accept(&client, listener);
+
+    let mut caller = TcpStream::connect(&address).await.unwrap();
+    expect(&mut caller, "user: ").await;
+    caller.write_all(b"K1ABC\r\n").await.unwrap();
+    expect(&mut caller, "password: ").await;
+    caller.write_all(b"hunter2\r\n").await.unwrap();
+
+    let (established, _circuit) = offered(accepting).await;
+    assert_eq!(established.user, station("K1ABC"));
+    assert!(established.authenticated, "the station checked the password it asked for");
+}
+
+#[tokio::test]
+#[ignore = "usrv-50a: a circuit does not say whether the caller proved anything"]
+async fn a_callsign_the_station_cannot_check_is_offered_unauthenticated() {
+    let serving = Serving::start(auth_with(&[]).await).await;
+    let mut client = serving.client();
+    let address = free_address();
+    let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
+    let (_to_usrv, accepting) = accept(&client, listener);
+
+    let mut caller = TcpStream::connect(&address).await.unwrap();
+    expect(&mut caller, "user: ").await;
+    caller.write_all(b"w1aw\r\n").await.unwrap();
+
+    let (established, _circuit) = offered(accepting).await;
+    assert_eq!(established.user, station("W1AW"));
+    assert!(!established.authenticated, "a typed callsign is a claim, not a proof");
+}

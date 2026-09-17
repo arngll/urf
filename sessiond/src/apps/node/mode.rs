@@ -236,13 +236,14 @@ impl<I: Io> Mode<I> for NodeMode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apps::session::Proven;
     use crate::apps::session::mock_io::MockIo;
     use crate::apps::test_helpers::spawn_station;
     use crate::types::station;
 
     fn test_state() -> State {
         let id = station::Id::parse("N7LEM").unwrap();
-        State::new(id.clone(), false, id)
+        State::new(id.clone(), Proven::nothing(), id)
     }
 
     #[tokio::test]

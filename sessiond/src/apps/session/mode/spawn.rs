@@ -124,11 +124,16 @@ impl<I: Io> Mode<I> for SpawnMode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apps::session::Proven;
     use crate::apps::session::mock_io::MockIo;
     use crate::types::station;
 
     fn test_state() -> State {
-        State::new(station::Id::parse("KZ2X").unwrap(), false, station::Id::parse("N7LEM").unwrap())
+        State::new(
+            station::Id::parse("KZ2X").unwrap(),
+            Proven::nothing(),
+            station::Id::parse("N7LEM").unwrap(),
+        )
     }
 
     #[tokio::test]

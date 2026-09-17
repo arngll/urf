@@ -402,7 +402,11 @@ mod tests {
 
     async fn say(ui: &mut TextUi, line: &str) -> Vec<Response> {
         let id = crate::types::station::Id::parse("N7LEM").unwrap();
-        let mut session = crate::apps::session::State::new(id.clone(), false, id);
+        let mut session = crate::apps::session::State::new(
+            id.clone(),
+            crate::apps::session::Proven::nothing(),
+            id,
+        );
         ui.process_line(line, &mut session).await
     }
 

@@ -593,6 +593,7 @@ impl<I: Io> Cache<I> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apps::session::Proven;
     use crate::apps::session::mock_io::MockIo;
     use crate::apps::test_helpers::spawn_station;
     use crate::core::sessions::{Origin, SessionRecord};
@@ -602,7 +603,7 @@ mod tests {
     }
 
     fn test_state() -> State {
-        State::new(id("N7LEM"), false, id("N7LEM"))
+        State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"))
     }
 
     fn make_station() -> (Maker, Arc<AppModes<MockIo>>) {
@@ -626,7 +627,7 @@ mod tests {
             )
         };
         let key = ts.sessions.inner().write().unwrap().insert(record);
-        let state = State::from_key(id("KZ2X"), false, id("N7LEM"), key);
+        let state = State::from_key(id("KZ2X"), Proven::nothing(), id("N7LEM"), key);
         let endpoint = Endpoint::Ax25 {
             port: crate::types::port::Num::new(1).unwrap(),
             dst: id("VK2DOT"),
@@ -972,12 +973,12 @@ mod tests {
                 identity: ts.identity.clone(),
             },
         );
-        let state = State::new(id("VK2DOT"), false, id("N7LEM"));
+        let state = State::new(id("VK2DOT"), Proven::nothing(), id("N7LEM"));
         let mut mode: Box<dyn Mode<MockIo>> = maker.abtp(&state).await;
         drop(maker);
 
         let mut io = MockIo::new();
-        let mut state = State::new(id("VK2DOT"), false, id("N7LEM"));
+        let mut state = State::new(id("VK2DOT"), Proven::nothing(), id("N7LEM"));
         assert_eq!(mode.run(&mut io, &mut state).await, None);
         assert_eq!(asked.await.unwrap(), vec!["VK2DOT".to_owned()]);
     }

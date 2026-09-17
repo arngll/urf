@@ -131,6 +131,7 @@ impl Router for ServiceRouter {
             &self.maker.station,
         );
         let sysop = inet && self.auth.is_sysop(&user.to_string()).await;
+        let proven = crate::apps::session::Proven { authenticated: inet, sysop };
         let maker = self.maker.clone();
         let app_modes = self.app_modes.clone();
         let sessions = self.sessions.clone();
@@ -146,7 +147,7 @@ impl Router for ServiceRouter {
                 node_id,
                 info.protocol,
                 initial,
-                sysop,
+                proven,
             )
             .await;
         });
@@ -237,6 +238,7 @@ mod tests {
             remote: Address::Station(station::Id::parse("VK2DOT").unwrap()),
             local: Address::Station(station::Id::parse("N7LEM").unwrap()),
             user: None,
+            authenticated: false,
             protocol,
             port: None,
             circuit: CircuitId(7),
@@ -550,6 +552,7 @@ mod terminal_tests {
             remote: Address::Socket("192.0.2.7:40522".parse().unwrap()),
             local: Address::Socket(local.parse().unwrap()),
             user: Some(station::Id::parse(user).unwrap()),
+            authenticated: true,
             protocol,
             port: None,
             circuit: CircuitId(11),

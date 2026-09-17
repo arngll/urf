@@ -135,10 +135,11 @@ mod tests {
     use crate::apps::node::command::CommandStack;
     use crate::apps::node::definitions_parser::DefinitionsParser;
     use crate::apps::node::text_ui::Response;
+    use crate::apps::session::Proven;
 
     fn test_state() -> State {
         let id = station::Id::parse("N7LEM").unwrap();
-        State::new(id.clone(), false, id)
+        State::new(id.clone(), Proven::nothing(), id)
     }
 
     fn sysop_stack() -> (CommandStack, &'static station::Config) {

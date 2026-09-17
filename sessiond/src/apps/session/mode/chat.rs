@@ -145,6 +145,7 @@ mod tests {
 
     use super::*;
     use crate::apps::session::Error;
+    use crate::apps::session::Proven;
     use crate::apps::session::mock_io::MockIo;
     use crate::apps::session::mode::Mode;
 
@@ -153,7 +154,7 @@ mod tests {
     }
 
     fn test_state() -> State {
-        State::new(id("N7LEM"), false, id("N7LEM"))
+        State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"))
     }
 
     /// Channel-backed IO mock for `tokio::select!` tests.

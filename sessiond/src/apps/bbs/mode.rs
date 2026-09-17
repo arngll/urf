@@ -243,6 +243,7 @@ mod tests {
     use crate::types::station;
 
     use super::*;
+    use crate::apps::session::Proven;
     use crate::apps::session::mock_io::MockIo;
 
     fn id(s: &str) -> station::Id {
@@ -250,7 +251,7 @@ mod tests {
     }
 
     fn test_state() -> State {
-        State::new(id("N7LEM"), false, id("N7LEM"))
+        State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"))
     }
 
     fn make_bbs_config() -> BbsConfig {
@@ -317,7 +318,7 @@ mod tests {
         let make = factory::<MockIo>(&stores, forward, make_bbs_config(), ts.auth.clone());
 
         for (caller, prompt) in [("W1AW", "W1AW BBS>\n"), ("KZ2X", "KZ2X BBS> ")] {
-            let mut state = State::new(id(caller), false, id("N7LEM"));
+            let mut state = State::new(id(caller), Proven::nothing(), id("N7LEM"));
             let mut mode = make(&state).await.expect("a BBS");
             let mut io = MockIo::with_input(vec!["/B"]);
             mode.run(&mut io, &mut state).await;

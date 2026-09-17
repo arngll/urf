@@ -483,6 +483,7 @@ fn established(local: &str, remote: &str, on: Option<u32>) -> Established {
         remote: Some(at(remote)),
         local: Some(at(local)),
         user: None,
+        authenticated: false,
     }
 }
 
