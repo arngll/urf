@@ -322,7 +322,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-7mo.1"]
     async fn a_radio_caller_is_not_echoed() {
         for protocol in [Protocol::Ax25, Protocol::Netrom] {
             let (ts, _cancel) = spawn_station();
@@ -345,10 +344,10 @@ mod tests {
 mod terminal_tests {
     use std::time::Duration;
 
+    use super::tests::heard_until;
     use super::*;
     use crate::apps::test_helpers::{TestStation, spawn_station, spawn_station_with_config};
     use crate::core::transport::{CircuitId, Protocol};
-    use super::tests::heard_until;
     use crate::protocol::transport::{Received, pair};
 
     fn terminal(protocol: Protocol, user: &str, local: &str) -> Info {

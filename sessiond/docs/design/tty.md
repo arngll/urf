@@ -130,18 +130,21 @@ No flushing, no parking, no special handoff.
 
 ```rust
 pub enum EchoPolicy {
-    /// Echo each character as processed (SSH, telnet in character
-    /// mode).
+    /// Echo each character as processed (SSH, telnet).
     Character,
-    /// Echo the complete line when CR is received (radio — reduces
-    /// packet overhead by avoiding per-keystroke echo packets).
+    /// Echo the complete line when CR is received (the HTTP
+    /// terminal, whose browser sends a line at a time).
     Line,
 }
 ```
 
-`None` (no echo) is used for WebSocket (browser handles echo) and
-password input.  The session can change the echo policy at runtime
-(e.g., suppress echo for password prompts, restore afterward).
+`None` (no echo) is used for the radio protocols and for password
+input.  A station calling over AX.25, NET/ROM or ROSE echoes its own
+typing, as it does at every packet node; echoing it again would show
+each line twice, and a telnet user connected through one node to
+another would see it from both.  The session can change the echo
+policy at runtime (e.g., suppress echo for password prompts, restore
+afterward).
 
 ### Character echo
 
@@ -150,8 +153,8 @@ editing, echo bytes are accumulated and sent to the network in a
 single batch after processing all bytes from the current chunk.
 
 CR echo uses the configured `LineEnding`, not a hardcoded `\r\n`.
-This ensures symmetry: character echo on a radio transport (bare
-CR) doesn't inject an unexpected LF.
+This ensures symmetry: a line echoed over telnet or SSH ends in CRLF,
+as the session's own output does.
 
 ### Line echo
 
@@ -358,8 +361,8 @@ This means a typical BBS interaction produces minimal packets:
 1. User types "NODES\r" across two radio packets → channel buffers
    both.
 2. Session calls `read` → TTY pulls from channel, processes all
-   bytes, echoes the complete line (line echo mode), returns
-   `Read::Line`.
+   bytes, returns `Read::Line`; the caller's own terminal echoed
+   the typing.
 3. Session generates multi-line output, calls `write_str()` several
    times → `NetworkHandle` buffers.
 4. Session calls `flush()` (or timer fires) → `NetworkHandle`

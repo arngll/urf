@@ -50,7 +50,7 @@ pub async fn handle_radio_session(
     let network = io::RadioNetworkHandle::new(adapter.clone());
     let interactive = initial == session::mode::Next::Node;
     let terminal = matches!(protocol, Protocol::Telnet | Protocol::Ssh);
-    let echo = (interactive || terminal).then_some(tty::EchoPolicy::Character);
+    let echo = terminal.then_some(tty::EchoPolicy::Character);
     let mode =
         if initial == session::mode::Next::Abtp { tty::Mode::Raw } else { tty::Mode::Cooked };
     let line_ending = if terminal { tty::LineEnding::CrLf } else { tty::LineEnding::Cr };
