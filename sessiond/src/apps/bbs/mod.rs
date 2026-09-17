@@ -664,6 +664,22 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "usrv-7mo.4"]
+    async fn a_listing_lines_its_columns_up_under_the_header() {
+        let mut ui = make_text_ui();
+        compose(&mut ui, "VK2DOT", "Test", "body").await;
+        compose(&mut ui, "KZ2X", "Another", "body").await;
+        assert_eq!(
+            say(&mut ui, "L 1-2").await,
+            said(concat!(
+                "   ID Typ Stat From       To         Subject\n",
+                "    1 P   N    N7LEM      VK2DOT     Test\n",
+                "    2 P   N    N7LEM      KZ2X       Another\n",
+            ))
+        );
+    }
+
+    #[tokio::test]
     async fn list_commands() {
         let mut ui = make_text_ui();
         let empty = say(&mut ui, "L").await;
