@@ -174,7 +174,7 @@ impl NodeCommands {
             }
             Self::Version => text("ubpq 1.0\n".to_owned()),
             Self::Cal => text(format!("{}\n", commands::cmd_cal())),
-            Self::Users => shown(commands::query_users(&handles.my_id, &handles.sessions)),
+            Self::Users => shown(commands::query_users(&handles.sessions)),
             Self::Info => shown(commands::cmd_info(
                 &handles.my_id,
                 &handles.my_alias,

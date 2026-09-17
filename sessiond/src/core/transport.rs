@@ -171,7 +171,7 @@ impl std::fmt::Display for Protocol {
             Self::Netrom => "NET/ROM",
             Self::Inp3 => "INP3",
             Self::Rose => "ROSE",
-            Self::Telnet => "telnet",
+            Self::Telnet => "Telnet",
             Self::Ssh => "SSH",
             Self::Sftp => "SFTP",
         })

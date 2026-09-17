@@ -177,7 +177,7 @@ async fn handle_connection(
     let response = match query {
         Query::ListUsers => {
             let node_id = state.node_id.to_string();
-            let users_data = crate::apps::commands::query_users(&state.node_id, &state.sessions);
+            let users_data = crate::apps::commands::query_users(&state.sessions);
 
             let users: Vec<OnlineUser> = users_data
                 .sessions

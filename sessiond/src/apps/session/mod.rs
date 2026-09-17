@@ -295,7 +295,7 @@ impl State {
 
     /// Create a session and register it in the session registry.
     ///
-    /// The session appears in `USERS` output as `Terminal({id})`.
+    /// The session appears in `USERS` output as `{id} (HTTP terminal)`.
     /// Must be paired with [`close`](Self::close) on disconnect.
     pub fn open(id: station::Id, sysop: bool, node_id: station::Id, sessions: &Sessions) -> Self {
         let record = SessionRecord::new(id.clone(), node_id.clone(), Origin::Terminal);

@@ -231,10 +231,6 @@ pub struct NodeCtext {
 /// Users query result (for the `USERS` command).
 #[derive(Debug, Clone, PartialEq)]
 pub struct UsersData {
-    /// Node identification string.
-    pub node_id: String,
-    /// Number of active sessions.
-    pub session_count: usize,
     /// Active session entries.
     pub sessions: Vec<UserEntry>,
 }

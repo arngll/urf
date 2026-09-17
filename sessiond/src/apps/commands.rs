@@ -19,7 +19,7 @@ use crate::apps::command::{
     WpRecord, WpResult,
 };
 use crate::core::sessions::{Origin, SessionRecord, SessionsView};
-use crate::core::transport::Protocol;
+use crate::core::transport::Address;
 
 use crate::store::mheard as mheard_store;
 
@@ -36,12 +36,12 @@ pub(crate) fn build_user_entries(sessions: &SessionsView) -> Vec<crate::apps::co
 
     for entry in &snap {
         let session = &entry.record;
-        let lhs = format_circuit_record(session);
+        let lhs = arrival(session);
 
         if let Some(partner_key) = session.crosslink {
             if let Some(partner) = snap.iter().find(|e| e.key == partner_key) {
                 let arrow = if partner.record.state.is_connected() { "<-->" } else { "<~~>" };
-                let rhs = format_circuit_record(&partner.record);
+                let rhs = arrival(&partner.record);
                 entries.push(UserEntry {
                     local: lhs,
                     arrow: Some(arrow.to_string()),
@@ -59,23 +59,20 @@ pub(crate) fn build_user_entries(sessions: &SessionsView) -> Vec<crate::apps::co
 }
 
 /// Format a session description for USERS display from a [`SessionRecord`].
-fn format_circuit_record(session: &SessionRecord) -> String {
-    let user = session.user.to_string();
-    let user = user.trim();
-
-    let with_remote = |name: &str| match &session.remote {
-        Some(remote) => format!("{name}({remote} {user})"),
-        None => format!("{name}({user})"),
+pub(crate) fn arrival(session: &SessionRecord) -> String {
+    let how = match session.origin {
+        Origin::Terminal => "HTTP terminal".to_owned(),
+        Origin::Engine(protocol) => {
+            let port = session.port.map(|port| format!(" port {port}")).unwrap_or_default();
+            let remote = match &session.remote {
+                Some(Address::Station(id)) if *id == session.user => String::new(),
+                Some(remote) => format!(" {remote}"),
+                None => String::new(),
+            };
+            format!("{protocol}{port}{remote}")
+        }
     };
-    match session.origin {
-        Origin::Terminal => format!("Terminal({user})"),
-        Origin::Engine(Protocol::Ax25) => format!("Uplink({user})"),
-        Origin::Engine(Protocol::Netrom | Protocol::Inp3) => with_remote("Circuit"),
-        Origin::Engine(Protocol::Rose) => with_remote("ROSE"),
-        Origin::Engine(Protocol::Telnet) => with_remote("Telnet"),
-        Origin::Engine(Protocol::Ssh) => with_remote("SSH"),
-        Origin::Engine(Protocol::Sftp) => with_remote("SFTP"),
-    }
+    format!("{} ({how})", session.user)
 }
 
 pub fn cmd_info(
@@ -166,15 +163,8 @@ pub fn cmd_stats(uptime: SignedDuration, sessions: &SessionsView) -> StatsData {
 }
 
 /// Query active user session data.
-pub fn query_users(
-    node_id: &crate::types::station::Id,
-    sessions: &SessionsView,
-) -> crate::apps::command::UsersData {
-    crate::apps::command::UsersData {
-        node_id: node_id.to_string(),
-        session_count: sessions.len(),
-        sessions: build_user_entries(sessions),
-    }
+pub fn query_users(sessions: &SessionsView) -> crate::apps::command::UsersData {
+    crate::apps::command::UsersData { sessions: build_user_entries(sessions) }
 }
 
 /// DUMP command -- returns a diagnostic dump of node state.
@@ -296,13 +286,12 @@ pub fn cmd_fwdstat(cfg: &station::Config, hadr: &crate::store::hadr::Handle) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::transport::Protocol;
 
     #[test]
-    #[ignore = "usrv-7mo.5"]
     fn users_counts_the_sessions_and_names_each_user_with_how_it_arrived() {
         use crate::apps::format::ResponseFormat;
         use crate::core::sessions::{SessionStats, Sessions};
-        use crate::core::transport::Address;
         let id = |s: &str| station::Id::parse(s).unwrap();
         let sessions = Sessions::new();
         {
@@ -333,7 +322,7 @@ mod tests {
             table.insert(SessionRecord::new(id("N7LEM"), id("N7LEM"), Origin::Terminal));
         }
         assert_eq!(
-            query_users(&id("N7LEM"), &sessions.view()).format(),
+            query_users(&sessions.view()).format(),
             concat!(
                 "Sessions: 5\n",
                 "  KZ2X (Telnet 127.0.0.1:42466)\n",
@@ -346,18 +335,9 @@ mod tests {
     }
 
     #[test]
-    fn users_names_a_rose_far_end_by_number_and_a_circuit_by_its_node() {
+    fn users_names_an_inp3_circuit_by_its_node_and_a_link_by_its_caller() {
         use crate::core::sessions::SessionStats;
-        use crate::core::transport::Address;
         let id = |s: &str| station::Id::parse(s).unwrap();
-        let rose = SessionRecord::circuit(
-            id("VK2DOT"),
-            id("N7LEM"),
-            Address::X121(crate::types::rose::Address::parse("2080110001").unwrap()),
-            Protocol::Rose,
-            SessionStats::new(),
-        );
-        assert_eq!(format_circuit_record(&rose), "ROSE(2080110001 VK2DOT)");
         let netrom = SessionRecord::circuit(
             id("VK2DOT"),
             id("N7LEM"),
@@ -365,8 +345,8 @@ mod tests {
             Protocol::Inp3,
             SessionStats::new(),
         );
-        assert_eq!(format_circuit_record(&netrom), "Circuit(VK2RZA VK2DOT)");
+        assert_eq!(arrival(&netrom), "VK2DOT (INP3 VK2RZA)");
         let link = SessionRecord::link(id("W1AW"), id("N7LEM"), None);
-        assert_eq!(format_circuit_record(&link), "Uplink(W1AW)");
+        assert_eq!(arrival(&link), "W1AW (AX.25)");
     }
 }

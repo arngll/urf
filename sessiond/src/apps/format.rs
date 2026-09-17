@@ -128,21 +128,17 @@ impl ResponseFormat for command::InfoData {
 
 impl ResponseFormat for command::UsersData {
     fn format(&self) -> String {
-        let mut out = format!("{} ({} sessions)\n", self.node_id, self.session_count);
-        if self.sessions.is_empty() {
-            out.push_str("  (none)\n");
-        } else {
-            for entry in &self.sessions {
-                match (&entry.arrow, &entry.remote) {
-                    (Some(arrow), Some(remote)) => {
-                        out.push_str(&format!("  {:<34} {arrow} {remote}\n", entry.local));
-                    }
-                    (None, Some(remote)) => {
-                        out.push_str(&format!("  {} {remote}\n", entry.local));
-                    }
-                    _ => {
-                        out.push_str(&format!("  {}\n", entry.local));
-                    }
+        let mut out = format!("Sessions: {}\n", self.sessions.len());
+        for entry in &self.sessions {
+            match (&entry.arrow, &entry.remote) {
+                (Some(arrow), Some(remote)) => {
+                    out.push_str(&format!("  {:<34} {arrow} {remote}\n", entry.local));
+                }
+                (None, Some(remote)) => {
+                    out.push_str(&format!("  {} {remote}\n", entry.local));
+                }
+                _ => {
+                    out.push_str(&format!("  {}\n", entry.local));
                 }
             }
         }
@@ -464,27 +460,22 @@ mod tests {
     #[test]
     fn users_with_crosslink() {
         let data = command::UsersData {
-            node_id: "N7LEM".into(),
-            session_count: 1,
             sessions: vec![UserEntry {
-                local: "Terminal(VK2DOT)".into(),
+                local: "KZ2X (Telnet 127.0.0.1:42466)".into(),
                 arrow: Some("<-->".into()),
-                remote: Some("Circuit(N7LEM)".into()),
+                remote: Some("VK2DOT (AX.25 port 1)".into()),
             }],
         };
-        let text = data.format();
-        assert!(text.contains("N7LEM (1 sessions)"));
-        assert!(text.contains("Terminal(VK2DOT)"));
-        assert!(text.contains("<-->"));
-        assert!(text.contains("Circuit(N7LEM)"));
+        assert_eq!(
+            data.format(),
+            "Sessions: 1\n  KZ2X (Telnet 127.0.0.1:42466)      <--> VK2DOT (AX.25 port 1)\n"
+        );
     }
 
     #[test]
     fn users_empty() {
-        let data =
-            command::UsersData { node_id: "N7LEM".into(), session_count: 0, sessions: vec![] };
-        let text = data.format();
-        assert!(text.contains("(none)"));
+        let data = command::UsersData { sessions: vec![] };
+        assert_eq!(data.format(), "Sessions: 0\n");
     }
 
     #[test]

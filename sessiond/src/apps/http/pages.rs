@@ -117,7 +117,7 @@ pub fn page_users(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
         sessions.iter().filter(|e| !e.record.user.to_string().trim().is_empty()).count();
 
     let body = html! {
-        h2 { "Users (" (session_count) " sessions)" }
+        h2 { "Sessions: " (session_count) }
         table {
             tr { th { "Left" } th { "Circuit" } th { "Port" } th { "Q" } th {} th { "Q" } th { "Right" } }
             @if session_count == 0 {
@@ -126,13 +126,13 @@ pub fn page_users(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
                 @for entry in sessions {
                     @let session = &entry.record;
                     @if !session.user.to_string().trim().is_empty() {
-                        @let lhs = format_circuit_html(session);
+                        @let lhs = crate::apps::commands::arrival(session);
                         @if let Some(partner_key) = session.crosslink {
                             @let partner = sessions.iter().find(|e| e.key == partner_key);
                             @if let Some(partner_entry) = partner {
                                 @let partner = &partner_entry.record;
                                 @let arrow = if partner.state.is_connected() { "<-->" } else { "<~~>" };
-                                @let rhs = format_circuit_html(partner);
+                                @let rhs = crate::apps::commands::arrival(partner);
                                 tr {
                                     td { (lhs) }
                                     td { (engine_circuit(session)) }
@@ -178,26 +178,6 @@ fn engine_circuit(session: &SessionRecord) -> String {
 
 fn engine_port(session: &SessionRecord) -> String {
     session.port.map(|p| p.to_string()).unwrap_or_default()
-}
-
-/// Format a session description for the web UI USERS page.
-fn format_circuit_html(session: &SessionRecord) -> String {
-    use crate::core::sessions::Origin;
-    use crate::core::transport::Protocol;
-    let user = session.user.to_string();
-    let with_remote = |name: &str| match &session.remote {
-        Some(remote) => format!("{name}({remote} {user})"),
-        None => format!("{name}({user})"),
-    };
-    match session.origin {
-        Origin::Terminal => format!("Terminal({user})"),
-        Origin::Engine(Protocol::Ax25) => format!("Uplink({user})"),
-        Origin::Engine(Protocol::Netrom | Protocol::Inp3) => with_remote("Circuit"),
-        Origin::Engine(Protocol::Rose) => with_remote("ROSE"),
-        Origin::Engine(Protocol::Telnet) => with_remote("Telnet"),
-        Origin::Engine(Protocol::Ssh) => with_remote("SSH"),
-        Origin::Engine(Protocol::Sftp) => with_remote("SFTP"),
-    }
 }
 
 pub fn page_mheard(mheard: &crate::store::mheard::Handle, call: &str) -> Markup {
@@ -917,7 +897,7 @@ mod tests {
 
         let entries = vec![SessionDisplayEntry { key: SessionKey::default(), record: rec }];
         let body = page_users("N7LEM", &entries).into_string();
-        assert!(body.contains("Uplink(W1AW)"), "L2 uplink format");
+        assert!(body.contains("W1AW (AX.25)"), "L2 uplink format");
         assert!(body.contains(">5<"), "TX queue depth");
     }
 
@@ -938,6 +918,6 @@ mod tests {
         );
         let entries = vec![SessionDisplayEntry { key: SessionKey::default(), record }];
         let body = page_users("N7LEM", &entries).into_string();
-        assert!(body.contains("ROSE(2080110001 VK2DOT)"), "{body}");
+        assert!(body.contains("VK2DOT (ROSE 2080110001)"), "{body}");
     }
 }
