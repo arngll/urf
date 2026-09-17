@@ -390,19 +390,24 @@ them:
   names no operator for is an X.121 number and nothing else, so the
   router declines the circuit rather than run a session under a name
   that is not theirs.
-* **A link this node places may name a station ID of its own.**
-  `station.ax25_callsign` is the source callsign of an AX.25 link the
-  `CONNECT` command places, the node's own when unset, and it is the
-  sibling of `station.netrom_callsign`, which is the callsign NET/ROM
-  circuits are addressed to.  The far end decides what an arriving
-  link is for by the callsign that sent it: LinBPQ takes a link from a
-  station it knows as a node, from a NODES broadcast, to be an
-  inter-node link and expects NET/ROM on it, so a node whose only
-  callsign is its NET/ROM one cannot reach LinBPQ's node prompt over
-  AX.25 at all.  The engine checks the source: ukza refuses a
-  `Connect` whose `src` no port answers on, since replies to any
-  other would never route back, so a station ID named here is one a
-  port of the engine answers on.
+* **A link the node places names who placed it.**  `CONNECT` places
+  an AX.25 link from the callsign of the user who typed it, as LinBPQ
+  does (`Cmd.c`, `CMDC00`), so the far end hears and lists the
+  operator rather than the node.  A user who arrived over the air
+  calls with the SSID flipped, 15 less the SSID, so the same
+  callsign and SSID are not on the air twice; a telnet, SSH or web
+  terminal user calls as the callsign they logged in as.  A user
+  whose callsign is the station's calls as `station.ax25_callsign`,
+  the station's own when unset, the sibling of
+  `station.netrom_callsign`, which is the callsign NET/ROM circuits
+  are addressed to.  The far end decides what an arriving link is for
+  by the callsign that sent it: LinBPQ takes a link from a station it
+  knows as a node, from a NODES broadcast, to be an inter-node link
+  and expects NET/ROM on it, so a node whose only callsign is its
+  NET/ROM one cannot reach LinBPQ's node prompt over AX.25 at all.
+  The engine places a call from any callsign on the port the call
+  names and delivers the answers to the link it holds; with no port
+  named, the source must be one a port of the engine answers on.
 * **The node's own alias is an endpoint the node service names.**  A
   NET/ROM listener advertises the aliases the services configure,
   each with its configured quality; the node's command interface is

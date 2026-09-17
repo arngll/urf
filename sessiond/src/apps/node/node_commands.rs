@@ -19,8 +19,8 @@ use crate::apps::commands;
 use crate::apps::format::ResponseFormat;
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
-use crate::core::sessions::SessionsView;
-use crate::core::transport::Endpoint;
+use crate::core::sessions::{Origin, SessionsView};
+use crate::core::transport::{Endpoint, Protocol};
 use crate::types::station;
 
 /// The session's own commands, as definitions.
@@ -125,6 +125,26 @@ fn listen_mask(bound: &Invocation<'_>) -> Result<Option<u16>, Diagnostic> {
     Ok(Some(mask))
 }
 
+fn calling_as(handles: &NodeHandles, state: &State) -> station::Id {
+    let arrived = state.session_key().and_then(|key| handles.sessions.origin(key));
+    let over_the_air = match arrived {
+        Some(Origin::Engine(
+            Protocol::Ax25 | Protocol::Netrom | Protocol::Inp3 | Protocol::Rose,
+        )) => true,
+        Some(
+            Origin::Engine(Protocol::Telnet | Protocol::Ssh | Protocol::Sftp) | Origin::Terminal,
+        )
+        | None => false,
+    };
+    if over_the_air {
+        state.id.with_ssid(state.id.ssid().flipped())
+    } else if state.id == handles.my_id {
+        handles.config.station.ax25_callsign.clone().unwrap_or_else(|| handles.my_id.clone())
+    } else {
+        state.id.clone()
+    }
+}
+
 fn u16_of(bound: &Invocation<'_>, name: &str) -> Result<Option<u16>, Diagnostic> {
     bound
         .int_opt(name)?
@@ -152,16 +172,10 @@ impl NodeCommands {
             }
             Self::IdleTime { seconds: Some(n) } => text(state.apply_idletime(n)),
             Self::Connect(target) => {
-                let calling_as = handles
-                    .config
-                    .station
-                    .ax25_callsign
-                    .clone()
-                    .unwrap_or_else(|| handles.my_id.clone());
                 let endpoint = match target {
                     Target::Netrom { dst } => Endpoint::Netrom { dst, user: state.id.clone() },
                     Target::Ax25 { port, dst, via } => {
-                        Endpoint::Ax25 { port, dst, via, src: calling_as }
+                        Endpoint::Ax25 { port, dst, via, src: calling_as(handles, state) }
                     }
                     Target::Rose { dst, called } => {
                         Endpoint::Rose { dst, user: state.id.clone(), called }
@@ -474,10 +488,8 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-7mo.7"]
     async fn an_ax25_call_is_placed_from_the_callsign_of_whoever_places_it() {
-        use crate::core::sessions::{Origin, SessionRecord};
-        use crate::core::transport::Protocol;
+        use crate::core::sessions::SessionRecord;
         let id = |s: &str| station::Id::parse(s).unwrap();
         let mut config = crate::test_util::test_config();
         config.station.ax25_callsign = Some(id("N7LEM-5"));
@@ -492,9 +504,11 @@ mod tests {
             sessions: ts.sessions.view(),
             mheard: crate::apps::test_helpers::make_mheard(),
         };
-        let parser =
-            DefinitionsParser::<NodeCommands>::new(Definitions::parse(DEFINITIONS).unwrap(), handles)
-                .unwrap();
+        let parser = DefinitionsParser::<NodeCommands>::new(
+            Definitions::parse(DEFINITIONS).unwrap(),
+            handles,
+        )
+        .unwrap();
         let mut stack = CommandStack::new(vec![Box::new(parser)]);
 
         for (origin, user, src) in [

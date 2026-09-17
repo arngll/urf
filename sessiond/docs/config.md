@@ -137,7 +137,7 @@ Each binary refuses a section the other one reads.
 | --- | --- | --- | --- |
 | `station.callsign` | callsign | none; both binaries need it | The station's callsign: what the node answers at and calls as. |
 | `station.netrom_callsign` | callsign | none | The callsign NET/ROM circuits are addressed to, when it is not `station.callsign`. |
-| `station.ax25_callsign` | callsign | none | The callsign the node places AX.25 calls as, when it is not `station.callsign`. |
+| `station.ax25_callsign` | callsign | none | The callsign an AX.25 call is placed as when the station's own callsign places it, if not `station.callsign`. Anyone else's call is placed from their own callsign. |
 | `station.storage` | path | `"./data"` | Where the SQLite databases and the SSH host key live; `":memory:"` keeps nothing. |
 | `station.ctext` | string | `""` | The connect text sent to a caller (noded). |
 | `station.info` | string | `""` | What the `INFO` command shows (noded). |

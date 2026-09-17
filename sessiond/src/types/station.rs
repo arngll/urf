@@ -145,6 +145,27 @@ impl Ssid {
     pub fn as_u8(self) -> u8 {
         self.into()
     }
+
+    pub fn flipped(self) -> Self {
+        match self {
+            Self::S0 => Self::S15,
+            Self::S1 => Self::S14,
+            Self::S2 => Self::S13,
+            Self::S3 => Self::S12,
+            Self::S4 => Self::S11,
+            Self::S5 => Self::S10,
+            Self::S6 => Self::S9,
+            Self::S7 => Self::S8,
+            Self::S8 => Self::S7,
+            Self::S9 => Self::S6,
+            Self::S10 => Self::S5,
+            Self::S11 => Self::S4,
+            Self::S12 => Self::S3,
+            Self::S13 => Self::S2,
+            Self::S14 => Self::S1,
+            Self::S15 => Self::S0,
+        }
+    }
 }
 
 impl fmt::Display for Ssid {
@@ -218,6 +239,10 @@ impl Id {
     /// The SSID.
     pub fn ssid(&self) -> Ssid {
         self.ssid
+    }
+
+    pub fn with_ssid(&self, ssid: Ssid) -> Self {
+        Self { call: self.call.clone(), ssid }
     }
 }
 

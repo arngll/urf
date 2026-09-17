@@ -354,6 +354,10 @@ impl SessionsView {
         self.0.read().unwrap().stream_count()
     }
 
+    pub fn origin(&self, key: SessionKey) -> Option<Origin> {
+        self.0.read().unwrap().get(key).map(|record| record.origin)
+    }
+
     /// Aggregate session counts.
     pub fn counts(&self) -> SessionCounts {
         let guard = self.0.read().unwrap();
