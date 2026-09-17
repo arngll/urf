@@ -2363,7 +2363,7 @@ acknowledgment.  Over a channel that duplicates and delays, a copy of
 an RR from the last cycle of sequence numbers can arrive with an N(R)
 that has come round again inside [V(A), V(S)].  It is taken as an
 acknowledgment of frames the receiver never had, the sender moves on,
-and the next frame it sends carries the number the receiver is
+and the next frame it sends has the number the receiver is
 waiting for: a window's worth of data is lost, and the link goes on
 as though nothing happened.  The reordering ether showed it under
 load (ukza-ekp): the sender held lines 04 to 10 at V(A) 3 and V(S) 2
