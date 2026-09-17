@@ -366,7 +366,7 @@ impl Maker {
         Self { station, engine, mail: None }
     }
 
-    /// The same, for a station that carries mail.
+    /// The same, for a station that handles mail.
     pub fn with_mail(station: StationView, engine: EngineHandles, mail: MailHandles) -> Self {
         Self { station, engine, mail: Some(mail) }
     }

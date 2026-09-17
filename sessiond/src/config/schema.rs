@@ -1372,13 +1372,13 @@ telemetryy {
     }
 
     #[test]
-    fn a_value_key_may_not_carry_a_block() {
+    fn a_value_key_may_not_have_a_block() {
         let err = report("station { callsign \"N7LEM\" { surprise 1 } }").expect("block");
         assert!(err.contains(r#""callsign" in station takes a value, not a block"#), "got: {err}");
     }
 
     #[test]
-    fn a_block_key_must_carry_a_block() {
+    fn a_block_key_must_have_a_block() {
         let err = report("station\n").expect("missing block");
         assert!(err.contains(r#""station" at the top level takes a block"#), "got: {err}");
     }

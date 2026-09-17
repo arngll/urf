@@ -744,7 +744,7 @@ mod tests {
             &services,
             &ts.auth,
         ));
-        // A Maker that carries mail, so a partner's SID reaches the
+        // A Maker with mail, so a partner's SID reaches the
         // forwarding protocol rather than a refusal.
         let maker = mode::Maker::with_mail(
             ts.station_view(),

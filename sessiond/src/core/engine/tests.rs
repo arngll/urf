@@ -626,7 +626,7 @@ async fn heard(overheard: &mut mpsc::UnboundedReceiver<Heard>, expected: &Heard)
 // ── Outbound ─────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn a_call_that_is_answered_carries_bytes_both_ways() {
+async fn a_call_that_is_answered_moves_bytes_both_ways() {
     let (double, mut overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some(1))), &[1]);
     let engine = attach(double).await;

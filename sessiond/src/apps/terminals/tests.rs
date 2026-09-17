@@ -272,7 +272,7 @@ async fn a_wrong_password_offers_nothing_and_asks_again() {
 }
 
 #[tokio::test]
-async fn usrv_carries_no_radio_protocol_and_reports_no_ports() {
+async fn usrv_speaks_no_radio_protocol_and_reports_no_ports() {
     let serving = Serving::start(auth_with(&[]).await).await;
     let mut client = serving.client();
     let refused = client

@@ -101,7 +101,7 @@ impl ForwardHandle {
     /// Anything that writes a message rings this, and none of them has
     /// to know how routing works or whether it succeeded.  Forgetting
     /// to ring costs the delay until the next tick, never the message:
-    /// the task scans on its own timer too, and a message carries
+    /// the task scans on its own timer too, and a message records
     /// whether it has been considered, so one stored while the daemon
     /// was down or dying is picked up when it comes back (usrv-3gx).
     pub async fn route_pending(&self) -> Result<usize, ForwardError> {

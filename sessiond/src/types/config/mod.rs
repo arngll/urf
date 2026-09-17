@@ -434,7 +434,7 @@ pub struct StationConfig {
     #[builder(default)]
     pub sysop_password: String,
     /// A file whose first line is the sysop password, relative to
-    /// the config file, so the config carries no secret; empty when
+    /// the config file, so the config holds no secret; empty when
     /// the password is given here or not at all.
     #[builder(default)]
     pub sysop_password_file: String,
