@@ -36,9 +36,7 @@ use std::time::Instant;
 use bytes::Bytes;
 use tokio::sync::{Notify, mpsc, oneshot};
 
-use crate::chat::{
-    Config, Engine, HistoryRecord, LinkId, LinkMessage, LinkState, Node, User, UserId,
-};
+use crate::chat::{Config, Engine, HistoryRecord, Life, LinkId, LinkMessage, Node, User, UserId};
 use crate::types::station;
 
 use crate::core::transport::{ConnectError, Connector};
@@ -106,7 +104,7 @@ pub struct LinkInfo {
     /// Config index.
     pub config_index: usize,
     /// Current state.
-    pub state: LinkState,
+    pub state: Life,
     /// Configured node callsign.
     pub node_id: station::Id,
     /// Configured alias.
@@ -585,7 +583,7 @@ fn handle_command(engine: &mut Engine, force_notifiers: &[Arc<Notify>], cmd: Com
                     LinkInfo {
                         id: link.id,
                         config_index: link.config_index,
-                        state: link.state,
+                        state: link.life,
                         node_id: cfg.id.clone(),
                         alias: cfg.alias.clone(),
                         rtt: link.rtt,

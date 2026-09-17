@@ -72,18 +72,10 @@ async fn handle_chat_status(
     let link_rows: Vec<pages::ChatStatusLink> = links
         .iter()
         .map(|link| {
-            let state_str = match link.state {
-                crate::chat::LinkState::Linked => {
-                    if let Some(rtt) = link.rtt {
-                        format!("Open RTT {rtt}")
-                    } else {
-                        "Open".to_string()
-                    }
-                }
-                crate::chat::LinkState::Connecting | crate::chat::LinkState::WaitingRTL => {
-                    "Connecting".to_string()
-                }
-                crate::chat::LinkState::Idle => "Idle".to_string(),
+            let state_str = match (link.state.is_linked(), link.rtt) {
+                (true, Some(rtt)) => format!("Open RTT {rtt}"),
+                (true, None) => "Open".to_string(),
+                (false, _) => link.state.name().to_string(),
             };
             pages::ChatStatusLink { call: link.node_id.to_string(), state: state_str }
         })

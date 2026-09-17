@@ -137,9 +137,7 @@ impl Engine {
             .map(|(i, _)| Link {
                 id: LinkId(i as u32),
                 config_index: i,
-                state: LinkState::Connecting,
-                retry_count: 0,
-                greeting_sent: false,
+                life: Life::idle().connecting(),
                 last_sent: Instant::now(),
                 last_heard: Instant::now(),
                 rtt: None,
@@ -545,13 +543,7 @@ impl Engine {
         }
         for link in &self.links {
             let cfg = &self.config.links[link.config_index];
-            let state_str = match link.state {
-                LinkState::Idle if link.retry_count > 0 => "Retrying",
-                LinkState::Idle => "Idle",
-                LinkState::Connecting => "Connecting",
-                LinkState::WaitingRTL => "WaitRTL",
-                LinkState::Linked => "Linked",
-            };
+            let state_str = link.life.name();
             out.push_str(&format!("  {} ({}) — {}\n", cfg.id, cfg.alias, state_str));
         }
         out
@@ -577,10 +569,9 @@ impl Engine {
 
     pub fn cmd_force_links(&mut self) -> String {
         for link in &mut self.links {
-            if link.state == LinkState::Idle {
-                link.retry_count = 0;
+            if link.life.is_idle() {
                 let dst = self.config.links[link.config_index].id.clone();
-                link.state = LinkState::Connecting;
+                link.life = Life::idle().connecting();
                 self.pending.push_back(RetryRequest {
                     link_id: link.id,
                     dst,
@@ -679,15 +670,14 @@ impl Engine {
     /// Link's L4 session connected (outgoing). Send *RTL handshake.
     pub fn link_connected(&mut self, link_id: LinkId) {
         if let Some(link) = self.find_link_mut(link_id) {
-            link.state = LinkState::WaitingRTL;
+            link.life = link.life.session_up();
             link.last_heard = Instant::now();
-            link.retry_count = 0;
 
             // Send *RTL handshake
             self.send_handshake_to_link(link_id, "*RTL");
 
             if let Some(link) = self.find_link_mut(link_id) {
-                link.greeting_sent = true;
+                link.life = link.life.session_up();
             }
         }
     }
@@ -731,10 +721,8 @@ impl Engine {
         // Reset link state and compute backoff.
         let retry = if let Some(idx) = self.links.iter().position(|l| l.id == link_id) {
             let link = &mut self.links[idx];
-            link.greeting_sent = false;
-            link.retry_count = link.retry_count.saturating_add(1);
-            let delay = backoff_delay(link.retry_count);
-            link.state = LinkState::Idle;
+            link.life = link.life.lost();
+            let delay = backoff_delay(link.life.tries());
             let dst = self.config.links[link.config_index].id.clone();
             Some(RetryRequest { link_id, dst, delay })
         } else {
@@ -747,22 +735,15 @@ impl Engine {
 
     /// Process incoming *RTL handshake from a link.
     fn handle_rtl(&mut self, link_id: LinkId) {
-        // Send OK response
         self.send_handshake_to_link(link_id, "OK");
-
+        let greeted = self.find_link(link_id).is_some_and(|link| link.life.has_greeted());
         if let Some(link) = self.find_link_mut(link_id) {
-            link.state = LinkState::Linked;
+            link.life = link.life.answered();
             link.last_heard = Instant::now();
         }
 
-        // Send our *RTL if we haven't
-        if let Some(link) = self.find_link(link_id)
-            && !link.greeting_sent
-        {
+        if !greeted {
             self.send_handshake_to_link(link_id, "*RTL");
-            if let Some(link) = self.find_link_mut(link_id) {
-                link.greeting_sent = true;
-            }
         }
 
         // Exchange state
@@ -798,10 +779,8 @@ impl Engine {
 
     /// Process OK response to our *RTL. Transition to Linked.
     fn handle_ok(&mut self, link_id: LinkId) {
-        if let Some(link) = self.find_link_mut(link_id)
-            && link.state == LinkState::WaitingRTL
-        {
-            link.state = LinkState::Linked;
+        if let Some(link) = self.find_link_mut(link_id) {
+            link.life = link.life.answered();
             link.last_heard = Instant::now();
         }
 
@@ -1120,7 +1099,7 @@ impl Engine {
         let linked: Vec<(LinkId, usize)> = self
             .links
             .iter()
-            .filter(|l| l.state == LinkState::Linked)
+            .filter(|l| l.life.is_linked())
             .map(|l| (l.id, l.config_index))
             .collect();
         for (link_id, config_index) in linked {
@@ -1222,7 +1201,7 @@ impl Engine {
         let link_ids: Vec<LinkId> = self
             .links
             .iter()
-            .filter(|l| l.state == LinkState::Linked && Some(l.id) != exclude)
+            .filter(|l| l.life.is_linked() && Some(l.id) != exclude)
             .map(|l| l.id)
             .collect();
         for link_id in link_ids {
@@ -1305,9 +1284,9 @@ impl Engine {
     pub fn link_connect_failed(&mut self, link_id: LinkId) -> Option<RetryRequest> {
         let retry = if let Some(idx) = self.links.iter().position(|l| l.id == link_id) {
             let link = &mut self.links[idx];
-            link.retry_count = link.retry_count.saturating_add(1);
-            let delay = backoff_delay(link.retry_count);
-            link.state = LinkState::Idle;
+            link.life = link.life.lost();
+            let delay = backoff_delay(link.life.tries());
+
             let dst = self.config.links[link.config_index].id.clone();
             Some(RetryRequest { link_id, dst, delay })
         } else {
@@ -1636,7 +1615,7 @@ mod tests {
         let engine = Engine::new(test_config_with_link());
         assert_eq!(engine.links.len(), 1);
         // Links start Connecting with a pending connect request.
-        assert_eq!(engine.links[0].state, LinkState::Connecting);
+        assert_eq!(engine.links[0].life.name(), "Connecting");
         assert_eq!(engine.pending_connects().len(), 1);
     }
 
@@ -1645,11 +1624,11 @@ mod tests {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, mut rx) = mpsc::channel(16);
         engine.set_link_tx(LinkId(0), tx);
-        engine.links[0].state = LinkState::Connecting;
+        engine.links[0].life = Life::idle().connecting();
 
         engine.link_connected(LinkId(0));
-        assert_eq!(engine.links[0].state, LinkState::WaitingRTL);
-        assert!(engine.links[0].greeting_sent);
+        assert_eq!(engine.links[0].life.name(), "Greeting");
+        assert!(engine.links[0].life.has_greeted());
 
         // Should have sent *RTL
         let msg = rx.try_recv().expect("expected RTL message");
@@ -1659,17 +1638,16 @@ mod tests {
     #[test]
     fn link_ok_transitions_to_linked() {
         let mut engine = Engine::new(test_config_with_link());
-        engine.links[0].state = LinkState::WaitingRTL;
-        engine.links[0].greeting_sent = true;
+        engine.links[0].life = Life::idle().connecting().session_up();
 
         engine.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
-        assert_eq!(engine.links[0].state, LinkState::Linked);
+        assert!(engine.links[0].life.is_linked());
     }
 
     #[test]
     fn link_disconnected_cleanup() {
         let mut engine = Engine::new(test_config_with_link());
-        engine.links[0].state = LinkState::Linked;
+        engine.links[0].life = Life::idle().connecting().session_up().answered();
 
         // Add a remote user from this link
         let user_key = "W1AW@VK2DOT".to_string();
@@ -1689,7 +1667,7 @@ mod tests {
         );
 
         let retry = engine.link_disconnected(LinkId(0));
-        assert_eq!(engine.links[0].state, LinkState::Idle);
+        assert!(engine.links[0].life.is_idle());
         assert!(!engine.users.contains_key(&user_key));
         assert!(retry.is_some(), "should return retry request");
     }
@@ -1709,7 +1687,7 @@ mod tests {
     #[test]
     fn gossip_relay_forwards_remote() {
         let mut engine = Engine::new(test_config_with_link());
-        engine.links[0].state = LinkState::Linked;
+        engine.links[0].life = Life::idle().connecting().session_up().answered();
 
         // Add a second link
         engine.config.links.push(LinkCfg {
@@ -1719,9 +1697,7 @@ mod tests {
         engine.links.push(Link {
             id: LinkId(1),
             config_index: 1,
-            state: LinkState::Linked,
-            retry_count: 0,
-            greeting_sent: true,
+            life: Life::idle().connecting().session_up().answered(),
             last_sent: Instant::now(),
             last_heard: Instant::now(),
             rtt: None,
@@ -1770,16 +1746,15 @@ mod tests {
         let mut engine = Engine::new(test_config_with_link());
         // Drain initial pending connects, set link to Idle with accumulated retries.
         engine.take_pending_connects();
-        engine.links[0].state = LinkState::Idle;
-        engine.links[0].retry_count = 5;
+        engine.links[0].life = Life::idle();
 
         let (tx, _rx) = mpsc::channel(16);
         let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
         let resp = engine.user_input(id, "/F").unwrap();
 
         assert!(resp.contains("forced"));
-        assert_eq!(engine.links[0].state, LinkState::Connecting);
-        assert_eq!(engine.links[0].retry_count, 0);
+        assert_eq!(engine.links[0].life.name(), "Connecting");
+        assert_eq!(engine.links[0].life.tries(), 0);
         assert_eq!(engine.pending_connects().len(), 1);
     }
 
@@ -1822,7 +1797,7 @@ mod tests {
     #[test]
     fn connect_failed_returns_retry_with_backoff() {
         let mut engine = Engine::new(test_config_with_link());
-        engine.links[0].state = LinkState::Connecting;
+        engine.links[0].life = Life::idle().connecting();
 
         let retry = engine.link_connect_failed(LinkId(0));
         assert!(retry.is_some(), "should return retry request");
@@ -1838,17 +1813,17 @@ mod tests {
         let mut engine = Engine::new(test_config_with_link());
 
         // First failure
-        engine.links[0].state = LinkState::Connecting;
+        engine.links[0].life = engine.links[0].life.connecting();
         let r1 = engine.link_connect_failed(LinkId(0)).unwrap();
         assert_eq!(r1.delay, Duration::from_secs(5));
 
         // Second failure
-        engine.links[0].state = LinkState::Connecting;
+        engine.links[0].life = engine.links[0].life.connecting();
         let r2 = engine.link_connect_failed(LinkId(0)).unwrap();
         assert_eq!(r2.delay, Duration::from_secs(10));
 
         // Third failure
-        engine.links[0].state = LinkState::Connecting;
+        engine.links[0].life = engine.links[0].life.connecting();
         let r3 = engine.link_connect_failed(LinkId(0)).unwrap();
         assert_eq!(r3.delay, Duration::from_secs(20));
     }
@@ -1860,11 +1835,11 @@ mod tests {
 
         // Fail many times to hit the cap
         for _ in 0..20 {
-            engine.links[0].state = LinkState::Connecting;
+            engine.links[0].life = engine.links[0].life.connecting();
             engine.link_connect_failed(LinkId(0));
         }
 
-        engine.links[0].state = LinkState::Connecting;
+        engine.links[0].life = engine.links[0].life.connecting();
         let retry = engine.link_connect_failed(LinkId(0)).unwrap();
         assert_eq!(retry.delay, Duration::from_secs(300));
     }
@@ -1874,7 +1849,7 @@ mod tests {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, _rx) = mpsc::channel(16);
         engine.set_link_tx(LinkId(0), tx);
-        engine.links[0].state = LinkState::Linked;
+        engine.links[0].life = Life::idle().connecting().session_up().answered();
 
         let retry = engine.link_disconnected(LinkId(0));
         assert!(retry.is_some(), "should return retry request");
@@ -1890,14 +1865,14 @@ mod tests {
 
         // Fail a few times to build up backoff
         for _ in 0..3 {
-            engine.links[0].state = LinkState::Connecting;
+            engine.links[0].life = Life::idle().connecting();
             engine.link_connect_failed(LinkId(0));
         }
 
         // Succeed — link fully connects
-        engine.links[0].state = LinkState::Connecting;
+        engine.links[0].life = Life::idle().connecting();
         engine.link_connected(LinkId(0));
-        engine.links[0].state = LinkState::Linked;
+        engine.links[0].life = Life::idle().connecting().session_up().answered();
 
         // Now disconnect — backoff should be reset to base
         let (tx, _rx) = mpsc::channel(16);
@@ -1911,7 +1886,7 @@ mod tests {
         let mut engine = Engine::new(test_config_with_link());
         // Drain initial pending connects, set link to Idle.
         engine.take_pending_connects();
-        engine.links[0].state = LinkState::Idle;
+        engine.links[0].life = Life::idle();
 
         let (tx, _rx) = mpsc::channel(16);
         let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
@@ -1928,10 +1903,10 @@ mod tests {
         let mut engine = Engine::new(test_config_with_link());
         // Drain initial connects and reset link to Idle.
         engine.take_pending_connects();
-        engine.links[0].state = LinkState::Idle;
+        engine.links[0].life = Life::idle();
         // timer_tick only sends keepalives — does not initiate connects.
         engine.timer_tick();
-        assert_eq!(engine.links[0].state, LinkState::Idle);
+        assert!(engine.links[0].life.is_idle());
         assert!(engine.pending_connects().is_empty());
     }
 

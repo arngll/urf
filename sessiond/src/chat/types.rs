@@ -66,37 +66,140 @@ pub struct Node {
     pub links_reporting: u32,
 }
 
-/// State of a chat link to a remote node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LinkState {
-    /// Not connected, waiting for retry or initial connect.
-    Idle,
-    /// L4 connect in progress.
-    Connecting,
-    /// Connected, waiting for RTL handshake response.
-    WaitingRTL,
-    /// Fully linked and exchanging data.
-    Linked,
+pub struct Idle {
+    pub tries: u8,
 }
 
-/// A chat link to a remote node (parallel to config.links).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Connecting {
+    tries: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Greeting;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Linked;
+
+impl Idle {
+    pub fn connect(self) -> Connecting {
+        Connecting { tries: self.tries }
+    }
+}
+
+impl Connecting {
+    pub fn session_up(self) -> Greeting {
+        Greeting
+    }
+
+    pub fn failed(self) -> Idle {
+        Idle { tries: self.tries.saturating_add(1) }
+    }
+
+    pub fn answered(self) -> Linked {
+        Linked
+    }
+}
+
+impl Greeting {
+    pub fn answered(self) -> Linked {
+        Linked
+    }
+
+    pub fn lost(self) -> Idle {
+        Idle { tries: 1 }
+    }
+}
+
+impl Linked {
+    pub fn lost(self) -> Idle {
+        Idle { tries: 1 }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Life {
+    Idle(Idle),
+    Connecting(Connecting),
+    Greeting(Greeting),
+    Linked(Linked),
+}
+
+impl Life {
+    pub fn idle() -> Self {
+        Self::Idle(Idle { tries: 0 })
+    }
+
+    pub fn is_linked(self) -> bool {
+        matches!(self, Self::Linked(_))
+    }
+
+    pub fn is_idle(self) -> bool {
+        matches!(self, Self::Idle(_))
+    }
+
+    pub fn has_greeted(self) -> bool {
+        matches!(self, Self::Greeting(_) | Self::Linked(_))
+    }
+
+    pub fn tries(self) -> u8 {
+        match self {
+            Self::Idle(idle) => idle.tries,
+            Self::Connecting(connecting) => connecting.tries,
+            Self::Greeting(_) | Self::Linked(_) => 0,
+        }
+    }
+
+    pub fn connecting(self) -> Self {
+        match self {
+            Self::Idle(idle) => Self::Connecting(idle.connect()),
+            other => other,
+        }
+    }
+
+    pub fn session_up(self) -> Self {
+        match self {
+            Self::Connecting(connecting) => Self::Greeting(connecting.session_up()),
+            other => other,
+        }
+    }
+
+    pub fn answered(self) -> Self {
+        match self {
+            Self::Connecting(connecting) => Self::Linked(connecting.answered()),
+            Self::Greeting(greeting) => Self::Linked(greeting.answered()),
+            other => other,
+        }
+    }
+
+    pub fn lost(self) -> Self {
+        match self {
+            Self::Connecting(connecting) => Self::Idle(connecting.failed()),
+            Self::Greeting(greeting) => Self::Idle(greeting.lost()),
+            Self::Linked(linked) => Self::Idle(linked.lost()),
+            Self::Idle(idle) => Self::Idle(Idle { tries: idle.tries.saturating_add(1) }),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Idle(Idle { tries: 0 }) => "Idle",
+            Self::Idle(_) => "Retrying",
+            Self::Connecting(_) => "Connecting",
+            Self::Greeting(_) => "Greeting",
+            Self::Linked(_) => "Linked",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Link {
-    /// Link ID.
     pub id: LinkId,
-    /// Index into `Config::links`.
     pub config_index: usize,
-    /// Current link state.
-    pub state: LinkState,
-    /// Consecutive failure count for exponential backoff.
-    pub retry_count: u8,
-    /// Whether we've sent our RTL handshake.
-    pub greeting_sent: bool,
-    /// Last time we sent a message on this link.
+    pub life: Life,
     pub last_sent: Instant,
-    /// Last time we received a message on this link.
     pub last_heard: Instant,
-    /// Measured round-trip time in timer ticks (if available).
     pub rtt: Option<u32>,
 }
 
