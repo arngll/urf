@@ -76,7 +76,6 @@ pub(crate) enum NotHeard {
     Replay,
     /// The frame is not secured, and is not one a station may send so.
     Unsecured,
-    #[allow(dead_code)]
     /// The frame's MIC is shorter than the port asks its own to be.
     ShortMic(protocol::arngll::MicLen),
 }
@@ -173,6 +172,10 @@ impl Port {
             KeyId::Index(index) => self.config.index_keys.get(&index),
         }
         .ok_or(NotHeard::NoKey)?;
+        let said = sealed.mic_len();
+        if said.octets() < self.config.mic.octets() {
+            return Err(NotHeard::ShortMic(said));
+        }
         let (_, opened) = security::open(key, raw).map_err(NotHeard::Open)?;
         let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
         // A beacon request is answered even from a station whose
@@ -352,7 +355,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-8qt"]
     fn a_mic_shorter_than_the_port_asks_for_is_not_heard() {
         let dir = tempfile::tempdir().unwrap();
         let short = started(

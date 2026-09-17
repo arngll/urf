@@ -119,8 +119,10 @@ takes none.
 An Ack that cannot be sealed cannot be proved either: a station that
 heard the frame it answers can send one, since its checksum is of the
 sealed frame, and a send would then stop early.  A frame is heard with
-the MIC length it says, whatever the port's `mic` is, which says only
-how long the MICs it sends are.
+the MIC length it says, but no shorter than the port's `mic`: the
+setting is the length the port works at, and a frame sealed with four
+octets where the operator asked for sixteen is not heard, a short MIC
+being that much easier to forge.
 
 A send that asks for an acknowledgment is sealed anew on every try:
 the same counter twice would be a replay to the far end, which would

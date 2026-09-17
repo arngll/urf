@@ -218,6 +218,11 @@ impl Security {
         self.key
     }
 
+    /// How long its MIC is.
+    pub fn mic_len(&self) -> MicLen {
+        self.mic.len()
+    }
+
     /// The sender's frame counter.
     pub fn counter(&self) -> u32 {
         self.counter
