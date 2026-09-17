@@ -21,11 +21,8 @@ fn said(parts: &[String], four_char_cont: bool) -> Option<String> {
 }
 
 fn continent_of(country: &str, four_char_cont: bool) -> Option<String> {
-    let four = tables::COUNTRIES
-        .iter()
-        .find(|(code, _)| *code == country)
-        .map(|(_, continent)| *continent)?;
-    said(&[four.to_owned()], four_char_cont)
+    let two = tables::continent_of(country)?;
+    said(&[two.to_owned()], four_char_cont)
 }
 
 fn split(text: &str) -> Vec<String> {
