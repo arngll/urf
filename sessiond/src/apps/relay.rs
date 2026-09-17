@@ -154,7 +154,7 @@ async fn handle_connection(
     stream: TcpStream,
     addr: SocketAddr,
     login: &Login,
-    _connector: &std::sync::Arc<dyn crate::core::transport::Connector>,
+    connector: &std::sync::Arc<dyn crate::core::transport::Connector>,
     forward: Option<&ForwardHandle>,
     fallback_msg: Option<&str>,
 ) -> io::Result<()> {
@@ -202,10 +202,9 @@ async fn handle_connection(
     }
 
     // Check for PAT gateway mode.
-    if let Some((_port, remote)) = parse_pat_password(password) {
-        log::info!("Relay {addr}: PAT gateway {call} → {remote}");
-        framed.get_mut().write_all(b"PAT gateway mode not yet supported.\r\n").await?;
-        return Ok(());
+    if let Some((port, remote)) = parse_pat_password(password) {
+        log::info!("Relay {addr}: PAT gateway {call} → {remote} on {port}");
+        return pat_gateway(framed, &call, &port, &remote, connector).await;
     }
 
     log::info!("Relay {addr}: {call} connecting (FBB mail relay)");
@@ -216,6 +215,75 @@ async fn handle_connection(
     }
 
     run_incoming_fbb(&mut framed, addr, &call, forward).await
+}
+
+async fn pat_gateway(
+    mut framed: Framed<TcpStream, LinesCodec>,
+    call: &station::Id,
+    port: &str,
+    remote: &str,
+    connector: &std::sync::Arc<dyn crate::core::transport::Connector>,
+) -> io::Result<()> {
+    use crate::core::transport::{ConnectError, Endpoint};
+    let Ok(dst) = station::Id::parse(&remote.to_ascii_uppercase()) else {
+        framed.get_mut().write_all(format!("{remote} is not a callsign\r\n").as_bytes()).await?;
+        return Ok(());
+    };
+    let endpoint = match port.parse::<crate::types::port::Num>() {
+        Ok(port) => Endpoint::Ax25 { port, dst: dst.clone(), via: Vec::new(), src: call.clone() },
+        Err(_) => Endpoint::Netrom { dst: dst.clone(), user: call.clone() },
+    };
+    let established = match connector.connect(endpoint).await {
+        Ok(established) => established,
+        Err(ConnectError::NoBackend) => {
+            framed.get_mut().write_all(b"No protocol engine attached\r\n").await?;
+            return Ok(());
+        }
+        Err(ConnectError::Failed(reason)) => {
+            framed.get_mut().write_all(format!("Connect failed: {reason}\r\n").as_bytes()).await?;
+            return Ok(());
+        }
+    };
+    let parts = framed.into_parts();
+    let mut stream = parts.io;
+    stream.write_all(format!("Connected to {dst}\r\n").as_bytes()).await?;
+    let circuit = established.adapter;
+    if !parts.read_buf.is_empty() && circuit.send(parts.read_buf.freeze()).await.is_err() {
+        return Ok(());
+    }
+    join(stream, circuit.as_ref()).await
+}
+
+async fn join(
+    stream: TcpStream,
+    circuit: &dyn crate::protocol::transport::Adapter,
+) -> io::Result<()> {
+    use crate::protocol::transport::Received;
+    let (mut from_client, mut to_client) = stream.into_split();
+    let mut buf = vec![0u8; 4096];
+    loop {
+        tokio::select! {
+            read = from_client.read(&mut buf) => match read {
+                Ok(0) | Err(_) => {
+                    circuit.disconnect();
+                    return Ok(());
+                }
+                Ok(n) => {
+                    if circuit.send(bytes::Bytes::copy_from_slice(&buf[..n])).await.is_err() {
+                        return Ok(());
+                    }
+                }
+            },
+            received = circuit.recv() => match received {
+                Ok(Received::Data(data)) => to_client.write_all(&data).await?,
+                Ok(Received::Reset(_)) => {}
+                Ok(Received::Closed(_)) | Err(_) => {
+                    to_client.shutdown().await?;
+                    return Ok(());
+                }
+            },
+        }
+    }
 }
 
 /// Run an incoming FBB forwarding session over a framed TCP connection.
@@ -350,7 +418,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-d4g"]
     async fn a_pat_gateway_login_places_the_call_and_joins_the_caller_to_it() {
         use crate::core::transport::Endpoint;
         use crate::protocol::transport::{Adapter, Received};

@@ -440,6 +440,14 @@ The APRS digipeater and IGate; `id` is required.
 
 ### `services.relay`
 
+The FBB relay port.  A caller gives a callsign and a password, and
+the port takes the mail it forwards.  A password of the form
+`password$port$call` is a PAT gateway login, as LinBPQ's: the station
+calls `call`, over AX.25 on `port` when that is a port number and by
+NET/ROM otherwise, from the caller's callsign, says `Connected to
+call` or why not, and joins the caller to the call until either end
+hangs up.
+
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.relay.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
