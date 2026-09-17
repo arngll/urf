@@ -787,8 +787,12 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                     locked: false,
                 });
             }
-            if !nodes.alias.is_blank() {
+            if !nodes.alias.is_blank() && sender.alias != nodes.alias {
                 sender.alias = nodes.alias;
+                // An alias learned here is learned nowhere else: a
+                // RIF that repeats it would find it set and tell no
+                // neighbour of it (ukza-33l).
+                sender.new = true;
             }
         }
 
@@ -859,8 +863,9 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             let Some(destination) = destination else {
                 continue;
             };
-            if !entry.alias.is_blank() {
+            if !entry.alias.is_blank() && destination.alias != entry.alias {
                 destination.alias = entry.alias;
+                destination.new = true;
             }
             match quality {
                 Some(quality) if !destination.locked => destination.offer(Route {
@@ -2226,7 +2231,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-33l"]
     fn an_alias_a_nodes_broadcast_teaches_is_told_to_the_inp3_neighbours() {
         let mut t = table();
         let from = via("VK2RZA", 1);
