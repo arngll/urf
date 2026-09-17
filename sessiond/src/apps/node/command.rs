@@ -30,6 +30,8 @@ pub trait CommandParser: Send {
     /// Help entries contributed by this parser.
     fn help_entries(&self) -> Vec<HelpEntry>;
 
+    fn names(&self) -> Vec<String>;
+
     /// The command this parser has for `word`, when it is built from
     /// definitions.
     fn command(&self, word: &str) -> Option<Command> {
@@ -372,6 +374,10 @@ impl CommandStack {
         })
     }
 
+    pub fn names(&self) -> Vec<String> {
+        self.parsers.iter().flat_map(|p| p.names()).collect()
+    }
+
     /// Collect help entries from all parsers in the stack.
     pub fn help_entries(&self) -> Vec<HelpEntry> {
         self.parsers.iter().flat_map(|p| p.help_entries()).collect()
@@ -383,6 +389,10 @@ struct Scope(Vec<(Command, Option<Value>)>);
 #[async_trait]
 impl CommandParser for Scope {
     fn help_entries(&self) -> Vec<HelpEntry> {
+        Vec::new()
+    }
+
+    fn names(&self) -> Vec<String> {
         Vec::new()
     }
 
@@ -479,6 +489,22 @@ pub fn format_help(entries: &[HelpEntry]) -> String {
     }
 
     output
+}
+
+pub fn format_names(mut names: Vec<String>) -> String {
+    names.sort();
+    names.dedup();
+    let mut lines: Vec<String> = Vec::new();
+    for name in names {
+        match lines.last_mut() {
+            Some(line) if line.len() + 1 + name.len() < 80 => {
+                line.push(' ');
+                line.push_str(&name);
+            }
+            _ => lines.push(name),
+        }
+    }
+    lines.iter().map(|line| format!("{line}\n")).collect()
 }
 
 /// Format a single category section.

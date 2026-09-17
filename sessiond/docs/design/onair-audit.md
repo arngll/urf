@@ -31,7 +31,7 @@ LinBPQ's minimum lengths are the number in its table; ours are the
 | `LIS[TEN]`, `PAC[LEN]`, `IDLE[TIME]`, `DUMP` (4) | same | none | — |
 | `LISTEN OFF` / `LISTEN 1,3` | `LISTEN OFF` / `LISTEN 1 3` | commas accepted here | keep |
 | `CAL`, `LINKED` | none | ours | keep |
-| `H[ELP]`, `?` | `H[ELP]`, `?` | LinBPQ's help is its command list; ours is categorised | keep ours |
+| `H[ELP]`, `?` | `H[ELP]`, `?` | LinBPQ's `?` is its command names on a line and its HELP a file; ours were both the categorised list | **applied** (usrv-7mo.8): `?` is the command names, sorted, as LinBPQ's; HELP keeps the categorised list |
 | `AP[RS]` | `AP[RS]` (2) | none | — |
 | `CH[AT]`, `BB[S]` | applications, full name | ours shorter | keep ours; `MA[IL]`, a second name for the BBS, **deleted** (usrv-7mo.9) |
 | `WP`, `CMS`, `FLMSG` | none at the node (WP is the BBS `I`) | ours | keep |

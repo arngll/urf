@@ -38,6 +38,10 @@ impl CommandParser for MacroParser {
         self.macros().help()
     }
 
+    fn names(&self) -> Vec<String> {
+        self.macros().names()
+    }
+
     fn command(&self, word: &str) -> Option<Command> {
         self.macros().command(word).cloned()
     }

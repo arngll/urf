@@ -66,7 +66,7 @@ enum UiState {
 ///
 /// PASSWORD is handled directly (it modifies `UiState`).  All other
 /// commands dispatch through the stack.
-/// The text UI's own commands: HELP, which needs the whole stack,
+/// The text UI's own commands: HELP and ?, which need the whole stack,
 /// and PASSWORD, which changes the UI's state.
 const OWN: &str = include_str!("definitions/ui.kdl");
 
@@ -74,6 +74,7 @@ const OWN: &str = include_str!("definitions/ui.kdl");
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UiCommands {
     Help,
+    Names,
     Password,
 }
 
@@ -84,6 +85,7 @@ impl crate::apps::command::eval::Bound for UiCommands {
         use crate::apps::command::eval::Signature;
         &[
             Signature { operation: "help", params: &[], quals: &[] },
+            Signature { operation: "names", params: &[], quals: &[] },
             Signature { operation: "password", params: &[], quals: &[] },
         ]
     }
@@ -94,6 +96,7 @@ impl crate::apps::command::eval::Bound for UiCommands {
     ) -> Result<Self, crate::apps::command::definitions::Diagnostic> {
         match operation {
             "help" => Ok(Self::Help),
+            "names" => Ok(Self::Names),
             "password" => Ok(Self::Password),
             other => Err(crate::apps::command::definitions::Diagnostic::Unknown(other.to_owned())),
         }
@@ -231,6 +234,7 @@ impl TextUi {
             Ok(bound) => match UiCommands::bind(&bound.verb.bind, &bound) {
                 Ok(UiCommands::Password) => return self.handle_password().await,
                 Ok(UiCommands::Help) => return self.format_help(),
+                Ok(UiCommands::Names) => return self.format_names(),
                 Err(shown) => {
                     return vec![Response::Output(format!("{shown}\n")), Response::Prompt];
                 }
@@ -249,6 +253,14 @@ impl TextUi {
         entries.extend(self.stack.help_entries());
         let text = super::command::format_help(&entries);
         vec![Response::Output(text), Response::Prompt]
+    }
+
+    fn format_names(&self) -> Vec<Response> {
+        let mut names = self.stack.names();
+        names.extend(
+            self.own.commands().iter().filter(|c| c.bind != "names").map(|c| c.name.clone()),
+        );
+        vec![Response::Output(super::command::format_names(names)), Response::Prompt]
     }
 
     /// Handle the PASSWORD command (sysop challenge flow).
@@ -445,12 +457,10 @@ mod tests {
         );
         let own = crate::apps::command::definitions::Definitions::parse(OWN).unwrap();
         let names: Vec<&str> = own.commands().iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["HELP", "PASSWORD"]);
-        assert_eq!(own.abbrev("?"), Some("help"));
+        assert_eq!(names, ["HELP", "?", "PASSWORD"]);
         let mut ui = make_ui();
         let mut state = test_state();
         let help = ui.process_line("HELP", &mut state).await;
-        assert_eq!(ui.process_line("?", &mut state).await, help);
         assert_eq!(ui.process_line("h", &mut state).await, help);
         let Response::Output(text) = &help[0] else { panic!("help") };
         assert!(text.contains("  H[ELP]"), "{text}");
@@ -462,7 +472,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-7mo.8"]
     async fn a_question_mark_lists_the_command_names_as_linbpq_does() {
         let mut ui = make_ui();
         let mut state = test_state();

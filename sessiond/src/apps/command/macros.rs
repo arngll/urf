@@ -244,6 +244,10 @@ impl Macros {
         Some(Expansion { body: body.clone(), scope })
     }
 
+    pub fn names(&self) -> Vec<String> {
+        self.definitions.commands().iter().map(|c| c.name.clone()).collect()
+    }
+
     /// The macros as help entries, under Macros.
     pub fn help(&self) -> Vec<HelpEntry> {
         self.definitions.help()

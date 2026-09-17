@@ -42,6 +42,10 @@ impl<C: Commands> CommandParser for DefinitionsParser<C> {
         self.definitions.help()
     }
 
+    fn names(&self) -> Vec<String> {
+        self.definitions.commands().iter().map(|c| c.name.clone()).collect()
+    }
+
     fn abbrev(&self, word: &str) -> Option<String> {
         self.definitions.abbrev(word).map(str::to_owned)
     }

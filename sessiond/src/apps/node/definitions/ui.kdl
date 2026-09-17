@@ -1,4 +1,4 @@
 binds "UiCommands"
 command "h*elp" category="Info" help="Display available commands"
+command "?" category="Info" help="List the command names" bind="names"
 command "pass*word" category="Session" help="Authenticate as sysop"
-abbrev "?" "help"
