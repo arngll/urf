@@ -59,7 +59,13 @@ impl ForwardEngine {
     }
 
     pub fn from_station_config(config: &crate::types::station::Config, local: String) -> Self {
-        Self::new(config.mail().map_or_else(Vec::new, |m| m.forward_remotes.clone()), local)
+        match config.mail() {
+            Some(mail) => Self {
+                filter_config: FilterConfig::from_mail_config(mail),
+                ..Self::new(mail.forward_remotes.clone(), local)
+            },
+            None => Self::new(Vec::new(), local),
+        }
     }
 
     /// Number of configured remotes.
@@ -665,7 +671,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-2t1"]
     fn a_forwarded_message_the_mail_filters_hold_is_held() {
         let dir = TempDir::new().unwrap();
         let mut config = crate::test_util::test_config_with_bbs();
