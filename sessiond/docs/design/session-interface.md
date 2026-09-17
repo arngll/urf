@@ -216,6 +216,18 @@ usrv runs the session as that station.  An AX.25 link's remote is the
 operator, so it reports none.  `Status` reports the same on each live
 circuit.
 
+A circuit also says whether that operator was checked.
+`Established.authenticated` is set when the engine verified the
+caller's credentials and they held: an SSH caller authenticates in
+the handshake, by password or by a registered key, and a telnet
+caller with credentials gives a password or an SRP-6a proof.  It is
+unset for every radio protocol, whose operator is whatever the frame
+said, and for a telnet caller whose callsign `identity.db` does not
+know, who is admitted under the name they typed having proved
+nothing.  A client that grants anything on the strength of a callsign
+reads this rather than the protocol: a terminal protocol is not
+proof, and neither is a callsign heard on the air.
+
 A caller waits in the listener's backlog until an accept establishes
 it, or until ukza gives up.  A full backlog refuses further callers
 rather than queueing without bound.

@@ -1160,7 +1160,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-50a: an arrival does not say whether the caller proved anything"]
     fn an_arrival_says_whether_the_caller_proved_the_callsign() {
         let telnet = |authenticated| Established {
             circuit_id: 3,

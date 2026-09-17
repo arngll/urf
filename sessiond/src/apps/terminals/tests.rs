@@ -446,7 +446,6 @@ async fn an_ssh_caller_may_authenticate_with_a_registered_public_key() {
 }
 
 #[tokio::test]
-#[ignore = "usrv-50a: a circuit does not say whether the caller proved anything"]
 async fn a_caller_who_gives_the_right_password_is_offered_as_authenticated() {
     let serving = Serving::start(auth_with(&[("K1ABC", "hunter2")]).await).await;
     let mut client = serving.client();
@@ -466,7 +465,6 @@ async fn a_caller_who_gives_the_right_password_is_offered_as_authenticated() {
 }
 
 #[tokio::test]
-#[ignore = "usrv-50a: a circuit does not say whether the caller proved anything"]
 async fn a_callsign_the_station_cannot_check_is_offered_unauthenticated() {
     let serving = Serving::start(auth_with(&[]).await).await;
     let mut client = serving.client();

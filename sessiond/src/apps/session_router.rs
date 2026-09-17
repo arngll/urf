@@ -130,8 +130,13 @@ impl Router for ServiceRouter {
             info.protocol,
             &self.maker.station,
         );
-        let sysop = inet && self.auth.is_sysop(&user.to_string()).await;
-        let proven = crate::apps::session::Proven { authenticated: inet, sysop };
+        let proven = if !info.authenticated {
+            crate::apps::session::Proven::nothing()
+        } else if self.auth.is_sysop(&user.to_string()).await {
+            crate::apps::session::Proven::sysop()
+        } else {
+            crate::apps::session::Proven::callsign()
+        };
         let maker = self.maker.clone();
         let app_modes = self.app_modes.clone();
         let sessions = self.sessions.clone();

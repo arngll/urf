@@ -101,9 +101,12 @@ One answer: `is_sysop(call)` is whether the callsign holds the
   a callsign that is sysop or has credentials must give a password
   or an SRP-6a proof; an SSH caller authenticates by password or a
   registered public key.  The logged-in callsign reaches noded as a
-  circuit's user (see
-  [session-interface.md](session-interface.md)), and noded makes the
-  session sysop when the callsign holds the role.
+  circuit's user, and whether it was checked reaches it as the
+  circuit's `authenticated` (see
+  [session-interface.md](session-interface.md)); noded makes the
+  session sysop when the caller proved the callsign and it holds the
+  role.  A callsign the identity database does not know is admitted
+  under the name it typed and proved nothing, so it gets nothing.
 - **Webmail and mail protocols, in noded:** `verify` says
   `Authenticated { sysop }`.
 - **HTTP Basic (webconfig, editor, terminal, mail admin):** the user

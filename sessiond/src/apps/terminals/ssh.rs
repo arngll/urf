@@ -126,8 +126,14 @@ impl Caller {
     fn offer(&self, protocol: Protocol) -> Option<ChannelAdapter> {
         let user = self.user.clone()?;
         let (ours, theirs) = pair(CIRCUIT_QUEUE);
-        let offer =
-            Offer { protocol, remote: self.remote, local: self.local, user, circuit: theirs };
+        let offer = Offer {
+            protocol,
+            remote: self.remote,
+            local: self.local,
+            user,
+            authenticated: true,
+            circuit: theirs,
+        };
         match self.offers.try_send(offer) {
             Ok(()) => Some(ours),
             Err(e) => {

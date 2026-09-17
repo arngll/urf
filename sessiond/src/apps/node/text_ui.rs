@@ -311,6 +311,7 @@ impl TextUi {
         };
         let mut said =
             vec![Response::Output(format!("SRP OK {}\n", srp::to_hex(&proven.server_proof)))];
+        session.authenticated = true;
         if self.auth.is_sysop(&session.id.to_string()).await {
             session.set_sysop(true);
             let sysop = super::definitions_parser::DefinitionsParser::<
@@ -1043,7 +1044,6 @@ command "f*lag" returns="bool" help="Flag" {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-50a: a session does not record that the caller proved themselves"]
     async fn proving_a_callsign_authenticates_the_session() {
         let (mut ui, auth) = make_ui_with_auth();
         auth.set_password("N7LEM", "hunter2").await.unwrap();
@@ -1060,7 +1060,6 @@ command "f*lag" returns="bool" help="Flag" {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-50a: a session does not record that the caller proved themselves"]
     async fn a_failed_proof_authenticates_nothing() {
         let (mut ui, auth) = make_ui_with_auth();
         auth.set_password("N7LEM", "hunter2").await.unwrap();

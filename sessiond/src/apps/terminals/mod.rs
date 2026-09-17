@@ -51,6 +51,7 @@ struct Offer {
     remote: SocketAddr,
     local: SocketAddr,
     user: station::Id,
+    authenticated: bool,
     circuit: ChannelAdapter,
 }
 
@@ -366,7 +367,7 @@ impl Sessions for Service {
             remote: Some(wire_socket(offer.remote)),
             local: Some(wire_socket(offer.local)),
             user: Some(usession::Station::from(&offer.user)),
-            authenticated: false,
+            authenticated: offer.authenticated,
         };
         log::info!(
             "{} circuit {circuit_id} taken: {} from {} on {}",

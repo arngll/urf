@@ -84,16 +84,18 @@ where
     let mut telnet = TelnetStream::new(stream);
     telnet.negotiate().await?;
     telnet.write_raw(auth.login_msg().as_bytes()).await?;
-    let user = match tokio::time::timeout(LOGIN_TIMEOUT, login(&mut telnet, auth, srp)).await {
-        Ok(user) => user?,
-        Err(_) => {
-            telnet.write_raw(b"\r\nLogin timeout\r\n").await?;
-            return Ok(());
-        }
-    };
+    let (user, authenticated) =
+        match tokio::time::timeout(LOGIN_TIMEOUT, login(&mut telnet, auth, srp)).await {
+            Ok(user) => user?,
+            Err(_) => {
+                telnet.write_raw(b"\r\nLogin timeout\r\n").await?;
+                return Ok(());
+            }
+        };
     log::info!("telnet from {remote} on {local}: logged in as {user}");
     let (ours, theirs) = pair(CIRCUIT_QUEUE);
-    let offer = Offer { protocol: Protocol::Telnet, remote, local, user, circuit: theirs };
+    let offer =
+        Offer { protocol: Protocol::Telnet, remote, local, user, authenticated, circuit: theirs };
     match offers.try_send(offer) {
         Ok(()) => {}
         Err(mpsc::error::TrySendError::Full(_)) => {
@@ -113,7 +115,7 @@ async fn login<S>(
     telnet: &mut TelnetStream<S>,
     auth: &AuthService,
     srp: bool,
-) -> Result<station::Id, Failure>
+) -> Result<(station::Id, bool), Failure>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -130,17 +132,17 @@ where
         };
         let call = user.to_string();
         if srp && srp_login(telnet, auth, &call).await? {
-            return Ok(user);
+            return Ok((user, true));
         }
         let known = auth.is_sysop(&call).await
             || auth.flags(&call).await.intersects(Flags::HAS_PASSWORD | Flags::HAS_SRP);
         if !known {
-            return Ok(user);
+            return Ok((user, false));
         }
         telnet.write_raw(auth.password_msg().as_bytes()).await?;
         let password = telnet.read_password().await?;
         match auth.verify_password(&call, password.trim()).await {
-            crate::identity::Verified::Authenticated { .. } => return Ok(user),
+            crate::identity::Verified::Authenticated { .. } => return Ok((user, true)),
             crate::identity::Verified::Disabled => {
                 telnet.write_raw(b"Account disabled\r\n").await?;
             }
