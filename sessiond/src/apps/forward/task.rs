@@ -434,7 +434,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-e5w.1"]
     async fn a_partner_is_offered_what_its_block_allows() {
         use crate::mail::fbb::sid;
         use crate::types::config::ForwardRemoteConfig;

@@ -72,7 +72,7 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
         say(&mut peer, "[LinBPQ-6.0.24-B2FWIHJM$]");
 
         let body = b"Hello K1ABC,\r\nthe peer sends its regards.\r\n";
-        let packed = lzhuf::compress(body, lzhuf::Framing::B1);
+        let packed = lzhuf::compress(body, lzhuf::Framing::B0);
         let framed = transfer::encode_binary_message("From the peer", &packed, 0, 250).unwrap();
         let proposal = Proposal {
             format: ProposalFormat::Binary,

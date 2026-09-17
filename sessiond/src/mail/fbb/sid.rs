@@ -42,8 +42,8 @@ impl SidFlags {
             blocked: true,
             hierarchical: true,
             compressed: true,
-            b1: true,
-            b2: partner.is_some(),
+            b1: partner.is_some_and(|p| p.allow_b1),
+            b2: partner.is_some_and(|p| p.allow_b2),
             didadit: false,
         }
     }
@@ -205,7 +205,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-e5w.1"]
     fn a_partner_is_offered_1_and_2_as_its_block_allows() {
         let version = env!("CARGO_PKG_VERSION");
         let mut partner = ForwardRemoteConfig::default();
@@ -220,7 +219,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-e5w.1"]
     fn a_caller_no_block_names_is_offered_blocked_compressed_forwarding() {
         let version = env!("CARGO_PKG_VERSION");
         assert_eq!(SidFlags::offered_to(None).line(), format!("[ubpq-{version}-FHB$]"));

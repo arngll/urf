@@ -417,7 +417,7 @@ mod tests {
 
         assert_eq!(answer("wrong").await, "Password :\r\nInvalid password\r\n");
         assert_eq!(answer("nope$2$W1AW").await, "Password :\r\nInvalid password\r\n");
-        assert_eq!(answer("hunter2").await, "Password :\r\n[ubpq-0.1.0-FHB1$]\r\n>\r\n");
+        assert_eq!(answer("hunter2").await, "Password :\r\n[ubpq-0.1.0-FHB$]\r\n>\r\n");
 
         cancel.cancel();
         let _ = server.await;
@@ -509,7 +509,7 @@ mod tests {
             while let Some(command) = rx.recv().await {
                 match command {
                     ForwardCommand::Offer { reply, .. } => {
-                        let _ = reply.send(None);
+                        let _ = reply.send(crate::mail::fbb::sid::parse_sid("[ubpq-0.1.0-FHB1$]"));
                     }
                     ForwardCommand::Dispositions { reply, .. } => {
                         let _ = reply.send(vec![Disposition::Accept]);

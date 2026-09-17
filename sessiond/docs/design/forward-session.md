@@ -160,15 +160,21 @@ LinBPQ's `LZHUF.c`.  `propose` packs each message of a batch once, so
 the `FC` sizes are known when the proposal is written, and
 `AwaitingFs` holds the batch as the bytes that go on the wire.
 
-The receive side (the relay port, and a partner that answers the BBS
-welcome with its SID) answers with `[ubpq-<version>-FHB1$]` and agrees
-on bodies the same way in `apps::fbb_receive`.  The BBS hands the
-partner's SID flags on in `Next::FbbRelay`.
+Our SID is an offer made to one partner (`SidFlags::offered_to`), as
+LinBPQ's is (BBSUtilities.c, the `BBSSID` sends): always `F`, `H` and
+`B`, since blocked compressed forwarding is the only kind here; `1`
+when the partner's `forward_remote` block says `allow_b1`; `2` when it
+says `allow_b2`.  A caller no block names is offered `FHB`.  The
+forward session adds `D`.  `ForwardHandle::offer` answers for a
+callsign.  The receive side (the relay port, and a partner that
+answers the BBS welcome with its SID) greets with the offer and agrees
+on bodies the same way in `apps::fbb_receive`.  The BBS hands both
+SIDs on in `Next::FbbRelay`.
 
 ### Interface
 
 ```rust
-AwaitingSid::new_outgoing(tx_queue: Vec<TxEntry>) -> AwaitingSid
+AwaitingSid::new_outgoing(our_sid: SidFlags, tx_queue: Vec<TxEntry>) -> AwaitingSid
 AwaitingSid::on_connected(&self) -> Vec<FwdAction>
 LinePhase::process_line(self, line: &str) -> (Vec<FwdAction>, Transition)
 BinaryPhase::process_data(self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition)
