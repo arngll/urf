@@ -444,6 +444,7 @@ The APRS digipeater and IGate; `id` is required.
 | --- | --- | --- | --- |
 | `services.relay.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
 | `services.relay.fallback_to_relay` | bool | `#false` | Tell a caller whose login fails that relay is available. |
+| `services.relay.authenticate` | bool | `#false` | Check the caller's password, or the part of a PAT gateway login before the first `$`, against the identity database, and refuse a wrong one or a disabled account. Unchecked, as LinBPQ's relay is, by default. |
 
 ### `services.spawn`
 

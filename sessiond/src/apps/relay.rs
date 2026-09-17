@@ -145,7 +145,7 @@ impl FbbIo for FramedFbbIo<'_> {
 async fn handle_connection(
     stream: TcpStream,
     addr: SocketAddr,
-    _login: &Login,
+    login: &Login,
     forward: Option<&ForwardHandle>,
     fallback_msg: Option<&str>,
 ) -> io::Result<()> {
@@ -167,16 +167,30 @@ async fn handle_connection(
     // Send password prompt.
     framed.get_mut().write_all(b"Password :\r\n").await?;
 
-    // Read password.  The relay port intentionally does not validate
+    // Read password.  By default the relay port does not validate
     // the password — this matches the original C implementation
     // (DataSocket_ReadRelay in TelnetV6.c).  Authentication happens at the
-    // BBS forwarding-protocol layer, not the transport layer.  The password
-    // line is only inspected for PAT gateway mode (`password$port$call`).
+    // BBS forwarding-protocol layer, not the transport layer.
     let password_line = match read_line(&mut framed).await {
         Some(line) => line,
         None => return Ok(()),
     };
     let password = password_line.trim();
+
+    if let Login::Checked(auth) = login {
+        let secret = password.split('$').next().unwrap_or_default();
+        match auth.verify_password(&call.to_string(), secret).await {
+            crate::identity::Verified::Authenticated { .. } => {}
+            crate::identity::Verified::Disabled => {
+                framed.get_mut().write_all(b"Account disabled\r\n").await?;
+                return Ok(());
+            }
+            crate::identity::Verified::Failed => {
+                framed.get_mut().write_all(b"Invalid password\r\n").await?;
+                return Ok(());
+            }
+        }
+    }
 
     // Check for PAT gateway mode.
     if let Some((_port, remote)) = parse_pat_password(password) {
@@ -275,7 +289,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-fgt"]
     async fn a_relay_that_checks_passwords_refuses_a_wrong_one_and_admits_the_right_one() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (ts, _stations) = crate::apps::test_helpers::spawn_station();

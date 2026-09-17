@@ -1127,7 +1127,8 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         && let Some(tcp) = parse_tcp_bindings(d)?
     {
         let fallback_to_relay = kdl_bool(d, "fallback_to_relay")?.unwrap_or(false);
-        svc.relay = Some(RelayConfig { tcp, fallback_to_relay, authenticate: false });
+        let authenticate = kdl_bool(d, "authenticate")?.unwrap_or(false);
+        svc.relay = Some(RelayConfig { tcp, fallback_to_relay, authenticate });
         has_services = true;
     }
     // Decompose legacy application blocks into identity (BBS/CHAT)
@@ -1860,7 +1861,6 @@ services {
     }
 
     #[test]
-    #[ignore = "usrv-fgt"]
     fn a_relay_may_check_passwords() {
         let cfg =
             parse("services { relay { address tcp \"*\" 8772; authenticate #true } }").unwrap();
