@@ -36,7 +36,7 @@ use tokio_util::codec::{Framed, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
 use crate::core::services::forward::ForwardHandle;
-use crate::mail::fbb::sid;
+use crate::mail::fbb::sid::{self, SidFlags};
 use crate::types::station;
 
 use crate::apps::fbb_receive::{self, FbbIo};
@@ -299,7 +299,14 @@ async fn run_incoming_fbb(
     forward: Option<&ForwardHandle>,
 ) -> io::Result<()> {
     // Build and send our SID.
-    send_line(framed, &fbb_receive::sid_line()).await?;
+    let offer = match forward {
+        Some(forward) => {
+            forward.offer(remote_call).await.map_err(|e| io::Error::other(e.to_string()))?
+        }
+        None => None,
+    };
+    let ours = offer.unwrap_or_else(|| SidFlags::offered_to(None));
+    send_line(framed, &ours.line()).await?;
     send_line(framed, ">").await?;
 
     // Read remote SID.  Skip empty lines and prompts.
@@ -325,6 +332,7 @@ async fn run_incoming_fbb(
         &mut fbb_io,
         &label,
         &remote_call.to_string(),
+        &ours,
         &theirs,
         forward,
     )
@@ -500,6 +508,9 @@ mod tests {
             let mut bodies = Vec::new();
             while let Some(command) = rx.recv().await {
                 match command {
+                    ForwardCommand::Offer { reply, .. } => {
+                        let _ = reply.send(None);
+                    }
                     ForwardCommand::Dispositions { reply, .. } => {
                         let _ = reply.send(vec![Disposition::Accept]);
                     }
@@ -562,6 +573,44 @@ mod tests {
             .expect("the relay lets the forward handle go")
             .unwrap();
         assert_eq!(bodies, vec![b"body".to_vec()]);
+    }
+
+    #[tokio::test]
+    async fn the_relay_greets_a_partner_with_the_sid_its_block_allows() {
+        use crate::core::services::forward::ForwardCommand;
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        tokio::spawn(async move {
+            while let Some(command) = rx.recv().await {
+                match command {
+                    ForwardCommand::Offer { reply, .. } => {
+                        let _ = reply.send(sid::parse_sid("[BPQ-6.0.24.1-FHB2$]"));
+                    }
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+        });
+        let forward = ForwardHandle::new(tx);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let local_addr = listener.local_addr().unwrap();
+        let caller = tokio::spawn(async move {
+            let stream = TcpStream::connect(local_addr).await.unwrap();
+            let mut framed = Framed::new(stream, LinesCodec::new());
+            read_line(&mut framed).await.unwrap()
+        });
+        let (stream, addr) = listener.accept().await.unwrap();
+        let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));
+        let call = station::Id::parse("VK2DOT").unwrap();
+
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            run_incoming_fbb(&mut framed, addr, &call, Some(&forward)),
+        )
+        .await
+        .expect("the relay stops when the caller hangs up")
+        .unwrap();
+
+        let sid = caller.await.unwrap();
+        assert_eq!(sid, format!("[ubpq-{}-FHB2$]", env!("CARGO_PKG_VERSION")));
     }
 
     #[test]

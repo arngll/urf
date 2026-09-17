@@ -30,6 +30,7 @@ use crate::apps::command::eval::{Bound, Signature};
 use crate::apps::node::definitions_parser::DefinitionsParser;
 use crate::apps::node::{CommandStack, Response};
 use crate::apps::session::mode::Next;
+use crate::mail::fbb::sid::SidFlags;
 use crate::types::message;
 use commands::BbsCommands;
 
@@ -98,8 +99,17 @@ pub struct TextUi {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Caller {
-    ForwardingPartner,
+    ForwardingPartner(SidFlags),
     User,
+}
+
+impl Caller {
+    pub fn offer(self) -> SidFlags {
+        match self {
+            Caller::ForwardingPartner(offer) => offer,
+            Caller::User => SidFlags::offered_to(None),
+        }
+    }
 }
 
 impl TextUi {
@@ -123,6 +133,10 @@ impl TextUi {
         self.bbs.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    pub fn offer(&self) -> SidFlags {
+        self.caller.offer()
+    }
+
     /// The callsign of the logged-in user.
     pub fn call(&self) -> String {
         self.bbs().call().to_owned()
@@ -133,7 +147,7 @@ impl TextUi {
     /// before proposing.
     pub fn prompt(&self) -> String {
         match self.caller {
-            Caller::ForwardingPartner => format!("{} BBS>\n", self.bbs().call()),
+            Caller::ForwardingPartner(_) => format!("{} BBS>\n", self.bbs().call()),
             Caller::User => format!("{} BBS> ", self.bbs().call()),
         }
     }
@@ -144,7 +158,7 @@ impl TextUi {
     /// support FBB forwarding and optionally respond with its own SID
     /// to trigger forwarding mode.
     pub fn welcome(&self) -> String {
-        let sid = crate::apps::fbb_receive::sid_line();
+        let sid = self.caller.offer().line();
         let bbs = self.bbs();
         let total = bbs.message_count().unwrap_or(0);
         let new_count = bbs.count_new().unwrap_or(0);
@@ -895,7 +909,7 @@ mod tests {
     #[tokio::test]
     async fn the_welcome_counts_one_message_in_the_singular() {
         let mut ui = make_text_ui();
-        let sid = crate::apps::fbb_receive::sid_line();
+        let sid = SidFlags::offered_to(None).line();
         assert_eq!(
             ui.welcome(),
             format!("{sid}\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n")
@@ -917,7 +931,7 @@ mod tests {
         let ui = make_text_ui();
         let welcome = ui.welcome();
         assert!(welcome.contains("[ubpq-"), "welcome should start with SID, got: {welcome}");
-        assert!(welcome.contains("FHB1$]"), "SID should include FHB1$ flags, got: {welcome}");
+        assert!(welcome.starts_with(&SidFlags::offered_to(None).line()), "got: {welcome}");
     }
 
     #[tokio::test]
@@ -944,12 +958,40 @@ mod tests {
             controller::tests_support::forward_for(&messages, &profiles, &wp),
             make_bbs_config(),
         );
-        assert_eq!(TextUi::new(bbs, Caller::ForwardingPartner).prompt(), "N7LEM BBS>\n");
+        assert_eq!(
+            TextUi::new(bbs, Caller::ForwardingPartner(SidFlags::offered_to(None))).prompt(),
+            "N7LEM BBS>\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
+        let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
+        let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
+        let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
+        let bbs = Bbs::new(
+            "N7LEM",
+            false,
+            make_identity(),
+            messages.clone(),
+            profiles.clone(),
+            wp.clone(),
+            controller::tests_support::forward_for(&messages, &profiles, &wp),
+            make_bbs_config(),
+        );
+        let offer = crate::mail::fbb::sid::parse_sid("[ubpq-0.1.0-FHB12$]").unwrap();
+        let welcome = TextUi::new(bbs, Caller::ForwardingPartner(offer)).welcome();
+        let sid = format!("[ubpq-{}-FHB12$]\n", env!("CARGO_PKG_VERSION"));
+        assert!(welcome.starts_with(&sid), "got: {welcome}");
     }
 
     #[tokio::test]
     async fn the_sid_a_forward_session_announces_is_one_we_recognize() {
-        let actions = crate::mail::session::AwaitingSid::new_outgoing(Vec::new()).on_connected();
+        let actions = crate::mail::session::AwaitingSid::new_outgoing(
+            crate::mail::fbb::sid::SidFlags::offered_to(None),
+            Vec::new(),
+        )
+        .on_connected();
         let crate::mail::session::FwdAction::Send(bytes) = &actions[0] else {
             panic!("the first thing a forward session does is announce itself: {actions:?}");
         };

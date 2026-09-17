@@ -29,21 +29,9 @@ use std::io;
 use crate::core::services::forward::ForwardHandle;
 use crate::mail::fbb::bodies::Bodies;
 use crate::mail::fbb::proposal::{self, Checksum, Disposition, Proposal};
-use crate::mail::fbb::sid::{self, SidFlags};
+use crate::mail::fbb::sid::SidFlags;
 use crate::mail::fbb::transfer;
 use crate::mail::fbb::{HANGUP_WAIT, take_line};
-
-/// Generate our SID string for BBS welcome and forwarding sessions.
-///
-/// Advertises FBB compressed with a CRC (B1), hierarchical addressing,
-/// and blocked protocol support.
-pub fn sid_line() -> String {
-    sid::generate_sid("ubpq", env!("CARGO_PKG_VERSION"), &ours())
-}
-
-fn ours() -> SidFlags {
-    SidFlags { blocked: true, hierarchical: true, compressed: true, b1: true, ..Default::default() }
-}
 
 /// Outcome of an FBB receive session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,10 +81,11 @@ pub async fn run_fbb_receive(
     io: &mut impl FbbIo,
     label: &str,
     remote_call: &str,
+    ours: &SidFlags,
     theirs: &SidFlags,
     forward: Option<&ForwardHandle>,
 ) -> io::Result<FbbOutcome> {
-    let Some(bodies) = ours().bodies(theirs) else {
+    let Some(bodies) = ours.bodies(theirs) else {
         return Err(io::Error::other("the partner's SID offers no compressed forwarding"));
     };
     let mut buf = Vec::new();
@@ -318,7 +307,7 @@ mod tests {
     use tokio::sync::mpsc;
 
     use crate::core::services::forward::ForwardCommand;
-    use crate::mail::fbb::lzhuf;
+    use crate::mail::fbb::{lzhuf, sid};
     use crate::types::message;
 
     struct ScriptedIo {
@@ -407,15 +396,13 @@ mod tests {
         let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F>"]);
         let theirs = sid::parse_sid("[OLD-1.0-FH$]").unwrap();
 
-        let err = run_fbb_receive(&mut io, "test", "N7LEM", &theirs, None).await.unwrap_err();
+        let err =
+            run_fbb_receive(&mut io, "test", "N7LEM", &SidFlags::offered_to(None), &theirs, None)
+                .await
+                .unwrap_err();
 
         assert_eq!(err.to_string(), "the partner's SID offers no compressed forwarding");
         assert!(io.output.is_empty(), "{:?}", io.output);
-    }
-
-    #[tokio::test]
-    async fn our_sid_offers_blocked_hierarchical_b1_forwarding() {
-        assert_eq!(sid_line(), format!("[ubpq-{}-FHB1$]", env!("CARGO_PKG_VERSION")));
     }
 
     type Stored = (String, String, Vec<u8>);
@@ -465,8 +452,16 @@ mod tests {
         );
         io.chunk(b"FQ\r".to_vec());
 
-        let outcome =
-            run_fbb_receive(&mut io, "test", "N7LEM", &fbb(), Some(&forward)).await.unwrap();
+        let outcome = run_fbb_receive(
+            &mut io,
+            "test",
+            "N7LEM",
+            &SidFlags::offered_to(None),
+            &fbb(),
+            Some(&forward),
+        )
+        .await
+        .unwrap();
         drop(forward);
 
         assert_eq!(outcome, FbbOutcome::Quit);
@@ -482,8 +477,16 @@ mod tests {
         let (forward, _stored) = recording_forward(vec![Disposition::Accept]);
         let mut io = ScriptedIo::new(&["FB P N7LEM VK2DOT VK2DOT 5_N7LEM 4", "F> 00"]);
 
-        let err =
-            run_fbb_receive(&mut io, "test", "N7LEM", &fbb(), Some(&forward)).await.unwrap_err();
+        let err = run_fbb_receive(
+            &mut io,
+            "test",
+            "N7LEM",
+            &SidFlags::offered_to(None),
+            &fbb(),
+            Some(&forward),
+        )
+        .await
+        .unwrap_err();
 
         assert_eq!(err.to_string(), "proposal checksum mismatch: lines sum to A7, trailer 00");
         assert_eq!(io.output, vec!["*** Proposal Checksum Error"]);
@@ -504,8 +507,16 @@ mod tests {
         );
         io.chunk(b"FQ\r".to_vec());
 
-        let outcome =
-            run_fbb_receive(&mut io, "test", "N7LEM", &fbb(), Some(&forward)).await.unwrap();
+        let outcome = run_fbb_receive(
+            &mut io,
+            "test",
+            "N7LEM",
+            &SidFlags::offered_to(None),
+            &fbb(),
+            Some(&forward),
+        )
+        .await
+        .unwrap();
         drop(forward);
 
         assert_eq!(outcome, FbbOutcome::Quit);
@@ -527,8 +538,16 @@ mod tests {
         );
         io.chunk(b"FQ\r".to_vec());
 
-        let outcome =
-            run_fbb_receive(&mut io, "test", "N7LEM", &fbb(), Some(&forward)).await.unwrap();
+        let outcome = run_fbb_receive(
+            &mut io,
+            "test",
+            "N7LEM",
+            &SidFlags::offered_to(None),
+            &fbb(),
+            Some(&forward),
+        )
+        .await
+        .unwrap();
         drop(forward);
 
         assert_eq!(outcome, FbbOutcome::Quit);
@@ -553,8 +572,16 @@ mod tests {
         chunk.extend_from_slice(b"FF\r");
         io.chunk(chunk);
 
-        let outcome =
-            run_fbb_receive(&mut io, "test", "N7LEM", &fbb(), Some(&forward)).await.unwrap();
+        let outcome = run_fbb_receive(
+            &mut io,
+            "test",
+            "N7LEM",
+            &SidFlags::offered_to(None),
+            &fbb(),
+            Some(&forward),
+        )
+        .await
+        .unwrap();
         drop(forward);
 
         assert_eq!(outcome, FbbOutcome::Done);
@@ -566,7 +593,10 @@ mod tests {
     async fn the_partners_fq_is_not_answered() {
         let mut io = ScriptedIo::new(&["FQ"]);
 
-        let outcome = run_fbb_receive(&mut io, "test", "N7LEM", &fbb(), None).await.unwrap();
+        let outcome =
+            run_fbb_receive(&mut io, "test", "N7LEM", &SidFlags::offered_to(None), &fbb(), None)
+                .await
+                .unwrap();
 
         assert_eq!(outcome, FbbOutcome::Quit);
         assert!(io.output.is_empty(), "the caller proposes first; we say nothing: {:?}", io.output);
@@ -576,7 +606,10 @@ mod tests {
     async fn after_saying_fq_the_receiver_waits_for_the_partner_to_hang_up() {
         let mut io = ScriptedIo::new(&["FF"]);
 
-        let outcome = run_fbb_receive(&mut io, "test", "N7LEM", &fbb(), None).await.unwrap();
+        let outcome =
+            run_fbb_receive(&mut io, "test", "N7LEM", &SidFlags::offered_to(None), &fbb(), None)
+                .await
+                .unwrap();
 
         assert_eq!(outcome, FbbOutcome::Done);
         assert_eq!(io.output, vec!["FQ"]);
@@ -589,7 +622,10 @@ mod tests {
         io.stalls = true;
         let t0 = tokio::time::Instant::now();
 
-        let outcome = run_fbb_receive(&mut io, "test", "N7LEM", &fbb(), None).await.unwrap();
+        let outcome =
+            run_fbb_receive(&mut io, "test", "N7LEM", &SidFlags::offered_to(None), &fbb(), None)
+                .await
+                .unwrap();
 
         assert_eq!(outcome, FbbOutcome::Done);
         assert_eq!(io.output, vec!["FQ"]);

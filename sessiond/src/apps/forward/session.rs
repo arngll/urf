@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use crate::core::services::forward::ForwardHandle;
 use crate::core::transport::{Connector, Endpoint};
+use crate::mail::fbb::sid::SidFlags;
 use crate::mail::fbb::{HANGUP_WAIT, take_line};
 use crate::mail::script::executor::{ScriptAction, ScriptState};
 use crate::mail::script::{ScriptExecutor, ScriptFlags, parse_script};
@@ -33,6 +34,7 @@ pub async fn run_forward_session(
     fwd: ForwardHandle,
     remote: station::Id,
     endpoint: Endpoint,
+    our_sid: SidFlags,
     tx_queue: Vec<TxEntry>,
     connect_script: Vec<String>,
 ) {
@@ -85,7 +87,7 @@ pub async fn run_forward_session(
     }
 
     // Create and start the forward session state machine.
-    let session = AwaitingSid::new_outgoing(tx_queue);
+    let session = AwaitingSid::new_outgoing(our_sid, tx_queue);
     let actions = session.on_connected();
     if let Err(e) = dispatch_fwd_actions(&fwd, &actions, &remote, l4).await {
         log::warn!("Forward[{remote}]: dispatch error: {e}");
@@ -463,7 +465,8 @@ mod tests {
             partner.send(Bytes::from(chunk)).await.unwrap();
             read_to_close(&partner).await
         });
-        let phase = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(vec![]));
+        let phase =
+            LinePhase::AwaitingSid(AwaitingSid::new_outgoing(SidFlags::offered_to(None), vec![]));
 
         let end =
             tokio::time::timeout(Duration::from_secs(60), run_phases(&fwd, phase, &remote, &ours))

@@ -28,6 +28,7 @@ use std::sync::Arc;
 
 use crate::core::services::forward::{FORWARD_CMD_CAPACITY, ForwardCommand, ForwardHandle};
 use crate::core::transport::{Connector, Endpoint};
+use crate::mail::fbb::sid::SidFlags;
 use crate::mail::{ForwardEngine, HousekeepingConfig};
 use crate::store::wp::Store as _;
 use crate::store::{message as message_store, profile, wp};
@@ -205,6 +206,11 @@ impl ForwardTask {
                 let counts = self.engine.fwd_queue_counts(&self.messages);
                 let _ = reply.send(counts);
             }
+            ForwardCommand::Offer { remote, reply } => {
+                let _ = reply.send(
+                    self.engine.remote_config(&remote).map(|c| SidFlags::offered_to(Some(c))),
+                );
+            }
             ForwardCommand::IsPartner { remote, reply } => {
                 let _ = reply.send(self.engine.remote_config(&remote).is_some());
             }
@@ -282,6 +288,7 @@ impl ForwardTask {
             self.handle.clone(),
             remote.clone(),
             endpoint(&config.via, dst, &self.my_id),
+            SidFlags { didadit: true, ..SidFlags::offered_to(Some(config)) },
             tx_queue,
             connect_script,
         ));
@@ -424,6 +431,35 @@ mod tests {
         spawn_forward_task(
             engine, hk_config, messages, profiles, wp, None, connector, my_id, cancel,
         )
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-e5w.1"]
+    async fn a_partner_is_offered_what_its_block_allows() {
+        use crate::mail::fbb::sid;
+        use crate::types::config::ForwardRemoteConfig;
+        use crate::types::station;
+
+        let (profiles, wp, _hadr, _mheard, messages) =
+            crate::store::open_stores(&test_config()).expect("open test stores");
+        let engine = crate::mail::ForwardEngine::new(
+            vec![ForwardRemoteConfig {
+                id: Some(station::Id::parse("W1AW").unwrap()),
+                allow_b2: true,
+                ..Default::default()
+            }],
+            "N7LEM".into(),
+        );
+        let cancel = CancellationToken::new();
+        let forward =
+            spawn_test_fwd(engine, Default::default(), messages, profiles, wp, cancel.clone());
+
+        let w1aw = station::Id::parse("W1AW").unwrap();
+        let k1abc = station::Id::parse("K1ABC").unwrap();
+        assert_eq!(forward.offer(&w1aw).await.unwrap(), sid::parse_sid("[ubpq-0.1.0-FHB2$]"));
+        assert_eq!(forward.offer(&k1abc).await.unwrap(), None);
+
+        cancel.cancel();
     }
 
     #[tokio::test]

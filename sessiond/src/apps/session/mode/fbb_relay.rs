@@ -72,12 +72,13 @@ impl<I: Io> FbbIo for Bridge<'_, I> {
 /// over when the partner has nothing left to propose.
 pub(super) struct FbbRelayMode {
     mail: MailHandles,
+    ours: SidFlags,
     theirs: SidFlags,
 }
 
 impl FbbRelayMode {
-    pub(super) fn new(mail: MailHandles, theirs: SidFlags) -> Self {
-        Self { mail, theirs }
+    pub(super) fn new(mail: MailHandles, ours: SidFlags, theirs: SidFlags) -> Self {
+        Self { mail, ours, theirs }
     }
 }
 
@@ -95,6 +96,7 @@ impl<I: Io> Mode<I> for FbbRelayMode {
                 &mut bridge,
                 &label,
                 &remote,
+                &self.ours,
                 &self.theirs,
                 Some(&self.mail.forward),
             )

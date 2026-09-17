@@ -63,7 +63,7 @@ pub enum Next {
     /// An outbound call, over whichever protocol the endpoint names.
     Call(Endpoint),
     /// FBB B2F mail relay protocol.
-    FbbRelay(SidFlags),
+    FbbRelay { ours: SidFlags, theirs: SidFlags },
     /// Spawn an external command as a child process with piped stdio.
     Spawn(SpawnCommand),
     /// Authenticated Block Transfer Protocol session.
@@ -111,7 +111,7 @@ impl Next {
             Self::Node => Some(Kind::Node),
             Self::Bbs => Some(Kind::Bbs),
             Self::Chat => Some(Kind::Chat),
-            Self::Call(_) | Self::FbbRelay(_) | Self::Spawn(_) | Self::Abtp => None,
+            Self::Call(_) | Self::FbbRelay { .. } | Self::Spawn(_) | Self::Abtp => None,
         }
     }
 }
@@ -472,9 +472,9 @@ impl Maker {
     /// welcome has already sent ours and the BBS has read theirs, so
     /// the exchange is over and what remains is the proposal loop
     /// (usrv-227).
-    pub fn fbb_relay<I: Io>(&self, theirs: &SidFlags) -> Box<dyn Mode<I>> {
+    pub fn fbb_relay<I: Io>(&self, ours: SidFlags, theirs: SidFlags) -> Box<dyn Mode<I>> {
         match &self.mail {
-            Some(mail) => Box::new(fbb_relay::FbbRelayMode::new(mail.clone(), *theirs)),
+            Some(mail) => Box::new(fbb_relay::FbbRelayMode::new(mail.clone(), ours, theirs)),
             None => {
                 Box::new(ErrorStub::new("Mail is not configured here.\n".into(), Some(Next::Node)))
             }
@@ -577,7 +577,7 @@ impl<I: Io> Cache<I> {
                 // ephemeral slot (overwrites any previous ephemeral).
                 let mode = match next {
                     Next::Call(endpoint) => maker.gateway(endpoint.clone(), state, io).await,
-                    Next::FbbRelay(theirs) => maker.fbb_relay(theirs),
+                    Next::FbbRelay { ours, theirs } => maker.fbb_relay(*ours, *theirs),
                     Next::Spawn(cmd) => maker.spawn(cmd),
                     Next::Abtp => maker.abtp(state).await,
                     _ => unreachable!("non-ephemeral modes handled above"),
@@ -696,7 +696,10 @@ mod tests {
             Next::Call(Endpoint::Netrom { dst: id("N7LEM"), user: id("VK2DOT") }).kind(),
             None
         );
-        assert_eq!(Next::FbbRelay(SidFlags::default()).kind(), None);
+        assert_eq!(
+            Next::FbbRelay { ours: SidFlags::default(), theirs: SidFlags::default() }.kind(),
+            None
+        );
         assert_eq!(
             Next::Spawn(SpawnCommand { program: "/bin/echo".into(), args: vec!["hello".into()] })
                 .kind(),
@@ -746,7 +749,8 @@ mod tests {
     #[tokio::test]
     async fn maker_fbb_relay_without_mail_says_so_and_returns_to_the_node() {
         let (maker, _modes) = make_station();
-        let mut mode: Box<dyn Mode<MockIo>> = maker.fbb_relay(&SidFlags::default());
+        let mut mode: Box<dyn Mode<MockIo>> =
+            maker.fbb_relay(SidFlags::default(), SidFlags::default());
         let mut io = MockIo::new();
         let mut state = test_state();
 
@@ -855,7 +859,7 @@ mod tests {
 
         let _mode = cache
             .get_or_create(
-                &Next::FbbRelay(SidFlags::default()),
+                &Next::FbbRelay { ours: SidFlags::default(), theirs: SidFlags::default() },
                 &maker,
                 &modes,
                 &state,

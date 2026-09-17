@@ -58,9 +58,9 @@ pub(crate) fn factory<I: Io>(
         let config = config.clone();
         Box::pin(async move {
             let sysop = authenticated_sysop || auth.is_sysop(&call).await;
-            let caller = match forward.is_partner(&id).await {
-                Ok(true) => Caller::ForwardingPartner,
-                Ok(false) => Caller::User,
+            let caller = match forward.offer(&id).await {
+                Ok(Some(offer)) => Caller::ForwardingPartner(offer),
+                Ok(None) => Caller::User,
                 Err(e) => {
                     log::warn!("BBS {call}: asking the forward task whether it is a partner: {e}");
                     Caller::User
@@ -179,7 +179,7 @@ impl BbsMode {
                 state.id,
                 first_line.trim()
             );
-            return Err(Some(Next::FbbRelay(theirs)));
+            return Err(Some(Next::FbbRelay { ours: self.ui.offer(), theirs }));
         }
 
         // Normal command — dispatch it before entering the loop.
@@ -406,12 +406,15 @@ mod tests {
         let result = mode.run(&mut io, &mut state).await;
         assert_eq!(
             result,
-            Some(Next::FbbRelay(sid::SidFlags {
-                blocked: true,
-                hierarchical: true,
-                compressed: true,
-                ..Default::default()
-            }))
+            Some(Next::FbbRelay {
+                ours: sid::SidFlags::offered_to(None),
+                theirs: sid::SidFlags {
+                    blocked: true,
+                    hierarchical: true,
+                    compressed: true,
+                    ..Default::default()
+                }
+            })
         );
     }
 

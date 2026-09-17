@@ -17,6 +17,7 @@
 //! `BBSSID`) and reads a line as a SID only when it is there.
 
 use super::bodies::Bodies;
+use crate::types::config::ForwardRemoteConfig;
 
 /// SID capability flags parsed from the SID string.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -36,6 +37,21 @@ pub struct SidFlags {
 }
 
 impl SidFlags {
+    pub fn offered_to(partner: Option<&ForwardRemoteConfig>) -> SidFlags {
+        SidFlags {
+            blocked: true,
+            hierarchical: true,
+            compressed: true,
+            b1: true,
+            b2: partner.is_some(),
+            didadit: false,
+        }
+    }
+
+    pub fn line(&self) -> String {
+        generate_sid("ubpq", env!("CARGO_PKG_VERSION"), self)
+    }
+
     fn offers_b1(&self) -> bool {
         self.b1 || self.b2
     }
@@ -186,6 +202,28 @@ mod tests {
         assert!(parse_sid("[]").is_none());
         assert!(parse_sid("[ubpq-0.1.0-FHB2D]").is_none());
         assert_eq!(parse_sid("[$]").unwrap(), SidFlags::default());
+    }
+
+    #[test]
+    #[ignore = "usrv-e5w.1"]
+    fn a_partner_is_offered_1_and_2_as_its_block_allows() {
+        let version = env!("CARGO_PKG_VERSION");
+        let mut partner = ForwardRemoteConfig::default();
+        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubpq-{version}-FHB$]"));
+        partner.allow_b1 = true;
+        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubpq-{version}-FHB1$]"));
+        partner.allow_b1 = false;
+        partner.allow_b2 = true;
+        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubpq-{version}-FHB2$]"));
+        partner.allow_b1 = true;
+        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubpq-{version}-FHB12$]"));
+    }
+
+    #[test]
+    #[ignore = "usrv-e5w.1"]
+    fn a_caller_no_block_names_is_offered_blocked_compressed_forwarding() {
+        let version = env!("CARGO_PKG_VERSION");
+        assert_eq!(SidFlags::offered_to(None).line(), format!("[ubpq-{version}-FHB$]"));
     }
 
     fn ours() -> SidFlags {
