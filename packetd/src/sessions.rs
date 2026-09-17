@@ -1022,6 +1022,7 @@ impl Sessions for Service {
                 // the service from.
                 local: Some(wire_address(&local)),
                 user: user.as_ref().map(wire_station),
+                authenticated: false,
             })),
         };
 
@@ -1166,6 +1167,7 @@ impl Sessions for Service {
                 remote: Some(wire_address(&Address::Station(dst))),
                 local: Some(wire_address(&Address::Station(src))),
                 user: None,
+                authenticated: false,
             })),
         };
         let live = Live {
@@ -1506,6 +1508,7 @@ impl Service {
                 remote: Some(wire_address(&Address::Station(dst))),
                 local: Some(wire_address(&Address::Station(user))),
                 user: Some(wire_station(&user)),
+                authenticated: false,
             })),
         };
         let live = Live {
@@ -1583,6 +1586,7 @@ impl Service {
                 remote: Some(wire_address(&Address::X121(dst))),
                 local: Some(wire_address(&Address::Station(user))),
                 user: Some(wire_station(&user)),
+                authenticated: false,
             })),
         };
         let live = Live {
