@@ -8,8 +8,9 @@
 //! second with ukza's `call --protocol netrom`: the second must learn
 //! N7LEM from the first's NODES, the call must reach the listener on
 //! the first, and what the listener says must come back to the
-//! caller.  A plain AX.25 call on the same link gets its own text
-//! session while the circuit's link is up.
+//! caller.  A plain AX.25 call on the circuit's link is refused, and
+//! a station that is not a neighbour, calling the node over AX.25, is
+//! greeted before it speaks.
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md), router.
 
@@ -19,8 +20,8 @@ use std::time::{Duration, Instant};
 
 mod support;
 use support::{
-    client_at, free_ports, listening, log_dir, netrom_listen, serve_netrom, spawn, station, tail,
-    wait_for_port, write_file,
+    ChildGuard, LogDir, client_at, free_ports, listening, log_dir, netrom_listen, say_and_hang_up,
+    serve_netrom, spawn, station, tail, wait_for_port, write_file,
 };
 
 /// A ukza station on the ether's 2m channel that does NET/ROM, with
@@ -62,8 +63,20 @@ netrom {{
     )
 }
 
-#[test]
-fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
+/// The ether and the two nodes on it, N7LEM and VK2DOT, once VK2DOT
+/// has learned N7LEM from its NODES.  The guards stay until the test
+/// ends, which is what stops the processes.
+struct Nodes {
+    dir: LogDir,
+    _ether: ChildGuard,
+    _a: ChildGuard,
+    _b: ChildGuard,
+    runtime: tokio::runtime::Runtime,
+    a_sessions: String,
+    b_sessions: String,
+}
+
+fn nodes() -> Nodes {
     let dir = log_dir();
     let [ether_port, a_port, b_port] = free_ports::<3>();
 
@@ -123,9 +136,29 @@ fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
     });
+    Nodes {
+        dir,
+        _ether,
+        _a,
+        _b,
+        runtime,
+        a_sessions,
+        b_sessions,
+    }
+}
+
+#[test]
+fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
+    let nodes = nodes();
+    let (dir, runtime, a_sessions, b_sessions) = (
+        &nodes.dir,
+        &nodes.runtime,
+        &nodes.a_sessions,
+        &nodes.b_sessions,
+    );
 
     // A serves N7LEM over NET/ROM, answering the circuit with a greeting.
-    let listener = runtime.block_on(listening(&a_sessions, netrom_listen("N7LEM", "NODEA")));
+    let listener = runtime.block_on(listening(a_sessions, netrom_listen("N7LEM", "NODEA")));
     let server = runtime.spawn(serve_netrom(listener, "hello from NODEA", "VK2DOT-5"));
 
     // The call from B, over NET/ROM.
@@ -137,7 +170,7 @@ fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
             "--protocol",
             "netrom",
             "--sessions",
-            &b_sessions,
+            b_sessions,
             "--send",
             "hello from the caller",
             "--seconds",
@@ -175,7 +208,7 @@ fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
             "--from",
             "VK2DOT",
             "--sessions",
-            &b_sessions,
+            b_sessions,
             "--send",
             "over ax25",
             "--seconds",
@@ -193,4 +226,55 @@ fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))
     );
+}
+
+/// KZ2X is nobody's neighbour.  Calling N7LEM over AX.25, where NET/ROM
+/// runs and a text service listens, it is greeted before it says
+/// anything, as LinBPQ sends its connect text to any caller but a
+/// node it knows.
+#[test]
+#[ignore = "ukza-aoo.4"]
+fn a_link_to_the_node_from_a_station_that_is_not_a_neighbour_is_greeted_before_it_speaks() {
+    let nodes = nodes();
+    let (dir, runtime) = (&nodes.dir, &nodes.runtime);
+
+    let listener = runtime.block_on(listening(
+        &nodes.a_sessions,
+        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+            station: Some(station("N7LEM")),
+            ports: vec![],
+        }),
+    ));
+    let server = runtime.spawn(say_and_hang_up(listener, "hello from N7LEM"));
+
+    let output = Command::new(env!("CARGO_BIN_EXE_call"))
+        .args([
+            "N7LEM",
+            "--from",
+            "KZ2X",
+            "--protocol",
+            "ax25",
+            "--port",
+            "1",
+            "--sessions",
+            &nodes.b_sessions,
+            "--seconds",
+            "5",
+        ])
+        .output()
+        .expect("run call");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        stdout.contains("hello from N7LEM"),
+        "the caller was not greeted before it spoke:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
+        tail(&dir.join("a.log")),
+        tail(&dir.join("b.log"))
+    );
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .expect("the listener should finish")
+            .unwrap();
+    });
 }
