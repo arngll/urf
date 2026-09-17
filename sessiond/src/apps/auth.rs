@@ -61,6 +61,14 @@ impl AuthService {
         })
     }
 
+    /// Whether this station is barred from the node.
+    ///
+    /// A station the identity database cannot be read for is let in:
+    /// a database that is unwell takes nobody off the air.
+    pub async fn is_disabled(&self, call: &str) -> bool {
+        self.flags(call).await.contains(Flags::DISABLED)
+    }
+
     pub async fn is_sysop(&self, call: &str) -> bool {
         self.identity.is_sysop(call).await.unwrap_or_else(|e| {
             log::warn!("asking whether {call} is sysop: {e}");

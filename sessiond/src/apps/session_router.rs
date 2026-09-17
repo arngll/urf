@@ -68,6 +68,12 @@ fn caller(info: &Info) -> Option<station::Id> {
     }
 }
 
+/// How the node answers a caller: a file transfer runs no session.
+enum Answer {
+    Sftp(crate::apps::ssh::sftp::SftpSession),
+    Session(crate::types::keys::SessionKey),
+}
+
 impl Router for ServiceRouter {
     fn route(&self, info: Info, adapter: Arc<dyn Adapter>) {
         let Some(user) = caller(&info) else {
@@ -75,15 +81,6 @@ impl Router for ServiceRouter {
             adapter.disconnect();
             return;
         };
-        if info.protocol == Protocol::Sftp {
-            let sftp = crate::apps::ssh::sftp::SftpSession::new(
-                self.messages.clone(),
-                self.node_id.to_string(),
-                user.to_string(),
-            );
-            tokio::spawn(serve_sftp(sftp, adapter));
-            return;
-        }
         if matches!(info.protocol, Protocol::Netrom | Protocol::Inp3 | Protocol::Rose) {
             let heard = crate::types::mheard::Heard {
                 id: user.clone(),
@@ -108,7 +105,15 @@ impl Router for ServiceRouter {
             port: info.port,
             ..SessionRecord::new(user.clone(), my_id, Origin::Engine(info.protocol))
         };
-        let session_key = self.sessions.inner().write().unwrap().insert(record);
+        let answer = if info.protocol == Protocol::Sftp {
+            Answer::Sftp(crate::apps::ssh::sftp::SftpSession::new(
+                self.messages.clone(),
+                self.node_id.to_string(),
+                user.to_string(),
+            ))
+        } else {
+            Answer::Session(self.sessions.inner().write().unwrap().insert(record))
+        };
 
         let initial = mode_for(
             self.destinations.service_for(&info.local),
@@ -123,20 +128,37 @@ impl Router for ServiceRouter {
         let auth = self.auth.clone();
         tokio::spawn(async move {
             let terminal = matches!(info.protocol, Protocol::Telnet | Protocol::Ssh);
-            let sysop = terminal && auth.is_sysop(&user.to_string()).await;
-            let _ = radio::handle_radio_session(
-                maker,
-                app_modes,
-                sessions,
-                session_key,
-                user,
-                adapter,
-                node_id,
-                info.protocol,
-                initial,
-                sysop,
-            )
-            .await;
+            if auth.is_disabled(&user.to_string()).await {
+                log::info!("{user} called {}: refused, the station is barred", info.local);
+                if let Answer::Session(key) = &answer {
+                    sessions.inner().write().unwrap().remove(*key);
+                    let ending: &[u8] = if terminal { b".\r\n" } else { b".\r" };
+                    let mut line = format!("{user} is not allowed here").into_bytes();
+                    line.extend_from_slice(ending);
+                    let _ = adapter.send(bytes::Bytes::from(line)).await;
+                }
+                adapter.disconnect();
+                return;
+            }
+            match answer {
+                Answer::Sftp(sftp) => serve_sftp(sftp, adapter).await,
+                Answer::Session(session_key) => {
+                    let sysop = terminal && auth.is_sysop(&user.to_string()).await;
+                    let _ = radio::handle_radio_session(
+                        maker,
+                        app_modes,
+                        sessions,
+                        session_key,
+                        user,
+                        adapter,
+                        node_id,
+                        info.protocol,
+                        initial,
+                        sysop,
+                    )
+                    .await;
+                }
+            }
         });
     }
 }
@@ -456,7 +478,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "Spec: usrv-dy2.10.2"]
     async fn a_disabled_station_is_refused_over_the_air() {
         let (ts, _cancel) = spawn_station();
         ts.auth.set_flags("VK2DOT", crate::identity::Flags::DISABLED).await.unwrap();
@@ -473,7 +494,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "Spec: usrv-dy2.10.2"]
     async fn a_station_disabled_for_something_else_is_still_refused() {
         let (ts, _cancel) = spawn_station();
         ts.auth
@@ -490,7 +510,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "Spec: usrv-dy2.10.2"]
     async fn a_station_that_is_not_disabled_is_let_in() {
         let (ts, _cancel) = spawn_station();
         ts.auth.set_flags("VK2DOT", crate::identity::Flags::HAS_PASSWORD).await.unwrap();
@@ -593,7 +612,6 @@ mod terminal_tests {
     }
 
     #[tokio::test]
-    #[ignore = "Spec: usrv-dy2.10.2"]
     async fn a_disabled_station_is_refused_on_a_terminal() {
         let (ts, _cancel) = spawn_station();
         ts.auth.set_flags("K1ABC", crate::identity::Flags::DISABLED).await.unwrap();
