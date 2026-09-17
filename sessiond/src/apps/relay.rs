@@ -70,10 +70,17 @@ pub fn parse_pat_password(password: &str) -> Option<(String, String)> {
     None
 }
 
+#[derive(Clone)]
+pub enum Login {
+    Open,
+    Checked(crate::apps::auth::AuthService),
+}
+
 /// Start the relay server on `addr` as a background tokio task.
 pub async fn start_relay_server(
     addr: std::net::SocketAddr,
     fallback_to_relay: bool,
+    login: Login,
     forward: Option<ForwardHandle>,
     cancel: CancellationToken,
 ) -> Result<JoinHandle<()>, io::Error> {
@@ -88,10 +95,12 @@ pub async fn start_relay_server(
 
     Ok(util::tcp_accept_loop(listener, "RELAY", cancel, move |stream, addr, permit| {
         let forward = forward.clone();
+        let login = login.clone();
         let fallback_msg = fallback_msg.clone();
         async move {
             if let Err(e) =
-                handle_connection(stream, addr, forward.as_ref(), fallback_msg.as_deref()).await
+                handle_connection(stream, addr, &login, forward.as_ref(), fallback_msg.as_deref())
+                    .await
             {
                 log::debug!("Relay {addr}: {e}");
             }
@@ -136,6 +145,7 @@ impl FbbIo for FramedFbbIo<'_> {
 async fn handle_connection(
     stream: TcpStream,
     addr: SocketAddr,
+    _login: &Login,
     forward: Option<&ForwardHandle>,
     fallback_msg: Option<&str>,
 ) -> io::Result<()> {
@@ -251,13 +261,50 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let cancel = CancellationToken::new();
-        let server = start_relay_server(free, false, None, cancel.clone()).await.unwrap();
+        let server =
+            start_relay_server(free, false, Login::Open, None, cancel.clone()).await.unwrap();
 
         let mut client = TcpStream::connect(free).await.unwrap();
         client.write_all(b"N7LEM\r\n").await.unwrap();
         let mut buf = [0u8; 64];
         let n = client.read(&mut buf).await.unwrap();
         assert_eq!(&buf[..n], b"Password :\r\n");
+
+        cancel.cancel();
+        let _ = server.await;
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-fgt"]
+    async fn a_relay_that_checks_passwords_refuses_a_wrong_one_and_admits_the_right_one() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (ts, _stations) = crate::apps::test_helpers::spawn_station();
+        ts.identity.set_password("K1ABC", "hunter2").await.unwrap();
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let cancel = CancellationToken::new();
+        let login = Login::Checked(ts.auth.clone());
+        let server = start_relay_server(free, false, login, None, cancel.clone()).await.unwrap();
+
+        let answer = |password: &'static str| async move {
+            let mut client = TcpStream::connect(free).await.unwrap();
+            client.write_all(format!("K1ABC\r\n{password}\r\n").as_bytes()).await.unwrap();
+            let mut heard = Vec::new();
+            let mut buf = [0u8; 256];
+            while !String::from_utf8_lossy(&heard).contains(">\r\n") {
+                match tokio::time::timeout(std::time::Duration::from_secs(5), client.read(&mut buf))
+                    .await
+                    .expect("an answer")
+                {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => heard.extend_from_slice(&buf[..n]),
+                }
+            }
+            String::from_utf8_lossy(&heard).into_owned()
+        };
+
+        assert_eq!(answer("wrong").await, "Password :\r\nInvalid password\r\n");
+        assert_eq!(answer("nope$2$W1AW").await, "Password :\r\nInvalid password\r\n");
+        assert_eq!(answer("hunter2").await, "Password :\r\n[ubpq-0.1.0-FHB$]\r\n>\r\n");
 
         cancel.cancel();
         let _ = server.await;

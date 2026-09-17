@@ -462,6 +462,11 @@ async fn main() -> anyhow::Result<()> {
                 usrv::apps::relay::start_relay_server(
                     addr,
                     relay_cfg.fallback_to_relay,
+                    if relay_cfg.authenticate {
+                        usrv::apps::relay::Login::Checked(auth.clone())
+                    } else {
+                        usrv::apps::relay::Login::Open
+                    },
                     Some(forward_handle.clone()),
                     cancel.clone()
                 )
