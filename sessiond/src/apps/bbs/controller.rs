@@ -357,17 +357,16 @@ impl Bbs {
         body: &str,
     ) -> Result<SendResult, SendError> {
         let type_char = filters::msg_type_to_char(msg_type);
-        let filter_result = filters::check_all_filters(
-            &self.config.filter_config,
-            type_char,
-            &self.call,
+        let filter_result = self.config.filter_config.what_to_do(&filters::Message {
+            kind: type_char,
+            from: &self.call,
             to,
             at,
-            "",
+            bid: "",
             subject,
             body,
-            body.len(),
-        );
+            length: body.len(),
+        });
 
         let now = Timestamp::now();
         let held = match filter_result {

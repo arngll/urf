@@ -1,6 +1,6 @@
 binds "BbsCommands"
 command "b*ye" category="BBS" help="Disconnect" exits=#true
-command "quit" category="BBS" help="Disconnect" bind="bye" exits=#true
+command "qui*t" category="BBS" help="Disconnect" bind="bye" exits=#true
 command "node" category="BBS" help="Return to the node"
 command "s*end" category="Mail" bind="send" {
     help "Send a message: personal to a station, a bulletin to a category, or traffic"

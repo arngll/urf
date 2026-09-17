@@ -1,62 +1,154 @@
 // SPDX-License-Identifier: MIT
-// Portions ported from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
-//! Message rejection/hold/badwords filtering engine.
+//! What a message must pass before it is kept: the operator's filters.
 //!
-//! Supports REJ FROM/TO/AT/BID, HOLD FROM/TO/AT/BID, BADWORDS, FBB filter
-//! rules, and WP bulletin filtering.
+//! Design: [mail-filters](/docs/design/mail-filters.md)
 
-/// Configuration for message filtering.
 #[derive(Debug, Clone, Default)]
 pub struct FilterConfig {
-    /// Reject messages FROM these callsign patterns.
     pub rej_from: Vec<String>,
-    /// Reject messages TO these callsign patterns.
     pub rej_to: Vec<String>,
-    /// Reject messages AT these BBS patterns.
     pub rej_at: Vec<String>,
-    /// Reject messages with these BID patterns.
     pub rej_bid: Vec<String>,
-    /// Hold messages FROM these callsign patterns.
     pub hold_from: Vec<String>,
-    /// Hold messages TO these callsign patterns.
     pub hold_to: Vec<String>,
-    /// Hold messages AT these BBS patterns.
     pub hold_at: Vec<String>,
-    /// Hold messages with these BID patterns.
     pub hold_bid: Vec<String>,
-    /// Bad words — if found in subject or body, message is held.
     pub bad_words: Vec<String>,
-    /// Filter (reject) WP bulletin messages.
     pub filter_wp_bulls: bool,
-    /// Don't validate FROM callsign format.
     pub dont_check_from_call: bool,
-    /// FBB-style filter rules (R=reject, A=accept, H=hold).
     pub fbb_filters: Vec<FbbFilter>,
-    /// Refuse all bulletin messages (type 'B').
     pub refuse_bulls: bool,
 }
 
-/// An FBB-style filter rule.
-///
-/// Action: 'R' = reject, 'A' = accept (override reject), 'H' = hold.
-/// Fields are glob patterns; empty means "match any".
 #[derive(Debug, Clone)]
 pub struct FbbFilter {
-    /// Action character: 'R', 'A', or 'H'.
     pub action: char,
-    /// Message type filter: 'P', 'B', 'T', or '*' for any.
     pub msg_type: char,
-    /// FROM callsign pattern (glob).
     pub from: String,
-    /// AT/routing BBS pattern (glob).
     pub at: String,
-    /// TO callsign pattern (glob).
     pub to: String,
-    /// BID pattern (glob).
     pub bid: String,
-    /// Maximum message length (0 = no limit).
     pub max_len: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterResult {
+    Accept,
+    Reject,
+    Hold,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Message<'a> {
+    pub kind: char,
+    pub from: &'a str,
+    pub to: &'a str,
+    pub at: &'a str,
+    pub bid: &'a str,
+    pub subject: &'a str,
+    pub body: &'a str,
+    pub length: usize,
+}
+
+impl FbbFilter {
+    fn says(&self) -> FilterResult {
+        match self.action.to_ascii_uppercase() {
+            'R' => FilterResult::Reject,
+            'H' => FilterResult::Hold,
+            _ => FilterResult::Accept,
+        }
+    }
+
+    fn matches(&self, message: &Message<'_>) -> bool {
+        let named = |pattern: &str, text: &str| pattern.is_empty() || wildcard_match(pattern, text);
+        (self.msg_type == '*' || self.msg_type.eq_ignore_ascii_case(&message.kind))
+            && named(&self.from, message.from)
+            && named(&self.to, message.to)
+            && named(&self.at, message.at)
+            && named(&self.bid, message.bid)
+            && (self.max_len == 0 || message.length >= self.max_len)
+    }
+}
+
+pub fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let pattern: Vec<char> = pattern.to_ascii_uppercase().chars().collect();
+    let text: Vec<char> = text.to_ascii_uppercase().chars().collect();
+    matches_from(&pattern, &text)
+}
+
+fn matches_from(pattern: &[char], text: &[char]) -> bool {
+    match pattern.split_first() {
+        None => text.is_empty(),
+        Some(('*', rest)) => (0..=text.len()).any(|at| matches_from(rest, &text[at..])),
+        Some(('?', rest)) => !text.is_empty() && matches_from(rest, &text[1..]),
+        Some((one, rest)) => match text.split_first() {
+            Some((first, more)) if first == one => matches_from(rest, more),
+            _ => false,
+        },
+    }
+}
+
+fn any(patterns: &[String], text: &str) -> bool {
+    patterns.iter().any(|pattern| wildcard_match(pattern, text))
+}
+
+impl FilterConfig {
+    fn rejects(&self, message: &Message<'_>) -> bool {
+        any(&self.rej_from, message.from)
+            || any(&self.rej_to, message.to)
+            || any(&self.rej_at, message.at)
+            || (!message.bid.is_empty() && any(&self.rej_bid, message.bid))
+    }
+
+    fn holds(&self, message: &Message<'_>) -> bool {
+        any(&self.hold_from, message.from)
+            || any(&self.hold_to, message.to)
+            || any(&self.hold_at, message.at)
+            || (!message.bid.is_empty() && any(&self.hold_bid, message.bid))
+    }
+
+    fn says_a_bad_word(&self, message: &Message<'_>) -> bool {
+        let said = format!("{} {}", message.subject, message.body).to_ascii_uppercase();
+        self.bad_words.iter().any(|word| said.contains(&word.to_ascii_uppercase()))
+    }
+
+    fn refuses(&self, message: &Message<'_>) -> bool {
+        (self.refuse_bulls && message.kind.eq_ignore_ascii_case(&'B'))
+            || (self.filter_wp_bulls && message.to.eq_ignore_ascii_case("WP"))
+    }
+
+    fn by_rule(&self, message: &Message<'_>) -> Option<FilterResult> {
+        match self.fbb_filters.iter().find(|rule| rule.matches(message))?.says() {
+            FilterResult::Accept => None,
+            said => Some(said),
+        }
+    }
+
+    pub fn what_to_do(&self, message: &Message<'_>) -> FilterResult {
+        if self.refuses(message) {
+            return FilterResult::Reject;
+        }
+        if let Some(said) = self.by_rule(message) {
+            return said;
+        }
+        if self.rejects(message) {
+            return FilterResult::Reject;
+        }
+        if self.says_a_bad_word(message) || self.holds(message) {
+            return FilterResult::Hold;
+        }
+        FilterResult::Accept
+    }
+}
+
+pub fn msg_type_to_char(mt: crate::types::message::Type) -> char {
+    use crate::types::message;
+    match mt {
+        message::Type::Personal => 'P',
+        message::Type::Bulletin => 'B',
+        message::Type::Traffic => 'T',
+    }
 }
 
 impl FilterConfig {
@@ -93,566 +185,179 @@ impl FilterConfig {
     }
 }
 
-/// Result of checking filters against a message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FilterResult {
-    /// Message passes all filters — accept normally.
-    Accept,
-    /// Message should be rejected (killed).
-    Reject,
-    /// Message should be held for sysop review.
-    Hold,
-}
-
-/// Simple glob-style wildcard matching (C BPQ32 uses `*` and `?`).
-///
-/// `*` matches zero or more characters, `?` matches exactly one character.
-/// Matching is case-insensitive.
-pub fn wildcard_match(pattern: &str, text: &str) -> bool {
-    let pat: Vec<char> = pattern.to_ascii_uppercase().chars().collect();
-    let txt: Vec<char> = text.to_ascii_uppercase().chars().collect();
-    wildcard_match_inner(&pat, &txt)
-}
-
-fn wildcard_match_inner(pat: &[char], txt: &[char]) -> bool {
-    let mut pi = 0;
-    let mut ti = 0;
-    let mut star_pi = usize::MAX;
-    let mut star_ti = 0;
-
-    while ti < txt.len() {
-        if pi < pat.len() && (pat[pi] == '?' || pat[pi] == txt[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < pat.len() && pat[pi] == '*' {
-            star_pi = pi;
-            star_ti = ti;
-            pi += 1;
-        } else if star_pi != usize::MAX {
-            pi = star_pi + 1;
-            star_ti += 1;
-            ti = star_ti;
-        } else {
-            return false;
-        }
-    }
-
-    while pi < pat.len() && pat[pi] == '*' {
-        pi += 1;
-    }
-
-    pi == pat.len()
-}
-
-/// Check if any pattern in the list matches the text.
-fn any_pattern_matches(patterns: &[String], text: &str) -> bool {
-    patterns.iter().any(|p| wildcard_match(p, text))
-}
-
-/// Check rejection filters. Returns true if the message should be rejected.
-pub fn check_rej_filters(config: &FilterConfig, from: &str, to: &str, at: &str, bid: &str) -> bool {
-    if any_pattern_matches(&config.rej_from, from) {
-        return true;
-    }
-    if any_pattern_matches(&config.rej_to, to) {
-        return true;
-    }
-    if any_pattern_matches(&config.rej_at, at) {
-        return true;
-    }
-    if any_pattern_matches(&config.rej_bid, bid) {
-        return true;
-    }
-    false
-}
-
-/// Check hold filters. Returns true if the message should be held.
-pub fn check_hold_filters(
-    config: &FilterConfig,
-    from: &str,
-    to: &str,
-    at: &str,
-    bid: &str,
-) -> bool {
-    if any_pattern_matches(&config.hold_from, from) {
-        return true;
-    }
-    if any_pattern_matches(&config.hold_to, to) {
-        return true;
-    }
-    if any_pattern_matches(&config.hold_at, at) {
-        return true;
-    }
-    if any_pattern_matches(&config.hold_bid, bid) {
-        return true;
-    }
-    false
-}
-
-/// Check bad words in text. Returns true if any bad word is found.
-/// Matching is case-insensitive substring search.
-pub fn check_bad_words(config: &FilterConfig, text: &str) -> bool {
-    if config.bad_words.is_empty() {
-        return false;
-    }
-    let upper = text.to_ascii_uppercase();
-    config.bad_words.iter().any(|w| upper.contains(&w.to_ascii_uppercase()))
-}
-
-/// Check FBB-style filters against a message.
-///
-/// Filters are evaluated in order. First matching filter wins.
-/// If no filter matches, the message is accepted.
-pub fn check_fbb_filters(
-    filters: &[FbbFilter],
-    msg_type_char: char,
-    from: &str,
-    to: &str,
-    at: &str,
-    bid: &str,
-    msg_len: usize,
-) -> FilterResult {
-    for f in filters {
-        // Check message type
-        if f.msg_type != '*' && !f.msg_type.eq_ignore_ascii_case(&msg_type_char) {
-            continue;
-        }
-        // Check patterns (empty = match any)
-        if !f.from.is_empty() && !wildcard_match(&f.from, from) {
-            continue;
-        }
-        if !f.to.is_empty() && !wildcard_match(&f.to, to) {
-            continue;
-        }
-        if !f.at.is_empty() && !wildcard_match(&f.at, at) {
-            continue;
-        }
-        if !f.bid.is_empty() && !wildcard_match(&f.bid, bid) {
-            continue;
-        }
-        // Check max length
-        if f.max_len > 0 && msg_len > f.max_len {
-            continue;
-        }
-        // Match found — apply action
-        return match f.action.to_ascii_uppercase() {
-            'R' => FilterResult::Reject,
-            'H' => FilterResult::Hold,
-            'A' => FilterResult::Accept,
-            _ => FilterResult::Accept,
-        };
-    }
-    FilterResult::Accept
-}
-
-/// Check if a message addressed TO "WP" is a WP bulletin that should be filtered.
-pub fn check_wp_bulletin_filter(config: &FilterConfig, to: &str) -> bool {
-    config.filter_wp_bulls && to.eq_ignore_ascii_case("WP")
-}
-
-/// Run all filters against a message. Returns the overall filter result.
-///
-/// Priority: Reject > Hold > Accept.
-/// FBB filters are checked first (first match wins), then simple filters.
-#[allow(clippy::too_many_arguments)]
-pub fn check_all_filters(
-    config: &FilterConfig,
-    msg_type_char: char,
-    from: &str,
-    to: &str,
-    at: &str,
-    bid: &str,
-    subject: &str,
-    body: &str,
-    msg_len: usize,
-) -> FilterResult {
-    // Refuse all bulletins if configured
-    if config.refuse_bulls && msg_type_char.eq_ignore_ascii_case(&'B') {
-        return FilterResult::Reject;
-    }
-
-    // WP bulletin filter
-    if check_wp_bulletin_filter(config, to) {
-        return FilterResult::Reject;
-    }
-
-    // FBB filters (first match wins)
-    if !config.fbb_filters.is_empty() {
-        let fbb_result =
-            check_fbb_filters(&config.fbb_filters, msg_type_char, from, to, at, bid, msg_len);
-        if fbb_result != FilterResult::Accept {
-            return fbb_result;
-        }
-    }
-
-    // Simple rejection filters
-    if check_rej_filters(config, from, to, at, bid) {
-        return FilterResult::Reject;
-    }
-
-    // Bad words check (results in Hold)
-    let combined_text = format!("{subject} {body}");
-    if check_bad_words(config, &combined_text) {
-        return FilterResult::Hold;
-    }
-
-    // Simple hold filters
-    if check_hold_filters(config, from, to, at, bid) {
-        return FilterResult::Hold;
-    }
-
-    FilterResult::Accept
-}
-
-/// Convert message type to the single-character code used by FBB filters.
-pub fn msg_type_to_char(mt: crate::types::message::Type) -> char {
-    use crate::types::message;
-    match mt {
-        message::Type::Personal => 'P',
-        message::Type::Bulletin => 'B',
-        message::Type::Traffic => 'T',
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn message() -> Message<'static> {
+        Message {
+            kind: 'P',
+            from: "N7LEM",
+            to: "W1AW",
+            at: "W1AW.CT.USA.NA",
+            bid: "1234_N7LEM",
+            subject: "Hello",
+            body: "Nothing to see",
+            length: 14,
+        }
+    }
+
+    fn rule(action: char, kind: char) -> FbbFilter {
+        FbbFilter {
+            action,
+            msg_type: kind,
+            from: String::new(),
+            at: String::new(),
+            to: String::new(),
+            bid: String::new(),
+            max_len: 0,
+        }
+    }
+
     #[test]
-    fn wildcard_exact_match() {
-        assert!(wildcard_match("HELLO", "HELLO"));
-        assert!(wildcard_match("hello", "HELLO"));
+    fn a_pattern_matches_by_star_by_question_and_by_neither() {
+        assert!(wildcard_match("HELLO", "hello"));
         assert!(!wildcard_match("HELLO", "WORLD"));
-    }
-
-    #[test]
-    fn wildcard_star() {
+        assert!(wildcard_match("N7*", "N7LEM"));
+        assert!(wildcard_match("*LEM", "N7LEM"));
         assert!(wildcard_match("*", "anything"));
-        assert!(wildcard_match("HEL*", "HELLO"));
-        assert!(wildcard_match("*LLO", "HELLO"));
-        assert!(wildcard_match("H*O", "HELLO"));
-        assert!(wildcard_match("*", ""));
-        assert!(wildcard_match("**", "X"));
-    }
-
-    #[test]
-    fn wildcard_question() {
-        assert!(wildcard_match("H?LLO", "HELLO"));
-        assert!(wildcard_match("?????", "HELLO"));
-        assert!(!wildcard_match("???", "HELLO"));
-        assert!(!wildcard_match("??????", "HELLO"));
-    }
-
-    #[test]
-    fn wildcard_combined() {
-        assert!(wildcard_match("H?L*", "HELLO"));
-        assert!(wildcard_match("*?O", "HELLO"));
-        assert!(wildcard_match("H*L?O", "HELLO"));
-    }
-
-    #[test]
-    fn wildcard_empty() {
+        assert!(wildcard_match("N?LEM", "N7LEM"));
+        assert!(!wildcard_match("N?LEM", "N77LEM"));
+        assert!(wildcard_match("*@*.USA.*", "N7LEM@W1AW.USA.NA"));
         assert!(wildcard_match("", ""));
-        assert!(!wildcard_match("", "X"));
-        assert!(wildcard_match("*", ""));
+        assert!(!wildcard_match("", "N7LEM"));
     }
 
     #[test]
-    fn rej_filter_from() {
-        let config = FilterConfig { rej_from: vec!["SPAM*".into()], ..Default::default() };
-        assert!(check_rej_filters(&config, "SPAMMER", "DEST", "BBS", "BID1"));
-        assert!(!check_rej_filters(&config, "N7LEM", "DEST", "BBS", "BID1"));
+    fn a_message_a_reject_pattern_names_is_refused() {
+        for (field, pattern) in
+            [("from", "N7*"), ("to", "W1AW"), ("at", "*.USA.*"), ("bid", "1234*")]
+        {
+            let mut config = FilterConfig::default();
+            match field {
+                "from" => config.rej_from = vec![pattern.into()],
+                "to" => config.rej_to = vec![pattern.into()],
+                "at" => config.rej_at = vec![pattern.into()],
+                _ => config.rej_bid = vec![pattern.into()],
+            }
+            assert_eq!(config.what_to_do(&message()), FilterResult::Reject, "{field}");
+        }
+        assert_eq!(FilterConfig::default().what_to_do(&message()), FilterResult::Accept);
     }
 
     #[test]
-    fn rej_filter_to() {
-        let config = FilterConfig { rej_to: vec!["JUNK".into()], ..Default::default() };
-        assert!(check_rej_filters(&config, "N7LEM", "JUNK", "BBS", "BID1"));
-        assert!(!check_rej_filters(&config, "N7LEM", "OK", "BBS", "BID1"));
+    fn a_message_a_hold_pattern_names_waits_for_the_sysop() {
+        let config = FilterConfig { hold_from: vec!["N7LEM".into()], ..FilterConfig::default() };
+        assert_eq!(config.what_to_do(&message()), FilterResult::Hold);
     }
 
     #[test]
-    fn rej_filter_at() {
-        let config = FilterConfig { rej_at: vec!["BAD*".into()], ..Default::default() };
-        assert!(check_rej_filters(&config, "N7LEM", "OK", "BADBBS", "BID1"));
+    fn a_bad_word_in_the_subject_or_the_body_holds_the_message() {
+        let config = FilterConfig { bad_words: vec!["SPAM".into()], ..FilterConfig::default() };
+        let subject = Message { subject: "Cheap spam here", ..message() };
+        assert_eq!(config.what_to_do(&subject), FilterResult::Hold);
+        let body = Message { body: "buy SPAM now", ..message() };
+        assert_eq!(config.what_to_do(&body), FilterResult::Hold);
+        assert_eq!(config.what_to_do(&message()), FilterResult::Accept);
+        let none = FilterConfig::default();
+        assert_eq!(none.what_to_do(&subject), FilterResult::Accept);
     }
 
     #[test]
-    fn rej_filter_bid() {
-        let config = FilterConfig { rej_bid: vec!["DUP*".into()], ..Default::default() };
-        assert!(check_rej_filters(&config, "N7LEM", "OK", "BBS", "DUP123"));
-    }
+    fn the_first_rule_that_matches_decides_and_accepting_stops_the_rest() {
+        let reject_all =
+            FilterConfig { fbb_filters: vec![rule('R', '*')], ..FilterConfig::default() };
+        assert_eq!(reject_all.what_to_do(&message()), FilterResult::Reject);
 
-    #[test]
-    fn hold_filter_from() {
-        let config = FilterConfig { hold_from: vec!["SUSPECT*".into()], ..Default::default() };
-        assert!(check_hold_filters(&config, "SUSPECT1", "DEST", "BBS", "BID1"));
-        assert!(!check_hold_filters(&config, "GOOD", "DEST", "BBS", "BID1"));
-    }
+        let hold_bulletins =
+            FilterConfig { fbb_filters: vec![rule('H', 'B')], ..FilterConfig::default() };
+        assert_eq!(hold_bulletins.what_to_do(&message()), FilterResult::Accept);
+        let bulletin = Message { kind: 'B', ..message() };
+        assert_eq!(hold_bulletins.what_to_do(&bulletin), FilterResult::Hold);
 
-    #[test]
-    fn bad_words_found() {
-        let config =
-            FilterConfig { bad_words: vec!["SPAM".into(), "SCAM".into()], ..Default::default() };
-        assert!(check_bad_words(&config, "this is a spam message"));
-        assert!(check_bad_words(&config, "SCAM ALERT"));
-        assert!(!check_bad_words(&config, "normal text here"));
-    }
-
-    #[test]
-    fn bad_words_case_insensitive() {
-        let config = FilterConfig { bad_words: vec!["BadWord".into()], ..Default::default() };
-        assert!(check_bad_words(&config, "contains BADWORD in it"));
-        assert!(check_bad_words(&config, "badword"));
-    }
-
-    #[test]
-    fn bad_words_empty_list() {
-        let config = FilterConfig::default();
-        assert!(!check_bad_words(&config, "any text"));
-    }
-
-    #[test]
-    fn fbb_filter_reject() {
-        let filters = vec![FbbFilter {
-            action: 'R',
-            msg_type: 'B',
-            from: "SPAM*".into(),
-            to: String::new(),
-            at: String::new(),
-            bid: String::new(),
-            max_len: 0,
-        }];
-        assert_eq!(
-            check_fbb_filters(&filters, 'B', "SPAMMER", "WX", "WW", "BID1", 100),
-            FilterResult::Reject
-        );
-    }
-
-    #[test]
-    fn fbb_filter_accept_override() {
-        let filters = vec![
-            FbbFilter {
-                action: 'A',
-                msg_type: 'B',
-                from: "GOOD".into(),
-                to: String::new(),
-                at: String::new(),
-                bid: String::new(),
-                max_len: 0,
-            },
-            FbbFilter {
-                action: 'R',
-                msg_type: '*',
-                from: String::new(),
-                to: String::new(),
-                at: String::new(),
-                bid: String::new(),
-                max_len: 0,
-            },
-        ];
-        // GOOD matches first filter → Accept
-        assert_eq!(
-            check_fbb_filters(&filters, 'B', "GOOD", "WX", "WW", "BID1", 100),
-            FilterResult::Accept
-        );
-        // Others hit second filter → Reject
-        assert_eq!(
-            check_fbb_filters(&filters, 'B', "OTHER", "WX", "WW", "BID1", 100),
-            FilterResult::Reject
-        );
-    }
-
-    #[test]
-    fn fbb_filter_hold() {
-        let filters = vec![FbbFilter {
-            action: 'H',
-            msg_type: 'P',
-            from: String::new(),
-            to: "SUSPECT".into(),
-            at: String::new(),
-            bid: String::new(),
-            max_len: 0,
-        }];
-        assert_eq!(
-            check_fbb_filters(&filters, 'P', "N7LEM", "SUSPECT", "", "", 100),
-            FilterResult::Hold
-        );
-        // Different type — no match
-        assert_eq!(
-            check_fbb_filters(&filters, 'B', "N7LEM", "SUSPECT", "", "", 100),
-            FilterResult::Accept
-        );
-    }
-
-    #[test]
-    fn fbb_filter_max_len() {
-        let filters = vec![FbbFilter {
-            action: 'R',
-            msg_type: '*',
-            from: String::new(),
-            to: String::new(),
-            at: String::new(),
-            bid: String::new(),
-            max_len: 500,
-        }];
-        // Under max_len → matches → reject
-        assert_eq!(check_fbb_filters(&filters, 'B', "X", "Y", "Z", "", 400), FilterResult::Reject);
-        // Over max_len → doesn't match → accept
-        assert_eq!(check_fbb_filters(&filters, 'B', "X", "Y", "Z", "", 600), FilterResult::Accept);
-    }
-
-    #[test]
-    fn fbb_filter_no_match() {
-        let filters = vec![FbbFilter {
-            action: 'R',
-            msg_type: 'T',
-            from: "NOBODY".into(),
-            to: String::new(),
-            at: String::new(),
-            bid: String::new(),
-            max_len: 0,
-        }];
-        assert_eq!(
-            check_fbb_filters(&filters, 'B', "N7LEM", "WX", "", "", 100),
-            FilterResult::Accept
-        );
-    }
-
-    #[test]
-    fn wp_bulletin_filter() {
-        let config = FilterConfig { filter_wp_bulls: true, ..Default::default() };
-        assert!(check_wp_bulletin_filter(&config, "WP"));
-        assert!(check_wp_bulletin_filter(&config, "wp"));
-        assert!(!check_wp_bulletin_filter(&config, "WX"));
-
-        let config2 = FilterConfig::default();
-        assert!(!check_wp_bulletin_filter(&config2, "WP"));
-    }
-
-    #[test]
-    fn check_all_reject_wins() {
-        let config = FilterConfig { rej_from: vec!["BAD*".into()], ..Default::default() };
-        assert_eq!(
-            check_all_filters(&config, 'P', "BADGUY", "DEST", "BBS", "BID1", "subj", "body", 100),
-            FilterResult::Reject
-        );
-    }
-
-    #[test]
-    fn check_all_hold_from_bad_words() {
-        let config = FilterConfig { bad_words: vec!["PROHIBITED".into()], ..Default::default() };
-        assert_eq!(
-            check_all_filters(
-                &config,
-                'P',
-                "N7LEM",
-                "DEST",
-                "BBS",
-                "BID1",
-                "PROHIBITED topic",
-                "body",
-                100
-            ),
-            FilterResult::Hold
-        );
-    }
-
-    #[test]
-    fn check_all_hold_from_hold_filter() {
-        let config = FilterConfig { hold_to: vec!["REVIEW*".into()], ..Default::default() };
-        assert_eq!(
-            check_all_filters(&config, 'B', "N7LEM", "REVIEW1", "WW", "BID1", "subj", "body", 100),
-            FilterResult::Hold
-        );
-    }
-
-    #[test]
-    fn check_all_accept() {
-        let config = FilterConfig::default();
-        assert_eq!(
-            check_all_filters(&config, 'P', "N7LEM", "VK2DOT", "NOAM", "", "Hello", "World", 100),
-            FilterResult::Accept
-        );
-    }
-
-    #[test]
-    fn check_all_fbb_first() {
-        // FBB filter rejects, but simple filter would hold — FBB wins
-        let config = FilterConfig {
-            fbb_filters: vec![FbbFilter {
-                action: 'R',
-                msg_type: '*',
-                from: "N7LEM".into(),
-                to: String::new(),
-                at: String::new(),
-                bid: String::new(),
-                max_len: 0,
-            }],
-            hold_from: vec!["N7LEM".into()],
-            ..Default::default()
+        let accept_first = FilterConfig {
+            fbb_filters: vec![FbbFilter { from: "N7LEM".into(), ..rule('A', '*') }, rule('R', '*')],
+            rej_to: vec!["W1AW".into()],
+            ..FilterConfig::default()
         };
         assert_eq!(
-            check_all_filters(&config, 'P', "N7LEM", "DEST", "", "", "subj", "body", 100),
-            FilterResult::Reject
+            accept_first.what_to_do(&message()),
+            FilterResult::Reject,
+            "accepting stops the rules, not the patterns"
         );
     }
 
     #[test]
-    fn msg_type_to_char_conversion() {
+    fn a_rule_that_names_a_length_is_for_messages_at_least_that_long() {
+        let config = FilterConfig {
+            fbb_filters: vec![FbbFilter { max_len: 1000, ..rule('R', '*') }],
+            ..FilterConfig::default()
+        };
+        let small = Message { length: 999, ..message() };
+        let exact = Message { length: 1000, ..message() };
+        let large = Message { length: 5000, ..message() };
+        assert_eq!(config.what_to_do(&small), FilterResult::Accept);
+        assert_eq!(config.what_to_do(&exact), FilterResult::Reject);
+        assert_eq!(config.what_to_do(&large), FilterResult::Reject);
+    }
+
+    #[test]
+    fn a_rule_matches_only_where_every_field_it_names_matches() {
+        let config = FilterConfig {
+            fbb_filters: vec![FbbFilter {
+                from: "VK*".into(),
+                to: "W1AW".into(),
+                ..rule('R', 'P')
+            }],
+            ..FilterConfig::default()
+        };
+        assert_eq!(config.what_to_do(&message()), FilterResult::Accept, "the from does not match");
+        let theirs = Message { from: "VK2DOT", ..message() };
+        assert_eq!(config.what_to_do(&theirs), FilterResult::Reject);
+    }
+
+    #[test]
+    fn what_the_operator_refuses_outright_is_refused_before_any_rule() {
+        let bulletins = FilterConfig { refuse_bulls: true, ..FilterConfig::default() };
+        let bulletin = Message { kind: 'B', ..message() };
+        assert_eq!(bulletins.what_to_do(&bulletin), FilterResult::Reject);
+        assert_eq!(bulletins.what_to_do(&message()), FilterResult::Accept);
+        let traffic = Message { kind: 'T', ..message() };
+        assert_eq!(bulletins.what_to_do(&traffic), FilterResult::Accept);
+
+        let wp = FilterConfig { filter_wp_bulls: true, ..FilterConfig::default() };
+        let to_wp = Message { to: "WP", ..message() };
+        assert_eq!(wp.what_to_do(&to_wp), FilterResult::Reject);
+        assert_eq!(wp.what_to_do(&message()), FilterResult::Accept);
+
+        let both = FilterConfig {
+            refuse_bulls: true,
+            fbb_filters: vec![rule('A', '*')],
+            ..FilterConfig::default()
+        };
+        assert_eq!(
+            both.what_to_do(&bulletin),
+            FilterResult::Reject,
+            "no rule saves what the operator refuses"
+        );
+    }
+
+    #[test]
+    fn a_message_with_no_bid_is_not_held_by_a_bid_pattern() {
+        let config = FilterConfig {
+            rej_bid: vec!["*".into()],
+            hold_bid: vec!["*".into()],
+            ..FilterConfig::default()
+        };
+        let without = Message { bid: "", ..message() };
+        assert_eq!(config.what_to_do(&without), FilterResult::Accept);
+    }
+
+    #[test]
+    fn a_message_type_has_the_letter_the_rules_name_it_by() {
         use crate::types::message;
         assert_eq!(msg_type_to_char(message::Type::Personal), 'P');
         assert_eq!(msg_type_to_char(message::Type::Bulletin), 'B');
         assert_eq!(msg_type_to_char(message::Type::Traffic), 'T');
-    }
-
-    // --- M10: RefuseBulls tests ---
-
-    #[test]
-    fn refuse_bulls_rejects_bulletins() {
-        let config = FilterConfig { refuse_bulls: true, ..Default::default() };
-        assert_eq!(
-            check_all_filters(&config, 'B', "N7LEM", "WX", "WW", "BID1", "subj", "body", 100),
-            FilterResult::Reject
-        );
-    }
-
-    #[test]
-    fn refuse_bulls_allows_personal() {
-        let config = FilterConfig { refuse_bulls: true, ..Default::default() };
-        assert_eq!(
-            check_all_filters(&config, 'P', "N7LEM", "VK2DOT", "", "", "subj", "body", 100),
-            FilterResult::Accept
-        );
-    }
-
-    #[test]
-    fn refuse_bulls_allows_traffic() {
-        let config = FilterConfig { refuse_bulls: true, ..Default::default() };
-        assert_eq!(
-            check_all_filters(&config, 'T', "N7LEM", "NTSVA", "", "", "subj", "body", 100),
-            FilterResult::Accept
-        );
-    }
-
-    #[test]
-    fn refuse_bulls_disabled_allows_bulletins() {
-        let config = FilterConfig { refuse_bulls: false, ..Default::default() };
-        assert_eq!(
-            check_all_filters(&config, 'B', "N7LEM", "WX", "WW", "BID1", "subj", "body", 100),
-            FilterResult::Accept
-        );
-    }
-
-    #[test]
-    fn refuse_bulls_takes_priority_over_wp_filter() {
-        // Both refuse_bulls and filter_wp_bulls set — refuse_bulls fires first
-        let config =
-            FilterConfig { refuse_bulls: true, filter_wp_bulls: true, ..Default::default() };
-        // This is a WP bulletin — would match either filter
-        assert_eq!(
-            check_all_filters(&config, 'B', "N7LEM", "WP", "WW", "", "subj", "body", 100),
-            FilterResult::Reject
-        );
     }
 }

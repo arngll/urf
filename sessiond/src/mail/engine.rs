@@ -288,17 +288,16 @@ impl ForwardEngine {
         // Apply message filters to inbound forwarded messages
         let type_char = filters::msg_type_to_char(msg_type);
         let body_str_for_filter = String::from_utf8_lossy(body);
-        let filter_result = filters::check_all_filters(
-            &self.filter_config,
-            type_char,
+        let filter_result = self.filter_config.what_to_do(&filters::Message {
+            kind: type_char,
             from,
             to,
-            at_bbs,
+            at: at_bbs,
             bid,
             subject,
-            &body_str_for_filter,
-            body.len(),
-        );
+            body: &body_str_for_filter,
+            length: body.len(),
+        });
 
         if filter_result == FilterResult::Reject {
             log::info!("Forwarded message from {from} to {to} rejected by filter");
