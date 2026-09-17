@@ -288,7 +288,7 @@ impl ForwardTask {
             self.handle.clone(),
             remote.clone(),
             endpoint(&config.via, dst, &self.my_id),
-            SidFlags { didadit: true, ..SidFlags::offered_to(Some(config)) },
+            config.clone(),
             tx_queue,
             connect_script,
         ));

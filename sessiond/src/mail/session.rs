@@ -24,6 +24,7 @@ use crate::mail::fbb::sid::{self, SidFlags};
 use crate::mail::fbb::transfer;
 use crate::protocol::didadit::block::InfoFields;
 use crate::protocol::didadit::session::{Action as DidaditAction, DidaditSession};
+use crate::types::config::ForwardRemoteConfig;
 use crate::types::message;
 
 // ---------------------------------------------------------------------------
@@ -278,8 +279,11 @@ pub enum Transition {
 
 impl AwaitingSid {
     /// Create a new outgoing forward session.
-    pub fn new_outgoing(our_sid: SidFlags, tx_queue: Vec<TxEntry>) -> Self {
-        Self { our_sid, tx_queue }
+    pub fn new_outgoing(partner: &ForwardRemoteConfig, tx_queue: Vec<TxEntry>) -> Self {
+        Self {
+            our_sid: SidFlags { didadit: true, ..SidFlags::offered_to(Some(partner)) },
+            tx_queue,
+        }
     }
 
     /// Generate the initial SID send action.
@@ -921,20 +925,20 @@ mod tests {
         );
     }
 
-    fn offer() -> SidFlags {
-        sid::parse_sid("[ubpq-0.1.0-FHB12D$]").unwrap()
+    fn partner() -> ForwardRemoteConfig {
+        ForwardRemoteConfig { allow_b1: true, allow_b2: true, ..Default::default() }
     }
 
     #[test]
-    fn a_forward_session_announces_the_sid_it_is_given() {
-        let ours = sid::parse_sid("[ubpq-0.1.0-FHB1$]").unwrap();
-        let actions = AwaitingSid::new_outgoing(ours, vec![]).on_connected();
-        let sid = format!("[ubpq-{}-FHB1$]\r", env!("CARGO_PKG_VERSION"));
+    fn a_forward_session_offers_what_the_partners_block_allows_and_didadit() {
+        let partner = ForwardRemoteConfig { allow_b1: true, ..Default::default() };
+        let actions = AwaitingSid::new_outgoing(&partner, vec![]).on_connected();
+        let sid = format!("[ubpq-{}-FHB1D$]\r", env!("CARGO_PKG_VERSION"));
         assert_eq!(actions, vec![FwdAction::Send(sid.into_bytes())]);
     }
 
     fn after_fs(entries: Vec<TxEntry>, fs: &str) -> (Vec<FwdAction>, Transition) {
-        let session = AwaitingSid::new_outgoing(offer(), entries);
+        let session = AwaitingSid::new_outgoing(&partner(), entries);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
         step_line(expect_line(next), fs)
     }
@@ -947,7 +951,7 @@ mod tests {
 
     #[test]
     fn on_connected_sends_sid() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         let actions = session.on_connected();
         assert_eq!(actions.len(), 1);
         match &actions[0] {
@@ -962,7 +966,7 @@ mod tests {
 
     #[test]
     fn sid_exchange_empty_queue() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         session.on_connected();
 
         let phase = LinePhase::AwaitingSid(session);
@@ -980,7 +984,7 @@ mod tests {
     #[test]
     fn sid_exchange_with_proposals() {
         let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID123", b"Hello world");
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         session.on_connected();
 
         let phase = LinePhase::AwaitingSid(session);
@@ -1072,7 +1076,7 @@ mod tests {
 
     #[test]
     fn ff_with_nothing_to_send_is_answered_with_fq_and_the_partner_hangs_up() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
 
         let (actions, next) = step_line(expect_line(next), "FF");
@@ -1082,7 +1086,7 @@ mod tests {
 
     #[test]
     fn the_partners_fq_ends_the_session_and_we_hang_up() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
 
         let (actions, next) = step_line(expect_line(next), "FQ");
@@ -1092,7 +1096,7 @@ mod tests {
 
     #[test]
     fn the_last_reverse_body_hands_the_turn_back_with_ff() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
         let (_, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BID456 11");
         let next = accept_all(step_line(expect_line(next), "F>").1);
@@ -1127,7 +1131,7 @@ mod tests {
 
     #[test]
     fn ignore_prompt_lines_in_sid_state() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         session.on_connected();
 
         let phase = LinePhase::AwaitingSid(session);
@@ -1146,7 +1150,7 @@ mod tests {
     #[test]
     fn b2_negotiation_both_support() {
         let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello");
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         session.on_connected();
 
         let (actions, next) = step_line(LinePhase::AwaitingSid(session), "[WL2K-4.0-B2FH$]");
@@ -1169,7 +1173,7 @@ mod tests {
     #[test]
     fn b2_negotiation_remote_no_b2() {
         let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello");
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         session.on_connected();
 
         let (actions, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
@@ -1191,7 +1195,7 @@ mod tests {
 
     #[test]
     fn b2_sid_advertises_flag_2() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         let actions = session.on_connected();
         match &actions[0] {
             FwdAction::Send(data) => {
@@ -1205,7 +1209,7 @@ mod tests {
     #[test]
     fn b2_fc_proposal_has_compressed_size() {
         let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello World test message");
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         session.on_connected();
 
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[WL2K-4.0-B2FH$]");
@@ -1221,7 +1225,7 @@ mod tests {
     #[test]
     fn b2_fs_accept_sends_compressed_body() {
         let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID1", b"Hello B2 message");
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[WL2K-4.0-B2FH$]");
 
         let (actions, next) = step_line(expect_line(next), "FS +");
@@ -1235,7 +1239,7 @@ mod tests {
 
     #[test]
     fn b2_receive_fc_proposal() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         session.on_connected();
 
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[WL2K-4.0-B2FH$]");
@@ -1255,7 +1259,7 @@ mod tests {
 
     #[test]
     fn b2_receive_decompress_and_extract() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         session.on_connected();
 
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[WL2K-4.0-B2FH$]");
@@ -1305,7 +1309,7 @@ mod tests {
 
     #[test]
     fn a_received_body_is_the_proposals_message_with_the_title_as_its_subject() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         session.on_connected();
 
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
@@ -1345,7 +1349,7 @@ mod tests {
 
     /// The receive phase after one proposal for `bid`, accepted.
     fn receiving_one(bid: &str) -> BinaryPhase {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
         let line = format!("FB P VK2DOT NOAM N7LEM {bid} 4 0");
         let (_, next) = step_line(expect_line(next), &line);
@@ -1370,7 +1374,7 @@ mod tests {
     #[test]
     fn a_b1_partner_is_sent_the_body_compressed_behind_its_crc() {
         let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[BPQ-6.0.24.1-B1FHM$]");
         let (actions, _) = step_line(expect_line(next), "FS +");
         let compressed = lzhuf::compress(b"Hello world", lzhuf::Framing::B1);
@@ -1390,7 +1394,7 @@ mod tests {
     #[test]
     fn a_partner_whose_sid_offers_no_compression_is_refused() {
         let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         let (actions, next) = step_line(LinePhase::AwaitingSid(session), "[OLD-1.0-FH$]");
         assert_eq!(
             actions,
@@ -1402,7 +1406,7 @@ mod tests {
     #[test]
     fn a_b2_partner_is_offered_the_message_as_lzhuf_behind_a_crc() {
         let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello World test message");
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[WL2K-4.0-B2FH$]");
         let Transition::Line(LinePhase::AwaitingFs(offered)) = next else {
             panic!("expected AwaitingFs, got {next:?}")
@@ -1415,7 +1419,7 @@ mod tests {
 
     #[test]
     fn the_partners_proposals_are_decided_by_the_shell() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
         let (_, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BID1 3 0");
         let (_, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BID2 3 0");
@@ -1445,7 +1449,7 @@ mod tests {
 
     #[test]
     fn rejecting_every_proposal_hands_the_turn_back() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
         let (_, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BID1 3 0");
         let (_, next) = step_line(expect_line(next), "F>");
@@ -1461,7 +1465,7 @@ mod tests {
 
     #[test]
     fn the_partners_checksum_trailer_is_checked() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
         let (_, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BID456 4 0");
 
@@ -1473,7 +1477,7 @@ mod tests {
 
     #[test]
     fn a_wrong_proposal_checksum_ends_the_session() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
         let (_, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BID456 4 0");
 
@@ -1515,7 +1519,7 @@ mod tests {
 
     #[test]
     fn two_bodies_in_one_chunk_are_both_stored() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
         let (_, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BID1 3 0");
         let (_, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BID2 3 0");
@@ -1579,6 +1583,15 @@ mod tests {
         assert!(buf.is_empty());
     }
 
+    fn sized(sizes: &[usize]) -> Vec<TxEntry> {
+        (1..)
+            .zip(sizes)
+            .map(|(i, &n)| {
+                make_tx_entry(message::Id(i), "VK2DOT", &format!("B{i}"), &vec![b'x'; n])
+            })
+            .collect()
+    }
+
     fn entries(n: u32) -> Vec<TxEntry> {
         (1..=n)
             .map(|i| make_tx_entry(message::Id(i), "VK2DOT", &format!("B{i}"), b"body"))
@@ -1606,9 +1619,37 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "usrv-e5w.2"]
+    fn a_batch_ends_with_the_message_that_takes_it_past_the_block_size() {
+        let all = sized(&[6, 6, 6]);
+        let session = AwaitingSid::new_outgoing(
+            &ForwardRemoteConfig { max_fbb_block_size: 10, ..partner() },
+            sized(&[6, 6, 6]),
+        );
+
+        let (actions, _) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
+
+        assert_eq!(actions, vec![proposed(&all[..2])]);
+    }
+
+    #[test]
+    #[ignore = "usrv-e5w.2"]
+    fn a_message_larger_than_the_block_size_is_proposed_alone() {
+        let all = sized(&[20, 1]);
+        let session = AwaitingSid::new_outgoing(
+            &ForwardRemoteConfig { max_fbb_block_size: 10, ..partner() },
+            sized(&[20, 1]),
+        );
+
+        let (actions, _) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
+
+        assert_eq!(actions, vec![proposed(&all[..1])]);
+    }
+
+    #[test]
     fn five_messages_are_proposed_at_once_and_the_rest_after_the_partners_ff() {
         let all = entries(7);
-        let session = AwaitingSid::new_outgoing(offer(), entries(7));
+        let session = AwaitingSid::new_outgoing(&partner(), entries(7));
 
         let (actions, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
         assert_eq!(actions, vec![proposed(&all[..5])]);
@@ -1635,7 +1676,7 @@ mod tests {
     #[test]
     fn after_the_partners_bodies_our_turn_is_the_next_batch() {
         let all = entries(6);
-        let session = AwaitingSid::new_outgoing(offer(), entries(6));
+        let session = AwaitingSid::new_outgoing(&partner(), entries(6));
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
         let (_, next) = step_line(expect_line(next), "FS +++++");
 
@@ -1661,7 +1702,7 @@ mod tests {
     #[test]
     fn rejecting_every_proposal_with_more_to_send_proposes_the_next_batch() {
         let all = entries(6);
-        let session = AwaitingSid::new_outgoing(offer(), entries(6));
+        let session = AwaitingSid::new_outgoing(&partner(), entries(6));
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
         let (_, next) = step_line(expect_line(next), "FS +++++");
         let (_, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BIDX 4 0");
@@ -1675,7 +1716,7 @@ mod tests {
 
     #[test]
     fn when_the_partner_quits_the_rest_waits_for_another_session() {
-        let session = AwaitingSid::new_outgoing(offer(), entries(6));
+        let session = AwaitingSid::new_outgoing(&partner(), entries(6));
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
         let (_, next) = step_line(expect_line(next), "FS +++++");
 
@@ -1689,7 +1730,7 @@ mod tests {
     fn the_transfer_title_is_the_subject() {
         let mut entry = make_tx_entry(message::Id(5), "VK2DOT", "5_N7LEM", b"body");
         entry.subject = "Fifth try".into();
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
 
         let (actions, _) = step_line(expect_line(next), "FS +");
@@ -1706,7 +1747,7 @@ mod tests {
     fn a_long_subject_is_cut_to_the_title_limit_on_a_character_boundary() {
         let mut entry = make_tx_entry(message::Id(5), "VK2DOT", "5_N7LEM", b"body");
         entry.subject = "é".repeat(200);
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
 
         let (actions, _) = step_line(expect_line(next), "FS +");
@@ -1721,7 +1762,7 @@ mod tests {
     #[test]
     fn a_message_without_a_subject_is_titled_by_its_bid() {
         let entry = make_tx_entry(message::Id(5), "VK2DOT", "5_N7LEM", b"body");
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
 
         let (actions, _) = step_line(expect_line(next), "FS +");
@@ -1735,7 +1776,7 @@ mod tests {
 
     #[test]
     fn b2_receive_bad_compression_returns_error() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         session.on_connected();
 
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[WL2K-4.0-B2FH$]");
@@ -1766,7 +1807,7 @@ mod tests {
     fn b2_mixed_session_flow() {
         let entry =
             make_tx_entry(message::Id(99), "VK2DOT", "MIX_BID", b"Mixed session test body data");
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         let connect_actions = session.on_connected();
         assert_eq!(connect_actions.len(), 1);
 
@@ -1793,7 +1834,7 @@ mod tests {
     #[test]
     fn b2_fallback_when_one_side_no_b2() {
         let entry = make_tx_entry(message::Id(1), "VK2DOT", "FB_BID", b"Fallback body");
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         session.on_connected();
 
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
@@ -1835,7 +1876,7 @@ mod tests {
     #[test]
     fn didadit_negotiation_both_support() {
         let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello");
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         session.on_connected();
 
         let (_, next) = step_line(LinePhase::AwaitingSid(session), DIDADIT_SID);
@@ -1850,7 +1891,7 @@ mod tests {
     #[test]
     fn didadit_negotiation_remote_no_didadit() {
         let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello");
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         session.on_connected();
 
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
@@ -1865,7 +1906,7 @@ mod tests {
     #[test]
     fn didadit_overrides_b2() {
         let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello");
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         session.on_connected();
 
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[TestBBS-1.0-FHB2D$]");
@@ -1882,7 +1923,7 @@ mod tests {
     #[test]
     fn didadit_fs_accept_starts_sender() {
         let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID1", b"Hello DIDADIT");
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         session.on_connected();
 
         let (_, next) = step_line(LinePhase::AwaitingSid(session), DIDADIT_SID);
@@ -1901,7 +1942,7 @@ mod tests {
     fn didadit_send_small_message() {
         let body = b"Hello DIDADIT world!";
         let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID_D1", body);
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         session.on_connected();
 
         let (_, next) = step_line(LinePhase::AwaitingSid(session), DIDADIT_SID);
@@ -1965,7 +2006,7 @@ mod tests {
     fn didadit_send_reject_skip() {
         let e1 = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"msg1");
         let e2 = make_tx_entry(message::Id(2), "W1AW", "BID2", b"msg2");
-        let session = AwaitingSid::new_outgoing(offer(), vec![e1, e2]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![e1, e2]);
         session.on_connected();
 
         let (_, next) = step_line(LinePhase::AwaitingSid(session), DIDADIT_SID);
@@ -1983,7 +2024,7 @@ mod tests {
     #[test]
     fn a_didadit_partner_that_rejects_everything_gets_the_turn() {
         let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"msg");
-        let session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), DIDADIT_SID);
 
         let (actions, next) = step_line(expect_line(next), "FS -");
@@ -1995,7 +2036,7 @@ mod tests {
 
     #[test]
     fn didadit_receive_starts_receiver() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         session.on_connected();
 
         let (_, next) = step_line(LinePhase::AwaitingSid(session), DIDADIT_SID);
@@ -2013,7 +2054,7 @@ mod tests {
     #[test]
     fn didadit_receive_small_message() {
         let body = b"Received via DIDADIT";
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         session.on_connected();
 
         let (_, next) = step_line(LinePhase::AwaitingSid(session), DIDADIT_SID);
@@ -2100,7 +2141,7 @@ mod tests {
 
     #[test]
     fn didadit_receive_error() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         session.on_connected();
 
         let (_, next) = step_line(LinePhase::AwaitingSid(session), DIDADIT_SID);
@@ -2157,7 +2198,7 @@ mod tests {
 
         // Sender side: ForwardSession with one message to send.
         let entry = make_tx_entry(message::Id(99), "VK2DOT", "E2E_BID", body);
-        let tx_session = AwaitingSid::new_outgoing(offer(), vec![entry]);
+        let tx_session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
         tx_session.on_connected();
 
         let (_, next) = step_line(LinePhase::AwaitingSid(tx_session), DIDADIT_SID);
@@ -2169,7 +2210,7 @@ mod tests {
         };
 
         // Receiver side: ForwardSession receiving one proposal.
-        let rx_session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let rx_session = AwaitingSid::new_outgoing(&partner(), vec![]);
         rx_session.on_connected();
 
         let (_, next) = step_line(LinePhase::AwaitingSid(rx_session), DIDADIT_SID);
@@ -2256,7 +2297,7 @@ mod tests {
 
     #[test]
     fn didadit_sid_advertises_d_flag() {
-        let session = AwaitingSid::new_outgoing(offer(), vec![]);
+        let session = AwaitingSid::new_outgoing(&partner(), vec![]);
         let actions = session.on_connected();
         match &actions[0] {
             FwdAction::Send(data) => {

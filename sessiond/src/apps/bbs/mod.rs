@@ -988,7 +988,7 @@ mod tests {
     #[tokio::test]
     async fn the_sid_a_forward_session_announces_is_one_we_recognize() {
         let actions = crate::mail::session::AwaitingSid::new_outgoing(
-            crate::mail::fbb::sid::SidFlags::offered_to(None),
+            &crate::types::config::ForwardRemoteConfig::default(),
             Vec::new(),
         )
         .on_connected();
