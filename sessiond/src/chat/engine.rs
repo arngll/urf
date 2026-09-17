@@ -139,9 +139,9 @@ impl Engine {
                 config_index: i,
                 state: LinkState::Connecting,
                 retry_count: 0,
-                rtl_sent: false,
-                last_msg_sent: Instant::now(),
-                last_msg_received: Instant::now(),
+                greeting_sent: false,
+                last_sent: Instant::now(),
+                last_heard: Instant::now(),
                 rtt: None,
             })
             .collect();
@@ -228,7 +228,7 @@ impl Engine {
             node: node_id.clone(),
             topic: Topic::default(),
             room: "Main".to_string(),
-            flags: UserFlags::default(),
+            prefs: Preferences::default(),
             time_connected: Instant::now(),
             local: Some(user_id),
         };
@@ -322,7 +322,7 @@ impl Engine {
 
         // Echo to sender if echo enabled
         if let Some((_, user)) = self.find_local_user(user_id)
-            && user.flags.contains(UserFlags::ECHO)
+            && user.prefs.echo
         {
             let _ = self.send_to_local_user(user_id, &msg.format_display());
         }
@@ -492,8 +492,8 @@ impl Engine {
 
     fn cmd_echo(&mut self, user_id: UserId) -> String {
         if let Some((_, user)) = self.find_local_user_mut(user_id) {
-            user.flags.toggle(UserFlags::ECHO);
-            let state = if user.flags.contains(UserFlags::ECHO) { "ON" } else { "OFF" };
+            user.prefs.echo = !user.prefs.echo;
+            let state = if user.prefs.echo { "ON" } else { "OFF" };
             return format!("Echo: {state}\n");
         }
         "Not connected to chat\n".to_string()
@@ -501,8 +501,8 @@ impl Engine {
 
     fn cmd_alert(&mut self, user_id: UserId) -> String {
         if let Some((_, user)) = self.find_local_user_mut(user_id) {
-            user.flags.toggle(UserFlags::BELLS);
-            let state = if user.flags.contains(UserFlags::BELLS) { "ON" } else { "OFF" };
+            user.prefs.bells = !user.prefs.bells;
+            let state = if user.prefs.bells { "ON" } else { "OFF" };
             return format!("Bells: {state}\n");
         }
         "Not connected to chat\n".to_string()
@@ -510,8 +510,8 @@ impl Engine {
 
     fn cmd_show_names(&mut self, user_id: UserId) -> String {
         if let Some((_, user)) = self.find_local_user_mut(user_id) {
-            user.flags.toggle(UserFlags::SHOW_NAMES);
-            let state = if user.flags.contains(UserFlags::SHOW_NAMES) { "ON" } else { "OFF" };
+            user.prefs.names = !user.prefs.names;
+            let state = if user.prefs.names { "ON" } else { "OFF" };
             return format!("Show Names: {state}\n");
         }
         "Not connected to chat\n".to_string()
@@ -519,8 +519,8 @@ impl Engine {
 
     fn cmd_show_time(&mut self, user_id: UserId) -> String {
         if let Some((_, user)) = self.find_local_user_mut(user_id) {
-            user.flags.toggle(UserFlags::SHOW_TIME);
-            let state = if user.flags.contains(UserFlags::SHOW_TIME) { "ON" } else { "OFF" };
+            user.prefs.times = !user.prefs.times;
+            let state = if user.prefs.times { "ON" } else { "OFF" };
             return format!("Show Time: {state}\n");
         }
         "Not connected to chat\n".to_string()
@@ -680,14 +680,14 @@ impl Engine {
     pub fn link_connected(&mut self, link_id: LinkId) {
         if let Some(link) = self.find_link_mut(link_id) {
             link.state = LinkState::WaitingRTL;
-            link.last_msg_received = Instant::now();
+            link.last_heard = Instant::now();
             link.retry_count = 0;
 
             // Send *RTL handshake
             self.send_handshake_to_link(link_id, "*RTL");
 
             if let Some(link) = self.find_link_mut(link_id) {
-                link.rtl_sent = true;
+                link.greeting_sent = true;
             }
         }
     }
@@ -731,7 +731,7 @@ impl Engine {
         // Reset link state and compute backoff.
         let retry = if let Some(idx) = self.links.iter().position(|l| l.id == link_id) {
             let link = &mut self.links[idx];
-            link.rtl_sent = false;
+            link.greeting_sent = false;
             link.retry_count = link.retry_count.saturating_add(1);
             let delay = backoff_delay(link.retry_count);
             link.state = LinkState::Idle;
@@ -752,16 +752,16 @@ impl Engine {
 
         if let Some(link) = self.find_link_mut(link_id) {
             link.state = LinkState::Linked;
-            link.last_msg_received = Instant::now();
+            link.last_heard = Instant::now();
         }
 
         // Send our *RTL if we haven't
         if let Some(link) = self.find_link(link_id)
-            && !link.rtl_sent
+            && !link.greeting_sent
         {
             self.send_handshake_to_link(link_id, "*RTL");
             if let Some(link) = self.find_link_mut(link_id) {
-                link.rtl_sent = true;
+                link.greeting_sent = true;
             }
         }
 
@@ -780,7 +780,12 @@ impl Engine {
         // Add remote node
         self.nodes.insert(
             cfg_id_str.clone(),
-            Node { id: cfg_id.clone(), alias: cfg_alias.clone(), version: None, refcnt: 1 },
+            Node {
+                id: cfg_id.clone(),
+                alias: cfg_alias.clone(),
+                version: None,
+                links_reporting: 1,
+            },
         );
 
         // Broadcast link notification to other links
@@ -797,7 +802,7 @@ impl Engine {
             && link.state == LinkState::WaitingRTL
         {
             link.state = LinkState::Linked;
-            link.last_msg_received = Instant::now();
+            link.last_heard = Instant::now();
         }
 
         // Exchange state
@@ -815,7 +820,12 @@ impl Engine {
         // Add remote node
         self.nodes.insert(
             cfg_id_str.clone(),
-            Node { id: cfg_id.clone(), alias: cfg_alias.clone(), version: None, refcnt: 1 },
+            Node {
+                id: cfg_id.clone(),
+                alias: cfg_alias.clone(),
+                version: None,
+                links_reporting: 1,
+            },
         );
 
         // Broadcast link notification
@@ -876,7 +886,7 @@ impl Engine {
                 node: msg.node.clone(),
                 topic: Topic::default(),
                 room: "Main".to_string(),
-                flags: UserFlags::default(),
+                prefs: Preferences::default(),
                 time_connected: Instant::now(),
                 local: None,
             },
@@ -954,12 +964,17 @@ impl Engine {
         self.nodes
             .entry(remote_node_str.to_string())
             .and_modify(|n| {
-                n.refcnt += 1;
+                n.links_reporting += 1;
                 if let Some(ref v) = version {
                     n.version = Some(v.clone());
                 }
             })
-            .or_insert(Node { id: remote_id, alias: alias.to_string(), version, refcnt: 1 });
+            .or_insert(Node {
+                id: remote_id,
+                alias: alias.to_string(),
+                version,
+                links_reporting: 1,
+            });
 
         // Relay
         self.send_to_all_links(Some(origin_link), frame);
@@ -972,8 +987,8 @@ impl Engine {
         let remote_node = &frame.fields[0];
 
         if let Some(node) = self.nodes.get_mut(remote_node) {
-            node.refcnt = node.refcnt.saturating_sub(1);
-            if node.refcnt == 0 {
+            node.links_reporting = node.links_reporting.saturating_sub(1);
+            if node.links_reporting == 0 {
                 self.nodes.remove(remote_node);
             }
         }
@@ -1000,7 +1015,7 @@ impl Engine {
 
     fn handle_keepalive_frame(&mut self, origin_link: LinkId, frame: &Frame) {
         if let Some(link) = self.find_link_mut(origin_link) {
-            link.last_msg_received = Instant::now();
+            link.last_heard = Instant::now();
         }
 
         // Update version if provided
@@ -1020,7 +1035,7 @@ impl Engine {
 
     fn handle_poll_frame(&mut self, origin_link: LinkId, frame: &Frame) {
         if let Some(link) = self.find_link_mut(origin_link) {
-            link.last_msg_received = Instant::now();
+            link.last_heard = Instant::now();
         }
 
         let node_str = self.config.node_id.to_string();
@@ -1030,7 +1045,7 @@ impl Engine {
 
     fn handle_poll_resp_frame(&mut self, origin_link: LinkId, _frame: &Frame) {
         if let Some(link) = self.find_link_mut(origin_link) {
-            link.last_msg_received = Instant::now();
+            link.last_heard = Instant::now();
         }
     }
 
@@ -1634,7 +1649,7 @@ mod tests {
 
         engine.link_connected(LinkId(0));
         assert_eq!(engine.links[0].state, LinkState::WaitingRTL);
-        assert!(engine.links[0].rtl_sent);
+        assert!(engine.links[0].greeting_sent);
 
         // Should have sent *RTL
         let msg = rx.try_recv().expect("expected RTL message");
@@ -1645,7 +1660,7 @@ mod tests {
     fn link_ok_transitions_to_linked() {
         let mut engine = Engine::new(test_config_with_link());
         engine.links[0].state = LinkState::WaitingRTL;
-        engine.links[0].rtl_sent = true;
+        engine.links[0].greeting_sent = true;
 
         engine.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
         assert_eq!(engine.links[0].state, LinkState::Linked);
@@ -1667,7 +1682,7 @@ mod tests {
                 node: station::Id::parse("VK2DOT").unwrap(),
                 topic: Topic::default(),
                 room: "Main".to_string(),
-                flags: UserFlags::default(),
+                prefs: Preferences::default(),
                 time_connected: Instant::now(),
                 local: None,
             },
@@ -1706,9 +1721,9 @@ mod tests {
             config_index: 1,
             state: LinkState::Linked,
             retry_count: 0,
-            rtl_sent: true,
-            last_msg_sent: Instant::now(),
-            last_msg_received: Instant::now(),
+            greeting_sent: true,
+            last_sent: Instant::now(),
+            last_heard: Instant::now(),
             rtt: None,
         });
 

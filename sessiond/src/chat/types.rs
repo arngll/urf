@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: MIT
-// Portions ported from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! Core data types for the BPQ Chat system.
 
 use std::time::Instant;
 
 use crate::types::station;
-use bitflags::bitflags;
 
 use crate::chat::message::Topic;
 
@@ -34,31 +32,24 @@ pub struct User {
     /// Current room (default "Main").
     pub room: String,
     /// User preference flags.
-    pub flags: UserFlags,
+    pub prefs: Preferences,
     /// When the user connected.
     pub time_connected: Instant,
     /// Set if this is a local user (has a UserId and output channel).
     pub local: Option<UserId>,
 }
 
-bitflags! {
-    /// User preference flags.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct UserFlags: u16 {
-        /// Echo user's own messages back to them.
-        const ECHO       = 0x0002;
-        /// Include bell character on messages.
-        const BELLS      = 0x0004;
-        /// Show real names alongside callsigns.
-        const SHOW_NAMES = 0x0020;
-        /// Show timestamps on messages.
-        const SHOW_TIME  = 0x0040;
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Preferences {
+    pub echo: bool,
+    pub bells: bool,
+    pub names: bool,
+    pub times: bool,
 }
 
-impl Default for UserFlags {
+impl Default for Preferences {
     fn default() -> Self {
-        UserFlags::SHOW_NAMES | UserFlags::SHOW_TIME
+        Self { echo: false, bells: false, names: true, times: true }
     }
 }
 
@@ -72,7 +63,7 @@ pub struct Node {
     /// Node software version (if reported).
     pub version: Option<String>,
     /// Reference count — how many links report this node.
-    pub refcnt: u32,
+    pub links_reporting: u32,
 }
 
 /// State of a chat link to a remote node.
@@ -100,11 +91,11 @@ pub struct Link {
     /// Consecutive failure count for exponential backoff.
     pub retry_count: u8,
     /// Whether we've sent our RTL handshake.
-    pub rtl_sent: bool,
+    pub greeting_sent: bool,
     /// Last time we sent a message on this link.
-    pub last_msg_sent: Instant,
+    pub last_sent: Instant,
     /// Last time we received a message on this link.
-    pub last_msg_received: Instant,
+    pub last_heard: Instant,
     /// Measured round-trip time in timer ticks (if available).
     pub rtt: Option<u32>,
 }
