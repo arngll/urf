@@ -14,21 +14,15 @@
 
 use crate::apps::command;
 
-/// Render a structured command response as plain text.
-///
-/// Each concrete response type from [`crate::apps::command`] implements this
-/// trait independently, forming the output-side boundary adapter symmetric
-/// to the input-side parser.
 /// A list of message headers as the BBS shows it, or "No messages."
 pub fn message_list(headers: &[crate::types::message::Header]) -> String {
     if headers.is_empty() {
         return "No messages.\n".into();
     }
     let mut out = String::new();
-    out.push_str("  ID  Typ Stat From       To         Subject\n");
+    out.push_str(&listing_line("ID", "Typ", "Stat", "From", "To", "Subject"));
     for h in headers {
-        out.push_str(&format!(
-            "{:5} {:>3}  {:>1}   {:<10} {:<10} {}\n",
+        out.push_str(&listing_line(
             h.id,
             h.msg_type,
             h.status(),
@@ -38,6 +32,17 @@ pub fn message_list(headers: &[crate::types::message::Header]) -> String {
         ));
     }
     out
+}
+
+fn listing_line(
+    id: impl std::fmt::Display,
+    kind: impl std::fmt::Display,
+    status: impl std::fmt::Display,
+    from: &str,
+    to: &str,
+    subject: &str,
+) -> String {
+    format!("{id:>5} {kind:<3} {status:<4} {from:<10} {to:<10} {subject}\n")
 }
 
 /// `s` to at most `max` bytes, on a character boundary.
@@ -52,6 +57,11 @@ fn cut(s: &str, max: usize) -> &str {
     &s[..end]
 }
 
+/// Render a structured command response as plain text.
+///
+/// Each concrete response type from [`crate::apps::command`] implements this
+/// trait independently, forming the output-side boundary adapter symmetric
+/// to the input-side parser.
 pub trait ResponseFormat {
     /// Produce a plain-text rendering suitable for BBS/terminal transports.
     fn format(&self) -> String;

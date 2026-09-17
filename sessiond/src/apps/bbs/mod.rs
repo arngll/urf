@@ -664,7 +664,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-7mo.4"]
     async fn a_listing_lines_its_columns_up_under_the_header() {
         let mut ui = make_text_ui();
         compose(&mut ui, "VK2DOT", "Test", "body").await;
