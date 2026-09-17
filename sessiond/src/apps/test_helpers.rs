@@ -169,3 +169,72 @@ impl TestStation {
         ))
     }
 }
+
+pub struct Answering(
+    pub  tokio::sync::mpsc::Sender<(
+        crate::core::transport::Endpoint,
+        crate::protocol::transport::ChannelAdapter,
+    )>,
+);
+
+#[async_trait::async_trait]
+impl Connector for Answering {
+    async fn connect(
+        &self,
+        endpoint: crate::core::transport::Endpoint,
+    ) -> Result<crate::core::transport::Established, crate::core::transport::ConnectError> {
+        let (near, far) = crate::protocol::transport::pair(16);
+        self.0.send((endpoint, far)).await.expect("the test holds the far end");
+        Ok(crate::core::transport::Established {
+            circuit: crate::core::transport::CircuitId(9),
+            protocol: crate::core::transport::Protocol::Ax25,
+            port: crate::types::port::Num::new(1),
+            adapter: Arc::new(near),
+        })
+    }
+
+    async fn send_ui(
+        &self,
+        port: crate::types::port::Num,
+        src: station::Id,
+        dst: station::Id,
+        path: &[station::Id],
+        payload: bytes::Bytes,
+    ) -> Result<(), crate::core::transport::ConnectError> {
+        Unattached.send_ui(port, src, dst, path, payload).await
+    }
+
+    async fn send_arngll(
+        &self,
+        port: crate::types::port::Num,
+        src: crate::types::arngll::Address,
+        dst: crate::types::arngll::Address,
+        relay: Option<crate::types::arngll::Address>,
+        ack: Option<bool>,
+        payload: bytes::Bytes,
+    ) -> Result<crate::core::transport::Sent, crate::core::transport::ConnectError> {
+        Unattached.send_arngll(port, src, dst, relay, ack, payload).await
+    }
+
+    fn ports(
+        &self,
+    ) -> std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port> {
+        Unattached.ports()
+    }
+
+    async fn routes(
+        &self,
+    ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::ReadError> {
+        Unattached.routes().await
+    }
+
+    async fn status(
+        &self,
+    ) -> Result<crate::core::transport::Status, crate::core::transport::ReadError> {
+        Unattached.status().await
+    }
+
+    fn listen(&self, router: Arc<dyn crate::core::session::Router>) {
+        Unattached.listen(router)
+    }
+}

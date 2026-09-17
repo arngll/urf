@@ -467,6 +467,7 @@ async fn main() -> anyhow::Result<()> {
                     } else {
                         usrv::apps::relay::Login::Open
                     },
+                    connector.clone(),
                     Some(forward_handle.clone()),
                     cancel.clone()
                 )

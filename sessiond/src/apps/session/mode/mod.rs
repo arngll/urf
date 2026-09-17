@@ -645,80 +645,12 @@ mod tests {
         (ts.maker(), ts.app_modes())
     }
 
-    struct Answering(mpsc::Sender<transport::ChannelAdapter>);
-
-    #[async_trait::async_trait]
-    impl Connector for Answering {
-        async fn connect(
-            &self,
-            _endpoint: Endpoint,
-        ) -> Result<crate::core::transport::Established, ConnectError> {
-            let (near, far) = transport::pair(16);
-            self.0.send(far).await.expect("the test holds the far end");
-            Ok(crate::core::transport::Established {
-                circuit: crate::core::transport::CircuitId(9),
-                protocol: crate::core::transport::Protocol::Ax25,
-                port: crate::types::port::Num::new(1),
-                adapter: Arc::new(near),
-            })
-        }
-
-        async fn send_ui(
-            &self,
-            port: crate::types::port::Num,
-            src: station::Id,
-            dst: station::Id,
-            path: &[station::Id],
-            payload: Bytes,
-        ) -> Result<(), ConnectError> {
-            crate::core::transport::Unattached.send_ui(port, src, dst, path, payload).await
-        }
-
-        async fn send_arngll(
-            &self,
-            port: crate::types::port::Num,
-            src: crate::types::arngll::Address,
-            dst: crate::types::arngll::Address,
-            relay: Option<crate::types::arngll::Address>,
-            ack: Option<bool>,
-            payload: Bytes,
-        ) -> Result<crate::core::transport::Sent, ConnectError> {
-            crate::core::transport::Unattached
-                .send_arngll(port, src, dst, relay, ack, payload)
-                .await
-        }
-
-        fn ports(
-            &self,
-        ) -> std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port>
-        {
-            crate::core::transport::Unattached.ports()
-        }
-
-        async fn routes(
-            &self,
-        ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::ReadError>
-        {
-            crate::core::transport::Unattached.routes().await
-        }
-
-        async fn status(
-            &self,
-        ) -> Result<crate::core::transport::Status, crate::core::transport::ReadError> {
-            crate::core::transport::Unattached.status().await
-        }
-
-        fn listen(&self, router: Arc<dyn crate::core::session::Router>) {
-            crate::core::transport::Unattached.listen(router)
-        }
-    }
-
     #[tokio::test]
     async fn a_placed_call_is_paired_with_the_session_that_placed_it_until_it_ends() {
         use crate::apps::format::ResponseFormat;
         let (mut ts, _cancel) = spawn_station();
         let (far_tx, mut far_rx) = mpsc::channel(1);
-        ts.connector = Arc::new(Answering(far_tx));
+        ts.connector = Arc::new(crate::apps::test_helpers::Answering(far_tx));
         let (maker, app_modes) = (ts.maker(), ts.app_modes::<MockIo>());
         let record = SessionRecord {
             remote: Some(Address::Socket("127.0.0.1:42466".parse().unwrap())),
@@ -740,7 +672,7 @@ mod tests {
         let mut cache = Cache::<MockIo>::new();
         let mut io = MockIo::new();
         cache.get_or_create(&Next::Call(endpoint), &maker, &app_modes, &state, None, &mut io).await;
-        let far = far_rx.recv().await.expect("the call reaches the far end");
+        let (_, far) = far_rx.recv().await.expect("the call reaches the far end");
         let users = || crate::apps::commands::query_users(&ts.sessions.view()).format();
         assert_eq!(
             users(),
