@@ -307,12 +307,11 @@ fn the_reference_config_passes_check() {
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "station: N7LEM\ntnc: http://127.0.0.1:9100\ntnc_emu: TNC2 on /dev/tnc0 (streams 4)\n"
+        "station: N7LEM\ntnc: http://127.0.0.1:9100\nsessions: unix /run/usrv/sessions.sock\ntnc_emu: TNC2 on /dev/tnc0 (streams 4)\n"
     );
 }
 
 #[test]
-#[ignore]
 fn the_daemon_serves_telnet_sessions_on_its_socket() {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("usrv.sock");

@@ -196,7 +196,6 @@ fn station(callsign: &str) -> Option<Station> {
 }
 
 #[tokio::test]
-#[ignore]
 async fn a_telnet_caller_who_logs_in_is_offered_as_a_circuit_with_their_callsign() {
     let serving = Serving::start(auth_with(&[("K1ABC", "hunter2")]).await).await;
     let mut client = serving.client();
@@ -239,7 +238,6 @@ async fn a_telnet_caller_who_logs_in_is_offered_as_a_circuit_with_their_callsign
 }
 
 #[tokio::test]
-#[ignore]
 async fn a_callsign_without_credentials_is_admitted_as_itself() {
     let serving = Serving::start(auth_with(&[]).await).await;
     let mut client = serving.client();
@@ -255,7 +253,6 @@ async fn a_callsign_without_credentials_is_admitted_as_itself() {
 }
 
 #[tokio::test]
-#[ignore]
 async fn a_wrong_password_offers_nothing_and_asks_again() {
     let serving = Serving::start(auth_with(&[("K1ABC", "hunter2")]).await).await;
     let mut client = serving.client();
@@ -275,7 +272,6 @@ async fn a_wrong_password_offers_nothing_and_asks_again() {
 }
 
 #[tokio::test]
-#[ignore]
 async fn usrv_carries_no_radio_protocol_and_reports_no_ports() {
     let serving = Serving::start(auth_with(&[]).await).await;
     let mut client = serving.client();
@@ -304,7 +300,6 @@ async fn usrv_carries_no_radio_protocol_and_reports_no_ports() {
 }
 
 #[tokio::test]
-#[ignore]
 async fn an_address_already_listened_on_is_refused() {
     let serving = Serving::start(auth_with(&[]).await).await;
     let mut client = serving.client();
@@ -329,7 +324,6 @@ async fn refused_within(address: &str, within: Duration) -> bool {
 }
 
 #[tokio::test]
-#[ignore]
 async fn a_listener_lets_its_address_go_when_closed_or_when_its_client_is_lost() {
     let serving = Serving::start(auth_with(&[]).await).await;
     let mut client = serving.client();
@@ -383,7 +377,6 @@ async fn channel_data(channel: &mut russh::Channel<russh::client::Msg>, needle: 
 }
 
 #[tokio::test]
-#[ignore]
 async fn an_ssh_caller_who_authenticates_is_offered_a_shell_circuit_and_an_sftp_circuit() {
     let serving = Serving::start(auth_with(&[("K1ABC", "hunter2")]).await).await;
     let mut client = serving.client();
@@ -432,7 +425,6 @@ async fn an_ssh_caller_who_authenticates_is_offered_a_shell_circuit_and_an_sftp_
 }
 
 #[tokio::test]
-#[ignore]
 async fn an_ssh_caller_may_authenticate_with_a_registered_public_key() {
     let local = Local::new(store::Handle::in_memory(), None).unwrap();
     let key =

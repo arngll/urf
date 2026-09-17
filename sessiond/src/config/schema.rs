@@ -154,6 +154,8 @@ static RADIO_ADDRESS: [Kind; 3] = [
 
 static TNC_ADDRESS: [Kind; 2] = [kind("url", 1), kind("unix", 1)];
 
+static SESSIONS_ADDRESS: [Kind; 2] = [kind("tcp", 2), kind("unix", 1)];
+
 /// The keys every listening service accepts.
 const BINDING_KEYS: [Key; 1] = [key("address", Type::Addresses(&LISTENER_ADDRESS))];
 
@@ -196,6 +198,9 @@ static STATION_STANZA: Section = Section {
         key("tls", Type::Block(&TLS_FILES)),
     ],
 };
+
+static SESSIONS: Section =
+    Section { name: "sessions", keys: &[key("address", Type::Addresses(&SESSIONS_ADDRESS))] };
 
 static TNC: Section =
     Section { name: "tnc", keys: &[key("address", Type::Addresses(&TNC_ADDRESS))] };
@@ -529,6 +534,7 @@ pub static STATION: Section = Section {
     keys: &[
         key("station", Type::Block(&STATION_STANZA)),
         key("tnc", Type::Block(&TNC)),
+        key("sessions", Type::Block(&SESSIONS)),
         key("services", Type::Block(&SERVICES)),
         key("telemetry", Type::Block(&TELEMETRY)),
         key("isp", Type::Block(&ISP)),

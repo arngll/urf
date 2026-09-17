@@ -80,6 +80,10 @@ impl AuthService {
         if !self.config.srp_enabled {
             return None;
         }
+        self.srp_challenge(call).await
+    }
+
+    pub async fn srp_challenge(&self, call: &str) -> Option<Challenge> {
         self.identity.srp_challenge(call).await.unwrap_or_else(|e| {
             log::warn!("SRP challenge for {call}: {e}");
             None

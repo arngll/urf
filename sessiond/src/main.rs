@@ -128,6 +128,21 @@ async fn main() -> anyhow::Result<()> {
     log::info!("usrv daemon starting");
     log::info!("Station: {my_id}");
 
+    let cancel = tokio_util::sync::CancellationToken::new();
+    if let Some(sessions) = &sc.sessions {
+        let identities =
+            usrv::identity::store::Handle::open(&usrv::store::db_path(sc, "identity.db")?)?;
+        let identity = Arc::new(usrv::identity::Local::new(identities, None)?);
+        let auth = usrv::apps::auth::AuthService::new(usrv::apps::auth::Config::from(sc), identity);
+        usrv::apps::terminals::serve(
+            usrv::apps::terminals::Service::new(auth),
+            &sessions.address,
+            cancel.child_token(),
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", sessions.address))?;
+    }
+
     // The protocol-engine interface.  Until phase 4 moves the
     // listeners here, noded answers callers and the daemon's
     // attachment only dials out: two attachments listening would
@@ -188,6 +203,7 @@ async fn main() -> anyhow::Result<()> {
         tokio::signal::ctrl_c().await.ok();
     }
     log::info!("Shutdown signal received");
+    cancel.cancel();
 
     log::info!("Shutdown complete.");
     Ok(())

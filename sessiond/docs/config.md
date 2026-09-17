@@ -16,6 +16,9 @@ exception is `isp`, which also needs `enabled #true`.
 station {
     callsign "N7LEM"
 }
+sessions {
+    address unix "/run/usrv/sessions.sock"
+}
 tnc {
     address url "http://127.0.0.1:9100"
 }
@@ -161,6 +164,19 @@ to the station what a TNC was; absent, it runs unattached.
 | `telemetry.otlp_endpoint` | string | none | An OpenTelemetry collector to export to. |
 | `telemetry.service_name` | string | `"ubpq"` | The service name reported to the collector. |
 | `telemetry.log_filter` | string | `"info"` | The log filter, in `tracing` directive syntax. |
+
+## `sessions` (usrv)
+
+Where usrv serves the session interface for the terminal protocols,
+telnet and SSH, which it speaks for the application the way ukza
+speaks the radio protocols.  noded names this address in its
+`daemon` section and listens there for its telnet and SSH bindings.
+usrv authenticates those callers against `identity.db` under
+`station.storage`, the same file noded opens.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `sessions.address` | `unix "/path"` or `tcp "host" port` | required | Where the session interface is served. |
 
 ## `tnc_emu_port` (usrv, repeats)
 

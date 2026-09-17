@@ -54,6 +54,13 @@ async fn main() -> anyhow::Result<()> {
             invocation.config_path
         );
     }
+    if sc.sessions.is_some() {
+        anyhow::bail!(
+            "'{}' configures sessions; the terminal session interface \
+             is the usrv daemon's to serve (usrv.kdl)",
+            invocation.config_path
+        );
+    }
     if invocation.check {
         for line in summary(sc) {
             println!("{line}");

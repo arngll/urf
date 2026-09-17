@@ -1159,6 +1159,25 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     // A section that names no address is a configuration error rather
     // than an unattached station: the operator asked for an engine
     // and did not say where it is.
+    if let Some(d) = kdl_children(doc, "sessions") {
+        let (kind, node) = addresses(d)
+            .next()
+            .ok_or_else(|| ConfigError::Missing("sessions.address".to_string()))?;
+        let address = match kind {
+            "unix" => {
+                let path = node
+                    .entries()
+                    .iter()
+                    .filter(|e| e.name().is_none())
+                    .nth(1)
+                    .and_then(|e| e.value().as_string())
+                    .unwrap_or_default();
+                config::sessions::Address::Unix(path.into())
+            }
+            _ => config::sessions::Address::Tcp(parse_tcp_binding_node(node)?.addr),
+        };
+        b.sessions(Some(config::SessionsConfig { address }));
+    }
     if let Some(d) = kdl_children(doc, "tnc") {
         let (kind, node) =
             addresses(d).next().ok_or_else(|| ConfigError::Missing("tnc.address".to_string()))?;
@@ -2101,7 +2120,6 @@ services {
     }
 
     #[test]
-    #[ignore]
     fn the_sessions_section_says_where_usrv_serves_the_session_interface() {
         let cfg = accept("sessions { address unix \"/run/usrv/sessions.sock\" }");
         assert_eq!(
