@@ -1026,8 +1026,8 @@ fn parse_address(input: &mut &[u8]) -> winnow::PResult<(WireId, bool), Error> {
 /// Whether a DAMA master sent the frame, which its source address
 /// says: a master clears the low reserved bit of its SSID byte, where
 /// every other station sets both (ukza-aqi.23).
-fn from_dama_master(_src: &WireId) -> bool {
-    todo!("ukza-aqi.23.1")
+fn from_dama_master(src: &WireId) -> bool {
+    src.reserved & 0b01 == 0
 }
 
 /// The command/response bit, read from the C bits of the addresses.
@@ -1761,7 +1761,6 @@ mod tests {
     ];
 
     #[test]
-    #[ignore = "ukza-aqi.23.1"]
     fn a_frame_a_dama_master_sent_says_so_in_its_source_address() {
         // A DAMA master clears the low reserved bit of its source
         // SSID byte, where every other station sets both.
