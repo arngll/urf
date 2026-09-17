@@ -35,18 +35,27 @@ pub struct Info {
     pub circuit: CircuitId,
 }
 
+/// What the router did with an arrival.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answered {
+    Session(crate::types::keys::SessionKey),
+    Transfer,
+    Refused,
+}
+
 /// Selects the service for an incoming session.
 ///
 /// The protocol engine calls [`route`](Router::route) when a new
 /// session is accepted, handing over the connected [`Adapter`].  The
 /// implementation decides which handler runs the session, spawns it,
 /// and owns the session for its lifetime.
+#[async_trait::async_trait]
 pub trait Router: Send + Sync + 'static {
     /// Route an incoming session to its service.
     ///
-    /// Called on the engine's task.  Implementations must not block;
+    /// Awaited on the engine's task.  Implementations must not block;
     /// spawn any long-running work as a separate task.
-    fn route(&self, info: Info, adapter: Arc<dyn Adapter>);
+    async fn route(&self, info: Info, adapter: Arc<dyn Adapter>) -> Answered;
 }
 
 // ── Destinations ─────────────────────────────────────────────────

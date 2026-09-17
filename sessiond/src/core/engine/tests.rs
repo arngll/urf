@@ -24,7 +24,7 @@ use usession::{
 };
 
 use super::*;
-use crate::core::session::{Info, Router};
+use crate::core::session::{Answered, Info, Router};
 use crate::core::transport as engine_seam;
 use crate::protocol::transport::{self, Received};
 use crate::types::config::services::{Address as ServiceAddress, ServicesConfig};
@@ -561,9 +561,11 @@ fn a_service_that_answers_on_some_ports_is_listened_for_on_those_alone() {
 /// A router that records the circuits that reached it.
 struct Recorder(mpsc::UnboundedSender<(Info, Arc<dyn Adapter>)>);
 
+#[async_trait::async_trait]
 impl Router for Recorder {
-    fn route(&self, info: Info, adapter: Arc<dyn Adapter>) {
+    async fn route(&self, info: Info, adapter: Arc<dyn Adapter>) -> Answered {
         let _ = self.0.send((info, adapter));
+        Answered::Transfer
     }
 }
 

@@ -651,7 +651,7 @@ async fn answer(
             Some(joined) = accepts.join_next(), if !accepts.is_empty() => match joined {
                 Ok(Ok((listener, established, circuit))) => {
                     accepts.spawn(take(sessions.clone(), listener));
-                    arrived(router, &established, circuit);
+                    arrived(router, &established, circuit).await;
                 }
                 Ok(Err(refused)) => {
                     return Err(Box::new(tonic::Status::unavailable(refused.to_string())));
@@ -824,7 +824,7 @@ async fn take(
 /// A circuit usrv cannot name is ended rather than answered: the
 /// caller gets a disconnect instead of a session that has nobody to
 /// address.
-fn arrived(
+async fn arrived(
     router: &Arc<dyn session::Router>,
     established: &Established,
     circuit: circuit::Circuit,
@@ -832,7 +832,7 @@ fn arrived(
     match session::Info::try_from(established) {
         Ok(info) => {
             log::info!("{} called {}", info.remote, info.local);
-            router.route(info, Arc::new(circuit));
+            router.route(info, Arc::new(circuit)).await;
         }
         Err(e) => {
             log::warn!("a circuit the engine accepted cannot be answered: {e}");
