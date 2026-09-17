@@ -179,8 +179,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Forward engine task — spawned before the Maker so its handle is
     // available to SMTP, NNTP, the ISP gateway, and session modes.
-    let fwd_remotes = sc.mail().map_or_else(Vec::new, |m| m.forward_remotes.clone());
-    let forward_engine = usrv::mail::ForwardEngine::new(fwd_remotes, node_id_str.clone());
+    let forward_engine = usrv::mail::ForwardEngine::from_station_config(sc, node_id_str.clone());
     let hk_config = usrv::mail::HousekeepingConfig::from_station_config(sc);
     let maint_interval = sc.mail().and_then(|m| m.maint_interval);
     let forward_handle = usrv::apps::forward::task::spawn_forward_task(

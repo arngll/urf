@@ -58,6 +58,10 @@ impl ForwardEngine {
         Self { partners, fwd_timers: timers, local, filter_config: FilterConfig::default() }
     }
 
+    pub fn from_station_config(config: &crate::types::station::Config, local: String) -> Self {
+        Self::new(config.mail().map_or_else(Vec::new, |m| m.forward_remotes.clone()), local)
+    }
+
     /// Number of configured remotes.
     pub fn remote_count(&self) -> usize {
         self.partners.len()
@@ -658,6 +662,33 @@ mod tests {
 
         store.confirm_sent(msg_id, &w1aw).unwrap();
         assert!(store.pending_for_remote(&w1aw).unwrap().is_empty());
+    }
+
+    #[test]
+    #[ignore = "usrv-2t1"]
+    fn a_forwarded_message_the_mail_filters_hold_is_held() {
+        let dir = TempDir::new().unwrap();
+        let mut config = crate::test_util::test_config_with_bbs();
+        let mail = config.services.as_mut().and_then(|s| s.mail.as_mut()).unwrap();
+        mail.filters.bad_words = vec!["spam".into()];
+        let engine = ForwardEngine::from_station_config(&config, "N7LEM".into());
+        let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
+
+        let id = engine
+            .receive_message(
+                message::Type::Personal,
+                "VK2DOT",
+                "N7LEM",
+                "",
+                "1_VK2DOT",
+                "Offer",
+                b"cheap spam here",
+                &[],
+                &store,
+            )
+            .unwrap();
+
+        assert!(store.get_header(id).unwrap().unwrap().held);
     }
 
     #[test]
