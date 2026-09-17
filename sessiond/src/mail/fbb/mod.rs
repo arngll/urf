@@ -13,6 +13,7 @@
 
 pub mod b2;
 pub mod compress;
+pub mod lzhuf;
 pub mod proposal;
 pub mod sid;
 pub mod transfer;
