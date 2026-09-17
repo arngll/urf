@@ -2226,6 +2226,41 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "ukza-33l"]
+    fn an_alias_a_nodes_broadcast_teaches_is_told_to_the_inp3_neighbours() {
+        let mut t = table();
+        let from = via("VK2RZA", 1);
+        let to = via("N7LEM", 2);
+        t.interlink(from, peer(20), PORT);
+        t.interlink(to, peer(20), PORT);
+        t.heard_rif(from, &rif(vec![rip("W1AW", 1, 100)]));
+        t.rifs_for(to, Telling::New, 256);
+        t.forget_new();
+
+        // The alias comes of a NODES broadcast, which no RIF then
+        // repeats: the neighbours are told all the same.
+        t.heard_nodes(
+            from,
+            PORT,
+            &nodes(vec![NodesEntry {
+                alias: alias("HIRAM"),
+                ..entry("W1AW", "VK2RZA", 200)
+            }]),
+        );
+        let rips: Vec<Rip> = t
+            .rifs_for(to, Telling::New, 256)
+            .into_iter()
+            .flat_map(|r| r.rips)
+            .collect();
+        assert_eq!(
+            rips.iter().map(|r| (r.node, r.alias())).collect::<Vec<_>>(),
+            vec![(id("W1AW"), Some(alias("HIRAM")))]
+        );
+        t.forget_new();
+        assert!(t.rifs_for(to, Telling::New, 256).is_empty(), "told once");
+    }
+
+    #[test]
     fn inp3_routes_are_kept_fastest_first_and_the_slowest_replaced() {
         let mut t = table();
         for (i, time) in [(0u8, 300u16), (1, 100), (2, 200)] {
