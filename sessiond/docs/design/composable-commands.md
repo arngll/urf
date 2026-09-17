@@ -427,4 +427,4 @@ from the existing `dispatch()` match one category at a time:
 6. Wire stack construction into `ModeMaker` / session setup.
 7. Delete `Node` controller (handles move to parsers).
 8. Delete `StationHandle` (consumers get decomposed handles).
-9. Delete `cmd_help()` static string.
+9. Delete `cmd_help()` static string.  DONE 2026-09-17 (usrv-h6i.10).
