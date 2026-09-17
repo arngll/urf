@@ -19,14 +19,14 @@
 /// SID capability flags parsed from the SID string.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SidFlags {
-    /// `F` — FBB compressed forwarding supported.
-    pub fbb_compressed: bool,
+    /// `F` — FBB blocked forwarding: proposals in batches.
+    pub blocked: bool,
     /// `H` — hierarchical addresses supported.
     pub hierarchical: bool,
-    /// `B` — FBB blocked protocol (multi-proposal batches).
-    pub fbb_blocked: bool,
-    /// `1` — B1 (LZH) compression supported.
-    pub b1_lzh: bool,
+    /// `B` — message bodies compressed with LZHUF.
+    pub compressed: bool,
+    /// `1` — B1: a CRC-16 before each compressed body.
+    pub b1: bool,
     /// `2` — B2 (Winlink) protocol supported.
     pub b2: bool,
     /// `D` — DIDADIT block transfer protocol supported.
@@ -48,10 +48,10 @@ pub fn parse_sid(s: &str) -> Option<SidFlags> {
     let mut flags = SidFlags::default();
     for c in flags_str.chars() {
         match c {
-            'F' => flags.fbb_compressed = true,
+            'F' => flags.blocked = true,
             'H' => flags.hierarchical = true,
-            'B' => flags.fbb_blocked = true,
-            '1' => flags.b1_lzh = true,
+            'B' => flags.compressed = true,
+            '1' => flags.b1 = true,
             '2' => flags.b2 = true,
             'D' => flags.didadit = true,
             _ => {} // ignore unknown flags
@@ -65,16 +65,16 @@ pub fn parse_sid(s: &str) -> Option<SidFlags> {
 /// Returns a bracketed string like `[ubpq-2.0.0-FHB$]`.
 pub fn generate_sid(software: &str, version: &str, flags: &SidFlags) -> String {
     let mut flag_str = String::new();
-    if flags.fbb_compressed {
+    if flags.blocked {
         flag_str.push('F');
     }
     if flags.hierarchical {
         flag_str.push('H');
     }
-    if flags.fbb_blocked {
+    if flags.compressed {
         flag_str.push('B');
     }
-    if flags.b1_lzh {
+    if flags.b1 {
         flag_str.push('1');
     }
     if flags.b2 {
@@ -93,49 +93,64 @@ mod tests {
     #[test]
     fn parse_bpq_sid() {
         let flags = parse_sid("[ubpq-5.0.0-FHB$]").unwrap();
-        assert!(flags.fbb_compressed);
+        assert!(flags.blocked);
         assert!(flags.hierarchical);
-        assert!(flags.fbb_blocked);
-        assert!(!flags.b1_lzh);
+        assert!(flags.compressed);
+        assert!(!flags.b1);
         assert!(!flags.b2);
     }
 
     #[test]
     fn parse_fbb_sid() {
         let flags = parse_sid("[FBB-7.0.10-FHB$]").unwrap();
-        assert!(flags.fbb_compressed);
+        assert!(flags.blocked);
         assert!(flags.hierarchical);
-        assert!(flags.fbb_blocked);
+        assert!(flags.compressed);
     }
 
     #[test]
     fn parse_rms_sid() {
-        // B2FHIM$ — B=blocked, 2=B2, F=FBB, H=hierarchical, I/M=unknown (ignored), $=MBL
+        // B2FHIM$ — B=compressed, 2=B2, F=blocked, H=hierarchical, I/M=unknown (ignored), $=MBL
         let flags = parse_sid("[RMS Express-1.5.43.0-B2FHIM$]").unwrap();
-        assert!(flags.fbb_compressed);
+        assert!(flags.blocked);
         assert!(flags.hierarchical);
-        assert!(flags.fbb_blocked);
+        assert!(flags.compressed);
         assert!(flags.b2);
-        assert!(!flags.b1_lzh);
+        assert!(!flags.b1);
     }
 
     #[test]
     fn parse_winlink_sid() {
-        // B2FH$ — B=blocked, 2=B2, F=FBB, H=hierarchical, $=MBL
+        // B2FH$ — B=compressed, 2=B2, F=blocked, H=hierarchical, $=MBL
         let flags = parse_sid("[WL2K-4.0-B2FH$]").unwrap();
-        assert!(flags.fbb_compressed);
+        assert!(flags.blocked);
         assert!(flags.hierarchical);
-        assert!(flags.fbb_blocked);
+        assert!(flags.compressed);
         assert!(flags.b2);
+    }
+
+    #[test]
+    fn a_linbpq_sid_offers_blocked_compressed_b1_and_b2_forwarding() {
+        assert_eq!(
+            parse_sid("[BPQ-6.0.24.1-B12FWIHJM$]"),
+            Some(SidFlags {
+                blocked: true,
+                hierarchical: true,
+                compressed: true,
+                b1: true,
+                b2: true,
+                didadit: false,
+            })
+        );
     }
 
     #[test]
     fn parse_b1_sid() {
         let flags = parse_sid("[TestBBS-1.0-FHB1$]").unwrap();
-        assert!(flags.fbb_compressed);
+        assert!(flags.blocked);
         assert!(flags.hierarchical);
-        assert!(flags.fbb_blocked);
-        assert!(flags.b1_lzh);
+        assert!(flags.compressed);
+        assert!(flags.b1);
     }
 
     #[test]
@@ -156,10 +171,10 @@ mod tests {
     #[test]
     fn roundtrip() {
         let flags = SidFlags {
-            fbb_compressed: true,
+            blocked: true,
             hierarchical: true,
-            fbb_blocked: true,
-            b1_lzh: false,
+            compressed: true,
+            b1: false,
             b2: false,
             didadit: false,
         };
@@ -173,10 +188,10 @@ mod tests {
     #[test]
     fn roundtrip_all_flags() {
         let flags = SidFlags {
-            fbb_compressed: true,
+            blocked: true,
             hierarchical: true,
-            fbb_blocked: true,
-            b1_lzh: true,
+            compressed: true,
+            b1: true,
             b2: true,
             didadit: true,
         };
@@ -197,17 +212,17 @@ mod tests {
     #[test]
     fn parse_with_whitespace() {
         let flags = parse_sid("  [FBB-7.0.10-FHB$]  ").unwrap();
-        assert!(flags.fbb_compressed);
+        assert!(flags.blocked);
         assert!(flags.hierarchical);
-        assert!(flags.fbb_blocked);
+        assert!(flags.compressed);
     }
 
     #[test]
     fn parse_didadit_sid() {
         let flags = parse_sid("[ubpq-1.0-FHBD$]").unwrap();
-        assert!(flags.fbb_compressed);
+        assert!(flags.blocked);
         assert!(flags.hierarchical);
-        assert!(flags.fbb_blocked);
+        assert!(flags.compressed);
         assert!(flags.didadit);
         assert!(!flags.b2);
     }
@@ -215,9 +230,9 @@ mod tests {
     #[test]
     fn generate_didadit_flag() {
         let flags = SidFlags {
-            fbb_compressed: true,
+            blocked: true,
             hierarchical: true,
-            fbb_blocked: true,
+            compressed: true,
             didadit: true,
             ..Default::default()
         };
@@ -229,9 +244,9 @@ mod tests {
     #[test]
     fn roundtrip_with_didadit() {
         let flags = SidFlags {
-            fbb_compressed: true,
+            blocked: true,
             hierarchical: true,
-            fbb_blocked: true,
+            compressed: true,
             didadit: true,
             ..Default::default()
         };

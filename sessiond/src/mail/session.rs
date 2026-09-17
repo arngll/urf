@@ -257,9 +257,9 @@ impl AwaitingSid {
     pub fn new_outgoing(tx_queue: Vec<TxEntry>) -> Self {
         Self {
             our_sid: SidFlags {
-                fbb_compressed: true,
+                blocked: true,
                 hierarchical: true,
-                fbb_blocked: true,
+                compressed: true,
                 b2: true,
                 didadit: true,
                 ..Default::default()

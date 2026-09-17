@@ -335,12 +335,8 @@ impl TextUi {
 /// protocol support.
 pub fn our_sid_line() -> String {
     use crate::mail::fbb::sid::{self, SidFlags};
-    let flags = SidFlags {
-        fbb_compressed: true,
-        hierarchical: true,
-        fbb_blocked: true,
-        ..Default::default()
-    };
+    let flags =
+        SidFlags { blocked: true, hierarchical: true, compressed: true, ..Default::default() };
     sid::generate_sid("ubpq", env!("CARGO_PKG_VERSION"), &flags)
 }
 

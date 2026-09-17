@@ -299,12 +299,8 @@ async fn run_incoming_fbb(
     forward: Option<&ForwardHandle>,
 ) -> io::Result<()> {
     // Build and send our SID.
-    let our_sid = SidFlags {
-        fbb_compressed: true,
-        hierarchical: true,
-        fbb_blocked: true,
-        ..Default::default()
-    };
+    let our_sid =
+        SidFlags { blocked: true, hierarchical: true, compressed: true, ..Default::default() };
     let sid_line = sid::generate_sid("ubpq", "0.1.0", &our_sid);
     send_line(framed, &sid_line).await?;
     send_line(framed, ">").await?;
@@ -654,12 +650,8 @@ mod tests {
         // Manual protocol driving.
 
         // 1. Send SID.
-        let our_sid = SidFlags {
-            fbb_compressed: true,
-            hierarchical: true,
-            fbb_blocked: true,
-            ..Default::default()
-        };
+        let our_sid =
+            SidFlags { blocked: true, hierarchical: true, compressed: true, ..Default::default() };
         let sid_str = sid::generate_sid("ubpq", "0.1.0", &our_sid);
         send_line(&mut framed, &sid_str).await.unwrap();
 
