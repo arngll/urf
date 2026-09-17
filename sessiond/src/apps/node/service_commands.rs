@@ -137,7 +137,7 @@ impl Commands for CmsCommands {
     }
 }
 
-// ── BBS and MAIL ────────────────────────────────────────────────────
+// ── BBS ─────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MailCommands {
@@ -148,12 +148,12 @@ impl Bound for MailCommands {
     const NAME: &'static str = "MailCommands";
 
     fn signatures() -> &'static [Signature] {
-        &[Signature { operation: "mail", params: &[], quals: &[] }]
+        &[Signature { operation: "bbs", params: &[], quals: &[] }]
     }
 
     fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         match operation {
-            "mail" => Ok(Self::Enter),
+            "bbs" => Ok(Self::Enter),
             other => Err(unknown(other)),
         }
     }
@@ -287,8 +287,8 @@ mod tests {
         assert_eq!(defs(APRS).aligned_with(AprsCommands::signatures()), Ok(()));
         assert_eq!(defs(MAIL).binds(), Some("MailCommands"));
         let mail = defs(MAIL);
-        assert_eq!(mail.command("bb").unwrap().bind, "mail");
-        assert_eq!(mail.command("ma").unwrap().bind, "mail");
+        assert_eq!(mail.command("bb").unwrap().bind, "bbs");
+        assert!(mail.command("ma").is_none());
         assert!(mail.command("m").is_none());
         assert_eq!(defs(WP).command("wp").unwrap().usage(), "WP [query]");
         assert_eq!(
@@ -298,7 +298,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-7mo.9"]
     async fn the_bbs_has_one_name() {
         let mut stack = CommandStack::new(vec![Box::new(
             DefinitionsParser::<MailCommands>::new(Definitions::parse(MAIL).unwrap(), ()).unwrap(),
@@ -324,7 +323,6 @@ mod tests {
         ]);
         let mut state = test_state();
         assert_eq!(stack.dispatch("bbs", &mut state).await, vec![Response::Transition(Next::Bbs)]);
-        assert_eq!(stack.dispatch("MA", &mut state).await, vec![Response::Transition(Next::Bbs)]);
         assert_eq!(
             stack.dispatch("chat", &mut state).await,
             vec![Response::Transition(Next::Chat)]

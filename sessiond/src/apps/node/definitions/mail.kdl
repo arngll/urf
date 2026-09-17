@@ -1,3 +1,2 @@
 binds "MailCommands"
-command "bb*s" category="Mail" help="Enter BBS/mail mode" bind="mail"
-command "ma*il" category="Mail" help="Enter BBS/mail mode"
+command "bb*s" category="Mail" help="Enter the BBS"

@@ -33,7 +33,7 @@ LinBPQ's minimum lengths are the number in its table; ours are the
 | `CAL`, `LINKED` | none | ours | keep |
 | `H[ELP]`, `?` | `H[ELP]`, `?` | LinBPQ's help is its command list; ours is categorised | keep ours |
 | `AP[RS]` | `AP[RS]` (2) | none | — |
-| `CH[AT]`, `BB[S]`, `MA[IL]` | applications, full name | ours shorter | keep ours |
+| `CH[AT]`, `BB[S]` | applications, full name | ours shorter | keep ours; `MA[IL]`, a second name for the BBS, **deleted** (usrv-7mo.9) |
 | `WP`, `CMS`, `FLMSG` | none at the node (WP is the BBS `I`) | ours | keep |
 | `PASS[WORD]` | `PASSWORD` (8) | ours shorter | keep: `P` alone is `PORTS` either way |
 | `GETPORTC[TEXT]` | `GETPORTCT[EXT]` (9) | one letter | keep |
