@@ -281,7 +281,9 @@ forward_remotes {
 
 Per-remote timing managed by `fwd_timers: Vec<u32>` in the engine.
 Timers decremented on each 60-second tick; when ≤ 0, session fires and
-timer resets.
+timer resets.  A partner with `fwd_times` is called only when the tick
+falls inside one of its bands (UTC, whole minutes, a band may pass
+midnight), as LinBPQ's `FWDTimerProc` checks `FWDBands`.
 
 ## ABTP Equivalent Strategy
 

@@ -99,16 +99,21 @@ impl ForwardEngine {
     }
 
     /// Called periodically (~60s). Decrements timers, returns station IDs ready to connect.
-    pub fn timer_tick(&mut self, elapsed_secs: u32, _now: Timestamp) -> Vec<station::Id> {
+    pub fn timer_tick(&mut self, elapsed_secs: u32, now: Timestamp) -> Vec<station::Id> {
+        let at = now.to_zoned(jiff::tz::TimeZone::UTC).time();
         let mut ready = Vec::new();
-        for (i, timer) in self.fwd_timers.iter_mut().enumerate() {
-            if *timer <= elapsed_secs {
-                *timer = self.partners[i].fwd_interval;
-                if let Some(id) = &self.partners[i].id {
-                    ready.push(id.clone());
-                }
-            } else {
+        for (partner, timer) in self.partners.iter().zip(self.fwd_timers.iter_mut()) {
+            if *timer > elapsed_secs {
                 *timer -= elapsed_secs;
+                continue;
+            }
+            *timer = partner.fwd_interval;
+            let in_band =
+                partner.fwd_times.is_empty() || partner.fwd_times.iter().any(|b| b.contains(at));
+            if let Some(id) = &partner.id
+                && in_band
+            {
+                ready.push(id.clone());
             }
         }
         ready
@@ -572,7 +577,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-e5w.3"]
     fn a_partner_is_called_only_inside_its_time_bands() {
         let mut partner = make_partner("W1AW", 60);
         partner.fwd_times = vec![TimeBand::parse("0800-1000").unwrap()];
@@ -586,7 +590,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-e5w.3"]
     fn a_time_band_may_pass_midnight() {
         let mut partner = make_partner("W1AW", 60);
         partner.fwd_times = vec![TimeBand::parse("2200-0200").unwrap()];

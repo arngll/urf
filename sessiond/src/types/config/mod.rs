@@ -270,6 +270,15 @@ pub struct TimeBand {
 }
 
 impl TimeBand {
+    pub fn contains(&self, at: jiff::civil::Time) -> bool {
+        let minute = jiff::civil::time(at.hour(), at.minute(), 0, 0);
+        if self.start <= self.end {
+            self.start <= minute && minute <= self.end
+        } else {
+            self.start <= minute || minute <= self.end
+        }
+    }
+
     pub fn parse(band: &str) -> Option<TimeBand> {
         let hhmm = |s: &str| {
             if s.len() != 4 || !s.bytes().all(|b| b.is_ascii_digit()) {
