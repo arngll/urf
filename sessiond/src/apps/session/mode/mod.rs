@@ -630,6 +630,120 @@ mod tests {
         (ts.maker(), ts.app_modes())
     }
 
+    struct Answering(mpsc::Sender<transport::ChannelAdapter>);
+
+    #[async_trait::async_trait]
+    impl Connector for Answering {
+        async fn connect(
+            &self,
+            _endpoint: Endpoint,
+        ) -> Result<crate::core::transport::Established, ConnectError> {
+            let (near, far) = transport::pair(16);
+            self.0.send(far).await.expect("the test holds the far end");
+            Ok(crate::core::transport::Established {
+                circuit: crate::core::transport::CircuitId(9),
+                protocol: crate::core::transport::Protocol::Ax25,
+                port: crate::types::port::Num::new(1),
+                adapter: Arc::new(near),
+            })
+        }
+
+        async fn send_ui(
+            &self,
+            port: crate::types::port::Num,
+            src: station::Id,
+            dst: station::Id,
+            path: &[station::Id],
+            payload: Bytes,
+        ) -> Result<(), ConnectError> {
+            crate::core::transport::Unattached.send_ui(port, src, dst, path, payload).await
+        }
+
+        async fn send_arngll(
+            &self,
+            port: crate::types::port::Num,
+            src: crate::types::arngll::Address,
+            dst: crate::types::arngll::Address,
+            relay: Option<crate::types::arngll::Address>,
+            ack: Option<bool>,
+            payload: Bytes,
+        ) -> Result<crate::core::transport::Sent, ConnectError> {
+            crate::core::transport::Unattached
+                .send_arngll(port, src, dst, relay, ack, payload)
+                .await
+        }
+
+        fn ports(
+            &self,
+        ) -> std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port>
+        {
+            crate::core::transport::Unattached.ports()
+        }
+
+        async fn routes(
+            &self,
+        ) -> Result<crate::types::netrom::routing::Tables, crate::core::transport::ReadError>
+        {
+            crate::core::transport::Unattached.routes().await
+        }
+
+        async fn status(
+            &self,
+        ) -> Result<crate::core::transport::Status, crate::core::transport::ReadError> {
+            crate::core::transport::Unattached.status().await
+        }
+
+        fn listen(&self, router: Arc<dyn crate::core::session::Router>) {
+            crate::core::transport::Unattached.listen(router)
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "usrv-7mo.13"]
+    async fn a_placed_call_is_paired_with_the_session_that_placed_it_until_it_ends() {
+        use crate::apps::format::ResponseFormat;
+        let (mut ts, _cancel) = spawn_station();
+        let (far_tx, mut far_rx) = mpsc::channel(1);
+        ts.connector = Arc::new(Answering(far_tx));
+        let (maker, app_modes) = (ts.maker(), ts.app_modes::<MockIo>());
+        let record = SessionRecord {
+            remote: Some(Address::Socket("127.0.0.1:42466".parse().unwrap())),
+            ..SessionRecord::new(
+                id("KZ2X"),
+                id("N7LEM"),
+                Origin::Engine(crate::core::transport::Protocol::Telnet),
+            )
+        };
+        let key = ts.sessions.inner().write().unwrap().insert(record);
+        let state = State::from_key(id("KZ2X"), false, id("N7LEM"), key);
+        let endpoint = Endpoint::Ax25 {
+            port: crate::types::port::Num::new(1).unwrap(),
+            dst: id("VK2DOT"),
+            via: Vec::new(),
+            src: id("KZ2X"),
+        };
+
+        let mut cache = Cache::<MockIo>::new();
+        let mut io = MockIo::new();
+        cache.get_or_create(&Next::Call(endpoint), &maker, &app_modes, &state, None, &mut io).await;
+        let far = far_rx.recv().await.expect("the call reaches the far end");
+        let users = || crate::apps::commands::query_users(&ts.sessions.view()).format();
+        assert_eq!(
+            users(),
+            "Sessions: 1\n  KZ2X (Telnet 127.0.0.1:42466)      <--> VK2DOT (AX.25 port 1)\n"
+        );
+
+        transport::Adapter::disconnect(&far);
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while ts.sessions.view().len() > 1 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the placed call leaves the registry when it ends");
+        assert_eq!(users(), "Sessions: 1\n  KZ2X (Telnet 127.0.0.1:42466)\n");
+    }
+
     // ── ErrorStub tests ──────────────────────────────────────────
 
     #[tokio::test]
