@@ -697,6 +697,42 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "usrv-2gu"]
+    fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured() {
+        let dir = TempDir::new().unwrap();
+        let mut config = crate::test_util::test_config_with_bbs();
+        let mail = config.services.as_mut().and_then(|s| s.mail.as_mut()).unwrap();
+        mail.filters.bad_words = vec!["spam".into()];
+        mail.send_sys_to_sysop_call = true;
+        let engine = ForwardEngine::from_station_config(&config, "N7LEM".into());
+        let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
+
+        let id = engine
+            .receive_message(
+                message::Type::Personal,
+                "VK2DOT",
+                "KZ2X",
+                "",
+                "1_VK2DOT",
+                "Offer",
+                b"cheap spam here",
+                &[],
+                &store,
+            )
+            .unwrap();
+
+        let notice = store.get_header(message::Id(id.0 + 1)).unwrap().expect("a notice");
+        assert_eq!(
+            (notice.from.as_str(), notice.to.as_str(), notice.subject.as_str()),
+            ("SYSTEM", "N7LEM", "Message 1 Held")
+        );
+        assert_eq!(
+            store.read_body(notice.id).unwrap(),
+            "Message 1 Held\nFrom VK2DOT to KZ2X: Offer\n"
+        );
+    }
+
+    #[test]
     fn receive_message_creates_in_store() {
         let dir = TempDir::new().unwrap();
         let partners = vec![make_partner("W1AW", 60)];

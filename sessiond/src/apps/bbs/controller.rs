@@ -610,6 +610,46 @@ mod tests {
         (bbs, messages)
     }
 
+    #[tokio::test]
+    #[ignore = "usrv-2gu"]
+    async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
+        for (to_the_call, noticed) in [(false, "SYSOP"), (true, "N7LEM")] {
+            let mut station = crate::test_util::test_config_with_bbs();
+            let mail = station.services.as_mut().and_then(|s| s.mail.as_mut()).unwrap();
+            mail.filters.bad_words = vec!["spam".into()];
+            mail.send_sys_to_sysop_call = to_the_call;
+            let (messages, profiles, wp) = test_stores();
+            let forward = tests_support::forward_for(&messages, &profiles, &wp);
+            let mut bbs = Bbs::new(
+                "KZ2X",
+                false,
+                test_identity(),
+                messages.clone(),
+                profiles,
+                wp,
+                forward,
+                BbsConfig {
+                    data_dir: test_config().data_dir,
+                    ..BbsConfig::from_station_config(&station).unwrap()
+                },
+            );
+
+            let held =
+                bbs.store(message::Type::Personal, "VK2DOT", "", "Offer", "cheap spam").unwrap();
+
+            assert!(matches!(held, SendResult::Held(message::Id(1))), "{held:?}");
+            let notice = messages.get_header(message::Id(2)).unwrap().expect("a notice");
+            assert_eq!(
+                (notice.from.as_str(), notice.to.as_str(), notice.subject.as_str()),
+                ("SYSTEM", noticed, "Message 1 Held")
+            );
+            assert_eq!(
+                messages.read_body(message::Id(2)).unwrap(),
+                "Message 1 Held\nFrom KZ2X to VK2DOT: Offer\n"
+            );
+        }
+    }
+
     fn seed_message(
         store: &message_store::Handle,
         msg_type: message::Type,
