@@ -1455,6 +1455,18 @@ mod tests {
         port::Id,
         crossbeam_channel::Receiver<Bytes>,
     ) {
+        test_router_holding(400)
+    }
+
+    /// [`test_router`], with room for `max_destinations`.
+    fn test_router_holding(
+        max_destinations: u16,
+    ) -> (
+        Router,
+        port::Id,
+        port::Id,
+        crossbeam_channel::Receiver<Bytes>,
+    ) {
         let small = port::Id::new(1).expect("a port");
         let large = port::Id::new(2).expect("a port");
         let (small_mac, small_rx) = test_mac("hf", 60);
@@ -1474,7 +1486,7 @@ mod tests {
                 broadcast_interval: Duration::from_secs(300),
                 ttl: 7,
                 min_quality: 10,
-                max_destinations: 400,
+                max_destinations,
                 obsolescence_init: 6,
                 window: protocol::netrom::transport::Window::new(4).expect("a window"),
                 paclen: 236,
@@ -1503,6 +1515,55 @@ mod tests {
             large,
             small_rx,
         )
+    }
+
+    #[test]
+    #[ignore = "ukza-1v7"]
+    fn a_destination_with_a_circuit_up_is_not_evicted_from_a_full_table() {
+        // Four locked neighbours and room for two more: a better node
+        // heard must push one out, and it is not the one in use.
+        let (mut router, small, _large, _frames) = test_router_holding(6);
+        let call = |s: &str| station::Id::try_from(s).expect("a station");
+        let via = Via {
+            id: call("VK2AAA"),
+            port: small,
+        };
+        let policy = PortPolicy {
+            quality: Quality::new(200).expect("a quality"),
+            normalize: false,
+        };
+        let heard = |router: &mut Router, entries: &[(&str, u8)]| {
+            let nodes = Nodes {
+                alias: Alias::BLANK,
+                entries: entries
+                    .iter()
+                    .map(|&(node, quality)| protocol::netrom::routing::NodesEntry {
+                        destination: call(node),
+                        alias: Alias::BLANK,
+                        best_neighbor: via.id,
+                        quality: Some(Quality::new(quality).expect("a quality")),
+                    })
+                    .collect(),
+            };
+            router.table.heard_nodes(via, policy, &nodes);
+        };
+        heard(&mut router, &[("W1AW", 50), ("K1ABC", 150)]);
+        let (session, _user_end) = session::attach();
+        let (routing, _routed) = tokio::sync::oneshot::channel();
+        router.on_command(Command::Connect {
+            node: call("W1AW"),
+            user: call("N7LEM"),
+            session,
+            routing,
+        });
+
+        heard(&mut router, &[("N0NEW", 250)]);
+
+        let known = |node: &str| router.table.find(node).is_some();
+        assert_eq!(
+            (known("W1AW"), known("K1ABC"), known("N0NEW")),
+            (true, false, true)
+        );
     }
 
     #[test]
