@@ -24,8 +24,9 @@ use crate::apps::session::mode::{AppModeFactory, AppModeFuture, Mode, Next};
 use crate::apps::session::{Io, State};
 use crate::core::services::forward::ForwardHandle;
 use crate::mail::BbsConfig;
+use crate::mail::fbb::sid;
 
-use super::{Bbs, Caller, TextUi, is_sid_line};
+use super::{Bbs, Caller, TextUi};
 use crate::apps::node::Response;
 
 // ── Factory ─────────────────────────────────────────────────────────
@@ -172,13 +173,13 @@ impl BbsMode {
         state.touch();
 
         // SID detection: if the remote sends a SID, transition to FBB.
-        if is_sid_line(first_line.trim()) {
+        if let Some(theirs) = sid::parse_sid(first_line.trim()) {
             log::info!(
                 "BBS {}: remote sent SID, entering FBB relay: {}",
                 state.id,
                 first_line.trim()
             );
-            return Err(Some(Next::FbbRelay));
+            return Err(Some(Next::FbbRelay(theirs)));
         }
 
         // Normal command — dispatch it before entering the loop.
@@ -403,7 +404,15 @@ mod tests {
         let mut state = test_state();
 
         let result = mode.run(&mut io, &mut state).await;
-        assert_eq!(result, Some(Next::FbbRelay));
+        assert_eq!(
+            result,
+            Some(Next::FbbRelay(sid::SidFlags {
+                blocked: true,
+                hierarchical: true,
+                compressed: true,
+                ..Default::default()
+            }))
+        );
     }
 
     // ── Command processing tests ────────────────────────────────

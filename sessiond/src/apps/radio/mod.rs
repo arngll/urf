@@ -216,7 +216,6 @@ mod tests {
             body: b"hello".to_vec(),
             created: jiff::Timestamp::UNIX_EPOCH,
             subject: "Hi".into(),
-            compressed_body: None,
         }]
     }
 

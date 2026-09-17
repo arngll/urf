@@ -36,7 +36,7 @@ use tokio_util::codec::{Framed, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
 use crate::core::services::forward::ForwardHandle;
-use crate::mail::fbb::sid::{self, SidFlags};
+use crate::mail::fbb::sid;
 use crate::types::station;
 
 use crate::apps::fbb_receive::{self, FbbIo};
@@ -299,14 +299,11 @@ async fn run_incoming_fbb(
     forward: Option<&ForwardHandle>,
 ) -> io::Result<()> {
     // Build and send our SID.
-    let our_sid =
-        SidFlags { blocked: true, hierarchical: true, compressed: true, ..Default::default() };
-    let sid_line = sid::generate_sid("ubpq", "0.1.0", &our_sid);
-    send_line(framed, &sid_line).await?;
+    send_line(framed, &fbb_receive::sid_line()).await?;
     send_line(framed, ">").await?;
 
     // Read remote SID.  Skip empty lines and prompts.
-    let _remote_sid = loop {
+    let theirs = loop {
         let line = match read_line(framed).await {
             Some(l) => l,
             None => return Ok(()),
@@ -324,9 +321,14 @@ async fn run_incoming_fbb(
     // Delegate to shared FBB receive logic.
     let label = format!("Relay {addr}");
     let mut fbb_io = FramedFbbIo { framed };
-    let _outcome =
-        fbb_receive::run_fbb_receive(&mut fbb_io, &label, &remote_call.to_string(), forward)
-            .await?;
+    let _outcome = fbb_receive::run_fbb_receive(
+        &mut fbb_io,
+        &label,
+        &remote_call.to_string(),
+        &theirs,
+        forward,
+    )
+    .await?;
 
     Ok(())
 }
@@ -339,7 +341,7 @@ async fn send_line(framed: &mut Framed<TcpStream, LinesCodec>, line: &str) -> io
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mail::fbb::proposal::{self, Disposition, Proposal, ProposalFormat};
+    use crate::mail::fbb::proposal::{Proposal, ProposalFormat};
     use crate::mail::fbb::transfer::{self, encode_binary_message};
     use crate::types::message;
 
@@ -407,7 +409,7 @@ mod tests {
 
         assert_eq!(answer("wrong").await, "Password :\r\nInvalid password\r\n");
         assert_eq!(answer("nope$2$W1AW").await, "Password :\r\nInvalid password\r\n");
-        assert_eq!(answer("hunter2").await, "Password :\r\n[ubpq-0.1.0-FHB$]\r\n>\r\n");
+        assert_eq!(answer("hunter2").await, "Password :\r\n[ubpq-0.1.0-FHB1$]\r\n>\r\n");
 
         cancel.cancel();
         let _ = server.await;
@@ -489,7 +491,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-eb0"]
     async fn a_b1_partners_compressed_body_is_stored_as_it_was_written() {
         use crate::core::services::forward::ForwardCommand;
         use crate::mail::fbb::{lzhuf, proposal::Disposition};
@@ -643,182 +644,6 @@ mod tests {
         .unwrap();
 
         caller.await.unwrap();
-    }
-
-    /// Simulate an incoming FBB session using a TCP socket pair.
-    ///
-    /// The "remote" side sends a SID, proposals, and binary-framed
-    /// message bodies. The relay side processes them via the manual
-    /// protocol driving approach.
-    #[tokio::test]
-    async fn incoming_fbb_session_protocol_exchange() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let local_addr = listener.local_addr().unwrap();
-
-        let client_task = tokio::spawn(async move {
-            let mut stream = TcpStream::connect(local_addr).await.unwrap();
-
-            // Read server's SID.
-            let mut buf = vec![0u8; 512];
-            let n = stream.read(&mut buf).await.unwrap();
-            let sid_response = String::from_utf8_lossy(&buf[..n]);
-            assert!(
-                sid_response.contains("[ubpq-"),
-                "expected SID from server, got: {sid_response}"
-            );
-
-            // Send our SID.
-            stream.write_all(b"[FBB-7.00-FHB$]\r\n").await.unwrap();
-
-            // Read server's FF (no outgoing proposals).
-            let n = stream.read(&mut buf).await.unwrap();
-            let ff_response = String::from_utf8_lossy(&buf[..n]);
-            assert!(ff_response.contains("FF"), "expected FF from server, got: {ff_response}");
-
-            // Send two proposals.
-            let prop1 = "FB P VK2DOT N7LEM OCEANA 11111_VK2DOT 100 50";
-            let prop2 = "FB B W1AW ARRL AMPR 22222_W1AW 200 100";
-            let mut sum = proposal::Checksum::default();
-            sum.add_line(prop1);
-            sum.add_line(prop2);
-            let checksum_line = sum.trailer();
-
-            stream.write_all(format!("{prop1}\r\n").as_bytes()).await.unwrap();
-            stream.write_all(format!("{prop2}\r\n").as_bytes()).await.unwrap();
-            stream.write_all(format!("{checksum_line}\r\n").as_bytes()).await.unwrap();
-
-            // Read FS response.
-            let n = stream.read(&mut buf).await.unwrap();
-            let fs_response = String::from_utf8_lossy(&buf[..n]);
-            assert!(fs_response.contains("FS"), "expected FS from server, got: {fs_response}");
-
-            let fs_line = fs_response.trim();
-            let dispositions = proposal::parse_fs_line(fs_line).unwrap();
-            assert_eq!(dispositions.len(), 2, "expected 2 dispositions");
-
-            // Send binary-framed bodies for accepted proposals.
-            for disp in &dispositions {
-                if matches!(disp, Disposition::Accept) {
-                    let body = b"Test message body content.\r\n";
-                    let encoded = encode_binary_message("test_bid", body, 0, 256).unwrap();
-                    stream.write_all(&encoded).await.unwrap();
-                }
-            }
-
-            // Read server's FF (next round).
-            let n = stream.read(&mut buf).await.unwrap();
-            let ff2 = String::from_utf8_lossy(&buf[..n]);
-            assert!(ff2.contains("FF"), "expected second FF from server, got: {ff2}");
-            stream.write_all(b"FQ\r\n").await.unwrap();
-
-            // Read server's FQ response.
-            let n = stream.read(&mut buf).await.unwrap();
-            let fq_response = String::from_utf8_lossy(&buf[..n]);
-            assert!(fq_response.contains("FQ"), "expected FQ from server, got: {fq_response}");
-        });
-
-        // Accept the connection on the server side.
-        let (stream, addr) = listener.accept().await.unwrap();
-        let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));
-        let call = station::Id::parse("VK2DOT").unwrap();
-
-        // Manual protocol driving.
-
-        // 1. Send SID.
-        let our_sid =
-            SidFlags { blocked: true, hierarchical: true, compressed: true, ..Default::default() };
-        let sid_str = sid::generate_sid("ubpq", "0.1.0", &our_sid);
-        send_line(&mut framed, &sid_str).await.unwrap();
-
-        // 2. Read remote SID.
-        let sid_line = read_line(&mut framed).await.unwrap();
-        assert!(sid::parse_sid(sid_line.trim()).is_some());
-
-        // 3. Send FF.
-        send_line(&mut framed, "FF").await.unwrap();
-
-        // 4. Read proposals.
-        let mut proposals = Vec::new();
-        loop {
-            let line = read_line(&mut framed).await.unwrap();
-            let line = line.trim().to_string();
-            if line.starts_with("F>") {
-                break;
-            }
-            if let Ok(prop) = proposal::parse_proposal_line(&line) {
-                proposals.push(prop);
-            }
-        }
-        assert_eq!(proposals.len(), 2);
-        assert_eq!(proposals[0].from, "VK2DOT");
-        assert_eq!(proposals[1].from, "W1AW");
-
-        // 5. Accept all.
-        let dispositions: Vec<Disposition> =
-            proposals.iter().map(|_| Disposition::Accept).collect();
-        let fs_line = proposal::encode_fs_line(&dispositions);
-        send_line(&mut framed, &fs_line).await.unwrap();
-
-        // 6. Read binary bodies from the raw stream.
-        let mut raw_buf = Vec::new();
-        let stream_ref = framed.get_mut();
-        for prop in &proposals {
-            let (body, _title) =
-                read_binary_message_for_test(stream_ref, &mut raw_buf).await.unwrap();
-            assert!(!body.is_empty(), "expected non-empty body for bid={}", prop.bid);
-        }
-
-        // 7. Send second FF, read FQ, send FQ.
-        send_line(&mut framed, "FF").await.unwrap();
-        let quit_line = read_line(&mut framed).await.unwrap();
-        assert!(quit_line.trim().eq_ignore_ascii_case("FQ"));
-        send_line(&mut framed, "FQ").await.unwrap();
-
-        // Wait for client.
-        tokio::time::timeout(std::time::Duration::from_secs(5), client_task)
-            .await
-            .expect("client task timed out")
-            .expect("client task panicked");
-
-        // Verify proposal fields.
-        assert_eq!(proposals[0].msg_type, message::Type::Personal);
-        assert_eq!(proposals[0].bid, "11111_VK2DOT");
-        assert_eq!(proposals[1].msg_type, message::Type::Bulletin);
-        assert_eq!(proposals[1].bid, "22222_W1AW");
-
-        log::info!("Relay incoming FBB protocol test passed (addr={addr}, call={call})");
-    }
-
-    /// Read a complete FBB binary transfer message from a raw TCP stream
-    /// (test helper — mirrors the logic in `fbb_receive` but operates
-    /// directly on a `TcpStream`).
-    async fn read_binary_message_for_test(
-        stream: &mut TcpStream,
-        buf: &mut Vec<u8>,
-    ) -> io::Result<(Vec<u8>, String)> {
-        let mut tmp = [0u8; 4096];
-        loop {
-            if !buf.is_empty() {
-                match transfer::decode_binary_message_counted(buf) {
-                    Ok((title, body, _offset, consumed)) => {
-                        buf.drain(..consumed);
-                        return Ok((body, title));
-                    }
-                    Err(transfer::TransferError::TruncatedFrame) => {}
-                    Err(e) => {
-                        return Err(io::Error::other(format!("binary transfer decode: {e}")));
-                    }
-                }
-            }
-            let n = stream.read(&mut tmp).await?;
-            if n == 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "connection closed during binary transfer",
-                ));
-            }
-            buf.extend_from_slice(&tmp[..n]);
-        }
     }
 
     #[test]

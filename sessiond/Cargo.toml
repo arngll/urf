@@ -28,7 +28,6 @@ kdl = "6"
 libunftp = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 log = "0.4"
 logos = "0.16"
-lzma-rs = "0.3"
 maidenhead = "0.2"
 maud = { version = "0.27", features = ["axum"] }
 md-5 = "0.10"

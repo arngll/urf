@@ -392,6 +392,7 @@ mod tests {
     use tokio::sync::mpsc;
 
     use crate::core::services::forward::ForwardCommand;
+    use crate::mail::fbb::lzhuf;
     use crate::mail::fbb::proposal::Disposition;
     use crate::mail::fbb::transfer;
     use crate::protocol::transport::{Close, pair};
@@ -451,7 +452,13 @@ mod tests {
                     other => panic!("unexpected {other:?}"),
                 }
             }
-            let mut chunk = transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap();
+            let mut chunk = transfer::encode_binary_message(
+                "Fifth try",
+                &lzhuf::compress(b"body", lzhuf::Framing::B0),
+                0,
+                256,
+            )
+            .unwrap();
             chunk.extend_from_slice(b"FF\r");
             partner.send(Bytes::from(chunk)).await.unwrap();
             read_to_close(&partner).await

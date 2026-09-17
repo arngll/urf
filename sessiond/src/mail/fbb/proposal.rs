@@ -52,7 +52,7 @@ pub enum ProposalFormat {
     Ascii,
     /// `FB` — binary (compressed) transfer.
     Binary,
-    /// `FC` — encapsulated message (B2/Winlink) with LZMA compression.
+    /// `FC` — encapsulated message (B2/Winlink) with LZHUF compression.
     Encapsulated,
 }
 

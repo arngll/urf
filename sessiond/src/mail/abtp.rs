@@ -302,7 +302,6 @@ mod tests {
             body: body.to_vec(),
             created: Timestamp::UNIX_EPOCH,
             subject: "Test message".into(),
-            compressed_body: None,
         }
     }
 

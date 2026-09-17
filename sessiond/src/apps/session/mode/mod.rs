@@ -39,6 +39,7 @@ use std::sync::Arc;
 use crate::core::monitor::{MonitorFrame, MonitorLog};
 use crate::core::sessions::{Placed, SessionEvent, Sessions};
 use crate::core::transport::{Address, ConnectError, Connector, Endpoint};
+use crate::mail::fbb::sid::SidFlags;
 use crate::protocol::transport::{self, Received};
 use crate::types::keys::SessionKey;
 use crate::types::station;
@@ -62,7 +63,7 @@ pub enum Next {
     /// An outbound call, over whichever protocol the endpoint names.
     Call(Endpoint),
     /// FBB B2F mail relay protocol.
-    FbbRelay,
+    FbbRelay(SidFlags),
     /// Spawn an external command as a child process with piped stdio.
     Spawn(SpawnCommand),
     /// Authenticated Block Transfer Protocol session.
@@ -83,41 +84,6 @@ pub struct SpawnCommand {
     pub program: std::path::PathBuf,
     /// Command-line arguments.
     pub args: Vec<String>,
-}
-
-// ── Initial ──────────────────────────────────────────────────────
-
-/// Configuration-level initial mode selection.
-///
-/// Determines which mode a session starts in based on port or server
-/// configuration.  Unlike [`Next`], which captures all runtime mode
-/// transitions including ephemeral modes like [`Gateway`](Next::Gateway),
-/// `Initial` is restricted to the static choices available at the
-/// configuration level.
-///
-/// Defaults to [`Interactive`](Self::Interactive) (Node mode).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Initial {
-    /// Interactive command session — starts in Node mode.
-    #[default]
-    Interactive,
-    /// Dedicated BBS access — starts directly in BBS mode.
-    Bbs,
-    /// FBB relay port — starts in binary FBB relay mode.
-    FbbRelay,
-    /// Dedicated ABTP port — starts in ABTP transfer mode.
-    Abtp,
-}
-
-impl From<Initial> for Next {
-    fn from(initial: Initial) -> Self {
-        match initial {
-            Initial::Interactive => Self::Node,
-            Initial::Bbs => Self::Bbs,
-            Initial::FbbRelay => Self::FbbRelay,
-            Initial::Abtp => Self::Abtp,
-        }
-    }
 }
 
 // ── Kind ─────────────────────────────────────────────────────
@@ -145,7 +111,7 @@ impl Next {
             Self::Node => Some(Kind::Node),
             Self::Bbs => Some(Kind::Bbs),
             Self::Chat => Some(Kind::Chat),
-            Self::Call(_) | Self::FbbRelay | Self::Spawn(_) | Self::Abtp => None,
+            Self::Call(_) | Self::FbbRelay(_) | Self::Spawn(_) | Self::Abtp => None,
         }
     }
 }
@@ -506,9 +472,9 @@ impl Maker {
     /// welcome has already sent ours and the BBS has read theirs, so
     /// the exchange is over and what remains is the proposal loop
     /// (usrv-227).
-    pub fn fbb_relay<I: Io>(&self) -> Box<dyn Mode<I>> {
+    pub fn fbb_relay<I: Io>(&self, theirs: &SidFlags) -> Box<dyn Mode<I>> {
         match &self.mail {
-            Some(mail) => Box::new(fbb_relay::FbbRelayMode::new(mail.clone())),
+            Some(mail) => Box::new(fbb_relay::FbbRelayMode::new(mail.clone(), *theirs)),
             None => {
                 Box::new(ErrorStub::new("Mail is not configured here.\n".into(), Some(Next::Node)))
             }
@@ -611,7 +577,7 @@ impl<I: Io> Cache<I> {
                 // ephemeral slot (overwrites any previous ephemeral).
                 let mode = match next {
                     Next::Call(endpoint) => maker.gateway(endpoint.clone(), state, io).await,
-                    Next::FbbRelay => maker.fbb_relay(),
+                    Next::FbbRelay(theirs) => maker.fbb_relay(theirs),
                     Next::Spawn(cmd) => maker.spawn(cmd),
                     Next::Abtp => maker.abtp(state).await,
                     _ => unreachable!("non-ephemeral modes handled above"),
@@ -730,40 +696,13 @@ mod tests {
             Next::Call(Endpoint::Netrom { dst: id("N7LEM"), user: id("VK2DOT") }).kind(),
             None
         );
-        assert_eq!(Next::FbbRelay.kind(), None);
+        assert_eq!(Next::FbbRelay(SidFlags::default()).kind(), None);
         assert_eq!(
             Next::Spawn(SpawnCommand { program: "/bin/echo".into(), args: vec!["hello".into()] })
                 .kind(),
             None
         );
         assert_eq!(Next::Abtp.kind(), None);
-    }
-
-    // ── Initial tests ────────────────────────────────────────────
-
-    #[test]
-    fn initial_default_is_interactive() {
-        assert_eq!(Initial::default(), Initial::Interactive);
-    }
-
-    #[test]
-    fn initial_interactive_maps_to_node() {
-        assert_eq!(Next::from(Initial::Interactive), Next::Node);
-    }
-
-    #[test]
-    fn initial_bbs_maps_to_bbs() {
-        assert_eq!(Next::from(Initial::Bbs), Next::Bbs);
-    }
-
-    #[test]
-    fn initial_fbb_relay_maps_to_fbb_relay() {
-        assert_eq!(Next::from(Initial::FbbRelay), Next::FbbRelay);
-    }
-
-    #[test]
-    fn initial_abtp_maps_to_abtp() {
-        assert_eq!(Next::from(Initial::Abtp), Next::Abtp);
     }
 
     // ── AppModes tests ──────────────────────────────────────────
@@ -807,7 +746,7 @@ mod tests {
     #[tokio::test]
     async fn maker_fbb_relay_without_mail_says_so_and_returns_to_the_node() {
         let (maker, _modes) = make_station();
-        let mut mode: Box<dyn Mode<MockIo>> = maker.fbb_relay();
+        let mut mode: Box<dyn Mode<MockIo>> = maker.fbb_relay(&SidFlags::default());
         let mut io = MockIo::new();
         let mut state = test_state();
 
@@ -915,7 +854,14 @@ mod tests {
         let state = test_state();
 
         let _mode = cache
-            .get_or_create(&Next::FbbRelay, &maker, &modes, &state, None, &mut MockIo::new())
+            .get_or_create(
+                &Next::FbbRelay(SidFlags::default()),
+                &maker,
+                &modes,
+                &state,
+                None,
+                &mut MockIo::new(),
+            )
             .await;
 
         // FBB should not appear in the cached map.

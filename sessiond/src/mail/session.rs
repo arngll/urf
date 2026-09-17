@@ -18,9 +18,8 @@
 
 use jiff::Timestamp;
 
-use crate::mail::fbb::b2;
-use crate::mail::fbb::compress;
-use crate::mail::fbb::proposal::{self, Checksum, Disposition, Proposal, ProposalFormat};
+use crate::mail::fbb::bodies::Bodies;
+use crate::mail::fbb::proposal::{self, Checksum, Disposition, Proposal};
 use crate::mail::fbb::sid::{self, SidFlags};
 use crate::mail::fbb::transfer;
 use crate::protocol::didadit::block::InfoFields;
@@ -63,9 +62,6 @@ pub struct TxEntry {
     pub created: Timestamp,
     /// Message subject line (for B2 EM container).
     pub subject: String,
-    /// Pre-compressed B2 body (EM container, LZMA'd). Populated during
-    /// proposal generation when B2 mode is active.
-    pub compressed_body: Option<Vec<u8>>,
 }
 
 impl TxEntry {
@@ -91,10 +87,31 @@ impl TxEntry {
 ///
 /// Created when both SIDs have been parsed, kept through
 /// subsequent line-input phases that need the negotiated mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Transfer {
+    Blocks(Bodies),
+    Didadit,
+}
+
 #[derive(Debug)]
-struct SessionCtx {
-    use_b2: bool,
-    use_didadit: bool,
+struct Proposed {
+    proposal: Proposal,
+    msg_id: message::Id,
+    created: Timestamp,
+    title: String,
+    wire: Vec<u8>,
+}
+
+impl Transfer {
+    fn propose(self, entry: TxEntry) -> Proposed {
+        let title = entry.title().to_owned();
+        let TxEntry { proposal, msg_id, body, created, subject: _ } = entry;
+        let (proposal, wire) = match self {
+            Self::Blocks(bodies) => bodies.pack(proposal, created, &title, &body),
+            Self::Didadit => (proposal, body),
+        };
+        Proposed { proposal, msg_id, created, title, wire }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -116,8 +133,8 @@ pub struct AwaitingSid {
 /// (accept/reject) response line.
 #[derive(Debug)]
 pub struct AwaitingFs {
-    ctx: SessionCtx,
-    batch: Vec<TxEntry>,
+    transfer: Transfer,
+    batch: Vec<Proposed>,
     rest: Vec<TxEntry>,
 }
 
@@ -127,7 +144,7 @@ pub struct AwaitingFs {
 /// bodies) and the remote begins proposing messages to us.
 #[derive(Debug)]
 pub struct ReceivingProposals {
-    ctx: SessionCtx,
+    transfer: Transfer,
     rx_proposals: Vec<Proposal>,
     checksum: Checksum,
     sent: Vec<message::Id>,
@@ -138,7 +155,7 @@ pub struct ReceivingProposals {
 /// which to take.
 #[derive(Debug)]
 pub struct Deciding {
-    ctx: SessionCtx,
+    transfer: Transfer,
     proposals: Vec<Proposal>,
     tx_queue: Vec<TxEntry>,
 }
@@ -151,7 +168,7 @@ impl Deciding {
 
     /// Answer with the `FS` line and expect bodies for what was accepted.
     pub fn decide(self, dispositions: Vec<Disposition>) -> (Vec<FwdAction>, Transition) {
-        let Self { ctx, proposals, tx_queue } = self;
+        let Self { transfer, proposals, tx_queue } = self;
         let fs_line = proposal::encode_fs_line(&dispositions);
         let mut actions = vec![FwdAction::Send(format!("{fs_line}\r").into_bytes())];
         let accepted: Vec<Proposal> = proposals
@@ -161,20 +178,19 @@ impl Deciding {
             .map(|(p, _)| p)
             .collect();
         if accepted.is_empty() {
-            let (mut more, next) = our_turn(ctx, tx_queue);
+            let (mut more, next) = our_turn(transfer, tx_queue);
             actions.append(&mut more);
             return (actions, next);
         }
 
-        let mode = if ctx.use_didadit {
-            ReceiveMode::Didadit {
+        let mode = match transfer {
+            Transfer::Blocks(bodies) => ReceiveMode::Blocks(bodies),
+            Transfer::Didadit => ReceiveMode::Didadit {
                 didadit: Box::new(DidaditSession::new_receiver()),
                 didadit_rx_body: Vec::new(),
-            }
-        } else {
-            ReceiveMode::Fbb
+            },
         };
-        let next = ReceivingBodies { ctx, rx_proposals: accepted, rx_index: 0, mode, tx_queue };
+        let next = ReceivingBodies { rx_proposals: accepted, rx_index: 0, mode, tx_queue };
         (actions, Transition::Binary(Box::new(BinaryPhase::ReceivingBodies(next))))
     }
 }
@@ -185,8 +201,8 @@ impl Deciding {
 /// reach this phase — `SendingBodies` exists only for DIDADIT sessions
 /// where the sender must exchange ACK/data blocks with the receiver.
 pub struct SendingBodies {
-    ctx: SessionCtx,
-    tx_queue: Vec<TxEntry>,
+    transfer: Transfer,
+    tx_queue: Vec<Proposed>,
     dispositions: Vec<Disposition>,
     rest: Vec<TxEntry>,
     didadit: DidaditSession,
@@ -197,14 +213,22 @@ pub struct SendingBodies {
 /// Receive mode: FBB binary framing or DIDADIT block transfer.
 enum ReceiveMode {
     /// Standard FBB binary framing (0x01/0x02/0x04 blocks).
-    Fbb,
+    Blocks(Bodies),
     /// DIDADIT block transfer protocol.
     Didadit { didadit: Box<DidaditSession>, didadit_rx_body: Vec<u8> },
 }
 
+impl ReceiveMode {
+    fn transfer(&self) -> Transfer {
+        match self {
+            Self::Blocks(bodies) => Transfer::Blocks(*bodies),
+            Self::Didadit { .. } => Transfer::Didadit,
+        }
+    }
+}
+
 /// Phase 3b: receiving message bodies from the remote.
 pub struct ReceivingBodies {
-    ctx: SessionCtx,
     rx_proposals: Vec<Proposal>,
     rx_index: usize,
     mode: ReceiveMode,
@@ -260,9 +284,9 @@ impl AwaitingSid {
                 blocked: true,
                 hierarchical: true,
                 compressed: true,
+                b1: true,
                 b2: true,
                 didadit: true,
-                ..Default::default()
             },
             tx_queue,
         }
@@ -279,19 +303,22 @@ impl AwaitingSid {
 
     fn process_line(self, line: &str) -> (Vec<FwdAction>, Transition) {
         if let Some(flags) = sid::parse_sid(line) {
-            // Negotiate B2 — both sides must advertise.
-            let mut use_b2 = flags.b2 && self.our_sid.b2;
-
             // Negotiate DIDADIT — both sides must advertise.
             // DIDADIT and B2 are mutually exclusive; DIDADIT wins.
-            let use_didadit = flags.didadit && self.our_sid.didadit;
-            if use_didadit {
-                use_b2 = false;
-            }
+            let transfer = if flags.didadit && self.our_sid.didadit {
+                Transfer::Didadit
+            } else if let Some(bodies) = self.our_sid.bodies(&flags) {
+                Transfer::Blocks(bodies)
+            } else {
+                return (
+                    vec![FwdAction::Error(
+                        "the partner's SID offers no compressed forwarding".into(),
+                    )],
+                    Transition::Done(End::Disconnect),
+                );
+            };
 
-            let ctx = SessionCtx { use_b2, use_didadit };
-
-            our_turn(ctx, self.tx_queue)
+            our_turn(transfer, self.tx_queue)
         } else if line.starts_with('>') || line.is_empty() {
             // Prompt or empty line — ignore, keep waiting for SID.
             (Vec::new(), Transition::Line(LinePhase::AwaitingSid(self)))
@@ -307,23 +334,13 @@ impl AwaitingSid {
 // ---------------------------------------------------------------------------
 
 impl AwaitingFs {
-    /// Whether this session negotiated B2 (Winlink) mode.
-    pub fn is_b2(&self) -> bool {
-        self.ctx.use_b2
-    }
-
-    /// Whether this session negotiated DIDADIT block transfer mode.
-    pub fn is_didadit(&self) -> bool {
-        self.ctx.use_didadit
-    }
-
     fn process_line(self, line: &str) -> (Vec<FwdAction>, Transition) {
         if let Some(disps) = proposal::parse_fs_line(line) {
             // DIDADIT: start the block transfer session.
-            if self.ctx.use_didadit {
+            if self.transfer == Transfer::Didadit {
                 if find_next_accepted_tx(&disps, 0).is_some() {
                     let (sending, actions) =
-                        SendingBodies::new(self.ctx, self.batch, disps, self.rest);
+                        SendingBodies::new(self.transfer, self.batch, disps, self.rest);
                     return (
                         actions,
                         Transition::Binary(Box::new(BinaryPhase::SendingBodies(Box::new(sending)))),
@@ -344,18 +361,9 @@ impl AwaitingFs {
                 };
 
                 if let Some(offset) = restart_offset
-                    && i < self.batch.len()
+                    && let Some(entry) = self.batch.get(i)
                 {
-                    let entry = &self.batch[i];
-                    let title = entry.title();
-
-                    let body_data = if let Some(ref compressed) = entry.compressed_body {
-                        compressed.as_slice()
-                    } else {
-                        entry.body.as_slice()
-                    };
-
-                    match transfer::encode_binary_message(title, body_data, offset, 256) {
+                    match transfer::encode_binary_message(&entry.title, &entry.wire, offset, 256) {
                         Ok(encoded) => {
                             actions.push(FwdAction::Send(encoded));
                             sent.push(entry.msg_id);
@@ -375,7 +383,7 @@ impl AwaitingFs {
     }
 
     fn partners_turn(self, sent: Vec<message::Id>) -> Transition {
-        ReceivingProposals::new(self.ctx, sent, self.rest).into()
+        ReceivingProposals::new(self.transfer, sent, self.rest).into()
     }
 }
 
@@ -387,8 +395,8 @@ impl ReceivingProposals {
     /// The partner's turn; its first line is the receipt for `sent`.
     /// `tx_queue` is what we still have to propose when the turn
     /// comes back.
-    fn new(ctx: SessionCtx, sent: Vec<message::Id>, tx_queue: Vec<TxEntry>) -> Self {
-        Self { ctx, rx_proposals: Vec::new(), checksum: Checksum::default(), sent, tx_queue }
+    fn new(transfer: Transfer, sent: Vec<message::Id>, tx_queue: Vec<TxEntry>) -> Self {
+        Self { transfer, rx_proposals: Vec::new(), checksum: Checksum::default(), sent, tx_queue }
     }
 
     fn process_line(mut self, line: &str) -> (Vec<FwdAction>, Transition) {
@@ -401,7 +409,7 @@ impl ReceivingProposals {
                 actions.push(FwdAction::Send(b"FQ\r".to_vec()));
                 return (actions, Transition::Done(End::PartnerDisconnects));
             }
-            let (mut more, next) = propose(self.ctx, self.tx_queue);
+            let (mut more, next) = propose(self.transfer, self.tx_queue);
             actions.append(&mut more);
             return (actions, next);
         }
@@ -411,7 +419,7 @@ impl ReceivingProposals {
                 Ok(()) => {
                     let actions = self.confirmed();
                     let deciding = Deciding {
-                        ctx: self.ctx,
+                        transfer: self.transfer,
                         proposals: self.rx_proposals,
                         tx_queue: self.tx_queue,
                     };
@@ -460,8 +468,8 @@ impl SendingBodies {
     /// Returns the constructed phase and the initial DIDADIT actions
     /// (handshake + first data blocks).
     fn new(
-        ctx: SessionCtx,
-        tx_queue: Vec<TxEntry>,
+        transfer: Transfer,
+        tx_queue: Vec<Proposed>,
         mut dispositions: Vec<Disposition>,
         rest: Vec<TxEntry>,
     ) -> (Self, Vec<FwdAction>) {
@@ -481,7 +489,7 @@ impl SendingBodies {
             protocol_version: 1,
         };
         let mut sending = Self {
-            ctx,
+            transfer,
             tx_queue,
             dispositions,
             rest,
@@ -498,7 +506,7 @@ impl SendingBodies {
     /// current TX index, run the initial handshake, and return actions.
     fn begin_didadit_tx_for_current(&mut self) -> Vec<FwdAction> {
         let entry = &self.tx_queue[self.didadit_tx_idx];
-        let body = &entry.body;
+        let body = &entry.wire;
         let digest = <md5::Md5 as md5::Digest>::digest(body);
         let md5_hex = format!("{digest:x}");
 
@@ -536,7 +544,7 @@ impl SendingBodies {
                     }
                     DidaditAction::NeedData { offset, length } => {
                         let entry = &self.tx_queue[self.didadit_tx_idx];
-                        let body = &entry.body;
+                        let body = &entry.wire;
                         let start = offset as usize;
                         let end = (start + length as usize).min(body.len());
                         let chunk = &body[start..end];
@@ -567,7 +575,7 @@ impl SendingBodies {
                         }
 
                         if !self.rest.is_empty() {
-                            let (mut more, next) = propose(self.ctx, self.rest);
+                            let (mut more, next) = propose(self.transfer, self.rest);
                             fwd_actions.append(&mut more);
                             return (fwd_actions, next);
                         }
@@ -593,8 +601,8 @@ impl SendingBodies {
 
 impl ReceivingBodies {
     fn process_data(self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition) {
-        match &self.mode {
-            ReceiveMode::Fbb => self.process_fbb_binary(buf),
+        match self.mode {
+            ReceiveMode::Blocks(bodies) => self.process_fbb_binary(bodies, buf),
             ReceiveMode::Didadit { .. } => {
                 let data = std::mem::take(buf);
                 self.process_didadit_rx(&data)
@@ -605,10 +613,14 @@ impl ReceivingBodies {
     /// The bodies are in; propose what we still have, or hand the
     /// turn back with FF.
     fn our_turn(self) -> (Vec<FwdAction>, Transition) {
-        our_turn(self.ctx, self.tx_queue)
+        our_turn(self.mode.transfer(), self.tx_queue)
     }
 
-    fn process_fbb_binary(mut self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition) {
+    fn process_fbb_binary(
+        mut self,
+        bodies: Bodies,
+        buf: &mut Vec<u8>,
+    ) -> (Vec<FwdAction>, Transition) {
         let mut actions = Vec::new();
         loop {
             let (title, raw_body, consumed) = match transfer::decode_binary_message_counted(buf) {
@@ -627,19 +639,18 @@ impl ReceivingBodies {
             buf.drain(..consumed);
 
             let stored = match self.rx_proposals.get(self.rx_index) {
-                Some(prop) if prop.format == ProposalFormat::Encapsulated => {
-                    decode_b2_body(&raw_body)
+                Some(prop) => {
+                    bodies.unpack(prop, title, &raw_body).map(|received| FwdAction::StoreMessage {
+                        msg_type: received.msg_type,
+                        from: received.from,
+                        to: received.to,
+                        at_bbs: received.at_bbs,
+                        bid: received.bid,
+                        subject: received.subject,
+                        body: received.body,
+                        attachments: received.attachments,
+                    })
                 }
-                Some(prop) => Ok(FwdAction::StoreMessage {
-                    msg_type: prop.msg_type,
-                    from: prop.from.clone(),
-                    to: prop.to.clone(),
-                    at_bbs: prop.at_bbs.clone(),
-                    bid: prop.bid.clone(),
-                    subject: title,
-                    body: raw_body,
-                    attachments: Vec::new(),
-                }),
                 None => Err("unexpected body data".into()),
             };
             match stored {
@@ -770,12 +781,9 @@ const BATCH: usize = 5;
 
 /// Our turn with something to send: propose the next batch and wait
 /// for the partner's `FS`.  What does not fit waits in `AwaitingFs`.
-fn propose(ctx: SessionCtx, mut tx_queue: Vec<TxEntry>) -> (Vec<FwdAction>, Transition) {
+fn propose(transfer: Transfer, mut tx_queue: Vec<TxEntry>) -> (Vec<FwdAction>, Transition) {
     let rest = tx_queue.split_off(tx_queue.len().min(BATCH));
-    let mut batch = tx_queue;
-    if ctx.use_b2 {
-        prepare_b2_proposals(&mut batch);
-    }
+    let batch: Vec<Proposed> = tx_queue.into_iter().map(|entry| transfer.propose(entry)).collect();
 
     let proposals: Vec<Proposal> = batch.iter().map(|e| e.proposal.clone()).collect();
     let (lines, checksum_line) = proposal::encode_proposals(&proposals);
@@ -786,49 +794,17 @@ fn propose(ctx: SessionCtx, mut tx_queue: Vec<TxEntry>) -> (Vec<FwdAction>, Tran
     }
 
     let actions = vec![FwdAction::Send(data.into_bytes())];
-    (actions, Transition::Line(LinePhase::AwaitingFs(AwaitingFs { ctx, batch, rest })))
+    (actions, Transition::Line(LinePhase::AwaitingFs(AwaitingFs { transfer, batch, rest })))
 }
 
 /// Our turn: propose the next batch, or say `FF` and take the
 /// partner's proposals.
-fn our_turn(ctx: SessionCtx, tx_queue: Vec<TxEntry>) -> (Vec<FwdAction>, Transition) {
+fn our_turn(transfer: Transfer, tx_queue: Vec<TxEntry>) -> (Vec<FwdAction>, Transition) {
     if tx_queue.is_empty() {
         let actions = vec![FwdAction::Send(b"FF\r".to_vec())];
-        return (actions, ReceivingProposals::new(ctx, Vec::new(), Vec::new()).into());
+        return (actions, ReceivingProposals::new(transfer, Vec::new(), Vec::new()).into());
     }
-    propose(ctx, tx_queue)
-}
-
-/// Convert TX entries to B2 (FC) format: wrap in EM container, LZMA compress.
-fn prepare_b2_proposals(tx_queue: &mut [TxEntry]) {
-    for entry in tx_queue.iter_mut() {
-        let header = b2::B2Header {
-            mid: entry.proposal.bid.clone(),
-            date: format_b2_date(entry.created),
-            msg_type: entry.proposal.msg_type,
-            from: entry.proposal.from.clone(),
-            to: entry.proposal.to.clone(),
-            subject: entry.title().to_owned(),
-            mbo: String::new(),
-            body_size: entry.body.len(),
-            files: Vec::new(),
-        };
-        let em_container = b2::encode_b2_message(&header, &entry.body, &[]);
-        let uncompressed_size = em_container.len();
-
-        match compress::lzma_compress(&em_container) {
-            Ok(compressed) => {
-                let compressed_size = compressed.len();
-                entry.compressed_body = Some(compressed);
-                entry.proposal.format = ProposalFormat::Encapsulated;
-                entry.proposal.size = uncompressed_size;
-                entry.proposal.compressed_size = compressed_size;
-            }
-            Err(_) => {
-                entry.compressed_body = None;
-            }
-        }
-    }
+    propose(transfer, tx_queue)
 }
 
 /// Find the next accepted (or restarted) TX entry at or after `from`.
@@ -854,36 +830,6 @@ fn drain_didadit_actions(session: &mut DidaditSession) -> Vec<FwdAction> {
             _ => None,
         })
         .collect()
-}
-
-/// Decode a B2 incoming body: LZMA decompress → parse EM container → extract.
-fn decode_b2_body(compressed: &[u8]) -> Result<FwdAction, String> {
-    let decompressed = compress::lzma_decompress(compressed, 10 * 1024 * 1024)
-        .map_err(|e| format!("B2 decompress failed: {e}"))?;
-
-    match b2::parse_b2_message(&decompressed) {
-        Ok((header, body, file_data)) => Ok(FwdAction::StoreMessage {
-            msg_type: header.msg_type,
-            from: header.from,
-            to: header.to,
-            at_bbs: String::new(),
-            bid: header.mid,
-            subject: header.subject,
-            body,
-            attachments: header
-                .files
-                .into_iter()
-                .zip(file_data)
-                .map(|(f, d)| (f.name, String::new(), d))
-                .collect(),
-        }),
-        Err(e) => Err(format!("B2 EM parse failed: {e}")),
-    }
-}
-
-/// Format a timestamp as a B2-style date string: `YYYY/MM/DD HH:MM`.
-fn format_b2_date(dt: Timestamp) -> String {
-    dt.to_zoned(jiff::tz::TimeZone::UTC).strftime("%Y/%m/%d %H:%M").to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -920,6 +866,9 @@ impl std::fmt::Debug for BinaryPhase {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mail::fbb::b2;
+    use crate::mail::fbb::lzhuf;
+    use crate::mail::fbb::proposal::ProposalFormat;
 
     fn make_tx_entry(msg_id: message::Id, to: &str, bid: &str, body: &[u8]) -> TxEntry {
         TxEntry {
@@ -937,7 +886,6 @@ mod tests {
             body: body.to_vec(),
             created: Timestamp::from_second(1_700_000_000).unwrap(),
             subject: String::new(),
-            compressed_body: None,
         }
     }
 
@@ -1052,7 +1000,13 @@ mod tests {
     fn the_partners_next_line_after_the_bodies_confirms_them() {
         let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
         let (actions, next) = after_fs(vec![entry], "FS +");
-        let body = transfer::encode_binary_message("BID123", b"Hello world", 0, 256).unwrap();
+        let body = transfer::encode_binary_message(
+            "BID123",
+            &lzhuf::compress(b"Hello world", lzhuf::Framing::B0),
+            0,
+            256,
+        )
+        .unwrap();
         assert_eq!(actions, vec![FwdAction::Send(body)]);
         let receiving = expect_line(next);
         assert!(matches!(receiving, LinePhase::ReceivingProposals(_)));
@@ -1098,7 +1052,13 @@ mod tests {
         let e1 = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"msg1");
         let e2 = make_tx_entry(message::Id(2), "W1AW", "BID2", b"msg2");
         let (actions, next) = after_fs(vec![e1, e2], "FS +-");
-        let body = transfer::encode_binary_message("BID1", b"msg1", 0, 256).unwrap();
+        let body = transfer::encode_binary_message(
+            "BID1",
+            &lzhuf::compress(b"msg1", lzhuf::Framing::B0),
+            0,
+            256,
+        )
+        .unwrap();
         assert_eq!(actions, vec![FwdAction::Send(body)]);
 
         let (actions, next) = step_line(expect_line(next), "FF");
@@ -1136,7 +1096,13 @@ mod tests {
         let next = accept_all(step_line(expect_line(next), "F>").1);
         let Transition::Binary(receiving) = next else { panic!("expected Binary, got {next:?}") };
 
-        let body = transfer::encode_binary_message("BID456", b"Hello world", 0, 256).unwrap();
+        let body = transfer::encode_binary_message(
+            "BID456",
+            &lzhuf::compress(b"Hello world", lzhuf::Framing::B0),
+            0,
+            256,
+        )
+        .unwrap();
         let (actions, outcome) = receiving.process_data(&mut body.to_vec());
         assert_eq!(
             actions,
@@ -1184,7 +1150,7 @@ mod tests {
         let (actions, next) = step_line(LinePhase::AwaitingSid(session), "[WL2K-4.0-B2FH$]");
         match next {
             Transition::Line(LinePhase::AwaitingFs(ref af)) => {
-                assert!(af.is_b2());
+                assert_eq!(af.transfer, Transfer::Blocks(Bodies::B2));
             }
             _ => panic!("expected AwaitingFs"),
         }
@@ -1207,7 +1173,7 @@ mod tests {
         let (actions, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
         match next {
             Transition::Line(LinePhase::AwaitingFs(ref af)) => {
-                assert!(!af.is_b2());
+                assert_eq!(af.transfer, Transfer::Blocks(Bodies::B0));
             }
             _ => panic!("expected AwaitingFs"),
         }
@@ -1243,9 +1209,8 @@ mod tests {
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[WL2K-4.0-B2FH$]");
         match next {
             Transition::Line(LinePhase::AwaitingFs(af)) => {
-                assert!(af.batch[0].compressed_body.is_some());
                 assert_eq!(af.batch[0].proposal.format, ProposalFormat::Encapsulated);
-                assert!(af.batch[0].proposal.compressed_size > 0);
+                assert_eq!(af.batch[0].proposal.compressed_size, af.batch[0].wire.len());
             }
             _ => panic!("expected AwaitingFs"),
         }
@@ -1315,7 +1280,7 @@ mod tests {
             files: Vec::new(),
         };
         let em_container = b2::encode_b2_message(&b2_header, b"Hello", &[]);
-        let compressed = compress::lzma_compress(&em_container).unwrap();
+        let compressed = lzhuf::compress(&em_container, lzhuf::Framing::B1);
         let framed = transfer::encode_binary_message("BID_RX", &compressed, 0, 250).unwrap();
 
         let (actions, outcome) = binary_phase.process_data(&mut framed.to_vec());
@@ -1352,7 +1317,13 @@ mod tests {
             _ => panic!("expected Binary phase"),
         };
 
-        let framed = transfer::encode_binary_message("Fifth try", b"plain body", 0, 250).unwrap();
+        let framed = transfer::encode_binary_message(
+            "Fifth try",
+            &lzhuf::compress(b"plain body", lzhuf::Framing::B0),
+            0,
+            250,
+        )
+        .unwrap();
         let (actions, _) = binary_phase.process_data(&mut framed.to_vec());
 
         assert_eq!(
@@ -1395,9 +1366,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-eb0"]
     fn a_b1_partner_is_sent_the_body_compressed_behind_its_crc() {
-        use crate::mail::fbb::lzhuf;
         let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
         let session = AwaitingSid::new_outgoing(vec![entry]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[BPQ-6.0.24.1-B1FHM$]");
@@ -1408,9 +1377,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-eb0"]
     fn a_b0_partners_compressed_body_is_stored_as_it_was_written() {
-        use crate::mail::fbb::lzhuf;
         let receiving = receiving_one("BID9");
         let compressed = lzhuf::compress(b"body", lzhuf::Framing::B0);
         let framed = transfer::encode_binary_message("Hi", &compressed, 0, 250).unwrap();
@@ -1419,7 +1386,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-eb0"]
     fn a_partner_whose_sid_offers_no_compression_is_refused() {
         let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
         let session = AwaitingSid::new_outgoing(vec![entry]);
@@ -1432,18 +1398,16 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-eb0"]
     fn a_b2_partner_is_offered_the_message_as_lzhuf_behind_a_crc() {
-        use crate::mail::fbb::lzhuf;
         let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello World test message");
         let session = AwaitingSid::new_outgoing(vec![entry]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[WL2K-4.0-B2FH$]");
         let Transition::Line(LinePhase::AwaitingFs(offered)) = next else {
             panic!("expected AwaitingFs, got {next:?}")
         };
-        let compressed = offered.batch[0].compressed_body.clone().expect("a compressed body");
+        let compressed = &offered.batch[0].wire;
         assert_eq!(offered.batch[0].proposal.compressed_size, compressed.len());
-        let em = lzhuf::decompress(&compressed, lzhuf::Framing::B1, 1 << 20).unwrap();
+        let em = lzhuf::decompress(compressed, lzhuf::Framing::B1, 1 << 20).unwrap();
         assert_eq!(b2::parse_b2_message(&em).unwrap().1, b"Hello World test message");
     }
 
@@ -1465,7 +1429,13 @@ mod tests {
 
         assert_eq!(actions, vec![FwdAction::Send(b"FS -+\r".to_vec())]);
         let Transition::Binary(receiving) = next else { panic!("expected Binary, got {next:?}") };
-        let mut buf = transfer::encode_binary_message("Two", b"two", 0, 256).unwrap();
+        let mut buf = transfer::encode_binary_message(
+            "Two",
+            &lzhuf::compress(b"two", lzhuf::Framing::B0),
+            0,
+            256,
+        )
+        .unwrap();
         let (actions, next) = receiving.process_data(&mut buf);
         assert_eq!(actions, vec![stored("BID2", "Two", b"two"), FwdAction::Send(b"FF\r".to_vec())]);
         assert!(matches!(next, Transition::Line(LinePhase::ReceivingProposals(_))));
@@ -1522,7 +1492,13 @@ mod tests {
     #[test]
     fn bytes_after_the_last_body_are_left_for_the_line_phase() {
         let receiving = receiving_one("BID456");
-        let mut buf = transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap();
+        let mut buf = transfer::encode_binary_message(
+            "Fifth try",
+            &lzhuf::compress(b"body", lzhuf::Framing::B0),
+            0,
+            256,
+        )
+        .unwrap();
         buf.extend_from_slice(b"FF\r");
 
         let (actions, next) = receiving.process_data(&mut buf);
@@ -1543,8 +1519,22 @@ mod tests {
         let (_, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BID2 3 0");
         let next = accept_all(step_line(expect_line(next), "F>").1);
         let Transition::Binary(receiving) = next else { panic!("expected Binary, got {next:?}") };
-        let mut buf = transfer::encode_binary_message("One", b"one", 0, 256).unwrap();
-        buf.extend(transfer::encode_binary_message("Two", b"two", 0, 256).unwrap());
+        let mut buf = transfer::encode_binary_message(
+            "One",
+            &lzhuf::compress(b"one", lzhuf::Framing::B0),
+            0,
+            256,
+        )
+        .unwrap();
+        buf.extend(
+            transfer::encode_binary_message(
+                "Two",
+                &lzhuf::compress(b"two", lzhuf::Framing::B0),
+                0,
+                256,
+            )
+            .unwrap(),
+        );
 
         let (actions, next) = receiving.process_data(&mut buf);
 
@@ -1563,7 +1553,13 @@ mod tests {
     #[test]
     fn a_partial_body_stays_in_the_buffer_until_the_rest_arrives() {
         let receiving = receiving_one("BID456");
-        let frame = transfer::encode_binary_message("Fifth try", b"body", 0, 256).unwrap();
+        let frame = transfer::encode_binary_message(
+            "Fifth try",
+            &lzhuf::compress(b"body", lzhuf::Framing::B0),
+            0,
+            256,
+        )
+        .unwrap();
         let (head, tail) = frame.split_at(frame.len() / 2);
         let mut buf = head.to_vec();
 
@@ -1646,7 +1642,13 @@ mod tests {
         let (_, next) = step_line(expect_line(next), "F>");
         let (_, next) = expect_decide(next).decide(vec![Disposition::Accept]);
         let Transition::Binary(receiving) = next else { panic!("expected Binary, got {next:?}") };
-        let mut buf = transfer::encode_binary_message("X", b"body", 0, 256).unwrap();
+        let mut buf = transfer::encode_binary_message(
+            "X",
+            &lzhuf::compress(b"body", lzhuf::Framing::B0),
+            0,
+            256,
+        )
+        .unwrap();
 
         let (actions, next) = receiving.process_data(&mut buf);
 
@@ -1695,7 +1697,7 @@ mod tests {
         };
         let (title, body, _) = transfer::decode_binary_message(frame).unwrap();
         assert_eq!(title, "Fifth try");
-        assert_eq!(body, b"body");
+        assert_eq!(lzhuf::decompress(&body, lzhuf::Framing::B0, 64).unwrap(), b"body");
     }
 
     #[test]
@@ -1769,7 +1771,9 @@ mod tests {
         let (sid_actions, next) =
             step_line(LinePhase::AwaitingSid(session), "[RMS Express-1.5.43.0-B2FHIM$]");
         match &next {
-            Transition::Line(LinePhase::AwaitingFs(af)) => assert!(af.is_b2()),
+            Transition::Line(LinePhase::AwaitingFs(af)) => {
+                assert_eq!(af.transfer, Transfer::Blocks(Bodies::B2))
+            }
             _ => panic!("expected AwaitingFs"),
         }
         assert_eq!(sid_actions.len(), 1);
@@ -1793,26 +1797,11 @@ mod tests {
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
         match next {
             Transition::Line(LinePhase::AwaitingFs(af)) => {
-                assert!(!af.is_b2());
+                assert_eq!(af.transfer, Transfer::Blocks(Bodies::B0));
                 assert_eq!(af.batch[0].proposal.format, ProposalFormat::Binary);
-                assert!(af.batch[0].compressed_body.is_none());
             }
             _ => panic!("expected AwaitingFs"),
         }
-    }
-
-    #[test]
-    fn format_b2_date_known_timestamp() {
-        let dt = Timestamp::from_second(1_700_000_000).unwrap();
-        let date = format_b2_date(dt);
-        assert_eq!(date, "2023/11/14 22:13");
-    }
-
-    #[test]
-    fn format_b2_date_epoch() {
-        let dt = Timestamp::from_second(86400).unwrap();
-        let date = format_b2_date(dt);
-        assert_eq!(date, "1970/01/02 00:00");
     }
 
     // --- DIDADIT ---
@@ -1850,8 +1839,7 @@ mod tests {
         let (_, next) = step_line(LinePhase::AwaitingSid(session), DIDADIT_SID);
         match next {
             Transition::Line(LinePhase::AwaitingFs(ref af)) => {
-                assert!(af.is_didadit());
-                assert!(!af.is_b2(), "DIDADIT overrides B2");
+                assert_eq!(af.transfer, Transfer::Didadit);
             }
             _ => panic!("expected AwaitingFs"),
         }
@@ -1866,7 +1854,7 @@ mod tests {
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");
         match next {
             Transition::Line(LinePhase::AwaitingFs(ref af)) => {
-                assert!(!af.is_didadit());
+                assert_eq!(af.transfer, Transfer::Blocks(Bodies::B0));
             }
             _ => panic!("expected AwaitingFs"),
         }
@@ -1881,8 +1869,7 @@ mod tests {
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[TestBBS-1.0-FHB2D$]");
         match next {
             Transition::Line(LinePhase::AwaitingFs(ref af)) => {
-                assert!(af.is_didadit());
-                assert!(!af.is_b2(), "DIDADIT takes precedence over B2");
+                assert_eq!(af.transfer, Transfer::Didadit);
             }
             _ => panic!("expected AwaitingFs"),
         }
@@ -2251,7 +2238,13 @@ mod tests {
     fn didadit_fallback_no_flag() {
         let entry = make_tx_entry(message::Id(1), "VK2DOT", "STD_BID", b"Standard body");
         let (actions, next) = after_fs(vec![entry], "FS +");
-        let body = transfer::encode_binary_message("STD_BID", b"Standard body", 0, 256).unwrap();
+        let body = transfer::encode_binary_message(
+            "STD_BID",
+            &lzhuf::compress(b"Standard body", lzhuf::Framing::B0),
+            0,
+            256,
+        )
+        .unwrap();
         assert_eq!(actions, vec![FwdAction::Send(body)]);
 
         let (actions, next) = step_line(expect_line(next), "FF");

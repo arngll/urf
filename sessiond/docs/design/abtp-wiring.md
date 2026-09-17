@@ -32,8 +32,8 @@ Like FBB forwarding, ABTP has two entry paths:
 - **SID detection** — BBS mode detects an ABTP handshake token in the
   first line from a connecting station, transitions via
   `Next::Abtp`.
-- **Dedicated TCP port** — `mode::Initial::Abtp` starts directly in
-  ABTP mode.
+- **Dedicated TCP port** — an `abtp` service, which the session router
+  starts in `Next::Abtp`.
 - **Node command** — `ABTP` command from node mode.
 
 `Maker::abtp(state)` asks the forward task whether the caller is a

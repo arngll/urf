@@ -144,7 +144,7 @@ impl TextUi {
     /// support FBB forwarding and optionally respond with its own SID
     /// to trigger forwarding mode.
     pub fn welcome(&self) -> String {
-        let sid = our_sid_line();
+        let sid = crate::apps::fbb_receive::sid_line();
         let bbs = self.bbs();
         let total = bbs.message_count().unwrap_or(0);
         let new_count = bbs.count_new().unwrap_or(0);
@@ -327,22 +327,6 @@ impl TextUi {
         }
         Vec::new()
     }
-}
-
-/// Generate our SID string for BBS welcome and forwarding sessions.
-///
-/// Advertises FBB compressed, hierarchical addressing, and blocked
-/// protocol support.
-pub fn our_sid_line() -> String {
-    use crate::mail::fbb::sid::{self, SidFlags};
-    let flags =
-        SidFlags { blocked: true, hierarchical: true, compressed: true, ..Default::default() };
-    sid::generate_sid("ubpq", env!("CARGO_PKG_VERSION"), &flags)
-}
-
-/// Check whether a line is a SID.
-pub fn is_sid_line(line: &str) -> bool {
-    crate::mail::fbb::sid::parse_sid(line).is_some()
 }
 
 #[cfg(test)]
@@ -911,7 +895,7 @@ mod tests {
     #[tokio::test]
     async fn the_welcome_counts_one_message_in_the_singular() {
         let mut ui = make_text_ui();
-        let sid = our_sid_line();
+        let sid = crate::apps::fbb_receive::sid_line();
         assert_eq!(
             ui.welcome(),
             format!("{sid}\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n")
@@ -933,7 +917,7 @@ mod tests {
         let ui = make_text_ui();
         let welcome = ui.welcome();
         assert!(welcome.contains("[ubpq-"), "welcome should start with SID, got: {welcome}");
-        assert!(welcome.contains("FHB$]"), "SID should include FHB$ flags, got: {welcome}");
+        assert!(welcome.contains("FHB1$]"), "SID should include FHB1$ flags, got: {welcome}");
     }
 
     #[tokio::test]
@@ -964,41 +948,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn is_sid_line_detects_sids() {
-        assert!(is_sid_line("[FBB-7.00-FHB$]"));
-        assert!(is_sid_line("[ubpq-0.1.0-FHB$]"));
-        assert!(is_sid_line("  [WL2K-4.0-B2FH$]  "));
-        assert!(is_sid_line("[RMS Express-1.5.43.0-B2FHIM$]"));
-    }
-
-    #[tokio::test]
-    async fn is_sid_line_rejects_non_sids() {
-        assert!(!is_sid_line("HELLO"));
-        assert!(!is_sid_line("[no dollar sign]"));
-        assert!(!is_sid_line("just text $]"));
-        assert!(!is_sid_line(""));
-    }
-
-    #[tokio::test]
-    async fn is_sid_line_accepts_minimal_sid() {
-        // Minimal valid SID with brackets and dollar sign.
-        assert!(is_sid_line("[$]"));
-    }
-
-    #[tokio::test]
     async fn the_sid_a_forward_session_announces_is_one_we_recognize() {
         let actions = crate::mail::session::AwaitingSid::new_outgoing(Vec::new()).on_connected();
         let crate::mail::session::FwdAction::Send(bytes) = &actions[0] else {
             panic!("the first thing a forward session does is announce itself: {actions:?}");
         };
         let sid = String::from_utf8_lossy(bytes);
-        assert!(is_sid_line(sid.trim()), "a peer would not know this for a SID: {sid:?}");
-    }
-
-    #[tokio::test]
-    async fn our_sid_line_format() {
-        let sid = our_sid_line();
-        assert!(sid.starts_with("[ubpq-"), "got: {sid}");
-        assert!(sid.contains("FHB$]"), "expected FHB$ flags, got: {sid}");
+        assert!(
+            crate::mail::fbb::sid::parse_sid(sid.trim()).is_some(),
+            "a peer would not know this for a SID: {sid:?}"
+        );
     }
 }

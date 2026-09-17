@@ -200,7 +200,6 @@ impl ForwardEngine {
                 body,
                 created: header.created,
                 subject: header.subject.clone(),
-                compressed_body: None,
             });
         }
 

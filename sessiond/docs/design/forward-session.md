@@ -86,8 +86,6 @@ queries pending messages and constructs `TxEntry` values containing:
 - **body** — full serialized message bytes
 - **created** — timestamp
 - **subject** — for B2 EM container
-- **compressed_body** — optional pre-compressed B2 body (populated during
-  session)
 
 If a connect script completes successfully, `ScriptFlags` may include a
 `msg_filter` limiting which message types to send.
@@ -137,6 +135,35 @@ another session.
 - `ReceivingBodies` — bodies for the proposals we accepted, FBB
   binary or DIDADIT.
 - `SendingBodies` — DIDADIT block transfer of our accepted bodies.
+
+### Bodies
+
+The SIDs decide how a body is written, as LinBPQ's `Parse_SID`
+(BBSUtilities.c) does, and `AwaitingSid` records the outcome as a
+`Transfer`:
+
+- Both offer `D`: `Transfer::Didadit`, bodies sent as they are.
+- Both offer `2`: B2.  The message goes in a B2 `EM` container,
+  proposed with `FC EM`, and the container is LZHUF-compressed with a
+  CRC-16 in front.
+- Both offer `B` and `1`: B1, the body LZHUF-compressed with a CRC-16
+  in front.
+- Both offer `B`: B0, the body LZHUF-compressed behind its four-byte
+  length.
+- Otherwise the session ends with `the partner's SID offers no
+  compressed forwarding`.  LinBPQ no longer accepts uncompressed
+  blocked forwarding either.
+
+`mail::fbb::bodies::Bodies` packs a body to send and unpacks one
+received; `mail::fbb::lzhuf` is the codec, byte-compatible with
+LinBPQ's `LZHUF.c`.  `propose` packs each message of a batch once, so
+the `FC` sizes are known when the proposal is written, and
+`AwaitingFs` holds the batch as the bytes that go on the wire.
+
+The receive side (the relay port, and a partner that answers the BBS
+welcome with its SID) answers with `[ubpq-<version>-FHB1$]` and agrees
+on bodies the same way in `apps::fbb_receive`.  The BBS hands the
+partner's SID flags on in `Next::FbbRelay`.
 
 ### Interface
 

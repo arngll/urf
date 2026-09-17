@@ -23,6 +23,7 @@ use std::pin::Pin;
 
 use crate::apps::fbb_receive::{self, FbbIo};
 use crate::apps::session::{Error, Io, State};
+use crate::mail::fbb::sid::SidFlags;
 
 use super::{MailHandles, Mode, Next};
 
@@ -71,11 +72,12 @@ impl<I: Io> FbbIo for Bridge<'_, I> {
 /// over when the partner has nothing left to propose.
 pub(super) struct FbbRelayMode {
     mail: MailHandles,
+    theirs: SidFlags,
 }
 
 impl FbbRelayMode {
-    pub(super) fn new(mail: MailHandles) -> Self {
-        Self { mail }
+    pub(super) fn new(mail: MailHandles, theirs: SidFlags) -> Self {
+        Self { mail, theirs }
     }
 }
 
@@ -93,6 +95,7 @@ impl<I: Io> Mode<I> for FbbRelayMode {
                 &mut bridge,
                 &label,
                 &remote,
+                &self.theirs,
                 Some(&self.mail.forward),
             )
             .await;

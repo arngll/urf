@@ -12,7 +12,7 @@
 //! 3. **Binary transfer** — framed message data with checksums.
 
 pub mod b2;
-pub mod compress;
+pub mod bodies;
 pub mod lzhuf;
 pub mod proposal;
 pub mod sid;

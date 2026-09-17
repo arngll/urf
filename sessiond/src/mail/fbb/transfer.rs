@@ -59,8 +59,6 @@ pub enum TransferError {
     },
     /// The title exceeds [`MAX_TITLE_LEN`] bytes.
     TitleTooLong,
-    /// LZMA compression or decompression failed.
-    CompressionError(String),
 }
 
 impl std::fmt::Display for TransferError {
@@ -77,7 +75,6 @@ impl std::fmt::Display for TransferError {
                 )
             }
             TransferError::TitleTooLong => write!(f, "title exceeds 255 bytes"),
-            TransferError::CompressionError(msg) => write!(f, "compression error: {msg}"),
         }
     }
 }
@@ -285,41 +282,6 @@ pub fn decode_binary_message_counted(
     }
 
     Ok((title, body, offset, pos))
-}
-
-/// Encode a message with LZMA compression into FBB binary transfer frames.
-///
-/// Compresses the data with LZMA, then wraps in the standard 0x01/0x02/0x04
-/// binary framing. Used for B2 (FC) proposals.
-///
-/// Returns the compressed+framed bytes and the compressed size (before framing).
-pub fn encode_compressed_message(
-    title: &str,
-    data: &[u8],
-    offset: usize,
-    block_size: usize,
-) -> Result<(Vec<u8>, usize), TransferError> {
-    let compressed =
-        super::compress::lzma_compress(data).map_err(TransferError::CompressionError)?;
-    let compressed_size = compressed.len();
-    let framed = encode_binary_message(title, &compressed, offset, block_size)?;
-    Ok((framed, compressed_size))
-}
-
-/// Decode a LZMA-compressed FBB binary message.
-///
-/// Decodes the binary framing (0x01/0x02/0x04), then LZMA-decompresses the
-/// body. Used for B2 (FC) proposals.
-///
-/// Returns `(title, decompressed_body, resume_offset)`.
-pub fn decode_compressed_message(
-    data: &[u8],
-    max_decompressed_size: usize,
-) -> Result<(String, Vec<u8>, usize), TransferError> {
-    let (title, compressed_body, offset) = decode_binary_message(data)?;
-    let decompressed = super::compress::lzma_decompress(&compressed_body, max_decompressed_size)
-        .map_err(TransferError::CompressionError)?;
-    Ok((title, decompressed, offset))
 }
 
 #[cfg(test)]
@@ -558,68 +520,6 @@ mod tests {
         // And it should decode successfully
         let (_, dec_body, _) = decode_binary_message(&encoded).unwrap();
         assert_eq!(dec_body, body);
-    }
-
-    // --- Compressed transfer tests ---
-
-    #[test]
-    fn compressed_roundtrip_small() {
-        let data = b"Hello, World! This is a B2 test message.";
-        let (framed, comp_size) =
-            encode_compressed_message("B2Test", data, 0, DEFAULT_BLOCK_SIZE).unwrap();
-        assert!(comp_size > 0);
-        let (title, decompressed, offset) =
-            decode_compressed_message(&framed, data.len() * 2).unwrap();
-        assert_eq!(title, "B2Test");
-        assert_eq!(decompressed, data);
-        assert_eq!(offset, 0);
-    }
-
-    #[test]
-    fn compressed_roundtrip_large() {
-        let data: Vec<u8> = (0..5000).map(|i| (i % 256) as u8).collect();
-        let (framed, _) = encode_compressed_message("Large", &data, 0, 250).unwrap();
-        let (_, decompressed, _) = decode_compressed_message(&framed, 10000).unwrap();
-        assert_eq!(decompressed, data);
-    }
-
-    #[test]
-    fn compressed_preserves_offset() {
-        let data = b"offset test";
-        let (framed, _) = encode_compressed_message("Off", data, 999, DEFAULT_BLOCK_SIZE).unwrap();
-        let (_, _, offset) = decode_compressed_message(&framed, 1024).unwrap();
-        assert_eq!(offset, 999);
-    }
-
-    #[test]
-    fn compressed_empty_body() {
-        let data = b"";
-        let (framed, comp_size) =
-            encode_compressed_message("Empty", data, 0, DEFAULT_BLOCK_SIZE).unwrap();
-        assert!(comp_size > 0); // LZMA header even for empty
-        let (_, decompressed, _) = decode_compressed_message(&framed, 1024).unwrap();
-        assert!(decompressed.is_empty());
-    }
-
-    #[test]
-    fn compressed_bad_data_returns_error() {
-        // Construct a valid binary frame with invalid LZMA data inside
-        let bad_lzma = vec![0xFF, 0xFE, 0xFD, 0xFC, 0xFB];
-        let framed = encode_binary_message("Bad", &bad_lzma, 0, DEFAULT_BLOCK_SIZE).unwrap();
-        let result = decode_compressed_message(&framed, 1024);
-        assert!(result.is_err());
-        match result.unwrap_err() {
-            TransferError::CompressionError(_) => {}
-            other => panic!("expected CompressionError, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn compressed_text_actually_compresses() {
-        let text = "The quick brown fox jumps over the lazy dog. ".repeat(50);
-        let (_, comp_size) =
-            encode_compressed_message("Text", text.as_bytes(), 0, DEFAULT_BLOCK_SIZE).unwrap();
-        assert!(comp_size < text.len());
     }
 
     // --- Counted decode tests ---

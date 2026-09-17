@@ -7,7 +7,7 @@
 //! A B2 message wraps the original message in a MIME-like container with
 //! headers (MID, Date, Type, From, To, Subject, Mbo, Content-Type,
 //! Content-Transfer-Encoding, Body) followed by the actual message body.
-//! The entire container is then LZMA-compressed for transfer.
+//! The entire container is then LZHUF-compressed for transfer.
 //!
 //! All header lines use `\r\n` line endings per the wire format.
 //!

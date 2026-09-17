@@ -517,3 +517,11 @@ The interrupt means this only while the attempt is outstanding.  Once
 the connection is up the watch is gone, the gateway relays lines, and
 0x03 is data like any other byte -- which is what an operator wants
 when the far end is a node that has its own use for it.
+
+## Update: `Initial` is gone (2026-09-17)
+
+`session::mode::Initial` had no caller but its own tests: the session
+router maps each configured service to the `Next` a session starts in
+(`apps::session_router`).  It is deleted.  `Next::FbbRelay` holds the
+partner's SID flags, parsed from the line that brought the BBS there,
+so the receive loop agrees on how bodies are compressed (usrv-eb0).

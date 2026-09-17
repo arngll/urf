@@ -16,8 +16,10 @@
 //! bracketed line: LinBPQ writes it unconditionally (`MailDataDefs.c`
 //! `BBSSID`) and reads a line as a SID only when it is there.
 
+use super::bodies::Bodies;
+
 /// SID capability flags parsed from the SID string.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SidFlags {
     /// `F` — FBB blocked forwarding: proposals in batches.
     pub blocked: bool,
@@ -31,6 +33,24 @@ pub struct SidFlags {
     pub b2: bool,
     /// `D` — DIDADIT block transfer protocol supported.
     pub didadit: bool,
+}
+
+impl SidFlags {
+    fn offers_b1(&self) -> bool {
+        self.b1 || self.b2
+    }
+
+    pub fn bodies(&self, theirs: &SidFlags) -> Option<Bodies> {
+        if self.b2 && theirs.b2 {
+            Some(Bodies::B2)
+        } else if !(self.compressed && theirs.compressed) {
+            None
+        } else if self.offers_b1() && theirs.offers_b1() {
+            Some(Bodies::B1)
+        } else {
+            Some(Bodies::B0)
+        }
+    }
 }
 
 /// Parse a SID string like `[ubpq-5.0.0-FHB$]` or `[FBB-7.0.10-FHB$]`.
@@ -166,6 +186,42 @@ mod tests {
         assert!(parse_sid("[]").is_none());
         assert!(parse_sid("[ubpq-0.1.0-FHB2D]").is_none());
         assert_eq!(parse_sid("[$]").unwrap(), SidFlags::default());
+    }
+
+    fn ours() -> SidFlags {
+        parse_sid("[ubpq-0.1.0-FHB1$]").unwrap()
+    }
+
+    #[test]
+    fn two_b2_sids_agree_on_b2() {
+        let ours = parse_sid("[ubpq-0.1.0-FHB12D$]").unwrap();
+        assert_eq!(ours.bodies(&parse_sid("[WL2K-4.0-B2FH$]").unwrap()), Some(Bodies::B2));
+    }
+
+    #[test]
+    fn two_b1_sids_agree_on_b1() {
+        assert_eq!(
+            ours().bodies(&parse_sid("[BPQ-6.0.24.1-B1FWIHJM$]").unwrap()),
+            Some(Bodies::B1)
+        );
+    }
+
+    #[test]
+    fn a_partner_offering_b2_is_answered_in_b1_when_we_offer_no_b2() {
+        assert_eq!(
+            ours().bodies(&parse_sid("[BPQ-6.0.24.1-B2FWIHJM$]").unwrap()),
+            Some(Bodies::B1)
+        );
+    }
+
+    #[test]
+    fn a_partner_offering_only_b_agrees_on_b0() {
+        assert_eq!(ours().bodies(&parse_sid("[FBB-7.0.10-FHB$]").unwrap()), Some(Bodies::B0));
+    }
+
+    #[test]
+    fn a_partner_offering_no_compression_agrees_on_nothing() {
+        assert_eq!(ours().bodies(&parse_sid("[OLD-1.0-FH$]").unwrap()), None);
     }
 
     #[test]
