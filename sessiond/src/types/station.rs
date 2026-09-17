@@ -514,6 +514,8 @@ pub struct Config {
     /// Where the protocol engine is (`None` = unattached).
     #[builder(default)]
     pub tnc: Option<config::TncConfig>,
+    #[builder(default)]
+    pub sessions: Option<config::SessionsConfig>,
     /// All services offered by this station.
     ///
     /// `None` means the configuration named no services; the binary

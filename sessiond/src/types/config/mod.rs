@@ -14,6 +14,7 @@
 //! Design: [services-config](/docs/design/services-config.md)
 
 pub mod services;
+pub mod sessions;
 pub mod tnc;
 
 use bitflags::bitflags;
@@ -465,6 +466,11 @@ impl Default for StationConfig {
 pub struct TncConfig {
     /// The gRPC endpoint the engine listens on, `http://host:port`.
     pub address: tnc::Address,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionsConfig {
+    pub address: sessions::Address,
 }
 
 // ---------------------------------------------------------------------------

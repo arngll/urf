@@ -159,6 +159,9 @@ pub enum Protocol {
     Netrom,
     Inp3,
     Rose,
+    Telnet,
+    Ssh,
+    Sftp,
 }
 
 impl std::fmt::Display for Protocol {
@@ -168,6 +171,9 @@ impl std::fmt::Display for Protocol {
             Self::Netrom => "NET/ROM",
             Self::Inp3 => "INP3",
             Self::Rose => "ROSE",
+            Self::Telnet => "telnet",
+            Self::Ssh => "SSH",
+            Self::Sftp => "SFTP",
         })
     }
 }
@@ -176,6 +182,7 @@ impl std::fmt::Display for Protocol {
 pub enum Address {
     Station(station::Id),
     X121(rose::Address),
+    Socket(std::net::SocketAddr),
 }
 
 impl std::fmt::Display for Address {
@@ -183,6 +190,7 @@ impl std::fmt::Display for Address {
         match self {
             Self::Station(id) => write!(f, "{id}"),
             Self::X121(number) => write!(f, "{number}"),
+            Self::Socket(address) => write!(f, "{address}"),
         }
     }
 }

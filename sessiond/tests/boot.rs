@@ -310,3 +310,100 @@ fn the_reference_config_passes_check() {
         "station: N7LEM\ntnc: http://127.0.0.1:9100\ntnc_emu: TNC2 on /dev/tnc0 (streams 4)\n"
     );
 }
+
+#[test]
+#[ignore]
+fn the_daemon_serves_telnet_sessions_on_its_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("usrv.sock");
+    let config = write_config(
+        dir.path(),
+        &format!(
+            r#"
+station {{
+    callsign "N7LEM"
+    storage "{}"
+}}
+sessions {{
+    address unix "{}"
+}}
+"#,
+            dir.path().join("data").display(),
+            socket.display()
+        ),
+    );
+    let mut child = spawn_usrv(&config);
+    wait_for_line(child.take_stdout(), "usrv daemon up", Duration::from_secs(10));
+    assert!(socket.exists(), "the daemon serves the session interface on {}", socket.display());
+
+    let telnet =
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let path = socket.clone();
+        let channel = tonic::transport::Endpoint::from_static("http://unix.socket")
+            .connect_with_connector_lazy(tower::service_fn(move |_: tonic::transport::Uri| {
+                let path = path.clone();
+                async move {
+                    tokio::net::UnixStream::connect(path).await.map(hyper_util::rt::TokioIo::new)
+                }
+            }));
+        let mut client = usession::sessions_client::SessionsClient::new(channel);
+        let listener = client
+            .listen(usession::ListenRequest {
+                listen: Some(usession::listen_request::Listen::Telnet(usession::TelnetListen {
+                    address: Some(usession::Socket { address: telnet.clone() }),
+                    tls: None,
+                    srp: false,
+                })),
+                backlog: None,
+            })
+            .await
+            .unwrap()
+            .into_inner()
+            .listener;
+        let (to_usrv, requests) = tokio::sync::mpsc::channel(4);
+        to_usrv
+            .send(usession::Inbound {
+                message: Some(usession::inbound::Message::Take(usession::Take { listener })),
+            })
+            .await
+            .unwrap();
+        let accepting = tokio::spawn({
+            let mut client = client.clone();
+            async move {
+                client
+                    .accept(tokio_stream::wrappers::ReceiverStream::new(requests))
+                    .await
+                    .map(tonic::Response::into_inner)
+            }
+        });
+
+        let mut caller = tokio::net::TcpStream::connect(&telnet).await.unwrap();
+        let mut heard = Vec::new();
+        let mut chunk = [0u8; 256];
+        while !String::from_utf8_lossy(&heard).contains("user: ") {
+            let n = caller.read(&mut chunk).await.unwrap();
+            assert!(n > 0, "hung up before the login prompt");
+            heard.extend_from_slice(&chunk[..n]);
+        }
+        caller.write_all(b"W1AW\r\n").await.unwrap();
+
+        let mut circuit = tokio::time::timeout(Duration::from_secs(5), accepting)
+            .await
+            .expect("a circuit")
+            .unwrap()
+            .unwrap();
+        let first = circuit.message().await.unwrap().unwrap();
+        let Some(usession::from_engine::Message::Established(established)) = first.message else {
+            panic!("expected Established, got {first:?}");
+        };
+        assert_eq!(established.protocol, usession::Protocol::Telnet as i32);
+        assert_eq!(established.user, Some(usession::Station { callsign: "W1AW".into(), ssid: 0 }));
+    });
+
+    sigterm(&child);
+    let output = child.wait_exit(Duration::from_secs(5));
+    assert!(output.status.success(), "daemon exit status: {:?}", output.status);
+}

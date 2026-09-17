@@ -2101,6 +2101,24 @@ services {
     }
 
     #[test]
+    #[ignore]
+    fn the_sessions_section_says_where_usrv_serves_the_session_interface() {
+        let cfg = accept("sessions { address unix \"/run/usrv/sessions.sock\" }");
+        assert_eq!(
+            cfg.sessions,
+            Some(config::SessionsConfig {
+                address: config::sessions::Address::Unix("/run/usrv/sessions.sock".into()),
+            })
+        );
+        let cfg = accept("sessions { address tcp \"127.0.0.1\" 50053 }");
+        assert_eq!(
+            cfg.sessions.map(|s| s.address),
+            Some(config::sessions::Address::Tcp("127.0.0.1:50053".parse().unwrap()))
+        );
+        assert_eq!(accept("station { callsign \"N7LEM\" }").sessions, None);
+    }
+
+    #[test]
     fn http_rhp_enabled_without_a_binding_is_accepted() {
         accept("services { http { rhp_enabled #false } }");
     }

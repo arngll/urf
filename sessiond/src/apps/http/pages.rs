@@ -194,6 +194,9 @@ fn format_circuit_html(session: &SessionRecord) -> String {
         Origin::Engine(Protocol::Ax25) => format!("Uplink({user})"),
         Origin::Engine(Protocol::Netrom | Protocol::Inp3) => with_remote("Circuit"),
         Origin::Engine(Protocol::Rose) => with_remote("ROSE"),
+        Origin::Engine(Protocol::Telnet) => with_remote("Telnet"),
+        Origin::Engine(Protocol::Ssh) => with_remote("SSH"),
+        Origin::Engine(Protocol::Sftp) => with_remote("SFTP"),
     }
 }
 

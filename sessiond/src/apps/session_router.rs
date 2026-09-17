@@ -60,7 +60,7 @@ fn caller(info: &Info) -> Option<station::Id> {
     }
     match &info.remote {
         Address::Station(id) => Some(id.clone()),
-        Address::X121(_) => None,
+        Address::X121(_) | Address::Socket(_) => None,
     }
 }
 
@@ -73,7 +73,7 @@ impl Router for ServiceRouter {
         };
         let my_id = match &info.local {
             Address::Station(id) => id.clone(),
-            Address::X121(_) => self.node_id.clone(),
+            Address::X121(_) | Address::Socket(_) => self.node_id.clone(),
         };
         let record = SessionRecord {
             remote: Some(info.remote.clone()),

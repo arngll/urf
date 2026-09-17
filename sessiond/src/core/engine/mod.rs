@@ -657,6 +657,14 @@ fn describe(request: &ListenRequest) -> String {
             Some(number) => format!("ROSE on {}", number.address),
             None => "ROSE on anything".to_owned(),
         },
+        Some(listen_request::Listen::Telnet(telnet)) => match &telnet.address {
+            Some(socket) => format!("telnet on {}", socket.address),
+            None => "telnet on nothing".to_owned(),
+        },
+        Some(listen_request::Listen::Ssh(ssh)) => match &ssh.address {
+            Some(socket) => format!("SSH on {}", socket.address),
+            None => "SSH on nothing".to_owned(),
+        },
         None => "nothing".to_owned(),
     }
 }

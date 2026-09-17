@@ -17,7 +17,8 @@ receives, and nothing listens for usrv to reach it on — ukza's only
 interface today is the modem service, where ukza is the client and
 timberwolf the server.
 
-Here ukza is the server and usrv the client.
+Here ukza is the server and usrv the client.  (Since 2026-09-17 usrv
+is a server of it too, for the terminal protocols; see Listening.)
 
 Both halves are waiting on the same thing, and it has to be designed
 once, for both.
@@ -167,11 +168,38 @@ recognise a caller:
 * **NET/ROM** and **INP3** — the callsign to listen on, and the
   aliases to advertise as reaching it, each with its quality.
 * **ROSE** — the X.121 address to listen on.
+* **Telnet** — the TCP address to listen on, TLS where the binding
+  has a certificate, and whether to offer SRP-6a at login.
+* **SSH** — the TCP address to listen on, and the host key's file.
 
-Any of them may name a wildcard address instead of a particular one,
-which listens for whatever is dialled on that protocol.  A station
-that answers everything says so once rather than enumerating what it
-answers.
+Any of the radio ones may name a wildcard address instead of a
+particular one, which listens for whatever is dialled on that
+protocol.  A station that answers everything says so once rather
+than enumerating what it answers.
+
+### Two servers
+
+The interface has two servers (Dan, 2026-09-17: "treat telnet et al
+like any other session-level protocol; keep it in usrv").  ukza
+serves it for the radio protocols and usrv for the terminal protocols
+that arrive over TCP; the application is the client of each, and
+each server answers `Unimplemented` for a protocol it does not speak,
+naming the other.  usrv's server answers only what a terminal needs:
+`Listen`, `CloseListener`, `Accept` and `Status`; `Ports` reports no
+ports, and the rest are `Unimplemented`, which the client already
+takes as a declined feature rather than a lost attachment.
+
+A terminal listener binds its address when it is created and lets it
+go when it is closed or its client's connection is lost.  The caller
+logs in before anything is offered: telnet asks for a callsign and,
+where the callsign has credentials, a password or an SRP-6a proof;
+SSH authenticates in its handshake, by password or by a public key
+the callsign has registered.  Both check `identity.db`.  The circuit
+then names the callsign as its user, its caller's socket as the
+remote, and the address the listener asked for as the local end, so
+an application with several terminal listeners knows which one a
+circuit came in on.  A shell on an SSH connection is an SSH circuit;
+its SFTP subsystem is an SFTP circuit whose data is the subsystem's bytes.
 
 ## Accepting
 

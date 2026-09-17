@@ -224,27 +224,53 @@ Every phase lands gate-green with the station fully functional.
    no credentials; sysop is a role, granted to the station callsign
    by a configured sysop password and to anyone else by a row.  The
    daemon serves nothing for it.
-4. **The application becomes a child; the listeners move** (was
-   phase 3).  Per-service attachment lands (PTY or Unix domain
-   socket, with or without the TTY layer); telnet and SSH move to
-   the daemon, which by now can both check credentials (phase 3)
-   and spawn `noded`.  The local session-creation interface serves
-   the application's web terminal and `call(1)`-style use.
-   Destination routing itself is already done — see below — so what
-   remains here is where the program runs, not which one.
+4. **Terminal protocols are session protocols, served by usrv**
+   (RULED 2026-09-17, replacing "the application becomes a child;
+   the listeners move").  Dan: "treat telnet et al like any other
+   session-level protocol; keep it in usrv, bytes arriving are given
+   as messages to noded (or whatever is spawned by configuration, if
+   it's a spawn port).  Same way ax.25, netrom, etc, all talk to
+   noded."  So usrv serves the session interface
+   ([session-interface.md](session-interface.md)) for telnet and
+   SSH the way ukza serves it for the radio protocols, and noded is
+   a client of both:
+   * noded names what it answers, as it names callsigns to ukza:
+     `services.telnet` and `services.ssh` bindings, and a spawn
+     service's `address tcp`, become `TelnetListen` and `SshListen`
+     requests on the daemon named by noded.kdl's `daemon` section.
+   * usrv binds the address when asked, speaks telnet or SSH there,
+     and authenticates the caller against `identity.db`, which it
+     opens directly (phase 3).  A caller who has logged in is offered
+     to the listener as a circuit: `PROTOCOL_TELNET` or
+     `PROTOCOL_SSH`, its remote and local sockets, and its callsign
+     as the user.  An SSH connection's SFTP subsystem is a
+     `PROTOCOL_SFTP` circuit whose data is the subsystem's bytes.
+   * noded's router runs a session over a terminal circuit as it
+     does over a radio one: the node, or the program a spawn port
+     names.  The session's sysop authority is the callsign's role.
+     An SFTP circuit runs the BBS mailbox's SFTP server.
+   * noded's own telnet and SSH servers are gone; its HTTP server,
+     web terminal included, stays in noded (one web listener, in the
+     application).
+   * The daemon holds no application configuration: usrv.kdl says
+     where usrv serves (`sessions { address unix … }`) and where its
+     storage is, and nothing about which ports noded wants.
+   * Not built, and not asked for by the ruling: the application as
+     a supervised child of usrv, a per-session `noded`, and a local
+     session-creation interface of the daemon's own.  A local program
+     that wants a session is a session-interface client like noded.
 5. **ukza attaches.**  The daemon's `Connector` becomes the gRPC
    client (gated on ukza-7fy); radio sessions flow through the
    session router (`core::session::Router`) — destination routing
    for real.  DONE 2026-09-06, ahead of phases 3 and 4:
    `core::engine::Attached` is the client (see
    [session-interface.md](session-interface.md)), and `Unattached`
-   stays as what a station with no engine configured runs on.  Until
-   phase 4 moves the listeners, **noded holds the listening
-   attachment** and the daemon's attachment only dials out
-   (`Listeners::none()`): two attachments listening would answer the
-   same callers twice, and the TNC emulators only dial.  Phase 4
-   makes the daemon's attachment the listening one and noded's goes
-   away.
+   stays as what a station with no engine configured runs on.  noded
+   holds the listening attachment to ukza and the daemon's attachment
+   only dials out (`Listeners::none()`): two attachments listening
+   would answer the same callers twice, and the TNC emulators only
+   dial.  Phase 4 as ruled leaves this so: radio circuits reach noded
+   from ukza, terminal circuits reach it from usrv.
 
 ## Store-layer findings (2026-09-02)
 
@@ -281,10 +307,11 @@ Phase 1 is compiler-enforced.  Phase 2 lands the two-process boot
 test: an integration test spawns both compiled binaries with split
 configs and in-temp-dir storage, probes telnet/SSH/HTTP and one
 mail protocol against `noded`, and asserts the `usrv` daemon boots
-and shuts down cleanly.  Phase 4 extends it: telnet/SSH probes move
-to the daemon, and a scripted telnet session reaches the spawned
-application and runs a node command end-to-end (the dke.5 user-flow
-harness, usrv-9lw, is the natural vehicle).  Phase 5 reuses the
+and shuts down cleanly.  Phase 4 extends it: telnet and SSH are
+reached through usrv, and `noded/tests/terminal.rs` boots both, logs
+in over telnet and over SSH, runs a node command, and reaches a spawn
+port's program; the user-flow harness (`noded/tests/interop.rs`,
+usrv-9lw) and the identity scenario run through usrv too.  Phase 5 reuses the
 interop harness against a live ukza: `noded/tests/ukza.rs` puts two
 or three ukza instances on `ether` channels, or two on `axudp`
 modems peered over UDP, attaches noded to one, and places a call

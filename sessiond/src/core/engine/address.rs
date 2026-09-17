@@ -78,6 +78,8 @@ pub enum Error {
     NotAnX121 { address: String, source: rose::Error },
     #[error("\"{address}\" is not a HAM-64 address: {source}")]
     NotAHam { address: String, source: arngll::Error },
+    #[error("\"{0}\" is not a socket address")]
+    NotASocket(String),
     #[error("the engine named a time usrv cannot represent: {0}")]
     Time(i64),
 }
@@ -91,6 +93,11 @@ impl TryFrom<&Address> for transport::Address {
             Some(address::Address::X121(x121)) => rose::Address::parse(&x121.address)
                 .map(Self::X121)
                 .map_err(|source| Error::NotAnX121 { address: x121.address.clone(), source }),
+            Some(address::Address::Socket(socket)) => socket
+                .address
+                .parse()
+                .map(Self::Socket)
+                .map_err(|_| Error::NotASocket(socket.address.clone())),
             None => Err(Error::Absent("address")),
         }
     }
@@ -105,6 +112,9 @@ impl TryFrom<Protocol> for transport::Protocol {
             Protocol::Netrom => Ok(Self::Netrom),
             Protocol::Inp3 => Ok(Self::Inp3),
             Protocol::Rose => Ok(Self::Rose),
+            Protocol::Telnet => Ok(Self::Telnet),
+            Protocol::Ssh => Ok(Self::Ssh),
+            Protocol::Sftp => Ok(Self::Sftp),
             Protocol::Unspecified => Err(Error::NoProtocol),
         }
     }
@@ -681,6 +691,44 @@ mod tests {
         );
         assert_eq!(info.protocol, transport::Protocol::Rose);
         assert_eq!(info.port, None);
+    }
+
+    #[test]
+    fn a_terminal_circuit_names_its_sockets_and_the_callsign_that_logged_in() {
+        let socket = |text: &str| Address {
+            address: Some(address::Address::Socket(usession::Socket { address: text.to_owned() })),
+        };
+        for (wire, protocol) in [
+            (Protocol::Telnet, transport::Protocol::Telnet),
+            (Protocol::Ssh, transport::Protocol::Ssh),
+            (Protocol::Sftp, transport::Protocol::Sftp),
+        ] {
+            let established = Established {
+                circuit_id: 3,
+                protocol: wire as i32,
+                port: None,
+                remote: Some(socket("192.0.2.7:40522")),
+                local: Some(socket("[::]:8010")),
+                user: Some(station("K1ABC", 0)),
+            };
+            let info = Info::try_from(&established).unwrap();
+            assert_eq!(info.protocol, protocol);
+            assert_eq!(info.remote, transport::Address::Socket("192.0.2.7:40522".parse().unwrap()));
+            assert_eq!(info.local, transport::Address::Socket("[::]:8010".parse().unwrap()));
+            assert_eq!(info.user, Some(id("K1ABC")));
+        }
+        let established = Established {
+            circuit_id: 3,
+            protocol: Protocol::Telnet as i32,
+            port: None,
+            remote: Some(socket("not a socket")),
+            local: Some(socket("[::]:8010")),
+            user: Some(station("K1ABC", 0)),
+        };
+        assert_eq!(
+            Info::try_from(&established).unwrap_err().to_string(),
+            "\"not a socket\" is not a socket address"
+        );
     }
 
     #[test]
