@@ -456,6 +456,52 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "Spec: usrv-dy2.10.2"]
+    async fn a_disabled_station_is_refused_over_the_air() {
+        let (ts, _cancel) = spawn_station();
+        ts.auth.set_flags("VK2DOT", crate::identity::Flags::DISABLED).await.unwrap();
+        let (near, far) = crate::protocol::transport::pair(16);
+        router(&ts).route(incoming(Protocol::Ax25), Arc::new(near));
+
+        assert_eq!(heard_until(&far, b"\r").await, b"VK2DOT is not allowed here.\r");
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while let Ok(crate::protocol::transport::Received::Data(_)) = far.recv().await {}
+        })
+        .await
+        .expect("the circuit ends");
+        assert_eq!(ts.sessions.view().len(), 0, "a refused station is no session");
+    }
+
+    #[tokio::test]
+    #[ignore = "Spec: usrv-dy2.10.2"]
+    async fn a_station_disabled_for_something_else_is_still_refused() {
+        let (ts, _cancel) = spawn_station();
+        ts.auth
+            .set_flags(
+                "VK2DOT",
+                crate::identity::Flags::HAS_PASSWORD | crate::identity::Flags::DISABLED,
+            )
+            .await
+            .unwrap();
+        let (near, far) = crate::protocol::transport::pair(16);
+        router(&ts).route(incoming(Protocol::Ax25), Arc::new(near));
+
+        assert_eq!(heard_until(&far, b"\r").await, b"VK2DOT is not allowed here.\r");
+    }
+
+    #[tokio::test]
+    #[ignore = "Spec: usrv-dy2.10.2"]
+    async fn a_station_that_is_not_disabled_is_let_in() {
+        let (ts, _cancel) = spawn_station();
+        ts.auth.set_flags("VK2DOT", crate::identity::Flags::HAS_PASSWORD).await.unwrap();
+        let (near, far) = crate::protocol::transport::pair(16);
+        router(&ts).route(incoming(Protocol::Ax25), Arc::new(near));
+
+        heard_until(&far, b"N7LEM > ").await;
+        assert_eq!(ts.sessions.view().len(), 1);
+    }
+
+    #[tokio::test]
     async fn a_radio_caller_is_not_echoed() {
         for protocol in [Protocol::Ax25, Protocol::Netrom] {
             let (ts, _cancel) = spawn_station();
@@ -544,6 +590,19 @@ mod terminal_tests {
         .expect("BYE ends the circuit");
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(ts.sessions.view().len(), 0, "the session is deregistered");
+    }
+
+    #[tokio::test]
+    #[ignore = "Spec: usrv-dy2.10.2"]
+    async fn a_disabled_station_is_refused_on_a_terminal() {
+        let (ts, _cancel) = spawn_station();
+        ts.auth.set_flags("K1ABC", crate::identity::Flags::DISABLED).await.unwrap();
+        let (near, far) = pair(16);
+        router(&ts, Destinations::default(), ts.app_modes())
+            .route(terminal(Protocol::Telnet, "K1ABC", "127.0.0.1:8010"), Arc::new(near));
+
+        assert_eq!(heard_until(&far, b"\n").await, b"K1ABC is not allowed here.\r\n");
+        assert_eq!(ts.sessions.view().len(), 0, "a refused station is no session");
     }
 
     #[tokio::test]
