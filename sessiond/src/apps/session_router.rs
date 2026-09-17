@@ -206,6 +206,30 @@ mod tests {
         )
     }
 
+    pub(super) async fn heard_until(
+        far: &crate::protocol::transport::ChannelAdapter,
+        needle: &[u8],
+    ) -> Vec<u8> {
+        use crate::protocol::transport::Received;
+        let mut heard = Vec::new();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !heard.windows(needle.len()).any(|w| w == needle) {
+                match far.recv().await {
+                    Ok(Received::Data(data)) => heard.extend_from_slice(&data),
+                    other => panic!(
+                        "expected data, got {other:?} after {:?}",
+                        String::from_utf8_lossy(&heard)
+                    ),
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!("no {needle:?} within five seconds: {:?}", String::from_utf8_lossy(&heard))
+        });
+        heard
+    }
+
     #[tokio::test]
     async fn a_rose_caller_runs_a_session_as_the_operator_the_engine_names() {
         let (ts, _cancel) = spawn_station();
@@ -296,6 +320,25 @@ mod tests {
             Some(Address::Station(station::Id::parse("VK2DOT").unwrap()))
         );
     }
+
+    #[tokio::test]
+    #[ignore = "usrv-7mo.1"]
+    async fn a_radio_caller_is_not_echoed() {
+        for protocol in [Protocol::Ax25, Protocol::Netrom] {
+            let (ts, _cancel) = spawn_station();
+            let (near, far) = crate::protocol::transport::pair(16);
+            router(&ts).route(incoming(protocol), Arc::new(near));
+            heard_until(&far, b"N7LEM > ").await;
+
+            far.send(bytes::Bytes::from_static(b"V\r")).await.unwrap();
+
+            assert_eq!(
+                String::from_utf8_lossy(&heard_until(&far, b"N7LEM > ").await),
+                "ubpq 1.0\rN7LEM > ",
+                "{protocol:?}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -305,7 +348,8 @@ mod terminal_tests {
     use super::*;
     use crate::apps::test_helpers::{TestStation, spawn_station, spawn_station_with_config};
     use crate::core::transport::{CircuitId, Protocol};
-    use crate::protocol::transport::{ChannelAdapter, Received, pair};
+    use super::tests::heard_until;
+    use crate::protocol::transport::{Received, pair};
 
     fn terminal(protocol: Protocol, user: &str, local: &str) -> Info {
         Info {
@@ -333,26 +377,6 @@ mod terminal_tests {
             ts.auth.clone(),
             ts.messages.clone(),
         )
-    }
-
-    async fn heard_until(far: &ChannelAdapter, needle: &[u8]) -> Vec<u8> {
-        let mut heard = Vec::new();
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while !heard.windows(needle.len()).any(|w| w == needle) {
-                match far.recv().await {
-                    Ok(Received::Data(data)) => heard.extend_from_slice(&data),
-                    other => panic!(
-                        "expected data, got {other:?} after {:?}",
-                        String::from_utf8_lossy(&heard)
-                    ),
-                }
-            }
-        })
-        .await
-        .unwrap_or_else(|_| {
-            panic!("no {needle:?} within five seconds: {:?}", String::from_utf8_lossy(&heard))
-        });
-        heard
     }
 
     #[tokio::test]
