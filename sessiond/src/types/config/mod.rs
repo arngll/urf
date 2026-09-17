@@ -318,16 +318,10 @@ pub struct ForwardRemoteConfig {
     pub reverse_flag: bool,
     /// Maximum FBB block size.
     pub max_fbb_block_size: usize,
-    /// Whether FBB blocked mode is allowed.
-    pub allow_blocked: bool,
-    /// Whether FBB compressed mode is allowed.
-    pub allow_compressed: bool,
     /// Whether B1 (LZH) compression is allowed.
     pub allow_b1: bool,
     /// Whether B2 (binary compressed) protocol is allowed.
     pub allow_b2: bool,
-    /// Send Ctrl-Z instead of /ex to terminate messages.
-    pub send_ctrl_z: bool,
     /// Only forward personal messages to this partner.
     pub personal_only: bool,
     /// Forward new messages immediately (don't wait for interval timer).
@@ -358,11 +352,8 @@ impl Default for ForwardRemoteConfig {
             rev_fwd_interval: 0,
             reverse_flag: false,
             max_fbb_block_size: 10000,
-            allow_blocked: false,
-            allow_compressed: false,
             allow_b1: false,
             allow_b2: false,
-            send_ctrl_z: false,
             personal_only: false,
             send_new: false,
             con_timeout: 120,

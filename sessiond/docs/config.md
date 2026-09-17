@@ -357,11 +357,8 @@ and its listeners.  Present, the BBS runs.
 | `services.mail.forward_remote.rev_fwd_interval` | integer seconds | `0` | The least time between reverse calls, from the last call that reached the partner; `0` is every `fwd_interval`. |
 | `services.mail.forward_remote.reverse_flag` | bool | `#false` | Call the partner for its mail even with nothing to send. |
 | `services.mail.forward_remote.max_fbb_block_size` | integer | `10000` | The largest FBB block. |
-| `services.mail.forward_remote.allow_blocked` | bool | `#false` | Offer FBB blocked mode. |
-| `services.mail.forward_remote.allow_compressed` | bool | `#false` | Offer FBB compression. |
 | `services.mail.forward_remote.allow_b1` | bool | `#false` | Offer FBB B1. |
 | `services.mail.forward_remote.allow_b2` | bool | `#false` | Offer FBB B2. |
-| `services.mail.forward_remote.send_ctrl_z` | bool | `#false` | End messages with Ctrl-Z rather than `/EX`. |
 | `services.mail.forward_remote.personal_only` | bool | `#false` | Forward personal messages only. |
 | `services.mail.forward_remote.send_new` | bool | `#false` | Call as soon as a message is queued. |
 | `services.mail.forward_remote.con_timeout` | integer seconds | `120` | How long the partner has to answer our SID when it calls us; a caller no block names has 120 seconds. |

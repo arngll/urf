@@ -1015,11 +1015,8 @@ fn parse_forward_remote_config(doc: &KdlDocument) -> Result<ForwardRemoteConfig,
     set_u32!(doc, cfg, rev_fwd_interval);
     set_bool!(doc, cfg, reverse_flag);
     set_usize!(doc, cfg, max_fbb_block_size);
-    set_bool!(doc, cfg, allow_blocked);
-    set_bool!(doc, cfg, allow_compressed);
     set_bool!(doc, cfg, allow_b1);
     set_bool!(doc, cfg, allow_b2);
-    set_bool!(doc, cfg, send_ctrl_z);
     set_bool!(doc, cfg, personal_only);
     set_bool!(doc, cfg, send_new);
     set_u32!(doc, cfg, con_timeout);
