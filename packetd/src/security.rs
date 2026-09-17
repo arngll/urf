@@ -76,6 +76,9 @@ pub(crate) enum NotHeard {
     Replay,
     /// The frame is not secured, and is not one a station may send so.
     Unsecured,
+    #[allow(dead_code)]
+    /// The frame's MIC is shorter than the port asks its own to be.
+    ShortMic(protocol::arngll::MicLen),
 }
 
 impl fmt::Display for NotHeard {
@@ -85,6 +88,9 @@ impl fmt::Display for NotHeard {
             Self::Open(e) => e.fmt(f),
             Self::Replay => f.write_str("its counter was used"),
             Self::Unsecured => f.write_str("it is not secured"),
+            Self::ShortMic(len) => {
+                write!(f, "its MIC is {} octets, shorter than ours", len.octets())
+            }
         }
     }
 }
@@ -258,7 +264,7 @@ mod tests {
 
     use protocol::arngll::beacon::{Beacon, MacCommand, Nonce};
     use protocol::arngll::security::Key;
-    use protocol::arngll::{FrameType, KeyId};
+    use protocol::arngll::{FrameType, KeyId, MicLen};
 
     use super::*;
 
@@ -343,6 +349,34 @@ mod tests {
         assert_eq!(heard(&nj7p, &again), Ok(Cow::Borrowed(&b"again"[..])));
         let back = nj7p.seal(&data("N7LEM", "NJ7P"), b"back").unwrap();
         assert_eq!(heard(&n7lem, &back), Ok(Cow::Borrowed(&b"back"[..])));
+    }
+
+    #[test]
+    #[ignore = "ukza-8qt"]
+    fn a_mic_shorter_than_the_port_asks_for_is_not_heard() {
+        let dir = tempfile::tempdir().unwrap();
+        let short = started(
+            ArngllSecurity::keyless(dir.path().join("a"))
+                .with_mic(MicLen::Octets4)
+                .sharing("NJ7P", shared()),
+        );
+        let long = started(
+            ArngllSecurity::keyless(dir.path().join("b"))
+                .with_mic(MicLen::Octets16)
+                .sharing("N7LEM", shared()),
+        );
+
+        // A port that asks for sixteen octets of MIC hears no frame
+        // sealed with four, however well it opens.
+        let weak = short.seal(&data("NJ7P", "N7LEM"), b"weak").unwrap();
+        assert_eq!(
+            heard(&long, &weak),
+            Err(NotHeard::ShortMic(MicLen::Octets4))
+        );
+
+        // A port that asks for four hears a longer one.
+        let strong = long.seal(&data("N7LEM", "NJ7P"), b"strong").unwrap();
+        assert_eq!(heard(&short, &strong), Ok(Cow::Borrowed(&b"strong"[..])));
     }
 
     #[test]

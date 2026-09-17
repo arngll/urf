@@ -445,6 +445,12 @@ impl ArngllSecurity {
         }
     }
 
+    /// The same, with MICs of `mic` octets (for tests).
+    pub(crate) fn with_mic(mut self, mic: protocol::arngll::MicLen) -> Self {
+        self.mic = mic;
+        self
+    }
+
     /// The same, sharing `key` with `peer` (for tests).
     pub(crate) fn sharing(mut self, peer: &str, key: protocol::arngll::security::Key) -> Self {
         self.pair_keys
