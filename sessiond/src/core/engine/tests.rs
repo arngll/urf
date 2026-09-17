@@ -503,7 +503,10 @@ fn destinations() -> Destinations {
     config.services = Some(ServicesConfig {
         mail: Some(crate::types::config::MailConfig {
             address: vec![
-                ServiceAddress::Ax25(id("N7LEM-1")),
+                ServiceAddress::Ax25 {
+                    id: id("N7LEM-1"),
+                    ports: crate::types::config::services::Ports::Every,
+                },
                 ServiceAddress::Netrom {
                     alias: netrom::Alias::parse("LEMBBS").expect("an alias"),
                     quality: netrom::routing::Quality::new(200).expect("a quality"),
@@ -518,6 +521,43 @@ fn destinations() -> Destinations {
 
 fn listeners() -> Listeners {
     Listeners::new(&id("N7LEM"), None, &destinations())
+}
+
+#[test]
+#[ignore = "usrv-08r"]
+fn a_service_that_answers_on_some_ports_is_listened_for_on_those_alone() {
+    let mut config = station::Config::default();
+    config.station.callsign = Some(id("N7LEM"));
+    config.services = Some(ServicesConfig {
+        mail: Some(crate::types::config::MailConfig {
+            address: vec![ServiceAddress::Ax25 {
+                id: id("N7LEM-1"),
+                ports: crate::types::config::services::Ports::Only(
+                    [port::Num::new(1).unwrap(), port::Num::new(3).unwrap()].into(),
+                ),
+            }],
+            ..Default::default()
+        }),
+        ..ServicesConfig::default()
+    });
+    let destinations = Destinations::from_config(&config).unwrap();
+
+    let ax25: Vec<Ax25Listen> = Listeners::new(&id("N7LEM"), None, &destinations)
+        .requests()
+        .into_iter()
+        .filter_map(|request| match request.listen {
+            Some(listen_request::Listen::Ax25(listen)) => Some(listen),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(
+        ax25,
+        vec![
+            Ax25Listen { station: Some(wire("N7LEM", 0)), ports: Vec::new() },
+            Ax25Listen { station: Some(wire("N7LEM", 1)), ports: vec![1, 3] },
+        ]
+    );
 }
 
 /// A router that records the circuits that reached it.
@@ -1220,7 +1260,10 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
                 .name("WX")
                 .program("/usr/local/bin/wx")
                 .address(vec![
-                    ServiceAddress::Ax25(id("N7LEM-4")),
+                    ServiceAddress::Ax25 {
+                        id: id("N7LEM-4"),
+                        ports: crate::types::config::services::Ports::Every,
+                    },
                     ServiceAddress::Tcp(binding("[::]:8023", None)),
                 ])
                 .build()

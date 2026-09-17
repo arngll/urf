@@ -154,7 +154,7 @@ fn addresses(address: &[Address]) -> String {
         .iter()
         .map(|a| match a {
             Address::Tcp(b) => b.addr.to_string(),
-            Address::Ax25(id) => id.to_string(),
+            Address::Ax25 { id, .. } => id.to_string(),
             Address::Netrom { alias, quality } => format!("{alias} (quality {quality})"),
         })
         .collect::<Vec<_>>()

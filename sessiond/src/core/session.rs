@@ -157,7 +157,7 @@ impl Destinations {
         let mut reaching = reaching;
         for address in addresses {
             match address {
-                config::services::Address::Ax25(id) => {
+                config::services::Address::Ax25 { id, .. } => {
                     if let Some(existing) = self.by_callsign.get(id) {
                         return Err(Error::Conflict {
                             callsign: id.clone(),
@@ -287,7 +287,10 @@ mod tests {
         let services = config.services.as_mut().unwrap();
         services.mail.as_mut().unwrap().abtp = Some(AbtpService {
             address: vec![
-                Address::Ax25(id("N7LEM-5")),
+                Address::Ax25 {
+                    id: id("N7LEM-5"),
+                    ports: crate::types::config::services::Ports::Every,
+                },
                 Address::Netrom { alias: alias("LEMABT"), quality: quality(200) },
             ],
         });
@@ -307,20 +310,29 @@ mod tests {
         config.services = Some(ServicesConfig {
             mail: Some(crate::types::config::MailConfig {
                 address: vec![
-                    Address::Ax25(id("N7LEM-1")),
+                    Address::Ax25 {
+                        id: id("N7LEM-1"),
+                        ports: crate::types::config::services::Ports::Every,
+                    },
                     Address::Netrom { alias: alias("LEMBBS"), quality: quality(200) },
                 ],
                 ..Default::default()
             }),
             chat: Some(ChatConfig {
-                address: vec![Address::Ax25(id("N7LEM-4"))],
+                address: vec![Address::Ax25 {
+                    id: id("N7LEM-4"),
+                    ports: crate::types::config::services::Ports::Every,
+                }],
                 ..ChatConfig::default()
             }),
             spawn: vec![
                 SpawnServiceConfigBuilder::default()
                     .name("WX")
                     .program("/usr/local/bin/wx")
-                    .address(vec![Address::Ax25(id("N7LEM-3"))])
+                    .address(vec![Address::Ax25 {
+                        id: id("N7LEM-3"),
+                        ports: crate::types::config::services::Ports::Every,
+                    }])
                     .build()
                     .unwrap(),
             ],
@@ -339,7 +351,10 @@ mod tests {
         config.station.netrom_callsign = Some(id("N7LEM-3"));
         config.services.as_mut().unwrap().node = Some(NodeService {
             address: vec![
-                Address::Ax25(id("N7LEM-2")),
+                Address::Ax25 {
+                    id: id("N7LEM-2"),
+                    ports: crate::types::config::services::Ports::Every,
+                },
                 Address::Netrom { alias: alias("LEMHUB"), quality: quality(200) },
             ],
         });
@@ -425,7 +440,10 @@ mod tests {
     fn two_services_at_one_callsign_is_a_configuration_error() {
         let mut config = configured();
         let services = config.services.as_mut().unwrap();
-        services.chat.as_mut().unwrap().address = vec![Address::Ax25(id("N7LEM-1"))];
+        services.chat.as_mut().unwrap().address = vec![Address::Ax25 {
+            id: id("N7LEM-1"),
+            ports: crate::types::config::services::Ports::Every,
+        }];
 
         let err = Destinations::from_config(&config).unwrap_err();
         assert_eq!(

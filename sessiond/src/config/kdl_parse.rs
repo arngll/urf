@@ -847,7 +847,10 @@ fn parse_address_block(doc: &KdlDocument) -> Result<Vec<config::services::Addres
             "ax25" => {
                 let id = station::Id::parse(first)
                     .map_err(|e| invalid("address ax25", first, e.to_string()))?;
-                addrs.push(config::services::Address::Ax25(id));
+                addrs.push(config::services::Address::Ax25 {
+                    id,
+                    ports: config::services::Ports::Every,
+                });
             }
             "netrom" => {
                 let alias = netrom::Alias::parse(first)
@@ -1692,7 +1695,10 @@ services {
         assert_eq!(mail.forward_remotes[0].id.as_ref().unwrap().to_string(), "VK2DOT");
         assert_eq!(
             mail.address,
-            vec![config::services::Address::Ax25(station::Id::parse("N7LEM-1").unwrap())]
+            vec![config::services::Address::Ax25 {
+                id: station::Id::parse("N7LEM-1").unwrap(),
+                ports: crate::types::config::services::Ports::Every
+            }]
         );
         assert_eq!(mail.smtp.as_ref().unwrap().tcp[0].addr.port(), 2525);
         assert_eq!(parse("services { telnet { address tcp \"*\" 8010 } }").unwrap().mail(), None);
@@ -1736,7 +1742,10 @@ services {
         assert_eq!(
             svc.node.unwrap().address,
             vec![
-                config::services::Address::Ax25(station::Id::parse("N7LEM-2").unwrap()),
+                config::services::Address::Ax25 {
+                    id: station::Id::parse("N7LEM-2").unwrap(),
+                    ports: crate::types::config::services::Ports::Every
+                },
                 config::services::Address::Netrom {
                     alias: crate::types::netrom::Alias::parse("LEMHUB").unwrap(),
                     quality: crate::types::netrom::routing::Quality::new(200).unwrap(),
@@ -1777,7 +1786,10 @@ services {
             cfg.services.as_ref().unwrap().node,
             Some(config::services::NodeService {
                 address: vec![
-                    config::services::Address::Ax25(station::Id::parse("N7LEM-2").unwrap()),
+                    config::services::Address::Ax25 {
+                        id: station::Id::parse("N7LEM-2").unwrap(),
+                        ports: crate::types::config::services::Ports::Every
+                    },
                     config::services::Address::Netrom {
                         alias: crate::types::netrom::Alias::parse("LEMHUB").unwrap(),
                         quality: crate::types::netrom::routing::Quality::new(200).unwrap(),
@@ -2428,7 +2440,10 @@ services {
         assert_eq!(
             abtp.address,
             vec![
-                config::services::Address::Ax25(station::Id::parse("N7LEM-3").unwrap()),
+                config::services::Address::Ax25 {
+                    id: station::Id::parse("N7LEM-3").unwrap(),
+                    ports: crate::types::config::services::Ports::Every
+                },
                 config::services::Address::Netrom {
                     alias: netrom::Alias::parse("LEMABT").unwrap(),
                     quality: netrom::routing::Quality::new(200).unwrap(),
@@ -2561,12 +2576,18 @@ services {
                         dst: id("GB7XYZ-10"),
                         via: vec![id("RELAY"), id("WIDE1-1")],
                     },
-                    address: vec![Address::Ax25(id("N7LEM-10"))],
+                    address: vec![Address::Ax25 {
+                        id: id("N7LEM-10"),
+                        ports: crate::types::config::services::Ports::Every
+                    }],
                 },
                 GatewayServiceConfig {
                     name: "DX".into(),
                     call: GatewayCall::Netrom { dst: id("DOTNOD") },
-                    address: vec![Address::Ax25(id("N7LEM-11"))],
+                    address: vec![Address::Ax25 {
+                        id: id("N7LEM-11"),
+                        ports: crate::types::config::services::Ports::Every
+                    }],
                 },
             ]
         );
@@ -2574,6 +2595,31 @@ services {
         assert_eq!(
             err.to_string(),
             "missing required parameter: services > gateway \"RMS\" > call"
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-08r"]
+    fn an_ax25_address_may_answer_on_some_ports_only() {
+        use config::services::{Address, Ports};
+        let sc = accept(
+            r#"services { spawn "WX" { command "/usr/local/bin/wx"; address ax25 "N7LEM-3" ports="1,3" } }"#,
+        );
+        let port = |n| crate::types::port::Num::new(n).unwrap();
+        assert_eq!(
+            sc.services.unwrap().spawn[0].address,
+            vec![Address::Ax25 {
+                id: station::Id::parse("N7LEM-3").unwrap(),
+                ports: Ports::Only([port(1), port(3)].into()),
+            }]
+        );
+        let err = parse(
+            r#"services { spawn "WX" { command "/usr/local/bin/wx"; address ax25 "N7LEM-3" ports="1,0" } }"#,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid value for address ax25 N7LEM-3 ports: '1,0' (ports are numbers 1-65535, separated by commas)"
         );
     }
 

@@ -372,7 +372,10 @@ mod tests {
                 dst: id("GB7XYZ-10"),
                 via: vec![id("RELAY")],
             },
-            address: vec![Reached::Ax25(id("N7LEM-10"))],
+            address: vec![Reached::Ax25 {
+                id: id("N7LEM-10"),
+                ports: crate::types::config::services::Ports::Every,
+            }],
         }];
         let (mut ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);

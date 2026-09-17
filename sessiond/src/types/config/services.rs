@@ -141,11 +141,11 @@ pub struct TlsConfig {
 /// (e.g., spawn services and the AGW emulator).
 ///
 /// ```
-/// use usrv::types::config::services::{Address, TcpBinding};
+/// use usrv::types::config::services::{Address, Ports, TcpBinding};
 /// use usrv::types::{netrom, station};
 ///
 /// let addrs = vec![
-///     Address::Ax25(station::Id::parse("N7LEM-3").unwrap()),
+///     Address::Ax25 { id: station::Id::parse("N7LEM-3").unwrap(), ports: Ports::Every },
 ///     Address::Tcp(TcpBinding {
 ///         addr: "127.0.0.1:8023".parse().unwrap(),
 ///         tls: None,
@@ -162,7 +162,7 @@ pub enum Address {
     /// Reachable via a TCP socket.
     Tcp(TcpBinding),
     /// Reachable via an AX.25 callsign-SSID.
-    Ax25(station::Id),
+    Ax25 { id: station::Id, ports: Ports },
     /// Reachable via a NET/ROM alias, advertised at this quality.
     Netrom {
         /// NET/ROM node alias.
@@ -170,6 +170,13 @@ pub enum Address {
         /// The quality to advertise the alias at.
         quality: netrom::routing::Quality,
     },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Ports {
+    #[default]
+    Every,
+    Only(std::collections::BTreeSet<crate::types::port::Num>),
 }
 
 /// The node's command interface: where it answers besides the station
@@ -318,14 +325,17 @@ mod tests {
     #[test]
     fn address_enum_variants() {
         let tcp = Address::Tcp(TcpBinding { addr: "127.0.0.1:8010".parse().unwrap(), tls: None });
-        let ax25 = Address::Ax25(station::Id::parse("N7LEM-3").unwrap());
+        let ax25 = Address::Ax25 {
+            id: station::Id::parse("N7LEM-3").unwrap(),
+            ports: crate::types::config::services::Ports::Every,
+        };
         let nr = Address::Netrom {
             alias: netrom::Alias::parse("WLNK").unwrap(),
             quality: netrom::routing::Quality::new(200).unwrap(),
         };
 
         assert!(matches!(tcp, Address::Tcp(_)));
-        assert!(matches!(ax25, Address::Ax25(_)));
+        assert!(matches!(ax25, Address::Ax25 { .. }));
         assert!(matches!(nr, Address::Netrom { .. }));
     }
 
@@ -404,7 +414,10 @@ mod tests {
             .program("/usr/local/bin/pat")
             .args(vec!["http".into()])
             .address(vec![
-                Address::Ax25(station::Id::parse("N7LEM-10").unwrap()),
+                Address::Ax25 {
+                    id: station::Id::parse("N7LEM-10").unwrap(),
+                    ports: crate::types::config::services::Ports::Every,
+                },
                 Address::Netrom {
                     alias: netrom::Alias::parse("WLNK").unwrap(),
                     quality: netrom::routing::Quality::new(200).unwrap(),

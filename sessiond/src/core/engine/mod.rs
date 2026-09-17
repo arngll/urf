@@ -200,7 +200,7 @@ impl Listeners {
                 .flat_map(|spawn| spawn.address.iter())
                 .filter_map(|address| match address {
                     config::services::Address::Tcp(binding) => Some(telnet_on(binding)),
-                    config::services::Address::Ax25(_)
+                    config::services::Address::Ax25 { .. }
                     | config::services::Address::Netrom { .. } => None,
                 }),
         );
