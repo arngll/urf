@@ -462,6 +462,27 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "usrv-7mo.8"]
+    async fn a_question_mark_lists_the_command_names_as_linbpq_does() {
+        let mut ui = make_ui();
+        let mut state = test_state();
+        assert_eq!(
+            ui.process_line("?", &mut state).await,
+            vec![
+                Response::Output(
+                    concat!(
+                        "BYE CAL CMS CONNECT DUMP FLMSG HELP IDLETIME INFO LINKED LINKS LISTEN MHEARD\n",
+                        "MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS QUIT ROUTES STATS USERS\n",
+                        "VERSION WP\n",
+                    )
+                    .into()
+                ),
+                Response::Prompt
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn version_returns_output_and_prompt() {
         let mut ui = make_ui();
         let mut state = test_state();
