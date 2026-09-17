@@ -45,7 +45,6 @@ port "tcp" {{
 }
 
 #[test]
-#[ignore = "ukza-mho.3"]
 fn a_call_crosses_two_axudp_peered_over_tcp() {
     let dir = log_dir();
     let [stream, a_modem, b_modem, a_sessions, b_sessions] = free_ports::<5>();

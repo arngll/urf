@@ -2258,7 +2258,12 @@ LinBPQ and ax25ipd send one, its bytes then a CRC-16/X.25 trailer,
 low byte first, checked and stripped on receipt so ukza sees what
 was on the air; AX.25 and ARNGLL bytes go through alike, which is
 what ARNGLL over UDP means, neither specification defining an
-encapsulation.
+encapsulation.  A channel's peer may instead be one TCP connection,
+as LinBPQ's `TCP-Master` and `TCP-Slave` reach one: `--tcp-connect`
+makes it and `--tcp-listen` takes it, each frame on the stream is a
+KISS frame of its bytes and trailer, the connection is made again when
+lost, and a frame transmitted while there is none is refused
+(`tests/axtcp.rs`, ukza-mho.3).
 
 That shared wire form is what lets `tests/linbpq.rs` put ukza
 against LinBPQ itself, the switch these protocols came from: ukza's

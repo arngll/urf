@@ -18,6 +18,14 @@
 //!
 //! A peer has an MTU, and a frame that would not fit with its trailer
 //! is refused rather than fragmented; LinBPQ reads 500 bytes.
+//!
+//! A channel's peer may instead be at the other end of a TCP
+//! connection, as LinBPQ's AXIP port reaches one with `TCP-Master`
+//! (it connects) or `TCP-Slave` (it listens).  On the stream each frame
+//! is a KISS frame: FEND, the frame's bytes and trailer with FEND and
+//! FESC escaped, FEND.  The connection is made again when it is lost,
+//! and a frame transmitted while there is none is refused, since
+//! LinBPQ drops one then (ukza-mho.3).
 
 // tonic returns Result<Response<T>, Status>, and Status is large.
 // That is tonic's shape, not ours, and every handler here returns one.
@@ -27,10 +35,13 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use clap::Parser;
-use tokio::net::UdpSocket;
-use tokio::sync::broadcast;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::sync::{broadcast, mpsc};
 use tokio_stream::{Stream, StreamExt};
 use tonic::{Request, Response, Status};
 
@@ -55,8 +66,79 @@ const GOOD: u16 = 0x0F47;
 /// The length of a keepalive datagram, which is not a frame.
 const KEEPALIVE: usize = 9;
 
+/// KISS's frame end, and its escape and what follows it for each.
+const FEND: u8 = 0xC0;
+const FESC: u8 = 0xDB;
+const TFEND: u8 = 0xDC;
+const TFESC: u8 = 0xDD;
+
+/// How long a TCP channel waits before connecting again.
+const RECONNECT: Duration = Duration::from_secs(5);
+
 /// How many frames a channel holds for a listener that is behind.
 const CHANNEL_DEPTH: usize = 256;
+
+/// `bytes` with FEND and FESC escaped as KISS escapes them.
+fn escaped(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() + 2);
+    for &b in bytes {
+        match b {
+            FEND => out.extend([FESC, TFEND]),
+            FESC => out.extend([FESC, TFESC]),
+            b => out.push(b),
+        }
+    }
+    out
+}
+
+/// What [`escaped`] undoes.  An escape followed by anything else
+/// stands for that byte, as LinBPQ reads one.
+fn unescaped(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut bytes = bytes.iter();
+    while let Some(&b) = bytes.next() {
+        out.push(match b {
+            FESC => match bytes.next() {
+                Some(&TFEND) => FEND,
+                Some(&TFESC) => FESC,
+                Some(&other) => other,
+                None => break,
+            },
+            b => b,
+        });
+    }
+    out
+}
+
+/// A frame as LinBPQ's AX/TCP writes it to the stream.
+fn on_stream(frame: &[u8]) -> Vec<u8> {
+    let mut out = vec![FEND];
+    out.extend(escaped(&with_trailer(frame)));
+    out.push(FEND);
+    out
+}
+
+/// Frames read off a TCP stream, which arrives in pieces.
+#[derive(Default)]
+struct Unstream {
+    pending: Vec<u8>,
+}
+
+impl Unstream {
+    /// The frames `bytes` completes, each whose trailer agrees; what
+    /// follows the last FEND waits for more.
+    fn frames(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
+        self.pending.extend_from_slice(bytes);
+        let mut frames = Vec::new();
+        while let Some(end) = self.pending.iter().position(|&b| b == FEND) {
+            let between: Vec<u8> = self.pending.drain(..=end).collect();
+            if let Some(frame) = frame_in(&unescaped(&between[..end])) {
+                frames.push(frame.to_vec());
+            }
+        }
+        frames
+    }
+}
 
 /// A frame's bytes with their trailer, as a datagram to a peer.
 fn with_trailer(frame: &[u8]) -> Vec<u8> {
@@ -81,7 +163,7 @@ fn frame_in(datagram: &[u8]) -> Option<&[u8]> {
 #[derive(Parser)]
 #[command(
     name = "axudp",
-    about = "A frame transport over UDP, shaped like a modem"
+    about = "A frame transport over UDP or TCP, shaped like a modem"
 )]
 struct Args {
     /// Address to serve the modem interface on.
@@ -92,13 +174,23 @@ struct Args {
     #[arg(long, default_value = "0.0.0.0:10093")]
     bind: SocketAddr,
 
-    /// A channel and its peer, as `name=host:port`.  Every frame
+    /// A channel and its UDP peer, as `name=host:port`.  Every frame
     /// transmitted on the channel goes to the peer, and every datagram
     /// from the peer is a frame received on the channel.
-    #[arg(long = "peer", value_parser = parse_peer, required = true)]
+    #[arg(long = "peer", value_parser = parse_peer)]
     peers: Vec<(String, SocketAddr)>,
 
-    /// The largest datagram a peer reads, trailer included.
+    /// A channel whose peer listens for TCP, as `name=host:port`: this
+    /// end connects, as LinBPQ's `TCP-Master` does.
+    #[arg(long = "tcp-connect", value_parser = parse_peer)]
+    tcp_connects: Vec<(String, SocketAddr)>,
+
+    /// A channel whose peer connects over TCP, as `name=address:port`
+    /// to listen on, as LinBPQ's `TCP-Slave` does.
+    #[arg(long = "tcp-listen", value_parser = parse_peer)]
+    tcp_listens: Vec<(String, SocketAddr)>,
+
+    /// The largest frame a peer reads, trailer included.
     #[arg(long, default_value_t = 500)]
     mtu: usize,
 }
@@ -116,61 +208,144 @@ fn parse_peer(text: &str) -> Result<(String, SocketAddr), String> {
     Ok((name.to_owned(), addr))
 }
 
+/// Where a channel's peer is reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// Datagrams to and from this address.
+    Udp(SocketAddr),
+    /// A TCP connection this end makes to the address.
+    TcpConnect(SocketAddr),
+    /// A TCP connection the peer makes to this address.
+    TcpListen(SocketAddr),
+}
+
+/// How a channel sends to its peer.
+enum Peer {
+    Udp(SocketAddr),
+    /// The stream task writes what is put here while it holds a
+    /// connection, which `connected` says.
+    Tcp {
+        outbox: mpsc::Sender<Vec<u8>>,
+        connected: Arc<AtomicBool>,
+    },
+}
+
 /// A channel: the peer it is, and what has been received on it.
 struct Channel {
-    peer: SocketAddr,
+    peer: Peer,
     received: broadcast::Sender<modem::Frame>,
 }
 
+/// A frame heard on `channel`.
+fn heard(channel: &str, frame: &[u8]) -> modem::Frame {
+    modem::Frame {
+        channel: channel.to_owned(),
+        modulation: 0,
+        framing: 0,
+        payload: frame.to_vec(),
+        signal: None,
+        timestamp_ns: 0,
+    }
+}
+
 struct Axudp {
-    socket: Arc<UdpSocket>,
+    /// Bound when any channel's peer is reached by UDP.
+    socket: Option<Arc<UdpSocket>>,
     channels: BTreeMap<String, Channel>,
     mtu: usize,
 }
 
+/// The TCP connection a channel's stream task makes or takes.
+enum Connecting {
+    To(SocketAddr),
+    From(TcpListener),
+}
+
+impl Connecting {
+    async fn next(&self) -> std::io::Result<TcpStream> {
+        match self {
+            Self::To(addr) => TcpStream::connect(addr).await,
+            Self::From(listener) => listener.accept().await.map(|(stream, _)| stream),
+        }
+    }
+}
+
 impl Axudp {
-    /// Bind the socket and start receiving from every peer.
+    /// Bind what the channels need and start receiving from every peer.
     async fn start(
         bind: SocketAddr,
-        peers: &[(String, SocketAddr)],
+        channels: &[(String, Reach)],
         mtu: usize,
     ) -> std::io::Result<Arc<Self>> {
-        let socket = Arc::new(UdpSocket::bind(bind).await?);
-        let channels = peers
+        let socket = match channels
             .iter()
-            .map(|(name, peer)| {
-                let (received, _) = broadcast::channel(CHANNEL_DEPTH);
-                (
-                    name.clone(),
-                    Channel {
-                        peer: *peer,
-                        received,
-                    },
-                )
-            })
-            .collect();
+            .any(|(_, reach)| matches!(reach, Reach::Udp(_)))
+        {
+            true => Some(Arc::new(UdpSocket::bind(bind).await?)),
+            false => None,
+        };
+        let mut built = BTreeMap::new();
+        for (name, reach) in channels {
+            let (received, _) = broadcast::channel(CHANNEL_DEPTH);
+            let connecting = match *reach {
+                Reach::Udp(addr) => {
+                    built.insert(
+                        name.clone(),
+                        Channel {
+                            peer: Peer::Udp(addr),
+                            received,
+                        },
+                    );
+                    continue;
+                }
+                Reach::TcpConnect(addr) => Connecting::To(addr),
+                Reach::TcpListen(addr) => Connecting::From(TcpListener::bind(addr).await?),
+            };
+            let (outbox, pending) = mpsc::channel(CHANNEL_DEPTH);
+            let connected = Arc::new(AtomicBool::new(false));
+            tokio::spawn(stream(
+                name.clone(),
+                connecting,
+                pending,
+                Arc::clone(&connected),
+                received.clone(),
+            ));
+            built.insert(
+                name.clone(),
+                Channel {
+                    peer: Peer::Tcp { outbox, connected },
+                    received,
+                },
+            );
+        }
         let this = Arc::new(Self {
             socket,
-            channels,
+            channels: built,
             mtu,
         });
-        tokio::spawn(Arc::clone(&this).receive());
+        if let Some(socket) = &this.socket {
+            tokio::spawn(Arc::clone(&this).receive(Arc::clone(socket)));
+        }
         Ok(this)
     }
 
     /// Receive datagrams for as long as the socket lives, delivering
     /// each frame on the channel its peer is.
-    async fn receive(self: Arc<Self>) {
+    async fn receive(self: Arc<Self>, socket: Arc<UdpSocket>) {
         let mut buf = vec![0u8; 65535];
         loop {
-            let (len, from) = match self.socket.recv_from(&mut buf).await {
+            let (len, from) = match socket.recv_from(&mut buf).await {
                 Ok(received) => received,
                 Err(e) => {
                     tracing::error!(error = %e, "receiving stopped");
                     return;
                 }
             };
-            let Some((name, channel)) = self.channels.iter().find(|(_, c)| c.peer == from) else {
+            let Some((name, channel)) = self
+                .channels
+                .iter()
+                .find(|(_, c)| matches!(c.peer, Peer::Udp(peer) if peer == from))
+            else {
                 tracing::debug!(%from, "a datagram from nobody peered");
                 continue;
             };
@@ -180,16 +355,74 @@ impl Axudp {
             };
             // No listeners is not an error: a peer may talk before
             // ukza is up.
-            let _ = channel.received.send(modem::Frame {
-                channel: name.clone(),
-                modulation: 0,
-                framing: 0,
-                payload: frame.to_vec(),
-                signal: None,
-                timestamp_ns: 0,
-            });
+            let _ = channel.received.send(heard(name, frame));
         }
     }
+}
+
+/// A TCP channel's connection, made or taken again whenever it is
+/// lost, for as long as the channel lives.  What was put in the outbox
+/// while there was none is dropped when one is made: those frames were
+/// refused, and anything left was for a connection that has gone.
+async fn stream(
+    name: String,
+    connecting: Connecting,
+    mut outbox: mpsc::Receiver<Vec<u8>>,
+    connected: Arc<AtomicBool>,
+    received: broadcast::Sender<modem::Frame>,
+) {
+    loop {
+        let stream = match connecting.next().await {
+            Ok(stream) => stream,
+            Err(e) => {
+                tracing::debug!(channel = %name, error = %e, "no connection yet");
+                tokio::time::sleep(RECONNECT).await;
+                continue;
+            }
+        };
+        while outbox.try_recv().is_ok() {}
+        tracing::info!(channel = %name, "connected");
+        connected.store(true, Ordering::SeqCst);
+        let (mut reader, mut writer) = stream.into_split();
+        let mut unstream = Unstream::default();
+        let mut buf = vec![0u8; 4096];
+        loop {
+            tokio::select! {
+                read = reader.read(&mut buf) => match read {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        for frame in unstream.frames(&buf[..n]) {
+                            let _ = received.send(heard(&name, &frame));
+                        }
+                    }
+                },
+                out = outbox.recv() => match out {
+                    Some(bytes) => {
+                        if writer.write_all(&bytes).await.is_err() {
+                            break;
+                        }
+                    }
+                    None => return,
+                },
+            }
+        }
+        connected.store(false, Ordering::SeqCst);
+        tracing::info!(channel = %name, "connection lost");
+    }
+}
+
+fn accepted() -> Response<modem::TransmitResponse> {
+    Response::new(modem::TransmitResponse {
+        accepted: true,
+        error: String::new(),
+    })
+}
+
+fn refused(error: String) -> Response<modem::TransmitResponse> {
+    Response::new(modem::TransmitResponse {
+        accepted: false,
+        error,
+    })
 }
 
 #[tonic::async_trait]
@@ -230,31 +463,35 @@ impl Modem for Arc<Axudp> {
     ) -> Result<Response<modem::TransmitResponse>, Status> {
         let request = request.into_inner();
         let Some(channel) = self.channels.get(&request.channel) else {
-            return Ok(Response::new(modem::TransmitResponse {
-                accepted: false,
-                error: format!("unknown channel: '{}'", request.channel),
-            }));
+            return Ok(refused(format!("unknown channel: '{}'", request.channel)));
         };
-        let datagram = with_trailer(&request.payload);
-        if datagram.len() > self.mtu {
-            return Ok(Response::new(modem::TransmitResponse {
-                accepted: false,
-                error: format!(
-                    "{} bytes with the trailer, and the peer reads {}",
-                    datagram.len(),
-                    self.mtu
-                ),
-            }));
+        let framed = with_trailer(&request.payload);
+        if framed.len() > self.mtu {
+            return Ok(refused(format!(
+                "{} bytes with the trailer, and the peer reads {}",
+                framed.len(),
+                self.mtu
+            )));
         }
-        match self.socket.send_to(&datagram, channel.peer).await {
-            Ok(_) => Ok(Response::new(modem::TransmitResponse {
-                accepted: true,
-                error: String::new(),
-            })),
-            Err(e) => Ok(Response::new(modem::TransmitResponse {
-                accepted: false,
-                error: e.to_string(),
-            })),
+        match &channel.peer {
+            Peer::Udp(addr) => {
+                let Some(socket) = &self.socket else {
+                    return Ok(refused("no UDP socket is bound".into()));
+                };
+                match socket.send_to(&framed, addr).await {
+                    Ok(_) => Ok(accepted()),
+                    Err(e) => Ok(refused(e.to_string())),
+                }
+            }
+            Peer::Tcp { outbox, connected } => {
+                if !connected.load(Ordering::SeqCst) {
+                    return Ok(refused("the TCP peer is not connected".into()));
+                }
+                match outbox.try_send(on_stream(&request.payload)) {
+                    Ok(()) => Ok(accepted()),
+                    Err(_) => Ok(refused("the TCP peer is not keeping up".into())),
+                }
+            }
         }
     }
 
@@ -332,11 +569,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
     let args = Args::parse();
-    let axudp = Axudp::start(args.bind, &args.peers, args.mtu).await?;
+    let channels: Vec<(String, Reach)> = args
+        .peers
+        .iter()
+        .map(|(name, addr)| (name.clone(), Reach::Udp(*addr)))
+        .chain(
+            args.tcp_connects
+                .iter()
+                .map(|(name, addr)| (name.clone(), Reach::TcpConnect(*addr))),
+        )
+        .chain(
+            args.tcp_listens
+                .iter()
+                .map(|(name, addr)| (name.clone(), Reach::TcpListen(*addr))),
+        )
+        .collect();
+    if channels.is_empty() {
+        return Err("a channel is needed: --peer, --tcp-connect or --tcp-listen".into());
+    }
+    let axudp = Axudp::start(args.bind, &channels, args.mtu).await?;
     tracing::info!(
         listen = %args.listen,
         bind = %args.bind,
-        peers = ?args.peers,
+        channels = ?channels,
         mtu = args.mtu,
         "moving frames"
     );
@@ -373,6 +628,133 @@ mod tests {
         assert_eq!(frame_in(&[]), None);
     }
 
+    #[test]
+    fn fend_and_fesc_are_escaped_on_a_stream_and_read_back_as_themselves() {
+        assert_eq!(
+            escaped(&[0xC0, 0x41, 0xDB]),
+            vec![0xDB, 0xDC, 0x41, 0xDB, 0xDD]
+        );
+        assert_eq!(
+            unescaped(&[0xDB, 0xDC, 0x41, 0xDB, 0xDD]),
+            vec![0xC0, 0x41, 0xDB]
+        );
+    }
+
+    #[test]
+    fn a_frame_on_a_stream_is_fend_the_frame_and_its_trailer_fend() {
+        assert_eq!(
+            on_stream(b"123456789"),
+            b"\xc0123456789\x6e\x90\xc0".to_vec()
+        );
+    }
+
+    #[test]
+    fn frames_read_off_a_stream_are_whole_however_it_arrives() {
+        let good = b"\xc0123456789\x6e\x90\xc0";
+        let corrupt = b"\xc0123456780\x6e\x90\xc0";
+        let stream: Vec<u8> = [&good[..], &corrupt[..], &good[..]].concat();
+        for piece in [1, 2, 5, stream.len()] {
+            let mut unstream = Unstream::default();
+            let frames: Vec<Vec<u8>> = stream
+                .chunks(piece)
+                .flat_map(|chunk| unstream.frames(chunk))
+                .collect();
+            assert_eq!(
+                frames,
+                vec![b"123456789".to_vec(), b"123456789".to_vec()],
+                "in pieces of {piece}; the corrupt one is dropped"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_frame_crosses_two_axudp_peered_over_tcp_each_way() {
+        let stream_at = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let unused: SocketAddr = "127.0.0.1:0".parse().unwrap();
+        let slave = Axudp::start(unused, &[("link".into(), Reach::TcpListen(stream_at))], 500)
+            .await
+            .unwrap();
+        let payload = |text: &[u8]| modem::TransmitRequest {
+            channel: "link".into(),
+            modulation: 0,
+            framing: 0,
+            payload: text.to_vec(),
+        };
+        let early = slave
+            .transmit(Request::new(payload(b"too soon")))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(
+            (early.accepted, early.error.as_str()),
+            (false, "the TCP peer is not connected")
+        );
+
+        let master = Axudp::start(
+            unused,
+            &[("link".into(), Reach::TcpConnect(stream_at))],
+            500,
+        )
+        .await
+        .unwrap();
+        let connected = |axudp: &Axudp| match &axudp.channels["link"].peer {
+            Peer::Tcp { connected, .. } => connected.load(Ordering::SeqCst),
+            Peer::Udp(_) => false,
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !(connected(&slave) && connected(&master)) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the two connect");
+
+        let mut at_slave = slave
+            .receive_frames(Request::new(modem::ReceiveRequest {}))
+            .await
+            .unwrap()
+            .into_inner();
+        let mut at_master = master
+            .receive_frames(Request::new(modem::ReceiveRequest {}))
+            .await
+            .unwrap()
+            .into_inner();
+        let frame = b"a frame with \xc0 and \xdb in it";
+        assert!(
+            master
+                .transmit(Request::new(payload(frame)))
+                .await
+                .unwrap()
+                .into_inner()
+                .accepted
+        );
+        assert!(
+            slave
+                .transmit(Request::new(payload(b"and back")))
+                .await
+                .unwrap()
+                .into_inner()
+                .accepted
+        );
+        async fn next(stream: &mut <Arc<Axudp> as Modem>::ReceiveFramesStream) -> modem::Frame {
+            tokio::time::timeout(Duration::from_secs(5), stream.next())
+                .await
+                .expect("a frame is heard")
+                .expect("the stream goes on")
+                .expect("a frame, not an error")
+        }
+        let heard = next(&mut at_slave).await;
+        assert_eq!(
+            (heard.channel.as_str(), heard.payload),
+            ("link", frame.to_vec())
+        );
+        let heard = next(&mut at_master).await;
+        assert_eq!(heard.payload, b"and back".to_vec());
+    }
+
     #[tokio::test]
     async fn a_frame_transmitted_to_a_peer_is_received_there_as_it_was() {
         let a_udp: SocketAddr = "127.0.0.1:0".parse().unwrap();
@@ -383,10 +765,10 @@ mod tests {
         let probe_b = UdpSocket::bind(a_udp).await.unwrap();
         let addr_b = probe_b.local_addr().unwrap();
         drop(probe_b);
-        let a = Axudp::start(addr_a, &[("link".into(), addr_b)], 500)
+        let a = Axudp::start(addr_a, &[("link".into(), Reach::Udp(addr_b))], 500)
             .await
             .unwrap();
-        let b = Axudp::start(addr_b, &[("link".into(), addr_a)], 500)
+        let b = Axudp::start(addr_b, &[("link".into(), Reach::Udp(addr_a))], 500)
             .await
             .unwrap();
 
