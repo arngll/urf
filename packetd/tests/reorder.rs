@@ -13,7 +13,10 @@
 //! resequences nothing itself, never sees a packet out of turn
 //! (ukza-06x).  What NET/ROM's own transport does with frames out of
 //! order and twice, for the multi-hop case, is proved sans-IO in the
-//! protocol crate.
+//! protocol crate.  The ports declare how long the ether may hold a
+//! copy, so a sender keeps its sequence numbers clear of stale copies;
+//! without that, a copy of an old acknowledgment lost a window of
+//! lines under load (ukza-ekp).
 //!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md).
 
@@ -95,6 +98,7 @@ port "{name}" {{
     t1 1000
     t2 300
     n2 20
+    frame-lifetime 500
 }}
 "#
     )

@@ -274,7 +274,20 @@ pub(crate) struct LinkParams {
     pub(crate) params: protocol::ax25::state::NegotiatedParams,
     pub(crate) baud_rate: NonZeroU32,
     pub(crate) kill_timeout: std::time::Duration,
+    pub(crate) frame_lifetime: Option<std::time::Duration>,
     pub(crate) version: protocol::ax25::Version,
+}
+
+impl LinkParams {
+    /// The context a link with `key` runs in.
+    pub(crate) fn context(&self, key: &LinkKey) -> LinkContext {
+        let ctx =
+            LinkContext::new(key.1, key.0, self.params, self.baud_rate).with_version(self.version);
+        match self.frame_lifetime {
+            Some(lifetime) => ctx.with_frame_lifetime(lifetime),
+            None => ctx,
+        }
+    }
 }
 
 /// Commands for the switch management channel (rare operations).
@@ -978,6 +991,7 @@ impl Handle {
             params: *mac.default_params(),
             baud_rate: mac.baud_rate(),
             kill_timeout: mac.kill_timeout(),
+            frame_lifetime: mac.frame_lifetime(),
             // v2.2 first, falling back to v2.0, unless the operator
             // says otherwise for this peer.
             version: mac.peer_versions().get(&key.0).copied().unwrap_or_default(),
@@ -1000,8 +1014,7 @@ impl Handle {
         frame: protocol::ax25::Addressed,
     ) {
         let params = self.link_params_for(mac, &key);
-        let mut ctx = LinkContext::new(key.1, key.0, params.params, params.baud_rate)
-            .with_version(params.version);
+        let mut ctx = params.context(&key);
         let frame = match frame.into_frame(ctx.modulus()) {
             Ok(frame) => frame,
             Err(e) => {
@@ -1626,6 +1639,7 @@ mod tests {
             ),
             baud_rate: NonZeroU32::new(1200).unwrap(),
             kill_timeout: Duration::from_secs(600),
+            frame_lifetime: None,
             version: Version::Auto,
         }
     }

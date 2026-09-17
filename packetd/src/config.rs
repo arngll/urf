@@ -236,6 +236,12 @@ pub(crate) struct Ax25Params {
     /// Kill timer: disconnect links idle this long with no user data (seconds).
     /// 0 = disabled.
     pub(crate) kill_timeout_secs: u16,
+    /// How long the port's medium may hold a copy of a frame, when it
+    /// may duplicate or reorder them, as an IP path or a ring of
+    /// digipeaters can; none on a medium that does neither.  Links on
+    /// the port keep their sequence numbers clear of copies that old
+    /// (ukza-ekp).
+    pub(crate) frame_lifetime: Option<Duration>,
 }
 
 impl Default for Ax25Params {
@@ -249,6 +255,7 @@ impl Default for Ax25Params {
             max_frame_size: 256,
             window_size: 7,
             kill_timeout_secs: 600,
+            frame_lifetime: None,
         }
     }
 }
@@ -1335,6 +1342,9 @@ fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params,
     if let Some(v) = opt_int(doc, "kill-timeout") {
         params.kill_timeout_secs = to_u16(v, parent, "kill-timeout")?;
     }
+    if let Some(v) = opt_int(doc, "frame-lifetime") {
+        params.frame_lifetime = Some(to_duration_ms(v, parent, "frame-lifetime")?);
+    }
 
     validate_ax25_params(&params, parent)?;
     Ok(params)
@@ -1357,6 +1367,16 @@ fn validate_ax25_params(params: &Ax25Params, parent: &str) -> Result<(), ConfigE
             "t2",
             params.t2.as_millis().to_string(),
             format!("must be less than t1 ({}ms)", params.t1.as_millis(),),
+        ));
+    }
+    if params
+        .frame_lifetime
+        .is_some_and(|lifetime| lifetime.is_zero())
+    {
+        return Err(reject(
+            "frame-lifetime",
+            "0".into(),
+            "must be greater than zero".into(),
         ));
     }
     if params.n2 == 0 {
@@ -3327,6 +3347,22 @@ netrom {
         // window-size=7 is the Mod8 maximum.
         let cfg = Config::parse(&config_with_ax25("window-size 7")).unwrap();
         assert_eq!(cfg.ports["vhf"].ax25.window_size, 7);
+    }
+
+    #[test]
+    fn a_port_says_how_long_its_medium_may_hold_a_copy_of_a_frame() {
+        let cfg = Config::parse(&config_with_ax25("frame-lifetime 250")).unwrap();
+        assert_eq!(
+            cfg.ports["vhf"].ax25.frame_lifetime,
+            Some(Duration::from_millis(250))
+        );
+        let cfg = Config::parse(&config_with_ax25("")).unwrap();
+        assert_eq!(
+            cfg.ports["vhf"].ax25.frame_lifetime, None,
+            "a radio does not hold copies"
+        );
+        let err = Config::parse(&config_with_ax25("frame-lifetime 0")).unwrap_err();
+        assert!(err.to_string().contains("frame-lifetime"), "{err}");
     }
 
     // --- Telemetry config ---

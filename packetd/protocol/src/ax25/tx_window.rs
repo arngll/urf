@@ -22,6 +22,25 @@ use bytes::Bytes;
 use super::frame::{Frame, Modulus, Pid, Poll, Seq, SupervisoryKind};
 use crate::station;
 
+/// What the frame lifetime guard counts: frames acknowledged in this
+/// epoch and the one before, each a lifetime long, and whether the
+/// lifetime timer that turns them is running (ukza-ekp).
+///
+/// An acknowledgment counted is forgotten no sooner than a lifetime
+/// after it was taken, since it moves to the older epoch when its own
+/// ends and goes when that one does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Recent {
+    epochs: [u16; 2],
+    running: bool,
+}
+
+impl Recent {
+    fn acknowledged(&self) -> usize {
+        usize::from(self.epochs[0]) + usize::from(self.epochs[1])
+    }
+}
+
 /// Unified transmit window: pending I-frame ring buffer + output queue.
 #[derive(Debug, Clone)]
 pub(crate) struct TransmitWindow {
@@ -33,6 +52,9 @@ pub(crate) struct TransmitWindow {
     low: Seq,
     /// V(S): next sequence number to assign.
     high: Seq,
+    /// On a port whose medium may hold a copy of a frame for a while,
+    /// what the lifetime guard counts; `None` elsewhere.
+    recent: Option<Recent>,
     /// Output queue with S-frame suppression.
     outbox: Vec<Frame>,
 }
@@ -45,6 +67,7 @@ impl PartialEq for TransmitWindow {
             && self.head == other.head
             && self.low == other.low
             && self.high == other.high
+            && self.recent == other.recent
     }
 }
 impl Eq for TransmitWindow {}
@@ -57,6 +80,7 @@ impl TransmitWindow {
             head: 0,
             low: Seq::zero(modulus),
             high: Seq::zero(modulus),
+            recent: None,
             outbox: Vec::new(),
         }
     }
@@ -96,10 +120,44 @@ impl TransmitWindow {
         Ok(())
     }
 
+    /// Count acknowledgments for the frame lifetime guard: a port
+    /// whose medium may hold a copy of a frame for a lifetime.
+    pub(crate) fn guard_lifetime(&mut self) {
+        self.recent = Some(Recent::default());
+    }
+
+    /// A new frame went out: whether the lifetime timer must be
+    /// started for it, which it must when guarding and not running.
+    pub(crate) fn start_lifetime(&mut self) -> bool {
+        match &mut self.recent {
+            Some(recent) if !recent.running => {
+                recent.running = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The lifetime timer expired: the epochs turn, and whether the
+    /// timer runs on, which it does while anything is outstanding or
+    /// still counted.
+    pub(crate) fn turn_lifetime_epoch(&mut self) -> bool {
+        let outstanding = self.outstanding();
+        let Some(recent) = &mut self.recent else {
+            return false;
+        };
+        recent.epochs = [0, recent.epochs[0]];
+        recent.running = recent.epochs[1] > 0 || outstanding > 0;
+        recent.running
+    }
+
     /// Acknowledge frames up to `nr`.  Clears pending slots and
     /// advances V(A).
     pub(crate) fn acknowledge_up_to(&mut self, nr: Seq) {
         let count = nr.distance_from(self.low) as usize;
+        if let Some(recent) = &mut self.recent {
+            recent.epochs[0] += u16::from(nr.distance_from(self.low));
+        }
         for k in 0..count {
             let idx = (self.head + k) % self.pending.len();
             self.pending[idx] = None;
@@ -164,9 +222,18 @@ impl TransmitWindow {
         self.high.distance_from(self.low)
     }
 
-    /// True if the send window is full.
+    /// True if the send window will take no new frame: k frames are
+    /// outstanding, or, guarding a frame lifetime, the frames
+    /// outstanding, a new one and those acknowledged within a lifetime
+    /// would reach the modulus.  Past that, a copy of an acknowledgment
+    /// from the last cycle could fall inside [V(A), V(S)], and a copy of
+    /// an I-frame could be taken for the new frame with its number.
     pub(crate) fn is_full(&self) -> bool {
-        self.outstanding() as usize >= self.pending.len()
+        let outstanding = usize::from(self.outstanding());
+        outstanding >= self.pending.len()
+            || self.recent.is_some_and(|recent| {
+                outstanding + 1 + recent.acknowledged() >= usize::from(self.low.modulus().value())
+            })
     }
 
     /// N(S) for the pending frame at the given index from V(A).

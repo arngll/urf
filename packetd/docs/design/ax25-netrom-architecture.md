@@ -1634,6 +1634,7 @@ port "axip" {
     channel "vk2rza"
     modulation "AFSK1200"
     framing "HDLC"
+    frame-lifetime 2000     // ms a copy may live on the Internet path
 }
 
 netrom {
@@ -2341,6 +2342,44 @@ After processing N(R) to acknowledge outgoing frames:
      back to REJ(`low`) — either threshold alone triggers fallback.
      Otherwise, send SREJ for each sequence in the range.
    - When `high == low`, the window is empty: no gaps possible.
+
+#### Stale copies and the frame lifetime
+
+The ambiguous band protects the receiver from a stale I-frame at most
+k behind; nothing in a frame protects the sender from a stale
+acknowledgment.  Over a channel that duplicates and delays, a copy of
+an RR from the last cycle of sequence numbers can arrive with an N(R)
+that has come round again inside [V(A), V(S)].  It is taken as an
+acknowledgment of frames the receiver never had, the sender moves on,
+and the next frame it sends carries the number the receiver is
+waiting for: a window's worth of data is lost, and the link goes on
+as though nothing happened.  The reordering ether showed it under
+load (ukza-ekp): the sender held lines 04 to 10 at V(A) 3 and V(S) 2
+when a copy of an earlier RR 1 arrived, and eight lines never reached
+the caller.
+
+A sequence space this small cannot tell a stale copy from a fresh
+one, so the fix bounds age instead, as TCP does with its maximum
+segment lifetime.  A port whose medium may hold a copy of a frame for
+a while declares how long (`frame-lifetime`, milliseconds): an AXIP
+path, or a ring of digipeaters, rather than a radio.  A link on such a
+port sends a new frame only while the frames outstanding, the new one,
+and the frames acknowledged within one lifetime come to less than the
+modulus.  Then no stale N(R) lies inside the window, and no N(S) is
+used again while a copy of its last use may still be in flight, which
+protects the peer's receiver as well.  `TransmitWindow` counts the
+acknowledgments in two epochs of a lifetime each, turned by a lifetime
+timer (`TimerId::Lifetime`) that starts with a new frame and runs while
+anything is outstanding or counted, so each is forgotten no sooner
+than a lifetime after it was taken; a window it holds shut opens when
+the timer turns, and the link thread offers its held data again then.
+The cost is throughput: at modulo 8 at most seven frames a lifetime
+once the window has cycled, so the lifetime should be the medium's and
+no longer.  A port that declares none runs as before.
+`docs/formal/ax25_frame_lifetime.tla` models the channel: without the
+guard TLC finds the loss, and it showed the bound must be strictly
+less than the modulus.  What a link reset does to copies from before
+it is not covered: the counts start again with the windows.
 
 #### Session consumption
 

@@ -111,6 +111,8 @@ pub(crate) struct Mac {
     default_params: NegotiatedParams,
     /// Physical link baud rate.
     baud_rate: NonZeroU32,
+    /// How long the medium may hold a copy of a frame, when it may.
+    frame_lifetime: Option<Duration>,
     /// Kill timer duration for new links.
     kill_timeout: Duration,
     /// Per-peer version overrides.
@@ -159,6 +161,7 @@ impl Mac {
             ),
             baud_rate: config.default_modulation.baud_rate(),
             kill_timeout: Duration::from_secs(config.ax25.kill_timeout_secs.into()),
+            frame_lifetime: config.ax25.frame_lifetime,
             peer_versions,
             tx,
             dcd: std::sync::atomic::AtomicBool::new(false),
@@ -195,6 +198,7 @@ impl Mac {
             default_params,
             baud_rate,
             kill_timeout,
+            frame_lifetime: None,
             peer_versions,
             tx,
             dcd: std::sync::atomic::AtomicBool::new(false),
@@ -294,6 +298,12 @@ impl Mac {
     }
 
     /// Kill timer duration.
+    /// How long the port's medium may hold a copy of a frame, when it
+    /// may duplicate or reorder them.
+    pub(crate) fn frame_lifetime(&self) -> Option<Duration> {
+        self.frame_lifetime
+    }
+
     pub(crate) fn kill_timeout(&self) -> Duration {
         self.kill_timeout
     }

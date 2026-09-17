@@ -454,6 +454,10 @@ impl Link {
                 let out = s.on_t2_expired(ctx, w);
                 (Link::Connected(s), out)
             }
+            (Link::Connected(mut s), Event::LifetimeExpired) => {
+                let out = s.on_lifetime_expired(ctx, w);
+                (Link::Connected(s), out)
+            }
             (Link::Connected(s), Event::T3Expired) => {
                 let (tr, out) = s.on_t3_expired(ctx, w);
                 (Link::TimerRecovery(tr), out)
@@ -534,6 +538,10 @@ impl Link {
                 }
             }
             (Link::TimerRecovery(tr), Event::T1Expired) => handle_timer_recovery_t1(tr, ctx, w),
+            (Link::TimerRecovery(mut tr), Event::LifetimeExpired) => {
+                let out = tr.inner.on_lifetime_expired(ctx, w);
+                (Link::TimerRecovery(tr), out)
+            }
 
             // --- Catch-all: event not applicable to current state ---
             (state, _) => (state, Effects::EMPTY),
@@ -764,7 +772,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-ekp"]
     fn the_first_frame_on_a_port_with_a_frame_lifetime_starts_its_timer() {
         let lifetime = Duration::from_millis(200);
         let mut ctx = test_ctx().with_frame_lifetime(lifetime);
@@ -783,7 +790,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-ekp"]
     fn a_new_frame_waits_while_those_acknowledged_within_a_lifetime_would_wrap_the_window() {
         // Mod 8, window 4.  Seven acknowledged within a lifetime and
         // one more new frame make eight: a stale RR from the first of
@@ -830,6 +836,31 @@ mod tests {
         );
         let (_, effects) = send(link, &mut ctx, &mut w);
         assert!(!refused(&effects), "two epochs on, they are forgotten");
+    }
+
+    #[test]
+    fn the_lifetime_timer_runs_on_while_a_frame_is_outstanding() {
+        // An acknowledgment can only come for a frame that is out, so
+        // the timer that forgets it must still be running when it does.
+        let lifetime = Duration::from_millis(200);
+        let mut ctx = test_ctx().with_frame_lifetime(lifetime);
+        let (link, mut w) = connected_link(&mut ctx);
+        let (link, _) = send(link, &mut ctx, &mut w);
+        let restart = Timers::One(TimerControl::Start(TimerId::Lifetime, lifetime));
+
+        let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired, &mut w);
+        assert_eq!(effects.timers, restart);
+        let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired, &mut w);
+        assert_eq!(effects.timers, restart);
+
+        let (link, _) = link.handle(&mut ctx, Event::FrameReceived(rr(1)), &mut w);
+        let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired, &mut w);
+        assert_eq!(
+            effects.timers, restart,
+            "the acknowledgment is counted a lifetime more"
+        );
+        let (_, effects) = link.handle(&mut ctx, Event::LifetimeExpired, &mut w);
+        assert_eq!(effects.timers, Timers::None);
     }
 
     #[test]

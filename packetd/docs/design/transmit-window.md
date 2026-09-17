@@ -106,9 +106,15 @@ impl TransmitWindow {
     // Accessors
     fn vs(&self) -> Seq;       // high watermark
     fn va(&self) -> Seq;       // low watermark
-    fn is_full(&self) -> bool;
+    fn is_full(&self) -> bool;  // k outstanding, or the lifetime guard's bound
     fn outstanding(&self) -> u8;  // distance(high, low)
     fn pending_ns(&self, index: usize) -> Seq;
+
+    // Frame lifetime guard (ukza-ekp): on a port whose medium may hold
+    // copies, acknowledgments counted in two epochs of a lifetime
+    fn guard_lifetime(&mut self);
+    fn start_lifetime(&mut self) -> bool;       // a new frame: start the timer?
+    fn turn_lifetime_epoch(&mut self) -> bool;  // the timer: run on?
 }
 ```
 
@@ -118,6 +124,13 @@ Same TLA+ invariants, now checked on TransmitWindow:
 - `SendWindowBounded`: `outstanding() <= capacity`
 - `PendingCountMatchesWindow`: `outstanding() == pending.count(Some)`
 - `NoAliasing`: distinct sequence numbers map to distinct ring slots
+
+And over a channel that duplicates, reorders and holds copies up to a
+lifetime, `ax25_frame_lifetime.tla` checks `DeliveredInOrder` with the
+guard: the frames outstanding, a new one and those acknowledged
+within a lifetime stay below the modulus
+([architecture](ax25-netrom-architecture.md), "Stale copies and the
+frame lifetime").
 
 Plus the outbox invariants:
 - `AtMostOneRR`: at most one RR in outbox

@@ -156,8 +156,7 @@ impl LinkThread {
         origin: &switch::Origin,
     ) -> Self {
         let windows = link_params.params.windows();
-        let ctx = LinkContext::new(key.1, key.0, link_params.params, link_params.baud_rate)
-            .with_version(link_params.version);
+        let ctx = link_params.context(&key);
 
         Self {
             key,
@@ -1550,6 +1549,7 @@ mod tests {
             ),
             baud_rate: NonZeroU32::new(1200).unwrap(),
             kill_timeout: Duration::from_secs(600),
+            frame_lifetime: None,
             version: Version::Auto,
         }
     }

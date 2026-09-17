@@ -612,6 +612,14 @@ impl Windows {
         }
     }
 
+    /// On a port with a frame lifetime, the transmit window counts
+    /// what it has acknowledged within one (ukza-ekp).
+    pub(crate) fn guard_lifetime(&mut self, ctx: &LinkContext) {
+        if ctx.frame_lifetime.is_some() {
+            self.tx.guard_lifetime();
+        }
+    }
+
     /// Reset windows for parameter renegotiation (XID).
     pub fn reset(&mut self, window_size: WindowSize, modulus: Modulus) {
         *self = Self::new(window_size, modulus);
@@ -691,9 +699,10 @@ impl Connected {
     /// Apply negotiated parameters after XID exchange or FRMR fallback.
     ///
     /// Resets windows unconditionally via `Windows::reset`.
-    pub(crate) fn apply_negotiated_params(&mut self, w: &mut Windows, params: &NegotiatedParams) {
-        w.reset(params.window_size, params.modulus);
-        self.reject_mode = params.reject_mode;
+    pub(crate) fn apply_negotiated_params(&mut self, w: &mut Windows, ctx: &LinkContext) {
+        w.reset(ctx.params.window_size, ctx.params.modulus);
+        w.guard_lifetime(ctx);
+        self.reject_mode = ctx.params.reject_mode;
     }
 
     // ---------------------------------------------------------------
@@ -779,6 +788,20 @@ impl Connected {
         self.retry_count = 0;
     }
 
+    /// The lifetime timer expired: the acknowledgments the guard
+    /// counts move an epoch on, and the timer runs on while anything is
+    /// outstanding or still counted.
+    pub fn on_lifetime_expired(&mut self, ctx: &LinkContext, w: &mut Windows) -> Effects {
+        let timers = match ctx.frame_lifetime.filter(|_| w.tx.turn_lifetime_epoch()) {
+            Some(lifetime) => Timers::One(TimerControl::Start(TimerId::Lifetime, lifetime)),
+            None => Timers::None,
+        };
+        Effects {
+            timers,
+            ..Effects::EMPTY
+        }
+    }
+
     /// T2 expired — send pending acknowledgment if one is due.
     pub fn on_t2_expired(&mut self, ctx: &LinkContext, w: &mut Windows) -> Effects {
         if self.ack_pending {
@@ -854,11 +877,18 @@ impl Connected {
         w.tx.send(ctx.local_id, ctx.remote_id, w.rx.vr(), pid, data)?;
         self.ack_pending = false;
 
-        // Start T1 if this is the first outstanding frame.
-        let timers = if was_idle {
-            Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1()))
-        } else {
-            Timers::None
+        // Start T1 if this is the first outstanding frame, and the
+        // lifetime timer if it is not running.
+        let t1 = TimerControl::Start(TimerId::T1, ctx.rtt.t1());
+        let lifetime = ctx
+            .frame_lifetime
+            .filter(|_| w.tx.start_lifetime())
+            .map(|lifetime| TimerControl::Start(TimerId::Lifetime, lifetime));
+        let timers = match (was_idle, lifetime) {
+            (true, Some(lifetime)) => Timers::Two(t1, lifetime),
+            (true, None) => Timers::One(t1),
+            (false, Some(lifetime)) => Timers::One(lifetime),
+            (false, None) => Timers::None,
         };
         Ok(Effects {
             transmit: Transmit::Ready,
@@ -1275,6 +1305,7 @@ impl Connected {
         let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
         let (connected, mut windows) =
             Connected::initial(modulus, RejectMode::Rej, ctx.params.window_size);
+        windows.guard_lifetime(ctx);
         windows.tx.push(ua);
         let effects = Effects {
             transmit: Transmit::Ready,
@@ -1317,7 +1348,7 @@ impl Connected {
         // naming a frame we no longer own.  What a new frame is built
         // from lives in ctx and takes effect either way.
         if w.tx.outstanding() == 0 {
-            self.apply_negotiated_params(w, &ctx.params);
+            self.apply_negotiated_params(w, ctx);
         }
         let mut answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame);
         answer.info = Bytes::from(super::xid::XidParams::from_params(&ctx.params).encode());
@@ -1756,6 +1787,7 @@ fn accept_connection(
     ctx.params.reject_mode = reject_mode;
     let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
     let (connected, mut windows) = Connected::initial(modulus, reject_mode, ctx.params.window_size);
+    windows.guard_lifetime(ctx);
     windows.tx.push(ua);
     let effects = Effects {
         transmit: Transmit::Ready,
@@ -1786,6 +1818,7 @@ fn came_up(
     };
     ctx.params.modulus = modulus;
     let (connected, mut windows) = Connected::initial(modulus, reject_mode, ctx.params.window_size);
+    windows.guard_lifetime(ctx);
     let transmit = match answer {
         Some(answer) => {
             windows.tx.push(answer);
