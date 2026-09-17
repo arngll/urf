@@ -174,7 +174,6 @@ async fn handle_profiles(State(state): State<HttpState>) -> Result<impl IntoResp
             homebbs: p.homebbs.clone(),
             qth: p.qth.clone(),
             zip: p.zip.clone(),
-            flags: format!("{:?}", p.flags),
         })
         .collect();
     Ok(PreEscaped(pages::page_profiles(&call, &entries).into_string()).into_response())

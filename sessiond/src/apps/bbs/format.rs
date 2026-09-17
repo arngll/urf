@@ -69,13 +69,12 @@ pub fn format_kill_result(result: &KillResult) -> String {
 /// Format a user profile for display.
 pub fn format_profile(p: &user::Profile) -> String {
     format!(
-        "Call: {}\nName: {}\nHomeBBS: {}\nQTH: {}\nZIP: {}\nFlags: {}\n",
+        "Call: {}\nName: {}\nHomeBBS: {}\nQTH: {}\nZIP: {}\n",
         p.call,
         if p.name.is_empty() { "(not set)" } else { &p.name },
         if p.homebbs.is_empty() { "(not set)" } else { &p.homebbs },
         if p.qth.is_empty() { "(not set)" } else { &p.qth },
         if p.zip.is_empty() { "(not set)" } else { &p.zip },
-        p.flags_display(),
     )
 }
 

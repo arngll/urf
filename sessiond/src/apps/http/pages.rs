@@ -45,7 +45,6 @@ pub struct ProfileEntry {
     pub homebbs: String,
     pub qth: String,
     pub zip: String,
-    pub flags: String,
 }
 
 /// Entry for the main APRS station overview.
@@ -311,9 +310,9 @@ pub fn page_profiles(node_id: &str, profiles: &[ProfileEntry]) -> Markup {
         h2 { "User Profiles" }
         p { (profiles.len()) " profiles" }
         table {
-            tr { th { "Call" } th { "Name" } th { "HomeBBS" } th { "QTH" } th { "ZIP" } th { "Flags" } }
+            tr { th { "Call" } th { "Name" } th { "HomeBBS" } th { "QTH" } th { "ZIP" } }
             @if profiles.is_empty() {
-                tr { td colspan="6" { "(no profiles)" } }
+                tr { td colspan="5" { "(no profiles)" } }
             } @else {
                 @for p in profiles {
                     tr {
@@ -322,7 +321,6 @@ pub fn page_profiles(node_id: &str, profiles: &[ProfileEntry]) -> Markup {
                         td { (p.homebbs) }
                         td { (p.qth) }
                         td { (p.zip) }
-                        td { (p.flags) }
                     }
                 }
             }
@@ -756,7 +754,6 @@ mod tests {
             homebbs: "N7LEM-5".into(),
             qth: "Portland".into(),
             zip: "97201".into(),
-            flags: "SU".into(),
         }];
         let body = page_profiles("N7LEM", &entries).into_string();
         assert!(body.contains("1 profiles"), "profile count");
@@ -764,7 +761,6 @@ mod tests {
         assert!(body.contains("N7LEM-5"), "homebbs");
         assert!(body.contains("Portland"), "qth");
         assert!(body.contains("97201"), "zip");
-        assert!(body.contains("SU"), "flags");
     }
 
     #[test]

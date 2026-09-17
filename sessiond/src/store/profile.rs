@@ -123,12 +123,11 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Profile> {
         homebbs: row.get("homebbs")?,
         qth: row.get("qth")?,
         zip: row.get("zip")?,
-        flags: user::Flags::from_bits_truncate(row.get::<_, i64>("flags")? as u32),
+        expert: row.get("expert")?,
         page_len: row.get::<_, i64>("page_len")? as u16,
         last_listed: row.get::<_, i64>("last_listed")? as u32,
         last_connected: parse_db_timestamp(&row.get::<_, String>("last_connected")?),
         created: parse_db_timestamp(&row.get::<_, String>("created")?),
-        rms_ssid_bits: row.get::<_, i64>("rms_ssid_bits")? as u16,
         msgs_received: [
             row.get::<_, i64>("msgs_received_p")? as u32,
             row.get::<_, i64>("msgs_received_b")? as u32,
@@ -175,27 +174,7 @@ fn do_get_or_create(
         return Ok(p);
     }
 
-    let profile = user::Profile {
-        call: call.to_uppercase(),
-        name: String::new(),
-        homebbs: String::new(),
-        qth: String::new(),
-        zip: String::new(),
-        flags: user::Flags::empty(),
-        page_len: 0,
-        last_listed: 0,
-        last_connected: now,
-        created: now,
-        rms_ssid_bits: 0,
-        msgs_received: [0; 4],
-        msgs_sent: [0; 4],
-        msgs_rejected_in: [0; 4],
-        msgs_rejected_out: [0; 4],
-        bytes_forwarded_in: 0,
-        bytes_forwarded_out: 0,
-        connects_in: 0,
-        connects_out: 0,
-    };
+    let profile = user::Profile::new(call, now);
 
     upsert_profile(conn, &profile)?;
     Ok(profile)
@@ -204,24 +183,24 @@ fn do_get_or_create(
 fn upsert_profile(conn: &Connection, p: &user::Profile) -> Result<(), StoreError> {
     conn.execute(
         "INSERT INTO profiles (\
-            call, name, homebbs, qth, zip, flags, page_len, \
-            last_listed, last_connected, created, rms_ssid_bits, \
+            call, name, homebbs, qth, zip, expert, page_len, \
+            last_listed, last_connected, created, \
             msgs_received_p, msgs_received_b, msgs_received_t, msgs_received_all, \
             msgs_sent_p, msgs_sent_b, msgs_sent_t, msgs_sent_all, \
             msgs_rejected_in_p, msgs_rejected_in_b, msgs_rejected_in_t, msgs_rejected_in_all, \
             msgs_rejected_out_p, msgs_rejected_out_b, msgs_rejected_out_t, msgs_rejected_out_all, \
             bytes_forwarded_in, bytes_forwarded_out, connects_in, connects_out\
         ) VALUES (\
-            ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, \
-            ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, \
-            ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, \
-            ?29, ?30, ?31\
+            ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, \
+            ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, \
+            ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, \
+            ?28, ?29, ?30\
         ) ON CONFLICT(call) DO UPDATE SET \
             name = excluded.name, homebbs = excluded.homebbs, qth = excluded.qth, \
             zip = excluded.zip, \
-            flags = excluded.flags, page_len = excluded.page_len, \
+            expert = excluded.expert, page_len = excluded.page_len, \
             last_listed = excluded.last_listed, last_connected = excluded.last_connected, \
-            created = excluded.created, rms_ssid_bits = excluded.rms_ssid_bits, \
+            created = excluded.created, \
             msgs_received_p = excluded.msgs_received_p, \
             msgs_received_b = excluded.msgs_received_b, \
             msgs_received_t = excluded.msgs_received_t, \
@@ -245,12 +224,11 @@ fn upsert_profile(conn: &Connection, p: &user::Profile) -> Result<(), StoreError
             p.homebbs,
             p.qth,
             p.zip,
-            p.flags.bits() as i64,
+            p.expert,
             p.page_len as i64,
             p.last_listed as i64,
             p.last_connected.to_string(),
             p.created.to_string(),
-            p.rms_ssid_bits as i64,
             p.msgs_received[0] as i64,
             p.msgs_received[1] as i64,
             p.msgs_received[2] as i64,

@@ -18,7 +18,7 @@ use crate::store::StoreError;
 use crate::apps::http::HttpState;
 use crate::store::profile::Store as _;
 use crate::store::wp::Store as _;
-use crate::types::{message, user};
+use crate::types::message;
 
 use crate::apps::http::auth::SysopAuth;
 
@@ -363,7 +363,6 @@ async fn handle_user_list(_auth: SysopAuth, State(state): State<HttpState>) -> R
                 call: p.call.clone(),
                 name: p.name.clone(),
                 homebbs: p.homebbs.clone(),
-                flags: p.flags_display(),
                 last_connected: format_datetime(p.last_connected),
             })
             .collect();
@@ -389,13 +388,8 @@ async fn handle_user_detail(
                     qth: p.qth.clone(),
                     zip: p.zip.clone(),
                     page_len: p.page_len,
-                    flags: p.flags_display(),
                     is_sysop: sysop,
-                    is_bbs: p.is_bbs(),
-                    is_expert: p.flags.contains(user::Flags::EXPERT),
-                    is_excluded: p.is_excluded(),
-                    is_hold_mail: p.flags.contains(user::Flags::HOLD_MAIL),
-                    is_rms_poll: p.is_rms_poll(),
+                    is_expert: p.expert,
                     last_connected: format_datetime(p.last_connected),
                     last_listed: p.last_listed,
                 };
@@ -423,15 +417,7 @@ struct UserSaveForm {
     #[serde(default)]
     sysop: Option<String>,
     #[serde(default)]
-    bbs: Option<String>,
-    #[serde(default)]
     expert: Option<String>,
-    #[serde(default)]
-    excluded: Option<String>,
-    #[serde(default)]
-    hold_mail: Option<String>,
-    #[serde(default)]
-    rms_poll: Option<String>,
 }
 
 async fn handle_user_save(
@@ -450,31 +436,7 @@ async fn handle_user_save(
         p.page_len = form.page_len;
         p.last_listed = form.last_listed;
 
-        if form.bbs.is_some() {
-            p.set_flag(user::Flags::BBS);
-        } else {
-            p.clear_flag(user::Flags::BBS);
-        }
-        if form.expert.is_some() {
-            p.set_flag(user::Flags::EXPERT);
-        } else {
-            p.clear_flag(user::Flags::EXPERT);
-        }
-        if form.excluded.is_some() {
-            p.set_flag(user::Flags::EXCLUDED);
-        } else {
-            p.clear_flag(user::Flags::EXCLUDED);
-        }
-        if form.hold_mail.is_some() {
-            p.set_flag(user::Flags::HOLD_MAIL);
-        } else {
-            p.clear_flag(user::Flags::HOLD_MAIL);
-        }
-        if form.rms_poll.is_some() {
-            p.set_flag(user::Flags::RMS_POLL);
-        } else {
-            p.clear_flag(user::Flags::RMS_POLL);
-        }
+        p.expert = form.expert.is_some();
         let _ = state.stores.profiles.put(p);
     }
     let sysop = if form.sysop.is_some() {

@@ -250,7 +250,6 @@ pub struct UserListEntry {
     pub call: String,
     pub name: String,
     pub homebbs: String,
-    pub flags: String,
     pub last_connected: String,
 }
 
@@ -259,16 +258,15 @@ pub fn page_user_list(bbs_id: &str, users: &[UserListEntry]) -> Markup {
     let body = html! {
         h2 { "Users (" (users.len()) ")" }
         table {
-            tr { th { "station::Id" } th { "Name" } th { "HomeBBS" } th { "Flags" } th { "Last Connected" } }
+            tr { th { "station::Id" } th { "Name" } th { "HomeBBS" } th { "Last Connected" } }
             @if users.is_empty() {
-                tr { td colspan="5" { "(no users)" } }
+                tr { td colspan="4" { "(no users)" } }
             } @else {
                 @for u in users {
                     tr {
                         td { a href=(format!("/mail-admin/user/{}", u.call)) { (u.call) } }
                         td { (u.name) }
                         td { (u.homebbs) }
-                        td { (u.flags) }
                         td { (u.last_connected) }
                     }
                 }
@@ -286,13 +284,8 @@ pub struct UserDetail {
     pub qth: String,
     pub zip: String,
     pub page_len: u16,
-    pub flags: String,
     pub is_sysop: bool,
-    pub is_bbs: bool,
     pub is_expert: bool,
-    pub is_excluded: bool,
-    pub is_hold_mail: bool,
-    pub is_rms_poll: bool,
     pub last_connected: String,
     pub last_listed: u32,
 }
@@ -313,13 +306,9 @@ pub fn page_user_detail(bbs_id: &str, user: &UserDetail) -> Markup {
                 div.field { label { "Last Listed:" } input type="number" name="last_listed" value=(user.last_listed); }
             }
             div.section {
-                h3 { "Flags" }
+                h3 { "Settings" }
                 div.field { label { "Sysop:" } input type="checkbox" name="sysop" value="1" checked[user.is_sysop]; }
-                div.field { label { "BBS:" } input type="checkbox" name="bbs" value="1" checked[user.is_bbs]; }
                 div.field { label { "Expert:" } input type="checkbox" name="expert" value="1" checked[user.is_expert]; }
-                div.field { label { "Excluded:" } input type="checkbox" name="excluded" value="1" checked[user.is_excluded]; }
-                div.field { label { "Hold Mail:" } input type="checkbox" name="hold_mail" value="1" checked[user.is_hold_mail]; }
-                div.field { label { "RMS Poll:" } input type="checkbox" name="rms_poll" value="1" checked[user.is_rms_poll]; }
             }
             div.section {
                 h3 { "Password" }
@@ -640,7 +629,6 @@ mod tests {
             call: "W1AW".into(),
             name: "ARRL HQ".into(),
             homebbs: "W1AW.CT.USA.NOAM".into(),
-            flags: "BBS".into(),
             last_connected: "2024-01-01".into(),
         }];
         let html = page_user_list("N7LEM", &users).into_string();
@@ -650,7 +638,7 @@ mod tests {
     }
 
     #[test]
-    fn user_detail_page_has_flags() {
+    fn user_detail_page_ticks_the_settings_that_are_set() {
         let user = UserDetail {
             call: "N7LEM".into(),
             name: "John".into(),
@@ -658,18 +646,14 @@ mod tests {
             qth: "Portland".into(),
             zip: "97201".into(),
             page_len: 20,
-            flags: "SYSOP".into(),
             is_sysop: true,
-            is_bbs: false,
-            is_expert: true,
-            is_excluded: false,
-            is_hold_mail: false,
-            is_rms_poll: false,
+            is_expert: false,
             last_connected: "2024-01-15".into(),
             last_listed: 100,
         };
         let html = page_user_detail("N7LEM", &user).into_string();
-        assert!(html.contains("checked")); // sysop checked
+        assert!(html.contains(r#"<input type="checkbox" name="sysop" value="1" checked>"#));
+        assert!(html.contains(r#"<input type="checkbox" name="expert" value="1">"#));
         assert!(html.contains("Portland"));
         assert!(html.contains("97201"));
     }
