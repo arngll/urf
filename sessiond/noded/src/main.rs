@@ -261,6 +261,8 @@ async fn main() -> anyhow::Result<()> {
         sessions.clone(),
         auth.ctext().to_owned(),
         my_id.clone(),
+        auth.clone(),
+        messages.clone(),
     )));
 
     // ---- Servers ----

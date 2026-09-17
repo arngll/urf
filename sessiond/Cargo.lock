@@ -2464,6 +2464,7 @@ dependencies = [
  "anyhow",
  "jiff",
  "log",
+ "russh",
  "tempfile",
  "tokio",
  "tokio-util",

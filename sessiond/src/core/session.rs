@@ -352,6 +352,24 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn a_spawn_port_on_tcp_is_found_by_the_socket_its_listener_asked_for() {
+        let mut config = configured();
+        config.services.as_mut().unwrap().spawn[0].address.push(Address::Tcp(
+            crate::types::config::services::TcpBinding {
+                addr: "[::]:8023".parse().unwrap(),
+                tls: None,
+            },
+        ));
+        let table = Destinations::from_config(&config).unwrap();
+        let socket = |s: &str| crate::core::transport::Address::Socket(s.parse().unwrap());
+        assert!(
+            matches!(table.service_for(&socket("[::]:8023")), Service::Spawn(cfg) if cfg.name == "WX")
+        );
+        assert_eq!(table.service_for(&socket("127.0.0.1:8010")), Service::Node);
+    }
+
+    #[test]
     fn a_callsign_no_service_claims_reaches_the_node() {
         let table = Destinations::from_config(&configured()).unwrap();
         assert_eq!(table.service_for(&at("N7LEM")), Service::Node);

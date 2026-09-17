@@ -1189,3 +1189,83 @@ async fn dropping_the_handle_ends_the_attachment() {
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(overheard.try_recv().ok(), None);
 }
+
+#[test]
+#[ignore]
+fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
+    use crate::types::config::services::{
+        Bindings, SpawnServiceConfigBuilder, TcpBinding, TlsConfig,
+    };
+    use crate::types::config::{SshConfig, TelnetConfig};
+    let binding = |addr: &str, tls: Option<(&str, &str)>| TcpBinding {
+        addr: addr.parse().unwrap(),
+        tls: tls.map(|(cert, key)| TlsConfig { cert: cert.into(), key: key.into() }),
+    };
+    let mut config = station::Config::default();
+    config.station.callsign = Some(id("N7LEM"));
+    config.station.srp_enable_bbs = true;
+    config.services = Some(ServicesConfig {
+        telnet: Some(TelnetConfig {
+            tcp: Bindings::new(vec![
+                binding("127.0.0.1:8010", None),
+                binding("[::]:8443", Some(("/etc/usrv/cert.pem", "/etc/usrv/key.pem"))),
+            ])
+            .unwrap(),
+        }),
+        ssh: Some(SshConfig {
+            tcp: Bindings::new(vec![binding("127.0.0.1:8022", None)]).unwrap(),
+            host_key: Some("/etc/usrv/ssh_host_key".into()),
+        }),
+        spawn: vec![
+            SpawnServiceConfigBuilder::default()
+                .name("WX")
+                .program("/usr/local/bin/wx")
+                .address(vec![
+                    ServiceAddress::Ax25(id("N7LEM-4")),
+                    ServiceAddress::Tcp(binding("[::]:8023", None)),
+                ])
+                .build()
+                .unwrap(),
+        ],
+        ..ServicesConfig::default()
+    });
+    let telnet = |address: &str, tls: Option<(&str, &str)>| ListenRequest {
+        listen: Some(listen_request::Listen::Telnet(usession::TelnetListen {
+            address: Some(usession::Socket { address: address.into() }),
+            tls: tls.map(|(cert, key)| usession::Tls { cert: cert.into(), key: key.into() }),
+            srp: true,
+        })),
+        backlog: None,
+    };
+    assert_eq!(
+        Listeners::terminals(&config).requests(),
+        vec![
+            telnet("127.0.0.1:8010", None),
+            telnet("[::]:8443", Some(("/etc/usrv/cert.pem", "/etc/usrv/key.pem"))),
+            telnet("[::]:8023", None),
+            ListenRequest {
+                listen: Some(listen_request::Listen::Ssh(usession::SshListen {
+                    address: Some(usession::Socket { address: "127.0.0.1:8022".into() }),
+                    host_key: "/etc/usrv/ssh_host_key".into(),
+                })),
+                backlog: None,
+            },
+        ]
+    );
+
+    config.station.tls.auto_cert = true;
+    config.station.srp_enable_bbs = false;
+    let requests = Listeners::terminals(&config).requests();
+    assert_eq!(
+        requests[0],
+        ListenRequest {
+            listen: Some(listen_request::Listen::Telnet(usession::TelnetListen {
+                address: Some(usession::Socket { address: "127.0.0.1:8010".into() }),
+                tls: Some(usession::Tls { cert: String::new(), key: String::new() }),
+                srp: false,
+            })),
+            backlog: None,
+        },
+        "a binding without its own certificate takes the station's, and auto_cert is self-signed"
+    );
+}

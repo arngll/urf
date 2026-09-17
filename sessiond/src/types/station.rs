@@ -516,6 +516,8 @@ pub struct Config {
     pub tnc: Option<config::TncConfig>,
     #[builder(default)]
     pub sessions: Option<config::SessionsConfig>,
+    #[builder(default)]
+    pub daemon: Option<config::DaemonConfig>,
     /// All services offered by this station.
     ///
     /// `None` means the configuration named no services; the binary

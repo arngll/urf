@@ -32,10 +32,15 @@ pub struct ServiceRouter {
     sessions: Sessions,
     ctext: String,
     node_id: station::Id,
+    #[allow(dead_code)]
+    auth: crate::apps::auth::AuthService,
+    #[allow(dead_code)]
+    messages: crate::store::message::Handle,
 }
 
 impl ServiceRouter {
     /// Create the router over a station's destination table.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         destinations: Destinations,
         maker: Maker,
@@ -43,8 +48,10 @@ impl ServiceRouter {
         sessions: Sessions,
         ctext: String,
         node_id: station::Id,
+        auth: crate::apps::auth::AuthService,
+        messages: crate::store::message::Handle,
     ) -> Self {
-        Self { destinations, maker, app_modes, sessions, ctext, node_id }
+        Self { destinations, maker, app_modes, sessions, ctext, node_id, auth, messages }
     }
 }
 
@@ -147,6 +154,8 @@ mod tests {
             ts.sessions.clone(),
             String::new(),
             ts.my_id.clone(),
+            ts.auth.clone(),
+            ts.messages.clone(),
         )
     }
 
@@ -201,6 +210,8 @@ mod tests {
             ts.sessions.clone(),
             String::new(),
             ts.my_id.clone(),
+            ts.auth.clone(),
+            ts.messages.clone(),
         );
 
         let (near, _far) = crate::protocol::transport::pair(4);
@@ -224,6 +235,8 @@ mod tests {
             ts.sessions.clone(),
             "Welcome\r".into(),
             ts.my_id.clone(),
+            ts.auth.clone(),
+            ts.messages.clone(),
         );
 
         let (near, _far) = crate::protocol::transport::pair(4);
@@ -235,5 +248,172 @@ mod tests {
             snapshot[0].record.remote,
             Some(Address::Station(station::Id::parse("VK2DOT").unwrap()))
         );
+    }
+}
+
+#[cfg(test)]
+mod terminal_tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::apps::test_helpers::{TestStation, spawn_station, spawn_station_with_config};
+    use crate::core::transport::{CircuitId, Protocol};
+    use crate::protocol::transport::{ChannelAdapter, Received, pair};
+
+    fn terminal(protocol: Protocol, user: &str, local: &str) -> Info {
+        Info {
+            remote: Address::Socket("192.0.2.7:40522".parse().unwrap()),
+            local: Address::Socket(local.parse().unwrap()),
+            user: Some(station::Id::parse(user).unwrap()),
+            protocol,
+            port: None,
+            circuit: CircuitId(11),
+        }
+    }
+
+    fn router(
+        ts: &TestStation,
+        destinations: Destinations,
+        app_modes: Arc<AppModes<TtyIo>>,
+    ) -> ServiceRouter {
+        ServiceRouter::new(
+            destinations,
+            ts.maker(),
+            app_modes,
+            ts.sessions.clone(),
+            "Welcome to N7LEM\n".into(),
+            ts.my_id.clone(),
+            ts.auth.clone(),
+            ts.messages.clone(),
+        )
+    }
+
+    async fn heard_until(far: &ChannelAdapter, needle: &[u8]) -> Vec<u8> {
+        let mut heard = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !heard.windows(needle.len()).any(|w| w == needle) {
+                match far.recv().await {
+                    Ok(Received::Data(data)) => heard.extend_from_slice(&data),
+                    other => panic!(
+                        "expected data, got {other:?} after {:?}",
+                        String::from_utf8_lossy(&heard)
+                    ),
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!("no {needle:?} within five seconds: {:?}", String::from_utf8_lossy(&heard))
+        });
+        heard
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_telnet_caller_hears_the_connect_text_and_the_prompt_in_crlf_and_their_own_typing() {
+        let (ts, _cancel) = spawn_station();
+        let (near, far) = pair(16);
+        router(&ts, Destinations::default(), ts.app_modes())
+            .route(terminal(Protocol::Telnet, "K1ABC", "127.0.0.1:8010"), Arc::new(near));
+        assert_eq!(heard_until(&far, b"N7LEM > ").await, b"Welcome to N7LEM\r\nN7LEM > ");
+
+        let snapshot = ts.sessions.view().snapshot();
+        assert_eq!(snapshot[0].record.user, station::Id::parse("K1ABC").unwrap());
+        assert_eq!(snapshot[0].record.origin, Origin::Engine(Protocol::Telnet));
+        assert_eq!(
+            snapshot[0].record.remote,
+            Some(Address::Socket("192.0.2.7:40522".parse().unwrap()))
+        );
+
+        far.send(bytes::Bytes::from_static(b"HELP\r")).await.unwrap();
+        let text = heard_until(&far, b"N7LEM > ").await;
+        let text = String::from_utf8_lossy(&text);
+        assert!(text.starts_with("HELP\r\n"), "the caller's typing is echoed in CRLF: {text:?}");
+        assert!(text.contains("B[YE]"), "{text:?}");
+
+        far.send(bytes::Bytes::from_static(b"BYE\r")).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Ok(Received::Data(_)) = far.recv().await {}
+        })
+        .await
+        .expect("BYE ends the circuit");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(ts.sessions.view().len(), 0, "the session is deregistered");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_callsign_holding_the_sysop_role_is_sysop_on_a_terminal_circuit_and_nowhere_else() {
+        let (ts, _cancel) = spawn_station_with_config(crate::test_util::test_config_with_bbs());
+        ts.auth.grant("K1ABC", crate::identity::Role::Sysop).await.unwrap();
+        let stores = ts.store_handles();
+        let services = crate::apps::ServiceHandles {
+            forward: Some(crate::apps::bbs::controller::tests_support::forward_for(
+                &stores.messages,
+                &stores.profiles,
+                &stores.wp,
+            )),
+            chat: None,
+            aprs: None,
+            bbs_config: crate::mail::BbsConfig::from_station_config(ts.config),
+        };
+        let app_modes = Arc::new(crate::apps::app_modes(
+            &ts.station_view(),
+            &ts.engine_handles(),
+            &stores,
+            &services,
+            &ts.auth,
+        ));
+        let router = router(&ts, Destinations::default(), app_modes);
+
+        for (user, marked) in [("K1ABC", " [Sysop]"), ("W1AW", "")] {
+            let (near, far) = pair(16);
+            router.route(terminal(Protocol::Ssh, user, "127.0.0.1:8022"), Arc::new(near));
+            heard_until(&far, b"N7LEM > ").await;
+            far.send(bytes::Bytes::from_static(b"BBS\r")).await.unwrap();
+            let welcome = format!("Welcome to the BBS, {user}{marked}.");
+            heard_until(&far, welcome.as_bytes()).await;
+            far.disconnect();
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_spawn_port_runs_its_program_over_a_terminal_circuit() {
+        let mut config = crate::test_util::test_config();
+        config.services.get_or_insert_with(Default::default).spawn = vec![
+            crate::types::config::services::SpawnServiceConfigBuilder::default()
+                .name("ECHO")
+                .program("/bin/cat")
+                .address(vec![crate::types::config::services::Address::Tcp(
+                    crate::types::config::services::TcpBinding {
+                        addr: "127.0.0.1:8023".parse().unwrap(),
+                        tls: None,
+                    },
+                )])
+                .build()
+                .unwrap(),
+        ];
+        let (ts, _cancel) = spawn_station_with_config(config);
+        let destinations = Destinations::from_config(ts.config).unwrap();
+        let (near, far) = pair(16);
+        router(&ts, destinations, ts.app_modes())
+            .route(terminal(Protocol::Telnet, "K1ABC", "127.0.0.1:8023"), Arc::new(near));
+        far.send(bytes::Bytes::from_static(b"hello\r")).await.unwrap();
+        let heard = heard_until(&far, b"hello\r\nhello\r\n").await;
+        assert!(heard.ends_with(b"hello\r\nhello\r\n"), "{:?}", String::from_utf8_lossy(&heard));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_sftp_circuit_is_answered_by_the_mailbox_sftp_server() {
+        let (ts, _cancel) = spawn_station();
+        let (near, far) = pair(16);
+        router(&ts, Destinations::default(), ts.app_modes())
+            .route(terminal(Protocol::Sftp, "K1ABC", "127.0.0.1:8022"), Arc::new(near));
+        far.send(bytes::Bytes::from_static(&[0, 0, 0, 5, 1, 0, 0, 0, 3])).await.unwrap();
+        let reply = heard_until(&far, &[2, 0, 0, 0, 3]).await;
+        assert_eq!(&reply[4..9], &[2, 0, 0, 0, 3], "SSH_FXP_VERSION 3: {reply:?}");
+        assert_eq!(ts.sessions.view().len(), 0, "an SFTP circuit is not a node session");
     }
 }

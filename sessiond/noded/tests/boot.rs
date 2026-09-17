@@ -86,6 +86,34 @@ services {{
 
 /// noded rejects a config with daemon sections.
 #[test]
+#[ignore]
+fn noded_refuses_telnet_without_a_daemon_to_serve_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(
+        dir.path(),
+        r#"
+station {
+    callsign "N7LEM"
+}
+services {
+    telnet {
+        address tcp "127.0.0.1" 8010
+    }
+}
+"#,
+    );
+    let output = spawn_noded(&config).wait_exit(Duration::from_secs(5));
+    assert!(!output.status.success(), "noded must refuse telnet it cannot serve");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(
+            "configures telnet, SSH or a spawn port on TCP, which usrv serves; name usrv in a daemon section"
+        ),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn noded_rejects_daemon_config() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(

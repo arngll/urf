@@ -142,6 +142,11 @@ impl Listeners {
         Self { ax25, netrom, whatever_else: true }
     }
 
+    pub fn terminals(config: &crate::types::station::Config) -> Self {
+        let _ = config;
+        todo!("usrv-h6i.4.2")
+    }
+
     pub fn none() -> Self {
         Self { ax25: BTreeSet::new(), netrom: BTreeMap::new(), whatever_else: false }
     }

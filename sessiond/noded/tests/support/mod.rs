@@ -196,3 +196,16 @@ pub fn login(port: u16, call: &str) -> Result<TcpStream, String> {
     expect(&mut telnet, "N7LEM > ", Duration::from_secs(5))?;
     Ok(telnet)
 }
+
+pub fn spawn_usrv(config: &std::path::Path) -> ChildGuard {
+    let usrv = std::path::Path::new(env!("CARGO_BIN_EXE_noded")).with_file_name("usrv");
+    ChildGuard(Some(
+        Command::new(&usrv)
+            .arg(config)
+            .env("RUST_LOG", "debug")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|e| panic!("spawn {}: {e}", usrv.display())),
+    ))
+}

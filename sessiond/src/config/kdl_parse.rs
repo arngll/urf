@@ -2120,6 +2120,34 @@ services {
     }
 
     #[test]
+    #[ignore]
+    fn the_daemon_section_names_the_session_daemon_that_serves_telnet_and_ssh() {
+        let cfg = accept("daemon { address unix \"/run/usrv/sessions.sock\" }");
+        assert_eq!(
+            cfg.daemon,
+            Some(config::DaemonConfig {
+                address: config::tnc::Address::Unix("/run/usrv/sessions.sock".into()),
+            })
+        );
+        assert_eq!(accept("station { callsign \"N7LEM\" }").daemon, None);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_spawn_service_may_answer_on_a_tcp_port() {
+        let cfg = accept(
+            "services { spawn \"WX\" { command \"/usr/local/bin/wx\"; address tcp \"*\" 8023 } }",
+        );
+        assert_eq!(
+            cfg.services.unwrap().spawn[0].address,
+            vec![config::services::Address::Tcp(config::services::TcpBinding {
+                addr: "[::]:8023".parse().unwrap(),
+                tls: None,
+            })]
+        );
+    }
+
+    #[test]
     fn the_sessions_section_says_where_usrv_serves_the_session_interface() {
         let cfg = accept("sessions { address unix \"/run/usrv/sessions.sock\" }");
         assert_eq!(

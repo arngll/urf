@@ -473,6 +473,11 @@ pub struct SessionsConfig {
     pub address: sessions::Address,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DaemonConfig {
+    pub address: tnc::Address,
+}
+
 // ---------------------------------------------------------------------------
 // AX.25 / L2
 // ---------------------------------------------------------------------------

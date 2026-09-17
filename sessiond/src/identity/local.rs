@@ -305,6 +305,32 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore]
+    async fn the_configured_sysop_password_is_written_where_another_program_verifies_it() {
+        let store = store::Handle::in_memory();
+        let _noded = Local::new(store.clone(), Sysop::new(n7lem(), "s3cret")).unwrap();
+        let usrv = Local::new(store.clone(), None).unwrap();
+        assert_eq!(
+            usrv.verify("N7LEM", "s3cret").await.unwrap(),
+            Verified::Authenticated { sysop: true }
+        );
+        assert_eq!(usrv.verify("N7LEM", "wrong").await.unwrap(), Verified::Failed);
+        assert!(usrv.srp_challenge("N7LEM").await.unwrap().is_some());
+        let hash = store.get("N7LEM").unwrap().unwrap().password_hash;
+        let _again = Local::new(store.clone(), Sysop::new(n7lem(), "s3cret")).unwrap();
+        assert_eq!(
+            store.get("N7LEM").unwrap().unwrap().password_hash,
+            hash,
+            "an unchanged password is not rewritten"
+        );
+        let _changed = Local::new(store.clone(), Sysop::new(n7lem(), "n3w")).unwrap();
+        assert_eq!(
+            usrv.verify("N7LEM", "n3w").await.unwrap(),
+            Verified::Authenticated { sysop: true }
+        );
+    }
+
+    #[tokio::test]
     async fn the_configured_sysop_holds_the_role_in_the_database() {
         let store = store::Handle::in_memory();
         let local = Local::new(store.clone(), Sysop::new(n7lem(), "s3cret")).unwrap();
