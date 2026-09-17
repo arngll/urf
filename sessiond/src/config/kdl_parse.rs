@@ -627,6 +627,7 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
     if !ltat.is_empty() {
         b.ltat(ltat);
     }
+    bset_str!(doc, b, bbsha);
     bset_bool!(doc, b, four_char_cont);
     bset_bool!(doc, b, readdress_local);
     bset_bool!(doc, b, readdress_received);

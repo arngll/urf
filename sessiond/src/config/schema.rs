@@ -443,6 +443,7 @@ static SERVICES_MAIL: Section = Section {
         key("ltto", Type::BlockItems(&LIFETIME)),
         key("ltat_entry", Type::Blocks(&LIFETIME)),
         key("ltat", Type::BlockItems(&LIFETIME)),
+        key("bbsha", Type::Value),
         key("four_char_cont", Type::Value),
         key("readdress_local", Type::Value),
         key("readdress_received", Type::Value),

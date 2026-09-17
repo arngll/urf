@@ -744,6 +744,10 @@ pub struct MailConfig {
     /// Per-BBS (via/@) lifetime overrides.
     #[builder(default)]
     pub ltat: Vec<LifetimeOverride>,
+    /// This station's own hierarchical address, which says what area a
+    /// bulletin has reached.
+    #[builder(default)]
+    pub bbsha: String,
     /// Use 4-character continent codes in hierarchical address routing.
     #[builder(default)]
     pub four_char_cont: bool,

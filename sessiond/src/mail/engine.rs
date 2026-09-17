@@ -51,8 +51,8 @@ pub struct ForwardEngine {
     partners: Vec<ForwardRemoteConfig>,
     /// Per-remote countdown timers (decremented each tick, fires at 0).
     schedules: Vec<Schedule>,
-    /// Local callsign for routing.
-    local: String,
+    /// The routing table: which partner a message goes to.
+    routes: routing::Routes,
     /// Message filter configuration for inbound forwarded messages.
     filter_config: FilterConfig,
     sysop: crate::mail::sysop::Address,
@@ -60,12 +60,17 @@ pub struct ForwardEngine {
 
 impl ForwardEngine {
     pub fn new(partners: Vec<ForwardRemoteConfig>, local: String) -> Self {
+        Self::with_routing(partners, routing::Settings { local, ..Default::default() })
+    }
+
+    pub fn with_routing(partners: Vec<ForwardRemoteConfig>, settings: routing::Settings) -> Self {
         let schedules =
             partners.iter().map(|p| Schedule { timer: p.fwd_interval, reached: None }).collect();
+        let routes = routing::Routes::new(&partners, settings);
         Self {
             partners,
             schedules,
-            local,
+            routes,
             filter_config: FilterConfig::default(),
             sysop: crate::mail::sysop::Address::Mailbox,
         }
@@ -76,7 +81,15 @@ impl ForwardEngine {
             Some(mail) => Self {
                 filter_config: FilterConfig::from_mail_config(mail),
                 sysop: crate::mail::sysop::Address::from_station_config(config),
-                ..Self::new(mail.forward_remotes.clone(), local)
+                ..Self::with_routing(
+                    mail.forward_remotes.clone(),
+                    routing::Settings {
+                        local,
+                        bbsha: mail.bbsha.clone(),
+                        four_char_cont: mail.four_char_cont,
+                        send_p_to_multiple: mail.send_p_to_multiple,
+                    },
+                )
             },
             None => Self::new(Vec::new(), local),
         }
@@ -158,7 +171,7 @@ impl ForwardEngine {
         wp: Option<&dyn wp::Store>,
         store: &dyn message_store::Store,
     ) -> Result<(), StoreError> {
-        let remote_ids = routing::route_message(msg, &self.partners, &self.local, wp);
+        let remote_ids = self.routes.for_message(msg, wp, None);
         if !remote_ids.is_empty() {
             store.enqueue_for_remotes(msg.id, remote_ids)?;
         }
@@ -173,8 +186,7 @@ impl ForwardEngine {
         profiles: Option<&dyn profile::Store>,
         store: &dyn message_store::Store,
     ) -> Result<Vec<station::Id>, StoreError> {
-        let remote_ids =
-            routing::route_message_with_profiles(msg, &self.partners, &self.local, wp, profiles);
+        let remote_ids = self.routes.for_message(msg, wp, profiles);
         // Queued and marked together, even where it is for nobody: a
         // message considered and found local is as done as one queued,
         // and either way the scan must not weigh it again.

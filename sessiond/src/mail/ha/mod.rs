@@ -40,23 +40,35 @@ fn is_world(element: &str) -> bool {
     element == WORLD || element == WORLD_LONG
 }
 
+fn completed(parts: &mut Vec<String>, four_char_cont: bool) -> bool {
+    let Some(last) = parts.last().cloned() else {
+        return false;
+    };
+    if is_world(&last) {
+        parts.pop();
+        return true;
+    }
+    if let Some(continent) = said(parts, four_char_cont) {
+        parts.pop();
+        parts.push(continent);
+        return true;
+    }
+    if let Some(continent) = continent_of(&last, four_char_cont) {
+        parts.push(continent);
+        return true;
+    }
+    false
+}
+
 impl Address {
+    pub fn world() -> Self {
+        Self { elements: vec![WORLD.to_owned()], local: false }
+    }
+
     pub fn of_message(at: &str, four_char_cont: bool) -> Option<Self> {
         let mut parts = split(at);
-        let last = parts.last()?.clone();
-        let local = if is_world(&last) {
-            parts.pop();
-            false
-        } else if let Some(continent) = said(&parts, four_char_cont) {
-            parts.pop();
-            parts.push(continent);
-            false
-        } else if let Some(continent) = continent_of(&last, four_char_cont) {
-            parts.push(continent);
-            false
-        } else {
-            true
-        };
+        parts.last()?;
+        let local = !completed(&mut parts, four_char_cont);
         let mut elements: Vec<String> = parts.into_iter().rev().collect();
         if !local {
             elements.insert(0, WORLD.to_owned());
@@ -66,16 +78,8 @@ impl Address {
 
     pub fn of_route(text: &str, four_char_cont: bool) -> Option<Self> {
         let mut parts = split(text);
-        if parts.is_empty() {
-            return None;
-        }
-        if parts.last().is_some_and(|last| is_world(last)) {
-            parts.pop();
-        }
-        if let Some(continent) = said(&parts, four_char_cont) {
-            parts.pop();
-            parts.push(continent);
-        }
+        parts.last()?;
+        completed(&mut parts, four_char_cont);
         let mut elements: Vec<String> = parts.into_iter().rev().collect();
         elements.insert(0, WORLD.to_owned());
         Some(Self { elements, local: false })
@@ -180,6 +184,11 @@ mod tests {
     fn a_route_is_read_under_the_world_however_it_is_written() {
         assert_eq!(route("GBR.EU").elements(), ["WW", "EU", "GBR"]);
         assert_eq!(route("EU").elements(), ["WW", "EU"]);
+        assert_eq!(
+            route("GBR").elements(),
+            ["WW", "EU", "GBR"],
+            "a route that names a country names its continent too"
+        );
         assert_eq!(
             route("GBR.EU.WW").elements(),
             ["WW", "EU", "GBR"],

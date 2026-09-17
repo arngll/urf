@@ -1,12 +1,12 @@
 # Mail routing
 
 usrv-e5w.6.  Which partners a message is forwarded to is decided by
-`mail::routing`.  What it does now is a simplification of LinBPQ's
-`MatchMessagetoBBSList` (`MailRouting.c` 933-1738): hierarchical
-addresses are matched as suffixes, every bulletin floods to every
-partner whose patterns match, and a partner's own hierarchical address
-(`bbsha`) is read by nobody.  This document says what LinBPQ does, what
-usrv will do, and where the two differ on purpose.
+`mail::routing`, as a port of LinBPQ's `MatchMessagetoBBSList`
+(`MailRouting.c` 933-1738).  Before it, hierarchical addresses were
+matched as suffixes, every bulletin flooded to every partner whose
+patterns matched, and a partner's own hierarchical address (`bbsha`)
+was read by nobody.  This document says what LinBPQ does, what usrv
+does, and where the two differ on purpose.
 
 ## The hierarchical address
 
@@ -50,11 +50,13 @@ when every element of its address equals ours at the same place, from
 bulletin to `EU` has arrived and goes to everyone in it.  A bulletin to
 `WW.EU.DEU` has not, and is routed like a personal message until it
 reaches a station in Germany.  A bulletin whose address is a local
-distribution list floods at once, and one with no `@BBS` at all floods
-to every partner.
+distribution list floods at once, and one with no `@BBS` at all has no
+area to be in: it goes only where a `to_calls` or an `at_calls` entry
+says, or where the wildcarded `at_calls` do.
 
-Our own address is the operator's (`services.mail.bbsha`); with none we
-are in no area, and every bulletin is directed.
+Our own address is the operator's (`services.mail.bbsha`); a station
+that names none is in the world and nowhere narrower, so a bulletin for
+`WW` has arrived and everything narrower is directed.
 
 ## Who gets a flooded bulletin
 
@@ -69,8 +71,10 @@ and all that match are sent to (`MailRouting.c` 1637-1690):
    address must be within the partner's `bbsha` (`WW.EU` reaches a
    partner at `WW.EU.GBR.#23`, `WW.EU.DEU` does not), and one of the
    partner's `ha_patterns` must be within the message's address.  A
-   partner with no `bbsha` is never flooded to, since nothing says
-   where it is (`CheckBBSHElementsFlood`, 1780-1839).
+   partner that names no `bbsha` is in the world and nowhere narrower,
+   so it is flooded to for `WW` and for nothing else, where LinBPQ
+   floods to such a partner never (`CheckBBSHElementsFlood`,
+   1780-1839).
 
 A bulletin no partner takes falls back to the wildcarded `at_calls`,
 below.
@@ -106,9 +110,19 @@ must match the start of the `@BBS`.  There is no `?`.
 
 ## What usrv does differently
 
-Nothing on purpose.  Two of LinBPQ's limits are not copied: its twenty
-elements and forty-one characters per address are a fixed array, and
-usrv's are whatever the message says; and its `HADDROffet` (`"HA,N"`) is
+Three differences are on purpose.  A partner that names no `bbsha` is
+taken to be in the world, so a bulletin for the whole world still
+reaches it; the same holds for our own address, so a station that names
+none floods what is addressed to `WW` and directs everything narrower.
+A partner that names no `ha_patterns_personal` directs by its
+`ha_patterns`, where LinBPQ reads only the personal ones.  And a route
+that names a country names its continent too, so `USA` and `USA.NA` are
+one route, where LinBPQ completes a message's address but not a
+route's.
+
+Two of LinBPQ's limits are not copied: its twenty elements and
+forty-one characters per address are a fixed array, and usrv's are
+whatever the message says; and its `HADDROffet` (`"HA,N"`) is
 parsed and read by nobody, so usrv does not have it.  LinBPQ's
 `ampr.org` test reads before the start of a short `@BBS`
 (`MailRouting.c` 1022); usrv compares the whole element.

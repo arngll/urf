@@ -10,68 +10,84 @@
 use crate::types::config::ForwardRemoteConfig;
 use crate::types::{message, station};
 
+use crate::mail::ha::Address;
 use crate::store::{profile, wp};
-
-/// Parse a hierarchical address string into components.
-///
-/// E.g. "VK2DOT.NSW.AUS.OC" → ["VK2DOT", "NSW", "AUS", "OC"]
-pub fn parse_ha(ha: &str) -> Vec<String> {
-    ha.split('.').map(|s| s.trim().to_ascii_uppercase()).filter(|s| !s.is_empty()).collect()
-}
-
-/// Check if a message's hierarchical address matches a partner's HA pattern.
-///
-/// The pattern is a hierarchical address. A message matches if the pattern
-/// is a suffix of or equal to the message's HA (right-to-left matching).
-///
-/// E.g. pattern "AUS.OC" matches message HA "VK2DOT.NSW.AUS.OC"
-/// because the rightmost components match.
-pub fn ha_matches(msg_ha: &str, pattern: &str) -> bool {
-    let msg_parts = parse_ha(msg_ha);
-    let pat_parts = parse_ha(pattern);
-
-    if pat_parts.is_empty() {
-        return false;
-    }
-
-    // The pattern must match the rightmost components of the message HA
-    if pat_parts.len() > msg_parts.len() {
-        return false;
-    }
-
-    let msg_suffix = &msg_parts[msg_parts.len() - pat_parts.len()..];
-    msg_suffix == pat_parts.as_slice()
-}
-
-/// Calculate HA match depth (how many levels match). Higher = more specific.
-/// Returns 0 if no match.
-pub fn ha_match_depth(msg_ha: &str, pattern: &str) -> usize {
-    let msg_parts = parse_ha(msg_ha);
-    let pat_parts = parse_ha(pattern);
-
-    if pat_parts.is_empty() || pat_parts.len() > msg_parts.len() {
-        return 0;
-    }
-
-    let msg_suffix = &msg_parts[msg_parts.len() - pat_parts.len()..];
-    if msg_suffix == pat_parts.as_slice() { pat_parts.len() } else { 0 }
-}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
+    pub local: String,
     pub bbsha: String,
     pub four_char_cont: bool,
     pub send_p_to_multiple: bool,
 }
 
+struct Partner {
+    id: station::Id,
+    to_calls: Vec<String>,
+    at_calls: Vec<String>,
+    wildcards: Vec<String>,
+    bulletin_routes: Vec<Address>,
+    personal_routes: Vec<Address>,
+    home: Address,
+    personal_only: bool,
+}
+
+impl Partner {
+    fn of(config: &ForwardRemoteConfig, settings: &Settings) -> Option<Self> {
+        let four_char_cont = settings.four_char_cont;
+        let route = |text: &String| Address::of_route(text, four_char_cont);
+        let id = config.id.clone()?;
+        if id.to_string().eq_ignore_ascii_case(&settings.local) {
+            return None;
+        }
+        Some(Self {
+            id,
+            to_calls: config.to_calls.iter().map(|c| c.to_ascii_uppercase()).collect(),
+            at_calls: config
+                .at_calls
+                .iter()
+                .filter(|c| !c.contains('*'))
+                .map(|c| c.to_ascii_uppercase())
+                .collect(),
+            wildcards: config
+                .at_calls
+                .iter()
+                .filter_map(|c| c.split_once('*'))
+                .map(|(before, _)| before.to_ascii_uppercase())
+                .collect(),
+            bulletin_routes: config.ha_patterns.iter().filter_map(route).collect(),
+            personal_routes: if config.ha_patterns_personal.is_empty() {
+                config.ha_patterns.iter().filter_map(route).collect()
+            } else {
+                config.ha_patterns_personal.iter().filter_map(route).collect()
+            },
+            home: Address::of_route(&config.bbsha, four_char_cont).unwrap_or_else(Address::world),
+            personal_only: config.personal_only,
+        })
+    }
+
+    fn named(&self, at_bbs: &str) -> bool {
+        !at_bbs.is_empty()
+            && (self.id.to_string() == at_bbs || self.at_calls.iter().any(|c| c == at_bbs))
+    }
+}
+
 pub struct Routes {
-    partners: Vec<ForwardRemoteConfig>,
-    settings: Settings,
+    partners: Vec<Partner>,
+    home: Address,
+    four_char_cont: bool,
+    send_p_to_multiple: bool,
 }
 
 impl Routes {
     pub fn new(partners: &[ForwardRemoteConfig], settings: Settings) -> Self {
-        Self { partners: partners.to_vec(), settings }
+        Self {
+            partners: partners.iter().filter_map(|p| Partner::of(p, &settings)).collect(),
+            home: Address::of_route(&settings.bbsha, settings.four_char_cont)
+                .unwrap_or_else(Address::world),
+            four_char_cont: settings.four_char_cont,
+            send_p_to_multiple: settings.send_p_to_multiple,
+        }
     }
 
     pub fn for_message(
@@ -80,178 +96,143 @@ impl Routes {
         wp: Option<&dyn wp::Store>,
         profiles: Option<&dyn profile::Store>,
     ) -> Vec<station::Id> {
-        let _ = (msg, wp, profiles, &self.partners, &self.settings);
-        todo!("usrv-e5w.6.2")
-    }
-}
-
-/// Route a message to the appropriate forward remotes.
-///
-/// Returns a Vec of remote station identifiers that should receive the message.
-/// If the message has no AT field, profile and WP databases are consulted
-/// to auto-fill the destination BBS for personal messages.
-///
-/// Priority: AT match → HA match → Profile HomeBBS → WP HomeBBS
-pub fn route_message(
-    msg: &message::Header,
-    partners: &[ForwardRemoteConfig],
-    local: &str,
-    wp: Option<&dyn wp::Store>,
-) -> Vec<station::Id> {
-    route_message_with_profiles(msg, partners, local, wp, None)
-}
-
-/// Route a message with optional profile store for HomeBBS lookup.
-pub fn route_message_with_profiles(
-    msg: &message::Header,
-    partners: &[ForwardRemoteConfig],
-    local: &str,
-    wp: Option<&dyn wp::Store>,
-    profiles: Option<&dyn profile::Store>,
-) -> Vec<station::Id> {
-    let _ = local; // reserved for future use
-
-    match msg.msg_type {
-        message::Type::Personal | message::Type::Traffic => {
-            let result = route_personal(msg, partners);
-            if !result.is_empty() {
-                return result;
-            }
-            // If no match and AT is empty, try Profile HomeBBS then WP HomeBBS
-            if msg.at.is_empty() {
-                // 1. Try profile HomeBBS
-                if let Some(profiles) = profiles
-                    && let Some(homebbs) = profiles.lookup_homebbs(&msg.to).ok().flatten()
-                {
-                    let mut p_msg = msg.clone();
-                    p_msg.at = homebbs.to_string();
-                    let result = route_personal(&p_msg, partners);
-                    if !result.is_empty() {
-                        return result;
-                    }
-                }
-                // 2. Try WP HomeBBS
-                if let Some(wp) = wp
-                    && let Some(homebbs) = wp.lookup_homebbs(&msg.to).ok().flatten()
-                {
-                    let mut wp_msg = msg.clone();
-                    wp_msg.at = homebbs.to_string();
-                    return route_personal(&wp_msg, partners);
-                }
-            }
-            result
-        }
-        message::Type::Bulletin => route_bulletin(msg, partners),
-    }
-}
-
-/// Route a personal message.
-///
-/// Priority order:
-/// 1. Exact TO match in remote's to_calls
-/// 2. AT match in remote's at_calls
-/// 3. HA pattern match (best depth wins)
-fn route_personal(msg: &message::Header, partners: &[ForwardRemoteConfig]) -> Vec<station::Id> {
-    let to_upper = msg.to.to_ascii_uppercase();
-    let at_upper = msg.at.to_ascii_uppercase();
-
-    // 1. Check TO calls — if any remote has an exact TO match, only that remote gets it
-    let mut to_matches: Vec<station::Id> = Vec::new();
-    for partner in partners {
-        if partner.to_calls.iter().any(|c| c == &to_upper)
-            && let Some(id) = &partner.id
-        {
-            to_matches.push(id.clone());
-        }
-    }
-    if !to_matches.is_empty() {
-        return to_matches;
-    }
-
-    // 2. Check AT calls
-    if !at_upper.is_empty() {
-        let mut at_matches: Vec<station::Id> = Vec::new();
-        for partner in partners {
-            if partner.at_calls.iter().any(|c| c == &at_upper)
-                && let Some(id) = &partner.id
-            {
-                at_matches.push(id.clone());
-            }
-        }
-        if !at_matches.is_empty() {
-            return at_matches;
-        }
-    }
-
-    // 3. HA pattern match — best depth wins
-    if !at_upper.is_empty() {
-        let ha_patterns = partners
-            .iter()
-            .filter(|p| !p.ha_patterns_personal.is_empty() || !p.ha_patterns.is_empty());
-
-        let mut best_depth = 0;
-        let mut best_ids: Vec<station::Id> = Vec::new();
-
-        for partner in ha_patterns {
-            // Check personal-specific patterns first, then general
-            let patterns = if !partner.ha_patterns_personal.is_empty() {
-                &partner.ha_patterns_personal
+        let at = Address::of_message(&msg.at, self.four_char_cont);
+        if msg.msg_type == message::Type::Bulletin {
+            return if self.floods(at.as_ref()) {
+                self.flood(msg, at.as_ref())
             } else {
-                &partner.ha_patterns
+                self.direct(msg, at.as_ref(), false)
             };
+        }
+        let taken = self.direct(msg, at.as_ref(), true);
+        if !taken.is_empty() || !msg.at.is_empty() {
+            return taken;
+        }
+        for home in [
+            profiles.and_then(|p| p.lookup_homebbs(&msg.to).ok().flatten()),
+            wp.and_then(|w| w.lookup_homebbs(&msg.to).ok().flatten()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let at = Address::of_message(&home.to_string(), self.four_char_cont);
+            let mut said = msg.clone();
+            said.at = home.to_string();
+            let taken = self.direct(&said, at.as_ref(), true);
+            if !taken.is_empty() {
+                return taken;
+            }
+        }
+        Vec::new()
+    }
 
-            for pattern in patterns {
-                let depth = ha_match_depth(&at_upper, pattern);
-                if depth > best_depth {
-                    best_depth = depth;
-                    best_ids = partner.id.iter().cloned().collect();
-                } else if depth == best_depth
-                    && depth > 0
-                    && let Some(id) = &partner.id
-                {
-                    best_ids.push(id.clone());
+    fn floods(&self, at: Option<&Address>) -> bool {
+        match at {
+            None => true,
+            Some(area) if area.is_local() => true,
+            Some(area) => area.covers(&self.home),
+        }
+    }
+
+    fn flood(&self, msg: &message::Header, at: Option<&Address>) -> Vec<station::Id> {
+        let to = msg.to.to_ascii_uppercase();
+        let at_bbs = at.map_or("", Address::at_bbs);
+        let mut taken = Vec::new();
+        for partner in self.partners.iter().filter(|p| !p.personal_only) {
+            if partner.to_calls.iter().any(|c| c == &to) || partner.named(at_bbs) {
+                taken.push(partner.id.clone());
+                continue;
+            }
+            let Some(area) = at else {
+                continue;
+            };
+            if area.covers(&partner.home)
+                && partner.bulletin_routes.iter().any(|route| route.covers(area))
+            {
+                taken.push(partner.id.clone());
+            }
+        }
+        if taken.is_empty() { self.wildcarded(at_bbs, false) } else { taken }
+    }
+
+    fn direct(
+        &self,
+        msg: &message::Header,
+        at: Option<&Address>,
+        personal: bool,
+    ) -> Vec<station::Id> {
+        let to = msg.to.to_ascii_uppercase();
+        let at_bbs = at.map_or("", Address::at_bbs);
+        let many = personal && self.send_p_to_multiple;
+        let taking = || self.partners.iter().filter(|p| personal || !p.personal_only);
+
+        let mut named: Vec<station::Id> = Vec::new();
+        for partner in taking() {
+            if partner.to_calls.iter().any(|c| c == &to) {
+                named.push(partner.id.clone());
+                if !many {
+                    break;
                 }
             }
         }
-
-        if !best_ids.is_empty() {
-            return best_ids;
-        }
-    }
-
-    Vec::new()
-}
-
-/// Route a bulletin message — flood to all remotes whose HA patterns match.
-fn route_bulletin(msg: &message::Header, partners: &[ForwardRemoteConfig]) -> Vec<station::Id> {
-    let at_upper = msg.at.to_ascii_uppercase();
-
-    let mut result = Vec::new();
-
-    for partner in partners {
-        if partner.personal_only {
-            continue;
-        }
-        let Some(id) = &partner.id else {
-            continue;
-        };
-
-        // If message has no AT, forward to all non-personal-only remotes
-        if at_upper.is_empty() {
-            result.push(id.clone());
-            continue;
+        if !named.is_empty() {
+            return named;
         }
 
-        // Check HA patterns
-        for pattern in &partner.ha_patterns {
-            if ha_matches(&at_upper, pattern) {
-                result.push(id.clone());
-                break;
+        for partner in taking() {
+            if partner.named(at_bbs) {
+                named.push(partner.id.clone());
+                if !many {
+                    break;
+                }
             }
         }
+        if !named.is_empty() {
+            return named;
+        }
+
+        let Some(area) = at else {
+            return Vec::new();
+        };
+        let mut best = 0;
+        for partner in taking() {
+            let Some(depth) = partner
+                .personal_routes
+                .iter()
+                .filter(|route| route.covers(area))
+                .map(|route| route.elements().len())
+                .max()
+            else {
+                continue;
+            };
+            if depth > best {
+                best = depth;
+                named = vec![partner.id.clone()];
+            } else if depth == best && many {
+                named.push(partner.id.clone());
+            }
+        }
+        if !named.is_empty() {
+            return named;
+        }
+
+        self.wildcarded(at_bbs, personal)
     }
 
-    result
+    fn wildcarded(&self, at_bbs: &str, personal: bool) -> Vec<station::Id> {
+        if at_bbs.is_empty() {
+            return Vec::new();
+        }
+        let mut best: Option<(usize, station::Id)> = None;
+        for partner in self.partners.iter().filter(|p| personal || !p.personal_only) {
+            for prefix in partner.wildcards.iter().filter(|w| at_bbs.starts_with(w.as_str())) {
+                if best.as_ref().is_none_or(|(so_far, _)| prefix.len() > *so_far) {
+                    best = Some((prefix.len(), partner.id.clone()));
+                }
+            }
+        }
+        best.map(|(_, id)| vec![id]).unwrap_or_default()
+    }
 }
 
 #[cfg(test)]
@@ -292,209 +273,6 @@ mod tests {
         ForwardRemoteConfig { id: Some(station::Id::parse(call).unwrap()), ..Default::default() }
     }
 
-    // --- HA parsing tests ---
-
-    #[test]
-    fn parse_ha_basic() {
-        assert_eq!(parse_ha("VK2DOT.NSW.AUS.OC"), vec!["VK2DOT", "NSW", "AUS", "OC"]);
-    }
-
-    #[test]
-    fn parse_ha_single() {
-        assert_eq!(parse_ha("NOAM"), vec!["NOAM"]);
-    }
-
-    #[test]
-    fn parse_ha_empty() {
-        assert!(parse_ha("").is_empty());
-    }
-
-    #[test]
-    fn parse_ha_case_insensitive() {
-        assert_eq!(parse_ha("noam.usa"), vec!["NOAM", "USA"]);
-    }
-
-    // --- HA matching tests ---
-
-    #[test]
-    fn ha_matches_exact() {
-        assert!(ha_matches("NOAM.USA", "NOAM.USA"));
-    }
-
-    #[test]
-    fn ha_matches_suffix() {
-        assert!(ha_matches("VK2DOT.NSW.AUS.OC", "AUS.OC"));
-        assert!(ha_matches("VK2DOT.NSW.AUS.OC", "OC"));
-    }
-
-    #[test]
-    fn ha_matches_full() {
-        assert!(ha_matches("VK2DOT.NSW.AUS.OC", "VK2DOT.NSW.AUS.OC"));
-    }
-
-    #[test]
-    fn ha_no_match() {
-        assert!(!ha_matches("NOAM.USA", "EUR"));
-        assert!(!ha_matches("NOAM.USA", "NOAM.EUR"));
-    }
-
-    #[test]
-    fn ha_pattern_longer_than_msg() {
-        assert!(!ha_matches("USA", "NOAM.USA"));
-    }
-
-    #[test]
-    fn ha_match_depth_values() {
-        assert_eq!(ha_match_depth("VK2DOT.NSW.AUS.OC", "OC"), 1);
-        assert_eq!(ha_match_depth("VK2DOT.NSW.AUS.OC", "AUS.OC"), 2);
-        assert_eq!(ha_match_depth("VK2DOT.NSW.AUS.OC", "NSW.AUS.OC"), 3);
-        assert_eq!(ha_match_depth("VK2DOT.NSW.AUS.OC", "EUR"), 0);
-    }
-
-    // --- Personal routing tests ---
-
-    #[test]
-    fn personal_to_exact_match() {
-        let mut p = make_partner("W1AW");
-        p.to_calls = vec!["N7LEM".into()];
-
-        let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result = route_message(&msg, &[p], "TEST", None);
-        assert_eq!(result, vec![id("W1AW")]);
-    }
-
-    #[test]
-    fn personal_to_no_match() {
-        let mut p = make_partner("W1AW");
-        p.to_calls = vec!["N7LEM".into()];
-
-        let msg = make_header(message::Type::Personal, "VK2DOT", "UNKNOWN", "");
-        let result = route_message(&msg, &[p], "TEST", None);
-        assert!(result.is_empty());
-    }
-
-    #[test]
-    fn personal_at_match() {
-        let mut p = make_partner("W1AW");
-        p.at_calls = vec!["NOAM".into()];
-
-        let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "NOAM");
-        let result = route_message(&msg, &[p], "TEST", None);
-        assert_eq!(result, vec![id("W1AW")]);
-    }
-
-    #[test]
-    fn personal_ha_match() {
-        let mut p0 = make_partner("W1AW");
-        p0.ha_patterns = vec!["USA".into()];
-
-        let mut p1 = make_partner("VK2DOT");
-        p1.ha_patterns = vec!["AUS.OC".into()];
-
-        let msg = make_header(message::Type::Personal, "TEST", "USER", "NSW.AUS.OC");
-        let result = route_message(&msg, &[p0, p1], "TEST", None);
-        assert_eq!(result, vec![id("VK2DOT")]); // AUS.OC matches with depth 2
-    }
-
-    #[test]
-    fn personal_ha_best_depth_wins() {
-        let mut p0 = make_partner("W1AW");
-        p0.ha_patterns = vec!["OC".into()]; // depth 1
-
-        let mut p1 = make_partner("VK2DOT");
-        p1.ha_patterns = vec!["AUS.OC".into()]; // depth 2
-
-        let msg = make_header(message::Type::Personal, "TEST", "USER", "NSW.AUS.OC");
-        let result = route_message(&msg, &[p0, p1], "TEST", None);
-        assert_eq!(result, vec![id("VK2DOT")]); // depth 2 > depth 1
-    }
-
-    #[test]
-    fn personal_to_takes_priority_over_ha() {
-        let mut p0 = make_partner("W1AW");
-        p0.to_calls = vec!["N7LEM".into()];
-
-        let mut p1 = make_partner("VK2DOT");
-        p1.ha_patterns = vec!["USA".into()];
-
-        let msg = make_header(message::Type::Personal, "TEST", "N7LEM", "NOAM.USA");
-        let result = route_message(&msg, &[p0, p1], "TEST", None);
-        assert_eq!(result, vec![id("W1AW")]); // TO match takes priority
-    }
-
-    // --- Bulletin routing tests ---
-
-    #[test]
-    fn bulletin_flood_ha_match() {
-        let mut p0 = make_partner("W1AW");
-        p0.ha_patterns = vec!["USA".into()];
-
-        let mut p1 = make_partner("VK2DOT");
-        p1.ha_patterns = vec!["AUS.OC".into()];
-
-        let msg = make_header(message::Type::Bulletin, "TEST", "WX", "NOAM.USA");
-        let result = route_message(&msg, &[p0, p1], "TEST", None);
-        assert_eq!(result, vec![id("W1AW")]); // Only USA matches
-    }
-
-    #[test]
-    fn bulletin_flood_multiple_matches() {
-        let mut p0 = make_partner("W1AW");
-        p0.ha_patterns = vec!["WW".into()];
-
-        let mut p1 = make_partner("VK2DOT");
-        p1.ha_patterns = vec!["WW".into()];
-
-        let msg = make_header(message::Type::Bulletin, "TEST", "WX", "WW");
-        let result = route_message(&msg, &[p0, p1], "TEST", None);
-        assert_eq!(result, vec![id("W1AW"), id("VK2DOT")]); // Both match
-    }
-
-    #[test]
-    fn bulletin_no_at_floods_all() {
-        let p0 = make_partner("W1AW");
-        let p1 = make_partner("VK2DOT");
-
-        let msg = make_header(message::Type::Bulletin, "TEST", "WX", "");
-        let result = route_message(&msg, &[p0, p1], "TEST", None);
-        assert_eq!(result, vec![id("W1AW"), id("VK2DOT")]);
-    }
-
-    #[test]
-    fn bulletin_personal_only_skipped() {
-        let p0 = make_partner("W1AW");
-
-        let mut p1 = make_partner("VK2DOT");
-        p1.personal_only = true;
-
-        let msg = make_header(message::Type::Bulletin, "TEST", "WX", "");
-        let result = route_message(&msg, &[p0, p1], "TEST", None);
-        assert_eq!(result, vec![id("W1AW")]); // Only p0, p1 is personal_only
-    }
-
-    // --- Traffic routing ---
-
-    #[test]
-    fn traffic_routes_like_personal() {
-        let mut p = make_partner("W1AW");
-        p.to_calls = vec!["N7LEM".into()];
-
-        let msg = make_header(message::Type::Traffic, "VK2DOT", "N7LEM", "");
-        let result = route_message(&msg, &[p], "TEST", None);
-        assert_eq!(result, vec![id("W1AW")]);
-    }
-
-    #[test]
-    fn personal_ha_personal_patterns() {
-        let mut p = make_partner("W1AW");
-        p.ha_patterns = vec!["USA".into()];
-        p.ha_patterns_personal = vec!["NOAM.USA".into()]; // more specific
-
-        let msg = make_header(message::Type::Personal, "TEST", "USER", "NOAM.USA");
-        let result = route_message(&msg, &[p], "TEST", None);
-        assert_eq!(result, vec![id("W1AW")]);
-    }
-
     // --- WP routing fallback tests ---
 
     fn make_wp_store(dir: &tempfile::TempDir, enabled: bool) -> crate::store::wp::Handle {
@@ -524,7 +302,7 @@ mod tests {
 
         // Message to N7LEM with no AT — should find W1AW via WP
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result = route_message(&msg, &[p], "TEST", Some(&wp));
+        let result = Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None);
         assert_eq!(result, vec![id("RELAY")]);
     }
 
@@ -548,7 +326,7 @@ mod tests {
 
         // Message with AT already set — WP not consulted
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "VK2RZ");
-        let result = route_message(&msg, &[p], "TEST", Some(&wp));
+        let result = Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None);
         assert_eq!(result, vec![id("RELAY")]);
     }
 
@@ -564,7 +342,7 @@ mod tests {
 
         // Message to unknown call — WP has no record
         let msg = make_header(message::Type::Personal, "VK2DOT", "UNKNOWN", "");
-        let result = route_message(&msg, &[p], "TEST", Some(&wp));
+        let result = Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None);
         assert!(result.is_empty());
     }
 
@@ -588,7 +366,7 @@ mod tests {
 
         // Message to N7LEM with no AT — WP gives "W1AW.NOAM.USA", matches HA pattern "USA"
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result = route_message(&msg, &[p], "TEST", Some(&wp));
+        let result = Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None);
         assert_eq!(result, vec![id("RELAY")]);
     }
 
@@ -611,7 +389,7 @@ mod tests {
         p.at_calls = vec!["W1AW".into()];
 
         let msg = make_header(message::Type::Traffic, "VK2DOT", "N7LEM", "");
-        let result = route_message(&msg, &[p], "TEST", Some(&wp));
+        let result = Routes::new(&[p], Settings::default()).for_message(&msg, Some(&wp), None);
         assert_eq!(result, vec![id("RELAY")]);
     }
 
@@ -622,7 +400,7 @@ mod tests {
 
         // No WP, no AT — can't route
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result = route_message(&msg, &[p], "TEST", None);
+        let result = Routes::new(&[p], Settings::default()).for_message(&msg, None, None);
         assert!(result.is_empty());
     }
 
@@ -646,7 +424,8 @@ mod tests {
         partner.at_calls = vec!["W1AW".into()];
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result = route_message_with_profiles(&msg, &[partner], "TEST", None, Some(&profiles));
+        let result =
+            Routes::new(&[partner], Settings::default()).for_message(&msg, None, Some(&profiles));
         assert_eq!(result, vec![id("RELAY")]);
     }
 
@@ -678,8 +457,11 @@ mod tests {
         partner.at_calls = vec!["PROFILE_BBS".into()];
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result =
-            route_message_with_profiles(&msg, &[partner], "TEST", Some(&wp), Some(&profiles));
+        let result = Routes::new(&[partner], Settings::default()).for_message(
+            &msg,
+            Some(&wp),
+            Some(&profiles),
+        );
         assert_eq!(result, vec![id("RELAY")]); // Profile HB used, not WP
     }
 
@@ -708,8 +490,11 @@ mod tests {
         partner.at_calls = vec!["WP_BBS".into()];
 
         let msg = make_header(message::Type::Personal, "VK2DOT", "N7LEM", "");
-        let result =
-            route_message_with_profiles(&msg, &[partner], "TEST", Some(&wp), Some(&profiles));
+        let result = Routes::new(&[partner], Settings::default()).for_message(
+            &msg,
+            Some(&wp),
+            Some(&profiles),
+        );
         assert_eq!(result, vec![id("RELAY")]); // WP fallback works
     }
 
@@ -725,7 +510,8 @@ mod tests {
 
         // No profile, no WP — can't route
         let msg = make_header(message::Type::Personal, "VK2DOT", "UNKNOWN", "");
-        let result = route_message_with_profiles(&msg, &[partner], "TEST", None, Some(&profiles));
+        let result =
+            Routes::new(&[partner], Settings::default()).for_message(&msg, None, Some(&profiles));
         assert!(result.is_empty());
     }
 
@@ -750,14 +536,15 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-e5w.6.2"]
     fn a_bulletin_is_directed_until_it_reaches_our_area_and_then_floods() {
         let mut in_britain = at_home("G8BPQ", "G8BPQ.GBR.EU");
         in_britain.ha_patterns = vec!["EU".into()];
         let mut in_germany = at_home("DB0FOO", "DB0FOO.DEU.EU");
         in_germany.ha_patterns = vec!["EU".into()];
         in_germany.ha_patterns_personal = vec!["DEU.EU".into()];
-        let partners = vec![in_britain, in_germany];
+        let mut also_german = at_home("DB0BAZ", "DB0BAZ.DEU.EU");
+        also_german.ha_patterns = vec!["DEU.EU".into()];
+        let partners = vec![in_britain, in_germany, also_german];
 
         // We are in Britain.  A bulletin to Europe has arrived, and
         // goes to everyone in Europe.
@@ -768,14 +555,15 @@ mod tests {
         // for a personal message, and only Germany has one.
         assert_eq!(sent(&routes, &bulletin("DEU.EU")), ["DB0FOO"]);
 
-        // The same bulletin at a station in Germany has arrived.
+        // The same bulletin at a station in Germany has arrived, and
+        // goes to every partner in Germany, routes for a personal
+        // message or none.
         let routes = Routes::new(&partners, here("DB0BAR.DEU.EU"));
-        assert_eq!(sent(&routes, &bulletin("DEU.EU")), ["G8BPQ", "DB0FOO"]);
+        assert_eq!(sent(&routes, &bulletin("DEU.EU")), ["DB0FOO", "DB0BAZ"]);
     }
 
     #[test]
-    #[ignore = "usrv-e5w.6.2"]
-    fn a_flood_goes_only_to_a_partner_in_the_area_that_says_where_it_is() {
+    fn a_flood_reaches_a_partner_only_in_the_area_it_says_it_is_in() {
         let mut in_britain = at_home("G8BPQ", "G8BPQ.GBR.EU");
         in_britain.ha_patterns = vec!["WW".into()];
         let mut in_america = at_home("W1AW", "W1AW.CT.USA.NA");
@@ -788,17 +576,17 @@ mod tests {
         assert_eq!(
             sent(&routes, &bulletin("EU")),
             ["G8BPQ"],
-            "a bulletin for Europe is for the partners in Europe"
+            "a bulletin for Europe is for the partners in Europe, and a \
+             partner that says nowhere it is is in no part of it"
         );
         assert_eq!(
             sent(&routes, &bulletin("WW")),
-            ["G8BPQ", "W1AW"],
-            "a partner that says where it is not is never flooded to"
+            ["G8BPQ", "W1AW", "VK2DOT"],
+            "what is for the whole world is for every partner in it"
         );
     }
 
     #[test]
-    #[ignore = "usrv-e5w.6.2"]
     fn a_flooded_bulletin_needs_a_route_that_holds_the_whole_area() {
         let mut narrow = at_home("G8BPQ", "G8BPQ.GBR.EU");
         narrow.ha_patterns = vec!["GBR.EU".into()];
@@ -816,7 +604,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-e5w.6.2"]
     fn a_directed_message_goes_by_the_call_then_the_bbs_then_the_deepest_route() {
         let mut by_call = make_partner("G8BPQ");
         by_call.to_calls = vec!["N7LEM".into()];
@@ -853,7 +640,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-e5w.6.2"]
     fn a_personal_message_goes_to_every_deepest_route_when_the_operator_says_so() {
         let mut one = make_partner("VK3XX");
         one.ha_patterns_personal = vec!["AUS.OC".into()];
@@ -871,7 +657,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-e5w.6.2"]
     fn a_wildcarded_bbs_is_the_last_word_and_the_longest_wins() {
         let mut short = make_partner("G8BPQ");
         short.at_calls = vec!["VK*".into()];
@@ -891,7 +676,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-e5w.6.2"]
     fn a_bulletin_with_no_bbs_goes_only_where_a_call_says() {
         let mut named = make_partner("G8BPQ");
         named.to_calls = vec!["ALL".into()];
@@ -908,7 +692,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-e5w.6.2"]
     fn a_partner_that_takes_personal_messages_only_takes_no_bulletin() {
         let mut only = at_home("G8BPQ", "G8BPQ.GBR.EU");
         only.personal_only = true;

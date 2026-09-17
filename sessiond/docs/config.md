@@ -311,6 +311,7 @@ and its listeners.  Present, the BBS runs.
 | `services.mail.ltto` | list of blocks | none | The same as dash items. |
 | `services.mail.ltat_entry` | blocks | none | A lifetime override by AT address; the keys of `services.mail.ltfrom_entry`. |
 | `services.mail.ltat` | list of blocks | none | The same as dash items. |
+| `services.mail.bbsha` | string | `""` | This station's own hierarchical address, such as `GB7XXX.GBR.EU`: the area a bulletin has reached when its address holds ours. |
 | `services.mail.four_char_cont` | bool | `#false` | Match continents by four characters. |
 | `services.mail.readdress_local` | bool | `#false` | Readdress locally entered messages. |
 | `services.mail.readdress_received` | bool | `#false` | Readdress received messages. |
