@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Portions ported from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! Housekeeping — age-based message expiry, purge, BID cleanup.
 //!
@@ -113,37 +112,6 @@ impl HousekeepingConfig {
         hk.ltat = m.ltat.clone();
         Some(hk)
     }
-}
-
-/// Look up a per-callsign lifetime override.
-///
-/// Searches through the override list for a matching callsign (case-insensitive).
-/// Returns `Some(days)` if found, `None` otherwise.
-fn lookup_override(overrides: &[LifetimeOverride], call: &str) -> Option<u32> {
-    overrides.iter().find(|o| o.call.eq_ignore_ascii_case(call)).map(|o| o.days)
-}
-
-/// Determine the effective bulletin lifetime for a message, checking
-/// LTFROM, LTTO, and LTAT overrides in priority order.
-///
-/// Returns `None` if no override matches (use default).
-fn bulletin_lifetime_override(
-    config: &HousekeepingConfig,
-    from: &str,
-    to: &str,
-    at: &str,
-) -> Option<SignedDuration> {
-    // C checks FROM first, then TO, then AT (first match wins via goto)
-    if let Some(days) = lookup_override(&config.ltfrom, from) {
-        return Some(SignedDuration::from_hours(24 * days as i64));
-    }
-    if let Some(days) = lookup_override(&config.ltto, to) {
-        return Some(SignedDuration::from_hours(24 * days as i64));
-    }
-    if let Some(days) = lookup_override(&config.ltat, at) {
-        return Some(SignedDuration::from_hours(24 * days as i64));
-    }
-    None
 }
 
 /// Results of a housekeeping run.
@@ -298,79 +266,75 @@ pub fn generate_non_delivery_messages(
 /// are considered bogus and killed immediately.
 const FUTURE_TOLERANCE: SignedDuration = SignedDuration::new(7 * 24 * 3600, 0);
 
-/// Find message IDs that should be killed due to age.
-///
-/// Skips already-Killed messages. Uses granular per-status/per-type lifetimes:
-/// - Personal: PR (read), PUR (unread), PF (forwarded), PNF (not forwarded)
-/// - Bulletin: BF (forwarded), BNF (not forwarded)
-/// - Traffic: NTSD (delivered/read), NTSF (forwarded), NTSU (unforwarded)
-///
-/// For status-changed messages (Read, Forwarded), the age is measured from the
-/// status change timestamp (`read_at` / `forwarded_at`). For all other
-/// statuses, age is from `created`. Bulletin expiry always uses `created`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Read,
+    Forwarded,
+    Waiting,
+}
+
+fn stage(header: &message::Header) -> Stage {
+    match (header.read, header.forwarded_at.is_some()) {
+        (true, _) => Stage::Read,
+        (false, true) => Stage::Forwarded,
+        (false, false) => Stage::Waiting,
+    }
+}
+
+fn days(days: u32) -> SignedDuration {
+    SignedDuration::from_hours(24 * i64::from(days))
+}
+
+fn named(overrides: &[LifetimeOverride], call: &str) -> Option<SignedDuration> {
+    overrides.iter().find(|over| over.call.eq_ignore_ascii_case(call)).map(|over| days(over.days))
+}
+
+impl HousekeepingConfig {
+    fn bulletin_life(&self, header: &message::Header) -> SignedDuration {
+        named(&self.ltfrom, &header.from)
+            .or_else(|| named(&self.ltto, &header.to))
+            .or_else(|| named(&self.ltat, &header.at))
+            .unwrap_or(match stage(header) {
+                Stage::Waiting => self.bulletin_not_forwarded,
+                Stage::Read | Stage::Forwarded => self.bulletin_forwarded,
+            })
+    }
+
+    fn lives(&self, header: &message::Header) -> (Timestamp, SignedDuration) {
+        let since = |at: Option<Timestamp>| at.unwrap_or(header.created);
+        match header.msg_type {
+            message::Type::Personal => match stage(header) {
+                Stage::Read => (since(header.read_at), self.personal_read),
+                Stage::Forwarded => (since(header.forwarded_at), self.personal_forwarded),
+                Stage::Waiting => (header.created, self.personal_unread),
+            },
+            message::Type::Bulletin => (header.created, self.bulletin_life(header)),
+            message::Type::Traffic => match (header.forwarded_at, stage(header)) {
+                (Some(at), _) => (at, self.traffic_forwarded),
+                (None, Stage::Read) => (since(header.read_at), self.traffic_delivered),
+                (None, _) => (header.created, self.traffic_unforwarded),
+            },
+        }
+    }
+
+    pub fn is_over(&self, header: &message::Header, now: Timestamp) -> bool {
+        if header.killed {
+            return false;
+        }
+        if header.created > now + FUTURE_TOLERANCE {
+            return true;
+        }
+        let (from, lasts) = self.lives(header);
+        from + lasts < now
+    }
+}
+
 pub fn find_expired_messages(
     headers: &[message::Header],
     config: &HousekeepingConfig,
     now: Timestamp,
 ) -> Vec<message::Id> {
-    let mut expired = Vec::new();
-    for hdr in headers {
-        if hdr.killed {
-            continue;
-        }
-
-        // Kill messages with far-future timestamps (bogus)
-        if hdr.created > now + FUTURE_TOLERANCE {
-            expired.push(hdr.id);
-            continue;
-        }
-
-        let (reference_time, lifetime) = match hdr.msg_type {
-            message::Type::Personal => {
-                if hdr.read {
-                    // PR -- read by recipient; age from read_at
-                    (hdr.read_at.unwrap_or(hdr.created), config.personal_read)
-                } else if hdr.forwarded_at.is_some() {
-                    // PF -- forwarded; age from forwarded_at
-                    (hdr.forwarded_at.unwrap_or(hdr.created), config.personal_forwarded)
-                } else {
-                    // PUR/PNF -- unread/not-forwarded; age from created
-                    (hdr.created, config.personal_unread)
-                }
-            }
-            message::Type::Bulletin => {
-                // Check for per-callsign overrides (LTFROM/LTTO/LTAT)
-                // Override priority: FROM > TO > AT
-                let overridden = bulletin_lifetime_override(config, &hdr.from, &hdr.to, &hdr.at);
-                if hdr.forwarded_at.is_some() || hdr.read {
-                    // BF -- forwarded or read; always uses created timestamp
-                    let lifetime = overridden.unwrap_or(config.bulletin_forwarded);
-                    (hdr.created, lifetime)
-                } else {
-                    // BNF -- not forwarded
-                    let lifetime = overridden.unwrap_or(config.bulletin_not_forwarded);
-                    (hdr.created, lifetime)
-                }
-            }
-            message::Type::Traffic => {
-                if hdr.forwarded_at.is_some() {
-                    // NTSF -- forwarded; age from forwarded_at
-                    (hdr.forwarded_at.unwrap_or(hdr.created), config.traffic_forwarded)
-                } else if hdr.read {
-                    // NTSD -- delivered/read; age from read_at
-                    (hdr.read_at.unwrap_or(hdr.created), config.traffic_delivered)
-                } else {
-                    // NTSU -- unforwarded (default); age from created
-                    (hdr.created, config.traffic_unforwarded)
-                }
-            }
-        };
-
-        if reference_time + lifetime < now {
-            expired.push(hdr.id);
-        }
-    }
-    expired
+    headers.iter().filter(|header| config.is_over(header, now)).map(|header| header.id).collect()
 }
 
 #[cfg(test)]
