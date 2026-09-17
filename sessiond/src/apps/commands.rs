@@ -177,14 +177,6 @@ pub fn query_users(
     }
 }
 
-pub fn cmd_telstatus(sessions: &SessionsView) -> usize {
-    sessions
-        .snapshot()
-        .iter()
-        .filter(|e| e.record.origin == Origin::Terminal && e.record.remote.is_none())
-        .count()
-}
-
 /// DUMP command -- returns a diagnostic dump of node state.
 #[allow(clippy::too_many_arguments)]
 pub fn cmd_dump(

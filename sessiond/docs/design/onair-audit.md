@@ -24,7 +24,7 @@ LinBPQ's minimum lengths are the number in its table; ours are the
 | `I[NFO]`, `U[SERS]`, `N[ODES]`, `P[ORTS]`, `R[OUTES]` | same, 1 | none | — |
 | `VER[SION]` | `V[ERSION]` | shorter there | **applied**: `V[ERSION]` |
 | `ST[ATS]` | `S[TATS]` | shorter there | **applied**: `S[TATS]` |
-| `TELS[TATUS]` | `TEL[STATUS]` (3) | | **applied**: `TEL[STATUS]` |
+| `TELS[TATUS]` | `TEL[STATUS]` (3) | | **deleted** (usrv-7mo.6): it counted no telnet session once usrv served telnet, and SSH had nothing like it |
 | `MH[EARD]` | `M[HEARD]` (1) | | **applied**: `M[HEARD]` |
 | `MHU MHL MHV MHUV MHLV` | same, 3 | none | — |
 | `LINKS` | `L[INKS]` (1) | | **applied**: `L[INKS]`; `LIS[TEN]` and `LINKED` keep their spellings |

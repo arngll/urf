@@ -58,7 +58,6 @@ pub enum NodeCommands {
     Info,
     Stats,
     Dump,
-    TelStatus,
     Linked,
 }
 
@@ -90,7 +89,6 @@ const SIGNATURES: &[Signature] = &[
     Signature { operation: "info", params: &[], quals: &[] },
     Signature { operation: "stats", params: &[], quals: &[] },
     Signature { operation: "dump", params: &[], quals: &[] },
-    Signature { operation: "telstatus", params: &[], quals: &[] },
     Signature { operation: "linked", params: &[], quals: &[] },
 ];
 
@@ -197,9 +195,6 @@ impl NodeCommands {
                 &handles.sessions,
                 &handles.mheard,
             )),
-            Self::TelStatus => {
-                text(format!("Telnet sessions: {}\n", commands::cmd_telstatus(&handles.sessions)))
-            }
             Self::Linked => shown(commands::cmd_linked(&handles.sessions)),
         }
     }
@@ -227,7 +222,6 @@ impl Bound for NodeCommands {
             "info" => Self::Info,
             "stats" => Self::Stats,
             "dump" => Self::Dump,
-            "telstatus" => Self::TelStatus,
             "linked" => Self::Linked,
             other => return Err(Diagnostic::Unknown(other.to_owned())),
         })
@@ -301,20 +295,8 @@ mod tests {
         assert_eq!(
             names,
             [
-                "BYE",
-                "QUIT",
-                "LISTEN",
-                "PACLEN",
-                "IDLETIME",
-                "CONNECT",
-                "VERSION",
-                "CAL",
-                "USERS",
-                "INFO",
-                "STATS",
-                "DUMP",
-                "TELSTATUS",
-                "LINKED"
+                "BYE", "QUIT", "LISTEN", "PACLEN", "IDLETIME", "CONNECT", "VERSION", "CAL",
+                "USERS", "INFO", "STATS", "DUMP", "LINKED"
             ]
         );
         assert_eq!(defs.command("q").unwrap().bind, "bye");
@@ -370,7 +352,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-7mo.6"]
     async fn telstatus_is_not_a_node_command() {
         let mut stack = session_stack();
         let mut state = test_state();
@@ -394,10 +375,6 @@ mod tests {
             panic!("cal")
         };
         assert!(cal.ends_with(" UTC\n"), "{cal}");
-        assert_eq!(
-            say(&mut stack, &mut state, "tels").await,
-            vec![Response::Output("Telnet sessions: 0\n".into()), Response::Prompt]
-        );
         for line in ["users", "info", "stats", "dump", "linked"] {
             let responses = say(&mut stack, &mut state, line).await;
             assert!(
