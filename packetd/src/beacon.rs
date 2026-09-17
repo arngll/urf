@@ -16,7 +16,6 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use bytes::Bytes;
 use protocol::arngll::beacon::{Beacon, Caps, Nonce, Param};
 use protocol::arngll::{FrameInfo, FrameType, NetworkId};
 use protocol::hamaddr::HamAddr;
@@ -87,8 +86,9 @@ impl Beacons {
             .map(|at| at.saturating_duration_since(now))
     }
 
-    /// The beacon frame due at `now`, if one is, from `src`.
-    pub(crate) fn due(&self, now: Instant, src: HamAddr) -> Option<Bytes> {
+    /// The beacon due at `now`, if one is, from `src`: its frame and
+    /// what it says.
+    pub(crate) fn due(&self, now: Instant, src: HamAddr) -> Option<(FrameInfo, Vec<u8>)> {
         let mut when = self.lock();
         let mut nonce = None;
         let mut due = false;
@@ -110,8 +110,9 @@ impl Beacons {
         Some(self.frame(src, nonce))
     }
 
-    /// The beacon frame from `src`, echoing `nonce`.
-    fn frame(&self, src: HamAddr, nonce: Option<Nonce>) -> Bytes {
+    /// The beacon from `src`, echoing `nonce`: its frame and what it
+    /// says.
+    fn frame(&self, src: HamAddr, nonce: Option<Nonce>) -> (FrameInfo, Vec<u8>) {
         let mut params = vec![Param::Caps(Caps {
             relay: true,
             coordinator: false,
@@ -127,7 +128,7 @@ impl Beacons {
         let frame = FrameInfo::data(HamAddr::BROADCAST, src, None)
             .as_type(FrameType::Beacon)
             .with_network_id(self.says.netid);
-        Bytes::from(frame.to_vec(&beacon.encode()))
+        (frame, beacon.encode())
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, When> {
@@ -162,9 +163,8 @@ mod tests {
         }
     }
 
-    fn beacon_of(bytes: &Bytes) -> (FrameInfo, Beacon) {
-        let (frame, payload) = FrameInfo::parse(bytes).unwrap();
-        (frame, Beacon::parse(payload).unwrap())
+    fn beacon_of((frame, says): &(FrameInfo, Vec<u8>)) -> (FrameInfo, Beacon) {
+        (frame.clone(), Beacon::parse(says).unwrap())
     }
 
     #[test]

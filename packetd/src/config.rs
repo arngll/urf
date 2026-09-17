@@ -391,6 +391,8 @@ pub(crate) struct PortArngll {
     pub(crate) network_name: Option<String>,
     /// The network id in the beacons.
     pub(crate) netid: Option<u16>,
+    /// How the port's frames are secured, when they are (ukza-3fe).
+    pub(crate) security: Option<ArngllSecurity>,
 }
 
 impl Default for PortArngll {
@@ -402,7 +404,61 @@ impl Default for PortArngll {
             protocol: 1,
             network_name: None,
             netid: None,
+            security: None,
         }
+    }
+}
+
+/// A port's ARNGLL security: the `security` block in its `arngll` block
+/// (ukza-3fe, docs/design/arngll-security.md).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ArngllSecurity {
+    /// How long the MIC on a frame sent is.  Default 8 octets.
+    pub(crate) mic: protocol::arngll::MicLen,
+    /// Where the port's frame counter is reserved ahead.
+    pub(crate) counter_file: std::path::PathBuf,
+    /// The key shared with each peer, by the peer's address.
+    pub(crate) pair_keys: std::collections::HashMap<HamAddr, protocol::arngll::security::Key>,
+    /// Keys named by index.
+    pub(crate) index_keys: BTreeMap<u8, protocol::arngll::security::Key>,
+    /// The index key a frame to a station with no pair key is sealed
+    /// with, and its index; such a frame is not sent when unset.
+    pub(crate) send_key: Option<(u8, protocol::arngll::security::Key)>,
+}
+
+#[cfg(test)]
+impl ArngllSecurity {
+    /// Security with its counter in `counter_file`, an 8-octet MIC and
+    /// no keys (for tests).
+    pub(crate) fn keyless(counter_file: std::path::PathBuf) -> Self {
+        Self {
+            mic: protocol::arngll::MicLen::Octets8,
+            counter_file,
+            pair_keys: std::collections::HashMap::new(),
+            index_keys: BTreeMap::new(),
+            send_key: None,
+        }
+    }
+
+    /// The same, sharing `key` with `peer` (for tests).
+    pub(crate) fn sharing(mut self, peer: &str, key: protocol::arngll::security::Key) -> Self {
+        self.pair_keys
+            .insert(HamAddr::try_from_callsign(peer).unwrap(), key);
+        self
+    }
+
+    /// The same, holding `key` as index `index` (for tests).
+    pub(crate) fn indexing(mut self, index: u8, key: protocol::arngll::security::Key) -> Self {
+        self.index_keys.insert(index, key);
+        self
+    }
+
+    /// The same, holding `key` as index `index` and sealing with it
+    /// what has no pair key (for tests).
+    pub(crate) fn sending_by(self, index: u8, key: protocol::arngll::security::Key) -> Self {
+        let mut security = self.indexing(index, key.clone());
+        security.send_key = Some((index, key));
+        security
     }
 }
 
@@ -1280,6 +1336,114 @@ fn radio(children: &kdl::KdlDocument, port_label: &str) -> Result<Medium, Config
     })
 }
 
+fn parse_arngll_security(node: &kdl::KdlNode, parent: &str) -> Result<ArngllSecurity, ConfigError> {
+    use protocol::arngll::MicLen;
+    use protocol::arngll::security::Key;
+    let label = format!("{parent} security");
+    let empty = kdl::KdlDocument::new();
+    let children = node.children().unwrap_or(&empty);
+    let mic = match opt_int(children, "mic") {
+        None | Some(8) => MicLen::Octets8,
+        Some(4) => MicLen::Octets4,
+        Some(12) => MicLen::Octets12,
+        Some(16) => MicLen::Octets16,
+        Some(other) => {
+            return Err(ConfigError::OutOfRange {
+                node: label,
+                field: "mic",
+                value: other,
+                range: "4, 8, 12 or 16 octets",
+            });
+        }
+    };
+    let counter_file = opt_str_arg(children, "counter-file")
+        .ok_or_else(|| ConfigError::MissingField {
+            node: label.clone(),
+            field: "counter-file",
+        })?
+        .into();
+    let key = |node: &kdl::KdlNode| -> Result<Key, ConfigError> {
+        let text = node.get(0).and_then(|v| v.as_string()).unwrap_or_default();
+        let invalid = || ConfigError::InvalidValue {
+            node: label.clone(),
+            field: "key",
+            value: text.to_owned(),
+            reason: "an AES-128 key is 32 hexadecimal digits".into(),
+        };
+        let mut octets = [0u8; 16];
+        if text.len() != 32 || !text.is_ascii() {
+            return Err(invalid());
+        }
+        for (octet, pair) in octets.iter_mut().zip(text.as_bytes().chunks(2)) {
+            let pair = std::str::from_utf8(pair).map_err(|_| invalid())?;
+            *octet = u8::from_str_radix(pair, 16).map_err(|_| invalid())?;
+        }
+        Ok(Key::new(octets))
+    };
+    let mut pair_keys = std::collections::HashMap::new();
+    let mut index_keys = BTreeMap::new();
+    for node in children
+        .nodes()
+        .iter()
+        .filter(|n| n.name().value() == "key")
+    {
+        match (node.get("peer"), node.get("index")) {
+            (Some(peer), None) => {
+                let peer = peer.as_string().unwrap_or_default();
+                let addr =
+                    HamAddr::try_from_callsign(peer).map_err(|e| ConfigError::InvalidValue {
+                        node: label.clone(),
+                        field: "key peer",
+                        value: peer.to_owned(),
+                        reason: e.to_string(),
+                    })?;
+                pair_keys.insert(addr, key(node)?);
+            }
+            (None, Some(index)) => {
+                let index = index
+                    .as_integer()
+                    .and_then(|i| u8::try_from(i).ok())
+                    .ok_or_else(|| ConfigError::InvalidValue {
+                        node: label.clone(),
+                        field: "key index",
+                        value: index.to_string(),
+                        reason: "an index is 0-255".into(),
+                    })?;
+                index_keys.insert(index, key(node)?);
+            }
+            _ => {
+                return Err(ConfigError::InvalidValue {
+                    node: label.clone(),
+                    field: "key",
+                    value: node.to_string(),
+                    reason: "a key names a peer= or an index=, and not both".into(),
+                });
+            }
+        }
+    }
+    let send_key = match opt_int(children, "send-index") {
+        None => None,
+        Some(v) => {
+            let named = u8::try_from(v)
+                .ok()
+                .and_then(|i| index_keys.get(&i).map(|key| (i, key.clone())));
+            Some(named.ok_or(ConfigError::OutOfRange {
+                node: label.clone(),
+                field: "send-index",
+                value: v,
+                range: "an index a key names",
+            })?)
+        }
+    };
+    Ok(ArngllSecurity {
+        mic,
+        counter_file,
+        pair_keys,
+        index_keys,
+        send_key,
+    })
+}
+
 fn parse_port_arngll(doc: &kdl::KdlDocument, parent: &str) -> Result<PortArngll, ConfigError> {
     let Some(node) = doc.get("arngll") else {
         return Ok(PortArngll::default());
@@ -1330,6 +1494,9 @@ fn parse_port_arngll(doc: &kdl::KdlDocument, parent: &str) -> Result<PortArngll,
         }
         if let Some(v) = opt_int(children, "netid") {
             policy.netid = Some(to_u16(v, &label, "netid")?);
+        }
+        if let Some(security) = children.get("security") {
+            policy.security = Some(parse_arngll_security(security, &label)?);
         }
     }
     Ok(policy)
@@ -2515,6 +2682,7 @@ port \"vhf-il2p\" {{
                 protocol: 90,
                 network_name: Some("9AM-TALK".into()),
                 netid: Some(0x1337),
+                security: None,
             }
         );
         assert_eq!(uhf.arngll, PortArngll::default());
@@ -2610,6 +2778,7 @@ port \"vhf-il2p\" {{
                 protocol: 90,
                 network_name: Some("9AM-TALK".into()),
                 netid: Some(0x1337),
+                security: None,
             }
         );
         assert_eq!(uhf.arngll, PortArngll::default());
@@ -3475,6 +3644,70 @@ port "axip" {{
         assert!(err.to_string().contains("rate"), "{err}");
         let neither = Config::parse(&port_with("")).unwrap_err();
         assert!(neither.to_string().contains("modulation"), "{neither}");
+    }
+
+    #[test]
+    fn a_ports_arngll_security_names_its_keys_counter_and_mic() {
+        let input = port_with(
+            r#"modulation "AFSK1200"
+    framing "HDLC"
+    arngll {
+        security {
+            mic 12
+            counter-file "/var/lib/ukza/axip.counter"
+            key peer="N7LEM" "000102030405060708090a0b0c0d0e0f"
+            key index=1 "ffeeddccbbaa99887766554433221100"
+            send-index 1
+        }
+    }"#,
+        );
+        let cfg = Config::parse(&input).unwrap();
+        let key = |octets: [u8; 16]| protocol::arngll::security::Key::new(octets);
+        assert_eq!(
+            cfg.ports["axip"].arngll.security,
+            Some(ArngllSecurity {
+                mic: protocol::arngll::MicLen::Octets12,
+                counter_file: "/var/lib/ukza/axip.counter".into(),
+                pair_keys: [(
+                    HamAddr::try_from_callsign("N7LEM").unwrap(),
+                    key([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]),
+                )]
+                .into(),
+                index_keys: [(
+                    1,
+                    key([
+                        0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa, 0x99, 0x88, 0x77, 0x66, 0x55, 0x44,
+                        0x33, 0x22, 0x11, 0x00,
+                    ]),
+                )]
+                .into(),
+                send_key: Some((
+                    1,
+                    key([
+                        0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa, 0x99, 0x88, 0x77, 0x66, 0x55, 0x44,
+                        0x33, 0x22, 0x11, 0x00,
+                    ]),
+                )),
+            })
+        );
+    }
+
+    #[test]
+    fn arngll_security_without_a_counter_file_or_with_a_bad_key_is_refused() {
+        let with = |body: &str| {
+            Config::parse(&port_with(&format!(
+                "modulation \"AFSK1200\"\n    framing \"HDLC\"\n    arngll {{ security {{ {body} }} }}"
+            )))
+        };
+        let missing = with(r#"key index=1 "000102030405060708090a0b0c0d0e0f""#).unwrap_err();
+        assert!(missing.to_string().contains("counter-file"), "{missing}");
+        let short = with(r#"counter-file "c"; key index=1 "0001""#).unwrap_err();
+        assert!(
+            short.to_string().contains("32 hexadecimal digits"),
+            "{short}"
+        );
+        let unnamed = with(r#"counter-file "c"; send-index 3"#).unwrap_err();
+        assert!(unnamed.to_string().contains("send-index"), "{unnamed}");
     }
 
     // --- Telemetry config ---

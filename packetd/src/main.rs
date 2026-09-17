@@ -23,6 +23,7 @@ mod monitor;
 mod port;
 mod rose;
 mod router;
+mod security;
 mod session;
 mod sessions;
 mod subscribers;
@@ -156,13 +157,16 @@ fn main() -> anyhow::Result<()> {
     for (name, port_cfg) in config.ports.iter() {
         let port_id = port_cfg.number;
         let (tx, rx) = crossbeam_channel::bounded(128);
-        let mac = Arc::new(port::Mac::from_config(
-            port_cfg,
-            node_id,
-            config.node.hamaddr,
-            config.peers.clone(),
-            tx,
-        ));
+        let mac = Arc::new(
+            port::Mac::from_config(
+                port_cfg,
+                node_id,
+                config.node.hamaddr,
+                config.peers.clone(),
+                tx,
+            )
+            .map_err(|e| anyhow::anyhow!("port {name}: {e}"))?,
+        );
         port_state.insert(name.clone(), (port_id, mac, rx));
     }
 

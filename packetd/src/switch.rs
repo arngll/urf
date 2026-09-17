@@ -3158,12 +3158,11 @@ mod tests {
         handle.route_frame(VHF, &raw);
         let now = Instant::now();
         assert_eq!(mac.beacons().until_due(now), Some(Duration::ZERO));
-        let beacon = mac.beacons().due(now, us).expect("the answer");
-        let (frame, payload) = protocol::arngll::FrameInfo::parse(&beacon).unwrap();
+        let (frame, payload) = mac.beacons().due(now, us).expect("the answer");
         assert_eq!(frame.frame_type(), protocol::arngll::FrameType::Beacon);
         assert_eq!(frame.src(), us);
         assert_eq!(
-            protocol::arngll::beacon::Beacon::parse(payload)
+            protocol::arngll::beacon::Beacon::parse(&payload)
                 .unwrap()
                 .nonce,
             Some(nonce)

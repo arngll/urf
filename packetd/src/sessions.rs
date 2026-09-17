@@ -1837,6 +1837,23 @@ mod tests {
         engine_with_mac(move |tx| Arc::new(bare_mac_of("NJ7P", tx).with_arngll(policy))).await
     }
 
+    /// An engine whose one port, NJ7P, is secured as `security` says
+    /// and acknowledges ARNGLL as `policy` says.
+    async fn secured_engine(
+        security: crate::config::ArngllSecurity,
+        policy: crate::config::PortArngll,
+    ) -> Engine {
+        let security = crate::security::Port::start(security).unwrap();
+        engine_with_mac(move |tx| {
+            Arc::new(
+                bare_mac_of("NJ7P", tx)
+                    .with_arngll(policy)
+                    .with_security(security),
+            )
+        })
+        .await
+    }
+
     async fn engine_with_mac(
         mac: impl FnOnce(crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac>,
     ) -> Engine {
@@ -4248,6 +4265,187 @@ mod tests {
         let (_, _, two) = arngll_on_wire(&engine.wire);
         assert_eq!(one, two);
         assert!(engine.wire.try_recv().is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "ukza-3fe.4"]
+    async fn a_secured_port_hears_and_acknowledges_what_opens_once_and_nothing_unsecured() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = protocol::arngll::security::Key::new(*b"n7lem-nj7p key!!");
+        let engine = secured_engine(
+            crate::config::ArngllSecurity::keyless(dir.path().join("nj7p"))
+                .sharing("N7LEM", key.clone()),
+            crate::config::PortArngll::default(),
+        )
+        .await;
+        let n7lem = crate::security::Port::start(
+            crate::config::ArngllSecurity::keyless(dir.path().join("n7lem")).sharing("NJ7P", key),
+        )
+        .unwrap();
+        let mut client = client(&engine).await;
+        let mut heard = hearing(&mut client, vec![usession::Datagram::Arngll as i32]).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let us = HamAddr::try_from_callsign("NJ7P").unwrap();
+        let them = HamAddr::try_from_callsign("N7LEM").unwrap();
+        let to_us = protocol::arngll::FrameInfo::data(us, them, None).with_ack_requested(true);
+
+        let first = n7lem.seal(&to_us, b"first").unwrap();
+        engine.switch.route_frame(VHF, &first);
+        assert_eq!(next_message(&mut heard).await.payload, b"first".to_vec());
+        let (ack, _, _) = arngll_on_wire(&engine.wire);
+        assert_eq!(
+            (ack.frame_type(), ack.ack_crc()),
+            (
+                protocol::arngll::FrameType::Ack,
+                protocol::arngll::relay::acknowledgment(&first)
+            )
+        );
+
+        // The same again, one unsecured, and one altered: none is heard
+        // or acknowledged.
+        engine.switch.route_frame(VHF, &first);
+        engine.switch.route_frame(VHF, &to_us.to_vec(b"plain"));
+        let mut altered = n7lem.seal(&to_us, b"altered").unwrap();
+        let at = altered.len() - 1;
+        altered[at] ^= 0x01;
+        engine.switch.route_frame(VHF, &altered);
+
+        let last = n7lem.seal(&to_us, b"last").unwrap();
+        engine.switch.route_frame(VHF, &last);
+        assert_eq!(next_message(&mut heard).await.payload, b"last".to_vec());
+        let (ack, _, _) = arngll_on_wire(&engine.wire);
+        assert_eq!(
+            ack.ack_crc(),
+            protocol::arngll::relay::acknowledgment(&last)
+        );
+        assert!(engine.wire.try_recv().is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "ukza-3fe.4"]
+    async fn a_secured_port_seals_each_try_anew_and_sends_nothing_it_has_no_key_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = protocol::arngll::security::Key::new(*b"n7lem-nj7p key!!");
+        let engine = secured_engine(
+            crate::config::ArngllSecurity::keyless(dir.path().join("nj7p"))
+                .sharing("N7LEM", key.clone()),
+            crate::config::PortArngll {
+                ack_timeout: Duration::from_millis(300),
+                retries: 1,
+                ..crate::config::PortArngll::default()
+            },
+        )
+        .await;
+        let n7lem = crate::security::Port::start(
+            crate::config::ArngllSecurity::keyless(dir.path().join("n7lem")).sharing("NJ7P", key),
+        )
+        .unwrap();
+        let mut client = client(&engine).await;
+
+        let sending = tokio::spawn({
+            let mut client = client.clone();
+            async move { client.send_msg(arngll_send("N7LEM", b"hello")).await }
+        });
+        let (first, first_payload, first_raw) = arngll_on_wire(&engine.wire);
+        let (again, again_payload, again_raw) = arngll_on_wire(&engine.wire);
+        let sealed =
+            |info: &protocol::arngll::FrameInfo| info.security().map(|s| (s.key(), s.counter()));
+        assert_eq!(
+            (sealed(&first), sealed(&again)),
+            (
+                Some((protocol::arngll::KeyId::Pair, 0)),
+                Some((protocol::arngll::KeyId::Pair, 1))
+            )
+        );
+        assert_eq!(
+            n7lem.hear(&first, &first_payload, &first_raw),
+            Ok(std::borrow::Cow::Borrowed(&b"hello"[..]))
+        );
+        assert_eq!(
+            n7lem.hear(&again, &again_payload, &again_raw),
+            Ok(std::borrow::Cow::Borrowed(&b"hello"[..]))
+        );
+        let ack = protocol::arngll::relay::generate_ack(&again, &again_raw).unwrap();
+        engine.switch.route_frame(VHF, &ack.to_vec(&[]));
+        let reply = sending.await.unwrap().expect("acknowledged").into_inner();
+        assert_eq!(
+            reply,
+            SendMsgReply {
+                acknowledged: true,
+                tries: 2
+            }
+        );
+        assert!(engine.wire.try_recv().is_err());
+
+        let refused = client
+            .send_msg(arngll_send("W1AW", b"hello"))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), tonic::Code::FailedPrecondition);
+        assert_eq!(
+            refused.message(),
+            "no key is shared with W1AW, and none is named to send with"
+        );
+        assert!(engine.wire.try_recv().is_err(), "nothing sent");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "ukza-3fe.4"]
+    async fn a_secured_frame_through_this_port_is_opened_and_sealed_again_for_the_next_station() {
+        let dir = tempfile::tempdir().unwrap();
+        let first_hop = protocol::arngll::security::Key::new(*b"n7lem-nj7p key!!");
+        let second_hop = protocol::arngll::security::Key::new(*b"nj7p-w1aw key!!!");
+        let engine = secured_engine(
+            crate::config::ArngllSecurity::keyless(dir.path().join("nj7p"))
+                .sharing("N7LEM", first_hop.clone())
+                .sharing("W1AW", second_hop.clone()),
+            crate::config::PortArngll::default(),
+        )
+        .await;
+        let n7lem = crate::security::Port::start(
+            crate::config::ArngllSecurity::keyless(dir.path().join("n7lem"))
+                .sharing("NJ7P", first_hop),
+        )
+        .unwrap();
+        let w1aw = crate::security::Port::start(
+            crate::config::ArngllSecurity::keyless(dir.path().join("w1aw"))
+                .sharing("NJ7P", second_hop),
+        )
+        .unwrap();
+        let us = HamAddr::try_from_callsign("NJ7P").unwrap();
+        let them = HamAddr::try_from_callsign("N7LEM").unwrap();
+        let far = HamAddr::try_from_callsign("W1AW").unwrap();
+
+        let through = n7lem
+            .seal(
+                &protocol::arngll::FrameInfo::data(
+                    far,
+                    them,
+                    Some((us, protocol::arngll::Direction::Inbound)),
+                ),
+                b"through",
+            )
+            .unwrap();
+        engine.switch.route_frame(VHF, &through);
+        let (onward, payload, raw) = arngll_on_wire(&engine.wire);
+        assert_eq!(
+            (
+                onward.relay(),
+                onward.security().map(|s| (s.key(), s.counter()))
+            ),
+            (
+                Some((us, protocol::arngll::Direction::Outbound)),
+                Some((protocol::arngll::KeyId::Pair, 0))
+            )
+        );
+        assert_eq!(
+            w1aw.hear(&onward, &payload, &raw),
+            Ok(std::borrow::Cow::Borrowed(&b"through"[..]))
+        );
+        assert!(
+            engine.wire.try_recv().is_err(),
+            "no acknowledgment was asked for"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

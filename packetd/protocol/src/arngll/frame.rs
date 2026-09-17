@@ -213,6 +213,16 @@ impl Security {
         }
     }
 
+    /// The key it is sealed with.
+    pub fn key(&self) -> KeyId {
+        self.key
+    }
+
+    /// The sender's frame counter.
+    pub fn counter(&self) -> u32 {
+        self.counter
+    }
+
     /// The security control field: `E`, `MICLN`, `KIM`.
     pub(crate) fn scf(&self) -> u8 {
         let kim = match self.key {
@@ -223,7 +233,6 @@ impl Security {
     }
 }
 
-// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // Error
 // ---------------------------------------------------------------------------
