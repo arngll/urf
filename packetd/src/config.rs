@@ -1170,6 +1170,14 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
     };
 
     let medium = match opt_int(children, "rate") {
+        Some(_) if children.get("modulation").is_some() || children.get("framing").is_some() => {
+            return Err(ConfigError::InvalidValue {
+                node: port_label.clone(),
+                field: "rate",
+                value: "with modulation or framing".into(),
+                reason: "a port on a wire has a rate, and a radio a modulation and framing".into(),
+            });
+        }
         Some(rate) => Medium::Wire {
             rate: u32::try_from(rate)
                 .ok()
@@ -3461,7 +3469,6 @@ port "axip" {{
     }
 
     #[test]
-    #[ignore = "ukza-mho.4"]
     fn a_port_is_a_radio_or_a_wire_and_says_which() {
         let both = port_with("rate 64000\n    modulation \"AFSK1200\"\n    framing \"HDLC\"");
         let err = Config::parse(&both).unwrap_err();

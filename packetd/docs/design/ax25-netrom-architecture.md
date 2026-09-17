@@ -1638,8 +1638,7 @@ port "axip" {
     number 3
     modem "udp"
     channel "vk2rza"
-    modulation "AFSK1200"
-    framing "HDLC"
+    rate 64000              // bits per second: a wire has no modulation
     frame-lifetime 2000     // ms a copy may live on the Internet path
 }
 
@@ -1666,6 +1665,13 @@ delivered and acknowledged, and its beacons are from it.
 
 Callsigns, hamaddrs, port numbers and modulation/framing are
 validated as the config is parsed.
+
+A port's frames go over a medium (`config::Medium`): a radio, which
+names its modulations and framings, or a wire such as an AXIP path,
+which gives `rate` in bits per second instead.  T1's floor is reckoned
+from the radio's modulation or the wire's rate, and a wire asks its
+modem for no modulation or framing, since it has neither.  A port that
+gives both a rate and a modulation is refused (ukza-mho.4).
 
 **Modems and ports (ukza-65v).**  A modem is a gRPC service that
 speaks `modem.proto` at an address: a timberwolf driving one or more
