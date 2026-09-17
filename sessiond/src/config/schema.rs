@@ -146,6 +146,11 @@ static TCP_BLOCK: Section =
 static LISTENER_ADDRESS: [Kind; 1] =
     [Kind { name: "tcp", values: 2, properties: &[], block: Some(&TCP_BLOCK) }];
 
+static GATEWAY_CALL: [Kind; 2] = [
+    Kind { name: "ax25", values: 1, properties: &["port", "via"], block: None },
+    kind("netrom", 1),
+];
+
 static RADIO_ADDRESS: [Kind; 3] = [
     kind("ax25", 1),
     Kind { name: "netrom", values: 1, properties: &["quality"], block: None },
@@ -489,6 +494,14 @@ static CHAT: Section = Section {
     ],
 };
 
+static GATEWAY: Section = Section {
+    name: "gateway",
+    keys: &[
+        key("call", Type::Addresses(&GATEWAY_CALL)),
+        key("address", Type::Addresses(&RADIO_ADDRESS)),
+    ],
+};
+
 static SPAWN: Section = Section {
     name: "spawn",
     keys: &[
@@ -499,13 +512,14 @@ static SPAWN: Section = Section {
 
 /// The services a station may offer, so that one written at the top
 /// level can be reported as belonging under `services`.
-const SERVICE_KEYS: [Key; 12] = [
+const SERVICE_KEYS: [Key; 13] = [
     key("aprs", Type::Block(&APRS)),
     key("upnp", Type::Block(&UPNP)),
     key("mqtt", Type::Block(&MQTT)),
     key("mail", Type::Block(&SERVICES_MAIL)),
     key("node", Type::Block(&NODE)),
     with("spawn", Type::Blocks(&SPAWN), values(1)),
+    with("gateway", Type::Blocks(&GATEWAY), values(1)),
     key("relay", Type::Block(&RELAY)),
     key("telnet", Type::Block(&LISTENER)),
     key("ssh", Type::Block(&SSH)),
@@ -529,6 +543,7 @@ static SERVICES: Section = Section {
         key("mail", Type::Block(&SERVICES_MAIL)),
         key("relay", Type::Block(&RELAY)),
         with("spawn", Type::Blocks(&SPAWN), values(1)),
+        with("gateway", Type::Blocks(&GATEWAY), values(1)),
     ],
 };
 

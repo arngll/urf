@@ -227,6 +227,7 @@ read the same way when `services` does not also have it.
 | `services.mail` | block | The BBS: its settings, where it answers, and its listeners. |
 | `services.relay` | block | The FBB relay port. |
 | `services.spawn` | blocks | `spawn "NAME" { … }`, an external command offered as a service. |
+| `services.gateway` | blocks | `gateway "NAME" { … }`, a callsign that places a call for whoever reaches it, as LinBPQ's CMDALIAS. |
 
 ### `services.node`
 
@@ -460,6 +461,18 @@ hangs up.
 | --- | --- | --- | --- |
 | `services.spawn.command` | program and arguments | required | `command "/usr/local/bin/wx" "--raw"`. |
 | `services.spawn.address` | an address kind, repeats | none | Where the command answers; the address kinds. |
+
+### `services.gateway`
+
+A caller who reaches a gateway's address is joined to the call it
+names, placed as the node's `CONNECT` places one: from the caller's
+callsign, its SSID flipped when the caller came over the air.  When
+the call ends the caller is at the node.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `services.gateway.call` | `ax25 "call" port=N [via="digi,…"]` or `netrom "node"` | required | The call placed: an AX.25 link on a port, through the digipeaters named, or a NET/ROM circuit. |
+| `services.gateway.address` | an address kind, repeats | none | Where the gateway answers; the address kinds. |
 
 ## `isp` (noded)
 

@@ -34,6 +34,31 @@ use crate::core::sessions::{Origin, SessionRecord, Sessions};
 use crate::types::keys::SessionKey;
 use crate::types::station;
 
+pub(crate) fn calling_as(
+    arrived: Option<Origin>,
+    user: &station::Id,
+    station: &station::Id,
+    ax25_callsign: Option<&station::Id>,
+) -> station::Id {
+    use crate::core::transport::Protocol;
+    let over_the_air = match arrived {
+        Some(Origin::Engine(
+            Protocol::Ax25 | Protocol::Netrom | Protocol::Inp3 | Protocol::Rose,
+        )) => true,
+        Some(
+            Origin::Engine(Protocol::Telnet | Protocol::Ssh | Protocol::Sftp) | Origin::Terminal,
+        )
+        | None => false,
+    };
+    if over_the_air {
+        user.with_ssid(user.ssid().flipped())
+    } else if user == station {
+        ax25_callsign.cloned().unwrap_or_else(|| station.clone())
+    } else {
+        user.clone()
+    }
+}
+
 // ── Io trait ──────────────────────────────────────────────────────
 
 /// Abstract IO interface for interactive sessions.

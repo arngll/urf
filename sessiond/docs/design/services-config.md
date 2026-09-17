@@ -362,6 +362,16 @@ This eliminates `ApplConfig`, `check_appl_alias`, and
 `AliasResolution` entirely.  Spawn routing is data-driven from
 config; built-in routing uses station identity.
 
+A `gateway "NAME" { call …; address … }` service answers where its
+addresses say and places the call it names for whoever reaches it,
+as LinBPQ's CMDALIAS applications do (`L2Code.c`), without typing a
+command into the caller's session: the router starts the session in
+`Next::Call` with the endpoint, an AX.25 link from the caller's
+callsign as the node's `CONNECT` places one, or a NET/ROM circuit for
+the caller.  The call is parsed with the configuration, so a gateway
+that names no call, or a call that does not parse, stops the station
+from starting.
+
 The node command interface also checks service names: typing "TIP"
 at the node prompt matches the spawn service named "TIP" and
 transitions to `Next::Spawn`.

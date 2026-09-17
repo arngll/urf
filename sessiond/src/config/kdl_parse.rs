@@ -738,6 +738,56 @@ fn parse_spawn_service(
         })
 }
 
+fn parse_gateway_service(
+    name: &str,
+    doc: &KdlDocument,
+) -> Result<config::services::GatewayServiceConfig, ConfigError> {
+    use config::services::GatewayCall;
+    let node = kdl_node(doc, "call")
+        .ok_or_else(|| ConfigError::Missing(format!("services > gateway \"{name}\" > call")))?;
+    let positional: Vec<&str> = node
+        .entries()
+        .iter()
+        .filter(|e| e.name().is_none())
+        .filter_map(|e| e.value().as_string())
+        .collect();
+    let property = |key: &str| {
+        node.entries()
+            .iter()
+            .find(|e| e.name().is_some_and(|n| n.value() == key))
+            .map(|e| e.value())
+    };
+    let callsign = |text: &str| {
+        station::Id::parse(&text.to_ascii_uppercase())
+            .map_err(|e| invalid("gateway call", text, e.to_string()))
+    };
+    let call = match positional.as_slice() {
+        ["ax25", dst] => {
+            let port = property("port")
+                .and_then(KdlValue::as_integer)
+                .and_then(|n| u16::try_from(n).ok())
+                .and_then(crate::types::port::Num::new)
+                .ok_or_else(|| invalid("gateway call ax25", *dst, "needs port=N (1-65535)"))?;
+            let via = match property("via").and_then(KdlValue::as_string) {
+                Some(list) => {
+                    list.split(',').map(|digi| callsign(digi.trim())).collect::<Result<_, _>>()?
+                }
+                None => Vec::new(),
+            };
+            GatewayCall::Ax25 { port, dst: callsign(dst)?, via }
+        }
+        ["netrom", dst] => GatewayCall::Netrom { dst: callsign(dst)? },
+        _ => {
+            return Err(ConfigError::Missing(format!("services > gateway \"{name}\" > call")));
+        }
+    };
+    Ok(config::services::GatewayServiceConfig {
+        name: name.to_owned(),
+        call,
+        address: parse_address_block(doc)?,
+    })
+}
+
 /// Parse `command "program" "arg1" "arg2"` — first positional arg is the
 /// program, the rest are arguments.
 fn parse_command_node(
@@ -1151,6 +1201,19 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
                 })
                 .unwrap_or_default();
             svc.spawn.push(parse_spawn_service(&name, children)?);
+            has_services = true;
+        }
+    }
+    for node in repeated("gateway") {
+        if let Some(children) = node.children() {
+            let name = node
+                .entries()
+                .iter()
+                .find(|e| e.name().is_none())
+                .and_then(|e| e.value().as_string())
+                .unwrap_or_default()
+                .to_owned();
+            svc.gateway.push(parse_gateway_service(&name, children)?);
             has_services = true;
         }
     }
@@ -2471,7 +2534,6 @@ services {
     }
 
     #[test]
-    #[ignore = "usrv-53i"]
     fn a_gateway_service_names_the_call_it_places_and_where_it_answers() {
         use config::services::{Address, GatewayCall, GatewayServiceConfig};
         let id = |s: &str| station::Id::parse(s).unwrap();

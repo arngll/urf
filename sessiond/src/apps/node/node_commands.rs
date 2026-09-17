@@ -19,8 +19,8 @@ use crate::apps::commands;
 use crate::apps::format::ResponseFormat;
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
-use crate::core::sessions::{Origin, SessionsView};
-use crate::core::transport::{Endpoint, Protocol};
+use crate::core::sessions::SessionsView;
+use crate::core::transport::Endpoint;
 use crate::types::station;
 
 /// The session's own commands, as definitions.
@@ -126,23 +126,12 @@ fn listen_mask(bound: &Invocation<'_>) -> Result<Option<u16>, Diagnostic> {
 }
 
 fn calling_as(handles: &NodeHandles, state: &State) -> station::Id {
-    let arrived = state.session_key().and_then(|key| handles.sessions.origin(key));
-    let over_the_air = match arrived {
-        Some(Origin::Engine(
-            Protocol::Ax25 | Protocol::Netrom | Protocol::Inp3 | Protocol::Rose,
-        )) => true,
-        Some(
-            Origin::Engine(Protocol::Telnet | Protocol::Ssh | Protocol::Sftp) | Origin::Terminal,
-        )
-        | None => false,
-    };
-    if over_the_air {
-        state.id.with_ssid(state.id.ssid().flipped())
-    } else if state.id == handles.my_id {
-        handles.config.station.ax25_callsign.clone().unwrap_or_else(|| handles.my_id.clone())
-    } else {
-        state.id.clone()
-    }
+    crate::apps::session::calling_as(
+        state.session_key().and_then(|key| handles.sessions.origin(key)),
+        &state.id,
+        &handles.my_id,
+        handles.config.station.ax25_callsign.as_ref(),
+    )
 }
 
 fn u16_of(bound: &Invocation<'_>, name: &str) -> Result<Option<u16>, Diagnostic> {
@@ -262,6 +251,8 @@ mod tests {
     use crate::apps::node::command::CommandStack;
     use crate::apps::node::definitions_parser::DefinitionsParser;
     use crate::apps::node::text_ui::Response;
+    use crate::core::sessions::Origin;
+    use crate::core::transport::Protocol;
     use crate::types::port;
 
     fn test_state() -> State {

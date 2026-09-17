@@ -63,6 +63,7 @@ pub enum Service {
     Chat,
     /// An external program.
     Spawn(Box<config::services::SpawnServiceConfig>),
+    Gateway(Box<config::services::GatewayServiceConfig>),
     Abtp,
 }
 
@@ -128,6 +129,10 @@ impl Destinations {
         for spawn in &services.spawn {
             let service = Service::Spawn(Box::new(spawn.clone()));
             table.add(&spawn.name.clone(), &spawn.address, service, None)?;
+        }
+        for gateway in &services.gateway {
+            let service = Service::Gateway(Box::new(gateway.clone()));
+            table.add(&gateway.name, &gateway.address, service, None)?;
         }
         // The node's aliases reach the callsign NET/ROM circuits are
         // addressed to, which no address block need name.
@@ -253,6 +258,7 @@ fn describe(service: &Service) -> String {
         Service::Bbs => "the BBS".to_string(),
         Service::Chat => "chat".to_string(),
         Service::Spawn(cfg) => cfg.name.clone(),
+        Service::Gateway(cfg) => cfg.name.clone(),
         Service::Abtp => "ABTP".to_string(),
     }
 }

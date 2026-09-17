@@ -95,7 +95,12 @@ impl Router for ServiceRouter {
         };
         let session_key = self.sessions.inner().write().unwrap().insert(record);
 
-        let initial = mode_for(self.destinations.service_for(&info.local));
+        let initial = mode_for(
+            self.destinations.service_for(&info.local),
+            &user,
+            info.protocol,
+            &self.maker.station,
+        );
         let maker = self.maker.clone();
         let app_modes = self.app_modes.clone();
         let sessions = self.sessions.clone();
@@ -158,7 +163,14 @@ async fn serve_sftp(sftp: crate::apps::ssh::sftp::SftpSession, circuit: Arc<dyn 
 }
 
 /// The mode a session answered by `service` starts in.
-fn mode_for(service: Service) -> Next {
+fn mode_for(
+    service: Service,
+    user: &station::Id,
+    protocol: Protocol,
+    station: &crate::apps::session::mode::StationView,
+) -> Next {
+    use crate::core::transport::Endpoint;
+    use crate::types::config::services::GatewayCall;
     match service {
         Service::Node => Next::Node,
         Service::Bbs => Next::Bbs,
@@ -167,6 +179,20 @@ fn mode_for(service: Service) -> Next {
         Service::Spawn(cfg) => Next::Spawn(SpawnCommand {
             program: cfg.program.clone(),
             args: cfg.args.iter().map(|a| a.to_string_lossy().into_owned()).collect(),
+        }),
+        Service::Gateway(cfg) => Next::Call(match cfg.call {
+            GatewayCall::Ax25 { port, dst, via } => Endpoint::Ax25 {
+                port,
+                dst,
+                via,
+                src: crate::apps::session::calling_as(
+                    Some(Origin::Engine(protocol)),
+                    user,
+                    &station.my_id,
+                    station.config.station.ax25_callsign.as_ref(),
+                ),
+            },
+            GatewayCall::Netrom { dst } => Endpoint::Netrom { dst, user: user.clone() },
         }),
     }
 }
@@ -333,7 +359,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-53i"]
     async fn a_caller_reaching_a_gateway_is_joined_to_the_call_it_places() {
         use crate::types::config::services::{
             Address as Reached, GatewayCall, GatewayServiceConfig,
