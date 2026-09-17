@@ -202,6 +202,9 @@ static STATION_STANZA: Section = Section {
 static SESSIONS: Section =
     Section { name: "sessions", keys: &[key("address", Type::Addresses(&SESSIONS_ADDRESS))] };
 
+static DAEMON: Section =
+    Section { name: "daemon", keys: &[key("address", Type::Addresses(&TNC_ADDRESS))] };
+
 static TNC: Section =
     Section { name: "tnc", keys: &[key("address", Type::Addresses(&TNC_ADDRESS))] };
 
@@ -535,6 +538,7 @@ pub static STATION: Section = Section {
         key("station", Type::Block(&STATION_STANZA)),
         key("tnc", Type::Block(&TNC)),
         key("sessions", Type::Block(&SESSIONS)),
+        key("daemon", Type::Block(&DAEMON)),
         key("services", Type::Block(&SERVICES)),
         key("telemetry", Type::Block(&TELEMETRY)),
         key("isp", Type::Block(&ISP)),

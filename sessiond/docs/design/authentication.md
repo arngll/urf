@@ -97,10 +97,15 @@ session key comes back to the caller that needs it (ABTP).  A
 One answer: `is_sysop(call)` is whether the callsign holds the
 `sysop` role.  Every transport asks the same question:
 
-- **Telnet, SSH, webmail, mail protocols:** `verify` says
-  `Authenticated { sysop }`; a known user (sysop, or one with
-  credentials) is asked for a password, anyone else is admitted as
-  themselves.
+- **Telnet and SSH, in usrv:** a telnet caller gives a callsign, and
+  a callsign that is sysop or has credentials must give a password
+  or an SRP-6a proof; an SSH caller authenticates by password or a
+  registered public key.  The logged-in callsign reaches noded as a
+  circuit's user (see
+  [session-interface.md](session-interface.md)), and noded makes the
+  session sysop when the callsign holds the role.
+- **Webmail and mail protocols, in noded:** `verify` says
+  `Authenticated { sysop }`.
 - **HTTP Basic (webconfig, editor, terminal, mail admin):** the user
   name is the callsign (empty means the station's); the name and
   password go to `verify`, and only `Authenticated { sysop: true }`
@@ -109,9 +114,10 @@ One answer: `is_sysop(call)` is whether the callsign holds the
   password; the answer's checksum is checked; success sets the
   session's `sysop` and pushes the sysop definitions onto the
   command stack.
-- **BBS:** the session's `sysop` (set at login or by `PASSWORD`),
-  or `is_sysop` for a callsign holding the role reaching the BBS
-  over radio without a password, as LinBPQ's BBS sysop flag works.
+- **BBS:** the session's `sysop` (set from the role for a telnet or
+  SSH login, or by `PASSWORD`), or `is_sysop` for a callsign holding
+  the role reaching the BBS over radio without a password, as
+  LinBPQ's BBS sysop flag works.
 
 `apps::auth::AuthService` is the application's view of this: the
 prompts and connect text, the `srp_enable_bbs` policy, and the

@@ -86,7 +86,20 @@ pub fn challenge_positions(length: usize, count: usize) -> Vec<usize> {
 impl Local {
     pub fn new(store: store::Handle, sysop: Option<Sysop>) -> Result<Self, Error> {
         if let Some(sysop) = &sysop {
-            store.grant(&sysop.call.to_string(), Role::Sysop)?;
+            let call = sysop.call.to_string();
+            store.grant(&call, Role::Sysop)?;
+            let current = store.get(&call)?.map(|r| r.password_hash).unwrap_or_default();
+            if !verify_hash(&current, &sysop.password) {
+                let hash = hash_password(&sysop.password)
+                    .ok_or_else(|| Error::Hashing("password hashing failed".into()))?;
+                let registration = sysop.registration.clone();
+                store.update(&call, move |r| {
+                    r.password_hash = hash;
+                    r.srp_salt = registration.salt;
+                    r.srp_verifier = registration.verifier;
+                    r.flags.insert(Flags::HAS_PASSWORD | Flags::HAS_SRP);
+                })?;
+            }
         }
         Ok(Self { store, sysop, pending: Mutex::new(HashMap::new()) })
     }
@@ -305,7 +318,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn the_configured_sysop_password_is_written_where_another_program_verifies_it() {
         let store = store::Handle::in_memory();
         let _noded = Local::new(store.clone(), Sysop::new(n7lem(), "s3cret")).unwrap();

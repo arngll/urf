@@ -69,6 +69,8 @@ pub enum Service {
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum Error {
     /// Two services cannot answer to the same callsign.
+    #[error("{first} and {second} are both configured at {address}")]
+    SocketConflict { address: std::net::SocketAddr, first: String, second: String },
     #[error("{first} and {second} are both configured at {callsign}")]
     Conflict {
         /// The callsign claimed twice.
@@ -101,6 +103,7 @@ struct Advertised {
 #[derive(Debug, Clone, Default)]
 pub struct Destinations {
     by_callsign: HashMap<station::Id, Service>,
+    by_socket: HashMap<std::net::SocketAddr, Service>,
     advertised: Vec<Advertised>,
 }
 
@@ -162,7 +165,16 @@ impl Destinations {
                 }
                 config::services::Address::Netrom { .. } => {}
                 // A TCP address is a listening socket, not a callsign.
-                config::services::Address::Tcp(_) => {}
+                config::services::Address::Tcp(binding) => {
+                    if let Some(existing) = self.by_socket.get(&binding.addr) {
+                        return Err(Error::SocketConflict {
+                            address: binding.addr,
+                            first: describe(existing),
+                            second: name.to_string(),
+                        });
+                    }
+                    self.by_socket.insert(binding.addr, service.clone());
+                }
             }
         }
         for address in addresses {
@@ -195,7 +207,13 @@ impl Destinations {
     /// caller always reaches something, and for every X.121 number
     /// and HAM-64 address, since no service claims those.
     pub fn service_for(&self, dialled: &Address) -> Service {
-        let Address::Station(callsign) = dialled else { return Service::Node };
+        let callsign = match dialled {
+            Address::Station(callsign) => callsign,
+            Address::Socket(socket) => {
+                return self.by_socket.get(socket).cloned().unwrap_or(Service::Node);
+            }
+            Address::X121(_) => return Service::Node,
+        };
         if let Some(service) = self.by_callsign.get(callsign) {
             return service.clone();
         }
@@ -352,7 +370,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
     fn a_spawn_port_on_tcp_is_found_by_the_socket_its_listener_asked_for() {
         let mut config = configured();
         config.services.as_mut().unwrap().spawn[0].address.push(Address::Tcp(

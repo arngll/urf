@@ -145,11 +145,12 @@ rose {{
 
 /// noded attached to the ukza serving sessions on `engine_port`,
 /// with chat answering on N7LEM-2, advertised as LEMCHT.
-fn noded_config(data_dir: &Path, engine: &str, telnet_port: u16) -> String {
+fn noded_config(data_dir: &Path, engine: &str, daemon: &Path, telnet_port: u16) -> String {
     noded_config_for(
         "N7LEM",
         data_dir,
         engine,
+        daemon,
         telnet_port,
         "",
         r#"
@@ -168,6 +169,7 @@ fn noded_config_for(
     callsign: &str,
     data_dir: &Path,
     engine: &str,
+    daemon: &Path,
     telnet_port: u16,
     mail: &str,
     blocks: &str,
@@ -180,6 +182,9 @@ station {{
     callsign "{callsign}"
     storage "{}"
 }}
+daemon {{
+    address unix "{}"
+}}
 tnc {{
     address {engine}
 }}
@@ -190,7 +195,8 @@ services {{
 {mail}{blocks}
 }}
 "#,
-        data_dir.display()
+        data_dir.display(),
+        daemon.display()
     )
 }
 
@@ -326,11 +332,42 @@ impl Stations {
     fn noded_over(&mut self, engine: &str) -> u16 {
         let [telnet_port] = free_ports::<1>();
         let data_dir = self.dir.path().join("data");
-        let config =
-            write_file(self.dir.path(), "noded.kdl", &noded_config(&data_dir, engine, telnet_port));
+        let daemon = self.usrv("N7LEM", &data_dir);
+        let config = write_file(
+            self.dir.path(),
+            "noded.kdl",
+            &noded_config(&data_dir, engine, &daemon, telnet_port),
+        );
         self.nodeds.push(spawn_noded(&config));
         wait_for_port("noded", telnet_port, Duration::from_secs(20));
         telnet_port
+    }
+
+    fn usrv(&mut self, callsign: &str, data_dir: &Path) -> PathBuf {
+        let name = callsign.to_lowercase();
+        let socket = self.dir.path().join(format!("usrv-{name}.sock"));
+        let config = write_file(
+            self.dir.path(),
+            &format!("usrv-{name}.kdl"),
+            &format!(
+                "station {{\n    callsign \"{callsign}\"\n    storage \"{}\"\n}}\nsessions {{\n    address unix \"{}\"\n}}\n",
+                data_dir.display(),
+                socket.display()
+            ),
+        );
+        let usrv = Path::new(env!("CARGO_BIN_EXE_noded")).with_file_name("usrv");
+        let log = self.dir.path().join(format!("usrv-{name}.log"));
+        self.children.push(spawn(&usrv, &[config.to_str().unwrap()], &log));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !socket.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "usrv {callsign} is not serving at {}",
+                socket.display()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        socket
     }
 
     /// A noded named `callsign` attached to the ukza on `engine_port`,
@@ -345,6 +382,7 @@ impl Stations {
         let [telnet_port] = free_ports::<1>();
         let name = callsign.to_lowercase();
         let data_dir = self.dir.path().join(format!("{name}-data"));
+        let daemon = self.usrv(callsign, &data_dir);
         let config = write_file(
             self.dir.path(),
             &format!("noded-{name}.kdl"),
@@ -352,6 +390,7 @@ impl Stations {
                 callsign,
                 &data_dir,
                 &format!("url \"http://127.0.0.1:{engine_port}\""),
+                &daemon,
                 telnet_port,
                 mail_services,
                 blocks,

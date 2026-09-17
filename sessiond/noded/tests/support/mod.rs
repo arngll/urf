@@ -209,3 +209,29 @@ pub fn spawn_usrv(config: &std::path::Path) -> ChildGuard {
             .unwrap_or_else(|e| panic!("spawn {}: {e}", usrv.display())),
     ))
 }
+
+pub struct Daemon {
+    pub child: ChildGuard,
+    pub socket: std::path::PathBuf,
+}
+
+impl Daemon {
+    pub fn start(dir: &std::path::Path) -> Self {
+        let home = dir.join("usrv");
+        std::fs::create_dir_all(&home).unwrap();
+        let socket = dir.join("usrv.sock");
+        let config = write_config(
+            &home,
+            &format!(
+                "station {{\n    callsign \"N7LEM\"\n    storage \"{}\"\n}}\nsessions {{\n    address unix \"{}\"\n}}\n",
+                dir.join("data").display(),
+                socket.display()
+            ),
+        );
+        Self { child: spawn_usrv(&config), socket }
+    }
+
+    pub fn section(&self) -> String {
+        format!("daemon {{\n    address unix \"{}\"\n}}\n", self.socket.display())
+    }
+}

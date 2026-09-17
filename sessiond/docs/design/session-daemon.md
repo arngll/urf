@@ -142,10 +142,11 @@ question, the role (usrv-1dn).  An identity service over a socket
 was built first and taken out on that ruling.  See
 [authentication.md](authentication.md).
 
-**SFTP moves to an application** (owner, review round 1) reached
-over a Unix domain socket: the daemon's SSH server forwards the
-`sftp` subsystem channel to the application process; the BBS-mailbox
-SFTP view and the ftp path classifier go with it.
+**SFTP moves to an application** (owner, review round 1): the
+daemon's SSH server hands the `sftp` subsystem channel to the
+application, and the BBS-mailbox SFTP view and the ftp path
+classifier stay there.  DONE 2026-09-17 as a `PROTOCOL_SFTP` circuit
+on the session interface (phase 4 below), not a separate socket.
 
 **HTTP: one web listener, in the application** (owner, review round
 1).  The application serves HTTP/HTTPS — status pages, webmail,
@@ -225,7 +226,7 @@ Every phase lands gate-green with the station fully functional.
    by a configured sysop password and to anyone else by a row.  The
    daemon serves nothing for it.
 4. **Terminal protocols are session protocols, served by usrv**
-   (RULED 2026-09-17, replacing "the application becomes a child;
+   (RULED and DONE 2026-09-17, replacing "the application becomes a child;
    the listeners move").  Dan: "treat telnet et al like any other
    session-level protocol; keep it in usrv, bytes arriving are given
    as messages to noded (or whatever is spawned by configuration, if

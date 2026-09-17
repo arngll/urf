@@ -91,6 +91,9 @@ fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyho
     {
         foreign.push("station ctext, info and locator");
     }
+    if sc.daemon.is_some() {
+        foreign.push("daemon");
+    }
     if foreign.is_empty() {
         Ok(())
     } else {

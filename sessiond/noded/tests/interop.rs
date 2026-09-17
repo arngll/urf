@@ -15,6 +15,7 @@ use support::*;
 
 fn noded_with_relay(
     dir: &std::path::Path,
+    daemon: &Daemon,
     telnet_port: u16,
     relay_port: u16,
     smtp_port: u16,
@@ -27,6 +28,7 @@ station {{
     callsign "N7LEM"
     storage "{}"
 }}
+{}
 services {{
     telnet {{
         address tcp "127.0.0.1" {telnet_port}
@@ -41,7 +43,8 @@ services {{
     }}
 }}
 "#,
-            dir.join("data").display()
+            dir.join("data").display(),
+            daemon.section()
         ),
     )
 }
@@ -53,9 +56,10 @@ services {{
 fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
     let dir = tempfile::tempdir().unwrap();
     let [telnet_port, relay_port, smtp_port] = free_ports::<3>();
-    let config = noded_with_relay(dir.path(), telnet_port, relay_port, smtp_port);
+    let daemon = Daemon::start(dir.path());
+    let config = noded_with_relay(dir.path(), &daemon, telnet_port, relay_port, smtp_port);
     let child = spawn_noded(&config);
-    against(vec![child], || {
+    against(vec![daemon.child, child], || {
         let mut peer = connect(relay_port, Duration::from_secs(10));
         say(&mut peer, "W1AW");
         expect(&mut peer, "Password :", Duration::from_secs(5))?;
@@ -116,9 +120,10 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
 fn a_user_runs_the_node_and_bbs_commands_over_telnet() {
     let dir = tempfile::tempdir().unwrap();
     let [telnet_port, relay_port, smtp_port] = free_ports::<3>();
-    let config = noded_with_relay(dir.path(), telnet_port, relay_port, smtp_port);
+    let daemon = Daemon::start(dir.path());
+    let config = noded_with_relay(dir.path(), &daemon, telnet_port, relay_port, smtp_port);
     let child = spawn_noded(&config);
-    against(vec![child], || {
+    against(vec![daemon.child, child], || {
         let mut alice = login(telnet_port, "K1ABC")?;
         say(&mut alice, "v");
         let version = expect(&mut alice, "N7LEM > ", Duration::from_secs(5))?;

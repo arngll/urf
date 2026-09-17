@@ -17,6 +17,9 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
     if let Some(sessions) = &sc.sessions {
         out.push(format!("sessions: {}", sessions.address));
     }
+    if let Some(daemon) = &sc.daemon {
+        out.push(format!("daemon: {}", daemon.address));
+    }
     if sc.station.tls.auto_cert {
         out.push("tls: self-signed certificate".to_string());
     } else if let (Some(cert), Some(key)) = (&sc.station.tls.cert_path, &sc.station.tls.key_path) {

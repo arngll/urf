@@ -95,6 +95,25 @@ const OUTSTANDING_ACCEPTS: usize = 4;
 /// The engine holds a listener for each of these on usrv's behalf.
 /// Built from the station's identity and the services it configures,
 /// because usrv holds the service configuration and so is the half
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Telnet {
+    pub address: std::net::SocketAddr,
+    pub tls: Option<Tls>,
+    pub srp: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tls {
+    Files { cert: std::path::PathBuf, key: std::path::PathBuf },
+    SelfSigned,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ssh {
+    pub address: std::net::SocketAddr,
+    pub host_key: Option<std::path::PathBuf>,
+}
+
 /// that says what to listen for.
 #[derive(Debug, Clone)]
 pub struct Listeners {
@@ -106,6 +125,8 @@ pub struct Listeners {
     /// Whether to answer whatever is dialled over ROSE, which no
     /// service addresses.
     whatever_else: bool,
+    telnet: Vec<Telnet>,
+    ssh: Vec<Ssh>,
 }
 
 fn advertisements(advertise: &[(netrom::Alias, netrom::routing::Quality)]) -> Vec<Advertisement> {
@@ -139,16 +160,77 @@ impl Listeners {
         for (reaching, alias, quality) in destinations.advertised() {
             netrom.entry(reaching.clone()).or_default().push((alias.clone(), quality));
         }
-        Self { ax25, netrom, whatever_else: true }
+        Self { ax25, netrom, whatever_else: true, telnet: Vec::new(), ssh: Vec::new() }
     }
 
-    pub fn terminals(config: &crate::types::station::Config) -> Self {
-        let _ = config;
-        todo!("usrv-h6i.4.2")
+    pub fn terminals(config: &station::Config) -> Self {
+        let absolute = |path: &std::path::Path| {
+            std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+        };
+        let station_tls = match (&config.station.tls.cert_path, &config.station.tls.key_path) {
+            (Some(cert), Some(key)) => Some(Tls::Files {
+                cert: absolute(std::path::Path::new(cert)),
+                key: absolute(std::path::Path::new(key)),
+            }),
+            _ if config.station.tls.auto_cert => Some(Tls::SelfSigned),
+            _ => None,
+        };
+        let srp = config.station.srp_enable_bbs;
+        let telnet_on = |binding: &config::services::TcpBinding| Telnet {
+            address: binding.addr,
+            tls: match &binding.tls {
+                Some(own) => {
+                    Some(Tls::Files { cert: absolute(&own.cert), key: absolute(&own.key) })
+                }
+                None => station_tls.clone(),
+            },
+            srp,
+        };
+        let services = config.services.as_ref();
+        let mut telnet: Vec<Telnet> = services
+            .and_then(|s| s.telnet.as_ref())
+            .into_iter()
+            .flat_map(|t| t.tcp.iter())
+            .map(telnet_on)
+            .collect();
+        telnet.extend(
+            services
+                .into_iter()
+                .flat_map(|s| s.spawn.iter())
+                .flat_map(|spawn| spawn.address.iter())
+                .filter_map(|address| match address {
+                    config::services::Address::Tcp(binding) => Some(telnet_on(binding)),
+                    config::services::Address::Ax25(_)
+                    | config::services::Address::Netrom { .. } => None,
+                }),
+        );
+        let ssh = services
+            .and_then(|s| s.ssh.as_ref())
+            .map(|ssh| {
+                let host_key = match &ssh.host_key {
+                    Some(path) => Some(absolute(std::path::Path::new(path))),
+                    None if config.storage.sqlite_data_dir == ":memory:" => None,
+                    None => Some(absolute(
+                        &std::path::Path::new(&config.storage.sqlite_data_dir).join("ssh_host_key"),
+                    )),
+                };
+                ssh.tcp
+                    .iter()
+                    .map(|b| Ssh { address: b.addr, host_key: host_key.clone() })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self { ax25: BTreeSet::new(), netrom: BTreeMap::new(), whatever_else: false, telnet, ssh }
     }
 
     pub fn none() -> Self {
-        Self { ax25: BTreeSet::new(), netrom: BTreeMap::new(), whatever_else: false }
+        Self {
+            ax25: BTreeSet::new(),
+            netrom: BTreeMap::new(),
+            whatever_else: false,
+            telnet: Vec::new(),
+            ssh: Vec::new(),
+        }
     }
 
     /// The listeners to ask the engine for, in a settled order.
@@ -188,6 +270,37 @@ impl Listeners {
         if self.whatever_else {
             requests.push(ListenRequest {
                 listen: Some(listen_request::Listen::Rose(RoseListen { address: None })),
+                backlog: None,
+            });
+        }
+        for telnet in &self.telnet {
+            requests.push(ListenRequest {
+                listen: Some(listen_request::Listen::Telnet(usession::TelnetListen {
+                    address: Some(usession::Socket { address: telnet.address.to_string() }),
+                    tls: telnet.tls.as_ref().map(|tls| match tls {
+                        Tls::Files { cert, key } => usession::Tls {
+                            cert: cert.display().to_string(),
+                            key: key.display().to_string(),
+                        },
+                        Tls::SelfSigned => {
+                            usession::Tls { cert: String::new(), key: String::new() }
+                        }
+                    }),
+                    srp: telnet.srp,
+                })),
+                backlog: None,
+            });
+        }
+        for ssh in &self.ssh {
+            requests.push(ListenRequest {
+                listen: Some(listen_request::Listen::Ssh(usession::SshListen {
+                    address: Some(usession::Socket { address: ssh.address.to_string() }),
+                    host_key: ssh
+                        .host_key
+                        .as_ref()
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_default(),
+                })),
                 backlog: None,
             });
         }

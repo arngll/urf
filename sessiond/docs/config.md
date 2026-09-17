@@ -44,6 +44,9 @@ station {
         auto_cert #true
     }
 }
+daemon {
+    address unix "/run/usrv/sessions.sock"
+}
 tnc {
     address url "http://127.0.0.1:9100"
 }
@@ -157,6 +160,20 @@ to the station what a TNC was; absent, it runs unattached.
 | --- | --- | --- | --- |
 | `tnc.address` | `unix "/path"` or `url "http://host:port"` | required | ukza's session interface: a socket on this host, or an endpoint elsewhere. |
 
+## `daemon` (noded)
+
+Present, noded listens on the session daemon, usrv, for what it
+answers over TCP: each `services.telnet` binding, each
+`services.ssh` binding, and each spawn service's `address tcp`.  usrv
+binds those addresses, speaks telnet and SSH there, logs callers in
+against `identity.db`, and hands each logged-in caller to noded as a
+circuit, the way ukza hands it a radio caller.  noded refuses a
+telnet or SSH binding, or a spawn port on TCP, without it.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `daemon.address` | `unix "/path"` or `url "http://host:port"` | required | usrv's session interface: its `sessions.address`. |
+
 ## `telemetry` (both)
 
 | Key | Type | Default | Meaning |
@@ -199,8 +216,8 @@ read the same way when `services` does not also have it.
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `services.node` | block | The node's command interface: where it answers besides the station callsign. |
-| `services.telnet` | block | A telnet listener; the listener keys below. |
-| `services.ssh` | block | An SSH listener. |
+| `services.telnet` | block | Telnet bindings, which usrv serves for noded (see `daemon`); the listener keys below. |
+| `services.ssh` | block | SSH bindings, which usrv serves for noded (see `daemon`). |
 | `services.http` | block | The web interface. |
 | `services.finger` | block | A finger listener; the listener keys. |
 | `services.chat` | block | The chat server. |
@@ -236,7 +253,7 @@ Every listening service takes these.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.ssh.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
-| `services.ssh.host_key` | path | `ssh_host_key` under `storage.sqlite_data_dir` | The host key; generated when the file does not exist. |
+| `services.ssh.host_key` | path | `ssh_host_key` under `station.storage` | The host key usrv presents; generated when the file does not exist. |
 
 ### `services.http`
 
@@ -265,7 +282,7 @@ lines may repeat.
 | --- | --- |
 | `address ax25 "N7LEM-1"` | Answer AX.25 calls to this callsign. |
 | `address netrom "LEMBBS" quality=200` | Answer NET/ROM calls to this alias, advertised at this quality (1–255). |
-| `address tcp "host" port` | Answer TCP connections here; a `tls` block as under `services.telnet.address`. |
+| `address tcp "host" port` | Answer telnet here, through usrv (see `daemon`); a `tls` block as under `services.telnet.address`.  A spawn service answering here is a spawn port. |
 
 ### `services.mail`
 

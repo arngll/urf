@@ -757,6 +757,29 @@ fn parse_command_node(
     Ok((program, rest))
 }
 
+fn session_interface(
+    doc: &KdlDocument,
+    section: &str,
+) -> Result<config::tnc::Address, ConfigError> {
+    let (kind, node) =
+        addresses(doc).next().ok_or_else(|| ConfigError::Missing(format!("{section}.address")))?;
+    let value = node
+        .entries()
+        .iter()
+        .filter(|e| e.name().is_none())
+        .nth(1)
+        .and_then(|e| e.value().as_string())
+        .unwrap_or_default();
+    match kind {
+        "unix" => Ok(config::tnc::Address::Unix(value.into())),
+        _ => config::tnc::Address::parse(value).map_err(|e| ConfigError::InvalidValue {
+            key: "address url".to_string(),
+            value: value.to_string(),
+            reason: format!("not a gRPC endpoint: {e}"),
+        }),
+    }
+}
+
 fn parse_address_block(doc: &KdlDocument) -> Result<Vec<config::services::Address>, ConfigError> {
     let mut addrs = Vec::new();
     for (kind, node) in addresses(doc) {
@@ -1156,9 +1179,6 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     if has_services {
         b.services(Some(svc));
     }
-    // A section that names no address is a configuration error rather
-    // than an unattached station: the operator asked for an engine
-    // and did not say where it is.
     if let Some(d) = kdl_children(doc, "sessions") {
         let (kind, node) = addresses(d)
             .next()
@@ -1178,25 +1198,14 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         };
         b.sessions(Some(config::SessionsConfig { address }));
     }
+    // A section that names no address is a configuration error rather
+    // than an unattached station: the operator asked for an engine
+    // and did not say where it is.
     if let Some(d) = kdl_children(doc, "tnc") {
-        let (kind, node) =
-            addresses(d).next().ok_or_else(|| ConfigError::Missing("tnc.address".to_string()))?;
-        let value = node
-            .entries()
-            .iter()
-            .filter(|e| e.name().is_none())
-            .nth(1)
-            .and_then(|e| e.value().as_string())
-            .unwrap_or_default();
-        let address = match kind {
-            "unix" => config::tnc::Address::Unix(value.into()),
-            _ => config::tnc::Address::parse(value).map_err(|e| ConfigError::InvalidValue {
-                key: "address url".to_string(),
-                value: value.to_string(),
-                reason: format!("not a gRPC endpoint: {e}"),
-            })?,
-        };
-        b.tnc(Some(config::TncConfig { address }));
+        b.tnc(Some(config::TncConfig { address: session_interface(d, "tnc")? }));
+    }
+    if let Some(d) = kdl_children(doc, "daemon") {
+        b.daemon(Some(config::DaemonConfig { address: session_interface(d, "daemon")? }));
     }
     if let Some(d) = kdl_children(doc, "telemetry") {
         b.telemetry(parse_telemetry_config(d)?);
@@ -2120,7 +2129,6 @@ services {
     }
 
     #[test]
-    #[ignore]
     fn the_daemon_section_names_the_session_daemon_that_serves_telnet_and_ssh() {
         let cfg = accept("daemon { address unix \"/run/usrv/sessions.sock\" }");
         assert_eq!(
@@ -2133,7 +2141,6 @@ services {
     }
 
     #[test]
-    #[ignore]
     fn a_spawn_service_may_answer_on_a_tcp_port() {
         let cfg = accept(
             "services { spawn \"WX\" { command \"/usr/local/bin/wx\"; address tcp \"*\" 8023 } }",

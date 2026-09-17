@@ -5,10 +5,9 @@
 //!
 //! Design: [session-daemon](/docs/design/session-daemon.md), phase 2.
 //!
-//! noded boots from its own config file, serves telnet, SSH, HTTP,
-//! and SMTP, and exits cleanly on SIGTERM; it rejects daemon
-//! sections.  The daemon half of the boot test lives in the usrv
-//! package.
+//! noded boots from its own config file, serves HTTP and SMTP, and
+//! exits cleanly on SIGTERM; it rejects daemon sections.  The daemon
+//! half of the boot test lives in the usrv package.
 
 use std::io::{Read, Write};
 use std::time::Duration;
@@ -19,7 +18,7 @@ use support::*;
 fn noded_boots_serves_and_shuts_down_cleanly() {
     let dir = tempfile::tempdir().unwrap();
     let data_dir = dir.path().join("data");
-    let [telnet_port, ssh_port, http_port, smtp_port] = free_ports::<4>();
+    let [http_port, smtp_port] = free_ports::<2>();
     let config = write_config(
         dir.path(),
         &format!(
@@ -29,12 +28,6 @@ station {{
     storage "{}"
 }}
 services {{
-    telnet {{
-        address tcp "127.0.0.1" {telnet_port}
-    }}
-    ssh {{
-        address tcp "127.0.0.1" {ssh_port}
-    }}
     http {{
         address tcp "127.0.0.1" {http_port}
     }}
@@ -51,18 +44,8 @@ services {{
 
     let child = spawn_noded(&config);
 
-    // Telnet answers with IAC negotiation (0xFF ...) immediately.
-    let mut telnet = connect(telnet_port, Duration::from_secs(10));
-    let greeting = read_greeting(&mut telnet, Duration::from_secs(5));
-    assert_eq!(greeting.first(), Some(&0xFF), "expected telnet IAC, got: {greeting:02x?}");
-
-    // SSH sends its version string.
-    let mut ssh = connect(ssh_port, Duration::from_secs(10));
-    let greeting = read_greeting(&mut ssh, Duration::from_secs(5));
-    assert!(greeting.starts_with(b"SSH-2.0-"), "expected SSH version string, got: {greeting:?}");
-
     // HTTP serves the status page.
-    let mut http = connect(http_port, Duration::from_secs(5));
+    let mut http = connect(http_port, Duration::from_secs(10));
     http.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
     let mut response = String::new();
     http.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -84,9 +67,7 @@ services {{
     );
 }
 
-/// noded rejects a config with daemon sections.
 #[test]
-#[ignore]
 fn noded_refuses_telnet_without_a_daemon_to_serve_it() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
@@ -113,6 +94,7 @@ services {
     );
 }
 
+/// noded rejects a config with daemon sections.
 #[test]
 fn noded_rejects_daemon_config() {
     let dir = tempfile::tempdir().unwrap();
@@ -141,7 +123,7 @@ tnc_emu_port {
 fn noded_accepts_a_spawn_service() {
     let dir = tempfile::tempdir().unwrap();
     let data_dir = dir.path().join("data");
-    let [telnet_port] = free_ports::<1>();
+    let [http_port] = free_ports::<1>();
     let config = write_config(
         dir.path(),
         &format!(
@@ -151,8 +133,8 @@ station {{
     storage "{}"
 }}
 services {{
-    telnet {{
-        address tcp "127.0.0.1" {telnet_port}
+    http {{
+        address tcp "127.0.0.1" {http_port}
     }}
     spawn "WX" {{
         command "/bin/cat"
@@ -165,11 +147,9 @@ services {{
     );
 
     let child = spawn_noded(&config);
-    // Reaching the telnet listener proves the config was accepted
+    // Reaching the HTTP listener proves the config was accepted
     // and the station is up.
-    let mut telnet = connect(telnet_port, Duration::from_secs(10));
-    let greeting = read_greeting(&mut telnet, Duration::from_secs(5));
-    assert_eq!(greeting.first(), Some(&0xFF), "expected telnet IAC, got: {greeting:02x?}");
+    http_answers(http_port);
 
     sigterm(&child);
     let output = child.wait_exit(Duration::from_secs(10));
@@ -220,7 +200,7 @@ services {
 fn noded_boots_with_an_engine_that_is_not_answering() {
     let dir = tempfile::tempdir().unwrap();
     let data_dir = dir.path().join("data");
-    let [telnet_port, engine_port] = free_ports::<2>();
+    let [http_port, engine_port] = free_ports::<2>();
     let config = write_config(
         dir.path(),
         &format!(
@@ -233,8 +213,8 @@ tnc {{
     address url "http://127.0.0.1:{engine_port}"
 }}
 services {{
-    telnet {{
-        address tcp "127.0.0.1" {telnet_port}
+    http {{
+        address tcp "127.0.0.1" {http_port}
     }}
 }}
 "#,
@@ -243,9 +223,7 @@ services {{
     );
 
     let child = spawn_noded(&config);
-    let mut telnet = connect(telnet_port, Duration::from_secs(10));
-    let greeting = read_greeting(&mut telnet, Duration::from_secs(5));
-    assert_eq!(greeting.first(), Some(&0xFF), "expected telnet IAC, got: {greeting:02x?}");
+    http_answers(http_port);
 
     sigterm(&child);
     let output = child.wait_exit(Duration::from_secs(10));
@@ -293,6 +271,9 @@ fn check_says_what_noded_would_run_and_exits() {
 station {
     callsign "N7LEM"
 }
+daemon {
+    address unix "/run/usrv/sessions.sock"
+}
 services {
     telnet {
         address tcp "127.0.0.1" 8010
@@ -305,7 +286,7 @@ services {
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "station: N7LEM\ntnc: not attached\ntelnet: 127.0.0.1:8010\n"
+        "station: N7LEM\ntnc: not attached\ndaemon: unix:/run/usrv/sessions.sock\ntelnet: 127.0.0.1:8010\n"
     );
     assert!(std::net::TcpStream::connect(("127.0.0.1", 8010)).is_err(), "nothing was started");
 }
@@ -338,6 +319,7 @@ fn the_reference_config_passes_check() {
         [
             "station: N7LEM",
             "tnc: http://127.0.0.1:9100",
+            "daemon: unix:/run/usrv/sessions.sock",
             "tls: self-signed certificate",
             "node: answers at LEM (quality 200)",
             "telnet: 127.0.0.1:8010",
@@ -359,4 +341,13 @@ fn the_reference_config_passes_check() {
         ]
         .join("\n")
     );
+}
+
+fn http_answers(port: u16) {
+    let mut http = connect(port, Duration::from_secs(10));
+    http.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
+    let mut response = String::new();
+    http.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    http.read_to_string(&mut response).expect("read HTTP response");
+    assert!(response.starts_with("HTTP/1.1 200"), "expected 200, got: {response:.120}");
 }

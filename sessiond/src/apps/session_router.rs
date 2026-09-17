@@ -20,7 +20,7 @@ use crate::apps::session::mode::{Next, SpawnCommand};
 use crate::apps::tty::TtyIo;
 use crate::core::session::{Destinations, Info, Router, Service};
 use crate::core::sessions::{Origin, SessionRecord, Sessions};
-use crate::core::transport::Address;
+use crate::core::transport::{Address, Protocol};
 use crate::protocol::transport::Adapter;
 use crate::types::station;
 
@@ -32,9 +32,7 @@ pub struct ServiceRouter {
     sessions: Sessions,
     ctext: String,
     node_id: station::Id,
-    #[allow(dead_code)]
     auth: crate::apps::auth::AuthService,
-    #[allow(dead_code)]
     messages: crate::store::message::Handle,
 }
 
@@ -78,6 +76,15 @@ impl Router for ServiceRouter {
             adapter.disconnect();
             return;
         };
+        if info.protocol == Protocol::Sftp {
+            let sftp = crate::apps::ssh::sftp::SftpSession::new(
+                self.messages.clone(),
+                self.node_id.to_string(),
+                user.to_string(),
+            );
+            tokio::spawn(serve_sftp(sftp, adapter));
+            return;
+        }
         let my_id = match &info.local {
             Address::Station(id) => id.clone(),
             Address::X121(_) | Address::Socket(_) => self.node_id.clone(),
@@ -96,7 +103,10 @@ impl Router for ServiceRouter {
         let sessions = self.sessions.clone();
         let ctext = self.ctext.clone();
         let node_id = self.node_id.clone();
+        let auth = self.auth.clone();
         tokio::spawn(async move {
+            let terminal = matches!(info.protocol, Protocol::Telnet | Protocol::Ssh);
+            let sysop = terminal && auth.is_sysop(&user.to_string()).await;
             let _ = radio::handle_radio_session(
                 maker,
                 app_modes,
@@ -108,10 +118,47 @@ impl Router for ServiceRouter {
                 node_id,
                 info.protocol,
                 initial,
+                sysop,
             )
             .await;
         });
     }
+}
+
+async fn serve_sftp(sftp: crate::apps::ssh::sftp::SftpSession, circuit: Arc<dyn Adapter>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (ours, theirs) = tokio::io::duplex(64 * 1024);
+    let (mut from_server, mut to_server) = tokio::io::split(ours);
+    let inbound = circuit.clone();
+    tokio::spawn(async move {
+        while let Ok(received) = inbound.recv().await {
+            match received {
+                crate::protocol::transport::Received::Data(data) => {
+                    if to_server.write_all(&data).await.is_err() {
+                        break;
+                    }
+                }
+                crate::protocol::transport::Received::Reset(_) => {}
+                crate::protocol::transport::Received::Closed(_) => break,
+            }
+        }
+        let _ = to_server.shutdown().await;
+    });
+    tokio::spawn(async move {
+        let mut chunk = vec![0u8; 16 * 1024];
+        loop {
+            match from_server.read(&mut chunk).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if circuit.send(bytes::Bytes::copy_from_slice(&chunk[..n])).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+        circuit.disconnect();
+    });
+    russh_sftp::server::run(theirs, sftp).await;
 }
 
 /// The mode a session answered by `service` starts in.
@@ -309,7 +356,6 @@ mod terminal_tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_telnet_caller_hears_the_connect_text_and_the_prompt_in_crlf_and_their_own_typing() {
         let (ts, _cancel) = spawn_station();
         let (near, far) = pair(16);
@@ -342,7 +388,6 @@ mod terminal_tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_callsign_holding_the_sysop_role_is_sysop_on_a_terminal_circuit_and_nowhere_else() {
         let (ts, _cancel) = spawn_station_with_config(crate::test_util::test_config_with_bbs());
         ts.auth.grant("K1ABC", crate::identity::Role::Sysop).await.unwrap();
@@ -378,7 +423,6 @@ mod terminal_tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_spawn_port_runs_its_program_over_a_terminal_circuit() {
         let mut config = crate::test_util::test_config();
         config.services.get_or_insert_with(Default::default).spawn = vec![
@@ -405,7 +449,6 @@ mod terminal_tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn an_sftp_circuit_is_answered_by_the_mailbox_sftp_server() {
         let (ts, _cancel) = spawn_station();
         let (near, far) = pair(16);

@@ -15,7 +15,6 @@ pub struct Config {
     pub password_msg: String,
     pub ctext: String,
     pub node_id: String,
-    pub srp_enabled: bool,
 }
 
 impl Default for Config {
@@ -25,7 +24,6 @@ impl Default for Config {
             password_msg: "password: ".into(),
             ctext: String::new(),
             node_id: String::new(),
-            srp_enabled: false,
         }
     }
 }
@@ -35,7 +33,6 @@ impl From<&crate::types::station::Config> for Config {
         Self {
             ctext: sc.station.ctext.clone(),
             node_id: sc.station.callsign.as_ref().map_or(String::new(), |id| id.to_string()),
-            srp_enabled: sc.station.srp_enable_bbs,
             ..Default::default()
         }
     }
@@ -74,13 +71,6 @@ impl AuthService {
             log::warn!("asking whether {call} is sysop: {e}");
             false
         })
-    }
-
-    pub async fn begin_srp(&self, call: &str) -> Option<Challenge> {
-        if !self.config.srp_enabled {
-            return None;
-        }
-        self.srp_challenge(call).await
     }
 
     pub async fn srp_challenge(&self, call: &str) -> Option<Challenge> {
@@ -160,10 +150,6 @@ impl AuthService {
     pub fn node_id(&self) -> &str {
         &self.config.node_id
     }
-
-    pub fn srp_enabled(&self) -> bool {
-        self.config.srp_enabled
-    }
 }
 
 #[cfg(test)]
@@ -173,18 +159,15 @@ mod tests {
     use crate::identity::{Local, store};
     use crate::types::station;
 
-    fn service(srp_enabled: bool) -> AuthService {
+    fn service() -> AuthService {
         let sysop = Sysop::new(station::Id::parse("N7LEM").unwrap(), "s3cret");
         let local = Arc::new(Local::new(store::Handle::in_memory(), sysop).unwrap());
-        AuthService::new(
-            Config { node_id: "N7LEM".into(), srp_enabled, ..Default::default() },
-            local,
-        )
+        AuthService::new(Config { node_id: "N7LEM".into(), ..Default::default() }, local)
     }
 
     #[tokio::test]
     async fn the_service_answers_from_its_identity() {
-        let auth = service(true);
+        let auth = service();
         assert_eq!(
             auth.verify_password("n7lem", "s3cret").await,
             Verified::Authenticated { sysop: true }
@@ -196,18 +179,10 @@ mod tests {
             auth.verify_password("K1ABC", "hunter2").await,
             Verified::Authenticated { sysop: false }
         );
-        assert!(auth.begin_srp("K1ABC").await.is_some());
-        assert!(auth.begin_srp("W1AW").await.is_none());
+        assert!(auth.srp_challenge("K1ABC").await.is_some());
+        assert!(auth.srp_challenge("W1AW").await.is_none());
         let positions = auth.sysop_challenge().await.unwrap();
         assert_eq!(positions.as_slice().len(), 5);
-    }
-
-    #[tokio::test]
-    async fn srp_is_offered_only_when_enabled() {
-        let auth = service(false);
-        assert!(!auth.srp_enabled());
-        assert!(auth.begin_srp("N7LEM").await.is_none());
-        assert!(service(true).begin_srp("N7LEM").await.is_some());
     }
 
     #[tokio::test]
@@ -226,11 +201,9 @@ mod tests {
         let mut sc = crate::types::station::Config::default();
         sc.station.callsign = Some(station::Id::parse("N7LEM").unwrap());
         sc.station.ctext = "Welcome\n".into();
-        sc.station.srp_enable_bbs = true;
         let config = Config::from(&sc);
         assert_eq!(config.node_id, "N7LEM");
         assert_eq!(config.ctext, "Welcome\n");
-        assert!(config.srp_enabled);
         assert_eq!(config.login_msg, "user: ");
         assert_eq!(config.password_msg, "password: ");
     }

@@ -19,28 +19,9 @@ struct Station {
 fn station() -> (Station, ChildGuard, ChildGuard) {
     let dir = tempfile::tempdir().unwrap();
     let [telnet, ssh, echo] = free_ports();
-    let socket = dir.path().join("usrv.sock");
-    let data = dir.path().join("data");
-    std::fs::create_dir_all(dir.path().join("usrv")).unwrap();
-    std::fs::create_dir_all(dir.path().join("noded")).unwrap();
-    let usrv = write_config(
-        &dir.path().join("usrv"),
-        &format!(
-            r#"
-station {{
-    callsign "N7LEM"
-    storage "{}"
-}}
-sessions {{
-    address unix "{}"
-}}
-"#,
-            data.display(),
-            socket.display()
-        ),
-    );
+    let daemon = Daemon::start(dir.path());
     let noded = write_config(
-        &dir.path().join("noded"),
+        dir.path(),
         &format!(
             r#"
 station {{
@@ -48,9 +29,7 @@ station {{
     sysop_password "s3cret"
     storage "{}"
 }}
-daemon {{
-    address unix "{}"
-}}
+{}
 services {{
     telnet {{
         address tcp "127.0.0.1" {telnet}
@@ -65,14 +44,13 @@ services {{
     }}
 }}
 "#,
-            data.display(),
-            socket.display(),
+            dir.path().join("data").display(),
+            daemon.section(),
             dir.path().join("ssh_host_key").display()
         ),
     );
-    let usrv = spawn_usrv(&usrv);
     let noded = spawn_noded(&noded);
-    (Station { _dir: dir, telnet, ssh, echo }, usrv, noded)
+    (Station { _dir: dir, telnet, ssh, echo }, daemon.child, noded)
 }
 
 struct Trusting;
@@ -118,7 +96,6 @@ async fn ssh_prompt(port: u16) -> Result<String, String> {
 }
 
 #[test]
-#[ignore]
 fn telnet_and_ssh_reach_noded_through_usrv() {
     let (station, usrv, noded) = station();
     against(vec![usrv, noded], || {

@@ -30,8 +30,6 @@ use tokio_util::sync::CancellationToken;
 
 use usrv::apps::auth;
 use usrv::apps::http;
-use usrv::apps::ssh;
-use usrv::apps::telnet;
 use usrv::apps::tls;
 use usrv::config::Invocation;
 use usrv::config::summary::summary;
@@ -58,6 +56,22 @@ async fn main() -> anyhow::Result<()> {
         anyhow::bail!(
             "'{}' configures sessions; the terminal session interface \
              is the usrv daemon's to serve (usrv.kdl)",
+            invocation.config_path
+        );
+    }
+    let answers_on_tcp = sc.services.as_ref().is_some_and(|svc| {
+        svc.telnet.is_some()
+            || svc.ssh.is_some()
+            || svc
+                .spawn
+                .iter()
+                .flat_map(|s| s.address.iter())
+                .any(|a| matches!(a, usrv::types::config::services::Address::Tcp(_)))
+    });
+    if answers_on_tcp && sc.daemon.is_none() {
+        anyhow::bail!(
+            "'{}' configures telnet, SSH or a spawn port on TCP, which usrv serves; \
+             name usrv in a daemon section",
             invocation.config_path
         );
     }
@@ -254,16 +268,29 @@ async fn main() -> anyhow::Result<()> {
         Arc::new(usrv::apps::app_modes(&station, &engine, &stores, &services, &auth));
 
     // The router that hands each incoming session to its service.
-    connector.listen(Arc::new(usrv::apps::session_router::ServiceRouter::new(
-        destinations,
-        maker.clone(),
-        app_modes.clone(),
-        sessions.clone(),
-        auth.ctext().to_owned(),
-        my_id.clone(),
-        auth.clone(),
-        messages.clone(),
-    )));
+    let router: Arc<dyn usrv::core::session::Router> =
+        Arc::new(usrv::apps::session_router::ServiceRouter::new(
+            destinations,
+            maker.clone(),
+            app_modes.clone(),
+            sessions.clone(),
+            auth.ctext().to_owned(),
+            my_id.clone(),
+            auth.clone(),
+            messages.clone(),
+        ));
+    connector.listen(router.clone());
+    let _daemon = sc.daemon.as_ref().map(|daemon| {
+        let attached = usrv::core::engine::Attached::attach(
+            &daemon.address,
+            usrv::core::engine::Listeners::terminals(sc),
+            monitor_tx.clone(),
+            datagram_tx.clone(),
+        );
+        usrv::core::transport::Connector::listen(&attached, router.clone());
+        log::info!("Session daemon: {}", daemon.address);
+        attached
+    });
 
     // ---- Servers ----
 
@@ -323,55 +350,6 @@ async fn main() -> anyhow::Result<()> {
                     metrics,
                     cancel.clone(),
                     tls.clone()
-                )
-            );
-        }
-    }
-    if let Some(ref telnet_cfg) = svc.telnet {
-        for binding in telnet_cfg.tcp.iter() {
-            let addr = binding.addr;
-            let tls = tls_for(binding)?;
-            let cfg = telnet::Config {
-                addr,
-                auth: auth.clone(),
-                tls: tls.clone(),
-                initial: Default::default(),
-            };
-            spawn_server!(
-                format!("Telnet server on {addr}"),
-                telnet::start_telnet_server(
-                    cfg,
-                    sessions.clone(),
-                    my_id.clone(),
-                    maker.clone(),
-                    app_modes.clone(),
-                    cancel.clone()
-                )
-            );
-        }
-    }
-    if let Some(ref ssh_cfg) = svc.ssh {
-        for binding in ssh_cfg.tcp.iter() {
-            let addr = binding.addr;
-            // The host key must survive restarts or every client sees a
-            // changed-identity warning.  Explicit config wins; otherwise
-            // it lives with the rest of the durable state.  `:memory:`
-            // storage keeps the generated-per-boot key.
-            let host_key_path = ssh_cfg.host_key.clone().or_else(|| {
-                (sc.storage.sqlite_data_dir != ":memory:")
-                    .then(|| format!("{}/ssh_host_key", sc.storage.sqlite_data_dir))
-            });
-            let cfg = ssh::Config { addr, host_key_path, ..ssh::Config::new(auth.clone()) };
-            spawn_server!(
-                format!("SSH server on {addr}"),
-                ssh::start_ssh_server(
-                    cfg,
-                    sessions.clone(),
-                    my_id.clone(),
-                    maker.clone(),
-                    app_modes.clone(),
-                    messages.clone(),
-                    cancel.clone()
                 )
             );
         }

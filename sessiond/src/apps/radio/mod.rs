@@ -42,16 +42,19 @@ pub async fn handle_radio_session(
     node_id: station::Id,
     protocol: Protocol,
     initial: session::mode::Next,
+    sysop: bool,
 ) -> Result<(), session::Error> {
-    let state = session::State::from_key(remote, false, node_id, session_key);
+    let state = session::State::from_key(remote, sysop, node_id, session_key);
 
     // Spawn TTY with radio network handle.
     let network = io::RadioNetworkHandle::new(adapter.clone());
     let interactive = initial == session::mode::Next::Node;
-    let echo = interactive.then_some(tty::EchoPolicy::Character);
+    let terminal = matches!(protocol, Protocol::Telnet | Protocol::Ssh);
+    let echo = (interactive || terminal).then_some(tty::EchoPolicy::Character);
     let mode =
         if initial == session::mode::Next::Abtp { tty::Mode::Raw } else { tty::Mode::Cooked };
-    let tty_config = tty::Config { echo, line_ending: tty::LineEnding::Cr, mode };
+    let line_ending = if terminal { tty::LineEnding::CrLf } else { tty::LineEnding::Cr };
+    let tty_config = tty::Config { echo, line_ending, mode };
     let (tty_reader, tty_writer, feed_tx) = tty::spawn(tty_config, network);
 
     // Bridging task: SessionEvent → TTY feed channel.
@@ -62,8 +65,10 @@ pub async fn handle_radio_session(
     if interactive {
         // L2 links: CTEXT already sent at L2 on SABM acceptance.
         // L4 circuits: send CTEXT here (no L2 link to queue it on).
-        if matches!(protocol, Protocol::Netrom | Protocol::Inp3 | Protocol::Rose)
-            && !ctext.is_empty()
+        if matches!(
+            protocol,
+            Protocol::Netrom | Protocol::Inp3 | Protocol::Rose | Protocol::Telnet | Protocol::Ssh
+        ) && !ctext.is_empty()
         {
             session::Io::send(&mut io, &ctext).await?;
         }
@@ -172,6 +177,7 @@ mod tests {
                 id("VK2DOT"),
                 Protocol::Ax25,
                 Next::Abtp,
+                false,
             )
             .await
             .unwrap();

@@ -1191,7 +1191,6 @@ async fn dropping_the_handle_ends_the_attachment() {
 }
 
 #[test]
-#[ignore]
 fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
     use crate::types::config::services::{
         Bindings, SpawnServiceConfigBuilder, TcpBinding, TlsConfig,
