@@ -75,6 +75,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["e
 tracing-opentelemetry = "0.32"
 tracing-log = "0.2"
 opentelemetry-appender-tracing = "0.31"
+retrocompressor = "1.0.1"
 
 [dev-dependencies]
 http-body-util = "0.1"
