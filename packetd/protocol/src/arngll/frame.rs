@@ -138,7 +138,7 @@ impl MicLen {
 
 /// Which key a secured frame is sealed with (`KIM`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Key {
+pub enum KeyId {
     /// The key two stations share, named by their addresses.
     Pair,
     /// Key `KID` of a set both stations hold.
@@ -193,7 +193,7 @@ pub struct Security {
     /// Whether the payload is encrypted (`E`).
     pub(crate) encrypted: bool,
     /// The key it is sealed with.
-    pub(crate) key: Key,
+    pub(crate) key: KeyId,
     /// The sender's frame counter (`FCNT`).
     pub(crate) counter: u32,
     /// The message integrity code.
@@ -204,7 +204,7 @@ impl Security {
     /// A header for a frame to be sealed for authentication only, as
     /// the specification urges on amateur frequencies: `counter` under
     /// `key`, with a MIC of `mic_len` that sealing fills in.
-    pub fn authenticated(key: Key, counter: u32, mic_len: MicLen) -> Self {
+    pub fn authenticated(key: KeyId, counter: u32, mic_len: MicLen) -> Self {
         Self {
             encrypted: false,
             key,
@@ -216,8 +216,8 @@ impl Security {
     /// The security control field: `E`, `MICLN`, `KIM`.
     pub(crate) fn scf(&self) -> u8 {
         let kim = match self.key {
-            Key::Pair => 0,
-            Key::Index(_) => 1,
+            KeyId::Pair => 0,
+            KeyId::Index(_) => 1,
         };
         u8::from(self.encrypted) << 7 | (self.mic.len as u8) << 5 | kim << 3
     }
@@ -478,7 +478,7 @@ impl FrameInfo {
         if let Some(security) = &self.security {
             out.push(security.scf());
             out.extend_from_slice(&security.counter.to_be_bytes());
-            if let Key::Index(index) = security.key {
+            if let KeyId::Index(index) = security.key {
                 out.push(index);
             }
         }
@@ -599,8 +599,8 @@ fn parse_security(input: &mut &[u8]) -> winnow::PResult<Security, Error> {
     let scf = take(1usize).parse_next(input)?[0];
     let counter = be_u32.parse_next(input)?;
     let key = match (scf >> 3) & 0b11 {
-        0 => Key::Pair,
-        1 => Key::Index(take(1usize).parse_next(input)?[0]),
+        0 => KeyId::Pair,
+        1 => KeyId::Index(take(1usize).parse_next(input)?[0]),
         kim => {
             return Err(winnow::error::ErrMode::Backtrack(Error::ReservedKeyMode(
                 kim,
@@ -752,7 +752,7 @@ mod tests {
         let frame =
             FrameInfo::data(addr("N6DRC"), addr("N6NFI"), None).with_security(Some(Security {
                 encrypted: false,
-                key: Key::Index(7),
+                key: KeyId::Index(7),
                 counter: 0x0102_0304,
                 mic,
             }));
@@ -787,7 +787,7 @@ mod tests {
         let frame =
             FrameInfo::data(addr("N6DRC"), addr("N6NFI"), None).with_security(Some(Security {
                 encrypted: true,
-                key: Key::Pair,
+                key: KeyId::Pair,
                 counter: 9,
                 mic: Mic::from_octets(&[0x11; 4]).unwrap(),
             }));

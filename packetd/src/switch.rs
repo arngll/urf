@@ -3057,7 +3057,7 @@ mod tests {
         let us = HamAddr::try_from_callsign("NJ7P").unwrap();
         let them = HamAddr::try_from_callsign("N7LEM").unwrap();
         let security = protocol::arngll::Security::authenticated(
-            protocol::arngll::Key::Index(1),
+            protocol::arngll::KeyId::Index(1),
             1,
             protocol::arngll::MicLen::Octets8,
         );
