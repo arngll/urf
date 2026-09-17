@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Portions ported from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! WP update message codec — parse and generate WP update messages.
 //!
@@ -121,70 +120,50 @@ fn days_in_month(m: u32, leap: bool) -> u32 {
 }
 
 /// Clean a WP field value — "?" maps to empty string.
-fn clean_field(s: &str) -> String {
-    if s == "?" { String::new() } else { s.to_string() }
-}
-
-/// Format a field for WP message — empty maps to "?".
-fn format_field(s: &str) -> &str {
-    if s.is_empty() { "?" } else { s }
-}
-
-/// Parse all WP update entries from a message body.
-///
-/// Each line has the format: `On YYMMDD CALL/TYPE @ HOMEBBS zip ZIP NAME QTH`
 pub fn parse_wp_message(body: &str) -> Vec<WpUpdateEntry> {
-    let mut entries = Vec::new();
+    body.lines().filter_map(|line| parse_line(line.trim())).collect()
+}
 
-    for line in body.lines() {
-        let line = line.trim();
-        if !line.starts_with("On ") {
-            continue;
-        }
-
-        let parts: Vec<&str> = line.splitn(9, ' ').collect();
-        // Minimum: On YYMMDD CALL/TYPE @ HOMEBBS zip ZIP NAME
-        // Index:    0  1      2         3 4       5   6   7    (8=QTH optional)
-        if parts.len() < 8 {
-            continue;
-        }
-
-        let date_str = parts[1];
-        let timestamp = parse_date_yymmdd(date_str).unwrap_or(0);
-
-        let call_type = parts[2];
-        let (callsign, wp_type) = match call_type.split_once('/') {
-            Some((call, tp)) => {
-                let wt = match tp.chars().next() {
-                    Some(c) => wp::Type::from_char(c).unwrap_or(wp::Type::Guessed),
-                    None => wp::Type::Guessed,
-                };
-                (call.to_ascii_uppercase(), wt)
-            }
-            None => (call_type.to_ascii_uppercase(), wp::Type::Guessed),
-        };
-
-        // parts[3] should be "@"
-        if parts[3] != "@" {
-            continue;
-        }
-
-        let homebbs = clean_field(parts[4]);
-        // parts[5] should be "zip"
-        let zip = if parts[5].eq_ignore_ascii_case("zip") && parts.len() > 6 {
-            clean_field(parts[6])
-        } else {
-            String::new()
-        };
-
-        let name = if parts.len() > 7 { clean_field(parts[7]) } else { String::new() };
-
-        let qth = if parts.len() > 8 { clean_field(parts[8]) } else { String::new() };
-
-        entries.push(WpUpdateEntry { callsign, wp_type, homebbs, zip, name, qth, timestamp });
+fn parse_line(line: &str) -> Option<WpUpdateEntry> {
+    let mut said = line.splitn(9, ' ');
+    if said.next()? != "On" {
+        return None;
     }
+    let timestamp = parse_date_yymmdd(said.next()?).unwrap_or(0);
+    let (callsign, wp_type) = station(said.next()?);
+    if said.next()? != "@" {
+        return None;
+    }
+    let homebbs = stated(said.next()?);
+    let zip = match said.next() {
+        Some(word) if word.eq_ignore_ascii_case("zip") => {
+            said.next().map(stated).unwrap_or_default()
+        }
+        _ => return None,
+    };
+    let name = said.next().map(stated).unwrap_or_default();
+    let qth = said.next().map(stated).unwrap_or_default();
+    Some(WpUpdateEntry { callsign, wp_type, homebbs, zip, name, qth, timestamp })
+}
 
-    entries
+fn format_field(said: &str) -> &str {
+    match said {
+        "" => "?",
+        text => text,
+    }
+}
+
+fn station(said: &str) -> (String, wp::Type) {
+    let (call, kind) = said.split_once('/').unwrap_or((said, ""));
+    let wp_type = kind.chars().next().and_then(wp::Type::from_char).unwrap_or(wp::Type::Guessed);
+    (call.to_ascii_uppercase(), wp_type)
+}
+
+fn stated(said: &str) -> String {
+    match said {
+        "?" => String::new(),
+        text => text.to_owned(),
+    }
 }
 
 /// Generate a WP update message body from records.

@@ -1,207 +1,121 @@
 // SPDX-License-Identifier: MIT
-// Portions ported from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
-//! WP domain logic — validation, dual-copy update, housekeeping, broadcast.
+//! What the White Pages keep about a station, and what a broadcast says.
 //!
-//! Free functions that operate on [`wp::Record`] values, independent of
-//! the store implementation.
+//! Design: [white-pages](/docs/design/white-pages.md)
 
 use crate::types::wp;
 
-// ── Validation ────────────────────────────────────────────────────────
-
-/// System callsigns that should not have WP records.
-const SYSTEM_CALLS: &[&str] = &[
-    "RMS", "SYSTEM", "SYSOP", "SMTP", "AMPR", "FILE", "MCAST", "SYNC", "SWITCH", "WINLINK", "CMS",
-    "GATEWAY", "SERVER", "RELAY",
+const RESERVED: &[&str] = &[
+    "AMPR", "CMS", "FILE", "GATEWAY", "MCAST", "RELAY", "RMS", "SERVER", "SMTP", "SWITCH", "SYNC",
+    "SYSOP", "SYSTEM", "WINLINK",
 ];
 
-/// Check if a callsign is valid for WP purposes.
-///
-/// Must be 3–7 characters, contain at least one letter and one digit,
-/// and not contain colons or spaces.
+pub const PROMOTE_THRESHOLD_SECS: u64 = 30 * 24 * 60 * 60;
+
+const BROADCAST_LIMIT: usize = 100_000;
+
 pub fn is_valid_wp_call(call: &str) -> bool {
-    let len = call.len();
-    if !(3..=7).contains(&len) {
-        return false;
-    }
-    if call.contains(':') || call.contains(' ') {
-        return false;
-    }
-    let has_letter = call.chars().any(|c| c.is_ascii_alphabetic());
-    let has_digit = call.chars().any(|c| c.is_ascii_digit());
-    has_letter && has_digit
+    (3..=7).contains(&call.len())
+        && call.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+        && call.chars().any(|ch| ch.is_ascii_alphabetic())
+        && call.chars().any(|ch| ch.is_ascii_digit())
 }
 
-/// Check if a callsign is a system/reserved call.
 pub fn is_system_call(call: &str) -> bool {
-    let upper = call.to_ascii_uppercase();
-    SYSTEM_CALLS.iter().any(|&s| s == upper)
+    RESERVED.iter().any(|reserved| call.eq_ignore_ascii_case(reserved))
 }
 
-/// Full WP validation: valid format and not a system call.
 pub fn validate_wp_call(call: &str) -> bool {
     is_valid_wp_call(call) && !is_system_call(call)
 }
 
-// ── Dual-copy update ──────────────────────────────────────────────────
+struct Copies<'a> {
+    stated: &'a mut String,
+    heard: &'a mut String,
+}
 
-/// 30 days in seconds — threshold for promoting secondary to primary.
-pub const PROMOTE_THRESHOLD_SECS: u64 = 30 * 24 * 60 * 60;
+impl Copies<'_> {
+    fn take(self, said: &str, from_the_station: bool) -> bool {
+        if said.is_empty() {
+            return false;
+        }
+        if from_the_station {
+            if self.stated == said && self.heard == said {
+                return false;
+            }
+            self.stated.clear();
+            self.stated.push_str(said);
+            self.heard.clear();
+            self.heard.push_str(said);
+            return true;
+        }
+        let mut changed = false;
+        if self.heard != said {
+            self.heard.clear();
+            self.heard.push_str(said);
+            changed = true;
+        }
+        if self.stated.is_empty() {
+            self.stated.push_str(self.heard);
+            changed = true;
+        }
+        changed
+    }
+}
 
-/// Apply a WP update to a record with dual-copy semantics.
-///
-/// Implements the BPQ/FBB WP update algorithm:
-/// - `Type::User` overwrites both primary and secondary copies.
-/// - `Type::Inferred` / `Type::Guessed` only updates the secondary copy
-///   (filling in empty primaries as needed).
-/// - Stale timestamps (older than the record's `last_modified`) are rejected.
-/// - Empty fields are filled from any update regardless of authority.
-///
-/// Returns `true` if the record was modified, `false` if rejected.
 pub fn apply_update(
     record: &mut wp::Record,
     wp_type: wp::Type,
     info: &wp::UpdateInfo,
     timestamp: u64,
 ) -> bool {
-    // Reject stale updates (older than what we have).
     if timestamp > 0 && record.last_modified > 0 && timestamp < record.last_modified {
         return false;
     }
+    let from_the_station = wp_type == wp::Type::User;
+    let said = |text: &Option<String>| text.clone().unwrap_or_default();
 
-    let mut modified = false;
-
-    // Update name if provided.
-    if let Some(name) = &info.name
-        && !name.is_empty()
+    let mut changed = false;
+    let name = said(&info.name);
+    if !name.is_empty()
         && (record.name.is_empty() || wp_type >= record.wp_type)
+        && record.name != name
     {
-        record.name = name.clone();
-        modified = true;
+        record.name = name;
+        changed = true;
     }
+    changed |= Copies { stated: &mut record.first_homebbs, heard: &mut record.second_homebbs }
+        .take(&said(&info.homebbs).to_ascii_uppercase(), from_the_station);
+    changed |= Copies { stated: &mut record.first_qth, heard: &mut record.second_qth }
+        .take(&said(&info.qth), from_the_station);
+    changed |= Copies { stated: &mut record.first_zip, heard: &mut record.second_zip }
+        .take(&said(&info.zip), from_the_station);
 
-    // Update homebbs with dual-copy semantics.
-    if let Some(homebbs) = &info.homebbs
-        && !homebbs.is_empty()
-    {
-        let hb = homebbs.to_ascii_uppercase();
-        match wp_type {
-            wp::Type::User => {
-                if record.first_homebbs != hb || record.second_homebbs != hb {
-                    record.first_homebbs = hb.clone();
-                    record.second_homebbs = hb;
-                    modified = true;
-                }
-            }
-            wp::Type::Inferred | wp::Type::Guessed => {
-                if record.second_homebbs != hb {
-                    record.second_homebbs = hb;
-                    modified = true;
-                }
-                if record.first_homebbs.is_empty() {
-                    record.first_homebbs = record.second_homebbs.clone();
-                    modified = true;
-                }
-            }
-        }
-    }
-
-    // Update QTH with dual-copy semantics.
-    if let Some(qth) = &info.qth
-        && !qth.is_empty()
-    {
-        match wp_type {
-            wp::Type::User => {
-                if record.first_qth != *qth || record.second_qth != *qth {
-                    record.first_qth = qth.clone();
-                    record.second_qth = qth.clone();
-                    modified = true;
-                }
-            }
-            wp::Type::Inferred | wp::Type::Guessed => {
-                if record.second_qth != *qth {
-                    record.second_qth = qth.clone();
-                    modified = true;
-                }
-                if record.first_qth.is_empty() {
-                    record.first_qth = record.second_qth.clone();
-                    modified = true;
-                }
-            }
-        }
-    }
-
-    // Update ZIP with dual-copy semantics.
-    if let Some(zip) = &info.zip
-        && !zip.is_empty()
-    {
-        match wp_type {
-            wp::Type::User => {
-                if record.first_zip != *zip || record.second_zip != *zip {
-                    record.first_zip = zip.clone();
-                    record.second_zip = zip.clone();
-                    modified = true;
-                }
-            }
-            wp::Type::Inferred | wp::Type::Guessed => {
-                if record.second_zip != *zip {
-                    record.second_zip = zip.clone();
-                    modified = true;
-                }
-                if record.first_zip.is_empty() {
-                    record.first_zip = record.second_zip.clone();
-                    modified = true;
-                }
-            }
-        }
-    }
-
-    if modified {
-        record.wp_type = record.wp_type.max(wp_type);
-        record.last_modified = timestamp;
+    if changed {
         record.changed = true;
+        record.last_modified = timestamp;
+        record.wp_type = record.wp_type.max(wp_type);
     }
-
-    // Always bump seen counters, even if no fields changed.
     record.seen_count = record.seen_count.saturating_add(1);
     record.last_seen = record.last_seen.max(timestamp);
-
     true
 }
 
-// ── Homebbs resolution ────────────────────────────────────────────────
-
-/// Resolve the current home BBS for a WP record.
-///
-/// Prefers the primary (first) copy; falls back to the secondary.
 pub fn resolve_homebbs(record: &wp::Record) -> Option<&str> {
-    if !record.first_homebbs.is_empty() {
-        Some(&record.first_homebbs)
-    } else if !record.second_homebbs.is_empty() {
-        Some(&record.second_homebbs)
-    } else {
-        None
-    }
+    [&record.first_homebbs, &record.second_homebbs]
+        .into_iter()
+        .map(String::as_str)
+        .find(|homebbs| !homebbs.is_empty())
 }
 
-// ── Housekeeping ──────────────────────────────────────────────────────
-
-/// Promote secondary to primary if the record has been stable for
-/// [`PROMOTE_THRESHOLD_SECS`].
-///
-/// Returns `true` if the record was promoted (and `changed` was set).
 pub fn promote_if_stable(record: &mut wp::Record, now: u64) -> bool {
-    if record.second_homebbs.is_empty() {
+    let waited = now.saturating_sub(record.last_modified) >= PROMOTE_THRESHOLD_SECS;
+    let differs =
+        !record.second_homebbs.is_empty() && record.second_homebbs != record.first_homebbs;
+    if !(waited && differs) {
         return false;
     }
-    if record.second_homebbs == record.first_homebbs {
-        return false;
-    }
-    if now.saturating_sub(record.last_modified) < PROMOTE_THRESHOLD_SECS {
-        return false;
-    }
-
     record.first_homebbs = record.second_homebbs.clone();
     record.first_qth = record.second_qth.clone();
     record.first_zip = record.second_zip.clone();
@@ -209,76 +123,53 @@ pub fn promote_if_stable(record: &mut wp::Record, now: u64) -> bool {
     true
 }
 
-// ── Broadcast generation ──────────────────────────────────────────────
+fn said_or_unknown(text: &str) -> &str {
+    if text.is_empty() { "?" } else { text }
+}
 
-/// Generate WP broadcast message body from an iterator of records.
-///
-/// Formats changed, non-stale records in the standard WP update format:
-/// `On YYMMDD CALL/TYPE @ HOMEBBS zip ZIP NAME QTH\r\n`
-///
-/// Returns `None` if no records qualify.  Does **not** clear the changed
-/// flag — the caller is responsible for that.
+fn broadcast_line(record: &wp::Record) -> String {
+    let date = jiff::civil::Date::new(1970, 1, 1)
+        .expect("epoch")
+        .checked_add(
+            jiff::Span::new().days(i64::try_from(record.last_modified / 86400).unwrap_or(0)),
+        )
+        .unwrap_or_else(|_| jiff::civil::Date::new(1970, 1, 1).expect("epoch"));
+    let kind = match record.wp_type {
+        wp::Type::User => 'U',
+        wp::Type::Inferred => 'I',
+        wp::Type::Guessed => 'G',
+    };
+    format!(
+        "On {:02}{:02}{:02} {}/{kind} @ {} zip {} {} {}\r\n",
+        date.year() % 100,
+        date.month(),
+        date.day(),
+        record.callsign,
+        record.first_homebbs,
+        said_or_unknown(&record.first_zip),
+        said_or_unknown(&record.name),
+        said_or_unknown(&record.first_qth),
+    )
+}
+
 pub fn create_broadcast<'a>(
     records: impl Iterator<Item = &'a wp::Record>,
     max_age_secs: u64,
     now: u64,
 ) -> Option<String> {
-    let cutoff = now.saturating_sub(max_age_secs);
+    let oldest = now.saturating_sub(max_age_secs);
     let mut body = String::new();
-
-    for record in records {
-        if !record.changed {
-            continue;
-        }
-        if record.last_modified < cutoff {
-            continue;
-        }
-        if record.first_homebbs.is_empty() {
-            continue;
-        }
-
-        let (y, m, d) = unix_days_to_ymd(record.last_modified / 86400);
-
-        let wp_type_char = match record.wp_type {
-            wp::Type::User => 'U',
-            wp::Type::Inferred => 'I',
-            wp::Type::Guessed => 'G',
-        };
-        let zip = if record.first_zip.is_empty() { "?" } else { &record.first_zip };
-        let name = if record.name.is_empty() { "?" } else { &record.name };
-        let qth = if record.first_qth.is_empty() { "?" } else { &record.first_qth };
-
-        body.push_str(&format!(
-            "On {:02}{:02}{:02} {}/{} @ {} zip {} {} {}\r\n",
-            y % 100,
-            m,
-            d,
-            record.callsign,
-            wp_type_char,
-            record.first_homebbs,
-            zip,
-            name,
-            qth
-        ));
-
-        if body.len() > 100_000 {
+    let worth_saying = |record: &&wp::Record| {
+        record.changed && record.last_modified >= oldest && !record.first_homebbs.is_empty()
+    };
+    for record in records.filter(worth_saying) {
+        body.push_str(&broadcast_line(record));
+        if body.len() > BROADCAST_LIMIT {
             break;
         }
     }
-
-    if body.is_empty() { None } else { Some(body) }
+    (!body.is_empty()).then_some(body)
 }
-
-/// Convert Unix days (since epoch) to (year, month, day).
-fn unix_days_to_ymd(days: u64) -> (u32, u32, u32) {
-    let date = jiff::civil::Date::new(1970, 1, 1)
-        .expect("epoch")
-        .checked_add(jiff::Span::new().days(days as i64))
-        .expect("valid date");
-    (date.year() as u32, date.month() as u32, date.day() as u32)
-}
-
-// ── Tests ─────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
@@ -521,10 +412,19 @@ mod tests {
     }
 
     #[test]
-    fn unix_days_to_ymd_basic() {
-        let (y, m, d) = super::unix_days_to_ymd(19737);
-        assert_eq!(y, 2024);
-        assert_eq!(m, 1);
-        assert_eq!(d, 15);
+    fn a_broadcast_line_dates_a_record_by_when_it_last_changed() {
+        let mut rec = make_record("N7LEM");
+        rec.first_homebbs = "W1AW".into();
+        rec.name = "Dan".into();
+        rec.first_qth = "Seattle".into();
+        rec.first_zip = "98101".into();
+        rec.wp_type = wp::Type::User;
+        rec.last_modified = 19737 * 86400;
+        rec.changed = true;
+
+        assert_eq!(
+            create_broadcast(std::iter::once(&rec), u64::MAX, 19737 * 86400).unwrap(),
+            "On 240115 N7LEM/U @ W1AW zip 98101 Dan Seattle\r\n"
+        );
     }
 }
