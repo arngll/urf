@@ -731,6 +731,24 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "usrv-7mo.3"]
+    async fn a_profile_command_with_no_value_says_the_current_one() {
+        let mut ui = make_text_ui();
+        assert_eq!(say(&mut ui, "N").await, said("Name is not set\n"));
+        assert_eq!(say(&mut ui, "Q").await, said("QTH is not set\n"));
+        assert_eq!(say(&mut ui, "HO").await, said("HomeBBS is not set\n"));
+        assert_eq!(say(&mut ui, "Z").await, said("ZIP is not set\n"));
+        say(&mut ui, "N Dan Cross").await;
+        say(&mut ui, "Q Sydney, NSW").await;
+        say(&mut ui, "HO VK2DOT").await;
+        say(&mut ui, "Z 2000").await;
+        assert_eq!(say(&mut ui, "NAME").await, said("Name is Dan Cross\n"));
+        assert_eq!(say(&mut ui, "QTH").await, said("QTH is Sydney, NSW\n"));
+        assert_eq!(say(&mut ui, "HOMEBBS").await, said("HomeBBS is VK2DOT\n"));
+        assert_eq!(say(&mut ui, "ZIP").await, said("ZIP is 2000\n"));
+    }
+
+    #[tokio::test]
     async fn the_profile_commands_store_what_they_are_given() {
         let mut ui = make_text_ui();
         assert_eq!(say(&mut ui, "NAME John Smith").await, said("Name updated.\n"));
