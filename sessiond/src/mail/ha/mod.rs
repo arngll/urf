@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
-// Portions ported from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
+
+//! Hierarchical addresses: the areas an @BBS names, widest first.
+//!
+//! Design: [mail-routing](/docs/design/mail-routing.md)
 
 pub mod tables;
 
 const WORLD: &str = "WW";
-const WORLD_LONG: &str = "WWW";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Address {
@@ -12,48 +14,38 @@ pub struct Address {
     local: bool,
 }
 
-fn said(parts: &[String], four_char_cont: bool) -> Option<String> {
-    let name = parts.last()?;
+enum Names {
+    World,
+    Continent(String),
+    Country(String),
+    List,
+}
+
+fn names(area: &str, four_char_cont: bool) -> Names {
+    if area == WORLD || area == "WWW" {
+        return Names::World;
+    }
+    if let Some(continent) = continent_named(area, four_char_cont) {
+        return Names::Continent(continent);
+    }
+    match tables::continent_of(area).and_then(|two| continent_named(two, four_char_cont)) {
+        Some(continent) => Names::Country(continent),
+        None => Names::List,
+    }
+}
+
+fn continent_named(area: &str, four_char_cont: bool) -> Option<String> {
     tables::CONTINENTS
         .iter()
-        .find(|c| c.four == name || c.two == name)
-        .map(|c| if four_char_cont { c.four } else { c.two }.to_owned())
+        .find(|continent| continent.four == area || continent.two == area)
+        .map(|continent| if four_char_cont { continent.four } else { continent.two }.to_owned())
 }
 
-fn continent_of(country: &str, four_char_cont: bool) -> Option<String> {
-    let two = tables::continent_of(country)?;
-    said(&[two.to_owned()], four_char_cont)
-}
-
-fn split(text: &str) -> Vec<String> {
+fn areas(text: &str) -> Vec<String> {
     text.split('.')
-        .map(|part| part.trim().to_ascii_uppercase())
-        .filter(|part| !part.is_empty())
+        .map(|area| area.trim().to_ascii_uppercase())
+        .filter(|area| !area.is_empty())
         .collect()
-}
-
-fn is_world(element: &str) -> bool {
-    element == WORLD || element == WORLD_LONG
-}
-
-fn completed(parts: &mut Vec<String>, four_char_cont: bool) -> bool {
-    let Some(last) = parts.last().cloned() else {
-        return false;
-    };
-    if is_world(&last) {
-        parts.pop();
-        return true;
-    }
-    if let Some(continent) = said(parts, four_char_cont) {
-        parts.pop();
-        parts.push(continent);
-        return true;
-    }
-    if let Some(continent) = continent_of(&last, four_char_cont) {
-        parts.push(continent);
-        return true;
-    }
-    false
 }
 
 impl Address {
@@ -62,23 +54,37 @@ impl Address {
     }
 
     pub fn of_message(at: &str, four_char_cont: bool) -> Option<Self> {
-        let mut parts = split(at);
-        parts.last()?;
-        let local = !completed(&mut parts, four_char_cont);
-        let mut elements: Vec<String> = parts.into_iter().rev().collect();
-        if !local {
-            elements.insert(0, WORLD.to_owned());
-        }
-        Some(Self { elements, local })
+        let mut said = areas(at);
+        let last = said.pop()?;
+        let (widest, local) = match names(&last, four_char_cont) {
+            Names::World => (Vec::new(), false),
+            Names::Continent(continent) => (vec![continent], false),
+            Names::Country(continent) => (vec![continent, last], false),
+            Names::List => (vec![last], true),
+        };
+        Some(Self::of(said, widest, local))
     }
 
     pub fn of_route(text: &str, four_char_cont: bool) -> Option<Self> {
-        let mut parts = split(text);
-        parts.last()?;
-        completed(&mut parts, four_char_cont);
-        let mut elements: Vec<String> = parts.into_iter().rev().collect();
-        elements.insert(0, WORLD.to_owned());
-        Some(Self { elements, local: false })
+        let mut said = areas(text);
+        let last = said.pop()?;
+        let widest = match names(&last, four_char_cont) {
+            Names::World => Vec::new(),
+            Names::Continent(continent) => vec![continent],
+            Names::Country(continent) => vec![continent, last],
+            Names::List => vec![last],
+        };
+        Some(Self::of(said, widest, false))
+    }
+
+    fn of(said: Vec<String>, widest: Vec<String>, local: bool) -> Self {
+        let mut elements = Vec::with_capacity(said.len() + widest.len() + 1);
+        if !local {
+            elements.push(WORLD.to_owned());
+        }
+        elements.extend(widest);
+        elements.extend(said.into_iter().rev());
+        Self { elements, local }
     }
 
     pub fn elements(&self) -> &[String] {

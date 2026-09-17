@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: MIT
-// Portions ported from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
-//! Message routing engine — determines which forward remotes should receive each message.
+//! Message routing: which partners a message is forwarded to.
 //!
-//! Uses hierarchical addressing, TO/AT matching, and remote configuration
-//! to produce a list of remote station identifiers for each message.
-
-use crate::types::config::ForwardRemoteConfig;
-use crate::types::{message, station};
+//! Design: [mail-routing](/docs/design/mail-routing.md)
 
 use crate::mail::ha::Address;
 use crate::store::{profile, wp};
+use crate::types::config::ForwardRemoteConfig;
+use crate::types::{message, station};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
@@ -22,70 +19,107 @@ pub struct Settings {
 
 struct Partner {
     id: station::Id,
-    to_calls: Vec<String>,
-    at_calls: Vec<String>,
-    wildcards: Vec<String>,
+    calls: Vec<String>,
+    bbss: Vec<String>,
+    starts: Vec<String>,
     bulletin_routes: Vec<Address>,
-    personal_routes: Vec<Address>,
-    home: Address,
-    personal_only: bool,
+    directed_routes: Vec<Address>,
+    place: Address,
+    takes_bulletins: bool,
+}
+
+struct Addressed<'a> {
+    to: String,
+    area: Option<&'a Address>,
+    bbs: &'a str,
+    personal: bool,
 }
 
 impl Partner {
     fn of(config: &ForwardRemoteConfig, settings: &Settings) -> Option<Self> {
-        let four_char_cont = settings.four_char_cont;
-        let route = |text: &String| Address::of_route(text, four_char_cont);
         let id = config.id.clone()?;
         if id.to_string().eq_ignore_ascii_case(&settings.local) {
             return None;
         }
+        let four = settings.four_char_cont;
+        let route = |text: &String| Address::of_route(text, four);
+        let bulletin_routes: Vec<Address> = config.ha_patterns.iter().filter_map(route).collect();
+        let directed_routes: Vec<Address> = match config.ha_patterns_personal.is_empty() {
+            true => bulletin_routes.clone(),
+            false => config.ha_patterns_personal.iter().filter_map(route).collect(),
+        };
         Some(Self {
             id,
-            to_calls: config.to_calls.iter().map(|c| c.to_ascii_uppercase()).collect(),
-            at_calls: config
-                .at_calls
-                .iter()
-                .filter(|c| !c.contains('*'))
-                .map(|c| c.to_ascii_uppercase())
-                .collect(),
-            wildcards: config
+            calls: upper(&config.to_calls),
+            bbss: upper(
+                &config
+                    .at_calls
+                    .iter()
+                    .filter(|c| !c.contains('*'))
+                    .cloned()
+                    .collect::<Vec<String>>(),
+            ),
+            starts: config
                 .at_calls
                 .iter()
                 .filter_map(|c| c.split_once('*'))
-                .map(|(before, _)| before.to_ascii_uppercase())
+                .map(|(start, _)| start.to_ascii_uppercase())
                 .collect(),
-            bulletin_routes: config.ha_patterns.iter().filter_map(route).collect(),
-            personal_routes: if config.ha_patterns_personal.is_empty() {
-                config.ha_patterns.iter().filter_map(route).collect()
-            } else {
-                config.ha_patterns_personal.iter().filter_map(route).collect()
-            },
-            home: Address::of_route(&config.bbsha, four_char_cont).unwrap_or_else(Address::world),
-            personal_only: config.personal_only,
+            bulletin_routes,
+            directed_routes,
+            place: Address::of_route(&config.bbsha, four).unwrap_or_else(Address::world),
+            takes_bulletins: !config.personal_only,
         })
     }
 
-    fn named(&self, at_bbs: &str) -> bool {
-        !at_bbs.is_empty()
-            && (self.id.to_string() == at_bbs || self.at_calls.iter().any(|c| c == at_bbs))
+    fn wanted(&self, message: &Addressed<'_>) -> bool {
+        self.takes_bulletins || message.personal
     }
+
+    fn named_by(&self, message: &Addressed<'_>) -> bool {
+        self.calls.contains(&message.to) || self.keeps(message.bbs)
+    }
+
+    fn keeps(&self, bbs: &str) -> bool {
+        !bbs.is_empty() && (self.id.to_string() == bbs || self.bbss.iter().any(|at| at == bbs))
+    }
+
+    fn floods_to(&self, area: &Address) -> bool {
+        area.covers(&self.place) && self.bulletin_routes.iter().any(|route| route.covers(area))
+    }
+
+    fn directs(&self, area: &Address) -> Option<usize> {
+        self.directed_routes
+            .iter()
+            .filter(|route| route.covers(area))
+            .map(|route| route.elements().len())
+            .max()
+    }
+
+    fn starts_with(&self, bbs: &str) -> Option<usize> {
+        self.starts.iter().filter(|start| bbs.starts_with(start.as_str())).map(String::len).max()
+    }
+}
+
+fn upper(text: &[String]) -> Vec<String> {
+    text.iter().map(|one| one.to_ascii_uppercase()).collect()
 }
 
 pub struct Routes {
     partners: Vec<Partner>,
-    home: Address,
+    here: Address,
     four_char_cont: bool,
-    send_p_to_multiple: bool,
+    to_every_best: bool,
 }
 
 impl Routes {
     pub fn new(partners: &[ForwardRemoteConfig], settings: Settings) -> Self {
         Self {
             partners: partners.iter().filter_map(|p| Partner::of(p, &settings)).collect(),
-            home: Address::of_route(&settings.bbsha, settings.four_char_cont)
+            here: Address::of_route(&settings.bbsha, settings.four_char_cont)
                 .unwrap_or_else(Address::world),
             four_char_cont: settings.four_char_cont,
-            send_p_to_multiple: settings.send_p_to_multiple,
+            to_every_best: settings.send_p_to_multiple,
         }
     }
 
@@ -95,142 +129,124 @@ impl Routes {
         wp: Option<&dyn wp::Store>,
         profiles: Option<&dyn profile::Store>,
     ) -> Vec<station::Id> {
-        let at = Address::of_message(&msg.at, self.four_char_cont);
-        if msg.msg_type == message::Type::Bulletin {
-            return if self.floods(at.as_ref()) {
-                self.flood(msg, at.as_ref())
-            } else {
-                self.direct(msg, at.as_ref(), false)
-            };
-        }
-        let taken = self.direct(msg, at.as_ref(), true);
-        if !taken.is_empty() || !msg.at.is_empty() {
+        let area = Address::of_message(&msg.at, self.four_char_cont);
+        let taken = self.decide(msg, area.as_ref());
+        if !taken.is_empty() || !msg.at.is_empty() || msg.msg_type == message::Type::Bulletin {
             return taken;
         }
-        for home in [
+        [
             profiles.and_then(|p| p.lookup_homebbs(&msg.to).ok().flatten()),
             wp.and_then(|w| w.lookup_homebbs(&msg.to).ok().flatten()),
         ]
         .into_iter()
         .flatten()
-        {
-            let at = Address::of_message(&home.to_string(), self.four_char_cont);
-            let mut said = msg.clone();
-            said.at = home.to_string();
-            let taken = self.direct(&said, at.as_ref(), true);
-            if !taken.is_empty() {
-                return taken;
-            }
-        }
-        Vec::new()
+        .find_map(|home| {
+            let home = home.to_string();
+            let area = Address::of_message(&home, self.four_char_cont);
+            let said = message::Header { at: home, ..msg.clone() };
+            let taken = self.decide(&said, area.as_ref());
+            (!taken.is_empty()).then_some(taken)
+        })
+        .unwrap_or_default()
     }
 
-    fn floods(&self, at: Option<&Address>) -> bool {
-        match at {
-            None => true,
-            Some(area) if area.is_local() => true,
-            Some(area) => area.covers(&self.home),
-        }
-    }
-
-    fn flood(&self, msg: &message::Header, at: Option<&Address>) -> Vec<station::Id> {
-        let to = msg.to.to_ascii_uppercase();
-        let at_bbs = at.map_or("", Address::at_bbs);
-        let mut taken = Vec::new();
-        for partner in self.partners.iter().filter(|p| !p.personal_only) {
-            if partner.to_calls.iter().any(|c| c == &to) || partner.named(at_bbs) {
-                taken.push(partner.id.clone());
-                continue;
-            }
-            let Some(area) = at else {
-                continue;
-            };
-            if area.covers(&partner.home)
-                && partner.bulletin_routes.iter().any(|route| route.covers(area))
-            {
-                taken.push(partner.id.clone());
-            }
-        }
-        if taken.is_empty() { self.wildcarded(at_bbs, false) } else { taken }
-    }
-
-    fn direct(
-        &self,
-        msg: &message::Header,
-        at: Option<&Address>,
-        personal: bool,
-    ) -> Vec<station::Id> {
-        let to = msg.to.to_ascii_uppercase();
-        let at_bbs = at.map_or("", Address::at_bbs);
-        let many = personal && self.send_p_to_multiple;
-        let taking = || self.partners.iter().filter(|p| personal || !p.personal_only);
-
-        let mut named: Vec<station::Id> = Vec::new();
-        for partner in taking() {
-            if partner.to_calls.iter().any(|c| c == &to) {
-                named.push(partner.id.clone());
-                if !many {
-                    break;
-                }
-            }
-        }
-        if !named.is_empty() {
-            return named;
-        }
-
-        for partner in taking() {
-            if partner.named(at_bbs) {
-                named.push(partner.id.clone());
-                if !many {
-                    break;
-                }
-            }
-        }
-        if !named.is_empty() {
-            return named;
-        }
-
-        let Some(area) = at else {
-            return Vec::new();
+    fn decide(&self, msg: &message::Header, area: Option<&Address>) -> Vec<station::Id> {
+        let message = Addressed {
+            to: msg.to.to_ascii_uppercase(),
+            area,
+            bbs: area.map_or("", Address::at_bbs),
+            personal: msg.msg_type != message::Type::Bulletin,
         };
-        let mut best = 0;
-        for partner in taking() {
-            let Some(depth) = partner
-                .personal_routes
-                .iter()
-                .filter(|route| route.covers(area))
-                .map(|route| route.elements().len())
-                .max()
-            else {
-                continue;
-            };
-            if depth > best {
-                best = depth;
-                named = vec![partner.id.clone()];
-            } else if depth == best && many {
-                named.push(partner.id.clone());
-            }
+        match self.floods(&message) {
+            true => self.everyone_in_the_area(&message),
+            false => self.one_partner(&message),
         }
-        if !named.is_empty() {
-            return named;
-        }
-
-        self.wildcarded(at_bbs, personal)
     }
 
-    fn wildcarded(&self, at_bbs: &str, personal: bool) -> Vec<station::Id> {
-        if at_bbs.is_empty() {
-            return Vec::new();
-        }
-        let mut best: Option<(usize, station::Id)> = None;
-        for partner in self.partners.iter().filter(|p| personal || !p.personal_only) {
-            for prefix in partner.wildcards.iter().filter(|w| at_bbs.starts_with(w.as_str())) {
-                if best.as_ref().is_none_or(|(so_far, _)| prefix.len() > *so_far) {
-                    best = Some((prefix.len(), partner.id.clone()));
-                }
+    fn floods(&self, message: &Addressed<'_>) -> bool {
+        !message.personal
+            && match message.area {
+                None => true,
+                Some(area) => area.is_local() || area.covers(&self.here),
             }
+    }
+
+    fn everyone_in_the_area(&self, message: &Addressed<'_>) -> Vec<station::Id> {
+        let taken: Vec<station::Id> = self
+            .taking(message)
+            .filter(|partner| {
+                partner.named_by(message)
+                    || message.area.is_some_and(|area| partner.floods_to(area))
+            })
+            .map(|partner| partner.id.clone())
+            .collect();
+        match taken.is_empty() {
+            true => self.by_the_start_of_the_bbs(message),
+            false => taken,
         }
-        best.map(|(_, id)| vec![id]).unwrap_or_default()
+    }
+
+    fn one_partner(&self, message: &Addressed<'_>) -> Vec<station::Id> {
+        self.by_the_call(message)
+            .or_else(|| self.by_the_bbs(message))
+            .or_else(|| self.by_the_closest_route(message))
+            .unwrap_or_else(|| self.by_the_start_of_the_bbs(message))
+    }
+
+    fn taking<'a>(&'a self, message: &'a Addressed<'a>) -> impl Iterator<Item = &'a Partner> {
+        self.partners.iter().filter(move |partner| partner.wanted(message))
+    }
+
+    fn first_or_all(
+        &self,
+        found: Vec<station::Id>,
+        message: &Addressed<'_>,
+    ) -> Option<Vec<station::Id>> {
+        match (found.is_empty(), self.to_every_best && message.personal) {
+            (true, _) => None,
+            (false, true) => Some(found),
+            (false, false) => Some(found.into_iter().take(1).collect()),
+        }
+    }
+
+    fn by_the_call(&self, message: &Addressed<'_>) -> Option<Vec<station::Id>> {
+        let found = self
+            .taking(message)
+            .filter(|partner| partner.calls.contains(&message.to))
+            .map(|partner| partner.id.clone())
+            .collect();
+        self.first_or_all(found, message)
+    }
+
+    fn by_the_bbs(&self, message: &Addressed<'_>) -> Option<Vec<station::Id>> {
+        let found = self
+            .taking(message)
+            .filter(|partner| partner.keeps(message.bbs))
+            .map(|partner| partner.id.clone())
+            .collect();
+        self.first_or_all(found, message)
+    }
+
+    fn by_the_closest_route(&self, message: &Addressed<'_>) -> Option<Vec<station::Id>> {
+        let area = message.area?;
+        let mut closest: Vec<(usize, station::Id)> = self
+            .taking(message)
+            .filter_map(|partner| partner.directs(area).map(|depth| (depth, partner.id.clone())))
+            .collect();
+        let best = closest.iter().map(|(depth, _)| *depth).max()?;
+        closest.retain(|(depth, _)| *depth == best);
+        let found = closest.into_iter().map(|(_, id)| id).collect();
+        self.first_or_all(found, message)
+    }
+
+    fn by_the_start_of_the_bbs(&self, message: &Addressed<'_>) -> Vec<station::Id> {
+        self.taking(message)
+            .filter_map(|partner| {
+                partner.starts_with(message.bbs).map(|length| (length, partner.id.clone()))
+            })
+            .max_by_key(|(length, _)| *length)
+            .map(|(_, id)| vec![id])
+            .unwrap_or_default()
     }
 }
 

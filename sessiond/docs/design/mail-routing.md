@@ -1,128 +1,126 @@
 # Mail routing
 
-usrv-e5w.6.  Which partners a message is forwarded to is decided by
-`mail::routing`, as a port of LinBPQ's `MatchMessagetoBBSList`
-(`MailRouting.c` 933-1738).  Before it, hierarchical addresses were
-matched as suffixes, every bulletin flooded to every partner whose
-patterns matched, and a partner's own hierarchical address (`bbsha`)
-was read by nobody.  This document says what LinBPQ does, what usrv
-does, and where the two differ on purpose.
+usrv-e5w.6, usrv-dy2.4.  When a message is entered here or arrives from
+a partner, routing decides which partners it is queued for.  This
+document is the specification: it says what routing must do in terms of
+messages and partners, and the tests in `mail::routing` say the same in
+code.  The behaviour is what a network of packet BBSs expects of a BBS,
+so it is fixed by interoperability rather than by taste; how it is
+stated and how it is written are ours.
+
+## What routing is given
+
+A **message** says who it is for (`to`), where that station is
+(`@BBS`), and what kind it is: personal, traffic or bulletin.
+
+A **partner** says what it wants:
+
+| What the partner says | Meaning |
+|-----------------------|---------|
+| `to_calls` | stations whose mail this partner takes, by callsign |
+| `at_calls` | BBSs it takes mail for; an entry with `*` matches by its start |
+| `ha_patterns` | the areas it takes bulletins for |
+| `ha_patterns_personal` | the areas it takes directed mail for, its bulletin areas when it names none |
+| `bbsha` | where the partner itself is |
+| `personal_only` | it takes no bulletins |
+
+The station says where it is (`services.mail.bbsha`), whether
+continents are named by four letters (`four_char_cont`), and whether a
+personal message may go to more than one partner
+(`send_p_to_multiple`).
 
 ## The hierarchical address
 
-A message's `@BBS` is a hierarchical address: `VK2DOT.NSW.AUS.OC`, most
-specific first.  LinBPQ works in elements from the top down with `WW`
-implied above them all, so that address is `WW, OC, AUS, NSW, VK2DOT`,
-and so is every partner's route and every partner's own address.  One
-address is *within* another when the shorter is a prefix of the longer
-from `WW` down, which is the same relation usrv's suffix matching
-expresses upside down.  usrv keeps the elements top-down, `WW` first, so
-that the comparisons read as LinBPQ's do.
+`@BBS` is a hierarchical address, most specific first:
+`VK2DOT.NSW.AUS.OC`.  Routing reads it as the areas it names, widest
+first, with the world above them all: `WW`, `OC`, `AUS`, `NSW`,
+`VK2DOT`.  One address **holds** another when it names the same areas
+down to where it stops: `WW.OC` holds `WW.OC.AUS.NSW.VK2DOT`, and
+`WW.OC.NZL` holds neither.
 
-An address that names no continent is completed before it is matched
-(`MailRouting.c` 1183-1313), by its last element:
+An address that stops short of the world is completed by what its last
+area names:
 
-| Last element | What it means | Completed to |
-|--------------|---------------|--------------|
-| `WW` or `WWW` | the world | as it is |
-| a continent (`EU`, `EURO`, …) | a continent | `….WW` |
-| a country (`AUS`, `GBR`, …) | a country | `….<continent>.WW` |
-| anything else | a local distribution list | as it is, and a bulletin so addressed floods |
+| Last area | Completed to |
+|-----------|--------------|
+| `WW` or `WWW` | the world, as written |
+| a continent | that continent, then the world |
+| a country | its continent, then the world |
+| anything else | nothing: the address names a local distribution list |
 
-The continent table is LinBPQ's twenty entries, each with a four-letter
-code and a two-letter one (`EURO`/`EU`, `NOAM`/`NA`, `AUNZ`/`OC` and so
-on), and the country table its ISO three-letter codes, each naming its
-continent.  Which form a completed address uses is the operator's
-`four_char_cont`, and the continent element of every address, route and
-partner address is put into that form before anything is compared, so
-`EU` and `EURO` never fail to match each other.
+Continents are named by four letters or by two, as the station asks,
+and every address, route and partner address is put into that form
+before anything is compared, so `EU` and `EURO` are one area.  A
+country names its continent through ISO 3166.
 
-The element before the first `.` is the message's `@BBS` proper (LinBPQ
-calls it `ATBBS`) and is what an `at_calls` entry or a partner's
-callsign is compared against.
+## What routing decides
 
-## Flooding or directing
+**A bulletin floods** when it has reached the area it is addressed to,
+which is when its address holds ours.  A bulletin to a local
+distribution list floods as well, having no area to travel through.
+Everything else is directed: personal mail, traffic, and a bulletin
+still on its way.
 
-A bulletin floods once it has reached its own area, and is directed
-until then (`MailRouting.c` 1316-1336, 1478).  It has reached its area
-when every element of its address equals ours at the same place, from
-`WW` down: the address is `WW.EU`, ours is `WW.EU.GBR.#23`, so a
-bulletin to `EU` has arrived and goes to everyone in it.  A bulletin to
-`WW.EU.DEU` has not, and is routed like a personal message until it
-reaches a station in Germany.  A bulletin whose address is a local
-distribution list floods at once, and one with no `@BBS` at all has no
-area to be in: it goes only where a `to_calls` or an `at_calls` entry
-says, or where the wildcarded `at_calls` do.
+**A flooded bulletin** goes to every partner that takes bulletins and
+answers to one of these, the first that answers deciding for that
+partner:
 
-Our own address is the operator's (`services.mail.bbsha`); a station
-that names none is in the world and nowhere narrower, so a bulletin for
-`WW` has arrived and everything narrower is directed.
+1. the message is for a station in the partner's `to_calls`;
+2. the message's `@BBS` is the partner's own callsign or one of its
+   `at_calls`;
+3. the message's address holds where the partner is, and one of the
+   partner's `ha_patterns` holds the message's address.
 
-## Who gets a flooded bulletin
+A partner that says nowhere it is counts as being in the world, so a
+bulletin for the world reaches it and nothing narrower does.
 
-Every partner is considered once, in the order the operator wrote them,
-and all that match are sent to (`MailRouting.c` 1637-1690):
+**A directed message** goes to one partner, found by these rules in
+order, the first rule that finds a partner deciding:
 
-1. a partner marked `personal_only` is skipped;
-2. the message's `to` in the partner's `to_calls` sends it there;
-3. the message's `@BBS` equal to the partner's callsign, or in its
-   `at_calls`, sends it there;
-4. otherwise the partner's own address and routes decide: the message's
-   address must be within the partner's `bbsha` (`WW.EU` reaches a
-   partner at `WW.EU.GBR.#23`, `WW.EU.DEU` does not), and one of the
-   partner's `ha_patterns` must be within the message's address.  A
-   partner that names no `bbsha` is in the world and nowhere narrower,
-   so it is flooded to for `WW` and for nothing else, where LinBPQ
-   floods to such a partner never (`CheckBBSHElementsFlood`,
-   1780-1839).
-
-A bulletin no partner takes falls back to the wildcarded `at_calls`,
-below.
-
-## Who gets a directed message
-
-The passes are ordered, and the first that matches decides
-(`MailRouting.c` 1478-1590):
-
-1. `to_calls`, skipping `personal_only` partners for anything but a
-   personal or NTS message;
-2. the `@BBS` equal to the partner's callsign, or in its `at_calls`;
-3. the partner whose `ha_patterns_personal` route is within the
-   message's address and matches most deeply; the first partner wins a
-   tie.  A partner's `bbsha` says nothing here;
-4. the wildcarded `at_calls`: an entry with a `*` matches by the text
-   before it, the longest such prefix wins, and the first partner wins a
+1. a partner whose `to_calls` names the station the message is for;
+2. a partner whose callsign or `at_calls` is the message's `@BBS`;
+3. the partner whose `ha_patterns_personal` route holds the message's
+   address most closely; where two hold it equally, the first wins;
+4. a partner whose `at_calls` has a `*` entry matching the start of the
+   message's `@BBS`; the longest such match wins, and the first wins a
    tie.
 
-With `send_p_to_multiple` a personal message goes to every partner at
-the best depth rather than the first (`MailRouting.c` 1447-1475).
+With `send_p_to_multiple` a personal message goes to every partner that
+ties at the closest route rather than to the first of them.
 
-A message is never queued for ourselves, nor back to the partner it
-arrived from, and queueing the same partner twice does nothing
-(`CheckAndSend`, 828-845).
+A bulletin that no partner takes falls to the wildcard rule as well.  A
+partner marked `personal_only` is passed over for anything but personal
+or traffic.  A message is never queued for a partner whose callsign is
+our own.
 
-## Matching
+**A message with no `@BBS`** names no area, so it reaches only the
+partners a callsign names: `to_calls`, `at_calls` and the wildcards.  A
+personal message with no `@BBS` is looked up first in the user profiles
+and then in the White Pages, and routed again with the home BBS found
+there.
 
-Elements are compared exactly, after being upper-cased; `.` separates
-them and nothing else does.  A `*` in an `at_calls` entry is a prefix
-wildcard: everything from the `*` on is ignored and the text before it
-must match the start of the `@BBS`.  There is no `?`.
+## Examples
 
-## What usrv does differently
+We are `GB7XXX.GBR.EU`.  The partners are `G8BPQ` at `G8BPQ.GBR.EU`
+taking `EU`, `DB0FOO` at `DB0FOO.DEU.EU` taking `EU`, and `W1AW` at
+`W1AW.CT.USA.NA` taking `WW`.
 
-Three differences are on purpose.  A partner that names no `bbsha` is
-taken to be in the world, so a bulletin for the whole world still
-reaches it; the same holds for our own address, so a station that names
-none floods what is addressed to `WW` and directs everything narrower.
-A partner that names no `ha_patterns_personal` directs by its
-`ha_patterns`, where LinBPQ reads only the personal ones.  And a route
-that names a country names its continent too, so `USA` and `USA.NA` are
-one route, where LinBPQ completes a message's address but not a
-route's.
+| Message | Goes to | Because |
+|---------|---------|---------|
+| bulletin `@EU` | G8BPQ, DB0FOO | its area holds ours, so it floods to the partners in Europe |
+| bulletin `@DEU.EU` | DB0FOO | Germany does not hold us, so it is directed by routes |
+| bulletin `@WW` | G8BPQ, DB0FOO, W1AW | the world holds every partner |
+| personal `@W1AW.CT.USA` | W1AW | its `@BBS` names the partner |
+| personal `@VE3XYZ.ON.CAN` | W1AW | only its route, `WW`, holds North America |
 
-Two of LinBPQ's limits are not copied: its twenty elements and
-forty-one characters per address are a fixed array, and usrv's are
-whatever the message says; and its `HADDROffet` (`"HA,N"`) is
-parsed and read by nobody, so usrv does not have it.  LinBPQ's
-`ampr.org` test reads before the start of a short `@BBS`
-(`MailRouting.c` 1022); usrv compares the whole element.
+## Where the behaviour comes from
+
+LinBPQ routes this way, and a BBS that routes otherwise misroutes mail
+in a network of BBSs that do not.  The rules above were established by
+reading LinBPQ and are stated here as rules, so that the code is
+written from the rules rather than from the reading.  Three of them are
+ours to choose and are chosen differently: a partner that names no
+`bbsha` is in the world rather than nowhere, so a bulletin for the
+world still reaches it; a partner with no personal routes directs by
+its bulletin routes; and a route that names a country names its
+continent too, so `USA` and `USA.NA` are one route.
