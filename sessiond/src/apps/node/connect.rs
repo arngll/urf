@@ -89,6 +89,14 @@ mod tests {
     }
 
     #[test]
+    fn what_the_operator_typed_is_named_whole_when_it_is_not_a_target() {
+        assert_eq!(
+            Target::parse("2043-651001").unwrap_err().to_string(),
+            "*** CONNECT: bad callsign '2043-651001': invalid SSID format: 651001"
+        );
+    }
+
+    #[test]
     fn a_callsign_is_a_netrom_circuit() {
         assert_eq!(Target::parse("VK2DOT").unwrap(), Target::Netrom { dst: id("VK2DOT") });
         assert_eq!(Target::parse("vk2dot-2").unwrap(), Target::Netrom { dst: id("VK2DOT-2") });
