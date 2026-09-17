@@ -2725,7 +2725,11 @@ status: `NotSupported` for a protocol the engine does not speak,
 `Refused` when the peer answers our SABM with DM, `Timeout` when it
 answers nothing, `NoSuchPort` for a port that is not there or, with no port named, a source no port answers to,
 `AlreadyLinked` when this engine already has a link to the station
-with a session on it, and `EngineFull` when it has no room for
+with a session on it, or with NET/ROM or ROSE on it (the detail says
+it is an internode link: LinBPQ drops text on such a link, and
+nothing on the link would tell the far end a session had joined it,
+so the session would wait on a far end that never greets it), and
+`EngineFull` when it has no room for
 another link.  `Busy` is the far end's, and nothing here says it
 yet: a peer's DM is `Refused`.
 A daemon shutting down takes every link down and closes each
@@ -2875,11 +2879,16 @@ already reaches does not build another.  The switch hands the
 caller's session, or the router's end, to the link there is
 (`LinkEntry::attach`, `Served`, the link thread's `Inbox`), which
 tells it the link is up, or that the link already serves one of that
-kind (`Closed::AlreadyLinked`, `FailureReason::AlreadyLinked`).  The
-far end sees the text on the shared link as any link's first text
-frame: a session is offered to its listeners.  Text nobody takes on a
-link the router uses is dropped and the link kept; on any other link
-it still brings the link down.
+kind (`Closed::AlreadyLinked`, `FailureReason::AlreadyLinked`).  A
+session handed to a link that carries NET/ROM or ROSE is refused the
+same way, with `Closed::InternodeLink`, whose detail says so: LinBPQ
+drops text on an internode link, and nothing on the link would tell
+a far end of either kind that a session had joined it, so a caller
+would wait for a greeting that comes only after it speaks.  Text a
+peer sends on such a link is still offered to listeners as any
+link's first text frame.  Text nobody takes on a link the router
+uses is dropped and the link kept; on any other link it still brings
+the link down.
 
 The sequence number space is shared across all PIDs on a link.
 A slow consumer on any PID blocks the entire link (RNR is per-link,

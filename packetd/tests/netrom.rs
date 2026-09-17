@@ -17,8 +17,6 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use tokio_stream::StreamExt;
-
 mod support;
 use support::{
     client_at, free_ports, listening, log_dir, netrom_listen, serve_netrom, spawn, station, tail,
@@ -168,64 +166,9 @@ fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
             .unwrap();
     });
 
-    // A plain AX.25 call on the same link gets its own text session:
-    // A serves N7LEM over AX.25 too, registered before the call so the
-    // caller's first text finds it, and answers.
-    let (mut ax25_client, ax25_listener) = runtime.block_on(async {
-        let mut client = client_at(&a_sessions).await;
-        let listener = client
-            .listen(usession::ListenRequest {
-                listen: Some(usession::listen_request::Listen::Ax25(
-                    usession::Ax25Listen {
-                        station: Some(station("N7LEM")),
-                        ports: vec![],
-                    },
-                )),
-                backlog: None,
-            })
-            .await
-            .unwrap()
-            .into_inner()
-            .listener;
-        (client, listener)
-    });
-    let ax25_server = runtime.spawn(async move {
-        let (to_engine, from_us) = tokio::sync::mpsc::channel(4);
-        to_engine
-            .send(usession::Inbound {
-                message: Some(usession::inbound::Message::Take(usession::Take {
-                    listener: ax25_listener,
-                })),
-            })
-            .await
-            .unwrap();
-        let mut circuit = ax25_client
-            .accept(tokio_stream::wrappers::ReceiverStream::new(from_us))
-            .await
-            .unwrap()
-            .into_inner();
-        let first = circuit.message().await.unwrap().expect("Established");
-        let Some(usession::from_engine::Message::Established(e)) = first.message else {
-            panic!("expected Established, got {:?}", first.message);
-        };
-        assert_eq!(e.protocol, usession::Protocol::Ax25 as i32);
-        to_engine
-            .send(usession::Inbound {
-                message: Some(usession::inbound::Message::Data(b"text link\r".to_vec())),
-            })
-            .await
-            .unwrap();
-        let mut heard = Vec::new();
-        while let Some(Ok(msg)) = circuit.next().await {
-            if let Some(usession::from_engine::Message::Data(data)) = msg.message {
-                heard.extend(data);
-            }
-        }
-        assert!(
-            String::from_utf8_lossy(&heard).contains("over ax25"),
-            "the caller's text did not arrive: {heard:?}"
-        );
-    });
+    // A plain AX.25 call on the same link is refused: the link carries
+    // NET/ROM, LinBPQ drops text on such a link, and nothing on it
+    // would tell the far end a session had joined.
     let output = Command::new(env!("CARGO_BIN_EXE_call"))
         .args([
             "N7LEM",
@@ -243,15 +186,11 @@ fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(
-        stdout.contains("text link"),
-        "the AX.25 call did not get its own session:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
+        stderr.contains(
+            "FAILURE_REASON_ALREADY_LINKED: the link to that station is an internode link"
+        ),
+        "the AX.25 call on the internode link was not refused:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))
     );
-    runtime.block_on(async {
-        tokio::time::timeout(Duration::from_secs(10), ax25_server)
-            .await
-            .expect("the AX.25 listener should finish")
-            .unwrap();
-    });
 }

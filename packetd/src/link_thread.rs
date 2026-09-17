@@ -247,10 +247,12 @@ impl LinkThread {
                 }
             }
             switch::Served::Session(session) => {
-                if self.session.is_none() {
-                    self.attach(session);
-                } else {
+                if self.session.is_some() {
                     session.send_closed(session::Closed::AlreadyLinked);
+                } else if self.has_owner() {
+                    session.send_closed(session::Closed::InternodeLink);
+                } else {
+                    self.attach(session);
                 }
             }
             switch::Served::Router(router) => {
@@ -2964,30 +2966,29 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-aoo.3"]
     fn a_session_is_refused_a_link_that_carries_netrom_or_rose() {
-        let owners: [(&str, fn(session::Attachment) -> switch::Served); 2] = [
-            ("router", switch::Served::Router),
-            ("rose", switch::Served::Rose),
-        ];
-        for (owner, served) in owners {
-            let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
-            frame_tx.send(sabm_frame()).unwrap();
-            assert!(lt.process_one());
-            port_rx.try_recv().expect("UA");
-            let (end, mut owner_session) = session::attach();
-            lt.serve(served(end));
-            assert_eq!(owner_session.try_recv(), Some(Received::Connected));
+        refuses_a_session_beside(switch::Served::Router);
+        refuses_a_session_beside(switch::Served::Rose);
+    }
 
-            let (session, mut refused) = session::attach();
-            lt.serve(switch::Served::Session(session));
-            assert_eq!(
-                refused.try_recv(),
-                Some(Received::Closed(session::Closed::InternodeLink)),
-                "{owner}"
-            );
-            assert_eq!(port_rx.try_recv().ok(), None, "nothing goes out: {owner}");
-        }
+    /// A link up with `owner` on it: a session served on it is told
+    /// the link is an internode link, and nothing goes out.
+    fn refuses_a_session_beside(owner: fn(session::Attachment) -> switch::Served) {
+        let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
+        frame_tx.send(sabm_frame()).unwrap();
+        assert!(lt.process_one());
+        port_rx.try_recv().expect("UA");
+        let (end, mut owner_session) = session::attach();
+        lt.serve(owner(end));
+        assert_eq!(owner_session.try_recv(), Some(Received::Connected));
+
+        let (session, mut refused) = session::attach();
+        lt.serve(switch::Served::Session(session));
+        assert_eq!(
+            refused.try_recv(),
+            Some(Received::Closed(session::Closed::InternodeLink))
+        );
+        assert_eq!(port_rx.try_recv().ok(), None, "nothing goes out");
     }
 
     #[test]
