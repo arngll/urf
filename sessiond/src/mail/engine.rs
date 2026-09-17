@@ -99,7 +99,7 @@ impl ForwardEngine {
     }
 
     /// Called periodically (~60s). Decrements timers, returns station IDs ready to connect.
-    pub fn timer_tick(&mut self, elapsed_secs: u32) -> Vec<station::Id> {
+    pub fn timer_tick(&mut self, elapsed_secs: u32, _now: Timestamp) -> Vec<station::Id> {
         let mut ready = Vec::new();
         for (i, timer) in self.fwd_timers.iter_mut().enumerate() {
             if *timer <= elapsed_secs {
@@ -509,6 +509,7 @@ fn truncate(s: &str, max: usize) -> &str {
 mod tests {
     use super::*;
     use crate::store::message as message_store;
+    use crate::types::config::TimeBand;
     use crate::types::station;
     use jiff::SignedDuration;
     use tempfile::TempDir;
@@ -557,17 +558,44 @@ mod tests {
         let mut engine = ForwardEngine::new(partners, "TEST".into());
 
         // After 30s, nothing fires
-        let ready = engine.timer_tick(30);
+        let ready = engine.timer_tick(30, ts(0));
         assert!(ready.is_empty());
 
         // After another 30s (total 60s), VK2DOT fires
-        let ready = engine.timer_tick(30);
+        let ready = engine.timer_tick(30, ts(0));
         assert_eq!(ready, vec![id("VK2DOT")]);
 
         // After another 60s (total 120s), both fire (VK2DOT again, W1AW first time)
-        let ready = engine.timer_tick(60);
+        let ready = engine.timer_tick(60, ts(0));
         assert!(ready.contains(&id("W1AW")));
         assert!(ready.contains(&id("VK2DOT")));
+    }
+
+    #[test]
+    #[ignore = "usrv-e5w.3"]
+    fn a_partner_is_called_only_inside_its_time_bands() {
+        let mut partner = make_partner("W1AW", 60);
+        partner.fwd_times = vec![TimeBand::parse("0800-1000").unwrap()];
+        let mut engine = ForwardEngine::new(vec![partner], "TEST".into());
+        let at = |hhmm: &str| format!("2026-09-17T{hhmm}:00Z").parse::<Timestamp>().unwrap();
+
+        assert_eq!(engine.timer_tick(60, at("07:59")), Vec::<station::Id>::new());
+        assert_eq!(engine.timer_tick(60, at("08:00")), vec![id("W1AW")]);
+        assert_eq!(engine.timer_tick(60, at("10:00")), vec![id("W1AW")]);
+        assert_eq!(engine.timer_tick(60, at("10:01")), Vec::<station::Id>::new());
+    }
+
+    #[test]
+    #[ignore = "usrv-e5w.3"]
+    fn a_time_band_may_pass_midnight() {
+        let mut partner = make_partner("W1AW", 60);
+        partner.fwd_times = vec![TimeBand::parse("2200-0200").unwrap()];
+        let mut engine = ForwardEngine::new(vec![partner], "TEST".into());
+        let at = |hhmm: &str| format!("2026-09-17T{hhmm}:00Z").parse::<Timestamp>().unwrap();
+
+        assert_eq!(engine.timer_tick(60, at("23:00")), vec![id("W1AW")]);
+        assert_eq!(engine.timer_tick(60, at("01:30")), vec![id("W1AW")]);
+        assert_eq!(engine.timer_tick(60, at("12:00")), Vec::<station::Id>::new());
     }
 
     #[test]

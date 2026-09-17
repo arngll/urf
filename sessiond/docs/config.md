@@ -366,7 +366,7 @@ and its listeners.  Present, the BBS runs.
 | `services.mail.forward_remote.send_new` | bool | `#false` | Call as soon as a message is queued. |
 | `services.mail.forward_remote.con_timeout` | integer seconds | `120` | How long to wait for the connection. |
 | `services.mail.forward_remote.bbsha` | string | `""` | The partner's hierarchical address. |
-| `services.mail.forward_remote.fwd_times` | list of strings | none | When calling is allowed. |
+| `services.mail.forward_remote.fwd_times` | list of strings | none | Bands of the day, `HHMM-HHMM` in UTC, when the timer may call; a band may pass midnight. |
 | `services.mail.forward_remote.connect_script` | list of strings | none | The connect script. |
 | `services.mail.forward_remote.ax25` | `port=` and `via=` | NET/ROM | Call on this AX.25 port (1–65535, default `1`), through `via="A,B"`; absent, the partner is reached by NET/ROM. |
 | `services.mail.forward_remote.abtp` | `password=` and `call=` | FBB | Forward by ABTP: the shared password, and the callsign to dial when it is not `id`. |

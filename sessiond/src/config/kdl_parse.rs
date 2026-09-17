@@ -1024,7 +1024,14 @@ fn parse_forward_remote_config(doc: &KdlDocument) -> Result<ForwardRemoteConfig,
     set_bool!(doc, cfg, send_new);
     set_u32!(doc, cfg, con_timeout);
     set_str!(doc, cfg, bbsha);
-    set_string_list!(doc, cfg, fwd_times);
+    cfg.fwd_times = kdl_string_list(doc, "fwd_times")?
+        .iter()
+        .map(|band| {
+            config::TimeBand::parse(band).ok_or_else(|| {
+                invalid("forward_remote fwd_times", band, "a band is HHMM-HHMM, UTC")
+            })
+        })
+        .collect::<Result<_, _>>()?;
     set_string_list!(doc, cfg, connect_script);
     Ok(cfg)
 }
@@ -2113,6 +2120,56 @@ services {
         assert_eq!(mail.forward_remotes[0].to_calls, vec!["N7LEM", "VK2DOT"]);
         assert_eq!(mail.forward_remotes[0].fwd_interval, 1800);
         assert!(mail.forward_remotes[0].allow_b1);
+    }
+
+    #[test]
+    fn a_partners_fwd_times_are_bands_of_the_day() {
+        let doc: KdlDocument = r#"
+services {
+    mail {
+        forward_remote {
+            id "W1AW"
+            fwd_times {
+                - "0800-1000"
+                - "2200-0200"
+            }
+        }
+    }
+}
+"#
+        .parse()
+        .unwrap();
+        let cfg = parse_station_config(&doc).unwrap();
+        let time = |h, m| jiff::civil::time(h, m, 0, 0);
+        assert_eq!(
+            cfg.mail().unwrap().forward_remotes[0].fwd_times,
+            vec![
+                config::TimeBand { start: time(8, 0), end: time(10, 0) },
+                config::TimeBand { start: time(22, 0), end: time(2, 0) },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_fwd_times_band_is_hhmm_to_hhmm() {
+        let doc: KdlDocument = r#"
+services {
+    mail {
+        forward_remote {
+            id "W1AW"
+            fwd_times {
+                - "8-10"
+            }
+        }
+    }
+}
+"#
+        .parse()
+        .unwrap();
+        assert_eq!(
+            parse_station_config(&doc).unwrap_err().to_string(),
+            "invalid value for forward_remote fwd_times: '8-10' (a band is HHMM-HHMM, UTC)"
+        );
     }
 
     #[test]

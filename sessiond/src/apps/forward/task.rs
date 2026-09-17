@@ -120,7 +120,7 @@ impl ForwardTask {
                 _ = tick.tick() => {
                     self.route_pending();
                     if self.engine.remote_count() > 0 {
-                        for remote in self.engine.timer_tick(60) {
+                        for remote in self.engine.timer_tick(60, Timestamp::now()) {
                             self.spawn_session(&remote);
                         }
                     }

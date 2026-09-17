@@ -263,6 +263,25 @@ pub struct AbtpPartner {
     pub call: Option<station::Id>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimeBand {
+    pub start: jiff::civil::Time,
+    pub end: jiff::civil::Time,
+}
+
+impl TimeBand {
+    pub fn parse(band: &str) -> Option<TimeBand> {
+        let hhmm = |s: &str| {
+            if s.len() != 4 || !s.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            jiff::civil::Time::new(s[..2].parse().ok()?, s[2..].parse().ok()?, 0, 0).ok()
+        };
+        let (start, end) = band.split_once('-')?;
+        Some(TimeBand { start: hhmm(start)?, end: hhmm(end)? })
+    }
+}
+
 /// Configuration for a mail forwarding remote.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -310,7 +329,7 @@ pub struct ForwardRemoteConfig {
     pub bbsha: String,
     /// Forwarding time bands as strings, e.g. "0000-0600", "1800-2359".
     /// Forwarding only occurs during these time windows (empty = always forward).
-    pub fwd_times: Vec<String>,
+    pub fwd_times: Vec<TimeBand>,
     /// Connect script lines.
     pub connect_script: Vec<String>,
 }
