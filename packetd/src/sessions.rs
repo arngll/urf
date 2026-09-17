@@ -689,40 +689,52 @@ fn circuit_stream(
     })
 }
 
+/// The status of a send the port refused, and why.
+fn not_sent(refused: crate::security::NotSent) -> Status {
+    use crate::security::NotSent;
+    let message = refused.to_string();
+    match refused {
+        NotSent::NoKey(_) => Status::failed_precondition(message),
+        NotSent::Seal(_) => Status::invalid_argument(message),
+        NotSent::Exhausted => Status::resource_exhausted(message),
+        NotSent::Storage(_) => Status::unavailable(message),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The service
 // ---------------------------------------------------------------------------
 
 impl Service {
-    /// An ARNGLL Data frame on `port`.  One to a station asks for a
-    /// MAC-level acknowledgment and goes again, `policy.retries`
-    /// times, while none comes within `policy.ack_timeout`; unanswered
-    /// after that, the send fails as unavailable.  Broadcast and
-    /// multicast go once and are not acknowledged.
-    /// Send an ARNGLL data frame as `info` has it, and when it asks
-    /// for an acknowledgment, wait for one, sending the frame again
-    /// as `policy` says while none comes.
+    /// Send an ARNGLL data frame as `info` has it on `mac`'s port,
+    /// sealed when the port is secured.  One to a station asks for a
+    /// MAC-level acknowledgment and goes again, sealed anew, the port's
+    /// `retries` times while none comes within its `ack_timeout`;
+    /// unanswered after that, the send fails as unavailable.  Broadcast
+    /// and multicast go once and are not acknowledged.
     async fn send_arngll(
         &self,
         port_id: port::Id,
-        policy: &crate::config::PortArngll,
+        mac: &port::Mac,
         info: &protocol::arngll::FrameInfo,
         payload: &[u8],
     ) -> Result<Response<SendMsgReply>, Status> {
+        let policy = mac.arngll();
+        let sealed = || mac.arngll_frame(info, payload).map_err(not_sent);
         let dst = info.dst();
-        let frame: Bytes = info.to_vec(payload).into();
         if !info.ack_requested() {
-            self.switch.transmit_on_port(port_id, frame);
+            self.switch.transmit_on_port(port_id, sealed()?);
             return Ok(Response::new(SendMsgReply {
                 acknowledged: false,
                 tries: 1,
             }));
         }
-        let crc = protocol::arngll::relay::acknowledgment(&frame);
         let tries = u32::from(policy.retries) + 1;
         for attempt in 1..=tries {
+            let frame = sealed()?;
+            let crc = protocol::arngll::relay::acknowledgment(&frame);
             let awaited = self.switch.acks().expect(port_id, crc);
-            self.switch.transmit_on_port(port_id, frame.clone());
+            self.switch.transmit_on_port(port_id, frame);
             match tokio::time::timeout(policy.ack_timeout, awaited).await {
                 Ok(Ok(from)) => {
                     info!(port = %port_id, to = %dst.to_callsign(), from = %from.to_callsign(),
@@ -1299,7 +1311,7 @@ impl Sessions for Service {
                 let info =
                     protocol::arngll::FrameInfo::data(dst, src, relay).with_ack_requested(ack);
                 return self
-                    .send_arngll(port_id, mac.arngll(), &info, &request.payload)
+                    .send_arngll(port_id, mac, &info, &request.payload)
                     .await;
             }
             None => return Err(Status::invalid_argument("no addressing")),
@@ -4268,7 +4280,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "ukza-3fe.4"]
     async fn a_secured_port_hears_and_acknowledges_what_opens_once_and_nothing_unsecured() {
         let dir = tempfile::tempdir().unwrap();
         let key = protocol::arngll::security::Key::new(*b"n7lem-nj7p key!!");
@@ -4322,7 +4333,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "ukza-3fe.4"]
     async fn a_secured_port_seals_each_try_anew_and_sends_nothing_it_has_no_key_for() {
         let dir = tempfile::tempdir().unwrap();
         let key = protocol::arngll::security::Key::new(*b"n7lem-nj7p key!!");
@@ -4390,7 +4400,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "ukza-3fe.4"]
     async fn a_secured_frame_through_this_port_is_opened_and_sealed_again_for_the_next_station() {
         let dir = tempfile::tempdir().unwrap();
         let first_hop = protocol::arngll::security::Key::new(*b"n7lem-nj7p key!!");

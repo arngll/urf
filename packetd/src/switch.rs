@@ -791,13 +791,14 @@ impl Handle {
     ) {
         use protocol::arngll::FrameType;
         use protocol::hamaddr::Kind;
-        // A port holds no keys yet, so a secured frame can be checked
-        // by none: it is neither heard, acknowledged nor relayed
-        // (ukza-3fe).
-        if info.security().is_some() {
-            tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(), "ARNGLL: a secured frame, and no key to check it");
-            return;
-        }
+        let payload = match mac.hear_arngll(info, payload, raw) {
+            Ok(payload) => payload,
+            Err(refused) => {
+                tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(), %refused, "ARNGLL: not heard");
+                crate::metrics::record_frame_dropped("arngll_not_heard");
+                return;
+            }
+        };
         if info.frame_type() == FrameType::Ack {
             if self.acks.heard(port_id, info.ack_crc(), info.src()) {
                 tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(), "ARNGLL: ack matched");
@@ -814,7 +815,7 @@ impl Handle {
         // answer together.
         if info.frame_type() == FrameType::MacCommand && (ours || to_all) {
             use protocol::arngll::beacon::MacCommand;
-            match MacCommand::parse(payload) {
+            match MacCommand::parse(&payload) {
                 Ok(MacCommand::BeaconRequest { nonce }) => {
                     let backoff = if ours {
                         Duration::ZERO
@@ -848,22 +849,34 @@ impl Handle {
                         dst: info.dst(),
                         relay: info.relay(),
                     },
-                    payload: Bytes::copy_from_slice(payload),
+                    payload: Bytes::copy_from_slice(&payload),
                     at_unix_ms: crate::now_unix_ms(),
                 },
                 "subscriber_behind",
             );
         }
-        let relayed = protocol::arngll::relay::relay(info, mac.hamaddrs());
-        // Only what was sent to us, or through us, is acknowledged:
-        // not a frame for another station, nor our own echo.
+        let relayed = protocol::arngll::relay::relay(info, mac.hamaddrs()).and_then(|relayed| {
+            mac.arngll_frame(&relayed, &payload)
+                .inspect_err(|refused| {
+                    tracing::debug!(port = %mac.name(), to = %relayed.dst().to_callsign(), %refused, "ARNGLL: not relayed");
+                })
+                .ok()
+        });
+        // Only what was sent to us, or what goes on through us, is
+        // acknowledged: not a frame for another station, nor our own
+        // echo.
         if (ours || relayed.is_some())
             && let Some(ack) = protocol::arngll::relay::generate_ack(info, raw)
         {
-            self.transmit_on_port(port_id, ack.to_vec(&[]).into());
+            match mac.arngll_frame(&ack, &[]) {
+                Ok(frame) => self.transmit_on_port(port_id, frame),
+                Err(refused) => {
+                    tracing::debug!(port = %mac.name(), %refused, "ARNGLL: not acknowledged");
+                }
+            }
         }
-        if let Some(relayed) = relayed {
-            self.transmit_on_port(port_id, relayed.to_vec(payload).into());
+        if let Some(frame) = relayed {
+            self.transmit_on_port(port_id, frame);
         }
     }
 

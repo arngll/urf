@@ -92,9 +92,49 @@ of a block and never repeats one.  A port whose counter reaches
 **Wiring (ukza-3fe.4).**  A port's `arngll` block may hold a
 `security` block: the keys (by the peer they are shared with, or by
 index), the MIC length, the counter file, and which key a frame to a
-station with no pair key is sealed with.  On such a port every frame
-sent is sealed, authentication only, and every frame heard must open
-and pass the counter check or it is dropped; an unsecured data frame is
-dropped too, and an unsecured beacon or beacon request is heard so a
-station can be found.  A port with no `security` block drops secured
-frames, since it can check none of them.
+station with no pair key is sealed with.  `security::Port` holds them
+with the port's own counter and its peers' counters, and the `Mac`
+holds it: every ARNGLL frame the port sends goes through
+`Mac::arngll_frame` and every one heard through `Mac::hear_arngll`, so
+a send, an acknowledgment, a relayed frame and a beacon are sealed the
+same way.  A port with no `security` block drops secured frames, since
+it can check none of them.
+
+On a secured port every frame sent is sealed, authentication only, with
+the key shared with the station it goes to on this hop, and otherwise
+with the index key the port names; a frame with neither is not sent.
+An Ack has no security header to hold a MIC, its frame control field
+being one octet, so it goes and is heard as it is, and a beacon goes
+unsecured when the port names no index key, so that a station with no
+key can still be found.  Every other frame heard must open and be
+fresh: an unsecured data frame or MAC command is dropped, and so is one
+whose MIC does not check or whose counter its sender has used.  A
+beacon request is heard below its sender's counter, as the
+specification says, but nothing it says sets the counter back: were it
+taken, a request replayed would open every frame after it to replay
+too.  The counter a station may be found by is the one a beacon
+echoing a nonce we sent says, and ukza sends no beacon requests, so it
+takes none.
+
+An Ack that cannot be sealed cannot be proved either: a station that
+heard the frame it answers can send one, since its checksum is of the
+sealed frame, and a send would then stop early.  A frame is heard with
+the MIC length it says, whatever the port's `mic` is, which says only
+how long the MICs it sends are.
+
+A send that asks for an acknowledgment is sealed anew on every try:
+the same counter twice would be a replay to the far end, which would
+then drop a frame it had already acknowledged unheard.  A relay opens
+a frame with the key it shares with the station that sent it and seals
+it again with the key for the next, and acknowledges it only once the
+frame for the next hop is sealed: an acknowledgment says the frame
+goes on.
+
+The counter file holds the first counter no frame has used, as decimal
+text.  A port reads it on start, reserves a block of a thousand past
+it, and stores the reservation before it seals anything; it stores the
+next block before the last counter of the one in hand goes out.  A
+counter whose reservation cannot be stored is not used and the frame
+is not sent, so that a crash loses the rest of a block and never
+repeats a counter.  The file is written beside itself and renamed over
+it, and the directory synced, so a crash finds a whole file.

@@ -217,7 +217,6 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
 }
 
 #[test]
-#[ignore = "ukza-3fe.4"]
 fn a_secured_arngll_message_crosses_between_two_ukza_sharing_a_key_and_an_unsecured_one_does_not() {
     let [ether_port, a_port, b_port, d_port] = free_ports::<4>();
     let ether_addr = format!("127.0.0.1:{ether_port}");

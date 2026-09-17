@@ -33,10 +33,11 @@ impl Peers {
         fresh
     }
 
-    /// What a beacon request, or a beacon echoing our nonce, says a
-    /// peer's counter is: taken as where the peer is, below the table
-    /// or not, which is how a station finds a peer again after it
-    /// changes its key.
+    /// What a beacon echoing a nonce this station sent says a peer's
+    /// counter is: taken as where the peer is, below the table or not,
+    /// which is how a station finds a peer again after its counter
+    /// goes back.  Nothing else a peer says may set it back, or a
+    /// frame replayed would open the frames after it to replay too.
     pub fn learn(&mut self, src: HamAddr, counter: u32) {
         self.next.insert(src, u64::from(counter) + 1);
     }

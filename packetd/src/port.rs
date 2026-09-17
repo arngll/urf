@@ -128,7 +128,6 @@ pub(crate) struct Mac {
     beacons: crate::beacon::Beacons,
     /// The keys and frame counters ARNGLL frames on this port are
     /// sealed and heard with, when the port is secured.
-    #[allow(dead_code)]
     security: Option<crate::security::Port>,
 }
 
@@ -242,28 +241,31 @@ impl Mac {
 
     /// An ARNGLL frame this port sends: `payload` in the frame `info`
     /// says, sealed when the port is secured.
-    #[allow(dead_code)]
     pub(crate) fn arngll_frame(
         &self,
         info: &protocol::arngll::FrameInfo,
         payload: &[u8],
     ) -> Result<Bytes, crate::security::NotSent> {
-        let _ = (info, payload);
-        todo!("ukza-3fe.4")
+        match &self.security {
+            Some(security) => security.seal(info, payload).map(Bytes::from),
+            None => Ok(info.clone().with_security(None).to_vec(payload).into()),
+        }
     }
 
     /// The payload of `raw`, an ARNGLL frame heard on this port and
     /// parsed as `info` and `payload`: opened and fresh when the port
     /// is secured, and unsecured when it is not.
-    #[allow(dead_code)]
     pub(crate) fn hear_arngll<'a>(
         &self,
         info: &protocol::arngll::FrameInfo,
         payload: &'a [u8],
         raw: &[u8],
     ) -> Result<std::borrow::Cow<'a, [u8]>, crate::security::NotHeard> {
-        let _ = (info, payload, raw);
-        todo!("ukza-3fe.4")
+        match &self.security {
+            Some(security) => security.hear(info, payload, raw),
+            None if info.security().is_some() => Err(crate::security::NotHeard::NoKey),
+            None => Ok(std::borrow::Cow::Borrowed(payload)),
+        }
     }
 
     /// How ARNGLL frames sent on this port are acknowledged.
@@ -589,8 +591,12 @@ impl Port {
             }
             if let Some((beacon, says)) = self.mac.beacons().due(Instant::now(), self.mac.hamaddr())
             {
-                self.switch
-                    .transmit_on_port(self.port_id, beacon.to_vec(&says).into());
+                match self.mac.arngll_frame(&beacon, &says) {
+                    Ok(frame) => self.switch.transmit_on_port(self.port_id, frame),
+                    Err(refused) => {
+                        warn!(port = %self.mac.name(), %refused, "ARNGLL: beacon not sent");
+                    }
+                }
             }
             if self.shutdown.load(Ordering::Relaxed) {
                 // Graceful shutdown is now handled by link threads.
@@ -786,7 +792,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-3fe.4"]
     fn a_secured_port_seals_its_beacons_with_the_key_it_sends_by() {
         let dir = tempfile::tempdir().unwrap();
         let key = protocol::arngll::security::Key::new(*b"the index key #1");

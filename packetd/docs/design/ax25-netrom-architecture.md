@@ -1622,6 +1622,13 @@ port "vhf" {
         protocol 1           // the network protocol the beacons say
         network-name "9AM-TALK"
         netid 4919
+        security {           // when the port's frames are secured
+            mic 8            // octets of MIC: 4, 8, 12 or 16
+            counter-file "/var/lib/ukza/vhf.counter"
+            key peer="VK2DOT" "000102030405060708090a0b0c0d0e0f"
+            key index=1 "ffeeddccbbaa99887766554433221100"
+            send-index 1     // seals what no pair key covers
+        }
     }
 }
 
@@ -2840,6 +2847,20 @@ once the relay has sent it on; on a shared channel the station a
 frame is for hears it both ways.  `call --msg` sends one datagram,
 over AX.25 or ARNGLL (`--relay`, `--no-ack`), and `call --recv`
 prints those the node hears.
+
+**Security** (`security`).  A port whose `arngll` block holds a
+`security` block seals every ARNGLL frame it sends and hears only what
+opens: the keys are given by the peer they are shared with or by
+index, with `mic` octets of MIC and the port's own frame counter
+reserved ahead in `counter-file`; `send-index` names the index key a
+frame to a station with no pair key is sealed with, and without it
+such a frame is not sent.  `security::Port` on the `Mac` holds them,
+and every frame the port sends goes through `Mac::arngll_frame` and
+every one heard through `Mac::hear_arngll`, so that a send, an
+acknowledgment, a relayed frame and a beacon are all sealed alike.  A
+port with no `security` block drops secured frames, having no key to
+check them with.  The design is
+[arngll-security](arngll-security.md).
 
 **Beacons** (`beacon`).  A port beacons when its `arngll` block says
 how often: a Beacon frame from the port's HAM-64 address to all

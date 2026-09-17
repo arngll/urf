@@ -16,17 +16,18 @@
 //!
 //! Design: [arngll-security](../docs/design/arngll-security.md)
 
-#![allow(dead_code)]
-
 use std::borrow::Cow;
 use std::fmt;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::num::NonZeroU32;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use protocol::arngll::counter::{Own, Peers};
+use protocol::arngll::beacon::MacCommand;
+use protocol::arngll::counter::{Exhausted, Own, Peers};
 use protocol::arngll::security;
-use protocol::arngll::{Direction, FrameInfo};
+use protocol::arngll::{Direction, FrameInfo, FrameType, KeyId, Security};
 use protocol::hamaddr::HamAddr;
 
 use crate::config::ArngllSecurity;
@@ -100,15 +101,48 @@ impl Port {
     /// missing file being none, reserving a block past it in the file
     /// before any frame is sealed.
     pub(crate) fn start(config: ArngllSecurity) -> io::Result<Self> {
-        let _ = (config, BLOCK);
-        todo!("ukza-3fe.4")
+        let file = &config.counter_file;
+        let named = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", file.display()));
+        let stored = match fs::read_to_string(file) {
+            Ok(text) => text.trim().parse().map_err(|e| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{}: not a frame counter: {e}", file.display()),
+                )
+            })?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+            Err(e) => return Err(named(e)),
+        };
+        let (own, reservation) = Own::resume(stored, BLOCK);
+        reserve(file, reservation).map_err(named)?;
+        Ok(Self {
+            config,
+            own: Mutex::new(own),
+            peers: Mutex::new(Peers::default()),
+        })
     }
 
     /// `payload` in the frame `info` says, sealed for the station it
     /// goes to on this hop: the frame's bytes.
     pub(crate) fn seal(&self, info: &FrameInfo, payload: &[u8]) -> Result<Vec<u8>, NotSent> {
-        let _ = (info, payload);
-        todo!("ukza-3fe.4")
+        let unsecured = || info.clone().with_security(None).to_vec(payload);
+        if info.frame_type() == FrameType::Ack {
+            return Ok(unsecured());
+        }
+        let receiver = receiver(info);
+        let (id, key) = match (self.config.pair_keys.get(&receiver), &self.config.send_key) {
+            (Some(key), _) => (KeyId::Pair, key),
+            (None, Some((index, key))) => (KeyId::Index(*index), key),
+            (None, None) if may_go_unsecured(info, payload) => return Ok(unsecured()),
+            (None, None) => return Err(NotSent::NoKey(receiver)),
+        };
+        let counter = self.counter()?;
+        let mut wire = info
+            .clone()
+            .with_security(Some(Security::authenticated(id, counter, self.config.mic)))
+            .to_vec(payload);
+        security::seal(key, &mut wire).map_err(NotSent::Seal)?;
+        Ok(wire)
     }
 
     /// The payload of `raw`, parsed as `info` and `payload`, when the
@@ -120,8 +154,47 @@ impl Port {
         payload: &'a [u8],
         raw: &[u8],
     ) -> Result<Cow<'a, [u8]>, NotHeard> {
-        let _ = (info, payload, raw);
-        todo!("ukza-3fe.4")
+        let Some(sealed) = info.security() else {
+            return if may_go_unsecured(info, payload) {
+                Ok(Cow::Borrowed(payload))
+            } else {
+                Err(NotHeard::Unsecured)
+            };
+        };
+        let transmitter = transmitter(info);
+        let key = match sealed.key() {
+            KeyId::Pair => self.config.pair_keys.get(&transmitter),
+            KeyId::Index(index) => self.config.index_keys.get(&index),
+        }
+        .ok_or(NotHeard::NoKey)?;
+        let (_, opened) = security::open(key, raw).map_err(NotHeard::Open)?;
+        let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        // A beacon request is answered even from a station whose
+        // counter went back, as the specification has it; what it says
+        // its counter is is not taken, so that one replayed does not
+        // open the frames after it to replay too.
+        if !peers.take(transmitter, sealed.counter()) && !is_beacon_request(info, &opened) {
+            return Err(NotHeard::Replay);
+        }
+        Ok(Cow::Owned(opened))
+    }
+
+    /// The counter for the next frame sealed, its reservation stored
+    /// first when it needs one.  A counter whose reservation is not
+    /// stored is not used.
+    fn counter(&self) -> Result<u32, NotSent> {
+        let mut own = self.own.lock().unwrap_or_else(|e| e.into_inner());
+        let before = own.clone();
+        let (counter, reservation) = own.next(BLOCK).map_err(|Exhausted| NotSent::Exhausted)?;
+        if let Some(reservation) = reservation
+            && let Err(e) = reserve(&self.config.counter_file, reservation)
+        {
+            tracing::warn!(file = %self.config.counter_file.display(), error = %e,
+                "ARNGLL: the frame counter could not be reserved");
+            *own = before;
+            return Err(NotSent::Storage(e.kind()));
+        }
+        Ok(counter)
     }
 }
 
@@ -139,6 +212,43 @@ fn transmitter(info: &FrameInfo) -> HamAddr {
         Some((relay, Direction::Outbound)) => relay,
         _ => info.src(),
     }
+}
+
+/// Whether a frame may go and be heard unsecured: an Ack, which has no
+/// security header, and a beacon or a beacon request, by which a
+/// station is found.
+fn may_go_unsecured(info: &FrameInfo, payload: &[u8]) -> bool {
+    match info.frame_type() {
+        FrameType::Ack | FrameType::Beacon => true,
+        FrameType::MacCommand => is_beacon_request(info, payload),
+        FrameType::Data => false,
+    }
+}
+
+/// Whether a frame is a beacon request.
+fn is_beacon_request(info: &FrameInfo, payload: &[u8]) -> bool {
+    info.frame_type() == FrameType::MacCommand
+        && matches!(
+            MacCommand::parse(payload),
+            Ok(MacCommand::BeaconRequest { .. })
+        )
+}
+
+/// Store `reservation` in `file`, whole or not at all, before this
+/// returns: written beside it, synced, and renamed over it.
+fn reserve(file: &Path, reservation: u32) -> io::Result<()> {
+    let mut partial = file.as_os_str().to_owned();
+    partial.push(".new");
+    let partial = PathBuf::from(partial);
+    let mut out = File::create(&partial)?;
+    writeln!(out, "{reservation}")?;
+    out.sync_all()?;
+    fs::rename(&partial, file)?;
+    let dir = match file.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    File::open(dir)?.sync_all()
 }
 
 #[cfg(test)]
@@ -193,7 +303,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-3fe.4"]
     fn a_port_reserves_a_block_of_counters_before_it_seals_and_starts_past_it() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("vhf.counter");
@@ -216,7 +325,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-3fe.4"]
     fn two_stations_sharing_a_key_hear_each_other_and_a_frame_once() {
         let dir = tempfile::tempdir().unwrap();
         let n7lem =
@@ -238,7 +346,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-3fe.4"]
     fn a_frame_altered_sealed_with_another_key_or_by_a_stranger_is_not_heard() {
         let dir = tempfile::tempdir().unwrap();
         let n7lem =
@@ -269,7 +376,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-3fe.4"]
     fn a_frame_to_a_station_with_no_pair_key_goes_by_the_index_key_or_not_at_all() {
         let dir = tempfile::tempdir().unwrap();
         let keyless =
@@ -309,7 +415,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-3fe.4"]
     fn an_ack_goes_as_it_is_and_a_beacon_does_without_an_index_key() {
         let dir = tempfile::tempdir().unwrap();
         let heard_from = data("N7LEM", "NJ7P").with_ack_requested(true);
@@ -347,7 +452,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-3fe.4"]
     fn an_unsecured_frame_is_heard_only_when_it_is_an_ack_a_beacon_or_a_beacon_request() {
         let dir = tempfile::tempdir().unwrap();
         let nj7p =
@@ -388,7 +492,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-3fe.4"]
     fn a_beacon_request_below_its_senders_counter_is_heard_and_teaches_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("a");
@@ -437,7 +540,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-3fe.4"]
     fn a_relay_opens_a_frame_with_the_senders_key_and_seals_it_with_the_next_stations() {
         let dir = tempfile::tempdir().unwrap();
         let first_hop = Key::new(*b"n7lem-vk3xx key!");
@@ -472,7 +574,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-3fe.4"]
     fn a_counter_not_reserved_in_its_file_is_not_used() {
         let dir = tempfile::tempdir().unwrap();
         let keys = dir.path().join("keys");
@@ -495,7 +596,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-3fe.4"]
     fn a_used_up_counter_seals_nothing_and_a_file_that_is_no_counter_starts_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("vhf.counter");
