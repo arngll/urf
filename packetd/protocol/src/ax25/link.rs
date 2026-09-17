@@ -759,7 +759,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-buu"]
     fn an_xid_answer_leaves_this_stations_t2_and_t3() {
         let mut ctx = with_own_timers(test_ctx());
         let mut w = stub_windows();
@@ -774,7 +773,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-buu"]
     fn a_peer_that_does_no_xid_leaves_this_stations_t2_and_t3_and_the_default_set_stands() {
         let mut ctx = with_own_timers(test_ctx());
         let mut w = stub_windows();
@@ -793,7 +791,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-buu"]
     fn a_peers_xid_on_a_link_that_is_up_leaves_this_stations_t2_and_t3() {
         let mut ctx = test_ctx();
         let (link, mut w) = connected_link(&mut ctx);

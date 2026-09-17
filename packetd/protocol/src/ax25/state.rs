@@ -385,6 +385,19 @@ impl NegotiatedParams {
         self.max_info_len
     }
 
+    /// What a negotiation settled, with this station's own response
+    /// delay (T2), idle timeout (T3) and XID retry count: XID has no
+    /// field for any of them, so neither an answer nor the default set
+    /// a silent peer is taken to have can say otherwise (ukza-buu).
+    pub(crate) fn settled(&self, agreed: NegotiatedParams) -> NegotiatedParams {
+        NegotiatedParams {
+            resp_delay: self.resp_delay,
+            idle_timeout: self.idle_timeout,
+            xid_max_retries: self.xid_max_retries,
+            ..agreed
+        }
+    }
+
     /// Default parameters for AX.25 v2.0 operation.
     pub(crate) fn v2_0_defaults() -> Self {
         Self {
@@ -1333,13 +1346,14 @@ impl Connected {
     ) -> Effects {
         let modulus = ctx.params.modulus;
         let our_xid = super::xid::XidParams::from_params(&ctx.params);
-        ctx.params = match super::xid::XidParams::parse(&frame.info) {
+        let agreed = match super::xid::XidParams::parse(&frame.info) {
             Ok(peer_xid) => match our_xid.negotiate(&peer_xid) {
                 agreed if agreed.modulus == modulus => agreed,
                 _ => NegotiatedParams::defaults_at(modulus),
             },
             Err(_) => NegotiatedParams::defaults_at(modulus),
         };
+        ctx.params = ctx.params.settled(agreed);
         // Applying them resizes the windows, which starts the sequence
         // numbers over and drops what is outstanding.  That is right
         // for a link coming up and wrong for one that is up: a peer
@@ -1904,10 +1918,10 @@ fn ask_xid(ctx: &LinkContext) -> Effects {
 /// What an unanswered, refused or unreadable negotiation leaves: the
 /// v2.0 defaults of section 6.3.2, and the connection made with SABM.
 fn no_negotiation(ctx: &mut LinkContext) -> ConnectRequestResult {
-    ctx.params = NegotiatedParams {
+    ctx.params = ctx.params.settled(NegotiatedParams {
         modulus: Modulus::Mod8,
         ..NegotiatedParams::v2_0_defaults()
-    };
+    });
     ConnectRequestResult::Sabm(SabmSent { retry_count: 0 }, ask(ctx, UnnumberedKind::Sabm))
 }
 
@@ -1922,7 +1936,7 @@ impl XidSent {
             // default set is what a station uses when it does not.
             return no_negotiation(ctx);
         };
-        ctx.params = ours.negotiate(&peer);
+        ctx.params = ctx.params.settled(ours.negotiate(&peer));
         match ctx.params.modulus {
             Modulus::Mod128 => ConnectRequestResult::Sabme(
                 SabmeSent { retry_count: 0 },

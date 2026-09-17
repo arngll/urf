@@ -519,6 +519,12 @@ type says which of the two is out.
    it: whatever was to be settled was settled before the request went
    out.
 
+What XID has no field for stays the port's whatever the outcome: the
+response delay (T2), the idle timeout (T3) and how often an XID is
+asked again.  An answer, a silent or refusing peer's default set, and
+a peer's XID on a link that is up each replace what is negotiated and
+keep those (`NegotiatedParams::settled`, ukza-buu).
+
 Per-link state: each data-link instance tracks its negotiated parameters
 independently.  Some peers may be v2.2, others v2.0 simultaneously.
 
