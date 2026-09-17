@@ -2591,6 +2591,15 @@ forwards them to the modem.
       queue and no session yet; the way the request came is the way
       the link's frames go back, digipeaters and all, in reverse.
 
+      When both are in service on the ID dialled, the node's own
+      callsign with a text service listening there too, the caller
+      decides, as it does for LinBPQ, which sends its connect text to
+      any caller but a node it knows: a neighbour's link is the
+      network layer's, and anyone else's the text service's.  The
+      switch knows the neighbours ROSE's routes name, from startup,
+      and those the router's table holds, which the router tells it
+      whenever they change (`netrom_neighbours_are`).
+
       A link a text service admitted is offered to it as soon as it
       is up: a connection is what `Accept` takes, and what is made of
       it -- an interactive session, a mail transport that says nothing

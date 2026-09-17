@@ -233,7 +233,6 @@ fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
 /// anything, as LinBPQ sends its connect text to any caller but a
 /// node it knows.
 #[test]
-#[ignore = "ukza-aoo.4"]
 fn a_link_to_the_node_from_a_station_that_is_not_a_neighbour_is_greeted_before_it_speaks() {
     let nodes = nodes();
     let (dir, runtime) = (&nodes.dir, &nodes.runtime);

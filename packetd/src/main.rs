@@ -185,6 +185,14 @@ fn main() -> anyhow::Result<()> {
                 netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
                 rose: config.rose.as_ref().map(|_| rose_tap_tx),
             });
+    let switch = switch.with_rose_neighbours(config.rose.iter().flat_map(|rose| {
+        rose.routes
+            .iter()
+            .map(|route| protocol::netrom::routing::Via {
+                id: route.neighbour,
+                port: route.port,
+            })
+    }));
     let router = match &config.netrom {
         Some(netrom) => {
             let ports = config

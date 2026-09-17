@@ -392,6 +392,8 @@ struct Router {
     commands: crossbeam_channel::Receiver<Command>,
     nodes_heard: tokio::sync::mpsc::Receiver<Datagram>,
     nodes_call: station::Id,
+    /// The neighbours the switch was last told of.
+    told_switch: BTreeSet<Via<port::Id>>,
 }
 
 impl Router {
@@ -459,6 +461,7 @@ impl Router {
             commands,
             nodes_heard,
             nodes_call: station::Id::try_from("NODES").expect("a callsign"),
+            told_switch: BTreeSet::new(),
         }
     }
 
@@ -474,6 +477,17 @@ impl Router {
         })
     }
 
+    /// Tell the switch the neighbours the table has now, when they
+    /// have changed, so a link one opens to the node is taken for
+    /// NET/ROM rather than greeted.
+    fn tell_switch_neighbours(&mut self) {
+        let now: BTreeSet<Via<port::Id>> = self.table.neighbors().map(|n| n.via).collect();
+        if now != self.told_switch {
+            self.switch.netrom_neighbours_are(now.clone());
+            self.told_switch = now;
+        }
+    }
+
     fn run(mut self) {
         info!(node = %self.node, "router started");
         // Configured INP3 neighbours: their links are placed now, and
@@ -486,6 +500,7 @@ impl Router {
             self.poll_probes();
             self.poll_nodes_heard();
             self.deliver_pending();
+            self.tell_switch_neighbours();
 
             // What is waited on: the tap, the commands, and every
             // served circuit's requests while its window has room for

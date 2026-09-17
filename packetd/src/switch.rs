@@ -7,7 +7,7 @@
 //! Management commands ([`Command`]) are private to this module —
 //! callers interact through typed methods on [`Handle`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -20,6 +20,7 @@ use protocol::ax25::Modulus;
 use protocol::ax25::frame::UnnumberedKind;
 use protocol::ax25::link::Link;
 use protocol::ax25::state::{LinkContext, Transmit};
+use protocol::netrom::routing::Via;
 use protocol::station;
 
 use crate::listener::Listeners;
@@ -187,6 +188,28 @@ pub(crate) enum Origin {
     Outbound { via: Vec<station::Id> },
 }
 
+/// What admits a link a peer opened to a station ID something here
+/// serves: the network layer, when it runs on the ID dialled and the
+/// caller is a neighbour this node knows or no text service listens
+/// there; else the text service, which is offered the link as soon as
+/// it is up.  LinBPQ likewise sends its connect text to any caller
+/// but a node it knows.
+fn admission(network: bool, text: bool, neighbour: bool) -> Admitted {
+    if network && (neighbour || !text) {
+        Admitted::NetworkLayer
+    } else {
+        Admitted::TextService
+    }
+}
+
+/// The stations a node knows as neighbours, each on its port: ROSE's,
+/// which its routes name, and NET/ROM's, which the router learns.
+#[derive(Debug, Default)]
+struct Neighbours {
+    rose: BTreeSet<Via<port::Id>>,
+    netrom: BTreeSet<Via<port::Id>>,
+}
+
 /// What was in service on the station ID a peer dialled, which is
 /// what admitted its link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -352,6 +375,9 @@ pub(crate) struct Handle {
     monitor: crate::monitor::Subscribers,
     /// Who is waiting for an ARNGLL acknowledgment.
     acks: Arc<crate::acks::Awaited>,
+    /// The stations this node knows as neighbours, which a link from
+    /// is admitted for the network layer rather than greeted.
+    neighbours: Arc<RwLock<Neighbours>>,
 }
 
 impl Handle {
@@ -393,6 +419,7 @@ impl Handle {
             datagrams: crate::datagram::Subscribers::default(),
             monitor: crate::monitor::Subscribers::default(),
             acks: Arc::new(crate::acks::Awaited::default()),
+            neighbours: Arc::new(RwLock::new(Neighbours::default())),
         }
     }
 
@@ -421,6 +448,34 @@ impl Handle {
     pub(crate) fn with_taps(mut self, taps: Taps) -> Self {
         self.taps = taps;
         self
+    }
+
+    /// The ROSE neighbours the routes name, fixed at startup.
+    pub(crate) fn with_rose_neighbours(
+        self,
+        neighbours: impl IntoIterator<Item = Via<port::Id>>,
+    ) -> Self {
+        self.neighbours
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .rose
+            .extend(neighbours);
+        self
+    }
+
+    /// The NET/ROM neighbours the router knows now, as it learns and
+    /// forgets them.
+    pub(crate) fn netrom_neighbours_are(&self, neighbours: BTreeSet<Via<port::Id>>) {
+        self.neighbours
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .netrom = neighbours;
+    }
+
+    /// Whether `via` is a station this node knows as a neighbour.
+    fn is_neighbour(&self, via: &Via<port::Id>) -> bool {
+        let known = self.neighbours.read().unwrap_or_else(|e| e.into_inner());
+        known.netrom.contains(via) || known.rose.contains(via)
     }
 
     /// The listener table this switch consults before answering a call.
@@ -851,9 +906,10 @@ impl Handle {
         // on a link admitted for the network layer, with nobody to
         // take a session, disconnects it then.
         let dialled = key.1;
-        let for_owner =
+        let network =
             (self.taps.netrom.is_some() || self.taps.rose.is_some()) && dialled == mac.local_id();
-        if !for_owner && !self.listeners.answers(&dialled, port_id) {
+        let text = self.listeners.answers(&dialled, port_id);
+        if !network && !text {
             tracing::debug!(
                 port = %mac.name(), remote = %key.0, local = %dialled,
                 "no listener — refusing"
@@ -903,11 +959,14 @@ impl Handle {
             self.link_params_for(mac, &key),
             Origin::Inbound {
                 via,
-                admitted: if for_owner {
-                    Admitted::NetworkLayer
-                } else {
-                    Admitted::TextService
-                },
+                admitted: admission(
+                    network,
+                    text,
+                    self.is_neighbour(&Via {
+                        id: key.0,
+                        port: port_id,
+                    }),
+                ),
             },
             Served::Nobody,
         );
@@ -1164,6 +1223,7 @@ impl Handle {
             datagrams: self.datagrams,
             monitor: self.monitor,
             acks: self.acks,
+            neighbours: self.neighbours,
         };
         (mgmt_handle, self.mgmt)
     }
@@ -1184,6 +1244,7 @@ struct MgmtHandle {
     datagrams: crate::datagram::Subscribers,
     monitor: crate::monitor::Subscribers,
     acks: Arc<crate::acks::Awaited>,
+    neighbours: Arc<RwLock<Neighbours>>,
 }
 
 impl MgmtHandle {
@@ -1227,6 +1288,7 @@ impl MgmtHandle {
             datagrams: self.datagrams.clone(),
             monitor: self.monitor.clone(),
             acks: Arc::clone(&self.acks),
+            neighbours: Arc::clone(&self.neighbours),
         }
     }
 }
@@ -2653,6 +2715,45 @@ mod tests {
             port_rxs[&one].try_recv().is_err(),
             "port one has nothing to say"
         );
+    }
+
+    #[test]
+    fn a_link_to_the_node_is_the_network_layers_from_a_neighbour_and_greeted_from_anyone_else() {
+        let (handle, mgmt_rx, _port_rxs) = test_handle(&["NJ7P"]);
+        let (netrom_tx, _netrom_rx) = crossbeam_channel::unbounded();
+        let handle = handle.with_taps(Taps {
+            netrom: Some(netrom_tx),
+            rose: None,
+        });
+        let (_listener, _calls) = handle.listeners().register(
+            crate::listener::Kind::Ax25,
+            crate::listener::Address::Station(test_id("NJ7P")),
+            crate::listener::Ports::Every,
+            std::num::NonZeroUsize::new(4).unwrap(),
+        );
+        handle.netrom_neighbours_are(BTreeSet::from([Via {
+            id: test_id("N7LEM"),
+            port: VHF,
+        }]));
+        let admitted = |caller: &str| {
+            let sabm = Frame::command_u(
+                test_id("NJ7P"),
+                test_id(caller),
+                protocol::ax25::frame::UnnumberedKind::Sabm,
+                protocol::ax25::Poll::Poll,
+            );
+            handle.route_frame(VHF, &sabm.encode());
+            match mgmt_rx.try_recv().expect("a NewLink") {
+                Command::NewLink {
+                    origin: Origin::Inbound { admitted, .. },
+                    ..
+                } => admitted,
+                other => panic!("expected an inbound NewLink, got {other:?}"),
+            }
+        };
+
+        assert_eq!(admitted("N7LEM"), Admitted::NetworkLayer);
+        assert_eq!(admitted("W1AW"), Admitted::TextService);
     }
 
     #[test]
