@@ -277,6 +277,42 @@ impl TransmitWindow {
     }
 
     /// Drain the output queue — returns all frames for transmission.
+    /// Send again every frame from V(A) that is not already waiting to
+    /// go, which is what a DAMA master's poll asks for: how many went
+    /// again (ukza-aqi.23).
+    pub(crate) fn resend_unacknowledged(
+        &mut self,
+        local: station::Id,
+        remote: station::Id,
+        vr: Seq,
+    ) -> usize {
+        let mut again = 0;
+        for k in 0..self.outstanding() {
+            let ns = self.low.advance(k);
+            if self.outbox.iter().any(|f| iframe_ns(f) == Some(ns)) {
+                continue;
+            }
+            let slot = self.slot(ns);
+            if let Some((pid, ref data)) = self.pending[slot] {
+                let iframe = Frame::command_i(remote, local, ns, vr, Poll::NoPoll, pid, data);
+                self.push(iframe);
+                again += 1;
+            }
+        }
+        again
+    }
+
+    /// Put what answers a poll before what uses the turn: a DAMA
+    /// master is answered first, and its turn then holds the data
+    /// (ukza-aqi.23).
+    pub(crate) fn answer_first(&mut self) {
+        let (answers, data): (Vec<Frame>, Vec<Frame>) = std::mem::take(&mut self.outbox)
+            .into_iter()
+            .partition(|f| iframe_ns(f).is_none());
+        self.outbox = answers;
+        self.outbox.extend(data);
+    }
+
     pub(crate) fn take_frames(&mut self) -> Vec<Frame> {
         std::mem::take(&mut self.outbox)
     }
@@ -340,6 +376,13 @@ fn is_rr(frame: &Frame) -> bool {
     )
 }
 
+fn iframe_ns(frame: &Frame) -> Option<Seq> {
+    match frame.control {
+        super::frame::ControlField::I { ns, .. } => Some(ns),
+        _ => None,
+    }
+}
+
 fn iframe_nr(frame: &Frame) -> Option<Seq> {
     match frame.control {
         super::frame::ControlField::I { nr, .. } => Some(nr),
@@ -349,6 +392,13 @@ fn iframe_nr(frame: &Frame) -> Option<Seq> {
 
 fn is_rr_subsumed_by(frame: &Frame, nr: Seq) -> bool {
     match frame.control {
+        // An RR response with F set answers a poll: an I-frame
+        // acknowledges as much, but says nothing of the poll, so the
+        // answer stands (ukza-aqi.23).
+        super::frame::ControlField::S {
+            poll_final: super::frame::PollFinal::Final(super::frame::Final::Final),
+            ..
+        } => false,
         super::frame::ControlField::S {
             kind: SupervisoryKind::Rr,
             nr: rr_nr,

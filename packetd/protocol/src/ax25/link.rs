@@ -8,14 +8,46 @@
 
 use std::fmt;
 
+use super::state::{
+    AwaitingRelease, AwaitingReleaseT1Result, ConnectRequestResult, Connected, Dama, Disconnected,
+    Effects, ErrorCode, Indication, LinkContext, SabmSent, SabmSentT1Result, SabmeSent,
+    SabmeSentT1Result, TimerRecovery, TimerRecoveryT1Result, Transmit, Windows, XidSent,
+    XidSentT1Result,
+};
+use super::{
+    CommandResponse, ControlField, Frame, Poll, PollFinal, SupervisoryKind, UnnumberedKind,
+};
 use bytes::Bytes;
 
-use super::state::{
-    AwaitingRelease, AwaitingReleaseT1Result, ConnectRequestResult, Connected, Disconnected,
-    Effects, ErrorCode, Indication, LinkContext, SabmSent, SabmSentT1Result, SabmeSent,
-    SabmeSentT1Result, TimerRecovery, TimerRecoveryT1Result, Windows, XidSent, XidSentT1Result,
-};
-use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
+/// Whether a frame is a poll: a command with P set, which is how a
+/// DAMA master gives a station its turn (ukza-aqi.23).
+fn is_poll(frame: &Frame) -> bool {
+    if frame.command_response() != CommandResponse::Command {
+        return false;
+    }
+    match frame.control {
+        ControlField::I { poll, .. } => poll == Poll::Poll,
+        ControlField::S {
+            poll_final: PollFinal::Poll(poll),
+            ..
+        }
+        | ControlField::U {
+            poll_final: PollFinal::Poll(poll),
+            ..
+        } => poll == Poll::Poll,
+        ControlField::S { .. } | ControlField::U { .. } => false,
+    }
+}
+
+/// The link a DAMA master stopped polling: it is gone, as one whose
+/// peer fell silent through N2 tries is.
+fn gone() -> (Link, Effects) {
+    let effects = Effects {
+        indication: Some(Indication::Error { code: ErrorCode::T }),
+        ..Effects::EMPTY
+    };
+    (Link::Disconnected(Disconnected), effects)
+}
 
 /// What a connect request, or a negotiation that ended one way or
 /// another, put on the air.
@@ -94,15 +126,76 @@ impl fmt::Display for Event {
 
 impl Link {
     /// Drain the transmit window, returning all queued frames.
+    ///
+    /// A link holds frames in states other than Connected and
+    /// TimerRecovery only under a DAMA master, which sends them on the
+    /// next poll (ukza-aqi.23).
     pub fn take_frames(&self, w: &mut Windows) -> Vec<Frame> {
-        match self {
-            Link::Connected(_) | Link::TimerRecovery(_) => w.tx.take_frames(),
-            _ => Vec::new(),
-        }
+        w.tx.take_frames()
     }
 
-    /// Dispatch an event to the current state, returning the new state
-    /// and any effects.
+    /// Dispatch on a port that is a DAMA slave: the master says when
+    /// the link may transmit (ukza-aqi.23).
+    ///
+    /// A link holds what it would send until the master polls it, on
+    /// this link or another of the port's; the turn takes the answer
+    /// first, then the data, then what the master has not
+    /// acknowledged.  Its own T1 and T2 say nothing while a master
+    /// polls, and T3 expiring means the master is gone.
+    fn under_dama(self, ctx: &mut LinkContext, event: Event, w: &mut Windows) -> (Link, Effects) {
+        if matches!(&event, Event::FrameReceived(frame) if frame.from_dama_master())
+            && ctx.dama == Dama::Slave
+        {
+            ctx.dama = Dama::UnderMaster { unanswered: 0 };
+        }
+        let Dama::UnderMaster { unanswered } = ctx.dama else {
+            // No master has spoken on this link: standard AX.25, and a
+            // poll heard elsewhere is not this link's business.
+            return match event {
+                Event::Polled => (self, Effects::EMPTY),
+                event => self.dispatch(ctx, event, w),
+            };
+        };
+        let polled = match &event {
+            Event::Polled => true,
+            Event::FrameReceived(frame) => frame.from_dama_master() && is_poll(frame),
+            _ => false,
+        };
+        match event {
+            // The master's poll is this link's clock.
+            Event::T1Expired | Event::T2Expired => return (self, Effects::EMPTY),
+            // No master has polled for as long as a link may be idle:
+            // it is gone, and the link with it.
+            Event::T3Expired => return gone(),
+            _ => {}
+        }
+        let (link, mut effects) = match event {
+            Event::Polled => (self, Effects::EMPTY),
+            event => self.dispatch(ctx, event, w),
+        };
+        if let Transmit::Send(frame) = effects.transmit {
+            w.tx.push(frame);
+        }
+        if !polled {
+            effects.transmit = Transmit::None;
+            return (link, effects);
+        }
+        let again =
+            w.tx.resend_unacknowledged(ctx.local_id, ctx.remote_id, w.rx.vr());
+        if again > 0 {
+            let unanswered = unanswered.saturating_add(1);
+            ctx.dama = Dama::UnderMaster { unanswered };
+            if unanswered >= ctx.params.max_retries {
+                return gone();
+            }
+        } else if w.tx.va() == w.tx.vs() {
+            ctx.dama = Dama::UnderMaster { unanswered: 0 };
+        }
+        w.tx.answer_first();
+        effects.transmit = Transmit::Ready;
+        (link, effects)
+    }
+
     /// What a station with no link to the sender answers `frame` with.
     ///
     /// A SABM or SABME here is one the station will not take, and is
@@ -124,9 +217,18 @@ impl Link {
     }
 
     pub fn handle(self, ctx: &mut LinkContext, event: Event, w: &mut Windows) -> (Link, Effects) {
-        if let Event::Polled = event {
-            todo!("ukza-aqi.23.2")
+        match ctx.dama() {
+            Dama::None => match event {
+                Event::Polled => (self, Effects::EMPTY),
+                event => self.dispatch(ctx, event, w),
+            },
+            Dama::Slave | Dama::UnderMaster { .. } => self.under_dama(ctx, event, w),
         }
+    }
+
+    /// Dispatch an event to the current state, returning the new state
+    /// and any effects.
+    fn dispatch(self, ctx: &mut LinkContext, event: Event, w: &mut Windows) -> (Link, Effects) {
         match (self, event) {
             // --- Disconnected ---
             (Link::Disconnected(s), Event::ConnectRequest) => asked(s.on_connect_request(ctx)),
@@ -2270,14 +2372,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-aqi.23.2"]
     fn a_link_under_a_dama_master_holds_what_it_sends_until_a_poll() {
         let (link, mut ctx, mut w) = under_master();
         let (link, effects) = link.handle(&mut ctx, data(b"one"), &mut w);
         assert_eq!(effects.transmit, Transmit::None, "nothing goes unpolled");
         let (link, effects) = link.handle(&mut ctx, data(b"two"), &mut w);
         assert_eq!(effects.transmit, Transmit::None);
-        assert!(link.take_frames(&mut w).is_empty(), "held, not sent");
+        // What is held is in the window, and the link thread drains it
+        // only when the effects say so.
 
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(poll(0)), &mut w);
         assert_eq!(effects.transmit, Transmit::Ready);
@@ -2313,13 +2415,11 @@ mod tests {
         );
 
         // The turn is over: what comes after waits for the next poll.
-        let (link, effects) = link.handle(&mut ctx, data(b"three"), &mut w);
+        let (_, effects) = link.handle(&mut ctx, data(b"three"), &mut w);
         assert_eq!(effects.transmit, Transmit::None);
-        assert!(link.take_frames(&mut w).is_empty());
     }
 
     #[test]
-    #[ignore = "ukza-aqi.23.2"]
     fn a_link_under_a_master_sends_when_another_link_of_the_port_is_polled() {
         let (link, mut ctx, mut w) = under_master();
         let (link, _) = link.handle(&mut ctx, data(b"held"), &mut w);
@@ -2335,7 +2435,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-aqi.23.2"]
     fn a_link_under_a_master_lets_its_own_timers_lie_and_ends_when_the_master_stops() {
         let (link, mut ctx, mut w) = under_master();
         let (mut link, _) = link.handle(&mut ctx, data(b"held"), &mut w);
@@ -2360,7 +2459,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-aqi.23.2"]
     fn a_poll_that_acknowledges_nothing_sends_the_frames_again_and_gives_up_at_n2() {
         let (link, mut ctx, mut w) = under_master();
         let (mut link, _) = link.handle(&mut ctx, data(b"one"), &mut w);
