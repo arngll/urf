@@ -317,7 +317,7 @@ and its listeners.  Present, the BBS runs.
 | `services.mail.max_tx_size` | integer | `99999` | The largest message sent. |
 | `services.mail.max_rx_size` | integer | `99999` | The largest message accepted. |
 | `services.mail.dont_hold_new_users` | bool | `#false` | Do not hold messages from unknown users. |
-| `services.mail.send_sys_to_sysop_call` | bool | `#false` | Deliver messages addressed to SYSOP to the sysop; nothing reads it yet. |
+| `services.mail.send_sys_to_sysop_call` | bool | `#false` | Address the station's own notices to its sysop, such as a message the filters held, to `station.callsign` rather than to SYSOP, as LinBPQ's SendSYStoSYSOPCall does. |
 | `services.mail.send_bbs_to_sysop_call` | bool | `#false` | Deliver messages to the BBS callsign to the sysop. |
 | `services.mail.send_non_delivery_msgs` | bool | `#true` | Send non-delivery notices. |
 | `services.mail.localtime` | bool | `#false` | Show times in local time. |

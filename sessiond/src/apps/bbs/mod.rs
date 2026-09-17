@@ -364,6 +364,7 @@ mod tests {
             otp_keyphrase: None,
             filter_config: Default::default(),
             session_timeout: std::time::Duration::from_secs(1800),
+            sysop: Default::default(),
         }
     }
 

@@ -50,18 +50,26 @@ pub struct ForwardEngine {
     local: String,
     /// Message filter configuration for inbound forwarded messages.
     filter_config: FilterConfig,
+    sysop: crate::mail::sysop::Address,
 }
 
 impl ForwardEngine {
     pub fn new(partners: Vec<ForwardRemoteConfig>, local: String) -> Self {
         let timers = partners.iter().map(|p| p.fwd_interval).collect();
-        Self { partners, fwd_timers: timers, local, filter_config: FilterConfig::default() }
+        Self {
+            partners,
+            fwd_timers: timers,
+            local,
+            filter_config: FilterConfig::default(),
+            sysop: crate::mail::sysop::Address::Mailbox,
+        }
     }
 
     pub fn from_station_config(config: &crate::types::station::Config, local: String) -> Self {
         match config.mail() {
             Some(mail) => Self {
                 filter_config: FilterConfig::from_mail_config(mail),
+                sysop: crate::mail::sysop::Address::from_station_config(config),
                 ..Self::new(mail.forward_remotes.clone(), local)
             },
             None => Self::new(Vec::new(), local),
@@ -301,12 +309,17 @@ impl ForwardEngine {
         };
 
         let body_str = String::from_utf8_lossy(body);
-        if attachments.is_empty() {
-            Ok(store.create_message(header, &body_str)?)
+        let id = if attachments.is_empty() {
+            store.create_message(header.clone(), &body_str)?
         } else {
             let att_data: Vec<Vec<u8>> = attachments.iter().map(|(_, _, d)| d.clone()).collect();
-            Ok(store.create_message_with_attachments(header, &body_str, &att_data)?)
+            store.create_message_with_attachments(header.clone(), &body_str, &att_data)?
+        };
+        if held {
+            let (notice, text) = self.sysop.held(id, &header, now);
+            store.create_message(notice, &text)?;
         }
+        Ok(id)
     }
 
     /// Run housekeeping: expire old messages, purge killed, clean BIDs.
@@ -697,7 +710,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-2gu"]
     fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured() {
         let dir = TempDir::new().unwrap();
         let mut config = crate::test_util::test_config_with_bbs();

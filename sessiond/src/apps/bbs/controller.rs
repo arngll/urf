@@ -370,6 +370,7 @@ impl Bbs {
             body.len(),
         );
 
+        let now = Timestamp::now();
         let held = match filter_result {
             FilterResult::Reject => return Ok(SendResult::Rejected),
             FilterResult::Hold => true,
@@ -385,7 +386,7 @@ impl Bbs {
             bid: String::new(),
             subject: subject.to_string(),
             body_length: body.len(),
-            created: Timestamp::now(),
+            created: now,
             read_at: None,
             forwarded_at: None,
             attachments: Vec::new(),
@@ -395,8 +396,14 @@ impl Bbs {
             delivered: false,
         };
 
-        let id = self.messages.create_message(header, body)?;
-        if held { Ok(SendResult::Held(id)) } else { Ok(SendResult::Saved(id)) }
+        let id = self.messages.create_message(header.clone(), body)?;
+        if held {
+            let (notice, text) = self.config.sysop.held(id, &header, now);
+            self.messages.create_message(notice, &text)?;
+            Ok(SendResult::Held(id))
+        } else {
+            Ok(SendResult::Saved(id))
+        }
     }
 
     /// The forward task, to be told a message was stored.
@@ -582,6 +589,7 @@ mod tests {
             otp_keyphrase: None,
             filter_config: FilterConfig::default(),
             session_timeout: std::time::Duration::from_secs(300),
+            sysop: Default::default(),
         }
     }
 
@@ -611,7 +619,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-2gu"]
     async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
         for (to_the_call, noticed) in [(false, "SYSOP"), (true, "N7LEM")] {
             let mut station = crate::test_util::test_config_with_bbs();

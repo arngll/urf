@@ -21,6 +21,7 @@ pub struct BbsConfig {
     pub filter_config: FilterConfig,
     /// Idle timeout for BBS sessions.
     pub session_timeout: Duration,
+    pub sysop: crate::mail::sysop::Address,
 }
 
 impl BbsConfig {
@@ -35,6 +36,7 @@ impl BbsConfig {
             otp_keyphrase: mail.otp_keyphrase.clone(),
             filter_config,
             session_timeout: Duration::from_secs(30 * 60),
+            sysop: crate::mail::sysop::Address::from_station_config(config),
         })
     }
 }

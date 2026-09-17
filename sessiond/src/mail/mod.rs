@@ -17,6 +17,7 @@ pub mod housekeeping;
 pub mod routing;
 pub mod script;
 pub mod session;
+pub mod sysop;
 pub mod ui_beacon;
 pub mod wp;
 
