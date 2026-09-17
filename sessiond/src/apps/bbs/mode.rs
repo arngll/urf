@@ -169,7 +169,13 @@ impl BbsMode {
             return Err(None);
         }
 
-        let first_line = Self::read_line(io, state).await?;
+        let open_for = self.ui.offer().open_for;
+        let Ok(first_line) = tokio::time::timeout(open_for, Self::read_line(io, state)).await
+        else {
+            log::info!("BBS {}: did not answer our SID", state.id);
+            return Err(None);
+        };
+        let first_line = first_line?;
         state.touch();
 
         // SID detection: if the remote sends a SID, transition to FBB.
@@ -398,7 +404,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore = "usrv-e5w.5"]
     async fn a_caller_that_says_nothing_after_our_sid_is_let_go_when_the_offer_closes() {
         let mut mode = make_bbs_mode();
         let mut io = MockIo::stalling();

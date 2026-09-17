@@ -174,6 +174,12 @@ answers the BBS welcome with its SID) greets with the offer and agrees
 on bodies the same way in `apps::fbb_receive`.  The BBS hands both
 SIDs on in `Next::FbbRelay`.
 
+The offer is open for the partner's `con_timeout` seconds, 120 for a
+caller no block names (`sid::Offer`).  A caller that says nothing
+before it closes is let go: the BBS bounds its first line, the relay
+the caller's SID.  LinBPQ's `SIDResponseTimer` does the same from
+`ConTimeout`.
+
 ### Interface
 
 ```rust

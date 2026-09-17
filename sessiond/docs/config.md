@@ -364,7 +364,7 @@ and its listeners.  Present, the BBS runs.
 | `services.mail.forward_remote.send_ctrl_z` | bool | `#false` | End messages with Ctrl-Z rather than `/EX`. |
 | `services.mail.forward_remote.personal_only` | bool | `#false` | Forward personal messages only. |
 | `services.mail.forward_remote.send_new` | bool | `#false` | Call as soon as a message is queued. |
-| `services.mail.forward_remote.con_timeout` | integer seconds | `120` | How long to wait for the connection. |
+| `services.mail.forward_remote.con_timeout` | integer seconds | `120` | How long the partner has to answer our SID when it calls us; a caller no block names has 120 seconds. |
 | `services.mail.forward_remote.bbsha` | string | `""` | The partner's hierarchical address. |
 | `services.mail.forward_remote.fwd_times` | list of strings | none | Bands of the day, `HHMM-HHMM` in UTC, when the timer may call; a band may pass midnight. |
 | `services.mail.forward_remote.connect_script` | list of strings | none | The connect script. |

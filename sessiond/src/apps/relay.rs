@@ -29,7 +29,7 @@ use std::io;
 use std::net::SocketAddr;
 
 use futures_util::StreamExt;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 use tokio_util::codec::{Framed, LinesCodec};
@@ -118,7 +118,7 @@ pub async fn start_relay_server(
 }
 
 /// Read one line from the framed stream, returning `None` on EOF or error.
-async fn read_line(framed: &mut Framed<TcpStream, LinesCodec>) -> Option<String> {
+async fn read_line<S: AsyncRead + Unpin>(framed: &mut Framed<S, LinesCodec>) -> Option<String> {
     match framed.next().await {
         Some(Ok(line)) => Some(line),
         _ => None,
@@ -127,13 +127,13 @@ async fn read_line(framed: &mut Framed<TcpStream, LinesCodec>) -> Option<String>
 
 /// [`FbbIo`] adapter for a framed TCP connection.
 ///
-/// Wraps `Framed<TcpStream, LinesCodec>` to satisfy the shared FBB
+/// Wraps `Framed<S, LinesCodec>` to satisfy the shared FBB
 /// receive protocol in [`crate::apps::fbb_receive`].
-struct FramedFbbIo<'a> {
-    framed: &'a mut Framed<TcpStream, LinesCodec>,
+struct FramedFbbIo<'a, S> {
+    framed: &'a mut Framed<S, LinesCodec>,
 }
 
-impl FbbIo for FramedFbbIo<'_> {
+impl<S: AsyncRead + AsyncWrite + Unpin + Send> FbbIo for FramedFbbIo<'_, S> {
     async fn read(&mut self, buf: &mut [u8]) -> Result<usize, io::Error> {
         let pending = self.framed.read_buffer_mut();
         if !pending.is_empty() {
@@ -292,8 +292,8 @@ async fn join(
 /// the caller's SID, then delegates to [`fbb_receive::run_fbb_receive`]
 /// for the proposal/receive loop. The relay always disconnects after
 /// the FBB session ends.
-async fn run_incoming_fbb(
-    framed: &mut Framed<TcpStream, LinesCodec>,
+async fn run_incoming_fbb<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    framed: &mut Framed<S, LinesCodec>,
     addr: SocketAddr,
     remote_call: &station::Id,
     forward: Option<&ForwardHandle>,
@@ -310,18 +310,25 @@ async fn run_incoming_fbb(
     send_line(framed, ">").await?;
 
     // Read remote SID.  Skip empty lines and prompts.
-    let theirs = loop {
-        let line = match read_line(framed).await {
-            Some(l) => l,
-            None => return Ok(()),
-        };
-        let line = line.trim().to_string();
-        if line.is_empty() || line.starts_with('>') {
-            continue;
+    let their_sid = async {
+        loop {
+            let line = read_line(framed).await?;
+            let line = line.trim().to_string();
+            if line.is_empty() || line.starts_with('>') {
+                continue;
+            }
+            if let Some(flags) = sid::parse_sid(&line) {
+                log::info!("Relay {addr}: {remote_call} SID: {line}");
+                return Some(flags);
+            }
         }
-        if let Some(flags) = sid::parse_sid(&line) {
-            log::info!("Relay {addr}: {remote_call} SID: {line}");
-            break flags;
+    };
+    let theirs = match tokio::time::timeout(offer.open_for, their_sid).await {
+        Ok(Some(flags)) => flags,
+        Ok(None) => return Ok(()),
+        Err(_) => {
+            log::info!("Relay {addr}: {remote_call} did not answer our SID");
+            return Ok(());
         }
     };
 
@@ -342,7 +349,10 @@ async fn run_incoming_fbb(
 }
 
 /// Send a line followed by `\r\n` over the framed connection.
-async fn send_line(framed: &mut Framed<TcpStream, LinesCodec>, line: &str) -> io::Result<()> {
+async fn send_line<S: AsyncWrite + Unpin>(
+    framed: &mut Framed<S, LinesCodec>,
+    line: &str,
+) -> io::Result<()> {
     framed.get_mut().write_all(format!("{line}\r\n").as_bytes()).await
 }
 
@@ -579,17 +589,14 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore = "usrv-e5w.5"]
     async fn a_caller_that_does_not_answer_the_relays_sid_is_let_go_when_the_offer_closes() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let local_addr = listener.local_addr().unwrap();
+        let (near, far) = tokio::io::duplex(1024);
         let caller = tokio::spawn(async move {
-            let stream = TcpStream::connect(local_addr).await.unwrap();
-            let mut framed = Framed::new(stream, LinesCodec::new());
+            let mut framed = Framed::new(far, LinesCodec::new());
             while read_line(&mut framed).await.is_some() {}
         });
-        let (stream, addr) = listener.accept().await.unwrap();
-        let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_LINE_LEN));
+        let mut framed = Framed::new(near, LinesCodec::new_with_max_length(MAX_LINE_LEN));
+        let addr: SocketAddr = "127.0.0.1:6300".parse().unwrap();
         let call = station::Id::parse("VK2DOT").unwrap();
         let t0 = tokio::time::Instant::now();
 
