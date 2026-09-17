@@ -298,6 +298,54 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "usrv-7mo.5"]
+    fn users_counts_the_sessions_and_names_each_user_with_how_it_arrived() {
+        use crate::apps::format::ResponseFormat;
+        use crate::core::sessions::{SessionStats, Sessions};
+        use crate::core::transport::Address;
+        let id = |s: &str| station::Id::parse(s).unwrap();
+        let sessions = Sessions::new();
+        {
+            let mut table = sessions.inner().write().unwrap();
+            table.insert(SessionRecord {
+                remote: Some(Address::Socket("127.0.0.1:42466".parse().unwrap())),
+                ..SessionRecord::new(id("KZ2X"), id("N7LEM"), Origin::Engine(Protocol::Telnet))
+            });
+            table.insert(SessionRecord::circuit(
+                id("KZ2X"),
+                id("VK2DOT"),
+                Address::Station(id("N7LEM")),
+                Protocol::Netrom,
+                SessionStats::new(),
+            ));
+            table.insert(SessionRecord {
+                remote: Some(Address::Station(id("N7LEM"))),
+                port: Some(port::Num::new(1).unwrap()),
+                ..SessionRecord::new(id("N7LEM"), id("VK2DOT"), Origin::Engine(Protocol::Ax25))
+            });
+            table.insert(SessionRecord::circuit(
+                id("VK2DOT-7"),
+                id("N7LEM"),
+                Address::X121(crate::types::rose::Address::parse("2080110001").unwrap()),
+                Protocol::Rose,
+                SessionStats::new(),
+            ));
+            table.insert(SessionRecord::new(id("N7LEM"), id("N7LEM"), Origin::Terminal));
+        }
+        assert_eq!(
+            query_users(&id("N7LEM"), &sessions.view()).format(),
+            concat!(
+                "Sessions: 5\n",
+                "  KZ2X (Telnet 127.0.0.1:42466)\n",
+                "  KZ2X (NET/ROM N7LEM)\n",
+                "  N7LEM (AX.25 port 1)\n",
+                "  VK2DOT-7 (ROSE 2080110001)\n",
+                "  N7LEM (HTTP terminal)\n",
+            )
+        );
+    }
+
+    #[test]
     fn users_names_a_rose_far_end_by_number_and_a_circuit_by_its_node() {
         use crate::core::sessions::SessionStats;
         use crate::core::transport::Address;
