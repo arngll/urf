@@ -64,33 +64,6 @@ pub struct Proven {
     pub session_key: Vec<u8>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Positions(Vec<usize>);
-
-impl Positions {
-    pub fn new(positions: Vec<usize>) -> Option<Self> {
-        (!positions.is_empty()).then_some(Self(positions))
-    }
-
-    pub fn as_slice(&self) -> &[usize] {
-        &self.0
-    }
-}
-
-impl fmt::Display for Positions {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut first = true;
-        for p in &self.0 {
-            if !first {
-                f.write_str(" ")?;
-            }
-            first = false;
-            write!(f, "{p}")?;
-        }
-        Ok(())
-    }
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("identity store: {0}")]
@@ -118,21 +91,11 @@ pub trait Identity: Send + Sync {
     async fn roles(&self, call: &str) -> Result<Vec<Role>, Error>;
     async fn grant(&self, call: &str, role: Role) -> Result<(), Error>;
     async fn revoke(&self, call: &str, role: Role) -> Result<(), Error>;
-    async fn sysop_challenge(&self) -> Result<Option<Positions>, Error>;
-    async fn sysop_answer(&self, positions: &Positions, response: &str) -> Result<bool, Error>;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn positions_render_space_separated_and_refuse_to_be_empty() {
-        let positions = Positions::new(vec![3, 7, 1, 9, 2]).unwrap();
-        assert_eq!(positions.to_string(), "3 7 1 9 2");
-        assert_eq!(positions.as_slice(), &[3, 7, 1, 9, 2]);
-        assert!(Positions::new(vec![]).is_none());
-    }
 
     #[test]
     fn a_role_is_named_in_lower_case_and_read_back() {

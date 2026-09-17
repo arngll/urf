@@ -99,32 +99,6 @@ impl ParsedConfig {
         self.0.storage.config_file_path = abs.to_string_lossy().into_owned();
         let dir = abs.parent().map(std::path::Path::to_path_buf).unwrap_or_else(|| ".".into());
         self.0.storage.data_dir = dir.to_string_lossy().into_owned();
-        let file = self.0.station.sysop_password_file.clone();
-        if !file.is_empty() {
-            if !self.0.station.sysop_password.is_empty() {
-                return Err(ConfigError::InvalidValue {
-                    key: "station.sysop_password_file".into(),
-                    value: file,
-                    reason: "station.sysop_password is also given; give one or the other".into(),
-                });
-            }
-            let path = dir.join(&file);
-            let contents =
-                std::fs::read_to_string(&path).map_err(|e| ConfigError::InvalidValue {
-                    key: "station.sysop_password_file".into(),
-                    value: path.to_string_lossy().into_owned(),
-                    reason: e.to_string(),
-                })?;
-            let password = contents.lines().next().unwrap_or("").trim();
-            if password.is_empty() {
-                return Err(ConfigError::InvalidValue {
-                    key: "station.sysop_password_file".into(),
-                    value: path.to_string_lossy().into_owned(),
-                    reason: "the file's first line is the password, and it is empty".into(),
-                });
-            }
-            self.0.station.sysop_password = password.to_owned();
-        }
         Ok(Box::new(self.0))
     }
 
@@ -138,42 +112,6 @@ impl ParsedConfig {
 #[cfg(test)]
 mod tests {
     use super::Invocation;
-
-    #[test]
-    fn the_sysop_password_may_come_from_a_file_beside_the_config() {
-        let dir = std::env::temp_dir().join(format!("usrv-dps-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("sysop.secret"), "hunter2\nignored\n").unwrap();
-        let config = dir.join("usrv.kdl");
-        std::fs::write(
-            &config,
-            "station {\n    callsign \"N7LEM\"\n    sysop_password_file \"sysop.secret\"\n}\n",
-        )
-        .unwrap();
-        let invocation =
-            Invocation { check: false, config_path: config.to_string_lossy().into_owned() };
-        let sc = invocation.load().unwrap();
-        assert_eq!(sc.station.sysop_password, "hunter2");
-        assert_eq!(sc.station.sysop_password_file, "sysop.secret");
-
-        std::fs::write(
-            &config,
-            "station {\n    callsign \"N7LEM\"\n    sysop_password \"x\"\n    sysop_password_file \"sysop.secret\"\n}\n",
-        )
-        .unwrap();
-        assert!(
-            invocation.load().unwrap_err().to_string().contains(
-                "invalid value for station.sysop_password_file: 'sysop.secret' (station.sysop_password is also given; give one or the other)"
-            )
-        );
-        std::fs::write(
-            &config,
-            "station {\n    callsign \"N7LEM\"\n    sysop_password_file \"missing.secret\"\n}\n",
-        )
-        .unwrap();
-        assert!(invocation.load().unwrap_err().to_string().contains("missing.secret"));
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
 
     #[test]
     fn an_invocation_is_a_flag_and_a_path_in_either_order() {
@@ -199,7 +137,6 @@ station {
     callsign "N7LEM"
     ctext "Welcome to N7LEM!\r\n"
     storage "./data/db"
-    sysop_password "s3cret"
 }
 
 telemetry {
@@ -249,7 +186,6 @@ services {
         assert_eq!(sc.telemetry.service_name, "n7lem-node");
 
         // Security
-        assert_eq!(sc.station.sysop_password, "s3cret");
 
         // Storage
         assert_eq!(sc.storage.sqlite_data_dir, "./data/db");
@@ -269,7 +205,6 @@ services {
 station {
     callsign "N0CALL-1"
     storage ":memory:"
-    sysop_password "testpass123"
 }
 services {
     telnet {

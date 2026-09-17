@@ -196,8 +196,6 @@ static STATION_STANZA: Section = Section {
         key("locator", Type::Value),
         with("position", Type::Value, values(2)),
         key("storage", Type::Value),
-        key("sysop_password", Type::Value),
-        key("sysop_password_file", Type::Value),
         key("srp_enable_bbs", Type::Value),
         key("tls", Type::Block(&TLS_FILES)),
     ],
@@ -1289,12 +1287,9 @@ tnc {
 
     #[test]
     fn security_is_in_the_station_stanza() {
-        let err = report("security { sysop_password \"x\" }").expect("security is a station key");
+        let err = report("security { srp_enable_bbs #true }").expect("security is a station key");
         assert!(err.contains("unknown key \"security\""), "{err}");
-        assert_eq!(
-            report("station { callsign \"N7LEM\"; sysop_password \"x\"; srp_enable_bbs #true }"),
-            None
-        );
+        assert_eq!(report("station { callsign \"N7LEM\"; srp_enable_bbs #true }"), None);
     }
 
     #[test]

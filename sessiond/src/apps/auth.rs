@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use crate::identity::{self, Challenge, Flags, Identity, Positions, Proven, Role, Token, Verified};
+use crate::identity::{self, Challenge, Flags, Identity, Proven, Role, Token, Verified};
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -119,21 +119,6 @@ impl AuthService {
     pub async fn revoke(&self, call: &str, role: Role) -> Result<(), identity::Error> {
         self.identity.revoke(call, role).await
     }
-
-    pub async fn sysop_challenge(&self) -> Option<Positions> {
-        self.identity.sysop_challenge().await.unwrap_or_else(|e| {
-            log::warn!("sysop challenge: {e}");
-            None
-        })
-    }
-
-    pub async fn sysop_answer(&self, positions: &Positions, response: &str) -> bool {
-        self.identity.sysop_answer(positions, response).await.unwrap_or_else(|e| {
-            log::warn!("sysop answer: {e}");
-            false
-        })
-    }
-
     pub fn login_msg(&self) -> &str {
         &self.config.login_msg
     }
@@ -150,19 +135,21 @@ impl AuthService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::identity::local::Sysop;
     use crate::identity::{Local, store};
     use crate::types::station;
 
-    fn service() -> AuthService {
-        let sysop = Sysop::new(station::Id::parse("N7LEM").unwrap(), "s3cret");
-        let local = Arc::new(Local::new(store::Handle::in_memory(), sysop).unwrap());
-        AuthService::new(Config { node_id: "N7LEM".into(), ..Default::default() }, local)
+    async fn service() -> AuthService {
+        let local = Arc::new(Local::new(store::Handle::in_memory()).unwrap());
+        let auth =
+            AuthService::new(Config { node_id: "N7LEM".into(), ..Default::default() }, local);
+        auth.set_password("N7LEM", "s3cret").await.unwrap();
+        auth.grant("N7LEM", Role::Sysop).await.unwrap();
+        auth
     }
 
     #[tokio::test]
     async fn the_service_answers_from_its_identity() {
-        let auth = service();
+        let auth = service().await;
         assert_eq!(
             auth.verify_password("n7lem", "s3cret").await,
             Verified::Authenticated { sysop: true }
@@ -176,17 +163,14 @@ mod tests {
         );
         assert!(auth.srp_challenge("K1ABC").await.is_some());
         assert!(auth.srp_challenge("W1AW").await.is_none());
-        let positions = auth.sysop_challenge().await.unwrap();
-        assert_eq!(positions.as_slice().len(), 5);
     }
 
     #[tokio::test]
-    async fn without_a_sysop_password_nobody_is_sysop_by_configuration() {
-        let local = Local::new(store::Handle::in_memory(), None).unwrap();
+    async fn a_database_with_no_rows_holds_no_sysop() {
+        let local = Local::new(store::Handle::in_memory()).unwrap();
         let auth = AuthService::new(Config::default(), Arc::new(local));
         assert_eq!(auth.verify_password("N7LEM", "s3cret").await, Verified::Failed);
         assert!(!auth.is_sysop("N7LEM").await);
-        assert!(auth.sysop_challenge().await.is_none());
         auth.grant("KZ2X", Role::Sysop).await.unwrap();
         assert!(auth.is_sysop("kz2x").await);
     }

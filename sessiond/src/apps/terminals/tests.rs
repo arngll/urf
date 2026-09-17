@@ -60,7 +60,7 @@ impl Serving {
 }
 
 async fn auth_with(users: &[(&str, &str)]) -> AuthService {
-    let local = Local::new(store::Handle::in_memory(), None).unwrap();
+    let local = Local::new(store::Handle::in_memory()).unwrap();
     for (call, password) in users {
         local.set_password(call, password).await.unwrap();
     }
@@ -425,7 +425,7 @@ async fn an_ssh_caller_who_authenticates_is_offered_a_shell_circuit_and_an_sftp_
 
 #[tokio::test]
 async fn an_ssh_caller_may_authenticate_with_a_registered_public_key() {
-    let local = Local::new(store::Handle::in_memory(), None).unwrap();
+    let local = Local::new(store::Handle::in_memory()).unwrap();
     let key =
         russh::keys::PrivateKey::random(&mut rand::thread_rng(), russh::keys::Algorithm::Ed25519)
             .unwrap();

@@ -32,18 +32,6 @@ impl fmt::Display for AprsDisabled {
 
 impl std::error::Error for AprsDisabled {}
 
-/// No sysop password is configured.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NoSysopPassword;
-
-impl fmt::Display for NoSysopPassword {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "sysop password is not enabled")
-    }
-}
-
-impl std::error::Error for NoSysopPassword {}
-
 /// Mail/BBS application is not enabled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailDisabled;
@@ -69,11 +57,6 @@ mod tests {
     #[test]
     fn aprs_disabled_display() {
         assert_eq!(AprsDisabled.to_string(), "APRS is not enabled");
-    }
-
-    #[test]
-    fn no_sysop_password_display() {
-        assert_eq!(NoSysopPassword.to_string(), "sysop password is not enabled");
     }
 
     #[test]

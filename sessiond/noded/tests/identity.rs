@@ -19,7 +19,6 @@ fn noded_config(
             r#"
 station {{
     callsign "N7LEM"
-    sysop_password "s3cret"
     storage "{}"
 }}
 {}
@@ -45,6 +44,7 @@ fn the_sysop_and_a_user_authenticate_against_the_identity_database() {
     let dir = tempfile::tempdir().unwrap();
     let [telnet_port, pop3_port] = free_ports();
     let daemon = Daemon::start(dir.path());
+    add_sysop(&dir.path().join("data"), "N7LEM", "s3cret");
     let noded = spawn_noded(&noded_config(dir.path(), &daemon, telnet_port, pop3_port));
 
     against(vec![daemon.child, noded], || {

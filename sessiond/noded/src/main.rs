@@ -148,12 +148,8 @@ async fn main() -> anyhow::Result<()> {
 
     let identities =
         usrv::identity::store::Handle::open(&usrv::store::db_path(sc, "identity.db")?)?;
-    let sysop = usrv::identity::local::Sysop::new(my_id.clone(), &sc.station.sysop_password);
-    if sysop.is_none() {
-        log::warn!("no sysop password: nobody is sysop by configuration");
-    }
     let identity: Arc<dyn usrv::identity::Identity> =
-        Arc::new(usrv::identity::Local::new(identities, sysop)?);
+        Arc::new(usrv::identity::Local::new(identities)?);
     let auth = auth::AuthService::new(auth::Config::from(sc), identity);
 
     // Resolve TLS configuration.

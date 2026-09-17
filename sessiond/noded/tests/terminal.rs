@@ -19,13 +19,13 @@ fn station() -> (Station, ChildGuard, ChildGuard) {
     let dir = tempfile::tempdir().unwrap();
     let [telnet, ssh, echo] = free_ports();
     let daemon = Daemon::start(dir.path());
+    add_sysop(&dir.path().join("data"), "N7LEM", "s3cret");
     let noded = write_config(
         dir.path(),
         &format!(
             r#"
 station {{
     callsign "N7LEM"
-    sysop_password "s3cret"
     storage "{}"
 }}
 {}

@@ -56,7 +56,6 @@ station {
     info "A node in a shed"
     locator "FN20xx"
     storage "/var/lib/noded"
-    sysop_password "hunter2"
 }
 
 ax25 { /* ... */ }

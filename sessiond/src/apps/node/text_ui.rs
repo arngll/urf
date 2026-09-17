@@ -48,8 +48,8 @@ pub enum Response {
 enum UiState {
     /// Normal command dispatch.
     Normal,
-    /// Waiting for sysop password response.
-    AwaitingSysopPassword(crate::identity::Positions),
+    /// Waiting for the caller's proof of the challenge sent.
+    AwaitingProof(crate::identity::Token),
     /// Between `def name` and its `end`.
     Defining(Box<crate::apps::command::macros::Definition>),
 }
@@ -155,14 +155,14 @@ impl TextUi {
     pub async fn process_line(&mut self, line: &str, session: &mut State) -> Vec<Response> {
         match &self.ui_state {
             UiState::Normal => self.dispatch_normal(line, session).await,
-            UiState::AwaitingSysopPassword(_) => {
-                // Take the indices out of the state.
-                let UiState::AwaitingSysopPassword(indices) =
+            UiState::AwaitingProof(_) => {
+                // Take the token out of the state.
+                let UiState::AwaitingProof(token) =
                     std::mem::replace(&mut self.ui_state, UiState::Normal)
                 else {
                     unreachable!()
                 };
-                self.verify_sysop(line, session, &indices).await
+                self.verify_proof(line, session, token).await
             }
             UiState::Defining(_) => {
                 let UiState::Defining(mut definition) =
@@ -231,7 +231,7 @@ impl TextUi {
         use crate::apps::command::eval::Bound;
         match self.own.resolve(trimmed) {
             Ok(bound) => match UiCommands::bind(&bound.verb.bind, &bound) {
-                Ok(UiCommands::Password) => return self.handle_password().await,
+                Ok(UiCommands::Password) => return self.handle_password(session).await,
                 Ok(UiCommands::Help) => return self.format_help(),
                 Ok(UiCommands::Names) => return self.format_names(),
                 Err(shown) => {
@@ -262,16 +262,22 @@ impl TextUi {
         vec![Response::Output(super::command::format_names(names)), Response::Prompt]
     }
 
-    /// Handle the PASSWORD command (sysop challenge flow).
-    async fn handle_password(&mut self) -> Vec<Response> {
-        match self.auth.sysop_challenge().await {
-            Some(positions) => {
-                let challenge = format!("{positions}\n");
-                self.ui_state = UiState::AwaitingSysopPassword(positions);
-                vec![Response::Output(challenge)]
+    /// Handle the PASSWORD command (the caller proves who they are).
+    async fn handle_password(&mut self, session: &State) -> Vec<Response> {
+        use crate::types::crypto::srp;
+        let call = session.id.to_string();
+        match self.auth.srp_challenge(&call).await {
+            Some(challenge) => {
+                let line = format!(
+                    "SRP {} {}\n",
+                    srp::to_hex(&challenge.salt),
+                    srp::to_hex(&challenge.b_pub)
+                );
+                self.ui_state = UiState::AwaitingProof(challenge.token);
+                vec![Response::Output(line)]
             }
             None => vec![
-                Response::Output(format!("{}\n", crate::apps::command::error::NoSysopPassword)),
+                Response::Output(format!("{call} has nothing to prove with\n")),
                 Response::Prompt,
             ],
         }
@@ -285,14 +291,27 @@ impl TextUi {
     /// and pushes it to the front of the command stack — this is the
     /// structural guarantee that sysop commands are only available
     /// after authentication.
-    async fn verify_sysop(
+    async fn verify_proof(
         &mut self,
         line: &str,
         session: &mut State,
-        positions: &crate::identity::Positions,
+        token: crate::identity::Token,
     ) -> Vec<Response> {
-        let verified = self.auth.sysop_answer(positions, line.trim()).await;
-        if verified {
+        use crate::types::crypto::srp;
+        let offered = line
+            .trim()
+            .split_once(' ')
+            .and_then(|(a_pub, m1)| Some((srp::from_hex(a_pub).ok()?, srp::from_hex(m1).ok()?)));
+        let proven = match offered {
+            Some((a_pub, m1)) => self.auth.finish_srp(token, &a_pub, &m1).await,
+            None => None,
+        };
+        let Some(proven) = proven else {
+            return vec![Response::Output("SRP FAIL\n".into()), Response::Prompt];
+        };
+        let mut said =
+            vec![Response::Output(format!("SRP OK {}\n", srp::to_hex(&proven.server_proof)))];
+        if self.auth.is_sysop(&session.id.to_string()).await {
             session.set_sysop(true);
             let sysop = super::definitions_parser::DefinitionsParser::<
                 super::sysop_commands::SysopCommands,
@@ -311,10 +330,10 @@ impl TextUi {
             )
             .expect("sysop.kdl binds SysopCommands");
             self.stack.push_front(Box::new(sysop));
-            vec![Response::Output("Ok\n".into()), Response::Prompt]
-        } else {
-            vec![Response::Prompt]
+            said.push(Response::Output("Ok\n".into()));
         }
+        said.push(Response::Prompt);
+        said
     }
 }
 
@@ -576,7 +595,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "Spec: usrv-sjp.1"]
     async fn a_station_with_no_credential_is_told_there_is_nothing_to_prove() {
         let (mut ui, _auth) = make_ui_with_auth();
         let mut state = test_state();
@@ -589,7 +607,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "Spec: usrv-sjp.1"]
     async fn a_proven_station_holding_the_role_becomes_sysop() {
         let (mut ui, auth) = make_ui_with_auth();
         auth.set_password("N7LEM", "hunter2").await.unwrap();
@@ -605,7 +622,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "Spec: usrv-sjp.1"]
     async fn a_proven_station_without_the_role_is_no_sysop() {
         let (mut ui, auth) = make_ui_with_auth();
         auth.set_password("N7LEM", "hunter2").await.unwrap();
@@ -620,7 +636,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "Spec: usrv-sjp.1"]
     async fn a_wrong_password_proves_nothing() {
         let (mut ui, auth) = make_ui_with_auth();
         auth.set_password("N7LEM", "hunter2").await.unwrap();
@@ -636,7 +651,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "Spec: usrv-sjp.1"]
     async fn a_line_that_is_no_proof_at_all_proves_nothing() {
         let (mut ui, auth) = make_ui_with_auth();
         auth.set_password("N7LEM", "hunter2").await.unwrap();

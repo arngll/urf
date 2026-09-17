@@ -69,13 +69,8 @@ pub fn spawn_station_with_config(config: station::Config) -> (TestStation, Cance
     let (profiles, wp, hadr, mheard, messages) =
         crate::store::open_stores(config).expect("open test stores");
     let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
-    let sysop =
-        config.station.callsign.clone().and_then(|call| {
-            crate::identity::local::Sysop::new(call, &config.station.sysop_password)
-        });
-    let identity: Arc<dyn crate::identity::Identity> = Arc::new(
-        crate::identity::Local::new(crate::identity::store::Handle::in_memory(), sysop).unwrap(),
-    );
+    let identity: Arc<dyn crate::identity::Identity> =
+        Arc::new(crate::identity::Local::new(crate::identity::store::Handle::in_memory()).unwrap());
     let auth = crate::apps::auth::AuthService::new(
         crate::apps::auth::Config::from(config),
         identity.clone(),

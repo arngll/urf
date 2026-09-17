@@ -80,11 +80,8 @@ fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyho
     {
         foreign.push("tls");
     }
-    if !sc.station.sysop_password.is_empty()
-        || !sc.station.sysop_password_file.is_empty()
-        || sc.station.srp_enable_bbs
-    {
-        foreign.push("station sysop_password and srp_enable_bbs");
+    if sc.station.srp_enable_bbs {
+        foreign.push("station srp_enable_bbs");
     }
     if !sc.station.ctext.is_empty() || !sc.station.info.is_empty() || !sc.station.locator.is_empty()
     {
@@ -134,7 +131,7 @@ async fn main() -> anyhow::Result<()> {
     if let Some(sessions) = &sc.sessions {
         let identities =
             usrv::identity::store::Handle::open(&usrv::store::db_path(sc, "identity.db")?)?;
-        let identity = Arc::new(usrv::identity::Local::new(identities, None)?);
+        let identity = Arc::new(usrv::identity::Local::new(identities)?);
         let auth = usrv::apps::auth::AuthService::new(usrv::apps::auth::Config::from(sc), identity);
         usrv::apps::terminals::serve(
             usrv::apps::terminals::Service::new(auth),

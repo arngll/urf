@@ -449,14 +449,6 @@ pub struct StationConfig {
     pub locator: String,
     #[builder(default)]
     pub position: Option<Position>,
-    /// The sysop password; empty disables sysop login everywhere.
-    #[builder(default)]
-    pub sysop_password: String,
-    /// A file whose first line is the sysop password, relative to
-    /// the config file, so the config holds no secret; empty when
-    /// the password is given here or not at all.
-    #[builder(default)]
-    pub sysop_password_file: String,
     /// Offer SRP authentication to BBS callers.
     #[builder(default)]
     pub srp_enable_bbs: bool,

@@ -422,8 +422,6 @@ fn parse_station_stanza(doc: &KdlDocument) -> Result<config::StationConfig, Conf
     bset_str!(doc, b, info);
     bset_str!(doc, b, locator);
     b.position(parse_position(doc)?);
-    bset_str!(doc, b, sysop_password);
-    bset_str!(doc, b, sysop_password_file);
     bset_bool!(doc, b, srp_enable_bbs);
     if let Some(d) = kdl_children(doc, "tls") {
         b.tls(parse_tls_config(d)?);
@@ -1489,21 +1487,18 @@ station {
     }
 
     #[test]
-    fn the_station_stanza_holds_the_sysop_password() {
+    fn the_station_stanza_offers_srp_to_bbs_callers() {
         let doc: KdlDocument = r#"
 station {
     callsign "N7LEM"
-    sysop_password "s3cret"
     srp_enable_bbs #true
 }
 "#
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert_eq!(cfg.station.sysop_password, "s3cret");
         assert!(cfg.station.srp_enable_bbs);
     }
-
     #[test]
     fn a_station_stanza_names_the_station() {
         let doc: KdlDocument = r#"
@@ -1530,8 +1525,6 @@ station {
                 info: "A node in a shed".into(),
                 locator: "FN20xx".into(),
                 position: None,
-                sysop_password: String::new(),
-                sysop_password_file: String::new(),
                 srp_enable_bbs: false,
                 tls: config::TlsConfig::default(),
             }
@@ -2209,7 +2202,6 @@ station {
     callsign "N7LEM"
     ctext "Welcome to N7LEM!\r\n"
     storage "./data/db"
-    sysop_password "s3cret"
 }
 telemetry {
     otlp_endpoint "http://localhost:4317"
@@ -2249,7 +2241,6 @@ services {
         assert_eq!(sc.telemetry.otlp_endpoint.as_deref(), Some("http://localhost:4317"));
         assert_eq!(sc.telemetry.service_name, "n7lem-node");
         assert_eq!(sc.telemetry.log_filter, "usrv=debug,tower=warn");
-        assert_eq!(sc.station.sysop_password, "s3cret");
         assert_eq!(sc.storage.sqlite_data_dir, "./data/db");
         let mail = sc.mail().expect("mail should be Some");
         assert_eq!(mail.personal_lifetime_days, 60);

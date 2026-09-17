@@ -224,7 +224,7 @@ give the same no-rot guarantee and the prose stays prose.
 should have a top-level station stanza with the identifier, ctext,
 storage, location and so on, and `ctext` does not belong in
 `beacons`.  `station { callsign; netrom_callsign; ax25_callsign;
-ctext; info; locator; storage; sysop_password; srp_enable_bbs }`
+ctext; info; locator; storage; srp_enable_bbs }`
 replaces `identity`, `storage`, `location`, `beacons` and, at Dan's
 word the same day, `security` (usrv-ha2) and `tls` (usrv-t5u), which
 is `station { tls { cert_path; key_path; auto_cert } }`.  The keys those held that nothing read --
@@ -272,9 +272,10 @@ rather than to validation, so each is filed rather than folded in:
   `interval` (usrv-3jg).  Connect text is not a beacon and wants
   its own home.
 * `security.sysop_password` puts a secret in the configuration
-  file.  It should be able to name a file holding an SRP verifier
-  or a password hash instead (usrv-dps), which is also how the
-  phase-3 identity store gets seeded.
+  file.  Both it and `sysop_password_file` were deleted with the
+  station sysop password (usrv-sjp): a sysop is a user who proves
+  themselves and holds the role, and the identity database is seeded
+  by adding a row, not by naming a secret in the configuration.
 * Whether TNC emulation is in scope at all (usrv-6ta): scope.md
   rules out legacy hardware TNCs but is silent on presenting a
   TNC2/WA8DED interface over a PTY.

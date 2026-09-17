@@ -30,7 +30,6 @@ pub fn test_call() -> station::Id {
 pub fn test_config() -> station::Config {
     let mut sc = station::Config::default();
     sc.station.callsign = Some(test_call());
-    sc.station.sysop_password = "testpass".to_string();
     sc.storage.sqlite_data_dir = ":memory:".to_string();
     sc
 }

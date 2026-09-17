@@ -577,7 +577,7 @@ mod tests {
 
     fn test_identity() -> std::sync::Arc<dyn crate::identity::Identity> {
         std::sync::Arc::new(
-            crate::identity::Local::new(crate::identity::store::Handle::in_memory(), None).unwrap(),
+            crate::identity::Local::new(crate::identity::store::Handle::in_memory()).unwrap(),
         )
     }
 

@@ -38,7 +38,6 @@ tnc_emu_port {
 ```kdl noded
 station {
     callsign "N7LEM"
-    sysop_password "hunter2"
     position 47.6 -122.3
     tls {
         auto_cert #true
@@ -143,8 +142,6 @@ Each binary refuses a section the other one reads.
 | `station.info` | string | `""` | What the `INFO` command shows (noded). |
 | `station.locator` | string | `""` | The Maidenhead locator (noded). |
 | `station.position` | latitude and longitude | none | Where the station is, in decimal degrees; what the APRS beacon reports (noded). |
-| `station.sysop_password` | string | `""` | The sysop password; empty disables sysop login everywhere (noded). |
-| `station.sysop_password_file` | path | `""` | A file whose first line is the sysop password, relative to the config file, so the secret is not in the config; not with `sysop_password` (noded). |
 | `station.srp_enable_bbs` | bool | `#false` | Offer SRP authentication to BBS callers (noded). |
 | `station.tls` | block | none | The certificate for listeners that do not name their own (noded). |
 | `station.tls.cert_path` | path | none | The certificate. |

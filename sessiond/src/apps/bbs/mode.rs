@@ -270,7 +270,7 @@ mod tests {
         let forward =
             crate::apps::bbs::controller::tests_support::forward_for(&messages, &profiles, &wp);
         let identity: std::sync::Arc<dyn crate::identity::Identity> = std::sync::Arc::new(
-            crate::identity::Local::new(crate::identity::store::Handle::in_memory(), None).unwrap(),
+            crate::identity::Local::new(crate::identity::store::Handle::in_memory()).unwrap(),
         );
         let bbs =
             Bbs::new("N7LEM", false, identity, messages, profiles, wp, forward, make_bbs_config());

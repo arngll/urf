@@ -59,14 +59,16 @@ roles (call, role, PRIMARY KEY (call, role))
 SSH authorized keys and flags (`HAS_PASSWORD`, `HAS_SRP`, `KEY_ONLY`,
 `DISABLED`).  `roles` says what a callsign may do; `sysop` is a
 role, and the only one so far.  A callsign is granted it by a row,
-`("KZ2X", "sysop")`, which the mail admin's checkbox writes, and the
-station callsign holds it whenever a sysop password is configured
-(`station.sysop_password` or `sysop_password_file` in noded.kdl):
-`identity::Local::new` grants it at boot.  The configured password
-stays in memory, because the node's `PASSWORD` challenge asks for
-characters at positions and a hash cannot answer that; every other
-password is a hash and a verifier in the file.  The application's
-profile store keeps the BPQ user record and nothing a login needs.
+`("KZ2X", "sysop")`, which the mail admin's checkbox writes.
+
+There is no station sysop password.  A sysop is a user who proves
+themselves and holds the role; nothing about being one is a secret the
+station keeps, and no password appears in the configuration.  The
+first sysop is a row an operator adds before the first start, which
+`tools/add-sysop.sh` does.
+
+The application's profile store keeps the BPQ user record and nothing
+a login needs.
 
 ## The identity interface
 
@@ -82,8 +84,6 @@ trait Identity {
     async fn srp_prove(&self, token, a_pub, m1) -> Option<Proven { server_proof, session_key }>;
     async fn ssh_keys / set_ssh_keys / flags / set_flags;
     async fn roles(&self, call) -> Vec<Role>; async fn grant / revoke(&self, call, Role);
-    async fn sysop_challenge(&self) -> Option<Positions>;
-    async fn sysop_answer(&self, positions, response) -> bool;
 }
 ```
 
@@ -110,10 +110,12 @@ One answer: `is_sysop(call)` is whether the callsign holds the
   name is the callsign (empty means the station's); the name and
   password go to `verify`, and only `Authenticated { sysop: true }`
   opens the page.
-- **Node `PASSWORD`:** five positions of the configured sysop
-  password; the answer's checksum is checked; success sets the
-  session's `sysop` and pushes the sysop definitions onto the
-  command stack.
+- **Node `PASSWORD`:** the caller proves the callsign they connected
+  as by SRP-6a, which sends nothing a listener on the air can use; a
+  password is never asked for here, because a hash cannot answer a
+  challenge by position and a secret typed over radio is given away.
+  A proof makes the session sysop, and pushes the sysop definitions
+  onto the command stack, when that callsign holds the role.
 - **BBS:** the session's `sysop` (set from the role for a telnet or
   SSH login, or by `PASSWORD`), or `is_sysop` for a callsign holding
   the role reaching the BBS over radio without a password, as

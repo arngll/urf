@@ -81,9 +81,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::identity::local::Sysop;
     use crate::identity::{Local, store};
-    use crate::types::station;
 
     #[derive(Clone)]
     struct Configured(AuthService);
@@ -98,10 +96,14 @@ mod tests {
         }
     }
 
-    fn configured(password: &str) -> Configured {
-        let sysop = Sysop::new(station::Id::parse("N7LEM").unwrap(), password);
-        let local = Local::new(store::Handle::in_memory(), sysop).unwrap();
-        Configured(AuthService::new(Default::default(), std::sync::Arc::new(local)))
+    async fn configured(password: &str) -> Configured {
+        let local = Local::new(store::Handle::in_memory()).unwrap();
+        let auth = AuthService::new(Default::default(), std::sync::Arc::new(local));
+        if !password.is_empty() {
+            auth.set_password("N7LEM", password).await.unwrap();
+            auth.grant("N7LEM", crate::identity::Role::Sysop).await.unwrap();
+        }
+        Configured(auth)
     }
 
     async fn sysop_status(configured: &Configured, authorization: Option<&str>) -> StatusCode {
@@ -118,7 +120,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_sysop_password_is_accepted_for_the_station_callsign_or_no_user_name() {
-        let state = configured("secret");
+        let state = configured("secret").await;
         assert_eq!(sysop_status(&state, Some("Basic TjdMRU06c2VjcmV0")).await, StatusCode::OK);
         assert_eq!(sysop_status(&state, Some("Basic bjdsZW06c2VjcmV0")).await, StatusCode::OK);
         assert_eq!(sysop_status(&state, Some("Basic OnNlY3JldA==")).await, StatusCode::OK);
@@ -130,7 +132,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_wrong_or_missing_password_is_refused() {
-        let state = configured("secret");
+        let state = configured("secret").await;
         assert_eq!(
             sysop_status(&state, Some("Basic c3lzb3A6d3Jvbmc=")).await,
             StatusCode::UNAUTHORIZED
@@ -140,7 +142,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_user_who_is_not_sysop_is_refused_even_with_the_right_password() {
-        let state = configured("secret");
+        let state = configured("secret").await;
         state.0.set_password("K1ABC", "hunter2").await.unwrap();
         assert_eq!(
             sysop_status(&state, Some("Basic SzFBQkM6aHVudGVyMg==")).await,
@@ -150,7 +152,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_empty_configured_password_disables_sysop_access() {
-        let state = configured("");
+        let state = configured("").await;
         assert_eq!(sysop_status(&state, Some("Basic dXNlcjo=")).await, StatusCode::UNAUTHORIZED);
         assert_eq!(sysop_status(&state, None).await, StatusCode::UNAUTHORIZED);
     }
