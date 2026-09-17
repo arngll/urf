@@ -1395,6 +1395,59 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "usrv-eb0"]
+    fn a_b1_partner_is_sent_the_body_compressed_behind_its_crc() {
+        use crate::mail::fbb::lzhuf;
+        let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
+        let session = AwaitingSid::new_outgoing(vec![entry]);
+        let (_, next) = step_line(LinePhase::AwaitingSid(session), "[BPQ-6.0.24.1-B1FHM$]");
+        let (actions, _) = step_line(expect_line(next), "FS +");
+        let compressed = lzhuf::compress(b"Hello world", lzhuf::Framing::B1);
+        let body = transfer::encode_binary_message("BID123", &compressed, 0, 256).unwrap();
+        assert_eq!(actions, vec![FwdAction::Send(body)]);
+    }
+
+    #[test]
+    #[ignore = "usrv-eb0"]
+    fn a_b0_partners_compressed_body_is_stored_as_it_was_written() {
+        use crate::mail::fbb::lzhuf;
+        let receiving = receiving_one("BID9");
+        let compressed = lzhuf::compress(b"body", lzhuf::Framing::B0);
+        let framed = transfer::encode_binary_message("Hi", &compressed, 0, 250).unwrap();
+        let (actions, _) = receiving.process_data(&mut framed.to_vec());
+        assert_eq!(actions[0], stored("BID9", "Hi", b"body"));
+    }
+
+    #[test]
+    #[ignore = "usrv-eb0"]
+    fn a_partner_whose_sid_offers_no_compression_is_refused() {
+        let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
+        let session = AwaitingSid::new_outgoing(vec![entry]);
+        let (actions, next) = step_line(LinePhase::AwaitingSid(session), "[OLD-1.0-FH$]");
+        assert_eq!(
+            actions,
+            vec![FwdAction::Error("the partner's SID offers no compressed forwarding".into())]
+        );
+        expect_done(next, End::Disconnect);
+    }
+
+    #[test]
+    #[ignore = "usrv-eb0"]
+    fn a_b2_partner_is_offered_the_message_as_lzhuf_behind_a_crc() {
+        use crate::mail::fbb::lzhuf;
+        let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello World test message");
+        let session = AwaitingSid::new_outgoing(vec![entry]);
+        let (_, next) = step_line(LinePhase::AwaitingSid(session), "[WL2K-4.0-B2FH$]");
+        let Transition::Line(LinePhase::AwaitingFs(offered)) = next else {
+            panic!("expected AwaitingFs, got {next:?}")
+        };
+        let compressed = offered.batch[0].compressed_body.clone().expect("a compressed body");
+        assert_eq!(offered.batch[0].proposal.compressed_size, compressed.len());
+        let em = lzhuf::decompress(&compressed, lzhuf::Framing::B1, 1 << 20).unwrap();
+        assert_eq!(b2::parse_b2_message(&em).unwrap().1, b"Hello World test message");
+    }
+
+    #[test]
     fn the_partners_proposals_are_decided_by_the_shell() {
         let session = AwaitingSid::new_outgoing(vec![]);
         let (_, next) = step_line(LinePhase::AwaitingSid(session), "[FBB-7.0.10-FHB$]");

@@ -488,6 +488,81 @@ mod tests {
         let _ = server.await;
     }
 
+    #[tokio::test]
+    #[ignore = "usrv-eb0"]
+    async fn a_b1_partners_compressed_body_is_stored_as_it_was_written() {
+        use crate::core::services::forward::ForwardCommand;
+        use crate::mail::fbb::{lzhuf, proposal::Disposition};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        let recorder = tokio::spawn(async move {
+            let mut bodies = Vec::new();
+            while let Some(command) = rx.recv().await {
+                match command {
+                    ForwardCommand::Dispositions { reply, .. } => {
+                        let _ = reply.send(vec![Disposition::Accept]);
+                    }
+                    ForwardCommand::ReceiveMessage { body, reply, .. } => {
+                        let _ = reply.send(Ok(message::Id(2)));
+                        bodies.push(body);
+                    }
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+            bodies
+        });
+        let forward = ForwardHandle::new(tx);
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let cancel = CancellationToken::new();
+        let server = start_relay_server(
+            free,
+            false,
+            Login::Open,
+            std::sync::Arc::new(crate::core::transport::Unattached),
+            Some(forward),
+            cancel.clone(),
+        )
+        .await
+        .unwrap();
+
+        let mut client = TcpStream::connect(free).await.unwrap();
+        client
+            .write_all(
+                b"K1ABC\r\nsecret\r\n[BPQ-6.0.24.1-B1FHM$]\r\nFB P K1ABC N7LEM N7LEM 5_K1ABC 4\rF>\r",
+            )
+            .await
+            .unwrap();
+        let mut heard = Vec::new();
+        let mut buf = [0u8; 256];
+        while !String::from_utf8_lossy(&heard).contains("FS +") {
+            let n = tokio::time::timeout(std::time::Duration::from_secs(5), client.read(&mut buf))
+                .await
+                .expect("the proposal answered")
+                .unwrap();
+            assert_ne!(n, 0, "closed after {:?}", String::from_utf8_lossy(&heard));
+            heard.extend_from_slice(&buf[..n]);
+        }
+        let compressed = lzhuf::compress(b"body", lzhuf::Framing::B1);
+        client
+            .write_all(&encode_binary_message("Fifth try", &compressed, 0, 256).unwrap())
+            .await
+            .unwrap();
+        client.write_all(b"FQ\r").await.unwrap();
+        let mut rest = Vec::new();
+        let _ =
+            tokio::time::timeout(std::time::Duration::from_secs(5), client.read_to_end(&mut rest))
+                .await;
+        drop(client);
+
+        cancel.cancel();
+        let _ = server.await;
+        let bodies = tokio::time::timeout(std::time::Duration::from_secs(40), recorder)
+            .await
+            .expect("the relay lets the forward handle go")
+            .unwrap();
+        assert_eq!(bodies, vec![b"body".to_vec()]);
+    }
+
     #[test]
     fn parse_pat_normal_password() {
         assert_eq!(parse_pat_password("mypassword"), None);
