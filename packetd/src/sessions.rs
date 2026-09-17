@@ -373,14 +373,11 @@ impl Inner {
 fn failure_of(why: session::Closed) -> (FailureReason, &'static str) {
     match why {
         session::Closed::Timeout => (FailureReason::Timeout, "no answer"),
-        session::Closed::Normal => (FailureReason::Refused, "refused"),
+        session::Closed::Normal => (FailureReason::Refused, ""),
         session::Closed::LinkFailure => (FailureReason::NoRoute, "link failed"),
-        session::Closed::NoRoute => (FailureReason::NoRoute, "no route"),
-        session::Closed::AlreadyLinked => (
-            FailureReason::AlreadyLinked,
-            "already linked to that station",
-        ),
-        session::Closed::Busy => (FailureReason::Busy, "busy"),
+        session::Closed::NoRoute => (FailureReason::NoRoute, ""),
+        session::Closed::AlreadyLinked => (FailureReason::AlreadyLinked, ""),
+        session::Closed::Busy => (FailureReason::Busy, ""),
         // No reason names a shutdown; the detail does.
         session::Closed::EngineShutdown => (FailureReason::Unspecified, "engine shutting down"),
     }
@@ -1719,7 +1716,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-aoo.1"]
     fn a_failure_has_a_detail_only_where_its_reason_does_not_say_it() {
         use session::Closed;
         assert_eq!(failure_of(Closed::NoRoute), (FailureReason::NoRoute, ""));
@@ -3779,7 +3775,7 @@ mod tests {
             panic!("expected Failed, got {:?}", first.message);
         };
         assert_eq!(f.reason, FailureReason::NoRoute as i32);
-        assert_eq!(f.detail, "no route");
+        assert_eq!(f.detail, "");
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -3813,7 +3809,7 @@ mod tests {
             panic!("expected Failed, got {:?}", first.message);
         };
         assert_eq!(failed.reason, FailureReason::NoRoute as i32);
-        assert_eq!(failed.detail, "no route");
+        assert_eq!(failed.detail, "");
         // And the table says so too.
         let routes = on_a.routes(RoutesRequest {}).await.unwrap().into_inner();
         assert!(routes.destinations.is_empty());
@@ -4598,7 +4594,7 @@ mod tests {
             panic!("expected Failed, got {:?}", first.message);
         };
         assert_eq!(failed.reason, FailureReason::Refused as i32);
-        assert_eq!(failed.detail, "refused");
+        assert_eq!(failed.detail, "");
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -4619,7 +4615,7 @@ mod tests {
             panic!("expected Failed, got {:?}", first.message);
         };
         assert_eq!(failed.reason, FailureReason::AlreadyLinked as i32);
-        assert_eq!(failed.detail, "already linked to that station");
+        assert_eq!(failed.detail, "");
     }
 
     #[tokio::test(flavor = "multi_thread")]
