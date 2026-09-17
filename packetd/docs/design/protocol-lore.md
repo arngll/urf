@@ -116,12 +116,11 @@ station is in the set is never evicted when the table is full, so a
 session in progress cannot lose its route to a burst of NODES from
 elsewhere.
 
-**ukza:** `netrom::routing` evicts the worst destination when full
-and has no such protection; a circuit whose destination is evicted
-mid-session finds no route for its next frame.  The refcount is the
-right shape (a route is worth keeping exactly while something is
-using it), and it can live in the router, which sees circuits open
-and close.  Not built; worth a task when routing tables are stressed.
+**ukza:** `netrom::routing` keeps an active destination through
+eviction and ageing, and the router marks a node active while any
+circuit to it is open, after every circuit effect (ukza-1v7).  The
+count is derived from the router's circuits rather than kept beside
+them, so it cannot drift from what is open.
 
 ## Do not say Connected before the far end has
 

@@ -1223,7 +1223,8 @@ nothing more.
   port's when first heard), a lock, and `other_end`: what it thinks its
   link to us is worth.
 - A `Destination` holds an alias, a lock, an `active` flag the router
-  sets, and at most three routes best first.  A route heard through
+  sets while a circuit to it is open, and at most three routes best
+  first.  A route heard through
   the same neighbour refreshes; a new one fills a free slot or replaces
   the worst unlocked route when better.
 

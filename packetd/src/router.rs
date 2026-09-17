@@ -985,7 +985,9 @@ impl Router {
     }
 
     /// What a circuit produced: frames to its node, timers, and word
-    /// to its session.
+    /// to its session.  The node stays active in the table while any
+    /// circuit to it is open, so a full table does not evict the route
+    /// the circuit is using.
     fn apply(
         &mut self,
         id: CircuitId,
@@ -1036,6 +1038,8 @@ impl Router {
                 }
             }
         }
+        let in_use = self.circuits.iter().any(|c| c.remote_node() == remote);
+        self.table.set_active(remote, in_use);
     }
 
     /// Offer a node's request to the listeners: taken, it is accepted;
@@ -1518,7 +1522,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-1v7"]
     fn a_destination_with_a_circuit_up_is_not_evicted_from_a_full_table() {
         // Four locked neighbours and room for two more: a better node
         // heard must push one out, and it is not the one in use.
