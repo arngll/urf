@@ -720,10 +720,6 @@ mod tests {
         inbound_command(UnnumberedKind::Sabm)
     }
 
-    fn frmr_response() -> Frame {
-        inbound_response(UnnumberedKind::Frmr, Final::Final)
-    }
-
     /// Drive link from Disconnected to Connected (v2.0 mode, no XID).
     fn connected_link(ctx: &mut LinkContext) -> (Link, Windows) {
         ctx.params.modulus = super::super::Modulus::Mod8;
@@ -995,7 +991,7 @@ mod tests {
         let Link::Connected(ref mut connected) = link else {
             panic!("expected Connected");
         };
-        connected.take_rx_data(&ctx, &mut w).expect("the frame");
+        let _ = connected.take_rx_data(&ctx, &mut w).expect("the frame");
 
         // T2 expired → sends RR with pending ack.
         let (link, _effects) = link.handle(&mut ctx, Event::T2Expired, &mut w);

@@ -12,13 +12,13 @@ unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 
 cargo fmt
-cargo clippy --fix --allow-dirty --all-targets >/dev/null 2>&1
+cargo clippy --fix --allow-dirty --workspace --all-targets >/dev/null 2>&1
 
 build_log=$(mktemp)
 trap 'rm -f "$build_log"' EXIT
 
 {
-  cargo clippy -q --all-targets --message-format=json 2>/dev/null
+  cargo clippy -q --workspace --all-targets --message-format=json 2>/dev/null
   cargo nextest run --workspace --message-format libtest-json-plus 2>"$build_log"
   printf '{"reason":"nextest","status":%d,"stderr":%s}\n' "$?" \
     "$(tail -n 30 "$build_log" | jq -Rs .)"

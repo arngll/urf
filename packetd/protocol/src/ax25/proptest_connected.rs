@@ -722,22 +722,22 @@ fn apply_lifecycle_event(
             LifecycleEvent::FinalResponseRr(nr) => {
                 let modulus = tr.inner.modulus(&w);
                 let frame = make_final_response(*nr, modulus, SupervisoryKind::Rr);
-                if let Some(nr_seq) = Seq::new(*nr, modulus) {
-                    if nr_seq.in_window(tr.inner.va(&w), tr.inner.vs(&w)) {
-                        let (conn, _effects) = tr.on_final_response(ctx, &mut w, &frame);
-                        return LinkTestState::Connected(conn, w);
-                    }
+                if let Some(nr_seq) = Seq::new(*nr, modulus)
+                    && nr_seq.in_window(tr.inner.va(&w), tr.inner.vs(&w))
+                {
+                    let (conn, _effects) = tr.on_final_response(ctx, &mut w, &frame);
+                    return LinkTestState::Connected(conn, w);
                 }
                 LinkTestState::TimerRecovery(tr, w)
             }
             LifecycleEvent::FinalResponseRnr(nr) => {
                 let modulus = tr.inner.modulus(&w);
                 let frame = make_final_response(*nr, modulus, SupervisoryKind::Rnr);
-                if let Some(nr_seq) = Seq::new(*nr, modulus) {
-                    if nr_seq.in_window(tr.inner.va(&w), tr.inner.vs(&w)) {
-                        let (conn, _effects) = tr.on_final_response(ctx, &mut w, &frame);
-                        return LinkTestState::Connected(conn, w);
-                    }
+                if let Some(nr_seq) = Seq::new(*nr, modulus)
+                    && nr_seq.in_window(tr.inner.va(&w), tr.inner.vs(&w))
+                {
+                    let (conn, _effects) = tr.on_final_response(ctx, &mut w, &frame);
+                    return LinkTestState::Connected(conn, w);
                 }
                 LinkTestState::TimerRecovery(tr, w)
             }
@@ -843,13 +843,13 @@ proptest! {
         let modulus = tr.inner.modulus(&w);
         let kind = if is_rnr { SupervisoryKind::Rnr } else { SupervisoryKind::Rr };
         let frame = make_final_response(ack_nr, modulus, kind);
-        if let Some(nr) = Seq::new(ack_nr, modulus) {
-            if nr.in_window(tr.inner.va(&w), tr.inner.vs(&w)) {
-                let (recovered, _) = tr.on_final_response(&ctx, &mut w, &frame);
-                check_all_invariants(&recovered, &w, &ctx);
-                if is_rnr {
-                    assert!(recovered.flow.tx_busy(), "RNR must set TxBusy");
-                }
+        if let Some(nr) = Seq::new(ack_nr, modulus)
+            && nr.in_window(tr.inner.va(&w), tr.inner.vs(&w))
+        {
+            let (recovered, _) = tr.on_final_response(&ctx, &mut w, &frame);
+            check_all_invariants(&recovered, &w, &ctx);
+            if is_rnr {
+                assert!(recovered.flow.tx_busy(), "RNR must set TxBusy");
             }
         }
     }
@@ -941,22 +941,22 @@ proptest! {
 
         // Peer sends I-frame with piggybacked N(R).
         let modulus = conn.modulus(&w);
-        if let Some(nr_seq) = Seq::new(ack_nr, modulus) {
-            if nr_seq.in_window(conn.va(&w), conn.vs(&w)) {
-                let frame = Frame::command_i(
-                    test_id("NJ7P"), test_id("N7LEM"),
-                    Seq::zero(modulus), nr_seq,
-                    Poll::NoPoll, Pid::NoLayer3, b"data",
-                );
-                let _ = conn.on_i_frame(&ctx, &mut w, &frame);
+        if let Some(nr_seq) = Seq::new(ack_nr, modulus)
+            && nr_seq.in_window(conn.va(&w), conn.vs(&w))
+        {
+            let frame = Frame::command_i(
+                test_id("NJ7P"), test_id("N7LEM"),
+                Seq::zero(modulus), nr_seq,
+                Poll::NoPoll, Pid::NoLayer3, b"data",
+            );
+            let _ = conn.on_i_frame(&ctx, &mut w, &frame);
 
-                // V(A) must advance to the piggybacked N(R).
-                assert_eq!(
-                    conn.va(&w).value(), ack_nr,
-                    "I-frame N(R) should advance V(A): pre={pre_va} nr={ack_nr} vs={vs_val}"
-                );
-                check_all_invariants(&conn, &w, &ctx);
-            }
+            // V(A) must advance to the piggybacked N(R).
+            assert_eq!(
+                conn.va(&w).value(), ack_nr,
+                "I-frame N(R) should advance V(A): pre={pre_va} nr={ack_nr} vs={vs_val}"
+            );
+            check_all_invariants(&conn, &w, &ctx);
         }
     }
 }

@@ -1720,7 +1720,7 @@ mod tests {
         assert_eq!(n.quality, q(220));
         let d = t.find("VK2RZA").unwrap();
         assert!(d.locked);
-        assert_eq!(d.best().unwrap().locked, true);
+        assert!(d.best().unwrap().locked);
         assert_eq!(d.best().unwrap().obsolescence, 255);
 
         // Its own NODES does not change the locked destination.

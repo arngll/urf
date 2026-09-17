@@ -923,7 +923,7 @@ mod tests {
     }
 
     fn sent(actions: &[Action]) -> RttMessage {
-        match &actions[..] {
+        match actions {
             [Action::Send(m)] => m.clone(),
             other => panic!("expected one Send, got {other:?}"),
         }

@@ -828,10 +828,11 @@ mod tests {
                 );
             }
             TxEvent::Ack(nr) => {
-                if let Some(nr_seq) = Seq::new(*nr, Modulus::Mod8) {
-                    if nr_seq.in_window(tw.va(), tw.vs()) && nr_seq != tw.va() {
-                        tw.acknowledge_up_to(nr_seq);
-                    }
+                if let Some(nr_seq) = Seq::new(*nr, Modulus::Mod8)
+                    && nr_seq.in_window(tw.va(), tw.vs())
+                    && nr_seq != tw.va()
+                {
+                    tw.acknowledge_up_to(nr_seq);
                 }
             }
             TxEvent::PushRR(nr) => tw.push(make_rr(*nr)),
@@ -878,10 +879,11 @@ mod tests {
                 let _ = tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"x"));
             }
             let nr = ack_count.min(tw.vs().value());
-            if let Some(nr_seq) = Seq::new(nr, Modulus::Mod8) {
-                if nr_seq.in_window(tw.va(), tw.vs()) && nr_seq != tw.va() {
-                    tw.acknowledge_up_to(nr_seq);
-                }
+            if let Some(nr_seq) = Seq::new(nr, Modulus::Mod8)
+                && nr_seq.in_window(tw.va(), tw.vs())
+                && nr_seq != tw.va()
+            {
+                tw.acknowledge_up_to(nr_seq);
             }
             check_tx_invariants(&tw);
             assert_eq!(

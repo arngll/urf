@@ -564,7 +564,7 @@ mod tests {
     fn shifted_ascii_extract() {
         // 'N' = 0x4E, shifted = 0x4E << 1 = 0x9C
         let wire_byte: u8 = 0x9C;
-        let ascii = wire_byte.get_bits(1..8) as u8;
+        let ascii = wire_byte.get_bits(1..8);
         assert_eq!(ascii, b'N');
     }
 

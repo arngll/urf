@@ -357,7 +357,7 @@ mod tests {
         }
         // SRTT should converge near 100ms.
         let srtt = jk.srtt().as_millis();
-        assert!(srtt >= 95 && srtt <= 105, "SRTT={srtt}ms");
+        assert!((95..=105).contains(&srtt), "SRTT={srtt}ms");
     }
 
     /// A question is timed by its own size, not by a longest frame's.
