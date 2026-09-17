@@ -690,6 +690,22 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "usrv-lhk"]
+    async fn date_is_today_or_so_many_days_from_it_and_a_selection_takes_it() {
+        let mut ui = make_text_ui();
+        let today = jiff::Zoned::now().date();
+        use jiff::ToSpan;
+        let shown = |date: jiff::civil::Date| said(&format!("{}\n", date.strftime("%Y%m%d")));
+        assert_eq!(say(&mut ui, "date").await, shown(today));
+        assert_eq!(say(&mut ui, "date -7").await, shown(today.checked_sub(7.days()).unwrap()));
+        assert_eq!(say(&mut ui, "date 2").await, shown(today.checked_add(2.days()).unwrap()));
+
+        compose(&mut ui, "VK2DOT", "Test", "body").await;
+        assert_eq!(say(&mut ui, "l [since [date -1]]").await, say(&mut ui, "l [all]").await);
+        assert_eq!(say(&mut ui, "l [since [date 1]]").await, said("No messages.\n"));
+    }
+
+    #[tokio::test]
     async fn list_commands() {
         let mut ui = make_text_ui();
         let empty = say(&mut ui, "L").await;
