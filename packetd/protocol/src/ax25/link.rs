@@ -54,6 +54,8 @@ pub enum Event {
     T2Expired,
     /// T3 timer expired (idle link supervision).
     T3Expired,
+    /// The frame lifetime timer expired.
+    LifetimeExpired,
 }
 
 impl fmt::Display for Link {
@@ -80,6 +82,7 @@ impl fmt::Display for Event {
             Self::T1Expired => f.write_str("T1Expired"),
             Self::T2Expired => f.write_str("T2Expired"),
             Self::T3Expired => f.write_str("T3Expired"),
+            Self::LifetimeExpired => f.write_str("LifetimeExpired"),
         }
     }
 }
@@ -548,6 +551,7 @@ fn handle_timer_recovery_t1(tr: TimerRecovery, ctx: &LinkContext, w: &Windows) -
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU32;
+    use std::time::Duration;
 
     use super::super::Modulus;
     use super::super::state::{
@@ -732,6 +736,121 @@ mod tests {
         // v2.0: ConnectConfirm emitted immediately (no XID).
         assert_eq!(effects.indication, Some(Indication::ConnectConfirm));
         (link, w)
+    }
+
+    // --- The frame lifetime guard (ukza-ekp) ---
+
+    /// A peer's RR acknowledging up to `nr`.
+    fn rr(nr: u8) -> Frame {
+        Frame::response_s(
+            local_id(),
+            remote_id(),
+            SupervisoryKind::Rr,
+            Seq::new(nr, Modulus::Mod8).unwrap(),
+            Final::NotFinal,
+        )
+    }
+
+    fn send(link: Link, ctx: &mut LinkContext, w: &mut Windows) -> (Link, Effects) {
+        let data = Event::DataRequest(super::super::Pid::NoLayer3, Bytes::from_static(b"line"));
+        link.handle(ctx, data, w)
+    }
+
+    fn refused(effects: &Effects) -> bool {
+        matches!(
+            effects.indication,
+            Some(Indication::DataRequestRejected { .. })
+        )
+    }
+
+    #[test]
+    #[ignore = "ukza-ekp"]
+    fn the_first_frame_on_a_port_with_a_frame_lifetime_starts_its_timer() {
+        let lifetime = Duration::from_millis(200);
+        let mut ctx = test_ctx().with_frame_lifetime(lifetime);
+        let (link, mut w) = connected_link(&mut ctx);
+
+        let (link, effects) = send(link, &mut ctx, &mut w);
+        assert_eq!(
+            effects.timers,
+            Timers::Two(
+                TimerControl::Start(TimerId::T1, ctx.rtt.t1()),
+                TimerControl::Start(TimerId::Lifetime, lifetime),
+            )
+        );
+        let (_, effects) = send(link, &mut ctx, &mut w);
+        assert_eq!(effects.timers, Timers::None, "running already");
+    }
+
+    #[test]
+    #[ignore = "ukza-ekp"]
+    fn a_new_frame_waits_while_those_acknowledged_within_a_lifetime_would_wrap_the_window() {
+        // Mod 8, window 4.  Seven acknowledged within a lifetime and
+        // one more new frame make eight: a stale RR from the first of
+        // them could then fall inside the window, so the frame waits
+        // until two epochs have forgotten them.
+        let lifetime = Duration::from_millis(200);
+        let mut ctx = test_ctx().with_frame_lifetime(lifetime);
+        let (mut link, mut w) = connected_link(&mut ctx);
+        for _ in 0..4 {
+            let (next, effects) = send(link, &mut ctx, &mut w);
+            assert!(!refused(&effects));
+            link = next;
+        }
+        let (mut link, _) = link.handle(&mut ctx, Event::FrameReceived(rr(4)), &mut w);
+        for _ in 0..3 {
+            let (next, effects) = send(link, &mut ctx, &mut w);
+            assert!(!refused(&effects));
+            link = next;
+        }
+        let (link, _) = link.handle(&mut ctx, Event::FrameReceived(rr(7)), &mut w);
+
+        let (link, effects) = send(link, &mut ctx, &mut w);
+        assert!(
+            refused(&effects),
+            "0 outstanding + 1 + 7 acknowledged is the modulus"
+        );
+
+        let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired, &mut w);
+        assert_eq!(
+            effects.timers,
+            Timers::One(TimerControl::Start(TimerId::Lifetime, lifetime))
+        );
+        let (link, effects) = send(link, &mut ctx, &mut w);
+        assert!(
+            refused(&effects),
+            "one epoch on, the seven are still counted"
+        );
+
+        let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired, &mut w);
+        assert_eq!(
+            effects.timers,
+            Timers::None,
+            "nothing outstanding or counted"
+        );
+        let (_, effects) = send(link, &mut ctx, &mut w);
+        assert!(!refused(&effects), "two epochs on, they are forgotten");
+    }
+
+    #[test]
+    fn without_a_frame_lifetime_nothing_waits_for_acknowledgments_to_age() {
+        let mut ctx = test_ctx();
+        let (mut link, mut w) = connected_link(&mut ctx);
+        for _ in 0..4 {
+            link = send(link, &mut ctx, &mut w).0;
+        }
+        let (mut link, _) = link.handle(&mut ctx, Event::FrameReceived(rr(4)), &mut w);
+        for _ in 0..3 {
+            link = send(link, &mut ctx, &mut w).0;
+        }
+        let (link, _) = link.handle(&mut ctx, Event::FrameReceived(rr(7)), &mut w);
+
+        let (_, effects) = send(link, &mut ctx, &mut w);
+        assert!(!refused(&effects));
+        assert_eq!(
+            effects.timers,
+            Timers::One(TimerControl::Start(TimerId::T1, ctx.rtt.t1()))
+        );
     }
 
     // --- SabmeSent: T1 expired → retry ---

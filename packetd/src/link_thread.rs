@@ -497,7 +497,13 @@ impl LinkThread {
     /// it could be.
     fn handle_frame(&mut self, frame: Addressed) {
         match frame.into_frame(self.ctx.modulus()) {
-            Ok(frame) => self.handle_event(Event::FrameReceived(frame)),
+            Ok(frame) => {
+                trace!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    control = ?frame.control(), "frame in"
+                );
+                self.handle_event(Event::FrameReceived(frame));
+            }
             Err(e) => debug!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                 error = %e, "frame this link cannot read"
@@ -1166,6 +1172,10 @@ impl LinkThread {
         match effects.transmit {
             Transmit::Ready => {
                 for mut frame in self.link.take_frames(&mut self.windows) {
+                    trace!(
+                        port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                        control = ?frame.control(), "frame out"
+                    );
                     self.address_through_path(&mut frame);
                     crate::metrics::record_frame_transmitted(&self.port_name);
                     self.switch
@@ -1173,6 +1183,10 @@ impl LinkThread {
                 }
             }
             Transmit::Send(mut frame) => {
+                trace!(
+                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    control = ?frame.control(), "frame out"
+                );
                 self.address_through_path(&mut frame);
                 // Bypass: lifecycle U-frames (no tx_window available).
                 crate::metrics::record_frame_transmitted(&self.port_name);
@@ -1426,6 +1440,7 @@ impl LinkThread {
                     TimerId::T1 => unreachable!(),
                     TimerId::T2 => Event::T2Expired,
                     TimerId::T3 => Event::T3Expired,
+                    TimerId::Lifetime => Event::LifetimeExpired,
                 };
                 self.handle_event(event);
             }
@@ -1449,6 +1464,7 @@ impl LinkThread {
                 TimerId::T1 => Event::T1Expired,
                 TimerId::T2 => Event::T2Expired,
                 TimerId::T3 => Event::T3Expired,
+                TimerId::Lifetime => Event::LifetimeExpired,
             };
             self.handle_event(event);
         }

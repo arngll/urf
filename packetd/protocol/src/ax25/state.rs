@@ -34,7 +34,7 @@ pub enum RejectMode {
 // TimerId
 // ---------------------------------------------------------------------------
 
-/// The three AX.25 data-link timers.
+/// The three AX.25 data-link timers, and the frame lifetime guard's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TimerId {
     /// T1: outstanding I-frame or P-bit acknowledgment.
@@ -43,6 +43,9 @@ pub enum TimerId {
     T2,
     /// T3: idle link supervision.
     T3,
+    /// The frame lifetime: turns the epochs of acknowledgments the
+    /// lifetime guard counts (ukza-ekp).
+    Lifetime,
 }
 
 impl fmt::Display for TimerId {
@@ -51,6 +54,7 @@ impl fmt::Display for TimerId {
             Self::T1 => f.write_str("T1"),
             Self::T2 => f.write_str("T2"),
             Self::T3 => f.write_str("T3"),
+            Self::Lifetime => f.write_str("lifetime"),
         }
     }
 }
@@ -1470,6 +1474,10 @@ pub struct LinkContext {
     pub(crate) params: NegotiatedParams,
     /// Adaptive T1 timer estimator (baud-rate floor + EWMA RTT).
     pub(crate) rtt: super::timer::RttEstimator,
+    /// How long the port's medium may hold a copy of a frame, when it
+    /// may duplicate or reorder them; `None` on a medium that does
+    /// neither.
+    pub(crate) frame_lifetime: Option<Duration>,
     /// Per-peer version override.
     pub(crate) version: Version,
 }
@@ -1495,8 +1503,17 @@ impl LinkContext {
             remote_id,
             params,
             rtt,
+            frame_lifetime: None,
             version: Version::Auto,
         }
+    }
+
+    /// A port whose medium may hold a copy of a frame for `lifetime`:
+    /// the sender guards its sequence numbers against copies that old
+    /// (ukza-ekp).
+    pub fn with_frame_lifetime(mut self, lifetime: Duration) -> Self {
+        self.frame_lifetime = Some(lifetime);
+        self
     }
 
     /// Set the per-peer version negotiation override.
