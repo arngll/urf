@@ -8,4 +8,4 @@
 pub mod beacon;
 pub mod frame;
 pub mod relay;
-pub use frame::{Direction, Error, FrameInfo, FrameType, NetworkId};
+pub use frame::{Direction, Error, FrameInfo, FrameType, Key, Mic, MicLen, NetworkId, Security};

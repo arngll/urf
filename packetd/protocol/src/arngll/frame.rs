@@ -108,6 +108,76 @@ impl FrameType {
     }
 }
 
+// Security header
+// ---------------------------------------------------------------------------
+
+/// How long a secured frame's message integrity code is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MicLen {
+    Octets4,
+    Octets8,
+    Octets12,
+    Octets16,
+}
+
+impl MicLen {
+    /// The MIC's length in octets.
+    pub fn octets(self) -> usize {
+        4 * (self as usize + 1)
+    }
+}
+
+/// Which key a secured frame is sealed with (`KIM`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Key {
+    /// The key two stations share, named by their addresses.
+    Pair,
+    /// Key `KID` of a set both stations hold.
+    Index(u8),
+}
+
+/// A secured frame's message integrity code.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Mic {
+    len: MicLen,
+    octets: [u8; 16],
+}
+
+impl Mic {
+    /// A MIC of `len` octets, all zero: what a frame holds until it is
+    /// sealed.
+    pub fn unsealed(len: MicLen) -> Self {
+        Self {
+            len,
+            octets: [0; 16],
+        }
+    }
+
+    /// Its length.
+    pub fn len(&self) -> MicLen {
+        self.len
+    }
+
+    /// Its octets.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.octets[..self.len.octets()]
+    }
+}
+
+/// What a secured frame's `SECINFO` says, and its MIC (ukza-3fe).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Security {
+    /// Whether the payload is encrypted (`E`).
+    pub(crate) encrypted: bool,
+    /// The key it is sealed with.
+    pub(crate) key: Key,
+    /// The sender's frame counter (`FCNT`).
+    pub(crate) counter: u32,
+    /// The message integrity code.
+    pub(crate) mic: Mic,
+}
+
+// ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // Error
 // ---------------------------------------------------------------------------
@@ -123,6 +193,9 @@ pub enum Error {
     InvalidAddress,
     /// Ack frame has non-zero destination address length (spec violation).
     AckWithDst,
+    /// A secured frame names its key by a mode the specification
+    /// reserves.
+    ReservedKeyMode(u8),
     /// Frame has security flag set but security parsing is not implemented.
     SecurityNotSupported,
 }
@@ -134,6 +207,7 @@ impl fmt::Display for Error {
             Self::UnsupportedVersion(v) => write!(f, "unsupported ARNGLL version: {v}"),
             Self::AckWithDst => f.write_str("ARNGLL Ack frame has non-zero dst_len"),
             Self::InvalidAddress => f.write_str("invalid ARNGLL address"),
+            Self::ReservedKeyMode(kim) => write!(f, "ARNGLL key mode {kim} is reserved"),
             Self::SecurityNotSupported => f.write_str("ARNGLL security not supported"),
         }
     }
@@ -199,6 +273,8 @@ pub struct FrameInfo {
     pub(crate) src: HamAddr,
     /// Optional relay address and direction.
     pub(crate) relay: Option<(HamAddr, Direction)>,
+    /// The security header and MIC of a secured frame.
+    pub(crate) security: Option<Security>,
     /// Acknowledgment CRC (only meaningful for Ack frames).
     pub(crate) ack_crc: u16,
 }
@@ -214,6 +290,7 @@ impl FrameInfo {
         src: HamAddr::EMPTY,
         relay: None,
         ack_crc: 0,
+        security: None,
     };
 
     /// What kind of frame this is.
@@ -280,6 +357,16 @@ impl FrameInfo {
     /// Zero on any other kind of frame.
     pub fn ack_crc(&self) -> u16 {
         self.ack_crc
+    }
+
+    /// The frame's security header and MIC, when it is secured.
+    pub fn security(&self) -> Option<Security> {
+        self.security
+    }
+
+    /// The same frame, secured as `security` says, or not.
+    pub fn with_security(self, security: Option<Security>) -> Self {
+        Self { security, ..self }
     }
 
     /// Parse raw bytes into a `FrameInfo` and a payload slice.
@@ -448,6 +535,7 @@ fn parse_arngll(input: &mut &[u8]) -> winnow::PResult<FrameInfo, Error> {
         src,
         relay,
         ack_crc,
+        security: None,
     })
 }
 
@@ -568,6 +656,82 @@ mod tests {
         // Version 2 (bits 7-6 = 0b10) is unsupported.
         let bytes = [0x80, 0x00, 0x00, 0x00, 0x00];
         assert_eq!(FrameInfo::parse(&bytes), Err(Error::UnsupportedVersion(2)));
+    }
+
+    // --- Secured frames (ukza-3fe.1) ---
+
+    /// A data frame from N6NFI to N6DRC with "hi" in it, secured with
+    /// key index 7, counter 0x01020304 and an 8-octet MIC of 0xAA.
+    fn secured() -> (FrameInfo, Vec<u8>) {
+        let mic = Mic {
+            len: MicLen::Octets8,
+            octets: [0xAA; 16],
+        };
+        let frame =
+            FrameInfo::data(addr("N6DRC"), addr("N6NFI"), None).with_security(Some(Security {
+                encrypted: false,
+                key: Key::Index(7),
+                counter: 0x0102_0304,
+                mic,
+            }));
+        let mut wire = std::vec![
+            0x15, 0x80, // FCF: data, 4-octet addresses; S
+            0x5C, 0xAC, 0x70, 0xF8, // N6DRC
+            0x5C, 0xB6, 0x26, 0xE8, // N6NFI
+            0x28, // SCF: not encrypted, 8-octet MIC, key by index
+            0x01, 0x02, 0x03, 0x04, // FCNT
+            0x07, // KID
+            b'h', b'i',
+        ];
+        wire.extend([0xAA; 8]);
+        (frame, wire)
+    }
+
+    #[test]
+    #[ignore = "ukza-3fe.1"]
+    fn a_secured_frame_is_written_with_its_security_header_and_mic() {
+        let (frame, wire) = secured();
+        assert_eq!(frame.to_vec(b"hi"), wire);
+    }
+
+    #[test]
+    #[ignore = "ukza-3fe.1"]
+    fn a_secured_frame_reads_back_as_it_was_written() {
+        let (frame, wire) = secured();
+        let (read, payload) = FrameInfo::parse(&wire).unwrap();
+        assert_eq!((read, payload), (frame, &b"hi"[..]));
+    }
+
+    #[test]
+    #[ignore = "ukza-3fe.1"]
+    fn a_key_named_by_addresses_has_no_key_index_on_the_wire() {
+        let frame =
+            FrameInfo::data(addr("N6DRC"), addr("N6NFI"), None).with_security(Some(Security {
+                encrypted: true,
+                key: Key::Pair,
+                counter: 9,
+                mic: Mic {
+                    len: MicLen::Octets4,
+                    octets: [0x11; 16],
+                },
+            }));
+        let wire = frame.to_vec(b"x");
+        assert_eq!(
+            &wire[10..],
+            &[0x80, 0x00, 0x00, 0x00, 0x09, b'x', 0x11, 0x11, 0x11, 0x11],
+            "SCF: encrypted, 4-octet MIC, key by addresses; FCNT; payload; MIC"
+        );
+        assert_eq!(FrameInfo::parse(&wire).unwrap(), (frame, &b"x"[..]));
+    }
+
+    #[test]
+    #[ignore = "ukza-3fe.1"]
+    fn a_reserved_key_mode_or_a_mic_longer_than_the_frame_is_refused() {
+        let (_, mut wire) = secured();
+        wire[10] = 0x30; // KIM 2
+        assert_eq!(FrameInfo::parse(&wire), Err(Error::ReservedKeyMode(2)));
+        let (_, wire) = secured();
+        assert_eq!(FrameInfo::parse(&wire[..20]), Err(Error::TooShort(20)));
     }
 
     // --- Security flag → SecurityNotSupported ---
