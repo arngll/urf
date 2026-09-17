@@ -320,6 +320,32 @@ mod tests {
             Some(Address::Station(station::Id::parse("VK2DOT").unwrap()))
         );
     }
+    #[tokio::test]
+    #[ignore = "usrv-7mo.11"]
+    async fn a_radio_caller_at_the_node_hears_the_connect_text_then_the_prompt() {
+        for protocol in [Protocol::Ax25, Protocol::Netrom] {
+            let (ts, _cancel) = spawn_station();
+            let router = ServiceRouter::new(
+                Destinations::default(),
+                ts.maker(),
+                ts.app_modes(),
+                ts.sessions.clone(),
+                "Welcome to N7LEM\n".into(),
+                ts.my_id.clone(),
+                ts.auth.clone(),
+                ts.messages.clone(),
+            );
+            let (near, far) = crate::protocol::transport::pair(16);
+            router.route(incoming(protocol), Arc::new(near));
+
+            assert_eq!(
+                String::from_utf8_lossy(&heard_until(&far, b"N7LEM > ").await),
+                "Welcome to N7LEM\rN7LEM > ",
+                "{protocol:?}"
+            );
+        }
+    }
+
 
     #[tokio::test]
     async fn a_radio_caller_is_not_echoed() {
