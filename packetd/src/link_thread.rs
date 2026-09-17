@@ -372,12 +372,16 @@ impl LinkThread {
             let control_rx = self.control_rx.clone();
             crossbeam_channel::select! {
                 recv(control_rx) -> result => {
-                    if let Ok(switch::Control::Disconnect) = result {
-                        info!(
-                            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                            "modem came back; disconnecting its links"
-                        );
-                        self.handle_event(Event::DisconnectRequest);
+                    match result {
+                        Ok(switch::Control::Disconnect) => {
+                            info!(
+                                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                                "modem came back; disconnecting its links"
+                            );
+                            self.handle_event(Event::DisconnectRequest);
+                        }
+                        Ok(switch::Control::Polled) => todo!("ukza-aqi.23.3"),
+                        Err(_) => {}
                     }
                 }
                 recv(attach_rx) -> result => {

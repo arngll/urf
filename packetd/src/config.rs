@@ -242,6 +242,10 @@ pub(crate) struct Ax25Params {
     /// the port keep their sequence numbers clear of copies that old
     /// (ukza-ekp).
     pub(crate) frame_lifetime: Option<Duration>,
+    /// Whether the port is a DAMA slave: a master coordinates the
+    /// channel, and a link sends only in the turn a poll gives it
+    /// (ukza-aqi.23).  Default false.
+    pub(crate) dama_slave: bool,
 }
 
 impl Default for Ax25Params {
@@ -256,6 +260,7 @@ impl Default for Ax25Params {
             window_size: 7,
             kill_timeout_secs: 600,
             frame_lifetime: None,
+            dama_slave: false,
         }
     }
 }
@@ -3581,6 +3586,17 @@ netrom {
         // window-size=7 is the Mod8 maximum.
         let cfg = Config::parse(&config_with_ax25("window-size 7")).unwrap();
         assert_eq!(cfg.ports["vhf"].ax25.window_size, 7);
+    }
+    #[test]
+    #[ignore = "ukza-aqi.23.3"]
+    fn a_port_says_whether_it_is_a_dama_slave() {
+        let cfg = Config::parse(&config_with_ax25("dama-slave #true")).unwrap();
+        assert!(cfg.ports["vhf"].ax25.dama_slave);
+        let cfg = Config::parse(&config_with_ax25("")).unwrap();
+        assert!(
+            !cfg.ports["vhf"].ax25.dama_slave,
+            "a channel with no master"
+        );
     }
 
     #[test]

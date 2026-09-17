@@ -120,11 +120,15 @@ pub(crate) struct LinkEntry {
 }
 
 /// What the switch tells a link thread besides frames and attachments.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Control {
     /// Bring the link down: the modem beneath it came back and shares
     /// none of its state.
     Disconnect,
+    /// A DAMA master polled the port on another of its links: what
+    /// this one holds may go (ukza-aqi.23).
+    Polled,
 }
 
 /// What a link's thread receives on: frames the switch routes to it,

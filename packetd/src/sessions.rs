@@ -1719,7 +1719,9 @@ mod tests {
     use std::collections::BTreeMap as Map;
     use std::time::Duration;
 
-    use protocol::ax25::frame::{ControlField, Modulus, Poll, Seq, UnnumberedKind};
+    use protocol::ax25::frame::{
+        ControlField, Final, Modulus, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
+    };
     use protocol::ax25::state::{NegotiatedParams, WindowSize};
     use protocol::hamaddr::HamAddr;
 
@@ -4457,6 +4459,146 @@ mod tests {
         );
     }
 
+    /// An engine whose one port, NJ7P, is a DAMA slave.
+    async fn dama_engine() -> Engine {
+        engine_with_mac(|tx| Arc::new(bare_mac_of("NJ7P", tx).with_dama_slave())).await
+    }
+
+    /// A master's SABM to us, which is a poll.
+    fn master_sabm(from: &str) -> Vec<u8> {
+        protocol::ax25::Frame::command_u(id("NJ7P"), id(from), UnnumberedKind::Sabm, Poll::Poll)
+            .as_dama_master()
+            .encode()
+    }
+
+    /// A master's poll: an RR command with P set, acknowledging `nr`.
+    fn master_poll(from: &str, nr: u8) -> Vec<u8> {
+        protocol::ax25::Frame::command_s(
+            id("NJ7P"),
+            id(from),
+            SupervisoryKind::Rr,
+            Seq::new(nr, Modulus::Mod8).unwrap(),
+            Poll::Poll,
+        )
+        .as_dama_master()
+        .encode()
+    }
+
+    /// A master's I-frame, which asks for nothing: the turn is not
+    /// given until it polls.
+    fn master_data(from: &str, ns: u8, text: &[u8]) -> Vec<u8> {
+        protocol::ax25::Frame::command_i(
+            id("NJ7P"),
+            id(from),
+            Seq::new(ns, Modulus::Mod8).unwrap(),
+            Seq::new(0, Modulus::Mod8).unwrap(),
+            Poll::NoPoll,
+            Pid::NoLayer3,
+            &Bytes::copy_from_slice(text),
+        )
+        .as_dama_master()
+        .encode()
+    }
+
+    /// The next frame on the wire, read under mod 8.
+    #[allow(clippy::items_after_test_module)]
+    fn on_wire(wire: &crossbeam_channel::Receiver<Bytes>) -> protocol::ax25::Frame {
+        let raw = wire
+            .recv_timeout(Duration::from_secs(5))
+            .expect("a frame on the wire");
+        protocol::ax25::Addressed::parse(&raw)
+            .expect("an AX.25 frame")
+            .into_frame(Modulus::Mod8)
+            .expect("mod 8")
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "ukza-aqi.23.3"]
+    async fn a_dama_slave_port_answers_a_master_only_in_the_turn_it_is_given() {
+        let engine = dama_engine().await;
+        engine.switch.route_frame(VHF, &master_sabm("N7LEM"));
+        assert_eq!(
+            *on_wire(&engine.wire).control(),
+            ControlField::U {
+                kind: UnnumberedKind::Ua,
+                poll_final: PollFinal::Final(Final::Final),
+            },
+            "the SABM is a poll, and the UA answers it"
+        );
+
+        // Data the master sends without polling: the acknowledgment
+        // waits for a turn, however long T2 is.
+        engine
+            .switch
+            .route_frame(VHF, &master_data("N7LEM", 0, b"held"));
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(engine.wire.try_recv().is_err(), "nothing goes unpolled");
+
+        engine.switch.route_frame(VHF, &master_poll("N7LEM", 0));
+        assert_eq!(
+            *on_wire(&engine.wire).control(),
+            ControlField::S {
+                kind: SupervisoryKind::Rr,
+                nr: Seq::new(1, Modulus::Mod8).unwrap(),
+                poll_final: PollFinal::Final(Final::Final),
+            },
+            "the turn takes the acknowledgment the master is owed"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "ukza-aqi.23.3"]
+    async fn a_poll_on_one_link_gives_the_turn_to_every_link_of_the_port() {
+        let engine = dama_engine().await;
+        for master in ["N7LEM", "VK3XX"] {
+            engine.switch.route_frame(VHF, &master_sabm(master));
+            assert_eq!(
+                on_wire(&engine.wire).control().to_owned(),
+                ControlField::U {
+                    kind: UnnumberedKind::Ua,
+                    poll_final: PollFinal::Final(Final::Final),
+                }
+            );
+        }
+
+        // The second master's data waits, and the first master's poll
+        // is what sends the answer to it.
+        engine
+            .switch
+            .route_frame(VHF, &master_data("VK3XX", 0, b"held"));
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(engine.wire.try_recv().is_err(), "nothing goes unpolled");
+
+        engine.switch.route_frame(VHF, &master_poll("N7LEM", 0));
+        let mut answered: Vec<(station::Id, ControlField)> = Vec::new();
+        for _ in 0..2 {
+            let frame = on_wire(&engine.wire);
+            answered.push((*frame.dst_id(), *frame.control()));
+        }
+        answered.sort_by_key(|(dst, _)| *dst);
+        assert_eq!(
+            answered,
+            vec![
+                (
+                    id("N7LEM"),
+                    ControlField::S {
+                        kind: SupervisoryKind::Rr,
+                        nr: Seq::new(0, Modulus::Mod8).unwrap(),
+                        poll_final: PollFinal::Final(Final::Final),
+                    }
+                ),
+                (
+                    id("VK3XX"),
+                    ControlField::S {
+                        kind: SupervisoryKind::Rr,
+                        nr: Seq::new(1, Modulus::Mod8).unwrap(),
+                        poll_final: PollFinal::Final(Final::Final),
+                    }
+                ),
+            ],
+            "the link polled answers, and the other sends what it held"
+        );
+    }
     #[tokio::test(flavor = "multi_thread")]
     async fn a_watcher_sees_frames_received_and_transmitted_and_stations_heard() {
         let engine = engine().await;

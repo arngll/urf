@@ -126,6 +126,9 @@ pub(crate) struct Mac {
     arngll: PortArngll,
     /// When the port's ARNGLL beacons go, and what they say.
     beacons: crate::beacon::Beacons,
+    #[allow(dead_code)]
+    /// Whether the port is a DAMA slave.
+    dama_slave: bool,
     /// The keys and frame counters ARNGLL frames on this port are
     /// sealed and heard with, when the port is secured.
     security: Option<crate::security::Port>,
@@ -173,6 +176,7 @@ impl Mac {
             dcd: std::sync::atomic::AtomicBool::new(false),
             beacons: crate::beacon::Beacons::new(&config.arngll, Instant::now()),
             arngll: config.arngll.clone(),
+            dama_slave: config.ax25.dama_slave,
             security: config
                 .arngll
                 .security
@@ -216,6 +220,7 @@ impl Mac {
             dcd: std::sync::atomic::AtomicBool::new(false),
             beacons: crate::beacon::Beacons::new(&PortArngll::default(), Instant::now()),
             arngll: PortArngll::default(),
+            dama_slave: false,
             security: None,
         }
     }
@@ -228,6 +233,20 @@ impl Mac {
             arngll,
             ..self
         }
+    }
+
+    /// The same Mac, on a port that is a DAMA slave (for tests).
+    #[cfg(test)]
+    pub(crate) fn with_dama_slave(mut self) -> Self {
+        self.dama_slave = true;
+        self
+    }
+
+    #[allow(dead_code)]
+    /// Whether the port is a DAMA slave: a master coordinates the
+    /// channel and a link sends only when polled (ukza-aqi.23).
+    pub(crate) fn dama_slave(&self) -> bool {
+        self.dama_slave
     }
 
     /// The same Mac, secured as `security` says (for tests).

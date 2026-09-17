@@ -841,6 +841,13 @@ impl Frame {
         from_dama_master(&self.src)
     }
 
+    /// The same frame, as a DAMA master sends it: its source address
+    /// says so (ukza-aqi.23).
+    pub fn as_dama_master(mut self) -> Self {
+        self.src.reserved &= !0b01;
+        self
+    }
+
     /// Build a command U-frame (dst C=1, src C=0).
     pub fn command_u(dst: station::Id, src: station::Id, kind: UnnumberedKind, poll: Poll) -> Self {
         Self {

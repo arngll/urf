@@ -2332,7 +2332,7 @@ mod tests {
     /// A link on a port that is a DAMA slave, connected by a master's
     /// SABM, which is a poll and so is answered at once.
     fn under_master() -> (Link, LinkContext, Windows) {
-        let mut ctx = test_ctx().as_dama_slave();
+        let mut ctx = test_ctx().with_dama_slave();
         let mut w = stub_windows();
         let (link, effects) = Link::Disconnected(Disconnected).handle(
             &mut ctx,
@@ -2499,7 +2499,7 @@ mod tests {
 
     #[test]
     fn a_link_on_a_dama_slave_port_is_standard_ax25_until_a_master_speaks() {
-        let mut ctx = test_ctx().as_dama_slave();
+        let mut ctx = test_ctx().with_dama_slave();
         let mut w = stub_windows();
         // A station that is no master: its SABM is answered and its
         // link sends without waiting to be polled.

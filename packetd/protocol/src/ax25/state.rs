@@ -1585,7 +1585,7 @@ impl LinkContext {
 
     /// A link on a port that is a DAMA slave: standard AX.25 until a
     /// master speaks on it (ukza-aqi.23).
-    pub fn as_dama_slave(mut self) -> Self {
+    pub fn with_dama_slave(mut self) -> Self {
         self.dama = Dama::Slave;
         self
     }
