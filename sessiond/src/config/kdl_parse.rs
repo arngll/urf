@@ -2471,6 +2471,51 @@ services {
     }
 
     #[test]
+    #[ignore = "usrv-53i"]
+    fn a_gateway_service_names_the_call_it_places_and_where_it_answers() {
+        use config::services::{Address, GatewayCall, GatewayServiceConfig};
+        let id = |s: &str| station::Id::parse(s).unwrap();
+        let sc = accept(
+            r#"
+services {
+    gateway "RMS" {
+        call ax25 "GB7XYZ-10" port=7 via="RELAY,WIDE1-1"
+        address ax25 "N7LEM-10"
+    }
+    gateway "DX" {
+        call netrom "DOTNOD"
+        address ax25 "N7LEM-11"
+    }
+}
+"#,
+        );
+        assert_eq!(
+            sc.services.as_ref().unwrap().gateway,
+            vec![
+                GatewayServiceConfig {
+                    name: "RMS".into(),
+                    call: GatewayCall::Ax25 {
+                        port: crate::types::port::Num::new(7).unwrap(),
+                        dst: id("GB7XYZ-10"),
+                        via: vec![id("RELAY"), id("WIDE1-1")],
+                    },
+                    address: vec![Address::Ax25(id("N7LEM-10"))],
+                },
+                GatewayServiceConfig {
+                    name: "DX".into(),
+                    call: GatewayCall::Netrom { dst: id("DOTNOD") },
+                    address: vec![Address::Ax25(id("N7LEM-11"))],
+                },
+            ]
+        );
+        let err = parse("services { gateway \"RMS\" { address ax25 \"N7LEM-10\" } }").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "missing required parameter: services > gateway \"RMS\" > call"
+        );
+    }
+
+    #[test]
     fn a_legacy_application_block_is_no_longer_a_service() {
         let err = parse("services { application \"WX\" { command \"/usr/local/bin/wx\" } }")
             .expect_err("application blocks are gone");

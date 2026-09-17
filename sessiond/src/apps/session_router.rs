@@ -333,6 +333,58 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "usrv-53i"]
+    async fn a_caller_reaching_a_gateway_is_joined_to_the_call_it_places() {
+        use crate::types::config::services::{
+            Address as Reached, GatewayCall, GatewayServiceConfig,
+        };
+        let id = |s: &str| station::Id::parse(s).unwrap();
+        let mut config = crate::test_util::test_config();
+        config.services.get_or_insert_with(Default::default).gateway = vec![GatewayServiceConfig {
+            name: "RMS".into(),
+            call: GatewayCall::Ax25 {
+                port: crate::types::port::Num::new(7).unwrap(),
+                dst: id("GB7XYZ-10"),
+                via: vec![id("RELAY")],
+            },
+            address: vec![Reached::Ax25(id("N7LEM-10"))],
+        }];
+        let (mut ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
+        let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
+        ts.connector = Arc::new(crate::apps::test_helpers::Answering(calls_tx));
+        let router = ServiceRouter::new(
+            Destinations::from_config(ts.config).unwrap(),
+            ts.maker(),
+            ts.app_modes(),
+            ts.sessions.clone(),
+            ts.my_id.clone(),
+            ts.auth.clone(),
+            ts.messages.clone(),
+        );
+        let (near, far) = crate::protocol::transport::pair(16);
+        router.route(
+            Info { local: Address::Station(id("N7LEM-10")), ..incoming(Protocol::Ax25) },
+            Arc::new(near),
+        );
+
+        let (endpoint, _gb7xyz) =
+            tokio::time::timeout(std::time::Duration::from_secs(5), calls.recv())
+                .await
+                .expect("the gateway places its call")
+                .unwrap();
+        assert_eq!(
+            endpoint,
+            crate::core::transport::Endpoint::Ax25 {
+                port: crate::types::port::Num::new(7).unwrap(),
+                dst: id("GB7XYZ-10"),
+                via: vec![id("RELAY")],
+                src: id("VK2DOT-15"),
+            }
+        );
+        assert_eq!(heard_until(&far, b"Connected\r").await, b"Connected\r");
+    }
+
+    #[tokio::test]
     async fn a_radio_caller_is_not_echoed() {
         for protocol in [Protocol::Ax25, Protocol::Netrom] {
             let (ts, _cancel) = spawn_station();

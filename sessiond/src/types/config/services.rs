@@ -210,6 +210,19 @@ pub struct SpawnServiceConfig {
     pub address: Vec<Address>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GatewayServiceConfig {
+    pub name: String,
+    pub call: GatewayCall,
+    pub address: Vec<Address>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GatewayCall {
+    Ax25 { port: crate::types::port::Num, dst: station::Id, via: Vec<station::Id> },
+    Netrom { dst: station::Id },
+}
+
 impl SpawnServiceConfigBuilder {
     fn validate(&self) -> Result<(), String> {
         if self.name.as_deref().is_none_or(|n| n.is_empty()) {
@@ -270,6 +283,7 @@ pub struct ServicesConfig {
     pub relay: Option<super::RelayConfig>,
     /// External command services.
     pub spawn: Vec<SpawnServiceConfig>,
+    pub gateway: Vec<GatewayServiceConfig>,
 }
 
 impl ServicesConfig {
@@ -345,6 +359,7 @@ mod tests {
             }),
             chat: Some(ChatConfig { address: Vec::new(), welcome: "Hello".into(), links: vec![] }),
             relay: None,
+            gateway: Vec::new(),
             spawn: vec![
                 SpawnServiceConfigBuilder::default()
                     .name("TIP")
