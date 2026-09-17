@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! Placeholder router for incoming engine sessions.
 //!
@@ -33,6 +32,7 @@ pub struct ServiceRouter {
     node_id: station::Id,
     auth: crate::apps::auth::AuthService,
     messages: crate::store::message::Handle,
+    mheard: crate::store::mheard::Handle,
 }
 
 impl ServiceRouter {
@@ -46,8 +46,9 @@ impl ServiceRouter {
         node_id: station::Id,
         auth: crate::apps::auth::AuthService,
         messages: crate::store::message::Handle,
+        mheard: crate::store::mheard::Handle,
     ) -> Self {
-        Self { destinations, maker, app_modes, sessions, node_id, auth, messages }
+        Self { destinations, maker, app_modes, sessions, node_id, auth, messages, mheard }
     }
 }
 
@@ -82,6 +83,20 @@ impl Router for ServiceRouter {
             );
             tokio::spawn(serve_sftp(sftp, adapter));
             return;
+        }
+        if matches!(info.protocol, Protocol::Netrom | Protocol::Inp3 | Protocol::Rose) {
+            let heard = crate::types::mheard::Heard {
+                id: user.clone(),
+                port: info.port.map_or(0, crate::types::port::Num::get),
+                mode: crate::types::mheard::Mode::Connected,
+                timestamp: jiff::Timestamp::now(),
+                digis: Vec::new(),
+                frequency: String::new(),
+                locator: String::new(),
+            };
+            if let Err(e) = self.mheard.update(&heard) {
+                log::warn!("heard-stations store: {e}");
+            }
         }
         let my_id = match &info.local {
             Address::Station(id) => id.clone(),
@@ -224,7 +239,32 @@ mod tests {
             ts.my_id.clone(),
             ts.auth.clone(),
             ts.messages.clone(),
+            ts.mheard.clone(),
         )
+    }
+
+    #[tokio::test]
+    async fn a_caller_over_a_circuit_is_heard() {
+        let (ts, _cancel) = spawn_station();
+        let over = |protocol, user: &str| Info {
+            user: Some(station::Id::parse(user).unwrap()),
+            ..incoming(protocol)
+        };
+        for (protocol, user) in
+            [(Protocol::Netrom, "VK2DOT-7"), (Protocol::Rose, "G8BPQ-1"), (Protocol::Ax25, "N7LEM")]
+        {
+            let (near, _far) = crate::protocol::transport::pair(4);
+            router(&ts).route(over(protocol, user), Arc::new(near));
+        }
+
+        let mut heard: Vec<String> =
+            ts.mheard.all_entries().unwrap().into_iter().map(|e| e.id.to_string()).collect();
+        heard.sort();
+        assert_eq!(
+            heard,
+            ["G8BPQ-1", "VK2DOT-7"],
+            "a circuit says who called; an AX.25 caller is heard on the air, where the monitor has it"
+        );
     }
 
     pub(super) async fn heard_until(
@@ -303,6 +343,7 @@ mod tests {
             ts.my_id.clone(),
             ts.auth.clone(),
             ts.messages.clone(),
+            ts.mheard.clone(),
         );
 
         let (near, _far) = crate::protocol::transport::pair(4);
@@ -327,6 +368,7 @@ mod tests {
             ts.my_id.clone(),
             ts.auth.clone(),
             ts.messages.clone(),
+            ts.mheard.clone(),
         );
 
         let (near, _far) = crate::protocol::transport::pair(4);
@@ -388,6 +430,7 @@ mod tests {
             ts.my_id.clone(),
             ts.auth.clone(),
             ts.messages.clone(),
+            ts.mheard.clone(),
         );
         let (near, far) = crate::protocol::transport::pair(16);
         router.route(
@@ -424,7 +467,7 @@ mod tests {
 
             assert_eq!(
                 String::from_utf8_lossy(&heard_until(&far, b"N7LEM > ").await),
-                "ubpq 1.0\rN7LEM > ",
+                "noded 1.0\rN7LEM > ",
                 "{protocol:?}"
             );
         }
@@ -465,6 +508,7 @@ mod terminal_tests {
             ts.my_id.clone(),
             ts.auth.clone(),
             ts.messages.clone(),
+            ts.mheard.clone(),
         )
     }
 
