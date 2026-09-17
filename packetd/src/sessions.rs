@@ -1719,6 +1719,31 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "ukza-aoo.1"]
+    fn a_failure_has_a_detail_only_where_its_reason_does_not_say_it() {
+        use session::Closed;
+        assert_eq!(failure_of(Closed::NoRoute), (FailureReason::NoRoute, ""));
+        assert_eq!(failure_of(Closed::Normal), (FailureReason::Refused, ""));
+        assert_eq!(failure_of(Closed::Busy), (FailureReason::Busy, ""));
+        assert_eq!(
+            failure_of(Closed::AlreadyLinked),
+            (FailureReason::AlreadyLinked, "")
+        );
+        assert_eq!(
+            failure_of(Closed::LinkFailure),
+            (FailureReason::NoRoute, "link failed")
+        );
+        assert_eq!(
+            failure_of(Closed::Timeout),
+            (FailureReason::Timeout, "no answer")
+        );
+        assert_eq!(
+            failure_of(Closed::EngineShutdown),
+            (FailureReason::Unspecified, "engine shutting down")
+        );
+    }
+
+    #[test]
     fn a_station_crosses_the_wire_by_its_parts() {
         assert_eq!(
             wire_station(&id("NJ7P-15")),
