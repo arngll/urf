@@ -56,7 +56,7 @@ forms.
 | Ours | LinBPQ | Divergence | Ruling |
 | --- | --- | --- | --- |
 | `B[YE]` | `B[YE]` | none | — |
-| `Q[UIT]` | `Q` is `QTH` | **conflict** | **applied**: `Q[TH]`, `QUIT` spelled out; rule if you want QUIT back as `Q` |
+| `Q[UIT]` | `Q` is `QTH` | **conflict** | **applied**: `Q[TH]`, QUIT is `QUI[T]`, not one letter, because it is destructive |
 | `/B`, `/BYE` | `NODE` | return to the node | **applied**: `NODE` added; `/B` and `/BYE` kept |
 | `S`, `SP`, `SB`, `ST` `call [@ bbs]` | same; also `SR n` reply, `SC n` copy | reply and copy missing | follow-up: needs the controller to quote a message |
 | `R n` | `R n`; `RM` new to me; `RMR` oldest first | | **applied**: `RM` as `read [and [mine] [status N]]`; ordering flags not done |
@@ -82,9 +82,13 @@ The message-list language is ours, not LinBPQ's: `[mine]`, `[older
 above are that mapping, so a LinBPQ user's fingers work and the
 composable form is there underneath.
 
-## Rulings wanted
+## Rulings
 
-1. `Q`: QTH (LinBPQ, applied) or QUIT.
-2. `LIST` with nothing new: "No messages." or LinBPQ's "No New Messages".
-3. Whether `SR`, `SC`, `LC`, `LR` and the BBS `I` lookups are worth
-   beads now.
+Dan ruled on 2026-09-17:
+
+1. `Q` is QTH at the BBS, as applied.  QUIT is destructive and is not
+   reached by one letter: `QUI[T]` (applied).  At the node, where
+   there is no QTH, `Q[UIT]` stands.
+2. An empty listing says "No messages.", as applied.
+3. `SR`, `SC`, `LC`, `LR` and the BBS `I` lookups are none of them
+   written, and are worth beads: usrv-dur.
