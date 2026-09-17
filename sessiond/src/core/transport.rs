@@ -368,8 +368,7 @@ pub fn spawn_event_shim(
     use crate::core::sessions::SessionEvent;
     let (event_tx, event_rx) = tokio::sync::mpsc::channel(64);
     tokio::spawn(async move {
-        let key = crate::types::keys::SessionKey::default();
-        let _ = event_tx.send(SessionEvent::Connected { session_key: key }).await;
+        let _ = event_tx.send(SessionEvent::Connected).await;
         loop {
             match adapter.recv().await {
                 Ok(Received::Data(data)) => {

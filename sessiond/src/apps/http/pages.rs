@@ -113,56 +113,26 @@ pub fn page_index(
 }
 
 pub fn page_users(call: &str, sessions: &[SessionDisplayEntry]) -> Markup {
-    let session_count: usize =
-        sessions.iter().filter(|e| !e.record.user.to_string().trim().is_empty()).count();
-
     let body = html! {
-        h2 { "Sessions: " (session_count) }
+        h2 { "Sessions: " (sessions.len()) }
         table {
-            tr { th { "Left" } th { "Circuit" } th { "Port" } th { "Q" } th {} th { "Q" } th { "Right" } }
-            @if session_count == 0 {
-                tr { td colspan="7" { "(none)" } }
+            tr { th { "Left" } th { "Circuit" } th { "Port" } th { "Q" } th {} th { "Right" } }
+            @if sessions.is_empty() {
+                tr { td colspan="6" { "(none)" } }
             } @else {
                 @for entry in sessions {
                     @let session = &entry.record;
-                    @if !session.user.to_string().trim().is_empty() {
-                        @let lhs = crate::apps::commands::arrival(session);
-                        @if let Some(partner_key) = session.crosslink {
-                            @let partner = sessions.iter().find(|e| e.key == partner_key);
-                            @if let Some(partner_entry) = partner {
-                                @let partner = &partner_entry.record;
-                                @let arrow = if partner.state.is_connected() { "<-->" } else { "<~~>" };
-                                @let rhs = crate::apps::commands::arrival(partner);
-                                tr {
-                                    td { (lhs) }
-                                    td { (engine_circuit(session)) }
-                                    td { (engine_port(session)) }
-                                    td { (session.stats.tx_pending()) }
-                                    td { (arrow) }
-                                    td { (partner.stats.tx_pending()) }
-                                    td { (rhs) }
-                                }
-                            } @else {
-                                tr {
-                                    td { (lhs) }
-                                    td { (engine_circuit(session)) }
-                                    td { (engine_port(session)) }
-                                    td { (session.stats.tx_pending()) }
-                                    td {}
-                                    td {}
-                                    td {}
-                                }
-                            }
+                    tr {
+                        td { (crate::apps::commands::arrival(session)) }
+                        td { (engine_circuit(session)) }
+                        td { (engine_port(session)) }
+                        td { (session.stats.tx_pending()) }
+                        @if let Some(placed) = &session.placed {
+                            td { "<-->" }
+                            td { (crate::apps::commands::call_placed(placed)) }
                         } @else {
-                            tr {
-                                td { (lhs) }
-                                td { (engine_circuit(session)) }
-                                td { (engine_port(session)) }
-                                td { (session.stats.tx_pending()) }
-                                td {}
-                                td {}
-                                td {}
-                            }
+                            td {}
+                            td {}
                         }
                     }
                 }
@@ -881,7 +851,7 @@ mod tests {
     }
 
     #[test]
-    fn users_page_uncrosslinked_uplink() {
+    fn users_page_a_link_with_no_placed_call() {
         use crate::core::sessions::{SessionDisplayEntry, SessionRecord, SessionStats};
         use crate::types::keys::SessionKey;
         use crate::types::station::Id;

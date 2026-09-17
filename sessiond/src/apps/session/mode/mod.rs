@@ -37,9 +37,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use crate::core::monitor::{MonitorFrame, MonitorLog};
-use crate::core::sessions::{Origin, SessionEvent, SessionRecord, Sessions};
+use crate::core::sessions::{Placed, SessionEvent, Sessions};
 use crate::core::transport::{Address, ConnectError, Connector, Endpoint};
 use crate::protocol::transport::{self, Received};
+use crate::types::keys::SessionKey;
 use crate::types::station;
 use bytes::Bytes;
 use jiff::Timestamp;
@@ -372,21 +373,32 @@ impl Maker {
 
     /// Construct a Gateway mode for an outbound connect.
     ///
-    /// Asks the protocol engine to place the call, registers the
-    /// session, and spawns a bridge task between the adapter and
+    /// Asks the protocol engine to place the call, records it on the
+    /// caller's session, and spawns a bridge task between the adapter and
     /// the mode's event/command channels.  Returns an [`ErrorStub`]
     /// if the call fails.
-    pub async fn gateway<I: Io>(&self, endpoint: Endpoint, io: &mut I) -> Box<dyn Mode<I>> {
-        self.place_call(endpoint, io).await
+    pub async fn gateway<I: Io>(
+        &self,
+        endpoint: Endpoint,
+        state: &State,
+        io: &mut I,
+    ) -> Box<dyn Mode<I>> {
+        self.place_call(endpoint, state.session_key(), io).await
     }
 
-    async fn place_call<I: Io>(&self, endpoint: Endpoint, io: &mut I) -> Box<dyn Mode<I>> {
+    async fn place_call<I: Io>(
+        &self,
+        endpoint: Endpoint,
+        caller: Option<SessionKey>,
+        io: &mut I,
+    ) -> Box<dyn Mode<I>> {
         use self::gateway::{GatewayCmd, GatewayMode};
 
-        let (local, remote) = match &endpoint {
-            Endpoint::Ax25 { src, dst, .. } => (src.clone(), Address::Station(dst.clone())),
-            Endpoint::Netrom { user, dst } => (user.clone(), Address::Station(dst.clone())),
-            Endpoint::Rose { user, dst, .. } => (user.clone(), Address::X121(dst.clone())),
+        let called = match &endpoint {
+            Endpoint::Ax25 { dst, .. } | Endpoint::Netrom { dst, .. } => {
+                Address::Station(dst.clone())
+            }
+            Endpoint::Rose { dst, .. } => Address::X121(dst.clone()),
         };
         let connecting = self.engine.connector.connect(endpoint);
         let mut typed = Vec::new();
@@ -417,19 +429,16 @@ impl Maker {
             }
         };
 
-        // Register the session so USERS and display pages see it.
-        let record = SessionRecord {
-            remote: Some(remote),
-            circuit: Some(established.circuit),
-            port: established.port,
-            ..SessionRecord::new(
-                local,
-                self.station.my_id.clone(),
-                Origin::Engine(established.protocol),
-            )
-        };
+        // Record the call on the caller's session so USERS and display pages see it.
+        let circuit = established.circuit;
+        let placed =
+            Placed { protocol: established.protocol, called, port: established.port, circuit };
+        let mut table = self.engine.sessions.inner().write().unwrap();
+        if let Some(record) = caller.and_then(|key| table.get_mut(key)) {
+            record.placed = Some(placed);
+        }
+        drop(table);
         let adapter = established.adapter;
-        let session_key = self.engine.sessions.inner().write().unwrap().insert(record);
         let sessions = self.engine.sessions.clone();
 
         let (event_tx, event_rx) = mpsc::channel::<SessionEvent>(SESSION_EVENT_CHANNEL_CAPACITY);
@@ -437,7 +446,7 @@ impl Maker {
 
         // Bridge task: adapter <-> GatewayMode event/cmd channels.
         tokio::spawn(async move {
-            let _ = event_tx.send(SessionEvent::Connected { session_key }).await;
+            let _ = event_tx.send(SessionEvent::Connected).await;
 
             let adapter_send = adapter.clone();
             loop {
@@ -478,7 +487,12 @@ impl Maker {
                     }
                 }
             }
-            sessions.inner().write().unwrap().remove(session_key);
+            let mut table = sessions.inner().write().unwrap();
+            if let Some(record) = caller.and_then(|key| table.get_mut(key))
+                && record.placed.as_ref().is_some_and(|placed| placed.circuit == circuit)
+            {
+                record.placed = None;
+            }
         });
 
         Box::new(GatewayMode::new(event_rx, cmd_tx))
@@ -596,7 +610,7 @@ impl<I: Io> Cache<I> {
                 // Ephemeral mode: always create fresh, stored in the
                 // ephemeral slot (overwrites any previous ephemeral).
                 let mode = match next {
-                    Next::Call(endpoint) => maker.gateway(endpoint.clone(), io).await,
+                    Next::Call(endpoint) => maker.gateway(endpoint.clone(), state, io).await,
                     Next::FbbRelay => maker.fbb_relay(),
                     Next::Spawn(cmd) => maker.spawn(cmd),
                     Next::Abtp => maker.abtp(state).await,
@@ -616,6 +630,7 @@ mod tests {
     use super::*;
     use crate::apps::session::mock_io::MockIo;
     use crate::apps::test_helpers::spawn_station;
+    use crate::core::sessions::{Origin, SessionRecord};
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -699,7 +714,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-7mo.13"]
     async fn a_placed_call_is_paired_with_the_session_that_placed_it_until_it_ends() {
         use crate::apps::format::ResponseFormat;
         let (mut ts, _cancel) = spawn_station();
@@ -735,13 +749,12 @@ mod tests {
 
         transport::Adapter::disconnect(&far);
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while ts.sessions.view().len() > 1 {
+            while users() != "Sessions: 1\n  KZ2X (Telnet 127.0.0.1:42466)\n" {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         })
         .await
-        .expect("the placed call leaves the registry when it ends");
-        assert_eq!(users(), "Sessions: 1\n  KZ2X (Telnet 127.0.0.1:42466)\n");
+        .expect("the placed call leaves the session that placed it when it ends");
     }
 
     // ── ErrorStub tests ──────────────────────────────────────────

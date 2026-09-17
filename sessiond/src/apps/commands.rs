@@ -18,7 +18,7 @@ use crate::apps::command::{
     NeighbourEntry, NodeCtext, NodeName, NodeRoutes, NodesData, RoutesData, StatsData, SystemStats,
     WpRecord, WpResult,
 };
-use crate::core::sessions::{Origin, SessionRecord, SessionsView};
+use crate::core::sessions::{Origin, Placed, SessionRecord, SessionsView};
 use crate::core::transport::Address;
 
 use crate::store::mheard as mheard_store;
@@ -29,33 +29,14 @@ use crate::store::wp::Store as _;
 
 /// Build structured user entries for the `USERS` command.
 pub(crate) fn build_user_entries(sessions: &SessionsView) -> Vec<crate::apps::command::UserEntry> {
-    use crate::apps::command::UserEntry;
-
-    let snap = sessions.snapshot();
-    let mut entries = Vec::new();
-
-    for entry in &snap {
-        let session = &entry.record;
-        let lhs = arrival(session);
-
-        if let Some(partner_key) = session.crosslink {
-            if let Some(partner) = snap.iter().find(|e| e.key == partner_key) {
-                let arrow = if partner.record.state.is_connected() { "<-->" } else { "<~~>" };
-                let rhs = arrival(&partner.record);
-                entries.push(UserEntry {
-                    local: lhs,
-                    arrow: Some(arrow.to_string()),
-                    remote: Some(rhs),
-                });
-            } else {
-                entries.push(UserEntry { local: lhs, arrow: None, remote: None });
-            }
-        } else {
-            entries.push(UserEntry { local: lhs, arrow: None, remote: None });
-        }
-    }
-
-    entries
+    sessions
+        .snapshot()
+        .iter()
+        .map(|entry| crate::apps::command::UserEntry {
+            local: arrival(&entry.record),
+            placed: entry.record.placed.as_ref().map(call_placed),
+        })
+        .collect()
 }
 
 /// Format a session description for USERS display from a [`SessionRecord`].
@@ -73,6 +54,11 @@ pub(crate) fn arrival(session: &SessionRecord) -> String {
         }
     };
     format!("{} ({how})", session.user)
+}
+
+pub(crate) fn call_placed(placed: &Placed) -> String {
+    let port = placed.port.map(|port| format!(" port {port}")).unwrap_or_default();
+    format!("{} ({}{port})", placed.called, placed.protocol)
 }
 
 pub fn cmd_info(

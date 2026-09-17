@@ -117,7 +117,7 @@ impl GatewayMode {
 
                 event = self.event_rx.recv() => {
                     match event {
-                        Some(SessionEvent::Connected { .. }) => {
+                        Some(SessionEvent::Connected) => {
                             let _ = io.send("Connected\n").await;
                             log::debug!("gateway setup: Connected → entering relay");
                             return Ok(());
@@ -273,7 +273,6 @@ impl<I: Io> Mode<I> for GatewayMode {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use crate::types::keys::SessionKey;
     use crate::types::station;
     use bytes::Bytes;
 
@@ -289,11 +288,6 @@ mod tests {
 
     fn test_state() -> State {
         State::new(id("N7LEM"), false, id("N7LEM"))
-    }
-
-    fn dummy_session_key() -> SessionKey {
-        use slotmap::KeyData;
-        SessionKey::from(KeyData::from_ffi(1))
     }
 
     /// Channel-backed IO mock for `tokio::select!` tests.
@@ -365,8 +359,7 @@ mod tests {
         let mut state = test_state();
 
         // Send Connected, then /B in relay phase to exit cleanly.
-        let key = dummy_session_key();
-        event_tx.send(SessionEvent::Connected { session_key: key }).await.unwrap();
+        event_tx.send(SessionEvent::Connected).await.unwrap();
 
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -499,7 +492,7 @@ mod tests {
 
         // Data arrives before Connected (e.g., banner from remote).
         event_tx.send(SessionEvent::Data(Bytes::from("Welcome\n"))).await.unwrap();
-        event_tx.send(SessionEvent::Connected { session_key: dummy_session_key() }).await.unwrap();
+        event_tx.send(SessionEvent::Connected).await.unwrap();
 
         // After setup, send /B to exit relay.
         tokio::spawn(async move {
@@ -533,10 +526,7 @@ mod tests {
 
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            event_tx
-                .send(SessionEvent::Connected { session_key: dummy_session_key() })
-                .await
-                .unwrap();
+            event_tx.send(SessionEvent::Connected).await.unwrap();
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             user_tx.send("/B".into()).await.unwrap();
             // Keep event_tx alive until /B is processed.
@@ -595,7 +585,7 @@ mod tests {
         let mut state = test_state();
 
         // Establish connection, then /B.
-        event_tx.send(SessionEvent::Connected { session_key: dummy_session_key() }).await.unwrap();
+        event_tx.send(SessionEvent::Connected).await.unwrap();
 
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -625,7 +615,7 @@ mod tests {
         let mut state = test_state();
 
         // Establish connection.
-        event_tx.send(SessionEvent::Connected { session_key: dummy_session_key() }).await.unwrap();
+        event_tx.send(SessionEvent::Connected).await.unwrap();
 
         let event_tx_clone = event_tx.clone();
         tokio::spawn(async move {
@@ -675,7 +665,7 @@ mod tests {
         let mut state = test_state();
 
         // Establish connection, then remote disconnects.
-        event_tx.send(SessionEvent::Connected { session_key: dummy_session_key() }).await.unwrap();
+        event_tx.send(SessionEvent::Connected).await.unwrap();
 
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -702,7 +692,7 @@ mod tests {
         let mut io = ChannelIo::new(user_rx);
         let mut state = test_state();
 
-        event_tx.send(SessionEvent::Connected { session_key: dummy_session_key() }).await.unwrap();
+        event_tx.send(SessionEvent::Connected).await.unwrap();
 
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -739,7 +729,7 @@ mod tests {
         let mut state = test_state();
 
         // Establish connection, then station gone (channel closes).
-        event_tx.send(SessionEvent::Connected { session_key: dummy_session_key() }).await.unwrap();
+        event_tx.send(SessionEvent::Connected).await.unwrap();
 
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -834,7 +824,7 @@ mod tests {
         let mut state = test_state();
 
         // Establish connection first.
-        event_tx.send(SessionEvent::Connected { session_key: dummy_session_key() }).await.unwrap();
+        event_tx.send(SessionEvent::Connected).await.unwrap();
 
         // Now expire the idle timeout so the relay times out.
         state.idle_timeout_secs = 1;

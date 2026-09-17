@@ -29,10 +29,7 @@ use jiff::Timestamp;
 pub struct UserEntry {
     /// Left-hand side session description.
     pub local: String,
-    /// Connection arrow (e.g. `<-->` or `<~~>`), if cross-linked.
-    pub arrow: Option<String>,
-    /// Right-hand side session description, if cross-linked.
-    pub remote: Option<String>,
+    pub placed: Option<String>,
 }
 
 /// Node information (for the `INFO` command).

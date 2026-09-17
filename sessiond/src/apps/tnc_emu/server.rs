@@ -272,7 +272,7 @@ async fn poll_tnc_sessions(
         // Safety: fd is valid for the lifetime of the enclosing async task.
         let bfd = unsafe { BorrowedFd::borrow_raw(fd) };
         match rx.try_recv() {
-            Ok(SessionEvent::Connected { .. }) => {
+            Ok(SessionEvent::Connected) => {
                 let actions = session.on_connected(stream);
                 for a in actions {
                     if let Action::Output(data) = a {

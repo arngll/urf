@@ -72,7 +72,7 @@ pub async fn handle_rhp_connection(
                     if let Some(session) = conn.get_session_mut(h) {
                         loop {
                             match session.event_rx.try_recv() {
-                                Ok(SessionEvent::Connected { .. }) => {
+                                Ok(SessionEvent::Connected) => {
                                     session.connected = true;
                                     session.seqno += 1;
                                     responses.push(RhpResponse::Status {

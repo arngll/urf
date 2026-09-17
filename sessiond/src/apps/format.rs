@@ -130,14 +130,11 @@ impl ResponseFormat for command::UsersData {
     fn format(&self) -> String {
         let mut out = format!("Sessions: {}\n", self.sessions.len());
         for entry in &self.sessions {
-            match (&entry.arrow, &entry.remote) {
-                (Some(arrow), Some(remote)) => {
-                    out.push_str(&format!("  {:<34} {arrow} {remote}\n", entry.local));
+            match &entry.placed {
+                Some(placed) => {
+                    out.push_str(&format!("  {:<34} <--> {placed}\n", entry.local));
                 }
-                (None, Some(remote)) => {
-                    out.push_str(&format!("  {} {remote}\n", entry.local));
-                }
-                _ => {
+                None => {
                     out.push_str(&format!("  {}\n", entry.local));
                 }
             }
@@ -458,12 +455,11 @@ mod tests {
     }
 
     #[test]
-    fn users_with_crosslink() {
+    fn users_with_a_placed_call() {
         let data = command::UsersData {
             sessions: vec![UserEntry {
                 local: "KZ2X (Telnet 127.0.0.1:42466)".into(),
-                arrow: Some("<-->".into()),
-                remote: Some("VK2DOT (AX.25 port 1)".into()),
+                placed: Some("VK2DOT (AX.25 port 1)".into()),
             }],
         };
         assert_eq!(

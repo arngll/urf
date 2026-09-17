@@ -83,9 +83,7 @@ impl std::error::Error for ChannelClosed {}
 #[derive(Debug, Clone)]
 pub enum SessionEvent {
     /// The L4 session has connected.
-    Connected {
-        session_key: SessionKey,
-    },
+    Connected,
     /// The connection attempt failed.
     ConnectFailed {
         reason: String,
@@ -157,8 +155,7 @@ pub struct SessionRecord {
     pub remote: Option<Address>,
     /// When the session was established.
     pub connect_time: Option<std::time::Instant>,
-    /// Cross-linked session (for gateway pairs).
-    pub crosslink: Option<SessionKey>,
+    pub placed: Option<Placed>,
     /// Live segment counters (shared with the owning task).
     pub stats: SessionStats,
     pub circuit: Option<crate::core::transport::CircuitId>,
@@ -175,7 +172,7 @@ impl SessionRecord {
             state: State::Connected,
             remote: None,
             connect_time: Some(std::time::Instant::now()),
-            crosslink: None,
+            placed: None,
             stats: SessionStats::default(),
             circuit: None,
             port: None,
@@ -197,6 +194,14 @@ impl SessionRecord {
     ) -> Self {
         Self { remote: Some(remote), stats, ..Self::new(user, my_id, Origin::Engine(protocol)) }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    pub protocol: Protocol,
+    pub called: Address,
+    pub port: Option<crate::types::port::Num>,
+    pub circuit: crate::core::transport::CircuitId,
 }
 
 /// Session display entry with key and record.
@@ -247,6 +252,10 @@ impl SessionTable {
     /// Remove a session record by key.
     pub fn remove(&mut self, key: SessionKey) -> Option<SessionRecord> {
         self.sessions.remove(key)
+    }
+
+    pub fn get_mut(&mut self, key: SessionKey) -> Option<&mut SessionRecord> {
+        self.sessions.get_mut(key)
     }
 
     /// Get a reference to a session record by key.

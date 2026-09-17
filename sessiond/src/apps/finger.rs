@@ -183,11 +183,9 @@ async fn handle_connection(
                 .sessions
                 .into_iter()
                 .map(|entry| {
-                    let desc = match (entry.arrow, entry.remote) {
-                        (Some(arrow), Some(remote)) => {
-                            format!("{} {} {}", entry.local, arrow, remote)
-                        }
-                        _ => entry.local,
+                    let desc = match entry.placed {
+                        Some(placed) => format!("{} <--> {placed}", entry.local),
+                        None => entry.local,
                     };
                     OnlineUser { description: desc }
                 })
