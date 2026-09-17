@@ -289,6 +289,27 @@ mod tests {
         assert_eq!(result, Some(Next::Node));
     }
 
+    #[tokio::test]
+    #[ignore = "usrv-7mo.2"]
+    async fn the_prompt_ends_its_line_for_a_forwarding_partner_and_no_one_else() {
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
+        let stores = ts.store_handles();
+        let forward = crate::apps::bbs::controller::tests_support::forward_for(
+            &stores.messages,
+            &stores.profiles,
+            &stores.wp,
+        );
+        let make = factory::<MockIo>(&stores, forward, make_bbs_config(), ts.auth.clone());
+
+        for (caller, prompt) in [("W1AW", "W1AW BBS>\n"), ("KZ2X", "KZ2X BBS> ")] {
+            let mut state = State::new(id(caller), false, id("N7LEM"));
+            let mut mode = make(&state).await.expect("a BBS");
+            let mut io = MockIo::with_input(vec!["/B"]);
+            mode.run(&mut io, &mut state).await;
+            assert_eq!(io.take_output()[1], prompt, "{caller}");
+        }
+    }
+
     // ── First-entry tests ───────────────────────────────────────
 
     #[tokio::test]
