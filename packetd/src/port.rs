@@ -22,7 +22,7 @@ use protocol::ax25::state::{NegotiatedParams, WindowSize};
 use protocol::hamaddr::HamAddr;
 use protocol::station;
 
-use crate::config::{Framing, Modulation, PortArngll, PortConfig};
+use crate::config::{Framing, Medium, Modulation, PortArngll, PortConfig};
 use crate::modem_adapter::{PortHandle, TransmitRequest};
 use crate::switch;
 
@@ -159,7 +159,7 @@ impl Mac {
                 config.ax25.n2,
                 config.ax25.xid_retries,
             ),
-            baud_rate: config.default_modulation.baud_rate(),
+            baud_rate: config.medium.rate(),
             kill_timeout: Duration::from_secs(config.ax25.kill_timeout_secs.into()),
             frame_lifetime: config.ax25.frame_lifetime,
             peer_versions,
@@ -379,6 +379,25 @@ fn modulation_to_proto(m: Modulation) -> i32 {
     }
 }
 
+/// The proto's zero for a modulation or a framing: none said.
+const UNSPECIFIED: i32 = 0;
+
+/// What a transmission on `medium` asks its modem for: the radio's
+/// modulation and framing, or neither on a wire, which has none.
+fn transmission(medium: &Medium) -> (i32, i32) {
+    match medium {
+        Medium::Radio {
+            default_modulation,
+            default_framing,
+            ..
+        } => (
+            modulation_to_proto(*default_modulation),
+            framing_to_proto(*default_framing),
+        ),
+        Medium::Wire { .. } => (UNSPECIFIED, UNSPECIFIED),
+    }
+}
+
 /// Map a `Framing` enum to the proto i32 value.
 fn framing_to_proto(f: Framing) -> i32 {
     match f {
@@ -403,12 +422,13 @@ impl Port {
         shutdown: Arc<AtomicBool>,
         switch_port: SwitchPort,
     ) -> Self {
+        let (modulation, framing) = transmission(&config.medium);
         Self {
             port_id,
             mac,
             handle,
-            modulation: modulation_to_proto(config.default_modulation),
-            framing: framing_to_proto(config.default_framing),
+            modulation,
+            framing,
             switch: switch_port.switch,
             port_rx: switch_port.port_rx,
             shutdown,
@@ -715,10 +735,12 @@ mod tests {
             channel: "ch".into(),
             callsign: callsign.map(test_id),
             hamaddr: None,
-            modulations: vec![Modulation::Afsk1200],
-            framings: vec![Framing::Hdlc],
-            default_modulation: Modulation::Afsk1200,
-            default_framing: Framing::Hdlc,
+            medium: Medium::Radio {
+                modulations: vec![Modulation::Afsk1200],
+                framings: vec![Framing::Hdlc],
+                default_modulation: Modulation::Afsk1200,
+                default_framing: Framing::Hdlc,
+            },
             ax25: Ax25Params::default(),
             digipeat_aliases: vec![test_id("RELAY")],
             netrom: crate::config::PortNetrom::default(),
@@ -773,6 +795,20 @@ mod tests {
             tx,
         );
         (mac, rx)
+    }
+
+    #[test]
+    fn a_port_on_a_wire_reckons_t1_from_its_rate_and_asks_for_no_modulation() {
+        let config = PortConfig {
+            medium: Medium::Wire {
+                rate: NonZeroU32::new(64000).unwrap(),
+            },
+            ..test_port_config("axip", None)
+        };
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let mac = Mac::from_config(&config, test_id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx);
+        assert_eq!(mac.baud_rate().get(), 64000);
+        assert_eq!(transmission(&config.medium), (UNSPECIFIED, UNSPECIFIED));
     }
 
     #[test]
@@ -852,10 +888,12 @@ mod tests {
             channel: "test-ch".into(),
             callsign: Some(test_id("VK3XX-1")),
             hamaddr: None,
-            modulations: vec![Modulation::Afsk1200],
-            framings: vec![Framing::Hdlc],
-            default_modulation: Modulation::Afsk1200,
-            default_framing: Framing::Hdlc,
+            medium: Medium::Radio {
+                modulations: vec![Modulation::Afsk1200],
+                framings: vec![Framing::Hdlc],
+                default_modulation: Modulation::Afsk1200,
+                default_framing: Framing::Hdlc,
+            },
             ax25: Ax25Params::default(),
             digipeat_aliases: vec![test_id("RELAY")],
             netrom: crate::config::PortNetrom::default(),
@@ -1073,10 +1111,12 @@ mod tests {
             channel: "ch".into(),
             callsign: None,
             hamaddr: None,
-            modulations: vec![Modulation::Afsk1200],
-            framings: vec![Framing::Hdlc],
-            default_modulation: Modulation::Afsk1200,
-            default_framing: Framing::Hdlc,
+            medium: Medium::Radio {
+                modulations: vec![Modulation::Afsk1200],
+                framings: vec![Framing::Hdlc],
+                default_modulation: Modulation::Afsk1200,
+                default_framing: Framing::Hdlc,
+            },
             ax25: Ax25Params::default(),
             digipeat_aliases: vec![],
             netrom: crate::config::PortNetrom::default(),
@@ -1124,10 +1164,12 @@ mod tests {
             channel: "ch".into(),
             callsign: Some(test_id("VK3XX-1")),
             hamaddr: None,
-            modulations: vec![Modulation::Afsk1200],
-            framings: vec![Framing::Hdlc],
-            default_modulation: Modulation::Afsk1200,
-            default_framing: Framing::Hdlc,
+            medium: Medium::Radio {
+                modulations: vec![Modulation::Afsk1200],
+                framings: vec![Framing::Hdlc],
+                default_modulation: Modulation::Afsk1200,
+                default_framing: Framing::Hdlc,
+            },
             ax25: Ax25Params::default(),
             digipeat_aliases: vec![],
             netrom: crate::config::PortNetrom::default(),

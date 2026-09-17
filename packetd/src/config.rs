@@ -311,6 +311,35 @@ pub(crate) struct ModemConfig {
     pub(crate) address: ModemAddress,
 }
 
+/// What a port's frames go over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Medium {
+    /// A radio: the modulations and framings its modem does, and the
+    /// ones new connections use.
+    Radio {
+        modulations: Vec<Modulation>,
+        framings: Vec<Framing>,
+        default_modulation: Modulation,
+        default_framing: Framing,
+    },
+    /// A wire, such as an IP path, at a rate in bits per second:
+    /// nothing on it is modulated or framed (ukza-mho.4).
+    Wire { rate: NonZeroU32 },
+}
+
+impl Medium {
+    /// The rate frames cross the medium at, in bits per second, which
+    /// is what the T1 floor is reckoned from.
+    pub(crate) fn rate(&self) -> NonZeroU32 {
+        match self {
+            Self::Radio {
+                default_modulation, ..
+            } => default_modulation.baud_rate(),
+            Self::Wire { rate } => *rate,
+        }
+    }
+}
+
 /// Per-port configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PortConfig {
@@ -326,14 +355,8 @@ pub(crate) struct PortConfig {
     pub(crate) callsign: Option<station::Id>,
     /// The port's own HAM-64 address; the node's when unset.
     pub(crate) hamaddr: Option<HamAddr>,
-    /// Supported modulation types (at least one required).
-    pub(crate) modulations: Vec<Modulation>,
-    /// Supported framing types (at least one required).
-    pub(crate) framings: Vec<Framing>,
-    /// Default modulation for new outbound connections.
-    pub(crate) default_modulation: Modulation,
-    /// Default framing for new outbound connections.
-    pub(crate) default_framing: Framing,
+    /// What the port's frames go over.
+    pub(crate) medium: Medium,
     pub(crate) ax25: Ax25Params,
     pub(crate) digipeat_aliases: Vec<station::Id>,
     /// The port a frame this port digipeats leaves by, when that is
@@ -1146,51 +1169,20 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
         None => None,
     };
 
-    let modulations = parse_multi_enum::<Modulation>(children, &port_label, "modulation")?;
-    let framings = parse_multi_enum::<Framing>(children, &port_label, "framing")?;
-
-    // Defaults: explicit override or first listed.  Must be in the supported list.
-    let default_modulation = match opt_str_arg(children, "default-modulation") {
-        Some(s) => {
-            let m: Modulation = s.parse().map_err(|()| ConfigError::InvalidValue {
-                node: port_label.clone(),
-                field: "default-modulation",
-                value: s.to_owned(),
-                reason: "unknown modulation type".into(),
-            })?;
-            if !modulations.contains(&m) {
-                return Err(ConfigError::InvalidValue {
+    let medium = match opt_int(children, "rate") {
+        Some(rate) => Medium::Wire {
+            rate: u32::try_from(rate)
+                .ok()
+                .and_then(NonZeroU32::new)
+                .ok_or_else(|| ConfigError::OutOfRange {
                     node: port_label.clone(),
-                    field: "default-modulation",
-                    value: s.to_owned(),
-                    reason: "not in supported modulations list".into(),
-                });
-            }
-            m
-        }
-        None => modulations[0],
+                    field: "rate",
+                    value: rate,
+                    range: "1..=4294967295 (bits per second)",
+                })?,
+        },
+        None => radio(children, &port_label)?,
     };
-    let default_framing = match opt_str_arg(children, "default-framing") {
-        Some(s) => {
-            let f: Framing = s.parse().map_err(|()| ConfigError::InvalidValue {
-                node: port_label.clone(),
-                field: "default-framing",
-                value: s.to_owned(),
-                reason: "unknown framing type".into(),
-            })?;
-            if !framings.contains(&f) {
-                return Err(ConfigError::InvalidValue {
-                    node: port_label.clone(),
-                    field: "default-framing",
-                    value: s.to_owned(),
-                    reason: "not in supported framings list".into(),
-                });
-            }
-            f
-        }
-        None => framings[0],
-    };
-
     let ax25 = parse_ax25_params(children, &port_label)?;
 
     let digipeat_aliases = parse_digipeat_aliases(children, &port_label)?;
@@ -1216,15 +1208,67 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
         channel,
         callsign,
         hamaddr,
-        modulations,
-        framings,
-        default_modulation,
-        default_framing,
+        medium,
         ax25,
         digipeat_aliases,
         digipeat_to,
         netrom,
         arngll,
+    })
+}
+
+/// A radio port's modulations and framings, and the defaults among
+/// them: explicit, or the first listed.
+fn radio(children: &kdl::KdlDocument, port_label: &str) -> Result<Medium, ConfigError> {
+    let modulations = parse_multi_enum::<Modulation>(children, port_label, "modulation")?;
+    let framings = parse_multi_enum::<Framing>(children, port_label, "framing")?;
+
+    // Defaults: explicit override or first listed.  Must be in the supported list.
+    let default_modulation = match opt_str_arg(children, "default-modulation") {
+        Some(s) => {
+            let m: Modulation = s.parse().map_err(|()| ConfigError::InvalidValue {
+                node: port_label.to_owned(),
+                field: "default-modulation",
+                value: s.to_owned(),
+                reason: "unknown modulation type".into(),
+            })?;
+            if !modulations.contains(&m) {
+                return Err(ConfigError::InvalidValue {
+                    node: port_label.to_owned(),
+                    field: "default-modulation",
+                    value: s.to_owned(),
+                    reason: "not in supported modulations list".into(),
+                });
+            }
+            m
+        }
+        None => modulations[0],
+    };
+    let default_framing = match opt_str_arg(children, "default-framing") {
+        Some(s) => {
+            let f: Framing = s.parse().map_err(|()| ConfigError::InvalidValue {
+                node: port_label.to_owned(),
+                field: "default-framing",
+                value: s.to_owned(),
+                reason: "unknown framing type".into(),
+            })?;
+            if !framings.contains(&f) {
+                return Err(ConfigError::InvalidValue {
+                    node: port_label.to_owned(),
+                    field: "default-framing",
+                    value: s.to_owned(),
+                    reason: "not in supported framings list".into(),
+                });
+            }
+            f
+        }
+        None => framings[0],
+    };
+    Ok(Medium::Radio {
+        modulations,
+        framings,
+        default_modulation,
+        default_framing,
     })
 }
 
@@ -2330,8 +2374,7 @@ port \"vhf-il2p\" {{
         assert_eq!(vhf.name, "vhf");
         assert_eq!(vhf.channel, "2m");
         assert_eq!(vhf.callsign, None);
-        assert_eq!(vhf.default_modulation, Modulation::Afsk1200);
-        assert_eq!(vhf.default_framing, Framing::Hdlc);
+        assert_eq!(defaults(vhf), (Modulation::Afsk1200, Framing::Hdlc));
         assert_eq!(vhf.ax25, Ax25Params::default());
         assert!(vhf.digipeat_aliases.is_empty());
 
@@ -2381,8 +2424,7 @@ port \"vhf-il2p\" {{
             vhf.callsign,
             Some(station::Id::try_from("VK3XX-1").unwrap())
         );
-        assert_eq!(vhf.default_modulation, Modulation::Afsk1200);
-        assert_eq!(vhf.default_framing, Framing::Hdlc);
+        assert_eq!(defaults(vhf), (Modulation::Afsk1200, Framing::Hdlc));
         assert_eq!(vhf.ax25.t1, Duration::from_millis(3000));
         assert_eq!(vhf.ax25.t2, Duration::from_millis(1000));
         assert_eq!(vhf.ax25.t3, Duration::from_millis(30000));
@@ -2404,8 +2446,7 @@ port \"vhf-il2p\" {{
             uhf.callsign,
             Some(station::Id::try_from("VK3XX-2").unwrap())
         );
-        assert_eq!(uhf.default_modulation, Modulation::G3ruh9600);
-        assert_eq!(uhf.default_framing, Framing::Hdlc);
+        assert_eq!(defaults(uhf), (Modulation::G3ruh9600, Framing::Hdlc));
         // UHF port uses defaults for AX.25 params.
         assert_eq!(uhf.ax25, Ax25Params::default());
         assert!(uhf.digipeat_aliases.is_empty());
@@ -2478,8 +2519,7 @@ port \"vhf-il2p\" {{
         // ROSE.
         let rose = cfg.rose.as_ref().unwrap();
         assert_eq!(rose.address, RoseAddress::parse_str("2080931214").unwrap());
-        assert_eq!(vhf.default_modulation, Modulation::Afsk1200);
-        assert_eq!(vhf.default_framing, Framing::Hdlc);
+        assert_eq!(defaults(vhf), (Modulation::Afsk1200, Framing::Hdlc));
         assert_eq!(vhf.ax25.t1, Duration::from_millis(3000));
         assert_eq!(vhf.ax25.t2, Duration::from_millis(1000));
         assert_eq!(vhf.ax25.t3, Duration::from_millis(30000));
@@ -2501,8 +2541,7 @@ port \"vhf-il2p\" {{
             uhf.callsign,
             Some(station::Id::try_from("VK3XX-2").unwrap())
         );
-        assert_eq!(uhf.default_modulation, Modulation::G3ruh9600);
-        assert_eq!(uhf.default_framing, Framing::Hdlc);
+        assert_eq!(defaults(uhf), (Modulation::G3ruh9600, Framing::Hdlc));
         // UHF port uses defaults for AX.25 params.
         assert_eq!(uhf.ax25, Ax25Params::default());
         assert!(uhf.digipeat_aliases.is_empty());
@@ -3045,14 +3084,16 @@ port "vhf" {
 "#;
         let cfg = Config::parse(input).unwrap();
         let vhf = &cfg.ports["vhf"];
-        assert_eq!(vhf.modulations, vec![Modulation::Afsk1200]);
         assert_eq!(
-            vhf.framings,
-            vec![Framing::Hdlc, Framing::Fx25, Framing::Il2p]
+            vhf.medium,
+            Medium::Radio {
+                modulations: vec![Modulation::Afsk1200],
+                framings: vec![Framing::Hdlc, Framing::Fx25, Framing::Il2p],
+                // Default is first listed.
+                default_modulation: Modulation::Afsk1200,
+                default_framing: Framing::Hdlc,
+            }
         );
-        // Default is first listed.
-        assert_eq!(vhf.default_modulation, Modulation::Afsk1200);
-        assert_eq!(vhf.default_framing, Framing::Hdlc);
     }
 
     #[test]
@@ -3081,10 +3122,14 @@ port "vhf" {
         let cfg = Config::parse(input).unwrap();
         let vhf = &cfg.ports["vhf"];
         assert_eq!(
-            vhf.modulations,
-            vec![Modulation::Afsk1200, Modulation::G3ruh9600]
+            vhf.medium,
+            Medium::Radio {
+                modulations: vec![Modulation::Afsk1200, Modulation::G3ruh9600],
+                framings: vec![Framing::Hdlc],
+                default_modulation: Modulation::Afsk1200,
+                default_framing: Framing::Hdlc,
+            }
         );
-        assert_eq!(vhf.default_modulation, Modulation::Afsk1200);
     }
 
     #[test]
@@ -3114,8 +3159,7 @@ port "vhf" {
 "#;
         let cfg = Config::parse(input).unwrap();
         let vhf = &cfg.ports["vhf"];
-        assert_eq!(vhf.default_modulation, Modulation::G3ruh9600);
-        assert_eq!(vhf.default_framing, Framing::Fx25);
+        assert_eq!(defaults(vhf), (Modulation::G3ruh9600, Framing::Fx25));
     }
 
     #[test]
@@ -3153,6 +3197,19 @@ port "vhf" {
     // --- AX.25 param validation ---
 
     /// Build a minimal config with a single port and custom AX.25 overrides.
+    /// A radio port's default modulation and framing.
+    fn defaults(port: &PortConfig) -> (Modulation, Framing) {
+        let Medium::Radio {
+            default_modulation,
+            default_framing,
+            ..
+        } = port.medium
+        else {
+            panic!("{} is not a radio port", port.name);
+        };
+        (default_modulation, default_framing)
+    }
+
     fn config_with_ax25(overrides: &str) -> String {
         format!(
             r#"
@@ -3363,6 +3420,54 @@ netrom {
         );
         let err = Config::parse(&config_with_ax25("frame-lifetime 0")).unwrap_err();
         assert!(err.to_string().contains("frame-lifetime"), "{err}");
+    }
+
+    fn port_with(body: &str) -> String {
+        format!(
+            r#"
+node {{
+    callsign "VK3XX"
+    hamaddr "VK3XX"
+}}
+sessions {{
+    address tcp "127.0.0.1" 50052
+}}
+
+modem "udp" {{
+    address url "http://127.0.0.1:50051"
+}}
+
+port "axip" {{
+    number 3
+    modem "udp"
+    channel "vk2rza"
+    {body}
+}}
+"#
+        )
+    }
+
+    #[test]
+    fn a_port_on_a_wire_has_a_rate_and_nothing_modulated() {
+        let cfg = Config::parse(&port_with("rate 64000")).unwrap();
+        assert_eq!(
+            cfg.ports["axip"].medium,
+            Medium::Wire {
+                rate: NonZeroU32::new(64000).unwrap()
+            }
+        );
+        let err = Config::parse(&port_with("rate 0")).unwrap_err();
+        assert!(err.to_string().contains("rate"), "{err}");
+    }
+
+    #[test]
+    #[ignore = "ukza-mho.4"]
+    fn a_port_is_a_radio_or_a_wire_and_says_which() {
+        let both = port_with("rate 64000\n    modulation \"AFSK1200\"\n    framing \"HDLC\"");
+        let err = Config::parse(&both).unwrap_err();
+        assert!(err.to_string().contains("rate"), "{err}");
+        let neither = Config::parse(&port_with("")).unwrap_err();
+        assert!(neither.to_string().contains("modulation"), "{neither}");
     }
 
     // --- Telemetry config ---
