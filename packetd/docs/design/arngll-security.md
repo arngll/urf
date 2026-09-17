@@ -74,6 +74,13 @@ octet, rather than from `FrameInfo`: a station may send an address
 longer than it needs, and re-encoding would shorten it and fail the
 check.
 
+Two readings of the specification are ours.  OCB is run with its tag
+length set to the MIC's (RFC 7253 folds `TAGLEN` into the nonce, so a
+4-octet tag is not a 16-octet one cut short): the specification lists
+the MIC's length among AES-OCB's inputs.  And, as it lays *a* out,
+neither `RLYADDR` nor `KID` is covered: a changed relay address still
+opens, and a changed key index opens only under the key it now names.
+
 **Counters (ukza-3fe.3).**  A peer table holds the next counter each
 peer may use; a frame below it is a replay.  A station's own counter
 must not repeat across restarts, so it is reserved ahead in a file:
