@@ -370,6 +370,17 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "usrv-7mo.6"]
+    async fn telstatus_is_not_a_node_command() {
+        let mut stack = session_stack();
+        let mut state = test_state();
+        assert_eq!(
+            say(&mut stack, &mut state, "telstatus").await,
+            vec![Response::Output("*** Unknown command: telstatus\n".into()), Response::Prompt]
+        );
+    }
+
+    #[tokio::test]
     async fn the_information_commands_are_worth_their_text() {
         let mut stack = session_stack();
         let mut state = test_state();
