@@ -178,11 +178,12 @@ NET/ROM is a peer transport, not a layer on AX.25.
 
 ### CTEXT
 
-The session sends CTEXT when it begins at the node, before the
+Node mode sends CTEXT the first time a session enters it, before its
 prompt, whatever the transport: an AX.25 link, a NET/ROM, INP3 or
-ROSE circuit, telnet or SSH.  The engine sends none; the session
-interface has no CTEXT.  A caller that reached the BBS, chat or a
-spawned program gets none.
+ROSE circuit, telnet, SSH or the web terminal.  A return to the node
+from the BBS, chat or a call gets the prompt alone.  The transports
+greet no one; the engine sends nothing either, and the session
+interface has no CTEXT.
 
 ### Disconnect
 

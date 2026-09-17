@@ -127,7 +127,8 @@ pub(crate) fn factory<I: Io>(
             forward.clone(),
             CommandStack::new(parsers),
         );
-        Box::pin(async move { Some(Box::new(NodeMode::new(ui)) as Box<dyn Mode<I>>) })
+        let ctext = station.config.station.ctext.clone();
+        Box::pin(async move { Some(Box::new(NodeMode::new(ui, ctext)) as Box<dyn Mode<I>>) })
     })
 }
 
@@ -142,15 +143,16 @@ pub(crate) fn factory<I: Io>(
 struct NodeMode {
     /// The text UI wrapping the composable command stack.
     ui: TextUi,
-    /// Whether a run has happened: the first prompt is the login's,
-    /// and every return to the node shows one of its own.
+    ctext: String,
+    /// Whether a run has happened: the first greets with the connect
+    /// text before the prompt, and every return shows the prompt alone.
     resumed: bool,
 }
 
 impl NodeMode {
     /// Create a new node mode wrapping the given text UI.
-    fn new(ui: TextUi) -> Self {
-        Self { ui, resumed: false }
+    fn new(ui: TextUi, ctext: String) -> Self {
+        Self { ui, ctext, resumed: false }
     }
 
     /// Read a line with idle-timeout enforcement.
@@ -214,8 +216,11 @@ impl<I: Io> Mode<I> for NodeMode {
         state: &'a mut State,
     ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
         Box::pin(async move {
-            if std::mem::replace(&mut self.resumed, true) && io.send(&state.prompt()).await.is_err()
-            {
+            let greeting = !std::mem::replace(&mut self.resumed, true);
+            if greeting && !self.ctext.is_empty() && io.send(&self.ctext).await.is_err() {
+                return None;
+            }
+            if io.send(&state.prompt()).await.is_err() {
                 return None;
             }
             self.command_loop(io, state).await
@@ -242,7 +247,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-2ix"]
     async fn entering_the_node_greets_with_the_connect_text_and_returning_prompts() {
         let mut config = crate::test_util::test_config();
         config.station.ctext = "Welcome to N7LEM\n".into();

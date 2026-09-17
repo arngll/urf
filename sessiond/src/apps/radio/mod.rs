@@ -36,7 +36,6 @@ pub async fn handle_radio_session(
     session_key: SessionKey,
     remote: station::Id,
     adapter: Arc<dyn Adapter>,
-    ctext: String,
     node_id: station::Id,
     protocol: Protocol,
     initial: session::mode::Next,
@@ -46,7 +45,6 @@ pub async fn handle_radio_session(
 
     // Spawn TTY with radio network handle.
     let network = io::RadioNetworkHandle::new(adapter.clone());
-    let interactive = initial == session::mode::Next::Node;
     let terminal = matches!(protocol, Protocol::Telnet | Protocol::Ssh);
     let echo = terminal.then_some(tty::EchoPolicy::Character);
     let mode =
@@ -58,16 +56,7 @@ pub async fn handle_radio_session(
     // Bridging task: SessionEvent → TTY feed channel.
     tokio::spawn(io::radio_bridge(adapter.clone(), feed_tx));
 
-    let mut io = tty::TtyIo::new(tty_reader, tty_writer, echo);
-
-    if interactive {
-        if !ctext.is_empty() {
-            session::Io::send(&mut io, &ctext).await?;
-        }
-
-        let prompt = state.prompt();
-        session::Io::send(&mut io, &prompt).await?;
-    }
+    let io = tty::TtyIo::new(tty_reader, tty_writer, echo);
 
     let mut session = session::Session::new(io, state, maker, app_modes, initial);
 
@@ -165,7 +154,6 @@ mod tests {
                 key,
                 id("N7LEM"),
                 Arc::new(near),
-                "Welcome\r".into(),
                 id("VK2DOT"),
                 Protocol::Ax25,
                 Next::Abtp,

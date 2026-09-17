@@ -13,7 +13,6 @@ use crate::identity::{self, Challenge, Flags, Identity, Positions, Proven, Role,
 pub struct Config {
     pub login_msg: String,
     pub password_msg: String,
-    pub ctext: String,
     pub node_id: String,
 }
 
@@ -22,7 +21,6 @@ impl Default for Config {
         Self {
             login_msg: "user: ".into(),
             password_msg: "password: ".into(),
-            ctext: String::new(),
             node_id: String::new(),
         }
     }
@@ -31,7 +29,6 @@ impl Default for Config {
 impl From<&crate::types::station::Config> for Config {
     fn from(sc: &crate::types::station::Config) -> Self {
         Self {
-            ctext: sc.station.ctext.clone(),
             node_id: sc.station.callsign.as_ref().map_or(String::new(), |id| id.to_string()),
             ..Default::default()
         }
@@ -143,10 +140,6 @@ impl AuthService {
         &self.config.password_msg
     }
 
-    pub fn ctext(&self) -> &str {
-        &self.config.ctext
-    }
-
     pub fn node_id(&self) -> &str {
         &self.config.node_id
     }
@@ -200,10 +193,8 @@ mod tests {
     fn the_config_takes_its_texts_from_the_station() {
         let mut sc = crate::types::station::Config::default();
         sc.station.callsign = Some(station::Id::parse("N7LEM").unwrap());
-        sc.station.ctext = "Welcome\n".into();
         let config = Config::from(&sc);
         assert_eq!(config.node_id, "N7LEM");
-        assert_eq!(config.ctext, "Welcome\n");
         assert_eq!(config.login_msg, "user: ");
         assert_eq!(config.password_msg, "password: ");
     }

@@ -30,7 +30,6 @@ pub struct ServiceRouter {
     maker: Maker,
     app_modes: Arc<AppModes<TtyIo>>,
     sessions: Sessions,
-    ctext: String,
     node_id: station::Id,
     auth: crate::apps::auth::AuthService,
     messages: crate::store::message::Handle,
@@ -44,12 +43,11 @@ impl ServiceRouter {
         maker: Maker,
         app_modes: Arc<AppModes<TtyIo>>,
         sessions: Sessions,
-        ctext: String,
         node_id: station::Id,
         auth: crate::apps::auth::AuthService,
         messages: crate::store::message::Handle,
     ) -> Self {
-        Self { destinations, maker, app_modes, sessions, ctext, node_id, auth, messages }
+        Self { destinations, maker, app_modes, sessions, node_id, auth, messages }
     }
 }
 
@@ -101,7 +99,6 @@ impl Router for ServiceRouter {
         let maker = self.maker.clone();
         let app_modes = self.app_modes.clone();
         let sessions = self.sessions.clone();
-        let ctext = self.ctext.clone();
         let node_id = self.node_id.clone();
         let auth = self.auth.clone();
         tokio::spawn(async move {
@@ -114,7 +111,6 @@ impl Router for ServiceRouter {
                 session_key,
                 user,
                 adapter,
-                ctext,
                 node_id,
                 info.protocol,
                 initial,
@@ -199,7 +195,6 @@ mod tests {
             ts.maker(),
             ts.app_modes(),
             ts.sessions.clone(),
-            String::new(),
             ts.my_id.clone(),
             ts.auth.clone(),
             ts.messages.clone(),
@@ -279,7 +274,6 @@ mod tests {
             ts.maker(),
             ts.app_modes(),
             ts.sessions.clone(),
-            String::new(),
             ts.my_id.clone(),
             ts.auth.clone(),
             ts.messages.clone(),
@@ -304,7 +298,6 @@ mod tests {
             ts.maker(),
             ts.app_modes(),
             ts.sessions.clone(),
-            "Welcome\r".into(),
             ts.my_id.clone(),
             ts.auth.clone(),
             ts.messages.clone(),
@@ -324,17 +317,10 @@ mod tests {
     #[tokio::test]
     async fn a_radio_caller_at_the_node_hears_the_connect_text_then_the_prompt() {
         for protocol in [Protocol::Ax25, Protocol::Netrom] {
-            let (ts, _cancel) = spawn_station();
-            let router = ServiceRouter::new(
-                Destinations::default(),
-                ts.maker(),
-                ts.app_modes(),
-                ts.sessions.clone(),
-                "Welcome to N7LEM\n".into(),
-                ts.my_id.clone(),
-                ts.auth.clone(),
-                ts.messages.clone(),
-            );
+            let mut config = crate::test_util::test_config();
+            config.station.ctext = "Welcome to N7LEM\n".into();
+            let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
+            let router = router(&ts);
             let (near, far) = crate::protocol::transport::pair(16);
             router.route(incoming(protocol), Arc::new(near));
 
@@ -396,7 +382,6 @@ mod terminal_tests {
             ts.maker(),
             app_modes,
             ts.sessions.clone(),
-            "Welcome to N7LEM\n".into(),
             ts.my_id.clone(),
             ts.auth.clone(),
             ts.messages.clone(),
@@ -405,7 +390,9 @@ mod terminal_tests {
 
     #[tokio::test]
     async fn a_telnet_caller_hears_the_connect_text_and_the_prompt_in_crlf_and_their_own_typing() {
-        let (ts, _cancel) = spawn_station();
+        let mut config = crate::test_util::test_config();
+        config.station.ctext = "Welcome to N7LEM\n".into();
+        let (ts, _cancel) = spawn_station_with_config(config);
         let (near, far) = pair(16);
         router(&ts, Destinations::default(), ts.app_modes())
             .route(terminal(Protocol::Telnet, "K1ABC", "127.0.0.1:8010"), Arc::new(near));
