@@ -799,6 +799,10 @@ impl Sessions for Service {
                 };
                 (Kind::Rose, address, Ports::Every)
             }
+            usession::listen_request::Listen::Telnet(_)
+            | usession::listen_request::Listen::Ssh(_) => {
+                todo!("refuse a terminal listen")
+            }
         };
 
         // A listen is a client saying what it serves, so it is
@@ -2949,6 +2953,44 @@ mod tests {
             Vec::<u32>::new(),
             "a circuit above the links has no port"
         );
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_telnet_or_ssh_listen_is_refused_as_usrvs_to_carry() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+        let address = || {
+            Some(usession::Socket {
+                address: "127.0.0.1:8010".into(),
+            })
+        };
+        for listen in [
+            usession::listen_request::Listen::Telnet(usession::TelnetListen {
+                address: address(),
+                tls: None,
+                srp: false,
+            }),
+            usession::listen_request::Listen::Ssh(usession::SshListen {
+                address: address(),
+                host_key: String::new(),
+            }),
+        ] {
+            let refused = client
+                .listen(ListenRequest {
+                    listen: Some(listen),
+                    backlog: None,
+                })
+                .await
+                .expect_err("ukza speaks no terminal protocol");
+            assert_eq!(refused.code(), tonic::Code::Unimplemented);
+            assert_eq!(
+                refused.message(),
+                "ukza speaks the radio protocols; telnet and SSH are usrv's to serve"
+            );
+        }
+        let status = client.status(StatusRequest {}).await.unwrap().into_inner();
+        assert!(status.listeners.is_empty());
     }
 
     #[tokio::test]
