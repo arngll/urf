@@ -25,7 +25,7 @@
 pub(crate) mod address;
 mod circuit;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -118,7 +118,7 @@ pub struct Ssh {
 #[derive(Debug, Clone)]
 pub struct Listeners {
     /// The callsigns to answer on over AX.25.
-    ax25: BTreeSet<station::Id>,
+    ax25: BTreeMap<station::Id, config::services::Ports>,
     /// Where to answer NET/ROM circuits: each callsign with the
     /// aliases advertised as reaching it.
     netrom: BTreeMap<station::Id, Vec<(netrom::Alias, netrom::routing::Quality)>>,
@@ -153,8 +153,9 @@ impl Listeners {
         netrom_id: Option<&station::Id>,
         destinations: &Destinations,
     ) -> Self {
-        let mut ax25: BTreeSet<station::Id> = destinations.callsigns().cloned().collect();
-        ax25.insert(node_id.clone());
+        let mut ax25: BTreeMap<station::Id, config::services::Ports> =
+            destinations.callsigns().map(|(id, ports)| (id.clone(), ports.clone())).collect();
+        ax25.entry(node_id.clone()).or_default();
         let mut netrom: BTreeMap<station::Id, Vec<_>> = BTreeMap::new();
         netrom.entry(netrom_id.unwrap_or(node_id).clone()).or_default();
         for (reaching, alias, quality) in destinations.advertised() {
@@ -220,12 +221,12 @@ impl Listeners {
                     .collect()
             })
             .unwrap_or_default();
-        Self { ax25: BTreeSet::new(), netrom: BTreeMap::new(), whatever_else: false, telnet, ssh }
+        Self { ax25: BTreeMap::new(), netrom: BTreeMap::new(), whatever_else: false, telnet, ssh }
     }
 
     pub fn none() -> Self {
         Self {
-            ax25: BTreeSet::new(),
+            ax25: BTreeMap::new(),
             netrom: BTreeMap::new(),
             whatever_else: false,
             telnet: Vec::new(),
@@ -235,17 +236,23 @@ impl Listeners {
 
     /// The listeners to ask the engine for, in a settled order.
     ///
-    /// No listener names a port: the station answers a caller on
-    /// whichever of the engine's ports it arrives on.  Neither names
-    /// a backlog, so the engine's own is what holds callers.
+    /// An AX.25 listener names the ports its service answers on, and
+    /// none when it answers on whichever of the engine's ports a caller
+    /// arrives on.  No listener names a backlog, so the engine's own is
+    /// what holds callers.
     fn requests(&self) -> Vec<ListenRequest> {
         let mut requests: Vec<ListenRequest> = self
             .ax25
             .iter()
-            .map(|id| ListenRequest {
+            .map(|(id, ports)| ListenRequest {
                 listen: Some(listen_request::Listen::Ax25(Ax25Listen {
                     station: Some(id.into()),
-                    ports: Vec::new(),
+                    ports: match ports {
+                        config::services::Ports::Every => Vec::new(),
+                        config::services::Ports::Only(only) => {
+                            only.iter().map(|port| u32::from(port.get())).collect()
+                        }
+                    },
                 })),
                 backlog: None,
             })

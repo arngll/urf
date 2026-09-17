@@ -847,10 +847,28 @@ fn parse_address_block(doc: &KdlDocument) -> Result<Vec<config::services::Addres
             "ax25" => {
                 let id = station::Id::parse(first)
                     .map_err(|e| invalid("address ax25", first, e.to_string()))?;
-                addrs.push(config::services::Address::Ax25 {
-                    id,
-                    ports: config::services::Ports::Every,
-                });
+                let ports = match node
+                    .entries()
+                    .iter()
+                    .find(|e| e.name().is_some_and(|n| n.value() == "ports"))
+                    .and_then(|e| e.value().as_string())
+                {
+                    None => config::services::Ports::Every,
+                    Some(list) => config::services::Ports::Only(
+                        list.split(',')
+                            .map(|n| {
+                                n.trim().parse::<crate::types::port::Num>().map_err(|_| {
+                                    invalid(
+                                        &format!("address ax25 {id} ports"),
+                                        list,
+                                        "ports are numbers 1-65535, separated by commas",
+                                    )
+                                })
+                            })
+                            .collect::<Result<_, _>>()?,
+                    ),
+                };
+                addrs.push(config::services::Address::Ax25 { id, ports });
             }
             "netrom" => {
                 let alias = netrom::Alias::parse(first)
@@ -2599,7 +2617,6 @@ services {
     }
 
     #[test]
-    #[ignore = "usrv-08r"]
     fn an_ax25_address_may_answer_on_some_ports_only() {
         use config::services::{Address, Ports};
         let sc = accept(

@@ -282,6 +282,7 @@ lines may repeat.
 | Form | Meaning |
 | --- | --- |
 | `address ax25 "N7LEM-1"` | Answer AX.25 calls to this callsign. |
+| `address ax25 "N7LEM-1" ports="1,3"` | Answer AX.25 calls to this callsign on those ports only, as LinBPQ's PERMITTEDAPPLS keeps a service off a port; a call on another port is not answered at all. |
 | `address netrom "LEMBBS" quality=200` | Answer NET/ROM calls to this alias, advertised at this quality (1–255). |
 | `address tcp "host" port` | Answer telnet here, through usrv (see `daemon`); a `tls` block as under `services.telnet.address`.  A spawn service answering here is a spawn port. |
 

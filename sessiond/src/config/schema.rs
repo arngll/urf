@@ -152,7 +152,7 @@ static GATEWAY_CALL: [Kind; 2] = [
 ];
 
 static RADIO_ADDRESS: [Kind; 3] = [
-    kind("ax25", 1),
+    Kind { name: "ax25", values: 1, properties: &["ports"], block: None },
     Kind { name: "netrom", values: 1, properties: &["quality"], block: None },
     Kind { name: "tcp", values: 2, properties: &[], block: Some(&TCP_BLOCK) },
 ];

@@ -104,6 +104,7 @@ struct Advertised {
 #[derive(Debug, Clone, Default)]
 pub struct Destinations {
     by_callsign: HashMap<station::Id, Service>,
+    ports: HashMap<station::Id, config::services::Ports>,
     by_socket: HashMap<std::net::SocketAddr, Service>,
     advertised: Vec<Advertised>,
 }
@@ -157,7 +158,7 @@ impl Destinations {
         let mut reaching = reaching;
         for address in addresses {
             match address {
-                config::services::Address::Ax25 { id, .. } => {
+                config::services::Address::Ax25 { id, ports } => {
                     if let Some(existing) = self.by_callsign.get(id) {
                         return Err(Error::Conflict {
                             callsign: id.clone(),
@@ -166,6 +167,7 @@ impl Destinations {
                         });
                     }
                     self.by_callsign.insert(id.clone(), service.clone());
+                    self.ports.insert(id.clone(), ports.clone());
                     reaching.get_or_insert_with(|| id.clone());
                 }
                 config::services::Address::Netrom { .. } => {}
@@ -246,8 +248,8 @@ impl Destinations {
     /// callsign is not among them: no service claims it, and
     /// [`service_for`](Self::service_for) answers the node for
     /// anything unclaimed.
-    pub fn callsigns(&self) -> impl Iterator<Item = &station::Id> {
-        self.by_callsign.keys()
+    pub fn callsigns(&self) -> impl Iterator<Item = (&station::Id, &config::services::Ports)> {
+        self.ports.iter()
     }
 }
 
@@ -299,7 +301,7 @@ mod tests {
         assert_eq!(destinations.service_for(&at("N7LEM-5")), Service::Abtp);
         assert_eq!(destinations.service_for(&at("LEMABT")), Service::Abtp);
         assert_eq!(destinations.service_for(&at("N7LEM-1")), Service::Bbs);
-        assert!(destinations.callsigns().any(|c| *c == id("N7LEM-5")));
+        assert!(destinations.callsigns().any(|(c, _)| *c == id("N7LEM-5")));
     }
 
     /// A station whose BBS, chat and one spawn service each answer
@@ -361,7 +363,7 @@ mod tests {
         let table = Destinations::from_config(&config).unwrap();
         assert_eq!(table.service_for(&at("N7LEM-2")), Service::Node);
         assert_eq!(table.service_for(&at("LEMHUB")), Service::Node);
-        assert!(table.callsigns().any(|c| *c == id("N7LEM-2")));
+        assert!(table.callsigns().any(|(c, _)| *c == id("N7LEM-2")));
         assert_eq!(
             table
                 .advertised()

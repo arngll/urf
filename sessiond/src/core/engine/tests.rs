@@ -524,7 +524,6 @@ fn listeners() -> Listeners {
 }
 
 #[test]
-#[ignore = "usrv-08r"]
 fn a_service_that_answers_on_some_ports_is_listened_for_on_those_alone() {
     let mut config = station::Config::default();
     config.station.callsign = Some(id("N7LEM"));

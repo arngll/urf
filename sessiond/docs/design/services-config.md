@@ -182,6 +182,10 @@ services {
     Resolved via `getaddrinfo` at parse time.  Optionally has
     a `tls { ... }` child block.
   - `ax25 <callsign>` — AX.25 callsign-SSID.
+    `ports="1,3"` limits it to those ports, as LinBPQ's
+    PERMITTEDAPPLS keeps an application off a port: the engine
+    holds the AX.25 listener on those ports alone, so a call on
+    another is never answered.
   - `netrom <alias>` with `quality=N` — NET/ROM alias and quality.
 
 - **TLS is per TCP binding, not global.**  Each `tcp` entry can
