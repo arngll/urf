@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! Transport-agnostic interactive command session.
 //!
@@ -706,7 +704,7 @@ mod tests {
         let mut session = make_session_parts(io);
         let result = session.run().await;
         let output = session.io.take_output();
-        assert!(output.iter().any(|s| s.contains("73 de ubpq")));
+        assert!(output.iter().any(|s| s.contains("73 de noded")));
         assert!(matches!(result, Err(Error::Disconnected)));
     }
 
@@ -742,7 +740,7 @@ mod tests {
         let output = session.io.take_output();
         assert!(output.contains(&"No ports \u{2014} protocol engine not attached\n".to_owned()));
         assert!(output.contains(&"No nodes \u{2014} protocol engine not attached\n".to_owned()));
-        assert!(output.iter().any(|s| s.contains("73 de ubpq")));
+        assert!(output.iter().any(|s| s.contains("73 de noded")));
         assert!(matches!(result, Err(Error::Disconnected)));
     }
 
@@ -808,7 +806,7 @@ mod tests {
 
         // The welcome should include our SID.
         assert!(
-            output.iter().any(|s| s.contains("[ubpq-")),
+            output.iter().any(|s| s.contains("[noded-")),
             "BBS welcome should include SID, got: {output:?}"
         );
         // And the BBS welcome text.
@@ -853,7 +851,7 @@ mod tests {
             "expected disconnect once the partner had nothing to propose, got: {result:?}"
         );
         let output = session.io.take_output();
-        let sid_at = output.iter().position(|s| s.contains("[ubpq-")).expect("our SID goes out");
+        let sid_at = output.iter().position(|s| s.contains("[noded-")).expect("our SID goes out");
         assert_eq!(output[sid_at + 1], "W1AW BBS>\n", "the prompt follows the SID: {output:?}");
         assert_eq!(
             output[sid_at + 2..],
@@ -894,7 +892,7 @@ mod tests {
         // The session should survive the gateway abort and reach the
         // BYE command, proving the session loop continued.
         assert!(
-            output.iter().any(|s| s.contains("73 de ubpq")),
+            output.iter().any(|s| s.contains("73 de noded")),
             "session should survive gateway abort and process BYE: {output:?}",
         );
         assert!(matches!(result, Err(Error::Disconnected)));
@@ -922,7 +920,7 @@ mod tests {
             "session should process PORTS after the refused connect: {output:?}",
         );
         assert!(
-            output.iter().any(|s| s.contains("73 de ubpq")),
+            output.iter().any(|s| s.contains("73 de noded")),
             "session should process BYE after gateway abort: {output:?}",
         );
         assert!(matches!(result, Err(Error::Disconnected)));

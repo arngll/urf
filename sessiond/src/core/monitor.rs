@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
+// Portions ported from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! AX.25 monitor frame decoder.
 //!
@@ -1438,7 +1437,7 @@ mod tests {
         use bytes::Bytes;
         use tokio::sync::broadcast;
 
-        let dir = std::env::temp_dir().join(format!("ubpq_mon_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("usrv_mon_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
 
         let (tx, _rx) = broadcast::channel::<MonitorFrame>(16);

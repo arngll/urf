@@ -8,7 +8,7 @@ document {
     info {
         title "Command definitions" lang="en"
         description "One command per node: its name with its least truncation, what it returns, its arguments and the constraints over them; and abbreviations."
-        author "The ubpq-rs authors"
+        author "Dan Cross"
     }
 
     node "command" {

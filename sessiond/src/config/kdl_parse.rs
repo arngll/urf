@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! Parses a [`KdlDocument`] into a [`station::Config`].
 //!
@@ -2215,7 +2214,7 @@ station {
 telemetry {
     otlp_endpoint "http://localhost:4317"
     service_name "n7lem-node"
-    log_filter "ubpq=debug,tower=warn"
+    log_filter "usrv=debug,tower=warn"
 }
 services {
     telnet {
@@ -2249,7 +2248,7 @@ services {
         assert_eq!(chat.welcome, "Welcome to chat!");
         assert_eq!(sc.telemetry.otlp_endpoint.as_deref(), Some("http://localhost:4317"));
         assert_eq!(sc.telemetry.service_name, "n7lem-node");
-        assert_eq!(sc.telemetry.log_filter, "ubpq=debug,tower=warn");
+        assert_eq!(sc.telemetry.log_filter, "usrv=debug,tower=warn");
         assert_eq!(sc.station.sysop_password, "s3cret");
         assert_eq!(sc.storage.sqlite_data_dir, "./data/db");
         let mail = sc.mail().expect("mail should be Some");

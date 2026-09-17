@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! Async SMTP client state machine for outbound email relay.
 //!
@@ -193,7 +191,7 @@ impl Client {
 
     fn ehlo(&self) -> Action {
         let ehlo_name =
-            if self.config.ehlo_name.is_empty() { "ubpq-rs" } else { &self.config.ehlo_name };
+            if self.config.ehlo_name.is_empty() { "noded" } else { &self.config.ehlo_name };
         Action::Send(format!("EHLO {ehlo_name}\r\n"))
     }
 
@@ -255,7 +253,7 @@ mod tests {
             account_name: "user@example.com".into(),
             account_pass: "secret".into(),
             auth_needed: true,
-            ehlo_name: "ubpq.local".into(),
+            ehlo_name: "noded.local".into(),
             ..Default::default()
         }
     }
@@ -284,7 +282,7 @@ mod tests {
         assert_eq!(c.process_line("250 STARTTLS"), vec![Action::Send("STARTTLS\r\n".into())]);
         assert_eq!(
             c.process_line("220 Ready to start TLS"),
-            vec![Action::StartTls, Action::Send("EHLO ubpq.local\r\n".into())]
+            vec![Action::StartTls, Action::Send("EHLO noded.local\r\n".into())]
         );
         assert_eq!(
             c.process_line("250 mail.example.com"),
@@ -459,7 +457,7 @@ mod tests {
         );
         let actions = c.process_line("220 OK");
         let Action::Send(s) = &actions[0] else { panic!("expected Send, got {:?}", actions[0]) };
-        assert!(s.contains("ubpq-rs"));
+        assert!(s.contains("noded"));
     }
 
     #[test]

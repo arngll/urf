@@ -179,7 +179,7 @@ telnet or SSH binding, or a spawn port on TCP, without it.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `telemetry.otlp_endpoint` | string | none | An OpenTelemetry collector to export to. |
-| `telemetry.service_name` | string | `"ubpq"` | The service name reported to the collector. |
+| `telemetry.service_name` | string | `"noded"` | The service name reported to the collector. |
 | `telemetry.log_filter` | string | `"info"` | The log filter, in `tracing` directive syntax. |
 
 ## `sessions` (usrv)

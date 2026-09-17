@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! Node command session mode.
 //!
@@ -197,7 +196,7 @@ impl NodeMode {
                         }
                     }
                     Response::Disconnect => {
-                        let _ = io.send("73 de ubpq\n").await;
+                        let _ = io.send("73 de noded\n").await;
                         return None;
                     }
                     Response::Transition(next) => return Some(next),

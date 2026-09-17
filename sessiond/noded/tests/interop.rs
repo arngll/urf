@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! Design: [session-daemon](/docs/design/session-daemon.md), Testing.
 
@@ -66,7 +65,7 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
         expect(&mut peer, "Password :", Duration::from_secs(5))?;
         say(&mut peer, "anything");
         let greeting = expect(&mut peer, ">", Duration::from_secs(5))?;
-        if !greeting.contains("[ubpq-") {
+        if !greeting.contains("[noded-") {
             return Err(format!("our SID first: {greeting:?}"));
         }
         say(&mut peer, "[LinBPQ-6.0.24-B2FWIHJM$]");
@@ -129,7 +128,7 @@ fn a_user_runs_the_node_and_bbs_commands_over_telnet() {
         let mut alice = login(telnet_port, "K1ABC")?;
         say(&mut alice, "v");
         let version = expect(&mut alice, "N7LEM > ", Duration::from_secs(5))?;
-        if !version.contains("ubpq 1.0") {
+        if !version.contains("noded 1.0") {
             return Err(format!("version: {version:?}"));
         }
         say(&mut alice, "nosuchcommand");

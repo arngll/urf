@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! The sysop's commands, `definitions/sysop.kdl` bound to
 //! SysopCommands and pushed onto the stack only after PASSWORD
@@ -12,7 +11,7 @@
 //! capture, mail housekeeping, forwarding statistics, and connect
 //! text.  Engine administration (ports, routes, links, TNC
 //! parameters) returns with the protocol engine's gRPC surface;
-//! ubpq's success-printing stubs for those commands were left
+//! the old tree's success-printing stubs for those commands were left
 //! behind deliberately.
 
 use std::sync::Arc;

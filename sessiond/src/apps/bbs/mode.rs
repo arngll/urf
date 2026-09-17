@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! BBS session mode.
 //!
@@ -340,7 +339,7 @@ mod tests {
         assert_eq!(result, Some(Next::Node));
         let output = io.take_output();
         // First output should be the welcome (contains SID).
-        assert!(output[0].contains("[ubpq-"), "expected SID in welcome, got: {}", output[0]);
+        assert!(output[0].contains("[noded-"), "expected SID in welcome, got: {}", output[0]);
         assert!(
             output[0].contains("Welcome to the BBS"),
             "expected welcome text, got: {}",
@@ -367,7 +366,7 @@ mod tests {
         let output = io.take_output();
         // On resume, no welcome — should NOT contain SID.
         for line in &output {
-            assert!(!line.contains("[ubpq-"), "resume should not re-send welcome, got: {line}");
+            assert!(!line.contains("[noded-"), "resume should not re-send welcome, got: {line}");
         }
     }
 

@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! ISP gateway runtime — spawns async tasks for POP3 polling and SMTP sending.
 //!
@@ -377,7 +375,7 @@ fn collect_queued_outbound(
                 .collect();
 
             let from_email = if my_domain.is_empty() {
-                format!("{}@ubpq.local", header.from.to_ascii_lowercase())
+                format!("{}@noded.local", header.from.to_ascii_lowercase())
             } else {
                 format!("{}@{}", header.from.to_ascii_lowercase(), my_domain)
             };
@@ -839,13 +837,13 @@ mod tests {
 
     #[test]
     fn resolve_outbound_remote_email_match() {
-        let result = resolve_outbound_email("N7LEM", "AMPR.ORG", "ubpq.local", "ampr.org");
+        let result = resolve_outbound_email("N7LEM", "AMPR.ORG", "noded.local", "ampr.org");
         assert_eq!(result, "n7lem@ampr.org");
     }
 
     #[test]
     fn resolve_outbound_local_domain_no_fwd() {
-        let result = resolve_outbound_email("N7LEM", "ubpq.local", "ubpq.local", "");
+        let result = resolve_outbound_email("N7LEM", "noded.local", "noded.local", "");
         assert_eq!(result, "");
     }
 
@@ -857,7 +855,7 @@ mod tests {
 
     #[test]
     fn resolve_outbound_no_match() {
-        let result = resolve_outbound_email("N7LEM", "NOAM", "ubpq.local", "ampr.org");
+        let result = resolve_outbound_email("N7LEM", "NOAM", "noded.local", "ampr.org");
         assert_eq!(result, "");
     }
 

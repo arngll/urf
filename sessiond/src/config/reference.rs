@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 pub const REFERENCE: &str = include_str!("../../docs/config.md");
 

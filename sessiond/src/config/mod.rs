@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
-//! KDL configuration support for the ubpq packet node.
+//! KDL configuration support for the noded packet node.
 //!
 //! [`parse_kdl_station_config`] is the primary entry point, parsing a KDL
 //! string directly into a [`station::Config`] without a JSON intermediary.
@@ -10,8 +8,6 @@
 //! [`write_kdl_station_config`] serialises a [`station::Config`] back to KDL
 //! directly from typed fields — no serde, no JSON intermediary.
 //!
-//! For parsing legacy BPQ32-style `.cfg` files, see the `ubpq-migrate-cfg`
-//! crate.
 
 mod kdl_parse;
 pub mod reference;

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! Design: [session-daemon](/docs/design/session-daemon.md),
 //! [authentication](/docs/design/authentication.md)

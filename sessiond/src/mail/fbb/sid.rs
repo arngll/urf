@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! SID (System ID) parsing and generation.
 //!
@@ -9,7 +7,7 @@
 //!
 //! Format: `[Software-Version-Flags$]`
 //!
-//! Example: `[ubpq-2.0.0-FHB$]`
+//! Example: `[noded-2.0.0-FHB$]`
 //!
 //! The flags portion (after the last `-`) contains single-character capability
 //! indicators.  The `$` ends it, and is what tells a SID from any other
@@ -66,7 +64,7 @@ impl SidFlags {
     }
 
     pub fn line(&self) -> String {
-        generate_sid("ubpq", env!("CARGO_PKG_VERSION"), self)
+        generate_sid("noded", env!("CARGO_PKG_VERSION"), self)
     }
 
     fn offers_b1(&self) -> bool {
@@ -86,7 +84,7 @@ impl SidFlags {
     }
 }
 
-/// Parse a SID string like `[ubpq-5.0.0-FHB$]` or `[FBB-7.0.10-FHB$]`.
+/// Parse a SID string like `[noded-5.0.0-FHB$]` or `[FBB-7.0.10-FHB$]`.
 ///
 /// Returns `None` for anything that is not a SID: the brackets or the
 /// `$` that ends the flags missing.  `Some` is proof that the line a
@@ -115,7 +113,7 @@ pub fn parse_sid(s: &str) -> Option<SidFlags> {
 
 /// Generate a SID string from software name, version, and capability flags.
 ///
-/// Returns a bracketed string like `[ubpq-2.0.0-FHB$]`.
+/// Returns a bracketed string like `[noded-2.0.0-FHB$]`.
 pub fn generate_sid(software: &str, version: &str, flags: &SidFlags) -> String {
     let mut flag_str = String::new();
     if flags.blocked {
@@ -145,7 +143,7 @@ mod tests {
 
     #[test]
     fn parse_bpq_sid() {
-        let flags = parse_sid("[ubpq-5.0.0-FHB$]").unwrap();
+        let flags = parse_sid("[noded-5.0.0-FHB$]").unwrap();
         assert!(flags.blocked);
         assert!(flags.hierarchical);
         assert!(flags.compressed);
@@ -208,16 +206,16 @@ mod tests {
 
     #[test]
     fn missing_brackets_returns_none() {
-        assert!(parse_sid("ubpq-5.0.0-FHB$").is_none());
-        assert!(parse_sid("[ubpq-5.0.0-FHB$").is_none());
-        assert!(parse_sid("ubpq-5.0.0-FHB$]").is_none());
+        assert!(parse_sid("noded-5.0.0-FHB$").is_none());
+        assert!(parse_sid("[noded-5.0.0-FHB$").is_none());
+        assert!(parse_sid("noded-5.0.0-FHB$]").is_none());
         assert!(parse_sid("").is_none());
     }
 
     #[test]
     fn a_bracketed_line_without_the_dollar_is_not_a_sid() {
         assert!(parse_sid("[]").is_none());
-        assert!(parse_sid("[ubpq-0.1.0-FHB2D]").is_none());
+        assert!(parse_sid("[noded-0.1.0-FHB2D]").is_none());
         assert_eq!(parse_sid("[$]").unwrap(), SidFlags::default());
     }
 
@@ -225,14 +223,17 @@ mod tests {
     fn a_partner_is_offered_1_and_2_as_its_block_allows() {
         let version = env!("CARGO_PKG_VERSION");
         let mut partner = ForwardRemoteConfig::default();
-        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubpq-{version}-FHB$]"));
+        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[noded-{version}-FHB$]"));
         partner.allow_b1 = true;
-        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubpq-{version}-FHB1$]"));
+        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[noded-{version}-FHB1$]"));
         partner.allow_b1 = false;
         partner.allow_b2 = true;
-        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubpq-{version}-FHB2$]"));
+        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[noded-{version}-FHB2$]"));
         partner.allow_b1 = true;
-        assert_eq!(SidFlags::offered_to(Some(&partner)).line(), format!("[ubpq-{version}-FHB12$]"));
+        assert_eq!(
+            SidFlags::offered_to(Some(&partner)).line(),
+            format!("[noded-{version}-FHB12$]")
+        );
     }
 
     #[test]
@@ -245,16 +246,16 @@ mod tests {
     #[test]
     fn a_caller_no_block_names_is_offered_blocked_compressed_forwarding() {
         let version = env!("CARGO_PKG_VERSION");
-        assert_eq!(SidFlags::offered_to(None).line(), format!("[ubpq-{version}-FHB$]"));
+        assert_eq!(SidFlags::offered_to(None).line(), format!("[noded-{version}-FHB$]"));
     }
 
     fn ours() -> SidFlags {
-        parse_sid("[ubpq-0.1.0-FHB1$]").unwrap()
+        parse_sid("[noded-0.1.0-FHB1$]").unwrap()
     }
 
     #[test]
     fn two_b2_sids_agree_on_b2() {
-        let ours = parse_sid("[ubpq-0.1.0-FHB12D$]").unwrap();
+        let ours = parse_sid("[noded-0.1.0-FHB12D$]").unwrap();
         assert_eq!(ours.bodies(&parse_sid("[WL2K-4.0-B2FH$]").unwrap()), Some(Bodies::B2));
     }
 
@@ -294,8 +295,8 @@ mod tests {
             b2: false,
             didadit: false,
         };
-        let sid = generate_sid("ubpq", "2.0.0", &flags);
-        assert_eq!(sid, "[ubpq-2.0.0-FHB$]");
+        let sid = generate_sid("noded", "2.0.0", &flags);
+        assert_eq!(sid, "[noded-2.0.0-FHB$]");
 
         let parsed = parse_sid(&sid).unwrap();
         assert_eq!(parsed, flags);
@@ -335,7 +336,7 @@ mod tests {
 
     #[test]
     fn parse_didadit_sid() {
-        let flags = parse_sid("[ubpq-1.0-FHBD$]").unwrap();
+        let flags = parse_sid("[noded-1.0-FHBD$]").unwrap();
         assert!(flags.blocked);
         assert!(flags.hierarchical);
         assert!(flags.compressed);

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! Where CONNECT goes, from the text after it: a callsign is a
 //! NET/ROM circuit the engine routes; a port and a callsign, with

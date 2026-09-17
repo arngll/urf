@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! FTP server providing read-only access to the BBS message store.
 //!
@@ -521,7 +520,7 @@ pub fn start_ftp_server(
     )
     .user_detail_provider(Arc::new(BbsUserProvider))
     .passive_ports(passive_ports.0..=passive_ports.1)
-    .greeting("220 ubpq BBS FTP server ready")
+    .greeting("220 noded BBS FTP server ready")
     .build()
     .map_err(|e| io::Error::other(e.to_string()))?;
 

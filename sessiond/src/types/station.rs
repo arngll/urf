@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! A station: its addressing, and its configuration.
 //!
@@ -526,8 +524,8 @@ mod tests {
 
 /// Hierarchical station configuration.
 ///
-/// The canonical configuration type for the ubpq node.  Parsed from KDL
-/// by the `ubpq-config` crate; the migration tool in `ubpq-migrate-cfg`
+/// The canonical configuration type for the noded node, parsed from KDL
+/// by `crate::config`.
 /// converts legacy BPQ32 `.cfg` files into this structure.
 #[derive(Debug, Clone, Serialize, Deserialize, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]

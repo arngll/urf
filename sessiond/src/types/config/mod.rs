@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
+// Portions ported from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
-//! Configuration data types for the ubpq node.
+//! Configuration data types for the noded node.
 //!
 //! The sub-configs a station's configuration is composed of, each
 //! with a generated builder (via `derive_builder`) whose annotations
@@ -565,9 +564,9 @@ pub struct TelemetryConfig {
     /// OpenTelemetry service name.
     ///
     /// Override: `OTEL_SERVICE_NAME`.
-    #[builder(default = "\"ubpq\".into()")]
+    #[builder(default = "\"noded\".into()")]
     pub service_name: String,
-    /// Tracing filter directive (e.g. `"info"`, `"ubpq=debug,tower=warn"`).
+    /// Tracing filter directive (e.g. `"info"`, `"usrv=debug,tower=warn"`).
     ///
     /// Override: `RUST_LOG`.
     #[builder(default = "\"info\".into()")]

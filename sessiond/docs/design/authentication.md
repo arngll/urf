@@ -1,6 +1,6 @@
 # Authentication Architecture
 
-This document describes the authentication architecture for ubpq-rs,
+This document describes the authentication architecture for usrv,
 replacing the ad-hoc plaintext password system inherited from LinBPQ.
 
 ## Problem

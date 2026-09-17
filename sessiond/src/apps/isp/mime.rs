@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! MIME multipart encoding and decoding.
 
@@ -18,7 +16,7 @@ pub fn generate_boundary() -> String {
     use std::time::SystemTime;
     let ts =
         SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
-    format!("----=_ubpq_{ts:016x}")
+    format!("----=_noded_{ts:016x}")
 }
 
 /// Encode a multipart MIME message with body text and optional attachments.

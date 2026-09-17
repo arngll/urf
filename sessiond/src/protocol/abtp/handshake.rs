@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 use crate::types::abtp::Key;
 use crate::types::crypto::srp::ClientSession;

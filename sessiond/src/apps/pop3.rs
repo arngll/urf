@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! POP3 server state machine — pure logic, no I/O.
 //!
@@ -87,7 +85,7 @@ impl Session {
 
     /// Called when a client connects. Returns the greeting.
     pub fn on_connect(&mut self) -> Vec<Response> {
-        vec![Response::Reply(format!("+OK {} ubpq POP3 server ready", self.node_id,))]
+        vec![Response::Reply(format!("+OK {} noded POP3 server ready", self.node_id,))]
     }
 
     /// Process one line of input from the client.

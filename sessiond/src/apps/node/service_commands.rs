@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! The service commands, one definitions list and one command set
 //! per subsystem so each is on the stack only when its subsystem

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! Eval: what an operation gives back.  A call is worth a value, which
 //! Print renders, and may ask for something the session does with

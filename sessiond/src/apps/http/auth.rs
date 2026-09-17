@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! Design: [authentication](/docs/design/authentication.md)
 
@@ -70,12 +68,12 @@ where
     ) -> Result<Self, Self::Rejection> {
         let node_id = state.node_id().to_string();
         let Some((user, password)) = extract_basic_auth(&parts.headers) else {
-            return Err(unauthorized_response("ubpq config", &node_id));
+            return Err(unauthorized_response("noded config", &node_id));
         };
         let call = if user.is_empty() { node_id.clone() } else { user };
         match state.auth().verify_password(&call, &password).await {
             Verified::Authenticated { sysop: true } => Ok(SysopAuth { node_id }),
-            _ => Err(unauthorized_response("ubpq config", &node_id)),
+            _ => Err(unauthorized_response("noded config", &node_id)),
         }
     }
 }

@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! MQTT monitor bridge.
 //!
@@ -118,7 +116,7 @@ async fn run_bridge(
     node_id: &str,
     uptime: &mut u64,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let client_id = format!("ubpq-{node_id}");
+    let client_id = format!("noded-{node_id}");
     let mut mqtt =
         MqttClient::connect(&config.host, config.port, &client_id, &config.user, &config.password)
             .await?;

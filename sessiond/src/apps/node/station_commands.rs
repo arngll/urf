@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! The station's tables, `definitions/station.kdl` bound to
 //! StationCommands: PORTS renders the protocol engine's port set,

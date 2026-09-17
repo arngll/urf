@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! What every noded process test needs: a child that dies with the
 //! test, a config on disk, free ports, and a patient connect.

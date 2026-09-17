@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! Config file editor — web-based text editor for the node configuration file.
 //!
@@ -171,24 +169,24 @@ mod tests {
     #[test]
     fn editor_page_contains_textarea() {
         let html =
-            page_editor("N7LEM", "/etc/ubpq.kdl", "NODECALL=N7LEM", None, false).into_string();
+            page_editor("N7LEM", "/etc/noded.kdl", "NODECALL=N7LEM", None, false).into_string();
         assert!(html.contains("<textarea"));
         assert!(html.contains("NODECALL=N7LEM"));
-        assert!(html.contains("/etc/ubpq.kdl"));
+        assert!(html.contains("/etc/noded.kdl"));
         assert!(html.contains("Save Configuration"));
     }
 
     #[test]
     fn editor_page_with_success_message() {
-        let html =
-            page_editor("N7LEM", "/etc/ubpq.kdl", "content", Some("Saved OK"), false).into_string();
+        let html = page_editor("N7LEM", "/etc/noded.kdl", "content", Some("Saved OK"), false)
+            .into_string();
         assert!(html.contains("Saved OK"));
         assert!(html.contains("class=\"msg\""));
     }
 
     #[test]
     fn editor_page_with_error_message() {
-        let html = page_editor("N7LEM", "/etc/ubpq.kdl", "content", Some("File not found"), true)
+        let html = page_editor("N7LEM", "/etc/noded.kdl", "content", Some("File not found"), true)
             .into_string();
         assert!(html.contains("File not found"));
         assert!(html.contains("class=\"err\""));

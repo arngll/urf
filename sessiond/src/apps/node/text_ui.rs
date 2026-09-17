@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! Node text UI: sans-IO command dispatch layer.
 //!
@@ -496,7 +495,7 @@ mod tests {
         let mut ui = make_ui();
         let mut state = test_state();
         let responses = ui.process_line("VERSION", &mut state).await;
-        assert_eq!(responses, vec![Response::Output("ubpq 1.0\n".into()), Response::Prompt,]);
+        assert_eq!(responses, vec![Response::Output("noded 1.0\n".into()), Response::Prompt,]);
     }
 
     #[tokio::test]

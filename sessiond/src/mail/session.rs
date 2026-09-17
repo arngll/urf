@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
+// Portions ported from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! Forward session state machine — typestate phases, no I/O.
 //!
@@ -961,7 +960,7 @@ mod tests {
     fn a_forward_session_offers_what_the_partners_block_allows_and_didadit() {
         let partner = ForwardRemoteConfig { allow_b1: true, ..Default::default() };
         let actions = AwaitingSid::new_outgoing(&partner, vec![]).on_connected();
-        let sid = format!("[ubpq-{}-FHB1D$]\r", env!("CARGO_PKG_VERSION"));
+        let sid = format!("[noded-{}-FHB1D$]\r", env!("CARGO_PKG_VERSION"));
         assert_eq!(actions, vec![FwdAction::Send(sid.into_bytes())]);
     }
 
@@ -985,7 +984,7 @@ mod tests {
         match &actions[0] {
             FwdAction::Send(data) => {
                 let s = String::from_utf8_lossy(data);
-                assert!(s.starts_with("[ubpq"));
+                assert!(s.starts_with("[noded"));
                 assert!(s.contains("FHB"));
             }
             _ => panic!("expected Send"),
@@ -1875,7 +1874,7 @@ mod tests {
 
     // --- DIDADIT ---
 
-    const DIDADIT_SID: &str = "[ubpq-0.1.0-FHBD$]";
+    const DIDADIT_SID: &str = "[noded-0.1.0-FHBD$]";
 
     fn collect_sends(actions: &[FwdAction]) -> Vec<u8> {
         let mut out = Vec::new();

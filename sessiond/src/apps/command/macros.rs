@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! Macros: a named procedure whose signature is on its `def` line, a
 //! command definition, and whose body is command lines read when the

@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! Log viewer — web-based log file browser.
 //!
@@ -321,7 +319,7 @@ mod tests {
 
     #[test]
     fn discover_log_files_from_tmpdir() {
-        let dir = std::env::temp_dir().join("ubpq_test_logs");
+        let dir = std::env::temp_dir().join("usrv_test_logs");
         let _ = fs::create_dir_all(&dir);
         fs::write(dir.join("test.log"), "hello").unwrap();
         fs::write(dir.join("test.txt"), "world").unwrap();

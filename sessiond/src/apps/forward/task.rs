@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! Forward engine task — owns the ForwardEngine and runs its timer loop.
 //!
@@ -460,7 +459,7 @@ mod tests {
         let k1abc = station::Id::parse("K1ABC").unwrap();
         assert_eq!(
             forward.offer(&w1aw).await.unwrap().map(|offer| offer.sid),
-            sid::parse_sid("[ubpq-0.1.0-FHB2$]")
+            sid::parse_sid("[noded-0.1.0-FHB2$]")
         );
         assert_eq!(forward.offer(&k1abc).await.unwrap(), None);
 

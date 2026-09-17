@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright 2026 The ubpq-rs authors
 
 //! The BBS's commands as a typed set: what each definition in
 //! `definitions/bbs.kdl` is bound to, and what running it does to

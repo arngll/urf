@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! APRS-IS TCP client — connects to an APRS-IS tier 2 server and
 //! bridges TNC2-format lines between the server and the local APRS

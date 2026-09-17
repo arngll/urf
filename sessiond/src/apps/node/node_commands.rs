@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! The session's own commands, `definitions/node.kdl` bound to
 //! NodeCommands: leaving (BYE, QUIT), the session's settings (LISTEN,
@@ -175,7 +174,7 @@ impl NodeCommands {
                     control: Control::Transition(Next::Call(endpoint)),
                 })
             }
-            Self::Version => text("ubpq 1.0\n".to_owned()),
+            Self::Version => text("noded 1.0\n".to_owned()),
             Self::Cal => text(format!("{}\n", commands::cmd_cal())),
             Self::Users => shown(commands::query_users(&handles.sessions)),
             Self::Info => shown(commands::cmd_info(
@@ -372,7 +371,7 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             say(&mut stack, &mut state, "version").await,
-            vec![Response::Output("ubpq 1.0\n".into()), Response::Prompt]
+            vec![Response::Output("noded 1.0\n".into()), Response::Prompt]
         );
         let [Response::Output(cal), Response::Prompt] =
             &say(&mut stack, &mut state, "cal").await[..]

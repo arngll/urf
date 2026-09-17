@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! Shared test helpers for the apps modules.
 #![allow(dead_code)] // Not all helpers are used by every test module.

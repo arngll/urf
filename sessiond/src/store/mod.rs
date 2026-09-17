@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
-//! Store traits and SQLite-backed implementations for ubpq.
+//! Store traits and SQLite-backed implementations for noded.
 //!
 //! Each sub-module defines a `Store` trait for a particular storage concern
 //! and provides a concrete SQLite `Handle` implementation.  Auxiliary stores

@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! Forward session async task — drives typestate phases via decomposed handles.
 //!
@@ -256,8 +254,8 @@ async fn run_script_phase(
 /// Whether a port is busy with active connections.
 ///
 /// Port/link state lives in the protocol engine; until the engine's
-/// gRPC surface exposes it, no port is ever reported busy.  ubpq's
-/// any-link-anywhere approximation was deliberately not brought over.
+/// gRPC surface exposes it, no port is ever reported busy.  The old
+/// tree's any-link-anywhere approximation was deliberately left behind.
 async fn check_port_interlock(_port_num: u16) -> bool {
     false
 }

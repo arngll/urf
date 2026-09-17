@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
-//! Application layer for ubpq.
+//! Application layer for noded.
 //!
 //! - Shared auth/session layer used by all interactive servers
 //! - HTTP web UI: Status pages via axum

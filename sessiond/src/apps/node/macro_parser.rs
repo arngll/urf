@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! The session's macros as a parser on the stack: their definitions
 //! are read like any list's, and a call to one is worth its body

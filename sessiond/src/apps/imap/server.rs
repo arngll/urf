@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! IMAP4rev1 TCP server — async wiring for the `imap-next` state machine.
 //!

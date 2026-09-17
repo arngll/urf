@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
-//! Shared test utilities for the ubpq workspace.
+//! Shared test utilities for the usrv workspace.
 //!
 //! Provides common configuration builders and callsign helpers used
 //! across crate test suites.  This crate should only ever appear as a

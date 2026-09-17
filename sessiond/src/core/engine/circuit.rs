@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! One circuit, as an [`Adapter`] over its own gRPC stream.
 //!

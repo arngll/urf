@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! BBS — Model-View-Controller architecture.
 //!
@@ -930,7 +928,7 @@ mod tests {
     async fn welcome_includes_sid() {
         let ui = make_text_ui();
         let welcome = ui.welcome();
-        assert!(welcome.contains("[ubpq-"), "welcome should start with SID, got: {welcome}");
+        assert!(welcome.contains("[noded-"), "welcome should start with SID, got: {welcome}");
         assert!(welcome.starts_with(&Offer::to(None).sid.line()), "got: {welcome}");
     }
 
@@ -979,7 +977,7 @@ mod tests {
             controller::tests_support::forward_for(&messages, &profiles, &wp),
             make_bbs_config(),
         );
-        let offer = crate::mail::fbb::sid::parse_sid("[ubpq-0.1.0-FHB12$]").unwrap();
+        let offer = crate::mail::fbb::sid::parse_sid("[noded-0.1.0-FHB12$]").unwrap();
         let welcome = TextUi::new(
             bbs,
             Caller::ForwardingPartner(Offer {
@@ -988,7 +986,7 @@ mod tests {
             }),
         )
         .welcome();
-        let sid = format!("[ubpq-{}-FHB12$]\n", env!("CARGO_PKG_VERSION"));
+        let sid = format!("[noded-{}-FHB12$]\n", env!("CARGO_PKG_VERSION"));
         assert!(welcome.starts_with(&sid), "got: {welcome}");
     }
 

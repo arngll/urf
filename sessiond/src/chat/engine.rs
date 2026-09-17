@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! Chat engine — owns all chat state and implements the chat protocol.
 //!
@@ -26,7 +24,7 @@ use crate::chat::types::*;
 use crate::types::station;
 
 /// Version string sent in keepalives and link handshakes.
-const VERSION: &str = "ubpq";
+const VERSION: &str = "noded";
 
 /// Base retry delay for link reconnection.
 const RETRY_BASE: std::time::Duration = std::time::Duration::from_secs(5);

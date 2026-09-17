@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! Command definitions: one KDL `command` node per command, which
 //! declares its name with its least truncation, what it returns, its

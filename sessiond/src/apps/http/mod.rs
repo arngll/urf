@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! HTTP web server for node management and status.
 //!
 //! Provides a web interface via axum for monitoring and managing
-//! the ubpq node. Generates HTML status pages from live node state.
+//! the noded node. Generates HTML status pages from live node state.
 //! Communicates with the node thread via decomposed handles.
 
 pub mod aprs_pages;

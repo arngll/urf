@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! Design: [authentication](/docs/design/authentication.md).
 
@@ -69,7 +68,7 @@ fn the_sysop_and_a_user_authenticate_against_the_identity_database() {
         say(&mut user, "b");
 
         let mut pop3 = connect(pop3_port, Duration::from_secs(10));
-        expect(&mut pop3, "+OK N7LEM ubpq POP3 server ready", Duration::from_secs(5))?;
+        expect(&mut pop3, "+OK N7LEM noded POP3 server ready", Duration::from_secs(5))?;
         say(&mut pop3, "USER K1ABC");
         expect(&mut pop3, "+OK User K1ABC accepted", Duration::from_secs(5))?;
         say(&mut pop3, "PASS hunter2");

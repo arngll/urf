@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! APRS-IS client — async TCP connection to an APRS-IS tier 2 server.
 //!
@@ -31,7 +29,7 @@ pub enum IsCommand {
 
 /// Build the APRS-IS login string.
 ///
-/// Format: `user CALL pass PASSCODE vers ubpq 0.1 filter FILTER`
+/// Format: `user CALL pass PASSCODE vers noded 0.1 filter FILTER`
 /// `None` passcode sends "-1" for receive-only mode.
 pub fn build_login_string(
     call: &str,
@@ -43,7 +41,7 @@ pub fn build_login_string(
         Some(pc) => pc.to_string(),
         None => "-1".to_string(),
     };
-    let mut login = format!("user {call} pass {pass_str} vers ubpq {version}");
+    let mut login = format!("user {call} pass {pass_str} vers noded {version}");
     if !filter.is_empty() {
         login.push_str(&format!(" filter {filter}"));
     }
@@ -61,7 +59,7 @@ mod tests {
         let login = build_login_string("W1AW", Some(pc), "r/42/-72/100", "0.1");
         assert!(login.contains("user W1AW"));
         assert!(login.contains(&format!("pass {}", pc)));
-        assert!(login.contains("vers ubpq"));
+        assert!(login.contains("vers noded"));
         assert!(login.contains("filter r/42/-72/100"));
     }
 

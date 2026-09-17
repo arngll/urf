@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! Axum route handlers for the web config interface.
 //!
 //! All routes require sysop authentication via HTTP Basic auth,
 //! checked against the node's sysop password.  Configuration is
 //! edited through the raw KDL editor — the pseudo-editable forms
-//! ubpq rendered (which discarded input and printed "saved") were
+//! the old tree rendered (which discarded input and printed "saved") were
 //! deliberately left behind.  Chat status/disconnect is the one
 //! live admin page.
 

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! A parser in the command stack built from command definitions and
 //! the command set they bind: the definitions are what the stack

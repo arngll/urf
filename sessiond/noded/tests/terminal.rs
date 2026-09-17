@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! Design: [session-daemon](/docs/design/session-daemon.md), phase 4.
 
@@ -101,7 +100,7 @@ fn telnet_and_ssh_reach_noded_through_usrv() {
     against(vec![usrv, noded], || {
         let mut user = login(station.telnet, "K1ABC")?;
         say(&mut user, "v");
-        expect(&mut user, "ubpq", Duration::from_secs(5))?;
+        expect(&mut user, "noded", Duration::from_secs(5))?;
         say(&mut user, "b");
 
         let mut sysop = connect(station.telnet, Duration::from_secs(10));

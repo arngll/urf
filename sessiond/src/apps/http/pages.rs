@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! HTML page generators for the web UI.
 //!
@@ -631,7 +629,7 @@ mod tests {
         assert!(body.contains("(no frames captured)"));
     }
 
-    // ── Comprehensive content tests (ubpq-6itd) ────────────────────
+    // ── Comprehensive content tests ────────────────────
 
     #[test]
     fn index_page_says_what_the_engine_is_doing() {

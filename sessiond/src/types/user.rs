@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
+// Portions ported from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! User profile types.
 //!
 //! Defines the [`Profile`] and [`Flags`] types used to represent
 //! a BBS user account.  These are pure data types: password hashing
-//! and verification live in `ubpq_apps::auth`.
+//! and verification live in `crate::apps::auth`.
 
 use bitflags::bitflags;
 use jiff::Timestamp;

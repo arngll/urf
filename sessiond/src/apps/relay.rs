@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
 
 //! Relay port server for Winlink/PAT gateway service.
 //!
@@ -427,7 +426,7 @@ mod tests {
 
         assert_eq!(answer("wrong").await, "Password :\r\nInvalid password\r\n");
         assert_eq!(answer("nope$2$W1AW").await, "Password :\r\nInvalid password\r\n");
-        assert_eq!(answer("hunter2").await, "Password :\r\n[ubpq-0.1.0-FHB$]\r\n>\r\n");
+        assert_eq!(answer("hunter2").await, "Password :\r\n[noded-0.1.0-FHB$]\r\n>\r\n");
 
         cancel.cancel();
         let _ = server.await;
@@ -519,9 +518,8 @@ mod tests {
             while let Some(command) = rx.recv().await {
                 match command {
                     ForwardCommand::Offer { reply, .. } => {
-                        let _ = reply.send(sid::parse_sid("[ubpq-0.1.0-FHB1$]").map(|sid| Offer {
-                            sid,
-                            open_for: std::time::Duration::from_secs(120),
+                        let _ = reply.send(sid::parse_sid("[noded-0.1.0-FHB1$]").map(|sid| {
+                            Offer { sid, open_for: std::time::Duration::from_secs(120) }
                         }));
                     }
                     ForwardCommand::Dispositions { reply, .. } => {
@@ -650,7 +648,7 @@ mod tests {
         .unwrap();
 
         let sid = caller.await.unwrap();
-        assert_eq!(sid, format!("[ubpq-{}-FHB2$]", env!("CARGO_PKG_VERSION")));
+        assert_eq!(sid, format!("[noded-{}-FHB2$]", env!("CARGO_PKG_VERSION")));
     }
 
     #[test]
@@ -714,7 +712,7 @@ mod tests {
             let stream = TcpStream::connect(local_addr).await.unwrap();
             let mut framed = Framed::new(stream, LinesCodec::new());
             let sid = read_line(&mut framed).await.unwrap();
-            assert!(sid.starts_with("[ubpq-"), "{sid}");
+            assert!(sid.starts_with("[noded-"), "{sid}");
             assert_eq!(read_line(&mut framed).await.unwrap(), ">");
             send_line(&mut framed, "[FBB-7.00-FHB$]").await.unwrap();
             send_line(&mut framed, "FF").await.unwrap();

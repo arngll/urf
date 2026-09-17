@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! NNTP session state machine — pure logic, no I/O.
 //!
@@ -109,7 +107,9 @@ impl Session {
 
     /// Called when a client connects. Returns the greeting.
     pub fn on_connect(&mut self) -> Vec<Response> {
-        vec![Response::Reply(format!("200 {} ubpq NNTP Service Ready (posting ok)", self.node_id,))]
+        vec![Response::Reply(
+            format!("200 {} noded NNTP Service Ready (posting ok)", self.node_id,),
+        )]
     }
 
     /// Process one line of input from the client.

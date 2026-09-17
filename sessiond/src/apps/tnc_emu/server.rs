@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! TNC emulator server — PTY read loop and node integration.
 //!
@@ -46,7 +44,7 @@ impl Default for Config {
         Self {
             enabled: false,
             mode: Mode::Tnc2,
-            pty_path: "/tmp/ubpq-tnc".into(),
+            pty_path: "/tmp/noded-tnc".into(),
             streams: 4,
             callsign: String::new(),
         }
@@ -331,7 +329,7 @@ mod tests {
         let c = Config::default();
         assert!(!c.enabled);
         assert_eq!(c.mode, Mode::Tnc2);
-        assert_eq!(c.pty_path, "/tmp/ubpq-tnc");
+        assert_eq!(c.pty_path, "/tmp/noded-tnc");
         assert_eq!(c.streams, 4);
         assert!(c.callsign.is_empty());
     }

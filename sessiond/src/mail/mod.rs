@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The ubpq-rs authors
-// Portions derived from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
-//! Mail system for ubpq.
+//! Mail system for noded.
 //!
 //! Provides the BBS engine (session tracking, command dispatch) and mail
 //! commands. The message store itself lives in `usrv-store`.
-//! The BBS interactive UI lives in `ubpq-apps`.
+//! The BBS interactive UI lives in `crate::apps::bbs`.
 
 pub mod abtp;
 pub mod bbs_config;
