@@ -298,6 +298,19 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "usrv-7mo.9"]
+    async fn the_bbs_has_one_name() {
+        let mut stack = CommandStack::new(vec![Box::new(
+            DefinitionsParser::<MailCommands>::new(Definitions::parse(MAIL).unwrap(), ()).unwrap(),
+        )]);
+        let mut state = test_state();
+        assert_eq!(
+            stack.dispatch("mail", &mut state).await,
+            vec![Response::Output("*** Unknown command: mail\n".into()), Response::Prompt]
+        );
+    }
+
+    #[tokio::test]
     async fn the_mode_commands_leave_for_their_mode() {
         let mut stack = CommandStack::new(vec![
             Box::new(
