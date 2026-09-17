@@ -474,6 +474,52 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "usrv-7mo.7"]
+    async fn an_ax25_call_is_placed_from_the_callsign_of_whoever_places_it() {
+        use crate::core::sessions::{Origin, SessionRecord};
+        use crate::core::transport::Protocol;
+        let id = |s: &str| station::Id::parse(s).unwrap();
+        let mut config = crate::test_util::test_config();
+        config.station.ax25_callsign = Some(id("N7LEM-5"));
+        let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
+        std::mem::forget(cancel);
+        let handles = NodeHandles {
+            my_id: ts.my_id.clone(),
+            my_alias: ts.my_alias.clone(),
+            config: ts.config,
+            monitor_log: ts.monitor_log.clone(),
+            started_at: ts.started_at,
+            sessions: ts.sessions.view(),
+            mheard: crate::apps::test_helpers::make_mheard(),
+        };
+        let parser =
+            DefinitionsParser::<NodeCommands>::new(Definitions::parse(DEFINITIONS).unwrap(), handles)
+                .unwrap();
+        let mut stack = CommandStack::new(vec![Box::new(parser)]);
+
+        for (origin, user, src) in [
+            (Origin::Engine(Protocol::Telnet), "KZ2X", "KZ2X"),
+            (Origin::Engine(Protocol::Ssh), "KZ2X-3", "KZ2X-3"),
+            (Origin::Terminal, "KZ2X", "KZ2X"),
+            (Origin::Engine(Protocol::Ax25), "KZ2X", "KZ2X-15"),
+            (Origin::Engine(Protocol::Netrom), "KZ2X-1", "KZ2X-14"),
+            (Origin::Engine(Protocol::Inp3), "KZ2X-15", "KZ2X"),
+            (Origin::Engine(Protocol::Rose), "KZ2X-7", "KZ2X-8"),
+            (Origin::Engine(Protocol::Telnet), "N7LEM", "N7LEM-5"),
+        ] {
+            let record = SessionRecord::new(id(user), id("N7LEM"), origin);
+            let key = ts.sessions.inner().write().unwrap().insert(record);
+            let mut state = State::from_key(id(user), false, id("N7LEM"), key);
+            let [_, Response::Transition(Next::Call(Endpoint::Ax25 { src: placed, .. }))] =
+                &say(&mut stack, &mut state, "c 1 VK2DOT").await[..]
+            else {
+                panic!("an AX.25 link")
+            };
+            assert_eq!(placed.to_string(), src, "{user} over {origin:?}");
+        }
+    }
+
+    #[tokio::test]
     async fn an_ax25_link_names_the_configured_source_or_the_node() {
         let mut config = crate::test_util::test_config();
         config.station.ax25_callsign = Some(station::Id::parse("N7LEM-5").unwrap());
