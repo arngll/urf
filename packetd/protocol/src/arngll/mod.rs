@@ -6,6 +6,7 @@
 //! Design: [architecture](../../../docs/design/ax25-netrom-architecture.md)
 
 pub mod beacon;
+pub mod counter;
 pub mod frame;
 pub mod relay;
 pub mod security;

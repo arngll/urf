@@ -33,7 +33,7 @@ implementation (`arngll-rust`, `SecInfo`) reads `FCNT`.
 
 AES-OCB (RFC 7253) takes a key, a nonce, associated data *a* and
 plaintext *m*, and gives ciphertext and a tag; the MIC is the tag cut
-to `MICLN`.  The nonce is `FULL_SRCADDR` (the source address padded
+to `MICLN` (see below for how ukza reads that).  The nonce is `FULL_SRCADDR` (the source address padded
 with zeros to 8 octets), `SCF`, `FCNT`: 13 octets.  Authenticating
 only (`E` clear), *a* is `FCF || NETID || DSTADDR || SRCADDR || SCF ||
 PAYLOAD` and *m* is empty; encrypting, *a* stops before `PAYLOAD` and
@@ -60,11 +60,11 @@ Encryption is against the rules in most amateur service (47 CFR
 ## Design
 
 **Codec (ukza-3fe.1).**  `arngll::frame::Security` is what `SECINFO`
-says: `encrypted`, the MIC length, the key (`Key::Pair` or
-`Key::Index(u8)`) and the counter.  `FrameInfo` holds
+says: `encrypted`, the MIC, the key identifier (`KeyId::Pair` or
+`KeyId::Index(u8)`) and the counter.  `FrameInfo` holds
 `Option<Security>`, and parsing takes the MIC off the end of what
-follows the header, so the payload a caller sees is the payload alone;
-the MIC comes with it.  Reserved `KIM` values are a parse error.
+follows the header into `Security`, so the payload a caller sees is
+the payload alone.  Reserved `KIM` values are a parse error.
 Encoding writes `SECINFO` and appends the MIC.
 
 **Sealing (ukza-3fe.2).**  `arngll::security` seals a frame about to be
