@@ -25,7 +25,7 @@ use crate::apps::session::{Io, State};
 use crate::core::services::forward::ForwardHandle;
 use crate::mail::BbsConfig;
 
-use super::{Bbs, TextUi, is_sid_line};
+use super::{Bbs, Caller, TextUi, is_sid_line};
 use crate::apps::node::Response;
 
 // ── Factory ─────────────────────────────────────────────────────────
@@ -47,6 +47,7 @@ pub(crate) fn factory<I: Io>(
     let wp = stores.wp.clone();
     Box::new(move |state| -> AppModeFuture<I> {
         let call = state.id.to_string();
+        let id = state.id.clone();
         let authenticated_sysop = state.sysop;
         let auth = auth.clone();
         let messages = messages.clone();
@@ -56,6 +57,14 @@ pub(crate) fn factory<I: Io>(
         let config = config.clone();
         Box::pin(async move {
             let sysop = authenticated_sysop || auth.is_sysop(&call).await;
+            let caller = match forward.is_partner(&id).await {
+                Ok(true) => Caller::ForwardingPartner,
+                Ok(false) => Caller::User,
+                Err(e) => {
+                    log::warn!("BBS {call}: asking the forward task whether it is a partner: {e}");
+                    Caller::User
+                }
+            };
             let bbs = Bbs::new(
                 &call,
                 sysop,
@@ -66,7 +75,7 @@ pub(crate) fn factory<I: Io>(
                 forward,
                 config,
             );
-            let mode = BbsMode::new(TextUi::new(bbs));
+            let mode = BbsMode::new(TextUi::new(bbs, caller));
             Some(Box::new(mode) as Box<dyn Mode<I>>)
         })
     })
@@ -258,7 +267,7 @@ mod tests {
         );
         let bbs =
             Bbs::new("N7LEM", false, identity, messages, profiles, wp, forward, make_bbs_config());
-        TextUi::new(bbs)
+        TextUi::new(bbs, Caller::User)
     }
 
     fn make_bbs_mode() -> BbsMode {
@@ -290,7 +299,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-7mo.2"]
     async fn the_prompt_ends_its_line_for_a_forwarding_partner_and_no_one_else() {
         let (ts, _cancel) = crate::apps::test_helpers::spawn_station();
         let stores = ts.store_handles();
@@ -331,7 +339,7 @@ mod tests {
             output[0]
         );
         // Second output should be the prompt.
-        assert_eq!(output[1], "N7LEM BBS>\n");
+        assert_eq!(output[1], "N7LEM BBS> ");
     }
 
     #[tokio::test]
@@ -412,7 +420,7 @@ mod tests {
         let output = io.take_output();
         // After welcome + initial prompt, empty line produces another prompt.
         // welcome, prompt, prompt (from empty line), then exit.
-        let prompt_count = output.iter().filter(|s| *s == "N7LEM BBS>\n").count();
+        let prompt_count = output.iter().filter(|s| *s == "N7LEM BBS> ").count();
         assert!(prompt_count >= 2, "expected at least 2 prompts, got {prompt_count}");
     }
 

@@ -724,7 +724,7 @@ mod tests {
     fn make_bbs_session(io: MockIo) -> Session<MockIo> {
         let config = crate::test_util::test_config_with_bbs();
         let (ts, _cancel) = spawn_station_with_config(config);
-        let state = State::new(id("VK2DOT"), false, id("N7LEM"));
+        let state = State::new(id("W1AW"), false, id("N7LEM"));
         let stores = ts.store_handles();
         let services = crate::apps::ServiceHandles {
             forward: Some(crate::apps::bbs::controller::tests_support::forward_for(
@@ -814,7 +814,7 @@ mod tests {
         );
         let output = session.io.take_output();
         let sid_at = output.iter().position(|s| s.contains("[ubpq-")).expect("our SID goes out");
-        assert_eq!(output[sid_at + 1], "VK2DOT BBS>\n", "the prompt follows the SID: {output:?}");
+        assert_eq!(output[sid_at + 1], "W1AW BBS>\n", "the prompt follows the SID: {output:?}");
         assert_eq!(
             output[sid_at + 2..],
             ["FQ\r".to_owned()],

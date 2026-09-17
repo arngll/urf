@@ -93,10 +93,17 @@ pub struct TextUi {
     stack: CommandStack,
     macros: Arc<Mutex<crate::apps::command::macros::Macros>>,
     state: State,
+    caller: Caller,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Caller {
+    ForwardingPartner,
+    User,
 }
 
 impl TextUi {
-    pub fn new(bbs: Bbs) -> Self {
+    pub fn new(bbs: Bbs, caller: Caller) -> Self {
         let bbs = Arc::new(Mutex::new(bbs));
         let definitions =
             Definitions::parse(BBS).expect("the BBS definitions are checked by their test");
@@ -109,7 +116,7 @@ impl TextUi {
         )));
         let own =
             Definitions::parse(OWN).expect("the BBS's own definitions are checked by their test");
-        Self { bbs, own, stack, macros, state: State::Command }
+        Self { bbs, own, stack, macros, state: State::Command, caller }
     }
 
     fn bbs(&self) -> MutexGuard<'_, Bbs> {
@@ -121,10 +128,14 @@ impl TextUi {
         self.bbs().call().to_owned()
     }
 
-    /// Generate the BBS prompt string: a line ending in `>`, which a
-    /// LinBPQ forwarding partner waits for before proposing.
+    /// Generate the BBS prompt string: for a forwarding partner a line
+    /// ending in `>`, which a LinBPQ forwarding partner waits for
+    /// before proposing.
     pub fn prompt(&self) -> String {
-        format!("{} BBS>\n", self.bbs().call())
+        match self.caller {
+            Caller::ForwardingPartner => format!("{} BBS>\n", self.bbs().call()),
+            Caller::User => format!("{} BBS> ", self.bbs().call()),
+        }
     }
 
     /// Generate a welcome message for the user.
@@ -376,7 +387,7 @@ mod tests {
             controller::tests_support::forward_for(&messages, &profiles, &wp),
             make_bbs_config(),
         );
-        TextUi::new(bbs)
+        TextUi::new(bbs, Caller::User)
     }
 
     fn make_sysop_ui() -> TextUi {
@@ -393,7 +404,7 @@ mod tests {
             controller::tests_support::forward_for(&messages, &profiles, &wp),
             make_bbs_config(),
         );
-        TextUi::new(bbs)
+        TextUi::new(bbs, Caller::User)
     }
 
     async fn say(ui: &mut TextUi, line: &str) -> Vec<Response> {
@@ -782,7 +793,7 @@ mod tests {
             controller::tests_support::forward_for(&messages, &profiles, &wp),
             make_bbs_config(),
         );
-        let mut ui = TextUi::new(bbs);
+        let mut ui = TextUi::new(bbs, Caller::User);
 
         assert_eq!(
             say(&mut ui, "PASSWORD The quick fox, 2 hops!").await,
@@ -834,7 +845,7 @@ mod tests {
             controller::tests_support::forward_for(&messages, &profiles, &wp),
             make_bbs_config(),
         );
-        let mut ui = TextUi::new(bbs);
+        let mut ui = TextUi::new(bbs, Caller::User);
 
         assert_eq!(say(&mut ui, "R 1").await, said("Not authorized to read this message.\n"));
         assert_eq!(say(&mut ui, "R 2").await, said("Message not found.\n"));
@@ -920,9 +931,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for() {
+    async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for_for_a_partner() {
         let ui = make_text_ui();
-        assert_eq!(ui.prompt(), "N7LEM BBS>\n");
+        assert_eq!(ui.prompt(), "N7LEM BBS> ");
+        let messages = message_store::Handle::open(Path::new(":memory:")).unwrap();
+        let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
+        let wp = wp::Handle::open(Path::new(":memory:"), false).unwrap();
+        let bbs = Bbs::new(
+            "N7LEM",
+            false,
+            make_identity(),
+            messages.clone(),
+            profiles.clone(),
+            wp.clone(),
+            controller::tests_support::forward_for(&messages, &profiles, &wp),
+            make_bbs_config(),
+        );
+        assert_eq!(TextUi::new(bbs, Caller::ForwardingPartner).prompt(), "N7LEM BBS>\n");
     }
 
     #[tokio::test]
