@@ -138,8 +138,9 @@ impl TextUi {
         let total = bbs.message_count().unwrap_or(0);
         let new_count = bbs.count_new().unwrap_or(0);
         let sysop = if bbs.is_sysop() { " [Sysop]" } else { "" };
+        let messages = if total == 1 { "message" } else { "messages" };
         format!(
-            "{sid}\nWelcome to the BBS, {}{sysop}.\n{total} messages, {new_count} new for you.\n",
+            "{sid}\nWelcome to the BBS, {}{sysop}.\n{total} {messages}, {new_count} new for you.\n",
             bbs.call(),
         )
     }
@@ -853,7 +854,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-7mo.12"]
     async fn the_welcome_counts_one_message_in_the_singular() {
         let mut ui = make_text_ui();
         let sid = our_sid_line();
