@@ -835,6 +835,12 @@ impl Frame {
         command_response(&self.dst, &self.src)
     }
 
+    /// Whether a DAMA master sent this frame: what its source address
+    /// says (ukza-aqi.23).
+    pub fn from_dama_master(&self) -> bool {
+        from_dama_master(&self.src)
+    }
+
     /// Build a command U-frame (dst C=1, src C=0).
     pub fn command_u(dst: station::Id, src: station::Id, kind: UnnumberedKind, poll: Poll) -> Self {
         Self {
@@ -1015,6 +1021,13 @@ fn parse_address(input: &mut &[u8]) -> winnow::PResult<(WireId, bool), Error> {
     let raw: &[u8] = take(7usize).parse_next(input)?;
     let bytes: [u8; 7] = raw.try_into().unwrap();
     WireId::decode(&bytes).map_err(|e| winnow::error::ErrMode::Backtrack(Error::Address(e)))
+}
+
+/// Whether a DAMA master sent the frame, which its source address
+/// says: a master clears the low reserved bit of its SSID byte, where
+/// every other station sets both (ukza-aqi.23).
+fn from_dama_master(_src: &WireId) -> bool {
+    todo!("ukza-aqi.23.1")
 }
 
 /// The command/response bit, read from the C bits of the addresses.
@@ -1199,6 +1212,12 @@ impl Addressed {
     /// The command/response classification, from the addresses' C bits.
     pub fn command_response(&self) -> CommandResponse {
         command_response(&self.dst, &self.src)
+    }
+
+    /// Whether a DAMA master sent this frame: what its source address
+    /// says (ukza-aqi.23).
+    pub fn from_dama_master(&self) -> bool {
+        from_dama_master(&self.src)
     }
 
     /// The kind of U-frame this is, if it is one.
@@ -1740,6 +1759,30 @@ mod tests {
         0x3E, // control: I, N(S)=7, N(R)=1, P=1
         0xF0, // PID: No Layer 3
     ];
+
+    #[test]
+    #[ignore = "ukza-aqi.23.1"]
+    fn a_frame_a_dama_master_sent_says_so_in_its_source_address() {
+        // A DAMA master clears the low reserved bit of its source
+        // SSID byte, where every other station sets both.
+        let mut master = FIG34;
+        master[13] &= !0x20;
+        assert!(Frame::parse(&master).unwrap().from_dama_master());
+        assert!(Addressed::parse(&master).unwrap().from_dama_master());
+        assert!(!Frame::parse(&FIG34).unwrap().from_dama_master());
+        assert!(!Addressed::parse(&FIG34).unwrap().from_dama_master());
+
+        // What we send never claims to be a master's.
+        let ours = Frame::ui(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            &[],
+            Pid::NoLayer3,
+            b"x",
+        );
+        assert!(!ours.from_dama_master());
+        assert_eq!(ours.encode()[13] & 0x60, 0x60, "both reserved bits set");
+    }
 
     // --- Frame::parse ---
 
