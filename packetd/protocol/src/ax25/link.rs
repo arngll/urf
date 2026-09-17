@@ -742,6 +742,72 @@ mod tests {
         (link, w)
     }
 
+    // --- What XID has no field for is the station's own (ukza-buu) ---
+
+    /// T2 and T3 as a port might configure them: neither is v2.0's.
+    const OWN_T2: Duration = Duration::from_millis(700);
+    const OWN_T3: Duration = Duration::from_secs(45);
+
+    fn with_own_timers(mut ctx: LinkContext) -> LinkContext {
+        ctx.params.resp_delay = OWN_T2;
+        ctx.params.idle_timeout = OWN_T3;
+        ctx
+    }
+
+    fn own_timers(ctx: &LinkContext) -> (Duration, Duration) {
+        (ctx.params.resp_delay, ctx.params.idle_timeout)
+    }
+
+    #[test]
+    #[ignore = "ukza-buu"]
+    fn an_xid_answer_leaves_this_stations_t2_and_t3() {
+        let mut ctx = with_own_timers(test_ctx());
+        let mut w = stub_windows();
+        let (link, _) =
+            Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest, &mut w);
+        let answer = xid_response(&ctx);
+
+        let (link, _) = link.handle(&mut ctx, Event::FrameReceived(answer), &mut w);
+
+        assert!(matches!(link, Link::SabmeSent(_)), "{link}");
+        assert_eq!(own_timers(&ctx), (OWN_T2, OWN_T3));
+    }
+
+    #[test]
+    #[ignore = "ukza-buu"]
+    fn a_peer_that_does_no_xid_leaves_this_stations_t2_and_t3_and_the_default_set_stands() {
+        let mut ctx = with_own_timers(test_ctx());
+        let mut w = stub_windows();
+        let (link, _) =
+            Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest, &mut w);
+        let dm = inbound_response(UnnumberedKind::Dm, Final::Final);
+
+        let (link, _) = link.handle(&mut ctx, Event::FrameReceived(dm), &mut w);
+
+        assert!(matches!(link, Link::SabmSent(_)), "{link}");
+        assert_eq!(own_timers(&ctx), (OWN_T2, OWN_T3));
+        assert_eq!(
+            (ctx.params.window_size.get(), ctx.params.max_info_len),
+            (4, 256)
+        );
+    }
+
+    #[test]
+    #[ignore = "ukza-buu"]
+    fn a_peers_xid_on_a_link_that_is_up_leaves_this_stations_t2_and_t3() {
+        let mut ctx = test_ctx();
+        let (link, mut w) = connected_link(&mut ctx);
+        ctx = with_own_timers(ctx);
+        let peer = super::super::xid::XidParams::capabilities(&ctx.params, false);
+        let mut xid = inbound_command(UnnumberedKind::Xid);
+        xid.info = Bytes::from(peer.encode());
+
+        let (link, _) = link.handle(&mut ctx, Event::FrameReceived(xid), &mut w);
+
+        assert!(matches!(link, Link::Connected(_)), "{link}");
+        assert_eq!(own_timers(&ctx), (OWN_T2, OWN_T3));
+    }
+
     // --- The frame lifetime guard (ukza-ekp) ---
 
     /// A peer's RR acknowledging up to `nr`.
