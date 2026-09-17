@@ -801,7 +801,9 @@ impl Sessions for Service {
             }
             usession::listen_request::Listen::Telnet(_)
             | usession::listen_request::Listen::Ssh(_) => {
-                todo!("refuse a terminal listen")
+                return Err(Status::unimplemented(
+                    "ukza speaks the radio protocols; telnet and SSH are usrv's to serve",
+                ));
             }
         };
 
@@ -2956,7 +2958,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore]
     async fn a_telnet_or_ssh_listen_is_refused_as_usrvs_to_carry() {
         let engine = engine().await;
         let mut client = client(&engine).await;
