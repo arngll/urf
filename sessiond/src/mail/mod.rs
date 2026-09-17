@@ -13,6 +13,7 @@ pub mod bbs_config;
 pub mod engine;
 pub mod fbb;
 pub mod filters;
+pub mod ha;
 pub mod housekeeping;
 pub mod routing;
 pub mod script;
