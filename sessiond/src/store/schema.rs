@@ -127,23 +127,6 @@ CREATE TABLE IF NOT EXISTS wp_records (
 );
 ";
 
-pub const FORWARD_STATE_SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS forward_state (
-    msg_id  INTEGER PRIMARY KEY,
-    needed  BLOB    NOT NULL,
-    sent    BLOB    NOT NULL
-);
-";
-
-pub const BID_SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS bids (
-    bid       TEXT    PRIMARY KEY,
-    msg_id    INTEGER,
-    created   TEXT    NOT NULL,
-    temporary INTEGER NOT NULL DEFAULT 0
-);
-";
-
 pub const MHEARD_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS mheard (
     port        INTEGER NOT NULL,
