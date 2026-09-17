@@ -853,6 +853,27 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "usrv-7mo.12"]
+    async fn the_welcome_counts_one_message_in_the_singular() {
+        let mut ui = make_text_ui();
+        let sid = our_sid_line();
+        assert_eq!(
+            ui.welcome(),
+            format!("{sid}\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n")
+        );
+        compose(&mut ui, "N7LEM", "One", "the first").await;
+        assert_eq!(
+            ui.welcome(),
+            format!("{sid}\nWelcome to the BBS, N7LEM.\n1 message, 1 new for you.\n")
+        );
+        compose(&mut ui, "N7LEM", "Two", "the second").await;
+        assert_eq!(
+            ui.welcome(),
+            format!("{sid}\nWelcome to the BBS, N7LEM.\n2 messages, 2 new for you.\n")
+        );
+    }
+
+    #[tokio::test]
     async fn welcome_includes_sid() {
         let ui = make_text_ui();
         let welcome = ui.welcome();
