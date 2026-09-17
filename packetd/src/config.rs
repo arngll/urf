@@ -1569,6 +1569,17 @@ fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params,
     if let Some(v) = opt_int(doc, "frame-lifetime") {
         params.frame_lifetime = Some(to_duration_ms(v, parent, "frame-lifetime")?);
     }
+    if let Some(node) = doc.get("dama-slave") {
+        params.dama_slave =
+            node.get(0)
+                .and_then(|v| v.as_bool())
+                .ok_or_else(|| ConfigError::InvalidValue {
+                    node: parent.to_owned(),
+                    field: "dama-slave",
+                    value: node.to_string(),
+                    reason: "expected #true or #false".into(),
+                })?;
+    }
 
     validate_ax25_params(&params, parent)?;
     Ok(params)
@@ -3588,7 +3599,6 @@ netrom {
         assert_eq!(cfg.ports["vhf"].ax25.window_size, 7);
     }
     #[test]
-    #[ignore = "ukza-aqi.23.3"]
     fn a_port_says_whether_it_is_a_dama_slave() {
         let cfg = Config::parse(&config_with_ax25("dama-slave #true")).unwrap();
         assert!(cfg.ports["vhf"].ax25.dama_slave);

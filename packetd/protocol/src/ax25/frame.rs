@@ -841,6 +841,27 @@ impl Frame {
         from_dama_master(&self.src)
     }
 
+    /// Whether the frame is a poll: a command with P set, which is
+    /// what a DAMA master gives a station its turn with, and what any
+    /// station answers at once (ukza-aqi.23).
+    pub fn is_poll(&self) -> bool {
+        if self.command_response() != CommandResponse::Command {
+            return false;
+        }
+        match self.control {
+            ControlField::I { poll, .. } => poll == Poll::Poll,
+            ControlField::S {
+                poll_final: PollFinal::Poll(poll),
+                ..
+            }
+            | ControlField::U {
+                poll_final: PollFinal::Poll(poll),
+                ..
+            } => poll == Poll::Poll,
+            ControlField::S { .. } | ControlField::U { .. } => false,
+        }
+    }
+
     /// The same frame, as a DAMA master sends it: its source address
     /// says so (ukza-aqi.23).
     pub fn as_dama_master(mut self) -> Self {

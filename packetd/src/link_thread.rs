@@ -380,7 +380,7 @@ impl LinkThread {
                             );
                             self.handle_event(Event::DisconnectRequest);
                         }
-                        Ok(switch::Control::Polled) => todo!("ukza-aqi.23.3"),
+                        Ok(switch::Control::Polled) => self.handle_event(Event::Polled),
                         Err(_) => {}
                     }
                 }
@@ -505,7 +505,13 @@ impl LinkThread {
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                     control = ?frame.control(), "frame in"
                 );
+                // A DAMA master polls the station, not the link: every
+                // link on the port has its turn (ukza-aqi.23).
+                let polled = frame.from_dama_master() && frame.is_poll();
                 self.handle_event(Event::FrameReceived(frame));
+                if polled {
+                    self.switch.polled(self.port_id, &self.key);
+                }
             }
             Err(e) => debug!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
@@ -1554,6 +1560,7 @@ mod tests {
             baud_rate: NonZeroU32::new(1200).unwrap(),
             kill_timeout: Duration::from_secs(600),
             frame_lifetime: None,
+            dama_slave: false,
             version: Version::Auto,
         }
     }

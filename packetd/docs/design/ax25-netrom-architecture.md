@@ -1614,6 +1614,7 @@ port "vhf" {
     max-frame-size 256
     window-size 7
     digipeat-aliases "RELAY" "WIDE1-1"
+    dama-slave #false       // a DAMA master coordinates this channel
     hamaddr "VK3XX-1"        // optional: the port's own HAM-64 address
     arngll {
         ack-timeout 3000     // ms to wait for a MAC-level acknowledgment
@@ -2691,6 +2692,28 @@ forwards them to the modem.
    way because each port names the other.
 3. ARNGLL path: `relay(info, mac.hamaddrs())` → transmit on port.
    `generate_ack(info, raw)` → transmit on port.
+
+**DAMA slave (ukza-aqi.23).**  On some European channels a DAMA master
+coordinates every transmission: a station sends only in the turn a poll
+gives it, which is how those channels stay collision-free.  A port block
+says `dama-slave #true`, and its links run standard AX.25 until a master
+speaks on one: a master's frames say so by clearing the low reserved bit
+of their source SSID byte (`Frame::from_dama_master`, Linux's
+`AX25_DAMA_FLAG`).  From then on the link holds what it would send until
+a poll, a command frame with P set, comes from the master on this link
+or on another of the port's; the turn sends the answer first, then the
+data, then what the master has not acknowledged.  T1 says nothing under
+a master, the poll being what sends again; T2 still builds the
+acknowledgment it owes, which waits for a turn; and T3 expiring means
+the master stopped polling, so the link ends, as it does after N2 turns
+in which the master acknowledged nothing.
+
+The link state machine holds all of this behind `LinkContext::dama`,
+and `Link::handle` is the one gate.  The switch tells a port's other
+links when a master polls one of them (`Handle::polled`,
+`Control::Polled`), the master polling the station and not the link.
+Nothing ukza sends ever claims to be a master's, there being no DAMA
+master here.
 
 **Loop prevention**:
 - AX.25: H-bit mechanism — `digipeat()` only marks unrepeated hops.

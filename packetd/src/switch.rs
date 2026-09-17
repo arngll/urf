@@ -114,6 +114,9 @@ pub(crate) enum CallRefused {
 /// Per-link entry in the switch's routing table.
 #[derive(Clone)]
 pub(crate) struct LinkEntry {
+    /// The port the link is on: the switch tells a port's other links
+    /// when a DAMA master polls one of them (ukza-aqi.23).
+    port: port::Id,
     pub(crate) tx: Sender<protocol::ax25::Addressed>,
     attach: Sender<Served>,
     control: Sender<Control>,
@@ -147,6 +150,10 @@ impl LinkEntry {
         let _ = self.attach.try_send(served);
     }
 
+    fn polled(&self) {
+        let _ = self.control.try_send(Control::Polled);
+    }
+
     fn disconnect(&self) {
         let _ = self.control.try_send(Control::Disconnect);
     }
@@ -154,6 +161,7 @@ impl LinkEntry {
     /// An entry for a link fed by `tx`, and the receiver its thread
     /// takes attachments on.
     pub(crate) fn new(
+        port: port::Id,
         tx: Sender<protocol::ax25::Addressed>,
     ) -> (
         Self,
@@ -164,6 +172,7 @@ impl LinkEntry {
         let (control, control_rx) = crossbeam_channel::bounded(1);
         (
             Self {
+                port,
                 tx,
                 attach,
                 control,
@@ -279,6 +288,7 @@ pub(crate) struct LinkParams {
     pub(crate) baud_rate: NonZeroU32,
     pub(crate) kill_timeout: std::time::Duration,
     pub(crate) frame_lifetime: Option<std::time::Duration>,
+    pub(crate) dama_slave: bool,
     pub(crate) version: protocol::ax25::Version,
 }
 
@@ -287,9 +297,14 @@ impl LinkParams {
     pub(crate) fn context(&self, key: &LinkKey) -> LinkContext {
         let ctx =
             LinkContext::new(key.1, key.0, self.params, self.baud_rate).with_version(self.version);
-        match self.frame_lifetime {
+        let ctx = match self.frame_lifetime {
             Some(lifetime) => ctx.with_frame_lifetime(lifetime),
             None => ctx,
+        };
+        if self.dama_slave {
+            ctx.with_dama_slave()
+        } else {
+            ctx
         }
     }
 }
@@ -543,6 +558,18 @@ impl Handle {
     pub(crate) fn remove_link(&self, key: &LinkKey) {
         let mut table = self.links.write().unwrap_or_else(|e| e.into_inner());
         table.remove(key);
+    }
+
+    /// A DAMA master polled `key` on `port`: the port's other links
+    /// have their turn too, the master polling the station and not the
+    /// link (ukza-aqi.23).
+    pub(crate) fn polled(&self, port: port::Id, key: &LinkKey) {
+        let table = self.links.read().unwrap_or_else(|e| e.into_inner());
+        for (other, entry) in table.iter() {
+            if other != key && entry.port == port {
+                entry.polled();
+            }
+        }
     }
 
     /// Transmit raw bytes on a port.
@@ -958,7 +985,7 @@ impl Handle {
         // The way the request came is the way our frames go back.
         let via = frame.digipeaters();
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        let (entry, attach_rx, control_rx) = LinkEntry::new(link_tx.clone());
+        let (entry, attach_rx, control_rx) = LinkEntry::new(port_id, link_tx.clone());
 
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Existing(existing) => {
@@ -1016,6 +1043,7 @@ impl Handle {
             baud_rate: mac.baud_rate(),
             kill_timeout: mac.kill_timeout(),
             frame_lifetime: mac.frame_lifetime(),
+            dama_slave: mac.dama_slave(),
             // v2.2 first, falling back to v2.0, unless the operator
             // says otherwise for this peer.
             version: mac.peer_versions().get(&key.0).copied().unwrap_or_default(),
@@ -1071,7 +1099,7 @@ impl Handle {
         let mac = &self.ports[&port_id];
         let key = (remote, local.id());
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        let (entry, attach_rx, control_rx) = LinkEntry::new(link_tx);
+        let (entry, attach_rx, control_rx) = LinkEntry::new(port_id, link_tx);
         let (attachment, session) = session::attach();
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Inserted => {}
@@ -1113,7 +1141,7 @@ impl Handle {
         let mac = &self.ports[&port_id];
         let key = (remote, local.id());
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        let (entry, attach_rx, control_rx) = LinkEntry::new(link_tx);
+        let (entry, attach_rx, control_rx) = LinkEntry::new(port_id, link_tx);
         let (attachment, session) = session::attach();
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Inserted => {}
@@ -1151,7 +1179,7 @@ impl Handle {
         let mac = &self.ports[&port_id];
         let key = (remote, local.id());
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        let (entry, attach_rx, control_rx) = LinkEntry::new(link_tx);
+        let (entry, attach_rx, control_rx) = LinkEntry::new(port_id, link_tx);
         let (attachment, session) = session::attach();
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Inserted => {}
@@ -1602,7 +1630,7 @@ mod tests {
 
         // Insert a link entry.
         let (link_tx, link_rx) = crossbeam_channel::unbounded();
-        handle.insert_link(key, LinkEntry::new(link_tx).0);
+        handle.insert_link(key, LinkEntry::new(VHF, link_tx).0);
 
         // Lookup returns a cloned sender.
         let sender = handle.lookup_link(&key).expect("link should exist");
@@ -1664,6 +1692,7 @@ mod tests {
             baud_rate: NonZeroU32::new(1200).unwrap(),
             kill_timeout: Duration::from_secs(600),
             frame_lifetime: None,
+            dama_slave: false,
             version: Version::Auto,
         }
     }
@@ -1677,7 +1706,7 @@ mod tests {
 
         // Create a placeholder link entry (as dispatch_to_link does).
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        handle.insert_link(key, LinkEntry::new(link_tx.clone()).0);
+        handle.insert_link(key, LinkEntry::new(VHF, link_tx.clone()).0);
 
         // Send a SABM into the link channel before the thread spawns.
         let sabm = Frame::command_u(
@@ -1828,7 +1857,7 @@ mod tests {
 
         // Pre-insert a link entry so there is something to remove.
         let (link_tx, _link_rx) = crossbeam_channel::unbounded();
-        handle.insert_link(key, LinkEntry::new(link_tx).0);
+        handle.insert_link(key, LinkEntry::new(VHF, link_tx).0);
         assert!(links.read().unwrap().contains_key(&key));
 
         // Run management in a background thread.
@@ -1928,7 +1957,7 @@ mod tests {
 
         let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
         let (link_tx, _link_rx) = crossbeam_channel::unbounded();
-        handle.insert_link(key, LinkEntry::new(link_tx).0);
+        handle.insert_link(key, LinkEntry::new(VHF, link_tx).0);
         assert_eq!(handle.link_count(), 1);
 
         handle.remove_link(&key);
@@ -1940,7 +1969,7 @@ mod tests {
 
         // New link at the same key should succeed.
         let (link_tx2, _link_rx2) = crossbeam_channel::unbounded();
-        handle.insert_link(key, LinkEntry::new(link_tx2).0);
+        handle.insert_link(key, LinkEntry::new(VHF, link_tx2).0);
         assert_eq!(handle.link_count(), 1);
     }
 
@@ -1975,7 +2004,7 @@ mod tests {
 
         // Create a placeholder link entry (as dispatch_to_link does).
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        handle.insert_link(key, LinkEntry::new(link_tx.clone()).0);
+        handle.insert_link(key, LinkEntry::new(VHF, link_tx.clone()).0);
 
         // Send a SABM so the link thread has something to process.
         let sabm = Frame::command_u(
@@ -2060,7 +2089,7 @@ mod tests {
         assert!(handle.has_no_links());
 
         let (link_tx, _link_rx) = crossbeam_channel::unbounded();
-        handle.insert_link(key, LinkEntry::new(link_tx).0);
+        handle.insert_link(key, LinkEntry::new(VHF, link_tx).0);
         assert!(handle.lookup_link(&key).is_some());
         handle.remove_link(&key);
         assert!(handle.has_no_links());
@@ -2979,7 +3008,7 @@ mod tests {
 
         // Pre-insert a link.
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
-        handle.insert_link(key, LinkEntry::new(link_tx).0);
+        handle.insert_link(key, LinkEntry::new(VHF, link_tx).0);
 
         // Send a frame for existing link.
         let frame = Frame::command_u(

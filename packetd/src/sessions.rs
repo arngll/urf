@@ -4513,9 +4513,10 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "ukza-aqi.23.3"]
     async fn a_dama_slave_port_answers_a_master_only_in_the_turn_it_is_given() {
         let engine = dama_engine().await;
+        let mut client = client(&engine).await;
+        let _listener = client.listen(ax25_listen("NJ7P")).await.unwrap();
         engine.switch.route_frame(VHF, &master_sabm("N7LEM"));
         assert_eq!(
             *on_wire(&engine.wire).control(),
@@ -4547,9 +4548,10 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "ukza-aqi.23.3"]
     async fn a_poll_on_one_link_gives_the_turn_to_every_link_of_the_port() {
         let engine = dama_engine().await;
+        let mut client = client(&engine).await;
+        let _listener = client.listen(ax25_listen("NJ7P")).await.unwrap();
         for master in ["N7LEM", "VK3XX"] {
             engine.switch.route_frame(VHF, &master_sabm(master));
             assert_eq!(
@@ -4592,11 +4594,12 @@ mod tests {
                     ControlField::S {
                         kind: SupervisoryKind::Rr,
                         nr: Seq::new(1, Modulus::Mod8).unwrap(),
-                        poll_final: PollFinal::Final(Final::Final),
+                        poll_final: PollFinal::Final(Final::NotFinal),
                     }
                 ),
             ],
-            "the link polled answers, and the other sends what it held"
+            "the link polled answers the poll, and the other sends the \
+             acknowledgment it owed"
         );
     }
     #[tokio::test(flavor = "multi_thread")]

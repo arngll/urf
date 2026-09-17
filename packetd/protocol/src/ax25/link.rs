@@ -11,33 +11,11 @@ use std::fmt;
 use super::state::{
     AwaitingRelease, AwaitingReleaseT1Result, ConnectRequestResult, Connected, Dama, Disconnected,
     Effects, ErrorCode, Indication, LinkContext, SabmSent, SabmSentT1Result, SabmeSent,
-    SabmeSentT1Result, TimerRecovery, TimerRecoveryT1Result, Transmit, Windows, XidSent,
-    XidSentT1Result,
+    SabmeSentT1Result, TimerControl, TimerId, TimerRecovery, TimerRecoveryT1Result, Timers,
+    Transmit, Windows, XidSent, XidSentT1Result,
 };
-use super::{
-    CommandResponse, ControlField, Frame, Poll, PollFinal, SupervisoryKind, UnnumberedKind,
-};
+use super::{CommandResponse, ControlField, Frame, SupervisoryKind, UnnumberedKind};
 use bytes::Bytes;
-
-/// Whether a frame is a poll: a command with P set, which is how a
-/// DAMA master gives a station its turn (ukza-aqi.23).
-fn is_poll(frame: &Frame) -> bool {
-    if frame.command_response() != CommandResponse::Command {
-        return false;
-    }
-    match frame.control {
-        ControlField::I { poll, .. } => poll == Poll::Poll,
-        ControlField::S {
-            poll_final: PollFinal::Poll(poll),
-            ..
-        }
-        | ControlField::U {
-            poll_final: PollFinal::Poll(poll),
-            ..
-        } => poll == Poll::Poll,
-        ControlField::S { .. } | ControlField::U { .. } => false,
-    }
-}
 
 /// The link a DAMA master stopped polling: it is gone, as one whose
 /// peer fell silent through N2 tries is.
@@ -158,19 +136,30 @@ impl Link {
         };
         let polled = match &event {
             Event::Polled => true,
-            Event::FrameReceived(frame) => frame.from_dama_master() && is_poll(frame),
+            Event::FrameReceived(frame) => frame.from_dama_master() && frame.is_poll(),
             _ => false,
         };
         match event {
-            // The master's poll is this link's clock.
-            Event::T1Expired | Event::T2Expired => return (self, Effects::EMPTY),
+            // The master's poll is what sends again what it has not
+            // acknowledged, so T1 says nothing.  T2 still builds the
+            // acknowledgment it owes; the turn is what sends it.
+            Event::T1Expired => return (self, Effects::EMPTY),
             // No master has polled for as long as a link may be idle:
             // it is gone, and the link with it.
             Event::T3Expired => return gone(),
             _ => {}
         }
         let (link, mut effects) = match event {
-            Event::Polled => (self, Effects::EMPTY),
+            // A master polled another link of the port: this one sends
+            // what it holds, and its idle timer starts over, a master
+            // having spoken.
+            Event::Polled => (
+                self,
+                Effects {
+                    timers: Timers::One(TimerControl::Start(TimerId::T3, ctx.params.idle_timeout)),
+                    ..Effects::EMPTY
+                },
+            ),
             event => self.dispatch(ctx, event, w),
         };
         if let Transmit::Send(frame) = effects.transmit {
@@ -2438,14 +2427,20 @@ mod tests {
     fn a_link_under_a_master_lets_its_own_timers_lie_and_ends_when_the_master_stops() {
         let (link, mut ctx, mut w) = under_master();
         let (mut link, _) = link.handle(&mut ctx, data(b"held"), &mut w);
-        for event in [Event::T1Expired, Event::T2Expired] {
-            let (next, effects) = link.handle(&mut ctx, event, &mut w);
-            assert_eq!(effects.transmit, Transmit::None, "a poll is what sends");
-            assert_eq!(effects.timers, Timers::None);
-            assert_eq!(effects.indication, None);
-            assert!(matches!(next, Link::Connected(_)));
-            link = next;
-        }
+        // T1 says nothing: the poll is what sends again what the
+        // master has not acknowledged.
+        let (next, effects) = link.handle(&mut ctx, Event::T1Expired, &mut w);
+        assert_eq!(effects.transmit, Transmit::None, "a poll is what sends");
+        assert_eq!(effects.timers, Timers::None);
+        assert_eq!(effects.indication, None);
+        assert!(matches!(next, Link::Connected(_)));
+        link = next;
+
+        // T2 builds the acknowledgment it owes, which waits for a turn
+        // like everything else.
+        let (next, effects) = link.handle(&mut ctx, Event::T2Expired, &mut w);
+        assert_eq!(effects.transmit, Transmit::None);
+        link = next;
 
         // T3 says no master has polled: the link is gone.
         let (link, effects) = link.handle(&mut ctx, Event::T3Expired, &mut w);
