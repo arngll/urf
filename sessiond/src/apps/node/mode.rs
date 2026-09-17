@@ -242,6 +242,36 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "usrv-2ix"]
+    async fn entering_the_node_greets_with_the_connect_text_and_returning_prompts() {
+        let mut config = crate::test_util::test_config();
+        config.station.ctext = "Welcome to N7LEM\n".into();
+        let (ts, _cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
+        let services = ServiceHandles { forward: None, chat: None, aprs: None, bbs_config: None };
+        let make = factory::<MockIo>(
+            &ts.station_view(),
+            &ts.engine_handles(),
+            &ts.store_handles(),
+            &services,
+            &ts.auth,
+        );
+        let mut state = test_state();
+        let mut mode = make(&state).await.expect("node factory always succeeds");
+
+        let mut io = MockIo::with_input(vec!["c 1 VK2DOT"]);
+        let left = mode.run(&mut io, &mut state).await;
+        assert!(matches!(left, Some(Next::Call(_))), "{left:?}");
+        assert_eq!(
+            io.take_output(),
+            ["Welcome to N7LEM\n", "N7LEM > ", "Connecting to VK2DOT on port 1...\n"]
+        );
+
+        let mut io = MockIo::with_input(vec!["c 1 VK2DOT"]);
+        mode.run(&mut io, &mut state).await;
+        assert_eq!(io.take_output(), ["N7LEM > ", "Connecting to VK2DOT on port 1...\n"]);
+    }
+
+    #[tokio::test]
     async fn factory_creates_working_mode() {
         let (ts, _cancel) = spawn_station();
         let services = ServiceHandles { forward: None, chat: None, aprs: None, bbs_config: None };
