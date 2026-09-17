@@ -8,7 +8,7 @@
 //! receive stream is up; a probe sees NOT_SERVING while the modem is
 //! gone and SERVING again once the adapter has reconnected.  A link
 //! that was up across a modem restart has state the modem no longer
-//! shares (a DCD it never saw, frames it never carried), so the switch
+//! shares (a DCD it never saw, frames it never passed), so the switch
 //! disconnects every link on that modem's ports when the stream comes
 //! back, and the peers establish afresh (ukza-rvm, ukza-y09).
 //!

@@ -199,8 +199,8 @@ fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
             .unwrap();
     });
 
-    // A plain AX.25 call on the same link is refused: the link carries
-    // NET/ROM, LinBPQ drops text on such a link, and nothing on it
+    // A plain AX.25 call on the same link is refused: NET/ROM is on it,
+    // LinBPQ drops text on such a link, and nothing on the link
     // would tell the far end a session had joined.
     let output = Command::new(env!("CARGO_BIN_EXE_call"))
         .args([

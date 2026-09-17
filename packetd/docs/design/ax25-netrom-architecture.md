@@ -689,7 +689,7 @@ first removed the second candidate, and the model measured what that
 was worth: with `Fallback` FALSE,
 `NoFrameIsReadAtTheWrongWidth` holds with `Confirm` FALSE, the stale
 guard off and every N(R) let by (`ax25_collision_negotiated.cfg`).  So
-the flag was carrying nothing and came out; `Confirm` stays in the model
+the flag did nothing and came out; `Confirm` stays in the model
 as the record of what was tried.  No other implementation confirms
 either: Direwolf's caller applies whatever its XID answer says and its
 own comment reads "Disaster if aren't agreeing on this", Linux's
@@ -2889,7 +2889,7 @@ caller's session, or the router's end, to the link there is
 (`LinkEntry::attach`, `Served`, the link thread's `Inbox`), which
 tells it the link is up, or that the link already serves one of that
 kind (`Closed::AlreadyLinked`, `FailureReason::AlreadyLinked`).  A
-session handed to a link that carries NET/ROM or ROSE is refused the
+session handed to a link with NET/ROM or ROSE on it is refused the
 same way, with `Closed::InternodeLink`, whose detail says so: LinBPQ
 drops text on an internode link, and nothing on the link would tell
 a far end of either kind that a session had joined it, so a caller

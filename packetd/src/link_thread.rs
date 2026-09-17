@@ -2966,7 +2966,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_is_refused_a_link_that_carries_netrom_or_rose() {
+    fn a_session_is_refused_a_link_with_netrom_or_rose_on_it() {
         refuses_a_session_beside(switch::Served::Router);
         refuses_a_session_beside(switch::Served::Rose);
     }

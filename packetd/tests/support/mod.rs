@@ -600,7 +600,7 @@ impl Node {
     /// A line to the node, as an operator types it.
     ///
     /// LinBPQ may have dropped the session -- it closes the operator's
-    /// socket when a session it was carrying ends, and it will end one
+    /// socket when a session it was serving ends, and it will end one
     /// of its own accord -- so an operator who finds the line dead logs
     /// in again and says it, which is what one would do.  Reported, so
     /// that a test whose failure follows a reconnection can be read.

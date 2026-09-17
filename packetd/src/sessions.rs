@@ -3007,7 +3007,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_telnet_or_ssh_listen_is_refused_as_usrvs_to_carry() {
+    async fn a_telnet_or_ssh_listen_is_refused_as_usrvs_to_serve() {
         let engine = engine().await;
         let mut client = client(&engine).await;
         let address = || {

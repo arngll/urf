@@ -573,7 +573,7 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
 
 /// Two links to LinBPQ at once, one each way.
 ///
-/// A port carries as many links as there are stations on it, and the
+/// A port holds as many links as there are stations on it, and the
 /// two directions share nothing but the channel: ukza's call to
 /// LinBPQ's node and LinBPQ's call to ukza's listener are separate
 /// links with separate windows, sequence numbers and timers, and
