@@ -45,11 +45,14 @@ fn asks_for_v22(frame: &protocol::ax25::Addressed) -> bool {
 /// Key for AX.25 link state machines: (remote, local) station IDs.
 pub(crate) type LinkKey = (station::Id, station::Id);
 
-/// One of this station's addresses, on the port that answers to it.
+/// The address a link is placed from, and the port it goes out on.
 ///
-/// Only the switch makes these, from its own table, so a call placed
-/// from one goes out a port whose replies route back: frames for an
-/// address are delivered only to the port that owns it.
+/// Only the switch makes these: one of this station's addresses, on
+/// the port that answers to it, or an operator's callsign on a port
+/// named for the call.  Either way the answers route back, the first
+/// because frames for an address go to the port that owns it, the
+/// second because frames for a link this station holds go to that
+/// link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Identity {
     id: station::Id,
@@ -434,6 +437,12 @@ impl Handle {
         table.get(key).map(|entry| entry.tx.clone())
     }
 
+    /// Whether this station holds the link `key` names.
+    fn holds_link(&self, key: &LinkKey) -> bool {
+        let table = self.links.read().unwrap_or_else(|e| e.into_inner());
+        table.contains_key(key)
+    }
+
     /// Insert a link entry into the routing table.
     #[cfg(test)]
     pub(crate) fn insert_link(&self, key: LinkKey, entry: LinkEntry) {
@@ -531,6 +540,16 @@ impl Handle {
             None => self.id_to_port.get(&id).copied()?,
         };
         Some(Identity { id, port })
+    }
+
+    /// `id` on `port`, for a call placed for an operator, as LinBPQ
+    /// places a node user's call from the user's own callsign.  This
+    /// station answers nothing else to `id`; the link the call builds
+    /// is what the answers reach.  `None` when there is no such port.
+    pub(crate) fn operator(&self, id: station::Id, port: port::Id) -> Option<Identity> {
+        self.ports
+            .contains_key(&port)
+            .then_some(Identity { id, port })
     }
 
     /// Number of active links in the routing table.
@@ -633,10 +652,16 @@ impl Handle {
         // For us on the port that heard it, when that port answers to
         // the address: ports may share a callsign, and a link is on
         // the port its frames come in on.  Else on whichever port does.
+        // Else for a link this station holds from the address, which
+        // is how the answers to a call placed for an operator arrive.
         let dst_port = if self.answers_to(port_id, frame.dst_id()) {
             Some(port_id)
+        } else if let Some(&owner) = self.id_to_port.get(frame.dst_id()) {
+            Some(owner)
+        } else if self.holds_link(&(*frame.src_id(), *frame.dst_id())) {
+            Some(port_id)
         } else {
-            self.id_to_port.get(frame.dst_id()).copied()
+            None
         };
         let for_us = dst_port.is_some() && path_done;
 
@@ -2627,6 +2652,52 @@ mod tests {
         assert!(
             port_rxs[&one].try_recv().is_err(),
             "port one has nothing to say"
+        );
+    }
+
+    #[test]
+    fn the_answers_to_a_call_placed_for_an_operator_reach_its_link() {
+        let (handle, mgmt_rx, port_rxs) = test_handle(&["NJ7P"]);
+        assert_eq!(handle.operator(test_id("KZ2X"), port::num(2)), None);
+        let from = handle
+            .operator(test_id("KZ2X"), VHF)
+            .expect("an operator on a port there is");
+
+        // An SABM to the operator before any call is nobody's here.
+        let sabm = Frame::command_u(
+            test_id("KZ2X"),
+            test_id("W1AW"),
+            protocol::ax25::frame::UnnumberedKind::Sabm,
+            protocol::ax25::Poll::Poll,
+        );
+        handle.route_frame(VHF, &sabm.encode());
+        assert!(mgmt_rx.try_recv().is_err(), "no link is built for it");
+        assert!(port_rxs[&VHF].try_recv().is_err(), "and it is not answered");
+
+        let _session = handle
+            .call(test_id("W1AW"), from, vec![])
+            .expect("room for the link");
+        let frames = match mgmt_rx.try_recv().expect("a NewLink for the call") {
+            Command::NewLink {
+                key, port, inbox, ..
+            } => {
+                assert_eq!((key, port), ((test_id("W1AW"), test_id("KZ2X")), VHF));
+                inbox.frames
+            }
+            other => panic!("expected NewLink, got {other:?}"),
+        };
+
+        let ua = Frame::response_u(
+            test_id("KZ2X"),
+            test_id("W1AW"),
+            protocol::ax25::frame::UnnumberedKind::Ua,
+            protocol::ax25::frame::Final::Final,
+        );
+        handle.route_frame(VHF, &ua.encode());
+        assert_eq!(
+            frames.try_recv().map(|frame| *frame.src_id()),
+            Ok(test_id("W1AW")),
+            "W1AW's answer to KZ2X is the link's"
         );
     }
 

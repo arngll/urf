@@ -2024,8 +2024,8 @@ X.121 address; the callsign it is known by at the link layer is the
 port's, set with `port { callsign }`, and that is what a link to a
 ROSE neighbour goes out as.  The block took an optional `callsign`
 that was parsed, resolved and logged and did nothing else, and there
-was nothing for it to do: an AX.25 link's source must be a callsign
-its port answers on, so a callsign meant for ROSE has to be a port's
+was nothing for it to do: a link the node places for itself goes out
+from a callsign its port answers on, so a callsign meant for ROSE has to be a port's
 own, and then it is the port's callsign that says it.  A caller's own
 callsign is a different thing again, and it is the client's: it is the
 calling party of the call, beside this node's address (`connect_rose`,
@@ -2535,13 +2535,20 @@ port (see `config`), not by name strings.  Names are for logs and
   `mac.transmit()`.
 - `mac(port_id)` — returns `Option<&Arc<Mac>>`.
 - `identity(id, named_port)` — `id` as one of this station's
-  addresses on the port that answers to it, or `None`.  `Identity` is
-  made only here, from the switch's own table, so a call placed from
-  one goes out a port whose replies route back.
+  addresses on the port that answers to it, or `None`.
+- `operator(id, port)` — `id` on `port` for a call placed for an
+  operator, as LinBPQ places a node user's downlink from the user's
+  own callsign; `None` when there is no such port.  Both make an
+  `Identity`, and only the switch makes one, so a call placed from it
+  goes out a port whose replies route back: to the port that owns the
+  address, or to the link held for the operator.
 - `call(remote, Identity)` — builds the outbound link, keyed
   `(remote, identity)`, or says why not: `CallRefused::AlreadyLinked`
-  or `AtCapacity`.  The session server turns a source its port does
-  not answer to into `NoSuchPort` before any frame goes out.
+  or `AtCapacity`.  The session server places a call from one of this
+  station's addresses, or, on a port the call names, from the
+  operator's callsign; a port that is not there, or a source nothing
+  answers to with no port named, is `NoSuchPort` before any frame
+  goes out.
 
 All transmit goes through the switch — `handle.transmit_on_port(id,
 bytes)` is the single interception point for metrics, MHEARD,
@@ -2563,9 +2570,13 @@ forwards them to the modem.
       out naturally from the precomputed `id_to_port` map.
    b. If digipeated and the frame is not for us: retransmit on the
       output port.
-   c. If `dst_id` is one of our identities and the path is fully
-      traversed (`path_complete`): `dispatch_to_link` on the
-      destination's port, keyed `(src, dst)`.  A UI frame belongs to
+   c. If `dst_id` is one of our identities, or `(src, dst)` is a link
+      this station holds, and the path is fully traversed
+      (`path_complete`): `dispatch_to_link` on the destination's port,
+      or on the port that heard it for a held link, keyed `(src,
+      dst)`.  The held link is how the answers to a call placed for
+      an operator arrive, since the operator's callsign is not one of
+      ours; a SABM to it with no link is nobody's.  A UI frame belongs to
       no link and goes to `answer_disconnected`.  An existing link
       gets the frame and reads its control field under the link's
       modulus.  Otherwise only a SABM or SABME may build a link, and
@@ -2712,7 +2723,7 @@ that cannot be opened is a `Failed` on the stream, not a gRPC
 status: `NotSupported` for a protocol the engine does not speak,
 `NoSuchListener` for an Accept on a listener that is gone,
 `Refused` when the peer answers our SABM with DM, `Timeout` when it
-answers nothing, `NoSuchPort` for a source no port answers to,
+answers nothing, `NoSuchPort` for a port that is not there or, with no port named, a source no port answers to,
 `AlreadyLinked` when this engine already has a link to the station
 with a session on it, and `EngineFull` when it has no room for
 another link.  `Busy` is the far end's, and nothing here says it

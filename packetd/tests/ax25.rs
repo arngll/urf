@@ -236,7 +236,6 @@ fn an_ax25_call_to_a_service_callsign_reaches_its_listener() {
 /// user's call.  A hears the operator, and A's answers, addressed to
 /// the operator, reach the link B placed.
 #[test]
-#[ignore = "ukza-aoo.2"]
 fn an_ax25_call_from_an_operators_callsign_is_heard_as_the_operator_and_answered() {
     let ether = ether();
     let (dir, a_sessions, b_sessions) = (&ether.dir, &ether.a_sessions, &ether.b_sessions);

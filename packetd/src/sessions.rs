@@ -1086,14 +1086,21 @@ impl Sessions for Service {
             "src",
         )?;
         let named = ax25.port.map(port_number).transpose()?;
-        // The source must be an address of the port the call goes out
-        // on: replies to any other would never route back.
-        let Some(local) = self.switch.identity(src, named) else {
-            let detail = match ax25.port {
-                Some(n) => format!("port {n} does not answer to {src}"),
-                None => format!("no port answers to {src}"),
-            };
-            return refused(FailureReason::NoSuchPort, detail);
+        // The source is an address of this station, or, on a port the
+        // call names, an operator's callsign the call is placed for.
+        // With no port named, only this station's addresses say which.
+        let local = match (self.switch.identity(src, named), named) {
+            (Some(ours), _) => ours,
+            (None, Some(port)) => match self.switch.operator(src, port) {
+                Some(operator) => operator,
+                None => return refused(FailureReason::NoSuchPort, format!("no port {port}")),
+            },
+            (None, None) => {
+                return refused(
+                    FailureReason::NoSuchPort,
+                    format!("no port answers to {src}"),
+                );
+            }
         };
         let port_id = local.port();
 
@@ -2818,14 +2825,13 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_call_from_an_address_the_named_port_does_not_answer_to_fails_at_once() {
+    async fn a_call_naming_no_port_from_an_address_no_port_answers_to_fails_at_once() {
         let engine = engine().await;
         let mut client = client(&engine).await;
 
-        // K7ABC is nobody's address here.  Replies to it would never
-        // route back, so the call is not placed.
-        let (_to_engine, mut circuit) =
-            connect_ax25(&mut client, "W1AW", "K7ABC", Some(u32::from(VHF.get()))).await;
+        // K7ABC is nobody's address here, and no port is named, so
+        // nothing says which port the call would go out on.
+        let (_to_engine, mut circuit) = connect_ax25(&mut client, "W1AW", "K7ABC", None).await;
         let first = tokio::time::timeout(Duration::from_secs(5), circuit.message())
             .await
             .expect("Failed should arrive at once")
@@ -2835,11 +2841,29 @@ mod tests {
             panic!("expected Failed, got {:?}", first.message);
         };
         assert_eq!(failed.reason, FailureReason::NoSuchPort as i32);
-        assert_eq!(failed.detail, "port 1 does not answer to K7ABC");
+        assert_eq!(failed.detail, "no port answers to K7ABC");
         assert!(
             engine.wire.try_recv().is_err(),
-            "nothing goes out for a call that cannot be answered"
+            "nothing goes out for a call that cannot be placed"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_call_on_a_port_that_is_not_there_fails_at_once() {
+        let engine = engine().await;
+        let mut client = client(&engine).await;
+
+        let (_to_engine, mut circuit) = connect_ax25(&mut client, "W1AW", "K7ABC", Some(9)).await;
+        let first = tokio::time::timeout(Duration::from_secs(5), circuit.message())
+            .await
+            .expect("Failed should arrive at once")
+            .unwrap()
+            .expect("Failed");
+        let Some(usession::from_engine::Message::Failed(failed)) = first.message else {
+            panic!("expected Failed, got {:?}", first.message);
+        };
+        assert_eq!(failed.reason, FailureReason::NoSuchPort as i32);
+        assert_eq!(failed.detail, "no port 9");
     }
 
     #[tokio::test(flavor = "multi_thread")]
