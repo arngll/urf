@@ -43,6 +43,9 @@ pub enum BbsCommands {
     Node,
     /// A selection command: worth the selection it names.
     Select(Selection),
+    Date {
+        days: i64,
+    },
     Name(Option<String>),
     HomeBbs(Option<String>),
     Qth(Option<String>),
@@ -126,6 +129,7 @@ const SIGNATURES: &[Signature] = &[
         params: &[Reads::required("date", ValueType::Date)],
         quals: &[],
     },
+    Signature { operation: "date", params: &[Reads::optional("days", ValueType::Int)], quals: &[] },
     Signature { operation: "from", params: CALL, quals: &[] },
     Signature { operation: "to", params: CALL, quals: &[] },
     Signature { operation: "at", params: &[Reads::required("bbs", ValueType::Word)], quals: &[] },
@@ -310,6 +314,17 @@ impl BbsCommands {
                 Ok(Evaluated::value(Value::MsgList(Selection::Listed(headers))))
             }
             Self::Select(which) => Ok(Evaluated::value(Value::MsgList(which))),
+            Self::Date { days } => {
+                let date =
+                    jiff::Zoned::now().date().checked_add(jiff::Span::new().days(days)).map_err(
+                        |e| Diagnostic::Malformed { verb: "DATE".to_owned(), what: e.to_string() },
+                    )?;
+                Ok(Evaluated::value(Value::Date(DateSpec {
+                    year: Some(date.year()),
+                    month: date.month() as u8,
+                    day: date.day() as u8,
+                })))
+            }
             Self::Node => Ok(Evaluated::then(Control::Transition(Next::Node))),
             Self::Name(Some(name)) => {
                 bbs.set_name(&name).map_err(store_error)?;
@@ -403,6 +418,7 @@ impl Bound for BbsCommands {
             )),
             "older" => Self::Select(Selection::OlderThan(days(bound)?)),
             "since" => Self::Select(Selection::Since(date(bound, "date")?)),
+            "date" => Self::Date { days: bound.int_opt("days")?.unwrap_or(0) },
             "from" => Self::Select(Selection::From(call(bound)?)),
             "to" => Self::Select(Selection::To(call(bound)?)),
             "at" => Self::Select(Selection::At(bound.word("bbs")?.to_ascii_uppercase())),

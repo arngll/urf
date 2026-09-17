@@ -87,6 +87,11 @@ command "since" category="Selections" help="Messages on or after a date" returns
         param "date" type="date"
     }
 }
+command "date" category="Selections" help="Today, or so many days from it" returns="date" {
+    args {
+        param "days" type="int" default=0 range="-36500..36500"
+    }
+}
 command "from" category="Selections" help="Messages from a station" returns="msglist" {
     args {
         param "call" type="callsign"

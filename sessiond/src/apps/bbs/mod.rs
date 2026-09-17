@@ -455,6 +455,7 @@ mod tests {
                 "LAST",
                 "OLDER",
                 "SINCE",
+                "DATE",
                 "FROM",
                 "TO",
                 "AT",
@@ -690,7 +691,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-lhk"]
     async fn date_is_today_or_so_many_days_from_it_and_a_selection_takes_it() {
         let mut ui = make_text_ui();
         let today = jiff::Zoned::now().date();

@@ -262,6 +262,8 @@ worth one: `all`, `new` (since the last listing), `mine`, `last n
 `bulletins [category]`, `personal`, `traffic`, `status N|Y|F|H|K|D`
 (LinBPQ's letters: unread, read, forwarded, held, killed,
 delivered), and `and`, `or` and `not` over selections.
+`date [days]` is worth a date, today or the day so many days from it,
+so `[since [date -7]]` is the last week's messages.
 `READ`, `KILL` and `LIST` take one, so `r [list [mine]]` and `k
 [older 30]` mean what they say; `LIST` is worth the messages it
 showed, a `Listed` selection whose rendering is the listing.  The
@@ -420,24 +422,21 @@ stopped after 64 lines`.  `end` outside a definition is refused.
   command.  `apps::node::macro_parser::MacroParser`: the session's
   macros as a parser.
 - The node's commands, each a definitions file under
-  `src/apps/node/definitions/` with its operations beside it:
-  `base.kdl` (the session's own: `base_parser.rs`), `ports.kdl`,
-  `engine.kdl`, `wp.kdl`, `cms.kdl`, `mail.kdl`, `chat.kdl`,
-  `aprs.kdl` (`service_parsers.rs`), `sysop.kdl`, and `ui.kdl` for
-  HELP, `?` and PASSWORD, which the text UI reads before the stack.
-- The BBS's commands: `src/apps/bbs/definitions/bbs.kdl`, the FBB
-  set with LM and LN as abbreviations, over the shared controller in
-  `src/apps/bbs/mod.rs`; `ui.kdl` is the BBS text UI's own list, SEND
-  with SP, SB and ST, and HELP with `?`, read before the stack.
-  A `Sync` operation is given the bound call and the session; a
-  `Query` operation is given the values and awaited, for the
-  commands that read the engine or a service.
+  `src/apps/node/definitions/` bound to a command set beside it:
+  `node.kdl` (`NodeCommands`, `node_commands.rs`), `station.kdl`
+  (`StationCommands`, `station_commands.rs`), `wp.kdl`, `cms.kdl`,
+  `mail.kdl`, `chat.kdl` and `aprs.kdl` (`service_commands.rs`),
+  `sysop.kdl` (`SysopCommands`, `sysop_commands.rs`), and `ui.kdl`
+  for HELP, `?` and PASSWORD, which the text UI reads before the
+  stack.  `?` is the names of the commands the stack has, each
+  parser saying its own (`CommandParser::names`).
+- The BBS's commands: `src/apps/bbs/definitions/bbs.kdl`, bound to
+  `BbsCommands` over the shared controller, with the LinBPQ
+  spellings as abbreviations; `ui.kdl` is the BBS text UI's own list,
+  SEND with SP, SB and ST, and HELP with `?`, read before the stack;
+  the BBS has its own macros, a macro parser at the front of its
+  stack.
 
 ## Not yet
 
 - `if`, `else`, `for`, `while`, `until`: reserved, not evaluated.
-- The active-function vocabulary (`[new]`, `[mine]`, `[older 30]`,
-  `[and …]`, `[date -7]`), and `msglist` as a query.
-- The vocabulary settled against the LinBPQ audit (usrv-qss).
-- Macros in the BBS: the macro parser is the node text UI's; the BBS
-  stack has the FBB definitions alone.
