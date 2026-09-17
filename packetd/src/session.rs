@@ -95,6 +95,11 @@ pub(crate) enum Closed {
     EngineShutdown,
     /// No way to the node: a circuit that could not be placed.
     NoRoute,
+    /// The link to that station carries NET/ROM or ROSE.  LinBPQ keeps
+    /// text off such a link, dropping what arrives on it, and nothing
+    /// on the link would tell the far end a session had joined it.
+    #[allow(dead_code)]
+    InternodeLink,
     /// The link already serves a session, and has room for one.
     AlreadyLinked,
     /// The far end is full: no free channel, a busy number, a

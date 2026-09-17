@@ -377,6 +377,10 @@ fn failure_of(why: session::Closed) -> (FailureReason, &'static str) {
         session::Closed::LinkFailure => (FailureReason::NoRoute, "link failed"),
         session::Closed::NoRoute => (FailureReason::NoRoute, ""),
         session::Closed::AlreadyLinked => (FailureReason::AlreadyLinked, ""),
+        session::Closed::InternodeLink => (
+            FailureReason::AlreadyLinked,
+            "the link to that station is an internode link",
+        ),
         session::Closed::Busy => (FailureReason::Busy, ""),
         // No reason names a shutdown; the detail does.
         session::Closed::EngineShutdown => (FailureReason::Unspecified, "engine shutting down"),
@@ -568,9 +572,9 @@ fn from_engine(received: Received) -> FromEngine {
                     session::Closed::LinkFailure | session::Closed::NoRoute => {
                         usession::CloseReason::LinkFailure
                     }
-                    session::Closed::AlreadyLinked | session::Closed::Busy => {
-                        usession::CloseReason::RemoteBusy
-                    }
+                    session::Closed::AlreadyLinked
+                    | session::Closed::InternodeLink
+                    | session::Closed::Busy => usession::CloseReason::RemoteBusy,
                     session::Closed::EngineShutdown => usession::CloseReason::EngineShutdown,
                 } as i32,
                 detail: String::new(),
