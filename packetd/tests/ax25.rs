@@ -230,3 +230,76 @@ fn an_ax25_call_to_a_service_callsign_reaches_its_listener() {
             .unwrap();
     });
 }
+
+/// An operator at B's node calls N7LEM from the operator's own
+/// callsign, which no port of B answers to, as LinBPQ places a node
+/// user's call.  A hears the operator, and A's answers, addressed to
+/// the operator, reach the link B placed.
+#[test]
+#[ignore = "ukza-aoo.2"]
+fn an_ax25_call_from_an_operators_callsign_is_heard_as_the_operator_and_answered() {
+    let ether = ether();
+    let (dir, a_sessions, b_sessions) = (&ether.dir, &ether.a_sessions, &ether.b_sessions);
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+
+    let listener = runtime.block_on(listening(
+        a_sessions,
+        usession::listen_request::Listen::Ax25(usession::Ax25Listen {
+            station: Some(station("N7LEM")),
+            ports: vec![],
+        }),
+    ));
+    let server = runtime.spawn(async move {
+        let mut taken = listener.accept().await;
+        let heard = taken.established.remote.clone();
+        taken.say("hello from N7LEM").await;
+        let mut said = Vec::new();
+        while let Ok(Some(msg)) = taken.circuit.message().await {
+            if let Some(usession::from_engine::Message::Data(data)) = msg.message {
+                said.extend(data);
+            }
+        }
+        (heard, String::from_utf8_lossy(&said).into_owned())
+    });
+
+    let output = Command::new(env!("CARGO_BIN_EXE_call"))
+        .args([
+            "N7LEM",
+            "--from",
+            "KZ2X",
+            "--protocol",
+            "ax25",
+            "--port",
+            "1",
+            "--sessions",
+            b_sessions,
+            "--send",
+            "hello from the caller",
+            "--seconds",
+            "10",
+        ])
+        .output()
+        .expect("run call");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        stdout.contains("hello from N7LEM"),
+        "the answer to the operator did not reach the caller:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
+        tail(&dir.join("a.log")),
+        tail(&dir.join("b.log"))
+    );
+    let (heard, said) = runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .expect("the listener should finish")
+            .unwrap()
+    });
+    assert_eq!(
+        heard,
+        Some(usession::Address {
+            address: Some(usession::address::Address::Station(station("KZ2X"))),
+        })
+    );
+    assert_eq!(said, "hello from the caller\r");
+}
