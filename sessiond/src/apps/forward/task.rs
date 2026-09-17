@@ -461,6 +461,56 @@ mod tests {
         cancel.cancel();
     }
 
+    async fn calls_on_the_first_tick(reverse_flag: bool) -> Option<Endpoint> {
+        use crate::types::config::ForwardRemoteConfig;
+        use crate::types::station;
+
+        let (profiles, wp, _hadr, _mheard, messages) =
+            crate::store::open_stores(&test_config()).expect("open test stores");
+        let engine = crate::mail::ForwardEngine::new(
+            vec![ForwardRemoteConfig {
+                id: Some(station::Id::parse("W1AW").unwrap()),
+                fwd_interval: 60,
+                reverse_flag,
+                ..Default::default()
+            }],
+            "N7LEM".into(),
+        );
+        let (calls_tx, mut calls) = tokio::sync::mpsc::channel(4);
+        let cancel = CancellationToken::new();
+        let _forward = spawn_forward_task(
+            engine,
+            Default::default(),
+            messages,
+            profiles,
+            wp,
+            None,
+            Arc::new(crate::apps::test_helpers::Answering(calls_tx)),
+            station::Id::parse("N7LEM").unwrap(),
+            cancel.clone(),
+        );
+        let call = tokio::time::timeout(Duration::from_secs(90), calls.recv()).await;
+        cancel.cancel();
+        call.ok().flatten().map(|(endpoint, _far)| endpoint)
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[ignore = "usrv-e5w.4"]
+    async fn a_reverse_partner_is_called_with_nothing_to_send() {
+        assert_eq!(
+            calls_on_the_first_tick(true).await,
+            Some(Endpoint::Netrom {
+                dst: crate::types::station::Id::parse("W1AW").unwrap(),
+                user: crate::types::station::Id::parse("N7LEM").unwrap(),
+            })
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_partner_with_nothing_to_send_and_no_reverse_flag_is_not_called() {
+        assert_eq!(calls_on_the_first_tick(false).await, None);
+    }
+
     #[tokio::test]
     async fn fwd_receive_message_via_forward_handle() {
         let (profiles, wp, _hadr, _mheard, messages) =

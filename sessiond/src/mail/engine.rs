@@ -119,6 +119,12 @@ impl ForwardEngine {
         ready
     }
 
+    pub fn reverse_due(&self, _remote: &station::Id, _now: Timestamp) -> bool {
+        false
+    }
+
+    pub fn reached(&mut self, _remote: &station::Id, _now: Timestamp) {}
+
     /// Route a newly created message to forward remotes.
     pub fn route_new_message(
         &self,
@@ -599,6 +605,27 @@ mod tests {
         assert_eq!(engine.timer_tick(60, at("23:00")), vec![id("W1AW")]);
         assert_eq!(engine.timer_tick(60, at("01:30")), vec![id("W1AW")]);
         assert_eq!(engine.timer_tick(60, at("12:00")), Vec::<station::Id>::new());
+    }
+
+    #[test]
+    #[ignore = "usrv-e5w.4"]
+    fn a_reverse_partner_is_due_a_call_once_rev_fwd_interval_has_passed_since_one_reached_it() {
+        let mut partner = make_partner("W1AW", 60);
+        partner.reverse_flag = true;
+        partner.rev_fwd_interval = 3600;
+        let mut engine = ForwardEngine::new(vec![partner], "TEST".into());
+        let w1aw = id("W1AW");
+
+        assert!(engine.reverse_due(&w1aw, ts(1000)), "never reached");
+        engine.reached(&w1aw, ts(1000));
+        assert!(!engine.reverse_due(&w1aw, ts(4599)));
+        assert!(engine.reverse_due(&w1aw, ts(4600)));
+    }
+
+    #[test]
+    fn a_partner_without_reverse_flag_is_never_due_a_reverse_call() {
+        let engine = ForwardEngine::new(vec![make_partner("W1AW", 60)], "TEST".into());
+        assert!(!engine.reverse_due(&id("W1AW"), ts(1000)));
     }
 
     #[test]
