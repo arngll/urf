@@ -13,7 +13,7 @@ use std::fmt;
 
 use bitfield_struct::bitfield;
 use winnow::Parser;
-use winnow::binary::be_u16;
+use winnow::binary::{be_u16, be_u32};
 use winnow::token::take;
 
 use crate::hamaddr::HamAddr;
@@ -121,6 +121,15 @@ pub enum MicLen {
 }
 
 impl MicLen {
+    fn from_bits(bits: u8) -> Self {
+        match bits & 0b11 {
+            0 => Self::Octets4,
+            1 => Self::Octets8,
+            2 => Self::Octets12,
+            _ => Self::Octets16,
+        }
+    }
+
     /// The MIC's length in octets.
     pub fn octets(self) -> usize {
         4 * (self as usize + 1)
@@ -153,6 +162,20 @@ impl Mic {
         }
     }
 
+    /// The MIC `octets` are, when there are 4, 8, 12 or 16 of them.
+    pub fn from_octets(octets: &[u8]) -> Option<Self> {
+        let len = match octets.len() {
+            4 => MicLen::Octets4,
+            8 => MicLen::Octets8,
+            12 => MicLen::Octets12,
+            16 => MicLen::Octets16,
+            _ => return None,
+        };
+        let mut mic = Self::unsealed(len);
+        mic.octets[..octets.len()].copy_from_slice(octets);
+        Some(mic)
+    }
+
     /// Its length.
     pub fn len(&self) -> MicLen {
         self.len
@@ -177,6 +200,29 @@ pub struct Security {
     pub(crate) mic: Mic,
 }
 
+impl Security {
+    /// A header for a frame to be sealed for authentication only, as
+    /// the specification urges on amateur frequencies: `counter` under
+    /// `key`, with a MIC of `mic_len` that sealing fills in.
+    pub fn authenticated(key: Key, counter: u32, mic_len: MicLen) -> Self {
+        Self {
+            encrypted: false,
+            key,
+            counter,
+            mic: Mic::unsealed(mic_len),
+        }
+    }
+
+    /// The security control field: `E`, `MICLN`, `KIM`.
+    pub(crate) fn scf(&self) -> u8 {
+        let kim = match self.key {
+            Key::Pair => 0,
+            Key::Index(_) => 1,
+        };
+        u8::from(self.encrypted) << 7 | (self.mic.len as u8) << 5 | kim << 3
+    }
+}
+
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 // Error
@@ -196,8 +242,6 @@ pub enum Error {
     /// A secured frame names its key by a mode the specification
     /// reserves.
     ReservedKeyMode(u8),
-    /// Frame has security flag set but security parsing is not implemented.
-    SecurityNotSupported,
 }
 
 impl fmt::Display for Error {
@@ -208,7 +252,6 @@ impl fmt::Display for Error {
             Self::AckWithDst => f.write_str("ARNGLL Ack frame has non-zero dst_len"),
             Self::InvalidAddress => f.write_str("invalid ARNGLL address"),
             Self::ReservedKeyMode(kim) => write!(f, "ARNGLL key mode {kim} is reserved"),
-            Self::SecurityNotSupported => f.write_str("ARNGLL security not supported"),
         }
     }
 }
@@ -414,7 +457,8 @@ impl FrameInfo {
                 .with_ack_requested(self.ack_requested)
                 .with_relay(self.relay.is_some())
                 .with_direction(is_outbound)
-                .with_relay_len(relay_len_code);
+                .with_relay_len(relay_len_code)
+                .with_security(self.security.is_some());
             out.push(lsb.into_bits());
         }
 
@@ -431,7 +475,17 @@ impl FrameInfo {
         if self.frame_type == FrameType::Ack {
             out.extend_from_slice(&self.ack_crc.to_be_bytes());
         }
+        if let Some(security) = &self.security {
+            out.push(security.scf());
+            out.extend_from_slice(&security.counter.to_be_bytes());
+            if let Key::Index(index) = security.key {
+                out.push(index);
+            }
+        }
         out.extend_from_slice(payload);
+        if let Some(security) = &self.security {
+            out.extend_from_slice(security.mic.as_bytes());
+        }
 
         out
     }
@@ -520,11 +574,11 @@ fn parse_arngll(input: &mut &[u8]) -> winnow::PResult<FrameInfo, Error> {
         0
     };
 
-    if has_security {
-        return Err(winnow::error::ErrMode::Backtrack(
-            Error::SecurityNotSupported,
-        ));
-    }
+    let security = if has_security {
+        Some(parse_security(input)?)
+    } else {
+        None
+    };
 
     Ok(FrameInfo {
         version: ver,
@@ -535,7 +589,38 @@ fn parse_arngll(input: &mut &[u8]) -> winnow::PResult<FrameInfo, Error> {
         src,
         relay,
         ack_crc,
-        security: None,
+        security,
+    })
+}
+
+/// A secured frame's `SECINFO`, and its MIC off the end of what
+/// follows, which leaves the payload.
+fn parse_security(input: &mut &[u8]) -> winnow::PResult<Security, Error> {
+    let scf = take(1usize).parse_next(input)?[0];
+    let counter = be_u32.parse_next(input)?;
+    let key = match (scf >> 3) & 0b11 {
+        0 => Key::Pair,
+        1 => Key::Index(take(1usize).parse_next(input)?[0]),
+        kim => {
+            return Err(winnow::error::ErrMode::Backtrack(Error::ReservedKeyMode(
+                kim,
+            )));
+        }
+    };
+    let len = MicLen::from_bits(scf >> 5);
+    let Some(split) = input.len().checked_sub(len.octets()) else {
+        return Err(winnow::error::ErrMode::Backtrack(Error::TooShort(
+            input.len(),
+        )));
+    };
+    let (payload, trailer) = input.split_at(split);
+    let mic = Mic::from_octets(trailer).expect("a MIC as long as its length says");
+    *input = payload;
+    Ok(Security {
+        encrypted: scf & 0x80 != 0,
+        key,
+        counter,
+        mic,
     })
 }
 
@@ -663,10 +748,7 @@ mod tests {
     /// A data frame from N6NFI to N6DRC with "hi" in it, secured with
     /// key index 7, counter 0x01020304 and an 8-octet MIC of 0xAA.
     fn secured() -> (FrameInfo, Vec<u8>) {
-        let mic = Mic {
-            len: MicLen::Octets8,
-            octets: [0xAA; 16],
-        };
+        let mic = Mic::from_octets(&[0xAA; 8]).unwrap();
         let frame =
             FrameInfo::data(addr("N6DRC"), addr("N6NFI"), None).with_security(Some(Security {
                 encrypted: false,
@@ -688,14 +770,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-3fe.1"]
     fn a_secured_frame_is_written_with_its_security_header_and_mic() {
         let (frame, wire) = secured();
         assert_eq!(frame.to_vec(b"hi"), wire);
     }
 
     #[test]
-    #[ignore = "ukza-3fe.1"]
     fn a_secured_frame_reads_back_as_it_was_written() {
         let (frame, wire) = secured();
         let (read, payload) = FrameInfo::parse(&wire).unwrap();
@@ -703,17 +783,13 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-3fe.1"]
     fn a_key_named_by_addresses_has_no_key_index_on_the_wire() {
         let frame =
             FrameInfo::data(addr("N6DRC"), addr("N6NFI"), None).with_security(Some(Security {
                 encrypted: true,
                 key: Key::Pair,
                 counter: 9,
-                mic: Mic {
-                    len: MicLen::Octets4,
-                    octets: [0x11; 16],
-                },
+                mic: Mic::from_octets(&[0x11; 4]).unwrap(),
             }));
         let wire = frame.to_vec(b"x");
         assert_eq!(
@@ -725,25 +801,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "ukza-3fe.1"]
     fn a_reserved_key_mode_or_a_mic_longer_than_the_frame_is_refused() {
         let (_, mut wire) = secured();
         wire[10] = 0x30; // KIM 2
         assert_eq!(FrameInfo::parse(&wire), Err(Error::ReservedKeyMode(2)));
         let (_, wire) = secured();
         assert_eq!(FrameInfo::parse(&wire[..20]), Err(Error::TooShort(20)));
-    }
-
-    // --- Security flag → SecurityNotSupported ---
-
-    #[test]
-    fn parse_security_flagged_frame() {
-        // Build a Data frame with security bit set in LSB.
-        let frame = FrameInfo::data(addr("X1X"), addr("HUXLEY"), None);
-        let mut bytes = frame.to_vec(b"payload");
-        // Set security bit (bit 7 of LSB, which is bytes[1]).
-        bytes[1] |= 0x80;
-        assert_eq!(FrameInfo::parse(&bytes), Err(Error::SecurityNotSupported));
     }
 
     // --- Truncated field paths ---

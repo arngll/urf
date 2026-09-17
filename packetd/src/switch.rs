@@ -791,6 +791,13 @@ impl Handle {
     ) {
         use protocol::arngll::FrameType;
         use protocol::hamaddr::Kind;
+        // A port holds no keys yet, so a secured frame can be checked
+        // by none: it is neither heard, acknowledged nor relayed
+        // (ukza-3fe).
+        if info.security().is_some() {
+            tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(), "ARNGLL: a secured frame, and no key to check it");
+            return;
+        }
         if info.frame_type() == FrameType::Ack {
             if self.acks.heard(port_id, info.ack_crc(), info.src()) {
                 tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(), "ARNGLL: ack matched");
@@ -3038,6 +3045,31 @@ mod tests {
         assert_eq!(relayed.frame_type(), protocol::arngll::FrameType::Data);
         assert_eq!(payload, b"via us");
         assert!(port_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_secured_frame_on_a_port_with_no_keys_is_not_acknowledged_or_heard() {
+        let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+        let mut heard = handle.datagrams().subscribe(crate::datagram::Filter {
+            protocols: std::collections::BTreeSet::new(),
+            ports: crate::listener::Ports::Every,
+        });
+        let us = HamAddr::try_from_callsign("NJ7P").unwrap();
+        let them = HamAddr::try_from_callsign("N7LEM").unwrap();
+        let security = protocol::arngll::Security::authenticated(
+            protocol::arngll::Key::Index(1),
+            1,
+            protocol::arngll::MicLen::Octets8,
+        );
+        let raw = protocol::arngll::FrameInfo::data(us, them, None)
+            .with_ack_requested(true)
+            .with_security(Some(security))
+            .to_vec(b"sealed");
+
+        handle.route_frame(VHF, &raw);
+
+        assert!(port_rx.try_recv().is_err(), "no ack");
+        assert!(heard.try_recv().is_err(), "not heard");
     }
 
     #[test]

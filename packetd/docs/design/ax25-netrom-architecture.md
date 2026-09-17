@@ -2300,7 +2300,7 @@ neighbour and each repeats to the other.
 - IP encapsulation over AX.25 (PID 0xCC/0xCD)
 - Monitoring / sniffer mode
 - Dynamic channel discovery (startup validation only)
-- ARNGLL security (AES-OCB) — deferred
+- ARNGLL security (AES-OCB): see [arngll-security](arngll-security.md) (ukza-3fe)
 - ARNGLL coordinator/TSA assignment — deferred
 
 ## Flow Control and Session Architecture
