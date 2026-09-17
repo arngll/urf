@@ -206,6 +206,9 @@ impl ForwardTask {
                 let counts = self.engine.fwd_queue_counts(&self.messages);
                 let _ = reply.send(counts);
             }
+            ForwardCommand::Reached { remote } => {
+                self.engine.reached(&remote, Timestamp::now());
+            }
             ForwardCommand::Offer { remote, reply } => {
                 let _ = reply.send(
                     self.engine.remote_config(&remote).map(|c| SidFlags::offered_to(Some(c))),
@@ -235,7 +238,9 @@ impl ForwardTask {
                 return;
             }
         };
-        if tx_queue.is_empty() {
+        if tx_queue.is_empty()
+            && (config.abtp.is_some() || !self.engine.reverse_due(remote, Timestamp::now()))
+        {
             log::debug!("Forward[{remote}]: no messages for {dst}, skipping");
             return;
         }
@@ -495,7 +500,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    #[ignore = "usrv-e5w.4"]
     async fn a_reverse_partner_is_called_with_nothing_to_send() {
         assert_eq!(
             calls_on_the_first_tick(true).await,

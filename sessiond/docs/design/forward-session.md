@@ -284,6 +284,12 @@ Timers decremented on each 60-second tick; when ≤ 0, session fires and
 timer resets.  A partner with `fwd_times` is called only when the tick
 falls inside one of its bands (UTC, whole minutes, a band may pass
 midnight), as LinBPQ's `FWDTimerProc` checks `FWDBands`.
+A partner with nothing queued is called anyway when it has
+`reverse_flag` and `rev_fwd_interval` has passed since a call last
+reached it (`ForwardHandle::reached`, sent once the connection and
+its script are up), so it can send us its mail: LinBPQ's `ReverseFlag`
+and `LastReverseForward`.  An ABTP partner is not, since an ABTP
+caller only sends.
 
 ## ABTP Equivalent Strategy
 

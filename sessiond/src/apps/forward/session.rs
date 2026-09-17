@@ -86,6 +86,10 @@ pub async fn run_forward_session(
         }
     }
 
+    if let Err(e) = fwd.reached(&remote).await {
+        log::warn!("Forward[{remote}]: telling the forward task the partner was reached: {e}");
+    }
+
     // Create and start the forward session state machine.
     let session = AwaitingSid::new_outgoing(&partner, tx_queue);
     let actions = session.on_connected();

@@ -77,6 +77,9 @@ pub enum ForwardCommand {
     QueryFwdQueueCounts {
         reply: oneshot::Sender<std::collections::HashMap<station::Id, usize>>,
     },
+    Reached {
+        remote: station::Id,
+    },
     Offer {
         remote: station::Id,
         reply: oneshot::Sender<Option<SidFlags>>,
@@ -233,6 +236,13 @@ impl ForwardHandle {
             .await
             .map_err(|_| ForwardError::Gone)?;
         reply_rx.await.map_err(|_| ForwardError::Gone)
+    }
+
+    pub async fn reached(&self, remote: &station::Id) -> Result<(), ForwardError> {
+        self.tx
+            .send(ForwardCommand::Reached { remote: remote.clone() })
+            .await
+            .map_err(|_| ForwardError::Gone)
     }
 
     pub async fn offer(&self, remote: &station::Id) -> Result<Option<SidFlags>, ForwardError> {

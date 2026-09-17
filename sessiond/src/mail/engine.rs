@@ -40,12 +40,17 @@ impl From<StoreError> for Rejection {
     }
 }
 
+struct Schedule {
+    timer: u32,
+    reached: Option<Timestamp>,
+}
+
 /// The forwarding engine — manages scheduling and remote configuration.
 pub struct ForwardEngine {
     /// Forward remote configurations.
     partners: Vec<ForwardRemoteConfig>,
     /// Per-remote countdown timers (decremented each tick, fires at 0).
-    fwd_timers: Vec<u32>,
+    schedules: Vec<Schedule>,
     /// Local callsign for routing.
     local: String,
     /// Message filter configuration for inbound forwarded messages.
@@ -55,10 +60,11 @@ pub struct ForwardEngine {
 
 impl ForwardEngine {
     pub fn new(partners: Vec<ForwardRemoteConfig>, local: String) -> Self {
-        let timers = partners.iter().map(|p| p.fwd_interval).collect();
+        let schedules =
+            partners.iter().map(|p| Schedule { timer: p.fwd_interval, reached: None }).collect();
         Self {
             partners,
-            fwd_timers: timers,
+            schedules,
             local,
             filter_config: FilterConfig::default(),
             sysop: crate::mail::sysop::Address::Mailbox,
@@ -102,12 +108,12 @@ impl ForwardEngine {
     pub fn timer_tick(&mut self, elapsed_secs: u32, now: Timestamp) -> Vec<station::Id> {
         let at = now.to_zoned(jiff::tz::TimeZone::UTC).time();
         let mut ready = Vec::new();
-        for (partner, timer) in self.partners.iter().zip(self.fwd_timers.iter_mut()) {
-            if *timer > elapsed_secs {
-                *timer -= elapsed_secs;
+        for (partner, schedule) in self.partners.iter().zip(self.schedules.iter_mut()) {
+            if schedule.timer > elapsed_secs {
+                schedule.timer -= elapsed_secs;
                 continue;
             }
-            *timer = partner.fwd_interval;
+            schedule.timer = partner.fwd_interval;
             let in_band =
                 partner.fwd_times.is_empty() || partner.fwd_times.iter().any(|b| b.contains(at));
             if let Some(id) = &partner.id
@@ -119,11 +125,22 @@ impl ForwardEngine {
         ready
     }
 
-    pub fn reverse_due(&self, _remote: &station::Id, _now: Timestamp) -> bool {
-        false
+    pub fn reverse_due(&self, remote: &station::Id, now: Timestamp) -> bool {
+        let Some(idx) = self.find_remote(remote) else {
+            return false;
+        };
+        let partner = &self.partners[idx];
+        partner.reverse_flag
+            && self.schedules[idx].reached.is_none_or(|at| {
+                now.as_second() - at.as_second() >= i64::from(partner.rev_fwd_interval)
+            })
     }
 
-    pub fn reached(&mut self, _remote: &station::Id, _now: Timestamp) {}
+    pub fn reached(&mut self, remote: &station::Id, now: Timestamp) {
+        if let Some(idx) = self.find_remote(remote) {
+            self.schedules[idx].reached = Some(now);
+        }
+    }
 
     /// Route a newly created message to forward remotes.
     pub fn route_new_message(
@@ -608,7 +625,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "usrv-e5w.4"]
     fn a_reverse_partner_is_due_a_call_once_rev_fwd_interval_has_passed_since_one_reached_it() {
         let mut partner = make_partner("W1AW", 60);
         partner.reverse_flag = true;

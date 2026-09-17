@@ -354,8 +354,8 @@ and its listeners.  Present, the BBS runs.
 | `services.mail.forward_remote.ha_patterns` | list of strings | none | Route bulletins whose hierarchical address matches here. |
 | `services.mail.forward_remote.ha_patterns_personal` | list of strings | none | The same for personal messages. |
 | `services.mail.forward_remote.fwd_interval` | integer seconds | `3600` | How often to call. |
-| `services.mail.forward_remote.rev_fwd_interval` | integer seconds | `0` | How often to poll for reverse forwarding; `0` is `fwd_interval`. |
-| `services.mail.forward_remote.reverse_flag` | bool | `#false` | Ask the partner for its mail after sending ours. |
+| `services.mail.forward_remote.rev_fwd_interval` | integer seconds | `0` | The least time between reverse calls, from the last call that reached the partner; `0` is every `fwd_interval`. |
+| `services.mail.forward_remote.reverse_flag` | bool | `#false` | Call the partner for its mail even with nothing to send. |
 | `services.mail.forward_remote.max_fbb_block_size` | integer | `10000` | The largest FBB block. |
 | `services.mail.forward_remote.allow_blocked` | bool | `#false` | Offer FBB blocked mode. |
 | `services.mail.forward_remote.allow_compressed` | bool | `#false` | Offer FBB compression. |
