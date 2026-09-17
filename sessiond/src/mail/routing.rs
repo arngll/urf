@@ -57,6 +57,34 @@ pub fn ha_match_depth(msg_ha: &str, pattern: &str) -> usize {
     if msg_suffix == pat_parts.as_slice() { pat_parts.len() } else { 0 }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Settings {
+    pub bbsha: String,
+    pub four_char_cont: bool,
+    pub send_p_to_multiple: bool,
+}
+
+pub struct Routes {
+    partners: Vec<ForwardRemoteConfig>,
+    settings: Settings,
+}
+
+impl Routes {
+    pub fn new(partners: &[ForwardRemoteConfig], settings: Settings) -> Self {
+        Self { partners: partners.to_vec(), settings }
+    }
+
+    pub fn for_message(
+        &self,
+        msg: &message::Header,
+        wp: Option<&dyn wp::Store>,
+        profiles: Option<&dyn profile::Store>,
+    ) -> Vec<station::Id> {
+        let _ = (msg, wp, profiles, &self.partners, &self.settings);
+        todo!("usrv-e5w.6.2")
+    }
+}
+
 /// Route a message to the appropriate forward remotes.
 ///
 /// Returns a Vec of remote station identifiers that should receive the message.
@@ -699,5 +727,199 @@ mod tests {
         let msg = make_header(message::Type::Personal, "VK2DOT", "UNKNOWN", "");
         let result = route_message_with_profiles(&msg, &[partner], "TEST", None, Some(&profiles));
         assert!(result.is_empty());
+    }
+
+    fn at_home(call: &str, bbsha: &str) -> ForwardRemoteConfig {
+        ForwardRemoteConfig { bbsha: bbsha.into(), ..make_partner(call) }
+    }
+
+    fn here(bbsha: &str) -> Settings {
+        Settings { bbsha: bbsha.into(), ..Settings::default() }
+    }
+
+    fn sent(routes: &Routes, msg: &message::Header) -> Vec<String> {
+        routes.for_message(msg, None, None).iter().map(station::Id::to_string).collect()
+    }
+
+    fn bulletin(at: &str) -> message::Header {
+        make_header(message::Type::Bulletin, "N7LEM", "ALL", at)
+    }
+
+    fn personal(to: &str, at: &str) -> message::Header {
+        make_header(message::Type::Personal, "N7LEM", to, at)
+    }
+
+    #[test]
+    #[ignore = "usrv-e5w.6.2"]
+    fn a_bulletin_is_directed_until_it_reaches_our_area_and_then_floods() {
+        let mut in_britain = at_home("G8BPQ", "G8BPQ.GBR.EU");
+        in_britain.ha_patterns = vec!["EU".into()];
+        let mut in_germany = at_home("DB0FOO", "DB0FOO.DEU.EU");
+        in_germany.ha_patterns = vec!["EU".into()];
+        in_germany.ha_patterns_personal = vec!["DEU.EU".into()];
+        let partners = vec![in_britain, in_germany];
+
+        // We are in Britain.  A bulletin to Europe has arrived, and
+        // goes to everyone in Europe.
+        let routes = Routes::new(&partners, here("W1AW.GBR.EU"));
+        assert_eq!(sent(&routes, &bulletin("EU")), ["G8BPQ", "DB0FOO"]);
+
+        // One to Germany has not arrived: it is directed by the routes
+        // for a personal message, and only Germany has one.
+        assert_eq!(sent(&routes, &bulletin("DEU.EU")), ["DB0FOO"]);
+
+        // The same bulletin at a station in Germany has arrived.
+        let routes = Routes::new(&partners, here("DB0BAR.DEU.EU"));
+        assert_eq!(sent(&routes, &bulletin("DEU.EU")), ["G8BPQ", "DB0FOO"]);
+    }
+
+    #[test]
+    #[ignore = "usrv-e5w.6.2"]
+    fn a_flood_goes_only_to_a_partner_in_the_area_that_says_where_it_is() {
+        let mut in_britain = at_home("G8BPQ", "G8BPQ.GBR.EU");
+        in_britain.ha_patterns = vec!["WW".into()];
+        let mut in_america = at_home("W1AW", "W1AW.CT.USA.NA");
+        in_america.ha_patterns = vec!["WW".into()];
+        let mut nowhere = make_partner("VK2DOT");
+        nowhere.ha_patterns = vec!["WW".into()];
+        let partners = vec![in_britain, in_america, nowhere];
+        let routes = Routes::new(&partners, here("GB7XXX.GBR.EU"));
+
+        assert_eq!(
+            sent(&routes, &bulletin("EU")),
+            ["G8BPQ"],
+            "a bulletin for Europe is for the partners in Europe"
+        );
+        assert_eq!(
+            sent(&routes, &bulletin("WW")),
+            ["G8BPQ", "W1AW"],
+            "a partner that says where it is not is never flooded to"
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-e5w.6.2"]
+    fn a_flooded_bulletin_needs_a_route_that_holds_the_whole_area() {
+        let mut narrow = at_home("G8BPQ", "G8BPQ.GBR.EU");
+        narrow.ha_patterns = vec!["GBR.EU".into()];
+        let mut wide = at_home("GB7XXX", "GB7XXX.GBR.EU");
+        wide.ha_patterns = vec!["EU".into()];
+        let partners = vec![narrow, wide];
+        let routes = Routes::new(&partners, here("GB7YYY.GBR.EU"));
+
+        assert_eq!(
+            sent(&routes, &bulletin("EU")),
+            ["GB7XXX"],
+            "a route for Britain does not hold a bulletin for Europe"
+        );
+        assert_eq!(sent(&routes, &bulletin("GBR.EU")), ["G8BPQ", "GB7XXX"]);
+    }
+
+    #[test]
+    #[ignore = "usrv-e5w.6.2"]
+    fn a_directed_message_goes_by_the_call_then_the_bbs_then_the_deepest_route() {
+        let mut by_call = make_partner("G8BPQ");
+        by_call.to_calls = vec!["N7LEM".into()];
+        let mut by_bbs = make_partner("W1AW");
+        by_bbs.at_calls = vec!["VK2DOT".into()];
+        let mut shallow = make_partner("DB0FOO");
+        shallow.ha_patterns_personal = vec!["OC".into()];
+        let mut deep = make_partner("VK3XX");
+        deep.ha_patterns_personal = vec!["AUS.OC".into()];
+        let partners = vec![by_call, by_bbs, shallow, deep];
+        let routes = Routes::new(&partners, here("W1AW.CT.USA.NA"));
+
+        assert_eq!(
+            sent(&routes, &personal("N7LEM", "VK2DOT.NSW.AUS")),
+            ["G8BPQ"],
+            "the call it is for comes first"
+        );
+        assert_eq!(
+            sent(&routes, &personal("VK2ABC", "VK2DOT.NSW.AUS")),
+            ["W1AW"],
+            "then the BBS it is at"
+        );
+        assert_eq!(
+            sent(&routes, &personal("VK2ABC", "VK5ZZZ.SA.AUS")),
+            ["VK3XX"],
+            "then the route that holds the most of its address"
+        );
+        assert_eq!(
+            sent(&routes, &personal("VK2ABC", "ZL1ABC.NZL")),
+            ["DB0FOO"],
+            "New Zealand is in Oceania but not in Australia"
+        );
+        assert!(sent(&routes, &personal("VK2ABC", "W1XYZ.MA.USA")).is_empty());
+    }
+
+    #[test]
+    #[ignore = "usrv-e5w.6.2"]
+    fn a_personal_message_goes_to_every_deepest_route_when_the_operator_says_so() {
+        let mut one = make_partner("VK3XX");
+        one.ha_patterns_personal = vec!["AUS.OC".into()];
+        let mut two = make_partner("VK5YY");
+        two.ha_patterns_personal = vec!["AUS.OC".into()];
+        let partners = vec![one, two];
+        let msg = personal("VK2ABC", "VK2DOT.NSW.AUS");
+
+        let routes = Routes::new(&partners, here("W1AW.CT.USA.NA"));
+        assert_eq!(sent(&routes, &msg), ["VK3XX"], "the first of them");
+
+        let routes =
+            Routes::new(&partners, Settings { send_p_to_multiple: true, ..here("W1AW.CT.USA.NA") });
+        assert_eq!(sent(&routes, &msg), ["VK3XX", "VK5YY"]);
+    }
+
+    #[test]
+    #[ignore = "usrv-e5w.6.2"]
+    fn a_wildcarded_bbs_is_the_last_word_and_the_longest_wins() {
+        let mut short = make_partner("G8BPQ");
+        short.at_calls = vec!["VK*".into()];
+        let mut long = make_partner("VK3XX");
+        long.at_calls = vec!["VK2*".into()];
+        let partners = vec![short, long];
+        let routes = Routes::new(&partners, here("W1AW.CT.USA.NA"));
+
+        assert_eq!(sent(&routes, &personal("VK2ABC", "VK2DOT.NSW.AUS")), ["VK3XX"]);
+        assert_eq!(sent(&routes, &personal("VK5ABC", "VK5ZZZ.SA.AUS")), ["G8BPQ"]);
+        assert!(sent(&routes, &personal("W1XYZ", "W1AW.CT.USA")).is_empty());
+        assert_eq!(
+            sent(&routes, &bulletin("VK2DOT.NSW.AUS")),
+            ["VK3XX"],
+            "a bulletin no partner takes falls back the same way"
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-e5w.6.2"]
+    fn a_bulletin_with_no_bbs_goes_only_where_a_call_says() {
+        let mut named = make_partner("G8BPQ");
+        named.to_calls = vec!["ALL".into()];
+        let mut in_europe = at_home("DB0FOO", "DB0FOO.DEU.EU");
+        in_europe.ha_patterns = vec!["WW".into()];
+        let partners = vec![named, in_europe];
+        let routes = Routes::new(&partners, here("GB7XXX.GBR.EU"));
+
+        assert_eq!(
+            sent(&routes, &bulletin("")),
+            ["G8BPQ"],
+            "an address the message does not have says nothing of where it goes"
+        );
+    }
+
+    #[test]
+    #[ignore = "usrv-e5w.6.2"]
+    fn a_partner_that_takes_personal_messages_only_takes_no_bulletin() {
+        let mut only = at_home("G8BPQ", "G8BPQ.GBR.EU");
+        only.personal_only = true;
+        only.ha_patterns = vec!["WW".into()];
+        only.ha_patterns_personal = vec!["WW".into()];
+        only.to_calls = vec!["ALL".into()];
+        let partners = vec![only];
+        let routes = Routes::new(&partners, here("GB7XXX.GBR.EU"));
+
+        assert!(sent(&routes, &bulletin("EU")).is_empty());
+        assert!(sent(&routes, &bulletin("DEU.EU")).is_empty());
+        assert_eq!(sent(&routes, &personal("N7LEM", "W1AW.CT.USA")), ["G8BPQ"]);
     }
 }
