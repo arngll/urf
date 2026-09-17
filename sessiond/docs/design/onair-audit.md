@@ -69,7 +69,7 @@ forms.
 | `LN` (was since last) | `LN` unread status | | **applied**: `LN LY LF LD LH LK` list by status |
 | `LB [cat]` | `LB`, no category | ours takes one | keep |
 | — | `LC` categories, `LR` oldest first, combined letters `LMP` | ordering and combination | follow-up |
-| `NA[ME]`, `ZI[P]`, `QT[H]` | `N`, `Z`, `Q` | | **applied**: `N[AME]`, `Z[IP]`, `Q[TH]` |
+| `NA[ME]`, `ZI[P]`, `QT[H]` | `N`, `Z`, `Q` | | **applied**: `N[AME]`, `Z[IP]`, `Q[TH]`; with no value, each and `HO[MEBBS]` say the current one, as LinBPQ does (usrv-7mo.3) |
 | `HO[MEBBS]`, `PA[SSWORD]`, `PR[OFILE]` | `HO`… (`H` is help), `PASS` (any prefix, `P` included), no PROFILE | | keep: `P` alone as PASSWORD is a trap |
 | `DD`, `DDU` | `YAPP`, `FILES`, `READ file` | file transfer | out of scope now |
 | `H[ELP]`, `?` | same | help text differs | keep ours |

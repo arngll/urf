@@ -43,10 +43,10 @@ pub enum BbsCommands {
     Node,
     /// A selection command: worth the selection it names.
     Select(Selection),
-    SetName(String),
-    SetHomeBbs(String),
-    SetQth(String),
-    SetZip(String),
+    Name(Option<String>),
+    HomeBbs(Option<String>),
+    Qth(Option<String>),
+    Zip(Option<String>),
     SetPassword(String),
     Profile,
     Download {
@@ -139,20 +139,20 @@ const SIGNATURES: &[Signature] = &[
     Signature { operation: "not", params: &[Reads::required("a", ValueType::MsgList)], quals: &[] },
     Signature {
         operation: "name",
-        params: &[Reads::required("name", ValueType::Text)],
+        params: &[Reads::optional("name", ValueType::Text)],
         quals: &[],
     },
     Signature {
         operation: "homebbs",
-        params: &[Reads::required("bbs", ValueType::Word)],
+        params: &[Reads::optional("bbs", ValueType::Word)],
         quals: &[],
     },
     Signature {
         operation: "qth",
-        params: &[Reads::required("location", ValueType::Text)],
+        params: &[Reads::optional("location", ValueType::Text)],
         quals: &[],
     },
-    Signature { operation: "zip", params: &[Reads::required("code", ValueType::Word)], quals: &[] },
+    Signature { operation: "zip", params: &[Reads::optional("code", ValueType::Word)], quals: &[] },
     Signature {
         operation: "password",
         params: &[Reads::required("password", ValueType::Text)],
@@ -169,6 +169,14 @@ const SIGNATURES: &[Signature] = &[
 
 fn text(text: String) -> Result<Evaluated, Diagnostic> {
     Ok(Evaluated::value(Value::Text(text)))
+}
+
+fn current(what: &str, value: &str) -> Result<Evaluated, Diagnostic> {
+    if value.is_empty() {
+        text(format!("{what} is not set\n"))
+    } else {
+        text(format!("{what} is {value}\n"))
+    }
 }
 
 fn store_error(e: crate::store::StoreError) -> Diagnostic {
@@ -303,22 +311,28 @@ impl BbsCommands {
             }
             Self::Select(which) => Ok(Evaluated::value(Value::MsgList(which))),
             Self::Node => Ok(Evaluated::then(Control::Transition(Next::Node))),
-            Self::SetName(name) => {
+            Self::Name(Some(name)) => {
                 bbs.set_name(&name).map_err(store_error)?;
                 text("Name updated.\n".to_owned())
             }
-            Self::SetHomeBbs(home) => {
+            Self::Name(None) => current("Name", &bbs.view_profile().map_err(store_error)?.name),
+            Self::HomeBbs(Some(home)) => {
                 bbs.set_homebbs(&home).map_err(store_error)?;
                 text("HomeBBS updated.\n".to_owned())
             }
-            Self::SetQth(qth) => {
+            Self::HomeBbs(None) => {
+                current("HomeBBS", &bbs.view_profile().map_err(store_error)?.homebbs)
+            }
+            Self::Qth(Some(qth)) => {
                 bbs.set_qth(&qth).map_err(store_error)?;
                 text("QTH updated.\n".to_owned())
             }
-            Self::SetZip(zip) => {
+            Self::Qth(None) => current("QTH", &bbs.view_profile().map_err(store_error)?.qth),
+            Self::Zip(Some(zip)) => {
                 bbs.set_zip(&zip).map_err(store_error)?;
                 text("ZIP updated.\n".to_owned())
             }
+            Self::Zip(None) => current("ZIP", &bbs.view_profile().map_err(store_error)?.zip),
             Self::Profile => {
                 text(format::format_profile(&bbs.view_profile().map_err(store_error)?))
             }
@@ -404,10 +418,10 @@ impl Bound for BbsCommands {
                 Box::new(selection(bound, "b")?),
             )),
             "not" => Self::Select(Selection::Not(Box::new(selection(bound, "a")?))),
-            "name" => Self::SetName(bound.text("name")?),
-            "homebbs" => Self::SetHomeBbs(bound.word("bbs")?),
-            "qth" => Self::SetQth(bound.text("location")?),
-            "zip" => Self::SetZip(bound.word("code")?),
+            "name" => Self::Name(bound.text_opt("name")?),
+            "homebbs" => Self::HomeBbs(bound.word_opt("bbs")?),
+            "qth" => Self::Qth(bound.text_opt("location")?),
+            "zip" => Self::Zip(bound.word_opt("code")?),
             "password" => Self::SetPassword(bound.text("password")?),
             "profile" => Self::Profile,
             "download" => Self::Download { file: bound.word("file")? },
@@ -555,7 +569,7 @@ mod tests {
             bound("s vk2dot"),
             BbsCommands::Send { kind: message::Type::Personal, to: "VK2DOT".into(), at: "".into() }
         );
-        assert_eq!(bound("na John Smith"), BbsCommands::SetName("John Smith".into()));
+        assert_eq!(bound("na John Smith"), BbsCommands::Name(Some("John Smith".into())));
         assert_eq!(bound("dd notes.txt"), BbsCommands::Download { file: "notes.txt".into() });
         let defs = Definitions::parse(BBS).unwrap();
         let bad = defs.resolve("s vk2dot noam").unwrap();

@@ -133,24 +133,24 @@ command "not" category="Selections" help="Messages outside a selection" returns=
         param "a" type="msglist"
     }
 }
-command "n*ame" category="Profile" help="Set your name" returns="text" {
+command "n*ame" category="Profile" help="Show or set your name" returns="text" {
     args {
-        param "name" type="text"
+        param "name" type="text" min=0
     }
 }
-command "ho*mebbs" category="Profile" help="Set your home BBS" returns="text" {
+command "ho*mebbs" category="Profile" help="Show or set your home BBS" returns="text" {
     args {
-        param "bbs" type="word"
+        param "bbs" type="word" min=0
     }
 }
-command "q*th" category="Profile" help="Set your QTH" returns="text" {
+command "q*th" category="Profile" help="Show or set your QTH" returns="text" {
     args {
-        param "location" type="text"
+        param "location" type="text" min=0
     }
 }
-command "z*ip" category="Profile" help="Set your postal code" returns="text" {
+command "z*ip" category="Profile" help="Show or set your postal code" returns="text" {
     args {
-        param "code" type="word"
+        param "code" type="word" min=0
     }
 }
 command "pa*ssword" category="Profile" help="Set your password" returns="text" {

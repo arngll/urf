@@ -506,7 +506,7 @@ mod tests {
         assert_eq!(say(&mut ui, "B").await, vec![Response::Disconnect]);
         assert_eq!(say(&mut ui, "BYE").await, vec![Response::Disconnect]);
         assert_eq!(say(&mut ui, "quit").await, vec![Response::Disconnect]);
-        assert_eq!(say(&mut ui, "q").await, said("*** Usage: Q[TH] location\n"));
+        assert_eq!(say(&mut ui, "q").await, said("QTH is not set\n"));
     }
 
     #[tokio::test]
@@ -731,7 +731,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "usrv-7mo.3"]
     async fn a_profile_command_with_no_value_says_the_current_one() {
         let mut ui = make_text_ui();
         assert_eq!(say(&mut ui, "N").await, said("Name is not set\n"));
@@ -753,7 +752,6 @@ mod tests {
         let mut ui = make_text_ui();
         assert_eq!(say(&mut ui, "NAME John Smith").await, said("Name updated.\n"));
         assert_eq!(say(&mut ui, "NA Test").await, said("Name updated.\n"));
-        assert_eq!(say(&mut ui, "NAME").await, said("*** Usage: N[AME] name\n"));
         assert_eq!(say(&mut ui, "HOMEBBS vk2rza.nsw.aus.oc").await, said("HomeBBS updated.\n"));
         assert_eq!(say(&mut ui, "HO W1AW").await, said("HomeBBS updated.\n"));
         assert_eq!(say(&mut ui, "QTH New York City").await, said("QTH updated.\n"));
