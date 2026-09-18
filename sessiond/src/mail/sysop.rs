@@ -20,6 +20,36 @@ impl Address {
         }
     }
 
+    pub fn housekeeping(&self, said: &str, now: Timestamp) -> (message::Header, String) {
+        self.notice("Housekeeping".to_owned(), said.to_owned(), now)
+    }
+
+    fn notice(&self, subject: String, body: String, now: Timestamp) -> (message::Header, String) {
+        let to = match self {
+            Self::Mailbox => "SYSOP".to_owned(),
+            Self::Callsign(call) => call.to_string(),
+        };
+        let header = message::Header {
+            id: message::Id(0),
+            msg_type: message::Type::Personal,
+            from: "SYSTEM".into(),
+            to,
+            at: String::new(),
+            bid: String::new(),
+            subject,
+            body_length: body.len(),
+            created: now,
+            read_at: None,
+            forwarded_at: None,
+            attachments: Vec::new(),
+            read: false,
+            killed: false,
+            held: false,
+            delivered: false,
+        };
+        (header, body)
+    }
+
     pub fn held(
         &self,
         id: message::Id,

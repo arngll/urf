@@ -385,6 +385,14 @@ impl ForwardEngine {
         // 1. Find and kill expired messages
         match store.all_headers() {
             Ok(headers) => {
+                for (report, text) in
+                    housekeeping::generate_non_delivery_messages(&headers, config, now)
+                {
+                    match store.create_message(report, &text) {
+                        Ok(_) => result.non_delivery_reports += 1,
+                        Err(e) => log::warn!("Housekeeping: non-delivery report: {e}"),
+                    }
+                }
                 let expired_ids = housekeeping::find_expired_messages(&headers, config, now);
                 result.expired = expired_ids.len();
                 if !expired_ids.is_empty()
@@ -412,6 +420,13 @@ impl ForwardEngine {
         match store.expire_bids(config.bid_lifetime, now) {
             Ok(n) => result.bids_removed = n,
             Err(e) => log::warn!("Housekeeping: expire_bids failed: {e}"),
+        }
+
+        let left = store.all_headers().unwrap_or_default();
+        let said = format!("{result}\n\n{}", housekeeping::generate_traffic_report(&left));
+        let (notice, text) = self.sysop.housekeeping(&said, now);
+        if let Err(e) = store.create_message(notice, &text) {
+            log::warn!("Housekeeping: report to the sysop: {e}");
         }
 
         result
@@ -1173,7 +1188,12 @@ mod tests {
         let result = engine.run_housekeeping(&store, &config, ts(100_000));
         assert_eq!(result.expired, 2); // bulletin + traffic
         assert_eq!(result.purged, 2);
-        assert_eq!(store.message_count().unwrap(), 1); // only the personal remains
+        let left = store.all_headers().unwrap();
+        assert!(left.iter().any(|h| h.msg_type == message::Type::Personal && h.to == "VK2DOT"));
+        assert!(
+            left.iter().any(|h| h.to == "SYSOP" && h.subject == "Housekeeping"),
+            "a run says what it did"
+        );
     }
 
     #[test]
@@ -1355,5 +1375,40 @@ mod tests {
             "a proposal names its size and its sender, so what the station \
              would throw away is declined before the channel is spent on it"
         );
+    }
+
+    #[test]
+    fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to() {
+        let dir = TempDir::new().unwrap();
+        let engine = ForwardEngine::new(Vec::new(), "N7LEM".into());
+        let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
+
+        let mut unread = make_header(message::Id(0), "VK2DOT", "NOAM", message::Type::Personal);
+        unread.from = "K1ABC".into();
+        unread.subject = "are you there".into();
+        unread.created = ts(100_000);
+        store.create_message(unread, "hello?").unwrap();
+
+        let config = HousekeepingConfig::simple(
+            SignedDuration::from_hours(30),
+            SignedDuration::from_hours(24 * 30),
+            SignedDuration::from_hours(24 * 30),
+            SignedDuration::from_hours(24 * 60),
+        );
+        let result = engine.run_housekeeping(&store, &config, ts(100_000 + 29 * 3600));
+
+        assert_eq!(result.non_delivery_reports, 1);
+        let all = store.all_headers().unwrap();
+        let ndr =
+            all.iter().find(|h| h.to == "K1ABC").expect("its sender is told it was not delivered");
+        assert_eq!(ndr.from, "SYSTEM");
+        assert!(ndr.subject.contains("undelivered"), "{}", ndr.subject);
+
+        let report =
+            all.iter().find(|h| h.to == "SYSOP").expect("the sysop is told what the run did");
+        assert_eq!(report.subject, "Housekeeping");
+        let body = store.read_body(report.id).unwrap();
+        assert!(body.contains("expired=0"), "{body}");
+        assert!(body.contains("Traffic Report:"), "{body}");
     }
 }
