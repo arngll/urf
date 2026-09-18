@@ -106,6 +106,7 @@ fn an_ax25_call_completes_over_a_lossy_delayed_channel() {
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from N7LEM",
+        "hello from the caller",
         usession::Protocol::Ax25,
         Some(1),
         None,

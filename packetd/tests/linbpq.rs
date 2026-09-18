@@ -1034,7 +1034,12 @@ fn a_netrom_circuit_from_linbpq_reaches_a_listener_on_ukza() {
     // calls, and says so in its broadcasts.
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(&pair.sessions, netrom_listen("N7LEM", "NODEA")));
-    let server = runtime.spawn(serve_netrom(listener, "hello from N7LEM", "VK3XX-1"));
+    let server = runtime.spawn(serve_netrom(
+        listener,
+        "hello from N7LEM",
+        "hello from the caller",
+        "VK3XX-1",
+    ));
 
     // LinBPQ must learn ukza's node before it can be asked for it.
     let mut node = Node::login(pair.telnet);

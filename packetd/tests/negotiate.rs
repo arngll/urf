@@ -137,6 +137,7 @@ fn call_between(
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from N7LEM",
+        "hello from the caller",
         usession::Protocol::Ax25,
         Some(1),
         None,

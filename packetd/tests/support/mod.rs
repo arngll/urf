@@ -416,11 +416,12 @@ pub async fn hear_then_say_and_hang_up(listening: Listening, greeting: &str) {
 }
 
 /// Answer the first NET/ROM circuit `listening` takes with `greeting`,
-/// and stay until the caller hangs up.
-pub async fn serve_netrom(listening: Listening, greeting: &str, user: &str) {
+/// hear `hears` from the caller, and stay until it hangs up.
+pub async fn serve_netrom(listening: Listening, greeting: &str, hears: &str, user: &str) {
     serve_circuit(
         listening,
         greeting,
+        hears,
         usession::Protocol::Netrom,
         None,
         Some(station(user)),
@@ -431,9 +432,15 @@ pub async fn serve_netrom(listening: Listening, greeting: &str, user: &str) {
 /// Answer the first circuit `listening` takes, which must be over
 /// `protocol` on `port` (none for a circuit above the links), with
 /// `greeting`, and stay until the caller hangs up.
+///
+/// `hears` is what the caller sends, which is the other half of the
+/// exchange and the caller's own `--send`: a listener told only what
+/// to say would fail on a caller that says something else without
+/// naming the text as the reason (ukza-cv4).
 pub async fn serve_circuit(
     listening: Listening,
     greeting: &str,
+    hears: &str,
     protocol: usession::Protocol,
     port: Option<u32>,
     user: Option<usession::Station>,
@@ -454,9 +461,10 @@ pub async fn serve_circuit(
             heard.extend(data);
         }
     }
+    let heard = String::from_utf8_lossy(&heard).into_owned();
     assert!(
-        String::from_utf8_lossy(&heard).contains("hello from the caller"),
-        "the caller's text did not arrive: {heard:?}"
+        heard.contains(hears),
+        "the caller's text did not arrive: wanted {hears:?}, heard {heard:?}"
     );
 }
 

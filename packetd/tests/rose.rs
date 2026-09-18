@@ -307,6 +307,7 @@ fn a_rose_call_between_two_ukza_reaches_the_listener_and_answers() {
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from NODEA",
+        "hello from the caller",
         usession::Protocol::Rose,
         None,
         Some(station("VK2DOT-5")),
@@ -452,6 +453,7 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from NODEC",
+        "hello from the caller",
         usession::Protocol::Rose,
         None,
         Some(station("N7LEM-5")),

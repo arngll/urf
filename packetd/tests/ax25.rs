@@ -118,6 +118,7 @@ fn an_ax25_call_between_two_ukza_reaches_the_listener_and_answers() {
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from N7LEM",
+        "hello from the caller",
         usession::Protocol::Ax25,
         Some(1),
         None,
@@ -186,6 +187,7 @@ fn an_ax25_call_to_a_service_callsign_reaches_its_listener() {
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from the BBS",
+        "hello from the caller",
         usession::Protocol::Ax25,
         Some(1),
         None,

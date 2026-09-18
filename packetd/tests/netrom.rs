@@ -186,7 +186,12 @@ fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
 
     // A serves N7LEM over NET/ROM, answering the circuit with a greeting.
     let listener = runtime.block_on(listening(a_sessions, netrom_listen("N7LEM", "NODEA")));
-    let server = runtime.spawn(serve_netrom(listener, "hello from NODEA", "VK2DOT-5"));
+    let server = runtime.spawn(serve_netrom(
+        listener,
+        "hello from NODEA",
+        "hello from the caller",
+        "VK2DOT-5",
+    ));
 
     // The call from B, over NET/ROM.
     let output = Command::new(env!("CARGO_BIN_EXE_call"))
@@ -373,7 +378,12 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
 
     // A serves N7LEM, which puts NODEA in its NODES for B to pass on.
     let listener = runtime.block_on(listening(&a_sessions, netrom_listen("N7LEM", "NODEA")));
-    let server = runtime.spawn(serve_netrom(listener, "hello from NODEA", "VK3XX-5"));
+    let server = runtime.spawn(serve_netrom(
+        listener,
+        "hello from NODEA",
+        "hello from the caller",
+        "VK3XX-5",
+    ));
 
     // C learns N7LEM, with its alias, through VK2DOT on C's only port.
     runtime.block_on(async {
