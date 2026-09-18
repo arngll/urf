@@ -29,6 +29,9 @@ use telemetry::ChannelTelemetry;
 use twaudio::backend::{AudioBackend, StreamConfig};
 use twaudio::cpal_backend::CpalBackend;
 
+// The generated client returns a large Err variant; it is tonic's
+// shape, not ours to change.
+#[allow(clippy::result_large_err)]
 pub mod proto {
     tonic::include_proto!("modem");
 }

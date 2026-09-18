@@ -51,6 +51,7 @@ impl DcdTracker {
     }
 
     /// Current DCD state.
+    #[cfg(test)]
     pub fn is_active(&self) -> bool {
         self.active
     }

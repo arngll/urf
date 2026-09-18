@@ -220,29 +220,18 @@ impl PathDecoders {
         &mut self,
         nrzi_bit: bool,
         raw_bit: bool,
-        modulation: config::Modulation,
-        proto_mod: proto::Modulation,
-        sig_rms: f64,
-        noise_rms: f64,
-        timestamp_ns: i64,
+        heard: Heard,
         channel_id: &str,
         emitter: &mut FrameEmitter,
     ) {
+        let modulation = heard.modulation;
         if let Some(ref mut h) = self.hdlc {
             match h.push_bit(nrzi_bit, &mut self.hdlc_buf) {
                 Ok(Some(frame)) => {
                     emitter
                         .pending_frames
                         .push((config::Framing::Hdlc, modulation, 0));
-                    emitter.emit(
-                        proto::Framing::Hdlc,
-                        proto_mod,
-                        frame,
-                        0,
-                        sig_rms,
-                        noise_rms,
-                        timestamp_ns,
-                    );
+                    emitter.emit(proto::Framing::Hdlc, frame, 0, heard);
                 }
                 Ok(None) => {}
                 Err(_) => {
@@ -262,15 +251,7 @@ impl PathDecoders {
                     emitter
                         .pending_frames
                         .push((config::Framing::Fx25, modulation, rs));
-                    emitter.emit(
-                        proto::Framing::Fx25,
-                        proto_mod,
-                        frame.data,
-                        rs,
-                        sig_rms,
-                        noise_rms,
-                        timestamp_ns,
-                    );
+                    emitter.emit(proto::Framing::Fx25, frame.data, rs, heard);
                 }
                 Ok(None) => {}
                 Err(_) => {
@@ -292,12 +273,9 @@ impl PathDecoders {
                     ));
                     emitter.emit(
                         proto::Framing::Il2p,
-                        proto_mod,
                         frame.data,
                         frame.rs_corrections,
-                        sig_rms,
-                        noise_rms,
-                        timestamp_ns,
+                        heard,
                     );
                 }
                 Ok(None) => {}
@@ -437,11 +415,13 @@ fn run_afsk_pipeline(
                 pd.feed_bit(
                     nrzi_bit,
                     sym,
-                    config::Modulation::Afsk1200,
-                    proto::Modulation::Afsk1200,
-                    sig_rms,
-                    noise_rms,
-                    timestamp_ns,
+                    Heard {
+                        modulation: config::Modulation::Afsk1200,
+                        proto_mod: proto::Modulation::Afsk1200,
+                        sig_rms,
+                        noise_rms,
+                        timestamp_ns,
+                    },
                     &channel_id,
                     &mut emitter,
                 );
@@ -499,11 +479,13 @@ fn run_g3ruh(
             pd.feed_bit(
                 nrzi_bit,
                 sym,
-                modulation,
-                proto::Modulation::G3ruh9600,
-                sig_rms,
-                noise_rms,
-                timestamp_ns,
+                Heard {
+                    modulation,
+                    proto_mod: proto::Modulation::G3ruh9600,
+                    sig_rms,
+                    noise_rms,
+                    timestamp_ns,
+                },
                 &channel_id,
                 &mut emitter,
             );
@@ -650,11 +632,13 @@ fn run_psk(
             pd.feed_bit(
                 bit,
                 bit,
-                mod_type,
-                proto_mod,
-                sig_rms,
-                noise_rms,
-                timestamp_ns,
+                Heard {
+                    modulation: mod_type,
+                    proto_mod,
+                    sig_rms,
+                    noise_rms,
+                    timestamp_ns,
+                },
                 &channel_id,
                 &mut emitter,
             );
@@ -691,12 +675,15 @@ fn run_psk(
                             .push((config::Framing::Ieee802154, mod_type, 0));
                         emitter.emit(
                             proto::Framing::Ieee802154,
-                            proto_mod,
                             frame,
                             0,
-                            sig_rms,
-                            noise_rms,
-                            timestamp_ns,
+                            Heard {
+                                modulation: mod_type,
+                                proto_mod,
+                                sig_rms,
+                                noise_rms,
+                                timestamp_ns,
+                            },
                         );
                     }
                     Ok(None) => {}
@@ -830,6 +817,17 @@ pub fn run_reader(
     }
 }
 
+/// What a frame was heard under: the modulation that carried it, how
+/// it stood against the noise, and when it arrived.
+#[derive(Debug, Clone, Copy)]
+struct Heard {
+    modulation: config::Modulation,
+    proto_mod: proto::Modulation,
+    sig_rms: f64,
+    noise_rms: f64,
+    timestamp_ns: i64,
+}
+
 /// Per-demod-thread state for frame emission: dedup, collision detection,
 /// metrics, telemetry batching, and broadcast.
 struct FrameEmitter {
@@ -862,16 +860,14 @@ impl FrameEmitter {
     }
 
     /// Emit a decoded frame, deduplicating by content hash.
-    fn emit(
-        &mut self,
-        framing: proto::Framing,
-        modulation: proto::Modulation,
-        data: Bytes,
-        rs_corrections: usize,
-        sig_rms: f64,
-        noise_rms: f64,
-        timestamp_ns: i64,
-    ) {
+    fn emit(&mut self, framing: proto::Framing, data: Bytes, rs_corrections: usize, heard: Heard) {
+        let Heard {
+            proto_mod: modulation,
+            sig_rms,
+            noise_rms,
+            timestamp_ns,
+            ..
+        } = heard;
         let hash = crate::collision::simple_hash(&data);
         if !self.recent.insert(hash) {
             return;

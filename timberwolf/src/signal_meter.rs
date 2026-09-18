@@ -60,6 +60,7 @@ impl SignalMeter {
     }
 
     /// Process a chunk of audio samples.
+    #[cfg(test)]
     pub fn process(&mut self, samples: &[f32]) {
         self.process_with_dcd(samples, None);
     }
