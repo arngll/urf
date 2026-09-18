@@ -2,7 +2,7 @@
 
 //! The session's own commands, `definitions/node.kdl` bound to
 //! NodeCommands: leaving (BYE, QUIT), the session's settings (LISTEN,
-//! PACLEN, IDLETIME), what the node knows about itself (VERSION, CAL,
+//! PACLEN, IDLETIME), what the node knows about itself (VERSION, DATE,
 //! USERS, INFO, STATS, DUMP, TELSTATUS, LINKED), and CONNECT.
 //!
 //! Design: [command-definitions](/docs/design/command-definitions.md)
@@ -52,7 +52,7 @@ pub enum NodeCommands {
     },
     Connect(Target),
     Version,
-    Cal,
+    Date,
     Users,
     Info,
     Stats,
@@ -83,7 +83,7 @@ const SIGNATURES: &[Signature] = &[
         quals: &[],
     },
     Signature { operation: "version", params: &[], quals: &[] },
-    Signature { operation: "cal", params: &[], quals: &[] },
+    Signature { operation: "date", params: &[], quals: &[] },
     Signature { operation: "users", params: &[], quals: &[] },
     Signature { operation: "info", params: &[], quals: &[] },
     Signature { operation: "stats", params: &[], quals: &[] },
@@ -180,7 +180,7 @@ impl NodeCommands {
                 })
             }
             Self::Version => text("noded 1.0\n".to_owned()),
-            Self::Cal => text(format!("{}\n", commands::cmd_cal())),
+            Self::Date => text(format!("{}\n", commands::cmd_date())),
             Self::Users => shown(commands::query_users(&handles.sessions)),
             Self::Info => shown(commands::cmd_info(
                 &handles.my_id,
@@ -224,7 +224,7 @@ impl Bound for NodeCommands {
                 Self::Connect(Target::parse(&bound.text_opt("target")?.unwrap_or_default())?)
             }
             "version" => Self::Version,
-            "cal" => Self::Cal,
+            "date" => Self::Date,
             "users" => Self::Users,
             "info" => Self::Info,
             "stats" => Self::Stats,
@@ -305,7 +305,7 @@ mod tests {
         assert_eq!(
             names,
             [
-                "BYE", "QUIT", "LISTEN", "PACLEN", "IDLETIME", "CONNECT", "VERSION", "CAL",
+                "BYE", "QUIT", "LISTEN", "PACLEN", "IDLETIME", "CONNECT", "VERSION", "DATE",
                 "USERS", "INFO", "STATS", "DUMP", "LINKED"
             ]
         );
@@ -380,9 +380,9 @@ mod tests {
             vec![Response::Output("noded 1.0\n".into()), Response::Prompt]
         );
         let [Response::Output(cal), Response::Prompt] =
-            &say(&mut stack, &mut state, "cal").await[..]
+            &say(&mut stack, &mut state, "date").await[..]
         else {
-            panic!("cal")
+            panic!("date")
         };
         assert!(cal.ends_with(" UTC\n"), "{cal}");
         for line in ["users", "info", "stats", "dump", "linked"] {

@@ -56,57 +56,32 @@ station {
     info "A node in a shed"
     locator "FN20xx"
     storage "/var/lib/noded"
+    tls {
+        cert_path "/etc/noded/cert.pem"
+        key_path "/etc/noded/key.pem"
+    }
 }
 
-ax25 { /* ... */ }
-netrom { /* ... */ }
-transport { /* ... */ }
-
-// Services — presence means enabled, all required fields present
-telnet {
-    address tcp "*" 8010
+tnc {
+    address unix "/run/ukza/sessions.sock"
 }
 
-ssh {
-    address tcp "*" 8022
+// Services: presence means enabled, and every field a service needs
+// to run is inside its own block.
+services {
+    http {
+        address tcp "*" 8080
+    }
+    finger {
+        address tcp "*" 79
+    }
+    mail {
+        address ax25 "N7LEM-1"
+        smtp { address tcp "*" 25 }
+        pop3 { address tcp "*" 110 }
+        nntp { address tcp "*" 119 }
+    }
 }
-
-http {
-    address tcp "*" 8080
-}
-
-smtp {
-    address tcp "*" 25
-}
-
-pop3 {
-    address tcp "*" 110
-}
-
-nntp {
-    address tcp "*" 119
-}
-
-agw {
-    address tcp "*" 8000
-    sessions 10
-}
-
-finger {
-    address tcp "*" 79
-}
-
-tls {
-    cert_path "/path/to/cert.pem"
-    key_path "/path/to/key.pem"
-}
-
-// Subsystems with own config
-chat { /* ... */ }
-
-// Hardware
-port { /* ... */ }
-port { /* ... */ }
 ```
 
 ## Target station::Config structure

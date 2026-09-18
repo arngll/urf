@@ -505,7 +505,7 @@ mod tests {
             vec![
                 Response::Output(
                     concat!(
-                        "BYE CAL CMS CONNECT DUMP FLMSG HELP IDLETIME INFO LINKED LINKS LISTEN MHEARD\n",
+                        "BYE CMS CONNECT DATE DUMP FLMSG HELP IDLETIME INFO LINKED LINKS LISTEN MHEARD\n",
                         "MHL MHLV MHU MHUV MHV NODES PACLEN PASSWORD PORTS QUIT ROUTES STATS USERS\n",
                         "VERSION WP\n",
                     )

@@ -57,31 +57,43 @@ level despite being fundamentally different things.
 ## Target KDL structure
 
 ```kdl
+station {
+    callsign "N7LEM"
+    storage "/var/lib/noded"
+}
+daemon {
+    // usrv serves telnet, SSH and a spawn port on TCP.
+    address unix "/run/usrv/sessions.sock"
+}
+tnc {
+    // ukza is the protocol engine: the radio side.
+    address unix "/run/ukza/sessions.sock"
+}
 services {
     // ── Internet services ──────────────────────────────────────
-    // These listen on TCP sockets.  Each "tcp" entry takes a host
-    // (name, address, or "*" for any) and a port (number or
-    // service name from /etc/services).  Resolved at parse time
-    // via getaddrinfo.
+    // Each `address tcp` takes an IP address, or "*" for any
+    // interface, and a port.
 
     telnet {
         address tcp "*" 8010
+        transmit "local"
     }
 
     ssh {
-        tcp "*" "ssh"
+        address tcp "*" 8022
+        host_key "/var/lib/noded/ssh_host_key"
     }
 
     http {
         address tcp "*" 8080
         address tcp "*" 8443 {
-            tls { cert "/path/to/cert.pem"; key "/path/to/key.pem" }
+            tls { cert "/etc/noded/cert.pem"; key "/etc/noded/key.pem" }
         }
-        rhp true
+        rhp_enabled #true
     }
 
     finger {
-        tcp "localhost" "finger"
+        address tcp "127.0.0.1" 79
     }
 
     // The FBB/Winlink relay port checks no password, as LinBPQ's
@@ -89,49 +101,42 @@ services {
     // network is not trusted.  Only here: there is no top-level
     // relay block.
     relay {
-        address tcp "localhost" 8772
-        fallback_to_relay false
+        address tcp "127.0.0.1" 8772
+        fallback_to_relay #false
     }
 
     // ── Built-in services ──────────────────────────────────────
-    // No address block — routing is via station identity and
-    // session policy.
+    // A service declares where it answers, whoever implements it.
+
+    node {
+        address netrom "LEM" quality=200
+    }
 
     mail {
-        // Mail-specific config (forwarding, retention, etc.)
-
-        // Internet-facing protocols nested under mail.
-        smtp {
-            tcp "localhost" "smtp"
-        }
-        pop3 {
-            tcp "localhost" "pop3"
-        }
-        nntp {
-            tcp "localhost" "nntp"
-        }
+        address ax25 "N7LEM-1"
+        address netrom "LEMBBS" quality=200
+        data_dir "/var/lib/noded/mail"
+        maint { interval "24h" }
+        smtp { address tcp "127.0.0.1" 2525 }
+        pop3 { address tcp "127.0.0.1" 1110 }
+        nntp { address tcp "127.0.0.1" 1119 }
     }
 
     chat {
+        address ax25 "N7LEM-2"
+        address netrom "LEMCHT" quality=255
         link { remote "GB7CIP"; alias "CIP" }
         link { remote "VK2RZA"; alias "RZA" }
     }
 
     // ── Radio-reachable services ───────────────────────────────
-    // These can be reached via AX.25, NET/ROM, and/or TCP.
-    // An "address" block lists all the ways to reach the service.
-    // Protocol names are the node names: tcp, ax25, netrom.
-
-    agw {
-        sessions 10
-        address address tcp "localhost" 8000
-        address ax25 "N7LEM-7"
-    }
+    // A spawn service answers wherever its addresses say, over
+    // AX.25, NET/ROM or TCP alike.
 
     spawn "TIP" {
         command "/usr/local/bin/tip" "--raw"
         address ax25 "N7LEM-3"
-        address address tcp "localhost" 8023
+        address tcp "127.0.0.1" 8023
     }
 
     spawn "WLNK" {
@@ -153,14 +158,13 @@ services {
 - **Address types match service categories.**  Not every service
   makes sense on every transport.
 
-  - **Internet services** (telnet, ssh, http, finger, smtp, pop3,
-    nntp) hold `tcp: Vec<TcpBinding>`.  These are TCP protocols
-    that listen on sockets.  Multiple bindings are supported
-    (different interfaces, ports, TLS settings).
-  - **Radio-reachable services** (spawn, agw) hold
-    `address: Vec<Address>` — which includes `tcp`, `ax25`, and
-    `netrom` entries.  A spawn service reachable via both radio
-    and TCP is a legitimate configuration.
+  - **Internet services** (telnet, ssh, http, finger, and the mail
+    protocols) hold `Bindings`, one or more TCP sockets, each with
+    its own interface, port and TLS.
+  - **Radio-reachable services** (spawn, gateway) hold
+    `address: Vec<Address>` — `tcp`, `ax25` and `netrom` entries
+    together.  A spawn service reachable by both radio and TCP is a
+    legitimate configuration.
   - **Built-in services** (mail, chat) have `address` lines too.
     An earlier draft gave them none, routing them "by station
     identity" instead; that left the BBS and chat callsigns and
@@ -217,113 +221,27 @@ services {
   names are a configuration error — the station does not start.
 
 ## Target Rust types
+## The Rust types
 
-```rust
-/// All services offered by this station.
-pub struct ServicesConfig {
-    pub telnet: Option<TelnetConfig>,
-    pub ssh: Option<SshConfig>,
-    pub http: Option<HttpConfig>,
-    pub finger: Option<FingerConfig>,
-    pub agw: Option<AgwServiceConfig>,
-    pub mail: Option<MailProtocols>,
-    pub chat: Option<ChatConfig>,
-    pub spawn: Vec<SpawnServiceConfig>,
-}
+`ServicesConfig` in `src/types/config/services.rs` is the structure
+this describes, and the types are not restated here: a listing in a
+document is a second place to keep them true, and it was wrong within
+days — it still named `agw`, which no longer exists, and `MailProtocols`,
+which became `MailConfig` when the BBS's settings, partners, addresses
+and listeners moved into one block.
 
-/// A resolved TCP binding, optionally with TLS.
-/// Host and port are resolved from names at parse time.
-#[derive(Debug, Clone)]
-pub struct TcpBinding {
-    pub addr: SocketAddr,
-    pub tls: Option<TlsConfig>,
-}
+What is worth stating, because it is a decision rather than a
+declaration:
 
-/// Per-binding TLS configuration.
-#[derive(Debug, Clone)]
-pub struct TlsConfig {
-    pub cert: PathBuf,
-    pub key: PathBuf,
-}
-
-/// A multi-transport address binding.
-/// Used by services reachable via AX.25, NET/ROM, and/or TCP.
-#[derive(Debug, Clone)]
-pub enum Address {
-    Tcp(TcpBinding),
-    Ax25(station::Id),
-    Netrom {
-        alias: netrom::Alias,
-        quality: u8,
-    },
-}
-
-// ── Internet services ──────────────────────────────────────────
-
-pub struct TelnetConfig {
-    pub tcp: Vec<TcpBinding>,
-}
-pub struct SshConfig {
-    pub tcp: Vec<TcpBinding>,
-}
-pub struct HttpConfig {
-    pub tcp: Vec<TcpBinding>,
-    pub rhp_enabled: bool,
-}
-pub struct FingerConfig {
-    pub tcp: Vec<TcpBinding>,
-}
-pub struct SmtpConfig {
-    pub tcp: Vec<TcpBinding>,
-}
-pub struct Pop3Config {
-    pub tcp: Vec<TcpBinding>,
-}
-pub struct NntpConfig {
-    pub tcp: Vec<TcpBinding>,
-}
-
-// ── Built-in services (no address block) ───────────────────────
-
-/// Mail internet protocols wrapper.
-pub struct MailProtocols {
-    pub smtp: Option<SmtpConfig>,
-    pub pop3: Option<Pop3Config>,
-    pub nntp: Option<NntpConfig>,
-}
-
-/// Chat service with optional remote links.
-pub struct ChatConfig {
-    pub welcome: String,
-    pub links: Vec<ChatLinkConfig>,
-}
-
-/// A remote chat link to another station.
-pub struct ChatLinkConfig {
-    pub remote: Option<station::Id>,
-    pub alias: String,
-}
-
-// ── Radio-reachable services ───────────────────────────────────
-
-/// External command service.
-pub struct SpawnServiceConfig {
-    /// Command name (typed at node prompt, shown in APPLICATIONS).
-    pub name: String,
-    /// Program path.
-    pub program: PathBuf,
-    /// Arguments (not including argv[0]).
-    pub args: Vec<OsString>,
-    /// Where this service is reachable.
-    pub address: Vec<Address>,
-}
-
-/// AGW protocol emulator.
-pub struct AgwServiceConfig {
-    pub sessions: u16,
-    pub address: Vec<Address>,
-}
-```
+- **Presence is the enable flag.**  Each service is an `Option<T>` on
+  `ServicesConfig`, and `spawn` and `gateway` are `Vec`s because a
+  station may run several.  Nothing carries an `enabled` bool.
+- **A binding is proof, not a promise.**  `Bindings` holds at least
+  one `TcpBinding`; the parser and serde both refuse an empty list, so
+  `first()` needs no `Option` and no caller re-checks.
+- **An address knows its own kind.**  `Address` is `Tcp`, `Ax25 { id,
+  ports }` or `Netrom { alias, quality }`, so a service reachable
+  three ways holds one list rather than three fields.
 
 ## Routing
 

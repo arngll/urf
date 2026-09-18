@@ -5,9 +5,13 @@ pub const REFERENCE: &str = include_str!("../../docs/config.md");
 /// The fenced `kdl` examples in the reference, those whose fence is
 /// tagged `tag` (`kdl usrv`), or every one of them for an empty tag.
 pub fn examples(tag: &str) -> Vec<String> {
+    fenced(REFERENCE, tag)
+}
+
+pub fn fenced(markdown: &str, tag: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut open: Option<String> = None;
-    for line in REFERENCE.lines() {
+    for line in markdown.lines() {
         match &mut open {
             Some(block) if line == "```" => {
                 out.push(std::mem::take(block));
@@ -89,5 +93,27 @@ mod tests {
             .filter(|p| p.contains('.') && !inventory.contains(p))
             .collect();
         assert_eq!(unknown, Vec::<String>::new());
+    }
+
+    #[test]
+    fn every_whole_config_in_a_design_document_is_accepted() {
+        let mut checked = 0;
+        for entry in std::fs::read_dir("docs/design").expect("docs/design") {
+            let path = entry.expect("a design document").path();
+            if path.extension().is_none_or(|e| e != "md") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("read");
+            for example in fenced(&text, "") {
+                if !example.lines().any(|l| l.starts_with("station {")) {
+                    continue;
+                }
+                checked += 1;
+                if let Err(e) = parse_kdl_station_config(&example) {
+                    panic!("{}: {e}\n{example}", path.display());
+                }
+            }
+        }
+        assert!(checked > 0, "no design document offers a whole config to check");
     }
 }

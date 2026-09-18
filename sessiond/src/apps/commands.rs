@@ -180,8 +180,8 @@ pub fn cmd_dump(
     }
 }
 
-/// CAL command -- returns the current UTC date/time as a formatted string.
-pub fn cmd_cal() -> String {
+/// DATE command -- returns the current UTC date and time as a formatted string.
+pub fn cmd_date() -> String {
     jiff::Timestamp::now()
         .to_zoned(jiff::tz::TimeZone::UTC)
         .strftime("%d %b %Y %H:%M:%S UTC")
