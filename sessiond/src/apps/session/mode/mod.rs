@@ -74,9 +74,9 @@ pub enum Next {
 /// An external program to spawn as a session mode.
 ///
 /// The child process receives caller identity via environment
-/// variables (`AXCALL`, `PROTOCOL`, `NODE_ID`) and communicates
-/// through piped stdin/stdout.  The session's [`Io`](super::Io)
-/// bridges bytes between the transport and the child.
+/// variables and communicates through piped stdin/stdout.  The
+/// session's [`Io`](super::Io) bridges bytes between the transport
+/// and the child.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpawnCommand {
     /// Path to the program to execute.

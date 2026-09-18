@@ -390,6 +390,37 @@ impl State {
         self.registered.as_ref().map(|r| r.key)
     }
 
+    pub fn environment(&self) -> Vec<(&'static str, String)> {
+        let flag = |set: bool| if set { "1" } else { "0" }.to_owned();
+        let mut env = vec![
+            ("AXCALL", self.id.to_string()),
+            ("NODE_ID", self.node_id.to_string()),
+            ("AUTHENTICATED", flag(self.authenticated)),
+            ("SYSOP", flag(self.sysop)),
+            ("MAY_TRANSMIT", flag(self.may_transmit)),
+            ("PACLEN", self.paclen.to_string()),
+        ];
+        if let Some(registered) = &self.registered {
+            let table = registered.sessions.inner().read().unwrap_or_else(|e| e.into_inner());
+            if let Some(record) = table.get(registered.key) {
+                env.push((
+                    "PROTOCOL",
+                    match record.origin {
+                        Origin::Engine(protocol) => protocol.word().to_owned(),
+                        Origin::Terminal => "TERMINAL".to_owned(),
+                    },
+                ));
+                if let Some(remote) = &record.remote {
+                    env.push(("REMOTE", remote.to_string()));
+                }
+                if let Some(port) = record.port {
+                    env.push(("PORT", port.to_string()));
+                }
+            }
+        }
+        env
+    }
+
     /// Generate the command prompt string.
     pub fn prompt(&self) -> String {
         format!("{} > ", self.node_id)

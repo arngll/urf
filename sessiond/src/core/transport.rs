@@ -163,6 +163,20 @@ pub enum Protocol {
     Sftp,
 }
 
+impl Protocol {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Ax25 => "AX25",
+            Self::Netrom => "NETROM",
+            Self::Inp3 => "INP3",
+            Self::Rose => "ROSE",
+            Self::Telnet => "TELNET",
+            Self::Ssh => "SSH",
+            Self::Sftp => "SFTP",
+        }
+    }
+}
+
 impl std::fmt::Display for Protocol {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {

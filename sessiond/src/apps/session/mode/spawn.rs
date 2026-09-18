@@ -43,10 +43,12 @@ impl<I: Io> Mode<I> for SpawnMode {
         state: &'a mut State,
     ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
         Box::pin(async move {
-            let mut child = match Command::new(&self.cmd.program)
-                .args(&self.cmd.args)
-                .env("AXCALL", state.id.to_string())
-                .env("NODE_ID", state.prompt().trim())
+            let mut command = Command::new(&self.cmd.program);
+            command.args(&self.cmd.args);
+            for (name, value) in state.environment() {
+                command.env(name, value);
+            }
+            let mut child = match command
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
@@ -175,6 +177,54 @@ mod tests {
         assert_eq!(result, Some(Next::Node));
         let output = io.take_output();
         assert_eq!(output, vec!["KZ2X\n"]);
+    }
+
+    #[tokio::test]
+    async fn a_radio_caller_is_described_to_the_program_it_reached() {
+        let sessions = crate::core::sessions::Sessions::new();
+        let record = crate::core::sessions::SessionRecord {
+            remote: Some(crate::core::transport::Address::Station(
+                station::Id::parse("KZ2X-7").unwrap(),
+            )),
+            port: Some(crate::types::port::Num::new(2).unwrap()),
+            ..crate::core::sessions::SessionRecord::new(
+                station::Id::parse("KZ2X").unwrap(),
+                station::Id::parse("N7LEM").unwrap(),
+                crate::core::sessions::Origin::Engine(crate::core::transport::Protocol::Netrom),
+            )
+        };
+        let key = sessions.inner().write().unwrap().insert(record);
+        let mut state = State::from_key(
+            station::Id::parse("KZ2X").unwrap(),
+            Proven::sysop(),
+            station::Id::parse("N7LEM").unwrap(),
+            key,
+            &sessions,
+        );
+
+        let script = "echo \"$AXCALL|$NODE_ID|$PROTOCOL|$REMOTE|$PORT|$SYSOP|$AUTHENTICATED\"";
+        let mut mode = SpawnMode::new(SpawnCommand {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+        });
+        let mut io = MockIo::new();
+
+        assert_eq!(mode.run(&mut io, &mut state).await, Some(Next::Node));
+        assert_eq!(io.take_output(), vec!["KZ2X|N7LEM|NETROM|KZ2X-7|2|1|1\n"]);
+    }
+
+    #[tokio::test]
+    async fn a_session_with_no_row_says_only_what_it_knows() {
+        let script = "echo \"$AXCALL|$NODE_ID|[$PROTOCOL][$REMOTE][$PORT]|$SYSOP\"";
+        let mut mode = SpawnMode::new(SpawnCommand {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+        });
+        let mut io = MockIo::new();
+        let mut state = test_state();
+
+        assert_eq!(mode.run(&mut io, &mut state).await, Some(Next::Node));
+        assert_eq!(io.take_output(), vec!["KZ2X|N7LEM|[][][]|0\n"]);
     }
 
     #[tokio::test]
