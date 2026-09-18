@@ -19,7 +19,7 @@ pub(crate) mod controller;
 mod format;
 pub(crate) mod mode;
 
-pub use controller::{Bbs, KillResult, MessageContent, Read, SendResult};
+pub use controller::{Bbs, Composition, KillResult, MessageContent, Read, SendResult};
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -29,11 +29,10 @@ use crate::apps::node::definitions_parser::DefinitionsParser;
 use crate::apps::node::{CommandStack, Response};
 use crate::apps::session::mode::Next;
 use crate::mail::fbb::sid::Offer;
-use crate::types::message;
 use commands::BbsCommands;
 
 /// Maximum total body size for user-composed messages (1 MiB).
-const MAX_BODY_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_BODY_BYTES: usize = 1024 * 1024;
 
 /// The FBB command set the stack answers to.
 const BBS: &str = include_str!("definitions/bbs.kdl");
@@ -62,24 +61,15 @@ impl Bound for BbsUiCommands {
     }
 }
 
-/// BBS session states for multi-line input (send flow).
-#[derive(Debug, PartialEq)]
-enum State {
-    /// Waiting for a command.
-    Command,
-    /// Prompted for subject line after S/SB/SP command.
-    GettingSubject { msg_type: message::Type, to: String, at: String },
+/// What a command left for the mode to collect, each its own loop:
+/// the mode holds the IO, so anything that reads more than the one
+/// line it was given says so and is read there (usrv-3t1).
+pub enum Collect {
+    /// A message SEND or REPLY settled the header of: its subject if
+    /// the command knew one, then its body.
+    Message(Box<Composition>),
     /// Between `def name` and its `end`.
-    Defining(Box<crate::apps::command::macros::Definition>),
-    /// Collecting body lines until /EX or Ctrl-Z.
-    GettingBody {
-        msg_type: message::Type,
-        to: String,
-        at: String,
-        subject: String,
-        lines: Vec<String>,
-        total_bytes: usize,
-    },
+    Definition(Box<crate::apps::command::macros::Definition>),
 }
 
 /// Interactive text UI for BBS sessions.
@@ -91,7 +81,9 @@ pub struct TextUi {
     own: Definitions,
     stack: CommandStack,
     macros: Arc<Mutex<crate::apps::command::macros::Macros>>,
-    state: State,
+    /// What the last command left to be read line by line, for the
+    /// mode to take and collect.
+    collect: Option<Collect>,
     caller: Caller,
 }
 
@@ -124,7 +116,13 @@ impl TextUi {
         )));
         let own =
             Definitions::parse(OWN).expect("the BBS's own definitions are checked by their test");
-        Self { bbs, own, stack, macros, state: State::Command, caller }
+        Self { bbs, own, stack, macros, collect: None, caller }
+    }
+
+    /// What the last command left to be read line by line, if
+    /// anything: the mode takes it and runs that collection itself.
+    pub fn to_collect(&mut self) -> Option<Collect> {
+        self.collect.take()
     }
 
     fn bbs(&self) -> MutexGuard<'_, Bbs> {
@@ -168,45 +166,31 @@ impl TextUi {
         )
     }
 
-    /// Process one line of input. Returns a Vec of responses.
+    /// Process one command line.  Returns what to send the caller;
+    /// anything the command wants read line by line is left in
+    /// [`Self::to_collect`] for the mode, which holds the IO.
     pub async fn process_line(
-        &mut self,
-        line: &str,
-        session: &mut crate::apps::session::State,
-    ) -> Vec<Response> {
-        match &self.state {
-            State::Command => self.process_command(line, session).await,
-            State::GettingSubject { .. } => self.process_subject(line),
-            State::GettingBody { .. } => self.process_body_line(line).await,
-            State::Defining(_) => self.process_definition_line(line),
-        }
-    }
-
-    async fn process_command(
         &mut self,
         line: &str,
         session: &mut crate::apps::session::State,
     ) -> Vec<Response> {
         let line = line.trim();
         if line.is_empty() {
-            return vec![Response::Prompt];
+            return Vec::new();
         }
         let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         if word.eq_ignore_ascii_case("def") {
             return match crate::apps::command::macros::Definition::start(rest) {
                 Ok(definition) => {
                     let name = definition.name().to_owned();
-                    self.state = State::Defining(Box::new(definition));
+                    self.collect = Some(Collect::Definition(Box::new(definition)));
                     vec![Response::Output(format!("Defining {name}; end ends it\n"))]
                 }
-                Err(e) => vec![Response::Output(format!("*** {e}\n")), Response::Prompt],
+                Err(e) => vec![Response::Output(format!("*** {e}\n"))],
             };
         }
         if word.eq_ignore_ascii_case("end") {
-            return vec![
-                Response::Output("*** end outside a definition\n".into()),
-                Response::Prompt,
-            ];
+            return vec![Response::Output("*** end outside a definition\n".into())];
         }
         if line.eq_ignore_ascii_case("/b") || line.eq_ignore_ascii_case("/bye") {
             return vec![Response::Transition(Next::Node)];
@@ -214,146 +198,87 @@ impl TextUi {
         match self.own.resolve(line) {
             Ok(bound) => match BbsUiCommands::bind(&bound.verb.bind, &bound) {
                 Ok(BbsUiCommands::Help) => self.help(),
-                Err(shown) => vec![Response::Output(format!("{shown}\n")), Response::Prompt],
+                Err(shown) => vec![Response::Output(format!("{shown}\n"))],
             },
             Err(Diagnostic::Unknown(_)) => {
-                let mut responses = self.stack.dispatch(line, session).await;
+                let responses = self.stack.dispatch(line, session).await;
                 let composition = self.bbs().take_composition();
                 if let Some(composition) = composition {
-                    self.state = match composition.subject {
-                        Some(subject) => State::GettingBody {
-                            msg_type: composition.kind,
-                            to: composition.to,
-                            at: composition.at,
-                            subject,
-                            lines: Vec::new(),
-                            total_bytes: 0,
-                        },
-                        None => State::GettingSubject {
-                            msg_type: composition.kind,
-                            to: composition.to,
-                            at: composition.at,
-                        },
-                    };
-                    responses.retain(|r| *r != Response::Prompt);
-                    if matches!(self.state, State::GettingBody { .. }) {
-                        responses.push(Response::Output(
-                            "Enter message body. /EX to send, /ABORT to cancel.\n".into(),
-                        ));
-                    }
+                    self.collect = Some(Collect::Message(Box::new(composition)));
                 }
                 responses
             }
-            Err(shown) => vec![Response::Output(format!("{shown}\n")), Response::Prompt],
-        }
-    }
-
-    /// A line between `def` and `end`: read now against the stack.
-    fn process_definition_line(&mut self, line: &str) -> Vec<Response> {
-        use crate::apps::command::macros::Step;
-        let State::Defining(mut definition) = std::mem::replace(&mut self.state, State::Command)
-        else {
-            unreachable!("only called while defining")
-        };
-        match definition.line(line, &self.stack) {
-            Ok(Step::More) => {
-                self.state = State::Defining(definition);
-                vec![]
-            }
-            Ok(Step::Done(defined)) => {
-                let name = defined.verb.name.clone();
-                match self.macros.lock().unwrap_or_else(|e| e.into_inner()).define(*defined) {
-                    Ok(()) => vec![Response::Output(format!("{name} defined\n")), Response::Prompt],
-                    Err(e) => vec![Response::Output(format!("*** {e}\n")), Response::Prompt],
-                }
-            }
-            Err(e) => {
-                self.state = State::Defining(definition);
-                vec![Response::Output(format!("{e}\n"))]
-            }
+            Err(shown) => vec![Response::Output(format!("{shown}\n"))],
         }
     }
 
     fn help(&self) -> Vec<Response> {
         let mut entries = self.own.help();
         entries.extend(self.stack.help_entries());
-        vec![Response::Output(crate::apps::node::command::format_help(&entries)), Response::Prompt]
+        vec![Response::Output(crate::apps::node::command::format_help(&entries))]
     }
 
-    fn process_subject(&mut self, line: &str) -> Vec<Response> {
-        let subject = line.trim().to_string();
-        if subject.is_empty() {
-            return vec![Response::Output("Subject cannot be empty\n".into())];
-        }
-
-        let (msg_type, to, at) = match std::mem::replace(&mut self.state, State::Command) {
-            State::GettingSubject { msg_type, to, at } => (msg_type, to, at),
-            _ => unreachable!(),
-        };
-
-        self.state =
-            State::GettingBody { msg_type, to, at, subject, lines: Vec::new(), total_bytes: 0 };
-
-        vec![Response::Output("Enter message body. /EX to send, /ABORT to cancel.\n".into())]
-    }
-
-    async fn process_body_line(&mut self, line: &str) -> Vec<Response> {
-        let trimmed = line.trim();
-        let upper = trimmed.to_ascii_uppercase();
-
-        // /EX or Ctrl-Z (0x1A) to send
-        if upper == "/EX" || trimmed == "\x1A" {
-            let (msg_type, to, at, subject, lines) =
-                match std::mem::replace(&mut self.state, State::Command) {
-                    State::GettingBody { msg_type, to, at, subject, lines, .. } => {
-                        (msg_type, to, at, subject, lines)
-                    }
-                    _ => unreachable!(),
-                };
-
-            let body = lines.join("\n");
-            let (stored, forward) = {
-                let mut bbs = self.bbs();
-                (bbs.store(msg_type, &to, &at, &subject, &body), bbs.forward())
-            };
-            return match stored {
-                Ok(result) => {
-                    if let Err(e) = forward.route_pending().await {
-                        log::warn!("BBS: message stored but the forward task did not answer: {e}");
-                    }
-                    vec![Response::Output(format::format_send_result(&result)), Response::Prompt]
-                }
-                Err(e) => {
-                    log::error!("BBS send error: {e}");
-                    vec![
-                        Response::Output("*** System error, please try again.\n".into()),
-                        Response::Prompt,
-                    ]
-                }
-            };
-        }
-
-        // /ABORT to cancel
-        if upper == "/ABORT" {
-            self.state = State::Command;
-            return vec![Response::Output("Message aborted.\n".into()), Response::Prompt];
-        }
-
-        // Append line to body, enforcing size limit.
-        if let State::GettingBody { ref mut lines, ref mut total_bytes, .. } = self.state {
-            let new_total = *total_bytes + line.len() + 1; // +1 for newline
-            if new_total > MAX_BODY_BYTES {
-                self.state = State::Command;
-                return vec![
-                    Response::Output("Message too large — aborted.\n".into()),
-                    Response::Prompt,
-                ];
+    /// One line of a `def`: another wanted, or the definition settled
+    /// and this is what to say about it.
+    pub fn defining(
+        &mut self,
+        definition: &mut crate::apps::command::macros::Definition,
+        line: &str,
+    ) -> Collected {
+        use crate::apps::command::macros::Step;
+        match definition.line(line, &self.stack) {
+            Ok(Step::More) => Collected::More,
+            Ok(Step::Done(defined)) => {
+                let name = defined.verb.name.clone();
+                let said =
+                    match self.macros.lock().unwrap_or_else(|e| e.into_inner()).define(*defined) {
+                        Ok(()) => format!("{name} defined\n"),
+                        Err(e) => format!("*** {e}\n"),
+                    };
+                Collected::Done(vec![Response::Output(said)])
             }
-            *total_bytes = new_total;
-            lines.push(line.to_string());
+            Err(e) => Collected::Said(vec![Response::Output(format!("{e}\n"))]),
         }
-        Vec::new()
     }
+
+    /// The message a composition collected: stored, and the forward
+    /// task told there is something to route.
+    pub async fn store_message(
+        &mut self,
+        composition: &Composition,
+        subject: &str,
+        body: &str,
+    ) -> Vec<Response> {
+        let (stored, forward) = {
+            let mut bbs = self.bbs();
+            (
+                bbs.store(composition.kind, &composition.to, &composition.at, subject, body),
+                bbs.forward(),
+            )
+        };
+        match stored {
+            Ok(result) => {
+                if let Err(e) = forward.route_pending().await {
+                    log::warn!("BBS: message stored but the forward task did not answer: {e}");
+                }
+                vec![Response::Output(format::format_send_result(&result))]
+            }
+            Err(e) => {
+                log::error!("BBS send error: {e}");
+                vec![Response::Output("*** System error, please try again.\n".into())]
+            }
+        }
+    }
+}
+
+/// What one line of a collection did.
+pub enum Collected {
+    /// Another line is wanted.
+    More,
+    /// Another line is wanted, and this is to be said first.
+    Said(Vec<Response>),
+    /// The collection is finished; back to commands.
+    Done(Vec<Response>),
 }
 
 #[cfg(test)]
@@ -362,6 +287,7 @@ mod tests {
 
     use crate::mail::BbsConfig;
     use crate::store::{message as message_store, profile, wp};
+    use crate::types::message;
 
     use super::*;
 
@@ -422,20 +348,36 @@ mod tests {
             crate::apps::session::Proven::nothing(),
             id,
         );
-        ui.process_line(line, &mut session).await
+        // The mode ignores the stack's Response::Prompt, since its
+        // loop prompts before every read, so these say what the
+        // caller is actually told.
+        ui.process_line(line, &mut session)
+            .await
+            .into_iter()
+            .filter(|r| *r != Response::Prompt)
+            .collect()
     }
 
     fn said(text: &str) -> Vec<Response> {
-        vec![Response::Output(text.to_owned()), Response::Prompt]
+        vec![Response::Output(text.to_owned())]
     }
 
+    /// The composition a command left, which the mode would collect.
+    fn left_to_compose(ui: &mut TextUi) -> Composition {
+        match ui.to_collect() {
+            Some(Collect::Message(composition)) => *composition,
+            _ => panic!("the command left no message to collect"),
+        }
+    }
+
+    /// Send a message as the mode's compose loop would: the command
+    /// settles the header, the collection supplies subject and body.
     async fn compose(ui: &mut TextUi, to: &str, subject: &str, body: &str) {
         say(ui, &format!("S {to}")).await;
-        say(ui, subject).await;
-        say(ui, body).await;
-        let sent = say(ui, "/EX").await;
+        let composition = left_to_compose(ui);
+        let sent = ui.store_message(&composition, subject, body).await;
         assert!(
-            matches!(&sent[..], [Response::Output(text), Response::Prompt] if text.contains("saved")),
+            matches!(&sent[..], [Response::Output(text)] if text.contains("saved")),
             "{sent:?}"
         );
     }
@@ -524,9 +466,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn empty_input_gives_prompt() {
+    async fn an_empty_line_says_nothing_and_is_prompted_again() {
         let mut ui = make_text_ui();
-        assert_eq!(say(&mut ui, "").await, vec![Response::Prompt]);
+        assert_eq!(say(&mut ui, "").await, vec![], "the loop's next turn prompts");
     }
 
     #[tokio::test]
@@ -549,7 +491,7 @@ mod tests {
     async fn help_lists_the_definitions_and_the_abbreviations() {
         let mut ui = make_text_ui();
         let help = say(&mut ui, "H").await;
-        let [Response::Output(text), Response::Prompt] = &help[..] else { panic!("{help:?}") };
+        let [Response::Output(text)] = &help[..] else { panic!("{help:?}") };
         assert!(text.contains("Mail:\n"), "{text}");
         assert!(text.contains("  S[END]"), "{text}");
         assert!(text.contains("  R[EAD]"), "{text}");
@@ -562,70 +504,45 @@ mod tests {
         assert_eq!(say(&mut ui, "help").await, help);
     }
 
+    /// SEND settles the header and leaves the rest to be collected;
+    /// what the caller then types is the mode's loop, not the REPL's
+    /// (its own tests are in `mode.rs`).
     #[tokio::test]
-    async fn send_personal_flow() {
+    async fn send_settles_the_header_and_leaves_the_message_to_collect() {
         let mut ui = make_text_ui();
-        assert_eq!(say(&mut ui, "S VK2DOT").await, vec![Response::Output("Subject:\n".into())]);
+        assert!(say(&mut ui, "S VK2DOT").await.is_empty());
+        let composition = left_to_compose(&mut ui);
         assert_eq!(
-            ui.state,
-            State::GettingSubject {
-                msg_type: message::Type::Personal,
-                to: "VK2DOT".into(),
-                at: "".into(),
-            }
+            (composition.kind, composition.to.as_str(), composition.at.as_str()),
+            (message::Type::Personal, "VK2DOT", "")
         );
-        assert_eq!(
-            say(&mut ui, "Hello there").await,
-            vec![Response::Output("Enter message body. /EX to send, /ABORT to cancel.\n".into())]
-        );
-        match &ui.state {
-            State::GettingBody { subject, .. } => assert_eq!(subject, "Hello there"),
-            _ => panic!("expected GettingBody"),
-        }
-        assert!(say(&mut ui, "Line 1").await.is_empty());
-        assert!(say(&mut ui, "Line 2").await.is_empty());
-        let sent = say(&mut ui, "/EX").await;
+        assert_eq!(composition.subject, None, "SEND knows no subject; it is asked for");
+
+        let sent = ui.store_message(&composition, "Hello there", "Line 1\nLine 2").await;
         assert!(
-            matches!(&sent[..], [Response::Output(text), Response::Prompt] if text.contains("saved")),
+            matches!(&sent[..], [Response::Output(text)] if text.contains("saved")),
             "{sent:?}"
         );
-        assert_eq!(ui.state, State::Command);
     }
 
     #[tokio::test]
     async fn the_send_abbreviations_choose_the_kind_and_the_route_follows_at() {
+        let header = |c: &Composition| (c.kind, c.to.clone(), c.at.clone());
         let mut ui = make_text_ui();
         say(&mut ui, "SB WX @ NOAM").await;
         assert_eq!(
-            ui.state,
-            State::GettingSubject {
-                msg_type: message::Type::Bulletin,
-                to: "WX".into(),
-                at: "NOAM".into(),
-            }
+            header(&left_to_compose(&mut ui)),
+            (message::Type::Bulletin, "WX".to_owned(), "NOAM".to_owned())
         );
-        let mut ui = make_text_ui();
         say(&mut ui, "st w1aw @noam").await;
         assert_eq!(
-            ui.state,
-            State::GettingSubject {
-                msg_type: message::Type::Traffic,
-                to: "W1AW".into(),
-                at: "NOAM".into(),
-            }
+            header(&left_to_compose(&mut ui)),
+            (message::Type::Traffic, "W1AW".to_owned(), "NOAM".to_owned())
         );
-        let mut ui = make_text_ui();
         say(&mut ui, "SP VK2DOT").await;
-        assert!(matches!(
-            ui.state,
-            State::GettingSubject { msg_type: message::Type::Personal, .. }
-        ));
-        let mut ui = make_text_ui();
+        assert_eq!(left_to_compose(&mut ui).kind, message::Type::Personal);
         say(&mut ui, "send /bulletin WX").await;
-        assert!(matches!(
-            ui.state,
-            State::GettingSubject { msg_type: message::Type::Bulletin, .. }
-        ));
+        assert_eq!(left_to_compose(&mut ui).kind, message::Type::Bulletin);
     }
 
     #[tokio::test]
@@ -638,28 +555,7 @@ mod tests {
             say(&mut ui, "S /bulletin /traffic VK2DOT").await,
             said("*** SEND: only one of /PERSONAL, /BULLETIN, /TRAFFIC\n")
         );
-        assert_eq!(ui.state, State::Command);
-    }
-
-    #[tokio::test]
-    async fn send_abort() {
-        let mut ui = make_text_ui();
-        say(&mut ui, "S VK2DOT").await;
-        say(&mut ui, "Subject").await;
-        say(&mut ui, "Some text").await;
-        assert_eq!(say(&mut ui, "/ABORT").await, said("Message aborted.\n"));
-        assert_eq!(ui.state, State::Command);
-    }
-
-    #[tokio::test]
-    async fn empty_subject_rejected() {
-        let mut ui = make_text_ui();
-        say(&mut ui, "S VK2DOT").await;
-        assert_eq!(
-            say(&mut ui, "").await,
-            vec![Response::Output("Subject cannot be empty\n".into())]
-        );
-        assert!(matches!(ui.state, State::GettingSubject { .. }));
+        assert!(ui.to_collect().is_none(), "a refused SEND leaves nothing to collect");
     }
 
     #[tokio::test]
@@ -673,21 +569,21 @@ mod tests {
         );
         compose(&mut ui, "N7LEM", "Test subject", "Test body").await;
         let read = say(&mut ui, "R 1").await;
-        let [Response::Output(text), Response::Prompt] = &read[..] else { panic!("{read:?}") };
+        let [Response::Output(text)] = &read[..] else { panic!("{read:?}") };
         assert!(text.contains("Test subject") && text.contains("Test body"), "{text}");
         let killed = say(&mut ui, "K 1").await;
         assert!(
-            matches!(&killed[..], [Response::Output(text), Response::Prompt] if text.contains("killed")),
+            matches!(&killed[..], [Response::Output(text)] if text.contains("killed")),
             "{killed:?}"
         );
         assert_eq!(say(&mut ui, "k").await, said("*** Usage: K[ILL] which\n"));
         compose(&mut ui, "N7LEM", "Second", "body").await;
         compose(&mut ui, "N7LEM", "Third", "body").await;
         let both = say(&mut ui, "r [list [mine]]").await;
-        let [Response::Output(text), Response::Prompt] = &both[..] else { panic!("{both:?}") };
+        let [Response::Output(text)] = &both[..] else { panic!("{both:?}") };
         assert!(text.contains("Second") && text.contains("Third"), "{text}");
         let killed = say(&mut ui, "k [mine]").await;
-        let [Response::Output(text), Response::Prompt] = &killed[..] else { panic!("{killed:?}") };
+        let [Response::Output(text)] = &killed[..] else { panic!("{killed:?}") };
         assert_eq!(text, "Message 2 killed.\nMessage 3 killed.\n");
         assert_eq!(say(&mut ui, "k [mine]").await, said("No messages.\n"));
     }
@@ -727,12 +623,12 @@ mod tests {
         let mut ui = make_text_ui();
         let empty = say(&mut ui, "L").await;
         assert!(
-            matches!(&empty[..], [Response::Output(text), Response::Prompt] if text.contains("No messages")),
+            matches!(&empty[..], [Response::Output(text)] if text.contains("No messages")),
             "{empty:?}"
         );
         compose(&mut ui, "VK2DOT", "Test", "body").await;
         let listed = say(&mut ui, "L").await;
-        let [Response::Output(text), Response::Prompt] = &listed[..] else { panic!("{listed:?}") };
+        let [Response::Output(text)] = &listed[..] else { panic!("{listed:?}") };
         assert!(text.contains("ID") && text.contains("Test"), "{text}");
         assert_eq!(say(&mut ui, "L 1").await, listed);
         assert_eq!(say(&mut ui, "l [last 1]").await, listed);
@@ -756,10 +652,7 @@ mod tests {
             "l [not [bulletins]]",
         ] {
             let responses = say(&mut ui, line).await;
-            assert!(
-                matches!(&responses[..], [Response::Output(_), Response::Prompt]),
-                "{line}: {responses:?}"
-            );
+            assert!(matches!(&responses[..], [Response::Output(_)]), "{line}: {responses:?}");
         }
         assert_eq!(
             say(&mut ui, "L>").await,
@@ -810,7 +703,7 @@ mod tests {
         for line in ["PR", "PROFILE"] {
             let profile = say(&mut ui, line).await;
             assert!(
-                matches!(&profile[..], [Response::Output(text), Response::Prompt] if text.contains("Call:")),
+                matches!(&profile[..], [Response::Output(text)] if text.contains("Call:")),
                 "{profile:?}"
             );
         }
@@ -899,19 +792,30 @@ mod tests {
             say(&mut ui, "def sw*eep /d*ays:int=30").await,
             vec![Response::Output("Defining SWEEP; end ends it\n".into())]
         );
-        assert_eq!(say(&mut ui, "l [and [mine] [not [older [days]]]]").await, vec![]);
-        assert_eq!(say(&mut ui, "k [mine]").await, vec![]);
-        assert_eq!(say(&mut ui, "end").await, said("SWEEP defined\n"));
+        // The body of the definition is its own collection, which the
+        // mode reads; here it is driven a line at a time.
+        let Some(Collect::Definition(mut definition)) = ui.to_collect() else {
+            panic!("def left no definition to collect")
+        };
+        for line in ["l [and [mine] [not [older [days]]]]", "k [mine]"] {
+            assert!(
+                matches!(ui.defining(&mut definition, line), Collected::More),
+                "{line} should want another line"
+            );
+        }
+        let Collected::Done(done) = ui.defining(&mut definition, "end") else {
+            panic!("end should settle the definition")
+        };
+        assert_eq!(done, vec![Response::Output("SWEEP defined\n".into())]);
         let swept = say(&mut ui, "sweep /days=7").await;
-        let [Response::Output(listing), Response::Output(killed), Response::Prompt] = &swept[..]
-        else {
+        let [Response::Output(listing), Response::Output(killed)] = &swept[..] else {
             panic!("{swept:?}")
         };
         assert!(listing.contains("One") && listing.contains("Two"), "{listing}");
         assert_eq!(killed, "Message 1 killed.\nMessage 2 killed.\n");
         assert_eq!(say(&mut ui, "end").await, said("*** end outside a definition\n"));
         let help = say(&mut ui, "h").await;
-        let [Response::Output(text), Response::Prompt] = &help[..] else { panic!("{help:?}") };
+        let [Response::Output(text)] = &help[..] else { panic!("{help:?}") };
         assert!(text.contains("Macros:\n") && text.contains("  SW[EEP]"), "{text}");
     }
 

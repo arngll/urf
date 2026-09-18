@@ -6,10 +6,17 @@
 //! [session-daemon](/docs/design/session-daemon.md)
 //!
 //! [`BbsMode`] wraps a [`TextUi`] and implements [`Mode`] for BBS
-//! sessions.  The first `run` sends a welcome (including our SID) and
-//! checks whether the remote responds with a SID (triggering FBB
-//! relay mode).  Subsequent runs (after resume) skip the welcome and
-//! go straight to the command loop.
+//! sessions.  The first `run` sends a welcome, which holds our SID;
+//! the line answering it may be a forwarding partner's SID, which
+//! sends the session to FBB relay instead.  Everything after that is
+//! a command.
+//!
+//! One loop prompts and reads: what to prompt with the UI says, and
+//! a command that wants more than the line it was given leaves a
+//! [`Collect`] behind, whose collection runs here as a loop of its
+//! own.  So a caller returning from the node is prompted the same as
+//! one that never left, and a caller typing a message body is not
+//! prompted at all (usrv-3t1).
 //!
 //! The adapter and its [`factory`] live with the BBS application;
 //! the session machinery reaches them only through the
@@ -25,7 +32,7 @@ use crate::core::services::forward::ForwardHandle;
 use crate::mail::BbsConfig;
 use crate::mail::fbb::sid;
 
-use super::{Bbs, Caller, TextUi};
+use super::{Bbs, Caller, Collect, Collected, Composition, MAX_BODY_BYTES, TextUi};
 use crate::apps::node::Response;
 
 // ── Factory ─────────────────────────────────────────────────────────
@@ -92,14 +99,28 @@ pub(crate) fn factory<I: Io>(
 struct BbsMode {
     /// The text UI wrapping the BBS controller.
     ui: TextUi,
-    /// Whether this is the first run (welcome not yet sent).
-    first_entry: bool,
+    /// How far into the session we are.
+    stage: Stage,
+}
+
+/// How far a BBS session has got.  Three states, not two flags: the
+/// welcome is sent once, the line after it is the only one that can
+/// be a forwarding partner's SID, and everything after that is a
+/// command (usrv-3t1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// Nothing sent yet.
+    Greeting,
+    /// Welcome sent; the next line answers our SID, or is a command.
+    Offered,
+    /// Taking commands.
+    Serving,
 }
 
 impl BbsMode {
     /// Create a new BBS mode wrapping the given text UI.
     fn new(ui: TextUi) -> Self {
-        Self { ui, first_entry: true }
+        Self { ui, stage: Stage::Greeting }
     }
 
     /// Read a line with idle timeout from session state.
@@ -122,14 +143,7 @@ impl BbsMode {
     ///
     /// Sends all responses to the user.  Returns `Some(next)` if
     /// the mode should transition, or `None` to continue the loop.
-    async fn dispatch_line<I: Io>(
-        ui: &mut TextUi,
-        io: &mut I,
-        line: &str,
-        state: &mut State,
-    ) -> Result<(), Option<Next>> {
-        let prompt = ui.prompt();
-        let responses = ui.process_line(line, state).await;
+    async fn say<I: Io>(io: &mut I, responses: Vec<Response>) -> Result<(), Option<Next>> {
         for resp in responses {
             match resp {
                 Response::Output(text) => {
@@ -137,11 +151,11 @@ impl BbsMode {
                         return Err(None);
                     }
                 }
-                Response::Prompt => {
-                    if io.send(&prompt).await.is_err() {
-                        return Err(None);
-                    }
-                }
+                // The loop prompts before it reads, so the stack's
+                // word that a prompt is due (Control::Stay, in
+                // node/command.rs) tells this mode nothing it does
+                // not already know.  The node's loop still wants it.
+                Response::Prompt => {}
                 Response::Disconnect => return Err(None),
                 Response::Transition(next) => return Err(Some(next)),
             }
@@ -149,62 +163,141 @@ impl BbsMode {
         Ok(())
     }
 
-    /// Send welcome and process the first line (SID detection).
-    ///
-    /// Returns `Ok(())` to continue into the command loop, or
-    /// `Err(transition)` to leave the mode.
-    async fn first_entry<I: Io>(
+    /// The next line, under the deadline that suits it: a forwarding
+    /// partner's SID is waited for as long as our offer stays open,
+    /// anything later only as long as the session may sit idle.
+    async fn next_line<I: Io>(
         &mut self,
         io: &mut I,
         state: &mut State,
-    ) -> Result<(), Option<Next>> {
-        let welcome = self.ui.welcome();
-        let prompt = self.ui.prompt();
-
-        if io.send(&welcome).await.is_err() {
-            return Err(None);
-        }
-        if io.send(&prompt).await.is_err() {
-            return Err(None);
-        }
-
-        let open_for = self.ui.offer().open_for;
-        let Ok(first_line) = tokio::time::timeout(open_for, Self::read_line(io, state)).await
-        else {
-            log::info!("BBS {}: did not answer our SID", state.id);
-            return Err(None);
+    ) -> Result<String, Option<Next>> {
+        let line = if self.stage == Stage::Offered {
+            let open_for = self.ui.offer().open_for;
+            match tokio::time::timeout(open_for, Self::read_line(io, state)).await {
+                Ok(line) => line?,
+                Err(_elapsed) => {
+                    log::info!("BBS {}: did not answer our SID", state.id);
+                    return Err(None);
+                }
+            }
+        } else {
+            Self::read_line(io, state).await?
         };
-        let first_line = first_line?;
         state.touch();
-
-        // SID detection: if the remote sends a SID, transition to FBB.
-        if let Some(theirs) = sid::parse_sid(first_line.trim()) {
-            log::info!(
-                "BBS {}: remote sent SID, entering FBB relay: {}",
-                state.id,
-                first_line.trim()
-            );
-            return Err(Some(Next::FbbRelay { ours: self.ui.offer().sid, theirs }));
-        }
-
-        // Normal command — dispatch it before entering the loop.
-        Self::dispatch_line(&mut self.ui, io, first_line.trim(), state).await
+        Ok(line)
     }
 
-    /// Interactive BBS command loop.
+    /// Prompt, read, dispatch, until the session ends or leaves.
     ///
-    /// Reads lines and dispatches them until the user exits.
+    /// A command that wants more than the line it was given leaves a
+    /// [`Collect`] behind, and its collection runs here as its own
+    /// loop rather than as states of this one.
     async fn command_loop<I: Io>(&mut self, io: &mut I, state: &mut State) -> Option<Next> {
         loop {
-            let line = match Self::read_line(io, state).await {
+            if io.send(&self.ui.prompt()).await.is_err() {
+                return None;
+            }
+            let line = match self.next_line(io, state).await {
                 Ok(l) => l,
                 Err(transition) => return transition,
             };
-            state.touch();
 
-            if let Err(transition) = Self::dispatch_line(&mut self.ui, io, line.trim(), state).await
-            {
+            // Only the line answering our welcome can be a partner's
+            // SID, and it settles the session's shape.
+            if self.stage == Stage::Offered {
+                self.stage = Stage::Serving;
+                if let Some(theirs) = sid::parse_sid(line.trim()) {
+                    log::info!(
+                        "BBS {}: remote sent SID, entering FBB relay: {}",
+                        state.id,
+                        line.trim()
+                    );
+                    return Some(Next::FbbRelay { ours: self.ui.offer().sid, theirs });
+                }
+            }
+
+            let responses = self.ui.process_line(line.trim(), state).await;
+            if let Err(transition) = Self::say(io, responses).await {
                 return transition;
+            }
+            if let Some(collect) = self.ui.to_collect() {
+                let collected = match collect {
+                    Collect::Message(composition) => self.compose(io, state, *composition).await,
+                    Collect::Definition(definition) => self.define(io, state, *definition).await,
+                };
+                if let Err(transition) = collected {
+                    return transition;
+                }
+            }
+        }
+    }
+
+    /// Collect a message: its subject when the command did not settle
+    /// one, then its body, until `/EX`, `/ABORT` or too much.
+    async fn compose<I: Io>(
+        &mut self,
+        io: &mut I,
+        state: &mut State,
+        composition: Composition,
+    ) -> Result<(), Option<Next>> {
+        let subject = match &composition.subject {
+            Some(subject) => subject.clone(),
+            None => loop {
+                if io.send("Subject:\n").await.is_err() {
+                    return Err(None);
+                }
+                let line = self.next_line(io, state).await?;
+                let subject = line.trim().to_owned();
+                if !subject.is_empty() {
+                    break subject;
+                }
+                if io.send("Subject cannot be empty\n").await.is_err() {
+                    return Err(None);
+                }
+            },
+        };
+
+        if io.send("Enter message body. /EX to send, /ABORT to cancel.\n").await.is_err() {
+            return Err(None);
+        }
+        let mut lines: Vec<String> = Vec::new();
+        let mut total = 0usize;
+        loop {
+            let line = self.next_line(io, state).await?;
+            let trimmed = line.trim();
+            let upper = trimmed.to_ascii_uppercase();
+
+            if upper == "/EX" || trimmed == "\x1A" {
+                let body = lines.join("\n");
+                let said = self.ui.store_message(&composition, &subject, &body).await;
+                return Self::say(io, said).await;
+            }
+            if upper == "/ABORT" {
+                return Self::say(io, vec![Response::Output("Message aborted.\n".into())]).await;
+            }
+
+            total += line.len() + 1;
+            if total > MAX_BODY_BYTES {
+                let said = vec![Response::Output("Message too large — aborted.\n".into())];
+                return Self::say(io, said).await;
+            }
+            lines.push(line);
+        }
+    }
+
+    /// Collect a macro definition, until its `end`.
+    async fn define<I: Io>(
+        &mut self,
+        io: &mut I,
+        state: &mut State,
+        mut definition: crate::apps::command::macros::Definition,
+    ) -> Result<(), Option<Next>> {
+        loop {
+            let line = self.next_line(io, state).await?;
+            match self.ui.defining(&mut definition, line.trim()) {
+                Collected::More => {}
+                Collected::Said(said) => Self::say(io, said).await?,
+                Collected::Done(said) => return Self::say(io, said).await,
             }
         }
     }
@@ -217,10 +310,10 @@ impl<I: Io> Mode<I> for BbsMode {
         state: &'a mut State,
     ) -> Pin<Box<dyn Future<Output = Option<Next>> + Send + 'a>> {
         Box::pin(async move {
-            if self.first_entry {
-                self.first_entry = false;
-                if let Err(transition) = self.first_entry(io, state).await {
-                    return transition;
+            if self.stage == Stage::Greeting {
+                self.stage = Stage::Offered;
+                if io.send(&self.ui.welcome()).await.is_err() {
+                    return None;
                 }
             }
 
@@ -369,6 +462,67 @@ mod tests {
         for line in &output {
             assert!(!line.contains("[noded-"), "resume should not re-send welcome, got: {line}");
         }
+        assert_eq!(
+            output.first().map(String::as_str),
+            Some("N7LEM BBS> "),
+            "a caller coming back from the node is prompted before it reads: {output:?}"
+        );
+    }
+
+    /// The composition loop: SEND settles the header, then the
+    /// collection asks for a subject and reads body lines until /EX.
+    #[tokio::test]
+    async fn a_message_is_collected_after_the_command_that_began_it() {
+        let mut mode = make_bbs_mode();
+        let mut state = test_state();
+        let mut io =
+            MockIo::with_input(vec!["S VK2DOT", "Hello there", "Line 1", "Line 2", "/EX", "/B"]);
+        assert_eq!(mode.run(&mut io, &mut state).await, Some(Next::Node));
+        let output = io.take_output().join("");
+        assert!(output.contains("Subject:\n"), "the subject was never asked for: {output:?}");
+        assert!(
+            output.contains("Enter message body. /EX to send, /ABORT to cancel.\n"),
+            "the body was never asked for: {output:?}"
+        );
+        assert!(output.contains("saved"), "the message was not stored: {output:?}");
+    }
+
+    /// While a body is being collected the caller is not prompted, so
+    /// the BBS prompt does not appear in the middle of a message.
+    #[tokio::test]
+    async fn collecting_a_body_does_not_prompt() {
+        let mut mode = make_bbs_mode();
+        let mut state = test_state();
+        let mut io =
+            MockIo::with_input(vec!["S VK2DOT", "Subject", "Line 1", "Line 2", "/EX", "/B"]);
+        mode.run(&mut io, &mut state).await;
+        let prompts = io.take_output().iter().filter(|s| *s == "N7LEM BBS> ").count();
+        assert_eq!(
+            prompts, 2,
+            "one prompt for SEND and one for the line after the message, and none between"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_collected_message_can_be_abandoned() {
+        let mut mode = make_bbs_mode();
+        let mut state = test_state();
+        let mut io = MockIo::with_input(vec!["S VK2DOT", "Subject", "Some text", "/ABORT", "/B"]);
+        mode.run(&mut io, &mut state).await;
+        let output = io.take_output().join("");
+        assert!(output.contains("Message aborted.\n"), "{output:?}");
+        assert!(!output.contains("saved"), "an abandoned message was stored: {output:?}");
+    }
+
+    #[tokio::test]
+    async fn an_empty_subject_is_asked_for_again() {
+        let mut mode = make_bbs_mode();
+        let mut state = test_state();
+        let mut io = MockIo::with_input(vec!["S VK2DOT", "", "Real subject", "Body", "/EX", "/B"]);
+        mode.run(&mut io, &mut state).await;
+        let output = io.take_output().join("");
+        assert!(output.contains("Subject cannot be empty\n"), "{output:?}");
+        assert!(output.contains("saved"), "the message was not stored: {output:?}");
     }
 
     // ── Mode transition tests ───────────────────────────────────

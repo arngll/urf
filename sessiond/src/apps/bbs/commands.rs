@@ -371,8 +371,11 @@ impl BbsCommands {
             }
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Send { kind, to, at } => {
+                // The header is all this settles; the subject and
+                // body are read by the mode's compose loop, which
+                // asks for them (usrv-3t1).
                 bbs.compose(kind, to, at);
-                text("Subject:\n".to_owned())
+                Ok(Evaluated::nothing())
             }
             Self::Read { which } => {
                 let ids = chosen(bbs, &which)?;
