@@ -1243,8 +1243,8 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
     };
     let mut config = station::Config::default();
     config.station.callsign = Some(id("N7LEM"));
-    config.station.srp_enable_bbs = true;
     config.services = Some(ServicesConfig {
+        mail: Some(crate::types::config::MailConfigBuilder::default().srp(true).build().unwrap()),
         telnet: Some(TelnetConfig {
             tcp: Bindings::new(vec![
                 binding("127.0.0.1:8010", None),
@@ -1298,8 +1298,8 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
         ]
     );
 
-    config.station.tls.auto_cert = true;
-    config.station.srp_enable_bbs = false;
+    config.tls.auto_cert = true;
+    config.services.as_mut().unwrap().mail.as_mut().unwrap().srp = false;
     let requests = Listeners::terminals(&config).requests();
     assert_eq!(
         requests[0],

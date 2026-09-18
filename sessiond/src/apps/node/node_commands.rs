@@ -129,7 +129,12 @@ fn calling_as(handles: &NodeHandles, state: &State) -> station::Id {
         state.session_key().and_then(|key| handles.sessions.origin(key)),
         &state.id,
         &handles.my_id,
-        handles.config.station.ax25_callsign.as_ref(),
+        handles
+            .config
+            .services
+            .as_ref()
+            .and_then(|svc| svc.node.as_ref())
+            .and_then(|node| node.ax25_callsign()),
     )
 }
 
@@ -474,7 +479,13 @@ mod tests {
         use crate::core::sessions::SessionRecord;
         let id = |s: &str| station::Id::parse(s).unwrap();
         let mut config = crate::test_util::test_config();
-        config.station.ax25_callsign = Some(id("N7LEM-5"));
+        config.services.get_or_insert_with(Default::default).node =
+            Some(crate::types::config::services::NodeService {
+                address: vec![crate::types::config::services::Address::Ax25 {
+                    id: id("N7LEM-5"),
+                    ports: crate::types::config::services::Ports::Every,
+                }],
+            });
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         std::mem::forget(cancel);
         let handles = NodeHandles {
@@ -519,7 +530,13 @@ mod tests {
     #[tokio::test]
     async fn an_ax25_link_names_the_configured_source_or_the_node() {
         let mut config = crate::test_util::test_config();
-        config.station.ax25_callsign = Some(station::Id::parse("N7LEM-5").unwrap());
+        config.services.get_or_insert_with(Default::default).node =
+            Some(crate::types::config::services::NodeService {
+                address: vec![crate::types::config::services::Address::Ax25 {
+                    id: station::Id::parse("N7LEM-5").unwrap(),
+                    ports: crate::types::config::services::Ports::Every,
+                }],
+            });
         let mut stack = stack_with(config);
         let mut state = test_state();
         let [_, Response::Transition(Next::Call(Endpoint::Ax25 { src, .. }))] =

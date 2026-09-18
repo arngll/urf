@@ -56,10 +56,11 @@ station {
     info "A node in a shed"
     locator "FN20xx"
     storage "/var/lib/noded"
-    tls {
-        cert_path "/etc/noded/cert.pem"
-        key_path "/etc/noded/key.pem"
-    }
+}
+
+tls {
+    cert_path "/etc/noded/cert.pem"
+    key_path "/etc/noded/key.pem"
 }
 
 tnc {

@@ -240,7 +240,12 @@ fn mode_for(
                     Some(Origin::Engine(protocol)),
                     user,
                     &station.my_id,
-                    station.config.station.ax25_callsign.as_ref(),
+                    station
+                        .config
+                        .services
+                        .as_ref()
+                        .and_then(|svc| svc.node.as_ref())
+                        .and_then(|node| node.ax25_callsign()),
                 ),
             },
             GatewayCall::Netrom { dst } => Endpoint::Netrom { dst, user: user.clone() },

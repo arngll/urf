@@ -201,15 +201,11 @@ static STATION_STANZA: Section = Section {
     name: "station",
     keys: &[
         key("callsign", Type::Value),
-        key("ax25_callsign", Type::Value),
         key("ctext", Type::Value),
         key("info", Type::Value),
         key("locator", Type::Value),
         with("position", Type::Value, values(2)),
         key("storage", Type::Value),
-        key("srp_enable_bbs", Type::Value),
-        key("tls", Type::Block(&TLS_FILES)),
-        key("netrom", Type::Block(&NETROM_STATION)),
     ],
 };
 
@@ -448,6 +444,7 @@ static SERVICES_MAIL: Section = Section {
         key("data_dir", Type::Value),
         key("otp_keyphrase", Type::Value),
         key("wp_enabled", Type::Value),
+        key("srp", Type::Value),
         key("personal_lifetime_days", Type::Value),
         key("bulletin_lifetime_days", Type::Value),
         key("traffic_lifetime_days", Type::Value),
@@ -555,6 +552,8 @@ pub static STATION: Section = Section {
         key("sessions", Type::Block(&SESSIONS)),
         key("daemon", Type::Block(&DAEMON)),
         key("services", Type::Block(&SERVICES)),
+        key("netrom", Type::Block(&NETROM_STATION)),
+        key("tls", Type::Block(&TLS_FILES)),
         key("telemetry", Type::Block(&TELEMETRY)),
         key("isp", Type::Block(&ISP)),
         key("tnc_emu_port", Type::Blocks(&TNC_EMU)),
@@ -1146,7 +1145,7 @@ services {
         }
         assert_eq!(
             report(
-                "station { netrom { id \"N7LEM-2\" } }\nservices { aprs { id \"N7LEM-9\"; icon_file \"x\" } }"
+                "netrom { id \"N7LEM-2\" }\nservices { aprs { id \"N7LEM-9\"; icon_file \"x\" } }"
             ),
             None
         );
@@ -1166,7 +1165,7 @@ services {
         }
         assert_eq!(
             report(
-                "station { callsign \"N7LEM\"; ax25_callsign \"N7LEM-5\"; ctext \"hi\"; info \"x\"; locator \"FN20xx\"; storage \"/x\" }"
+                "station { callsign \"N7LEM\"; ctext \"hi\"; info \"x\"; locator \"FN20xx\"; storage \"/x\" }"
             ),
             None
         );
@@ -1286,17 +1285,19 @@ tnc {
     }
 
     #[test]
-    fn tls_is_in_the_station_stanza() {
-        let err = report("tls { auto_cert #true }").expect("tls is a station key");
-        assert!(err.contains("unknown key \"tls\""), "{err}");
-        assert_eq!(report("station { callsign \"N7LEM\"; tls { auto_cert #true } }"), None);
+    fn tls_is_at_the_top_level() {
+        let err = report("station { callsign \"N7LEM\"; tls { auto_cert #true } }")
+            .expect("tls left the station stanza");
+        assert!(err.contains("unknown key \"tls\" in station"), "{err}");
+        assert_eq!(report("tls { auto_cert #true }"), None);
     }
 
     #[test]
-    fn security_is_in_the_station_stanza() {
-        let err = report("security { srp_enable_bbs #true }").expect("security is a station key");
-        assert!(err.contains("unknown key \"security\""), "{err}");
-        assert_eq!(report("station { callsign \"N7LEM\"; srp_enable_bbs #true }"), None);
+    fn srp_is_the_bbs_s_own() {
+        let err = report("station { callsign \"N7LEM\"; srp_enable_bbs #true }")
+            .expect("srp_enable_bbs left the station stanza");
+        assert!(err.contains("unknown key \"srp_enable_bbs\" in station"), "{err}");
+        assert_eq!(report("services { mail { srp #true } }"), None);
     }
 
     #[test]
@@ -1322,7 +1323,7 @@ tnc {
 
     #[test]
     fn transposed_key_suggests_the_key_transposed() {
-        let err = report("station { tsl { auto_cert #true } }").expect("unknown key");
+        let err = report("tsl { auto_cert #true }").expect("unknown key");
         assert!(err.contains(r#"did you mean "tls""#), "got: {err}");
     }
 

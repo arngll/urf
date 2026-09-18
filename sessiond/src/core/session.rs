@@ -148,7 +148,6 @@ impl Destinations {
         // addressed to, which no address block need name.
         if let Some(node) = &services.node {
             let circuits = config
-                .station
                 .netrom
                 .as_ref()
                 .map(|netrom| netrom.id.clone())
@@ -363,7 +362,7 @@ mod tests {
     #[test]
     fn the_node_service_answers_at_its_addresses_and_its_alias_is_the_nodes() {
         let mut config = configured();
-        config.station.netrom = Some(config::NetromStation { id: id("N7LEM-3") });
+        config.netrom = Some(config::NetromStation { id: id("N7LEM-3") });
         config.services.as_mut().unwrap().node = Some(NodeService {
             address: vec![
                 Address::Ax25 {

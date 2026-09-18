@@ -534,6 +534,10 @@ pub struct Config {
     /// The station: its callsigns, texts and locator.
     #[builder(default)]
     pub station: StationConfig,
+    #[builder(default)]
+    pub netrom: Option<config::NetromStation>,
+    #[builder(default)]
+    pub tls: config::TlsConfig,
     /// Where the protocol engine is (`None` = unattached).
     #[builder(default)]
     pub tnc: Option<config::TncConfig>,

@@ -412,22 +412,10 @@ fn parse_station_stanza(doc: &KdlDocument) -> Result<config::StationConfig, Conf
     if let Some(id) = kdl_station_id(doc, "callsign")? {
         b.callsign(Some(id));
     }
-    if let Some(d) = kdl_children(doc, "netrom") {
-        let id = kdl_station_id(&d.clone(), "id")?
-            .ok_or_else(|| ConfigError::Missing("station netrom id".into()))?;
-        b.netrom(Some(config::NetromStation { id }));
-    }
-    if let Some(id) = kdl_station_id(doc, "ax25_callsign")? {
-        b.ax25_callsign(Some(id));
-    }
     bset_str!(doc, b, ctext);
     bset_str!(doc, b, info);
     bset_str!(doc, b, locator);
     b.position(parse_position(doc)?);
-    bset_bool!(doc, b, srp_enable_bbs);
-    if let Some(d) = kdl_children(doc, "tls") {
-        b.tls(parse_tls_config(d)?);
-    }
     Ok(b.build()?)
 }
 
@@ -597,6 +585,7 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
     bset_str!(doc, b, data_dir);
     bset_opt_str!(doc, b, otp_keyphrase);
     bset_bool!(doc, b, wp_enabled);
+    bset_bool!(doc, b, srp);
     bset_u32!(doc, b, personal_lifetime_days);
     bset_u32!(doc, b, bulletin_lifetime_days);
     bset_u32!(doc, b, traffic_lifetime_days);
@@ -1176,6 +1165,14 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         None => config::StationConfig::default(),
     };
     let position = station.position;
+    if let Some(d) = kdl_children(doc, "netrom") {
+        let id =
+            kdl_station_id(d, "id")?.ok_or_else(|| ConfigError::Missing("netrom id".into()))?;
+        b.netrom(Some(config::NetromStation { id }));
+    }
+    if let Some(d) = kdl_children(doc, "tls") {
+        b.tls(parse_tls_config(d)?);
+    }
     if let Some(dir) = station_doc.map(|d| kdl_str(d, "storage")).transpose()?.flatten() {
         let mut storage = config::StorageConfigBuilder::default();
         storage.sqlite_data_dir(dir);
@@ -1355,20 +1352,22 @@ mod tests {
 
     #[test]
     fn the_station_stanza_takes_a_source_for_links_this_node_places() {
-        let doc: KdlDocument =
-            "station {\n    callsign \"N7LEM\"\n    ax25_callsign \"N7LEM-5\"\n}\n"
-                .parse()
-                .unwrap();
+        let doc: KdlDocument = "station {\n    callsign \"N7LEM\"\n}\nservices {\n    node {\n        address ax25 \"N7LEM-5\"\n    }\n}\n"
+            .parse()
+            .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
         assert_eq!(cfg.station.callsign, Some(station::Id::parse("N7LEM").unwrap()));
-        assert_eq!(cfg.station.ax25_callsign, Some(station::Id::parse("N7LEM-5").unwrap()));
+        assert_eq!(
+            cfg.services.unwrap().node.unwrap().ax25_callsign(),
+            Some(&station::Id::parse("N7LEM-5").unwrap())
+        );
     }
 
     #[test]
     fn a_station_with_no_link_source_leaves_it_unset() {
         let doc: KdlDocument = "station {\n    callsign \"N7LEM\"\n}\n".parse().unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert_eq!(cfg.station.ax25_callsign, None);
+        assert!(cfg.services.is_none_or(|svc| svc.node.is_none()));
     }
 
     /// Naming the engine is what attaches the station to it.
@@ -1488,21 +1487,21 @@ station {
     }
 
     #[test]
-    fn the_station_stanza_holds_the_tls_certificate() {
+    fn the_top_level_holds_the_tls_certificate() {
         let doc: KdlDocument = r#"
 station {
     callsign "N7LEM"
-    tls {
-        cert_path "/etc/noded/cert.pem"
-        key_path "/etc/noded/key.pem"
-    }
+}
+tls {
+    cert_path "/etc/noded/cert.pem"
+    key_path "/etc/noded/key.pem"
 }
 "#
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
         assert_eq!(
-            cfg.station.tls,
+            cfg.tls,
             config::TlsConfig {
                 cert_path: Some("/etc/noded/cert.pem".into()),
                 key_path: Some("/etc/noded/key.pem".into()),
@@ -1512,24 +1511,27 @@ station {
     }
 
     #[test]
-    fn the_station_stanza_offers_srp_to_bbs_callers() {
+    fn the_bbs_offers_srp_to_its_callers() {
         let doc: KdlDocument = r#"
 station {
     callsign "N7LEM"
-    srp_enable_bbs #true
+}
+services {
+    mail {
+        srp #true
+    }
 }
 "#
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert!(cfg.station.srp_enable_bbs);
+        assert!(cfg.mail().unwrap().srp);
     }
     #[test]
     fn a_station_stanza_names_the_station() {
         let doc: KdlDocument = r#"
 station {
     callsign "N7LEM"
-    ax25_callsign "N7LEM-5"
     ctext "Welcome\r"
     info "A node in a shed"
     locator "FN20xx"
@@ -1543,14 +1545,10 @@ station {
             cfg.station,
             config::StationConfig {
                 callsign: Some(station::Id::parse("N7LEM").unwrap()),
-                netrom: None,
-                ax25_callsign: Some(station::Id::parse("N7LEM-5").unwrap()),
                 ctext: "Welcome\r".into(),
                 info: "A node in a shed".into(),
                 locator: "FN20xx".into(),
                 position: None,
-                srp_enable_bbs: false,
-                tls: config::TlsConfig::default(),
             }
         );
         assert_eq!(cfg.storage.sqlite_data_dir, "/var/lib/noded");

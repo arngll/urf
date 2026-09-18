@@ -167,15 +167,15 @@ impl Listeners {
         let absolute = |path: &std::path::Path| {
             std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
         };
-        let station_tls = match (&config.station.tls.cert_path, &config.station.tls.key_path) {
+        let station_tls = match (&config.tls.cert_path, &config.tls.key_path) {
             (Some(cert), Some(key)) => Some(Tls::Files {
                 cert: absolute(std::path::Path::new(cert)),
                 key: absolute(std::path::Path::new(key)),
             }),
-            _ if config.station.tls.auto_cert => Some(Tls::SelfSigned),
+            _ if config.tls.auto_cert => Some(Tls::SelfSigned),
             _ => None,
         };
-        let srp = config.station.srp_enable_bbs;
+        let srp = config.mail().is_some_and(|mail| mail.srp);
         let telnet_on = |binding: &config::services::TcpBinding| Telnet {
             address: binding.addr,
             tls: match &binding.tls {

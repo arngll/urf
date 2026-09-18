@@ -185,6 +185,15 @@ pub struct NodeService {
     pub address: Vec<Address>,
 }
 
+impl NodeService {
+    pub fn ax25_callsign(&self) -> Option<&station::Id> {
+        self.address.iter().find_map(|address| match address {
+            Address::Ax25 { id, .. } => Some(id),
+            _ => None,
+        })
+    }
+}
+
 /// External command service configuration.
 ///
 /// Constructed via [`SpawnServiceConfigBuilder`]; the builder validates

@@ -39,9 +39,12 @@ tnc_emu_port {
 station {
     callsign "N7LEM"
     position 47.6 -122.3
-    tls {
-        auto_cert #true
-    }
+}
+tls {
+    auto_cert #true
+}
+netrom {
+    id "N7LEM-3"
 }
 daemon {
     address unix "/run/usrv/sessions.sock"
@@ -135,19 +138,11 @@ Each binary refuses a section the other one reads.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `station.callsign` | callsign | none; both binaries need it | The station's callsign: what the node answers at and calls as. |
-| `station.netrom` | block | none | How this station is reached over NET/ROM. |
-| `station.netrom.id` | callsign | required in the block | The callsign NET/ROM circuits are addressed to, when it is not `station.callsign`.  The aliases services are advertised under are each service's own `address netrom`. |
-| `station.ax25_callsign` | callsign | none | The callsign an AX.25 call is placed as when the station's own callsign places it, if not `station.callsign`. Anyone else's call is placed from their own callsign. |
 | `station.storage` | path | `"./data"` | Where the SQLite databases and the SSH host key live; `":memory:"` keeps nothing. |
 | `station.ctext` | string | `""` | The connect text sent to a caller (noded). |
 | `station.info` | string | `""` | What the `INFO` command shows (noded). |
 | `station.locator` | string | `""` | The Maidenhead locator (noded). |
 | `station.position` | latitude and longitude | none | Where the station is, in decimal degrees; what the APRS beacon reports (noded). |
-| `station.srp_enable_bbs` | bool | `#false` | Offer SRP authentication to BBS callers (noded). |
-| `station.tls` | block | none | The certificate for listeners that do not name their own (noded). |
-| `station.tls.cert_path` | path | none | The certificate. |
-| `station.tls.key_path` | path | none | Its private key. |
-| `station.tls.auto_cert` | bool | `#false` | Generate a self-signed certificate instead. |
 
 ## `tnc` (both)
 
@@ -157,6 +152,26 @@ to the station what a TNC was; absent, it runs unattached.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `tnc.address` | `unix "/path"` or `url "http://host:port"` | required | ukza's session interface: a socket on this host, or an endpoint elsewhere. |
+
+## `netrom` (noded)
+
+How this station is reached over NET/ROM.  The aliases services are
+advertised under are each service's own `address netrom`: a caller
+asking for `KZPAD` gets whichever service claimed it.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `netrom.id` | callsign | required in the block | The callsign NET/ROM circuits are addressed to, when it is not `station.callsign`. |
+
+## `tls` (noded)
+
+The certificate listeners present when they name none of their own.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `tls.cert_path` | path | none | The certificate. |
+| `tls.key_path` | path | none | Its private key. |
+| `tls.auto_cert` | bool | `#false` | Generate a self-signed certificate instead. |
 
 ## `daemon` (noded)
 
@@ -297,6 +312,7 @@ and its listeners.  Present, the BBS runs.
 | `services.mail.data_dir` | path | `"./mail"` | Where messages are kept. |
 | `services.mail.otp_keyphrase` | string | none | The one-time-password keyphrase for sysop login over radio. |
 | `services.mail.wp_enabled` | bool | `#false` | Take part in the white pages. |
+| `services.mail.srp` | bool | `#false` | Offer SRP authentication to callers. |
 | `services.mail.personal_lifetime_days` | integer | `30` | How long a personal message is kept. |
 | `services.mail.bulletin_lifetime_days` | integer | `30` | How long a bulletin is kept. |
 | `services.mail.traffic_lifetime_days` | integer | `30` | How long an NTS message is kept. |

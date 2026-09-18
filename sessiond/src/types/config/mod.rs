@@ -432,9 +432,6 @@ impl From<String> for ConfigBuildError {
 // Identity
 // ---------------------------------------------------------------------------
 
-/// How this station is reached over NET/ROM: the callsign circuits
-/// are addressed to.  The aliases services are advertised under are
-/// each service's own `address netrom`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetromStation {
     pub id: station::Id,
@@ -448,13 +445,6 @@ pub struct StationConfig {
     /// The station's callsign.
     #[builder(default)]
     pub callsign: Option<station::Id>,
-    /// How this station is reached over NET/ROM.
-    #[builder(default)]
-    pub netrom: Option<NetromStation>,
-    /// The callsign the node places AX.25 calls as, when it is not
-    /// the station's.
-    #[builder(default)]
-    pub ax25_callsign: Option<station::Id>,
     /// The connect text sent to a caller.
     #[builder(default)]
     pub ctext: String,
@@ -466,12 +456,6 @@ pub struct StationConfig {
     pub locator: String,
     #[builder(default)]
     pub position: Option<Position>,
-    /// Offer SRP authentication to BBS callers.
-    #[builder(default)]
-    pub srp_enable_bbs: bool,
-    /// The certificate for listeners that do not name their own.
-    #[builder(default)]
-    pub tls: TlsConfig,
 }
 
 impl Default for StationConfig {
@@ -735,6 +719,8 @@ pub struct MailConfig {
     /// Base directory for mail data files.
     #[builder(default = "String::from(\"./mail\")")]
     pub data_dir: String,
+    #[builder(default)]
+    pub srp: bool,
     /// OTP keyphrase for BBS AUTH command (`None` = OTP disabled).
     #[builder(default)]
     pub otp_keyphrase: Option<String>,
