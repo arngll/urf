@@ -489,8 +489,8 @@ mod tests {
         assert_eq!(bbs.abbrev("LN"), Some("list [status N]"));
         assert_eq!(
             bbs.command("l").unwrap().usage(),
-            "L[IST] [which] [/REV[ERSE]] [/LA[ST]=int] [/T[O]=callsign] [/F[ROM]=callsign] \
-             [/A[T]=word] [/PE[RSONAL]] [/BU[LLETIN]=word] [/TR[AFFIC]]"
+            "L[IST] [which] [/R[EVERSE]] [/L[AST]=int] [/TO=callsign] [/F[ROM]=callsign] \
+             [/A[T]=word] [/P[ERSONAL]] [/B[ULLETIN]=word] [/T[RAFFIC]]"
         );
         assert_eq!(bbs.abbrev("lb"), Some("list /bulletin"));
         assert_eq!(bbs.abbrev("l>"), Some("list /to"));
@@ -517,7 +517,7 @@ mod tests {
         assert_eq!(bbs.abbrev("ST"), Some("send /traffic"));
         assert_eq!(
             bbs.command("s").unwrap().usage(),
-            "S[END] to [route] [/PE[RSONAL]] [/BU[LLETIN]] [/TR[AFFIC]]"
+            "S[END] to [route] [/P[ERSONAL]] [/B[ULLETIN]] [/T[RAFFIC]]"
         );
     }
 
@@ -628,7 +628,7 @@ mod tests {
 
     #[tokio::test]
     async fn send_without_a_station_or_with_a_route_not_after_at_is_usage() {
-        let usage = said("*** Usage: S[END] to [route] [/PE[RSONAL]] [/BU[LLETIN]] [/TR[AFFIC]]\n");
+        let usage = said("*** Usage: S[END] to [route] [/P[ERSONAL]] [/B[ULLETIN]] [/T[RAFFIC]]\n");
         let mut ui = make_text_ui();
         assert_eq!(say(&mut ui, "S").await, usage);
         assert_eq!(say(&mut ui, "S VK2DOT NOAM").await, usage);
@@ -762,8 +762,8 @@ mod tests {
         assert_eq!(
             say(&mut ui, "L>").await,
             said(
-                "*** Usage: L[IST] [which] [/REV[ERSE]] [/LA[ST]=int] [/T[O]=callsign] \
-                 [/F[ROM]=callsign] [/A[T]=word] [/PE[RSONAL]] [/BU[LLETIN]=word] [/TR[AFFIC]]\n"
+                "*** Usage: L[IST] [which] [/R[EVERSE]] [/L[AST]=int] [/TO=callsign] \
+                 [/F[ROM]=callsign] [/A[T]=word] [/P[ERSONAL]] [/B[ULLETIN]=word] [/T[RAFFIC]]\n"
             )
         );
         assert_eq!(

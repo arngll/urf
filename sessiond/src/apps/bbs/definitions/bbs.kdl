@@ -8,9 +8,9 @@ command "s*end" category="Mail" bind="send" {
         param "to" type="word" help="The station, or the bulletin category"
         param "route" type="text" min=0 help="@ bbs"
         exclusive {
-            qual "pe*rsonal" type="bool" default=#true
-            qual "bu*lletin" type="bool" default=#false
-            qual "tr*affic" type="bool" default=#false
+            qual "p*ersonal" type="bool" default=#true
+            qual "b*ulletin" type="bool" default=#false
+            qual "t*raffic" type="bool" default=#false
         }
     }
 }
@@ -43,15 +43,15 @@ command "k*ill" category="Mail" help="Kill messages" returns="text" {
 command "l*ist" category="Mail" help="List messages" returns="msglist" {
     args {
         param "which" type="msglist" min=0 help="Which messages; those since your last listing when not given"
-        qual "rev*erse" type="bool" default=#false help="Newest first"
-        qual "la*st" type="int" help="Only the last so many"
-        qual "t*o" type="callsign" help="Only messages to a station"
+        qual "r*everse" type="bool" default=#false help="Newest first"
+        qual "l*ast" type="int" help="Only the last so many"
+        qual "to" type="callsign" help="Only messages to a station"
         qual "f*rom" type="callsign" help="Only messages from a station"
         qual "a*t" type="word" help="Only messages for a BBS"
         exclusive {
-            qual "pe*rsonal" type="bool" default=#false help="Only personal messages"
-            qual "bu*lletin" type="word" min=0 help="Only bulletins, of one category when named"
-            qual "tr*affic" type="bool" default=#false help="Only traffic"
+            qual "p*ersonal" type="bool" default=#false help="Only personal messages"
+            qual "b*ulletin" type="word" min=0 help="Only bulletins, of one category when named"
+            qual "t*raffic" type="bool" default=#false help="Only traffic"
         }
     }
 }

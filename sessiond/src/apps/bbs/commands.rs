@@ -631,8 +631,8 @@ mod tests {
         assert_eq!(defs.command("na").unwrap().bind, "name");
         assert_eq!(
             defs.command("l").unwrap().usage(),
-            "L[IST] [which] [/REV[ERSE]] [/LA[ST]=int] [/T[O]=callsign] [/F[ROM]=callsign] \
-             [/A[T]=word] [/PE[RSONAL]] [/BU[LLETIN]=word] [/TR[AFFIC]]"
+            "L[IST] [which] [/R[EVERSE]] [/L[AST]=int] [/TO=callsign] [/F[ROM]=callsign] \
+             [/A[T]=word] [/P[ERSONAL]] [/B[ULLETIN]=word] [/T[RAFFIC]]"
         );
         assert_eq!(defs.command("r").unwrap().usage(), "R[EAD] which");
         assert_eq!(defs.command("last").unwrap().usage(), "LAST n [of]");
@@ -729,7 +729,7 @@ mod tests {
         let bad = defs.resolve("s vk2dot noam").unwrap();
         assert_eq!(
             BbsCommands::bind("send", &bad).unwrap_err().to_string(),
-            "*** Usage: S[END] to [route] [/PE[RSONAL]] [/BU[LLETIN]] [/TR[AFFIC]]"
+            "*** Usage: S[END] to [route] [/P[ERSONAL]] [/B[ULLETIN]] [/T[RAFFIC]]"
         );
     }
 
@@ -759,6 +759,17 @@ mod tests {
             }
         );
         assert_eq!(bound("list"), BbsCommands::List { which: Selection::New });
+        // One letter apiece, tight against each other, which is the
+        // whole point of the short truncations.
+        assert_eq!(
+            bound("l/p/r/f KZ2X"),
+            BbsCommands::List {
+                which: Selection::Reversed(Box::new(Selection::And(
+                    Box::new(Selection::Kind(message::Type::Personal)),
+                    Box::new(Selection::From("KZ2X".into()))
+                )))
+            }
+        );
         assert_eq!(bound("lc"), BbsCommands::Categories);
         assert_eq!(bound("i w1aw"), BbsCommands::Info(Lookup::Station("W1AW".into())));
         assert_eq!(bound("i@ w1aw"), BbsCommands::Info(Lookup::At("W1AW".into())));
