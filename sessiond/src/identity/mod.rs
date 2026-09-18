@@ -38,6 +38,12 @@ impl Role {
             _ => None,
         }
     }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sysop => "sysop",
+        }
+    }
 }
 
 impl fmt::Display for Role {

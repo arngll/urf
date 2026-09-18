@@ -163,10 +163,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn spawn_echoes_axcall_env() {
+    async fn spawn_echoes_the_callsign_env() {
         let cmd = SpawnCommand {
             program: "/bin/sh".into(),
-            args: vec!["-c".into(), "echo $AXCALL".into()],
+            args: vec!["-c".into(), "echo $CALLSIGN".into()],
         };
         let mut mode = SpawnMode::new(cmd);
         let mut io = MockIo::new();
@@ -202,7 +202,7 @@ mod tests {
             &sessions,
         );
 
-        let script = "echo \"$AXCALL|$NODE_ID|$PROTOCOL|$REMOTE|$PORT|$SYSOP|$AUTHENTICATED\"";
+        let script = "echo \"$CALLSIGN|$NODE|$PROTOCOL|$REMOTE|$PORT|$ROLES|$AUTHENTICATED\"";
         let mut mode = SpawnMode::new(SpawnCommand {
             program: "/bin/sh".into(),
             args: vec!["-c".into(), script.into()],
@@ -210,12 +210,12 @@ mod tests {
         let mut io = MockIo::new();
 
         assert_eq!(mode.run(&mut io, &mut state).await, Some(Next::Node));
-        assert_eq!(io.take_output(), vec!["KZ2X|N7LEM|NETROM|KZ2X-7|2|1|1\n"]);
+        assert_eq!(io.take_output(), vec!["KZ2X|N7LEM|NETROM|KZ2X-7|2|sysop|true\n"]);
     }
 
     #[tokio::test]
     async fn a_session_with_no_row_says_only_what_it_knows() {
-        let script = "echo \"$AXCALL|$NODE_ID|[$PROTOCOL][$REMOTE][$PORT]|$SYSOP\"";
+        let script = "echo \"$CALLSIGN|$NODE|[$PROTOCOL][$REMOTE][$PORT]|[$ROLES]|$AUTHENTICATED\"";
         let mut mode = SpawnMode::new(SpawnCommand {
             program: "/bin/sh".into(),
             args: vec!["-c".into(), script.into()],
@@ -224,7 +224,7 @@ mod tests {
         let mut state = test_state();
 
         assert_eq!(mode.run(&mut io, &mut state).await, Some(Next::Node));
-        assert_eq!(io.take_output(), vec!["KZ2X|N7LEM|[][][]|0\n"]);
+        assert_eq!(io.take_output(), vec!["KZ2X|N7LEM|[][][]|[]|false\n"]);
     }
 
     #[tokio::test]

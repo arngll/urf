@@ -65,7 +65,7 @@ what order the split happens, and which interfaces connect the two.
   four `NetworkHandle` impls (telnet, ssh, websocket, radio) belong
   to the session machinery.
 * `src/apps/session/mode/spawn.rs` is already a fork/exec mode with
-  piped stdio and env metadata (`AXCALL`, `NODE_ID`), touching no
+  piped stdio and env metadata (`CALLSIGN`, `NODE`, `ROLES`, …), touching no
   application code.
 * A daemon-side `Maker` needs only `EngineHandles` (connector,
   sessions, monitor_tx).  `Next::{Node, Bbs, Chat}` collapse into

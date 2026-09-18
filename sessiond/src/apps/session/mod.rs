@@ -390,14 +390,21 @@ impl State {
         self.registered.as_ref().map(|r| r.key)
     }
 
+    pub fn roles(&self) -> Vec<crate::identity::Role> {
+        let mut held = Vec::new();
+        if self.sysop {
+            held.push(crate::identity::Role::Sysop);
+        }
+        held
+    }
+
     pub fn environment(&self) -> Vec<(&'static str, String)> {
-        let flag = |set: bool| if set { "1" } else { "0" }.to_owned();
+        let roles: Vec<&str> = self.roles().iter().map(|role| role.name()).collect();
         let mut env = vec![
-            ("AXCALL", self.id.to_string()),
-            ("NODE_ID", self.node_id.to_string()),
-            ("AUTHENTICATED", flag(self.authenticated)),
-            ("SYSOP", flag(self.sysop)),
-            ("MAY_TRANSMIT", flag(self.may_transmit)),
+            ("CALLSIGN", self.id.to_string()),
+            ("NODE", self.node_id.to_string()),
+            ("AUTHENTICATED", self.authenticated.to_string()),
+            ("ROLES", roles.join(",")),
             ("PACLEN", self.paclen.to_string()),
         ];
         if let Some(registered) = &self.registered {
