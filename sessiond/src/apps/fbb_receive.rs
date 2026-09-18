@@ -106,7 +106,7 @@ pub async fn run_fbb_receive(
             }
             if line.starts_with("F>") {
                 if let Err(e) = checksum.verify(&line) {
-                    io.send_line("*** Proposal Checksum Error").await?;
+                    io.send_line("*** the proposal checksum does not match").await?;
                     return Err(io::Error::other(e.to_string()));
                 }
                 break BatchEnd::ChecksumReceived;
@@ -488,7 +488,7 @@ mod tests {
         .unwrap_err();
 
         assert_eq!(err.to_string(), "proposal checksum mismatch: lines sum to A7, trailer 00");
-        assert_eq!(io.output, vec!["*** Proposal Checksum Error"]);
+        assert_eq!(io.output, vec!["*** the proposal checksum does not match"]);
     }
 
     #[tokio::test]

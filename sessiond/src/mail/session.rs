@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Portions ported from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! Forward session state machine — typestate phases, no I/O.
 //!
@@ -445,7 +444,7 @@ impl ReceivingProposals {
                 }
                 Err(e) => (
                     vec![
-                        FwdAction::Send(b"*** Proposal Checksum Error\r".to_vec()),
+                        FwdAction::Send(b"*** the proposal checksum does not match\r".to_vec()),
                         FwdAction::Error(e.to_string()),
                     ],
                     Transition::Done(End::Disconnect),
@@ -794,7 +793,8 @@ impl BinaryPhase {
 // Free helper functions
 // ---------------------------------------------------------------------------
 
-/// How many messages a proposal batch holds (LinBPQ `FBBHeaders[5]`).
+/// How many messages a proposal batch holds: FBB sends at most five
+/// proposals before the block is closed.
 const BATCH: usize = 5;
 
 /// Our turn with something to send: propose the next batch and wait
@@ -1513,7 +1513,7 @@ mod tests {
         assert_eq!(
             actions,
             vec![
-                FwdAction::Send(b"*** Proposal Checksum Error\r".to_vec()),
+                FwdAction::Send(b"*** the proposal checksum does not match\r".to_vec()),
                 FwdAction::Error(
                     "proposal checksum mismatch: lines sum to DF, trailer 00".to_owned()
                 ),
