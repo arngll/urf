@@ -17,14 +17,16 @@
 //! Design: [arngll-security](../docs/design/arngll-security.md)
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use protocol::arngll::beacon::MacCommand;
+use protocol::arngll::beacon::{Beacon, MacCommand, Nonce};
 use protocol::arngll::counter::{Exhausted, Own, Peers};
 use protocol::arngll::security;
 use protocol::arngll::{Direction, FrameInfo, FrameType, KeyId, Security};
@@ -99,6 +101,12 @@ pub(crate) struct Port {
     config: ArngllSecurity,
     own: Mutex<Own>,
     peers: Mutex<Peers>,
+    /// The nonce this station last asked each peer for a beacon with,
+    /// spent when a beacon echoes it.
+    asked: Mutex<HashMap<HamAddr, Nonce>>,
+    /// Where the next nonce comes from: seeded past the counter
+    /// reservation, so no nonce repeats across a restart either.
+    nonces: AtomicU64,
 }
 
 impl Port {
@@ -124,7 +132,47 @@ impl Port {
             config,
             own: Mutex::new(own),
             peers: Mutex::new(Peers::default()),
+            asked: Mutex::new(HashMap::new()),
+            nonces: AtomicU64::new(u64::from(reservation) << 16),
         })
+    }
+
+    /// A nonce to ask `peer` for a beacon with, remembered until a
+    /// beacon echoes it.
+    ///
+    /// Asking again before the first is answered asks with the nonce
+    /// already outstanding, so a peer whose frames are all refused is
+    /// asked once, not once a frame.
+    pub(crate) fn ask(&self, peer: HamAddr) -> Option<Nonce> {
+        let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(outstanding) = asked.get(&peer) {
+            return Some(outstanding.clone());
+        }
+        let n = self.nonces.fetch_add(1, Ordering::Relaxed);
+        let nonce = Nonce::new(&n.to_be_bytes()).expect("eight bytes is a nonce");
+        asked.insert(peer, nonce.clone());
+        Some(nonce)
+    }
+
+    /// Whether `payload` is a beacon echoing the nonce this station
+    /// asked `peer` with, which says where the peer's counter is now.
+    /// The nonce is spent, so the same beacon again is a replay.
+    fn answers_our_nonce(&self, info: &FrameInfo, payload: &[u8], peer: HamAddr) -> bool {
+        if info.frame_type() != FrameType::Beacon {
+            return false;
+        }
+        let Ok(beacon) = Beacon::parse(payload) else {
+            return false;
+        };
+        let Some(echoed) = beacon.nonce else {
+            return false;
+        };
+        let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
+        if asked.get(&peer) != Some(&echoed) {
+            return false;
+        }
+        asked.remove(&peer);
+        true
     }
 
     /// `payload` in the frame `info` says, sealed for the station it
@@ -182,8 +230,15 @@ impl Port {
         // counter went back, as the specification has it; what it says
         // its counter is is not taken, so that one replayed does not
         // open the frames after it to replay too.
-        if !peers.take(transmitter, sealed.counter()) && !is_beacon_request(info, &opened) {
-            return Err(NotHeard::Replay);
+        if !peers.take(transmitter, sealed.counter()) {
+            // A beacon answering a nonce this station sent says where
+            // the peer's counter is now, which is how a peer whose
+            // counter went back is found again.
+            if self.answers_our_nonce(info, &opened, transmitter) {
+                peers.learn(transmitter, sealed.counter());
+            } else if !is_beacon_request(info, &opened) {
+                return Err(NotHeard::Replay);
+            }
         }
         Ok(Cow::Owned(opened))
     }
@@ -648,5 +703,93 @@ mod tests {
             .unwrap();
         assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
         assert_eq!(counter_file(&file), "not a counter\n", "left as it was");
+    }
+
+    /// A beacon a station asked for, echoing the nonce it asked with.
+    fn beacon_echoing(nonce: Nonce) -> Vec<u8> {
+        Beacon {
+            protocol: 1,
+            params: Vec::new(),
+            nonce: Some(nonce),
+        }
+        .encode()
+    }
+
+    #[test]
+    fn a_beacon_echoing_the_nonce_we_asked_with_says_where_a_peer_is_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("n7lem.counter");
+        let n7lem_security = || ArngllSecurity::keyless(file.clone()).sharing("NJ7P", shared());
+        let nj7p = started(
+            ArngllSecurity::keyless(dir.path().join("nj7p.counter")).sharing("N7LEM", shared()),
+        );
+        let to_nj7p = data("NJ7P", "N7LEM");
+
+        let n7lem = started(n7lem_security());
+        assert!(heard(&nj7p, &n7lem.seal(&to_nj7p, b"early").unwrap()).is_ok());
+        drop(n7lem);
+
+        // N7LEM's counter goes back, as when its file is lost.
+        fs::remove_file(&file).unwrap();
+        let n7lem = started(n7lem_security());
+        let stale = n7lem.seal(&to_nj7p, b"stale").unwrap();
+        assert_eq!(heard(&nj7p, &stale), Err(NotHeard::Replay));
+
+        // NJ7P asks N7LEM for a beacon, with a nonce of its own.
+        let nonce = nj7p.ask(addr("N7LEM")).expect("a peer refused is asked");
+        let beacon = beacon_echoing(nonce);
+        let answer = n7lem
+            .seal(&to_nj7p.clone().as_type(FrameType::Beacon), &beacon)
+            .unwrap();
+
+        assert_eq!(
+            heard(&nj7p, &answer),
+            Ok(Cow::Borrowed(&beacon[..])),
+            "a beacon echoing our nonce is heard though its counter is behind"
+        );
+        let after = n7lem.seal(&to_nj7p, b"after").unwrap();
+        assert!(
+            heard(&nj7p, &after).is_ok(),
+            "and the frames after it are heard: the peer is found again"
+        );
+    }
+
+    #[test]
+    fn a_beacon_nobody_asked_for_moves_no_counter() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("n7lem.counter");
+        let n7lem_security = || ArngllSecurity::keyless(file.clone()).sharing("NJ7P", shared());
+        let nj7p = started(
+            ArngllSecurity::keyless(dir.path().join("nj7p.counter")).sharing("N7LEM", shared()),
+        );
+        let to_nj7p = data("NJ7P", "N7LEM");
+
+        let n7lem = started(n7lem_security());
+        for _ in 0..5 {
+            assert!(heard(&nj7p, &n7lem.seal(&to_nj7p, b"early").unwrap()).is_ok());
+        }
+        drop(n7lem);
+        fs::remove_file(&file).unwrap();
+        let n7lem = started(n7lem_security());
+
+        let unasked = beacon_echoing(Nonce::new(&[1, 2, 3]).unwrap());
+        let answer = n7lem
+            .seal(&to_nj7p.clone().as_type(FrameType::Beacon), &unasked)
+            .unwrap();
+        assert_eq!(
+            heard(&nj7p, &answer),
+            Err(NotHeard::Replay),
+            "a nonce this station never sent proves nothing"
+        );
+
+        // A nonce is spent when it is answered: the same beacon again
+        // is a replay like any other.
+        let nonce = nj7p.ask(addr("N7LEM")).unwrap();
+        let beacon = beacon_echoing(nonce);
+        let asked_for = n7lem
+            .seal(&to_nj7p.clone().as_type(FrameType::Beacon), &beacon)
+            .unwrap();
+        assert!(heard(&nj7p, &asked_for).is_ok());
+        assert_eq!(heard(&nj7p, &asked_for), Err(NotHeard::Replay));
     }
 }

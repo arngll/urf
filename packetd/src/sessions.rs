@@ -4327,6 +4327,16 @@ mod tests {
         altered[at] ^= 0x01;
         engine.switch.route_frame(VHF, &altered);
 
+        // The replay asks N7LEM for a beacon, so that a station whose
+        // counter went back is found again.  The unsecured and altered
+        // frames say nothing, and N7LEM is asked once, not once a frame.
+        let (asking, asked, _) = arngll_on_wire(&engine.wire);
+        assert_eq!(asking.frame_type(), protocol::arngll::FrameType::MacCommand);
+        assert!(matches!(
+            protocol::arngll::beacon::MacCommand::parse(&asked),
+            Ok(protocol::arngll::beacon::MacCommand::BeaconRequest { nonce: Some(_) })
+        ));
+
         let last = n7lem.seal(&to_us, b"last").unwrap();
         engine.switch.route_frame(VHF, &last);
         assert_eq!(next_message(&mut heard).await.payload, b"last".to_vec());

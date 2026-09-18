@@ -810,6 +810,38 @@ impl Handle {
         );
     }
 
+    /// Ask a peer whose frames are refused as replays for a beacon,
+    /// with a nonce of ours, so that the beacon answering says where
+    /// its counter is now.
+    ///
+    /// A peer already asked is not asked again until it answers, so a
+    /// station whose counter went back is asked once rather than once
+    /// a frame.
+    fn ask_where_a_peer_is(
+        &self,
+        port_id: port::Id,
+        mac: &port::Mac,
+        peer: protocol::hamaddr::HamAddr,
+    ) {
+        let Some(nonce) = mac.ask_for_beacon(peer) else {
+            return;
+        };
+        let asking =
+            protocol::arngll::beacon::MacCommand::BeaconRequest { nonce: Some(nonce) }.encode();
+        let info = protocol::arngll::FrameInfo::data(peer, mac.hamaddr(), None)
+            .as_type(protocol::arngll::FrameType::MacCommand);
+        match mac.arngll_frame(&info, &asking) {
+            Ok(frame) => {
+                tracing::debug!(port = %mac.name(), of = %peer.to_callsign(),
+                    "ARNGLL: asking where a peer's counter is");
+                self.transmit_on_port(port_id, frame);
+            }
+            Err(refused) => {
+                tracing::warn!(port = %mac.name(), %refused, "ARNGLL: beacon request not sent");
+            }
+        }
+    }
+
     /// Route a classified ARNGLL frame: deliver, relay, acknowledge
     /// what was for us, and match an Ack to whoever awaits it.
     fn route_arngll(
@@ -827,6 +859,9 @@ impl Handle {
             Err(refused) => {
                 tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(), %refused, "ARNGLL: not heard");
                 crate::metrics::record_frame_dropped("arngll_not_heard");
+                if refused == crate::security::NotHeard::Replay {
+                    self.ask_where_a_peer_is(port_id, mac, info.src());
+                }
                 return;
             }
         };

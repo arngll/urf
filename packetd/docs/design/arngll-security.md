@@ -112,9 +112,21 @@ whose MIC does not check or whose counter its sender has used.  A
 beacon request is heard below its sender's counter, as the
 specification says, but nothing it says sets the counter back: were it
 taken, a request replayed would open every frame after it to replay
-too.  The counter a station may be found by is the one a beacon
-echoing a nonce we sent says, and ukza sends no beacon requests, so it
-takes none.
+too.
+
+The counter a station may be found by is the one a beacon echoing a
+nonce we sent says.  A peer whose frame is refused as a replay — its
+counter file lost, its key set again — is asked for a beacon with a
+nonce of ours, and the beacon answering sets its counter wherever it
+says, below the table or not.  Three things make that safe to take
+where a request's word is not: the beacon is sealed, so only the peer
+can have sent it; it echoes a nonce this station chose, so it cannot
+be a recording of an older exchange; and the nonce is spent on use, so
+the same beacon twice is a replay like any other.  Nonces come from
+past the station's own counter reservation, which no restart repeats,
+and a peer already asked is not asked again until it answers, so a
+station whose counter went back is asked once rather than once a
+frame.
 
 An Ack that cannot be sealed cannot be proved either: a station that
 heard the frame it answers can send one, since its checksum is of the
