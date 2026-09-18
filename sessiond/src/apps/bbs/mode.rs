@@ -6,17 +6,7 @@
 //! [session-daemon](/docs/design/session-daemon.md)
 //!
 //! [`BbsMode`] wraps a [`TextUi`] and implements [`Mode`] for BBS
-//! sessions.  The first `run` sends a welcome, which holds our SID;
-//! the line answering it may be a forwarding partner's SID, which
-//! sends the session to FBB relay instead.  Everything after that is
-//! a command.
-//!
-//! One loop prompts and reads: what to prompt with the UI says, and
-//! a command that wants more than the line it was given leaves a
-//! [`Collect`] behind, whose collection runs here as a loop of its
-//! own.  So a caller returning from the node is prompted the same as
-//! one that never left, and a caller typing a message body is not
-//! prompted at all (usrv-3t1).
+//! sessions.
 //!
 //! The adapter and its [`factory`] live with the BBS application;
 //! the session machinery reaches them only through the
@@ -99,21 +89,13 @@ pub(crate) fn factory<I: Io>(
 struct BbsMode {
     /// The text UI wrapping the BBS controller.
     ui: TextUi,
-    /// How far into the session we are.
     stage: Stage,
 }
 
-/// How far a BBS session has got.  Three states, not two flags: the
-/// welcome is sent once, the line after it is the only one that can
-/// be a forwarding partner's SID, and everything after that is a
-/// command (usrv-3t1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
-    /// Nothing sent yet.
     Greeting,
-    /// Welcome sent; the next line answers our SID, or is a command.
     Offered,
-    /// Taking commands.
     Serving,
 }
 
@@ -151,10 +133,6 @@ impl BbsMode {
                         return Err(None);
                     }
                 }
-                // The loop prompts before it reads, so the stack's
-                // word that a prompt is due (Control::Stay, in
-                // node/command.rs) tells this mode nothing it does
-                // not already know.  The node's loop still wants it.
                 Response::Prompt => {}
                 Response::Disconnect => return Err(None),
                 Response::Transition(next) => return Err(Some(next)),
@@ -163,9 +141,6 @@ impl BbsMode {
         Ok(())
     }
 
-    /// The next line, under the deadline that suits it: a forwarding
-    /// partner's SID is waited for as long as our offer stays open,
-    /// anything later only as long as the session may sit idle.
     async fn next_line<I: Io>(
         &mut self,
         io: &mut I,
@@ -187,11 +162,6 @@ impl BbsMode {
         Ok(line)
     }
 
-    /// Prompt, read, dispatch, until the session ends or leaves.
-    ///
-    /// A command that wants more than the line it was given leaves a
-    /// [`Collect`] behind, and its collection runs here as its own
-    /// loop rather than as states of this one.
     async fn command_loop<I: Io>(&mut self, io: &mut I, state: &mut State) -> Option<Next> {
         loop {
             if io.send(&self.ui.prompt()).await.is_err() {
@@ -202,8 +172,6 @@ impl BbsMode {
                 Err(transition) => return transition,
             };
 
-            // Only the line answering our welcome can be a partner's
-            // SID, and it settles the session's shape.
             if self.stage == Stage::Offered {
                 self.stage = Stage::Serving;
                 if let Some(theirs) = sid::parse_sid(line.trim()) {
@@ -232,8 +200,6 @@ impl BbsMode {
         }
     }
 
-    /// Collect a message: its subject when the command did not settle
-    /// one, then its body, until `/EX`, `/ABORT` or too much.
     async fn compose<I: Io>(
         &mut self,
         io: &mut I,
@@ -285,7 +251,6 @@ impl BbsMode {
         }
     }
 
-    /// Collect a macro definition, until its `end`.
     async fn define<I: Io>(
         &mut self,
         io: &mut I,
@@ -469,8 +434,6 @@ mod tests {
         );
     }
 
-    /// The composition loop: SEND settles the header, then the
-    /// collection asks for a subject and reads body lines until /EX.
     #[tokio::test]
     async fn a_message_is_collected_after_the_command_that_began_it() {
         let mut mode = make_bbs_mode();
@@ -487,8 +450,6 @@ mod tests {
         assert!(output.contains("saved"), "the message was not stored: {output:?}");
     }
 
-    /// While a body is being collected the caller is not prompted, so
-    /// the BBS prompt does not appear in the middle of a message.
     #[tokio::test]
     async fn collecting_a_body_does_not_prompt() {
         let mut mode = make_bbs_mode();

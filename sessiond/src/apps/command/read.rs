@@ -95,10 +95,6 @@ pub enum Arg {
 /// call; a qualifier is `/name` or `/name=` with its value the next
 /// piece; a string is double-quoted; anything else is a word, in
 /// which `[[` after its first character stands for a bracket.
-///
-/// A `/` separates as whitespace does, so `LIST/PERSONAL` reads as
-/// `LIST /PERSONAL`, the way DCL writes a qualifier tight against
-/// its command (usrv-pdf).  A word that holds a slash is quoted.
 #[derive(Logos, Debug, Clone, PartialEq, Eq)]
 #[logos(skip r"[ \t\r\n]+")]
 enum Piece {
@@ -705,12 +701,8 @@ abbrev "SS" "SK"
             assert_eq!(got.verb.name, spaced.verb.name);
             assert_eq!(got.quals, spaced.quals, "{tight}");
         }
-        // A word that must hold a slash is quoted, which the lexer
-        // takes whole.
         let quoted = rd(r#"echo "a/b""#, &t).unwrap();
         assert_eq!(quoted.params[0], Arg::Value(Value::Word("a/b".into())));
-        // Text is taken from the lexer's remainder rather than its
-        // pieces, so a subject keeps its slashes without quoting.
         let sent = rd("send k1abc 145.090/144.390 tonight", &t).unwrap();
         assert_eq!(sent.params[1], Arg::Value(Value::Text("145.090/144.390 tonight".into())));
     }

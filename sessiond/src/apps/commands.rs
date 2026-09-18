@@ -180,8 +180,6 @@ pub fn cmd_dump(
     }
 }
 
-/// VERSION command -- what this node calls itself, the same version
-/// it puts in the SID a forwarding partner reads.
 pub fn cmd_version() -> String {
     format!("noded {}\n", env!("CARGO_PKG_VERSION"))
 }

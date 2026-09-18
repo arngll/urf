@@ -61,12 +61,7 @@ impl Bound for BbsUiCommands {
     }
 }
 
-/// What a command left for the mode to collect, each its own loop:
-/// the mode holds the IO, so anything that reads more than the one
-/// line it was given says so and is read there (usrv-3t1).
 pub enum Collect {
-    /// A message SEND or REPLY settled the header of: its subject if
-    /// the command knew one, then its body.
     Message(Box<Composition>),
     /// Between `def name` and its `end`.
     Definition(Box<crate::apps::command::macros::Definition>),
@@ -81,8 +76,6 @@ pub struct TextUi {
     own: Definitions,
     stack: CommandStack,
     macros: Arc<Mutex<crate::apps::command::macros::Macros>>,
-    /// What the last command left to be read line by line, for the
-    /// mode to take and collect.
     collect: Option<Collect>,
     caller: Caller,
 }
@@ -119,8 +112,6 @@ impl TextUi {
         Self { bbs, own, stack, macros, collect: None, caller }
     }
 
-    /// What the last command left to be read line by line, if
-    /// anything: the mode takes it and runs that collection itself.
     pub fn to_collect(&mut self) -> Option<Collect> {
         self.collect.take()
     }
@@ -166,9 +157,6 @@ impl TextUi {
         )
     }
 
-    /// Process one command line.  Returns what to send the caller;
-    /// anything the command wants read line by line is left in
-    /// [`Self::to_collect`] for the mode, which holds the IO.
     pub async fn process_line(
         &mut self,
         line: &str,
@@ -218,8 +206,6 @@ impl TextUi {
         vec![Response::Output(crate::apps::node::command::format_help(&entries))]
     }
 
-    /// One line of a `def`: another wanted, or the definition settled
-    /// and this is what to say about it.
     pub fn defining(
         &mut self,
         definition: &mut crate::apps::command::macros::Definition,
@@ -241,8 +227,6 @@ impl TextUi {
         }
     }
 
-    /// The message a composition collected: stored, and the forward
-    /// task told there is something to route.
     pub async fn store_message(
         &mut self,
         composition: &Composition,
@@ -271,13 +255,9 @@ impl TextUi {
     }
 }
 
-/// What one line of a collection did.
 pub enum Collected {
-    /// Another line is wanted.
     More,
-    /// Another line is wanted, and this is to be said first.
     Said(Vec<Response>),
-    /// The collection is finished; back to commands.
     Done(Vec<Response>),
 }
 
@@ -348,9 +328,6 @@ mod tests {
             crate::apps::session::Proven::nothing(),
             id,
         );
-        // The mode ignores the stack's Response::Prompt, since its
-        // loop prompts before every read, so these say what the
-        // caller is actually told.
         ui.process_line(line, &mut session)
             .await
             .into_iter()
@@ -362,7 +339,6 @@ mod tests {
         vec![Response::Output(text.to_owned())]
     }
 
-    /// The composition a command left, which the mode would collect.
     fn left_to_compose(ui: &mut TextUi) -> Composition {
         match ui.to_collect() {
             Some(Collect::Message(composition)) => *composition,
@@ -370,8 +346,6 @@ mod tests {
         }
     }
 
-    /// Send a message as the mode's compose loop would: the command
-    /// settles the header, the collection supplies subject and body.
     async fn compose(ui: &mut TextUi, to: &str, subject: &str, body: &str) {
         say(ui, &format!("S {to}")).await;
         let composition = left_to_compose(ui);
@@ -504,9 +478,6 @@ mod tests {
         assert_eq!(say(&mut ui, "help").await, help);
     }
 
-    /// SEND settles the header and leaves the rest to be collected;
-    /// what the caller then types is the mode's loop, not the REPL's
-    /// (its own tests are in `mode.rs`).
     #[tokio::test]
     async fn send_settles_the_header_and_leaves_the_message_to_collect() {
         let mut ui = make_text_ui();
@@ -792,8 +763,6 @@ mod tests {
             say(&mut ui, "def sw*eep /d*ays:int=30").await,
             vec![Response::Output("Defining SWEEP; end ends it\n".into())]
         );
-        // The body of the definition is its own collection, which the
-        // mode reads; here it is driven a line at a time.
         let Some(Collect::Definition(mut definition)) = ui.to_collect() else {
             panic!("def left no definition to collect")
         };

@@ -371,9 +371,6 @@ impl BbsCommands {
             }
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
             Self::Send { kind, to, at } => {
-                // The header is all this settles; the subject and
-                // body are read by the mode's compose loop, which
-                // asks for them (usrv-3t1).
                 bbs.compose(kind, to, at);
                 Ok(Evaluated::nothing())
             }
@@ -772,8 +769,6 @@ mod tests {
             }
         );
         assert_eq!(bound("list"), BbsCommands::List { which: Selection::New });
-        // One letter apiece, tight against each other, which is the
-        // whole point of the short truncations.
         assert_eq!(
             bound("l/p/r/f KZ2X"),
             BbsCommands::List {
