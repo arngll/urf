@@ -476,7 +476,7 @@ fn heard(frame: &MonitorFrame) -> Option<crate::types::mheard::Heard> {
         .collect();
     Some(crate::types::mheard::Heard {
         id: decoded.src,
-        port: frame.port.clone(),
+        port: Some(frame.port.clone()),
         mode: crate::types::mheard::Mode::Packet,
         timestamp: frame.timestamp,
         digis,

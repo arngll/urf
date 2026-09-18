@@ -92,7 +92,7 @@ impl Router for ServiceRouter {
         if matches!(info.protocol, Protocol::Netrom | Protocol::Inp3 | Protocol::Rose) {
             let heard = crate::types::mheard::Heard {
                 id: user.clone(),
-                port: info.port.clone().unwrap_or_default(),
+                port: info.port.clone(),
                 mode: crate::types::mheard::Mode::Connected,
                 timestamp: jiff::Timestamp::now(),
                 digis: Vec::new(),

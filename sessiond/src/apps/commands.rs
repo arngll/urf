@@ -99,7 +99,7 @@ pub fn cmd_mheard_ext(
 ) -> Vec<MheardEntry> {
     let all = mheard.all_entries().unwrap_or_default();
     all.into_iter()
-        .filter(|entry| port_filter.is_none_or(|name| entry.port == name))
+        .filter(|entry| port_filter.is_none_or(|name| entry.port.as_deref() == Some(name)))
         .map(store_to_mheard_entry)
         .collect()
 }

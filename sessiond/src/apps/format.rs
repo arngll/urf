@@ -105,11 +105,6 @@ pub(crate) fn format_duration(d: std::time::Duration) -> String {
         .unwrap_or_else(|_| format!("{dur:#}"))
 }
 
-/// Format a `Timestamp` in the given timezone for MHeard display.
-fn format_mh_time(dt: jiff::Timestamp, tz: &jiff::tz::TimeZone) -> String {
-    dt.to_zoned(tz.clone()).strftime("%Y-%m-%d %H:%M:%S").to_string()
-}
-
 // ── Trait implementations ─────────────────────────────────────────────
 
 impl ResponseFormat for command::InfoData {
@@ -173,9 +168,14 @@ impl ResponseFormat for [command::MheardEntry] {
             let elapsed_secs = now.as_second() - e.last_heard.as_second();
             let elapsed = format_elapsed(jiff::SignedDuration::from_secs(elapsed_secs));
             let via = if e.digis.is_empty() { String::new() } else { format_via(&e.digis) };
-            let call_mode = format!("{}{}", e.id, e.mode.as_char());
-            let mut line =
-                format!("  {:<11} Port={} {} Pkts={}{}", call_mode, e.port, elapsed, e.count, via,);
+            let mut line = format!(
+                "  {:<11} Port={} {} Pkts={}{}",
+                e.call_mode(),
+                e.port(),
+                elapsed,
+                e.count,
+                via,
+            );
             if !e.locator.is_empty() {
                 line.push_str(&format!(" Loc={}", e.locator));
             }
@@ -202,9 +202,8 @@ impl ResponseFormat for command::MheardExtDisplay {
         };
         let mut out = label;
         for e in &self.entries {
-            let time_str = format_mh_time(e.last_heard, &self.tz);
-            let call_mode = format!("{}{}", e.id, e.mode.as_char());
-            let mut line = format!("  {:<11} Port={:<2} {}", call_mode, e.port, time_str);
+            let mut line =
+                format!("  {:<11} Port={:<4} {}", e.call_mode(), e.port(), e.heard_at(&self.tz));
             if self.verbose {
                 line.push_str(&format!(" Pkts={}", e.count));
                 if !e.digis.is_empty() {
@@ -618,7 +617,7 @@ mod tests {
     fn mheard_entry(call: &str, port: &str) -> command::MheardEntry {
         command::MheardEntry {
             id: id(call),
-            port: port.to_owned(),
+            port: Some(port.to_owned()),
             last_heard: "2026-03-04T14:30:00Z".parse::<jiff::Timestamp>().unwrap(),
             count: 42,
             mode: crate::types::mheard::Mode::Packet,

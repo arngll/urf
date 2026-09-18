@@ -57,7 +57,7 @@ impl Handle {
         let mode_ch = String::from(heard.mode.as_char());
         let freq = heard.frequency.clone();
         let loc = heard.locator.clone();
-        let port = heard.port.clone();
+        let port = heard.port.clone().unwrap_or_default();
         self.db.call(move |conn| {
             do_update(conn, &port, &call_str, &digis_str, &mode_ch, &ts, &freq, &loc)
         })?
@@ -193,7 +193,7 @@ fn row_to_entry(
     Ok(mheard::Entry {
         id: station::Id::parse(callsign)
             .map_err(|_| StoreError::Database(format!("bad callsign: {callsign}")))?,
-        port: port.to_owned(),
+        port: (!port.is_empty()).then(|| port.to_owned()),
         count,
         last_heard: parse_timestamp(last_heard_str)?,
         mode: parse_mode(mode),
@@ -289,7 +289,7 @@ mod tests {
     fn heard(port: &str, call_str: &str, mode: mheard::Mode, when: Timestamp) -> mheard::Heard {
         mheard::Heard {
             id: call(call_str),
-            port: port.to_owned(),
+            port: Some(port.to_owned()),
             mode,
             timestamp: when,
             digis: Vec::new(),

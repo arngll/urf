@@ -73,8 +73,8 @@ impl std::fmt::Display for Mode {
 pub struct Heard {
     /// Source station identifier.
     pub id: station::Id,
-    /// Port number the station was heard on.
-    pub port: String,
+    /// The port the station was heard on, by name, if there was one.
+    pub port: Option<String>,
     /// How the station was heard.
     pub mode: Mode,
     /// When the station was heard.
@@ -92,8 +92,8 @@ pub struct Heard {
 pub struct Entry {
     /// Source station identifier.
     pub id: station::Id,
-    /// Port number the station was heard on.
-    pub port: String,
+    /// The port the station was heard on, by name, if there was one.
+    pub port: Option<String>,
     /// Number of frames received from this station.
     pub count: u32,
     /// When this station was last heard.
@@ -106,4 +106,10 @@ pub struct Entry {
     pub frequency: String,
     /// Maidenhead grid locator (up to 6 chars, e.g. "FN20").
     pub locator: String,
+}
+
+impl Entry {
+    pub fn port(&self) -> &str {
+        self.port.as_deref().unwrap_or("-")
+    }
 }

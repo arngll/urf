@@ -168,7 +168,7 @@ pub fn page_mheard(mheard: &crate::store::mheard::Handle, call: &str) -> Markup 
                     };
                     tr {
                         td { (entry.id) }
-                        td { (entry.port) }
+                        td { (entry.port()) }
                         td { (format!("{:02}:{:02}:{:02}", hrs, mins, s)) }
                         td { (entry.count) }
                         td { (entry.mode.as_char()) }
@@ -684,7 +684,7 @@ mod tests {
         let now = jiff::Timestamp::now();
         let h = crate::types::mheard::Heard {
             id: call.clone(),
-            port: "vhf1".to_owned(),
+            port: Some("vhf1".to_owned()),
             mode: crate::types::mheard::Mode::Packet,
             timestamp: now,
             digis: vec![],
@@ -711,7 +711,7 @@ mod tests {
         let now = jiff::Timestamp::now();
         let h = crate::types::mheard::Heard {
             id: call.clone(),
-            port: "vhf0".to_owned(),
+            port: Some("vhf0".to_owned()),
             mode: crate::types::mheard::Mode::Packet,
             timestamp: now,
             digis: vec![digi],
