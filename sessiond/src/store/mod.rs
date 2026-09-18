@@ -25,6 +25,29 @@ pub use error::StoreError;
 use crate::types::station;
 use jiff::Timestamp;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Query {
+    HomeBbs(String),
+    Area(String),
+    Zip(String),
+}
+
+impl Query {
+    fn clause(&self, homebbs: &str, zip: &str) -> (String, &str) {
+        match self {
+            Self::HomeBbs(call) => (
+                format!("({homebbs} = ?1 COLLATE NOCASE OR {homebbs} LIKE ?1 || '.%')"),
+                call.as_str(),
+            ),
+            Self::Area(area) => (
+                format!("({homebbs} = ?1 COLLATE NOCASE OR {homebbs} LIKE '%.' || ?1)"),
+                area.as_str(),
+            ),
+            Self::Zip(code) => (format!("{zip} = ?1 COLLATE NOCASE"), code.as_str()),
+        }
+    }
+}
+
 /// Open all station-level data stores.
 ///
 /// Returns individual cloneable handles that callers distribute to

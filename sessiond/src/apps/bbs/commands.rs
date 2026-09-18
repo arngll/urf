@@ -446,27 +446,27 @@ impl BbsCommands {
                 text(out)
             }
             Self::Info(lookup) => {
-                use crate::store::wp::Field;
-                let by_field = |field, value: &str| {
-                    bbs.white_pages_by(field, value)
-                        .map(|records| records.into_iter().map(Into::into).collect::<Vec<_>>())
-                        .map_err(store_error)
-                };
-                let found = match lookup {
+                use crate::store::Query;
+                let by = |query: Query| bbs.known_by(&query).map_err(store_error);
+                let (found, nobody) = match lookup {
                     Lookup::Nobody => return text("Who?\n".to_owned()),
-                    Lookup::Station(call) => bbs
-                        .known(&call)
-                        .map_err(store_error)?
-                        .map_or_else(Vec::new, |one| vec![one]),
-                    Lookup::At(bbs_call) => by_field(Field::HomeBbs, &bbs_call)?,
-                    Lookup::Zip(zip) => by_field(Field::Zip, &zip)?,
-                    Lookup::Home(area) => by_field(Field::HomeBbs, &area)?,
+                    Lookup::Station(call) => (
+                        bbs.known(&call)
+                            .map_err(store_error)?
+                            .map_or_else(Vec::new, |one| vec![one]),
+                        "Nobody here by that name",
+                    ),
+                    Lookup::At(bbs_call) => {
+                        (by(Query::HomeBbs(bbs_call))?, "Nobody here whose home BBS is that")
+                    }
+                    Lookup::Zip(zip) => (by(Query::Zip(zip))?, "Nobody here in that postal code"),
+                    Lookup::Home(area) => (by(Query::Area(area))?, "Nobody here in that area"),
                 };
                 if found.is_empty() {
                     return text(if bbs.white_pages_enabled() {
-                        "Nobody by that name.\n".to_owned()
+                        format!("{nobody}.\n")
                     } else {
-                        "Nobody by that name here, and the White Pages is not enabled.\n".to_owned()
+                        format!("{nobody}, and the White Pages is not enabled.\n")
                     });
                 }
                 text(format::format_known(&found))

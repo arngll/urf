@@ -367,12 +367,17 @@ impl Bbs {
         self.wp.lookup(&call.to_ascii_uppercase())
     }
 
-    pub fn white_pages_by(
-        &self,
-        field: crate::store::wp::Field,
-        value: &str,
-    ) -> Result<Vec<wp::Record>, StoreError> {
-        self.wp.by_field(field, value)
+    pub fn known_by(&self, query: &crate::store::Query) -> Result<Vec<Known>, StoreError> {
+        let mut found = std::collections::BTreeMap::new();
+        for profile in self.profiles.matching(query)? {
+            found.insert(profile.call.to_ascii_uppercase(), Known::from(profile));
+        }
+        for record in self.wp.matching(query)? {
+            found
+                .entry(record.callsign.to_ascii_uppercase())
+                .or_insert_with(|| Known::from(record));
+        }
+        Ok(found.into_values().collect())
     }
 
     pub fn categories(&self) -> Result<Vec<(String, usize)>, StoreError> {
@@ -1281,8 +1286,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_white_pages_answer_by_callsign_by_home_bbs_and_by_area() {
-        use crate::store::wp::{Field, Store as _};
+    async fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
+        use crate::store::Query;
+        use crate::store::wp::Store as _;
         let (messages, profiles, wp) = test_stores();
         let known = |call: &str, homebbs: &str, zip: &str| {
             wp.update(
@@ -1313,27 +1319,60 @@ mod tests {
             test_config(),
         );
 
-        let calls = |found: Vec<crate::types::wp::Record>| -> Vec<String> {
-            found.into_iter().map(|r| r.callsign).collect()
-        };
+        let calls =
+            |found: Vec<Known>| -> Vec<String> { found.into_iter().map(|k| k.call).collect() };
         assert_eq!(bbs.white_pages("k1abc").unwrap().unwrap().first_zip, "06111");
         assert!(bbs.white_pages("NOBODY").unwrap().is_none());
         assert_eq!(
-            calls(bbs.white_pages_by(Field::HomeBbs, "W1AW.CT.USA.NOAM").unwrap()),
+            calls(bbs.known_by(&Query::HomeBbs("W1AW.CT.USA.NOAM".into())).unwrap()),
             ["K1ABC", "N7LEM"],
             "the whole home BBS names the stations at it"
         );
         assert_eq!(
-            calls(bbs.white_pages_by(Field::HomeBbs, "USA.NOAM").unwrap()),
+            calls(bbs.known_by(&Query::HomeBbs("W1AW".into())).unwrap()),
             ["K1ABC", "N7LEM"],
-            "and an area of it names them too"
+            "and so does the BBS callsign alone"
+        );
+        assert!(
+            bbs.known_by(&Query::HomeBbs("USA.NOAM".into())).unwrap().is_empty(),
+            "an area is not a home BBS: /AT asks for one BBS"
         );
         assert_eq!(
-            calls(bbs.white_pages_by(Field::HomeBbs, "OC").unwrap()),
+            calls(bbs.known_by(&Query::Area("USA.NOAM".into())).unwrap()),
+            ["K1ABC", "N7LEM"],
+            "/HOME asks for an area"
+        );
+        assert_eq!(
+            calls(bbs.known_by(&Query::Area("OC".into())).unwrap()),
             ["VK2DOT"],
             "a continent is an area like any other"
         );
-        assert_eq!(calls(bbs.white_pages_by(Field::Zip, "2000").unwrap()), ["VK2DOT"]);
-        assert!(bbs.white_pages_by(Field::Zip, "99999").unwrap().is_empty());
+        assert_eq!(calls(bbs.known_by(&Query::Zip("2000".into())).unwrap()), ["VK2DOT"]);
+        assert!(bbs.known_by(&Query::Zip("99999".into())).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_directory_answers_from_profiles_before_the_white_pages() {
+        use crate::store::Query;
+        let (messages, profiles, wp) = test_stores();
+        let forward = tests_support::forward_for(&messages, &profiles, &wp);
+        let bbs = Bbs::new(
+            "K1ABC",
+            false,
+            test_identity(),
+            messages,
+            profiles,
+            wp,
+            forward,
+            test_config(),
+        );
+        bbs.set_homebbs("KZ2X").unwrap();
+        bbs.set_name("Dan").unwrap();
+
+        let found = bbs.known_by(&Query::HomeBbs("KZ2X".into())).unwrap();
+        assert_eq!(found.len(), 1, "the station said so itself: {found:?}");
+        assert_eq!(found[0].call, "K1ABC");
+        assert_eq!(found[0].name, "Dan");
+        assert_eq!(found[0].source, Source::Profile);
     }
 }

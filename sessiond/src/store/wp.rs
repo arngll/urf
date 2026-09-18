@@ -10,16 +10,11 @@ use std::path::Path;
 use crate::types::wp;
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::store::Query;
 use crate::store::error::StoreError;
 
 use crate::store::actor::DbActor;
 use crate::store::schema;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Field {
-    HomeBbs,
-    Zip,
-}
 
 /// Abstract interface for the White Pages database.
 ///
@@ -55,7 +50,7 @@ pub trait Store: Send + Sync {
     /// Return the total number of stored records.
     fn record_count(&self) -> Result<usize, StoreError>;
 
-    fn by_field(&self, field: Field, value: &str) -> Result<Vec<wp::Record>, StoreError>;
+    fn matching(&self, query: &Query) -> Result<Vec<wp::Record>, StoreError>;
 
     /// Return all stored records.
     fn all_records(&self) -> Result<Vec<wp::Record>, StoreError>;
@@ -147,9 +142,9 @@ impl Store for Handle {
         })?
     }
 
-    fn by_field(&self, field: Field, value: &str) -> Result<Vec<wp::Record>, StoreError> {
-        let value = value.to_string();
-        self.db.call(move |conn| do_by_field(conn, field, &value))?
+    fn matching(&self, query: &Query) -> Result<Vec<wp::Record>, StoreError> {
+        let query = query.clone();
+        self.db.call(move |conn| do_matching(conn, &query))?
     }
 
     fn record_count(&self) -> Result<usize, StoreError> {
@@ -227,27 +222,15 @@ fn do_lookup(conn: &Connection, call: &str) -> Result<Option<wp::Record>, StoreE
         .map_err(|e| StoreError::Database(format!("wp lookup({call}): {e}")))
 }
 
-fn do_by_field(
-    conn: &Connection,
-    field: Field,
-    value: &str,
-) -> Result<Vec<wp::Record>, StoreError> {
-    let column = match field {
-        Field::HomeBbs => "first_homebbs",
-        Field::Zip => "first_zip",
-    };
-    let sql = format!(
-        "SELECT * FROM wp_records \
-         WHERE {column} = ?1 COLLATE NOCASE OR {column} LIKE ?2 COLLATE NOCASE \
-         ORDER BY callsign ASC"
-    );
+fn do_matching(conn: &Connection, query: &Query) -> Result<Vec<wp::Record>, StoreError> {
+    let (clause, value) = query.clause("first_homebbs", "first_zip");
+    let sql = format!("SELECT * FROM wp_records WHERE {clause} ORDER BY callsign ASC");
     let mut stmt = conn
         .prepare(&sql)
-        .map_err(|e| StoreError::Database(format!("wp by_field prepare: {e}")))?;
-    let ends_with = format!("%.{value}");
+        .map_err(|e| StoreError::Database(format!("wp matching prepare: {e}")))?;
     let rows = stmt
-        .query_map(params![value, ends_with], row_to_record)
-        .map_err(|e| StoreError::Database(format!("wp by_field query: {e}")))?;
+        .query_map(params![value], row_to_record)
+        .map_err(|e| StoreError::Database(format!("wp matching query: {e}")))?;
     Ok(rows.filter_map(Result::ok).collect())
 }
 

@@ -11,6 +11,7 @@ use crate::types::user;
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::store::Query;
 use crate::store::error::StoreError;
 use crate::store::parse_db_timestamp;
 
@@ -42,6 +43,8 @@ pub trait Store: Send + Sync {
 
     /// Look up the home BBS for a callsign.
     fn lookup_homebbs(&self, call: &str) -> Result<Option<String>, StoreError>;
+
+    fn matching(&self, query: &Query) -> Result<Vec<user::Profile>, StoreError>;
 }
 
 /// Handle to the SQLite profile store.
@@ -109,6 +112,11 @@ impl Store for Handle {
             .map(|opt| opt.filter(|hb: &String| !hb.is_empty()))
             .map_err(|e| StoreError::Database(format!("lookup_homebbs: {e}")))
         })?
+    }
+
+    fn matching(&self, query: &Query) -> Result<Vec<user::Profile>, StoreError> {
+        let query = query.clone();
+        self.db.call(move |conn| do_matching(conn, &query))?
     }
 }
 
@@ -253,6 +261,18 @@ fn upsert_profile(conn: &Connection, p: &user::Profile) -> Result<(), StoreError
     )
     .map_err(|e| StoreError::Database(format!("upsert_profile: {e}")))?;
     Ok(())
+}
+
+fn do_matching(conn: &Connection, query: &Query) -> Result<Vec<user::Profile>, StoreError> {
+    let (clause, value) = query.clause("homebbs", "zip");
+    let sql = format!("SELECT * FROM profiles WHERE {clause} ORDER BY call ASC");
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|e| StoreError::Database(format!("profile matching prepare: {e}")))?;
+    let rows = stmt
+        .query_map(params![value], row_to_profile)
+        .map_err(|e| StoreError::Database(format!("profile matching query: {e}")))?;
+    Ok(rows.filter_map(Result::ok).collect())
 }
 
 fn do_all_profiles(conn: &Connection) -> Result<Vec<user::Profile>, StoreError> {

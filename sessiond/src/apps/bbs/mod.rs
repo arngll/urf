@@ -685,11 +685,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_home_bbs_a_station_gave_answers_info_at() {
+        let mut ui = make_text_ui();
+        assert_eq!(say(&mut ui, "NAME Dan").await, said("Name updated.\n"));
+        assert_eq!(say(&mut ui, "HOMEBBS KZ2X").await, said("HomeBBS updated.\n"));
+        assert_eq!(
+            say(&mut ui, "I@ KZ2X").await,
+            said(
+                "Callsign   Name             Home BBS         QTH              Zip\n\
+                 N7LEM      Dan              KZ2X             -                -\n"
+            ),
+            "the White Pages is off; the profile is what this node knows"
+        );
+    }
+
+    #[tokio::test]
     async fn a_station_this_node_knows_nothing_of_is_said_to_be_unknown() {
         let mut ui = make_text_ui();
         assert_eq!(
             say(&mut ui, "INFO VK2DOT").await,
-            said("Nobody by that name here, and the White Pages is not enabled.\n"),
+            said("Nobody here by that name, and the White Pages is not enabled.\n"),
             "an empty directory that is switched off is not the same as knowing nobody"
         );
     }
