@@ -1268,8 +1268,8 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
         svc.http = Some(config::HttpConfig { tcp, rhp_enabled });
         has_services = true;
     }
-    if let Some(d) = services_doc.and_then(|d| kdl_children(d, "mail")) {
-        svc.mail = Some(parse_mail_config(d)?);
+    if let Some(d) = services_doc.and_then(|d| kdl_children(d, "bbs")) {
+        svc.bbs = Some(parse_mail_config(d)?);
         has_services = true;
     }
     if let Some(d) = service("finger")
@@ -1482,7 +1482,7 @@ mod tests {
     fn ftp_block_without_binding_is_rejected() {
         let doc: KdlDocument = r#"
 services {
-    mail {
+    bbs {
         ftp {
             passive_ports 60000 60100
         }
@@ -1501,7 +1501,7 @@ services {
     fn ftp_block_with_binding_parses() {
         let doc: KdlDocument = r#"
 services {
-    mail {
+    bbs {
         ftp {
             address tcp "127.0.0.1" 8021
             passive_ports 60000 60100
@@ -1512,7 +1512,7 @@ services {
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        let ftp = cfg.services.unwrap().mail.unwrap().ftp.unwrap();
+        let ftp = cfg.services.unwrap().bbs.unwrap().ftp.unwrap();
         assert_eq!(ftp.tcp[0].addr, "127.0.0.1:8021".parse().unwrap());
         assert_eq!(ftp.passive_ports, (60000, 60100));
     }
@@ -1579,7 +1579,7 @@ station {
     callsign "N7LEM"
 }
 services {
-    mail {
+    bbs {
         srp #true
     }
 }
@@ -1776,7 +1776,7 @@ station {
     callsign "N7LEM"
 }
 services {
-    mail {
+    bbs {
         personal_lifetime_days 60
         forward_remote {
             id "VK2DOT"
@@ -1907,7 +1907,7 @@ services {
     "callsign" "N7LEM"
 }
 "services" {
-    "mail" {
+    "bbs" {
         "forward_remote" {
             "id" "VK2DOT"
         }
@@ -1936,11 +1936,11 @@ services {
     fn a_value_of_the_wrong_type_is_an_error_not_a_default() {
         assert_eq!(value_error("station { callsign 5 }"), "callsign = \"5\": expected a string");
         assert_eq!(
-            value_error("services { mail { wp_enabled \"yes\" } }"),
+            value_error("services { bbs { wp_enabled \"yes\" } }"),
             "wp_enabled = \"yes\": expected #true or #false"
         );
         assert_eq!(
-            value_error("services { mail { personal_lifetime_days \"lots\" } }"),
+            value_error("services { bbs { personal_lifetime_days \"lots\" } }"),
             "personal_lifetime_days = \"lots\": expected an integer"
         );
         assert_eq!(
@@ -1963,7 +1963,7 @@ services {
             "ports = \"65536\": expected a port number from 1 to 65535"
         );
         assert_eq!(
-            value_error("services { mail { forward_remote { id \"VK2DOT\"\n ax25 port=70000 } } }"),
+            value_error("services { bbs { forward_remote { id \"VK2DOT\"\n ax25 port=70000 } } }"),
             "ax25 port = \"70000\": expected a port number from 1 to 65535"
         );
     }
@@ -1975,7 +1975,7 @@ services {
             "streams = \"300\": expected an integer from 0 to 255"
         );
         assert_eq!(
-            value_error("services { mail { forward_remote { id \"VK2DOT\"\n ax25 port=70000 } } }"),
+            value_error("services { bbs { forward_remote { id \"VK2DOT\"\n ax25 port=70000 } } }"),
             "ax25 port = \"70000\": expected a port number from 1 to 65535"
         );
     }
@@ -1988,7 +1988,7 @@ services {
              not a call"
         );
         assert_eq!(
-            value_error("services { mail { maint { interval \"soon\" } } }"),
+            value_error("services { bbs { maint { interval \"soon\" } } }"),
             "interval = \"soon\": not a duration such as \"24h\" or \"90m\""
         );
         assert_eq!(
@@ -2000,7 +2000,7 @@ services {
             "address tcp = \"70000\": expected an integer from 0 to 65535"
         );
         assert_eq!(
-            value_error("services { mail { filters { fbb_filter { action \"\" } } } }"),
+            value_error("services { bbs { filters { fbb_filter { action \"\" } } } }"),
             "action = \"\": expected a single character"
         );
     }
@@ -2114,7 +2114,7 @@ services {
     fn parse_mail_section() {
         let doc: KdlDocument = r#"
 services {
-    mail {
+    bbs {
         personal_lifetime_days 60
         maint { interval "12h" }
         autofwd {
@@ -2141,7 +2141,7 @@ services {
     fn maintenance_runs_only_where_a_station_asks_for_it() {
         let parse = |mail: &str| {
             let doc: KdlDocument =
-                format!("station {{ callsign \"N7LEM\" }}\nservices {{ mail {{\n{mail}\n}} }}")
+                format!("station {{ callsign \"N7LEM\" }}\nservices {{ bbs {{\n{mail}\n}} }}")
                     .parse()
                     .unwrap();
             parse_station_config(&doc).map(|cfg| cfg.mail().unwrap().maint.clone())
@@ -2163,7 +2163,7 @@ services {
     fn parse_mail_maint_interval_compound_duration() {
         let doc: KdlDocument = r#"
 services {
-    mail {
+    bbs {
         maint { interval "1d12h" }
     }
 }
@@ -2182,7 +2182,7 @@ services {
     fn parse_forward_remotes() {
         let doc: KdlDocument = r#"
 services {
-    mail {
+    bbs {
         forward_remote {
             id "W1AW"
             to_calls {
@@ -2210,7 +2210,7 @@ services {
     fn a_partners_fwd_times_are_bands_of_the_day() {
         let doc: KdlDocument = r#"
 services {
-    mail {
+    bbs {
         forward_remote {
             id "W1AW"
             fwd_times {
@@ -2238,7 +2238,7 @@ services {
     fn a_fwd_times_band_is_hhmm_to_hhmm() {
         let doc: KdlDocument = r#"
 services {
-    mail {
+    bbs {
         forward_remote {
             id "W1AW"
             fwd_times {
@@ -2260,7 +2260,7 @@ services {
     fn parse_duration_integer_format() {
         let doc: KdlDocument = r#"
 services {
-    mail {
+    bbs {
         maint { interval 30 }
     }
 }
@@ -2275,7 +2275,7 @@ services {
     fn parse_duration_serde_format() {
         let doc: KdlDocument = r#"
 services {
-    mail {
+    bbs {
         maint {
             interval {
                 secs 10
@@ -2314,7 +2314,7 @@ services {
     chat {
         welcome "Welcome to chat!"
     }
-    mail {
+    bbs {
         personal_lifetime_days 60
         autofwd {
             enabled #true
@@ -2468,7 +2468,7 @@ services {
     fn a_forward_remote_says_how_it_is_reached() {
         let doc: KdlDocument = r#"
 services {
-    mail {
+    bbs {
         forward_remote {
             id "W1AW"
             ax25 port=2 via="G8BPQ-1, RELAY-7"
@@ -2496,7 +2496,7 @@ services {
         );
         assert_eq!(remotes[1].via, ForwardVia::Netrom, "said nothing, so NET/ROM");
         assert_eq!(
-            value_error("services { mail { forward_remote { id \"NOSUCH\"\n ax25 port=0 } } }"),
+            value_error("services { bbs { forward_remote { id \"NOSUCH\"\n ax25 port=0 } } }"),
             "ax25 port = \"0\": expected a port number from 1 to 65535",
             "port 0 is not a port, and is not quietly read as port 1"
         );
@@ -2506,7 +2506,7 @@ services {
     fn a_partner_may_be_reached_by_abtp_with_a_password() {
         let doc: KdlDocument = r#"
 services {
-    mail {
+    bbs {
         forward_remote {
             id "VK2DOT"
             abtp password="s3cret" call="VK2DOT-3"
@@ -2547,7 +2547,7 @@ services {
         let err = parse(
             r#"
 services {
-    mail {
+    bbs {
         forward_remote {
             id "VK2DOT"
             abtp password=""
@@ -2564,7 +2564,7 @@ services {
         let err = parse(
             r#"
 services {
-    mail {
+    bbs {
         forward_remote {
             id "VK2DOT"
             abtp call="VK2DOT-3"
@@ -2585,7 +2585,7 @@ services {
         let cfg = parse(
             r#"
 services {
-    mail {
+    bbs {
         abtp {
             address ax25 "N7LEM-3"
             address netrom "LEMABT" quality=200
@@ -2595,7 +2595,7 @@ services {
 "#,
         )
         .unwrap();
-        let abtp = cfg.services.unwrap().mail.unwrap().abtp.unwrap();
+        let abtp = cfg.services.unwrap().bbs.unwrap().abtp.unwrap();
         assert_eq!(
             abtp.address,
             vec![
@@ -2632,7 +2632,7 @@ services {
         let sc = accept(
             r#"
 services {
-    mail {
+    bbs {
         address ax25 "N7LEM-1"
         address netrom "LEMBBS" quality=200
     }
@@ -2643,7 +2643,7 @@ services {
 "#,
         );
         let svc = sc.services.as_ref().unwrap();
-        assert_eq!(svc.mail.as_ref().unwrap().address.len(), 2);
+        assert_eq!(svc.bbs.as_ref().unwrap().address.len(), 2);
         assert_eq!(svc.chat.as_ref().unwrap().address.len(), 1);
     }
 
@@ -2652,7 +2652,7 @@ services {
         let sc = accept(
             r#"
 services {
-    mail {
+    bbs {
         ltfrom_entry {
             call "N7LEM"
             days 30
@@ -2832,7 +2832,7 @@ services {
     fn a_partner_that_takes_no_blocks_is_forwarded_mbl_style() {
         let partner = |block: &str| {
             let doc: KdlDocument = format!(
-                "station {{ callsign \"N7LEM\" }}\nservices {{ mail {{ forward_remote {{\n  id \"W1AW\"\n{block}\n}} }} }}"
+                "station {{ callsign \"N7LEM\" }}\nservices {{ bbs {{ forward_remote {{\n  id \"W1AW\"\n{block}\n}} }} }}"
             )
             .parse()
             .unwrap();

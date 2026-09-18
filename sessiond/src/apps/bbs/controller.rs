@@ -747,7 +747,7 @@ mod tests {
     async fn a_held_message_is_noticed_to_sysop_or_to_the_station_callsign() {
         for (to_the_call, noticed) in [(false, "SYSOP"), (true, "N7LEM")] {
             let mut station = crate::test_util::test_config_with_bbs();
-            let mail = station.services.as_mut().and_then(|s| s.mail.as_mut()).unwrap();
+            let mail = station.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
             mail.filters.bad_words = vec!["spam".into()];
             mail.sys_messages_to_sysop = to_the_call;
             let (messages, profiles, wp) = test_stores();

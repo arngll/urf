@@ -70,7 +70,7 @@ services {
     ssh { address tcp "*" 8022 }
     http { address tcp "*" 8080 }
     finger { address tcp "127.0.0.1" 79 }
-    mail {
+    bbs {
         address ax25 "N7LEM-1"
         address netrom "LEMBBS" quality=200
         smtp { address tcp "127.0.0.1" 2525 }
@@ -124,7 +124,7 @@ of three ways:
 ```kdl
 
 services {
-    mail {
+    bbs {
         maint { interval "24h" }
     }
 }
@@ -238,7 +238,7 @@ read the same way when `services` does not also have it.
 | `services.aprs` | block | The APRS digipeater and IGate. |
 | `services.upnp` | block | Map the configured listeners through the router by UPnP; the block is empty. |
 | `services.mqtt` | block | Publish what the station hears to an MQTT broker. |
-| `services.mail` | block | The BBS: its settings, where it answers, and its listeners. |
+| `services.bbs` | block | The BBS: its settings, where it answers, and its listeners. |
 | `services.relay` | block | The FBB relay port. |
 | `services.spawn` | blocks | `spawn "NAME" { … }`, an external command offered as a service. |
 | `services.gateway` | blocks | `gateway "NAME" { … }`, a callsign that places a call for whoever reaches it, as LinBPQ's CMDALIAS. |
@@ -302,110 +302,110 @@ lines may repeat.
 | `address netrom "LEMBBS" quality=200` | Answer NET/ROM calls to this alias, advertised at this quality (1–255). |
 | `address tcp "host" port` | Answer telnet here, through usrv (see `daemon`); a `tls` block as under `services.telnet.address`.  A spawn service answering here is a spawn port. |
 
-### `services.mail`
+### `services.bbs`
 
 The BBS: its settings, its forwarding partners, where it answers,
 and its listeners.  Present, the BBS runs.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.mail.data_dir` | path | `"./mail"` | Where messages are kept. |
-| `services.mail.otp_keyphrase` | string | none | The one-time-password keyphrase for sysop login over radio. |
-| `services.mail.wp_enabled` | bool | `#false` | Take part in the white pages. |
-| `services.mail.srp` | bool | `#false` | Offer SRP authentication to callers. |
-| `services.mail.personal_lifetime_days` | integer | `30` | How long a personal message is kept. |
-| `services.mail.bulletin_lifetime_days` | integer | `30` | How long a bulletin is kept. |
-| `services.mail.traffic_lifetime_days` | integer | `30` | How long an NTS message is kept. |
-| `services.mail.bid_lifetime_days` | integer | `60` | How long a BID is remembered. |
-| `services.mail.maint` | block | none | Present, the station keeps its own mail: expiring messages past their lifetime, purging what it killed, and forgetting old BIDs.  Absent, it does none of that. |
-| `services.mail.maint.interval` | duration | `"24h"` | How often maintenance runs.  Zero is refused: to run none, leave the `maint` block out. |
-| `services.mail.maint.interval.secs` | integer | `0` | The block spelling of a duration: seconds. |
-| `services.mail.maint.interval.nanos` | integer | `0` | The block spelling of a duration: nanoseconds. |
-| `services.mail.ltfrom_entry` | blocks | none | A lifetime override by sender. |
-| `services.mail.ltfrom_entry.call` | string | `""` | The sender. |
-| `services.mail.ltfrom_entry.days` | integer | `0` | The lifetime. |
-| `services.mail.lifetime_from` | list of blocks | none | The same overrides as dash items. |
-| `services.mail.ltto_entry` | blocks | none | A lifetime override by recipient; the keys of `services.mail.ltfrom_entry`. |
-| `services.mail.lifetime_to` | list of blocks | none | The same as dash items. |
-| `services.mail.ltat_entry` | blocks | none | A lifetime override by AT address; the keys of `services.mail.ltfrom_entry`. |
-| `services.mail.lifetime_at` | list of blocks | none | The same as dash items. |
-| `services.mail.hierarchical_address` | string | `""` | This station's own hierarchical address, such as `GB7XXX.GBR.EU`: the area a bulletin has reached when its address holds ours. |
-| `services.mail.four_char_continents` | bool | `#false` | Match continents by four characters. |
-| `services.mail.forward_personal_to_many` | bool | `#false` | Send a personal message to every matching route. |
-| `services.mail.sys_messages_to_sysop` | bool | `#false` | Address the station's own notices to its sysop, such as a message the filters held, to `station.callsign` rather than to SYSOP, as LinBPQ's SendSYStoSYSOPCall does. |
-| `services.mail.forward_remote` | blocks | none | A forwarding partner; below. |
-| `services.mail.filters` | block | none | Message filters; below. |
-| `services.mail.autofwd` | block | none | Automatic route selection; below. |
-| `services.mail.address` | an address kind, repeats | none | Where the BBS answers; the address kinds. |
-| `services.mail.smtp` | block | none | An SMTP listener; the listener keys. |
-| `services.mail.pop3` | block | none | A POP3 listener; the listener keys. |
-| `services.mail.nntp` | block | none | An NNTP listener; the listener keys. |
-| `services.mail.imap` | block | none | An IMAP listener; the listener keys. |
-| `services.mail.ftp` | block | none | An FTP listener. |
-| `services.mail.ftp.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
-| `services.mail.ftp.passive_ports` | two integers | `49152 65535` | The passive data port range. |
-| `services.mail.abtp` | block | none | Answer ABTP forwarding partners. |
-| `services.mail.abtp.address` | an address kind, repeats | none | Where ABTP answers; the address kinds. |
+| `services.bbs.data_dir` | path | `"./mail"` | Where messages are kept. |
+| `services.bbs.otp_keyphrase` | string | none | The one-time-password keyphrase for sysop login over radio. |
+| `services.bbs.wp_enabled` | bool | `#false` | Take part in the white pages. |
+| `services.bbs.srp` | bool | `#false` | Offer SRP authentication to callers. |
+| `services.bbs.personal_lifetime_days` | integer | `30` | How long a personal message is kept. |
+| `services.bbs.bulletin_lifetime_days` | integer | `30` | How long a bulletin is kept. |
+| `services.bbs.traffic_lifetime_days` | integer | `30` | How long an NTS message is kept. |
+| `services.bbs.bid_lifetime_days` | integer | `60` | How long a BID is remembered. |
+| `services.bbs.maint` | block | none | Present, the station keeps its own mail: expiring messages past their lifetime, purging what it killed, and forgetting old BIDs.  Absent, it does none of that. |
+| `services.bbs.maint.interval` | duration | `"24h"` | How often maintenance runs.  Zero is refused: to run none, leave the `maint` block out. |
+| `services.bbs.maint.interval.secs` | integer | `0` | The block spelling of a duration: seconds. |
+| `services.bbs.maint.interval.nanos` | integer | `0` | The block spelling of a duration: nanoseconds. |
+| `services.bbs.ltfrom_entry` | blocks | none | A lifetime override by sender. |
+| `services.bbs.ltfrom_entry.call` | string | `""` | The sender. |
+| `services.bbs.ltfrom_entry.days` | integer | `0` | The lifetime. |
+| `services.bbs.lifetime_from` | list of blocks | none | The same overrides as dash items. |
+| `services.bbs.ltto_entry` | blocks | none | A lifetime override by recipient; the keys of `services.bbs.ltfrom_entry`. |
+| `services.bbs.lifetime_to` | list of blocks | none | The same as dash items. |
+| `services.bbs.ltat_entry` | blocks | none | A lifetime override by AT address; the keys of `services.bbs.ltfrom_entry`. |
+| `services.bbs.lifetime_at` | list of blocks | none | The same as dash items. |
+| `services.bbs.hierarchical_address` | string | `""` | This station's own hierarchical address, such as `GB7XXX.GBR.EU`: the area a bulletin has reached when its address holds ours. |
+| `services.bbs.four_char_continents` | bool | `#false` | Match continents by four characters. |
+| `services.bbs.forward_personal_to_many` | bool | `#false` | Send a personal message to every matching route. |
+| `services.bbs.sys_messages_to_sysop` | bool | `#false` | Address the station's own notices to its sysop, such as a message the filters held, to `station.callsign` rather than to SYSOP, as LinBPQ's SendSYStoSYSOPCall does. |
+| `services.bbs.forward_remote` | blocks | none | A forwarding partner; below. |
+| `services.bbs.filters` | block | none | Message filters; below. |
+| `services.bbs.autofwd` | block | none | Automatic route selection; below. |
+| `services.bbs.address` | an address kind, repeats | none | Where the BBS answers; the address kinds. |
+| `services.bbs.smtp` | block | none | An SMTP listener; the listener keys. |
+| `services.bbs.pop3` | block | none | A POP3 listener; the listener keys. |
+| `services.bbs.nntp` | block | none | An NNTP listener; the listener keys. |
+| `services.bbs.imap` | block | none | An IMAP listener; the listener keys. |
+| `services.bbs.ftp` | block | none | An FTP listener. |
+| `services.bbs.ftp.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
+| `services.bbs.ftp.passive_ports` | two integers | `49152 65535` | The passive data port range. |
+| `services.bbs.abtp` | block | none | Answer ABTP forwarding partners. |
+| `services.bbs.abtp.address` | an address kind, repeats | none | Where ABTP answers; the address kinds. |
 
-### `services.mail.forward_remote`
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `services.mail.forward_remote.id` | callsign | required | The partner BBS. |
-| `services.mail.forward_remote.enabled` | bool | `#true` | `#false` keeps the block but does not forward. |
-| `services.mail.forward_remote.to_calls` | list of strings | none | Route messages to these callsigns here. |
-| `services.mail.forward_remote.at_calls` | list of strings | none | Route messages at these BBSs here. |
-| `services.mail.forward_remote.ha_patterns` | list of strings | none | Route bulletins whose hierarchical address matches here. |
-| `services.mail.forward_remote.ha_patterns_personal` | list of strings | none | The same for personal messages. |
-| `services.mail.forward_remote.fwd_interval` | integer seconds | `3600` | How often to call. |
-| `services.mail.forward_remote.rev_fwd_interval` | integer seconds | `0` | The least time between reverse calls, from the last call that reached the partner; `0` is every `fwd_interval`. |
-| `services.mail.forward_remote.reverse_flag` | bool | `#false` | Call the partner for its mail even with nothing to send. |
-| `services.mail.forward_remote.max_fbb_block_size` | integer | `10000` | The largest FBB block. |
-| `services.mail.forward_remote.mbl` | block, `ctrl_z=#true` | absent | Forward to this partner MBL style: a message goes as plain ASCII at its prompt, with no proposals and no compression, ended by `/EX` or, with `ctrl_z=#true`, by Ctrl-Z.  Its SID then offers neither `F` nor `B`.  A partner that sets `allow_b1` or `allow_b2` cannot also be MBL. |
-| `services.mail.forward_remote.allow_b1` | bool | `#false` | Offer FBB B1. |
-| `services.mail.forward_remote.allow_b2` | bool | `#false` | Offer FBB B2. |
-| `services.mail.forward_remote.personal_only` | bool | `#false` | Forward personal messages only. |
-| `services.mail.forward_remote.send_new` | bool | `#false` | Call as soon as a message is queued. |
-| `services.mail.forward_remote.con_timeout` | integer seconds | `120` | How long the partner has to answer our SID when it calls us; a caller no block names has 120 seconds. |
-| `services.mail.forward_remote.hierarchical_address` | string | `""` | The partner's hierarchical address. |
-| `services.mail.forward_remote.fwd_times` | list of strings | none | Bands of the day, `HHMM-HHMM` in UTC, when the timer may call; a band may pass midnight. |
-| `services.mail.forward_remote.connect_script` | list of strings | none | The connect script. |
-| `services.mail.forward_remote.ax25` | `port=` and `via=` | NET/ROM | Call on this AX.25 port (1–65535, default `1`), through `via="A,B"`; absent, the partner is reached by NET/ROM. |
-| `services.mail.forward_remote.abtp` | `password=` and `call=` | FBB | Forward by ABTP: the shared password, and the callsign to dial when it is not `id`. |
-
-### `services.mail.filters`
+### `services.bbs.forward_remote`
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.mail.filters.rej_from` | list of strings | none | Reject messages from these. |
-| `services.mail.filters.rej_to` | list of strings | none | Reject messages to these. |
-| `services.mail.filters.rej_at` | list of strings | none | Reject messages at these. |
-| `services.mail.filters.rej_bid` | list of strings | none | Reject these BIDs. |
-| `services.mail.filters.hold_from` | list of strings | none | Hold messages from these. |
-| `services.mail.filters.hold_to` | list of strings | none | Hold messages to these. |
-| `services.mail.filters.hold_at` | list of strings | none | Hold messages at these. |
-| `services.mail.filters.hold_bid` | list of strings | none | Hold these BIDs. |
-| `services.mail.filters.bad_words` | list of strings | none | Hold messages containing these. |
-| `services.mail.filters.filter_wp_bulls` | bool | `#false` | Drop white-pages bulletins. |
-| `services.mail.filters.dont_check_from_call` | bool | `#false` | Do not check the sender's callsign. |
-| `services.mail.filters.refuse_bulls` | bool | `#false` | Refuse every bulletin. |
-| `services.mail.filters.fbb_filter` | blocks | none | An FBB-style filter. |
-| `services.mail.filters.fbb_filter.action` | one character | `" "` | What to do with a match. |
-| `services.mail.filters.fbb_filter.msg_type` | one character | `" "` | The message type it applies to. |
-| `services.mail.filters.fbb_filter.from` | string | `""` | The sender pattern. |
-| `services.mail.filters.fbb_filter.at` | string | `""` | The AT pattern. |
-| `services.mail.filters.fbb_filter.to` | string | `""` | The recipient pattern. |
-| `services.mail.filters.fbb_filter.bid` | string | `""` | The BID pattern. |
-| `services.mail.filters.fbb_filter.max_len` | integer | `0` | The largest size the filter passes. |
+| `services.bbs.forward_remote.id` | callsign | required | The partner BBS. |
+| `services.bbs.forward_remote.enabled` | bool | `#true` | `#false` keeps the block but does not forward. |
+| `services.bbs.forward_remote.to_calls` | list of strings | none | Route messages to these callsigns here. |
+| `services.bbs.forward_remote.at_calls` | list of strings | none | Route messages at these BBSs here. |
+| `services.bbs.forward_remote.ha_patterns` | list of strings | none | Route bulletins whose hierarchical address matches here. |
+| `services.bbs.forward_remote.ha_patterns_personal` | list of strings | none | The same for personal messages. |
+| `services.bbs.forward_remote.fwd_interval` | integer seconds | `3600` | How often to call. |
+| `services.bbs.forward_remote.rev_fwd_interval` | integer seconds | `0` | The least time between reverse calls, from the last call that reached the partner; `0` is every `fwd_interval`. |
+| `services.bbs.forward_remote.reverse_flag` | bool | `#false` | Call the partner for its mail even with nothing to send. |
+| `services.bbs.forward_remote.max_fbb_block_size` | integer | `10000` | The largest FBB block. |
+| `services.bbs.forward_remote.mbl` | block, `ctrl_z=#true` | absent | Forward to this partner MBL style: a message goes as plain ASCII at its prompt, with no proposals and no compression, ended by `/EX` or, with `ctrl_z=#true`, by Ctrl-Z.  Its SID then offers neither `F` nor `B`.  A partner that sets `allow_b1` or `allow_b2` cannot also be MBL. |
+| `services.bbs.forward_remote.allow_b1` | bool | `#false` | Offer FBB B1. |
+| `services.bbs.forward_remote.allow_b2` | bool | `#false` | Offer FBB B2. |
+| `services.bbs.forward_remote.personal_only` | bool | `#false` | Forward personal messages only. |
+| `services.bbs.forward_remote.send_new` | bool | `#false` | Call as soon as a message is queued. |
+| `services.bbs.forward_remote.con_timeout` | integer seconds | `120` | How long the partner has to answer our SID when it calls us; a caller no block names has 120 seconds. |
+| `services.bbs.forward_remote.hierarchical_address` | string | `""` | The partner's hierarchical address. |
+| `services.bbs.forward_remote.fwd_times` | list of strings | none | Bands of the day, `HHMM-HHMM` in UTC, when the timer may call; a band may pass midnight. |
+| `services.bbs.forward_remote.connect_script` | list of strings | none | The connect script. |
+| `services.bbs.forward_remote.ax25` | `port=` and `via=` | NET/ROM | Call on this AX.25 port (1–65535, default `1`), through `via="A,B"`; absent, the partner is reached by NET/ROM. |
+| `services.bbs.forward_remote.abtp` | `password=` and `call=` | FBB | Forward by ABTP: the shared password, and the callsign to dial when it is not `id`. |
 
-### `services.mail.autofwd`
+### `services.bbs.filters`
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.mail.autofwd.enabled` | bool | `#false` | Choose routes from observed forwarding. |
-| `services.mail.autofwd.reselect_interval_secs` | integer | `3600` | How often to choose again. |
-| `services.mail.autofwd.persist` | bool | `#false` | Keep the choices across restarts. |
-| `services.mail.autofwd.file` | path | `""` | Where to keep them. |
+| `services.bbs.filters.rej_from` | list of strings | none | Reject messages from these. |
+| `services.bbs.filters.rej_to` | list of strings | none | Reject messages to these. |
+| `services.bbs.filters.rej_at` | list of strings | none | Reject messages at these. |
+| `services.bbs.filters.rej_bid` | list of strings | none | Reject these BIDs. |
+| `services.bbs.filters.hold_from` | list of strings | none | Hold messages from these. |
+| `services.bbs.filters.hold_to` | list of strings | none | Hold messages to these. |
+| `services.bbs.filters.hold_at` | list of strings | none | Hold messages at these. |
+| `services.bbs.filters.hold_bid` | list of strings | none | Hold these BIDs. |
+| `services.bbs.filters.bad_words` | list of strings | none | Hold messages containing these. |
+| `services.bbs.filters.filter_wp_bulls` | bool | `#false` | Drop white-pages bulletins. |
+| `services.bbs.filters.dont_check_from_call` | bool | `#false` | Do not check the sender's callsign. |
+| `services.bbs.filters.refuse_bulls` | bool | `#false` | Refuse every bulletin. |
+| `services.bbs.filters.fbb_filter` | blocks | none | An FBB-style filter. |
+| `services.bbs.filters.fbb_filter.action` | one character | `" "` | What to do with a match. |
+| `services.bbs.filters.fbb_filter.msg_type` | one character | `" "` | The message type it applies to. |
+| `services.bbs.filters.fbb_filter.from` | string | `""` | The sender pattern. |
+| `services.bbs.filters.fbb_filter.at` | string | `""` | The AT pattern. |
+| `services.bbs.filters.fbb_filter.to` | string | `""` | The recipient pattern. |
+| `services.bbs.filters.fbb_filter.bid` | string | `""` | The BID pattern. |
+| `services.bbs.filters.fbb_filter.max_len` | integer | `0` | The largest size the filter passes. |
+
+### `services.bbs.autofwd`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `services.bbs.autofwd.enabled` | bool | `#false` | Choose routes from observed forwarding. |
+| `services.bbs.autofwd.reselect_interval_secs` | integer | `3600` | How often to choose again. |
+| `services.bbs.autofwd.persist` | bool | `#false` | Keep the choices across restarts. |
+| `services.bbs.autofwd.file` | path | `""` | Where to keep them. |
 
 ### `services.aprs`
 

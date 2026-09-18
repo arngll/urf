@@ -571,7 +571,7 @@ pub struct Config {
 impl Config {
     /// The BBS, when the station runs one.
     pub fn mail(&self) -> Option<&MailConfig> {
-        self.services.as_ref()?.mail.as_ref()
+        self.services.as_ref()?.bbs.as_ref()
     }
 
     /// The MQTT bridge, when the station runs one.

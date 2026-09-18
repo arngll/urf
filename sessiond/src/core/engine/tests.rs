@@ -501,7 +501,7 @@ fn destinations() -> Destinations {
     let mut config = station::Config::default();
     config.station.callsign = Some(id("N7LEM"));
     config.services = Some(ServicesConfig {
-        mail: Some(crate::types::config::MailConfig {
+        bbs: Some(crate::types::config::MailConfig {
             address: vec![
                 ServiceAddress::Ax25 {
                     id: id("N7LEM-1"),
@@ -528,7 +528,7 @@ fn a_service_that_answers_on_some_ports_is_listened_for_on_those_alone() {
     let mut config = station::Config::default();
     config.station.callsign = Some(id("N7LEM"));
     config.services = Some(ServicesConfig {
-        mail: Some(crate::types::config::MailConfig {
+        bbs: Some(crate::types::config::MailConfig {
             address: vec![ServiceAddress::Ax25 {
                 id: id("N7LEM-1"),
                 ports: crate::types::config::services::Ports::Only(
@@ -1244,7 +1244,7 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
     let mut config = station::Config::default();
     config.station.callsign = Some(id("N7LEM"));
     config.services = Some(ServicesConfig {
-        mail: Some(crate::types::config::MailConfigBuilder::default().srp(true).build().unwrap()),
+        bbs: Some(crate::types::config::MailConfigBuilder::default().srp(true).build().unwrap()),
         telnet: Some(TelnetConfig {
             tcp: Bindings::new(vec![
                 binding("127.0.0.1:8010", None),
@@ -1299,7 +1299,7 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
     );
 
     config.tls.auto_cert = true;
-    config.services.as_mut().unwrap().mail.as_mut().unwrap().srp = false;
+    config.services.as_mut().unwrap().bbs.as_mut().unwrap().srp = false;
     let requests = Listeners::terminals(&config).requests();
     assert_eq!(
         requests[0],

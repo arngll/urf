@@ -37,7 +37,7 @@ pub fn test_config() -> station::Config {
 /// Build a [`station::Config`] with mail (BBS) enabled.
 pub fn test_config_with_bbs() -> station::Config {
     let mut config = test_config();
-    config.services.get_or_insert_with(Default::default).mail =
+    config.services.get_or_insert_with(Default::default).bbs =
         Some(crate::types::config::MailConfig::default());
     config
 }

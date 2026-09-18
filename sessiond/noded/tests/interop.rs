@@ -33,7 +33,7 @@ services {{
     telnet {{
         address tcp "127.0.0.1" {telnet_port}
     }}
-    mail {{
+    bbs {{
         smtp {{
             address tcp "127.0.0.1" {smtp_port}
         }}

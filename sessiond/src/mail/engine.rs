@@ -802,7 +802,7 @@ mod tests {
     fn a_forwarded_message_the_mail_filters_hold_is_held() {
         let dir = TempDir::new().unwrap();
         let mut config = crate::test_util::test_config_with_bbs();
-        let mail = config.services.as_mut().and_then(|s| s.mail.as_mut()).unwrap();
+        let mail = config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
         mail.filters.bad_words = vec!["spam".into()];
         let engine = ForwardEngine::from_station_config(&config, "N7LEM".into());
         let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
@@ -828,7 +828,7 @@ mod tests {
     fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured() {
         let dir = TempDir::new().unwrap();
         let mut config = crate::test_util::test_config_with_bbs();
-        let mail = config.services.as_mut().and_then(|s| s.mail.as_mut()).unwrap();
+        let mail = config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
         mail.filters.bad_words = vec!["spam".into()];
         mail.sys_messages_to_sysop = true;
         let engine = ForwardEngine::from_station_config(&config, "N7LEM".into());

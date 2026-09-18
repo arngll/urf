@@ -30,7 +30,7 @@ services {{
     http {{
         address tcp "127.0.0.1" {http_port}
     }}
-    mail {{
+    bbs {{
         smtp {{
             address tcp "127.0.0.1" {smtp_port}
         }}
@@ -171,7 +171,7 @@ station {
     callsign "N7LEM"
 }
 services {
-    mail {
+    bbs {
         address ax25 "N7LEM-1"
     }
     chat {

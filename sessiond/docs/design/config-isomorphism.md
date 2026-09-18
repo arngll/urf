@@ -76,7 +76,7 @@ services {
     finger {
         address tcp "*" 79
     }
-    mail {
+    bbs {
         address ax25 "N7LEM-1"
         smtp { address tcp "*" 25 }
         pop3 { address tcp "*" 110 }

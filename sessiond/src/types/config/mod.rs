@@ -1031,7 +1031,7 @@ mod tests {
         assert_eq!(svc.ssh.as_ref().unwrap().tcp[0].addr.port(), 8022);
         assert_eq!(svc.http.as_ref().unwrap().tcp[0].addr.port(), 8080);
         assert!(svc.chat.is_none());
-        assert!(svc.mail.is_none());
+        assert!(svc.bbs.is_none());
     }
 
     #[test]

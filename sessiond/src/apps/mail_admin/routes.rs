@@ -46,7 +46,7 @@ fn bbs_id(state: &HttpState) -> String {
         .config
         .services
         .as_ref()
-        .and_then(|s| s.mail.as_ref())
+        .and_then(|s| s.bbs.as_ref())
         .and_then(|mail| {
             mail.address.iter().find_map(|a| match a {
                 Address::Ax25 { id, .. } => Some(id.to_string()),

@@ -112,7 +112,7 @@ services {
         address netrom "LEM" quality=200
     }
 
-    mail {
+    bbs {
         address ax25 "N7LEM-1"
         address netrom "LEMBBS" quality=200
         data_dir "/var/lib/noded/mail"

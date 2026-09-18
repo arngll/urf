@@ -287,7 +287,7 @@ fn check_reports_a_bad_config_and_fails() {
 
     let config = write_config(
         dir.path(),
-        "station {\n    callsign \"N7LEM\"\n}\nservices {\n    mail { }\n}\n",
+        "station {\n    callsign \"N7LEM\"\n}\nservices {\n    bbs { }\n}\n",
     );
     let output = spawn_usrv_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(!output.status.success());

@@ -40,7 +40,7 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
         if let Some(finger) = &svc.finger {
             out.push(format!("finger: {}", bindings(&finger.tcp)));
         }
-        if let Some(mail) = &svc.mail {
+        if let Some(mail) = &svc.bbs {
             if !mail.address.is_empty() {
                 out.push(format!("bbs: answers at {}", addresses(&mail.address)));
             }
@@ -236,7 +236,7 @@ services {
     ssh { address tcp "*" 8022 }
     http { address tcp "*" 8080 }
     finger { address tcp "127.0.0.1" 79 }
-    mail {
+    bbs {
         address ax25 "N7LEM-1"
         address netrom "LEMBBS" quality=200
         smtp { address tcp "127.0.0.1" 2525 }

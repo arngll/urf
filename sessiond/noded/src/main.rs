@@ -368,7 +368,7 @@ async fn main() -> anyhow::Result<()> {
             );
         }
     }
-    if let Some(smtp_cfg) = svc.mail.as_ref().and_then(|m| m.smtp.as_ref()) {
+    if let Some(smtp_cfg) = svc.bbs.as_ref().and_then(|m| m.smtp.as_ref()) {
         for binding in smtp_cfg.tcp.iter() {
             let addr = binding.addr;
             let tls = tls_for(binding)?;
@@ -385,7 +385,7 @@ async fn main() -> anyhow::Result<()> {
             );
         }
     }
-    if let Some(pop3_cfg) = svc.mail.as_ref().and_then(|m| m.pop3.as_ref()) {
+    if let Some(pop3_cfg) = svc.bbs.as_ref().and_then(|m| m.pop3.as_ref()) {
         for binding in pop3_cfg.tcp.iter() {
             let addr = binding.addr;
             let tls = tls_for(binding)?;
@@ -402,7 +402,7 @@ async fn main() -> anyhow::Result<()> {
             );
         }
     }
-    if let Some(nntp_cfg) = svc.mail.as_ref().and_then(|m| m.nntp.as_ref()) {
+    if let Some(nntp_cfg) = svc.bbs.as_ref().and_then(|m| m.nntp.as_ref()) {
         for binding in nntp_cfg.tcp.iter() {
             let addr = binding.addr;
             let tls = tls_for(binding)?;
@@ -420,7 +420,7 @@ async fn main() -> anyhow::Result<()> {
             );
         }
     }
-    if let Some(imap_cfg) = svc.mail.as_ref().and_then(|m| m.imap.as_ref()) {
+    if let Some(imap_cfg) = svc.bbs.as_ref().and_then(|m| m.imap.as_ref()) {
         for binding in imap_cfg.tcp.iter() {
             let addr = binding.addr;
             let tls = tls_for(binding)?;
@@ -437,7 +437,7 @@ async fn main() -> anyhow::Result<()> {
             );
         }
     }
-    if let Some(ftp_cfg) = svc.mail.as_ref().and_then(|m| m.ftp.as_ref()) {
+    if let Some(ftp_cfg) = svc.bbs.as_ref().and_then(|m| m.ftp.as_ref()) {
         for binding in ftp_cfg.tcp.iter() {
             let addr = binding.addr;
             match usrv::apps::ftp::start_ftp_server(

@@ -305,7 +305,7 @@ pub struct ServicesConfig {
     pub finger: Option<FingerConfig>,
     /// Mail protocols (SMTP/POP3/NNTP).  Nesting follows ownership:
     /// disabling mail disables its internet protocols.
-    pub mail: Option<super::MailConfig>,
+    pub bbs: Option<super::MailConfig>,
     /// Chat service.  Presence means enabled.
     pub chat: Option<ChatConfig>,
     pub relay: Option<super::RelayConfig>,
@@ -384,7 +384,7 @@ mod tests {
         assert!(cfg.ssh.is_none());
         assert!(cfg.http.is_none());
         assert!(cfg.finger.is_none());
-        assert!(cfg.mail.is_none());
+        assert!(cfg.bbs.is_none());
         assert!(cfg.chat.is_none());
         assert!(cfg.spawn.is_empty());
     }
@@ -406,7 +406,7 @@ mod tests {
             }),
             http: Some(HttpConfig { tcp: Bindings::one(tcp()), rhp_enabled: true }),
             finger: Some(FingerConfig { tcp: Bindings::one(tcp()) }),
-            mail: Some(crate::types::config::MailConfig {
+            bbs: Some(crate::types::config::MailConfig {
                 smtp: Some(crate::types::config::SmtpConfig { tcp: Bindings::one(tcp()) }),
                 ..Default::default()
             }),
@@ -424,7 +424,7 @@ mod tests {
         assert!(cfg.telnet.is_some());
         assert!(cfg.ssh.is_some());
         assert!(cfg.http.as_ref().unwrap().rhp_enabled);
-        assert_eq!(cfg.mail.as_ref().unwrap().smtp.as_ref().unwrap().tcp.len(), 1);
+        assert_eq!(cfg.bbs.as_ref().unwrap().smtp.as_ref().unwrap().tcp.len(), 1);
         assert!(cfg.chat.is_some());
         assert_eq!(cfg.spawn.len(), 1);
     }

@@ -431,15 +431,15 @@ static FORWARD_REMOTE: Section = Section {
     ],
 };
 
-/// `services { mail { … } }` — where the BBS answers, and its
+/// `services { bbs { … } }` — where the BBS answers, and its
 /// protocol services.
 static ABTP: Section =
     Section { name: "abtp", keys: &[key("address", Type::Addresses(&RADIO_ADDRESS))] };
 
-/// `services { mail { … } }` — the BBS: its settings, its forwarding
+/// `services { bbs { … } }` — the BBS: its settings, its forwarding
 /// partners, where it answers, and its listeners.
 static SERVICES_MAIL: Section = Section {
-    name: "mail",
+    name: "bbs",
     keys: &[
         key("data_dir", Type::Value),
         key("otp_keyphrase", Type::Value),
@@ -524,7 +524,7 @@ const SERVICE_KEYS: [Key; 14] = [
     key("aprs", Type::Block(&APRS)),
     key("upnp", Type::Block(&UPNP)),
     key("mqtt", Type::Block(&MQTT)),
-    key("mail", Type::Block(&SERVICES_MAIL)),
+    key("bbs", Type::Block(&SERVICES_MAIL)),
     key("node", Type::Block(&NODE)),
     key("beacons", Type::Block(&BEACONS)),
     with("spawn", Type::Blocks(&SPAWN), values(1)),
@@ -550,7 +550,7 @@ static SERVICES: Section = Section {
         key("aprs", Type::Block(&APRS)),
         key("upnp", Type::Block(&UPNP)),
         key("mqtt", Type::Block(&MQTT)),
-        key("mail", Type::Block(&SERVICES_MAIL)),
+        key("bbs", Type::Block(&SERVICES_MAIL)),
         key("relay", Type::Block(&RELAY)),
         with("spawn", Type::Blocks(&SPAWN), values(1)),
         with("gateway", Type::Blocks(&GATEWAY), values(1)),
@@ -890,10 +890,15 @@ fn audit_address(
 
 /// The message for a key no section accepts.
 fn unknown_key(line: usize, name: &str, place: &str, section: &'static Section) -> String {
+    // A service written where services are not read is misplaced
+    // rather than misspelled.
+    if is_service_key(name) {
+        return format!(
+            "line {line}: unknown key \"{name}\" {place} (services belong under `services`)"
+        );
+    }
     let hint = match nearest_key(name, section) {
         Some(near) => format!(" (did you mean \"{near}\"?)"),
-        // A service written where services are not read is misplaced
-        // rather than misspelled.
         None if is_service_key(name) => " (services belong under `services`)".to_string(),
         None => String::new(),
     };
@@ -1001,18 +1006,18 @@ mod tests {
             err.lines().last().unwrap().trim(),
             "line 2: \"callsign\" is already set in station"
         );
-        let err = report("services { mail { maint { interval \"1h\"\n interval { secs 10 } } } }")
+        let err = report("services { bbs { maint { interval \"1h\"\n interval { secs 10 } } } }")
             .expect("duplicate");
         assert!(
-            err.contains("\"interval\" is already set in services > mail > maint"),
+            err.contains("\"interval\" is already set in services > bbs > maint"),
             "got: {err}"
         );
         let err = report(
-            "services { mail { filters { bad_words { - \"A\" }\n bad_words { - \"B\" } } } }",
+            "services { bbs { filters { bad_words { - \"A\" }\n bad_words { - \"B\" } } } }",
         )
         .expect("duplicate");
         assert!(
-            err.contains("\"bad_words\" is already set in services > mail > filters"),
+            err.contains("\"bad_words\" is already set in services > bbs > filters"),
             "got: {err}"
         );
     }
@@ -1027,7 +1032,7 @@ services {
         address tcp "127.0.0.1" 8010
         address tcp "::1" 8010
     }
-    mail {
+    bbs {
         address ax25 "N7LEM-1"
         address ax25 "N7LEM-2"
         address netrom "LEMBBS" quality=200
@@ -1046,11 +1051,11 @@ services {
 
     #[test]
     fn a_misspelled_property_is_reported_with_the_intended_one() {
-        let err = report("services { mail { address netrom \"HUB\" qualiti=200 } }")
+        let err = report("services { bbs { address netrom \"HUB\" qualiti=200 } }")
             .expect("bad property");
         assert_eq!(
             err.lines().last().unwrap().trim(),
-            "line 1: unknown property \"qualiti\" on \"address netrom\" in services > mail \
+            "line 1: unknown property \"qualiti\" on \"address netrom\" in services > bbs \
              (did you mean \"quality\"?)"
         );
         let err = report("station { callsign \"A\" alias=\"x\" }").expect("bad property");
@@ -1073,11 +1078,11 @@ services {
             err.lines().last().unwrap().trim(),
             "line 1: \"address tcp\" in services > telnet takes 2 values, got 1"
         );
-        let err = report("services { mail { forward_remote { id \"A\"\n abtp \"x\" } } }")
+        let err = report("services { bbs { forward_remote { id \"A\"\n abtp \"x\" } } }")
             .expect("positional");
         assert_eq!(
             err.lines().last().unwrap().trim(),
-            "line 2: \"abtp\" in services > mail > forward_remote takes no values, got 1"
+            "line 2: \"abtp\" in services > bbs > forward_remote takes no values, got 1"
         );
         let err = report("services { spawn { command \"/bin/a\" } }").expect("no name");
         assert_eq!(
@@ -1089,18 +1094,17 @@ services {
             err.lines().last().unwrap().trim(),
             "line 1: \"command\" in services > spawn takes at least 1 value, got 0"
         );
-        let err = report("services { mail { filters { bad_words { - \"A\" \"B\" } } } }")
+        let err = report("services { bbs { filters { bad_words { - \"A\" \"B\" } } } }")
             .expect("two-value item");
         assert_eq!(
             err.lines().last().unwrap().trim(),
-            "line 1: item in services > mail > filters > bad_words takes 1 value, got 2"
+            "line 1: item in services > bbs > filters > bad_words takes 1 value, got 2"
         );
-        let err =
-            report("services { mail { ftp { address tcp \"*\" 21\n passive_ports 50000 } } }")
-                .expect("one port");
+        let err = report("services { bbs { ftp { address tcp \"*\" 21\n passive_ports 50000 } } }")
+            .expect("one port");
         assert_eq!(
             err.lines().last().unwrap().trim(),
-            "line 2: \"passive_ports\" in services > mail > ftp takes 2 values, got 1"
+            "line 2: \"passive_ports\" in services > bbs > ftp takes 2 values, got 1"
         );
     }
 
@@ -1111,7 +1115,7 @@ services {
                 r#"
 station { callsign "N7LEM" }
 services {
-    mail {
+    bbs {
         maint { interval "1h" }
         lifetime_from { - { call "W1AW"; days 30 } }
         forward_remote {
@@ -1131,7 +1135,7 @@ services {
             ),
             None
         );
-        assert_eq!(report("services { mail { maint { interval { secs 3600 } } } }"), None);
+        assert_eq!(report("services { bbs { maint { interval { secs 3600 } } } }"), None);
     }
 
     #[test]
@@ -1186,12 +1190,10 @@ services {
     }
 
     #[test]
-    fn mail_is_one_service_under_services() {
-        let err = report("mail { personal_lifetime_days 60 }").expect("mail is a service");
+    fn the_bbs_is_one_service_under_services() {
+        let err = report("bbs { personal_lifetime_days 60 }").expect("the bbs is a service");
         assert!(
-            err.contains(
-                "unknown key \"mail\" at the top level (services belong under `services`)"
-            ),
+            err.contains("unknown key \"bbs\" at the top level (services belong under `services`)"),
             "{err}"
         );
         let err =
@@ -1199,7 +1201,7 @@ services {
         assert!(err.contains("unknown key \"smtp\" in services"), "{err}");
         assert_eq!(
             report(
-                "services { mail { personal_lifetime_days 60; address ax25 \"N7LEM-1\"; smtp { address tcp \"*\" 25 } } }"
+                "services { bbs { personal_lifetime_days 60; address ax25 \"N7LEM-1\"; smtp { address tcp \"*\" 25 } } }"
             ),
             None
         );
@@ -1258,9 +1260,9 @@ tnc {
             "{err}"
         );
         let err =
-            report("services { mail { address netrom \"HUB\" qualiti=200 } }").expect("property");
+            report("services { bbs { address netrom \"HUB\" qualiti=200 } }").expect("property");
         assert!(
-            err.contains("line 1: unknown property \"qualiti\" on \"address netrom\" in services > mail (did you mean \"quality\"?)"),
+            err.contains("line 1: unknown property \"qualiti\" on \"address netrom\" in services > bbs (did you mean \"quality\"?)"),
             "{err}"
         );
         let err =
@@ -1311,7 +1313,7 @@ tnc {
         let err = report("station { callsign \"N7LEM\"; srp_enable_bbs #true }")
             .expect("srp_enable_bbs left the station stanza");
         assert!(err.contains("unknown key \"srp_enable_bbs\" in station"), "{err}");
-        assert_eq!(report("services { mail { srp #true } }"), None);
+        assert_eq!(report("services { bbs { srp #true } }"), None);
     }
 
     #[test]
@@ -1478,25 +1480,25 @@ chat {
 
     #[test]
     fn a_dash_list_says_what_it_takes() {
-        let err = report("services { mail { filters { bad_words { call \"N7LEM\" } } } }")
+        let err = report("services { bbs { filters { bad_words { call \"N7LEM\" } } } }")
             .expect("named key in a list");
         assert!(err.contains(r#"this list takes `- "value"` items"#), "got: {err}");
     }
 
     #[test]
     fn a_block_list_says_what_it_takes() {
-        let err = report("services { mail { lifetime_from { call \"N7LEM\" } } }")
+        let err = report("services { bbs { lifetime_from { call \"N7LEM\" } } }")
             .expect("named key in a list");
         assert!(err.contains("this list takes `- { … }` items"), "got: {err}");
     }
 
     #[test]
     fn junk_inside_a_dash_item_is_reported() {
-        let err = report("services { mail { lifetime_from { - { cal \"N7LEM\" } } } }")
+        let err = report("services { bbs { lifetime_from { - { cal \"N7LEM\" } } } }")
             .expect("junk in item");
         assert!(
             err.contains(
-                r#"unknown key "cal" in services > mail > lifetime_from (did you mean "call"?)"#
+                r#"unknown key "cal" in services > bbs > lifetime_from (did you mean "call"?)"#
             ),
             "got: {err}"
         );
@@ -1597,7 +1599,7 @@ services {
 
     #[test]
     fn a_misplaced_service_says_where_services_go() {
-        let err = report("mail { telnet { port 8010 } }").expect("service inside mail");
+        let err = report("bbs { telnet { port 8010 } }").expect("service inside the bbs");
         assert!(err.contains("services belong under `services`"), "got: {err}");
     }
 

@@ -26,7 +26,7 @@ services {{
     telnet {{
         address tcp "127.0.0.1" {telnet_port}
     }}
-    mail {{
+    bbs {{
         pop3 {{
             address tcp "127.0.0.1" {pop3_port}
         }}

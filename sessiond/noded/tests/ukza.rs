@@ -174,7 +174,7 @@ fn noded_config_for(
     blocks: &str,
 ) -> String {
     let mail =
-        if mail.is_empty() { String::new() } else { format!("    mail {{\n{mail}\n    }}\n") };
+        if mail.is_empty() { String::new() } else { format!("    bbs {{\n{mail}\n    }}\n") };
     format!(
         r#"
 station {{

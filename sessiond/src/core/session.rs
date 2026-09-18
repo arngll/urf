@@ -127,7 +127,7 @@ impl Destinations {
         let mut table = Self::default();
         let Some(services) = &config.services else { return Ok(table) };
 
-        if let Some(mail) = &services.mail {
+        if let Some(mail) = &services.bbs {
             table.add("the BBS", &mail.address, Service::Bbs, None)?;
             if let Some(abtp) = &mail.abtp {
                 table.add("ABTP", &abtp.address, Service::Abtp, None)?;
@@ -299,7 +299,7 @@ mod tests {
     fn a_caller_at_the_abtp_callsign_reaches_abtp() {
         let mut config = configured();
         let services = config.services.as_mut().unwrap();
-        services.mail.as_mut().unwrap().abtp = Some(AbtpService {
+        services.bbs.as_mut().unwrap().abtp = Some(AbtpService {
             address: vec![
                 Address::Ax25 {
                     id: id("N7LEM-5"),
@@ -322,7 +322,7 @@ mod tests {
         let mut config = station::Config::default();
         config.station.callsign = Some(id("N7LEM"));
         config.services = Some(ServicesConfig {
-            mail: Some(crate::types::config::MailConfig {
+            bbs: Some(crate::types::config::MailConfig {
                 address: vec![
                     Address::Ax25 {
                         id: id("N7LEM-1"),
@@ -483,7 +483,7 @@ mod tests {
     fn an_alias_with_no_callsign_to_reach_is_a_configuration_error() {
         let mut config = configured();
         let services = config.services.as_mut().unwrap();
-        services.mail.as_mut().unwrap().address =
+        services.bbs.as_mut().unwrap().address =
             vec![Address::Netrom { alias: alias("LEMBBS"), quality: quality(200) }];
 
         let err = Destinations::from_config(&config).unwrap_err();

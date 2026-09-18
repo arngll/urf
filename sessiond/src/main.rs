@@ -61,7 +61,7 @@ fn reject_application_sections(sc: &station::Config, config_path: &str) -> anyho
         if svc.chat.is_some() {
             foreign.push("chat");
         }
-        if svc.mail.is_some() {
+        if svc.bbs.is_some() {
             foreign.push("mail");
         }
         if !svc.spawn.is_empty() {
