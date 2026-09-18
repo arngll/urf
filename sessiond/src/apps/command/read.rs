@@ -95,6 +95,10 @@ pub enum Arg {
 /// call; a qualifier is `/name` or `/name=` with its value the next
 /// piece; a string is double-quoted; anything else is a word, in
 /// which `[[` after its first character stands for a bracket.
+///
+/// A `/` separates as whitespace does, so `LIST/PERSONAL` reads as
+/// `LIST /PERSONAL`, the way DCL writes a qualifier tight against
+/// its command (usrv-pdf).  A word that holds a slash is quoted.
 #[derive(Logos, Debug, Clone, PartialEq, Eq)]
 #[logos(skip r"[ \t\r\n]+")]
 enum Piece {
@@ -106,7 +110,7 @@ enum Piece {
     Quoted(String),
     #[regex(r"/[A-Za-z][A-Za-z0-9*]*=?", |lex| lex.slice()[1..].to_owned())]
     Qual(String),
-    #[regex(r#"[^ \t\r\n\[\]"/]([^ \t\r\n\[\]"]|\[\[)*"#, |lex| unbracket(lex.slice()))]
+    #[regex(r#"[^ \t\r\n\[\]"/]([^ \t\r\n\[\]"/]|\[\[)*"#, |lex| unbracket(lex.slice()))]
     Word(String),
 }
 
@@ -687,8 +691,28 @@ abbrev "SS" "SK"
             tight.to_string(),
             "*** LIST: /SINCE takes a date, MMDD or YYYYMMDD, not \"[new]\""
         );
-        let tight = rd("list/from=[me]", &t).unwrap_err();
-        assert_eq!(tight.to_string(), "*** Unknown command: list/from=");
+        let tight = rd("list/from=[me]", &t).unwrap();
+        assert_eq!(tight.verb.name, "LIST");
+        assert_eq!(bound(&tight.quals["FROM"]).verb.name, "ME");
+    }
+
+    #[test]
+    fn a_slash_ends_a_word_and_starts_a_qualifier_wherever_it_falls() {
+        let t = commands();
+        let spaced = rd("list [new] /from=k1abc", &t).unwrap();
+        for tight in ["list [new]/from=k1abc", "list/from=k1abc [new]"] {
+            let got = rd(tight, &t).unwrap();
+            assert_eq!(got.verb.name, spaced.verb.name);
+            assert_eq!(got.quals, spaced.quals, "{tight}");
+        }
+        // A word that must hold a slash is quoted, which the lexer
+        // takes whole.
+        let quoted = rd(r#"echo "a/b""#, &t).unwrap();
+        assert_eq!(quoted.params[0], Arg::Value(Value::Word("a/b".into())));
+        // Text is taken from the lexer's remainder rather than its
+        // pieces, so a subject keeps its slashes without quoting.
+        let sent = rd("send k1abc 145.090/144.390 tonight", &t).unwrap();
+        assert_eq!(sent.params[1], Arg::Value(Value::Text("145.090/144.390 tonight".into())));
     }
 
     #[test]
