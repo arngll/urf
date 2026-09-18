@@ -349,6 +349,18 @@ impl Bbs {
     }
 
     /// List messages from a specific callsign.
+    pub fn white_pages(&self, call: &str) -> Result<Option<wp::Record>, StoreError> {
+        self.wp.lookup(&call.to_ascii_uppercase())
+    }
+
+    pub fn white_pages_by(
+        &self,
+        field: crate::store::wp::Field,
+        value: &str,
+    ) -> Result<Vec<wp::Record>, StoreError> {
+        self.wp.by_field(field, value)
+    }
+
     pub fn categories(&self) -> Result<Vec<(String, usize)>, StoreError> {
         let mut counts: std::collections::BTreeMap<String, usize> =
             std::collections::BTreeMap::new();
@@ -1210,5 +1222,62 @@ mod tests {
             panic!("a copy is a message")
         };
         assert_eq!(read.body, "the body\nof it");
+    }
+
+    #[tokio::test]
+    async fn the_white_pages_answer_by_callsign_by_home_bbs_and_by_area() {
+        use crate::store::wp::{Field, Store as _};
+        let (messages, profiles, wp) = test_stores();
+        let known = |call: &str, homebbs: &str, zip: &str| {
+            wp.update(
+                call,
+                crate::types::wp::Type::User,
+                &crate::types::wp::UpdateInfo {
+                    homebbs: Some(homebbs.into()),
+                    zip: Some(zip.into()),
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap();
+        };
+        known("K1ABC", "W1AW.CT.USA.NOAM", "06111");
+        known("N7LEM", "W1AW.CT.USA.NOAM", "98101");
+        known("VK2DOT", "VK2AAA.NSW.AUS.OC", "2000");
+
+        let forward = tests_support::forward_for(&messages, &profiles, &wp);
+        let bbs = Bbs::new(
+            "K1ABC",
+            false,
+            test_identity(),
+            messages,
+            profiles,
+            wp,
+            forward,
+            test_config(),
+        );
+
+        let calls = |found: Vec<crate::types::wp::Record>| -> Vec<String> {
+            found.into_iter().map(|r| r.callsign).collect()
+        };
+        assert_eq!(bbs.white_pages("k1abc").unwrap().unwrap().first_zip, "06111");
+        assert!(bbs.white_pages("NOBODY").unwrap().is_none());
+        assert_eq!(
+            calls(bbs.white_pages_by(Field::HomeBbs, "W1AW.CT.USA.NOAM").unwrap()),
+            ["K1ABC", "N7LEM"],
+            "the whole home BBS names the stations at it"
+        );
+        assert_eq!(
+            calls(bbs.white_pages_by(Field::HomeBbs, "USA.NOAM").unwrap()),
+            ["K1ABC", "N7LEM"],
+            "and an area of it names them too"
+        );
+        assert_eq!(
+            calls(bbs.white_pages_by(Field::HomeBbs, "OC").unwrap()),
+            ["VK2DOT"],
+            "a continent is an area like any other"
+        );
+        assert_eq!(calls(bbs.white_pages_by(Field::Zip, "2000").unwrap()), ["VK2DOT"]);
+        assert!(bbs.white_pages_by(Field::Zip, "99999").unwrap().is_empty());
     }
 }

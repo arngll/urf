@@ -169,6 +169,17 @@ command "pa*ssword" category="Profile" help="Set your password" returns="text" {
     }
 }
 command "pr*ofile" category="Profile" help="View your profile" returns="text"
+command "i*nfo" category="Profile" help="Look a station up in the White Pages" returns="text" {
+    args {
+        param "call" type="callsign" min=0 help="The station to look up"
+        qual "a*t" type="word" help="Stations whose home BBS is this one"
+        qual "z*ip" type="word" help="Stations in this postal code"
+        qual "h*ome" type="word" help="Stations whose home BBS is in this area"
+    }
+}
+abbrev "I@" "info /at"
+abbrev "IZ" "info /zip"
+abbrev "IH" "info /home"
 command "dd" category="Files" help="DIDADIT download" bind="download" returns="text" {
     args {
         param "file" type="word"

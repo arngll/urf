@@ -480,6 +480,7 @@ mod tests {
                 "ZIP",
                 "PASSWORD",
                 "PROFILE",
+                "INFO",
                 "DD",
                 "DDU"
             ]

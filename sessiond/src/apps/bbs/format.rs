@@ -78,6 +78,23 @@ pub fn format_profile(p: &user::Profile) -> String {
     )
 }
 
+pub fn format_white_pages(found: &[crate::types::wp::Record]) -> String {
+    let said = |s: &str| if s.is_empty() { "-".to_owned() } else { s.to_owned() };
+    let mut out =
+        String::from("Callsign   Name             Home BBS         QTH              Zip\n");
+    for record in found {
+        out.push_str(&format!(
+            "{:<10} {:<16} {:<16} {:<16} {}\n",
+            record.callsign,
+            said(&record.name),
+            said(&record.first_homebbs),
+            said(&record.first_qth),
+            said(&record.first_zip),
+        ));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

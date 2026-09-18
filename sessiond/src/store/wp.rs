@@ -16,6 +16,12 @@ use crate::store::error::StoreError;
 use crate::store::actor::DbActor;
 use crate::store::schema;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    HomeBbs,
+    Zip,
+}
+
 /// Abstract interface for the White Pages database.
 ///
 /// Tracks station information (home BBS, QTH, name, ZIP) with dual-copy
@@ -49,6 +55,8 @@ pub trait Store: Send + Sync {
 
     /// Return the total number of stored records.
     fn record_count(&self) -> Result<usize, StoreError>;
+
+    fn by_field(&self, field: Field, value: &str) -> Result<Vec<wp::Record>, StoreError>;
 
     /// Return all stored records.
     fn all_records(&self) -> Result<Vec<wp::Record>, StoreError>;
@@ -140,6 +148,11 @@ impl Store for Handle {
         })?
     }
 
+    fn by_field(&self, field: Field, value: &str) -> Result<Vec<wp::Record>, StoreError> {
+        let value = value.to_string();
+        self.db.call(move |conn| do_by_field(conn, field, &value))?
+    }
+
     fn record_count(&self) -> Result<usize, StoreError> {
         self.db.call(|conn| {
             conn.query_row("SELECT COUNT(*) FROM wp_records", [], |row| row.get::<_, i64>(0))
@@ -213,6 +226,30 @@ fn do_lookup(conn: &Connection, call: &str) -> Result<Option<wp::Record>, StoreE
     conn.query_row("SELECT * FROM wp_records WHERE callsign = ?1", params![call], row_to_record)
         .optional()
         .map_err(|e| StoreError::Database(format!("wp lookup({call}): {e}")))
+}
+
+fn do_by_field(
+    conn: &Connection,
+    field: Field,
+    value: &str,
+) -> Result<Vec<wp::Record>, StoreError> {
+    let column = match field {
+        Field::HomeBbs => "first_homebbs",
+        Field::Zip => "first_zip",
+    };
+    let sql = format!(
+        "SELECT * FROM wp_records \
+         WHERE {column} = ?1 COLLATE NOCASE OR {column} LIKE ?2 COLLATE NOCASE \
+         ORDER BY callsign ASC"
+    );
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|e| StoreError::Database(format!("wp by_field prepare: {e}")))?;
+    let ends_with = format!("%.{value}");
+    let rows = stmt
+        .query_map(params![value, ends_with], row_to_record)
+        .map_err(|e| StoreError::Database(format!("wp by_field query: {e}")))?;
+    Ok(rows.filter_map(Result::ok).collect())
 }
 
 fn do_all_records(conn: &Connection) -> Result<Vec<wp::Record>, StoreError> {

@@ -41,6 +41,7 @@ pub enum BbsCommands {
     /// NODE: back to the node.
     Node,
     Categories,
+    Info(Lookup),
     Reply {
         which: Selection,
     },
@@ -85,6 +86,15 @@ const SIGNATURES: &[Signature] = &[
         ],
     },
     Signature { operation: "categories", params: &[], quals: &[] },
+    Signature {
+        operation: "info",
+        params: &[Reads::optional("call", ValueType::Callsign)],
+        quals: &[
+            Reads::optional("at", ValueType::Word),
+            Reads::optional("zip", ValueType::Word),
+            Reads::optional("home", ValueType::Word),
+        ],
+    },
     Signature { operation: "reply", params: WHICH, quals: &[] },
     Signature {
         operation: "copy",
@@ -208,6 +218,31 @@ fn selection(bound: &Invocation<'_>, name: &str) -> Result<Selection, Diagnostic
             expected: ValueType::MsgList.expected().to_owned(),
             got: other.to_string(),
         }),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Lookup {
+    Station(String),
+    At(String),
+    Zip(String),
+    Home(String),
+    Nobody,
+}
+
+fn lookup(bound: &Invocation<'_>) -> Result<Lookup, Diagnostic> {
+    if let Some(Value::Word(bbs)) = bound.qual("at")? {
+        return Ok(Lookup::At(bbs.to_ascii_uppercase()));
+    }
+    if let Some(Value::Word(zip)) = bound.qual("zip")? {
+        return Ok(Lookup::Zip(zip.to_ascii_uppercase()));
+    }
+    if let Some(Value::Word(area)) = bound.qual("home")? {
+        return Ok(Lookup::Home(area.to_ascii_uppercase()));
+    }
+    match bound.param("call")? {
+        Some(Value::Callsign(id)) => Ok(Lookup::Station(id.to_string())),
+        _ => Ok(Lookup::Nobody),
     }
 }
 
@@ -406,6 +441,29 @@ impl BbsCommands {
                 }
                 text(out)
             }
+            Self::Info(lookup) => {
+                use crate::store::wp::Field;
+                let found = match lookup {
+                    Lookup::Nobody => return text("Who?\n".to_owned()),
+                    Lookup::Station(call) => bbs
+                        .white_pages(&call)
+                        .map_err(store_error)?
+                        .map_or_else(Vec::new, |one| vec![one]),
+                    Lookup::At(bbs_call) => {
+                        bbs.white_pages_by(Field::HomeBbs, &bbs_call).map_err(store_error)?
+                    }
+                    Lookup::Zip(zip) => {
+                        bbs.white_pages_by(Field::Zip, &zip).map_err(store_error)?
+                    }
+                    Lookup::Home(area) => {
+                        bbs.white_pages_by(Field::HomeBbs, &area).map_err(store_error)?
+                    }
+                };
+                if found.is_empty() {
+                    return text("Nobody by that name.\n".to_owned());
+                }
+                text(format::format_white_pages(&found))
+            }
             Self::Select(which) => Ok(Evaluated::value(Value::MsgList(which))),
             Self::Date { days } => {
                 let date =
@@ -478,6 +536,7 @@ impl Bound for BbsCommands {
             "kill" => Self::Kill { which: selection(bound, "which")? },
             "list" => Self::List { which: listed(bound)? },
             "categories" => Self::Categories,
+            "info" => Self::Info(lookup(bound)?),
             "reply" => Self::Reply { which: selection(bound, "which")? },
             "copy" => Self::Copy { which: selection(bound, "which")?, to: call(bound)? },
             "node" => Self::Node,
@@ -701,6 +760,11 @@ mod tests {
         );
         assert_eq!(bound("list"), BbsCommands::List { which: Selection::New });
         assert_eq!(bound("lc"), BbsCommands::Categories);
+        assert_eq!(bound("i w1aw"), BbsCommands::Info(Lookup::Station("W1AW".into())));
+        assert_eq!(bound("i@ w1aw"), BbsCommands::Info(Lookup::At("W1AW".into())));
+        assert_eq!(bound("iz 06111"), BbsCommands::Info(Lookup::Zip("06111".into())));
+        assert_eq!(bound("ih noam"), BbsCommands::Info(Lookup::Home("NOAM".into())));
+        assert_eq!(bound("info"), BbsCommands::Info(Lookup::Nobody));
         assert_eq!(bound("sr 7"), BbsCommands::Reply { which: ids(&[7]) });
         assert_eq!(
             bound("sc 7 VK2DOT"),
