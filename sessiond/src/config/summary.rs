@@ -87,6 +87,20 @@ pub fn summary(sc: &station::Config) -> Vec<String> {
                 addresses(&spawn.address)
             ));
         }
+        for beacon in &svc.beacons {
+            let from = beacon.from.as_ref().map_or_else(String::new, |call| format!(" as {call}"));
+            let on = if beacon.ports.is_empty() {
+                "every port".to_owned()
+            } else {
+                format!("port {}", beacon.ports.join(", "))
+            };
+            out.push(format!(
+                "beacon {}: to {}{from} on {on} every {}",
+                beacon.name,
+                beacon.to,
+                crate::apps::format::format_duration(beacon.every)
+            ));
+        }
     }
     if let Some(aprs) = sc.aprs() {
         let mut line = format!("aprs: {}", aprs.id);

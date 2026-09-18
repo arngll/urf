@@ -224,6 +224,21 @@ async fn main() -> anyhow::Result<()> {
         handle
     });
 
+    if let Some(beacons) = sc.services.as_ref().map(|svc| svc.beacons.as_slice())
+        && !beacons.is_empty()
+    {
+        let named: std::collections::BTreeMap<String, usrv::types::port::Num> =
+            connector.ports().values().map(|port| (port.name.clone(), port.num)).collect();
+        let running = usrv::core::services::beacon::spawn(
+            beacons,
+            connector.clone(),
+            my_id.clone(),
+            &named,
+            cancel.child_token(),
+        );
+        log::info!("{running} beacon(s) running");
+    }
+
     // The shared session wiring: the Maker (machinery modes) and the
     // application mode registry — every server that runs sessions
     // shares them.

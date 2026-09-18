@@ -194,6 +194,17 @@ impl NodeService {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BeaconConfig {
+    pub name: String,
+    pub from: Option<station::Id>,
+    pub to: station::Id,
+    pub via: Vec<station::Id>,
+    pub ports: Vec<String>,
+    pub every: std::time::Duration,
+    pub text: String,
+}
+
 /// External command service configuration.
 ///
 /// Constructed via [`SpawnServiceConfigBuilder`]; the builder validates
@@ -273,6 +284,8 @@ pub struct ServicesConfig {
     /// The node's command interface, where it names addresses of its own.
     #[serde(default)]
     pub node: Option<NodeService>,
+    #[serde(default)]
+    pub beacons: Vec<BeaconConfig>,
     /// The APRS digipeater and IGate.
     #[serde(default)]
     pub aprs: Option<super::AprsStationConfig>,
@@ -381,6 +394,7 @@ mod tests {
         let tcp = || TcpBinding { addr: "127.0.0.1:8010".parse().unwrap(), tls: None };
         let cfg = ServicesConfig {
             node: None,
+            beacons: Vec::new(),
             aprs: None,
             upnp: None,
             mqtt: None,

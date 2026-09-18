@@ -8,7 +8,9 @@
 //
 // The port callsigns are the station's, as the blog post lists them:
 // KZ2X-0 on 2 m, KZ2X-5 on APRS, KZ2X-2 and KZ2X-15 on the two AXUDP
-// interfaces.
+// interfaces.  A port is numbered by where it stands in this file,
+// so vhf0 is port 1 and udp1 is port 4; everything that names a port
+// names it by name.
 
 node {
     callsign "KZ2X"
@@ -34,7 +36,6 @@ modem "udp1" {
 }
 
 port "vhf0" {
-    number 1
     callsign "KZ2X-0"
     modem "tw"
     channel "2m"
@@ -46,7 +47,6 @@ port "vhf0" {
 // 144.390.  noded's APRS service beacons, igates and digipeats here;
 // nothing answers a connect, so its quality is the floor.
 port "vhf1" {
-    number 2
     callsign "KZ2X-5"
     modem "tw"
     channel "aprs"
@@ -56,7 +56,6 @@ port "vhf1" {
 }
 
 port "udp0" {
-    number 3
     callsign "KZ2X-2"
     modem "udp0"
     channel "peers"
@@ -66,7 +65,6 @@ port "udp0" {
 }
 
 port "udp1" {
-    number 4
     callsign "KZ2X-15"
     modem "udp1"
     channel "loopback"
@@ -92,10 +90,10 @@ netrom {
     // does not.  inp3=#true on the ones that speak it, which adds a
     // measured round trip and a hop count to what NET/ROM's quality
     // alone would say.
-    route "KA5D-7" port=3 quality=200 inp3=#true
-    route "HB1BBS" port=3 quality=200
-    route "KY2D" port=3 quality=200
-    route "N3HYM" port=3 quality=200
+    route "KA5D-7" port="udp0" quality=200 inp3=#true
+    route "HB1BBS" port="udp0" quality=200
+    route "KY2D" port="udp0" quality=200
+    route "N3HYM" port="udp0" quality=200
 
     inp3 {
         max-hops 4
@@ -114,5 +112,5 @@ netrom {
 // route sends everything beginning with a prefix to one neighbour.
 rose {
     address "2403110100"
-    route "2403110" via="KA5D-7" port=3
+    route "2403110" via="KA5D-7" port="udp0"
 }

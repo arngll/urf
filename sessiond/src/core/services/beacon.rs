@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: MIT
+
+//! Periodic UI beacons.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use bytes::Bytes;
+use tokio_util::sync::CancellationToken;
+
+use crate::core::transport::Connector;
+use crate::types::config::services::BeaconConfig;
+use crate::types::{port, station};
+
+pub fn spawn(
+    beacons: &[BeaconConfig],
+    connector: Arc<dyn Connector>,
+    station: station::Id,
+    ports: &BTreeMap<String, port::Num>,
+    cancel: CancellationToken,
+) -> usize {
+    let mut running = 0;
+    for beacon in beacons {
+        let on: Vec<port::Num> = if beacon.ports.is_empty() {
+            ports.values().copied().collect()
+        } else {
+            beacon
+                .ports
+                .iter()
+                .filter_map(|name| match ports.get(name) {
+                    Some(number) => Some(*number),
+                    None => {
+                        log::warn!(
+                            "beacon {}: no port named {name:?}; it will not be sent there",
+                            beacon.name
+                        );
+                        None
+                    }
+                })
+                .collect()
+        };
+        if on.is_empty() {
+            log::warn!("beacon {}: no port to send on", beacon.name);
+            continue;
+        }
+        let src = beacon.from.clone().unwrap_or_else(|| station.clone());
+        tokio::spawn(run(beacon.clone(), src, on, connector.clone(), cancel.child_token()));
+        running += 1;
+    }
+    running
+}
+
+async fn run(
+    beacon: BeaconConfig,
+    src: station::Id,
+    ports: Vec<port::Num>,
+    connector: Arc<dyn Connector>,
+    cancel: CancellationToken,
+) {
+    let mut tick = tokio::time::interval(beacon.every);
+    tick.tick().await;
+    loop {
+        tokio::select! {
+            () = cancel.cancelled() => return,
+            _ = tick.tick() => {}
+        }
+        for port in &ports {
+            let sent = connector
+                .send_ui(
+                    *port,
+                    src.clone(),
+                    beacon.to.clone(),
+                    &beacon.via,
+                    Bytes::from(beacon.text.clone()),
+                )
+                .await;
+            match sent {
+                Ok(()) => log::debug!("beacon {} sent on port {port}", beacon.name),
+                Err(e) => log::debug!("beacon {} on port {port}: {e}", beacon.name),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::transport::Unattached;
+
+    fn id(s: &str) -> station::Id {
+        station::Id::parse(s).unwrap()
+    }
+
+    fn beacon(name: &str, ports: &[&str]) -> BeaconConfig {
+        BeaconConfig {
+            name: name.to_owned(),
+            from: Some(id("KZ2X-1")),
+            to: id("ID"),
+            via: Vec::new(),
+            ports: ports.iter().map(|p| (*p).to_owned()).collect(),
+            every: std::time::Duration::from_secs(1800),
+            text: "KZ2X-1/N".into(),
+        }
+    }
+
+    fn ports() -> BTreeMap<String, port::Num> {
+        BTreeMap::from([
+            ("2m".to_owned(), port::Num::new(1).unwrap()),
+            ("aprs".to_owned(), port::Num::new(2).unwrap()),
+        ])
+    }
+
+    #[tokio::test]
+    async fn a_beacon_naming_a_port_the_station_has_is_started() {
+        let started = spawn(
+            &[beacon("ID", &["2m"])],
+            Arc::new(Unattached),
+            id("KZ2X"),
+            &ports(),
+            CancellationToken::new(),
+        );
+        assert_eq!(started, 1);
+    }
+
+    #[tokio::test]
+    async fn a_beacon_naming_no_port_goes_out_on_every_port() {
+        let started = spawn(
+            &[beacon("ID", &[])],
+            Arc::new(Unattached),
+            id("KZ2X"),
+            &ports(),
+            CancellationToken::new(),
+        );
+        assert_eq!(started, 1);
+    }
+
+    #[tokio::test]
+    async fn a_beacon_naming_only_a_port_that_is_not_there_does_not_run() {
+        let started = spawn(
+            &[beacon("ID", &["70cm"])],
+            Arc::new(Unattached),
+            id("KZ2X"),
+            &ports(),
+            CancellationToken::new(),
+        );
+        assert_eq!(started, 0, "a beacon with nowhere to send is not a beacon");
+    }
+}

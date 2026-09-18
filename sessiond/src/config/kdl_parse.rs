@@ -881,6 +881,64 @@ fn parse_address_block(doc: &KdlDocument) -> Result<Vec<config::services::Addres
     Ok(addrs)
 }
 
+fn parse_beacons(doc: &KdlDocument) -> Result<Vec<config::services::BeaconConfig>, ConfigError> {
+    let mut beacons = Vec::new();
+    for node in doc.nodes().iter().filter(|n| n.name().value() == "beacon") {
+        let text = node
+            .entries()
+            .iter()
+            .find(|e| e.name().is_none())
+            .and_then(|e| e.value().as_string())
+            .ok_or_else(|| ConfigError::Missing("beacon text".into()))?
+            .to_owned();
+        let named = |key: &str| node.get(key).and_then(|v| v.as_string()).map(str::to_owned);
+        let call = |key: &str| -> Result<Option<station::Id>, ConfigError> {
+            named(key)
+                .map(|s| {
+                    station::Id::parse(&s)
+                        .map_err(|e| invalid(&format!("beacon {key}"), s, e.to_string()))
+                })
+                .transpose()
+        };
+        let to = call("to")?.ok_or_else(|| ConfigError::Missing("beacon to".into()))?;
+        let via = match named("via") {
+            Some(path) => path
+                .split(',')
+                .map(|hop| {
+                    station::Id::parse(hop.trim())
+                        .map_err(|e| invalid("beacon via", hop, e.to_string()))
+                })
+                .collect::<Result<_, _>>()?,
+            None => Vec::new(),
+        };
+        let ports: Vec<String> = match named("port") {
+            Some(named) => named.split(',').map(|p| p.trim().to_owned()).collect(),
+            None => Vec::new(),
+        };
+        let every = named("every")
+            .ok_or_else(|| ConfigError::Missing("beacon every".into()))
+            .and_then(|s| {
+                let not_a_duration =
+                    || invalid("beacon every", &s, "not a duration such as \"30m\"");
+                let span = s.parse::<jiff::Span>().map_err(|_| not_a_duration())?;
+                span.to_duration(jiff::SpanRelativeTo::days_are_24_hours())
+                    .map_err(|_| not_a_duration())?
+                    .try_into()
+                    .map_err(|_| not_a_duration())
+            })?;
+        beacons.push(config::services::BeaconConfig {
+            name: named("name").unwrap_or_else(|| to.to_string()),
+            from: call("from")?,
+            to,
+            via,
+            ports,
+            every,
+            text,
+        });
+    }
+    Ok(beacons)
+}
+
 /// Parse an `address tcp "host" port` node into a [`TcpBinding`].
 fn parse_tcp_binding_node(node: &KdlNode) -> Result<config::services::TcpBinding, ConfigError> {
     let entries: Vec<&KdlValue> =
@@ -1268,6 +1326,10 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     if let Some(d) = service("chat") {
         let chat_cfg = parse_chat_config(d)?;
         svc.chat = Some(chat_cfg);
+        has_services = true;
+    }
+    if let Some(d) = services_doc.and_then(|d| kdl_children(d, "beacons")) {
+        svc.beacons = parse_beacons(d)?;
         has_services = true;
     }
     if let Some(d) = services_doc.and_then(|d| kdl_children(d, "node")) {

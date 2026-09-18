@@ -72,6 +72,16 @@ services {
         address ax25 "KZ2X-4"
     }
 
+    // The two beacons the station sends.  The first is the Kantronics
+    // node advertisement: CALL/N addressed to ID tells a channel that
+    // the callsign is a node.  The second is the informational one,
+    // digipeated through BROCK.
+    beacons {
+        beacon from="KZ2X-1" to="ID" every="30m" port="vhf0" "KZ2X-1/N"
+        beacon to="BEACON" via="BROCK" every="1h" port="vhf0" \
+            "KZ2X-1 Unix and public access dial-through for Amateur Radio Timesharing.  Cambridge MA USA"
+    }
+
     // KZ2X-5 on 144.390: beacon, igate and digipeater, which
     // Direwolf did.
     aprs {

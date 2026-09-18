@@ -458,6 +458,27 @@ hangs up.
 | `services.relay.fallback_to_relay` | bool | `#false` | Tell a caller whose login fails that relay is available. |
 | `services.relay.authenticate` | bool | `#false` | Check the caller's password, or the part of a PAT gateway login before the first `$`, against the identity database, and refuse a wrong one or a disabled account. Unchecked, as LinBPQ's relay is, by default. |
 
+### `services.beacons`
+
+Periodic UI frames.  One `beacon` node per beacon, its text the
+node's own argument.  `KZ2X-1/N` addressed to `ID` is the Kantronics
+node advertisement; a line addressed to `BEACON` is the
+informational kind.
+
+```kdl
+
+services {
+    beacons {
+        beacon from="KZ2X-1" to="ID" every="30m" port="2m" "KZ2X-1/N"
+        beacon to="BEACON" via="BROCK" every="1h" port="2m" "KZ2X, Cambridge MA"
+    }
+}
+```
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `services.beacons.beacon` | text, and properties | none, repeats | One beacon, its text the node's own argument.  `to=` is the destination it is addressed to, such as `ID` or `BEACON`, and is required; `every=` is how often, and is required.  `from=` is the callsign it is transmitted as, `station.callsign` when absent; `via=` names digipeaters, comma separated; `port=` names the ports to send on, comma separated, by the names ukza gives them, every port when absent; `name=` is what the logs call it. |
+
 ### `services.spawn`
 
 | Key | Type | Default | Meaning |

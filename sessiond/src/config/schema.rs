@@ -480,6 +480,18 @@ static CHAT_LINK: Section =
 static NODE: Section =
     Section { name: "node", keys: &[key("address", Type::Addresses(&RADIO_ADDRESS))] };
 
+static BEACONS: Section = Section {
+    name: "beacons",
+    keys: &[with(
+        "beacon",
+        Type::Values,
+        Args {
+            positional: Positional::Exactly(1),
+            properties: &["name", "from", "to", "via", "port", "every"],
+        },
+    )],
+};
+
 static CHAT: Section = Section {
     name: "chat",
     keys: &[
@@ -508,12 +520,13 @@ static SPAWN: Section = Section {
 
 /// The services a station may offer, so that one written at the top
 /// level can be reported as belonging under `services`.
-const SERVICE_KEYS: [Key; 13] = [
+const SERVICE_KEYS: [Key; 14] = [
     key("aprs", Type::Block(&APRS)),
     key("upnp", Type::Block(&UPNP)),
     key("mqtt", Type::Block(&MQTT)),
     key("mail", Type::Block(&SERVICES_MAIL)),
     key("node", Type::Block(&NODE)),
+    key("beacons", Type::Block(&BEACONS)),
     with("spawn", Type::Blocks(&SPAWN), values(1)),
     with("gateway", Type::Blocks(&GATEWAY), values(1)),
     key("relay", Type::Block(&RELAY)),
@@ -532,6 +545,7 @@ static SERVICES: Section = Section {
         key("http", Type::Block(&HTTP)),
         key("finger", Type::Block(&LISTENER)),
         key("node", Type::Block(&NODE)),
+        key("beacons", Type::Block(&BEACONS)),
         key("chat", Type::Block(&CHAT)),
         key("aprs", Type::Block(&APRS)),
         key("upnp", Type::Block(&UPNP)),
