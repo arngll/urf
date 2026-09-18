@@ -50,6 +50,19 @@ impl ServiceRouter {
     ) -> Self {
         Self { destinations, maker, app_modes, sessions, node_id, auth, messages, mheard }
     }
+
+    fn may_transmit_unproved(&self, info: &Info) -> bool {
+        let Address::Socket(listener) = &info.local else { return true };
+        self.maker
+            .station
+            .config
+            .services
+            .as_ref()
+            .map_or_else(crate::types::config::Transmit::default, |services| {
+                services.transmit_at(listener)
+            })
+            .allows(listener)
+    }
 }
 
 /// The callsign a session runs for: the operator the engine names
@@ -130,12 +143,16 @@ impl Router for ServiceRouter {
             info.protocol,
             &self.maker.station,
         );
-        let proven = if !info.authenticated {
+        let proven = if info.authenticated {
+            if self.auth.is_sysop(&user.to_string()).await {
+                crate::apps::session::Proven::sysop()
+            } else {
+                crate::apps::session::Proven::callsign()
+            }
+        } else if self.may_transmit_unproved(&info) {
             crate::apps::session::Proven::nothing()
-        } else if self.auth.is_sysop(&user.to_string()).await {
-            crate::apps::session::Proven::sysop()
         } else {
-            crate::apps::session::Proven::callsign()
+            crate::apps::session::Proven::listening_only()
         };
         let maker = self.maker.clone();
         let app_modes = self.app_modes.clone();
@@ -703,5 +720,33 @@ mod terminal_tests {
         let reply = heard_until(&far, &[2, 0, 0, 0, 3]).await;
         assert_eq!(&reply[4..9], &[2, 0, 0, 0, 3], "SSH_FXP_VERSION 3: {reply:?}");
         assert_eq!(ts.sessions.view().len(), 0, "an SFTP circuit is not a node session");
+    }
+
+    #[test]
+    fn a_station_that_arrived_over_the_air_may_transmit_having_proved_nothing() {
+        let (ts, _) = spawn_station();
+        let router = router(&ts, Destinations::default(), ts.app_modes());
+        let mut arrival = terminal(Protocol::Telnet, "K1ABC", "127.0.0.1:8010");
+        arrival.remote = Address::Station(station::Id::parse("VK2DOT").unwrap());
+        arrival.local = Address::Station(station::Id::parse("N7LEM").unwrap());
+        arrival.protocol = Protocol::Ax25;
+        assert!(
+            router.may_transmit_unproved(&arrival),
+            "a station on the air gains nothing by the hop through us"
+        );
+    }
+
+    #[test]
+    fn a_caller_who_proved_nothing_transmits_from_a_loopback_listener_only() {
+        let (ts, _) = spawn_station();
+        let router = router(&ts, Destinations::default(), ts.app_modes());
+        assert!(
+            router.may_transmit_unproved(&terminal(Protocol::Telnet, "K1ABC", "127.0.0.1:8010")),
+            "a listener on loopback serves the operator's own machine"
+        );
+        assert!(
+            !router.may_transmit_unproved(&terminal(Protocol::Telnet, "K1ABC", "192.0.2.1:8010")),
+            "anyone at all can reach a listener on a public address"
+        );
     }
 }

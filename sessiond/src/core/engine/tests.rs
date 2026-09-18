@@ -1251,10 +1251,12 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
                 binding("[::]:8443", Some(("/etc/usrv/cert.pem", "/etc/usrv/key.pem"))),
             ])
             .unwrap(),
+            transmit: crate::types::config::Transmit::default(),
         }),
         ssh: Some(SshConfig {
             tcp: Bindings::new(vec![binding("127.0.0.1:8022", None)]).unwrap(),
             host_key: Some("/etc/usrv/ssh_host_key".into()),
+            transmit: crate::types::config::Transmit::default(),
         }),
         spawn: vec![
             SpawnServiceConfigBuilder::default()

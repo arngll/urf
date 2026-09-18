@@ -1113,6 +1113,17 @@ fn parse_security(
     }
 }
 
+fn parse_transmit(doc: &KdlDocument, service: &str) -> Result<config::Transmit, ConfigError> {
+    match kdl_str(doc, "transmit")? {
+        None => Ok(config::Transmit::default()),
+        Some(value) => value.parse().map_err(|reason| ConfigError::InvalidValue {
+            key: format!("services > {service} > transmit"),
+            value,
+            reason,
+        }),
+    }
+}
+
 fn parse_isp_config(doc: &KdlDocument) -> Result<IspConfig, ConfigError> {
     let mut cfg = IspConfig::default();
     set_bool!(doc, cfg, enabled);
@@ -1169,14 +1180,16 @@ pub fn parse_station_config(doc: &KdlDocument) -> Result<station::Config, Config
     if let Some(d) = service("telnet")
         && let Some(tcp) = parse_tcp_bindings(d)?
     {
-        svc.telnet = Some(config::TelnetConfig { tcp });
+        let transmit = parse_transmit(d, "telnet")?;
+        svc.telnet = Some(config::TelnetConfig { tcp, transmit });
         has_services = true;
     }
     if let Some(d) = service("ssh")
         && let Some(tcp) = parse_tcp_bindings(d)?
     {
         let host_key = kdl_str(d, "host_key")?;
-        svc.ssh = Some(config::SshConfig { tcp, host_key });
+        let transmit = parse_transmit(d, "ssh")?;
+        svc.ssh = Some(config::SshConfig { tcp, host_key, transmit });
         has_services = true;
     }
     if let Some(d) = service("http")
@@ -2705,6 +2718,30 @@ services {
             err.to_string(),
             "configuration does not match the schema:\n  line 2: unknown key \"callsig\" \
              in station (did you mean \"callsign\"?)"
+        );
+    }
+
+    #[test]
+    fn a_terminal_listener_says_who_may_transmit_without_proving_a_callsign() {
+        use config::Transmit;
+        let parse = |telnet: &str| {
+            let doc: KdlDocument = format!(
+                "station {{ callsign \"N7LEM\" }}\nservices {{\n  telnet {{\n    address tcp \"127.0.0.1\" 8010\n{telnet}\n  }}\n}}"
+            )
+            .parse()
+            .unwrap();
+            parse_station_config(&doc).map(|cfg| cfg.services.unwrap().telnet.unwrap().transmit)
+        };
+        assert_eq!(
+            parse("").unwrap(),
+            Transmit::Local,
+            "a listener says nothing, so only loopback"
+        );
+        assert_eq!(parse("    transmit \"anyone\"").unwrap(), Transmit::Anyone);
+        assert_eq!(parse("    transmit \"proved\"").unwrap(), Transmit::Proved);
+        assert_eq!(
+            parse("    transmit \"sometimes\"").unwrap_err().to_string(),
+            "invalid value for services > telnet > transmit: 'sometimes' (\"sometimes\" is not one of anyone, local, proved)"
         );
     }
 }

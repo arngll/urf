@@ -124,6 +124,25 @@ One answer: `is_sysop(call)` is whether the callsign holds the
   the role reaching the BBS over radio without a password, as
   LinBPQ's BBS sysop flag works.
 
+## Who may transmit
+
+A session that reached the station over the internet and proved
+nothing does not get to put frames on the air: it would be an open
+relay onto the operator's licence, under whatever callsign the caller
+typed.  `CONNECT` refuses it.
+
+Three things lift the refusal.  A caller who proved the callsign may
+transmit, having done what the licence asks.  A station that arrived
+over the air may, whatever it proved: it is transmitting already, and
+the hop through this node gains it nothing.  And a listener may say
+so — `services.telnet.transmit` and `services.ssh.transmit` take
+`anyone`, `local` or `proved`, and default to `local`, which is the
+loopback listener an operator runs for their own machine.
+
+The decision is made once, when the session is routed, and kept on it
+as `session::Proven`; commands read the session rather than working
+it out again from the protocol.
+
 `apps::auth::AuthService` is the application's view of this: the
 prompts and connect text, the `srp_enable_bbs` policy, and the
 identity behind them, with a store error logged and treated as a

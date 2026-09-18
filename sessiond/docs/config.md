@@ -217,6 +217,7 @@ read the same way when `services` does not also have it.
 | `services.ssh` | block | SSH bindings, which usrv serves for noded (see `daemon`). |
 | `services.http` | block | The web interface. |
 | `services.finger` | block | A finger listener; the listener keys. |
+| `services.finger.address` | `tcp "host" port`, repeats | As `services.telnet.address`.  Every service that only listens takes it. |
 | `services.chat` | block | The chat server. |
 | `services.aprs` | block | The APRS digipeater and IGate. |
 | `services.upnp` | block | Map the configured listeners through the router by UPnP; the block is empty. |
@@ -245,6 +246,7 @@ Every listening service takes these.
 | `services.telnet.address.tls` | block | none | Serve TLS on this binding with its own certificate, in place of the station's. |
 | `services.telnet.address.tls.cert` | path | required | The certificate. |
 | `services.telnet.address.tls.key` | path | required | Its private key. |
+| `services.telnet.transmit` | `"anyone"`, `"local"` or `"proved"` | `"local"` | Who may connect out over the air from a session here without having proved the callsign they logged in as: anyone who reaches the listener, only a caller who reached a loopback listener, or nobody.  A caller who gave a password or an SRP-6a proof may regardless, and so may a station that arrived over the air, which is transmitting already. |
 
 ### `services.ssh`
 
@@ -252,6 +254,7 @@ Every listening service takes these.
 | --- | --- | --- | --- |
 | `services.ssh.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
 | `services.ssh.host_key` | path | `ssh_host_key` under `station.storage` | The host key usrv presents; generated when the file does not exist. |
+| `services.ssh.transmit` | `"anyone"`, `"local"` or `"proved"` | `"local"` | As `services.telnet.transmit`.  An SSH caller authenticates in the handshake either way, so this bears only on a listener reached without one. |
 
 ### `services.http`
 

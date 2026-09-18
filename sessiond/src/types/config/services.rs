@@ -21,7 +21,7 @@ use crate::types::netrom;
 use crate::types::station;
 
 // Re-export parent module types used in ServicesConfig.
-use super::{ChatConfig, FingerConfig, HttpConfig, SshConfig, TelnetConfig};
+use super::{ChatConfig, FingerConfig, HttpConfig, SshConfig, TelnetConfig, Transmit};
 
 /// A resolved TCP binding, optionally with TLS.
 ///
@@ -293,11 +293,28 @@ pub struct ServicesConfig {
 }
 
 impl ServicesConfig {
+    pub fn transmit_at(&self, listener: &SocketAddr) -> Transmit {
+        let telnet = self.telnet.as_ref().filter(|t| t.tcp.iter().any(|b| b.addr == *listener));
+        let ssh = self.ssh.as_ref().filter(|s| s.tcp.iter().any(|b| b.addr == *listener));
+        match (telnet, ssh) {
+            (Some(telnet), _) => telnet.transmit,
+            (None, Some(ssh)) => ssh.transmit,
+            (None, None) => Transmit::default(),
+        }
+    }
+
     /// Default services for a new station: telnet, SSH, and HTTP enabled.
     pub fn station_defaults() -> Self {
         Self {
-            telnet: Some(TelnetConfig { tcp: Bindings::one(TcpBinding::any(8010)) }),
-            ssh: Some(SshConfig { tcp: Bindings::one(TcpBinding::any(8022)), host_key: None }),
+            telnet: Some(TelnetConfig {
+                tcp: Bindings::one(TcpBinding::any(8010)),
+                transmit: Transmit::default(),
+            }),
+            ssh: Some(SshConfig {
+                tcp: Bindings::one(TcpBinding::any(8022)),
+                host_key: None,
+                transmit: Transmit::default(),
+            }),
             http: Some(HttpConfig { tcp: Bindings::one(TcpBinding::any(8080)), rhp_enabled: true }),
             ..Self::default()
         }
@@ -358,8 +375,12 @@ mod tests {
             aprs: None,
             upnp: None,
             mqtt: None,
-            telnet: Some(TelnetConfig { tcp: Bindings::one(tcp()) }),
-            ssh: Some(SshConfig { tcp: Bindings::one(tcp()), host_key: None }),
+            telnet: Some(TelnetConfig { tcp: Bindings::one(tcp()), transmit: Transmit::default() }),
+            ssh: Some(SshConfig {
+                tcp: Bindings::one(tcp()),
+                host_key: None,
+                transmit: Transmit::default(),
+            }),
             http: Some(HttpConfig { tcp: Bindings::one(tcp()), rhp_enabled: true }),
             finger: Some(FingerConfig { tcp: Bindings::one(tcp()) }),
             mail: Some(crate::types::config::MailConfig {
@@ -440,5 +461,43 @@ mod tests {
         let result =
             SpawnServiceConfigBuilder::default().program("/usr/local/bin/tip").name("").build();
         assert!(result.is_err(), "empty name must be rejected");
+    }
+
+    #[test]
+    fn a_listener_is_found_by_the_address_a_caller_reached_it_on() {
+        let bind = |addr: &str| TcpBinding { addr: addr.parse().unwrap(), tls: None };
+        let at = |addr: &str| -> SocketAddr { addr.parse().unwrap() };
+        let services = ServicesConfig {
+            telnet: Some(TelnetConfig {
+                tcp: Bindings::new(vec![bind("127.0.0.1:8010"), bind("192.0.2.1:8010")]).unwrap(),
+                transmit: Transmit::Anyone,
+            }),
+            ssh: Some(SshConfig {
+                tcp: Bindings::one(bind("127.0.0.1:8022")),
+                host_key: None,
+                transmit: Transmit::Proved,
+            }),
+            ..ServicesConfig::default()
+        };
+        assert_eq!(services.transmit_at(&at("127.0.0.1:8010")), Transmit::Anyone);
+        assert_eq!(services.transmit_at(&at("192.0.2.1:8010")), Transmit::Anyone);
+        assert_eq!(services.transmit_at(&at("127.0.0.1:8022")), Transmit::Proved);
+        assert_eq!(
+            services.transmit_at(&at("127.0.0.1:9999")),
+            Transmit::Local,
+            "an address no listener was configured at is nothing this station serves"
+        );
+    }
+
+    #[test]
+    fn who_may_transmit_having_proved_nothing() {
+        let at = |addr: &str| -> SocketAddr { addr.parse().unwrap() };
+        assert!(Transmit::Anyone.allows(&at("192.0.2.1:8010")));
+        assert!(Transmit::Anyone.allows(&at("127.0.0.1:8010")));
+        assert!(Transmit::Local.allows(&at("127.0.0.1:8010")));
+        assert!(Transmit::Local.allows(&at("[::1]:8010")));
+        assert!(!Transmit::Local.allows(&at("192.0.2.1:8010")));
+        assert!(!Transmit::Proved.allows(&at("127.0.0.1:8010")));
+        assert!(!Transmit::Proved.allows(&at("192.0.2.1:8010")));
     }
 }

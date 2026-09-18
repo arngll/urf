@@ -912,6 +912,38 @@ impl Default for AutofwdConfig {
 // Per-service configs (presence = enabled)
 // ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Transmit {
+    Anyone,
+    #[default]
+    Local,
+    Proved,
+}
+
+impl Transmit {
+    pub fn allows(self, listener: &std::net::SocketAddr) -> bool {
+        match self {
+            Self::Anyone => true,
+            Self::Local => listener.ip().is_loopback(),
+            Self::Proved => false,
+        }
+    }
+}
+
+impl std::str::FromStr for Transmit {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "anyone" => Ok(Self::Anyone),
+            "local" => Ok(Self::Local),
+            "proved" => Ok(Self::Proved),
+            _ => Err(format!("{s:?} is not one of anyone, local, proved")),
+        }
+    }
+}
+
 /// Telnet server configuration.
 ///
 /// Present on [`station::Config`] as `Option<TelnetConfig>` — `None` means
@@ -920,6 +952,8 @@ impl Default for AutofwdConfig {
 pub struct TelnetConfig {
     /// TCP bindings (host:port, optionally with TLS).
     pub tcp: services::Bindings,
+    #[serde(default)]
+    pub transmit: Transmit,
 }
 
 /// SSH server configuration.
@@ -930,6 +964,8 @@ pub struct SshConfig {
     /// Host key file path.  `None` defers to the server's default
     /// (a key persisted under the storage directory).
     pub host_key: Option<String>,
+    #[serde(default)]
+    pub transmit: Transmit,
 }
 
 /// HTTP server configuration.

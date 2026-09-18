@@ -256,23 +256,34 @@ impl<T: Io> Session<T> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Proven {
     pub authenticated: bool,
     pub sysop: bool,
+    pub may_transmit: bool,
+}
+
+impl Default for Proven {
+    fn default() -> Self {
+        Self::nothing()
+    }
 }
 
 impl Proven {
     pub fn nothing() -> Self {
-        Self::default()
+        Self { authenticated: false, sysop: false, may_transmit: true }
     }
 
     pub fn callsign() -> Self {
-        Self { authenticated: true, sysop: false }
+        Self { authenticated: true, sysop: false, may_transmit: true }
     }
 
     pub fn sysop() -> Self {
-        Self { authenticated: true, sysop: true }
+        Self { authenticated: true, sysop: true, may_transmit: true }
+    }
+
+    pub fn listening_only() -> Self {
+        Self { authenticated: false, sysop: false, may_transmit: false }
     }
 }
 
@@ -282,6 +293,7 @@ pub struct State {
     pub id: station::Id,
     /// Whether this user has sysop privileges.
     pub sysop: bool,
+    pub may_transmit: bool,
     pub authenticated: bool,
     /// Time of last command activity.
     pub last_activity: Instant,
@@ -307,6 +319,7 @@ impl State {
             id,
             sysop: proven.sysop,
             authenticated: proven.authenticated,
+            may_transmit: proven.may_transmit,
             last_activity: Instant::now(),
             node_id,
             session_key: None,
@@ -330,6 +343,7 @@ impl State {
             id,
             sysop: proven.sysop,
             authenticated: proven.authenticated,
+            may_transmit: proven.may_transmit,
             last_activity: Instant::now(),
             node_id,
             session_key: Some(session_key),
@@ -357,6 +371,7 @@ impl State {
             id,
             sysop: proven.sysop,
             authenticated: proven.authenticated,
+            may_transmit: proven.may_transmit,
             last_activity: Instant::now(),
             session_key: Some(session_key),
             listen_mask: 0,

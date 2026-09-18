@@ -166,9 +166,18 @@ const BINDING_KEYS: [Key; 1] = [key("address", Type::Addresses(&LISTENER_ADDRESS
 /// A service that only listens (SMTP, POP3, NNTP, IMAP, finger, telnet).
 static LISTENER: Section = Section { name: "service", keys: &BINDING_KEYS };
 
+static TELNET: Section = Section {
+    name: "telnet",
+    keys: &[key("address", Type::Addresses(&LISTENER_ADDRESS)), key("transmit", Type::Value)],
+};
+
 static SSH: Section = Section {
     name: "ssh",
-    keys: &[key("address", Type::Addresses(&LISTENER_ADDRESS)), key("host_key", Type::Value)],
+    keys: &[
+        key("address", Type::Addresses(&LISTENER_ADDRESS)),
+        key("host_key", Type::Value),
+        key("transmit", Type::Value),
+    ],
 };
 
 static HTTP: Section = Section {
@@ -516,7 +525,7 @@ const SERVICE_KEYS: [Key; 13] = [
     with("spawn", Type::Blocks(&SPAWN), values(1)),
     with("gateway", Type::Blocks(&GATEWAY), values(1)),
     key("relay", Type::Block(&RELAY)),
-    key("telnet", Type::Block(&LISTENER)),
+    key("telnet", Type::Block(&TELNET)),
     key("ssh", Type::Block(&SSH)),
     key("http", Type::Block(&HTTP)),
     key("finger", Type::Block(&LISTENER)),
@@ -526,7 +535,7 @@ const SERVICE_KEYS: [Key; 13] = [
 static SERVICES: Section = Section {
     name: "services",
     keys: &[
-        key("telnet", Type::Block(&LISTENER)),
+        key("telnet", Type::Block(&TELNET)),
         key("ssh", Type::Block(&SSH)),
         key("http", Type::Block(&HTTP)),
         key("finger", Type::Block(&LISTENER)),
@@ -958,9 +967,10 @@ mod tests {
                 "services.telnet.address.tls",
                 "services.telnet.address.tls.cert",
                 "services.telnet.address.tls.key",
+                "services.telnet.transmit",
             ]
         );
-        assert_eq!(listener("services.finger"), Vec::<String>::new());
+        assert_eq!(listener("services.finger"), ["services.finger.address"]);
         assert_eq!(listener("telnet"), Vec::<String>::new());
         assert!(!inventory.iter().any(|p| p.as_str() == "telnet"), "no service at the top level");
     }
