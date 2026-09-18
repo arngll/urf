@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Portions ported from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 use jiff::Timestamp;
 
@@ -57,7 +56,7 @@ impl Address {
         now: Timestamp,
     ) -> (message::Header, String) {
         let body =
-            format!("Message {id} Held\nFrom {} to {}: {}\n", held.from, held.to, held.subject);
+            format!("Held message {id}\nFrom {} to {}: {}\n", held.from, held.to, held.subject);
         let to = match self {
             Self::Mailbox => "SYSOP".to_owned(),
             Self::Callsign(call) => call.to_string(),
@@ -69,7 +68,7 @@ impl Address {
             to,
             at: String::new(),
             bid: String::new(),
-            subject: format!("Message {id} Held"),
+            subject: format!("Held message {id}"),
             body_length: body.len(),
             created: now,
             read_at: None,

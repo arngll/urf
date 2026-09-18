@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Portions ported from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! Forward engine — scheduling, TX queue building, and remote management.
 //!
@@ -471,7 +470,7 @@ impl ForwardEngine {
             if let Some(id) = partner.id.as_ref() {
                 match store.pending_for_remote(id) {
                     Ok(pending) if !pending.is_empty() => {
-                        out.push_str(&format!("{} {} Msgs\n", id, pending.len()));
+                        out.push_str(&format!("{}: {} waiting\n", id, pending.len()));
                         any = true;
                     }
                     Err(e) => {
@@ -548,12 +547,16 @@ impl ForwardEngine {
         let p = &self.partners[idx];
 
         let id_str = p.id.as_ref().map(|id| id.to_string()).unwrap_or_default();
+        let yes = |b: bool| if b { "yes" } else { "no" };
+        let reverse = if p.rev_fwd_interval > 0 { p.rev_fwd_interval } else { p.fwd_interval };
         format!(
-            "{} Fwd Interval {} Rev Interval 0 Fwd {}, Reverse Poll {}, Send Immediately Disabled\n",
-            id_str,
+            "{id_str}\n  calls out every {}s, reverse every {}s\n  \
+             calls out: {}   answers a poll: {}   sends new at once: {}\n",
             p.fwd_interval,
-            if p.fwd_interval > 0 { "Enabled" } else { "Disabled" },
-            if p.reverse_flag { "Enabled" } else { "Disabled" },
+            reverse,
+            yes(p.fwd_interval > 0),
+            yes(p.reverse_flag),
+            yes(p.send_new),
         )
     }
 
@@ -848,11 +851,11 @@ mod tests {
         let notice = store.get_header(message::Id(id.0 + 1)).unwrap().expect("a notice");
         assert_eq!(
             (notice.from.as_str(), notice.to.as_str(), notice.subject.as_str()),
-            ("SYSTEM", "N7LEM", "Message 1 Held")
+            ("SYSTEM", "N7LEM", "Held message 1")
         );
         assert_eq!(
             store.read_body(notice.id).unwrap(),
-            "Message 1 Held\nFrom VK2DOT to KZ2X: Offer\n"
+            "Held message 1\nFrom VK2DOT to KZ2X: Offer\n"
         );
     }
 
@@ -1261,7 +1264,7 @@ mod tests {
 
         let result = engine.fwd_queue(None, &store);
         assert!(result.contains("W1AW"));
-        assert!(result.contains("1 Msgs"));
+        assert!(result.contains(": 1 waiting"));
         assert!(!result.contains("VK2DOT"));
     }
 
@@ -1295,13 +1298,14 @@ mod tests {
     fn fwd_show_partner() {
         let mut p = make_partner("W1AW", 300);
         p.reverse_flag = true;
-        let partners = vec![p];
-        let engine = ForwardEngine::new(partners, "TEST".into());
+        p.send_new = true;
+        let engine = ForwardEngine::new(vec![p], "TEST".into());
 
-        let result = engine.fwd_show("W1AW");
-        assert!(result.contains("W1AW"));
-        assert!(result.contains("300"));
-        assert!(result.contains("Enabled"));
+        assert_eq!(
+            engine.fwd_show("W1AW"),
+            "W1AW\n  calls out every 300s, reverse every 300s\n  \
+             calls out: yes   answers a poll: yes   sends new at once: yes\n"
+        );
     }
 
     #[test]

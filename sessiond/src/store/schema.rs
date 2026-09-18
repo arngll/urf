@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Portions ported from LinBPQ/BPQ32, Copyright 2000-2026 John Wiseman (G8BPQ)
 
 //! Embedded SQL schema definitions for all stores (messages, profiles, white
 //! pages, BIDs, HADR).

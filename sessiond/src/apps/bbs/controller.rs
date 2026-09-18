@@ -717,11 +717,11 @@ mod tests {
             let notice = messages.get_header(message::Id(2)).unwrap().expect("a notice");
             assert_eq!(
                 (notice.from.as_str(), notice.to.as_str(), notice.subject.as_str()),
-                ("SYSTEM", noticed, "Message 1 Held")
+                ("SYSTEM", noticed, "Held message 1")
             );
             assert_eq!(
                 messages.read_body(message::Id(2)).unwrap(),
-                "Message 1 Held\nFrom KZ2X to VK2DOT: Offer\n"
+                "Held message 1\nFrom KZ2X to VK2DOT: Offer\n"
             );
         }
     }
