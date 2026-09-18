@@ -552,7 +552,7 @@ mod tests {
 
             assert_eq!(
                 String::from_utf8_lossy(&heard_until(&far, b"N7LEM > ").await),
-                "noded 1.0\rN7LEM > ",
+                format!("noded {}\rN7LEM > ", env!("CARGO_PKG_VERSION")),
                 "{protocol:?}"
             );
         }

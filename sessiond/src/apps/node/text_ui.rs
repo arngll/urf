@@ -521,7 +521,13 @@ mod tests {
         let mut ui = make_ui();
         let mut state = test_state();
         let responses = ui.process_line("VERSION", &mut state).await;
-        assert_eq!(responses, vec![Response::Output("noded 1.0\n".into()), Response::Prompt,]);
+        assert_eq!(
+            responses,
+            vec![
+                Response::Output(format!("noded {}\n", env!("CARGO_PKG_VERSION"))),
+                Response::Prompt,
+            ]
+        );
     }
 
     #[tokio::test]

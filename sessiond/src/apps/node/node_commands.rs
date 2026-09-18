@@ -179,7 +179,7 @@ impl NodeCommands {
                     control: Control::Transition(Next::Call(endpoint)),
                 })
             }
-            Self::Version => text("noded 1.0\n".to_owned()),
+            Self::Version => text(commands::cmd_version()),
             Self::Date => text(format!("{}\n", commands::cmd_date())),
             Self::Users => shown(commands::query_users(&handles.sessions)),
             Self::Info => shown(commands::cmd_info(
@@ -377,7 +377,10 @@ mod tests {
         let mut state = test_state();
         assert_eq!(
             say(&mut stack, &mut state, "version").await,
-            vec![Response::Output("noded 1.0\n".into()), Response::Prompt]
+            vec![
+                Response::Output(format!("noded {}\n", env!("CARGO_PKG_VERSION"))),
+                Response::Prompt
+            ]
         );
         let [Response::Output(cal), Response::Prompt] =
             &say(&mut stack, &mut state, "date").await[..]

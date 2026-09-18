@@ -40,6 +40,8 @@ pub enum BbsCommands {
     },
     /// NODE: back to the node.
     Node,
+    Chat,
+    Version,
     Categories,
     Info(Lookup),
     Reply {
@@ -121,6 +123,8 @@ const SIGNATURES: &[Signature] = &[
         ],
     },
     Signature { operation: "node", params: &[], quals: &[] },
+    Signature { operation: "chat", params: &[], quals: &[] },
+    Signature { operation: "version", params: &[], quals: &[] },
     Signature { operation: "personal", params: &[], quals: &[] },
     Signature { operation: "traffic", params: &[], quals: &[] },
     Signature {
@@ -477,6 +481,8 @@ impl BbsCommands {
                 })))
             }
             Self::Node => Ok(Evaluated::then(Control::Transition(Next::Node))),
+            Self::Chat => Ok(Evaluated::then(Control::Transition(Next::Chat))),
+            Self::Version => text(crate::apps::commands::cmd_version()),
             Self::Name(Some(name)) => {
                 bbs.set_name(&name).map_err(store_error)?;
                 text("Name updated.\n".to_owned())
@@ -540,6 +546,8 @@ impl Bound for BbsCommands {
             "reply" => Self::Reply { which: selection(bound, "which")? },
             "copy" => Self::Copy { which: selection(bound, "which")?, to: call(bound)? },
             "node" => Self::Node,
+            "chat" => Self::Chat,
+            "version" => Self::Version,
             "personal" => Self::Select(Selection::Kind(message::Type::Personal)),
             "traffic" => Self::Select(Selection::Kind(message::Type::Traffic)),
             "status" => Self::Select(Selection::Status(status(bound)?)),
@@ -688,6 +696,8 @@ mod tests {
         assert_eq!(bound("k 1-3,7"), BbsCommands::Kill { which: ids(&[1, 2, 3, 7]) });
         assert_eq!(bound("quit"), BbsCommands::Bye);
         assert_eq!(bound("node"), BbsCommands::Node);
+        assert_eq!(bound("chat"), BbsCommands::Chat);
+        assert_eq!(bound("v"), BbsCommands::Version);
         assert_eq!(bound("l 5"), BbsCommands::List { which: ids(&[5]) });
         assert_eq!(bound("lb"), BbsCommands::List { which: Selection::Bulletins(None) });
         assert_eq!(

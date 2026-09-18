@@ -450,6 +450,8 @@ mod tests {
                 "BYE",
                 "QUIT",
                 "NODE",
+                "CHAT",
+                "VERSION",
                 "SEND",
                 "REPLY",
                 "COPY",
