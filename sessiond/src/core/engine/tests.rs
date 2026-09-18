@@ -110,7 +110,6 @@ impl Double {
             ports: ports
                 .iter()
                 .map(|p| Port {
-                    port: *p,
                     name: format!("port{p}"),
                     station: None,
                     modem: "tw".into(),
@@ -475,11 +474,11 @@ fn at(callsign: &str) -> Address {
     Address { address: Some(usession::address::Address::Station((&id(callsign)).into())) }
 }
 
-fn established(local: &str, remote: &str, on: Option<u32>) -> Established {
+fn established(local: &str, remote: &str, on: Option<&str>) -> Established {
     Established {
         circuit_id: 1,
         protocol: Protocol::Ax25 as i32,
-        port: on,
+        port: on.map(str::to_owned),
         remote: Some(at(remote)),
         local: Some(at(local)),
         user: None,
@@ -488,12 +487,7 @@ fn established(local: &str, remote: &str, on: Option<u32>) -> Established {
 }
 
 fn a_call_to(dst: &str) -> Endpoint {
-    Endpoint::Ax25 {
-        port: port::Num::new(1).expect("port 1"),
-        dst: id(dst),
-        via: Vec::new(),
-        src: id("N7LEM"),
-    }
+    Endpoint::Ax25 { port: "port1".to_owned(), dst: id(dst), via: Vec::new(), src: id("N7LEM") }
 }
 
 /// N7LEM, whose BBS answers at N7LEM-1 and advertises LEMBBS.
@@ -575,7 +569,10 @@ fn a_service_that_answers_on_some_ports_is_listened_for_on_those_alone() {
         ax25,
         vec![
             Ax25Listen { station: Some(wire("N7LEM", 0)), ports: Vec::new() },
-            Ax25Listen { station: Some(wire("N7LEM", 1)), ports: vec![1, 3] },
+            Ax25Listen {
+                station: Some(wire("N7LEM", 1)),
+                ports: vec!["vhf0".to_owned(), "udp0".to_owned()]
+            },
         ],
         "the names the config gave, numbered as the engine numbers them"
     );
@@ -706,7 +703,7 @@ async fn heard(overheard: &mut mpsc::UnboundedReceiver<Heard>, expected: &Heard)
 #[tokio::test]
 async fn a_call_that_is_answered_moves_bytes_both_ways() {
     let (double, mut overheard) =
-        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some(1))), &[1]);
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some("port1"))), &[1]);
     let engine = attach(double).await;
 
     let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
@@ -720,7 +717,7 @@ async fn a_call_that_is_answered_moves_bytes_both_ways() {
                 dst: Some(wire("VK2DOT", 0)),
                 src: Some(wire("N7LEM", 0)),
                 via: Vec::new(),
-                port: Some(1),
+                port: Some("port1".to_owned()),
             })),
         })),
     )
@@ -740,13 +737,13 @@ async fn a_call_that_is_answered_moves_bytes_both_ways() {
 
 #[tokio::test]
 async fn an_answered_call_reports_the_engines_circuit_and_the_port_it_settled_on() {
-    let answered = Established { circuit_id: 7, ..established("N7LEM", "VK2DOT", Some(2)) };
+    let answered = Established { circuit_id: 7, ..established("N7LEM", "VK2DOT", Some("port2")) };
     let (double, _overheard) = Double::new(Answer::Converse(answered), &[1, 2]);
     let engine = attach(double).await;
 
     let opened = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered");
     assert_eq!(opened.circuit, CircuitId(7));
-    assert_eq!(opened.port, Some(port::Num::new(2).expect("port 2")));
+    assert_eq!(opened.port.as_deref(), Some("port2"));
 }
 
 #[tokio::test]
@@ -771,7 +768,7 @@ async fn a_circuit_the_engine_closes_says_why() {
         detail: "T1 retries exhausted".to_owned(),
     };
     let (double, _overheard) =
-        Double::new(Answer::Hangup(established("N7LEM", "VK2DOT", Some(1)), close), &[1]);
+        Double::new(Answer::Hangup(established("N7LEM", "VK2DOT", Some("port1")), close), &[1]);
     let engine = attach(double).await;
 
     let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
@@ -788,7 +785,7 @@ async fn a_circuit_the_engine_closes_says_why() {
 async fn a_reset_on_a_circuit_is_read_as_one_and_the_circuit_goes_on() {
     let reset = Reset { reason: ResetReason::Remote as i32, detail: "SABM while up".to_owned() };
     let (double, _overheard) =
-        Double::new(Answer::Interrupt(established("N7LEM", "VK2DOT", Some(1)), reset), &[1]);
+        Double::new(Answer::Interrupt(established("N7LEM", "VK2DOT", Some("port1")), reset), &[1]);
     let engine = attach(double).await;
 
     let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
@@ -807,7 +804,7 @@ async fn a_reset_on_a_circuit_is_read_as_one_and_the_circuit_goes_on() {
 async fn a_reset_the_engine_does_not_explain_is_the_engine_failing() {
     let reset = Reset { reason: ResetReason::Unspecified as i32, detail: String::new() };
     let (double, _overheard) =
-        Double::new(Answer::Interrupt(established("N7LEM", "VK2DOT", Some(1)), reset), &[1]);
+        Double::new(Answer::Interrupt(established("N7LEM", "VK2DOT", Some("port1")), reset), &[1]);
     let engine = attach(double).await;
 
     let circuit = engine.connect(a_call_to("VK2DOT")).await.expect("the engine answered").adapter;
@@ -824,7 +821,7 @@ async fn a_reset_the_engine_does_not_explain_is_the_engine_failing() {
 #[tokio::test]
 async fn a_reader_that_stops_reading_stops_the_writer() {
     let (double, mut overheard) =
-        Double::new(Answer::Deaf(established("N7LEM", "VK2DOT", Some(1))), &[1]);
+        Double::new(Answer::Deaf(established("N7LEM", "VK2DOT", Some("port1"))), &[1]);
     let listening = double.listening.clone();
     let engine = attach(double).await;
 
@@ -866,7 +863,7 @@ async fn a_reader_that_stops_reading_stops_the_writer() {
 #[tokio::test]
 async fn a_session_that_stops_reading_stops_the_engine() {
     let (double, _overheard) =
-        Double::new(Answer::Talkative(established("N7LEM", "VK2DOT", Some(1))), &[1]);
+        Double::new(Answer::Talkative(established("N7LEM", "VK2DOT", Some("port1"))), &[1]);
     let talked = double.talked.clone();
     let engine = attach(double).await;
 
@@ -891,12 +888,12 @@ async fn a_session_that_stops_reading_stops_the_engine() {
 #[tokio::test]
 async fn a_datagram_goes_out_as_an_unnumbered_frame() {
     let (double, mut overheard) =
-        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some(1))), &[1]);
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some("port1"))), &[1]);
     let engine = attach(double).await;
 
     engine
         .send_ui(
-            port::Num::new(2).expect("port 2"),
+            "port2",
             id("N7LEM-9"),
             id("BEACON"),
             &[id("WIDE1-1")],
@@ -908,7 +905,7 @@ async fn a_datagram_goes_out_as_an_unnumbered_frame() {
     heard(
         &mut overheard,
         &Heard::Datagram(Box::new(SendMsgRequest {
-            port: 2,
+            port: "port2".to_owned(),
             addressing: Some(send_msg_request::Addressing::Ax25(Ax25Datagram {
                 src: Some(wire("N7LEM", 9)),
                 dst: Some(wire("BEACON", 0)),
@@ -925,12 +922,12 @@ async fn a_datagram_goes_out_as_an_unnumbered_frame() {
 #[tokio::test]
 async fn an_arngll_datagram_goes_out_as_a_data_frame() {
     let (double, mut overheard) =
-        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some(1))), &[1]);
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some("port1"))), &[1]);
     let engine = attach(double).await;
 
     let sent = engine
         .send_arngll(
-            port::Num::new(2).expect("port 2"),
+            "port2",
             crate::types::arngll::Address::parse("N7LEM/1").unwrap(),
             crate::types::arngll::Address::parse("VK2DOT").unwrap(),
             Some(crate::types::arngll::Address::parse("VK3XX").unwrap()),
@@ -947,7 +944,7 @@ async fn an_arngll_datagram_goes_out_as_a_data_frame() {
     heard(
         &mut overheard,
         &Heard::Datagram(Box::new(SendMsgRequest {
-            port: 2,
+            port: "port2".to_owned(),
             addressing: Some(send_msg_request::Addressing::Arngll(usession::ArngllDatagram {
                 src: Some(usession::HamAddress { address: "N7LEM/1".into() }),
                 dst: Some(usession::HamAddress { address: "VK2DOT".into() }),
@@ -972,13 +969,13 @@ async fn the_routing_tables_are_read_from_the_engine() {
             neighbour: Some(wire("VK2DOT", 2)),
             quality: 192,
             obsolescence: 6,
-            port: 1,
+            port: "port1".to_owned(),
             hops: None,
             rtt_ms: None,
         }],
         neighbours: vec![usession::Neighbour {
             station: Some(wire("VK2DOT", 2)),
-            port: 1,
+            port: "port1".to_owned(),
             quality: 192,
             locked: false,
         }],
@@ -994,11 +991,11 @@ async fn the_routing_tables_are_read_from_the_engine() {
                 neighbour: id("VK2DOT-2"),
                 quality: netrom::routing::Quality::new(192).expect("a quality"),
                 word: netrom::routing::Word::Netrom { obsolescence: 6 },
-                port: port::Num::new(1).expect("port 1"),
+                port: "port1".to_owned(),
             }],
             neighbours: vec![netrom::routing::Neighbour {
                 station: id("VK2DOT-2"),
-                port: port::Num::new(1).expect("port 1"),
+                port: "port1".to_owned(),
                 quality: netrom::routing::Quality::new(192).expect("a quality"),
                 locked: false,
             }],
@@ -1024,7 +1021,7 @@ async fn the_engines_status_is_read_from_the_engine() {
             protocol: Protocol::Ax25 as i32,
             remote: Some(at("VK2DOT-2")),
             local: Some(at("N7LEM")),
-            port: Some(1),
+            port: Some("port1".to_owned()),
             opened_unix_ms: 1_800_000_000_000,
             inbound: true,
             user: None,
@@ -1048,7 +1045,7 @@ async fn the_engines_status_is_read_from_the_engine() {
                 remote: engine_seam::Address::Station(id("VK2DOT-2")),
                 local: engine_seam::Address::Station(id("N7LEM")),
                 user: None,
-                port: Some(port::Num::new(1).expect("port 1")),
+                port: Some("port1".to_owned()),
                 opened: jiff::Timestamp::from_millisecond(1_800_000_000_000).expect("a time"),
                 inbound: true,
             }],
@@ -1070,9 +1067,9 @@ async fn the_ports_the_engine_offers_are_read_as_the_attachment_starts() {
     while engine.ports().is_empty() && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    let described = |n: u16| crate::core::transport::Port {
-        num: port::Num::new(n).unwrap(),
+    let described = |num: u16, n: u16| crate::core::transport::Port {
         name: format!("port{n}"),
+        num: port::Num::new(num).unwrap(),
         station: None,
         modem: "tw".into(),
         channel: format!("ch{n}"),
@@ -1080,8 +1077,8 @@ async fn the_ports_the_engine_offers_are_read_as_the_attachment_starts() {
     assert_eq!(
         engine.ports(),
         BTreeMap::from([
-            (port::Num::new(1).unwrap(), described(1)),
-            (port::Num::new(3).unwrap(), described(3)),
+            (port::Num::new(1).unwrap(), described(1, 1)),
+            (port::Num::new(2).unwrap(), described(2, 3)),
         ])
     );
 }
@@ -1094,7 +1091,7 @@ async fn a_frame_the_engine_monitors_reaches_the_monitor() {
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
     double.monitoring(vec![Event {
         event: Some(event::Event::Frame(usession::MonitoredFrame {
-            port: 1,
+            port: "port1".to_owned(),
             src: Some(wire("VK2DOT", 0)),
             dst: Some(wire("N7LEM", 0)),
             via: Vec::new(),
@@ -1115,7 +1112,7 @@ async fn a_frame_the_engine_monitors_reaches_the_monitor() {
     assert_eq!(
         frame,
         MonitorFrame {
-            port: 1,
+            port: "port1".to_owned(),
             direction: crate::core::events::Direction::Rx,
             raw: Bytes::from_static(&[0x9c, 0x6e, 0x98, 0x8a, 0x9a, 0x40, 0x60]),
             timestamp: jiff::Timestamp::from_millisecond(1_800_000_000_500).expect("a time"),
@@ -1128,7 +1125,7 @@ async fn a_datagram_the_engine_receives_reaches_a_subscriber() {
     let (double, _overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
     double.receiving(vec![usession::Message {
-        port: 1,
+        port: "port1".to_owned(),
         addressing: Some(usession::message::Addressing::Ax25(Ax25Datagram {
             src: Some(wire("W1AW", 0)),
             dst: Some(wire("APRS", 0)),
@@ -1149,7 +1146,7 @@ async fn a_datagram_the_engine_receives_reaches_a_subscriber() {
     assert_eq!(
         datagram,
         Datagram::Ui {
-            port: port::Num::new(1).expect("port 1"),
+            port: "port1".to_owned(),
             src: id("W1AW"),
             dst: id("APRS"),
             via: vec![id("WIDE1-1")],
@@ -1165,7 +1162,7 @@ async fn a_datagram_the_engine_receives_reaches_a_subscriber() {
 #[tokio::test]
 async fn an_attachment_that_listens_for_nothing_still_dials_out() {
     let (double, mut overheard) =
-        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some(1))), &[1]);
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", Some("port1"))), &[1]);
     let (monitor, _) = broadcast::channel(16);
     let (datagrams, _) = broadcast::channel(16);
     let engine = Attached::attach(&serve(double).await, Listeners::none(), monitor, datagrams);
@@ -1200,7 +1197,7 @@ async fn the_station_listens_wherever_it_answers() {
 async fn a_caller_reaches_the_router_at_the_address_it_dialled() {
     let (double, mut overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1, 2]);
-    double.waiting_on(established("LEMBBS", "VK2DOT-7", Some(2)));
+    double.waiting_on(established("LEMBBS", "VK2DOT-7", Some("port2")));
     let engine = attach(double).await;
 
     let (arrived, mut arrivals) = mpsc::unbounded_channel();
@@ -1216,7 +1213,7 @@ async fn a_caller_reaches_the_router_at_the_address_it_dialled() {
     assert_eq!(info.local, engine_seam::Address::Station(id("LEMBBS")));
     assert_eq!(info.remote, engine_seam::Address::Station(id("VK2DOT-7")));
     assert_eq!(info.protocol, crate::core::transport::Protocol::Ax25);
-    assert_eq!(info.port, Some(port::Num::new(2).expect("port 2")));
+    assert_eq!(info.port.as_deref(), Some("port2"));
 
     // The router is handed the circuit's own stream, not a copy of it.
     assert_eq!(circuit.recv().await, Ok(Received::Data(Bytes::from_static(GREETING))));

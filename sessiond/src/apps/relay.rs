@@ -228,9 +228,15 @@ async fn pat_gateway(
         framed.get_mut().write_all(format!("{remote} is not a callsign\r\n").as_bytes()).await?;
         return Ok(());
     };
-    let endpoint = match port.parse::<crate::types::port::Num>() {
-        Ok(port) => Endpoint::Ax25 { port, dst: dst.clone(), via: Vec::new(), src: call.clone() },
-        Err(_) => Endpoint::Netrom { dst: dst.clone(), user: call.clone() },
+    let endpoint = if port == "0" {
+        Endpoint::Netrom { dst: dst.clone(), user: call.clone() }
+    } else {
+        Endpoint::Ax25 {
+            port: port.to_string(),
+            dst: dst.clone(),
+            via: Vec::new(),
+            src: call.clone(),
+        }
     };
     let established = match connector.connect(endpoint).await {
         Ok(established) => established,
@@ -461,7 +467,7 @@ mod tests {
         }
 
         let mut client = TcpStream::connect(free).await.unwrap();
-        client.write_all(b"K1ABC\r\nsecret$1$W1AW\r\n").await.unwrap();
+        client.write_all(b"K1ABC\r\nsecret$vhf0$W1AW\r\n").await.unwrap();
         let (endpoint, far) = tokio::time::timeout(std::time::Duration::from_secs(5), calls.recv())
             .await
             .expect("the call is placed")
@@ -469,7 +475,7 @@ mod tests {
         assert_eq!(
             endpoint,
             Endpoint::Ax25 {
-                port: crate::types::port::Num::new(1).unwrap(),
+                port: "vhf0".to_owned(),
                 dst: id("W1AW"),
                 via: Vec::new(),
                 src: id("K1ABC"),

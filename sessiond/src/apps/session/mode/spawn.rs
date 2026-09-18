@@ -188,7 +188,7 @@ mod tests {
             remote: Some(crate::core::transport::Address::Station(
                 station::Id::parse("KZ2X-7").unwrap(),
             )),
-            port: Some(crate::types::port::Num::new(2).unwrap()),
+            port: Some("vhf1".to_owned()),
             ..crate::core::sessions::SessionRecord::new(
                 station::Id::parse("KZ2X").unwrap(),
                 station::Id::parse("N7LEM").unwrap(),
@@ -213,7 +213,7 @@ mod tests {
         let mut io = MockIo::new();
 
         assert_eq!(mode.run(&mut io, &mut state).await, Some(Next::Node));
-        assert_eq!(io.take_output(), vec!["KZ2X|N7LEM|NETROM|KZ2X-7|2|sysop|true\n"]);
+        assert_eq!(io.take_output(), vec!["KZ2X|N7LEM|NETROM|KZ2X-7|vhf1|sysop|true\n"]);
     }
 
     #[tokio::test]

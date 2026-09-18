@@ -27,7 +27,7 @@ pub struct Station {
     pub status: String,
     pub last_heard: u64,
     pub packet_count: u32,
-    pub last_port: u16,
+    pub last_port: String,
     /// Position history: (timestamp, position) pairs, newest last.
     pub position_history: VecDeque<(u64, Position)>,
 }
@@ -44,7 +44,7 @@ impl Station {
             status: String::new(),
             last_heard: now,
             packet_count: 0,
-            last_port: 0,
+            last_port: String::new(),
             position_history: VecDeque::new(),
         }
     }
@@ -71,18 +71,18 @@ impl StationDb {
     /// When port is 0 (IS) and the station was previously heard on RF
     /// (last_port > 0), the RF port and timestamp are preserved so that
     /// gating decisions remain correct.
-    pub fn process_packet(&mut self, call: &str, payload: &Payload, port: u16, now: u64) {
+    pub fn process_packet(&mut self, call: &str, payload: &Payload, port: &str, now: u64) {
         let station =
             self.stations.entry(call.to_string()).or_insert_with(|| Station::new(call, now));
 
         // Don't overwrite RF heard data with IS data
-        if port == 0 && station.last_port > 0 {
+        if port.is_empty() && !station.last_port.is_empty() {
             station.packet_count += 1;
             // Still update payload data (position, etc.) but preserve port and timestamp
         } else {
             station.last_heard = now;
             station.packet_count += 1;
-            station.last_port = port;
+            station.last_port = port.to_owned();
         }
 
         // Helper to record position in history
@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn test_add_station() {
         let mut db = StationDb::new();
-        db.process_packet("W1AW", &pos_payload(41.71, -72.73), 1, 1000);
+        db.process_packet("W1AW", &pos_payload(41.71, -72.73), "vhf0", 1000);
         assert_eq!(db.count(), 1);
         let st = db.get("W1AW").unwrap();
         assert_eq!(st.packet_count, 1);
@@ -221,8 +221,8 @@ mod tests {
     #[test]
     fn test_update_station() {
         let mut db = StationDb::new();
-        db.process_packet("W1AW", &pos_payload(41.71, -72.73), 1, 1000);
-        db.process_packet("W1AW", &pos_payload(41.72, -72.74), 1, 2000);
+        db.process_packet("W1AW", &pos_payload(41.71, -72.73), "vhf0", 1000);
+        db.process_packet("W1AW", &pos_payload(41.72, -72.74), "vhf0", 2000);
         assert_eq!(db.count(), 1);
         let st = db.get("W1AW").unwrap();
         assert_eq!(st.packet_count, 2);
@@ -233,10 +233,10 @@ mod tests {
     #[test]
     fn test_eviction() {
         let mut db = StationDb::with_limits(3, STATION_AGE_SECS);
-        db.process_packet("A", &pos_payload(1.0, 1.0), 1, 100);
-        db.process_packet("B", &pos_payload(2.0, 2.0), 1, 200);
-        db.process_packet("C", &pos_payload(3.0, 3.0), 1, 300);
-        db.process_packet("D", &pos_payload(4.0, 4.0), 1, 400);
+        db.process_packet("A", &pos_payload(1.0, 1.0), "vhf0", 100);
+        db.process_packet("B", &pos_payload(2.0, 2.0), "vhf0", 200);
+        db.process_packet("C", &pos_payload(3.0, 3.0), "vhf0", 300);
+        db.process_packet("D", &pos_payload(4.0, 4.0), "vhf0", 400);
         // Over limit, oldest (A at t=100) should be evicted
         assert_eq!(db.count(), 3);
         assert!(db.get("A").is_none());
@@ -246,8 +246,8 @@ mod tests {
     #[test]
     fn test_aging() {
         let mut db = StationDb::with_limits(100, 60);
-        db.process_packet("OLD", &pos_payload(1.0, 1.0), 1, 100);
-        db.process_packet("NEW", &pos_payload(2.0, 2.0), 1, 200);
+        db.process_packet("OLD", &pos_payload(1.0, 1.0), "vhf0", 100);
+        db.process_packet("NEW", &pos_payload(2.0, 2.0), "vhf0", 200);
         db.age_stations(161); // OLD is 61s old (> 60s), NEW is not
         assert_eq!(db.count(), 1);
         assert!(db.get("OLD").is_none());
@@ -258,7 +258,7 @@ mod tests {
     fn test_status_update() {
         let mut db = StationDb::new();
         let status = Payload::Status { text: "Online".to_string() };
-        db.process_packet("W1AW", &status, 1, 1000);
+        db.process_packet("W1AW", &status, "vhf0", 1000);
         let st = db.get("W1AW").unwrap();
         assert_eq!(st.status, "Online");
     }
@@ -272,7 +272,7 @@ mod tests {
             course_speed: CourseSpeed { course: 180, speed: 45.0 },
             status: "En Route".to_string(),
         };
-        db.process_packet("W1AW", &mic_e, 1, 1000);
+        db.process_packet("W1AW", &mic_e, "vhf0", 1000);
         let st = db.get("W1AW").unwrap();
         assert!(st.course_speed.is_some());
         assert_eq!(st.status, "En Route");
@@ -281,8 +281,8 @@ mod tests {
     #[test]
     fn test_iter() {
         let mut db = StationDb::new();
-        db.process_packet("A", &pos_payload(1.0, 1.0), 1, 100);
-        db.process_packet("B", &pos_payload(2.0, 2.0), 1, 200);
+        db.process_packet("A", &pos_payload(1.0, 1.0), "vhf0", 100);
+        db.process_packet("B", &pos_payload(2.0, 2.0), "vhf0", 200);
         let calls: Vec<&str> = db.iter().map(|s| s.call.as_str()).collect();
         assert_eq!(calls.len(), 2);
     }
@@ -297,9 +297,9 @@ mod tests {
     #[test]
     fn test_position_history() {
         let mut db = StationDb::new();
-        db.process_packet("W1AW", &pos_payload(41.71, -72.73), 1, 1000);
-        db.process_packet("W1AW", &pos_payload(41.72, -72.74), 1, 2000);
-        db.process_packet("W1AW", &pos_payload(41.73, -72.75), 1, 3000);
+        db.process_packet("W1AW", &pos_payload(41.71, -72.73), "vhf0", 1000);
+        db.process_packet("W1AW", &pos_payload(41.72, -72.74), "vhf0", 2000);
+        db.process_packet("W1AW", &pos_payload(41.73, -72.75), "vhf0", 3000);
         let st = db.get("W1AW").unwrap();
         assert_eq!(st.position_history.len(), 3);
         // Oldest first
@@ -311,7 +311,12 @@ mod tests {
     fn test_position_history_max() {
         let mut db = StationDb::with_limits(100, STATION_AGE_SECS);
         for i in 0..60 {
-            db.process_packet("W1AW", &pos_payload(41.0 + i as f64 * 0.01, -72.0), 1, 1000 + i);
+            db.process_packet(
+                "W1AW",
+                &pos_payload(41.0 + i as f64 * 0.01, -72.0),
+                "vhf0",
+                1000 + i,
+            );
         }
         let st = db.get("W1AW").unwrap();
         assert_eq!(st.position_history.len(), MAX_POSITION_HISTORY);
@@ -322,9 +327,9 @@ mod tests {
     #[test]
     fn test_all_stations_sorted() {
         let mut db = StationDb::new();
-        db.process_packet("OLD", &pos_payload(1.0, 1.0), 1, 100);
-        db.process_packet("MID", &pos_payload(2.0, 2.0), 1, 200);
-        db.process_packet("NEW", &pos_payload(3.0, 3.0), 1, 300);
+        db.process_packet("OLD", &pos_payload(1.0, 1.0), "vhf0", 100);
+        db.process_packet("MID", &pos_payload(2.0, 2.0), "vhf0", 200);
+        db.process_packet("NEW", &pos_payload(3.0, 3.0), "vhf0", 300);
         let all = db.all_stations();
         assert_eq!(all.len(), 3);
         assert_eq!(all[0].call, "NEW");

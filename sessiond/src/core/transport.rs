@@ -78,8 +78,8 @@ pub enum Endpoint {
     /// digipeated.  `src` is the address the frames name as their
     /// source — the node's callsign, or a service's own.
     Ax25 {
-        /// The engine channel to transmit on.
-        port: port::Num,
+        /// The engine channel to transmit on, by name.
+        port: String,
         /// The station being called.
         dst: station::Id,
         /// Digipeaters to route through, in order.
@@ -119,7 +119,7 @@ impl std::fmt::Display for CircuitId {
 pub struct Established {
     pub circuit: CircuitId,
     pub protocol: Protocol,
-    pub port: Option<port::Num>,
+    pub port: Option<String>,
     pub adapter: Arc<dyn Adapter>,
 }
 
@@ -128,7 +128,7 @@ pub const DATAGRAM_BROADCAST_CAPACITY: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Datagram {
     Ui {
-        port: port::Num,
+        port: String,
         src: station::Id,
         dst: station::Id,
         via: Vec<station::Id>,
@@ -137,7 +137,7 @@ pub enum Datagram {
         at: jiff::Timestamp,
     },
     Arngll {
-        port: port::Num,
+        port: String,
         src: arngll::Address,
         dst: arngll::Address,
         relay: Option<(arngll::Address, arngll::Direction)>,
@@ -212,7 +212,7 @@ impl std::fmt::Display for Address {
 pub struct ListenerStatus {
     pub protocol: Protocol,
     pub address: Option<Address>,
-    pub ports: Vec<port::Num>,
+    pub ports: Vec<String>,
     pub backlog: u32,
     pub pending: u32,
 }
@@ -224,7 +224,7 @@ pub struct CircuitStatus {
     pub remote: Address,
     pub local: Address,
     pub user: Option<station::Id>,
-    pub port: Option<port::Num>,
+    pub port: Option<String>,
     pub opened: jiff::Timestamp,
     pub inbound: bool,
 }
@@ -267,7 +267,7 @@ pub trait Connector: Send + Sync {
     /// broadcasts like NODES originate inside the engine.
     async fn send_ui(
         &self,
-        port: port::Num,
+        port: &str,
         src: station::Id,
         dst: station::Id,
         path: &[station::Id],
@@ -276,7 +276,7 @@ pub trait Connector: Send + Sync {
 
     async fn send_arngll(
         &self,
-        port: port::Num,
+        port: &str,
         src: arngll::Address,
         dst: arngll::Address,
         relay: Option<arngll::Address>,
@@ -300,26 +300,24 @@ pub trait Connector: Send + Sync {
     fn listen(&self, router: Arc<dyn session::Router>);
 }
 
-/// A port the engine offers: its number, the operator's name for it,
-/// the callsign it answers on, and the modem and channel it is on.
+/// A port the engine offers: the operator's name for it, the number
+/// usrv gave it, the callsign it answers on, and the modem and
+/// channel it is on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Port {
-    pub num: port::Num,
     pub name: String,
+    pub num: port::Num,
     pub station: Option<station::Id>,
     pub modem: String,
     pub channel: String,
 }
 
-pub fn named_port(ports: &BTreeMap<port::Num, Port>, name: &str, what: &str) -> Option<port::Num> {
-    match ports.values().find(|port| port.name == name) {
-        Some(port) => Some(port.num),
-        None => {
-            let names: Vec<&str> = ports.values().map(|port| port.name.as_str()).collect();
-            log::warn!("{what}: no port named {name:?}; the ports are {}", names.join(", "));
-            None
-        }
-    }
+pub fn numbered(ports: &BTreeMap<port::Num, Port>, name: &str) -> Option<port::Num> {
+    ports.values().find(|port| port.name == name).map(|port| port.num)
+}
+
+pub fn named(ports: &BTreeMap<port::Num, Port>, num: port::Num) -> Option<&str> {
+    ports.get(&num).map(|port| port.name.as_str())
 }
 
 /// The null backend: no engine attached.
@@ -339,7 +337,7 @@ impl Connector for Unattached {
 
     async fn send_ui(
         &self,
-        _port: port::Num,
+        _port: &str,
         _src: station::Id,
         dst: station::Id,
         _path: &[station::Id],
@@ -351,7 +349,7 @@ impl Connector for Unattached {
 
     async fn send_arngll(
         &self,
-        _port: port::Num,
+        _port: &str,
         _src: arngll::Address,
         dst: arngll::Address,
         _relay: Option<arngll::Address>,
@@ -436,10 +434,7 @@ mod tests {
         let c = Unattached;
         let dst = station::Id::parse("BEACON").unwrap();
         let src = station::Id::parse("N0CALL").unwrap();
-        let err = c
-            .send_ui(port::Num::new(1).unwrap(), src, dst, &[], Bytes::from_static(b"hi"))
-            .await
-            .unwrap_err();
+        let err = c.send_ui("vhf0", src, dst, &[], Bytes::from_static(b"hi")).await.unwrap_err();
         assert_eq!(err, ConnectError::NoBackend);
     }
 
@@ -448,14 +443,7 @@ mod tests {
         let src = arngll::Address::parse("N0CALL").unwrap();
         let dst = arngll::Address::parse("VK2DOT").unwrap();
         let err = Unattached
-            .send_arngll(
-                port::Num::new(1).unwrap(),
-                src,
-                dst,
-                None,
-                None,
-                Bytes::from_static(b"hi"),
-            )
+            .send_arngll("vhf0", src, dst, None, None, Bytes::from_static(b"hi"))
             .await
             .unwrap_err();
         assert_eq!(err, ConnectError::NoBackend);
@@ -470,26 +458,27 @@ mod tests {
         station::Id::parse(s).unwrap()
     }
 
-    fn port(n: u32) -> port::Num {
-        port::Num::try_from(n).unwrap()
-    }
-
     #[test]
     fn a_call_reads_back_as_the_operator_dialled_it() {
         assert_eq!(
-            Endpoint::Ax25 { port: port(3), dst: id("VK2DOT"), via: Vec::new(), src: id("N7LEM") }
-                .to_string(),
-            "VK2DOT on port 3"
+            Endpoint::Ax25 {
+                port: "udp0".to_owned(),
+                dst: id("VK2DOT"),
+                via: Vec::new(),
+                src: id("N7LEM")
+            }
+            .to_string(),
+            "VK2DOT on port udp0"
         );
         assert_eq!(
             Endpoint::Ax25 {
-                port: port(3),
+                port: "udp0".to_owned(),
                 dst: id("VK2DOT"),
                 via: vec![id("N1CALL"), id("N2CALL")],
                 src: id("N7LEM"),
             }
             .to_string(),
-            "VK2DOT on port 3 via N1CALL, N2CALL"
+            "VK2DOT on port udp0 via N1CALL, N2CALL"
         );
         assert_eq!(Endpoint::Netrom { dst: id("VK2DOT"), user: id("N7LEM") }.to_string(), "VK2DOT");
         assert_eq!(

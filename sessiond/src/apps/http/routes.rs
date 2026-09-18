@@ -210,7 +210,7 @@ async fn handle_monitor(State(state): State<HttpState>) -> Result<impl IntoRespo
         .rev()
         .take(100)
         .map(|frame| pages::MonitorEntry {
-            port: frame.port,
+            port: frame.port.clone(),
             direction: if frame.direction == crate::core::events::Direction::Tx {
                 "TX"
             } else {
@@ -423,7 +423,7 @@ async fn handle_aprs_station(
                 lon: st.lon,
                 comment: st.comment,
                 packet_count: st.packet_count,
-                last_port: st.last_port,
+                last_port: st.last_port.clone(),
                 last_heard: st.last_heard,
                 weather: st.weather,
                 path: st.path,

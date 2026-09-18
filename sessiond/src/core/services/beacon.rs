@@ -21,14 +21,23 @@ pub fn spawn(
 ) -> usize {
     let mut running = 0;
     for beacon in beacons {
-        let on: Vec<port::Num> = if beacon.ports.is_empty() {
-            offered.keys().copied().collect()
+        let on: Vec<String> = if beacon.ports.is_empty() {
+            offered.values().map(|port| port.name.clone()).collect()
         } else {
-            let what = format!("beacon {}", beacon.name);
             beacon
                 .ports
                 .iter()
-                .filter_map(|name| crate::core::transport::named_port(offered, name, &what))
+                .filter(|name| match crate::core::transport::numbered(offered, name) {
+                    Some(_) => true,
+                    None => {
+                        log::warn!(
+                            "beacon {}: this engine offers no port named {name:?}",
+                            beacon.name
+                        );
+                        false
+                    }
+                })
+                .cloned()
                 .collect()
         };
         if on.is_empty() {
@@ -45,7 +54,7 @@ pub fn spawn(
 async fn run(
     beacon: BeaconConfig,
     src: station::Id,
-    ports: Vec<port::Num>,
+    ports: Vec<String>,
     connector: Arc<dyn Connector>,
     cancel: CancellationToken,
 ) {
@@ -59,7 +68,7 @@ async fn run(
         for port in &ports {
             let sent = connector
                 .send_ui(
-                    *port,
+                    port,
                     src.clone(),
                     beacon.to.clone(),
                     &beacon.via,

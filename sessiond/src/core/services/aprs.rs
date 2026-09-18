@@ -15,7 +15,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::aprs::engine::{Action, Engine};
-use crate::types::{port, station};
+use crate::types::station;
 
 use crate::core::transport::{Connector, Datagram};
 
@@ -32,7 +32,7 @@ pub struct OverviewEntry {
     /// Number of packets received.
     pub packet_count: u32,
     /// Port the station was last heard on.
-    pub last_port: u16,
+    pub last_port: String,
     /// Last comment text.
     pub comment: String,
 }
@@ -74,7 +74,7 @@ pub struct StationDetail {
     /// Number of packets received.
     pub packet_count: u32,
     /// Port the station was last heard on.
-    pub last_port: u16,
+    pub last_port: String,
     /// Formatted "last heard" string (e.g., "5m ago").
     pub last_heard: String,
     /// Weather summary, if available.
@@ -128,7 +128,7 @@ pub struct AprsCommandStation {
     /// Packet count.
     pub packet_count: u32,
     /// Last port heard on.
-    pub last_port: u16,
+    pub last_port: String,
 }
 
 /// Commands sent to the APRS task via [`AprsHandle`].
@@ -266,7 +266,7 @@ fn build_overview(engine: &Engine) -> Vec<OverviewEntry> {
                 call: st.call.clone(),
                 position,
                 packet_count: st.packet_count,
-                last_port: st.last_port,
+                last_port: st.last_port.clone(),
                 comment: st.last_comment.clone(),
             }
         })
@@ -324,7 +324,7 @@ fn build_station_detail(engine: &Engine, call: &str) -> Option<StationDetail> {
         lon: st.pos.as_ref().map(|p| p.lon),
         comment: st.last_comment.clone(),
         packet_count: st.packet_count,
-        last_port: st.last_port,
+        last_port: st.last_port.clone(),
         last_heard: format_elapsed(now, st.last_heard),
         weather: None,
         path: Vec::new(),
@@ -376,7 +376,7 @@ fn build_command_data(engine: &Engine) -> AprsCommandData {
             call: st.call.clone(),
             pos: st.pos.as_ref().map(|p| (p.lat, p.lon)),
             packet_count: st.packet_count,
-            last_port: st.last_port,
+            last_port: st.last_port.clone(),
         })
         .collect();
     AprsCommandData {
@@ -404,11 +404,10 @@ async fn dispatch_actions(
                 }
             }
             Action::TransmitRf { port, info } => {
-                let ports = connector.ports();
-                let Some(port_num) = port::Num::new(port).filter(|p| ports.contains_key(p)) else {
-                    log::debug!("APRS RF: port {port} not offered by the engine");
+                if crate::core::transport::numbered(&connector.ports(), &port).is_none() {
+                    log::debug!("APRS RF: this engine offers no port named {port:?}");
                     continue;
-                };
+                }
                 let Ok(src_id) = station::Id::parse(src) else {
                     log::warn!("APRS RF: invalid source callsign {src:?}");
                     continue;
@@ -418,7 +417,7 @@ async fn dispatch_actions(
                     continue;
                 };
                 if let Err(e) =
-                    connector.send_ui(port_num, src_id, dst_id, &[], Bytes::from(info)).await
+                    connector.send_ui(&port, src_id, dst_id, &[], Bytes::from(info)).await
                 {
                     log::debug!("APRS RF transmit failed: {e}");
                 }
@@ -494,7 +493,7 @@ async fn run_aprs_task(
                     let path: Vec<String> = via.iter().map(ToString::to_string).collect();
                     let when = u64::try_from(at.as_second()).unwrap_or_default();
                     let actions = engine.process_rf_frame(
-                        &src.to_string(), &dst.to_string(), &path, &payload, port.get(), when,
+                        &src.to_string(), &dst.to_string(), &path, &payload, &port, when,
                     );
                     let cfg = engine.config();
                     let (own, to) = (cfg.call.clone(), cfg.dst.clone());
@@ -559,7 +558,7 @@ mod tests {
 
         datagrams
             .send(Datagram::Ui {
-                port: port::Num::new(1).unwrap(),
+                port: "vhf0".to_owned(),
                 src: station::Id::parse("W1AW").unwrap(),
                 dst: station::Id::parse("APRS").unwrap(),
                 via: Vec::new(),
@@ -579,7 +578,7 @@ mod tests {
         };
         assert_eq!(overview.len(), 1);
         assert_eq!(overview[0].call, "W1AW");
-        assert_eq!(overview[0].last_port, 1);
+        assert_eq!(overview[0].last_port, "vhf0");
         assert_eq!(overview[0].packet_count, 1);
         assert_eq!(overview[0].position, "42.0000, -72.0000");
 

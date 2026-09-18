@@ -32,7 +32,7 @@ struct TracePayload {
     digis: Vec<String>,
     frame_type: String,
     body: String,
-    port: u16,
+    port: String,
     direction: String,
     timestamp: i64,
 }
@@ -50,7 +50,7 @@ struct StatusPayload {
 pub struct SessionPayload {
     pub call: String,
     pub event: String,
-    pub port: u16,
+    pub port: String,
 }
 
 /// JSON payload for mail/BBS message events.
@@ -174,7 +174,7 @@ async fn publish_frame(
 
     // Publish decoded (bpqformat) trace
     let decoded =
-        match monitor::decode_frame(&frame.raw, frame.port, frame.direction, frame.timestamp) {
+        match monitor::decode_frame(&frame.raw, &frame.port, frame.direction, frame.timestamp) {
             Some(d) => d,
             None => return Ok(()), // Undecodable frame, skip
         };
@@ -185,7 +185,7 @@ async fn publish_frame(
         digis: decoded.digis,
         frame_type: decoded.frame_type,
         body: decoded.body,
-        port: frame.port,
+        port: frame.port.clone(),
         direction: dir.to_string(),
         timestamp: frame.timestamp.as_second(),
     };
@@ -240,13 +240,13 @@ mod tests {
             digis: vec!["RELAY*".to_string()],
             frame_type: "<I C S0 R0>".to_string(),
             body: "Hello".to_string(),
-            port: 1,
+            port: "vhf0".to_owned(),
             direction: "rcvd".to_string(),
             timestamp: 12345,
         };
         let json = serde_json::to_string(&payload).unwrap();
         assert!(json.contains("\"from\":\"N7LEM\""));
-        assert!(json.contains("\"port\":1"));
+        assert!(json.contains("\"port\":\"vhf0\""));
         assert!(json.contains("\"direction\":\"rcvd\""));
     }
 
@@ -265,8 +265,11 @@ mod tests {
 
     #[test]
     fn session_payload_serializes() {
-        let payload =
-            SessionPayload { call: "N7LEM".to_string(), event: "connect".to_string(), port: 1 };
+        let payload = SessionPayload {
+            call: "N7LEM".to_string(),
+            event: "connect".to_string(),
+            port: "vhf0".to_owned(),
+        };
         let json = serde_json::to_string(&payload).unwrap();
         assert!(json.contains("\"call\":\"N7LEM\""));
         assert!(json.contains("\"event\":\"connect\""));

@@ -50,9 +50,6 @@ pub enum Error {
     /// An SSID outside the four bits AX.25 gives it.
     #[error("SSID {0} is out of range (0-15)")]
     Ssid(u32),
-    /// A port outside the range usrv numbers ports in.
-    #[error("the engine named port {0}, which usrv cannot name")]
-    Port(u32),
     /// A PID that is not a byte.
     #[error("PID {0} is not a byte")]
     Pid(u32),
@@ -130,7 +127,7 @@ impl TryFrom<&ListenerStatus> for transport::ListenerStatus {
         Ok(Self {
             protocol: protocol(listener.protocol)?,
             address: listener.address.as_ref().map(TryInto::try_into).transpose()?,
-            ports: listener.ports.iter().map(|p| port_named(*p)).collect::<Result<_, _>>()?,
+            ports: listener.ports.clone(),
             backlog: listener.backlog,
             pending: listener.pending,
         })
@@ -147,7 +144,7 @@ impl TryFrom<&CircuitStatus> for transport::CircuitStatus {
             remote: circuit.remote.as_ref().ok_or(Error::Absent("remote"))?.try_into()?,
             local: circuit.local.as_ref().ok_or(Error::Absent("local"))?.try_into()?,
             user: circuit.user.as_ref().map(station::Id::try_from).transpose()?,
-            port: circuit.port.map(port_named).transpose()?,
+            port: circuit.port.clone(),
             opened: at_unix_ms(circuit.opened_unix_ms)?,
             inbound: circuit.inbound,
         })
@@ -168,7 +165,7 @@ impl TryFrom<&usession::Message> for Datagram {
     type Error = Error;
 
     fn try_from(received: &usession::Message) -> Result<Self, Error> {
-        let port = port_named(received.port)?;
+        let port = received.port.clone();
         let at = at_unix_ms(received.at_unix_ms)?;
         let payload = bytes::Bytes::from(received.payload.clone());
         match received.addressing.as_ref() {
@@ -239,7 +236,7 @@ impl TryFrom<&MonitoredFrame> for MonitorFrame {
 
     fn try_from(frame: &MonitoredFrame) -> Result<Self, Error> {
         Ok(Self {
-            port: port_named(frame.port)?.get(),
+            port: frame.port.clone(),
             direction: if frame.transmitted { Direction::Tx } else { Direction::Rx },
             raw: bytes::Bytes::from(frame.frame.clone()),
             timestamp: at_unix_ms(frame.at_unix_ms)?,
@@ -271,10 +268,6 @@ fn quality(q: u32) -> Result<routing::Quality, Error> {
     u8::try_from(q).ok().and_then(routing::Quality::new).ok_or(Error::Quality(q))
 }
 
-fn port_named(p: u32) -> Result<port::Num, Error> {
-    port::Num::try_from(p).map_err(|_| Error::Port(p))
-}
-
 impl TryFrom<&Destination> for routing::Destination {
     type Error = Error;
 
@@ -304,7 +297,7 @@ impl TryFrom<&Destination> for routing::Destination {
             neighbour: dest.neighbour.as_ref().ok_or(Error::Absent("neighbour"))?.try_into()?,
             quality: quality(dest.quality)?,
             word,
-            port: port_named(dest.port)?,
+            port: dest.port.clone(),
         })
     }
 }
@@ -315,7 +308,7 @@ impl TryFrom<&Neighbour> for routing::Neighbour {
     fn try_from(neighbour: &Neighbour) -> Result<Self, Error> {
         Ok(Self {
             station: neighbour.station.as_ref().ok_or(Error::Absent("neighbour"))?.try_into()?,
-            port: port_named(neighbour.port)?,
+            port: neighbour.port.clone(),
             quality: quality(neighbour.quality)?,
             locked: neighbour.locked,
         })
@@ -357,7 +350,7 @@ impl From<&transport::Endpoint> for Endpoint {
                     dst: Some(dst.into()),
                     src: Some(src.into()),
                     via: via.iter().map(Station::from).collect(),
-                    port: Some(u32::from(port.get())),
+                    port: Some(port.clone()),
                 })
             }
             transport::Endpoint::Netrom { dst, user } => {
@@ -407,8 +400,8 @@ pub(super) fn spoken(established: &Established) -> Result<transport::Protocol, E
     transport::Protocol::try_from(protocol)
 }
 
-pub(super) fn settled_on(established: &Established) -> Result<Option<port::Num>, Error> {
-    established.port.map(|p| port::Num::try_from(p).map_err(|_| Error::Port(p))).transpose()
+pub(super) fn settled_on(established: &Established) -> Option<String> {
+    established.port.clone()
 }
 
 impl TryFrom<&Established> for Info {
@@ -426,7 +419,7 @@ impl TryFrom<&Established> for Info {
             user: established.user.as_ref().map(station::Id::try_from).transpose()?,
             authenticated: established.authenticated,
             protocol,
-            port: settled_on(established)?,
+            port: settled_on(established),
             circuit: CircuitId(established.circuit_id),
             service: None,
         })
@@ -435,25 +428,26 @@ impl TryFrom<&Established> for Info {
 
 /// The ports the engine offers, as usrv numbers them.
 ///
-/// A port the engine numbers outside usrv's range is dropped with a
-/// warning rather than failing the whole reply: the operator can
-/// still use the ports usrv can name.
+/// A port past the last usrv can number is dropped with a warning
+/// rather than failing the whole reply: the operator can still use
+/// the ports usrv can name.
 pub fn offered(reply: &PortsReply) -> BTreeMap<port::Num, transport::Port> {
     reply
         .ports
         .iter()
-        .filter_map(|p| {
-            let num = match port::Num::try_from(p.port) {
-                Ok(num) => num,
-                Err(_) => {
-                    log::warn!("{}", Error::Port(p.port));
+        .enumerate()
+        .filter_map(|(at, p)| {
+            let num = match u16::try_from(at + 1).ok().and_then(port::Num::new) {
+                Some(num) => num,
+                None => {
+                    log::warn!("{:?} is past the last port usrv can number", p.name);
                     return None;
                 }
             };
             let station = match p.station.as_ref().map(station::Id::try_from) {
                 Some(Ok(id)) => Some(id),
                 Some(Err(e)) => {
-                    log::warn!("port {num}: {e}");
+                    log::warn!("port {:?}: {e}", p.name);
                     None
                 }
                 None => None,
@@ -461,8 +455,8 @@ pub fn offered(reply: &PortsReply) -> BTreeMap<port::Num, transport::Port> {
             Some((
                 num,
                 transport::Port {
-                    num,
                     name: p.name.clone(),
+                    num,
                     station,
                     modem: p.modem.clone(),
                     channel: p.channel.clone(),
@@ -537,7 +531,7 @@ mod tests {
     #[test]
     fn an_ax25_call_names_its_port_its_digipeaters_and_where_it_is_placed_from() {
         let endpoint = transport::Endpoint::Ax25 {
-            port: port(3),
+            port: "udp0".to_owned(),
             dst: id("VK2DOT"),
             via: vec![id("N1CALL"), id("N2CALL-2")],
             src: id("N7LEM-1"),
@@ -549,7 +543,7 @@ mod tests {
                     dst: Some(station("VK2DOT", 0)),
                     src: Some(station("N7LEM", 1)),
                     via: vec![station("N1CALL", 0), station("N2CALL", 2)],
-                    port: Some(3),
+                    port: Some("udp0".to_owned()),
                 })),
             }
         );
@@ -653,7 +647,7 @@ mod tests {
         let established = Established {
             circuit_id: 7,
             protocol: Protocol::Ax25 as i32,
-            port: Some(2),
+            port: Some("vhf1".to_owned()),
             remote: Some(at("VK2DOT", 0)),
             local: Some(at("LEMBBS", 0)),
             user: None,
@@ -664,7 +658,7 @@ mod tests {
         assert_eq!(info.remote, transport::Address::Station(id("VK2DOT")));
         assert_eq!(info.local, transport::Address::Station(id("LEMBBS")));
         assert_eq!(info.protocol, transport::Protocol::Ax25);
-        assert_eq!(info.port, Some(port(2)));
+        assert_eq!(info.port.as_deref(), Some("vhf1"));
         assert_eq!(info.circuit, CircuitId(7));
     }
 
@@ -776,7 +770,7 @@ mod tests {
                     neighbour: Some(station("VK2DOT", 2)),
                     quality: 192,
                     obsolescence: 6,
-                    port: 1,
+                    port: "vhf0".to_owned(),
                     hops: None,
                     rtt_ms: None,
                 },
@@ -786,7 +780,7 @@ mod tests {
                     neighbour: Some(station("VK2DOT", 2)),
                     quality: 250,
                     obsolescence: 0,
-                    port: 1,
+                    port: "vhf0".to_owned(),
                     hops: Some(2),
                     rtt_ms: Some(1230),
                 },
@@ -796,7 +790,7 @@ mod tests {
                     neighbour: Some(station("VK2DOT", 2)),
                     quality: 0,
                     obsolescence: 6,
-                    port: 1,
+                    port: "vhf0".to_owned(),
                     hops: None,
                     rtt_ms: None,
                 },
@@ -804,11 +798,16 @@ mod tests {
             neighbours: vec![
                 usession::Neighbour {
                     station: Some(station("VK2DOT", 2)),
-                    port: 1,
+                    port: "vhf0".to_owned(),
                     quality: 192,
                     locked: true,
                 },
-                usession::Neighbour { station: None, port: 1, quality: 192, locked: false },
+                usession::Neighbour {
+                    station: None,
+                    port: "vhf0".to_owned(),
+                    quality: 192,
+                    locked: false,
+                },
             ],
         };
         assert_eq!(
@@ -821,7 +820,7 @@ mod tests {
                         neighbour: id("VK2DOT-2"),
                         quality: routing::Quality::new(192).unwrap(),
                         word: routing::Word::Netrom { obsolescence: 6 },
-                        port: port(1),
+                        port: "vhf0".to_owned(),
                     },
                     routing::Destination {
                         station: id("VK4QQQ"),
@@ -832,12 +831,12 @@ mod tests {
                             hops: 2,
                             rtt: std::time::Duration::from_millis(1230),
                         },
-                        port: port(1),
+                        port: "vhf0".to_owned(),
                     },
                 ],
                 neighbours: vec![routing::Neighbour {
                     station: id("VK2DOT-2"),
-                    port: port(1),
+                    port: "vhf0".to_owned(),
                     quality: routing::Quality::new(192).unwrap(),
                     locked: true,
                 }],
@@ -853,7 +852,7 @@ mod tests {
             neighbour: Some(station("VK2DOT", 2)),
             quality: 250,
             obsolescence: 0,
-            port: 1,
+            port: "vhf0".to_owned(),
             hops,
             rtt_ms,
         };
@@ -899,7 +898,7 @@ mod tests {
                     listener: 1,
                     protocol: Protocol::Ax25 as i32,
                     address: Some(at("N7LEM", 0)),
-                    ports: vec![1, 2],
+                    ports: vec!["vhf0".to_owned(), "vhf1".to_owned()],
                     backlog: 4,
                     pending: 1,
                 },
@@ -926,7 +925,7 @@ mod tests {
                     protocol: Protocol::Ax25 as i32,
                     remote: Some(at("VK2DOT", 2)),
                     local: Some(at("N7LEM", 0)),
-                    port: Some(1),
+                    port: Some("vhf0".to_owned()),
                     opened_unix_ms: 1_800_000_000_000,
                     inbound: true,
                     user: None,
@@ -950,7 +949,7 @@ mod tests {
                     transport::ListenerStatus {
                         protocol: transport::Protocol::Ax25,
                         address: Some(transport::Address::Station(id("N7LEM"))),
-                        ports: vec![port(1), port(2)],
+                        ports: vec!["vhf0".to_owned(), "vhf1".to_owned()],
                         backlog: 4,
                         pending: 1,
                     },
@@ -968,7 +967,7 @@ mod tests {
                     remote: transport::Address::Station(id("VK2DOT-2")),
                     local: transport::Address::Station(id("N7LEM")),
                     user: None,
-                    port: Some(port(1)),
+                    port: Some("vhf0".to_owned()),
                     opened: jiff::Timestamp::from_millisecond(1_800_000_000_000).unwrap(),
                     inbound: true,
                 }],
@@ -979,7 +978,7 @@ mod tests {
     #[test]
     fn a_received_datagram_has_its_addressing_port_payload_and_time() {
         let ui = usession::Message {
-            port: 1,
+            port: "vhf0".to_owned(),
             addressing: Some(message::Addressing::Ax25(usession::Ax25Datagram {
                 src: Some(station("W1AW", 0)),
                 dst: Some(station("APRS", 0)),
@@ -992,7 +991,7 @@ mod tests {
         assert_eq!(
             Datagram::try_from(&ui).unwrap(),
             Datagram::Ui {
-                port: port(1),
+                port: "vhf0".to_owned(),
                 src: id("W1AW"),
                 dst: id("APRS"),
                 via: vec![id("WIDE1-1")],
@@ -1022,7 +1021,7 @@ mod tests {
         };
         assert_eq!(Datagram::try_from(&not_a_byte).unwrap_err(), Error::Pid(0x100));
         let arngll = usession::Message {
-            port: 2,
+            port: "vhf1".to_owned(),
             addressing: Some(message::Addressing::Arngll(usession::ArngllDatagram {
                 src: Some(HamAddress { address: "N7LEM/1".into() }),
                 dst: Some(HamAddress { address: "VK2DOT".into() }),
@@ -1035,7 +1034,7 @@ mod tests {
         assert_eq!(
             Datagram::try_from(&arngll).unwrap(),
             Datagram::Arngll {
-                port: port(2),
+                port: "vhf1".to_owned(),
                 src: arngll::Address::parse("N7LEM/1").unwrap(),
                 dst: arngll::Address::parse("VK2DOT").unwrap(),
                 relay: None,
@@ -1050,7 +1049,7 @@ mod tests {
     #[test]
     fn an_arngll_message_names_its_relay_and_which_way_it_was_going() {
         let through = |direction: i32| usession::Message {
-            port: 2,
+            port: "vhf1".to_owned(),
             addressing: Some(message::Addressing::Arngll(usession::ArngllDatagram {
                 src: Some(HamAddress { address: "N7LEM".into() }),
                 dst: Some(HamAddress { address: "VK2DOT".into() }),
@@ -1064,7 +1063,7 @@ mod tests {
         assert_eq!(
             sent_on,
             Datagram::Arngll {
-                port: port(2),
+                port: "vhf1".to_owned(),
                 src: arngll::Address::parse("N7LEM").unwrap(),
                 dst: arngll::Address::parse("VK2DOT").unwrap(),
                 relay: Some((
@@ -1103,7 +1102,7 @@ mod tests {
     #[test]
     fn a_monitored_frame_is_the_bytes_the_port_the_direction_and_the_time() {
         let heard = MonitoredFrame {
-            port: 2,
+            port: "vhf1".to_owned(),
             src: Some(station("VK2DOT", 0)),
             dst: Some(station("N7LEM", 0)),
             via: Vec::new(),
@@ -1115,20 +1114,17 @@ mod tests {
         assert_eq!(
             MonitorFrame::try_from(&heard).unwrap(),
             MonitorFrame {
-                port: 2,
+                port: "vhf1".to_owned(),
                 direction: Direction::Rx,
                 raw: bytes::Bytes::from_static(&[0x9c, 0x6e, 0x98, 0x8a, 0x9a, 0x40, 0x60]),
                 timestamp: jiff::Timestamp::from_millisecond(1_800_000_000_500).unwrap(),
             }
         );
-        let sent = MonitoredFrame { transmitted: true, port: 70000, ..heard };
-        assert_eq!(MonitorFrame::try_from(&sent).unwrap_err(), Error::Port(70000));
     }
 
     #[test]
-    fn the_ports_the_engine_offers_are_the_ports_usrv_reports() {
-        let wire = |port, name: &str, station| usession::Port {
-            port,
+    fn usrv_numbers_the_ports_by_the_order_the_engine_reports_them() {
+        let wire = |name: &str, station| usession::Port {
             name: name.into(),
             station,
             modem: "tw".into(),
@@ -1136,15 +1132,14 @@ mod tests {
         };
         let reply = PortsReply {
             ports: vec![
-                wire(2, "70cm", Some(usession::Station { callsign: "N7LEM".into(), ssid: 2 })),
-                wire(1, "2m", None),
-                wire(70000, "unnameable", None),
-                wire(3, "bad", Some(usession::Station { callsign: "not a call".into(), ssid: 0 })),
+                wire("70cm", Some(usession::Station { callsign: "N7LEM".into(), ssid: 2 })),
+                wire("2m", None),
+                wire("bad", Some(usession::Station { callsign: "not a call".into(), ssid: 0 })),
             ],
         };
         let described = |num: u16, name: &str, station: Option<&str>| transport::Port {
-            num: port(num),
             name: name.into(),
+            num: port(num),
             station: station.map(|s| station::Id::parse(s).unwrap()),
             modem: "tw".into(),
             channel: name.into(),
@@ -1152,10 +1147,11 @@ mod tests {
         assert_eq!(
             offered(&reply),
             BTreeMap::from([
-                (port(1), described(1, "2m", None)),
-                (port(2), described(2, "70cm", Some("N7LEM-2"))),
+                (port(1), described(1, "70cm", Some("N7LEM-2"))),
+                (port(2), described(2, "2m", None)),
                 (port(3), described(3, "bad", None)),
-            ])
+            ]),
+            "the first port the engine reports is port 1, whatever it is called"
         );
         assert_eq!(offered(&PortsReply { ports: Vec::new() }), BTreeMap::new());
     }

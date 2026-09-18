@@ -351,7 +351,7 @@ impl ResponseFormat for command::LinksData {
         }
         for c in &self.circuits {
             let user = c.user.as_ref().map(|u| format!(" U={u}")).unwrap_or_default();
-            let port = c.port.map(|p| format!(" P={p}")).unwrap_or_default();
+            let port = c.port.as_ref().map(|p| format!(" P={p}")).unwrap_or_default();
             let way = if c.inbound { "Uplink" } else { "Downlink" };
             let age = format_elapsed(self.now.duration_since(c.opened));
             out.push_str(&format!(
@@ -453,7 +453,7 @@ mod tests {
 
     use super::*;
     use crate::apps::command::UserEntry;
-    use crate::types::{port, station};
+    use crate::types::station;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -615,10 +615,10 @@ mod tests {
 
     // ── MheardExtDisplay ────────────────────────────────────────────
 
-    fn mheard_entry(call: &str, port: u16) -> command::MheardEntry {
+    fn mheard_entry(call: &str, port: &str) -> command::MheardEntry {
         command::MheardEntry {
             id: id(call),
-            port: port::Num::new(port).unwrap(),
+            port: port.to_owned(),
             last_heard: "2026-03-04T14:30:00Z".parse::<jiff::Timestamp>().unwrap(),
             count: 42,
             mode: crate::types::mheard::Mode::Packet,
@@ -641,16 +641,16 @@ mod tests {
     #[test]
     fn mheard_ext_utc_brief() {
         let data = command::MheardExtDisplay {
-            entries: vec![mheard_entry("N7LEM", 1)],
+            entries: vec![mheard_entry("N7LEM", "vhf0")],
             tz: jiff::tz::TimeZone::UTC,
             verbose: false,
         };
-        assert_eq!(data.format(), "MHeard (UTC):\n  N7LEM.      Port=1  2026-03-04 14:30:00\n");
+        assert_eq!(data.format(), "MHeard (UTC):\n  N7LEM.      Port=vhf0 2026-03-04 14:30:00\n");
     }
 
     #[test]
     fn mheard_ext_utc_verbose_with_digis() {
-        let mut entry = mheard_entry("N7LEM", 1);
+        let mut entry = mheard_entry("N7LEM", "vhf0");
         entry.digis = vec![id("W1AW"), id("K1ABC")];
         let data = command::MheardExtDisplay {
             entries: vec![entry],
@@ -659,21 +659,21 @@ mod tests {
         };
         assert_eq!(
             data.format(),
-            "MHeard (UTC verbose):\n  N7LEM.      Port=1  2026-03-04 14:30:00 Pkts=42 via W1AW,K1ABC\n",
+            "MHeard (UTC verbose):\n  N7LEM.      Port=vhf0 2026-03-04 14:30:00 Pkts=42 via W1AW,K1ABC\n",
         );
     }
 
     #[test]
     fn mheard_ext_named_tz() {
         let data = command::MheardExtDisplay {
-            entries: vec![mheard_entry("N7LEM", 1)],
+            entries: vec![mheard_entry("N7LEM", "vhf0")],
             tz: jiff::tz::TimeZone::get("US/Eastern").unwrap(),
             verbose: false,
         };
         // 2026-03-04 is before spring-forward (Mar 8), so EST = UTC-5.
         assert_eq!(
             data.format(),
-            "MHeard (US/Eastern):\n  N7LEM.      Port=1  2026-03-04 09:30:00\n",
+            "MHeard (US/Eastern):\n  N7LEM.      Port=vhf0 2026-03-04 09:30:00\n",
         );
     }
 }

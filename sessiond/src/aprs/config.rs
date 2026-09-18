@@ -11,7 +11,7 @@ pub struct Config {
     pub call: String,
     /// Destination address for our beacons (e.g., "APBPQx").
     pub dst: String,
-    pub ports: Vec<port::Num>,
+    pub ports: Vec<String>,
     /// Receive-only mode (no beacon/TX).
     pub rx_only: bool,
     pub beacon: Option<AprsBeacon>,
@@ -39,7 +39,6 @@ impl Default for Config {
 }
 
 pub use crate::types::config::{AprsBeacon, AprsSymbol, Position};
-use crate::types::port;
 
 pub use crate::types::config::Passcode;
 

@@ -53,14 +53,14 @@ pub struct AprsEntry {
     pub call: String,
     pub position: String,
     pub packet_count: u32,
-    pub last_port: u16,
+    pub last_port: String,
     pub comment: String,
 }
 
 /// Entry for the monitor page.
 #[derive(Debug, Clone)]
 pub struct MonitorEntry {
-    pub port: u16,
+    pub port: String,
     pub direction: &'static str,
     pub frame_type: String,
     pub detail: String,
@@ -144,7 +144,7 @@ fn engine_circuit(session: &SessionRecord) -> String {
 }
 
 fn engine_port(session: &SessionRecord) -> String {
-    session.port.map(|p| p.to_string()).unwrap_or_default()
+    session.port.clone().unwrap_or_default()
 }
 
 pub fn page_mheard(mheard: &crate::store::mheard::Handle, call: &str) -> Markup {
@@ -684,7 +684,7 @@ mod tests {
         let now = jiff::Timestamp::now();
         let h = crate::types::mheard::Heard {
             id: call.clone(),
-            port: 2,
+            port: "vhf1".to_owned(),
             mode: crate::types::mheard::Mode::Packet,
             timestamp: now,
             digis: vec![],
@@ -698,7 +698,7 @@ mod tests {
         let body = page_mheard(&mheard, "N7LEM").into_string();
         assert!(body.contains("MHeard (1)"), "entry count");
         assert!(body.contains("W1AW"), "callsign");
-        assert!(body.contains(">2<"), "port number");
+        assert!(body.contains(">vhf1<"), "the port by name");
         assert!(body.contains(">3<"), "packet count");
         assert!(body.contains("direct"), "direct (no digi)");
     }
@@ -711,7 +711,7 @@ mod tests {
         let now = jiff::Timestamp::now();
         let h = crate::types::mheard::Heard {
             id: call.clone(),
-            port: 1,
+            port: "vhf0".to_owned(),
             mode: crate::types::mheard::Mode::Packet,
             timestamp: now,
             digis: vec![digi],
@@ -769,7 +769,7 @@ mod tests {
             call: "W1AW-9".into(),
             position: "41.7148N 072.7274W".into(),
             packet_count: 15,
-            last_port: 3,
+            last_port: "udp0".to_owned(),
             comment: "Digipeater".into(),
         }];
         let body = page_aprs_overview("N7LEM", &entries).into_string();
@@ -777,21 +777,21 @@ mod tests {
         assert!(body.contains("W1AW-9"), "callsign");
         assert!(body.contains("41.7148N 072.7274W"), "position");
         assert!(body.contains(">15<"), "packet count");
-        assert!(body.contains(">3<"), "last port");
+        assert!(body.contains(">udp0<"), "last port");
         assert!(body.contains("Digipeater"), "comment");
     }
 
     #[test]
     fn monitor_page_with_entries() {
         let entries = vec![MonitorEntry {
-            port: 1,
+            port: "vhf0".to_owned(),
             direction: "RX",
             frame_type: "I".into(),
             detail: "W1AW>N7LEM [P/F]".into(),
         }];
         let body = page_monitor("N7LEM", &entries).into_string();
         assert!(body.contains("1 frames"), "frame count");
-        assert!(body.contains(">1<"), "port number");
+        assert!(body.contains(">vhf0<"), "the port by name");
         assert!(body.contains("RX"), "direction");
         assert!(body.contains(">I<"), "frame type");
         assert!(body.contains("W1AW&gt;N7LEM [P/F]"), "detail (escaped)");

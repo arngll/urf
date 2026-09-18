@@ -92,7 +92,7 @@ impl Router for ServiceRouter {
         if matches!(info.protocol, Protocol::Netrom | Protocol::Inp3 | Protocol::Rose) {
             let heard = crate::types::mheard::Heard {
                 id: user.clone(),
-                port: info.port.map_or(0, crate::types::port::Num::get),
+                port: info.port.clone().unwrap_or_default(),
                 mode: crate::types::mheard::Mode::Connected,
                 timestamp: jiff::Timestamp::now(),
                 digis: Vec::new(),
@@ -144,7 +144,7 @@ impl Router for ServiceRouter {
         let record = SessionRecord {
             remote: Some(info.remote.clone()),
             circuit: Some(info.circuit),
-            port: info.port,
+            port: info.port.clone(),
             ..SessionRecord::new(user.clone(), my_id, Origin::Engine(info.protocol))
         };
         let session_key = self.sessions.inner().write().unwrap().insert(record);
@@ -224,7 +224,7 @@ fn mode_for(
     user: &station::Id,
     protocol: Protocol,
     station: &crate::apps::session::mode::StationView,
-    connector: &dyn crate::core::transport::Connector,
+    _connector: &dyn crate::core::transport::Connector,
 ) -> Option<Next> {
     use crate::core::transport::Endpoint;
     use crate::types::config::services::GatewayCall;
@@ -240,11 +240,7 @@ fn mode_for(
         })),
         Service::Gateway(cfg) => Some(Next::Call(match cfg.call {
             GatewayCall::Ax25 { port, dst, via } => Endpoint::Ax25 {
-                port: crate::core::transport::named_port(
-                    &connector.ports(),
-                    &port,
-                    &format!("gateway {}", cfg.name),
-                )?,
+                port,
                 dst,
                 via,
                 src: crate::apps::session::calling_as(
@@ -502,7 +498,7 @@ mod tests {
         assert_eq!(
             endpoint,
             crate::core::transport::Endpoint::Ax25 {
-                port: crate::types::port::Num::new(7).unwrap(),
+                port: "hf0".to_owned(),
                 dst: id("GB7XYZ-10"),
                 via: vec![id("RELAY")],
                 src: id("VK2DOT-15"),

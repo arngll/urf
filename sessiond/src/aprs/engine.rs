@@ -30,7 +30,7 @@ const STATUS_BEACON_INTERVAL: u32 = 3600;
 #[derive(Debug)]
 pub enum Action {
     /// Send a frame on RF (specified port).
-    TransmitRf { port: u16, info: Vec<u8> },
+    TransmitRf { port: String, info: Vec<u8> },
     /// Send a line to APRS-IS.
     SendToIs { line: String },
     /// A message was delivered (ACK received).
@@ -101,15 +101,10 @@ impl Engine {
     ) -> Option<Self> {
         let a = config.aprs()?;
         let aprs_call = a.id.to_string();
-        let ports: Vec<crate::types::port::Num> = if a.ports.is_empty() {
-            offered.keys().copied().collect()
+        let ports: Vec<String> = if a.ports.is_empty() {
+            offered.values().map(|port| port.name.clone()).collect()
         } else {
-            a.ports
-                .iter()
-                .filter_map(|name| {
-                    crate::core::transport::named_port(offered, name, "services aprs ports")
-                })
-                .collect()
+            a.ports.clone()
         };
         let aprs_config = Config {
             call: aprs_call.clone(),
@@ -167,7 +162,7 @@ impl Engine {
         dst: &str,
         path: &[String],
         info: &[u8],
-        port: u16,
+        port: &str,
         now: u64,
     ) -> Vec<Action> {
         let mut actions = Vec::new();
@@ -206,7 +201,10 @@ impl Engine {
             for ma in msg_actions {
                 if let MessageAction::SendAck { addressee, msg_no } = ma {
                     let ack_info = format!(":{}:ack{}", pad_addressee(&addressee), msg_no);
-                    actions.push(Action::TransmitRf { port, info: ack_info.into_bytes() });
+                    actions.push(Action::TransmitRf {
+                        port: port.to_owned(),
+                        info: ack_info.into_bytes(),
+                    });
                 }
             }
         }
@@ -244,8 +242,8 @@ impl Engine {
             digi::try_aprs_digi(&self.config.digi, &digi_path, port)
         {
             // Build info with modified path for digipeated frame
-            for &tx_port in &ports {
-                actions.push(Action::TransmitRf { port: tx_port, info: info.to_vec() });
+            for tx_port in &ports {
+                actions.push(Action::TransmitRf { port: tx_port.clone(), info: info.to_vec() });
             }
             let _ = new_path; // Path modification handled by caller
         }
@@ -273,7 +271,7 @@ impl Engine {
 
         // Parse and update station DB
         if let Ok(payload) = parse::parse_aprs_payload(dst.as_bytes(), info.as_bytes()) {
-            self.stations.process_packet(&source, &payload, 0, now);
+            self.stations.process_packet(&source, &payload, "", now);
         }
 
         // Gate IS → RF
@@ -301,7 +299,7 @@ impl Engine {
         let my_id = &self.config.call;
 
         let mut should_gate = false;
-        let mut gate_port: Option<u16> = None;
+        let mut gate_port: Option<String> = None;
 
         // 1. Message gating
         if info.starts_with(':')
@@ -318,7 +316,7 @@ impl Engine {
             // Check sender not recently heard on RF
             let sender_on_rf = self.stations.iter().any(|s| {
                 s.call.eq_ignore_ascii_case(&source)
-                    && s.last_port > 0
+                    && !s.last_port.is_empty()
                     && now.saturating_sub(s.last_heard) < GATE_TIME_LIMIT
             });
             if sender_on_rf {
@@ -328,13 +326,13 @@ impl Engine {
             // Check addressee heard on RF
             let addr_station = self.stations.iter().find(|s| {
                 s.call.eq_ignore_ascii_case(addressee)
-                    && s.last_port > 0
+                    && !s.last_port.is_empty()
                     && now.saturating_sub(s.last_heard) < GATE_TIME_LIMIT
             });
 
             if let Some(stn) = addr_station {
                 should_gate = true;
-                gate_port = Some(stn.last_port);
+                gate_port = Some(stn.last_port.clone());
                 self.msg_gate_count = self.msg_gate_count.saturating_add(1);
                 // Record that we gated a message for this source
                 self.last_msg_gated.insert(source.to_uppercase(), now);
@@ -352,9 +350,9 @@ impl Engine {
                 let stn = self
                     .stations
                     .iter()
-                    .find(|s| s.call.eq_ignore_ascii_case(&source) && s.last_port > 0);
+                    .find(|s| s.call.eq_ignore_ascii_case(&source) && !s.last_port.is_empty());
                 if let Some(s) = stn {
-                    gate_port = Some(s.last_port);
+                    gate_port = Some(s.last_port.clone());
                 }
                 should_gate = true;
             }
@@ -489,18 +487,14 @@ impl Engine {
         actions
     }
 
-    fn hears(&self, port: u16) -> bool {
-        self.config.ports.is_empty() || self.config.ports.iter().any(|p| u16::from(*p) == port)
+    fn hears(&self, port: &str) -> bool {
+        self.config.ports.is_empty() || self.config.ports.iter().any(|p| p == port)
     }
 
     /// Transmit data on all configured APRS ports (shared helper).
     fn transmit_on_all_ports(&self, actions: &mut Vec<Action>, info: Vec<u8>) {
-        if self.config.ports.is_empty() {
-            actions.push(Action::TransmitRf { port: 1, info });
-            return;
-        }
         for port in &self.config.ports {
-            actions.push(Action::TransmitRf { port: u16::from(*port), info: info.clone() });
+            actions.push(Action::TransmitRf { port: port.clone(), info: info.clone() });
         }
     }
 
@@ -645,6 +639,7 @@ mod tests {
     fn test_config() -> Config {
         Config {
             call: "N0CALL-5".to_string(),
+            ports: vec!["vhf0".to_owned()],
             beacon: Some(AprsBeacon {
                 interval: 60,
                 ..AprsBeacon::new(Position { lat: 42.0, lon: -72.0 })
@@ -687,7 +682,7 @@ mod tests {
         let config = test_config();
         let mut engine = Engine::new(config);
         let info = b"!4200.00N/07200.00W#Test";
-        let actions = engine.process_rf_frame("W1AW", "APRS", &[], info, 1, 1000);
+        let actions = engine.process_rf_frame("W1AW", "APRS", &[], info, "vhf0", 1000);
         // Should at least try to gate to IS
         assert!(actions.iter().any(|a| matches!(a, Action::SendToIs { .. })));
         assert_eq!(engine.station_count(), 1);
@@ -698,8 +693,8 @@ mod tests {
         let config = test_config();
         let mut engine = Engine::new(config);
         let info = b"!4200.00N/07200.00W#Test";
-        engine.process_rf_frame("W1AW", "APRS", &[], info, 1, 1000);
-        let actions = engine.process_rf_frame("W1AW", "APRS", &[], info, 1, 1001);
+        engine.process_rf_frame("W1AW", "APRS", &[], info, "vhf0", 1000);
+        let actions = engine.process_rf_frame("W1AW", "APRS", &[], info, "vhf0", 1001);
         // Duplicate should produce no actions
         assert!(actions.is_empty());
     }
@@ -757,7 +752,7 @@ mod tests {
         let mut engine = Engine::new(config);
 
         // First, hear W1AW on RF so it's in the station DB with a port > 0
-        engine.process_rf_frame("W1AW", "APRS", &[], b"!4200.00N/07200.00W#", 1, 1000);
+        engine.process_rf_frame("W1AW", "APRS", &[], b"!4200.00N/07200.00W#", "vhf0", 1000);
         assert_eq!(engine.station_count(), 1);
 
         // Now receive a message from IS addressed to W1AW
@@ -786,7 +781,7 @@ mod tests {
         let mut engine = Engine::new(config);
 
         // Hear W1AW on RF
-        engine.process_rf_frame("W1AW", "APRS", &[], b"!4200.00N/07200.00W#", 1, 1000);
+        engine.process_rf_frame("W1AW", "APRS", &[], b"!4200.00N/07200.00W#", "vhf0", 1000);
 
         // Gate a message from W2XX (creates last_msg_gated entry)
         let actions = engine.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
@@ -807,7 +802,7 @@ mod tests {
         let mut engine = Engine::new(config);
 
         // Hear W1AW on RF
-        engine.process_rf_frame("W1AW", "APRS", &[], b"!4200.00N/07200.00W#", 1, 1000);
+        engine.process_rf_frame("W1AW", "APRS", &[], b"!4200.00N/07200.00W#", "vhf0", 1000);
 
         // Gate a message from W2XX
         engine.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
@@ -830,7 +825,7 @@ mod tests {
         let mut engine = Engine::new(config);
 
         // Hear W1AW on RF
-        engine.process_rf_frame("W1AW", "APRS", &[], b"!4200.00N/07200.00W#", 1, 1000);
+        engine.process_rf_frame("W1AW", "APRS", &[], b"!4200.00N/07200.00W#", "vhf0", 1000);
 
         // Message with NOGATE in path should not be gated
         let actions =
@@ -844,8 +839,8 @@ mod tests {
         let mut engine = Engine::new(config);
 
         // Hear both W1AW and W2XX on RF
-        engine.process_rf_frame("W1AW", "APRS", &[], b"!4200.00N/07200.00W#", 1, 1000);
-        engine.process_rf_frame("W2XX", "APRS", &[], b"!4200.00N/07200.00W#", 1, 1000);
+        engine.process_rf_frame("W1AW", "APRS", &[], b"!4200.00N/07200.00W#", "vhf0", 1000);
+        engine.process_rf_frame("W2XX", "APRS", &[], b"!4200.00N/07200.00W#", "vhf0", 1000);
 
         // Message from W2XX (heard on RF) to W1AW should NOT be gated
         // because the sender was already heard on RF
@@ -985,7 +980,7 @@ mod tests {
     fn test_rf_query_triggers_response() {
         let config = test_config();
         let mut engine = Engine::new(config);
-        let actions = engine.process_rf_frame("W1AW", "APRS", &[], b"?APRS?", 1, 1000);
+        let actions = engine.process_rf_frame("W1AW", "APRS", &[], b"?APRS?", "vhf0", 1000);
         // Should produce a position response + IS gate
         assert!(
             actions.iter().any(|a| matches!(a, Action::TransmitRf { .. })),
@@ -1020,7 +1015,7 @@ mod tests {
         let config = test_config();
         let mut engine = Engine::new(config);
         assert_eq!(engine.loc_heard_count, 0);
-        engine.process_rf_frame("W1AW", "APRS", &[], b"!4200.00N/07200.00W#", 1, 1000);
+        engine.process_rf_frame("W1AW", "APRS", &[], b"!4200.00N/07200.00W#", "vhf0", 1000);
         assert_eq!(engine.loc_heard_count, 1);
     }
 
@@ -1060,22 +1055,23 @@ mod tests {
         let engine =
             Engine::from_station_config(&station("; ports \"vhf1\""), &offered(&["vhf0", "vhf1"]))
                 .unwrap();
-        assert_eq!(ports(&engine), vec![crate::types::port::Num::new(2).unwrap()]);
+        assert_eq!(ports(&engine), ["vhf1"]);
 
         let engine =
             Engine::from_station_config(&station(""), &offered(&["vhf0", "vhf1"])).unwrap();
         assert_eq!(
             ports(&engine),
-            vec![
-                crate::types::port::Num::new(1).unwrap(),
-                crate::types::port::Num::new(2).unwrap(),
-            ],
+            ["vhf0", "vhf1"],
             "naming no port is every port the engine offers"
         );
 
         let engine =
             Engine::from_station_config(&station("; ports \"70cm\""), &offered(&["vhf0"])).unwrap();
-        assert!(ports(&engine).is_empty(), "a port this engine does not offer is not one of them");
+        assert_eq!(
+            ports(&engine),
+            ["70cm"],
+            "the engine is the one that refuses a port it does not offer"
+        );
     }
 
     #[test]
@@ -1084,7 +1080,7 @@ mod tests {
         let mut engine = Engine::new(config);
         assert_eq!(engine.msg_gate_count, 0);
         // Hear W1AW on RF so it's in station DB
-        engine.process_rf_frame("W1AW", "APRS", &[], b"!4200.00N/07200.00W#", 1, 1000);
+        engine.process_rf_frame("W1AW", "APRS", &[], b"!4200.00N/07200.00W#", "vhf0", 1000);
         // Gate a message from IS addressed to W1AW
         engine.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
         assert_eq!(engine.msg_gate_count, 1);

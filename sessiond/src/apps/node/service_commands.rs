@@ -18,7 +18,7 @@ use crate::apps::format::ResponseFormat;
 use crate::apps::session::State;
 use crate::apps::session::mode::Next;
 use crate::core::services::aprs::AprsHandle;
-use crate::types::{port, station};
+use crate::types::station;
 
 pub(crate) const WP: &str = include_str!("definitions/wp.kdl");
 pub(crate) const CMS: &str = include_str!("definitions/cms.kdl");
@@ -252,7 +252,7 @@ async fn status(aprs: &AprsHandle) -> command::AprsData {
                 id,
                 pos: st.pos,
                 packet_count: st.packet_count,
-                last_port: port::Num::try_from(st.last_port).unwrap_or(port::Num::new(1).unwrap()),
+                last_port: st.last_port,
             })
         })
         .collect();

@@ -355,6 +355,7 @@ mod tests {
         let node = DefinitionsParser::<NodeCommands>::new(
             Definitions::parse(super::super::node_commands::DEFINITIONS).unwrap(),
             NodeHandles {
+                connector: shared.connector.clone(),
                 my_id: shared.my_id.clone(),
                 my_alias: shared.my_alias.clone(),
                 config: shared.config,

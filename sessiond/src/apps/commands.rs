@@ -7,7 +7,6 @@
 //! invoke these directly; the transport layer handles presentation
 //! (text formatting, HTML rendering).
 
-use crate::types::port;
 use crate::types::station;
 use jiff::SignedDuration;
 
@@ -44,7 +43,8 @@ pub(crate) fn arrival(session: &SessionRecord) -> String {
     let how = match session.origin {
         Origin::Terminal => "HTTP terminal".to_owned(),
         Origin::Engine(protocol) => {
-            let port = session.port.map(|port| format!(" port {port}")).unwrap_or_default();
+            let port =
+                session.port.as_ref().map(|port| format!(" port {port}")).unwrap_or_default();
             let remote = match &session.remote {
                 Some(Address::Station(id)) if *id == session.user => String::new(),
                 Some(remote) => format!(" {remote}"),
@@ -57,7 +57,7 @@ pub(crate) fn arrival(session: &SessionRecord) -> String {
 }
 
 pub(crate) fn call_placed(placed: &Placed) -> String {
-    let port = placed.port.map(|port| format!(" port {port}")).unwrap_or_default();
+    let port = placed.port.as_ref().map(|port| format!(" port {port}")).unwrap_or_default();
     format!("{} ({}{port})", placed.called, placed.protocol)
 }
 
@@ -79,7 +79,7 @@ pub fn cmd_info(
 fn store_to_mheard_entry(entry: crate::types::mheard::Entry) -> MheardEntry {
     MheardEntry {
         id: entry.id,
-        port: port::Num::try_from(entry.port).unwrap_or(port::Num::new(1).unwrap()),
+        port: entry.port,
         last_heard: entry.last_heard,
         count: entry.count,
         mode: entry.mode,
@@ -95,11 +95,11 @@ pub fn cmd_mheard(mheard: &mheard_store::Handle) -> Vec<MheardEntry> {
 
 pub fn cmd_mheard_ext(
     mheard: &mheard_store::Handle,
-    port_filter: Option<port::Num>,
+    port_filter: Option<&str>,
 ) -> Vec<MheardEntry> {
     let all = mheard.all_entries().unwrap_or_default();
     all.into_iter()
-        .filter(|entry| port_filter.is_none_or(|pf| entry.port == pf.get()))
+        .filter(|entry| port_filter.is_none_or(|name| entry.port == name))
         .map(store_to_mheard_entry)
         .collect()
 }
@@ -245,7 +245,7 @@ pub fn cmd_routes(tables: &crate::types::netrom::routing::Tables) -> RoutesData 
         })
         .collect();
     neighbours.sort_by(|a, b| {
-        (a.neighbour.port, &a.neighbour.station).cmp(&(b.neighbour.port, &b.neighbour.station))
+        (&a.neighbour.port, &a.neighbour.station).cmp(&(&b.neighbour.port, &b.neighbour.station))
     });
     RoutesData { neighbours }
 }
@@ -298,7 +298,7 @@ mod tests {
             ));
             table.insert(SessionRecord {
                 remote: Some(Address::Station(id("N7LEM"))),
-                port: Some(port::Num::new(1).unwrap()),
+                port: Some("vhf0".to_owned()),
                 ..SessionRecord::new(id("N7LEM"), id("VK2DOT"), Origin::Engine(Protocol::Ax25))
             });
             table.insert(SessionRecord::circuit(
@@ -316,7 +316,7 @@ mod tests {
             [
                 "KZ2X (Telnet 127.0.0.1:42466)",
                 "KZ2X (NET/ROM N7LEM)",
-                "N7LEM (AX.25 port 1)",
+                "N7LEM (AX.25 port vhf0)",
                 "VK2DOT-7 (ROSE 2080110001)",
                 "N7LEM (HTTP terminal)",
             ]

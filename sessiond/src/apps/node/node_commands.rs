@@ -27,6 +27,7 @@ pub(crate) const DEFINITIONS: &str = include_str!("definitions/node.kdl");
 
 /// What the session's commands run against.
 pub struct NodeHandles {
+    pub connector: std::sync::Arc<dyn crate::core::transport::Connector>,
     pub my_id: station::Id,
     pub my_alias: String,
     pub config: &'static station::Config,
@@ -173,7 +174,16 @@ impl NodeCommands {
                 let endpoint = match target {
                     Target::Netrom { dst } => Endpoint::Netrom { dst, user: state.id.clone() },
                     Target::Ax25 { port, dst, via } => {
-                        Endpoint::Ax25 { port, dst, via, src: calling_as(handles, state) }
+                        let ports = handles.connector.ports();
+                        let Some(port) = crate::core::transport::named(&ports, port) else {
+                            return text(format!("*** CONNECT: there is no port {port}\n"));
+                        };
+                        Endpoint::Ax25 {
+                            port: port.to_owned(),
+                            dst,
+                            via,
+                            src: calling_as(handles, state),
+                        }
                     }
                     Target::Rose { dst, called } => {
                         Endpoint::Rose { dst, user: state.id.clone(), called }
@@ -274,6 +284,7 @@ mod tests {
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         std::mem::forget(cancel);
         NodeHandles {
+            connector: std::sync::Arc::new(crate::apps::test_helpers::Offering),
             my_id: ts.my_id.clone(),
             my_alias: ts.my_alias.clone(),
             config: ts.config,
@@ -489,6 +500,7 @@ mod tests {
         let (ts, cancel) = crate::apps::test_helpers::spawn_station_with_config(config);
         std::mem::forget(cancel);
         let handles = NodeHandles {
+            connector: std::sync::Arc::new(crate::apps::test_helpers::Offering),
             my_id: ts.my_id.clone(),
             my_alias: ts.my_alias.clone(),
             config: ts.config,

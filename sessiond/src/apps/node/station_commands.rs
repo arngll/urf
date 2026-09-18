@@ -154,7 +154,15 @@ impl Commands for StationCommands {
                 Self::Ports => text(ports_listing(&context.connector.ports())),
                 Self::Heard => text(commands::cmd_mheard(&context.mheard).format()),
                 Self::HeardSince { clock, verbose, port } => {
-                    let entries = commands::cmd_mheard_ext(&context.mheard, port);
+                    let ports = context.connector.ports();
+                    let named = match port {
+                        None => None,
+                        Some(num) => match crate::core::transport::named(&ports, num) {
+                            Some(name) => Some(name),
+                            None => return text(format!("*** there is no port {num}\n")),
+                        },
+                    };
+                    let entries = commands::cmd_mheard_ext(&context.mheard, named);
                     let tz = match clock {
                         Clock::Utc => jiff::tz::TimeZone::UTC,
                         Clock::Local => jiff::tz::TimeZone::system(),
@@ -223,7 +231,7 @@ mod tests {
 
         async fn send_ui(
             &self,
-            _: port::Num,
+            _: &str,
             _: station::Id,
             _: station::Id,
             _: &[station::Id],
@@ -234,7 +242,7 @@ mod tests {
 
         async fn send_arngll(
             &self,
-            _: port::Num,
+            _: &str,
             _: crate::types::arngll::Address,
             _: crate::types::arngll::Address,
             _: Option<crate::types::arngll::Address>,
@@ -259,14 +267,20 @@ mod tests {
         fn listen(&self, _: Arc<dyn crate::core::session::Router>) {}
     }
 
-    fn dest(station: &str, alias: Option<&str>, via: &str, q: u8, on: u16) -> routing::Destination {
+    fn dest(
+        station: &str,
+        alias: Option<&str>,
+        via: &str,
+        q: u8,
+        on: &str,
+    ) -> routing::Destination {
         routing::Destination {
             station: id(station),
             alias: alias.map(|a| Alias::parse(a).unwrap()),
             neighbour: id(via),
             quality: quality(q),
             word: routing::Word::Netrom { obsolescence: 6 },
-            port: port(on),
+            port: on.to_owned(),
         }
     }
 
@@ -275,21 +289,21 @@ mod tests {
     fn tables() -> routing::Tables {
         routing::Tables {
             destinations: vec![
-                dest("VK3XYZ", Some("MELB"), "VK2DOT-2", 192, 1),
-                dest("VK3XYZ", Some("MELB"), "VK2ABC", 100, 2),
-                dest("N7LEM-1", Some("LEMBBS"), "VK2DOT-2", 200, 1),
-                dest("VK4QQQ", None, "VK2DOT-2", 150, 1),
+                dest("VK3XYZ", Some("MELB"), "VK2DOT-2", 192, "vhf0"),
+                dest("VK3XYZ", Some("MELB"), "VK2ABC", 100, "vhf1"),
+                dest("N7LEM-1", Some("LEMBBS"), "VK2DOT-2", 200, "vhf0"),
+                dest("VK4QQQ", None, "VK2DOT-2", 150, "vhf0"),
             ],
             neighbours: vec![
                 routing::Neighbour {
                     station: id("VK2ABC"),
-                    port: port(2),
+                    port: "vhf1".to_owned(),
                     quality: quality(100),
                     locked: false,
                 },
                 routing::Neighbour {
                     station: id("VK2DOT-2"),
-                    port: port(1),
+                    port: "vhf0".to_owned(),
                     quality: quality(192),
                     locked: true,
                 },
@@ -319,7 +333,7 @@ mod tests {
                     remote: Address::Station(id("VK2DOT-2")),
                     local: Address::Station(id("N7LEM")),
                     user: None,
-                    port: Some(port(1)),
+                    port: Some("vhf0".to_owned()),
                     opened,
                     inbound: true,
                 },
@@ -447,7 +461,7 @@ mod tests {
         assert_eq!(
             commands::cmd_links(&circuits_up(), now).format(),
             "Links:\n\
-             7 VK2DOT-2 N7LEM AX.25 P=1 Uplink 00:05:12\n\
+             7 VK2DOT-2 N7LEM AX.25 P=vhf0 Uplink 00:05:12\n\
              9 VK3XYZ N7LEM NET/ROM U=VK3XYZ-5 Downlink 00:04:42\n"
         );
         assert_eq!(commands::cmd_links(&Status::default(), now).format(), "Links:\n  (none)\n");
@@ -460,18 +474,18 @@ mod tests {
             ask(knowing.clone(), "NODES").await,
             said("Nodes:\nLEMBBS:N7LEM-1  MELB:VK3XYZ     VK4QQQ\n")
         );
-        let expected = "Routes to MELB:VK3XYZ\n> 192 6 1 VK2DOT-2\n  100 6 2 VK2ABC\n";
+        let expected = "Routes to MELB:VK3XYZ\n> 192 6 vhf0 VK2DOT-2\n  100 6 vhf1 VK2ABC\n";
         assert_eq!(ask(knowing.clone(), "n melb").await, said(expected));
         assert_eq!(ask(knowing.clone(), "NODES vk3xyz").await, said(expected));
         assert_eq!(ask(knowing.clone(), "NODES VK9NON").await, said("Not found\n"));
         assert_eq!(
             ask(knowing.clone(), "ROUTES").await,
-            said("Routes:\n1 VK2DOT-2 192 3!\n2 VK2ABC 100 1\n")
+            said("Routes:\nvhf0 VK2DOT-2 192 3!\nvhf1 VK2ABC 100 1\n")
         );
         let [Response::Output(links)] = &ask(knowing.clone(), "links").await[..] else {
             panic!("links")
         };
-        assert!(links.starts_with("Links:\n7 VK2DOT-2 N7LEM AX.25 P=1 Uplink "), "{links}");
+        assert!(links.starts_with("Links:\n7 VK2DOT-2 N7LEM AX.25 P=vhf0 Uplink "), "{links}");
         assert_eq!(ask(knowing.clone(), "nodes a b").await, said("*** Usage: N[ODES] [node]\n"));
         assert_eq!(ask(knowing, "routes VK2DOT-2 1 100").await, said("*** Usage: R[OUTES]\n"));
     }
@@ -481,12 +495,12 @@ mod tests {
         let mut tables = tables();
         tables.destinations.push(routing::Destination {
             word: routing::Word::Inp3 { hops: 2, rtt: std::time::Duration::from_millis(1230) },
-            ..dest("VK3XYZ", Some("MELB"), "VK2DOT-2", 250, 1)
+            ..dest("VK3XYZ", Some("MELB"), "VK2DOT-2", 250, "vhf1")
         });
         assert_eq!(
             ask(Arc::new(Knowing(tables, Status::default())), "NODES MELB").await,
             said(
-                "Routes to MELB:VK3XYZ\n> 250 - 1 VK2DOT-2 INP3 hops 2 rtt 1230 ms\n  192 6 1 VK2DOT-2\n  100 6 2 VK2ABC\n"
+                "Routes to MELB:VK3XYZ\n> 250 - vhf1 VK2DOT-2 INP3 hops 2 rtt 1230 ms\n  192 6 vhf0 VK2DOT-2\n  100 6 vhf1 VK2ABC\n"
             )
         );
     }

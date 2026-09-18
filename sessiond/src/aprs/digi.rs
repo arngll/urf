@@ -23,7 +23,7 @@ pub struct DigiConfig {
     /// Flood-type aliases (e.g., "TRACE" in some configs) with max N.
     pub flood_aliases: Vec<AprsPathAlias>,
     /// Cross-port digipeating map: source port -> list of dst ports.
-    pub cross_port_map: HashMap<u16, Vec<u16>>,
+    pub cross_port_map: HashMap<String, Vec<String>>,
     /// Whether to enable cross-port digi.
     pub cross_port_enabled: bool,
 }
@@ -51,7 +51,7 @@ pub enum DigiResult {
         /// Modified via path (the full set of digipeater addresses).
         path: Vec<DigiHop>,
         /// Ports to transmit on.
-        ports: Vec<u16>,
+        ports: Vec<String>,
     },
 }
 
@@ -74,7 +74,7 @@ impl DigiHop {
 /// `rx_port` is the port the packet arrived on.
 ///
 /// Returns `DigiResult::Digipeat` with modified path and target ports, or `Skip`.
-pub fn try_aprs_digi(config: &DigiConfig, path: &[DigiHop], rx_port: u16) -> DigiResult {
+pub fn try_aprs_digi(config: &DigiConfig, path: &[DigiHop], rx_port: &str) -> DigiResult {
     if path.is_empty() {
         return DigiResult::Skip;
     }
@@ -164,13 +164,13 @@ fn parse_n_n(hop: &str, alias: &str) -> Option<(u8, u8)> {
     Some((n, nn))
 }
 
-fn target_ports(config: &DigiConfig, rx_port: u16) -> Vec<u16> {
+fn target_ports(config: &DigiConfig, rx_port: &str) -> Vec<String> {
     if config.cross_port_enabled
-        && let Some(ports) = config.cross_port_map.get(&rx_port)
+        && let Some(ports) = config.cross_port_map.get(rx_port)
     {
         return ports.clone();
     }
-    vec![rx_port]
+    vec![rx_port.to_owned()]
 }
 
 #[cfg(test)]
@@ -191,10 +191,10 @@ mod tests {
     fn test_standard_digi() {
         let config = default_config();
         let path = vec![DigiHop::new("RELAY", false)];
-        match try_aprs_digi(&config, &path, 1) {
+        match try_aprs_digi(&config, &path, "vhf0") {
             DigiResult::Digipeat { path, ports } => {
                 assert!(path[0].has_been_repeated);
-                assert_eq!(ports, vec![1]);
+                assert_eq!(ports, ["vhf0"]);
             }
             _ => panic!("Expected Digipeat"),
         }
@@ -204,14 +204,14 @@ mod tests {
     fn test_standard_digi_own_call() {
         let config = default_config();
         let path = vec![DigiHop::new("N0CALL", false)];
-        assert!(matches!(try_aprs_digi(&config, &path, 1), DigiResult::Digipeat { .. }));
+        assert!(matches!(try_aprs_digi(&config, &path, "vhf0"), DigiResult::Digipeat { .. }));
     }
 
     #[test]
     fn test_trace_digi() {
         let config = default_config();
         let path = vec![DigiHop::new("WIDE2-2", false)];
-        match try_aprs_digi(&config, &path, 1) {
+        match try_aprs_digi(&config, &path, "vhf0") {
             DigiResult::Digipeat { path, ports } => {
                 // Should have: N0CALL* WIDE2-1
                 assert_eq!(path.len(), 2);
@@ -219,7 +219,7 @@ mod tests {
                 assert!(path[0].has_been_repeated);
                 assert_eq!(path[1].call, "WIDE2-1");
                 assert!(!path[1].has_been_repeated);
-                assert_eq!(ports, vec![1]);
+                assert_eq!(ports, ["vhf0"]);
             }
             _ => panic!("Expected Digipeat"),
         }
@@ -229,7 +229,7 @@ mod tests {
     fn test_trace_digi_last_hop() {
         let config = default_config();
         let path = vec![DigiHop::new("W1AW", true), DigiHop::new("WIDE2-1", false)];
-        match try_aprs_digi(&config, &path, 1) {
+        match try_aprs_digi(&config, &path, "vhf0") {
             DigiResult::Digipeat { path, .. } => {
                 // W1AW*, N0CALL*, WIDE2-0*
                 assert_eq!(path.len(), 3);
@@ -246,7 +246,7 @@ mod tests {
     fn test_flood_digi() {
         let config = default_config();
         let path = vec![DigiHop::new("FLOOD2-2", false)];
-        match try_aprs_digi(&config, &path, 1) {
+        match try_aprs_digi(&config, &path, "vhf0") {
             DigiResult::Digipeat { path, .. } => {
                 // No call insertion, just decrement: FLOOD2-1
                 assert_eq!(path.len(), 1);
@@ -261,7 +261,7 @@ mod tests {
     fn test_flood_last_hop() {
         let config = default_config();
         let path = vec![DigiHop::new("FLOOD2-1", false)];
-        match try_aprs_digi(&config, &path, 1) {
+        match try_aprs_digi(&config, &path, "vhf0") {
             DigiResult::Digipeat { path, .. } => {
                 assert_eq!(path[0].call, "FLOOD2-0");
                 assert!(path[0].has_been_repeated);
@@ -274,20 +274,20 @@ mod tests {
     fn test_skip_all_repeated() {
         let config = default_config();
         let path = vec![DigiHop::new("RELAY", true)];
-        assert!(matches!(try_aprs_digi(&config, &path, 1), DigiResult::Skip));
+        assert!(matches!(try_aprs_digi(&config, &path, "vhf0"), DigiResult::Skip));
     }
 
     #[test]
     fn test_skip_empty_path() {
         let config = default_config();
-        assert!(matches!(try_aprs_digi(&config, &[], 1), DigiResult::Skip));
+        assert!(matches!(try_aprs_digi(&config, &[], "vhf0"), DigiResult::Skip));
     }
 
     #[test]
     fn test_skip_unknown_alias() {
         let config = default_config();
         let path = vec![DigiHop::new("UNKNOWN", false)];
-        assert!(matches!(try_aprs_digi(&config, &path, 1), DigiResult::Skip));
+        assert!(matches!(try_aprs_digi(&config, &path, "vhf0"), DigiResult::Skip));
     }
 
     #[test]
@@ -295,18 +295,21 @@ mod tests {
         let config = default_config();
         // WIDE8-8 exceeds max_n=7
         let path = vec![DigiHop::new("WIDE8-8", false)];
-        assert!(matches!(try_aprs_digi(&config, &path, 1), DigiResult::Skip));
+        assert!(matches!(try_aprs_digi(&config, &path, "vhf0"), DigiResult::Skip));
     }
 
     #[test]
     fn test_cross_port() {
         let mut config = default_config();
         config.cross_port_enabled = true;
-        config.cross_port_map.insert(1, vec![1, 2, 3]);
+        config.cross_port_map.insert(
+            "vhf0".to_owned(),
+            vec!["vhf0".to_owned(), "vhf1".to_owned(), "udp0".to_owned()],
+        );
         let path = vec![DigiHop::new("RELAY", false)];
-        match try_aprs_digi(&config, &path, 1) {
+        match try_aprs_digi(&config, &path, "vhf0") {
             DigiResult::Digipeat { ports, .. } => {
-                assert_eq!(ports, vec![1, 2, 3]);
+                assert_eq!(ports, ["vhf0", "vhf1", "udp0"]);
             }
             _ => panic!("Expected Digipeat"),
         }

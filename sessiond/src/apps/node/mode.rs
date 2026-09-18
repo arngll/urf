@@ -72,6 +72,7 @@ pub(crate) fn factory<I: Io>(
         let node = DefinitionsParser::<NodeCommands>::new(
             parse(node_commands::DEFINITIONS),
             NodeHandles {
+                connector: engine.connector.clone(),
                 my_id: station.my_id.clone(),
                 my_alias: station.my_alias.clone(),
                 config: station.config,
@@ -312,12 +313,12 @@ mod tests {
         assert!(matches!(left, Some(Next::Call(_))), "{left:?}");
         assert_eq!(
             io.take_output(),
-            ["Welcome to N7LEM\n", "N7LEM > ", "Connecting to VK2DOT on port 1...\n"]
+            ["Welcome to N7LEM\n", "N7LEM > ", "Connecting to VK2DOT on port vhf0...\n"]
         );
 
         let mut io = MockIo::with_input(vec!["c 1 VK2DOT"]);
         mode.run(&mut io, &mut state).await;
-        assert_eq!(io.take_output(), ["N7LEM > ", "Connecting to VK2DOT on port 1...\n"]);
+        assert_eq!(io.take_output(), ["N7LEM > ", "Connecting to VK2DOT on port vhf0...\n"]);
     }
 
     #[tokio::test]

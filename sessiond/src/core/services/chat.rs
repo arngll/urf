@@ -656,7 +656,7 @@ mod tests {
 
         async fn send_ui(
             &self,
-            _port: crate::types::port::Num,
+            _port: &str,
             _src: station::Id,
             _dst: station::Id,
             _path: &[station::Id],
@@ -667,7 +667,7 @@ mod tests {
 
         async fn send_arngll(
             &self,
-            _port: crate::types::port::Num,
+            _port: &str,
             _src: crate::types::arngll::Address,
             _dst: crate::types::arngll::Address,
             _relay: Option<crate::types::arngll::Address>,
@@ -721,7 +721,7 @@ mod tests {
 
         async fn send_ui(
             &self,
-            _port: crate::types::port::Num,
+            _port: &str,
             _src: station::Id,
             _dst: station::Id,
             _path: &[station::Id],
@@ -732,7 +732,7 @@ mod tests {
 
         async fn send_arngll(
             &self,
-            _port: crate::types::port::Num,
+            _port: &str,
             _src: crate::types::arngll::Address,
             _dst: crate::types::arngll::Address,
             _relay: Option<crate::types::arngll::Address>,

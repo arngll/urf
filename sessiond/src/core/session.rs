@@ -18,7 +18,7 @@ use thiserror::Error;
 
 use crate::core::transport::{Address, CircuitId, Protocol};
 use crate::protocol::transport::Adapter;
-use crate::types::{config, netrom, port, station};
+use crate::types::{config, netrom, station};
 
 /// An incoming session's addressing, passed to the [`Router`].
 #[derive(Debug)]
@@ -31,8 +31,8 @@ pub struct Info {
     pub user: Option<station::Id>,
     pub authenticated: bool,
     pub protocol: Protocol,
-    /// The port the session arrived on (`None` for circuits).
-    pub port: Option<port::Num>,
+    /// The port the session arrived on, by name (`None` for circuits).
+    pub port: Option<String>,
     pub circuit: CircuitId,
     pub service: Option<String>,
 }

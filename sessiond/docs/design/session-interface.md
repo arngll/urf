@@ -41,8 +41,12 @@ once, for both.
   under it.  usrv names an address, never a route.
 * **datagram** — a frame sent outside any circuit: an AX.25 UI
   frame, an ARNGLL message.  APRS and beacons are datagrams.
-* **port** — one of ukza's radio channels.  ukza owns port identity;
-  usrv names ports only as ukza reports them.
+* **port** — one of ukza's radio channels, named by the engine's own
+  configuration.  The name is the identity, and the interface speaks
+  it everywhere a port is named.  A number is a client's own affair:
+  usrv numbers the ports by the order `Ports` reports them in, which
+  is the order the engine's configuration names them, and shows those
+  numbers to operators as a node's PORTS command always has.
 
 ## Shape
 
@@ -114,7 +118,9 @@ A send may ask for a MAC-layer acknowledgment or decline one (unset:
 yes, to one station), and its reply says whether one came and on
 which try; one that asked and got none fails.
 
-**`Ports`** reports the radio channels ukza offers.
+**`Ports`** reports the radio channels ukza offers, in the order its
+configuration names them.  Each says its name, the callsign it
+answers on, and the modem and channel it is on; none says a number.
 
 **`Monitor`** reports what the station hears rather than what it
 converses with — stations heard and frames passing — filtered by

@@ -100,7 +100,7 @@ pub enum SessionEvent {
 /// this struct holds the connection details so the AGW server can route
 /// the session data to the client.
 pub struct IncomingConnect {
-    pub port: u16,
+    pub port: String,
     pub local: station::Id,
     pub remote: station::Id,
     pub session_key: SessionKey,
@@ -183,7 +183,7 @@ pub struct SessionRecord {
     /// Live segment counters (shared with the owning task).
     pub stats: SessionStats,
     pub circuit: Option<crate::core::transport::CircuitId>,
-    pub port: Option<crate::types::port::Num>,
+    pub port: Option<String>,
     pub doing: Option<Doing>,
 }
 
@@ -226,7 +226,7 @@ impl SessionRecord {
 pub struct Placed {
     pub protocol: Protocol,
     pub called: Address,
-    pub port: Option<crate::types::port::Num>,
+    pub port: Option<String>,
     pub circuit: crate::core::transport::CircuitId,
 }
 

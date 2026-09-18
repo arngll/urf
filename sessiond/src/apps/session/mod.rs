@@ -433,8 +433,8 @@ impl State {
                 if let Some(remote) = &record.remote {
                     env.push(("REMOTE", remote.to_string()));
                 }
-                if let Some(port) = record.port {
-                    env.push(("PORT", port.to_string()));
+                if let Some(port) = &record.port {
+                    env.push(("PORT", port.clone()));
                 }
             }
         }
@@ -784,7 +784,8 @@ mod tests {
     use crate::apps::test_helpers::spawn_station;
 
     fn make_session_parts(io: MockIo) -> Session<MockIo> {
-        let (ts, _cancel) = spawn_station();
+        let (mut ts, _cancel) = spawn_station();
+        ts.connector = std::sync::Arc::new(crate::core::transport::Unattached);
         let state = State::new(id("VK2DOT"), Proven::nothing(), id("N7LEM"));
         Session::new(io, state, ts.maker(), ts.app_modes(), mode::Next::Node)
     }

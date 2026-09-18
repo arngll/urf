@@ -16,8 +16,8 @@ use crate::core::events::Direction;
 /// A raw frame captured for monitoring (AGW raw/decoded monitor, MQTT bridge).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MonitorFrame {
-    /// Port number the frame was sent/received on.
-    pub port: u16,
+    /// The port the frame was sent or received on, by name.
+    pub port: String,
     /// Whether the frame was received or transmitted.
     pub direction: Direction,
     /// Raw AX.25 frame bytes.
@@ -34,7 +34,7 @@ pub struct DecodedFrame {
     pub frame_type: String,
     pub body: String,
     pub full_text: String,
-    pub port: u16,
+    pub port: String,
     pub direction: Direction,
 }
 
@@ -338,7 +338,7 @@ fn said_lines(parsed: &Parsed) -> Vec<String> {
 
 pub fn decode_frame(
     raw: &[u8],
-    port: u16,
+    port: &str,
     direction: Direction,
     timestamp: Timestamp,
 ) -> Option<DecodedFrame> {
@@ -371,7 +371,7 @@ pub fn decode_frame(
         frame_type,
         body: lines.join("\n"),
         full_text,
-        port,
+        port: port.to_owned(),
         direction,
     })
 }
@@ -414,7 +414,7 @@ pub fn spawn_monitor_log(
                     match result {
                         Ok(frame) => {
                             if let Some(decoded) = decode_frame(
-                                &frame.raw, frame.port, frame.direction, frame.timestamp,
+                                &frame.raw, &frame.port, frame.direction, frame.timestamp,
                             ) {
                                 let mut buf = log_clone.lock().unwrap();
                                 buf.push_back(decoded);
@@ -468,7 +468,7 @@ fn heard(frame: &MonitorFrame) -> Option<crate::types::mheard::Heard> {
     if frame.direction != Direction::Rx {
         return None;
     }
-    let decoded = decode_frame(&frame.raw, frame.port, frame.direction, frame.timestamp)?;
+    let decoded = decode_frame(&frame.raw, &frame.port, frame.direction, frame.timestamp)?;
     let digis = decoded
         .digis
         .iter()
@@ -476,7 +476,7 @@ fn heard(frame: &MonitorFrame) -> Option<crate::types::mheard::Heard> {
         .collect();
     Some(crate::types::mheard::Heard {
         id: decoded.src,
-        port: frame.port,
+        port: frame.port.clone(),
         mode: crate::types::mheard::Mode::Packet,
         timestamp: frame.timestamp,
         digis,
@@ -521,7 +521,7 @@ pub fn spawn_monitor_to_file(
                     match result {
                         Ok(frame) => {
                             let decoded = match decode_frame(
-                                &frame.raw, frame.port, frame.direction, frame.timestamp,
+                                &frame.raw, &frame.port, frame.direction, frame.timestamp,
                             ) {
                                 Some(d) => d,
                                 None => continue,
@@ -631,7 +631,7 @@ mod tests {
     }
 
     fn heard(raw: &[u8]) -> DecodedFrame {
-        decode_frame(raw, 1, Direction::Rx, at(45296)).unwrap()
+        decode_frame(raw, "vhf0", Direction::Rx, at(45296)).unwrap()
     }
 
     #[test]
@@ -642,7 +642,7 @@ mod tests {
         assert_eq!(decoded.dst, id("W1AW"));
         assert_eq!(decoded.frame_type, "I s3 r5 pid=F0 len=2");
         assert_eq!(decoded.body, "Hi");
-        assert_eq!(decoded.full_text, "12:34:56 rx 1  N7LEM>W1AW  I s3 r5 pid=F0 len=2\n    Hi");
+        assert_eq!(decoded.full_text, "12:34:56 rx vhf0  N7LEM>W1AW  I s3 r5 pid=F0 len=2\n    Hi");
     }
 
     #[test]
@@ -652,7 +652,7 @@ mod tests {
         assert_eq!(decoded.digis, ["RELAY*", "WIDE2-2"]);
         assert_eq!(
             decoded.full_text,
-            "12:34:56 rx 1  N7LEM>W1AW via RELAY*,WIDE2-2  UI pid=F0 len=1\n    x"
+            "12:34:56 rx vhf0  N7LEM>W1AW via RELAY*,WIDE2-2  UI pid=F0 len=1\n    x"
         );
     }
 
@@ -746,15 +746,15 @@ mod tests {
 
     #[test]
     fn a_frame_that_is_not_a_frame_is_not_decoded() {
-        assert!(decode_frame(&[0x00; 10], 1, Direction::Rx, at(0)).is_none());
-        assert!(decode_frame(&[], 1, Direction::Rx, at(0)).is_none());
+        assert!(decode_frame(&[0x00; 10], "vhf0", Direction::Rx, at(0)).is_none());
+        assert!(decode_frame(&[], "vhf0", Direction::Rx, at(0)).is_none());
     }
 
     #[test]
     fn what_is_sent_says_so() {
         let raw = frame("N7LEM", "W1AW", &[], 0x03, &[0xF0, b'x']);
-        let decoded = decode_frame(&raw, 3, Direction::Tx, at(45296)).unwrap();
-        assert_eq!(decoded.full_text, "12:34:56 tx 3  N7LEM>W1AW  UI pid=F0 len=1\n    x");
+        let decoded = decode_frame(&raw, "udp0", Direction::Tx, at(45296)).unwrap();
+        assert_eq!(decoded.full_text, "12:34:56 tx udp0  N7LEM>W1AW  UI pid=F0 len=1\n    x");
     }
 
     #[test]

@@ -255,10 +255,16 @@ impl Listeners {
                     config::services::Ports::Every => Vec::new(),
                     config::services::Ports::Only(only) => {
                         let what = format!("address ax25 {id}");
-                        let named: Vec<u32> = only
+                        let named: Vec<String> = only
                             .iter()
-                            .filter_map(|name| transport::named_port(offered, name, &what))
-                            .map(|num| u32::from(num.get()))
+                            .filter(|name| match transport::numbered(offered, name) {
+                                Some(_) => true,
+                                None => {
+                                    log::warn!("{what}: this engine offers no port named {name:?}");
+                                    false
+                                }
+                            })
+                            .cloned()
                             .collect();
                         if named.is_empty() {
                             log::warn!("{what}: no port to answer on");
@@ -419,10 +425,9 @@ impl Attached {
             .into_inner();
         let established = circuit::opened(&mut stream).await?;
         let circuit = circuit::Circuit::new(tx, stream, closed);
-        let settled = address::settled_on(&established)
-            .and_then(|port| address::spoken(&established).map(|protocol| (port, protocol)));
-        let (port, protocol) = match settled {
-            Ok(settled) => settled,
+        let port = address::settled_on(&established);
+        let protocol = match address::spoken(&established) {
+            Ok(protocol) => protocol,
             Err(e) => {
                 circuit.disconnect();
                 return Err(ConnectError::Failed(e.to_string()));
@@ -452,14 +457,14 @@ impl Connector for Attached {
 
     async fn send_ui(
         &self,
-        port: port::Num,
+        port: &str,
         src: station::Id,
         dst: station::Id,
         path: &[station::Id],
         payload: Bytes,
     ) -> Result<(), ConnectError> {
         let request = SendMsgRequest {
-            port: u32::from(port.get()),
+            port: port.to_owned(),
             addressing: Some(send_msg_request::Addressing::Ax25(Ax25Datagram {
                 src: Some((&src).into()),
                 dst: Some((&dst).into()),
@@ -479,7 +484,7 @@ impl Connector for Attached {
 
     async fn send_arngll(
         &self,
-        port: port::Num,
+        port: &str,
         src: arngll::Address,
         dst: arngll::Address,
         relay: Option<arngll::Address>,
@@ -487,7 +492,7 @@ impl Connector for Attached {
         payload: Bytes,
     ) -> Result<transport::Sent, ConnectError> {
         let request = SendMsgRequest {
-            port: u32::from(port.get()),
+            port: port.to_owned(),
             addressing: Some(send_msg_request::Addressing::Arngll(ArngllDatagram {
                 src: Some(HamAddress { address: src.as_str().to_owned() }),
                 dst: Some(HamAddress { address: dst.as_str().to_owned() }),
