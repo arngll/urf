@@ -277,6 +277,7 @@ pub enum Selection {
     And(Box<Selection>, Box<Selection>),
     Or(Box<Selection>, Box<Selection>),
     Not(Box<Selection>),
+    Reversed(Box<Selection>),
     /// Messages a listing showed, headers and all.
     Listed(Vec<Header>),
 }
@@ -340,6 +341,7 @@ impl fmt::Display for Selection {
             Self::And(a, b) => write!(f, "[and {a} {b}]"),
             Self::Or(a, b) => write!(f, "[or {a} {b}]"),
             Self::Not(a) => write!(f, "[not {a}]"),
+            Self::Reversed(a) => write!(f, "[reverse {a}]"),
             Self::Listed(headers) => {
                 f.write_str(&ranges(&headers.iter().map(|h| h.id).collect::<Vec<_>>()))
             }

@@ -220,12 +220,27 @@ impl TextUi {
                 let mut responses = self.stack.dispatch(line, session).await;
                 let composition = self.bbs().take_composition();
                 if let Some(composition) = composition {
-                    self.state = State::GettingSubject {
-                        msg_type: composition.kind,
-                        to: composition.to,
-                        at: composition.at,
+                    self.state = match composition.subject {
+                        Some(subject) => State::GettingBody {
+                            msg_type: composition.kind,
+                            to: composition.to,
+                            at: composition.at,
+                            subject,
+                            lines: Vec::new(),
+                            total_bytes: 0,
+                        },
+                        None => State::GettingSubject {
+                            msg_type: composition.kind,
+                            to: composition.to,
+                            at: composition.at,
+                        },
                     };
                     responses.retain(|r| *r != Response::Prompt);
+                    if matches!(self.state, State::GettingBody { .. }) {
+                        responses.push(Response::Output(
+                            "Enter message body. /EX to send, /ABORT to cancel.\n".into(),
+                        ));
+                    }
                 }
                 responses
             }
@@ -436,16 +451,12 @@ mod tests {
                 "QUIT",
                 "NODE",
                 "SEND",
+                "REPLY",
+                "COPY",
                 "READ",
                 "KILL",
                 "LIST",
-                "LB",
-                "LP",
-                "LT",
-                "LL",
-                "L>",
-                "L<",
-                "L@",
+                "LC",
                 "ALL",
                 "NEW",
                 "MINE",
@@ -475,10 +486,16 @@ mod tests {
         );
         assert_eq!(bbs.abbrev("lm"), Some("list [mine]"));
         assert_eq!(bbs.abbrev("LN"), Some("list [status N]"));
-        assert_eq!(bbs.command("l").unwrap().usage(), "L[IST] [which]");
-        assert_eq!(bbs.command("lb").unwrap().usage(), "LB [category]");
-        assert_eq!(bbs.command("l>").unwrap().usage(), "L> call");
-        assert_eq!(bbs.command("lt").unwrap().usage(), "LT");
+        assert_eq!(
+            bbs.command("l").unwrap().usage(),
+            "L[IST] [which] [/REV[ERSE]] [/LA[ST]=int] [/T[O]=callsign] [/F[ROM]=callsign] \
+             [/A[T]=word] [/PE[RSONAL]] [/BU[LLETIN]=word] [/TR[AFFIC]]"
+        );
+        assert_eq!(bbs.abbrev("lb"), Some("list /bulletin"));
+        assert_eq!(bbs.abbrev("l>"), Some("list /to"));
+        assert_eq!(bbs.abbrev("lt"), Some("list /traffic"));
+        assert_eq!(bbs.abbrev("sr"), Some("reply"));
+        assert_eq!(bbs.abbrev("sc"), Some("copy"));
         assert_eq!(bbs.abbrev("rm"), Some("read [and [mine] [status N]]"));
         assert_eq!(bbs.abbrev("km"), Some("kill [and [mine] [status Y]]"));
         assert_eq!(bbs.abbrev("ln"), Some("list [status N]"));
@@ -741,7 +758,13 @@ mod tests {
                 "{line}: {responses:?}"
             );
         }
-        assert_eq!(say(&mut ui, "L>").await, said("*** Usage: L> call\n"));
+        assert_eq!(
+            say(&mut ui, "L>").await,
+            said(
+                "*** Usage: L[IST] [which] [/REV[ERSE]] [/LA[ST]=int] [/T[O]=callsign] \
+                 [/F[ROM]=callsign] [/A[T]=word] [/PE[RSONAL]] [/BU[LLETIN]=word] [/TR[AFFIC]]\n"
+            )
+        );
         assert_eq!(
             say(&mut ui, "l x").await,
             said("*** LIST: which takes a message list, not \"x\"\n")

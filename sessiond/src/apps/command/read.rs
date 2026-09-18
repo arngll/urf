@@ -40,7 +40,7 @@ pub enum Named {
 /// bound once it has.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Form {
-    Call(Call),
+    Call(Box<Call>),
     Computed(Computed),
 }
 
@@ -79,6 +79,7 @@ pub struct Call {
     pub verb: Command,
     pub params: Vec<Arg>,
     pub quals: BTreeMap<String, Arg>,
+    pub given: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -341,6 +342,7 @@ fn read_call(
     let mut params: Vec<Arg> = Vec::new();
     let mut quals: BTreeMap<String, Arg> = BTreeMap::new();
     let mut given: Vec<String> = Vec::new();
+    let mut waiting: Option<Piece> = None;
     let mut next = 0;
     let mut taken = 0;
     loop {
@@ -362,11 +364,17 @@ fn read_call(
             taken = 0;
             break;
         }
-        let Some(piece) = next_piece(lex, &verb.name)? else {
-            if nested {
-                return Err(malformed(&verb.name, "a [ without its ]"));
-            }
-            break;
+        let piece = match waiting.take() {
+            Some(piece) => piece,
+            None => match next_piece(lex, &verb.name)? {
+                Some(piece) => piece,
+                None => {
+                    if nested {
+                        return Err(malformed(&verb.name, "a [ without its ]"));
+                    }
+                    break;
+                }
+            },
         };
         if piece == Piece::Close {
             if nested {
@@ -396,20 +404,34 @@ fn read_call(
             };
             let place = format!("/{}", qual.name);
             let value = match (qual.ty, has_value, negated) {
-                (_, true, true) | (_, false, false) if qual.ty != ValueType::Bool => {
-                    return Err(usage());
-                }
-                (ValueType::Bool, false, negated) => Arg::Value(Value::Bool(!negated)),
                 (_, true, true) => return Err(usage()),
+                (ValueType::Bool, false, negated) => Some(Arg::Value(Value::Bool(!negated))),
+                (_, false, false) if qual.ty != ValueType::Bool => {
+                    match next_piece(lex, &verb.name)? {
+                        Some(piece) if !matches!(piece, Piece::Qual(_) | Piece::Close) => {
+                            let read = read_arg(piece, lex, defined, &verb.name)?;
+                            Some(typed(read, qual.ty, &qual.check, &verb, &place)?)
+                        }
+                        other => {
+                            if !qual.optional {
+                                return Err(usage());
+                            }
+                            waiting = other;
+                            None
+                        }
+                    }
+                }
                 (ty, _, _) => {
                     let Some(next_piece) = next_piece(lex, &verb.name)? else {
                         return Err(usage());
                     };
                     let read = read_arg(next_piece, lex, defined, &verb.name)?;
-                    typed(read, ty, &qual.check, &verb, &place)?
+                    Some(typed(read, ty, &qual.check, &verb, &place)?)
                 }
             };
-            quals.insert(qual.name.clone(), value);
+            if let Some(value) = value {
+                quals.insert(qual.name.clone(), value);
+            }
             given.push(qual.name.clone());
             continue;
         }
@@ -473,7 +495,7 @@ fn read_call(
             );
         }
     }
-    Ok(Form::Call(Call { verb, params, quals }))
+    Ok(Form::Call(Box::new(Call { verb, params, quals, given })))
 }
 
 fn shown(piece: &Piece) -> String {
@@ -528,7 +550,7 @@ abbrev "SS" "SK"
 
     fn rd(line: &str, t: &Definitions) -> Result<Call, Diagnostic> {
         read(line, t).map(|form| match form {
-            Form::Call(call) => call,
+            Form::Call(call) => *call,
             computed => panic!("{}", computed.name()),
         })
     }

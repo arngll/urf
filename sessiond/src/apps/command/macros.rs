@@ -171,6 +171,7 @@ fn arg(verb: &mut Command, item: &str) -> Result<(), Error> {
             ty: ty.unwrap_or(ValueType::Bool),
             default,
             check: Check::default(),
+            optional: false,
             help: None,
         });
     } else {
@@ -415,6 +416,7 @@ command "p*ick" returns="command" help="Pick" {
         macros.define(sweep()).unwrap();
         let k1abc = station::Id::parse("K1ABC").unwrap();
         let bound = Invocation {
+            given: Vec::new(),
             verb: macros.command("sw").unwrap(),
             params: vec![ids(&[1, 2, 3, 4, 5]), Value::Callsign(k1abc.clone())],
             quals: [("DAYS".to_string(), Value::Int(14)), ("MINE".to_string(), Value::Bool(true))]
@@ -435,6 +437,7 @@ command "p*ick" returns="command" help="Pick" {
             ]
         );
         let bare = Invocation {
+            given: Vec::new(),
             verb: macros.command("sweep").unwrap(),
             params: vec![ids(&[7])],
             quals: BTreeMap::new(),
@@ -444,6 +447,7 @@ command "p*ick" returns="command" help="Pick" {
         assert_eq!(values, vec![Some(ids(&[7])), None, None, None]);
         let list = outer();
         let not_a_macro = Invocation {
+            given: Vec::new(),
             verb: list.command("list").unwrap(),
             params: vec![],
             quals: BTreeMap::new(),
@@ -472,6 +476,7 @@ command "p*ick" returns="command" help="Pick" {
         let Step::Done(replaced) = d.line("end", &outer).unwrap() else { panic!("done") };
         macros.define(*replaced).unwrap();
         let bound = Invocation {
+            given: Vec::new(),
             verb: macros.command("sw").unwrap(),
             params: vec![],
             quals: BTreeMap::new(),

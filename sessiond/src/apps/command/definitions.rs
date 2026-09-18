@@ -86,6 +86,7 @@ pub struct Qual {
     pub ty: ValueType,
     pub default: Option<String>,
     pub check: Check,
+    pub optional: bool,
     pub help: Option<String>,
 }
 
@@ -134,6 +135,7 @@ pub struct Invocation<'t> {
     pub verb: &'t Command,
     pub params: Vec<Value>,
     pub quals: BTreeMap<String, Value>,
+    pub given: Vec<String>,
 }
 
 impl Invocation<'_> {
@@ -168,6 +170,13 @@ impl Invocation<'_> {
             return Err(self.undeclared(&format!("/{name}")));
         }
         Ok(self.quals.get(&name.to_ascii_uppercase()))
+    }
+
+    pub fn was_given(&self, name: &str) -> Result<bool, Diagnostic> {
+        if !self.verb.quals.iter().any(|q| q.name.eq_ignore_ascii_case(name)) {
+            return Err(self.undeclared(&format!("/{name}")));
+        }
+        Ok(self.given.iter().any(|g| g.eq_ignore_ascii_case(name)))
     }
 
     /// Whether the boolean qualifier `name` was given as yes.
@@ -698,6 +707,7 @@ impl Command {
                     ty,
                     default: default_prop(node),
                     check,
+                    optional: node.get("min").and_then(KdlValue::as_integer) == Some(0),
                 });
                 Ok(())
             }
@@ -935,7 +945,7 @@ impl Definitions {
             .into_iter()
             .map(|(name, arg)| only(arg).map(|value| (name, value)))
             .collect::<Result<BTreeMap<_, _>, _>>()?;
-        Ok(Invocation { verb, params, quals })
+        Ok(Invocation { verb, params, quals, given: call.given.clone() })
     }
 
     /// The commands as help entries.

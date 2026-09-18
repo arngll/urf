@@ -17,6 +17,19 @@ command "s*end" category="Mail" bind="send" {
 abbrev "SP" "send /personal"
 abbrev "SB" "send /bulletin"
 abbrev "ST" "send /traffic"
+command "reply" category="Mail" help="Reply to a message" returns="text" {
+    args {
+        param "which" type="msglist" help="The message to reply to"
+    }
+}
+command "copy" category="Mail" help="Copy messages to another station" returns="text" {
+    args {
+        param "which" type="msglist" help="The messages to copy"
+        param "call" type="callsign" help="The station to copy them to"
+    }
+}
+abbrev "SR" "reply"
+abbrev "SC" "copy"
 command "r*ead" category="Mail" help="Read messages" returns="text" {
     args {
         param "which" type="msglist" help="Which messages: numbers, or a selection"
@@ -29,36 +42,28 @@ command "k*ill" category="Mail" help="Kill messages" returns="text" {
 }
 command "l*ist" category="Mail" help="List messages" returns="msglist" {
     args {
-        param "which" type="msglist" default="[new]" help="Which messages; those since your last listing when not given"
+        param "which" type="msglist" min=0 help="Which messages; those since your last listing when not given"
+        qual "rev*erse" type="bool" default=#false help="Newest first"
+        qual "la*st" type="int" help="Only the last so many"
+        qual "t*o" type="callsign" help="Only messages to a station"
+        qual "f*rom" type="callsign" help="Only messages from a station"
+        qual "a*t" type="word" help="Only messages for a BBS"
+        exclusive {
+            qual "pe*rsonal" type="bool" default=#false help="Only personal messages"
+            qual "bu*lletin" type="word" min=0 help="Only bulletins, of one category when named"
+            qual "tr*affic" type="bool" default=#false help="Only traffic"
+        }
     }
 }
-command "lb" category="Mail" help="List bulletins" bind="list-bulletins" returns="msglist" {
-    args {
-        param "category" type="word" min=0 help="Only this category"
-    }
-}
-command "lp" category="Mail" help="List personal messages" bind="list-personal" returns="msglist"
-command "lt" category="Mail" help="List traffic" bind="list-traffic" returns="msglist"
-command "ll" category="Mail" help="List the last so many messages" bind="list-last" returns="msglist" {
-    args {
-        param "n" type="int" range="1..1000"
-    }
-}
-command "l>" category="Mail" help="List messages to a station" bind="list-to" returns="msglist" {
-    args {
-        param "call" type="callsign"
-    }
-}
-command "l<" category="Mail" help="List messages from a station" bind="list-from" returns="msglist" {
-    args {
-        param "call" type="callsign"
-    }
-}
-command "l@" category="Mail" help="List messages for a BBS" bind="list-at" returns="msglist" {
-    args {
-        param "bbs" type="word"
-    }
-}
+command "lc" category="Mail" help="List the bulletin categories on offer" bind="categories" returns="text"
+abbrev "LR" "list /reverse"
+abbrev "LP" "list /personal"
+abbrev "LT" "list /traffic"
+abbrev "LB" "list /bulletin"
+abbrev "LL" "list /last"
+abbrev "L>" "list /to"
+abbrev "L<" "list /from"
+abbrev "L@" "list /at"
 abbrev "LM" "list [mine]"
 abbrev "LN" "list [status N]"
 abbrev "LY" "list [status Y]"

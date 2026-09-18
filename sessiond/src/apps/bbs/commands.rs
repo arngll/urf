@@ -10,7 +10,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::controller::Bbs;
+use super::controller::{Bbs, Taken};
 use super::format;
 use crate::apps::command::definitions::{DateSpec, Diagnostic, Invocation, Value, ValueType};
 use crate::apps::command::eval::{
@@ -40,6 +40,14 @@ pub enum BbsCommands {
     },
     /// NODE: back to the node.
     Node,
+    Categories,
+    Reply {
+        which: Selection,
+    },
+    Copy {
+        which: Selection,
+        to: String,
+    },
     /// A selection command: worth the selection it names.
     Select(Selection),
     Date {
@@ -76,31 +84,31 @@ const SIGNATURES: &[Signature] = &[
             Reads::optional("traffic", ValueType::Bool),
         ],
     },
+    Signature { operation: "categories", params: &[], quals: &[] },
+    Signature { operation: "reply", params: WHICH, quals: &[] },
+    Signature {
+        operation: "copy",
+        params: &[
+            Reads::required("which", ValueType::MsgList),
+            Reads::required("call", ValueType::Callsign),
+        ],
+        quals: &[],
+    },
     Signature { operation: "read", params: WHICH, quals: &[] },
     Signature { operation: "kill", params: WHICH, quals: &[] },
     Signature {
         operation: "list",
         params: &[Reads::optional("which", ValueType::MsgList)],
-        quals: &[],
-    },
-    Signature {
-        operation: "list-bulletins",
-        params: &[Reads::optional("category", ValueType::Word)],
-        quals: &[],
-    },
-    Signature { operation: "list-to", params: CALL, quals: &[] },
-    Signature { operation: "list-from", params: CALL, quals: &[] },
-    Signature {
-        operation: "list-at",
-        params: &[Reads::required("bbs", ValueType::Word)],
-        quals: &[],
-    },
-    Signature { operation: "list-personal", params: &[], quals: &[] },
-    Signature { operation: "list-traffic", params: &[], quals: &[] },
-    Signature {
-        operation: "list-last",
-        params: &[Reads::required("n", ValueType::Int)],
-        quals: &[],
+        quals: &[
+            Reads::optional("reverse", ValueType::Bool),
+            Reads::optional("last", ValueType::Int),
+            Reads::optional("to", ValueType::Callsign),
+            Reads::optional("from", ValueType::Callsign),
+            Reads::optional("at", ValueType::Word),
+            Reads::optional("personal", ValueType::Bool),
+            Reads::optional("bulletin", ValueType::Word),
+            Reads::optional("traffic", ValueType::Bool),
+        ],
     },
     Signature { operation: "node", params: &[], quals: &[] },
     Signature { operation: "personal", params: &[], quals: &[] },
@@ -201,6 +209,47 @@ fn selection(bound: &Invocation<'_>, name: &str) -> Result<Selection, Diagnostic
             got: other.to_string(),
         }),
     }
+}
+
+fn listed(bound: &Invocation<'_>) -> Result<Selection, Diagnostic> {
+    let mut which = selection_opt(bound, "which")?;
+    let mut narrow = |by: Selection| {
+        which = Some(match which.take() {
+            Some(so_far) => Selection::And(Box::new(so_far), Box::new(by)),
+            None => by,
+        });
+    };
+    if bound.was_given("personal")? {
+        narrow(Selection::Kind(message::Type::Personal));
+    }
+    if bound.was_given("traffic")? {
+        narrow(Selection::Kind(message::Type::Traffic));
+    }
+    if bound.was_given("bulletin")? {
+        let category = match bound.qual("bulletin")? {
+            Some(Value::Word(word)) => Some(word.to_ascii_uppercase()),
+            _ => None,
+        };
+        narrow(Selection::Bulletins(category));
+    }
+    if let Some(Value::Callsign(id)) = bound.qual("to")? {
+        narrow(Selection::To(id.to_string()));
+    }
+    if let Some(Value::Callsign(id)) = bound.qual("from")? {
+        narrow(Selection::From(id.to_string()));
+    }
+    if let Some(Value::Word(bbs)) = bound.qual("at")? {
+        narrow(Selection::At(bbs.to_ascii_uppercase()));
+    }
+    let bare = which.is_none() && bound.given.is_empty();
+    let mut which = which.unwrap_or(if bare { Selection::New } else { Selection::All });
+    if let Some(Value::Int(n)) = bound.qual("last")? {
+        which = Selection::Last(usize::try_from(*n).unwrap_or(usize::MAX), Box::new(which));
+    }
+    if bound.flag("reverse")? {
+        which = Selection::Reversed(Box::new(which));
+    }
+    Ok(which)
 }
 
 fn selection_opt(bound: &Invocation<'_>, name: &str) -> Result<Option<Selection>, Diagnostic> {
@@ -312,6 +361,51 @@ impl BbsCommands {
                 let headers = bbs.list(&which).map_err(store_error)?;
                 Ok(Evaluated::value(Value::MsgList(Selection::Listed(headers))))
             }
+            Self::Categories => {
+                let categories = bbs.categories().map_err(store_error)?;
+                if categories.is_empty() {
+                    return text("No bulletins.\n".to_owned());
+                }
+                let mut out = String::new();
+                for (category, count) in categories {
+                    out.push_str(&format!("{category:<10} {count:>5}\n"));
+                }
+                text(out)
+            }
+            Self::Reply { which } => {
+                let Some(id) = chosen(bbs, &which)?.into_iter().next() else {
+                    return text("No messages.\n".to_owned());
+                };
+                match bbs.reply_to(id).map_err(store_error)? {
+                    Taken::Got(composing) => text(format!(
+                        "Reply to {} -- Subject: {}\n",
+                        composing.to,
+                        composing.subject.unwrap_or_default()
+                    )),
+                    Taken::NotFound => text("No such message.\n".to_owned()),
+                    Taken::NotYours => text("That message is not yours.\n".to_owned()),
+                }
+            }
+            Self::Copy { which, to } => {
+                let ids = chosen(bbs, &which)?;
+                if ids.is_empty() {
+                    return text("No messages.\n".to_owned());
+                }
+                let mut out = String::new();
+                for id in ids {
+                    let said = match bbs.copy_to(id, &to) {
+                        Ok(Taken::Got(sent)) => format::format_send_result(&sent),
+                        Ok(Taken::NotFound) => "No such message.\n".to_owned(),
+                        Ok(Taken::NotYours) => "That message is not yours.\n".to_owned(),
+                        Err(e) => {
+                            log::error!("BBS copy: {e}");
+                            "System error, please try again.\n".to_owned()
+                        }
+                    };
+                    out.push_str(&said);
+                }
+                text(out)
+            }
             Self::Select(which) => Ok(Evaluated::value(Value::MsgList(which))),
             Self::Date { days } => {
                 let date =
@@ -382,28 +476,10 @@ impl Bound for BbsCommands {
             },
             "read" => Self::Read { which: selection(bound, "which")? },
             "kill" => Self::Kill { which: selection(bound, "which")? },
-            "list" => Self::List {
-                which: selection_opt(bound, "which")?
-                    .unwrap_or(Selection::Last(20, Box::new(Selection::All))),
-            },
-            "list-bulletins" => Self::List {
-                which: Selection::Bulletins(
-                    bound.word_opt("category")?.map(|c| c.to_ascii_uppercase()),
-                ),
-            },
-            "list-to" => Self::List { which: Selection::To(call(bound)?) },
-            "list-from" => Self::List { which: Selection::From(call(bound)?) },
-            "list-at" => {
-                Self::List { which: Selection::At(bound.word("bbs")?.to_ascii_uppercase()) }
-            }
-            "list-personal" => Self::List { which: Selection::Kind(message::Type::Personal) },
-            "list-traffic" => Self::List { which: Selection::Kind(message::Type::Traffic) },
-            "list-last" => Self::List {
-                which: Selection::Last(
-                    usize::try_from(bound.int("n")?).unwrap_or(usize::MAX),
-                    Box::new(Selection::All),
-                ),
-            },
+            "list" => Self::List { which: listed(bound)? },
+            "categories" => Self::Categories,
+            "reply" => Self::Reply { which: selection(bound, "which")? },
+            "copy" => Self::Copy { which: selection(bound, "which")?, to: call(bound)? },
             "node" => Self::Node,
             "personal" => Self::Select(Selection::Kind(message::Type::Personal)),
             "traffic" => Self::Select(Selection::Kind(message::Type::Traffic)),
@@ -492,9 +568,13 @@ mod tests {
         assert_eq!(defs.aligned_with(BbsCommands::signatures()), Ok(()));
         assert_eq!(defs.command("quit").unwrap().bind, "bye");
         assert_eq!(defs.command("q").unwrap().name, "QTH");
-        assert_eq!(defs.command("lb").unwrap().bind, "list-bulletins");
+        assert_eq!(defs.command("lc").unwrap().bind, "categories");
         assert_eq!(defs.command("na").unwrap().bind, "name");
-        assert_eq!(defs.command("l").unwrap().usage(), "L[IST] [which]");
+        assert_eq!(
+            defs.command("l").unwrap().usage(),
+            "L[IST] [which] [/REV[ERSE]] [/LA[ST]=int] [/T[O]=callsign] [/F[ROM]=callsign] \
+             [/A[T]=word] [/PE[RSONAL]] [/BU[LLETIN]=word] [/TR[AFFIC]]"
+        );
         assert_eq!(defs.command("r").unwrap().usage(), "R[EAD] which");
         assert_eq!(defs.command("last").unwrap().usage(), "LAST n [of]");
         assert_eq!(defs.abbrev("lm"), Some("list [mine]"));
@@ -591,6 +671,40 @@ mod tests {
         assert_eq!(
             BbsCommands::bind("send", &bad).unwrap_err().to_string(),
             "*** Usage: S[END] to [route] [/PE[RSONAL]] [/BU[LLETIN]] [/TR[AFFIC]]"
+        );
+    }
+
+    #[test]
+    fn a_listing_runs_newest_first_when_asked_and_names_the_categories_on_offer() {
+        assert_eq!(
+            bound("lr"),
+            BbsCommands::List { which: Selection::Reversed(Box::new(Selection::All)) }
+        );
+        assert_eq!(
+            bound("list 1-3 /reverse"),
+            BbsCommands::List { which: Selection::Reversed(Box::new(ids(&[1, 2, 3]))) }
+        );
+        assert_eq!(
+            bound("lb wx /rev"),
+            BbsCommands::List {
+                which: Selection::Reversed(Box::new(Selection::Bulletins(Some("WX".into()))))
+            }
+        );
+        assert_eq!(
+            bound("list /personal /to w1aw"),
+            BbsCommands::List {
+                which: Selection::And(
+                    Box::new(Selection::Kind(message::Type::Personal)),
+                    Box::new(Selection::To("W1AW".into()))
+                )
+            }
+        );
+        assert_eq!(bound("list"), BbsCommands::List { which: Selection::New });
+        assert_eq!(bound("lc"), BbsCommands::Categories);
+        assert_eq!(bound("sr 7"), BbsCommands::Reply { which: ids(&[7]) });
+        assert_eq!(
+            bound("sc 7 VK2DOT"),
+            BbsCommands::Copy { which: ids(&[7]), to: "VK2DOT".to_owned() }
         );
     }
 }

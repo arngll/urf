@@ -137,7 +137,44 @@ impl Bbs {
     }
 
     pub fn compose(&mut self, kind: message::Type, to: String, at: String) {
-        self.composing = Some(Composition { kind, to, at });
+        self.composing = Some(Composition { kind, to, at, subject: None });
+    }
+
+    pub fn reply_to(&mut self, id: message::Id) -> Result<Taken<Composition>, StoreError> {
+        let content = match self.read(id)? {
+            Read::Message(content) => content,
+            Read::NotFound => return Ok(Taken::NotFound),
+            Read::NotYours => return Ok(Taken::NotYours),
+        };
+        let subject = if content.header.subject.to_ascii_uppercase().starts_with("RE:") {
+            content.header.subject.clone()
+        } else {
+            format!("Re: {}", content.header.subject)
+        };
+        let composition = Composition {
+            kind: message::Type::Personal,
+            to: content.header.from.clone(),
+            at: String::new(),
+            subject: Some(subject),
+        };
+        self.composing = Some(composition.clone());
+        Ok(Taken::Got(composition))
+    }
+
+    pub fn copy_to(&mut self, id: message::Id, to: &str) -> Result<Taken<SendResult>, SendError> {
+        let content = match self.read(id)? {
+            Read::Message(content) => content,
+            Read::NotFound => return Ok(Taken::NotFound),
+            Read::NotYours => return Ok(Taken::NotYours),
+        };
+        let sent = self.store(
+            message::Type::Personal,
+            &to.to_ascii_uppercase(),
+            "",
+            &content.header.subject,
+            &content.body,
+        )?;
+        Ok(Taken::Got(sent))
     }
 
     /// The composition SEND began, taken by whoever collects it.
@@ -219,6 +256,11 @@ impl Bbs {
             Selection::Not(a) => {
                 let a: Vec<message::Id> = self.pick(a, all).into_iter().map(|h| h.id).collect();
                 keep(&|h| !a.contains(&h.id))
+            }
+            Selection::Reversed(of) => {
+                let mut picked = self.pick(of, all);
+                picked.reverse();
+                picked
             }
             Selection::Listed(headers) => {
                 let ids: Vec<message::Id> = headers.iter().map(|h| h.id).collect();
@@ -307,6 +349,15 @@ impl Bbs {
     }
 
     /// List messages from a specific callsign.
+    pub fn categories(&self) -> Result<Vec<(String, usize)>, StoreError> {
+        let mut counts: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
+        for header in self.select(&message::Selection::Bulletins(None))? {
+            *counts.entry(header.to.to_ascii_uppercase()).or_default() += 1;
+        }
+        Ok(counts.into_iter().collect())
+    }
+
     pub fn list_from(&mut self, call: &str) -> Result<Vec<message::Header>, StoreError> {
         self.list(&message::Selection::From(call.to_ascii_uppercase()))
     }
@@ -492,6 +543,14 @@ pub struct Composition {
     pub kind: message::Type,
     pub to: String,
     pub at: String,
+    pub subject: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Taken<T> {
+    Got(T),
+    NotFound,
+    NotYours,
 }
 
 /// Content of a read message.
@@ -1066,5 +1125,90 @@ mod tests {
         bbs.set_zip("98101").unwrap();
         let profile = bbs.view_profile().unwrap();
         assert_eq!(profile.zip, "98101");
+    }
+
+    #[tokio::test]
+    async fn the_bbs_names_each_bulletin_category_and_how_much_is_in_it() {
+        let (mut bbs, _messages) = test_bbs("K1ABC");
+        for (to, subject) in
+            [("ALL", "a notice"), ("ALL", "another notice"), ("SALE", "a radio"), ("NOAM", "a net")]
+        {
+            bbs.store(message::Type::Bulletin, to, "", subject, "body").unwrap();
+        }
+        bbs.store(message::Type::Personal, "K1ABC", "", "hello", "body").unwrap();
+
+        assert_eq!(
+            bbs.categories().unwrap(),
+            vec![("ALL".to_owned(), 2), ("NOAM".to_owned(), 1), ("SALE".to_owned(), 1)],
+            "categories come in order, personal mail is not one of them"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reversed_listing_shows_the_newest_first() {
+        let (mut bbs, _messages) = test_bbs("K1ABC");
+        for subject in ["first", "second", "third"] {
+            bbs.store(message::Type::Personal, "K1ABC", "", subject, "body").unwrap();
+        }
+        let forwards: Vec<String> =
+            bbs.list(&message::Selection::All).unwrap().into_iter().map(|h| h.subject).collect();
+        assert_eq!(forwards, ["first", "second", "third"]);
+
+        let backwards: Vec<String> = bbs
+            .list(&message::Selection::Reversed(Box::new(message::Selection::All)))
+            .unwrap()
+            .into_iter()
+            .map(|h| h.subject)
+            .collect();
+        assert_eq!(backwards, ["third", "second", "first"]);
+    }
+
+    #[tokio::test]
+    async fn a_reply_goes_back_to_whoever_sent_it_under_the_same_subject() {
+        let (mut bbs, _messages) = test_bbs("K1ABC");
+        bbs.store(message::Type::Personal, "K1ABC", "", "a question", "body").unwrap();
+        let sent = bbs.select(&message::Selection::All).unwrap();
+        let id = sent[0].id;
+
+        let Taken::Got(composing) = bbs.reply_to(id).unwrap() else {
+            panic!("the message is there")
+        };
+        assert_eq!(
+            composing,
+            Composition {
+                kind: message::Type::Personal,
+                to: "K1ABC".to_owned(),
+                at: String::new(),
+                subject: Some("Re: a question".to_owned()),
+            }
+        );
+
+        bbs.store(message::Type::Personal, "K1ABC", "", "Re: a question", "body").unwrap();
+        let again = bbs.select(&message::Selection::All).unwrap();
+        let Taken::Got(replied) = bbs.reply_to(again[1].id).unwrap() else { panic!("there too") };
+        assert_eq!(
+            replied.subject,
+            Some("Re: a question".to_owned()),
+            "a reply to a reply does not stack up Re:"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_copy_goes_to_another_station_word_for_word() {
+        let (mut bbs, _messages) = test_bbs("K1ABC");
+        bbs.store(message::Type::Personal, "K1ABC", "", "a notice", "the body\nof it").unwrap();
+        let id = bbs.select(&message::Selection::All).unwrap()[0].id;
+
+        bbs.copy_to(id, "VK2DOT").unwrap();
+
+        let all = bbs.select(&message::Selection::All).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[1].to, "VK2DOT");
+        assert_eq!(all[1].subject, "a notice");
+        assert_eq!(all[1].from, "K1ABC", "a copy is sent by whoever copied it");
+        let Read::Message(read) = bbs.read(all[1].id).unwrap() else {
+            panic!("a copy is a message")
+        };
+        assert_eq!(read.body, "the body\nof it");
     }
 }

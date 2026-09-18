@@ -218,7 +218,7 @@ impl CommandStack {
                 Err(left) => return Ok(left),
             };
         }
-        let bound = Invocation { verb: &call.verb, params, quals };
+        let bound = Invocation { verb: &call.verb, params, quals, given: call.given.clone() };
         let mut evaluated = None;
         for parser in &mut self.parsers {
             if let Some(result) = parser.evaluate(&bound, state).await {
