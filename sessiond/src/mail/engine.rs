@@ -245,7 +245,8 @@ impl ForwardEngine {
         Ok(queue)
     }
 
-    /// Decide a partner's proposals: a BID the store knows is declined,
+    /// Decide a partner's proposals: a BID the store knows is
+    /// declined, one the filters would throw away is declined, and
     /// everything else accepted.
     pub fn dispositions(
         &self,
@@ -255,6 +256,19 @@ impl ForwardEngine {
         proposals
             .iter()
             .map(|prop| {
+                let would_throw_away = self.filter_config.what_to_do(&filters::Message {
+                    kind: filters::msg_type_to_char(prop.msg_type),
+                    from: &prop.from,
+                    to: &prop.to,
+                    at: &prop.at_bbs,
+                    bid: &prop.bid,
+                    subject: "",
+                    body: "",
+                    length: prop.size,
+                }) == FilterResult::Reject;
+                if would_throw_away {
+                    return Disposition::Reject;
+                }
                 if prop.bid.is_empty() {
                     return Disposition::Accept;
                 }
@@ -1296,5 +1310,50 @@ mod tests {
         let cfg = engine.remote_config(&w1aw).unwrap();
         assert!(cfg.id.as_ref().is_some_and(|sid| sid.to_string() == "W1AW"));
         assert!(engine.remote_config(&id("NOBODY")).is_none());
+    }
+
+    #[test]
+    fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
+        let dir = TempDir::new().unwrap();
+        let store = message_store::Handle::open(&dir.path().join("mail.db")).unwrap();
+        let mut engine = ForwardEngine::new(Vec::new(), "N7LEM".to_owned());
+        engine.filter_config = FilterConfig {
+            rej_from: vec!["W1AW".into()],
+            fbb_filters: vec![crate::mail::filters::FbbFilter {
+                action: 'R',
+                msg_type: 'B',
+                from: String::new(),
+                at: String::new(),
+                to: String::new(),
+                bid: String::new(),
+                max_len: 5000,
+            }],
+            ..FilterConfig::default()
+        };
+
+        let proposed = |kind, from: &str, size| Proposal {
+            format: crate::mail::fbb::proposal::ProposalFormat::Ascii,
+            msg_type: kind,
+            from: from.to_owned(),
+            to: "ALL".to_owned(),
+            at_bbs: "NOAM".to_owned(),
+            bid: String::new(),
+            size,
+            compressed_size: 0,
+        };
+
+        assert_eq!(
+            engine.dispositions(
+                &[
+                    proposed(message::Type::Bulletin, "K1ABC", 6000),
+                    proposed(message::Type::Bulletin, "K1ABC", 100),
+                    proposed(message::Type::Personal, "W1AW", 100),
+                ],
+                &store,
+            ),
+            vec![Disposition::Reject, Disposition::Accept, Disposition::Reject],
+            "a proposal names its size and its sender, so what the station \
+             would throw away is declined before the channel is spent on it"
+        );
     }
 }

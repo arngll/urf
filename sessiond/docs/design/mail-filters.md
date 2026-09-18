@@ -62,3 +62,19 @@ is held in one place an operator can read, they hold by sender and by
 recipient rather than only by recipient, and they are already what
 the held message, the notice and the release are built on.  A per-user
 bit would be a second place to look and a second thing to keep true.
+
+## Refusing before the body comes
+
+An FBB proposal names a message's kind, its sender, its recipient, its
+BBS and its size before a byte of the body is sent, which is
+everything a rule needs but the words in it.  A proposal a rule would
+reject is therefore declined at the proposal, not after the transfer:
+the partner sends the next message instead, and the channel is not
+spent on something that was going to be thrown away.  A rule naming a
+length is how an operator refuses what is too big, and this is where
+that refusal is worth having.
+
+A rule that turns on a bad word cannot fire here, since the body has
+not arrived; such a message is taken and then held, as it always was.
+A proposal a rule would *hold* is also taken: holding is something to
+do with a message, not a reason to refuse one.
