@@ -1,0 +1,44 @@
+binds "ChatCommands"
+command "t*opic" category="Chat" help="Join a topic, or list them" returns="text" {
+    args {
+        param "topic" type="word" min=0
+    }
+}
+command "u*sers" category="Chat" help="List users in this topic" returns="text"
+command "j*oin" category="Chat" help="Join a room, or list them" returns="text" {
+    args {
+        param "room" type="word" min=0
+    }
+}
+command "s*end" category="Chat" help="Send a private message" returns="text" {
+    args {
+        param "call" type="word"
+        param "text" type="text"
+    }
+}
+command "n*ame" category="Profile" help="Show or set your name" returns="text" {
+    args {
+        param "name" type="text" min=0
+    }
+}
+command "q*th" category="Profile" help="Show or set your QTH" returns="text" {
+    args {
+        param "qth" type="text" min=0
+    }
+}
+command "e*cho" category="Profile" help="Toggle echo of your own lines" returns="text"
+command "a*lert" category="Profile" help="Toggle bells" returns="text"
+command "shown*ames" category="Profile" help="Toggle name display" returns="text"
+command "ti*me" category="Profile" help="Toggle timestamps" returns="text"
+command "k*nown" category="Info" help="Show known nodes" returns="text"
+command "p*orts" category="Info" help="Show link status" returns="text"
+command "hi*story" category="Info" help="Show the last so many minutes" returns="text" {
+    args {
+        param "minutes" type="word" min=0
+    }
+}
+command "f*orce" category="Info" help="Force link reconnect" returns="text"
+command "h*elp" category="Chat" help="Show this help" returns="text"
+command "b*ye" category="Chat" help="Leave chat" exits=#true
+command "quit" category="Chat" help="Disconnect from the node" exits=#true
+abbrev "?" "help"

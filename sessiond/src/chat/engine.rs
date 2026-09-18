@@ -18,6 +18,8 @@ use std::time::Instant;
 
 use tokio::sync::mpsc;
 
+use crate::apps::command::definitions::{Definitions, Diagnostic, Invocation, ValueType};
+use crate::apps::command::eval::{Bound, Reads, Signature};
 use crate::chat::message::{Message, MessageBody, Topic};
 use crate::chat::protocol::{self, Frame, FrameType, LinkMessage};
 use crate::chat::types::*;
@@ -98,6 +100,112 @@ struct DupEntry {
 }
 
 /// The chat engine. Owns all chat state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatCommands {
+    Topic(String),
+    Users,
+    Join(String),
+    Send(String, String),
+    Name(String),
+    Qth(String),
+    Echo,
+    Alert,
+    ShowNames,
+    Time,
+    Known,
+    Ports,
+    History(String),
+    Force,
+    Help,
+    Bye,
+    Quit,
+}
+
+const SIGNATURES: &[Signature] = &[
+    Signature {
+        operation: "topic",
+        params: &[Reads::optional("topic", ValueType::Word)],
+        quals: &[],
+    },
+    Signature { operation: "users", params: &[], quals: &[] },
+    Signature {
+        operation: "join",
+        params: &[Reads::optional("room", ValueType::Word)],
+        quals: &[],
+    },
+    Signature {
+        operation: "send",
+        params: &[
+            Reads::required("call", ValueType::Word),
+            Reads::required("text", ValueType::Text),
+        ],
+        quals: &[],
+    },
+    Signature {
+        operation: "name",
+        params: &[Reads::optional("name", ValueType::Text)],
+        quals: &[],
+    },
+    Signature { operation: "qth", params: &[Reads::optional("qth", ValueType::Text)], quals: &[] },
+    Signature { operation: "echo", params: &[], quals: &[] },
+    Signature { operation: "alert", params: &[], quals: &[] },
+    Signature { operation: "shownames", params: &[], quals: &[] },
+    Signature { operation: "time", params: &[], quals: &[] },
+    Signature { operation: "known", params: &[], quals: &[] },
+    Signature { operation: "ports", params: &[], quals: &[] },
+    Signature {
+        operation: "history",
+        params: &[Reads::optional("minutes", ValueType::Word)],
+        quals: &[],
+    },
+    Signature { operation: "force", params: &[], quals: &[] },
+    Signature { operation: "help", params: &[], quals: &[] },
+    Signature { operation: "bye", params: &[], quals: &[] },
+    Signature { operation: "quit", params: &[], quals: &[] },
+];
+
+const CHAT: &str = include_str!("definitions/chat.kdl");
+
+fn definitions() -> &'static Definitions {
+    static PARSED: std::sync::OnceLock<Definitions> = std::sync::OnceLock::new();
+    PARSED.get_or_init(|| {
+        Definitions::parse(CHAT).expect("the chat definitions are checked by their test")
+    })
+}
+
+impl Bound for ChatCommands {
+    const NAME: &'static str = "ChatCommands";
+
+    fn signatures() -> &'static [Signature] {
+        SIGNATURES
+    }
+
+    fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+        let word = |name| bound.word_opt(name).map(Option::unwrap_or_default);
+        let text = |name| bound.text_opt(name).map(Option::unwrap_or_default);
+        Ok(match operation {
+            "topic" => Self::Topic(word("topic")?),
+            "users" => Self::Users,
+            "join" => Self::Join(word("room")?),
+            "send" => Self::Send(bound.word("call")?, bound.text("text")?),
+            "name" => Self::Name(text("name")?),
+            "qth" => Self::Qth(text("qth")?),
+            "echo" => Self::Echo,
+            "alert" => Self::Alert,
+            "shownames" => Self::ShowNames,
+            "time" => Self::Time,
+            "known" => Self::Known,
+            "ports" => Self::Ports,
+            "history" => Self::History(word("minutes")?),
+            "force" => Self::Force,
+            "help" => Self::Help,
+            "bye" => Self::Bye,
+            "quit" => Self::Quit,
+            other => return Err(Diagnostic::Unknown(other.to_owned())),
+        })
+    }
+}
+
 pub struct Engine {
     config: Config,
 
@@ -333,29 +441,31 @@ impl Engine {
     // ========================================================================
 
     fn process_slash_command(&mut self, user_id: UserId, line: &str) -> Option<String> {
-        let parts: Vec<&str> = line[1..].splitn(2, ' ').collect();
-        let cmd = parts[0].to_uppercase();
-        let args = if parts.len() > 1 { parts[1].trim() } else { "" };
-
-        match cmd.as_str() {
-            "T" | "TOPIC" => Some(self.cmd_topic(user_id, args)),
-            "U" | "USERS" => Some(self.cmd_users(user_id)),
-            "S" | "SEND" => Some(self.cmd_send(user_id, args)),
-            "N" | "NAME" => Some(self.cmd_name(user_id, args)),
-            "Q" | "QTH" => Some(self.cmd_qth(user_id, args)),
-            "E" | "ECHO" => Some(self.cmd_echo(user_id)),
-            "A" | "ALERT" => Some(self.cmd_alert(user_id)),
-            "SHOWNAMES" => Some(self.cmd_show_names(user_id)),
-            "TIME" => Some(self.cmd_show_time(user_id)),
-            "K" | "KNOWN" => Some(self.cmd_known_nodes()),
-            "P" | "PORTS" => Some(self.cmd_ports()),
-            "HISTORY" => Some(self.cmd_history(args)),
-            "F" | "FORCE" => Some(self.cmd_force_links()),
-            "J" | "JOIN" => Some(self.cmd_join_room(user_id, args)),
-            "H" | "HELP" | "?" => Some(self.cmd_help()),
-            "B" | "BYE" => None, // Handled by caller
-            "QUIT" => None,      // Handled by caller
-            _ => Some(format!("Unknown command: /{cmd}\n")),
+        let bound = match definitions().resolve(&line[1..]) {
+            Ok(bound) => bound,
+            Err(shown) => return Some(format!("{shown}\n")),
+        };
+        let command = match ChatCommands::bind(&bound.verb.bind, &bound) {
+            Ok(command) => command,
+            Err(shown) => return Some(format!("{shown}\n")),
+        };
+        match command {
+            ChatCommands::Topic(topic) => Some(self.cmd_topic(user_id, &topic)),
+            ChatCommands::Users => Some(self.cmd_users(user_id)),
+            ChatCommands::Send(to, text) => Some(self.cmd_send(user_id, &format!("{to} {text}"))),
+            ChatCommands::Name(name) => Some(self.cmd_name(user_id, &name)),
+            ChatCommands::Qth(qth) => Some(self.cmd_qth(user_id, &qth)),
+            ChatCommands::Echo => Some(self.cmd_echo(user_id)),
+            ChatCommands::Alert => Some(self.cmd_alert(user_id)),
+            ChatCommands::ShowNames => Some(self.cmd_show_names(user_id)),
+            ChatCommands::Time => Some(self.cmd_show_time(user_id)),
+            ChatCommands::Known => Some(self.cmd_known_nodes()),
+            ChatCommands::Ports => Some(self.cmd_ports()),
+            ChatCommands::History(minutes) => Some(self.cmd_history(&minutes)),
+            ChatCommands::Force => Some(self.cmd_force_links()),
+            ChatCommands::Join(room) => Some(self.cmd_join_room(user_id, &room)),
+            ChatCommands::Help => Some(self.cmd_help()),
+            ChatCommands::Bye | ChatCommands::Quit => None,
         }
     }
 
@@ -622,24 +732,11 @@ impl Engine {
     }
 
     fn cmd_help(&self) -> String {
-        "Chat commands:\n\
-         \x20 /T [topic]    — Join/list topics\n\
-         \x20 /U            — List users in topic\n\
-         \x20 /S call text  — Private message\n\
-         \x20 /N [name]     — Set/show name\n\
-         \x20 /Q [qth]      — Set/show QTH\n\
-         \x20 /E            — Toggle echo\n\
-         \x20 /A            — Toggle bells\n\
-         \x20 /ShowNames    — Toggle name display\n\
-         \x20 /Time         — Toggle timestamps\n\
-         \x20 /K            — Show known nodes\n\
-         \x20 /P            — Show link status\n\
-         \x20 /History nn   — Show last nn minutes\n\
-         \x20 /J [room]     — Join/list rooms\n\
-         \x20 /F            — Force link reconnect\n\
-         \x20 /B            — Leave chat\n\
-         \x20 /QUIT         — Disconnect from node\n"
-            .to_string()
+        let mut out = String::from("Chat commands:\n");
+        for entry in definitions().help() {
+            out.push_str(&format!("  /{:<12} {}\n", entry.command, entry.description));
+        }
+        out
     }
 
     // ========================================================================
@@ -1575,6 +1672,37 @@ mod tests {
 
         let resp = engine.user_input(id, "/H").unwrap();
         assert!(resp.contains("Chat commands:"));
+    }
+
+    #[test]
+    fn the_definitions_hold_together_and_bind_the_chat_set() {
+        let chat = Definitions::parse(CHAT).expect("the chat definitions parse");
+        assert_eq!(chat.aligned_with(ChatCommands::signatures()), Ok(()));
+    }
+
+    #[test]
+    fn h_is_help_and_hi_is_history() {
+        let mut engine = Engine::new(test_config());
+        let (tx, _rx) = mpsc::channel(16);
+        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
+
+        let helped = engine.user_input(id, "/H").unwrap();
+        assert!(helped.starts_with("Chat commands:"), "{helped}");
+        assert!(helped.contains("/H[ELP]"), "help lists itself: {helped}");
+        assert!(helped.contains("/HI[STORY]"), "and says how to ask for history: {helped}");
+
+        let heard = engine.user_input(id, "/HI 10").unwrap();
+        assert!(!heard.starts_with("Chat commands:"), "/HI is not help: {heard}");
+    }
+
+    #[test]
+    fn a_command_no_truncation_reaches_is_unknown() {
+        let mut engine = Engine::new(test_config());
+        let (tx, _rx) = mpsc::channel(16);
+        let (id, _) = engine.user_login(station::Id::parse("W1AW").unwrap(), "Hiram", tx).unwrap();
+
+        let said = engine.user_input(id, "/NOSUCHTHING").unwrap();
+        assert_eq!(said, "*** Unknown command: NOSUCHTHING\n");
     }
 
     #[test]
