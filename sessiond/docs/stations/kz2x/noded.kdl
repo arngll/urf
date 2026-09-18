@@ -86,7 +86,7 @@ services {
     // Direwolf did.
     aprs {
         id "KZ2X-5"
-        ports 2
+        ports "vhf1"
         beacon {
             interval 600
             symbol "/" "#"

@@ -27,7 +27,6 @@ use crate::types::config::{
     LifetimeOverride, MailConfig, MqttConfig, Passcode, RelayConfig, TncEmuPortConfig,
 };
 use crate::types::netrom;
-use crate::types::port;
 use crate::types::station;
 
 use crate::types::config::ConfigBuildError;
@@ -456,13 +455,7 @@ fn parse_aprs_config(
     let id = kdl_station_id(doc, "id")?
         .ok_or_else(|| ConfigError::Missing("services.aprs.id".to_string()))?;
     let ports = positional_values(doc, "ports")
-        .map(|value| {
-            let n = integer_of("ports", value)?;
-            u16::try_from(n)
-                .ok()
-                .and_then(port::Num::new)
-                .ok_or_else(|| invalid("ports", n, "expected a port number from 1 to 65535"))
-        })
+        .map(|value| string_of("ports", value))
         .collect::<Result<Vec<_>, _>>()?;
     let beacon = match kdl_children(doc, "beacon") {
         None => None,
@@ -752,10 +745,9 @@ fn parse_gateway_service(
     let call = match positional.as_slice() {
         ["ax25", dst] => {
             let port = property("port")
-                .and_then(KdlValue::as_integer)
-                .and_then(|n| u16::try_from(n).ok())
-                .and_then(crate::types::port::Num::new)
-                .ok_or_else(|| invalid("gateway call ax25", *dst, "needs port=N (1-65535)"))?;
+                .and_then(KdlValue::as_string)
+                .ok_or_else(|| invalid("gateway call ax25", *dst, "needs port=\"name\""))?
+                .to_owned();
             let via = match property("via").and_then(KdlValue::as_string) {
                 Some(list) => {
                     list.split(',').map(|digi| callsign(digi.trim())).collect::<Result<_, _>>()?
@@ -842,19 +834,22 @@ fn parse_address_block(doc: &KdlDocument) -> Result<Vec<config::services::Addres
                     .and_then(|e| e.value().as_string())
                 {
                     None => config::services::Ports::Every,
-                    Some(list) => config::services::Ports::Only(
-                        list.split(',')
-                            .map(|n| {
-                                n.trim().parse::<crate::types::port::Num>().map_err(|_| {
-                                    invalid(
-                                        &format!("address ax25 {id} ports"),
-                                        list,
-                                        "ports are numbers 1-65535, separated by commas",
-                                    )
-                                })
-                            })
-                            .collect::<Result<_, _>>()?,
-                    ),
+                    Some(list) => {
+                        let named: Vec<String> = list
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|name| !name.is_empty())
+                            .map(str::to_owned)
+                            .collect();
+                        if named.is_empty() {
+                            return Err(invalid(
+                                &format!("address ax25 {id} ports"),
+                                list,
+                                "ports are named, separated by commas",
+                            ));
+                        }
+                        config::services::Ports::Only(named)
+                    }
                 };
                 addrs.push(config::services::Address::Ax25 { id, ports });
             }
@@ -980,21 +975,15 @@ fn parse_chat_link_config(doc: &KdlDocument) -> Result<ChatLinkConfig, ConfigErr
     Ok(ChatLinkConfig { remote, alias })
 }
 
-/// `ax25 port=N` beside a partner's callsign, with `via="A,B"` for
+/// `ax25 port="name"` beside a partner's callsign, with `via="A,B"` for
 /// digipeaters.  Absent, the partner is reached by NET/ROM.
 fn parse_forward_via(doc: &KdlDocument) -> Result<ForwardVia, ConfigError> {
     let Some(node) = doc.get("ax25") else {
         return Ok(ForwardVia::Netrom);
     };
     let port = match node.get("port") {
-        None => crate::types::port::Num::new(1).expect("port 1 is a port"),
-        Some(value) => {
-            let n = integer_of("ax25 port", value)?;
-            u16::try_from(n)
-                .ok()
-                .and_then(crate::types::port::Num::new)
-                .ok_or_else(|| invalid("ax25 port", n, "expected a port number from 1 to 65535"))?
-        }
+        None => return Err(ConfigError::Missing("forward remote ax25 port".to_string())),
+        Some(value) => string_of("ax25 port", value)?,
     };
     let via = match node.get("via") {
         None => Vec::new(),
@@ -1674,7 +1663,7 @@ station {
 services {
     aprs {
         id "N7LEM-9"
-        ports 1 2
+        ports "vhf0" "vhf1"
         beacon {
             interval 600
             path "WIDE1-1"
@@ -1703,7 +1692,7 @@ services {
             Some(&config::AprsStationConfig {
                 id: station::Id::parse("N7LEM-9").unwrap(),
                 dest: "APBPQR".into(),
-                ports: vec![port::Num::new(1).unwrap(), port::Num::new(2).unwrap()],
+                ports: vec!["vhf0".to_owned(), "vhf1".to_owned()],
                 rx_only: false,
                 max_stations: 5000,
                 icon_file: None,
@@ -1754,7 +1743,7 @@ services {
         );
         assert_eq!(
             value_error("services { aprs { id \"N7LEM-9\"; ports 0 } }"),
-            "ports = \"0\": expected a port number from 1 to 65535"
+            "ports = \"0\": expected a string"
         );
         assert_eq!(
             value_error(
@@ -1950,21 +1939,18 @@ services {
     }
 
     #[test]
-    fn a_port_number_reaches_65535() {
+    fn a_port_is_named_not_numbered() {
         let cfg = accept(
-            "station { callsign \"N7LEM\" }\nservices { aprs { id \"N7LEM-9\"; ports 200 65535 } }",
+            "station { callsign \"N7LEM\" }\nservices { aprs { id \"N7LEM-9\"; ports \"vhf1\" \"70cm\" } }",
+        );
+        assert_eq!(cfg.aprs().unwrap().ports, ["vhf1", "70cm"]);
+        assert_eq!(
+            value_error("services { aprs { id \"N7LEM-9\"; ports 2 } }"),
+            "ports = \"2\": expected a string"
         );
         assert_eq!(
-            cfg.aprs().unwrap().ports.iter().map(|p| u16::from(*p)).collect::<Vec<_>>(),
-            [200, 65535]
-        );
-        assert_eq!(
-            value_error("services { aprs { id \"N7LEM-9\"; ports 65536 } }"),
-            "ports = \"65536\": expected a port number from 1 to 65535"
-        );
-        assert_eq!(
-            value_error("services { bbs { forward_remote { id \"VK2DOT\"\n ax25 port=70000 } } }"),
-            "ax25 port = \"70000\": expected a port number from 1 to 65535"
+            value_error("services { bbs { forward_remote { id \"VK2DOT\"\n ax25 port=2 } } }"),
+            "ax25 port = \"2\": expected a string"
         );
     }
 
@@ -1973,10 +1959,6 @@ services {
         assert_eq!(
             value_error("tnc_emu_port { streams 300 }"),
             "streams = \"300\": expected an integer from 0 to 255"
-        );
-        assert_eq!(
-            value_error("services { bbs { forward_remote { id \"VK2DOT\"\n ax25 port=70000 } } }"),
-            "ax25 port = \"70000\": expected a port number from 1 to 65535"
         );
     }
 
@@ -2471,7 +2453,7 @@ services {
     bbs {
         forward_remote {
             id "W1AW"
-            ax25 port=2 via="G8BPQ-1, RELAY-7"
+            ax25 port="vhf0" via="G8BPQ-1, RELAY-7"
         }
         forward_remote {
             id "VK2DOT"
@@ -2487,7 +2469,7 @@ services {
         assert_eq!(
             remotes[0].via,
             ForwardVia::Ax25 {
-                port: crate::types::port::Num::new(2).unwrap(),
+                port: "vhf0".to_owned(),
                 via: vec![
                     station::Id::try_from("G8BPQ-1").unwrap(),
                     station::Id::try_from("RELAY-7").unwrap(),
@@ -2497,8 +2479,8 @@ services {
         assert_eq!(remotes[1].via, ForwardVia::Netrom, "said nothing, so NET/ROM");
         assert_eq!(
             value_error("services { bbs { forward_remote { id \"NOSUCH\"\n ax25 port=0 } } }"),
-            "ax25 port = \"0\": expected a port number from 1 to 65535",
-            "port 0 is not a port, and is not quietly read as port 1"
+            "ax25 port = \"0\": expected a string",
+            "a port is named, and a number is not quietly read as one"
         );
     }
 
@@ -2715,7 +2697,7 @@ services {
             r#"
 services {
     gateway "RMS" {
-        call ax25 "GB7XYZ-10" port=7 via="RELAY,WIDE1-1"
+        call ax25 "GB7XYZ-10" port="hf0" via="RELAY,WIDE1-1"
         address ax25 "N7LEM-10"
     }
     gateway "DX" {
@@ -2731,7 +2713,7 @@ services {
                 GatewayServiceConfig {
                     name: "RMS".into(),
                     call: GatewayCall::Ax25 {
-                        port: crate::types::port::Num::new(7).unwrap(),
+                        port: "hf0".to_owned(),
                         dst: id("GB7XYZ-10"),
                         via: vec![id("RELAY"), id("WIDE1-1")],
                     },
@@ -2761,23 +2743,22 @@ services {
     fn an_ax25_address_may_answer_on_some_ports_only() {
         use config::services::{Address, Ports};
         let sc = accept(
-            r#"services { spawn "WX" { command "/usr/local/bin/wx"; address ax25 "N7LEM-3" ports="1,3" } }"#,
+            r#"services { spawn "WX" { command "/usr/local/bin/wx"; address ax25 "N7LEM-3" ports="vhf0, udp0" } }"#,
         );
-        let port = |n| crate::types::port::Num::new(n).unwrap();
         assert_eq!(
             sc.services.unwrap().spawn[0].address,
             vec![Address::Ax25 {
                 id: station::Id::parse("N7LEM-3").unwrap(),
-                ports: Ports::Only([port(1), port(3)].into()),
+                ports: Ports::Only(vec!["vhf0".to_owned(), "udp0".to_owned()]),
             }]
         );
         let err = parse(
-            r#"services { spawn "WX" { command "/usr/local/bin/wx"; address ax25 "N7LEM-3" ports="1,0" } }"#,
+            r#"services { spawn "WX" { command "/usr/local/bin/wx"; address ax25 "N7LEM-3" ports=" , " } }"#,
         )
         .unwrap_err();
         assert_eq!(
             err.to_string(),
-            "invalid value for address ax25 N7LEM-3 ports: '1,0' (ports are numbers 1-65535, separated by commas)"
+            "invalid value for address ax25 N7LEM-3 ports: ' , ' (ports are named, separated by commas)"
         );
     }
 

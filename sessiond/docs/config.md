@@ -81,7 +81,7 @@ services {
         forward_remote {
             id "VK2DOT"
             fwd_interval 600
-            ax25 port=1
+            ax25 port="vhf0"
             abtp password="s3cret" call="VK2DOT-3"
         }
         forward_remote {
@@ -298,7 +298,7 @@ lines may repeat.
 | Form | Meaning |
 | --- | --- |
 | `address ax25 "N7LEM-1"` | Answer AX.25 calls to this callsign. |
-| `address ax25 "N7LEM-1" ports="1,3"` | Answer AX.25 calls to this callsign on those ports only, as LinBPQ's PERMITTEDAPPLS keeps a service off a port; a call on another port is not answered at all. |
+| `address ax25 "N7LEM-1" ports="vhf0,udp0"` | Answer AX.25 calls to this callsign on those ports only, named as ukza names them, as LinBPQ's PERMITTEDAPPLS keeps a service off a port; a call on another port is not answered at all. |
 | `address netrom "LEMBBS" quality=200` | Answer NET/ROM calls to this alias, advertised at this quality (1–255). |
 | `address tcp "host" port` | Answer telnet here, through usrv (see `daemon`); a `tls` block as under `services.telnet.address`.  A spawn service answering here is a spawn port. |
 
@@ -370,7 +370,7 @@ and its listeners.  Present, the BBS runs.
 | `services.bbs.forward_remote.hierarchical_address` | string | `""` | The partner's hierarchical address. |
 | `services.bbs.forward_remote.fwd_times` | list of strings | none | Bands of the day, `HHMM-HHMM` in UTC, when the timer may call; a band may pass midnight. |
 | `services.bbs.forward_remote.connect_script` | list of strings | none | The connect script. |
-| `services.bbs.forward_remote.ax25` | `port=` and `via=` | NET/ROM | Call on this AX.25 port (1–65535, default `1`), through `via="A,B"`; absent, the partner is reached by NET/ROM. |
+| `services.bbs.forward_remote.ax25` | `port=` and `via=` | NET/ROM | Call on this AX.25 port, named as ukza names it, through `via="A,B"`; `port=` is required.  Absent, the partner is reached by NET/ROM. |
 | `services.bbs.forward_remote.abtp` | `password=` and `call=` | FBB | Forward by ABTP: the shared password, and the callsign to dial when it is not `id`. |
 
 ### `services.bbs.filters`
@@ -415,7 +415,7 @@ The APRS digipeater and IGate; `id` is required.
 | --- | --- | --- | --- |
 | `services.aprs.id` | callsign | required | The station's APRS callsign. |
 | `services.aprs.dest` | string | `"APBPQR"` | The destination (tocall). |
-| `services.aprs.ports` | port numbers | none | The ports APRS hears and transmits on; none listed means every port is heard and port 1 transmitted on. |
+| `services.aprs.ports` | port names | none | The ports APRS hears and transmits on, named as ukza names them; none listed means every port the engine offers. |
 | `services.aprs.rx_only` | bool | `#false` | Receive only: no beacon, nothing gated to RF. |
 | `services.aprs.max_stations` | integer | `5000` | How many heard stations to remember. |
 | `services.aprs.icon_file` | path | none | The symbol icon sheet the web map uses. |
@@ -495,7 +495,7 @@ the call ends the caller is at the node.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.gateway.call` | `ax25 "call" port=N [via="digi,…"]` or `netrom "node"` | required | The call placed: an AX.25 link on a port, through the digipeaters named, or a NET/ROM circuit. |
+| `services.gateway.call` | `ax25 "call" port="name" [via="digi,…"]` or `netrom "node"` | required | The call placed: an AX.25 link on the port named, through the digipeaters named, or a NET/ROM circuit. |
 | `services.gateway.address` | an address kind, repeats | none | Where the gateway answers; the address kinds. |
 
 ## `isp` (noded)

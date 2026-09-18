@@ -16,27 +16,19 @@ pub fn spawn(
     beacons: &[BeaconConfig],
     connector: Arc<dyn Connector>,
     station: station::Id,
-    ports: &BTreeMap<String, port::Num>,
+    offered: &BTreeMap<port::Num, crate::core::transport::Port>,
     cancel: CancellationToken,
 ) -> usize {
     let mut running = 0;
     for beacon in beacons {
         let on: Vec<port::Num> = if beacon.ports.is_empty() {
-            ports.values().copied().collect()
+            offered.keys().copied().collect()
         } else {
+            let what = format!("beacon {}", beacon.name);
             beacon
                 .ports
                 .iter()
-                .filter_map(|name| match ports.get(name) {
-                    Some(number) => Some(*number),
-                    None => {
-                        log::warn!(
-                            "beacon {}: no port named {name:?}; it will not be sent there",
-                            beacon.name
-                        );
-                        None
-                    }
-                })
+                .filter_map(|name| crate::core::transport::named_port(offered, name, &what))
                 .collect()
         };
         if on.is_empty() {
@@ -103,11 +95,21 @@ mod tests {
         }
     }
 
-    fn ports() -> BTreeMap<String, port::Num> {
-        BTreeMap::from([
-            ("2m".to_owned(), port::Num::new(1).unwrap()),
-            ("aprs".to_owned(), port::Num::new(2).unwrap()),
-        ])
+    fn ports() -> BTreeMap<port::Num, crate::core::transport::Port> {
+        let port = |num: u16, name: &str| {
+            let num = port::Num::new(num).unwrap();
+            (
+                num,
+                crate::core::transport::Port {
+                    num,
+                    name: name.to_owned(),
+                    station: None,
+                    modem: "tw".to_owned(),
+                    channel: name.to_owned(),
+                },
+            )
+        };
+        BTreeMap::from([port(1, "2m"), port(2, "aprs")])
     }
 
     #[tokio::test]

@@ -239,21 +239,34 @@ impl Listeners {
     /// none when it answers on whichever of the engine's ports a caller
     /// arrives on.  No listener names a backlog, so the engine's own is
     /// what holds callers.
-    fn requests(&self) -> Vec<ListenRequest> {
+    fn requests(&self, offered: &BTreeMap<port::Num, transport::Port>) -> Vec<ListenRequest> {
         let mut requests: Vec<ListenRequest> = self
             .ax25
             .iter()
-            .map(|(id, ports)| ListenRequest {
-                listen: Some(listen_request::Listen::Ax25(Ax25Listen {
-                    station: Some(id.into()),
-                    ports: match ports {
-                        config::services::Ports::Every => Vec::new(),
-                        config::services::Ports::Only(only) => {
-                            only.iter().map(|port| u32::from(port.get())).collect()
+            .filter_map(|(id, ports)| {
+                let ports = match ports {
+                    config::services::Ports::Every => Vec::new(),
+                    config::services::Ports::Only(only) => {
+                        let what = format!("address ax25 {id}");
+                        let named: Vec<u32> = only
+                            .iter()
+                            .filter_map(|name| transport::named_port(offered, name, &what))
+                            .map(|num| u32::from(num.get()))
+                            .collect();
+                        if named.is_empty() {
+                            log::warn!("{what}: no port to answer on");
+                            return None;
                         }
-                    },
-                })),
-                backlog: None,
+                        named
+                    }
+                };
+                Some(ListenRequest {
+                    listen: Some(listen_request::Listen::Ax25(Ax25Listen {
+                        station: Some(id.into()),
+                        ports,
+                    })),
+                    backlog: None,
+                })
             })
             .collect();
         for (station, advertise) in &self.netrom {
@@ -566,6 +579,7 @@ async fn attach(
     let reply = sessions.ports(PortsRequest {}).await.map_err(Box::new)?;
     let offered = address::offered(reply.get_ref());
     log::info!("the protocol engine offers {} port(s)", offered.len());
+    let requests = listeners.requests(&offered);
     *ports.write().unwrap_or_else(std::sync::PoisonError::into_inner) = offered;
 
     let mut watching = JoinSet::new();
@@ -573,7 +587,6 @@ async fn attach(
     watching.spawn(datagrams(sessions.clone(), feeds.datagrams.clone()));
     watching.spawn(heartbeat(sessions.clone()));
 
-    let requests = listeners.requests();
     if requests.is_empty() {
         return Err(watched(&mut watching).await);
     }

@@ -195,7 +195,8 @@ async fn main() -> anyhow::Result<()> {
     );
 
     // APRS engine task, with the optional APRS-IS uplink.
-    let aprs_handle = usrv::aprs::engine::Engine::from_station_config(sc).map(|engine| {
+    let offered = connector.ports();
+    let aprs_handle = usrv::aprs::engine::Engine::from_station_config(sc, &offered).map(|engine| {
         let aprs = sc.aprs().expect("the engine came from the APRS service");
         let is_config = aprs.igate.as_ref().map(|igate| usrv::apps::aprs_is::IsClientConfig {
             host: igate.host.clone(),
@@ -227,13 +228,11 @@ async fn main() -> anyhow::Result<()> {
     if let Some(beacons) = sc.services.as_ref().map(|svc| svc.beacons.as_slice())
         && !beacons.is_empty()
     {
-        let named: std::collections::BTreeMap<String, usrv::types::port::Num> =
-            connector.ports().values().map(|port| (port.name.clone(), port.num)).collect();
         let running = usrv::core::services::beacon::spawn(
             beacons,
             connector.clone(),
             my_id.clone(),
-            &named,
+            &offered,
             cancel.child_token(),
         );
         log::info!("{running} beacon(s) running");

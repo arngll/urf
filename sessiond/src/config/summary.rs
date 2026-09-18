@@ -245,7 +245,7 @@ services {
         forward_remote {
             id "VK2DOT"
             fwd_interval 600
-            ax25 port=1
+            ax25 port="vhf0"
             abtp password="s3cret" call="VK2DOT-3"
         }
         forward_remote {
@@ -286,7 +286,7 @@ isp {
                 "smtp: 127.0.0.1:2525",
                 "ftp: 127.0.0.1:2121 (passive 50000-50100)",
                 "abtp: answers at N7LEM-3",
-                "forward: VK2DOT every 600s by ABTP at VK2DOT-3 over AX.25 port 1",
+                "forward: VK2DOT every 600s by ABTP at VK2DOT-3 over AX.25 port vhf0",
                 "forward: W1AW every 3600s by FBB over NET/ROM",
                 "chat: answers at N7LEM-2, LEMCHT (quality 255)",
                 "relay: 127.0.0.1:8772",
@@ -310,7 +310,7 @@ station {
 services {
     aprs {
         id "N7LEM-9"
-        ports 1 2
+        ports "vhf0" "vhf1"
         beacon {
             interval 600
             path "WIDE1-1"
@@ -334,7 +334,7 @@ services {
         );
         assert_eq!(
             got.iter().find(|line| line.starts_with("aprs:")).unwrap(),
-            "aprs: N7LEM-9 on ports 1 2, beacon every 600s, APRS-IS at noam.aprs2.net:14580, digipeats WIDE TEMP"
+            "aprs: N7LEM-9 on ports vhf0 vhf1, beacon every 600s, APRS-IS at noam.aprs2.net:14580, digipeats WIDE TEMP"
         );
         let got = lines(
             r#"

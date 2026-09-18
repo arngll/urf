@@ -19,7 +19,7 @@ use bitflags::bitflags;
 use derive_builder::Builder;
 use serde::{Deserialize, Serialize};
 
-use crate::types::{port, station};
+use crate::types::station;
 
 /// Per-sender/recipient/BBS lifetime override for bulletin housekeeping.
 ///
@@ -258,7 +258,7 @@ pub enum ForwardVia {
     /// there are any.
     Ax25 {
         /// The port to call on.
-        port: crate::types::port::Num,
+        port: String,
         /// Digipeaters to route through, in order.
         via: Vec<station::Id>,
     },
@@ -638,7 +638,7 @@ pub struct AprsStationConfig {
     pub id: station::Id,
     /// Destination address for APRS packets (e.g. "APBPQR").
     pub dest: String,
-    pub ports: Vec<port::Num>,
+    pub ports: Vec<String>,
     /// Receive-only mode (do not transmit beacons).
     pub rx_only: bool,
     /// Maximum tracked stations in the APRS database.

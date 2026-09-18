@@ -213,7 +213,22 @@ impl Connector for Answering {
     fn ports(
         &self,
     ) -> std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port> {
-        Unattached.ports()
+        [(1, "vhf0"), (7, "hf0")]
+            .into_iter()
+            .map(|(num, name)| {
+                let num = crate::types::port::Num::new(num).expect("a port number");
+                (
+                    num,
+                    crate::core::transport::Port {
+                        num,
+                        name: name.to_owned(),
+                        station: None,
+                        modem: "test".to_owned(),
+                        channel: name.to_owned(),
+                    },
+                )
+            })
+            .collect()
     }
 
     async fn routes(

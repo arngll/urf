@@ -523,6 +523,26 @@ fn listeners() -> Listeners {
     Listeners::new(&id("N7LEM"), None, &destinations())
 }
 
+fn offering(names: &[&str]) -> BTreeMap<port::Num, engine_seam::Port> {
+    names
+        .iter()
+        .enumerate()
+        .map(|(at, name)| {
+            let num = port::Num::new(u16::try_from(at + 1).unwrap()).unwrap();
+            (
+                num,
+                engine_seam::Port {
+                    num,
+                    name: (*name).to_owned(),
+                    station: None,
+                    modem: "tw".to_owned(),
+                    channel: (*name).to_owned(),
+                },
+            )
+        })
+        .collect()
+}
+
 #[test]
 fn a_service_that_answers_on_some_ports_is_listened_for_on_those_alone() {
     let mut config = station::Config::default();
@@ -531,9 +551,10 @@ fn a_service_that_answers_on_some_ports_is_listened_for_on_those_alone() {
         bbs: Some(crate::types::config::MailConfig {
             address: vec![ServiceAddress::Ax25 {
                 id: id("N7LEM-1"),
-                ports: crate::types::config::services::Ports::Only(
-                    [port::Num::new(1).unwrap(), port::Num::new(3).unwrap()].into(),
-                ),
+                ports: crate::types::config::services::Ports::Only(vec![
+                    "vhf0".to_owned(),
+                    "udp0".to_owned(),
+                ]),
             }],
             ..Default::default()
         }),
@@ -542,7 +563,7 @@ fn a_service_that_answers_on_some_ports_is_listened_for_on_those_alone() {
     let destinations = Destinations::from_config(&config).unwrap();
 
     let ax25: Vec<Ax25Listen> = Listeners::new(&id("N7LEM"), None, &destinations)
-        .requests()
+        .requests(&offering(&["vhf0", "vhf1", "udp0"]))
         .into_iter()
         .filter_map(|request| match request.listen {
             Some(listen_request::Listen::Ax25(listen)) => Some(listen),
@@ -555,7 +576,23 @@ fn a_service_that_answers_on_some_ports_is_listened_for_on_those_alone() {
         vec![
             Ax25Listen { station: Some(wire("N7LEM", 0)), ports: Vec::new() },
             Ax25Listen { station: Some(wire("N7LEM", 1)), ports: vec![1, 3] },
-        ]
+        ],
+        "the names the config gave, numbered as the engine numbers them"
+    );
+
+    let ax25: Vec<Ax25Listen> = Listeners::new(&id("N7LEM"), None, &destinations)
+        .requests(&offering(&["vhf1"]))
+        .into_iter()
+        .filter_map(|request| match request.listen {
+            Some(listen_request::Listen::Ax25(listen)) => Some(listen),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(
+        ax25,
+        vec![Ax25Listen { station: Some(wire("N7LEM", 0)), ports: Vec::new() }],
+        "a service whose every port is one this engine does not offer is not listened for at all"
     );
 }
 
@@ -1283,7 +1320,7 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
         backlog: None,
     };
     assert_eq!(
-        Listeners::terminals(&config).requests(),
+        Listeners::terminals(&config).requests(&offering(&[])),
         vec![
             telnet("127.0.0.1:8010", None),
             telnet("[::]:8443", Some(("/etc/usrv/cert.pem", "/etc/usrv/key.pem"))),
@@ -1300,7 +1337,7 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
 
     config.tls.auto_cert = true;
     config.services.as_mut().unwrap().bbs.as_mut().unwrap().srp = false;
-    let requests = Listeners::terminals(&config).requests();
+    let requests = Listeners::terminals(&config).requests(&offering(&[]));
     assert_eq!(
         requests[0],
         ListenRequest {

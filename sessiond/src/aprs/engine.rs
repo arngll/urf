@@ -95,13 +95,26 @@ impl Engine {
     /// Initialize the APRS engine from station config.
     ///
     /// Returns `None` if APRS is not configured (no APRS identity set).
-    pub fn from_station_config(config: &crate::types::station::Config) -> Option<Self> {
+    pub fn from_station_config(
+        config: &crate::types::station::Config,
+        offered: &std::collections::BTreeMap<crate::types::port::Num, crate::core::transport::Port>,
+    ) -> Option<Self> {
         let a = config.aprs()?;
         let aprs_call = a.id.to_string();
+        let ports: Vec<crate::types::port::Num> = if a.ports.is_empty() {
+            offered.keys().copied().collect()
+        } else {
+            a.ports
+                .iter()
+                .filter_map(|name| {
+                    crate::core::transport::named_port(offered, name, "services aprs ports")
+                })
+                .collect()
+        };
         let aprs_config = Config {
             call: aprs_call.clone(),
             dst: a.dest.clone(),
-            ports: a.ports.clone(),
+            ports,
             rx_only: a.rx_only,
             beacon: a.beacon.clone(),
             gated_path: a.igate.as_ref().map(|igate| igate.path.clone()).unwrap_or_default(),
@@ -1009,6 +1022,60 @@ mod tests {
         assert_eq!(engine.loc_heard_count, 0);
         engine.process_rf_frame("W1AW", "APRS", &[], b"!4200.00N/07200.00W#", 1, 1000);
         assert_eq!(engine.loc_heard_count, 1);
+    }
+
+    #[test]
+    fn the_ports_aprs_is_configured_for_are_named() {
+        let offered = |names: &[&str]| -> std::collections::BTreeMap<
+            crate::types::port::Num,
+            crate::core::transport::Port,
+        > {
+            names
+                .iter()
+                .enumerate()
+                .map(|(at, name)| {
+                    let num = crate::types::port::Num::new(u16::try_from(at + 1).unwrap()).unwrap();
+                    (
+                        num,
+                        crate::core::transport::Port {
+                            num,
+                            name: (*name).to_owned(),
+                            station: None,
+                            modem: "tw".to_owned(),
+                            channel: (*name).to_owned(),
+                        },
+                    )
+                })
+                .collect()
+        };
+        let station = |ports: &str| {
+            crate::config::parse_kdl_station_config(&format!(
+                "station {{ callsign \"N7LEM\" }}\nservices {{ aprs {{ id \"N7LEM-9\"{ports} }} }}"
+            ))
+            .unwrap()
+            .into_config()
+        };
+        let ports = |engine: &Engine| engine.config().ports.clone();
+
+        let engine =
+            Engine::from_station_config(&station("; ports \"vhf1\""), &offered(&["vhf0", "vhf1"]))
+                .unwrap();
+        assert_eq!(ports(&engine), vec![crate::types::port::Num::new(2).unwrap()]);
+
+        let engine =
+            Engine::from_station_config(&station(""), &offered(&["vhf0", "vhf1"])).unwrap();
+        assert_eq!(
+            ports(&engine),
+            vec![
+                crate::types::port::Num::new(1).unwrap(),
+                crate::types::port::Num::new(2).unwrap(),
+            ],
+            "naming no port is every port the engine offers"
+        );
+
+        let engine =
+            Engine::from_station_config(&station("; ports \"70cm\""), &offered(&["vhf0"])).unwrap();
+        assert!(ports(&engine).is_empty(), "a port this engine does not offer is not one of them");
     }
 
     #[test]

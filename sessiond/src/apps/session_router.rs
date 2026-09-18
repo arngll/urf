@@ -129,6 +129,18 @@ impl Router for ServiceRouter {
             return Answered::Transfer;
         }
 
+        let Some(initial) = mode_for(
+            self.destinations.service_for(&info.local),
+            &user,
+            info.protocol,
+            &self.maker.station,
+            self.maker.engine.connector.as_ref(),
+        ) else {
+            log::warn!("{user} called {}: the service has no port to call on", info.local);
+            adapter.disconnect();
+            return Answered::Refused;
+        };
+
         let record = SessionRecord {
             remote: Some(info.remote.clone()),
             circuit: Some(info.circuit),
@@ -136,13 +148,6 @@ impl Router for ServiceRouter {
             ..SessionRecord::new(user.clone(), my_id, Origin::Engine(info.protocol))
         };
         let session_key = self.sessions.inner().write().unwrap().insert(record);
-
-        let initial = mode_for(
-            self.destinations.service_for(&info.local),
-            &user,
-            info.protocol,
-            &self.maker.station,
-        );
         let proven = if info.authenticated {
             if self.auth.is_sysop(&user.to_string()).await {
                 crate::apps::session::Proven::sysop()
@@ -219,21 +224,26 @@ fn mode_for(
     user: &station::Id,
     protocol: Protocol,
     station: &crate::apps::session::mode::StationView,
-) -> Next {
+    connector: &dyn crate::core::transport::Connector,
+) -> Option<Next> {
     use crate::core::transport::Endpoint;
     use crate::types::config::services::GatewayCall;
     match service {
-        Service::Node => Next::Node,
-        Service::Bbs => Next::Bbs,
-        Service::Chat => Next::Chat,
-        Service::Abtp => Next::Abtp,
-        Service::Spawn(cfg) => Next::Spawn(SpawnCommand {
+        Service::Node => Some(Next::Node),
+        Service::Bbs => Some(Next::Bbs),
+        Service::Chat => Some(Next::Chat),
+        Service::Abtp => Some(Next::Abtp),
+        Service::Spawn(cfg) => Some(Next::Spawn(SpawnCommand {
             program: cfg.program.clone(),
             args: cfg.args.iter().map(|a| a.to_string_lossy().into_owned()).collect(),
-        }),
-        Service::Gateway(cfg) => Next::Call(match cfg.call {
+        })),
+        Service::Gateway(cfg) => Some(Next::Call(match cfg.call {
             GatewayCall::Ax25 { port, dst, via } => Endpoint::Ax25 {
-                port,
+                port: crate::core::transport::named_port(
+                    &connector.ports(),
+                    &port,
+                    &format!("gateway {}", cfg.name),
+                )?,
                 dst,
                 via,
                 src: crate::apps::session::calling_as(
@@ -249,7 +259,7 @@ fn mode_for(
                 ),
             },
             GatewayCall::Netrom { dst } => Endpoint::Netrom { dst, user: user.clone() },
-        }),
+        })),
     }
 }
 
@@ -452,7 +462,7 @@ mod tests {
         config.services.get_or_insert_with(Default::default).gateway = vec![GatewayServiceConfig {
             name: "RMS".into(),
             call: GatewayCall::Ax25 {
-                port: crate::types::port::Num::new(7).unwrap(),
+                port: "hf0".to_owned(),
                 dst: id("GB7XYZ-10"),
                 via: vec![id("RELAY")],
             },

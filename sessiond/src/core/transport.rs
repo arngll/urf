@@ -311,6 +311,17 @@ pub struct Port {
     pub channel: String,
 }
 
+pub fn named_port(ports: &BTreeMap<port::Num, Port>, name: &str, what: &str) -> Option<port::Num> {
+    match ports.values().find(|port| port.name == name) {
+        Some(port) => Some(port.num),
+        None => {
+            let names: Vec<&str> = ports.values().map(|port| port.name.as_str()).collect();
+            log::warn!("{what}: no port named {name:?}; the ports are {}", names.join(", "));
+            None
+        }
+    }
+}
+
 /// The null backend: no engine attached.
 ///
 /// Every connect and transmit fails with

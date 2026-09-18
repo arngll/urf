@@ -245,11 +245,15 @@ impl ForwardTask {
         if let Some(abtp) = &config.abtp {
             let dst = abtp.call.clone().unwrap_or_else(|| remote.clone());
             log::info!("ABTP[{remote}]: initiating session to {dst} ({} messages)", tx_queue.len());
+            let Some(called) = endpoint(&config.via, dst, &self.my_id, self.connector.as_ref())
+            else {
+                return;
+            };
             tokio::spawn(super::run_abtp_session(
                 self.connector.clone(),
                 self.handle.clone(),
                 remote.clone(),
-                endpoint(&config.via, dst, &self.my_id),
+                called,
                 self.my_id.clone(),
                 abtp.password.clone(),
                 tx_queue,
@@ -285,11 +289,14 @@ impl ForwardTask {
             tx_queue.len()
         );
 
+        let Some(called) = endpoint(&config.via, dst, &self.my_id, self.connector.as_ref()) else {
+            return;
+        };
         tokio::spawn(super::run_forward_session(
             self.connector.clone(),
             self.handle.clone(),
             remote.clone(),
-            endpoint(&config.via, dst, &self.my_id),
+            called,
             config.clone(),
             tx_queue,
             connect_script,
@@ -360,10 +367,19 @@ impl ForwardTask {
 /// How the partner is reached is its own configuration: a BBS on
 /// the same channel is an AX.25 link, one the network knows a route
 /// to is a NET/ROM circuit (usrv-bdz).
-fn endpoint(via: &ForwardVia, dst: station::Id, my_id: &station::Id) -> Endpoint {
+fn endpoint(
+    via: &ForwardVia,
+    dst: station::Id,
+    my_id: &station::Id,
+    connector: &dyn Connector,
+) -> Option<Endpoint> {
     match via.clone() {
-        ForwardVia::Netrom => Endpoint::Netrom { dst, user: my_id.clone() },
-        ForwardVia::Ax25 { port, via } => Endpoint::Ax25 { port, dst, via, src: my_id.clone() },
+        ForwardVia::Netrom => Some(Endpoint::Netrom { dst, user: my_id.clone() }),
+        ForwardVia::Ax25 { port, via } => {
+            let what = format!("forward to {dst}");
+            let port = crate::core::transport::named_port(&connector.ports(), &port, &what)?;
+            Some(Endpoint::Ax25 { port, dst, via, src: my_id.clone() })
+        }
     }
 }
 

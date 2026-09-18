@@ -1517,7 +1517,7 @@ services {
     aprs {
         id "N7LEM-9"
         dest "APBPQR"
-        ports 1 2
+        ports "vhf0" "vhf1"
         rx_only #false
         max_stations 5000
         icon_file "/srv/aprs/symbols.png"

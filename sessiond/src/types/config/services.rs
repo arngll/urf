@@ -175,7 +175,7 @@ pub enum Address {
 pub enum Ports {
     #[default]
     Every,
-    Only(std::collections::BTreeSet<crate::types::port::Num>),
+    Only(Vec<String>),
 }
 
 /// The node's command interface: where it answers besides the station
@@ -245,7 +245,7 @@ pub struct GatewayServiceConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GatewayCall {
-    Ax25 { port: crate::types::port::Num, dst: station::Id, via: Vec<station::Id> },
+    Ax25 { port: String, dst: station::Id, via: Vec<station::Id> },
     Netrom { dst: station::Id },
 }
 
