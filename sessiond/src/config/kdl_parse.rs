@@ -1014,6 +1014,19 @@ fn parse_forward_remote_config(doc: &KdlDocument) -> Result<ForwardRemoteConfig,
     set_usize!(doc, cfg, max_fbb_block_size);
     set_bool!(doc, cfg, allow_b1);
     set_bool!(doc, cfg, allow_b2);
+    if let Some(node) = kdl_node(doc, "mbl") {
+        if cfg.allow_b1 || cfg.allow_b2 {
+            return Err(ConfigError::InvalidValue {
+                key: "forward_remote > mbl".to_owned(),
+                value: "mbl".to_owned(),
+                reason: "a partner forwarded MBL style takes no compressed body, \
+                         so it offers neither allow_b1 nor allow_b2"
+                    .to_owned(),
+            });
+        }
+        let ctrl_z = node.get("ctrl_z").and_then(kdl::KdlValue::as_bool).unwrap_or(false);
+        cfg.forwarding = config::Forwarding::Mbl { ctrl_z };
+    }
     set_bool!(doc, cfg, personal_only);
     set_bool!(doc, cfg, send_new);
     set_u32!(doc, cfg, con_timeout);
@@ -2755,6 +2768,29 @@ services {
         assert_eq!(
             parse("    transmit \"sometimes\"").unwrap_err().to_string(),
             "invalid value for services > telnet > transmit: 'sometimes' (\"sometimes\" is not one of anyone, local, proved)"
+        );
+    }
+
+    #[test]
+    fn a_partner_that_takes_no_blocks_is_forwarded_mbl_style() {
+        let partner = |block: &str| {
+            let doc: KdlDocument = format!(
+                "station {{ callsign \"N7LEM\" }}\nservices {{ mail {{ forward_remote {{\n  id \"W1AW\"\n{block}\n}} }} }}"
+            )
+            .parse()
+            .unwrap();
+            parse_station_config(&doc).map(|cfg| cfg.mail().unwrap().forward_remotes[0].forwarding)
+        };
+        assert_eq!(partner("").unwrap(), config::Forwarding::Fbb, "FBB unless told otherwise");
+        assert_eq!(partner("  mbl").unwrap(), config::Forwarding::Mbl { ctrl_z: false });
+        assert_eq!(
+            partner("  mbl ctrl_z=#true").unwrap(),
+            config::Forwarding::Mbl { ctrl_z: true }
+        );
+        assert_eq!(
+            partner("  mbl\n  allow_b1 #true").unwrap_err().to_string(),
+            "invalid value for forward_remote > mbl: 'mbl' (a partner forwarded MBL style takes \
+             no compressed body, so it offers neither allow_b1 nor allow_b2)"
         );
     }
 }

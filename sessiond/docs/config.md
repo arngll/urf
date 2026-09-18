@@ -344,6 +344,7 @@ and its listeners.  Present, the BBS runs.
 | `services.mail.forward_remote.rev_fwd_interval` | integer seconds | `0` | The least time between reverse calls, from the last call that reached the partner; `0` is every `fwd_interval`. |
 | `services.mail.forward_remote.reverse_flag` | bool | `#false` | Call the partner for its mail even with nothing to send. |
 | `services.mail.forward_remote.max_fbb_block_size` | integer | `10000` | The largest FBB block. |
+| `services.mail.forward_remote.mbl` | block, `ctrl_z=#true` | absent | Forward to this partner MBL style: a message goes as plain ASCII at its prompt, with no proposals and no compression, ended by `/EX` or, with `ctrl_z=#true`, by Ctrl-Z.  Its SID then offers neither `F` nor `B`.  A partner that sets `allow_b1` or `allow_b2` cannot also be MBL. |
 | `services.mail.forward_remote.allow_b1` | bool | `#false` | Offer FBB B1. |
 | `services.mail.forward_remote.allow_b2` | bool | `#false` | Offer FBB B2. |
 | `services.mail.forward_remote.personal_only` | bool | `#false` | Forward personal messages only. |

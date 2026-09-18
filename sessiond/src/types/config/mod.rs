@@ -235,6 +235,15 @@ impl Default for FbbFilterConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Forwarding {
+    #[default]
+    Fbb,
+    Mbl {
+        ctrl_z: bool,
+    },
+}
+
 /// How a forwarding session reaches its partner.
 ///
 /// A BBS on the same channel is an AX.25 link; one the network knows a
@@ -317,6 +326,7 @@ pub struct ForwardRemoteConfig {
     pub reverse_flag: bool,
     /// Maximum FBB block size.
     pub max_fbb_block_size: usize,
+    pub forwarding: Forwarding,
     /// Whether B1 (LZH) compression is allowed.
     pub allow_b1: bool,
     /// Whether B2 (binary compressed) protocol is allowed.
@@ -341,6 +351,7 @@ impl Default for ForwardRemoteConfig {
         Self {
             id: None,
             via: ForwardVia::default(),
+            forwarding: Forwarding::default(),
             abtp: None,
             enabled: true,
             to_calls: Vec::new(),

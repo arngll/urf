@@ -19,10 +19,11 @@ use jiff::Timestamp;
 use crate::mail::fbb::bodies::Bodies;
 use crate::mail::fbb::proposal::{self, Checksum, Disposition, Proposal};
 use crate::mail::fbb::sid::{self, SidFlags};
+
 use crate::mail::fbb::transfer;
 use crate::protocol::didadit::block::InfoFields;
 use crate::protocol::didadit::session::{Action as DidaditAction, DidaditSession};
-use crate::types::config::ForwardRemoteConfig;
+use crate::types::config::{ForwardRemoteConfig, Forwarding};
 use crate::types::message;
 
 // ---------------------------------------------------------------------------
@@ -150,6 +151,7 @@ impl Transfer {
 #[derive(Debug)]
 pub struct AwaitingSid {
     our_sid: SidFlags,
+    forwarding: Forwarding,
     tx_queue: Queue,
 }
 
@@ -269,6 +271,52 @@ pub enum LinePhase {
     AwaitingSid(AwaitingSid),
     AwaitingFs(AwaitingFs),
     ReceivingProposals(ReceivingProposals),
+    SendingMbl(SendingMbl),
+}
+
+#[derive(Debug)]
+pub struct SendingMbl {
+    ctrl_z: bool,
+    tx_queue: Vec<TxEntry>,
+}
+
+impl SendingMbl {
+    fn process_line(mut self, line: &str) -> (Vec<FwdAction>, Transition) {
+        if !line.trim_end().ends_with('>') {
+            return (Vec::new(), Transition::Line(LinePhase::SendingMbl(self)));
+        }
+        if self.tx_queue.is_empty() {
+            return (vec![FwdAction::Send(b"B\r".to_vec())], Transition::Done(End::Disconnect));
+        }
+        let entry = self.tx_queue.remove(0);
+        let mut said = match entry.proposal.msg_type {
+            message::Type::Personal => "SP".to_owned(),
+            message::Type::Bulletin => "SB".to_owned(),
+            message::Type::Traffic => "ST".to_owned(),
+        };
+        said.push(' ');
+        said.push_str(&entry.proposal.to);
+        if !entry.proposal.at_bbs.is_empty() {
+            said.push_str(" @ ");
+            said.push_str(&entry.proposal.at_bbs);
+        }
+        said.push('\r');
+        if !entry.subject.is_empty() {
+            said.push_str(&entry.subject);
+            said.push('\r');
+        }
+        let mut bytes = said.into_bytes();
+        bytes.extend_from_slice(&entry.body);
+        if self.ctrl_z {
+            bytes.push(0x1a);
+        } else {
+            bytes.extend_from_slice(b"/EX\r");
+        }
+        (
+            vec![FwdAction::Send(bytes), FwdAction::MarkForwarded { msg_id: entry.msg_id }],
+            Transition::Line(LinePhase::SendingMbl(self)),
+        )
+    }
 }
 
 /// A forward session phase that processes binary (raw byte) input.
@@ -304,7 +352,11 @@ impl AwaitingSid {
     /// Create a new outgoing forward session.
     pub fn new_outgoing(partner: &ForwardRemoteConfig, tx_queue: Vec<TxEntry>) -> Self {
         Self {
-            our_sid: SidFlags { didadit: true, ..SidFlags::offered_to(Some(partner)) },
+            our_sid: SidFlags {
+                didadit: partner.forwarding == Forwarding::Fbb,
+                ..SidFlags::offered_to(Some(partner))
+            },
+            forwarding: partner.forwarding,
             tx_queue: Queue { entries: tx_queue, max_block: partner.max_fbb_block_size },
         }
     }
@@ -326,6 +378,14 @@ impl AwaitingSid {
                 Transfer::Didadit
             } else if let Some(bodies) = self.our_sid.bodies(&flags) {
                 Transfer::Blocks(bodies)
+            } else if let Forwarding::Mbl { ctrl_z } = self.forwarding {
+                return (
+                    Vec::new(),
+                    Transition::Line(LinePhase::SendingMbl(SendingMbl {
+                        ctrl_z,
+                        tx_queue: self.tx_queue.entries,
+                    })),
+                );
             } else {
                 return (
                     vec![FwdAction::Error(
@@ -765,6 +825,7 @@ impl LinePhase {
             Self::AwaitingSid(s) => s.process_line(line),
             Self::AwaitingFs(s) => s.process_line(line),
             Self::ReceivingProposals(s) => s.process_line(line),
+            Self::SendingMbl(s) => s.process_line(line),
         }
     }
 }
@@ -2331,5 +2392,59 @@ mod tests {
             }
             _ => panic!("expected Send"),
         }
+    }
+
+    fn mbl_partner(ctrl_z: bool) -> ForwardRemoteConfig {
+        ForwardRemoteConfig {
+            id: Some(crate::types::station::Id::parse("W1AW").unwrap()),
+            forwarding: crate::types::config::Forwarding::Mbl { ctrl_z },
+            ..Default::default()
+        }
+    }
+
+    fn said(actions: &[FwdAction]) -> String {
+        actions
+            .iter()
+            .filter_map(|a| match a {
+                FwdAction::Send(bytes) => Some(String::from_utf8_lossy(bytes).into_owned()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_partner_that_offers_no_blocks_is_sent_plain_text_at_its_prompt() {
+        let queue = vec![
+            make_tx_entry(message::Id(1), "K1ABC", "1_N7LEM", b"first\r"),
+            make_tx_entry(message::Id(2), "VK2DOT", "2_N7LEM", b"second\r"),
+        ];
+        let phase = AwaitingSid::new_outgoing(&mbl_partner(false), queue);
+        assert_eq!(
+            said(&phase.on_connected()),
+            "[noded-0.1.0-H$]\r".replace("0.1.0", env!("CARGO_PKG_VERSION")),
+            "our SID offers neither F nor B"
+        );
+
+        let (actions, next) = step_line(LinePhase::AwaitingSid(phase), "[MBL-2.0-H$]");
+        assert_eq!(said(&actions), "", "nothing goes until the prompt comes");
+
+        let (actions, next) = step_line(expect_line(next), "W1AW >");
+        assert_eq!(said(&actions), "SP K1ABC @ NOAM\rfirst\r/EX\r");
+
+        let (actions, next) = step_line(expect_line(next), "W1AW >");
+        assert_eq!(said(&actions), "SP VK2DOT @ NOAM\rsecond\r/EX\r");
+
+        let (actions, done) = step_line(expect_line(next), "W1AW >");
+        assert_eq!(said(&actions), "B\r");
+        assert!(matches!(done, Transition::Done(_)));
+    }
+
+    #[test]
+    fn a_partner_that_asks_for_it_ends_a_body_with_ctrl_z() {
+        let queue = vec![make_tx_entry(message::Id(1), "K1ABC", "1_N7LEM", b"only\r")];
+        let phase = AwaitingSid::new_outgoing(&mbl_partner(true), queue);
+        let (_, next) = step_line(LinePhase::AwaitingSid(phase), "[MBL-2.0-H$]");
+        let (actions, _) = step_line(expect_line(next), "W1AW >");
+        assert_eq!(said(&actions), "SP K1ABC @ NOAM\ronly\r\u{1a}");
     }
 }

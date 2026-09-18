@@ -17,7 +17,7 @@
 use super::bodies::Bodies;
 use std::time::Duration;
 
-use crate::types::config::ForwardRemoteConfig;
+use crate::types::config::{ForwardRemoteConfig, Forwarding};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Offer {
@@ -53,12 +53,13 @@ pub struct SidFlags {
 
 impl SidFlags {
     pub fn offered_to(partner: Option<&ForwardRemoteConfig>) -> SidFlags {
+        let fbb = partner.is_none_or(|p| p.forwarding == Forwarding::Fbb);
         SidFlags {
-            blocked: true,
+            blocked: fbb,
             hierarchical: true,
-            compressed: true,
-            b1: partner.is_some_and(|p| p.allow_b1),
-            b2: partner.is_some_and(|p| p.allow_b2),
+            compressed: fbb,
+            b1: fbb && partner.is_some_and(|p| p.allow_b1),
+            b2: fbb && partner.is_some_and(|p| p.allow_b2),
             didadit: false,
         }
     }
@@ -372,5 +373,25 @@ mod tests {
 
         let parsed = parse_sid(&sid).unwrap();
         assert_eq!(parsed, flags);
+    }
+
+    #[test]
+    fn a_partner_forwarded_mbl_style_is_offered_neither_blocks_nor_compression() {
+        let mbl = ForwardRemoteConfig {
+            forwarding: Forwarding::Mbl { ctrl_z: false },
+            ..Default::default()
+        };
+        let offered = SidFlags::offered_to(Some(&mbl));
+        assert!(!offered.blocked, "no F: there are no proposals to block");
+        assert!(!offered.compressed, "no B: a body goes as plain ASCII");
+        assert!(!offered.b1);
+        assert!(!offered.b2);
+        assert!(offered.hierarchical, "a hierarchical address is still read");
+
+        let fbb = ForwardRemoteConfig { allow_b1: true, ..Default::default() };
+        let offered = SidFlags::offered_to(Some(&fbb));
+        assert!(offered.blocked);
+        assert!(offered.compressed);
+        assert!(offered.b1);
     }
 }

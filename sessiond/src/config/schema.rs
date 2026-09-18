@@ -407,6 +407,11 @@ static FORWARD_REMOTE: Section = Section {
         key("rev_fwd_interval", Type::Value),
         key("reverse_flag", Type::Value),
         key("max_fbb_block_size", Type::Value),
+        with(
+            "mbl",
+            Type::Value,
+            Args { positional: Positional::Exactly(0), properties: &["ctrl_z"] },
+        ),
         key("allow_b1", Type::Value),
         key("allow_b2", Type::Value),
         key("personal_only", Type::Value),
