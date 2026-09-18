@@ -412,8 +412,10 @@ fn parse_station_stanza(doc: &KdlDocument) -> Result<config::StationConfig, Conf
     if let Some(id) = kdl_station_id(doc, "callsign")? {
         b.callsign(Some(id));
     }
-    if let Some(id) = kdl_station_id(doc, "netrom_callsign")? {
-        b.netrom_callsign(Some(id));
+    if let Some(d) = kdl_children(doc, "netrom") {
+        let id = kdl_station_id(&d.clone(), "id")?
+            .ok_or_else(|| ConfigError::Missing("station netrom id".into()))?;
+        b.netrom(Some(config::NetromStation { id }));
     }
     if let Some(id) = kdl_station_id(doc, "ax25_callsign")? {
         b.ax25_callsign(Some(id));
@@ -1477,14 +1479,12 @@ services {
         let doc: KdlDocument = r#"
 station {
     callsign "VK2DOT"
-    netrom_callsign "VK2DOT-3"
 }
 "#
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
         assert_eq!(cfg.station.callsign.as_ref().unwrap().to_string(), "VK2DOT");
-        assert_eq!(cfg.station.netrom_callsign.as_ref().unwrap().to_string(), "VK2DOT-3");
     }
 
     #[test]
@@ -1529,7 +1529,6 @@ station {
         let doc: KdlDocument = r#"
 station {
     callsign "N7LEM"
-    netrom_callsign "N7LEM-3"
     ax25_callsign "N7LEM-5"
     ctext "Welcome\r"
     info "A node in a shed"
@@ -1544,7 +1543,7 @@ station {
             cfg.station,
             config::StationConfig {
                 callsign: Some(station::Id::parse("N7LEM").unwrap()),
-                netrom_callsign: Some(station::Id::parse("N7LEM-3").unwrap()),
+                netrom: None,
                 ax25_callsign: Some(station::Id::parse("N7LEM-5").unwrap()),
                 ctext: "Welcome\r".into(),
                 info: "A node in a shed".into(),
@@ -1846,7 +1845,6 @@ services {
             r#"
 "station" {
     "callsign" "N7LEM"
-    "netrom_callsign" "N7LEM-3"
 }
 "services" {
     "mail" {
@@ -1859,7 +1857,6 @@ services {
         )
         .unwrap();
         assert_eq!(cfg.station.callsign.as_ref().unwrap().to_string(), "N7LEM");
-        assert_eq!(cfg.station.netrom_callsign.as_ref().unwrap().to_string(), "N7LEM-3");
         let mail = cfg.mail().unwrap();
         assert_eq!(mail.forward_remotes[0].id.as_ref().unwrap().to_string(), "VK2DOT");
     }

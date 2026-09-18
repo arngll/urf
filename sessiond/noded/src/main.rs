@@ -125,7 +125,7 @@ async fn main() -> anyhow::Result<()> {
         Some(engine) => {
             let listeners = usrv::core::engine::Listeners::new(
                 &my_id,
-                sc.station.netrom_callsign.as_ref(),
+                sc.station.netrom.as_ref().map(|netrom| &netrom.id),
                 &destinations,
             );
             let attached = usrv::core::engine::Attached::attach(

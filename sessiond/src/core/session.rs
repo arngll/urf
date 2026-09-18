@@ -147,8 +147,12 @@ impl Destinations {
         // The node's aliases reach the callsign NET/ROM circuits are
         // addressed to, which no address block need name.
         if let Some(node) = &services.node {
-            let circuits =
-                config.station.netrom_callsign.clone().or_else(|| config.station.callsign.clone());
+            let circuits = config
+                .station
+                .netrom
+                .as_ref()
+                .map(|netrom| netrom.id.clone())
+                .or_else(|| config.station.callsign.clone());
             table.add("the node", &node.address, Service::Node, circuits)?;
         }
         Ok(table)
@@ -359,7 +363,7 @@ mod tests {
     #[test]
     fn the_node_service_answers_at_its_addresses_and_its_alias_is_the_nodes() {
         let mut config = configured();
-        config.station.netrom_callsign = Some(id("N7LEM-3"));
+        config.station.netrom = Some(config::NetromStation { id: id("N7LEM-3") });
         config.services.as_mut().unwrap().node = Some(NodeService {
             address: vec![
                 Address::Ax25 {

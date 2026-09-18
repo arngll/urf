@@ -1,0 +1,25 @@
+// KZ2X — the session daemon.
+//
+// usrv answers telnet and SSH, logs each caller in against
+// identity.db, and hands them to noded as a circuit, the same way
+// ukza hands it a caller off the air.
+//
+// The listeners are not named here.  noded declares the services it
+// offers, telnet and SSH among them, and usrv binds those addresses
+// on its behalf when it attaches; a service named in both places
+// would be a service with two owners.  What is left is what usrv
+// needs to be itself: who it is, where it listens for noded, and
+// where the engine is.
+
+station {
+    callsign "KZ2X"
+    storage "/var/lib/usrv"
+}
+
+sessions {
+    address unix "/run/usrv/sessions.sock"
+}
+
+tnc {
+    address unix "/run/ukza/sessions.sock"
+}

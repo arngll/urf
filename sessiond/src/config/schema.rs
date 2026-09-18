@@ -201,7 +201,6 @@ static STATION_STANZA: Section = Section {
     name: "station",
     keys: &[
         key("callsign", Type::Value),
-        key("netrom_callsign", Type::Value),
         key("ax25_callsign", Type::Value),
         key("ctext", Type::Value),
         key("info", Type::Value),
@@ -210,8 +209,11 @@ static STATION_STANZA: Section = Section {
         key("storage", Type::Value),
         key("srp_enable_bbs", Type::Value),
         key("tls", Type::Block(&TLS_FILES)),
+        key("netrom", Type::Block(&NETROM_STATION)),
     ],
 };
+
+static NETROM_STATION: Section = Section { name: "netrom", keys: &[key("id", Type::Value)] };
 
 static SESSIONS: Section =
     Section { name: "sessions", keys: &[key("address", Type::Addresses(&SESSIONS_ADDRESS))] };
@@ -1144,7 +1146,7 @@ services {
         }
         assert_eq!(
             report(
-                "station { netrom_callsign \"N7LEM-2\" }\nservices { aprs { id \"N7LEM-9\"; icon_file \"x\" } }"
+                "station { netrom { id \"N7LEM-2\" } }\nservices { aprs { id \"N7LEM-9\"; icon_file \"x\" } }"
             ),
             None
         );
@@ -1164,7 +1166,7 @@ services {
         }
         assert_eq!(
             report(
-                "station { callsign \"N7LEM\"; netrom_callsign \"N7LEM-3\"; ax25_callsign \"N7LEM-5\"; ctext \"hi\"; info \"x\"; locator \"FN20xx\"; storage \"/x\" }"
+                "station { callsign \"N7LEM\"; ax25_callsign \"N7LEM-5\"; ctext \"hi\"; info \"x\"; locator \"FN20xx\"; storage \"/x\" }"
             ),
             None
         );
@@ -1403,7 +1405,7 @@ telemetryy {
     callsign "N7LEM"
 }
 station {
-    netrom_callsign "N7LEM-2"
+    netrom { id "N7LEM-2" }
 }
 "#,
         )

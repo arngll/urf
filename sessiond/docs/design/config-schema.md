@@ -223,7 +223,7 @@ give the same no-rot guarantee and the prose stays prose.
 **The station stanza (2026-09-15, usrv-b1h).**  Dan: the config
 should have a top-level station stanza with the identifier, ctext,
 storage, location and so on, and `ctext` does not belong in
-`beacons`.  `station { callsign; netrom_callsign; ax25_callsign;
+`beacons`.  `station { callsign; netrom { id }; ax25_callsign;
 ctext; info; locator; storage; srp_enable_bbs }`
 replaces `identity`, `storage`, `location`, `beacons` and, at Dan's
 word the same day, `security` (usrv-ha2) and `tls` (usrv-t5u), which

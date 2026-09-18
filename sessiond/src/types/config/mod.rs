@@ -432,6 +432,14 @@ impl From<String> for ConfigBuildError {
 // Identity
 // ---------------------------------------------------------------------------
 
+/// How this station is reached over NET/ROM: the callsign circuits
+/// are addressed to.  The aliases services are advertised under are
+/// each service's own `address netrom`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetromStation {
+    pub id: station::Id,
+}
+
 /// Station identity: callsigns, aliases, and unique identifiers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
@@ -440,10 +448,9 @@ pub struct StationConfig {
     /// The station's callsign.
     #[builder(default)]
     pub callsign: Option<station::Id>,
-    /// The callsign NET/ROM circuits are addressed to, when it is
-    /// not the station's.
+    /// How this station is reached over NET/ROM.
     #[builder(default)]
-    pub netrom_callsign: Option<station::Id>,
+    pub netrom: Option<NetromStation>,
     /// The callsign the node places AX.25 calls as, when it is not
     /// the station's.
     #[builder(default)]
