@@ -136,7 +136,7 @@ pub async fn start_finger_server(
     cancel: CancellationToken,
 ) -> Result<JoinHandle<()>, io::Error> {
     let listener = TcpListener::bind(addr).await?;
-    log::info!("Finger server listening on {addr}");
+    log::info!("Finger server listening on {}", listener.local_addr().unwrap_or(addr));
 
     Ok(util::tcp_accept_loop(listener, "FINGER", cancel, move |stream, addr, permit| {
         let state = state.clone();

@@ -17,7 +17,6 @@ use support::*;
 fn noded_boots_serves_and_shuts_down_cleanly() {
     let dir = tempfile::tempdir().unwrap();
     let data_dir = dir.path().join("data");
-    let [http_port, smtp_port] = free_ports::<2>();
     let config = write_config(
         dir.path(),
         &format!(
@@ -28,11 +27,11 @@ station {{
 }}
 services {{
     http {{
-        address tcp "127.0.0.1" {http_port}
+        address tcp "127.0.0.1" 0
     }}
     bbs {{
         smtp {{
-            address tcp "127.0.0.1" {smtp_port}
+            address tcp "127.0.0.1" 0
         }}
     }}
 }}
@@ -42,6 +41,8 @@ services {{
     );
 
     let child = spawn_noded(&config);
+    let http_port = child.bound("HTTP", Duration::from_secs(10)).port();
+    let smtp_port = child.bound("SMTP", Duration::from_secs(10)).port();
 
     // HTTP serves the status page.
     let mut http = connect(http_port, Duration::from_secs(10));
@@ -122,7 +123,6 @@ tnc_emu_port {
 fn noded_accepts_a_spawn_service() {
     let dir = tempfile::tempdir().unwrap();
     let data_dir = dir.path().join("data");
-    let [http_port] = free_ports::<1>();
     let config = write_config(
         dir.path(),
         &format!(
@@ -133,7 +133,7 @@ station {{
 }}
 services {{
     http {{
-        address tcp "127.0.0.1" {http_port}
+        address tcp "127.0.0.1" 0
     }}
     spawn "WX" {{
         command "/bin/cat"
@@ -148,7 +148,7 @@ services {{
     let child = spawn_noded(&config);
     // Reaching the HTTP listener proves the config was accepted
     // and the station is up.
-    http_answers(http_port);
+    http_answers(child.bound("HTTP", Duration::from_secs(10)).port());
 
     sigterm(&child);
     let output = child.wait_exit(Duration::from_secs(10));
@@ -199,7 +199,7 @@ services {
 fn noded_boots_with_an_engine_that_is_not_answering() {
     let dir = tempfile::tempdir().unwrap();
     let data_dir = dir.path().join("data");
-    let [http_port, engine_port] = free_ports::<2>();
+    let [engine_port] = free_ports::<1>();
     let config = write_config(
         dir.path(),
         &format!(
@@ -213,7 +213,7 @@ tnc {{
 }}
 services {{
     http {{
-        address tcp "127.0.0.1" {http_port}
+        address tcp "127.0.0.1" 0
     }}
 }}
 "#,
@@ -222,7 +222,7 @@ services {{
     );
 
     let child = spawn_noded(&config);
-    http_answers(http_port);
+    http_answers(child.bound("HTTP", Duration::from_secs(10)).port());
 
     sigterm(&child);
     let output = child.wait_exit(Duration::from_secs(10));

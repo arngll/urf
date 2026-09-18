@@ -12,26 +12,67 @@ use std::time::{Duration, Instant};
 
 /// A spawned child that is killed on drop, so a failing assertion
 /// never leaks a live process.
-pub struct ChildGuard(Option<Child>);
+pub struct ChildGuard {
+    child: Option<Child>,
+    told: std::sync::Arc<std::sync::Mutex<String>>,
+    said: std::sync::Arc<std::sync::Mutex<String>>,
+}
 
 impl ChildGuard {
     pub fn id(&self) -> u32 {
-        self.0.as_ref().expect("child present").id()
+        self.child.as_ref().expect("child present").id()
+    }
+
+    pub fn bound(&self, service: &str, timeout: Duration) -> std::net::SocketAddr {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let said = self.told.lock().unwrap_or_else(|e| e.into_inner()).clone()
+                + &self.said.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if let Some(address) = said
+                .lines()
+                .filter(|line| {
+                    let line = line.to_ascii_lowercase();
+                    line.contains("listening") && line.contains(&service.to_ascii_lowercase())
+                })
+                .filter_map(|line| line.split(" on ").nth(1))
+                .map(|rest| rest.split_whitespace().next().unwrap_or(rest))
+                .filter_map(|token| token.parse::<std::net::SocketAddr>().ok())
+                .next_back()
+            {
+                return address;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{service} did not say what it bound within {timeout:?}; it said: {said}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Wait for exit, collecting output; kills the child on timeout.
     pub fn wait_exit(mut self, timeout: Duration) -> std::process::Output {
-        let mut child = self.0.take().expect("child present");
+        let mut child = self.child.take().expect("child present");
         let deadline = Instant::now() + timeout;
+        let read = |collected: &std::sync::Mutex<String>| {
+            collected.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        };
         loop {
             match child.try_wait().expect("try_wait") {
-                Some(_) => return child.wait_with_output().expect("collect output"),
+                Some(status) => {
+                    std::thread::sleep(Duration::from_millis(50));
+                    return std::process::Output {
+                        status,
+                        stdout: read(&self.told).into_bytes(),
+                        stderr: read(&self.said).into_bytes(),
+                    };
+                }
                 None if Instant::now() >= deadline => {
                     child.kill().ok();
-                    let out = child.wait_with_output().expect("collect output");
+                    child.wait().ok();
                     panic!(
-                        "process did not exit within {timeout:?}; stderr: {}",
-                        String::from_utf8_lossy(&out.stderr)
+                        "process did not exit within {timeout:?}; stdout: {} stderr: {}",
+                        read(&self.told),
+                        read(&self.said)
                     );
                 }
                 None => std::thread::sleep(Duration::from_millis(50)),
@@ -42,7 +83,7 @@ impl ChildGuard {
 
 impl Drop for ChildGuard {
     fn drop(&mut self) {
-        if let Some(mut child) = self.0.take() {
+        if let Some(mut child) = self.child.take() {
             child.kill().ok();
             child.wait().ok();
         }
@@ -60,7 +101,7 @@ pub fn spawn_noded(config: &std::path::Path) -> ChildGuard {
 }
 
 pub fn spawn_noded_with(flags: &[&str], config: &std::path::Path) -> ChildGuard {
-    ChildGuard(Some(
+    guarding(
         Command::new(env!("CARGO_BIN_EXE_noded"))
             .args(flags)
             .arg(config)
@@ -69,7 +110,31 @@ pub fn spawn_noded_with(flags: &[&str], config: &std::path::Path) -> ChildGuard 
             .stderr(Stdio::piped())
             .spawn()
             .expect("spawn noded"),
-    ))
+    )
+}
+
+fn guarding(mut child: Child) -> ChildGuard {
+    let told = collecting(child.stdout.take().expect("stdout is piped"));
+    let said = collecting(child.stderr.take().expect("stderr is piped"));
+    ChildGuard { child: Some(child), told, said }
+}
+
+fn collecting(mut pipe: impl Read + Send + 'static) -> std::sync::Arc<std::sync::Mutex<String>> {
+    let collected = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let heard = std::sync::Arc::clone(&collected);
+    std::thread::spawn(move || {
+        let mut chunk = [0u8; 4096];
+        while let Ok(n) = pipe.read(&mut chunk) {
+            if n == 0 {
+                return;
+            }
+            heard
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push_str(&String::from_utf8_lossy(&chunk[..n]));
+        }
+    });
+    collected
 }
 
 pub fn sigterm(child: &ChildGuard) {
@@ -198,7 +263,7 @@ pub fn login(port: u16, call: &str) -> Result<TcpStream, String> {
 
 pub fn spawn_usrv(config: &std::path::Path) -> ChildGuard {
     let usrv = std::path::Path::new(env!("CARGO_BIN_EXE_noded")).with_file_name("usrv");
-    ChildGuard(Some(
+    guarding(
         Command::new(&usrv)
             .arg(config)
             .env("RUST_LOG", "debug")
@@ -206,7 +271,7 @@ pub fn spawn_usrv(config: &std::path::Path) -> ChildGuard {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap_or_else(|e| panic!("spawn {}: {e}", usrv.display())),
-    ))
+    )
 }
 
 pub struct Daemon {

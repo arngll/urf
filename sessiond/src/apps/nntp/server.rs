@@ -34,7 +34,7 @@ pub async fn start_nntp_server(
 ) -> Result<JoinHandle<()>, std::io::Error> {
     let listener = TcpListener::bind(addr).await?;
     let scheme = if tls.is_some() { "NNTPS" } else { "NNTP" };
-    log::info!("{scheme} server listening on {addr}");
+    log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(addr));
 
     let join = if let Some(tls) = tls {
         util::tls_accept_loop(listener, "NNTPS", cancel, tls, move |stream, addr, permit| {

@@ -85,7 +85,7 @@ pub async fn start_relay_server(
     cancel: CancellationToken,
 ) -> Result<JoinHandle<()>, io::Error> {
     let listener = TcpListener::bind(addr).await?;
-    log::info!("Relay server listening on {addr}");
+    log::info!("Relay server listening on {}", listener.local_addr().unwrap_or(addr));
 
     let fallback_msg = if fallback_to_relay {
         Some("No CMS connection available — using relay.\r\n".to_string())

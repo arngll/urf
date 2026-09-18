@@ -172,6 +172,7 @@ impl Service {
             .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
             .and_then(tokio::net::TcpListener::from_std)
             .map_err(|e| Status::failed_precondition(format!("cannot listen on {address}: {e}")))?;
+        let address = bound.local_addr().unwrap_or(address);
 
         let (sender, receiver) = mpsc::channel(backlog);
         let stop = CancellationToken::new();

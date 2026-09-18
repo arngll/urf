@@ -94,7 +94,7 @@ pub async fn start_http_server(
 ) -> Result<JoinHandle<()>, std::io::Error> {
     let listener = TcpListener::bind(config.addr).await?;
     let scheme = if tls.is_some() { "HTTPS" } else { "HTTP" };
-    log::info!("{scheme} server listening on {}", config.addr);
+    log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(config.addr));
 
     let router = routes::build_router(state, metrics);
 

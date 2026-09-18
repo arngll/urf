@@ -7,12 +7,7 @@ use std::time::Duration;
 mod support;
 use support::*;
 
-fn noded_config(
-    dir: &std::path::Path,
-    daemon: &Daemon,
-    telnet_port: u16,
-    pop3_port: u16,
-) -> std::path::PathBuf {
+fn noded_config(dir: &std::path::Path, daemon: &Daemon) -> std::path::PathBuf {
     write_config(
         dir,
         &format!(
@@ -24,11 +19,11 @@ station {{
 {}
 services {{
     telnet {{
-        address tcp "127.0.0.1" {telnet_port}
+        address tcp "127.0.0.1" 0
     }}
     bbs {{
         pop3 {{
-            address tcp "127.0.0.1" {pop3_port}
+            address tcp "127.0.0.1" 0
         }}
     }}
 }}
@@ -42,10 +37,11 @@ services {{
 #[test]
 fn the_sysop_and_a_user_authenticate_against_the_identity_database() {
     let dir = tempfile::tempdir().unwrap();
-    let [telnet_port, pop3_port] = free_ports();
     let daemon = Daemon::start(dir.path());
     add_sysop(&dir.path().join("data"), "N7LEM", "s3cret");
-    let noded = spawn_noded(&noded_config(dir.path(), &daemon, telnet_port, pop3_port));
+    let noded = spawn_noded(&noded_config(dir.path(), &daemon));
+    let telnet_port = daemon.child.bound("TELNET", Duration::from_secs(10)).port();
+    let pop3_port = noded.bound("POP3", Duration::from_secs(10)).port();
 
     against(vec![daemon.child, noded], || {
         let mut sysop = connect(telnet_port, Duration::from_secs(10));

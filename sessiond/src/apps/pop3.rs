@@ -309,7 +309,7 @@ pub async fn start_pop3_server(
 ) -> Result<JoinHandle<()>, std::io::Error> {
     let listener = TcpListener::bind(addr).await?;
     let scheme = if tls.is_some() { "POP3S" } else { "POP3" };
-    log::info!("{scheme} server listening on {addr}");
+    log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(addr));
 
     let join = if let Some(tls) = tls {
         util::tls_accept_loop(listener, "POP3S", cancel, tls, move |stream, addr, permit| {
