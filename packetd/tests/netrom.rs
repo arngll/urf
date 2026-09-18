@@ -67,11 +67,10 @@ netrom {{
 }
 
 /// One port block, on the named ether channel.
-fn port(name: &str, number: u16, channel: &str) -> String {
+fn port(name: &str, channel: &str) -> String {
     format!(
         r#"
 port "{name}" {{
-    number {number}
     modem "tw"
     channel "{channel}"
     modulation "AFSK1200"
@@ -83,7 +82,7 @@ port "{name}" {{
 
 /// The 2 m port, which every station here but VK3XX is on.
 fn vhf() -> String {
-    port("vhf", 1, "2m")
+    port("vhf", "2m")
 }
 
 /// The ether and the two nodes on it, N7LEM and VK2DOT, once VK2DOT
@@ -347,13 +346,13 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
             &modem,
             b_port,
             "VK2DOT",
-            &format!("{}{}", vhf(), port("uhf", 2, "70cm")),
+            &format!("{}{}", vhf(), port("uhf", "70cm")),
         ),
     );
     let c_config = write_file(
         &dir,
         "c.kdl",
-        &ukza_config(&modem, c_port, "VK3XX", &port("uhf", 1, "70cm")),
+        &ukza_config(&modem, c_port, "VK3XX", &port("uhf", "70cm")),
     );
     let ukza = Path::new(env!("CARGO_BIN_EXE_ukza"));
     let node = |config: &Path, log: &str| spawn(ukza, &[config.to_str().unwrap()], &dir.join(log));

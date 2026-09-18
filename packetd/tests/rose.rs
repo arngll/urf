@@ -201,7 +201,6 @@ modem "tw" {{
 }}
 
 port "vhf" {{
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -236,7 +235,7 @@ fn ukza_config(
         sessions,
         callsign,
         address,
-        &format!("    route \"{other_address}\" via=\"{other}\" port=1"),
+        &format!("    route \"{other_address}\" via=\"{other}\" port=\"vhf\""),
     )
 }
 
@@ -389,7 +388,7 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
             a_port,
             "N7LEM",
             "2080000001",
-            "    route \"2080000003\" via=\"VK2DOT\" port=1",
+            "    route \"2080000003\" via=\"VK2DOT\" port=\"vhf\"",
         ),
     );
     let b_config = write_file(
@@ -400,7 +399,7 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
             b_port,
             "VK2DOT",
             "2080000002",
-            "    route \"2080000001\" via=\"N7LEM\" port=1\n    route \"2080000003\" via=\"VK3XX\" port=1",
+            "    route \"2080000001\" via=\"N7LEM\" port=\"vhf\"\n    route \"2080000003\" via=\"VK3XX\" port=\"vhf\"",
         ),
     );
     let c_config = write_file(
@@ -411,7 +410,7 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
             c_port,
             "VK3XX",
             "2080000003",
-            "    route \"2080000001\" via=\"VK2DOT\" port=1",
+            "    route \"2080000001\" via=\"VK2DOT\" port=\"vhf\"",
         ),
     );
     let _a = spawn(
@@ -550,7 +549,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
             a_port,
             "N7LEM",
             "2080000001",
-            "    route \"2080000003\" via=\"VK2DOT\" port=1",
+            "    route \"2080000003\" via=\"VK2DOT\" port=\"vhf\"",
         ),
     );
     let b_config = write_file(
@@ -561,7 +560,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
             b_port,
             "VK2DOT",
             "2080000002",
-            "    route \"2080000001\" via=\"N7LEM\" port=1\n    route \"2080000003\" via=\"VK3XX\" port=1",
+            "    route \"2080000001\" via=\"N7LEM\" port=\"vhf\"\n    route \"2080000003\" via=\"VK3XX\" port=\"vhf\"",
         ),
     );
     let c_config = write_file(
@@ -572,7 +571,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
             c_port,
             "VK3XX",
             "2080000003",
-            "    route \"2080000001\" via=\"VK2DOT\" port=1",
+            "    route \"2080000001\" via=\"VK2DOT\" port=\"vhf\"",
         ),
     );
     let _a = spawn(
@@ -697,9 +696,9 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
 #[test]
 fn a_call_that_loops_back_to_a_transit_node_is_refused() {
     let three = Three::start(
-        "    route \"2080000009\" via=\"VK2DOT\" port=1",
-        "    route \"2080000009\" via=\"VK3XX\" port=1",
-        "    route \"2080000009\" via=\"N7LEM\" port=1",
+        "    route \"2080000009\" via=\"VK2DOT\" port=\"vhf\"",
+        "    route \"2080000009\" via=\"VK3XX\" port=\"vhf\"",
+        "    route \"2080000009\" via=\"N7LEM\" port=\"vhf\"",
     );
     let (stdout, stderr) = three.call_from_a("2080000009", "10");
     assert!(
@@ -736,9 +735,9 @@ fn a_call_that_loops_back_to_a_transit_node_is_refused() {
 #[test]
 fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
     let three = Three::start(
-        "    route \"2080000003\" via=\"VK2DOT\" port=1",
-        "    route \"2080000001\" via=\"N7LEM\" port=1\n    route \"2080000003\" via=\"VK3XX\" port=1",
-        "    route \"2080000001\" via=\"VK2DOT\" port=1",
+        "    route \"2080000003\" via=\"VK2DOT\" port=\"vhf\"",
+        "    route \"2080000001\" via=\"N7LEM\" port=\"vhf\"\n    route \"2080000003\" via=\"VK3XX\" port=\"vhf\"",
+        "    route \"2080000001\" via=\"VK2DOT\" port=\"vhf\"",
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
@@ -798,9 +797,9 @@ fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
 #[test]
 fn every_clear_reaches_the_neighbour_when_many_calls_let_go_at_once() {
     let three = Three::start(
-        "    route \"2080000003\" via=\"VK2DOT\" port=1",
-        "    route \"2080000001\" via=\"N7LEM\" port=1\n    route \"2080000003\" via=\"VK3XX\" port=1",
-        "    route \"2080000001\" via=\"VK2DOT\" port=1",
+        "    route \"2080000003\" via=\"VK2DOT\" port=\"vhf\"",
+        "    route \"2080000001\" via=\"N7LEM\" port=\"vhf\"\n    route \"2080000003\" via=\"VK3XX\" port=\"vhf\"",
+        "    route \"2080000001\" via=\"VK2DOT\" port=\"vhf\"",
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _listener = runtime.block_on(listening_backlog(

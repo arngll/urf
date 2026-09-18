@@ -86,11 +86,10 @@ fn duplicated(dir: &LogDir) -> usize {
         .count()
 }
 
-fn port_block(name: &str, number: u16, channel: &str) -> String {
+fn port_block(name: &str, channel: &str) -> String {
     format!(
         r#"
 port "{name}" {{
-    number {number}
     modem "tw"
     channel "{channel}"
     modulation "AFSK1200"
@@ -165,7 +164,7 @@ fn ax25_lines(peers: &str) {
     let dir = log_dir();
     let _ether = jittery_ether(&dir, ether_port, &["2m"]);
     let modem = format!("http://127.0.0.1:{ether_port}");
-    let rest = format!("{}{peers}", port_block("vhf", 1, "2m"));
+    let rest = format!("{}{peers}", port_block("vhf", "2m"));
     let a_config = write_file(
         &dir,
         "a.kdl",
@@ -267,7 +266,7 @@ fn a_netrom_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_cha
     let dir = log_dir();
     let _ether = jittery_ether(&dir, ether_port, &["2m"]);
     let modem = format!("http://127.0.0.1:{ether_port}");
-    let rest = format!("{}{}", port_block("vhf", 1, "2m"), netrom_block(""));
+    let rest = format!("{}{}", port_block("vhf", "2m"), netrom_block(""));
     let a_config = write_file(
         &dir,
         "a.kdl",
@@ -362,21 +361,21 @@ netrom {{
     };
     let a_rest = format!(
         "{}{}",
-        port_block("vhf", 1, "2m"),
-        inp3(r#"    route "VK2DOT" port=1 quality=200 inp3=#true"#)
+        port_block("vhf", "2m"),
+        inp3(r#"    route "VK2DOT" port="vhf" quality=200 inp3=#true"#)
     );
     let b_rest = format!(
         "{}{}{}",
-        port_block("vhf", 1, "2m"),
-        port_block("uhf", 2, "70cm"),
+        port_block("vhf", "2m"),
+        port_block("uhf", "70cm"),
         inp3(
-            "    route \"N7LEM\" port=1 quality=200 inp3=#true\n    route \"VK3XX\" port=2 quality=200 inp3=#true"
+            "    route \"N7LEM\" port=\"vhf\" quality=200 inp3=#true\n    route \"VK3XX\" port=\"uhf\" quality=200 inp3=#true"
         )
     );
     let c_rest = format!(
         "{}{}",
-        port_block("uhf", 1, "70cm"),
-        inp3(r#"    route "VK2DOT" port=1 quality=200 inp3=#true"#)
+        port_block("uhf", "70cm"),
+        inp3(r#"    route "VK2DOT" port="uhf" quality=200 inp3=#true"#)
     );
     let a_config = write_file(
         &dir,
@@ -465,8 +464,8 @@ fn a_rose_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_chann
     let modem = format!("http://127.0.0.1:{ether_port}");
     let rose = |address: &str, other: &str, other_address: &str| {
         format!(
-            "{}\nrose {{\n    address \"{address}\"\n    max-calls 50\n    route \"{other_address}\" via=\"{other}\" port=1\n}}\n",
-            port_block("vhf", 1, "2m")
+            "{}\nrose {{\n    address \"{address}\"\n    max-calls 50\n    route \"{other_address}\" via=\"{other}\" port=\"vhf\"\n}}\n",
+            port_block("vhf", "2m")
         )
     };
     let a_config = write_file(

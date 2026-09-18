@@ -819,8 +819,8 @@ impl Config {
         let modems = parse_modems(doc)?;
         let ports = parse_ports(doc)?;
         check_ports_on_modems(&modems, &ports)?;
-        let netrom = parse_netrom(doc)?;
-        let rose = parse_rose(doc)?;
+        let netrom = parse_netrom(doc, &ports)?;
+        let rose = parse_rose(doc, &ports)?;
         let bridge = parse_bridge(doc)?;
 
         // Validate bridge links reference existing ports and aren't self-links.
@@ -1149,10 +1149,26 @@ fn check_ports_on_modems(
 
 fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, PortConfig>, ConfigError> {
     let mut ports = BTreeMap::new();
-    let mut numbered: BTreeMap<port::Id, String> = BTreeMap::new();
 
-    for node in doc.nodes().iter().filter(|n| n.name().value() == "port") {
-        let port = parse_port(node)?;
+    for (at, node) in doc
+        .nodes()
+        .iter()
+        .filter(|n| n.name().value() == "port")
+        .enumerate()
+    {
+        // A port is numbered by where it stands in the file, so no
+        // two can claim one number and none can be left out.
+        let number =
+            u16::try_from(at + 1)
+                .ok()
+                .and_then(port::Id::new)
+                .ok_or(ConfigError::OutOfRange {
+                    node: "port".into(),
+                    field: "count",
+                    value: at as i128 + 1,
+                    range: "1..=65535",
+                })?;
+        let port = parse_port(node, number)?;
         if ports.contains_key(&port.name) {
             return Err(ConfigError::InvalidValue {
                 node: "port".into(),
@@ -1161,15 +1177,6 @@ fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, PortConfig>, C
                 reason: "duplicate port name".into(),
             });
         }
-        if let Some(other) = numbered.get(&port.number) {
-            return Err(ConfigError::InvalidValue {
-                node: format!("port \"{}\"", port.name),
-                field: "number",
-                value: port.number.get().to_string(),
-                reason: format!("already port \"{other}\""),
-            });
-        }
-        numbered.insert(port.number, port.name.clone());
         ports.insert(port.name.clone(), port);
     }
 
@@ -1180,7 +1187,7 @@ fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, PortConfig>, C
     Ok(ports)
 }
 
-fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
+fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, ConfigError> {
     let name = node
         .get(0)
         .and_then(|v| v.as_string())
@@ -1196,18 +1203,6 @@ fn parse_port(node: &kdl::KdlNode) -> Result<PortConfig, ConfigError> {
     })?;
 
     let port_label = format!("port \"{name}\"");
-
-    let number = require_int(children, &port_label, "number")?;
-    let number =
-        u16::try_from(number)
-            .ok()
-            .and_then(port::Id::new)
-            .ok_or(ConfigError::OutOfRange {
-                node: port_label.clone(),
-                field: "number",
-                value: number,
-                range: "1..=65535",
-            })?;
 
     let modem = require_str_arg(children, &port_label, "modem")?.to_owned();
     let channel = require_str_arg(children, &port_label, "channel")?.to_owned();
@@ -1751,7 +1746,36 @@ fn parse_peers(
 /// via="CALL" port=N` lines (the mask is the prefix's digits unless
 /// `mask=` says), and the call's timers in seconds (`t1`, `t2`, `t3`,
 /// `hold-back`, `idle`) and `window`.
-fn parse_rose(doc: &kdl::KdlDocument) -> Result<Option<RoseConfig>, ConfigError> {
+/// The port a route names, by name.  A route naming a port the file
+/// does not define is a configuration error: it would be a route to
+/// nowhere.
+fn named_port(
+    node: &kdl::KdlNode,
+    label: &str,
+    ports: &BTreeMap<String, PortConfig>,
+) -> Result<port::Id, ConfigError> {
+    let name = node
+        .get("port")
+        .and_then(|v| v.as_string())
+        .ok_or_else(|| ConfigError::MissingField {
+            node: label.to_owned(),
+            field: "port",
+        })?;
+    ports.get(name).map(|port| port.number).ok_or_else(|| {
+        let known: Vec<String> = ports.keys().map(|n| format!("\"{n}\"")).collect();
+        ConfigError::InvalidValue {
+            node: label.to_owned(),
+            field: "port",
+            value: name.to_owned(),
+            reason: format!("no such port; the ports are {}", known.join(", ")),
+        }
+    })
+}
+
+fn parse_rose(
+    doc: &kdl::KdlDocument,
+    ports: &BTreeMap<String, PortConfig>,
+) -> Result<Option<RoseConfig>, ConfigError> {
     let Some(node) = doc.get("rose") else {
         return Ok(None);
     };
@@ -1814,22 +1838,7 @@ fn parse_rose(doc: &kdl::KdlDocument) -> Result<Option<RoseConfig>, ConfigError>
             value: via.to_owned(),
             reason: e.to_string(),
         })?;
-        let port_num =
-            route
-                .get("port")
-                .and_then(|v| v.as_integer())
-                .ok_or(ConfigError::MissingField {
-                    node: "rose route".into(),
-                    field: "port",
-                })?;
-        let port = u16::try_from(port_num).ok().and_then(port::Id::new).ok_or(
-            ConfigError::OutOfRange {
-                node: "rose route".into(),
-                field: "port",
-                value: port_num,
-                range: "1..=65535",
-            },
-        )?;
+        let port = named_port(route, "rose route", ports)?;
         routes.push(RoseRoute {
             prefix,
             mask,
@@ -1893,7 +1902,10 @@ fn parse_rose(doc: &kdl::KdlDocument) -> Result<Option<RoseConfig>, ConfigError>
     }))
 }
 
-fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, ConfigError> {
+fn parse_netrom(
+    doc: &kdl::KdlDocument,
+    ports: &BTreeMap<String, PortConfig>,
+) -> Result<Option<NetromConfig>, ConfigError> {
     let node = match doc.get("netrom") {
         Some(n) => n,
         None => return Ok(None),
@@ -1987,21 +1999,7 @@ fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, ConfigEr
             reason: e.to_string(),
         })?;
         let label = format!("netrom route \"{call}\"");
-        let port_val = route
-            .get("port")
-            .and_then(|v| v.as_integer())
-            .ok_or_else(|| ConfigError::MissingField {
-                node: label.clone(),
-                field: "port",
-            })?;
-        let port = u16::try_from(port_val).ok().and_then(port::Id::new).ok_or(
-            ConfigError::OutOfRange {
-                node: label.clone(),
-                field: "port",
-                value: port_val,
-                range: "1..=65535",
-            },
-        )?;
+        let port = named_port(route, &label, ports)?;
         let quality_val = route
             .get("quality")
             .and_then(|v| v.as_integer())
@@ -2154,7 +2152,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -2176,7 +2173,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     callsign "VK3XX-1"
@@ -2204,7 +2200,6 @@ port "vhf" {
 }
 
 port "uhf" {
-    number 2
     modem "tw"
     channel "70cm"
     callsign "VK3XX-2"
@@ -2221,8 +2216,8 @@ netrom {
     max-destinations 200
     obsolescence-init 6
     window-size 4
-    route "VK2RZA" port=1 quality=200
-    route "VK3ABC" port=2 quality=150 inp3=#true
+    route "VK2RZA" port="vhf" quality=200
+    route "VK3ABC" port="uhf" quality=150 inp3=#true
     inp3 {
         max-hops 3
         rtt-interval 30
@@ -2231,8 +2226,8 @@ netrom {
 
 rose {
     address "2080931214"
-    route "2080" via="VK2RZA" port=1
-    route "3020123456" mask=6 via="VK3ABC" port=2
+    route "2080" via="VK2RZA" port="vhf"
+    route "3020123456" mask=6 via="VK3ABC" port="uhf"
     t1 30
     idle 600
     window 4
@@ -2269,7 +2264,6 @@ modem "udp" {{
 
     const VHF_ON_TW: &str = r#"
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -2282,7 +2276,6 @@ port "vhf" {
         let cfg = Config::parse(&on_modems(&format!(
             "{VHF_ON_TW}
 port \"axip\" {{
-    number 2
     modem \"udp\"
     channel \"vk2rza\"
     modulation \"AFSK1200\"
@@ -2321,7 +2314,6 @@ sessions {
     address tcp "127.0.0.1" 50052
 }
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -2338,7 +2330,6 @@ port "vhf" {
         let err = Config::parse(&on_modems(
             r#"
 port "vhf" {
-    number 1
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
@@ -2357,14 +2348,12 @@ port "vhf" {
         let err = Config::parse(&on_modems(
             r#"
 port "vhf" {
-    number 1
     modem "dw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
 }
 port "axip" {
-    number 2
     modem "udp"
     channel "vk2rza"
     modulation "AFSK1200"
@@ -2531,14 +2520,12 @@ modem "tw" {{
         let err = Config::parse(&on_modems(&format!(
             "{VHF_ON_TW}
 port \"axip\" {{
-    number 2
     modem \"udp\"
     channel \"vk2rza\"
     modulation \"AFSK1200\"
     framing \"HDLC\"
 }}
 port \"vhf-il2p\" {{
-    number 3
     modem \"tw\"
     channel \"2m\"
     modulation \"AFSK1200\"
@@ -2862,7 +2849,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -2895,7 +2881,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "FOOBAR"
@@ -2928,7 +2913,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -2996,7 +2980,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 2
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -3011,7 +2994,7 @@ port "vhf" {
     // --- Error: duplicate port names ---
 
     #[test]
-    fn port_numbers_come_from_the_operator() {
+    fn a_port_is_numbered_by_where_it_stands() {
         let config = r#"
 node {
     callsign "VK3XX"
@@ -3026,7 +3009,6 @@ modem "tw" {
 }
 
 port "uhf" {
-    number 7
     modem "tw"
     channel "70cm"
     modulation "G3RUH9600"
@@ -3034,7 +3016,6 @@ port "uhf" {
 }
 
 port "vhf" {
-    number 3
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -3042,12 +3023,12 @@ port "vhf" {
 }
 "#;
         let cfg = Config::parse(config).unwrap();
-        assert_eq!(cfg.ports["uhf"].number, port::num(7));
-        assert_eq!(cfg.ports["vhf"].number, port::num(3));
+        assert_eq!(cfg.ports["uhf"].number, port::num(1), "written first");
+        assert_eq!(cfg.ports["vhf"].number, port::num(2), "written second");
     }
 
     #[test]
-    fn error_port_without_number() {
+    fn ports_are_numbered_in_the_order_they_are_written() {
         let config = r#"
 node {
     callsign "VK3XX"
@@ -3062,66 +3043,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-}
-"#;
-        let err = Config::parse(config).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "missing required field 'number' in node 'port \"vhf\"'"
-        );
-    }
-
-    #[test]
-    fn error_port_number_zero() {
-        let config = r#"
-node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
-}
-sessions {
-    address tcp "127.0.0.1" 50052
-}
-
-modem "tw" {
-    address url "http://127.0.0.1:50051"
-}
-
-port "vhf" {
-    number 0
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-}
-"#;
-        let err = Config::parse(config).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "value 0 for 'number' in node 'port \"vhf\"' out of range (1..=65535)"
-        );
-    }
-
-    #[test]
-    fn error_duplicate_port_number() {
-        let config = r#"
-node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
-}
-sessions {
-    address tcp "127.0.0.1" 50052
-}
-
-modem "tw" {
-    address url "http://127.0.0.1:50051"
-}
-
-port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -3129,17 +3050,22 @@ port "vhf" {
 }
 
 port "uhf" {
-    number 1
     modem "tw"
     channel "70cm"
     modulation "G3RUH9600"
     framing "HDLC"
 }
 "#;
-        let err = Config::parse(config).unwrap_err();
+        let cfg = Config::parse(config).unwrap();
         assert_eq!(
-            err.to_string(),
-            "invalid value \"1\" for 'number' in node 'port \"uhf\"': already port \"vhf\""
+            cfg.ports["vhf"].number,
+            port::num(1),
+            "the first written is port 1"
+        );
+        assert_eq!(
+            cfg.ports["uhf"].number,
+            port::num(2),
+            "the second is port 2"
         );
     }
 
@@ -3159,7 +3085,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -3167,7 +3092,6 @@ port "vhf" {
 }
 
 port "vhf" {
-    number 2
     modem "tw"
     channel "70cm"
     modulation "G3RUH9600"
@@ -3200,7 +3124,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -3237,7 +3160,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -3274,7 +3196,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -3311,7 +3232,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200" "G3RUH9600"
@@ -3347,7 +3267,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200" "G3RUH9600"
@@ -3377,7 +3296,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -3425,7 +3343,6 @@ modem "tw" {{
 }}
 
 port "vhf" {{
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -3483,7 +3400,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -3491,7 +3407,6 @@ port "vhf" {
 }
 
 port "uhf" {
-    number 2
     callsign "N7LEM-7"
     modem "tw"
     channel "70cm"
@@ -3535,7 +3450,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -3647,7 +3561,6 @@ modem "udp" {{
 }}
 
 port "axip" {{
-    number 3
     modem "udp"
     channel "vk2rza"
     {body}
@@ -3767,7 +3680,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -3803,7 +3715,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -3838,7 +3749,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -3905,7 +3815,6 @@ modem "tw" {
 }
 
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"

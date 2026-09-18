@@ -32,7 +32,6 @@ modem "ether" {{
 }}
 
 port "vhf" {{
-    number 1
     modem "ether"
     channel "2m"
     modulation "AFSK1200"
@@ -161,7 +160,6 @@ modem "ether" {{
     address url "http://127.0.0.1:{ether_port}"
 }}
 port "vhf" {{
-    number 1
     modem "ether"
     channel "2m"
     modulation "AFSK1200"

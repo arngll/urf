@@ -35,7 +35,6 @@ modem "tw" {{
     address url "http://127.0.0.1:{modem}"
 }}
 port "tcp" {{
-    number 1
     modem "tw"
     channel "link"
     rate 64000

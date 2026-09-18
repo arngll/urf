@@ -707,21 +707,18 @@ modem "udp" {
     address url "http://[::1]:50061"
 }
 port "vhf" {
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
 }
 port "uhf" {
-    number 2
     modem "tw"
     channel "70cm"
     modulation "G3RUH9600"
     framing "HDLC"
 }
 port "axip" {
-    number 3
     modem "udp"
     channel "vk2rza"
     modulation "AFSK1200"

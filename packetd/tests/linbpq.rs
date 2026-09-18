@@ -46,7 +46,7 @@ netrom {{
     max-destinations 200
     obsolescence-init 6
     window-size 4
-    route "{neighbour}" port=1 quality=200
+    route "{neighbour}" port="udp" quality=200
 }}
 "#
         ),
@@ -68,7 +68,6 @@ modem "tw" {{
 }}
 
 port "udp" {{
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"

@@ -86,11 +86,10 @@ netrom {{
     )
 }
 
-fn port(name: &str, number: u16, channel: &str) -> String {
+fn port(name: &str, channel: &str) -> String {
     format!(
         r#"
 port "{name}" {{
-    number {number}
     modem "tw"
     channel "{channel}"
     modulation "AFSK1200"
@@ -127,8 +126,8 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
             &modem,
             a_port,
             "N7LEM",
-            &port("vhf", 1, "2m"),
-            r#"    route "VK2DOT" port=1 quality=200 inp3=#true"#,
+            &port("vhf", "2m"),
+            r#"    route "VK2DOT" port="vhf" quality=200 inp3=#true"#,
         ),
     );
     let b_config = write_file(
@@ -138,8 +137,8 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
             &modem,
             b_port,
             "VK2DOT",
-            &format!("{}{}", port("vhf", 1, "2m"), port("uhf", 2, "70cm")),
-            "    route \"N7LEM\" port=1 quality=200 inp3=#true\n    route \"VK3XX\" port=2 quality=200 inp3=#true",
+            &format!("{}{}", port("vhf", "2m"), port("uhf", "70cm")),
+            "    route \"N7LEM\" port=\"vhf\" quality=200 inp3=#true\n    route \"VK3XX\" port=\"uhf\" quality=200 inp3=#true",
         ),
     );
     let c_config = write_file(
@@ -149,8 +148,8 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
             &modem,
             c_port,
             "VK3XX",
-            &port("uhf", 1, "70cm"),
-            r#"    route "VK2DOT" port=1 quality=200 inp3=#true"#,
+            &port("uhf", "70cm"),
+            r#"    route "VK2DOT" port="uhf" quality=200 inp3=#true"#,
         ),
     );
     let ukza = Path::new(env!("CARGO_BIN_EXE_ukza"));

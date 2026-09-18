@@ -40,7 +40,6 @@ modem "tw" {{
 }}
 
 port "vhf" {{
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"

@@ -78,7 +78,6 @@ modem "tw" {{
 }}
 
 port "p1" {{
-    number 1
     modem "tw"
     channel "{channel}"
     modulation "AFSK1200"
