@@ -522,7 +522,8 @@ mod tests {
         ] {
             let record = SessionRecord::new(id(user), id("N7LEM"), origin);
             let key = ts.sessions.inner().write().unwrap().insert(record);
-            let mut state = State::from_key(id(user), Proven::nothing(), id("N7LEM"), key);
+            let mut state =
+                State::from_key(id(user), Proven::nothing(), id("N7LEM"), key, &ts.sessions);
             let [_, Response::Transition(Next::Call(Endpoint::Ax25 { src: placed, .. }))] =
                 &say(&mut stack, &mut state, "c 1 VK2DOT").await[..]
             else {

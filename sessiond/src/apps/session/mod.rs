@@ -18,8 +18,7 @@
 //!   [`Io`] adapters and delegate all mode logic to `Session::run()`.
 //!
 //! Sessions created with [`State::open`] register in the node's session
-//! table (visible in `USERS` output) and must be closed with
-//! [`State::close`] on disconnect.
+//! table (visible in `USERS` output) and are deregistered when dropped.
 
 pub mod mode;
 
@@ -299,14 +298,27 @@ pub struct State {
     pub last_activity: Instant,
     /// Cached node identity (for prompt formatting).
     node_id: station::Id,
-    /// Session key in the node's session table, if registered.
-    session_key: Option<SessionKey>,
+    registered: Option<Registered>,
     /// Per-session listen mask (bitmask of ports to monitor).
     pub listen_mask: u16,
     /// Per-session packet length override.
     pub paclen: u16,
     /// Per-session idle timeout in seconds (0 = use default).
     pub idle_timeout_secs: u16,
+}
+
+#[derive(Debug)]
+struct Registered {
+    key: SessionKey,
+    sessions: Sessions,
+    id: station::Id,
+}
+
+impl Drop for Registered {
+    fn drop(&mut self) {
+        self.sessions.inner().write().unwrap_or_else(|e| e.into_inner()).remove(self.key);
+        log::info!("Session closed: {}", self.id);
+    }
 }
 
 impl State {
@@ -322,7 +334,7 @@ impl State {
             may_transmit: proven.may_transmit,
             last_activity: Instant::now(),
             node_id,
-            session_key: None,
+            registered: None,
             listen_mask: 0,
             paclen: 0,
             idle_timeout_secs: 0,
@@ -338,15 +350,20 @@ impl State {
         proven: Proven,
         node_id: station::Id,
         session_key: SessionKey,
+        sessions: &Sessions,
     ) -> Self {
         Self {
+            registered: Some(Registered {
+                key: session_key,
+                sessions: sessions.clone(),
+                id: id.clone(),
+            }),
             id,
             sysop: proven.sysop,
             authenticated: proven.authenticated,
             may_transmit: proven.may_transmit,
             last_activity: Instant::now(),
             node_id,
-            session_key: Some(session_key),
             listen_mask: 0,
             paclen: 0,
             idle_timeout_secs: 0,
@@ -356,7 +373,6 @@ impl State {
     /// Create a session and register it in the session registry.
     ///
     /// The session appears in `USERS` output as `{id} (HTTP terminal)`.
-    /// Must be paired with [`close`](Self::close) on disconnect.
     pub fn open(
         id: station::Id,
         proven: Proven,
@@ -366,33 +382,12 @@ impl State {
         let record = SessionRecord::new(id.clone(), node_id.clone(), Origin::Terminal);
         let session_key = sessions.inner().write().unwrap().insert(record);
         log::info!("Session opened: {id}");
-        Self {
-            node_id,
-            id,
-            sysop: proven.sysop,
-            authenticated: proven.authenticated,
-            may_transmit: proven.may_transmit,
-            last_activity: Instant::now(),
-            session_key: Some(session_key),
-            listen_mask: 0,
-            paclen: 0,
-            idle_timeout_secs: 0,
-        }
-    }
-
-    /// Deregister from the session registry.
-    ///
-    /// Does nothing if the session was created with [`new`](Self::new).
-    pub fn close(self, sessions: &Sessions) {
-        if let Some(key) = self.session_key {
-            sessions.inner().write().unwrap().remove(key);
-            log::info!("Session closed: {}", self.id);
-        }
+        Self::from_key(id, proven, node_id, session_key, sessions)
     }
 
     /// Return the session key, if this session is registered.
     pub fn session_key(&self) -> Option<SessionKey> {
-        self.session_key
+        self.registered.as_ref().map(|r| r.key)
     }
 
     /// Generate the command prompt string.
@@ -639,6 +634,44 @@ mod tests {
     fn new_has_no_session_key() {
         let session = State::new(id("N7LEM"), Proven::nothing(), id("N7LEM"));
         assert!(session.session_key().is_none());
+    }
+
+    #[test]
+    fn a_session_row_goes_when_the_session_is_dropped() {
+        let sessions = Sessions::new();
+        let view = sessions.view();
+        let session = State::open(id("N7LEM"), Proven::nothing(), id("N7LEM"), &sessions);
+        assert_eq!(view.len(), 1, "the session is registered while it lives");
+        drop(session);
+        assert_eq!(view.len(), 0, "and gone once it is dropped");
+    }
+
+    #[test]
+    fn a_session_row_goes_when_its_task_panics() {
+        let sessions = Sessions::new();
+        let view = sessions.view();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _session = State::open(id("N7LEM"), Proven::nothing(), id("N7LEM"), &sessions);
+            assert_eq!(view.len(), 1);
+            panic!("the session task fell over");
+        }));
+        assert!(caught.is_err(), "the panic should have been caught");
+        assert_eq!(view.len(), 0, "a panicked session leaves no row");
+    }
+
+    #[test]
+    fn a_row_registered_elsewhere_is_owned_by_the_session_it_is_given_to() {
+        let sessions = Sessions::new();
+        let view = sessions.view();
+        let key = sessions.inner().write().unwrap().insert(SessionRecord::new(
+            id("N7LEM"),
+            id("N7LEM"),
+            Origin::Terminal,
+        ));
+        let session = State::from_key(id("N7LEM"), Proven::nothing(), id("N7LEM"), key, &sessions);
+        assert_eq!(view.len(), 1);
+        drop(session);
+        assert_eq!(view.len(), 0, "the session it was given to removed it");
     }
 
     #[test]

@@ -19,6 +19,7 @@
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
+use std::time::Duration;
 
 use crate::apps::fbb_receive::{self, FbbIo};
 use crate::apps::session::{Error, Io, State};
@@ -41,20 +42,22 @@ use super::{MailHandles, Mode, Next};
 /// everything else stays an error.
 struct Bridge<'a, I: Io> {
     io: &'a mut I,
+    idle: Duration,
 }
 
 impl<'a, I: Io> Bridge<'a, I> {
-    fn new(io: &'a mut I) -> Self {
-        Self { io }
+    fn new(io: &'a mut I, idle: Duration) -> Self {
+        Self { io, idle }
     }
 }
 
 impl<I: Io> FbbIo for Bridge<'_, I> {
     async fn read(&mut self, buf: &mut [u8]) -> Result<usize, io::Error> {
-        match self.io.read_raw_bytes(buf).await {
-            Ok(n) => Ok(n),
-            Err(Error::Disconnected) => Ok(0),
-            Err(e) => Err(io::Error::other(e.to_string())),
+        match tokio::time::timeout(self.idle, self.io.read_raw_bytes(buf)).await {
+            Ok(Ok(n)) => Ok(n),
+            Ok(Err(Error::Disconnected)) => Ok(0),
+            Ok(Err(e)) => Err(io::Error::other(e.to_string())),
+            Err(_elapsed) => Ok(0),
         }
     }
 
@@ -90,7 +93,7 @@ impl<I: Io> Mode<I> for FbbRelayMode {
         Box::pin(async move {
             let remote = state.id.to_string();
             let label = format!("BBS {remote}");
-            let mut bridge = Bridge::new(io);
+            let mut bridge = Bridge::new(io, state.idle_limit());
             let outcome = fbb_receive::run_fbb_receive(
                 &mut bridge,
                 &label,
@@ -126,7 +129,7 @@ mod tests {
     async fn a_kill_character_in_a_block_is_data() {
         let mut io = MockIo::new();
         io.push_input("FS Y\r\u{1}\u{15}\u{17}");
-        let mut bridge = Bridge::new(&mut io);
+        let mut bridge = Bridge::new(&mut io, Duration::from_secs(30));
 
         let mut buf = [0u8; 16];
         let n = bridge.read(&mut buf).await.unwrap();
@@ -137,7 +140,7 @@ mod tests {
     async fn a_line_written_ends_in_an_explicit_cr() {
         let mut io = MockIo::new();
         {
-            let mut bridge = Bridge::new(&mut io);
+            let mut bridge = Bridge::new(&mut io, Duration::from_secs(30));
             bridge.send_line("FS Y").await.unwrap();
         }
         assert_eq!(io.take_output(), vec!["FS Y\r".to_owned()]);

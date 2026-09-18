@@ -20,6 +20,8 @@ use tokio::process::Command;
 use super::{Mode, Next, SpawnCommand};
 use crate::apps::session::{Io, State};
 
+const EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Session mode that runs an external command.
 ///
 /// Ephemeral: created fresh for each invocation, never cached.
@@ -65,10 +67,13 @@ impl<I: Io> Mode<I> for SpawnMode {
             let mut child_stdin = child.stdin.take();
             let child_stdout = child.stdout.take().expect("piped");
             let mut stdout_lines = BufReader::new(child_stdout).lines();
+            let mut gone = false;
 
             loop {
                 tokio::select! {
                     biased;
+
+                    _ = tokio::time::sleep(EXIT_GRACE), if gone => break,
 
                     // Child stdout → session output.
                     line = stdout_lines.next_line() => {
@@ -98,14 +103,16 @@ impl<I: Io> Mode<I> for SpawnMode {
                                 // Session disconnected or no more input.
                                 // Drop stdin to signal EOF to the child.
                                 child_stdin = None;
+                                gone = true;
                             }
                         }
                     }
                 }
             }
 
-            // Collect exit status (non-blocking if child already exited).
-            if let Ok(status) = child.wait().await
+            drop(child_stdin);
+            let waited = tokio::time::timeout(EXIT_GRACE, child.wait()).await;
+            if let Ok(Ok(status)) = waited
                 && !status.success()
             {
                 let code = status.code().map_or("signal".into(), |c| c.to_string());
@@ -215,5 +222,17 @@ mod tests {
         assert_eq!(result, Some(Next::Node));
         let output = io.take_output();
         assert_eq!(output, vec!["GOT: test input\n"]);
+    }
+
+    #[tokio::test]
+    async fn the_caller_going_away_ends_a_child_that_would_not() {
+        let cmd =
+            SpawnCommand { program: "/bin/sh".into(), args: vec!["-c".into(), "sleep 300".into()] };
+        let mut mode = SpawnMode::new(cmd);
+        let mut io = MockIo::new();
+        let mut state = test_state();
+
+        let ended = tokio::time::timeout(EXIT_GRACE * 3, mode.run(&mut io, &mut state)).await;
+        assert_eq!(ended.expect("the spawn mode should give up on the child"), Some(Next::Node));
     }
 }

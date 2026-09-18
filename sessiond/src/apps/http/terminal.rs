@@ -94,8 +94,6 @@ async fn run_terminal_session(socket: axum::extract::ws::WebSocket, state: HttpS
     // Run the mode-switching loop until disconnect.
     let _ = sess.run().await;
 
-    // Deregister from the session table.
-    sess.state.close(&sessions);
     log::info!("WS terminal: session closed");
 }
 

@@ -11,6 +11,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::time::Duration;
 
 use bytes::BytesMut;
 use tokio_util::codec::Decoder;
@@ -43,7 +44,7 @@ impl Frames {
         Self { decoder: CobsFrameDecoder, buf: BytesMut::new(), chunk: [0; 4096] }
     }
 
-    async fn next<I: Io>(&mut self, io: &mut I) -> Option<Vec<u8>> {
+    async fn next<I: Io>(&mut self, io: &mut I, idle: Duration) -> Option<Vec<u8>> {
         loop {
             match self.decoder.decode(&mut self.buf) {
                 Ok(Some(frame)) => return Some(frame),
@@ -53,9 +54,14 @@ impl Frames {
                     return None;
                 }
             }
-            match io.read_raw_bytes(&mut self.chunk).await {
-                Ok(0) | Err(_) => return None,
-                Ok(n) => self.buf.extend_from_slice(&self.chunk[..n]),
+            let read = tokio::time::timeout(idle, io.read_raw_bytes(&mut self.chunk));
+            match read.await {
+                Err(_elapsed) => {
+                    warn!("ABTP: nothing heard for {idle:?}");
+                    return None;
+                }
+                Ok(Ok(0)) | Ok(Err(_)) => return None,
+                Ok(Ok(n)) => self.buf.extend_from_slice(&self.chunk[..n]),
             }
         }
     }
@@ -68,8 +74,9 @@ impl AbtpMode {
 
     async fn run_inner<I: Io>(&mut self, io: &mut I, state: &mut State) -> Option<Next> {
         let remote = state.id.clone();
+        let idle = state.idle_limit();
         let mut frames = Frames::new();
-        let key = match self.identify(io, &remote, &mut frames).await {
+        let key = match self.identify(io, &remote, &mut frames, idle).await {
             Ok(key) => key,
             Err(reason) => {
                 warn!("ABTP {remote}: {reason}");
@@ -80,7 +87,7 @@ impl AbtpMode {
         info!("ABTP {remote}: authenticated");
         let mut inbound = Inbound::new(*key.as_bytes());
 
-        while let Some(frame) = frames.next(io).await {
+        while let Some(frame) = frames.next(io, idle).await {
             let steps = match inbound.on_frame(&frame) {
                 Ok(steps) => steps,
                 Err(e) => {
@@ -117,8 +124,9 @@ impl AbtpMode {
         io: &mut I,
         remote: &station::Id,
         frames: &mut Frames,
+        idle: Duration,
     ) -> Result<Key, String> {
-        let frame = frames.next(io).await.ok_or("the caller hung up before its hello")?;
+        let frame = frames.next(io, idle).await.ok_or("the caller hung up before its hello")?;
         let hello = handshake::hello(&frame).map_err(|e| e.to_string())?;
         if hello.callsign() != remote {
             return Err(format!("the hello names {}, the caller is {remote}", hello.callsign()));
@@ -132,7 +140,7 @@ impl AbtpMode {
             .ok_or_else(|| format!("{remote} has no password here"))?;
         let frame = hello.challenge(&challenge.salt, &challenge.b_pub);
         io.send_raw(&framing::encode(&frame)).await.map_err(|e| e.to_string())?;
-        let frame = frames.next(io).await.ok_or("the caller hung up before its proof")?;
+        let frame = frames.next(io, idle).await.ok_or("the caller hung up before its proof")?;
         let (a_pub, m1) = handshake::proof(&frame).map_err(|e| e.to_string())?;
         let proven = self
             .mail

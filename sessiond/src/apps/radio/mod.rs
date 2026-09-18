@@ -39,7 +39,7 @@ pub async fn handle_radio_session(
     initial: session::mode::Next,
     proven: session::Proven,
 ) -> Result<(), session::Error> {
-    let state = session::State::from_key(remote, proven, node_id, session_key);
+    let state = session::State::from_key(remote, proven, node_id, session_key, &sessions);
 
     // Spawn TTY with radio network handle.
     let network = io::RadioNetworkHandle::new(adapter.clone());
@@ -61,10 +61,9 @@ pub async fn handle_radio_session(
     // Run the unified command/mode loop.
     let _ = session.run().await;
 
-    // Tear down the link and deregister from the session registry.
+    // Tear down the link.
     let _ = session.io.flush().await;
     adapter.disconnect();
-    session.state.close(&sessions);
 
     Ok(())
 }
