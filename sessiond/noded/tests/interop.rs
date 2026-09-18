@@ -13,13 +13,7 @@ use usrv::types::message;
 mod support;
 use support::*;
 
-fn noded_with_relay(
-    dir: &std::path::Path,
-    daemon: &Daemon,
-    telnet_port: u16,
-    relay_port: u16,
-    smtp_port: u16,
-) -> std::path::PathBuf {
+fn noded_with_relay(dir: &std::path::Path, daemon: &Daemon) -> std::path::PathBuf {
     write_config(
         dir,
         &format!(
@@ -31,15 +25,15 @@ station {{
 {}
 services {{
     telnet {{
-        address tcp "127.0.0.1" {telnet_port}
+        address tcp "127.0.0.1" 0
     }}
     bbs {{
         smtp {{
-            address tcp "127.0.0.1" {smtp_port}
+            address tcp "127.0.0.1" 0
         }}
     }}
     relay {{
-        address tcp "127.0.0.1" {relay_port}
+        address tcp "127.0.0.1" 0
     }}
 }}
 "#,
@@ -55,10 +49,11 @@ services {{
 #[test]
 fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
     let dir = tempfile::tempdir().unwrap();
-    let [telnet_port, relay_port, smtp_port] = free_ports::<3>();
     let daemon = Daemon::start(dir.path());
-    let config = noded_with_relay(dir.path(), &daemon, telnet_port, relay_port, smtp_port);
+    let config = noded_with_relay(dir.path(), &daemon);
     let child = spawn_noded(&config);
+    let telnet_port = daemon.child.bound("telnet", Duration::from_secs(10)).port();
+    let relay_port = child.bound("Relay", Duration::from_secs(10)).port();
     against(vec![daemon.child, child], || {
         let mut peer = connect(relay_port, Duration::from_secs(10));
         say(&mut peer, "W1AW");
@@ -120,10 +115,11 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
 #[test]
 fn a_user_runs_the_node_and_bbs_commands_over_telnet() {
     let dir = tempfile::tempdir().unwrap();
-    let [telnet_port, relay_port, smtp_port] = free_ports::<3>();
     let daemon = Daemon::start(dir.path());
-    let config = noded_with_relay(dir.path(), &daemon, telnet_port, relay_port, smtp_port);
+    let config = noded_with_relay(dir.path(), &daemon);
     let child = spawn_noded(&config);
+    let telnet_port = daemon.child.bound("telnet", Duration::from_secs(10)).port();
+    let _relay_port = child.bound("Relay", Duration::from_secs(10)).port();
     against(vec![daemon.child, child], || {
         let mut alice = login(telnet_port, "K1ABC")?;
         say(&mut alice, "v");
