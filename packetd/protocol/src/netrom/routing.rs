@@ -2839,4 +2839,31 @@ mod tests {
             }
         }
     }
+
+    /// The shape a neighbour's broadcast has: a node it reaches
+    /// somewhere we cannot, beside its entry for us.
+    #[test]
+    fn a_node_behind_a_neighbour_is_learned_from_its_broadcast() {
+        let mut t = table();
+        let from = via("W1MV", 1);
+        let port = Port {
+            quality: q(200),
+            normalize: false,
+        };
+        t.heard_nodes(
+            from,
+            port,
+            &nodes(vec![entry("KA5D", "KA5D", 144), entry("NJ7P", "NJ7P", 192)]),
+        );
+        assert_eq!(
+            qualities(&t, "KA5D"),
+            vec![(from, 113)],
+            "the far node is reachable through the neighbour that named it"
+        );
+        assert_eq!(
+            t.hop(id("KA5D")).map(|h| h.via()),
+            Some(from),
+            "and the way to it is the way a circuit takes"
+        );
+    }
 }

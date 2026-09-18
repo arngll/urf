@@ -12,6 +12,11 @@
 //! a station that is not a neighbour, calling the node over AX.25, is
 //! greeted before it speaks.
 //!
+//! A third station on a second channel makes a chain, where the far
+//! node is reachable only through the middle one: what NODES says of
+//! a destination a neighbour learned elsewhere must be taken, and a
+//! circuit must cross both hops.
+//!
 //! Design: [architecture](../docs/design/ax25-netrom-architecture.md), router.
 
 use std::path::Path;
@@ -24,9 +29,14 @@ use support::{
     serve_netrom, spawn, station, tail, wait_for_port, write_file,
 };
 
-/// A ukza station on the ether's 2m channel that does NET/ROM, with
-/// NODES every second so a test need not wait an hour.
-fn ukza_config(modem: &str, sessions: u16, callsign: &str) -> String {
+/// A ukza station that does NET/ROM on the given ports, with NODES
+/// every second so a test need not wait an hour.
+///
+/// The interval is also what `obsolescence-init` counts, so a station
+/// that broadcasts every second forgets an unrefreshed route in six.
+/// Every station here broadcasts at the same rate, so each refreshes
+/// what the others learned of it long before that runs out.
+fn ukza_config(modem: &str, sessions: u16, callsign: &str, ports: &str) -> String {
     format!(
         r#"
 node {{
@@ -42,14 +52,7 @@ modem "tw" {{
     address url "{modem}"
 }}
 
-port "vhf" {{
-    number 1
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-}}
-
+{ports}
 netrom {{
     quality 200
     broadcast-interval 1
@@ -61,6 +64,26 @@ netrom {{
 }}
 "#
     )
+}
+
+/// One port block, on the named ether channel.
+fn port(name: &str, number: u16, channel: &str) -> String {
+    format!(
+        r#"
+port "{name}" {{
+    number {number}
+    modem "tw"
+    channel "{channel}"
+    modulation "AFSK1200"
+    framing "HDLC"
+}}
+"#
+    )
+}
+
+/// The 2 m port, which every station here but VK3XX is on.
+fn vhf() -> String {
+    port("vhf", 1, "2m")
 }
 
 /// The ether and the two nodes on it, N7LEM and VK2DOT, once VK2DOT
@@ -93,8 +116,12 @@ fn nodes() -> Nodes {
     wait_for_port("ether", ether_port, Duration::from_secs(10));
 
     let modem = format!("http://127.0.0.1:{ether_port}");
-    let a_config = write_file(&dir, "a.kdl", &ukza_config(&modem, a_port, "N7LEM"));
-    let b_config = write_file(&dir, "b.kdl", &ukza_config(&modem, b_port, "VK2DOT"));
+    let a_config = write_file(&dir, "a.kdl", &ukza_config(&modem, a_port, "N7LEM", &vhf()));
+    let b_config = write_file(
+        &dir,
+        "b.kdl",
+        &ukza_config(&modem, b_port, "VK2DOT", &vhf()),
+    );
     let _a = spawn(
         Path::new(env!("CARGO_BIN_EXE_ukza")),
         &[a_config.to_str().unwrap()],
@@ -269,6 +296,146 @@ fn a_link_to_the_node_from_a_station_that_is_not_a_neighbour_is_greeted_before_i
         "the caller was not greeted before it spoke:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))
+    );
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .expect("the listener should finish")
+            .unwrap();
+    });
+}
+
+/// Three stations in a chain, the far one reachable only through the
+/// middle: N7LEM on 2 m, VK3XX on 70 cm, VK2DOT on both.  N7LEM and
+/// VK3XX share no channel, so neither hears the other's NODES; each
+/// can learn the other only from what VK2DOT broadcasts of what it
+/// learned.  A NET/ROM circuit must then cross both hops.
+///
+/// `tests/inp3.rs` covers two hops for INP3's RIFs and this file
+/// covered one hop for NODES; nothing covered two hops for NODES
+/// (ukza-w67).
+#[test]
+fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
+    let dir = log_dir();
+    let [ether_port, a_port, b_port, c_port] = free_ports::<4>();
+
+    let _ether = spawn(
+        Path::new(env!("CARGO_BIN_EXE_ether")),
+        &[
+            "--listen",
+            &format!("127.0.0.1:{ether_port}"),
+            "--channel",
+            "2m",
+            "--channel",
+            "70cm",
+        ],
+        &dir.join("ether.log"),
+    );
+    wait_for_port("ether", ether_port, Duration::from_secs(10));
+
+    let modem = format!("http://127.0.0.1:{ether_port}");
+    let a_config = write_file(&dir, "a.kdl", &ukza_config(&modem, a_port, "N7LEM", &vhf()));
+    let b_config = write_file(
+        &dir,
+        "b.kdl",
+        &ukza_config(
+            &modem,
+            b_port,
+            "VK2DOT",
+            &format!("{}{}", vhf(), port("uhf", 2, "70cm")),
+        ),
+    );
+    let c_config = write_file(
+        &dir,
+        "c.kdl",
+        &ukza_config(&modem, c_port, "VK3XX", &port("uhf", 1, "70cm")),
+    );
+    let ukza = Path::new(env!("CARGO_BIN_EXE_ukza"));
+    let node = |config: &Path, log: &str| spawn(ukza, &[config.to_str().unwrap()], &dir.join(log));
+    let _a = node(&a_config, "a.log");
+    let _b = node(&b_config, "b.log");
+    let _c = node(&c_config, "c.log");
+    wait_for_port("ukza N7LEM", a_port, Duration::from_secs(10));
+    wait_for_port("ukza VK2DOT", b_port, Duration::from_secs(10));
+    wait_for_port("ukza VK3XX", c_port, Duration::from_secs(10));
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let a_sessions = format!("http://127.0.0.1:{a_port}");
+    let c_sessions = format!("http://127.0.0.1:{c_port}");
+    let logs = || {
+        format!(
+            "A:\n{}\nB:\n{}\nC:\n{}",
+            tail(&dir.join("a.log")),
+            tail(&dir.join("b.log")),
+            tail(&dir.join("c.log"))
+        )
+    };
+
+    // A serves N7LEM, which puts NODEA in its NODES for B to pass on.
+    let listener = runtime.block_on(listening(&a_sessions, netrom_listen("N7LEM", "NODEA")));
+    let server = runtime.spawn(serve_netrom(listener, "hello from NODEA", "VK3XX-5"));
+
+    // C learns N7LEM, with its alias, through VK2DOT on C's only port.
+    runtime.block_on(async {
+        let mut on_c = client_at(&c_sessions).await;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let to_a = loop {
+            let routes = on_c
+                .routes(usession::RoutesRequest {})
+                .await
+                .unwrap()
+                .into_inner();
+            if let Some(d) = routes
+                .destinations
+                .iter()
+                .find(|d| d.station == Some(station("N7LEM")))
+            {
+                break d.clone();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "C never learned N7LEM two hops away: {routes:?}\n{}",
+                logs()
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        };
+        assert_eq!(to_a.neighbour, Some(station("VK2DOT")));
+        assert_eq!(to_a.port, 1);
+        assert_eq!(
+            to_a.hops, None,
+            "NODES says how good a route is, not how long it is"
+        );
+        assert_eq!(to_a.alias.map(|a| a.alias), Some("NODEA".into()));
+    });
+
+    // The call from C, which only VK2DOT can forward.
+    let output = Command::new(env!("CARGO_BIN_EXE_call"))
+        .args([
+            "N7LEM",
+            "--from",
+            "VK3XX-5",
+            "--protocol",
+            "netrom",
+            "--sessions",
+            &c_sessions,
+            "--send",
+            "hello from the caller",
+            "--seconds",
+            "10",
+        ])
+        .output()
+        .expect("run call");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        stderr.contains("connected to N7LEM"),
+        "the two-hop call was not placed:\nstdout: {stdout}\nstderr: {stderr}\n{}",
+        logs()
+    );
+    assert!(
+        stdout.contains("hello from NODEA"),
+        "the listener's greeting did not come back two hops:\nstdout: {stdout}\nstderr: {stderr}\n{}",
+        logs()
     );
     runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(10), server)
