@@ -1311,24 +1311,26 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
         ],
         ..ServicesConfig::default()
     });
-    let telnet = |address: &str, tls: Option<(&str, &str)>| ListenRequest {
+    let telnet = |service: &str, address: &str, tls: Option<(&str, &str)>| ListenRequest {
         listen: Some(listen_request::Listen::Telnet(usession::TelnetListen {
             address: Some(usession::Socket { address: address.into() }),
             tls: tls.map(|(cert, key)| usession::Tls { cert: cert.into(), key: key.into() }),
             srp: true,
+            service: service.to_owned(),
         })),
         backlog: None,
     };
     assert_eq!(
         Listeners::terminals(&config).requests(&offering(&[])),
         vec![
-            telnet("127.0.0.1:8010", None),
-            telnet("[::]:8443", Some(("/etc/usrv/cert.pem", "/etc/usrv/key.pem"))),
-            telnet("[::]:8023", None),
+            telnet("telnet", "127.0.0.1:8010", None),
+            telnet("telnet", "[::]:8443", Some(("/etc/usrv/cert.pem", "/etc/usrv/key.pem"))),
+            telnet("WX", "[::]:8023", None),
             ListenRequest {
                 listen: Some(listen_request::Listen::Ssh(usession::SshListen {
                     address: Some(usession::Socket { address: "127.0.0.1:8022".into() }),
                     host_key: "/etc/usrv/ssh_host_key".into(),
+                    service: "ssh".to_owned(),
                 })),
                 backlog: None,
             },
@@ -1345,6 +1347,7 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
                 address: Some(usession::Socket { address: "127.0.0.1:8010".into() }),
                 tls: Some(usession::Tls { cert: String::new(), key: String::new() }),
                 srp: false,
+                service: "telnet".to_owned(),
             })),
             backlog: None,
         },

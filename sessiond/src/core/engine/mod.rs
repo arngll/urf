@@ -96,6 +96,7 @@ const OUTSTANDING_ACCEPTS: usize = 4;
 /// because usrv holds the service configuration and so is the half
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Telnet {
+    pub service: String,
     pub address: std::net::SocketAddr,
     pub tls: Option<Tls>,
     pub srp: bool,
@@ -109,6 +110,7 @@ pub enum Tls {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ssh {
+    pub service: String,
     pub address: std::net::SocketAddr,
     pub host_key: Option<std::path::PathBuf>,
 }
@@ -176,7 +178,8 @@ impl Listeners {
             _ => None,
         };
         let srp = config.mail().is_some_and(|mail| mail.srp);
-        let telnet_on = |binding: &config::services::TcpBinding| Telnet {
+        let telnet_on = |service: &str, binding: &config::services::TcpBinding| Telnet {
+            service: service.to_owned(),
             address: binding.addr,
             tls: match &binding.tls {
                 Some(own) => {
@@ -191,15 +194,15 @@ impl Listeners {
             .and_then(|s| s.telnet.as_ref())
             .into_iter()
             .flat_map(|t| t.tcp.iter())
-            .map(telnet_on)
+            .map(|binding| telnet_on("telnet", binding))
             .collect();
         telnet.extend(
             services
                 .into_iter()
                 .flat_map(|s| s.spawn.iter())
-                .flat_map(|spawn| spawn.address.iter())
-                .filter_map(|address| match address {
-                    config::services::Address::Tcp(binding) => Some(telnet_on(binding)),
+                .flat_map(|spawn| spawn.address.iter().map(move |address| (&spawn.name, address)))
+                .filter_map(|(name, address)| match address {
+                    config::services::Address::Tcp(binding) => Some(telnet_on(name, binding)),
                     config::services::Address::Ax25 { .. }
                     | config::services::Address::Netrom { .. } => None,
                 }),
@@ -216,7 +219,11 @@ impl Listeners {
                 };
                 ssh.tcp
                     .iter()
-                    .map(|b| Ssh { address: b.addr, host_key: host_key.clone() })
+                    .map(|b| Ssh {
+                        service: "ssh".to_owned(),
+                        address: b.addr,
+                        host_key: host_key.clone(),
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -306,6 +313,7 @@ impl Listeners {
                         }
                     }),
                     srp: telnet.srp,
+                    service: telnet.service.clone(),
                 })),
                 backlog: None,
             });
@@ -319,6 +327,7 @@ impl Listeners {
                         .as_ref()
                         .map(|path| path.display().to_string())
                         .unwrap_or_default(),
+                    service: ssh.service.clone(),
                 })),
                 backlog: None,
             });
@@ -624,12 +633,17 @@ async fn answer(
     registered: &mut Vec<u64>,
 ) -> Result<(), Box<tonic::Status>> {
     let mut accepts = JoinSet::new();
+    let mut answering: BTreeMap<u64, String> = BTreeMap::new();
     for request in requests {
         let what = describe(&request);
+        let service = answers_for(&request);
         match sessions.listen(request).await {
             Ok(reply) => {
                 let listener = reply.into_inner().listener;
                 registered.push(listener);
+                if let Some(service) = service {
+                    answering.insert(listener, service);
+                }
                 for _ in 0..OUTSTANDING_ACCEPTS {
                     accepts.spawn(take(sessions.clone(), listener));
                 }
@@ -664,7 +678,8 @@ async fn answer(
             Some(joined) = accepts.join_next(), if !accepts.is_empty() => match joined {
                 Ok(Ok((listener, established, circuit))) => {
                     accepts.spawn(take(sessions.clone(), listener));
-                    arrived(router, &established, circuit).await;
+                    let service = answering.get(&listener).cloned();
+                    arrived(router, &established, circuit, service).await;
                 }
                 Ok(Err(refused)) => {
                     return Err(Box::new(tonic::Status::unavailable(refused.to_string())));
@@ -776,6 +791,14 @@ async fn heartbeat(mut sessions: Interface) -> Result<Watch, Box<tonic::Status>>
 }
 
 /// Name a listener as an operator would recognise it.
+fn answers_for(request: &ListenRequest) -> Option<String> {
+    match &request.listen {
+        Some(listen_request::Listen::Telnet(telnet)) => Some(telnet.service.clone()),
+        Some(listen_request::Listen::Ssh(ssh)) => Some(ssh.service.clone()),
+        _ => None,
+    }
+}
+
 fn describe(request: &ListenRequest) -> String {
     match &request.listen {
         Some(listen_request::Listen::Ax25(ax25)) => match &ax25.station {
@@ -841,9 +864,11 @@ async fn arrived(
     router: &Arc<dyn session::Router>,
     established: &Established,
     circuit: circuit::Circuit,
+    service: Option<String>,
 ) {
     match session::Info::try_from(established) {
-        Ok(info) => {
+        Ok(mut info) => {
+            info.service = service;
             log::info!("{} called {}", info.remote, info.local);
             router.route(info, Arc::new(circuit)).await;
         }

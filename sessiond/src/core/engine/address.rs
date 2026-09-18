@@ -428,6 +428,7 @@ impl TryFrom<&Established> for Info {
             protocol,
             port: settled_on(established)?,
             circuit: CircuitId(established.circuit_id),
+            service: None,
         })
     }
 }

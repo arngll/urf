@@ -264,6 +264,16 @@ caller dialled rather than the callsign it resolved to.
 Two services claiming one callsign is a configuration error — the
 station cannot know which the caller wanted, so it does not start.
 
+A service reached over TCP is matched by its name instead.  A
+callsign is an identity, but a socket address is only where a
+service answers, and it is not even that when the address asks for
+port 0 and the daemon chooses the port.  So a `telnet` or `ssh`
+listen request names the service it answers for, the daemon says so
+in its log and on the circuits that listener accepts, and
+`Destinations` holds those services by name.  A circuit that names
+no service reaches the node, which is what an arrival on the
+station's own telnet or SSH port is.
+
 A NET/ROM address also says what the engine should advertise, and
 LinBPQ says how: an application's alias is advertised with the
 application's own callsign (`APPLCALL`), because a NET/ROM connect

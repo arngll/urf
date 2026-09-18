@@ -156,9 +156,11 @@ impl Service {
             | listen_request::Listen::Inp3(_)
             | listen_request::Listen::Rose(_) => return Err(Status::unimplemented(RADIO).into()),
         };
-        let (protocol, socket) = match &terminal {
-            Terminal::Telnet(telnet) => (Protocol::Telnet, telnet.address.as_ref()),
-            Terminal::Ssh(ssh) => (Protocol::Ssh, ssh.address.as_ref()),
+        let (protocol, socket, service) = match &terminal {
+            Terminal::Telnet(telnet) => {
+                (Protocol::Telnet, telnet.address.as_ref(), telnet.service.clone())
+            }
+            Terminal::Ssh(ssh) => (Protocol::Ssh, ssh.address.as_ref(), ssh.service.clone()),
         };
         let socket =
             socket.ok_or_else(|| Status::invalid_argument("the listen names no address"))?;
@@ -206,7 +208,7 @@ impl Service {
         }
 
         let id = self.inner.next_listener.fetch_add(1, Ordering::Relaxed);
-        log::info!("listening for {protocol} on {address} (listener {id})");
+        log::info!("{service} is listening for {protocol} on {address} (listener {id})");
         self.listeners().insert(
             id,
             Listener {

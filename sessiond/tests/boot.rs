@@ -354,6 +354,7 @@ sessions {{
                     address: Some(usession::Socket { address: telnet.clone() }),
                     tls: None,
                     srp: false,
+                    service: "telnet".to_owned(),
                 })),
                 backlog: None,
             })

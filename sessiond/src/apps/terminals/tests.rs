@@ -84,6 +84,7 @@ fn telnet(address: &str) -> ListenRequest {
             address: Some(Socket { address: address.to_owned() }),
             tls: None,
             srp: false,
+            service: "telnet".to_owned(),
         })),
         backlog: None,
     }
@@ -94,6 +95,7 @@ fn ssh(address: &str) -> ListenRequest {
         listen: Some(listen_request::Listen::Ssh(SshListen {
             address: Some(Socket { address: address.to_owned() }),
             host_key: String::new(),
+            service: "ssh".to_owned(),
         })),
         backlog: None,
     }

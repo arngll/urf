@@ -130,7 +130,7 @@ impl Router for ServiceRouter {
         }
 
         let Some(initial) = mode_for(
-            self.destinations.service_for(&info.local),
+            self.destinations.service_for(&info.local, info.service.as_deref()),
             &user,
             info.protocol,
             &self.maker.station,
@@ -280,6 +280,7 @@ mod tests {
             protocol,
             port: None,
             circuit: CircuitId(7),
+            service: None,
         }
     }
 
@@ -586,6 +587,10 @@ mod terminal_tests {
     use crate::protocol::transport::{Received, pair};
 
     fn terminal(protocol: Protocol, user: &str, local: &str) -> Info {
+        answering(protocol, user, local, "telnet")
+    }
+
+    fn answering(protocol: Protocol, user: &str, local: &str, service: &str) -> Info {
         Info {
             remote: Address::Socket("192.0.2.7:40522".parse().unwrap()),
             local: Address::Socket(local.parse().unwrap()),
@@ -594,6 +599,7 @@ mod terminal_tests {
             protocol,
             port: None,
             circuit: CircuitId(11),
+            service: Some(service.to_owned()),
         }
     }
 
@@ -718,7 +724,7 @@ mod terminal_tests {
         let destinations = Destinations::from_config(ts.config).unwrap();
         let (near, far) = pair(16);
         router(&ts, destinations, ts.app_modes())
-            .route(terminal(Protocol::Telnet, "K1ABC", "127.0.0.1:8023"), Arc::new(near))
+            .route(answering(Protocol::Telnet, "K1ABC", "127.0.0.1:8023", "ECHO"), Arc::new(near))
             .await;
         far.send(bytes::Bytes::from_static(b"hello\r")).await.unwrap();
         let heard = heard_until(&far, b"hello\r\nhello\r\n").await;

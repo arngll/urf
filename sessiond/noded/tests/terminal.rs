@@ -17,7 +17,6 @@ struct Station {
 
 fn station() -> (Station, ChildGuard, ChildGuard) {
     let dir = tempfile::tempdir().unwrap();
-    let [telnet, ssh, echo] = free_ports();
     let daemon = Daemon::start(dir.path());
     add_sysop(&dir.path().join("data"), "N7LEM", "s3cret");
     let noded = write_config(
@@ -31,15 +30,15 @@ station {{
 {}
 services {{
     telnet {{
-        address tcp "127.0.0.1" {telnet}
+        address tcp "127.0.0.1" 0
     }}
     ssh {{
-        address tcp "127.0.0.1" {ssh}
+        address tcp "127.0.0.1" 0
         host_key "{}"
     }}
     spawn "ECHO" {{
         command "/bin/cat"
-        address tcp "127.0.0.1" {echo}
+        address tcp "127.0.0.1" 0
     }}
 }}
 "#,
@@ -49,7 +48,10 @@ services {{
         ),
     );
     let noded = spawn_noded(&noded);
-    (Station { _dir: dir, telnet, ssh, echo }, daemon.child, noded)
+    let asked = |service| daemon.child.bound(service, Duration::from_secs(10)).port();
+    let station =
+        Station { _dir: dir, telnet: asked("telnet"), ssh: asked("ssh"), echo: asked("ECHO") };
+    (station, daemon.child, noded)
 }
 
 struct Trusting;

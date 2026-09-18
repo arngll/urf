@@ -32,7 +32,8 @@ impl ChildGuard {
                 .lines()
                 .filter(|line| {
                     let line = line.to_ascii_lowercase();
-                    line.contains("listening") && line.contains(&service.to_ascii_lowercase())
+                    line.split_once("listening")
+                        .is_some_and(|(named, _)| named.contains(&service.to_ascii_lowercase()))
                 })
                 .filter_map(|line| line.split(" on ").nth(1))
                 .map(|rest| rest.split_whitespace().next().unwrap_or(rest))

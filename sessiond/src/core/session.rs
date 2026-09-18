@@ -34,6 +34,7 @@ pub struct Info {
     /// The port the session arrived on (`None` for circuits).
     pub port: Option<port::Num>,
     pub circuit: CircuitId,
+    pub service: Option<String>,
 }
 
 /// What the router did with an arrival.
@@ -79,8 +80,8 @@ pub enum Service {
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum Error {
     /// Two services cannot answer to the same callsign.
-    #[error("{first} and {second} are both configured at {address}")]
-    SocketConflict { address: std::net::SocketAddr, first: String, second: String },
+    #[error("{first} and {second} are both configured as {name}")]
+    NameConflict { name: String, first: String, second: String },
     #[error("{first} and {second} are both configured at {callsign}")]
     Conflict {
         /// The callsign claimed twice.
@@ -114,7 +115,7 @@ struct Advertised {
 pub struct Destinations {
     by_callsign: HashMap<station::Id, Service>,
     ports: HashMap<station::Id, config::services::Ports>,
-    by_socket: HashMap<std::net::SocketAddr, Service>,
+    by_name: HashMap<String, Service>,
     advertised: Vec<Advertised>,
 }
 
@@ -184,15 +185,15 @@ impl Destinations {
                 }
                 config::services::Address::Netrom { .. } => {}
                 // A TCP address is a listening socket, not a callsign.
-                config::services::Address::Tcp(binding) => {
-                    if let Some(existing) = self.by_socket.get(&binding.addr) {
-                        return Err(Error::SocketConflict {
-                            address: binding.addr,
+                config::services::Address::Tcp(_) => {
+                    if let Some(existing) = self.by_name.get(name) {
+                        return Err(Error::NameConflict {
+                            name: name.to_string(),
                             first: describe(existing),
-                            second: name.to_string(),
+                            second: describe(&service),
                         });
                     }
-                    self.by_socket.insert(binding.addr, service.clone());
+                    self.by_name.insert(name.to_string(), service.clone());
                 }
             }
         }
@@ -225,11 +226,14 @@ impl Destinations {
     /// The node answers for any callsign no service claimed, so a
     /// caller always reaches something, and for every X.121 number
     /// and HAM-64 address, since no service claims those.
-    pub fn service_for(&self, dialled: &Address) -> Service {
+    pub fn service_for(&self, dialled: &Address, named: Option<&str>) -> Service {
         let callsign = match dialled {
             Address::Station(callsign) => callsign,
-            Address::Socket(socket) => {
-                return self.by_socket.get(socket).cloned().unwrap_or(Service::Node);
+            Address::Socket(_) => {
+                return named
+                    .and_then(|name| self.by_name.get(name))
+                    .cloned()
+                    .unwrap_or(Service::Node);
             }
             Address::X121(_) => return Service::Node,
         };
@@ -310,9 +314,9 @@ mod tests {
         });
         let destinations = Destinations::from_config(&config).unwrap();
 
-        assert_eq!(destinations.service_for(&at("N7LEM-5")), Service::Abtp);
-        assert_eq!(destinations.service_for(&at("LEMABT")), Service::Abtp);
-        assert_eq!(destinations.service_for(&at("N7LEM-1")), Service::Bbs);
+        assert_eq!(destinations.service_for(&at("N7LEM-5"), None), Service::Abtp);
+        assert_eq!(destinations.service_for(&at("LEMABT"), None), Service::Abtp);
+        assert_eq!(destinations.service_for(&at("N7LEM-1"), None), Service::Bbs);
         assert!(destinations.callsigns().any(|(c, _)| *c == id("N7LEM-5")));
     }
 
@@ -373,8 +377,8 @@ mod tests {
             ],
         });
         let table = Destinations::from_config(&config).unwrap();
-        assert_eq!(table.service_for(&at("N7LEM-2")), Service::Node);
-        assert_eq!(table.service_for(&at("LEMHUB")), Service::Node);
+        assert_eq!(table.service_for(&at("N7LEM-2"), None), Service::Node);
+        assert_eq!(table.service_for(&at("LEMHUB"), None), Service::Node);
         assert!(table.callsigns().any(|(c, _)| *c == id("N7LEM-2")));
         assert_eq!(
             table
@@ -397,15 +401,15 @@ mod tests {
     #[test]
     fn a_caller_reaches_the_service_at_the_callsign_it_dialled() {
         let table = Destinations::from_config(&configured()).unwrap();
-        assert_eq!(table.service_for(&at("N7LEM-1")), Service::Bbs);
-        assert_eq!(table.service_for(&at("N7LEM-4")), Service::Chat);
+        assert_eq!(table.service_for(&at("N7LEM-1"), None), Service::Bbs);
+        assert_eq!(table.service_for(&at("N7LEM-4"), None), Service::Chat);
         assert!(
-            matches!(table.service_for(&at("N7LEM-3")), Service::Spawn(cfg) if cfg.name == "WX")
+            matches!(table.service_for(&at("N7LEM-3"), None), Service::Spawn(cfg) if cfg.name == "WX")
         );
     }
 
     #[test]
-    fn a_spawn_port_on_tcp_is_found_by_the_socket_its_listener_asked_for() {
+    fn a_spawn_port_on_tcp_is_found_by_the_name_its_listener_answers_for() {
         let mut config = configured();
         config.services.as_mut().unwrap().spawn[0].address.push(Address::Tcp(
             crate::types::config::services::TcpBinding {
@@ -416,16 +420,21 @@ mod tests {
         let table = Destinations::from_config(&config).unwrap();
         let socket = |s: &str| crate::core::transport::Address::Socket(s.parse().unwrap());
         assert!(
-            matches!(table.service_for(&socket("[::]:8023")), Service::Spawn(cfg) if cfg.name == "WX")
+            matches!(table.service_for(&socket("[::]:8023"), Some("WX")), Service::Spawn(cfg) if cfg.name == "WX")
         );
-        assert_eq!(table.service_for(&socket("127.0.0.1:8010")), Service::Node);
+        assert_eq!(
+            table.service_for(&socket("[::]:8023"), None),
+            Service::Node,
+            "a socket is where a service answers, not what it is: an arrival naming none is the node's"
+        );
+        assert_eq!(table.service_for(&socket("127.0.0.1:8010"), Some("telnet")), Service::Node);
     }
 
     #[test]
     fn a_callsign_no_service_claims_reaches_the_node() {
         let table = Destinations::from_config(&configured()).unwrap();
-        assert_eq!(table.service_for(&at("N7LEM")), Service::Node);
-        assert_eq!(table.service_for(&at("N7LEM-9")), Service::Node);
+        assert_eq!(table.service_for(&at("N7LEM"), None), Service::Node);
+        assert_eq!(table.service_for(&at("N7LEM-9"), None), Service::Node);
     }
 
     #[test]
@@ -434,20 +443,20 @@ mod tests {
         let number = crate::core::transport::Address::X121(
             crate::types::rose::Address::parse("2043651001").unwrap(),
         );
-        assert_eq!(table.service_for(&number), Service::Node);
+        assert_eq!(table.service_for(&number, None), Service::Node);
     }
 
     #[test]
     fn a_caller_reaches_a_service_by_its_alias_whatever_the_ssid() {
         let table = Destinations::from_config(&configured()).unwrap();
-        assert_eq!(table.service_for(&at("LEMBBS")), Service::Bbs);
-        assert_eq!(table.service_for(&at("LEMBBS-7")), Service::Bbs);
+        assert_eq!(table.service_for(&at("LEMBBS"), None), Service::Bbs);
+        assert_eq!(table.service_for(&at("LEMBBS-7"), None), Service::Bbs);
     }
 
     #[test]
     fn a_station_with_no_services_sends_every_caller_to_the_node() {
         let table = Destinations::from_config(&station::Config::default()).unwrap();
-        assert_eq!(table.service_for(&at("N7LEM-1")), Service::Node);
+        assert_eq!(table.service_for(&at("N7LEM-1"), None), Service::Node);
     }
 
     #[test]
