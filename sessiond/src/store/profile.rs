@@ -267,6 +267,25 @@ fn do_all_profiles(conn: &Connection) -> Result<Vec<user::Profile>, StoreError> 
     Ok(rows.filter_map(Result::ok).collect())
 }
 
+pub fn seed_station(
+    profiles: &Handle,
+    call: &str,
+    alias: &str,
+    locator: &str,
+) -> Result<(), StoreError> {
+    let mut profile = profiles.get_or_create(call, Timestamp::now())?;
+    if profile.name.is_empty() {
+        profile.name = alias.to_owned();
+    }
+    if profile.homebbs.is_empty() {
+        profile.homebbs = call.to_owned();
+    }
+    if profile.qth.is_empty() {
+        profile.qth = locator.to_owned();
+    }
+    profiles.put(profile)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

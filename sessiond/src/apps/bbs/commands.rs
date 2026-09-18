@@ -447,26 +447,29 @@ impl BbsCommands {
             }
             Self::Info(lookup) => {
                 use crate::store::wp::Field;
+                let by_field = |field, value: &str| {
+                    bbs.white_pages_by(field, value)
+                        .map(|records| records.into_iter().map(Into::into).collect::<Vec<_>>())
+                        .map_err(store_error)
+                };
                 let found = match lookup {
                     Lookup::Nobody => return text("Who?\n".to_owned()),
                     Lookup::Station(call) => bbs
-                        .white_pages(&call)
+                        .known(&call)
                         .map_err(store_error)?
                         .map_or_else(Vec::new, |one| vec![one]),
-                    Lookup::At(bbs_call) => {
-                        bbs.white_pages_by(Field::HomeBbs, &bbs_call).map_err(store_error)?
-                    }
-                    Lookup::Zip(zip) => {
-                        bbs.white_pages_by(Field::Zip, &zip).map_err(store_error)?
-                    }
-                    Lookup::Home(area) => {
-                        bbs.white_pages_by(Field::HomeBbs, &area).map_err(store_error)?
-                    }
+                    Lookup::At(bbs_call) => by_field(Field::HomeBbs, &bbs_call)?,
+                    Lookup::Zip(zip) => by_field(Field::Zip, &zip)?,
+                    Lookup::Home(area) => by_field(Field::HomeBbs, &area)?,
                 };
                 if found.is_empty() {
-                    return text("Nobody by that name.\n".to_owned());
+                    return text(if bbs.white_pages_enabled() {
+                        "Nobody by that name.\n".to_owned()
+                    } else {
+                        "Nobody by that name here, and the White Pages is not enabled.\n".to_owned()
+                    });
                 }
-                text(format::format_white_pages(&found))
+                text(format::format_known(&found))
             }
             Self::Select(which) => Ok(Evaluated::value(Value::MsgList(which))),
             Self::Date { days } => {

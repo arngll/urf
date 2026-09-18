@@ -95,6 +95,11 @@ async fn main() -> anyhow::Result<()> {
     log::info!("Station: {node_id_str} ({my_alias})");
 
     let (profiles, wp, hadr, mheard, messages) = usrv::store::open_stores(sc)?;
+    if let Err(e) =
+        usrv::store::profile::seed_station(&profiles, &node_id_str, &my_alias, &sc.station.locator)
+    {
+        log::warn!("recording our own station: {e}");
+    }
     let sessions = usrv::core::sessions::Sessions::new();
     let cancel = CancellationToken::new();
 

@@ -62,6 +62,13 @@ pub struct Profile {
 }
 
 impl Profile {
+    pub fn is_blank(&self) -> bool {
+        self.name.is_empty()
+            && self.homebbs.is_empty()
+            && self.qth.is_empty()
+            && self.zip.is_empty()
+    }
+
     /// Create a new profile with defaults.
     pub fn new(call: &str, now: Timestamp) -> Self {
         Self {

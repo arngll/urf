@@ -349,6 +349,20 @@ impl Bbs {
     }
 
     /// List messages from a specific callsign.
+    pub fn known(&self, call: &str) -> Result<Option<Known>, StoreError> {
+        let call = call.to_ascii_uppercase();
+        if let Some(profile) = self.profiles.get(&call)?
+            && !profile.is_blank()
+        {
+            return Ok(Some(Known::from(profile)));
+        }
+        Ok(self.wp.lookup(&call)?.map(Known::from))
+    }
+
+    pub fn white_pages_enabled(&self) -> bool {
+        self.wp.enabled().unwrap_or(false)
+    }
+
     pub fn white_pages(&self, call: &str) -> Result<Option<wp::Record>, StoreError> {
         self.wp.lookup(&call.to_ascii_uppercase())
     }
@@ -545,6 +559,48 @@ impl Bbs {
             if let Err(e) = self.wp.update(&self.call, wp::Type::User, info, ts) {
                 log::warn!("WP update for {}: {e}", self.call);
             }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Known {
+    pub call: String,
+    pub name: String,
+    pub homebbs: String,
+    pub qth: String,
+    pub zip: String,
+    pub source: Source,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Profile,
+    WhitePages,
+}
+
+impl From<user::Profile> for Known {
+    fn from(profile: user::Profile) -> Self {
+        Self {
+            call: profile.call,
+            name: profile.name,
+            homebbs: profile.homebbs,
+            qth: profile.qth,
+            zip: profile.zip,
+            source: Source::Profile,
+        }
+    }
+}
+
+impl From<wp::Record> for Known {
+    fn from(record: wp::Record) -> Self {
+        Self {
+            call: record.callsign,
+            name: record.name,
+            homebbs: record.first_homebbs,
+            qth: record.first_qth,
+            zip: record.first_zip,
+            source: Source::WhitePages,
         }
     }
 }

@@ -678,6 +678,24 @@ mod tests {
                 "{profile:?}"
             );
         }
+
+        let looked_up = say(&mut ui, "INFO N7LEM").await;
+        let [Response::Output(shown)] = &looked_up[..] else { panic!("{looked_up:?}") };
+        assert!(shown.contains("N7LEM"), "{shown}");
+        assert!(shown.contains("Test"), "the name it was given: {shown}");
+        assert!(shown.contains("W1AW"), "the home BBS it was given: {shown}");
+        assert!(shown.contains("New York City"), "the QTH it was given: {shown}");
+        assert!(shown.contains("10001"), "the zip it was given: {shown}");
+    }
+
+    #[tokio::test]
+    async fn a_station_this_node_knows_nothing_of_is_said_to_be_unknown() {
+        let mut ui = make_text_ui();
+        assert_eq!(
+            say(&mut ui, "INFO VK2DOT").await,
+            said("Nobody by that name here, and the White Pages is not enabled.\n"),
+            "an empty directory that is switched off is not the same as knowing nobody"
+        );
     }
 
     #[tokio::test]

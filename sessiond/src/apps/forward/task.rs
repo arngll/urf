@@ -381,13 +381,16 @@ fn update_wp_from_message(wp: &wp::Handle, from: &str, to: &str, body: &[u8]) {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    if let Err(e) = wp.update(
-        from,
-        crate::types::wp::Type::Guessed,
-        &crate::types::wp::UpdateInfo::default(),
-        now,
-    ) {
-        log::warn!("WP update for sender {from}: {e}");
+    let sender = from.to_ascii_uppercase();
+    if crate::mail::wp::logic::validate_wp_call(&sender)
+        && let Err(e) = wp.update(
+            &sender,
+            crate::types::wp::Type::Guessed,
+            &crate::types::wp::UpdateInfo::default(),
+            now,
+        )
+    {
+        log::warn!("WP update for sender {sender}: {e}");
     }
 
     if !crate::mail::wp::message::is_wp_message(to) {
