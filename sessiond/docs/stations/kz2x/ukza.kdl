@@ -6,11 +6,13 @@
 // axpad, ttylinkd or APRS; those are noded's, and they arrive here
 // as circuits addressed to the callsigns noded listens for.
 //
-// The port callsigns are the station's, as the blog post lists them:
-// KZ2X-0 on 2 m, KZ2X-5 on APRS, KZ2X-2 and KZ2X-15 on the two AXUDP
-// interfaces.  A port is numbered by where it stands in this file,
-// so vhf0 is port 1 and udp1 is port 4; everything that names a port
-// names it by name.
+// A port has no callsign of its own: the station is KZ2X, and that
+// is what ukza puts on a frame it originates.  The post gives each
+// port one because axports is the kernel AX.25 interface list, where
+// an interface needs an address the way a NIC needs a MAC.
+//
+// A port is numbered by where it stands in this file, so vhf0 is
+// port 1 and kw1u is port 5; everything that names a port names it.
 
 node {
     callsign "KZ2X"
@@ -35,8 +37,19 @@ modem "udp1" {
     address url "http://127.0.0.1:10094"
 }
 
+// AXTCP to KW1U: the same AX.25 encapsulation over a stream rather
+// than datagrams, which keeps working through a NAT and leaves the
+// ordering and retransmission to TCP instead of to AX.25 over a
+// lossy path.  This end connects, as LinBPQ's TCP-Master does:
+//
+//     axudp --listen 127.0.0.1:10095 --tcp-connect kw1u=<host>:<port>
+//
+// The host and port are KW1U's to give; fill them in before running.
+modem "tcp" {
+    address url "http://127.0.0.1:10095"
+}
+
 port "vhf0" {
-    callsign "KZ2X-0"
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -47,7 +60,6 @@ port "vhf0" {
 // 144.390.  noded's APRS service beacons, igates and digipeats here;
 // nothing answers a connect, so its quality is the floor.
 port "vhf1" {
-    callsign "KZ2X-5"
     modem "tw"
     channel "aprs"
     modulation "AFSK1200"
@@ -56,7 +68,6 @@ port "vhf1" {
 }
 
 port "udp0" {
-    callsign "KZ2X-2"
     modem "udp0"
     channel "peers"
     modulation "AFSK1200"
@@ -65,9 +76,17 @@ port "udp0" {
 }
 
 port "udp1" {
-    callsign "KZ2X-15"
     modem "udp1"
     channel "loopback"
+    modulation "AFSK1200"
+    framing "HDLC"
+    quality 200
+}
+
+// The AXTCP link to KW1U.
+port "kw1u" {
+    modem "tcp"
+    channel "kw1u"
     modulation "AFSK1200"
     framing "HDLC"
     quality 200
@@ -94,6 +113,7 @@ netrom {
     route "HB1BBS" port="udp0" quality=200
     route "KY2D" port="udp0" quality=200
     route "N3HYM" port="udp0" quality=200
+    route "KW1U" port="kw1u" quality=200 inp3=#true
 
     inp3 {
         max-hops 4
