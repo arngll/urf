@@ -176,7 +176,7 @@ async fn main() -> anyhow::Result<()> {
     // available to SMTP, NNTP, the ISP gateway, and session modes.
     let forward_engine = usrv::mail::ForwardEngine::from_station_config(sc, node_id_str.clone());
     let hk_config = usrv::mail::HousekeepingConfig::from_station_config(sc);
-    let maint_interval = sc.mail().and_then(|m| m.maint_interval);
+    let maint_interval = sc.mail().and_then(|m| m.maint.as_ref()).map(|maint| maint.interval);
     let forward_handle = usrv::apps::forward::task::spawn_forward_task(
         forward_engine,
         hk_config.unwrap_or_default(),

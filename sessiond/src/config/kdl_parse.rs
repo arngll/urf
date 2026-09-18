@@ -599,50 +599,49 @@ fn parse_mail_config(doc: &KdlDocument) -> Result<MailConfig, ConfigError> {
     bset_u32!(doc, b, bulletin_lifetime_days);
     bset_u32!(doc, b, traffic_lifetime_days);
     bset_u32!(doc, b, bid_lifetime_days);
-    if let Some(d) = kdl_duration(doc, "maint_interval")? {
-        b.maint_interval(if d.is_zero() { None } else { Some(d) });
+    if let Some(node) = kdl_node(doc, "maint") {
+        let mut maint = config::MaintConfig::default();
+        if let Some(children) = node.children()
+            && let Some(interval) = kdl_duration(children, "interval")?
+        {
+            if interval.is_zero() {
+                return Err(invalid(
+                    "interval",
+                    "0",
+                    "an interval of zero never comes round: leave the maint block out \
+                     to run no maintenance",
+                ));
+            }
+            maint.interval = interval;
+        }
+        b.maint(Some(maint));
     }
     // Lifetime overrides: try singular nodes, fall back to dash-children.
-    let mut ltfrom = kdl_collect_singular(doc, "ltfrom_entry", parse_lifetime_override)?;
-    if ltfrom.is_empty() {
-        ltfrom = parse_lifetime_override_list(doc, "ltfrom")?;
+    let mut lifetime_from = kdl_collect_singular(doc, "ltfrom_entry", parse_lifetime_override)?;
+    if lifetime_from.is_empty() {
+        lifetime_from = parse_lifetime_override_list(doc, "lifetime_from")?;
     }
-    if !ltfrom.is_empty() {
-        b.ltfrom(ltfrom);
+    if !lifetime_from.is_empty() {
+        b.lifetime_from(lifetime_from);
     }
-    let mut ltto = kdl_collect_singular(doc, "ltto_entry", parse_lifetime_override)?;
-    if ltto.is_empty() {
-        ltto = parse_lifetime_override_list(doc, "ltto")?;
+    let mut lifetime_to = kdl_collect_singular(doc, "ltto_entry", parse_lifetime_override)?;
+    if lifetime_to.is_empty() {
+        lifetime_to = parse_lifetime_override_list(doc, "lifetime_to")?;
     }
-    if !ltto.is_empty() {
-        b.ltto(ltto);
+    if !lifetime_to.is_empty() {
+        b.lifetime_to(lifetime_to);
     }
-    let mut ltat = kdl_collect_singular(doc, "ltat_entry", parse_lifetime_override)?;
-    if ltat.is_empty() {
-        ltat = parse_lifetime_override_list(doc, "ltat")?;
+    let mut lifetime_at = kdl_collect_singular(doc, "ltat_entry", parse_lifetime_override)?;
+    if lifetime_at.is_empty() {
+        lifetime_at = parse_lifetime_override_list(doc, "lifetime_at")?;
     }
-    if !ltat.is_empty() {
-        b.ltat(ltat);
+    if !lifetime_at.is_empty() {
+        b.lifetime_at(lifetime_at);
     }
-    bset_str!(doc, b, bbsha);
-    bset_bool!(doc, b, four_char_cont);
-    bset_bool!(doc, b, readdress_local);
-    bset_bool!(doc, b, readdress_received);
-    bset_bool!(doc, b, warn_no_route);
-    bset_bool!(doc, b, send_p_to_multiple);
-    bset_u32!(doc, b, max_tx_size);
-    bset_u32!(doc, b, max_rx_size);
-    bset_bool!(doc, b, dont_hold_new_users);
-    bset_bool!(doc, b, send_sys_to_sysop_call);
-    bset_bool!(doc, b, send_bbs_to_sysop_call);
-    bset_bool!(doc, b, send_non_delivery_msgs);
-    bset_bool!(doc, b, localtime);
-    bset_u32!(doc, b, max_age_days);
-    bset_u32!(doc, b, user_lifetime_days);
-    bset_string_list!(doc, b, fwd_aliases);
-    bset_bool!(doc, b, override_unsent);
-    bset_bool!(doc, b, suppress_maint_email);
-    bset_bool!(doc, b, generate_traffic_report);
+    bset_str!(doc, b, hierarchical_address);
+    bset_bool!(doc, b, four_char_continents);
+    bset_bool!(doc, b, forward_personal_to_many);
+    bset_bool!(doc, b, sys_messages_to_sysop);
     let fwds = kdl_collect_singular(doc, "forward_remote", parse_forward_remote_config)?;
     if !fwds.is_empty() {
         b.forward_remotes(fwds);
@@ -1018,7 +1017,7 @@ fn parse_forward_remote_config(doc: &KdlDocument) -> Result<ForwardRemoteConfig,
     set_bool!(doc, cfg, personal_only);
     set_bool!(doc, cfg, send_new);
     set_u32!(doc, cfg, con_timeout);
-    set_str!(doc, cfg, bbsha);
+    set_str!(doc, cfg, hierarchical_address);
     cfg.fwd_times = kdl_string_list(doc, "fwd_times")?
         .iter()
         .map(|band| {
@@ -1871,8 +1870,8 @@ services {
             "wp_enabled = \"yes\": expected #true or #false"
         );
         assert_eq!(
-            value_error("services { mail { max_tx_size \"lots\" } }"),
-            "max_tx_size = \"lots\": expected an integer"
+            value_error("services { mail { personal_lifetime_days \"lots\" } }"),
+            "personal_lifetime_days = \"lots\": expected an integer"
         );
         assert_eq!(
             value_error("station { position \"north\" -122.3 }"),
@@ -1919,8 +1918,8 @@ services {
              not a call"
         );
         assert_eq!(
-            value_error("services { mail { maint_interval \"soon\" } }"),
-            "maint_interval = \"soon\": not a duration such as \"24h\" or \"90m\""
+            value_error("services { mail { maint { interval \"soon\" } } }"),
+            "interval = \"soon\": not a duration such as \"24h\" or \"90m\""
         );
         assert_eq!(
             value_error("services { telnet { address tcp \"not a host\" 8010 } }"),
@@ -2047,7 +2046,7 @@ services {
 services {
     mail {
         personal_lifetime_days 60
-        maint_interval "12h"
+        maint { interval "12h" }
         autofwd {
             enabled #true
             reselect_interval_secs 7200
@@ -2060,25 +2059,34 @@ services {
         let cfg = parse_station_config(&doc).unwrap();
         let mail = cfg.mail().expect("mail should be Some");
         assert_eq!(mail.personal_lifetime_days, 60);
-        assert_eq!(mail.maint_interval, Some(std::time::Duration::from_secs(12 * 3600)));
+        assert_eq!(
+            mail.maint.as_ref().unwrap().interval,
+            std::time::Duration::from_secs(12 * 3600)
+        );
         assert!(mail.autofwd.enabled);
         assert_eq!(mail.autofwd.reselect_interval_secs, 7200);
     }
 
     #[test]
-    fn parse_mail_maint_interval_zero_disables() {
-        let doc: KdlDocument = r#"
-services {
-    mail {
-        maint_interval 0
-    }
-}
-"#
-        .parse()
-        .unwrap();
-        let cfg = parse_station_config(&doc).unwrap();
-        let mail = cfg.mail().expect("mail should be Some");
-        assert_eq!(mail.maint_interval, None);
+    fn maintenance_runs_only_where_a_station_asks_for_it() {
+        let parse = |mail: &str| {
+            let doc: KdlDocument =
+                format!("station {{ callsign \"N7LEM\" }}\nservices {{ mail {{\n{mail}\n}} }}")
+                    .parse()
+                    .unwrap();
+            parse_station_config(&doc).map(|cfg| cfg.mail().unwrap().maint.clone())
+        };
+        assert_eq!(parse("").unwrap(), None, "no maint block, so no maintenance");
+        assert_eq!(
+            parse("maint { }").unwrap(),
+            Some(config::MaintConfig::default()),
+            "an empty maint block runs maintenance on the usual day"
+        );
+        assert_eq!(
+            parse("maint { interval 0 }").unwrap_err().to_string(),
+            "invalid value for interval: '0' (an interval of zero never comes round: \
+             leave the maint block out to run no maintenance)"
+        );
     }
 
     #[test]
@@ -2086,7 +2094,7 @@ services {
         let doc: KdlDocument = r#"
 services {
     mail {
-        maint_interval "1d12h"
+        maint { interval "1d12h" }
     }
 }
 "#
@@ -2094,7 +2102,10 @@ services {
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
         let mail = cfg.mail().expect("mail should be Some");
-        assert_eq!(mail.maint_interval, Some(std::time::Duration::from_secs(36 * 3600)));
+        assert_eq!(
+            mail.maint.as_ref().unwrap().interval,
+            std::time::Duration::from_secs(36 * 3600)
+        );
     }
 
     #[test]
@@ -2180,14 +2191,14 @@ services {
         let doc: KdlDocument = r#"
 services {
     mail {
-        maint_interval 30
+        maint { interval 30 }
     }
 }
 "#
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert_eq!(cfg.mail().unwrap().maint_interval, Some(Duration::from_secs(30)));
+        assert_eq!(cfg.mail().unwrap().maint.as_ref().unwrap().interval, Duration::from_secs(30));
     }
 
     #[test]
@@ -2195,9 +2206,11 @@ services {
         let doc: KdlDocument = r#"
 services {
     mail {
-        maint_interval {
-            secs 10
-            nanos 0
+        maint {
+            interval {
+                secs 10
+                nanos 0
+            }
         }
     }
 }
@@ -2205,7 +2218,7 @@ services {
         .parse()
         .unwrap();
         let cfg = parse_station_config(&doc).unwrap();
-        assert_eq!(cfg.mail().unwrap().maint_interval, Some(Duration::from_secs(10)));
+        assert_eq!(cfg.mail().unwrap().maint.as_ref().unwrap().interval, Duration::from_secs(10));
     }
 
     #[test]
@@ -2574,7 +2587,7 @@ services {
             call "N7LEM"
             days 30
         }
-        ltfrom {
+        lifetime_from {
             - {
                 call "VK2DOT"
                 days 45
@@ -2585,9 +2598,9 @@ services {
 "#,
         );
         // The singular spelling wins, as it did before the audit.
-        let ltfrom = &sc.mail().unwrap().ltfrom;
-        assert_eq!(ltfrom.len(), 1);
-        assert_eq!(ltfrom[0].call, "N7LEM");
+        let lifetime_from = &sc.mail().unwrap().lifetime_from;
+        assert_eq!(lifetime_from.len(), 1);
+        assert_eq!(lifetime_from[0].call, "N7LEM");
     }
 
     #[test]

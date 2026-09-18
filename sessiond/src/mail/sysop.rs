@@ -15,7 +15,7 @@ pub enum Address {
 impl Address {
     pub fn from_station_config(config: &station::Config) -> Self {
         match (config.mail(), &config.station.callsign) {
-            (Some(mail), Some(call)) if mail.send_sys_to_sysop_call => Self::Callsign(call.clone()),
+            (Some(mail), Some(call)) if mail.sys_messages_to_sysop => Self::Callsign(call.clone()),
             _ => Self::Mailbox,
         }
     }

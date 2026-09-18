@@ -122,7 +122,7 @@ of three ways:
 
 services {
     mail {
-        maint_interval "24h"
+        maint { interval "24h" }
     }
 }
 ```
@@ -300,36 +300,22 @@ and its listeners.  Present, the BBS runs.
 | `services.mail.bulletin_lifetime_days` | integer | `30` | How long a bulletin is kept. |
 | `services.mail.traffic_lifetime_days` | integer | `30` | How long an NTS message is kept. |
 | `services.mail.bid_lifetime_days` | integer | `60` | How long a BID is remembered. |
-| `services.mail.maint_interval` | duration | `"24h"` | How often maintenance runs; `0` turns it off. |
-| `services.mail.maint_interval.secs` | integer | `0` | The block spelling of a duration: seconds. |
-| `services.mail.maint_interval.nanos` | integer | `0` | The block spelling of a duration: nanoseconds. |
+| `services.mail.maint` | block | none | Present, the station keeps its own mail: expiring messages past their lifetime, purging what it killed, and forgetting old BIDs.  Absent, it does none of that. |
+| `services.mail.maint.interval` | duration | `"24h"` | How often maintenance runs.  Zero is refused: to run none, leave the `maint` block out. |
+| `services.mail.maint.interval.secs` | integer | `0` | The block spelling of a duration: seconds. |
+| `services.mail.maint.interval.nanos` | integer | `0` | The block spelling of a duration: nanoseconds. |
 | `services.mail.ltfrom_entry` | blocks | none | A lifetime override by sender. |
 | `services.mail.ltfrom_entry.call` | string | `""` | The sender. |
 | `services.mail.ltfrom_entry.days` | integer | `0` | The lifetime. |
-| `services.mail.ltfrom` | list of blocks | none | The same overrides as dash items. |
+| `services.mail.lifetime_from` | list of blocks | none | The same overrides as dash items. |
 | `services.mail.ltto_entry` | blocks | none | A lifetime override by recipient; the keys of `services.mail.ltfrom_entry`. |
-| `services.mail.ltto` | list of blocks | none | The same as dash items. |
+| `services.mail.lifetime_to` | list of blocks | none | The same as dash items. |
 | `services.mail.ltat_entry` | blocks | none | A lifetime override by AT address; the keys of `services.mail.ltfrom_entry`. |
-| `services.mail.ltat` | list of blocks | none | The same as dash items. |
-| `services.mail.bbsha` | string | `""` | This station's own hierarchical address, such as `GB7XXX.GBR.EU`: the area a bulletin has reached when its address holds ours. |
-| `services.mail.four_char_cont` | bool | `#false` | Match continents by four characters. |
-| `services.mail.readdress_local` | bool | `#false` | Readdress locally entered messages. |
-| `services.mail.readdress_received` | bool | `#false` | Readdress received messages. |
-| `services.mail.warn_no_route` | bool | `#true` | Tell the sender when a message has no route. |
-| `services.mail.send_p_to_multiple` | bool | `#false` | Send a personal message to every matching route. |
-| `services.mail.max_tx_size` | integer | `99999` | The largest message sent. |
-| `services.mail.max_rx_size` | integer | `99999` | The largest message accepted. |
-| `services.mail.dont_hold_new_users` | bool | `#false` | Do not hold messages from unknown users. |
-| `services.mail.send_sys_to_sysop_call` | bool | `#false` | Address the station's own notices to its sysop, such as a message the filters held, to `station.callsign` rather than to SYSOP, as LinBPQ's SendSYStoSYSOPCall does. |
-| `services.mail.send_bbs_to_sysop_call` | bool | `#false` | Deliver messages to the BBS callsign to the sysop. |
-| `services.mail.send_non_delivery_msgs` | bool | `#true` | Send non-delivery notices. |
-| `services.mail.localtime` | bool | `#false` | Show times in local time. |
-| `services.mail.max_age_days` | integer | `30` | Refuse messages older than this. |
-| `services.mail.user_lifetime_days` | integer | `0` | Forget users idle for this long; `0` keeps them. |
-| `services.mail.fwd_aliases` | list of strings | none | Forwarding aliases. |
-| `services.mail.override_unsent` | bool | `#false` | Let maintenance expire unsent messages. |
-| `services.mail.suppress_maint_email` | bool | `#false` | Do not mail the maintenance report. |
-| `services.mail.generate_traffic_report` | bool | `#true` | Mail the traffic report. |
+| `services.mail.lifetime_at` | list of blocks | none | The same as dash items. |
+| `services.mail.hierarchical_address` | string | `""` | This station's own hierarchical address, such as `GB7XXX.GBR.EU`: the area a bulletin has reached when its address holds ours. |
+| `services.mail.four_char_continents` | bool | `#false` | Match continents by four characters. |
+| `services.mail.forward_personal_to_many` | bool | `#false` | Send a personal message to every matching route. |
+| `services.mail.sys_messages_to_sysop` | bool | `#false` | Address the station's own notices to its sysop, such as a message the filters held, to `station.callsign` rather than to SYSOP, as LinBPQ's SendSYStoSYSOPCall does. |
 | `services.mail.forward_remote` | blocks | none | A forwarding partner; below. |
 | `services.mail.filters` | block | none | Message filters; below. |
 | `services.mail.autofwd` | block | none | Automatic route selection; below. |
@@ -363,7 +349,7 @@ and its listeners.  Present, the BBS runs.
 | `services.mail.forward_remote.personal_only` | bool | `#false` | Forward personal messages only. |
 | `services.mail.forward_remote.send_new` | bool | `#false` | Call as soon as a message is queued. |
 | `services.mail.forward_remote.con_timeout` | integer seconds | `120` | How long the partner has to answer our SID when it calls us; a caller no block names has 120 seconds. |
-| `services.mail.forward_remote.bbsha` | string | `""` | The partner's hierarchical address. |
+| `services.mail.forward_remote.hierarchical_address` | string | `""` | The partner's hierarchical address. |
 | `services.mail.forward_remote.fwd_times` | list of strings | none | Bands of the day, `HHMM-HHMM` in UTC, when the timer may call; a band may pass midnight. |
 | `services.mail.forward_remote.connect_script` | list of strings | none | The connect script. |
 | `services.mail.forward_remote.ax25` | `port=` and `via=` | NET/ROM | Call on this AX.25 port (1–65535, default `1`), through `via="A,B"`; absent, the partner is reached by NET/ROM. |

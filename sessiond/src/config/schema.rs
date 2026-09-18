@@ -38,8 +38,8 @@ pub enum Type {
     /// A value that may repeat: `ax25 "N7LEM-1"` `ax25 "N7LEM-2"`.
     Values,
     /// Values, and children that are a section of their own when
-    /// present: the serde spelling of a setting — `maint_interval "24h"`
-    /// written as `maint_interval { secs 86400 }`.
+    /// present: the serde spelling of a setting — `interval "24h"`
+    /// written as `interval { secs 86400 }`.
     ValueOrBlock(&'static Section),
     /// The same, repeating: `address tcp "127.0.0.1" 9000 { tls { … } }`
     /// `tcp "::1" 9000`.
@@ -50,7 +50,7 @@ pub enum Type {
     Blocks(&'static Section),
     /// Dash items with values: `bad_words { - "drat" }`.
     ValueItems,
-    /// Dash items with blocks: `ltfrom { - { call "N7LEM"; days 30 } }`.
+    /// Dash items with blocks: `lifetime_from { - { call "N7LEM"; days 30 } }`.
     BlockItems(&'static Section),
     Addresses(&'static [Kind]),
 }
@@ -138,6 +138,9 @@ static DURATION: Section =
 /// A TLS certificate pair on a TCP binding.
 static TLS_INLINE: Section =
     Section { name: "tls", keys: &[key("cert", Type::Value), key("key", Type::Value)] };
+
+static MAINT: Section =
+    Section { name: "maint", keys: &[key("interval", Type::ValueOrBlock(&DURATION))] };
 
 static TCP_BLOCK: Section =
     Section { name: "address", keys: &[key("tls", Type::Block(&TLS_INLINE))] };
@@ -409,7 +412,7 @@ static FORWARD_REMOTE: Section = Section {
         key("personal_only", Type::Value),
         key("send_new", Type::Value),
         key("con_timeout", Type::Value),
-        key("bbsha", Type::Value),
+        key("hierarchical_address", Type::Value),
         key("fwd_times", Type::ValueItems),
         key("connect_script", Type::ValueItems),
         with(
@@ -442,32 +445,17 @@ static SERVICES_MAIL: Section = Section {
         key("bulletin_lifetime_days", Type::Value),
         key("traffic_lifetime_days", Type::Value),
         key("bid_lifetime_days", Type::Value),
-        key("maint_interval", Type::ValueOrBlock(&DURATION)),
+        key("maint", Type::Block(&MAINT)),
         key("ltfrom_entry", Type::Blocks(&LIFETIME)),
-        key("ltfrom", Type::BlockItems(&LIFETIME)),
+        key("lifetime_from", Type::BlockItems(&LIFETIME)),
         key("ltto_entry", Type::Blocks(&LIFETIME)),
-        key("ltto", Type::BlockItems(&LIFETIME)),
+        key("lifetime_to", Type::BlockItems(&LIFETIME)),
         key("ltat_entry", Type::Blocks(&LIFETIME)),
-        key("ltat", Type::BlockItems(&LIFETIME)),
-        key("bbsha", Type::Value),
-        key("four_char_cont", Type::Value),
-        key("readdress_local", Type::Value),
-        key("readdress_received", Type::Value),
-        key("warn_no_route", Type::Value),
-        key("send_p_to_multiple", Type::Value),
-        key("max_tx_size", Type::Value),
-        key("max_rx_size", Type::Value),
-        key("dont_hold_new_users", Type::Value),
-        key("send_sys_to_sysop_call", Type::Value),
-        key("send_bbs_to_sysop_call", Type::Value),
-        key("send_non_delivery_msgs", Type::Value),
-        key("localtime", Type::Value),
-        key("max_age_days", Type::Value),
-        key("user_lifetime_days", Type::Value),
-        key("fwd_aliases", Type::ValueItems),
-        key("override_unsent", Type::Value),
-        key("suppress_maint_email", Type::Value),
-        key("generate_traffic_report", Type::Value),
+        key("lifetime_at", Type::BlockItems(&LIFETIME)),
+        key("hierarchical_address", Type::Value),
+        key("four_char_continents", Type::Value),
+        key("forward_personal_to_many", Type::Value),
+        key("sys_messages_to_sysop", Type::Value),
         key("forward_remote", Type::Blocks(&FORWARD_REMOTE)),
         key("filters", Type::Block(&MAIL_FILTERS)),
         key("autofwd", Type::Block(&AUTOFWD)),
@@ -993,10 +981,12 @@ mod tests {
             err.lines().last().unwrap().trim(),
             "line 2: \"callsign\" is already set in station"
         );
-        let err =
-            report("services { mail { maint_interval \"1h\"\n maint_interval { secs 10 } } }")
-                .expect("duplicate");
-        assert!(err.contains("\"maint_interval\" is already set in services > mail"), "got: {err}");
+        let err = report("services { mail { maint { interval \"1h\"\n interval { secs 10 } } } }")
+            .expect("duplicate");
+        assert!(
+            err.contains("\"interval\" is already set in services > mail > maint"),
+            "got: {err}"
+        );
         let err = report(
             "services { mail { filters { bad_words { - \"A\" }\n bad_words { - \"B\" } } } }",
         )
@@ -1102,8 +1092,8 @@ services {
 station { callsign "N7LEM" }
 services {
     mail {
-        maint_interval "1h"
-        ltfrom { - { call "W1AW"; days 30 } }
+        maint { interval "1h" }
+        lifetime_from { - { call "W1AW"; days 30 } }
         forward_remote {
             id "VK2DOT"
             ax25 port=1 via="A,B"
@@ -1121,7 +1111,7 @@ services {
             ),
             None
         );
-        assert_eq!(report("services { mail { maint_interval { secs 3600 } } }"), None);
+        assert_eq!(report("services { mail { maint { interval { secs 3600 } } } }"), None);
     }
 
     #[test]
@@ -1473,17 +1463,19 @@ chat {
 
     #[test]
     fn a_block_list_says_what_it_takes() {
-        let err =
-            report("services { mail { ltfrom { call \"N7LEM\" } } }").expect("named key in a list");
+        let err = report("services { mail { lifetime_from { call \"N7LEM\" } } }")
+            .expect("named key in a list");
         assert!(err.contains("this list takes `- { … }` items"), "got: {err}");
     }
 
     #[test]
     fn junk_inside_a_dash_item_is_reported() {
-        let err =
-            report("services { mail { ltfrom { - { cal \"N7LEM\" } } } }").expect("junk in item");
+        let err = report("services { mail { lifetime_from { - { cal \"N7LEM\" } } } }")
+            .expect("junk in item");
         assert!(
-            err.contains(r#"unknown key "cal" in services > mail > ltfrom (did you mean "call"?)"#),
+            err.contains(
+                r#"unknown key "cal" in services > mail > lifetime_from (did you mean "call"?)"#
+            ),
             "got: {err}"
         );
     }

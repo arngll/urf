@@ -24,7 +24,7 @@ use crate::types::{port, station};
 
 /// Per-sender/recipient/BBS lifetime override for bulletin housekeeping.
 ///
-/// Used for `LTFROM`, `LTTO`, and `LTAT` config entries.
+/// Used for `lifetime_from`, `lifetime_to`, and `lifetime_at` config entries.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LifetimeOverride {
     /// Callsign pattern to match.
@@ -328,7 +328,7 @@ pub struct ForwardRemoteConfig {
     /// Connect timeout in seconds.
     pub con_timeout: u32,
     /// Hierarchical address of this BBS partner (for routing decisions).
-    pub bbsha: String,
+    pub hierarchical_address: String,
     /// Forwarding time bands as strings, e.g. "0000-0600", "1800-2359".
     /// Forwarding only occurs during these time windows (empty = always forward).
     pub fwd_times: Vec<TimeBand>,
@@ -356,7 +356,7 @@ impl Default for ForwardRemoteConfig {
             personal_only: false,
             send_new: false,
             con_timeout: 120,
-            bbsha: String::new(),
+            hierarchical_address: String::new(),
             fwd_times: Vec::new(),
             connect_script: Vec::new(),
         }
@@ -697,6 +697,19 @@ pub struct AprsDigipeat {
 // Mail / BBS
 // ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MaintConfig {
+    /// Housekeeping interval.
+    pub interval: std::time::Duration,
+}
+
+impl Default for MaintConfig {
+    fn default() -> Self {
+        Self { interval: std::time::Duration::from_secs(24 * 3600) }
+    }
+}
+
 /// BBS and mail subsystem configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Builder)]
 #[builder(build_fn(error = "ConfigBuildError"), setter(into))]
@@ -723,76 +736,30 @@ pub struct MailConfig {
     /// Lifetime for BID entries (days).
     #[builder(default = "60")]
     pub bid_lifetime_days: u32,
-    /// Housekeeping interval.  `None` disables periodic housekeeping.
-    #[builder(default = "Some(std::time::Duration::from_secs(24 * 3600))")]
-    pub maint_interval: Option<std::time::Duration>,
+    #[builder(default)]
+    pub maint: Option<MaintConfig>,
     /// Per-sender lifetime overrides.
     #[builder(default)]
-    pub ltfrom: Vec<LifetimeOverride>,
+    pub lifetime_from: Vec<LifetimeOverride>,
     /// Per-recipient lifetime overrides.
     #[builder(default)]
-    pub ltto: Vec<LifetimeOverride>,
+    pub lifetime_to: Vec<LifetimeOverride>,
     /// Per-BBS (via/@) lifetime overrides.
     #[builder(default)]
-    pub ltat: Vec<LifetimeOverride>,
+    pub lifetime_at: Vec<LifetimeOverride>,
     /// This station's own hierarchical address, which says what area a
     /// bulletin has reached.
     #[builder(default)]
-    pub bbsha: String,
+    pub hierarchical_address: String,
     /// Use 4-character continent codes in hierarchical address routing.
     #[builder(default)]
-    pub four_char_cont: bool,
-    /// Readdress locally-originated messages.
-    #[builder(default)]
-    pub readdress_local: bool,
-    /// Readdress messages received from other BBSes.
-    #[builder(default)]
-    pub readdress_received: bool,
-    /// Warn sysop when no forward route exists for a received P or T message.
-    #[builder(default = "true")]
-    pub warn_no_route: bool,
+    pub four_char_continents: bool,
     /// Allow personal messages to be forwarded to multiple BBSes.
     #[builder(default)]
-    pub send_p_to_multiple: bool,
-    /// Maximum outgoing message size in bytes.
-    #[builder(default = "99999")]
-    pub max_tx_size: u32,
-    /// Maximum incoming message size in bytes.
-    #[builder(default = "99999")]
-    pub max_rx_size: u32,
-    /// Don't hold messages from new/unknown users.
-    #[builder(default)]
-    pub dont_hold_new_users: bool,
+    pub forward_personal_to_many: bool,
     /// Send SYS-type messages to SYSOP callsign.
     #[builder(default)]
-    pub send_sys_to_sysop_call: bool,
-    /// Send BBS-addressed messages to SYSOP callsign.
-    #[builder(default)]
-    pub send_bbs_to_sysop_call: bool,
-    /// Generate non-delivery reports for expired personal messages.
-    #[builder(default = "true")]
-    pub send_non_delivery_msgs: bool,
-    /// Use local time for forwarding timebands and connect scripts.
-    #[builder(default)]
-    pub localtime: bool,
-    /// Maximum age (days) for incoming bulletin messages.
-    #[builder(default = "30")]
-    pub max_age_days: u32,
-    /// Lifetime (days) for inactive user records (0 = never expire).
-    #[builder(default)]
-    pub user_lifetime_days: u32,
-    /// Forwarding alias definitions (pipe-separated).
-    #[builder(default)]
-    pub fwd_aliases: Vec<String>,
-    /// Kill messages stuck in 'unsent' status during housekeeping.
-    #[builder(default)]
-    pub override_unsent: bool,
-    /// Suppress automatic maintenance notification email.
-    #[builder(default)]
-    pub suppress_maint_email: bool,
-    /// Generate traffic reports during housekeeping.
-    #[builder(default = "true")]
-    pub generate_traffic_report: bool,
+    pub sys_messages_to_sysop: bool,
     /// Forward partner configurations.
     #[builder(default)]
     pub forward_remotes: Vec<ForwardRemoteConfig>,
@@ -1068,10 +1035,11 @@ mod tests {
     fn mail_config_builder_defaults() {
         let mail = MailConfigBuilder::default().build().unwrap();
         assert_eq!(mail.personal_lifetime_days, 30);
+        assert_eq!(mail.bulletin_lifetime_days, 30);
+        assert_eq!(mail.traffic_lifetime_days, 30);
         assert_eq!(mail.bid_lifetime_days, 60);
-        assert!(mail.warn_no_route);
-        assert!(mail.send_non_delivery_msgs);
-        assert!(mail.generate_traffic_report);
+        assert_eq!(mail.maint, None, "no maint stanza, so no maintenance");
+        assert_eq!(mail.data_dir, "./mail");
     }
 
     // ── Passcode ────────────────────────────────────────────────

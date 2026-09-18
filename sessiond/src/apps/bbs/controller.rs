@@ -622,7 +622,7 @@ mod tests {
             let mut station = crate::test_util::test_config_with_bbs();
             let mail = station.services.as_mut().and_then(|s| s.mail.as_mut()).unwrap();
             mail.filters.bad_words = vec!["spam".into()];
-            mail.send_sys_to_sysop_call = to_the_call;
+            mail.sys_messages_to_sysop = to_the_call;
             let (messages, profiles, wp) = test_stores();
             let forward = tests_support::forward_for(&messages, &profiles, &wp);
             let mut bbs = Bbs::new(

@@ -12,9 +12,9 @@ use crate::types::{message, station};
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
     pub local: String,
-    pub bbsha: String,
-    pub four_char_cont: bool,
-    pub send_p_to_multiple: bool,
+    pub hierarchical_address: String,
+    pub four_char_continents: bool,
+    pub forward_personal_to_many: bool,
 }
 
 struct Partner {
@@ -41,7 +41,7 @@ impl Partner {
         if id.to_string().eq_ignore_ascii_case(&settings.local) {
             return None;
         }
-        let four = settings.four_char_cont;
+        let four = settings.four_char_continents;
         let route = |text: &String| Address::of_route(text, four);
         let bulletin_routes: Vec<Address> = config.ha_patterns.iter().filter_map(route).collect();
         let directed_routes: Vec<Address> = match config.ha_patterns_personal.is_empty() {
@@ -67,7 +67,8 @@ impl Partner {
                 .collect(),
             bulletin_routes,
             directed_routes,
-            place: Address::of_route(&config.bbsha, four).unwrap_or_else(Address::world),
+            place: Address::of_route(&config.hierarchical_address, four)
+                .unwrap_or_else(Address::world),
             takes_bulletins: !config.personal_only,
         })
     }
@@ -108,7 +109,7 @@ fn upper(text: &[String]) -> Vec<String> {
 pub struct Routes {
     partners: Vec<Partner>,
     here: Address,
-    four_char_cont: bool,
+    four_char_continents: bool,
     to_every_best: bool,
 }
 
@@ -116,10 +117,10 @@ impl Routes {
     pub fn new(partners: &[ForwardRemoteConfig], settings: Settings) -> Self {
         Self {
             partners: partners.iter().filter_map(|p| Partner::of(p, &settings)).collect(),
-            here: Address::of_route(&settings.bbsha, settings.four_char_cont)
+            here: Address::of_route(&settings.hierarchical_address, settings.four_char_continents)
                 .unwrap_or_else(Address::world),
-            four_char_cont: settings.four_char_cont,
-            to_every_best: settings.send_p_to_multiple,
+            four_char_continents: settings.four_char_continents,
+            to_every_best: settings.forward_personal_to_many,
         }
     }
 
@@ -129,7 +130,7 @@ impl Routes {
         wp: Option<&dyn wp::Store>,
         profiles: Option<&dyn profile::Store>,
     ) -> Vec<station::Id> {
-        let area = Address::of_message(&msg.at, self.four_char_cont);
+        let area = Address::of_message(&msg.at, self.four_char_continents);
         let taken = self.decide(msg, area.as_ref());
         if !taken.is_empty() || !msg.at.is_empty() || msg.msg_type == message::Type::Bulletin {
             return taken;
@@ -142,7 +143,7 @@ impl Routes {
         .flatten()
         .find_map(|home| {
             let home = home.to_string();
-            let area = Address::of_message(&home, self.four_char_cont);
+            let area = Address::of_message(&home, self.four_char_continents);
             let said = message::Header { at: home, ..msg.clone() };
             let taken = self.decide(&said, area.as_ref());
             (!taken.is_empty()).then_some(taken)
@@ -530,12 +531,15 @@ mod tests {
         assert!(result.is_empty());
     }
 
-    fn at_home(call: &str, bbsha: &str) -> ForwardRemoteConfig {
-        ForwardRemoteConfig { bbsha: bbsha.into(), ..make_partner(call) }
+    fn at_home(call: &str, hierarchical_address: &str) -> ForwardRemoteConfig {
+        ForwardRemoteConfig {
+            hierarchical_address: hierarchical_address.into(),
+            ..make_partner(call)
+        }
     }
 
-    fn here(bbsha: &str) -> Settings {
-        Settings { bbsha: bbsha.into(), ..Settings::default() }
+    fn here(hierarchical_address: &str) -> Settings {
+        Settings { hierarchical_address: hierarchical_address.into(), ..Settings::default() }
     }
 
     fn sent(routes: &Routes, msg: &message::Header) -> Vec<String> {
@@ -666,8 +670,10 @@ mod tests {
         let routes = Routes::new(&partners, here("W1AW.CT.USA.NA"));
         assert_eq!(sent(&routes, &msg), ["VK3XX"], "the first of them");
 
-        let routes =
-            Routes::new(&partners, Settings { send_p_to_multiple: true, ..here("W1AW.CT.USA.NA") });
+        let routes = Routes::new(
+            &partners,
+            Settings { forward_personal_to_many: true, ..here("W1AW.CT.USA.NA") },
+        );
         assert_eq!(sent(&routes, &msg), ["VK3XX", "VK5YY"]);
     }
 

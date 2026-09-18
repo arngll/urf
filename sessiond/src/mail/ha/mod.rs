@@ -21,24 +21,23 @@ enum Names {
     List,
 }
 
-fn names(area: &str, four_char_cont: bool) -> Names {
+fn names(area: &str, four_char_continents: bool) -> Names {
     if area == WORLD || area == "WWW" {
         return Names::World;
     }
-    if let Some(continent) = continent_named(area, four_char_cont) {
+    if let Some(continent) = continent_named(area, four_char_continents) {
         return Names::Continent(continent);
     }
-    match tables::continent_of(area).and_then(|two| continent_named(two, four_char_cont)) {
+    match tables::continent_of(area).and_then(|two| continent_named(two, four_char_continents)) {
         Some(continent) => Names::Country(continent),
         None => Names::List,
     }
 }
 
-fn continent_named(area: &str, four_char_cont: bool) -> Option<String> {
-    tables::CONTINENTS
-        .iter()
-        .find(|continent| continent.four == area || continent.two == area)
-        .map(|continent| if four_char_cont { continent.four } else { continent.two }.to_owned())
+fn continent_named(area: &str, four_char_continents: bool) -> Option<String> {
+    tables::CONTINENTS.iter().find(|continent| continent.four == area || continent.two == area).map(
+        |continent| if four_char_continents { continent.four } else { continent.two }.to_owned(),
+    )
 }
 
 fn areas(text: &str) -> Vec<String> {
@@ -53,10 +52,10 @@ impl Address {
         Self { elements: vec![WORLD.to_owned()], local: false }
     }
 
-    pub fn of_message(at: &str, four_char_cont: bool) -> Option<Self> {
+    pub fn of_message(at: &str, four_char_continents: bool) -> Option<Self> {
         let mut said = areas(at);
         let last = said.pop()?;
-        let (widest, local) = match names(&last, four_char_cont) {
+        let (widest, local) = match names(&last, four_char_continents) {
             Names::World => (Vec::new(), false),
             Names::Continent(continent) => (vec![continent], false),
             Names::Country(continent) => (vec![continent, last], false),
@@ -65,10 +64,10 @@ impl Address {
         Some(Self::of(said, widest, local))
     }
 
-    pub fn of_route(text: &str, four_char_cont: bool) -> Option<Self> {
+    pub fn of_route(text: &str, four_char_continents: bool) -> Option<Self> {
         let mut said = areas(text);
         let last = said.pop()?;
-        let widest = match names(&last, four_char_cont) {
+        let widest = match names(&last, four_char_continents) {
             Names::World => Vec::new(),
             Names::Continent(continent) => vec![continent],
             Names::Country(continent) => vec![continent, last],
@@ -109,8 +108,8 @@ impl Address {
 mod tests {
     use super::*;
 
-    fn elements(at: &str, four_char_cont: bool) -> Vec<String> {
-        Address::of_message(at, four_char_cont).unwrap().elements().to_vec()
+    fn elements(at: &str, four_char_continents: bool) -> Vec<String> {
+        Address::of_message(at, four_char_continents).unwrap().elements().to_vec()
     }
 
     fn route(text: &str) -> Address {

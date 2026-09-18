@@ -21,13 +21,13 @@ A **partner** says what it wants:
 | `at_calls` | BBSs it takes mail for; an entry with `*` matches by its start |
 | `ha_patterns` | the areas it takes bulletins for |
 | `ha_patterns_personal` | the areas it takes directed mail for, its bulletin areas when it names none |
-| `bbsha` | where the partner itself is |
+| `hierarchical_address` | where the partner itself is |
 | `personal_only` | it takes no bulletins |
 
-The station says where it is (`services.mail.bbsha`), whether
-continents are named by four letters (`four_char_cont`), and whether a
+The station says where it is (`services.mail.hierarchical_address`), whether
+continents are named by four letters (`four_char_continents`), and whether a
 personal message may go to more than one partner
-(`send_p_to_multiple`).
+(`forward_personal_to_many`).
 
 ## The hierarchical address
 
@@ -85,7 +85,7 @@ order, the first rule that finds a partner deciding:
    message's `@BBS`; the longest such match wins, and the first wins a
    tie.
 
-With `send_p_to_multiple` a personal message goes to every partner that
+With `forward_personal_to_many` a personal message goes to every partner that
 ties at the closest route rather than to the first of them.
 
 A bulletin that no partner takes falls to the wildcard rule as well.  A
@@ -120,7 +120,7 @@ in a network of BBSs that do not.  The rules above were established by
 reading LinBPQ and are stated here as rules, so that the code is
 written from the rules rather than from the reading.  Three of them are
 ours to choose and are chosen differently: a partner that names no
-`bbsha` is in the world rather than nowhere, so a bulletin for the
+`hierarchical_address` is in the world rather than nowhere, so a bulletin for the
 world still reaches it; a partner with no personal routes directs by
 its bulletin routes; and a route that names a country names its
 continent too, so `USA` and `USA.NA` are one route.

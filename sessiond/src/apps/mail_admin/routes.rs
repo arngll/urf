@@ -633,7 +633,7 @@ async fn handle_housekeeping(_auth: SysopAuth, State(state): State<HttpState>) -
                 traffic_fwd: m.traffic_lifetime_days as u64,
                 traffic_unfwd: m.traffic_lifetime_days as u64,
                 bid_lifetime: m.bid_lifetime_days as u64,
-                maint_interval: m.maint_interval,
+                maint_interval: m.maint.as_ref().map(|maint| maint.interval),
             };
             pages::page_housekeeping(&bbs_id, &view).into_string()
         }

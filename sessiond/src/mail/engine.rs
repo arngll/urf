@@ -84,9 +84,9 @@ impl ForwardEngine {
                     mail.forward_remotes.clone(),
                     routing::Settings {
                         local,
-                        bbsha: mail.bbsha.clone(),
-                        four_char_cont: mail.four_char_cont,
-                        send_p_to_multiple: mail.send_p_to_multiple,
+                        hierarchical_address: mail.hierarchical_address.clone(),
+                        four_char_continents: mail.four_char_continents,
+                        forward_personal_to_many: mail.forward_personal_to_many,
                     },
                 )
             },
@@ -798,7 +798,7 @@ mod tests {
         let mut config = crate::test_util::test_config_with_bbs();
         let mail = config.services.as_mut().and_then(|s| s.mail.as_mut()).unwrap();
         mail.filters.bad_words = vec!["spam".into()];
-        mail.send_sys_to_sysop_call = true;
+        mail.sys_messages_to_sysop = true;
         let engine = ForwardEngine::from_station_config(&config, "N7LEM".into());
         let store = message_store::Handle::open(&dir.path().join("test.db")).unwrap();
 

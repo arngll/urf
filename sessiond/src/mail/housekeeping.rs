@@ -43,12 +43,12 @@ pub struct HousekeepingConfig {
     pub traffic_unforwarded: SignedDuration,
     /// BID dedup entry lifetime.
     pub bid_lifetime: SignedDuration,
-    /// LTFROM — per-sender lifetime overrides (bulletin only).
-    pub ltfrom: Vec<LifetimeOverride>,
-    /// LTTO — per-recipient lifetime overrides (bulletin only).
-    pub ltto: Vec<LifetimeOverride>,
-    /// LTAT — per-BBS (via/@) lifetime overrides (bulletin only).
-    pub ltat: Vec<LifetimeOverride>,
+    /// Per-sender lifetime overrides (bulletin only).
+    pub lifetime_from: Vec<LifetimeOverride>,
+    /// Per-recipient lifetime overrides (bulletin only).
+    pub lifetime_to: Vec<LifetimeOverride>,
+    /// Per-BBS (via/@) lifetime overrides (bulletin only).
+    pub lifetime_at: Vec<LifetimeOverride>,
 }
 
 impl Default for HousekeepingConfig {
@@ -64,9 +64,9 @@ impl Default for HousekeepingConfig {
             traffic_forwarded: SignedDuration::from_hours(24 * 30),
             traffic_unforwarded: SignedDuration::from_hours(24 * 30),
             bid_lifetime: SignedDuration::from_hours(24 * 60),
-            ltfrom: Vec::new(),
-            ltto: Vec::new(),
-            ltat: Vec::new(),
+            lifetime_from: Vec::new(),
+            lifetime_to: Vec::new(),
+            lifetime_at: Vec::new(),
         }
     }
 }
@@ -90,9 +90,9 @@ impl HousekeepingConfig {
             traffic_forwarded: traffic,
             traffic_unforwarded: traffic,
             bid_lifetime: bid,
-            ltfrom: Vec::new(),
-            ltto: Vec::new(),
-            ltat: Vec::new(),
+            lifetime_from: Vec::new(),
+            lifetime_to: Vec::new(),
+            lifetime_at: Vec::new(),
         }
     }
 
@@ -107,9 +107,9 @@ impl HousekeepingConfig {
             SignedDuration::from_hours(24 * m.traffic_lifetime_days as i64),
             SignedDuration::from_hours(24 * m.bid_lifetime_days as i64),
         );
-        hk.ltfrom = m.ltfrom.clone();
-        hk.ltto = m.ltto.clone();
-        hk.ltat = m.ltat.clone();
+        hk.lifetime_from = m.lifetime_from.clone();
+        hk.lifetime_to = m.lifetime_to.clone();
+        hk.lifetime_at = m.lifetime_at.clone();
         Some(hk)
     }
 }
@@ -291,9 +291,9 @@ fn named(overrides: &[LifetimeOverride], call: &str) -> Option<SignedDuration> {
 
 impl HousekeepingConfig {
     fn bulletin_life(&self, header: &message::Header) -> SignedDuration {
-        named(&self.ltfrom, &header.from)
-            .or_else(|| named(&self.ltto, &header.to))
-            .or_else(|| named(&self.ltat, &header.at))
+        named(&self.lifetime_from, &header.from)
+            .or_else(|| named(&self.lifetime_to, &header.to))
+            .or_else(|| named(&self.lifetime_at, &header.at))
             .unwrap_or(match stage(header) {
                 Stage::Waiting => self.bulletin_not_forwarded,
                 Stage::Read | Stage::Forwarded => self.bulletin_forwarded,
@@ -571,14 +571,14 @@ mod tests {
         assert_eq!(expired, vec![message::Id(1), message::Id(3)]);
     }
 
-    // --- LTFROM/LTTO/LTAT override tests ---
+    // --- lifetime_from/lifetime_to/lifetime_at override tests ---
 
     #[test]
     fn ltfrom_override_extends_bulletin_lifetime() {
         let now = ts(200 * 86400); // ~200 days in epoch
         let mut config = HousekeepingConfig::simple(days(30), days(30), days(30), days(60));
-        // LTFROM: messages from N7LEM get 90-day lifetime
-        config.ltfrom = vec![LifetimeOverride { call: "N7LEM".into(), days: 90 }];
+        // lifetime_from: messages from N7LEM get 90-day lifetime
+        config.lifetime_from = vec![LifetimeOverride { call: "N7LEM".into(), days: 90 }];
 
         // Bulletin from N7LEM, 50 days old — within 90-day override, should NOT expire
         let mut h1 = make_header(message::Id(1), message::Type::Bulletin, now - days(50));
@@ -598,8 +598,8 @@ mod tests {
     fn ltto_override_extends_bulletin_lifetime() {
         let now = ts(200 * 86400);
         let mut config = HousekeepingConfig::simple(days(30), days(30), days(30), days(60));
-        // LTTO: messages to WX get 60-day lifetime
-        config.ltto = vec![LifetimeOverride { call: "WX".into(), days: 60 }];
+        // lifetime_to: messages to WX get 60-day lifetime
+        config.lifetime_to = vec![LifetimeOverride { call: "WX".into(), days: 60 }];
 
         // Bulletin to WX, 45 days old — within 60-day override
         let mut h1 = make_header(message::Id(1), message::Type::Bulletin, now - days(45));
@@ -617,8 +617,8 @@ mod tests {
     fn ltat_override_extends_bulletin_lifetime() {
         let now = ts(200 * 86400);
         let mut config = HousekeepingConfig::simple(days(30), days(30), days(30), days(60));
-        // LTAT: messages at ARRL get 120-day lifetime
-        config.ltat = vec![LifetimeOverride { call: "ARRL".into(), days: 120 }];
+        // lifetime_at: messages at ARRL get 120-day lifetime
+        config.lifetime_at = vec![LifetimeOverride { call: "ARRL".into(), days: 120 }];
 
         // Bulletin at ARRL, 100 days old — within 120-day override
         let mut h1 = make_header(message::Id(1), message::Type::Bulletin, now - days(100));
@@ -636,13 +636,13 @@ mod tests {
     fn ltfrom_takes_priority_over_ltto() {
         let now = ts(200 * 86400);
         let mut config = HousekeepingConfig::simple(days(30), days(30), days(30), days(60));
-        // LTFROM: from N7LEM gets 10 days
-        config.ltfrom = vec![LifetimeOverride { call: "N7LEM".into(), days: 10 }];
-        // LTTO: to WX gets 90 days
-        config.ltto = vec![LifetimeOverride { call: "WX".into(), days: 90 }];
+        // lifetime_from: from N7LEM gets 10 days
+        config.lifetime_from = vec![LifetimeOverride { call: "N7LEM".into(), days: 10 }];
+        // lifetime_to: to WX gets 90 days
+        config.lifetime_to = vec![LifetimeOverride { call: "WX".into(), days: 90 }];
 
         // Bulletin from N7LEM to WX, 15 days old
-        // LTFROM (10 days) should take priority over LTTO (90 days)
+        // lifetime_from (10 days) should take priority over lifetime_to (90 days)
         let mut h = make_header(message::Id(1), message::Type::Bulletin, now - days(15));
         h.from = "N7LEM".into();
         h.to = "WX".into();
@@ -651,7 +651,7 @@ mod tests {
         assert_eq!(
             expired,
             vec![message::Id(1)],
-            "LTFROM (10 days) takes priority, so 15-day-old msg expires"
+            "lifetime_from (10 days) takes priority, so 15-day-old msg expires"
         );
     }
 
@@ -660,7 +660,7 @@ mod tests {
         let now = ts(200 * 86400);
         let mut config = HousekeepingConfig::simple(days(30), days(30), days(30), days(60));
         // Override: messages from SPAM get only 3-day lifetime
-        config.ltfrom = vec![LifetimeOverride { call: "SPAM".into(), days: 3 }];
+        config.lifetime_from = vec![LifetimeOverride { call: "SPAM".into(), days: 3 }];
 
         let mut h = make_header(message::Id(1), message::Type::Bulletin, now - days(5));
         h.from = "SPAM".into();
@@ -673,23 +673,26 @@ mod tests {
     fn override_does_not_affect_personal_messages() {
         let now = ts(200 * 86400);
         let mut config = HousekeepingConfig::simple(days(30), days(30), days(30), days(60));
-        // LTFROM override — only applies to bulletins
-        config.ltfrom = vec![LifetimeOverride { call: "N7LEM".into(), days: 3 }];
+        // lifetime_from override — only applies to bulletins
+        config.lifetime_from = vec![LifetimeOverride { call: "N7LEM".into(), days: 3 }];
 
         // Personal message from N7LEM, 10 days old — should use default 30-day personal lifetime
         let h = make_header(message::Id(1), message::Type::Personal, now - days(10));
         // h.from is already N7LEM from make_header
 
         let expired = find_expired_messages(&[h], &config, now);
-        assert!(expired.is_empty(), "personal messages should not be affected by LTFROM override");
+        assert!(
+            expired.is_empty(),
+            "personal messages should not be affected by lifetime_from override"
+        );
     }
 
     #[test]
     fn override_applies_to_bnf_bulletins() {
         let now = ts(200 * 86400);
         let mut config = HousekeepingConfig::simple(days(30), days(30), days(30), days(60));
-        // LTTO: bulletins to WX get 60-day lifetime — applies to BNF too
-        config.ltto = vec![LifetimeOverride { call: "WX".into(), days: 60 }];
+        // lifetime_to: bulletins to WX get 60-day lifetime — applies to BNF too
+        config.lifetime_to = vec![LifetimeOverride { call: "WX".into(), days: 60 }];
 
         // Unforwarded bulletin to WX, 45 days old
         let mut h = make_header(message::Id(1), message::Type::Bulletin, now - days(45));
@@ -705,7 +708,7 @@ mod tests {
         let now = ts(200 * 86400);
         let mut config = HousekeepingConfig::simple(days(30), days(30), days(30), days(60));
         // Overrides exist but don't match this message
-        config.ltfrom = vec![LifetimeOverride { call: "SOMEONE".into(), days: 90 }];
+        config.lifetime_from = vec![LifetimeOverride { call: "SOMEONE".into(), days: 90 }];
 
         let h = make_header(message::Id(1), message::Type::Bulletin, now - days(50));
         let expired = find_expired_messages(&[h], &config, now);
