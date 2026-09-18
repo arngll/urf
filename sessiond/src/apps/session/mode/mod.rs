@@ -613,7 +613,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_placed_call_is_paired_with_the_session_that_placed_it_until_it_ends() {
-        use crate::apps::format::ResponseFormat;
         let (mut ts, _cancel) = spawn_station();
         let (far_tx, mut far_rx) = mpsc::channel(1);
         ts.connector = Arc::new(crate::apps::test_helpers::Answering(far_tx));
@@ -639,15 +638,23 @@ mod tests {
         let mut io = MockIo::new();
         cache.get_or_create(&Next::Call(endpoint), &maker, &app_modes, &state, None, &mut io).await;
         let (_, far) = far_rx.recv().await.expect("the call reaches the far end");
-        let users = || crate::apps::commands::query_users(&ts.sessions.view()).format();
+        let users = || {
+            crate::apps::commands::build_user_entries(&ts.sessions.view())
+                .into_iter()
+                .map(|e| (e.local, e.placed))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
             users(),
-            "Sessions: 1\n  KZ2X (Telnet 127.0.0.1:42466)      <--> VK2DOT (AX.25 port 1)\n"
+            [(
+                "KZ2X (Telnet 127.0.0.1:42466)".to_owned(),
+                Some("VK2DOT (AX.25 port 1)".to_owned())
+            )]
         );
 
         transport::Adapter::disconnect(&far);
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while users() != "Sessions: 1\n  KZ2X (Telnet 127.0.0.1:42466)\n" {
+            while users() != [("KZ2X (Telnet 127.0.0.1:42466)".to_owned(), None)] {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         })

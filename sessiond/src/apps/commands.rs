@@ -33,6 +33,7 @@ pub(crate) fn build_user_entries(sessions: &SessionsView) -> Vec<crate::apps::co
         .map(|entry| crate::apps::command::UserEntry {
             local: arrival(&entry.record),
             placed: entry.record.placed.as_ref().map(call_placed),
+            on_for: entry.record.connect_time.map(|since| since.elapsed()),
         })
         .collect()
 }
@@ -278,7 +279,6 @@ mod tests {
 
     #[test]
     fn users_counts_the_sessions_and_names_each_user_with_how_it_arrived() {
-        use crate::apps::format::ResponseFormat;
         use crate::core::sessions::{SessionStats, Sessions};
         let id = |s: &str| station::Id::parse(s).unwrap();
         let sessions = Sessions::new();
@@ -309,16 +309,20 @@ mod tests {
             ));
             table.insert(SessionRecord::new(id("N7LEM"), id("N7LEM"), Origin::Terminal));
         }
+        let entries = build_user_entries(&sessions.view());
         assert_eq!(
-            query_users(&sessions.view()).format(),
-            concat!(
-                "Sessions: 5\n",
-                "  KZ2X (Telnet 127.0.0.1:42466)\n",
-                "  KZ2X (NET/ROM N7LEM)\n",
-                "  N7LEM (AX.25 port 1)\n",
-                "  VK2DOT-7 (ROSE 2080110001)\n",
-                "  N7LEM (HTTP terminal)\n",
-            )
+            entries.iter().map(|e| e.local.as_str()).collect::<Vec<_>>(),
+            [
+                "KZ2X (Telnet 127.0.0.1:42466)",
+                "KZ2X (NET/ROM N7LEM)",
+                "N7LEM (AX.25 port 1)",
+                "VK2DOT-7 (ROSE 2080110001)",
+                "N7LEM (HTTP terminal)",
+            ]
+        );
+        assert!(
+            entries.iter().all(|e| e.on_for.is_some()),
+            "every session says how long it has been on: {entries:?}"
         );
     }
 

@@ -128,12 +128,15 @@ impl ResponseFormat for command::UsersData {
     fn format(&self) -> String {
         let mut out = format!("Sessions: {}\n", self.sessions.len());
         for entry in &self.sessions {
+            let on_for = entry.on_for.map_or_else(String::new, |on| {
+                format_elapsed(jiff::SignedDuration::try_from(on).unwrap_or_default())
+            });
             match &entry.placed {
                 Some(placed) => {
-                    out.push_str(&format!("  {:<34} <--> {placed}\n", entry.local));
+                    out.push_str(&format!("  {:<34} <--> {placed:<24} {on_for}\n", entry.local));
                 }
                 None => {
-                    out.push_str(&format!("  {}\n", entry.local));
+                    out.push_str(&format!("  {:<34} {on_for}\n", entry.local));
                 }
             }
         }
@@ -458,12 +461,26 @@ mod tests {
             sessions: vec![UserEntry {
                 local: "KZ2X (Telnet 127.0.0.1:42466)".into(),
                 placed: Some("VK2DOT (AX.25 port 1)".into()),
+                on_for: Some(std::time::Duration::from_secs(3 * 3600 + 4 * 60 + 5)),
             }],
         };
         assert_eq!(
             data.format(),
-            "Sessions: 1\n  KZ2X (Telnet 127.0.0.1:42466)      <--> VK2DOT (AX.25 port 1)\n"
+            "Sessions: 1\n  KZ2X (Telnet 127.0.0.1:42466)      \
+             <--> VK2DOT (AX.25 port 1)    03:04:05\n"
         );
+    }
+
+    #[test]
+    fn a_session_says_how_long_it_has_been_on() {
+        let data = command::UsersData {
+            sessions: vec![UserEntry {
+                local: "KZ2X (Telnet 127.0.0.1:42466)".into(),
+                placed: None,
+                on_for: Some(std::time::Duration::from_secs(61)),
+            }],
+        };
+        assert_eq!(data.format(), "Sessions: 1\n  KZ2X (Telnet 127.0.0.1:42466)      00:01:01\n");
     }
 
     #[test]
