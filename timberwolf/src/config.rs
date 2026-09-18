@@ -73,6 +73,11 @@ pub struct ChannelConfig {
     /// DCD deassert hold time.  If `None`, derived from the fastest
     /// modulation's baud rate at channel startup.
     pub dcd_hold: Option<std::time::Duration>,
+    /// How long to key up before the frame.  `None` keeps the 32
+    /// flags the TX thread always sent.
+    pub tx_delay: Option<std::time::Duration>,
+    /// How long to hold the key after it.  `None` keeps 4 flags.
+    pub tx_tail: Option<std::time::Duration>,
 }
 
 /// PTT configuration.
@@ -162,6 +167,17 @@ pub enum ModulationConfig {
 }
 
 impl ModulationConfig {
+    /// Bits a second this modulation sends.
+    pub fn bit_rate(&self) -> f64 {
+        match self {
+            ModulationConfig::Afsk1200(_) => 1200.0,
+            ModulationConfig::G3ruh9600 => 9600.0,
+            ModulationConfig::Qpsk(cfg) | ModulationConfig::Oqpsk(cfg) => {
+                f64::from(cfg.symbol_rate) * 2.0
+            }
+        }
+    }
+
     /// The modulation type tag.
     pub fn modulation_type(&self) -> Modulation {
         match self {
@@ -371,6 +387,22 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
             None => None,
         };
 
+        let keying = |key: &str| -> anyhow::Result<Option<std::time::Duration>> {
+            match children.get_arg(key) {
+                Some(v) => {
+                    let s = v
+                        .as_string()
+                        .with_context(|| format!("channel '{}': {} must be a string", id, key))?;
+                    let dur = humantime::parse_duration(s)
+                        .with_context(|| format!("channel '{}': invalid {} '{}'", id, key, s))?;
+                    Ok(Some(dur))
+                }
+                None => Ok(None),
+            }
+        };
+        let tx_delay = keying("tx-delay")?;
+        let tx_tail = keying("tx-tail")?;
+
         channels.push(ChannelConfig {
             id,
             device,
@@ -379,6 +411,8 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
             framings,
             ptt,
             dcd_hold,
+            tx_delay,
+            tx_tail,
         });
     }
 
@@ -1401,6 +1435,54 @@ channel "vhf" {
         let err = DaemonConfig::parse(input).unwrap_err();
         let msg = format!("{:#}", err);
         assert!(msg.contains("paht"), "should mention typo 'paht': {}", msg);
+    }
+    #[test]
+    fn a_channel_says_how_long_it_keys_up_before_and_after_a_frame() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "vhf" {
+    device "hw:1,0"
+    sample-rate 44100
+    tx-delay "120ms"
+    tx-tail "30ms"
+    modulation { afsk1200 }
+    framing "hdlc"
+}
+"#;
+        let ch = &DaemonConfig::parse(input).unwrap().channels[0];
+        assert_eq!(ch.tx_delay, Some(std::time::Duration::from_millis(120)));
+        assert_eq!(ch.tx_tail, Some(std::time::Duration::from_millis(30)));
+
+        let quiet = &DaemonConfig::parse(MINIMAL).unwrap().channels[0];
+        assert_eq!(
+            quiet.tx_delay, None,
+            "a channel that says nothing keeps the old flags"
+        );
+        assert_eq!(quiet.tx_tail, None);
+    }
+
+    #[test]
+    fn a_keying_time_that_is_no_time_is_refused() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "vhf" {
+    device "hw:1,0"
+    sample-rate 44100
+    tx-delay "soon"
+    modulation { afsk1200 }
+    framing "hdlc"
+}
+"#;
+        let err = format!("{:#}", DaemonConfig::parse(input).unwrap_err());
+        assert!(err.contains("invalid tx-delay 'soon'"), "{err}");
     }
 
     #[test]

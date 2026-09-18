@@ -241,14 +241,20 @@ async fn main() -> Result<()> {
             let tx_channel_id = ch.id.clone();
             let tx_modulations = ch.modulations.clone();
             let tx_sample_rate = ch.sample_rate;
+            let tx_delay = ch.tx_delay;
+            let tx_tail = ch.tx_tail;
 
             let tx_handle = std::thread::Builder::new()
                 .name(format!("{}-tx", ch.id))
                 .spawn(move || {
                     tx_thread::run_tx(
-                        tx_channel_id,
-                        tx_modulations,
-                        tx_sample_rate,
+                        tx_thread::Transmitting {
+                            channel_id: tx_channel_id,
+                            modulations: tx_modulations,
+                            sample_rate: tx_sample_rate,
+                            tx_delay,
+                            tx_tail,
+                        },
                         audio_out,
                         ptt_impl,
                         ptt_active_clone,

@@ -119,19 +119,35 @@ fn build_encoders(
 const TX_PREAMBLE_FLAGS: usize = 32;
 const TX_TAIL_FLAGS: usize = 4;
 
+/// What a channel transmits with: how it is modulated, at what rate,
+/// and how long it keys up around a frame.
+pub struct Transmitting {
+    pub channel_id: String,
+    pub modulations: Vec<ModulationConfig>,
+    pub sample_rate: u32,
+    pub tx_delay: Option<std::time::Duration>,
+    pub tx_tail: Option<std::time::Duration>,
+}
+
 /// Run the TX thread for one channel.
 ///
 /// Blocks forever, processing TX requests from the mpsc receiver.
 /// Returns when the sender is dropped (shutdown).
 pub fn run_tx(
-    channel_id: String,
-    modulations: Vec<ModulationConfig>,
-    sample_rate: u32,
+    channel: Transmitting,
     mut audio_out: Box<dyn AudioOutput>,
     mut ptt: Box<dyn Ptt>,
     ptt_active: Arc<AtomicBool>,
     rx: std::sync::mpsc::Receiver<TxRequest>,
 ) {
+    let Transmitting {
+        channel_id,
+        modulations,
+        sample_rate,
+        tx_delay,
+        tx_tail,
+    } = channel;
+    let _sr = sample_rate as f32;
     let sr = sample_rate as f32;
     let mut encoders = build_encoders(&modulations, sr);
 
@@ -175,8 +191,20 @@ pub fn run_tx(
         // flag preamble/tail.  IL2P and 802.15.4 already include their own
         // sync words / preamble in the encoded output.
         let needs_flags = matches!(req.framing, config::Framing::Hdlc | config::Framing::Fx25);
-        let preamble_count = if needs_flags { TX_PREAMBLE_FLAGS } else { 0 };
-        let tail_count = if needs_flags { TX_TAIL_FLAGS } else { 0 };
+        let bit_rate = modulations
+            .iter()
+            .find(|m| m.modulation_type() == req.modulation)
+            .map_or(1200.0, config::ModulationConfig::bit_rate);
+        let preamble_count = if needs_flags {
+            flags_for(tx_delay, bit_rate, TX_PREAMBLE_FLAGS)
+        } else {
+            0
+        };
+        let tail_count = if needs_flags {
+            flags_for(tx_tail, bit_rate, TX_TAIL_FLAGS)
+        } else {
+            0
+        };
         let mut bits =
             Vec::with_capacity(preamble_count * 8 + encoded_bytes.len() * 8 + tail_count * 8);
         for _ in 0..preamble_count {
@@ -233,4 +261,43 @@ pub fn run_tx(
     }
 
     tracing::debug!(channel = %channel_id, "TX thread exiting");
+}
+
+/// How many 0x7E flags stand for `lead` at `bit_rate` bits a second,
+/// or `whole_flags` when the channel says nothing.
+fn flags_for(lead: Option<std::time::Duration>, bit_rate: f64, whole_flags: usize) -> usize {
+    let Some(lead) = lead else { return whole_flags };
+    if lead.is_zero() {
+        return 0;
+    }
+    let flags = (lead.as_secs_f64() * bit_rate / 8.0).round() as usize;
+    flags.max(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_channel_that_says_nothing_keys_up_for_as_long_as_it_always_did() {
+        assert_eq!(flags_for(None, 1200.0, TX_PREAMBLE_FLAGS), 32);
+        assert_eq!(flags_for(None, 9600.0, TX_TAIL_FLAGS), 4);
+    }
+
+    #[test]
+    fn a_lead_in_milliseconds_is_as_many_flags_as_the_rate_sends() {
+        // 32 flags at 1200 baud is what the constant was worth: 213ms.
+        assert_eq!(flags_for(Some(Duration::from_millis(213)), 1200.0, 32), 32);
+        assert_eq!(flags_for(Some(Duration::from_millis(27)), 1200.0, 4), 4);
+        // The same milliseconds at 9600 are eight times the flags.
+        assert_eq!(flags_for(Some(Duration::from_millis(213)), 9600.0, 32), 256);
+        assert_eq!(flags_for(Some(Duration::from_millis(100)), 1200.0, 32), 15);
+    }
+
+    #[test]
+    fn a_lead_of_nothing_sends_no_flags_and_any_lead_at_all_sends_one() {
+        assert_eq!(flags_for(Some(Duration::ZERO), 1200.0, 32), 0);
+        assert_eq!(flags_for(Some(Duration::from_millis(1)), 1200.0, 32), 1);
+    }
 }

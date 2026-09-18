@@ -30,6 +30,12 @@ channel "vhf" {
     modulation {
         afsk1200
     }
+    // How long to key up before a frame and hold after it, Direwolf's
+    // TXDELAY and TXTAIL.  Left out, the channel sends the 32 and 4
+    // HDLC flags it always did -- 213ms and 27ms at 1200 baud.  A rig
+    // keyed over CAT or RTS needs less lead than one on VOX.
+    // tx-delay "120ms"
+    // tx-tail "30ms"
     framing "hdlc" "fx25" "il2p"
 }
 
